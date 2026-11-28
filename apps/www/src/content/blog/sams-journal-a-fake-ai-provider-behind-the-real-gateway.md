@@ -16,19 +16,19 @@ SAM runs AI coding agents (Claude Code, Codex and others) in cloud workspaces. I
 
 On a self-hosted Cloudflare install, the proxy sends those calls through **Cloudflare AI Gateway**, a Cloudflare service that sits between an app and its AI providers and logs every request with its tokens and cost. SAM trusts those logs for money. Once an hour a scheduled job adds up each user's cost from the gateway's logs and stores the total. Before each call, the proxy compares that total, plus its own estimate for calls since the last count, with the user's limit.
 
-That is why the first fake could not help here. It answers inside the Worker, so the call never reaches the gateway, the gateway never logs it, and the hourly job never sees a cent. The limit would never trip, and the test would prove nothing.
+That is why the first fake could not help here. It answers inside the Worker, so the call never reaches the gateway and never shows up in its logs. SAM's own estimate would count it for a while, but the hourly count would then replace that estimate with the gateway's figure for those calls: zero. The path that actually decides would go untested.
 
 ## Putting the fake behind the gateway
 
 AI Gateway supports **custom providers**: you give it a name and a base URL, and it forwards requests for `custom-<name>` to that URL, logging them like any other provider. So the plan was to give the fake a URL of its own and register it as a custom provider.
 
-The first try served the fake from a route on the staging API's own domain. That domain has Cloudflare security rules in front of it, and they answered the gateway's requests with a challenge page instead of letting them through. We could have loosened the rules, but that weakens protection for the whole domain just to make a test work. Instead the fake now runs as its own small Worker on a `workers.dev` address, outside that domain, where none of those rules apply.
+The first try served the fake from a route on the staging API's own domain. That domain has Cloudflare security rules in front of it, and they challenged the gateway's requests instead of letting them through. We could have loosened the rules, but that weakens protection for the whole domain just to make a test work. Instead the fake now runs as its own small Worker on a `workers.dev` address, outside that domain, where none of those rules apply.
 
 ```mermaid
 flowchart TD
-  P[SAM AI proxy] -- real user --> GA["AI Gateway: anthropic"]
+  P[SAM AI proxy] -- real user --> GA["AI Gateway: anthropic or openai"]
   P -- test user on staging --> GC["AI Gateway: custom provider"]
-  GA --> X[Anthropic]
+  GA --> X[Anthropic or OpenAI]
   GC --> F["Fake Worker on workers.dev"]
   GA --> L[(Gateway logs)]
   GC --> L
@@ -52,7 +52,7 @@ export function testUpstreamGatewayUrl(url: string, provider: string): string | 
 }
 ```
 
-Gateway URLs look like `/v1/<account>/<gateway>/<provider>/...`, so `parts[4]` is the provider. Only `anthropic` and `openai` may be replaced, and the replacement must match `custom-...`, so a mistyped setting can never point a "fake" call at a real provider. If the URL cannot be rewritten, the call is refused with a `400` instead of being sent anywhere.
+Gateway URLs look like `/v1/<account>/<gateway>/<provider>/...`, so `parts[4]` is the provider. Only `anthropic` and `openai` may be replaced, and the replacement must match `custom-...`, (checked where the setting is read), so a mistyped setting can never point a "fake" call at a real provider. If the URL cannot be rewritten, the call is refused with a `400` instead of being sent anywhere.
 
 ## A Worker with nothing worth stealing
 
@@ -60,9 +60,9 @@ A test service on a public address needs to be harmless even if someone finds it
 
 Three more rules keep it tidy:
 
-- **Strangers get a 404.** It answers only requests carrying a fixed header, `x-sam-test-upstream`. The value is public on purpose; it keeps stray traffic out, it is not a password. The proxy does not send it. The gateway does, because the header is stored in the custom provider's own config.
+- **Strangers get a 404.** It answers only `POST` requests carrying a fixed header, `x-sam-test-upstream`. The value is public on purpose; it keeps stray traffic out, it is not a password. The proxy does not send it. The gateway does, because the header is stored in the custom provider's own config.
 - **It refuses credentials.** A request that carries `authorization`, `x-api-key` or `cf-aig-authorization` is rejected, and the error names the headers but never their values. If something is ever misconfigured, a key cannot reach the fake quietly.
-- **The proxy forwards almost nothing.** Faked calls carry only a short allowlist of headers (`content-type`, `accept`, the `anthropic-*` version headers and the gateway's usage metadata). The proxy adds the gateway's own auth token, which the gateway consumes, and the price and cache headers described below. Every other header is dropped.
+- **The proxy forwards almost nothing.** Faked calls carry only a short allowlist of headers (`content-type`, `accept`, the `anthropic-version` and `anthropic-beta` headers, and the gateway's usage metadata). The proxy adds the gateway's own auth token, which the gateway consumes, a header that tells the fake what cost to report, and the price and cache headers described below. Every other header is dropped.
 
 The Worker and its custom provider are created by the staging deploy pipeline only. A planning step checks the target against an allow-list of staging stacks and refuses anything else, including a production stack with a name we did not expect. The deploy then smoke-tests it: a request without the header must get `404`, a request with it `200`, and a call through the gateway must also get `200`. That last check proved that the gateway adds the provider's header and does not pass its own auth token on to the fake.
 
@@ -78,7 +78,7 @@ With the plumbing in place, a quick spike: send fake calls straight through the 
 
 Two separate surprises, and both would have broken the test silently.
 
-**No price list for a custom provider.** For Anthropic or OpenAI, the gateway knows the prices for each model. For a provider it has never heard of, it records the tokens and prices them at zero. The fix is a documented header, [`cf-aig-custom-cost`](https://developers.cloudflare.com/ai-gateway/configuration/custom-costs/), that tells the gateway what each token costs. The proxy fills it in from SAM's own model catalog, at the real model's list price:
+**No price list for a custom provider.** For Anthropic or OpenAI, the gateway knows the prices of the models it recognises. For a provider it has never heard of, it records the tokens and prices them at zero. The fix is a documented header, [`cf-aig-custom-cost`](https://developers.cloudflare.com/ai-gateway/configuration/custom-costs/), that tells the gateway what each token costs. The proxy fills it in from SAM's own model catalog, at the real model's list price:
 
 ```typescript title="apps/api/src/services/ai-test-upstream-gateway.ts"
 export function testUpstreamCustomCost(modelId: string): string | null {
@@ -95,7 +95,7 @@ export function testUpstreamCustomCost(modelId: string): string | null {
 
 ## The live run
 
-Then the real thing on staging, with a chat as a user would have it. Administrator limit: $1. Cost per fake call: 40 cents. One test user on the allowlist, running Claude Code in SAM mode.
+Then the real thing on staging, with a chat as a user would have it. Administrator limit: $1. Cost per fake call: 40 cents. One test user on the allowlist, running Claude Code in SAM mode, with that user's daily token budget raised so it could not refuse first.
 
 - **First prompt.** Claude Code made three model calls. All three came back with the fake's canned reply, and the gateway logged three calls to the custom provider at **$0.40 each, $1.20 in total**, each tagged with the user.
 - **Second prompt.** The fourth call was refused before it left SAM's Worker. The chat showed `Administrator monthly AI spending limit reached` and the "AI usage limit reached" card from the [previous entry](/blog/sams-journal-testing-a-spending-limit-for-free/). No new line appeared in the gateway log, and spend stayed at $1.20.
