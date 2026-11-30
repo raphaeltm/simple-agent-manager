@@ -178,11 +178,11 @@ describe('model-catalog', () => {
       ]);
     });
 
-    it('removes retired Sonnet 4.5 and labels deprecated Opus 4.5', () => {
+    it('retains deprecated Sonnet 4.5 and labels deprecated Opus 4.5', () => {
       expect(
         getModelsForAgent('claude-code').find((m) => m.id === 'claude-sonnet-4-5-20250929')?.name
-      ).toBeUndefined();
-      expect(isKnownModel('claude-code', 'claude-sonnet-4-5-20250929')).toBe(false);
+      ).toBe('Claude Sonnet 4.5 (Deprecated; retires 2026-11-30)');
+      expect(isKnownModel('claude-code', 'claude-sonnet-4-5-20250929')).toBe(true);
       expect(
         getModelsForAgent('claude-code').find((m) => m.id === 'claude-opus-4-5-20251101')
       ).toMatchObject({

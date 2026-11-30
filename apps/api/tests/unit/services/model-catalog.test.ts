@@ -64,7 +64,9 @@ describe('model catalog service', () => {
     expect(catalog.updatedAt).toBeNull();
     expect(catalog.groups.length).toBeGreaterThan(0);
     const models = catalog.groups.flatMap((group) => group.models);
-    expect(models.some((model) => model.id === 'claude-sonnet-4-5-20250929')).toBe(false);
+    expect(models.find((model) => model.id === 'claude-sonnet-4-5-20250929')?.name).toBe(
+      'Claude Sonnet 4.5 (Deprecated; retires 2026-11-30)'
+    );
     expect(models.find((model) => model.id === 'claude-opus-4-5-20251101')?.name).toBe(
       'Claude Opus 4.5 (Deprecated; retires 2027-01-22)'
     );

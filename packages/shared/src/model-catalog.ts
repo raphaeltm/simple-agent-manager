@@ -113,6 +113,10 @@ const CLAUDE_MODELS: ModelGroup[] = [
       id: 'claude-opus-4-5-20251101',
       name: 'Claude Opus 4.5 (Deprecated; retires 2027-01-22)',
     },
+    {
+      id: 'claude-sonnet-4-5-20250929',
+      name: 'Claude Sonnet 4.5 (Deprecated; retires 2026-11-30)',
+    },
   ]),
 ];
 
