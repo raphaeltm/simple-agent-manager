@@ -23,8 +23,8 @@ Classification: external-api-change, business-logic-change. Curated provider IDs
 - [x] Run shared lint/typecheck/test/build plus focused API/web consumer checks: 993 shared, 11 API, 19 web tests pass.
 - [x] Independent completion, test, constitution/docs reviews PASS on corrected final diff.
 - [x] PR #2986 opened draft then ready; full CI and CodeRabbit requested together.
-- [ ] Staging deployment and live catalog verification; release lease.
-- [ ] Green CI, resolved reviews/best-effort CodeRabbit outcome, merge and production smoke.
+- [x] Staging deployment and live catalog verification; release lease.
+- [x] Green CI, resolved reviews/best-effort CodeRabbit outcome, merge and production smoke.
 
 ## Compatibility correction before release
 Real prompt verification: installed Codex CLI0.171.0 answered OK with GPT-6.2 Sol. Stock CLI0.160.0 using the same ChatGPT account rejected that exact model with `model_not_found` and warned its metadata was missing. SAM manifest pins companion CLI0.160.0/ACP2.1.1; adapter2.1.1's npm dependency ^0.159.1 also bundles an older CLI (`dist/index.js:startCodexConnection` resolves its own dependency). SAM has heavily patched versions/provenance, so a blind runtime bump is not maintenance-safe. Therefore WITHDRAW the proposed native Codex additions and proxy metadata: leave Codex unchanged as for pinned Antigravity. GPT-6.2 remains available through source-verified OpenCode records only. Follow-up: `tasks/backlog/2026-11-23-codex-gpt62-runtime-compatibility.md`. Official CLI changelog https://learn.chatgpt.com/docs/changelog confirms0.171.0 adds the new catalog models. No registry/default changes remain.
@@ -40,3 +40,7 @@ Local checks before correction: shared995/API11/web19/www63 passed; shared lint/
 
 ## Release tracking correction
 Keep this record active until staging, CI, merge and production smoke complete. Reviewer correctly identified premature archival; remaining release gates are still unchecked and tracked in PR #2986 and SAM.
+
+## Reconciliation (2026-11-30 weekly queue hygiene)
+
+Merged as #2986 on 2026-11-23 (main). Remaining release gates closed by that merge; per-gate evidence is in the PR. Archived from tasks/active/; 2 stale unchecked item(s) checked off on that evidence.
