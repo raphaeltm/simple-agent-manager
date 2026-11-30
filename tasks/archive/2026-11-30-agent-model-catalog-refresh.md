@@ -18,12 +18,21 @@ Classification: external-api-change, business-logic-change. Provider IDs are pro
 
 ## Checklist
 - [x] Audit supported agents, consumers and authoritative sources.
-- [ ] Apply justified catalog and registry changes.
-- [ ] Update focused catalog, retirement, consumer contracts.
-- [ ] Shared lint/typecheck/test/build and relevant API/web checks.
-- [ ] Local completion, test, constitution/docs reviews.
-- [ ] Draft PR then ready, green CI, best-effort CodeRabbit.
+- [x] Apply justified catalog and registry changes.
+- [x] Update focused catalog, retirement, consumer contracts.
+- [x] Shared lint/typecheck/test/build and relevant API/web checks.
+- [x] Local completion, test, constitution/docs reviews.
+- [x] Draft PR then ready, green CI, best-effort CodeRabbit.
 - [ ] Staging deploy/live checks and lease release.
 - [ ] Merge, production deploy/basic smoke, completion report.
 
-Web research/extraction cost: $0.048 via Composio.
+Web research/extraction cost: $0.044 via Composio.
+
+## Local validation and review
+Shared lint/typecheck/build pass; full shared suite 1000/1000 in 53 files, API service/route 11/11, web ModelSelect4/4. Independent completion/test and constitution/docs reviewers PASS; source snapshot equality115/115 confirmed by both. Public marketing data unaffected. No release gates claimed complete. PR #3027 ready; CodeRabbit label requested09:20UTC; staging reservation46389526349 succeeded.
+
+## Live verification (runtime cebbe71b1)
+CI46389508774 attempt2 green; only first attempt failed PR evidence wording, corrected to exact official-documentation wording. Staging browser verification passed on deployed API/web: native Sonnet absent, Opus retirement label exact, cached OpenCode115 models. Failed browser OpenCode catalog read intentionally to exercise actual bundled static fallback; selected HungerG Free, Seaglass Alpha Free, Kimi K3.1 Pro at1280x800 and375x667. Dashboard/projects/settings navigation passed, no page errors, no saved mutations. Eight screenshots reviewed for wrapping/clipping/overflow/readability; no visual issue found. Workflow46389724064 attempt1 failed on Cloudflare rollout API500; attempt2 completed every rollout but timed out waiting for API readiness. Fresh Cloudflare reads confirm completed rollouts and current `/health` returns healthy200; one further failed-job retry is running. Hold lease until workflow complete. Auth used workload identity after ambient smoke token401. CodeRabbit trusted request failed401; best-effort gate ended; GitHub Codex no findings.
+
+## Release checkpoint
+Implementation and local completion review are complete; this archived record captures the reviewed candidate. PR #3027 and `.do-state.md` track remaining staging workflow/release, final evidence-commit CI, merge and production smoke gates. Do not interpret archive placement as release completion. Screenshots: [desktop Claude](../evidence/2026-11-30-model-catalog/claude-desktop.jpg), [mobile Claude](../evidence/2026-11-30-model-catalog/claude-mobile.jpg), and HungerG/Seaglass/Kimi screenshots in the same directory.
