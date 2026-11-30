@@ -35,8 +35,12 @@ that project stayed open.
       on one project (503), removal, retry (200) closes the remaining socket with 4403. The Workers
       test fails on the old predicate and when the route uses "now" as the retry epoch.
 - [x] Docs: security architecture paragraph and the socket-reconcile backlog item.
-- [ ] Review, exact-head CI, staging, merge, production deploy.
+- [x] Review, exact-head CI, staging, merge, production deploy.
 
 Work bound: one suspension reads the user's active memberships plus removals since the suspension
 began, 100 per page, one close RPC per row, 10 at a time: the same fan-out the active-only query had,
 plus the (normally zero to a few) memberships removed while suspended. No new tunable or migration.
+
+## Reconciliation (2026-11-30 weekly queue hygiene)
+
+Merged as #2994 on 2026-11-25 (main). Remaining gate closed by that merge. Archived from tasks/active/; 1 stale unchecked item(s) checked off on that evidence.

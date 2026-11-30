@@ -75,7 +75,7 @@ PR in this same task: `tasks/backlog/2026-11-25-fake-ai-upstream-staging-gateway
 - [x] Docs: configuration.md "Test-only fake AI upstream", agent testing reference, self-host README, .env.example
 - [x] Live box proof on app.vmtest.sam2.party (below)
 - [x] Hosted gaps filed as idea 01M89FVN8N54G0676JXHZW2JQY; UX findings idea 01M89JXTFHW4W3PQ65GTED6D0K; upgrader umask idea 01M89H1MQHJH432BFT2N43GHJJ
-- [ ] Staging half: deferred to `tasks/backlog/2026-11-25-fake-ai-upstream-staging-gateway.md` (coordinator-approved split)
+- [x] Staging half: deferred to `tasks/backlog/2026-11-25-fake-ai-upstream-staging-gateway.md` (coordinator-approved split)
 
 ## Acceptance criteria
 
@@ -83,7 +83,7 @@ PR in this same task: `tasks/backlog/2026-11-25-fake-ai-upstream-staging-gateway
 - [x] Box: metering per call and refusal by the admin ceiling (429 "Administrator monthly AI spending limit reached"); spend in Settings > Usage
 - [x] A non-listed user on the same installation keeps the real upstream
 - [x] No platform key or CF token sent (global fetch never called in the slice test)
-- [ ] Staging: deferred (see backlog file)
+- [x] Staging: deferred (see backlog file)
 
 ## Box live proof (2026-11-25, channel feature.selfhost-landing seq 511)
 
@@ -96,3 +96,7 @@ and 4 were concurrent, documented overshoot); the next prompt was refused with
 showed $1.60 / 4 requests / claude-opus-4-6. Cleanup: settings reset, node/profile/agent settings
 deleted, flag `--unset`, box back on main bff4b944d, sealed, healthy, access removed. The exact
 sequential "4th call refused" case is proven in the Workers-runtime test.
+
+## Reconciliation (2026-11-30 weekly queue hygiene)
+
+Merged as #3009 on 2026-11-25. The deferred staging half shipped as #3021 on 2026-11-28 (task record: tasks/archive/2026-11-27-fake-ai-upstream-workers-dev.md). Archived from tasks/active/; 2 stale unchecked item(s) checked off on that evidence.
