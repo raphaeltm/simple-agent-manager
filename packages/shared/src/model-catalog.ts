@@ -109,10 +109,9 @@ const CLAUDE_MODELS: ModelGroup[] = [
     ],
   },
   modelGroup('Claude 4 (Previous)', [
-    { id: 'claude-opus-4-5-20251101', name: 'Claude Opus 4.5' },
     {
-      id: 'claude-sonnet-4-5-20250929',
-      name: 'Claude Sonnet 4.5 (Deprecated; retires 2026-11-30)',
+      id: 'claude-opus-4-5-20251101',
+      name: 'Claude Opus 4.5 (Deprecated; retires 2027-01-22)',
     },
   ]),
 ];
@@ -150,11 +149,12 @@ const CODEX_MODELS: ModelGroup[] = [
 
 const OPENCODE_MODELS: ModelGroup[] = [
   modelGroup('OpenCode', [
+    { id: 'opencode/seaglass-alpha-free', name: 'Seaglass Alpha Free' },
+    { id: 'opencode/kimi-k3.1-pro', name: 'Kimi K3.1 Pro' },
     { id: 'opencode/gemini-4-neon', name: 'Gemini 4 Neon' },
     { id: 'opencode/gpt-6.2-astra', name: 'GPT-6.2 Astra' },
     { id: 'opencode/tidepool-alpha-free', name: 'Tidepool Alpha Free' },
     { id: 'opencode/gpt-6.2-sol', name: 'GPT-6.2 Sol' },
-    { id: 'opencode/qwen4-max-free', name: 'Qwen4 Max Free' },
     { id: 'opencode/hy4-flash-free', name: 'Hy4 flash Free' },
     { id: 'opencode/gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
     { id: 'opencode/gemini-4-carbon', name: 'Gemini 4 Carbon' },
@@ -186,7 +186,6 @@ const OPENCODE_MODELS: ModelGroup[] = [
     { id: 'opencode/gpt-5.3-codex', name: 'GPT-5.3 Codex' },
     { id: 'opencode/minimax-m2.5', name: 'MiniMax-M2.5' },
     { id: 'opencode/gpt-5-nano', name: 'GPT-5 Nano' },
-    { id: 'opencode/kimi-k2.6', name: 'Kimi K2.6' },
     {
       id: 'opencode/claude-sonnet-4-5',
       name: 'Claude Sonnet 4.5',
@@ -199,7 +198,6 @@ const OPENCODE_MODELS: ModelGroup[] = [
     { id: 'opencode/gpt-6-astra', name: 'GPT-6 Astra' },
     { id: 'opencode/gpt-6.1-sol', name: 'GPT-6.1 Sol' },
     { id: 'opencode/grok-4.5', name: 'Grok 4.5' },
-    { id: 'opencode/kimi-k2.5', name: 'Kimi K2.5' },
     { id: 'opencode/gpt-5.1', name: 'GPT-5.1' },
     { id: 'opencode/claude-opus-5', name: 'Claude Opus 5' },
     { id: 'opencode/minimax-m2.7', name: 'MiniMax-M2.7' },
@@ -240,6 +238,7 @@ const OPENCODE_MODELS: ModelGroup[] = [
     { id: 'opencode/iceman-free', name: 'Iceman Free' },
   ]),
   modelGroup('OpenCode Go', [
+    { id: 'opencode-go/hungerg-free', name: 'HungerG Free' },
     { id: 'opencode-go/longcat-2.5', name: 'LongCat-2.5' },
     { id: 'opencode-go/hy4-flash-free', name: 'Hy4 flash Free' },
     { id: 'opencode-go/qwen4-max', name: 'Qwen4 Max' },
@@ -248,7 +247,6 @@ const OPENCODE_MODELS: ModelGroup[] = [
     { id: 'opencode-go/kimi-k3.1-pro', name: 'Kimi K3.1 Pro' },
     { id: 'opencode-go/minimax-m3.1-flash', name: 'MiniMax M3.1 Flash' },
     { id: 'opencode-go/mimo-v2.6-pro', name: 'MiMo-V2.6-Pro' },
-    { id: 'opencode-go/mimo-v2.5', name: 'MiMo V2.5' },
     { id: 'opencode-go/grok-4.7', name: 'Grok 4.7' },
     { id: 'opencode-go/glm-5.3-flash', name: 'GLM-5.3-Flash' },
     { id: 'opencode-go/qwen3.8-max', name: 'Qwen3.8 Max' },
@@ -257,7 +255,6 @@ const OPENCODE_MODELS: ModelGroup[] = [
     { id: 'opencode-go/beam-free', name: 'Beam Free' },
     { id: 'opencode-go/step-5-preview', name: 'Step 5 Preview' },
     { id: 'opencode-go/claude-haiku-5-5', name: 'Claude Haiku 5.5' },
-    { id: 'opencode-go/mimo-v2.5-pro', name: 'MiMo V2.5 Pro' },
     { id: 'opencode-go/mimo-v2.6-flash', name: 'MiMo-V2.6-Flash' },
     { id: 'opencode-go/minimax-m3', name: 'MiniMax-M3' },
     { id: 'opencode-go/gpt-5.6-luna', name: 'GPT-5.6 Luna' },

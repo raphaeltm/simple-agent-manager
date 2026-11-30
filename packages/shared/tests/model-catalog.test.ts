@@ -178,10 +178,17 @@ describe('model-catalog', () => {
       ]);
     });
 
-    it('labels Sonnet 4.5 with its announced retirement date', () => {
+    it('removes retired Sonnet 4.5 and labels deprecated Opus 4.5', () => {
       expect(
         getModelsForAgent('claude-code').find((m) => m.id === 'claude-sonnet-4-5-20250929')?.name
-      ).toBe('Claude Sonnet 4.5 (Deprecated; retires 2026-11-30)');
+      ).toBeUndefined();
+      expect(isKnownModel('claude-code', 'claude-sonnet-4-5-20250929')).toBe(false);
+      expect(
+        getModelsForAgent('claude-code').find((m) => m.id === 'claude-opus-4-5-20251101')
+      ).toMatchObject({
+        name: 'Claude Opus 4.5 (Deprecated; retires 2027-01-22)',
+        group: 'Claude 4 (Previous)',
+      });
     });
 
     it('returns empty array for unknown agent type', () => {
@@ -192,13 +199,15 @@ describe('model-catalog', () => {
       const groups = getModelGroupsForAgent('opencode');
       expect(groups.length).toBeGreaterThanOrEqual(2);
       const allModels = groups.flatMap((g) => g.models);
-      expect(allModels).toHaveLength(117);
+      expect(allModels).toHaveLength(115);
       for (const [id, name] of [
         ['opencode/gemini-4-neon', 'Gemini 4 Neon'],
         ['opencode/gpt-6.2-astra', 'GPT-6.2 Astra'],
         ['opencode/gpt-6.2-sol', 'GPT-6.2 Sol'],
         ['opencode/tidepool-alpha-free', 'Tidepool Alpha Free'],
-        ['opencode/qwen4-max-free', 'Qwen4 Max Free'],
+        ['opencode/seaglass-alpha-free', 'Seaglass Alpha Free'],
+        ['opencode/kimi-k3.1-pro', 'Kimi K3.1 Pro'],
+        ['opencode-go/hungerg-free', 'HungerG Free'],
         ['opencode-go/longcat-2.5', 'LongCat-2.5'],
       ]) {
         expect(allModels.find((model) => model.id === id)?.name, id).toBe(name);
