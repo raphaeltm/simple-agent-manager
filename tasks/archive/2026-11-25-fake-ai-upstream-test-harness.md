@@ -99,4 +99,4 @@ sequential "4th call refused" case is proven in the Workers-runtime test.
 
 ## Reconciliation (2026-11-30 weekly queue hygiene)
 
-Merged as #3009 on 2026-11-25. The deferred staging half shipped as #3021 on 2026-11-28 (task archived from tasks/active/2026-11-27-fake-ai-upstream-workers-dev.md). Archived from tasks/active/; 2 stale unchecked item(s) checked off on that evidence.
+Merged as #3009 on 2026-11-25. The deferred staging half shipped as #3021 on 2026-11-28 (task record: tasks/archive/2026-11-27-fake-ai-upstream-workers-dev.md). Archived from tasks/active/; 2 stale unchecked item(s) checked off on that evidence.
