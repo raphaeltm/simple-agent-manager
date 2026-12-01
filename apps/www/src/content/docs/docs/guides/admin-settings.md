@@ -1216,9 +1216,18 @@ the whole start: it is a total limit, not evidence that the workspace actually w
 
 `performance.configReadTimeoutMs` defaults to 5,000 ms (range 100–30,000) for shared platform
 configuration and each session-read attempt. `performance.authReadAttempts` defaults to 2
-(range 1–3), and applies only to read-only session verification after a timeout or configuration
-outage. A denial is returned unchanged; exhausting attempts returns an unavailable error, never
-a fabricated signed-out session.
+(range 1–3). Session verification retries after a timeout or configuration outage. Within each
+attempt, a transient D1 error can retry the read-only session/user lookup up to the same limit
+(`services/session-lookup-recovery.ts`). Session creation, refresh and deletion are never retried
+for D1 errors. A denial is returned unchanged; exhausted recovery remains a verification error,
+never a fabricated signed-out session. The browser retains manual Retry for persistent failures.
+
+The healthy path adds no database reads. With defaults, a persistent transient lookup failure
+uses at most two lookups (up to four SELECTs). If timeouts also force a second verification
+attempt, the combined ceiling is four lookups (up to eight SELECTs), with a 10-second response
+budget. At the maximum settings, the ceiling is nine lookups (up to eighteen SELECTs) and
+90 seconds. D1 cannot cancel an already-issued query; an expired attempt cannot start another
+lookup retry (`services/read-auth-session.ts`).
 
 Before D1 can supply these settings, shared configuration storage reads use the 5,000 ms
 bootstrap default. Bootstrap cannot depend on reading its own D1 override. Once settings are

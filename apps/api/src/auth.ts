@@ -30,6 +30,10 @@ import {
   selectGoogleLoginOAuthConfig,
 } from './services/platform-config';
 import { scheduleAccountLinkedAlert } from './services/security-alerts';
+import {
+  type SessionReadRecovery,
+  withSessionLookupRecovery,
+} from './services/session-lookup-recovery';
 import { isSignupApprovalRequired } from './services/signup-approval';
 
 export { refreshGitHubAccessToken };
@@ -160,6 +164,7 @@ export interface CreateAuthOptions {
    * not reveal whether an address gets a code. Without it, BetterAuth awaits that work inline.
    */
   waitUntil?: (promise: Promise<unknown>) => void;
+  sessionReadRecovery?: SessionReadRecovery;
 }
 
 export async function createAuth(env: Env, options: CreateAuthOptions = {}) {
@@ -184,8 +189,12 @@ export async function createAuth(env: Env, options: CreateAuthOptions = {}) {
       clientSecret: githubOAuth.clientSecret,
       scope: ['read:user', 'user:email', 'read:org'],
       refreshAccessToken: async (refreshToken: string) => {
-        try { return await refreshGitHubAccessToken(env, refreshToken); }
-        catch (error) { options.onGitHubRefreshError?.(error); throw error; }
+        try {
+          return await refreshGitHubAccessToken(env, refreshToken);
+        } catch (error) {
+          options.onGitHubRefreshError?.(error);
+          throw error;
+        }
       },
       // Ensure existing linked users are refreshed with latest provider profile data on sign-in.
       overrideUserInfoOnSignIn: true,
@@ -255,7 +264,10 @@ export async function createAuth(env: Env, options: CreateAuthOptions = {}) {
           return null;
         }
 
-        const identity = await keepLinkedAccountEmail(env, 'github', user.id, { email, emailVerified });
+        const identity = await keepLinkedAccountEmail(env, 'github', user.id, {
+          email,
+          emailVerified,
+        });
         return {
           user: {
             email: identity.email ?? email,
@@ -294,10 +306,12 @@ export async function createAuth(env: Env, options: CreateAuthOptions = {}) {
   }
 
   return betterAuth({
-    database: drizzleAdapter(db, {
-      provider: 'sqlite',
-      usePlural: true,
-    }),
+    database: (authOptions) => {
+      const adapter = drizzleAdapter(db, { provider: 'sqlite', usePlural: true })(authOptions);
+      return options.sessionReadRecovery
+        ? withSessionLookupRecovery(adapter, options.sessionReadRecovery)
+        : adapter;
+    },
     basePath: '/api/auth',
     baseURL: `https://api.${env.BASE_DOMAIN}`,
     ...betterAuthSecretOptions(env),
