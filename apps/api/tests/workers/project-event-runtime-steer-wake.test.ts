@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getNodeBackendBaseUrl } from '../../src/services/node-agent-readiness';
+import { resolveVmPromptDeliveryTarget } from '../../src/services/vm-prompt-delivery-target';
 import { acceptedPromptResponse } from '../helpers/vm-prompt-delivery-fixtures';
 
 import * as svc from '../../src/services/project-data';
@@ -94,9 +95,18 @@ describe('runtime_steer event wakes through the materializer and delivery alarm'
       await testEnv.DATABASE.prepare('UPDATE agent_sessions SET agent_type = ? WHERE id = ?')
         .bind('claude-code', f.a.agentSessionId)
         .run();
+      const target = await resolveVmPromptDeliveryTarget(
+        testEnv,
+        f.projectId,
+        f.a.sessionId,
+        undefined,
+        undefined,
+        { allowWake: false }
+      );
+      expect(target).toMatchObject({ kind: 'ready', target: { agentType: 'claude-code' } });
       await withQuietAlarms(f, async () => {
         const epoch = Date.now();
-        await f.stub.reportActivity(f.a.agentSessionId, 'prompting', { promptStartedAt: epoch });
+        await f.stub.reportActivity(f.a.sessionId, 'prompting', { promptStartedAt: epoch });
         const batchId = await steerWakeBatch(f);
         let busy = true;
         const sent: string[] = [];
@@ -148,7 +158,7 @@ describe('runtime_steer event wakes through the materializer and delivery alarm'
         expect(sent).toEqual([]);
         expect((await snapshot(f, batchId)).batch).not.toMatchObject({ state: 'delivered' });
         busy = false;
-        await f.stub.reportActivity(f.a.agentSessionId, 'idle', { promptStartedAt: epoch });
+        await f.stub.reportActivity(f.a.sessionId, 'idle', { promptStartedAt: epoch });
         await deliveryPass(f);
         expect(sent).toEqual([batchId]);
         expect((await snapshot(f, batchId)).batch).toMatchObject({ state: 'delivered' });
