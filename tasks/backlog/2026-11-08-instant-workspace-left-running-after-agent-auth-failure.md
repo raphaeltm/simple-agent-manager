@@ -388,3 +388,81 @@ live baseline node, fixture profile, credential, configuration and pin. Cloudfla
 node-named instance was `inactive`, updated at 11:29 UTC. No fixed-build container or staged
 attachment was created. The ready CI run was cancelled, and review/CI subscriptions and
 fallback/deadline schedules were cancelled for this handoff. The latest P1 remains open.
+
+## Authorized continuation — 2026-12-01
+
+Task `01M8SCTEP8G7JJH64FN84AHQEB` continues the original branch/PR at `925365406`.
+The PR Shepherd trigger authorizes routine completion and selects Option A: preserve WIP/HOME.
+The previous draft note above was an agent coordinator timebox, not a human retain instruction.
+Fresh GitHub/active-owner reads preceded explicit predecessor PR association. Release acceptance
+and archive remain pending; no waiver is inferred.
+
+Preflight: business-logic, cross-component and security-sensitive lifecycle correction. The
+billable resource is one Cloudflare container. No new external API, configuration, trust boundary,
+queue, resource default or user-visible behavior is planned. The existing lifecycle mutex and
+D1 admission CAS own the boundary; no additional network round trip is needed.
+
+Independent source verification confirms P1 `4755807905`: physical stop clears the local fence,
+then recovery rotates incarnation/clears claim before the delayed D1 finalizer writes sleeping.
+The finalizer's existing workspace predicate omits incarnation and snapshot claim.
+
+Writer contract inventory (independently reviewed):
+
+- Authenticated subdomain proxy `proxyHttp`, WebSocket `fetch`, ordinary `ensureAwake`, resume,
+  pre-admitted interrupted/missing-host requests, and stop/error callbacks converge at
+  `beginUnexpectedRecovery` / `persistRuntimeRecovering`. Admission must atomically lose while
+  the exact startup stopping claim owns that incarnation. Refusal cannot clear its snapshot.
+- `wakeFromSnapshot` and live resume reconciliation use `persistRuntimeRecovered`; SDK implicit
+  starts already recheck lifecycle under the same mutex. Direct `launch` only creates fresh IDs.
+- Durable follow-up capability probes use the same proxy; `commitContainerWake` and the unguarded
+  DO wake commit clear sleep markers only after restore. Existing capture ownership holds remain.
+- Shared full/fallback sleep calls `completeSleepTeardown`. Workspace, agent, node/task/event and
+  final snapshot writes must all carry captured runtime and claim authority.
+- DO idle sleep uses `markRuntimeSleeping` / `persistRuntimeSleeping`; it refuses another owner's
+  preparing/stopping claim. Revoked source-task compensation runs under the lifecycle mutex.
+- Cancel/schedule/prepare/rebind/awake writers already preserve exact startup authority; failure,
+  deferred stopping and durable handoff writers compare claim and retain original episode budgets.
+
+Plan: add atomic stopping-owner exclusion to common recovery admission and exact finalization
+CAS; test real authenticated proxy at a physical-stop/D1 barrier and other real entry points;
+prove stale finalizers leave successor mirrors untouched; preserve capture and held delivery tests;
+then complete full QA, independent specialists, bounded staging and all release gates.
+
+### Continuation implementation and local proof
+
+The common recovery node CAS now excludes exact startup stopping ownership, including the initial
+claim with no retry deadline. Finalizer status and accounting mirrors compare captured node
+incarnation plus snapshot claim/generation/intent; the final snapshot grant carries the same fence.
+Delivery/cancel/schedule/prepare/awake ownership also recognizes the initial stopping claim. No new
+queue, timer, resource default, protocol endpoint or trust boundary was added.
+
+Independent review found a delayed cleanup hazard after admission reopened: workspace-keyed cleanup
+could close successor accounting or interrupt its reused ACP identity. Instant accounting closure
+now joins the owned D1 status batch. Its later cleanup does not replay generic task/node retirement,
+ACP interruption or chat sleep. The existing DO idle-sleep path likewise retains Instant ACP identity;
+VM retirement remains unchanged. Safe attention cleanup already rechecks D1 and canonical chat.
+
+- [x] Inventory proxy/fetch, ordinary wake, recover/resume, queued follow-ups, cancellation, delayed
+  awake/finalization and late cleanup writers; independently verify the binding P1 before editing.
+- [x] Correct common recovery admission and all finalization mirrors using existing owner/CAS.
+- [x] Real authenticated port proxy at physical-stop/D1 barrier: no launch/rotation, exact claim and
+  artifact references retained, same accepted follow-up held then delivered once; WIP/HOME retained.
+- [x] Real Workers/D1 stale finalizer and scope/phase/resume/interruption controls; successful owned
+  accounting close; both delayed cleanup paths preserve successor chat/ACP/accounting.
+- [x] Surgical proof: removing only recovery admission launches successor compute (1 versus0);
+  removing stopping ownership terminalizes the held follow-up; removing incarnation protection
+  overwrites real recovered successor; removing claim protection fails all4 takeover controls;
+  restoring delayed cleanup fails both successor-mirror controls. Every mutant was restored.
+
+Focused SDK/SQL/normal idle-wake tests51/51; startup Workers25/25; finalization contract22/22
+(independent rerun22/22); targeted sleep unit44/44 pass. Full root typecheck38tasks and lint23tasks
+pass. Current full root tests/build and final combined Workers recheck remain in progress.
+An earlier concurrent lint/typecheck run collided in generated installer Astro output; sequential
+retry passed without source edits. A full test run passed all5602web assertions but failed on an
+unrelated retired-trial lazy-import teardown rejection, interrupting API completion; full retry is
+running after source freeze. No failed run is represented as passing.
+
+Independent Go/adversarial security/Cloudflare/test-engineer/constitution/doc-sync implementation
+reviews pass. Fresh Go startup/preservation race tests and server/ACP vet pass; Go code is unchanged
+from the predecessor's full tested candidate. Completion audit A/B/E/F PASS, D N/A, C WARN for open
+live/release gates. This file remains unarchived and acceptance unchecked.

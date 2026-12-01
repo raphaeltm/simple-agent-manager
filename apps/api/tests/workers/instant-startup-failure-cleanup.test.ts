@@ -27,7 +27,9 @@ import {
   persistRuntimeRecovered,
   persistRuntimeRecovering,
 } from '../../src/durable-objects/vm-agent-container-recovery';
+import { STARTUP_SLEEP_STOP_KEY } from '../../src/durable-objects/vm-agent-container-startup-sleep';
 import type { Env } from '../../src/env';
+import { ulid } from '../../src/lib/ulid';
 import { handleAppError } from '../../src/middleware/app-error-handler';
 import { requireApproved, requireAuth } from '../../src/middleware/auth';
 import { chatRoutes } from '../../src/routes/chat';
@@ -57,6 +59,7 @@ import {
   seedUser,
   seedWorkspace,
 } from './helpers/seed-d1';
+import { probeStartupSleepPortProxy } from './support/startup-sleep-port-proxy';
 import type { VmAgentContainerTestDouble } from './support/vm-agent-container-double';
 
 const testEnv = {
@@ -76,7 +79,7 @@ async function startFixture(olderSibling = false, delegatedCreator = false) {
   const user = `user-${suffix}`;
   const project = `project-${suffix}`;
   const node = `node-${suffix}`;
-  const workspace = `workspace-${suffix}`;
+  const workspace = ulid();
   const task = `task-${suffix}`;
   const agent = `agent-${suffix}`;
   await seedUser(user);
@@ -371,7 +374,7 @@ describe('Instant fresh startup failure callback', () => {
   });
 
   for (const stopping of [false, true]) {
-    it(`revokes a ${stopping ? 'stopping' : 'queued'} startup episode through the actual unexpected recovery writer`, async () => {
+    it(`${stopping ? 'holds a stopping' : 'revokes a queued'} startup episode through the actual unexpected recovery writer`, async () => {
       const f = await startFixture();
       expect((await f.callback('activity')).status).toBe(204);
       expect((await f.callback('task')).status).toBe(200);
@@ -415,7 +418,27 @@ describe('Instant fresh startup failure callback', () => {
       expect((await snapshotOf(f))?.startup_failure_intent_json).toBe(
         before!.startup_failure_intent_json
       );
+      const attemptsBeforeRecovery = await f.runtime.__sleepAttempts();
+      const stopSignalsBeforeRecovery = await f.runtime.__containerStopSignals();
+      const lifecycleBeforeRecovery = await f.runtime.inspectLifecycle();
       const recovering = await persistRuntimeRecovering(testEnv, target);
+      if (stopping) {
+        expect(before!.sleep_status).toBe('stopping');
+        expect(recovering).toBeNull();
+        // A refused recovery must leave the exact owner, artifacts and episode
+        // budget unchanged; the durable stop owner remains able to finish.
+        expect(await snapshotOf(f)).toEqual(before);
+        expect(
+          await env.DATABASE.prepare('SELECT runtime_incarnation_id FROM nodes WHERE id=?')
+            .bind(f.node)
+            .first<string>('runtime_incarnation_id')
+        ).toBe(incarnation);
+        expect(await f.runtime.inspectLifecycle()).toEqual(lifecycleBeforeRecovery);
+        expect(await f.runtime.__sleepAttempts()).toBe(attemptsBeforeRecovery);
+        expect(await f.runtime.__containerStopSignals()).toBe(stopSignalsBeforeRecovery);
+        expect(await f.runtime.__destroyAttempts()).toBe(0);
+        return;
+      }
       expect(recovering?.runtimeIncarnationId).not.toBe(incarnation);
       expect(await snapshotOf(f)).toMatchObject({
         startup_failure_intent_json: null,
@@ -540,7 +563,7 @@ describe('Instant fresh startup failure callback', () => {
     });
   }
 
-  it('keeps an accepted human follow-up through held capture, then wakes and delivers it once', async () => {
+  it('holds authenticated port-proxy wake and an accepted follow-up through capture and stopped-runtime finalization', async () => {
     const f = await startFixture();
     const stub = env.PROJECT_DATA.get(
       env.PROJECT_DATA.idFromName(f.project)
@@ -553,7 +576,36 @@ describe('Instant fresh startup failure callback', () => {
     expect((await f.callback('task')).status).toBe(200);
     await f.runtime.__holdSnapshotCompletion();
     await new Promise((resolve) => setTimeout(resolve, 5));
-    const sleeping = runSessionSleepSweep(testEnv);
+    let releaseFinalization!: () => void;
+    let stopped!: () => void;
+    const finalizationBarrier = new Promise<void>((resolve) => {
+      releaseFinalization = resolve;
+    });
+    const physicallyStopped = new Promise<void>((resolve) => {
+      stopped = resolve;
+    });
+    const barrierEnv = {
+      ...testEnv,
+      VM_AGENT_CONTAINER: {
+        idFromName: testEnv.VM_AGENT_CONTAINER!.idFromName.bind(testEnv.VM_AGENT_CONTAINER),
+        get: () =>
+          new Proxy(f.runtime, {
+            get(target, property) {
+              if (property === 'sleepForUser')
+                return async (...args: Parameters<VmAgentContainerTestDouble['sleepForUser']>) => {
+                  await target.sleepForUser(...args);
+                  stopped();
+                  await finalizationBarrier;
+                };
+              const value = Reflect.get(target, property);
+              return typeof value === 'function'
+                ? (...args: unknown[]) => Reflect.apply(value, target, args)
+                : value;
+            },
+          }),
+      },
+    } as unknown as Env;
+    const sleeping = runSessionSleepSweep(barrierEnv);
     try {
       await vi.waitFor(async () =>
         expect(await f.runtime.__snapshotCompletionBlocked()).toBe(true)
@@ -661,9 +713,48 @@ describe('Instant fresh startup failure callback', () => {
       });
       expect(await f.runtime.__promptSubmissions()).toEqual([]);
       await f.runtime.__releaseSnapshotCompletion();
+      await physicallyStopped;
+      const stopping = await snapshotOf(f);
+      expect(stopping).toMatchObject({ sleep_status: 'stopping', sleeping_at: null });
+      expect(await f.runtime.inspectLifecycle()).toMatchObject({ status: 'sleeping' });
+      expect(await f.runtime.__containerStopSignals()).toBe(1);
+      expect(
+        await runInDurableObject(f.runtime, async (instance) =>
+          instance.ctx.storage.get(STARTUP_SLEEP_STOP_KEY)
+        )
+      ).toBeUndefined();
+      const incarnation = await env.DATABASE.prepare(
+        'SELECT runtime_incarnation_id FROM nodes WHERE id=?'
+      )
+        .bind(f.node)
+        .first<string>('runtime_incarnation_id');
+      const proxy = await probeStartupSleepPortProxy(testEnv, f);
+      expect(proxy.launches, 'No successor compute may launch before the old sleep commits').toBe(
+        0
+      );
+      expect(
+        await env.DATABASE.prepare('SELECT runtime_incarnation_id FROM nodes WHERE id=?')
+          .bind(f.node)
+          .first<string>('runtime_incarnation_id')
+      ).toBe(incarnation);
+      expect(proxy.status, proxy.body).toBe(409);
+      expect(JSON.parse(proxy.body)).toMatchObject({ error: 'RUNTIME_RECOVERY_DEGRADED' });
+      expect(await f.runtime.inspectLifecycle()).toMatchObject({ status: 'sleeping' });
+      expect(await snapshotOf(f)).toMatchObject({
+        sleep_claim_id: stopping!.sleep_claim_id,
+        startup_failure_intent_json: stopping!.startup_failure_intent_json,
+        snapshot_generation: stopping!.snapshot_generation,
+        home_r2_key: stopping!.home_r2_key,
+        wip_r2_key: stopping!.wip_r2_key,
+      });
+      expect(await tick(Date.now() + 60_000)).toMatchObject({
+        result: { kind: 'retry', reason: 'not_ready' },
+      });
+      expect(await f.runtime.__promptSubmissions()).toEqual([]);
+      releaseFinalization();
       await sleeping;
       await expectReleased(f);
-      expect(await tick(Date.now() + 60_000)).toMatchObject({
+      expect(await tick(Date.now() + 120_000)).toMatchObject({
         result: { kind: 'accepted' },
         row: { delivery_state: 'acked' },
       });
@@ -671,8 +762,17 @@ describe('Instant fresh startup failure callback', () => {
       expect(await snapshotOf(f)).toMatchObject({
         startup_failure_intent_json: null,
         sleeping_at: null,
+        snapshot_generation: stopping!.snapshot_generation,
+        home_r2_key: stopping!.home_r2_key,
+        wip_r2_key: stopping!.wip_r2_key,
       });
+      for (const artifact of ['home', 'wip']) {
+        expect(await (await env.R2.get(String(stopping![`${artifact}_r2_key`])))?.text()).toBe(
+          `saved ${artifact}: PTY edits before ACP auth failure`
+        );
+      }
     } finally {
+      releaseFinalization();
       await f.runtime.__releaseSnapshotCompletion();
       await sleeping;
     }

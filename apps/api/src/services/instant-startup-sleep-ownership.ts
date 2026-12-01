@@ -48,7 +48,7 @@ function startupOwnershipSql(
       startup_sleep.sleeping_at IS NULL
       AND ((startup_sleep.sleep_status IN ('scheduled', 'preparing', 'stopping', 'failed')
         AND (startup_sleep.sleep_after IS NOT NULL
-          OR (startup_sleep.sleep_status = 'preparing' AND startup_sleep.sleep_claim_id IS NOT NULL
+          OR (startup_sleep.sleep_status IN ('preparing', 'stopping') AND startup_sleep.sleep_claim_id IS NOT NULL
             AND startup_sleep.sleep_claim_id != '')
           OR ${startupSleepRetryOwnerSql('startup_sleep')}))
         OR ${startupCaptureQuarantineSql('startup_sleep')}))
@@ -92,4 +92,36 @@ export function startupCaptureQuarantineSql(s: string): string {
 
 export function startupCaptureQuarantineOwnershipSql(s: string): string {
   return `(${startupCaptureQuarantineSql(s)} AND ${startupFailureSleepSnapshotOwnershipSql(s)})`;
+}
+
+/** The point-of-no-return claim owns release through the final D1 sleep commit.
+ * Unlike delivery/cancellation ownership, this cannot depend on a retry deadline
+ * or task status: claiming stopping clears the deadline, and task changes must
+ * not reopen admission to a physically released but uncommitted runtime.
+ */
+export function startupSleepFinalizationOwnerSql(w: string, n: string): string {
+  for (const alias of [w, n]) {
+    if (!/^[A-Za-z_]\w*$/.test(alias)) throw new Error('Invalid startup sleep SQL alias');
+  }
+  const intent = 'finalizing_sleep.startup_failure_intent_json';
+  const field = (name: string) => `json_extract(${intent}, '$.${name}')`;
+  return `EXISTS (SELECT 1 FROM session_snapshots finalizing_sleep
+    WHERE finalizing_sleep.workspace_id = ${w}.id
+      AND finalizing_sleep.node_id = ${n}.id
+      AND finalizing_sleep.user_id = ${w}.user_id
+      AND finalizing_sleep.project_id = ${w}.project_id
+      AND finalizing_sleep.chat_session_id = ${w}.chat_session_id
+      AND finalizing_sleep.runtime = 'cf-container'
+      AND finalizing_sleep.sleep_status = 'stopping'
+      AND finalizing_sleep.sleep_claim_id IS NOT NULL AND finalizing_sleep.sleep_claim_id != ''
+      AND finalizing_sleep.snapshot_generation IS NOT NULL
+      AND CASE WHEN json_valid(${intent}) THEN (
+        ${field('version')} = 1
+        AND ${field('workspaceId')} = ${w}.id AND ${field('nodeId')} = ${n}.id
+        AND ${field('userId')} = ${w}.user_id AND ${field('projectId')} = ${w}.project_id
+        AND ${field('chatSessionId')} = ${w}.chat_session_id
+        AND ${field('agentSessionId')} = finalizing_sleep.agent_session_id
+        AND ${field('nodeRuntimeIncarnationId')} = ${n}.runtime_incarnation_id
+        AND ${field('workspaceGeneration')} = COALESCE(${w}.eviction_generation, '')
+      ) ELSE 0 END)`;
 }

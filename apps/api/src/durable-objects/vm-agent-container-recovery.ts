@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
+import { startupSleepFinalizationOwnerSql } from '../services/instant-startup-sleep-ownership';
 import {
   parseSessionRuntimeContract,
   resolveSessionRuntimeContract,
@@ -231,6 +232,9 @@ export async function persistRuntimeRecovering(
              AND w.chat_session_id IS ?
              AND w.status IN (${IN_PLACE_WAKEABLE_STATUSES_SQL})
              AND w.runtime_deletion_confirmed_at IS NULL
+             -- Physical release alone is not the sleep commit. Every recovery
+             -- source loses admission until this exact stopping owner finalizes.
+             AND NOT (${startupSleepFinalizationOwnerSql('w', 'nodes')})
          )`
     ).bind(
       RUNTIME_RECOVERING_MESSAGE,
