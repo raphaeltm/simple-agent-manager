@@ -215,6 +215,12 @@ async function deploy(options: Options = {}) {
         result = client;
       }
     } else if (path.includes('/oauth_clients/')) {
+      if (method === 'DELETE') {
+        if (!client || !path.endsWith(`/${client.client_id}`))
+          return Response.json({ success: false }, { status: 404 });
+        client = undefined;
+        return {};
+      }
       if (method === 'PATCH') client = { ...client, ...body };
       result = client;
     }
@@ -698,6 +704,10 @@ describe('refused Cloudflare calls name the permission to add', () => {
 describe('creating the OAuth client after a first publish', () => {
   const creations = () =>
     capture.calls.filter((call) => call.path.endsWith('/oauth_clients') && call.method === 'POST');
+  const clientDeletions = () =>
+    capture.calls
+      .filter((call) => call.path.includes('/oauth_clients/') && call.method === 'DELETE')
+      .map((call) => call.path);
   it('retries while Cloudflare cannot yet reach the new installer, and creates one client', async () => {
     await deploy({ ...selfHosted, failedClientCreations: 3 });
     expect(creations()).toHaveLength(4);
@@ -731,7 +741,7 @@ describe('creating the OAuth client after a first publish', () => {
     );
     expect(creations()).toHaveLength(1);
   });
-  it('reports a client left behind by the last failed attempt instead of losing it', async () => {
+  it('removes a client left behind by the last failed attempt, so the next run starts clean', async () => {
     await expect(
       deploy({
         ...selfHosted,
@@ -739,24 +749,27 @@ describe('creating the OAuth client after a first publish', () => {
         failedCreationLeavesClient: true,
         createTimeoutMs: '0',
       })
-    ).rejects.toThrow('OAuth secret missing');
+    ).rejects.toThrow('Cloudflare POST failed (500, Cloudflare code 1001)');
     expect(creations()).toHaveLength(1);
+    expect(clientDeletions()).toEqual([`/client/v4/accounts/${ACCOUNT}/oauth_clients/half-made`]);
+    expect(logged()).not.toContain('Installer ready');
   });
   it('retries a dropped connection after confirming no client was created', async () => {
     await deploy({ ...selfHosted, failedClientCreations: 1, creationFailure: 'offline' });
     expect(creations()).toHaveLength(2);
     expect(logged()).toContain(`Installer ready: ${SELF_ORIGIN}`);
   });
-  it('reports a client created by a request whose response was lost', async () => {
-    await expect(
-      deploy({
-        ...selfHosted,
-        failedClientCreations: 1,
-        creationFailure: 'offline',
-        failedCreationLeavesClient: true,
-      })
-    ).rejects.toThrow('OAuth secret missing');
-    expect(creations()).toHaveLength(1);
+  it('replaces a client created by a request whose response was lost', async () => {
+    // Staging, 2026-12-01: the creation failed, yet the client existed 15 seconds later.
+    await deploy({
+      ...selfHosted,
+      failedClientCreations: 1,
+      creationFailure: 'offline',
+      failedCreationLeavesClient: true,
+    });
+    expect(creations()).toHaveLength(2);
+    expect(clientDeletions()).toEqual([`/client/v4/accounts/${ACCOUNT}/oauth_clients/half-made`]);
+    expect(logged()).toContain(`Installer ready: ${SELF_ORIGIN}`);
   });
   it('does not retry a creation Cloudflare refuses', async () => {
     await expect(
@@ -764,11 +777,18 @@ describe('creating the OAuth client after a first publish', () => {
     ).rejects.toThrow('"OAuth Client Write"');
     expect(creations()).toHaveLength(1);
   });
-  it('never creates a second client when a failed creation left one behind', async () => {
-    await expect(
-      deploy({ ...selfHosted, failedClientCreations: 1, failedCreationLeavesClient: true })
-    ).rejects.toThrow('OAuth secret missing');
-    expect(creations()).toHaveLength(1);
+  it('deletes the unusable client before creating another, so two never exist at once', async () => {
+    await deploy({ ...selfHosted, failedClientCreations: 1, failedCreationLeavesClient: true });
+    const clientCalls = capture.calls
+      .filter((call) => call.path.includes('/oauth_clients') && call.method !== 'GET')
+      .map((call) => `${call.method} ${call.path.split('/oauth_clients')[1] || '/'}`);
+    expect(clientCalls).toEqual(['POST /', 'DELETE /half-made', 'POST /']);
+    expect(logged()).toContain(`Installer ready: ${SELF_ORIGIN}`);
+  });
+  it('control: a failed creation that left nothing behind deletes nothing', async () => {
+    await deploy({ ...selfHosted, failedClientCreations: 2 });
+    expect(creations()).toHaveLength(3);
+    expect(clientDeletions()).toEqual([]);
   });
 });
 describe('what the deploy writes', () => {
@@ -898,6 +918,8 @@ describe('OAuth client problems are reported before anything is written', () => 
     );
     expect(capture.calls.some((call) => call.method === 'PUT')).toBe(false);
     expect(published()).toBe(false);
+    // It existed before this run, so it may be in use: it is reported, never deleted.
+    expect(capture.calls.some((call) => call.method === 'DELETE')).toBe(false);
   });
   it('an explicit client id without its secret', async () => {
     await expect(

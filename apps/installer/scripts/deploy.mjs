@@ -276,6 +276,22 @@ function matchesOAuthClient(client, desired) {
 // retried. A wait never runs past the deadline. Worst case with the defaults: 90 s, plus a
 // request in flight when the time ran out and one last lookup, each bounded by the 30 s API
 // timeout.
+// Cloudflare can answer a creation with an error and create the client anyway (staging,
+// 2026-12-01: the request failed and the client was listed 15 seconds later). That client's
+// secret was in the lost response, so nobody holds it and it cannot have been used to sign
+// in. Left in place it would stop every later deploy with "OAuth secret missing". It is
+// this installer's by name and address, and `createOAuthClient` is only called when no
+// such client existed, so it is deleted: this run, or the next, can then create one whose
+// secret it receives. A client that existed before this run is never touched here.
+async function removeClientWithLostSecret() {
+  const unusable = await findOAuthClient();
+  if (!unusable) return;
+  try {
+    await api(`${base}/oauth_clients/${encodeURIComponent(unusable.client_id)}`, 'DELETE');
+  } catch (error) {
+    if (!(error instanceof ApiFailure) || error.status !== 404) throw error;
+  }
+}
 async function createOAuthClient(desired) {
   const deadline = Date.now() + timing.clientCreateTimeoutMs;
   for (;;) {
@@ -286,9 +302,9 @@ async function createOAuthClient(desired) {
       if (error instanceof ApiFailure && error.status < 500) throw error;
       failure = error;
     }
-    // Never wait past the deadline, and decide on it again after the wait and the lookup.
+    // Never wait past the deadline, and decide on it again after the wait and the cleanup.
     await sleepWithin(deadline, timing.clientCreateRetryMs);
-    if (await findOAuthClient()) throw new Error(OAUTH_SECRET_MISSING);
+    await removeClientWithLostSecret();
     if (Date.now() >= deadline) throw failure;
   }
 }
