@@ -156,8 +156,13 @@ export function cronToNextFire(
   }
   const formatter = new Intl.DateTimeFormat('en-US', {
     timeZone: timezone,
-    year: 'numeric', month: 'numeric', day: 'numeric',
-    hour: 'numeric', minute: 'numeric', weekday: 'short', hour12: false,
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    weekday: 'short',
+    hour12: false,
   });
   // Start 1 minute after `after` to avoid matching the current minute
   const start = after ?? new Date();
@@ -175,8 +180,6 @@ export function cronToNextFire(
     const next = buildDateInTimezone(year, month, day, hour, minute, formatter);
     return new Date(Math.max(candidate.getTime() + MINUTE_MS, next.getTime()));
   };
-  let transitionCheckUntil = 0;
-  let transitionAhead = false;
 
   for (let i = 0; i < maxSteps; i++) {
     if (candidate > end) throw new Error('Could not find next fire time within 2 years');
@@ -201,15 +204,11 @@ export function cronToNextFire(
     // Local hour/minute jumps can skip the second occurrence of a folded hour
     // or cycle on a nonexistent spring time. Traverse UTC minutes whenever the
     // next day has a different offset; calendar exclusions can still jump.
-    if (candidate.getTime() >= transitionCheckUntil) {
-      const tomorrow = new Date(candidate.getTime() + DAY_MS);
-      const tomorrowParts = getDatePartsInTimezone(tomorrow, formatter);
-      transitionAhead = localTimestamp(tomorrowParts) - tomorrow.getTime() !==
-        localTimestamp(p) - candidate.getTime();
-      // Cache only positive checks: a later hour jump can extend beyond the
-      // previously checked window even before the candidate reaches its end.
-      transitionCheckUntil = transitionAhead ? tomorrow.getTime() : 0;
-    }
+    const tomorrow = new Date(candidate.getTime() + DAY_MS);
+    const tomorrowParts = getDatePartsInTimezone(tomorrow, formatter);
+    const transitionAhead =
+      localTimestamp(tomorrowParts) - tomorrow.getTime() !==
+      localTimestamp(p) - candidate.getTime();
     if (transitionAhead) {
       candidate = new Date(candidate.getTime() + MINUTE_MS);
       continue;
@@ -237,7 +236,7 @@ function buildDateInTimezone(
   // Full timestamps handle month/year rollover and day overflow. Probe offsets
   // on both sides so a midnight transition cannot send a calendar jump backwards.
   const wanted = Date.UTC(year, month - 1, day, hour, minute);
-  const candidates = [-DAY_MS, 0, DAY_MS].map(delta => {
+  const candidates = [-DAY_MS, 0, DAY_MS].map((delta) => {
     const probe = new Date(wanted + delta);
     const offset = localTimestamp(getDatePartsInTimezone(probe, formatter)) - probe.getTime();
     return wanted - offset;

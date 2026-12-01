@@ -1,9 +1,11 @@
 # Bounded timezone-aware cron next-fire search
 
 ## Problem and acceptance
+
 Yearly/monthly non-UTC cron searches repeat the same month jump up to 1,051,200 times, exhausting Worker CPU on trigger save and scheduled advancement. Fix idea 01M7JSC8YPHKQ57Y7AJ2KQBP4X through production, with exact timezone regression tests and bounded work, read-only production trigger inspection, real staging API create/delete, and deployed-version/log checks.
 
 ## Preflight and research
+
 - Classification: business-logic-change. Public three-argument calls remain compatible; dependency-free packages/cron remains free of environment and runtime I/O.
 - Root cause: buildDateInTimezone infers a full date difference from day/month comparisons. January 1 UTC formats as December 31 in New York; its correction goes backwards and the next month jump repeats.
 - Flow: services/trigger-create.ts:createTrigger and routes/triggers/crud.ts update -> packages/cron:cronToNextFire -> persisted nextFireAt; scheduled/cron-triggers.ts advancement uses the same function once per selected occurrence (sweep default 5).
@@ -13,6 +15,7 @@ Yearly/monthly non-UTC cron searches repeat the same month jump up to 1,051,200 
 - Relevant lessons: rules 39 (debug existing system), 59 (reuse canonical implementation), 62 (real entrypoint and discriminating regression), 81 (work/throughput arithmetic); tasks/archive/2026-11-04-cron-advancement-recovery.md isolates advancement failures but did not cover this pure-function loop.
 
 ## Checklist
+
 - [x] Inspect code/callers and baseline package checks.
 - [x] Read-only production D1 restricted non-UTC trigger audit and error search.
 - [x] Correct date-boundary conversion and DST progress with independent work budget.
@@ -23,9 +26,11 @@ Yearly/monthly non-UTC cron searches repeat the same month jump up to 1,051,200 
 - [ ] Note PR URL on idea; complete idea only after successful production deployment; report coordinator.
 
 ## Release notes
+
 Production deployment may have an unrelated final runner health-check failure (#3014); independently verify Upload outcome and the live version before judging deployment. Preserve that distinction in reporting.
 
 ## Validation evidence (in progress)
+
 97/97 package tests pass in two files; lint/typecheck/build pass. Initial old-code regression run failed nine targeted cases. Final local correctness reviewer compared 210 cases with a minute-by-minute Intl oracle, zero mismatches; constitution/doc/completion review passed implementation, release gates pending. Production read-only audit: 9 non-UTC cron triggers, none with month/DOM restrictions and no corresponding errors since November 24; zero database writes. PR #3033: https://github.com/raphaeltm/simple-agent-manager/pull/3033.
 
 Parser extracted without behavior change to keep cron-utils under 500 lines (455); cron-parser is 161 lines. Package checks, file-size/context-budget checks and independent extraction delta review pass. Work-budget guard is discriminating: temporarily relaxing the cap makes its targeted regression fail; restored implementation passes. Full repository validation, staging and deployment remain pending.
