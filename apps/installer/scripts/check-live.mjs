@@ -95,7 +95,8 @@ async function verifyThroughApi() {
 }
 // A freshly written Worker secret or version can take a few seconds to reach every edge.
 const CLOUDFLARE_DASHBOARD = 'https://dash.cloudflare.com';
-const deadline = Date.now() + intFromEnv('INSTALLER_READY_TIMEOUT_MS', 90000);
+const readyTimeoutMs = intFromEnv('INSTALLER_READY_TIMEOUT_MS', 90000);
+const deadline = Date.now() + readyTimeoutMs;
 const pollMs = delayFromEnv('INSTALLER_READY_POLL_MS', 3000);
 let last = 'no response';
 let challenged = false;
@@ -125,13 +126,19 @@ for (;;) {
 }
 async function checkSignIn() {
   // The health answer above came from one edge location. A just-written OAuth secret can
-  // still be missing at another, where sign-in answers 503 "not configured yet", so that one
-  // status is retried inside the same deadline. Anything else is judged at once.
+  // still be missing at another, where sign-in answers 503 "not configured yet". Sign-in
+  // also starts a session in the installer's Durable Object, which a freshly created
+  // installer can fail to reach for its first seconds: that is a 500 (run 46662617791,
+  // 2026-12-01, 11 seconds after a first deploy; /health does not use the object and had
+  // already passed). Both statuses are retried, in a window of their own that is as long
+  // as the readiness window, so an installer that became ready late still gets it. A status
+  // that lasts is reported when the window ends. Anything else is judged at once.
+  const signInDeadline = Date.now() + readyTimeoutMs;
   let start;
   for (;;) {
     start = await read('/oauth/start', { method: 'POST', headers: { Origin: origin } });
-    if (start.status !== 503 || Date.now() >= deadline) break;
-    await sleepWithin(deadline, pollMs);
+    if (![500, 503].includes(start.status) || Date.now() >= signInDeadline) break;
+    await sleepWithin(signInDeadline, pollMs);
   }
   const location = start.headers.get('Location') || '';
   let target;

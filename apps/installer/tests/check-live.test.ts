@@ -36,6 +36,8 @@ interface Options {
   workersDevEnabled?: boolean;
   /** Sign-in attempts answered 503 before the secret has reached that edge. */
   unconfiguredStarts?: number;
+  /** How many times sign-in answers 500 first: its Durable Object is not reachable yet. */
+  failingStarts?: number;
   /** Where the installer sends the sign-in; null sends no Location. */
   startLocation?: string | null;
   /** INSTALLER_EXPECTED_MODE; unset means the default, full. */
@@ -55,6 +57,7 @@ async function check(options: Options = {}) {
   vi.stubEnv('INSTALLER_EXPECTED_MODE', options.expectedMode ?? '');
   let staleHealthChecks = options.staleHealthChecks ?? 0;
   let unconfiguredStarts = options.unconfiguredStarts ?? 0;
+  let failingStarts = options.failingStarts ?? 0;
   const deployedOrigin = options.origin ?? ORIGIN;
   const authorize = new URL('https://dash.cloudflare.com/oauth2/auth');
   authorize.search = new URLSearchParams({
@@ -140,6 +143,7 @@ async function check(options: Options = {}) {
       if (url.pathname === '/oauth/start' && init.method === 'POST') {
         if (new Headers(init.headers).get('Origin') !== deployedOrigin)
           return Response.json({ error: 'Forbidden' }, { status: 403 });
+        if (failingStarts-- > 0) return new Response('error code: 1101', { status: 500 });
         if (unconfiguredStarts-- > 0)
           return Response.json(
             { error: 'Cloudflare sign-in is not configured yet.' },
@@ -201,6 +205,26 @@ describe('live check of a deployed installer', () => {
       .mocked(fetch)
       .mock.calls.filter(([input]) => String(input).endsWith('/oauth/start'));
     expect(starts).toHaveLength(3);
+  });
+  it('waits out a 500 while a new installer’s session storage is not reachable yet', async () => {
+    // Run 46662617791: sign-in answered 500 eleven seconds after a first deploy.
+    expect(await check({ failingStarts: 2, timeoutMs: '5000' })).toContain('Installer live');
+    const starts = vi
+      .mocked(fetch)
+      .mock.calls.filter(([input]) => String(input).endsWith('/oauth/start'));
+    expect(starts).toHaveLength(3);
+  });
+  it('fails when sign-in keeps answering 500', async () => {
+    await expect(check({ failingStarts: 1e6, timeoutMs: '30' })).rejects.toThrow(
+      'Sign-in did not redirect to Cloudflare (status 500)'
+    );
+  });
+  it('gives sign-in its own window when the installer became ready late', async () => {
+    // Two stale health answers use 400 of the 600 ms readiness window. Sharing it would
+    // leave sign-in one retry, and it needs two here.
+    expect(
+      await check({ staleHealthChecks: 2, unconfiguredStarts: 2, timeoutMs: '600', pollMs: '200' })
+    ).toContain('Installer live');
   });
   it('fails when sign-in stays unconfigured past the deadline', async () => {
     await expect(check({ unconfiguredStarts: 1e6, timeoutMs: '30' })).rejects.toThrow(
