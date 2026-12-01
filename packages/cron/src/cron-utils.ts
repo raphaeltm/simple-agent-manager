@@ -140,13 +140,26 @@ function parseCron(expression: string): ParsedCron {
     );
   }
 
-  return {
+  const parsed = {
     minute: parseField(valueAt(parts, 0, 'minute field'), 'minute'),
     hour: parseField(valueAt(parts, 1, 'hour field'), 'hour'),
     dayOfMonth: parseField(valueAt(parts, 2, 'dayOfMonth field'), 'dayOfMonth'),
     month: parseField(valueAt(parts, 3, 'month field'), 'month'),
     dayOfWeek: parseField(valueAt(parts, 4, 'dayOfWeek field'), 'dayOfWeek'),
   };
+
+  // February can have 29 days. With a restricted weekday, cron's OR semantics
+  // still allow a fire even when none of the requested month days exist.
+  const monthLengths = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (
+    parsed.dayOfWeek.values.length === 7 &&
+    !parsed.month.values.some(month =>
+      parsed.dayOfMonth.values.some(day => day <= valueAt(monthLengths, month - 1, 'month length'))
+    )
+  ) {
+    throw new Error('Impossible cron schedule: no requested day exists in the requested months');
+  }
+  return parsed;
 }
 
 /**
@@ -215,18 +228,8 @@ function getMinGap(values: number[], wrap: number): number {
  */
 function getDatePartsInTimezone(
   date: Date,
-  timezone: string
+  formatter: Intl.DateTimeFormat
 ): { year: number; month: number; day: number; hour: number; minute: number; weekday: number } {
-  const formatter = new Intl.DateTimeFormat('en-US', {
-    timeZone: timezone,
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-    weekday: 'short',
-    hour12: false,
-  });
   const parts = formatter.formatToParts(date);
   const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
 
@@ -247,6 +250,18 @@ function getDatePartsInTimezone(
   };
 }
 
+type DateParts = ReturnType<typeof getDatePartsInTimezone>;
+
+function localTimestamp(parts: DateParts): number {
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
+}
+
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+// Separate from the calendar horizon: a bad jump must never consume a million
+// Intl calls. The default covers two years of daily jumps plus transition scans.
+export const DEFAULT_CRON_MAX_SEARCH_STEPS = 4096;
+
 /** Find the next value >= target in sorted values, or the first value (wrapping). */
 function nextValue(values: number[], target: number): { value: number; wrapped: boolean } {
   for (const v of values) {
@@ -263,28 +278,53 @@ function nextValue(values: number[], target: number): { value: number; wrapped: 
  * @param timezone - IANA timezone string (e.g., "America/New_York")
  * @param after - Start searching after this date (default: now)
  */
-export function cronToNextFire(expression: string, timezone: string, after?: Date): string {
+export function cronToNextFire(
+  expression: string,
+  timezone: string,
+  after?: Date,
+  options: { maxSearchSteps?: number } = {}
+): string {
   const parsed = parseCron(expression);
+  const maxSteps = options.maxSearchSteps ?? DEFAULT_CRON_MAX_SEARCH_STEPS;
+  if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) {
+    throw new Error('maxSearchSteps must be a positive safe integer');
+  }
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    year: 'numeric', month: 'numeric', day: 'numeric',
+    hour: 'numeric', minute: 'numeric', weekday: 'short', hour12: false,
+  });
   // Start 1 minute after `after` to avoid matching the current minute
   const start = after ?? new Date();
-  let candidate = new Date(start.getTime() + 60_000);
+  if (!Number.isFinite(start.getTime())) throw new Error('Invalid cron search start date');
+  let candidate = new Date(start.getTime() + MINUTE_MS);
   // Zero out seconds/ms
   candidate.setUTCSeconds(0, 0);
 
-  // Safety limit to prevent infinite loops (scan up to ~2 years of minutes)
-  const maxIterations = 525600 * 2;
+  const end = new Date(start);
+  end.setUTCFullYear(end.getUTCFullYear() + 2);
 
-  for (let i = 0; i < maxIterations; i++) {
-    const p = getDatePartsInTimezone(candidate, timezone);
+  // A step pays for at most six formatToParts calls (match, transition check,
+  // and a conversion's four probes), independent of how far a jump travels.
+  const buildDate = (year: number, month: number, day: number, hour: number, minute: number) => {
+    const next = buildDateInTimezone(year, month, day, hour, minute, formatter);
+    return new Date(Math.max(candidate.getTime() + MINUTE_MS, next.getTime()));
+  };
+  let transitionCheckUntil = 0;
+  let transitionAhead = false;
+
+  for (let i = 0; i < maxSteps; i++) {
+    if (candidate > end) throw new Error('Could not find next fire time within 2 years');
+    const p = getDatePartsInTimezone(candidate, formatter);
 
     // Check month
     if (!parsed.month.values.includes(p.month)) {
       // Advance to next valid month
       const nm = nextValue(parsed.month.values, p.month + 1);
       if (nm.wrapped) {
-        candidate = buildDateInTimezone(p.year + 1, nm.value, 1, 0, 0, timezone);
+        candidate = buildDate(p.year + 1, nm.value, 1, 0, 0);
       } else {
-        candidate = buildDateInTimezone(p.year, nm.value, 1, 0, 0, timezone);
+        candidate = buildDate(p.year, nm.value, 1, 0, 0);
       }
       continue;
     }
@@ -309,7 +349,25 @@ export function cronToNextFire(expression: string, timezone: string, after?: Dat
 
     if (!dayMatch) {
       // Advance to next day
-      candidate = buildDateInTimezone(p.year, p.month, p.day + 1, 0, 0, timezone);
+      candidate = buildDate(p.year, p.month, p.day + 1, 0, 0);
+      continue;
+    }
+
+    // Local hour/minute jumps can skip the second occurrence of a folded hour
+    // or cycle on a nonexistent spring time. Traverse UTC minutes whenever the
+    // next day has a different offset; calendar exclusions can still jump.
+    if (candidate.getTime() >= transitionCheckUntil) {
+      const tomorrow = new Date(candidate.getTime() + DAY_MS);
+      const tomorrowParts = getDatePartsInTimezone(tomorrow, formatter);
+      transitionAhead = localTimestamp(tomorrowParts) - tomorrow.getTime() !==
+        localTimestamp(p) - candidate.getTime();
+      // Cache only positive checks: a later hour jump can extend beyond the
+      // previously checked window even before the candidate reaches its end.
+      transitionCheckUntil = transitionAhead ? tomorrow.getTime() : 0;
+    }
+    if (transitionAhead &&
+      (!parsed.hour.values.includes(p.hour) || !parsed.minute.values.includes(p.minute))) {
+      candidate = new Date(candidate.getTime() + MINUTE_MS);
       continue;
     }
 
@@ -318,16 +376,15 @@ export function cronToNextFire(expression: string, timezone: string, after?: Dat
       const nh = nextValue(parsed.hour.values, p.hour + 1);
       const firstMinute = valueAt(parsed.minute.values, 0, 'minute field values');
       if (nh.wrapped) {
-        candidate = buildDateInTimezone(
+        candidate = buildDate(
           p.year,
           p.month,
           p.day + 1,
           nh.value,
-          firstMinute,
-          timezone
+          firstMinute
         );
       } else {
-        candidate = buildDateInTimezone(p.year, p.month, p.day, nh.value, firstMinute, timezone);
+        candidate = buildDate(p.year, p.month, p.day, nh.value, firstMinute);
       }
       continue;
     }
@@ -339,12 +396,12 @@ export function cronToNextFire(expression: string, timezone: string, after?: Dat
         // Advance to next valid hour
         const nh = nextValue(parsed.hour.values, p.hour + 1);
         if (nh.wrapped) {
-          candidate = buildDateInTimezone(p.year, p.month, p.day + 1, nh.value, nm.value, timezone);
+          candidate = buildDate(p.year, p.month, p.day + 1, nh.value, nm.value);
         } else {
-          candidate = buildDateInTimezone(p.year, p.month, p.day, nh.value, nm.value, timezone);
+          candidate = buildDate(p.year, p.month, p.day, nh.value, nm.value);
         }
       } else {
-        candidate = buildDateInTimezone(p.year, p.month, p.day, p.hour, nm.value, timezone);
+        candidate = buildDate(p.year, p.month, p.day, p.hour, nm.value);
       }
       continue;
     }
@@ -353,7 +410,7 @@ export function cronToNextFire(expression: string, timezone: string, after?: Dat
     return candidate.toISOString();
   }
 
-  throw new Error('Could not find next fire time within 2 years');
+  throw new Error(`Cron search exceeded work limit of ${maxSteps} steps`);
 }
 
 /**
@@ -366,38 +423,21 @@ function buildDateInTimezone(
   day: number,
   hour: number,
   minute: number,
-  timezone: string
+  formatter: Intl.DateTimeFormat
 ): Date {
-  // Handle day overflow by using a temporary date
-  const tempDate = new Date(Date.UTC(year, month - 1, day, hour, minute, 0, 0));
-  const tempYear = tempDate.getUTCFullYear();
-  const tempMonth = tempDate.getUTCMonth() + 1;
-  const tempDay = tempDate.getUTCDate();
-  const tempHour = tempDate.getUTCHours();
-  const tempMinute = tempDate.getUTCMinutes();
-
-  // Create a date string in ISO format and use the timezone to find the offset
-  const isoStr = `${tempYear}-${String(tempMonth).padStart(2, '0')}-${String(tempDay).padStart(2, '0')}T${String(tempHour).padStart(2, '0')}:${String(tempMinute).padStart(2, '0')}:00`;
-
-  // Estimate: create as UTC, then adjust based on timezone offset
-  const utcEstimate = new Date(isoStr + 'Z');
-  const parts = getDatePartsInTimezone(utcEstimate, timezone);
-
-  // Calculate the difference between what we want and what we got
-  const wantMinutes = tempHour * 60 + tempMinute;
-  const gotMinutes = parts.hour * 60 + parts.minute;
-  let diffMinutes = wantMinutes - gotMinutes;
-
-  // Handle day boundary
-  if (parts.day !== tempDay) {
-    if (parts.day < tempDay || parts.month < tempMonth) {
-      diffMinutes += 24 * 60;
-    } else {
-      diffMinutes -= 24 * 60;
-    }
-  }
-
-  return new Date(utcEstimate.getTime() + diffMinutes * 60_000);
+  // Full timestamps handle month/year rollover and day overflow. Probe offsets
+  // on both sides so a midnight transition cannot send a calendar jump backwards.
+  const wanted = Date.UTC(year, month - 1, day, hour, minute);
+  const candidates = [-DAY_MS, 0, DAY_MS].map(delta => {
+    const probe = new Date(wanted + delta);
+    const offset = localTimestamp(getDatePartsInTimezone(probe, formatter)) - probe.getTime();
+    return wanted - offset;
+  });
+  // Prefer the earlier instant in a fold; in a gap choose the instant after it.
+  const earliest = new Date(Math.min(...candidates));
+  return localTimestamp(getDatePartsInTimezone(earliest, formatter)) === wanted
+    ? earliest
+    : new Date(Math.max(...candidates));
 }
 
 // =============================================================================
