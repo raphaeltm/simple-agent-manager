@@ -24,10 +24,11 @@ export async function withAuthReadDeadline<T>(
   const retryAttempts = new Promise<number>((resolve) => {
     finishLimits = resolve;
   });
+  const lookupBudget = { used: 0 };
   const firstController = new AbortController();
   const operation = async (readEnv: Env, signal: AbortSignal) => {
     const auth = await createAuth(readEnv, {
-      sessionReadRecovery: { attempts: () => retryAttempts, signal },
+      sessionReadRecovery: { attempts: () => retryAttempts, signal, lookupBudget },
     });
     return read(auth);
   };

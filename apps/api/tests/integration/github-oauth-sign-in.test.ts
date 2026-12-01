@@ -326,23 +326,31 @@ describe('GitHub sign-in through better-auth (vertical slice)', () => {
     expect(calls()).toBe(1);
   });
 
-  it('returns 401 for a missing or expired identity without retrying', async () => {
-    expect((await app.request(`${API_ORIGIN}/session-probe`, {}, env)).status).toBe(401);
-    await signInWithGitHub();
-    sqlite.prepare('UPDATE sessions SET expires_at = 0').run();
-    const calls = failSessionQueries(0);
-    expect(
-      (
-        await app.request(
-          `${API_ORIGIN}/session-probe`,
-          { headers: { cookie: sessionCookie() } },
-          env
+  it.each([1, 2, 3])(
+    'returns 401 for missing/expired identity with a %i-lookup budget',
+    async (attempts) => {
+      sqlite
+        .prepare(
+          "INSERT INTO platform_settings (key,value,updated_at) VALUES ('performance.authReadAttempts',?,'now')"
         )
-      ).status
-    ).toBe(401);
-    // BetterAuth re-reads the expired row once during its normal deletion path.
-    expect(calls()).toBe(2);
-  });
+        .run(String(attempts));
+      expect((await app.request(`${API_ORIGIN}/session-probe`, {}, env)).status).toBe(401);
+      await signInWithGitHub();
+      sqlite.prepare('UPDATE sessions SET expires_at = 0').run();
+      const calls = failSessionQueries(0);
+      expect(
+        (
+          await app.request(
+            `${API_ORIGIN}/session-probe`,
+            { headers: { cookie: sessionCookie() } },
+            env
+          )
+        ).status
+      ).toBe(401);
+      // BetterAuth re-reads the expired row once during its normal deletion path.
+      expect(calls()).toBe(2);
+    }
+  );
 
   it('does not retry transient session refresh writes', async () => {
     await signInWithGitHub();

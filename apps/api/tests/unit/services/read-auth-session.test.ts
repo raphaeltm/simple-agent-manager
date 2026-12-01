@@ -100,6 +100,7 @@ describe('bounded session reads', () => {
               Response.json(
                 await adapter.findOne({
                   model: 'session',
+                  join: { user: true },
                   where: [{ field: 'token', value: 'test-token' }],
                 })
               ),
@@ -155,9 +156,7 @@ describe('bounded session reads', () => {
       .fn<DBAdapter['findOne']>()
       .mockRejectedValueOnce(new Error('D1_ERROR: Network connection lost.'))
       .mockResolvedValue({ user: { id: 'expired-attempt' } });
-    const nextLookup = vi
-      .fn<DBAdapter['findOne']>()
-      .mockResolvedValue({ user: { id: 'current' } });
+    const nextLookup = vi.fn<DBAdapter['findOne']>().mockResolvedValue({ user: { id: 'current' } });
     let instance = 0;
     mocks.createAuth.mockImplementation(
       async (_readEnv: Env, options: { sessionReadRecovery: SessionReadRecovery }) => {
@@ -171,6 +170,7 @@ describe('bounded session reads', () => {
             Response.json(
               await adapter.findOne({
                 model: 'session',
+                join: { user: true },
                 where: [{ field: 'token', value: 'test-token' }],
               })
             ),
@@ -188,6 +188,60 @@ describe('bounded session reads', () => {
     expect(await (await result).json()).toEqual({ user: { id: 'current' } });
     expect(nextLookup).toHaveBeenCalledOnce();
   });
+
+  it.each(['success', 'persistent transient failure', 'stalled'] as const)(
+    'shares three lookup attempts across transient and timeout recovery: %s',
+    async (outcome) => {
+      mocks.settings.mockResolvedValue([{ value: 100 }, { value: 3 }]);
+      const lookup = vi
+        .fn<DBAdapter['findOne']>()
+        .mockRejectedValueOnce(new Error('D1_ERROR: Network connection lost.'))
+        .mockImplementationOnce(() => new Promise(() => undefined));
+      if (outcome === 'success') {
+        lookup.mockResolvedValue({ user: { id: 'third-lookup' } });
+      } else if (outcome === 'persistent transient failure') {
+        lookup.mockRejectedValue(new Error('D1_ERROR: Network connection lost.'));
+      } else {
+        lookup.mockImplementation(() => new Promise(() => undefined));
+      }
+      mocks.createAuth.mockImplementation(
+        async (_readEnv: Env, options: { sessionReadRecovery: SessionReadRecovery }) => {
+          // Each outer attempt gets its own wrapper but must reserve from one request budget.
+          const adapter = withSessionLookupRecovery(
+            { findOne: lookup } as DBAdapter,
+            options.sessionReadRecovery
+          );
+          return {
+            handler: async () =>
+              Response.json(
+                await adapter.findOne({
+                  model: 'session',
+                  join: { user: true },
+                  where: [{ field: 'token', value: 'test-token' }],
+                })
+              ),
+          };
+        }
+      );
+
+      const result = readAuthSession(env, request());
+      await vi.advanceTimersByTimeAsync(0);
+      // The first instance consumed one transient failure and started one stalled read.
+      expect(lookup).toHaveBeenCalledTimes(2);
+      expect(mocks.createAuth).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(301);
+      const response = await result;
+
+      expect(lookup).toHaveBeenCalledTimes(3);
+      expect(mocks.createAuth.mock.calls.length).toBeGreaterThanOrEqual(2);
+      if (outcome === 'success') {
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ user: { id: 'third-lookup' } });
+      } else {
+        expect(response.status).toBeGreaterThanOrEqual(500);
+      }
+    }
+  );
 });
 
 it.each([
