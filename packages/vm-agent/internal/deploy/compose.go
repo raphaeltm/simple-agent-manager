@@ -55,14 +55,13 @@ var ErrComposeProjectHasContainers = errors.New("deployment compose project stil
 
 // CheckComposeProjectAbsent queries Docker's inventory independently of engine
 // memory and current-release state, both of which may be absent after a restart
-// or a failed first apply. Inspection failures are never absence proof.
-func CheckComposeProjectAbsent(ctx context.Context, composeCmd, projectName string) error {
-	parts := strings.Fields(composeCmd)
-	binary := "docker"
-	if len(parts) > 0 {
-		binary = parts[0]
+// or a failed first apply. dockerCmd is the Docker CLI executable, independently
+// of a Compose command or wrapper. Inspection failures are never absence proof.
+func CheckComposeProjectAbsent(ctx context.Context, dockerCmd, projectName string) error {
+	if dockerCmd == "" {
+		dockerCmd = "docker"
 	}
-	containers, err := exec.CommandContext(ctx, binary, "ps", "-aq", "--filter", "label=com.docker.compose.project="+projectName).Output()
+	containers, err := exec.CommandContext(ctx, dockerCmd, "ps", "-aq", "--filter", "label=com.docker.compose.project="+projectName).Output()
 	if err != nil {
 		return fmt.Errorf("inspect deployment compose project: %w", err)
 	}

@@ -542,6 +542,7 @@ func newDeploymentHeartbeatHarness(t *testing.T, configureResponse func(*heartbe
 		ControlPlaneURL:    cfg.ControlPlaneURL,
 		CallbackToken:      cfg.CallbackToken,
 		ComposeCmd:         composeScript,
+		DockerCmd:          composeScript,
 		ComposeProjectName: "sam-env-env-a",
 		CaddyfilePath:      filepath.Join(activeDir, "Caddyfile"),
 		CaddyReloadCmd:     reloadScript + " " + reloadLog,

@@ -28,7 +28,7 @@ func (s *Server) handleTeardownDeploymentEnvironment(w http.ResponseWriter, r *h
 
 	// Use the canonical disk-backed engine even when the process lost its map.
 	// Its lifecycle mutex covers payload fetching, apply and full mount cleanup.
-	engine := s.ensureDeployEngine(environmentID)
+	engine := s.ensureDeployEngineForTeardown(environmentID)
 	if engine == nil {
 		writeError(w, http.StatusInternalServerError, "could not recover deployment environment state")
 		return

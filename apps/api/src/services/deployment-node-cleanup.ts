@@ -19,6 +19,8 @@ const CLEANUP_BLOCKED_REASON_MAX_LENGTH = 500;
 export interface DeploymentNodeCleanupResult {
   nodeDeleted: boolean;
   warnings: string[];
+  /** Exact server covered by the retirement proof, when absence was explicitly required. */
+  providerInstanceId?: string | null;
 }
 
 /**
@@ -30,7 +32,7 @@ export async function cleanupDeploymentNode(
   env: Env,
   nodeId: string,
   userId: string,
-  options: { retryAfterMs: number; requestTimeoutMs: number }
+  options: { retryAfterMs: number; requestTimeoutMs: number; requireProviderAbsence?: boolean }
 ): Promise<DeploymentNodeCleanupResult> {
   const now = new Date().toISOString();
   const claim = await env.DATABASE.prepare(
@@ -44,7 +46,11 @@ export async function cleanupDeploymentNode(
        )
      RETURNING status, runtime_termination_confirmed_at AS runtimeTerminationConfirmedAt,
                provider_instance_id AS providerInstanceId,
-               runtime_incarnation_id AS runtimeIncarnationId, backend_dns_record_id AS backendDnsRecordId`
+               runtime_incarnation_id AS runtimeIncarnationId, backend_dns_record_id AS backendDnsRecordId,
+               EXISTS (SELECT 1 FROM deployment_volumes dv
+                 INNER JOIN deployment_environments de ON de.id = dv.environment_id
+                 WHERE de.node_id = nodes.id AND dv.attached_server_id = nodes.provider_instance_id
+               ) AS hasAttachedVolumes`
   )
     .bind(now, nodeId, userId)
     .first<{
@@ -53,8 +59,12 @@ export async function cleanupDeploymentNode(
       providerInstanceId: string | null;
       runtimeIncarnationId: string | null;
       backendDnsRecordId: string | null;
+      hasAttachedVolumes: number;
     }>();
   if (!claim) return { nodeDeleted: false, warnings: [] };
+  // The attachment itself retains this safety requirement across API retries and
+  // the cleanup sweep. Capture it atomically with the exact node incarnation.
+  const requireProviderAbsence = options.requireProviderAbsence || claim.hasAttachedVolumes === 1;
 
   // The blocked clock survives retries, so the stranded-node sweep's alert deadline and the
   // recorded reason are not erased by the next attempt; `retireDeletedDeploymentNodeRecord`
@@ -63,11 +73,12 @@ export async function cleanupDeploymentNode(
     const signal = AbortSignal.timeout(options.requestTimeoutMs);
     const deadline = Date.now() + options.requestTimeoutMs;
     const proof =
-      claim.status === 'deleted'
+      claim.status === 'deleted' && !requireProviderAbsence
         ? claim
         : await deleteNodeResourcesStrict(nodeId, userId, env, {
             expectedRuntime: { userId, runtime: 'vm', ...claim },
             cleanupDns: false,
+            requireProviderAbsence,
             providerRequestContext: { signal },
             requestDeadlineMs: deadline,
           });
@@ -98,7 +109,11 @@ export async function cleanupDeploymentNode(
       decision: 'destroyed',
       reason: 'strict_termination_proof',
     });
-    return { nodeDeleted: true, warnings: [] };
+    return {
+      nodeDeleted: true,
+      warnings: [],
+      ...(requireProviderAbsence ? { providerInstanceId: proof.providerInstanceId } : {}),
+    };
   } catch (error) {
     const cause = error instanceof Error ? error.message : String(error);
     const message = `${DEPLOYMENT_STOP_ERROR_PREFIX} during managed node teardown: ${cause}`;

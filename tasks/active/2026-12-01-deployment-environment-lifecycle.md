@@ -40,3 +40,14 @@ The agent now recovers the canonical disk-backed engine before teardown. Its mut
 PR: https://github.com/raphaeltm/simple-agent-manager/pull/3037. Task-only direct main push was rejected by GH013; tracking ships through this PR. Existing SAM-isolated output workspace reused.
 
 Ready for review 2026-12-01 10:12 UTC. CodeRabbit label request fired trusted workflow 46624320967, but configured PAT returned HTTP401; bot reports Review skipped/Bot user. No duplicate trigger or waiver requested. Sonar duplication finding in extracted engine fetch methods addressed with one shared authenticated HTTP helper; focused fetch/routes/teardown race tests pass. Staging2 slot reserved for10:53:44 UTC. No test resources created.
+
+## GitHub review follow-up
+
+All four Codex findings were implemented and independently re-reviewed PASS:
+
+- Old-agent payload delivery race: attached-volume Pause uses strict managed VM deletion and confirms absence through the exact provider credential before retiring volume attachments when the reported agent does not match the deployed required version. Provider-pending/unknown results preserve attachments for retry; active siblings refuse deletion. Existing deleted-node proof is revalidated. The atomic cleanup claim carries attached-server evidence into scheduled retry owners. Current agents retain live teardown and detach.
+- Compose wrappers: Docker inventory uses its own Docker CLI executable, independent of `docker-compose` or `sudo docker compose`.
+- Partial release writes: remove only a freshly owned incomplete directory before the mount phase; existing or corrupted release inventory remains fail-closed.
+- Restart recovery timeout: recover the canonical engine without discovery reconciliation before request-bounded teardown.
+
+Real SQL delayed-delete, unknown version, deleted proof, active-sibling and scheduled-retry controls pass. Removing only provider absence makes three tests fail; removing only attachment inheritance makes two scheduled retry cases fail. Go partial-write, wrapper and bounded-recovery tests were also proved discriminating. Full Go server/deploy race rerun passes (140.379s/3.142s). Final API targeted rerun: 219 tests in eight files pass, including deletion and cleanup controls. Final lint/typecheck/build rerun is in progress. Lifecycle source was split into the existing stop module to keep both source files below 500 lines. Sonar duplication from the earlier method extraction was removed with shared HTTP fetching; latest analyzed head passed the quality gate.

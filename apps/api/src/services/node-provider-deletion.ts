@@ -300,7 +300,8 @@ export async function sendProviderDeletion(
   provider: Provider,
   mode: ProviderDeletionMode,
   sendGraceMs: number,
-  context?: ProviderRequestContext
+  context?: ProviderRequestContext,
+  requireProviderAbsence = false
 ): Promise<ProviderDeletionOutcome> {
   const instanceId = node.providerInstanceId;
   if (!instanceId) {
@@ -318,5 +319,10 @@ export async function sendProviderDeletion(
   }
   if (context) await provider.deleteVM(instanceId, context);
   else await provider.deleteVM(instanceId);
+  // Some providers acknowledge DELETE before the VM has stopped. A legacy
+  // deployment agent can still apply a delayed payload until the VM is absent.
+  if (requireProviderAbsence && (await provider.getVM(instanceId, context)) !== null) {
+    throw new Error(`Provider deletion of node ${node.id} is still in progress; retry shortly`);
+  }
   return 'deleted';
 }

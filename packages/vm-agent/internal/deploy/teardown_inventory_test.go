@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -37,7 +38,7 @@ func assertTeardownWithholdsUnmount(t *testing.T, current bool) {
 		t.Fatal(err)
 	}
 	mounts := &recordingVolumeMounter{}
-	engine := NewEngine(disk, nil, EngineConfig{EnvironmentID: "env-a", ComposeCmd: script, VolumeMounter: mounts})
+	engine := NewEngine(disk, nil, EngineConfig{EnvironmentID: "env-a", ComposeCmd: script, DockerCmd: script, VolumeMounter: mounts})
 	err := engine.Teardown(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "still has containers") {
 		t.Fatalf("expected refusal, got %v", err)
@@ -64,7 +65,7 @@ func TestTeardownRetriesFailedInitialMountCleanup(t *testing.T) {
 	script := filepath.Join(dir, "docker")
 	mustWriteTestFile(t, script, "#!/bin/sh\nexit 0\n", 0755)
 	mounts := &recordingVolumeMounter{}
-	engine := NewEngine(disk, nil, EngineConfig{EnvironmentID: "env-a", ComposeCmd: script, VolumeMounter: mounts, CaddyfilePath: filepath.Join(dir, "Caddyfile"), CaddyReloadCmd: script})
+	engine := NewEngine(disk, nil, EngineConfig{EnvironmentID: "env-a", ComposeCmd: script, DockerCmd: script, VolumeMounter: mounts, CaddyfilePath: filepath.Join(dir, "Caddyfile"), CaddyReloadCmd: script})
 	if err := engine.Teardown(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func assertTeardownSerializesWithPayloadFetch(t *testing.T, routes bool) {
 	disk := newTestDiskState(t, dir)
 	script := filepath.Join(dir, "docker")
 	mustWriteTestFile(t, script, "#!/bin/sh\nexit 0\n", 0755)
-	engine := NewEngine(disk, nil, EngineConfig{EnvironmentID: "env-a", NodeID: "node", ControlPlaneURL: ts.URL, CallbackToken: "callback", ComposeCmd: script, CaddyfilePath: filepath.Join(dir, "Caddyfile"), CaddyReloadCmd: script})
+	engine := NewEngine(disk, nil, EngineConfig{EnvironmentID: "env-a", NodeID: "node", ControlPlaneURL: ts.URL, CallbackToken: "callback", ComposeCmd: script, DockerCmd: script, CaddyfilePath: filepath.Join(dir, "Caddyfile"), CaddyReloadCmd: script})
 	applyDone := make(chan error, 1)
 	go func() {
 		if routes {
@@ -153,7 +154,7 @@ func TestTeardownMountFailureRemainsRetryable(t *testing.T) {
 	script := filepath.Join(dir, "docker")
 	mustWriteTestFile(t, script, "#!/bin/sh\nexit 0\n", 0755)
 	mounts := &retryMountMounter{fail: true}
-	engine := NewEngine(disk, nil, EngineConfig{EnvironmentID: "env-a", ComposeCmd: script, VolumeMounter: mounts, CaddyfilePath: filepath.Join(dir, "Caddyfile"), CaddyReloadCmd: script})
+	engine := NewEngine(disk, nil, EngineConfig{EnvironmentID: "env-a", ComposeCmd: script, DockerCmd: script, VolumeMounter: mounts, CaddyfilePath: filepath.Join(dir, "Caddyfile"), CaddyReloadCmd: script})
 	if err := engine.Teardown(t.Context()); err == nil || !strings.Contains(err.Error(), "filesystem busy") {
 		t.Fatalf("acknowledged failed unmount: %v", err)
 	}
@@ -185,7 +186,7 @@ func TestTeardownRetriesCaddyReloadAfterSnippetRemoval(t *testing.T) {
 	marker := filepath.Join(dir, "reload-failed-once")
 	mustWriteTestFile(t, reload, "#!/bin/sh\nif [ ! -f \"$CADDY_RELOAD_MARKER\" ]; then touch \"$CADDY_RELOAD_MARKER\"; exit 1; fi\necho retried >> \"$CADDY_RELOAD_MARKER\"\n", 0755)
 	t.Setenv("CADDY_RELOAD_MARKER", marker)
-	engine := NewEngine(disk, nil, EngineConfig{EnvironmentID: "env-a", ComposeCmd: script, VolumeMounter: &recordingVolumeMounter{}, CaddyfilePath: caddyfile, CaddyReloadCmd: reload})
+	engine := NewEngine(disk, nil, EngineConfig{EnvironmentID: "env-a", ComposeCmd: script, DockerCmd: script, VolumeMounter: &recordingVolumeMounter{}, CaddyfilePath: caddyfile, CaddyReloadCmd: reload})
 	if err := engine.Teardown(t.Context()); err == nil {
 		t.Fatal("expected first reload failure")
 	}
@@ -198,5 +199,93 @@ func TestTeardownRetriesCaddyReloadAfterSnippetRemoval(t *testing.T) {
 	data, err := os.ReadFile(marker)
 	if err != nil || !strings.Contains(string(data), "retried") {
 		t.Fatalf("reload was not retried: %s %v", data, err)
+	}
+}
+
+func TestTeardownAfterPartialReleaseWrite(t *testing.T) {
+	dir := t.TempDir()
+	disk := newTestDiskState(t, dir)
+	originalWrite := disk.writeReleaseFile
+	// Fail the actual compose rename after WriteRelease created its directory.
+	disk.writeReleaseFile = func(path, content string, mode os.FileMode) error {
+		if err := os.Mkdir(path, 0755); err != nil {
+			return err
+		}
+		return originalWrite(path, content, mode)
+	}
+	if err := disk.WriteRelease(&ReleaseState{Seq: 1}, "services: {}", ""); err == nil || !strings.Contains(err.Error(), "write compose file") {
+		t.Fatalf("expected real compose write failure, got %v", err)
+	}
+	disk.writeReleaseFile = originalWrite
+	// A later release must not make the abandoned, never-mountable write fatal.
+	state := &ReleaseState{Seq: 2, EnvironmentID: "env-a", VolumeMountRoots: []string{"/mnt/sam-env-env-a/volumes/data"}}
+	if err := disk.WriteRelease(state, "services: {}", ""); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "docker")
+	mustWriteTestFile(t, script, "#!/bin/sh\nexit 0\n", 0755)
+	mounts := &recordingVolumeMounter{}
+	engine := NewEngine(disk, nil, EngineConfig{EnvironmentID: "env-a", ComposeCmd: script, DockerCmd: script, VolumeMounter: mounts, CaddyfilePath: filepath.Join(dir, "Caddyfile"), CaddyReloadCmd: script})
+	if err := engine.Teardown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(mounts.teardownRoots) != 1 {
+		t.Fatalf("later release mount cleanup missing: %v", mounts.teardownRoots)
+	}
+}
+
+func TestTeardownRefusesCorruptedPreviouslyMountableRelease(t *testing.T) {
+	dir := t.TempDir()
+	disk := newTestDiskState(t, dir)
+	writeTeardownRelease(t, disk)
+	// Missing inventory after a successful write is corruption, not proof that
+	// this release never reached mounting. Preserve it and fail closed.
+	if err := os.Remove(filepath.Join(disk.releaseDir(1), "metadata.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(disk.ComposeFilePath(1)); err != nil {
+		t.Fatal(err)
+	}
+	// A failed rewrite cannot remove a directory from a previous mountable write.
+	originalWrite := disk.writeReleaseFile
+	disk.writeReleaseFile = func(path, content string, mode os.FileMode) error {
+		if err := os.Mkdir(path, 0755); err != nil {
+			return err
+		}
+		return originalWrite(path, content, mode)
+	}
+	if err := disk.WriteRelease(&ReleaseState{Seq: 1}, "services: {}", ""); err == nil {
+		t.Fatal("expected failed rewrite")
+	}
+	disk.writeReleaseFile = originalWrite
+	if _, err := os.Stat(disk.CaddyfilePath(1)); err != nil {
+		t.Fatalf("discarded earlier release: %v", err)
+	}
+	mounts := &recordingVolumeMounter{}
+	engine := NewEngine(disk, nil, EngineConfig{EnvironmentID: "env-a", VolumeMounter: mounts})
+	if err := engine.Teardown(t.Context()); err == nil {
+		t.Fatal("acknowledged unknown mount inventory")
+	}
+	if len(mounts.teardownRoots) != 0 {
+		t.Fatal("unmounted without complete inventory")
+	}
+	if seq, _ := disk.CurrentSeq(); seq != 1 {
+		t.Fatal("discarded current corrupted release")
+	}
+}
+
+func TestTeardownInventoryUsesDockerInsteadOfComposeWrapper(t *testing.T) {
+	for _, composeCmd := range []string{"docker-compose", "sudo docker compose"} {
+		t.Run(composeCmd, func(t *testing.T) {
+			dir := t.TempDir()
+			disk := newTestDiskState(t, dir)
+			script := filepath.Join(dir, "docker")
+			mustWriteTestFile(t, script, "#!/bin/sh\nif [ \"$1\" != ps ]; then exit 2; fi\necho surviving-database\n", 0755)
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			engine := NewEngine(disk, nil, EngineConfig{EnvironmentID: "env-a", ComposeCmd: composeCmd})
+			if err := engine.Teardown(t.Context()); !errors.Is(err, ErrComposeProjectHasContainers) {
+				t.Fatalf("did not query Docker independently of %q: %v", composeCmd, err)
+			}
+		})
 	}
 }

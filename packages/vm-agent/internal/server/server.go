@@ -702,6 +702,16 @@ func (s *Server) deploymentEnginesSnapshot() map[string]*deploy.Engine {
 }
 
 func (s *Server) ensureDeployEngine(environmentID string) *deploy.Engine {
+	return s.getOrCreateDeployEngine(environmentID, true)
+}
+
+// Teardown needs canonical lifecycle locking but must not run discovery network
+// reconciliation before its request-owned teardown budget starts.
+func (s *Server) ensureDeployEngineForTeardown(environmentID string) *deploy.Engine {
+	return s.getOrCreateDeployEngine(environmentID, false)
+}
+
+func (s *Server) getOrCreateDeployEngine(environmentID string, reconcile bool) *deploy.Engine {
 	environmentID = strings.TrimSpace(environmentID)
 	if environmentID == "" {
 		return nil
@@ -743,11 +753,13 @@ func (s *Server) ensureDeployEngine(environmentID string) *deploy.Engine {
 		AppIngressLoopbackPort:      s.config.AppIngressLoopbackPort(),
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	if err := engine.ReconcileOnStart(ctx); err != nil {
-		slog.Error("deploy: reconcile environment on discovery failed", "environmentId", environmentID, "error", err)
+	if reconcile {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		if err := engine.ReconcileOnStart(ctx); err != nil {
+			slog.Error("deploy: reconcile environment on discovery failed", "environmentId", environmentID, "error", err)
+		}
+		cancel()
 	}
-	cancel()
 
 	s.deployMu.Lock()
 	defer s.deployMu.Unlock()

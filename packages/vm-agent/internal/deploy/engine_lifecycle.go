@@ -39,7 +39,7 @@ func (e *Engine) Teardown(ctx context.Context) error {
 
 	// Even a failed first apply may have started containers before current was
 	// persisted. Never unmount disks or acknowledge teardown while those remain.
-	if err := CheckComposeProjectAbsent(ctx, e.cfg.ComposeCmd, e.cfg.ComposeProjectName); err != nil {
+	if err := CheckComposeProjectAbsent(ctx, e.cfg.DockerCmd, e.cfg.ComposeProjectName); err != nil {
 		return fmt.Errorf("verify deployment teardown: %w", err)
 	}
 

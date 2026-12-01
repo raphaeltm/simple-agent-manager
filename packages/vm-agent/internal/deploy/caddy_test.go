@@ -321,6 +321,7 @@ func TestTeardownRemovesOnlyEnvironmentSnippetAndComposeProject(t *testing.T) {
 	engine := NewEngine(disk, nil, EngineConfig{
 		EnvironmentID:      "env-a",
 		ComposeCmd:         composeScript,
+		DockerCmd:          composeScript,
 		ComposeProjectName: "sam-env-env-a",
 		CaddyfilePath:      filepath.Join(activeDir, "Caddyfile"),
 		CaddyReloadCmd:     reloadScript + " " + reloadLog,

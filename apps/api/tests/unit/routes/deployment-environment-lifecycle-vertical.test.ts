@@ -94,6 +94,7 @@ async function seedNode(overrides: Partial<schema.Node> = {}) {
       vmLocation: 'fsn1',
       cloudProvider: 'hetzner',
       providerInstanceId: '123',
+      agentVersion: 'current-agent',
       runtimeIncarnationId: 'incarnation',
       createdAt: '2026-10-22T08:53:43.601Z',
       updatedAt: '2026-10-22T08:53:43.601Z',
@@ -139,6 +140,7 @@ beforeEach(() => {
   createAllSchemaTables(sqlite, schema);
   env = {
     DATABASE: createSqliteD1(sqlite),
+    VM_AGENT_REQUIRED_VERSION: 'current-agent',
     ENVIRONMENT: 'production',
     SAM_INSTALLATION_ID: '0123456789abcdef0123456789abcdef',
   } as Env;
@@ -199,6 +201,129 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
     ).toEqual({ status: 'attached', attached_server_id: '123' });
     expect(provider.detachVolume).not.toHaveBeenCalled();
     expect(provider.deleteVM).not.toHaveBeenCalled();
+  });
+
+  it.each(['previous-agent', null])(
+    'keeps volumes attached until legacy agent %s VM is confirmed absent',
+    async (agentVersion) => {
+      await seedNode({ agentVersion });
+      await seedEnvironment('error');
+      seedAttachedVolume();
+      let vmExists = true;
+      let acknowledgeDelete!: () => void;
+      let deletionStarted!: () => void;
+      const started = new Promise<void>((resolve) => {
+        deletionStarted = resolve;
+      });
+      provider.deleteVM.mockImplementationOnce(async () => {
+        deletionStarted();
+        await new Promise<void>((resolve) => {
+          acknowledgeDelete = resolve;
+        });
+      });
+      provider.getVM.mockImplementation(async () =>
+        vmExists ? { id: '123', status: 'running' } : null
+      );
+      // A pre-pause payload can still reach an old agent after its teardown
+      // acknowledgement. Model that apply while the provider DELETE is in flight.
+      const pendingPause = stop();
+      await started;
+      expect(
+        sqlite.prepare('SELECT status,attached_server_id FROM deployment_volumes').get()
+      ).toEqual({ status: 'attached', attached_server_id: '123' });
+      const delayedOldAgentApply = () => {
+        if (!vmExists) return false;
+        expect(sqlite.prepare('SELECT attached_server_id FROM deployment_volumes').get()).toEqual({
+          attached_server_id: '123',
+        });
+        return true;
+      };
+      expect(delayedOldAgentApply()).toBe(true);
+      acknowledgeDelete();
+      expect((await pendingPause).status).toBe(409);
+      expect(row().runtime_termination_confirmed_at).toBeNull();
+      expect(environment()).toMatchObject({ status: 'error', node_id: 'node' });
+      expect(provider.detachVolume).not.toHaveBeenCalled();
+      // A background retry must retain the physical-absence requirement too.
+      // Advance the clock past the real first failure's persisted retry deadline.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      onTestFinished(() => vi.useRealTimers());
+      vi.setSystemTime(new Date(String(row().cleanup_backoff_until)).getTime() + 1);
+      expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 1 });
+      expect(row().runtime_termination_confirmed_at).toBeNull();
+      expect(sqlite.prepare('SELECT attached_server_id FROM deployment_volumes').get()).toEqual({
+        attached_server_id: '123',
+      });
+      // Only the same exact provider's null lookup releases the D1 attachment.
+      vmExists = false;
+      expect((await stop()).status).toBe(200);
+      expect(provider.getVM).toHaveBeenLastCalledWith('123', expect.anything());
+      expect(delayedOldAgentApply()).toBe(false);
+      expect(
+        sqlite.prepare('SELECT status,attached_server_id FROM deployment_volumes').get()
+      ).toEqual({ status: 'available', attached_server_id: null });
+      expect(row().runtime_termination_confirmed_at).toEqual(expect.any(String));
+      expect(provider.detachVolume).not.toHaveBeenCalled();
+      expect(teardownDeploymentEnvironmentOnNode).not.toHaveBeenCalled();
+    }
+  );
+
+  it('revalidates provider absence even for a legacy deleted-node proof', async () => {
+    await seedNode({
+      agentVersion: 'previous-agent',
+      status: 'deleted',
+      runtimeTerminationConfirmedAt: '2026-11-30T00:00:00Z',
+    });
+    await seedEnvironment('error');
+    seedAttachedVolume();
+    provider.getVM.mockResolvedValueOnce({ id: '123', status: 'running' });
+    expect((await stop()).status).toBe(409);
+    expect(provider.getVM).toHaveBeenCalledWith('123', expect.anything());
+    expect(
+      sqlite.prepare('SELECT status,attached_server_id FROM deployment_volumes').get()
+    ).toEqual({ status: 'attached', attached_server_id: '123' });
+    provider.getVM.mockResolvedValueOnce(null);
+    expect((await stop()).status).toBe(200);
+    expect(
+      sqlite.prepare('SELECT status,attached_server_id FROM deployment_volumes').get()
+    ).toEqual({ status: 'available', attached_server_id: null });
+  });
+
+  it('refuses legacy-volume Pause when an active sibling prevents strict VM deletion', async () => {
+    await seedNode({ agentVersion: 'previous-agent' });
+    await seedEnvironment('error');
+    seedAttachedVolume();
+    await drizzle(env.DATABASE).insert(schema.deploymentEnvironments).values({
+      id: 'sibling',
+      projectId: 'project',
+      name: 'sibling',
+      status: 'active',
+      nodeId: 'node',
+    });
+    expect((await stop()).status).toBe(409);
+    expect(environment()).toMatchObject({ status: 'error', node_id: 'node' });
+    expect(row()).toMatchObject({ status: 'running', runtime_termination_confirmed_at: null });
+    expect(
+      sqlite.prepare('SELECT status,attached_server_id FROM deployment_volumes').get()
+    ).toEqual({ status: 'attached', attached_server_id: '123' });
+    expect(provider.deleteVM).not.toHaveBeenCalled();
+    expect(provider.detachVolume).not.toHaveBeenCalled();
+  });
+
+  it('requires provider absence when the required agent version is unknown', async () => {
+    await seedNode();
+    await seedEnvironment('error');
+    seedAttachedVolume();
+    delete env.VM_AGENT_REQUIRED_VERSION;
+    provider.getVM.mockRejectedValueOnce(new Error('provider lookup unavailable'));
+    expect((await stop()).status).toBe(409);
+    expect(row().runtime_termination_confirmed_at).toBeNull();
+    expect(provider.detachVolume).not.toHaveBeenCalled();
+    expect(sqlite.prepare('SELECT attached_server_id FROM deployment_volumes').get()).toEqual({
+      attached_server_id: '123',
+    });
+    provider.getVM.mockResolvedValueOnce(null);
+    expect((await stop()).status).toBe(200);
   });
 
   it('DELETE releases only volumes on the proven deleted server through the real deletion adapter', async () => {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,6 +56,7 @@ func TestHandleTeardownDeploymentEnvironment(t *testing.T) {
 		EnvironmentID:      "env-1",
 		NodeID:             "node-1",
 		ComposeCmd:         composeScript,
+		DockerCmd:          composeScript,
 		ComposeProjectName: "sam-env-env-1",
 		CaddyfilePath:      filepath.Join(activeDir, "Caddyfile"),
 		CaddyReloadCmd:     reloadScript,
@@ -145,6 +147,7 @@ func TestHandleTeardownDeploymentEnvironmentWithoutEngine(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			script := filepath.Join(dir, "docker")
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			logPath := filepath.Join(dir, "args")
 			if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$DOCKER_ARGS\"\nprintf '%s' \"$CONTAINERS\"\nexit \"$DOCKER_EXIT\"\n"), 0755); err != nil {
 				t.Fatal(err)
@@ -187,6 +190,7 @@ func TestMissingEngineTeardownFencesHeartbeatApply(t *testing.T) {
 	started := filepath.Join(dir, "inventory-started")
 	release := filepath.Join(dir, "release-inventory")
 	script := filepath.Join(dir, "docker")
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	body := "#!/bin/sh\ntouch \"$INVENTORY_STARTED\"\nwhile [ ! -f \"$INVENTORY_RELEASE\" ]; do sleep 0.01; done\n"
 	if err := os.WriteFile(script, []byte(body), 0755); err != nil {
 		t.Fatal(err)
@@ -239,5 +243,56 @@ func TestMissingEngineTeardownFencesHeartbeatApply(t *testing.T) {
 	}
 	if rec.Code != http.StatusOK {
 		t.Fatalf("teardown failed: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMissingEngineTeardownBoundsControlPlaneReconciliation(t *testing.T) {
+	dir := t.TempDir()
+	disk, err := deploy.NewDiskState(filepath.Join(dir, "deploy", "env-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := disk.WriteRelease(&deploy.ReleaseState{Seq: 1}, "services: {}", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := disk.SetCurrent(1); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	release := make(chan struct{})
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer controlPlane.Close()
+	defer close(release)
+	script := filepath.Join(dir, "docker")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	validator, key := newWorkspaceCreateJWTValidator(t, "node-1")
+	s := &Server{config: &config.Config{Role: config.RoleDeployment, NodeID: "node-1", DeployBaseDir: filepath.Join(dir, "deploy"), DeployComposeCmd: script, ControlPlaneURL: controlPlane.URL, DeployTeardownTimeout: 50 * time.Millisecond}, callbackToken: "callback", jwtValidator: validator, deployEngines: map[string]*deploy.Engine{}}
+	mux := http.NewServeMux()
+	s.setupRoutes(mux)
+	req := httptest.NewRequest(http.MethodPost, "/deployment/environments/env-1/teardown", nil)
+	req.Header.Set("Authorization", "Bearer "+signWorkspaceCreateNodeToken(t, key, "node-1", ""))
+	req.Header.Set("X-SAM-Node-Id", "node-1")
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { mux.ServeHTTP(rec, req); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("teardown ran discovery outside its request budget")
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected only bounded teardown fetch, got %d", calls.Load())
+	}
+	if rec.Code == http.StatusOK {
+		t.Fatal("acknowledged teardown despite deadline")
 	}
 }
