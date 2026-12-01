@@ -33,10 +33,22 @@ import { ensurePoolsWithStarterMachines } from '../helpers/capacity-pool-picks';
 import { FakeCloudflare } from '../helpers/fake-cloudflare-tunnels';
 import { seedInstallation, seedNode, seedProject, seedUser } from './helpers/seed-d1';
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-  clearCapacityCatalogCache();
+const fixtureCleanups: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  // Pending retry alarms otherwise survive into the next test's global provider fake.
+  try {
+    const results = await Promise.allSettled(fixtureCleanups.splice(0).map((cleanup) => cleanup()));
+    const failures = results.filter((result) => result.status === 'rejected');
+    if (failures.length)
+      throw new AggregateError(
+        failures.map((result) => result.reason),
+        'Fixture cleanup failed'
+      );
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    clearCapacityCatalogCache();
+  }
 });
 
 async function setup(
@@ -235,6 +247,15 @@ async function setup(
   registerWorkspaceCreateRoute(app);
   app.route('/nodes', nodesRoutes);
   const requestBackground: Promise<unknown>[] = [];
+  fixtureCleanups.push(async () => {
+    release();
+    if (!stub) return;
+    await runInDurableObject(stub, async (_instance, state) => {
+      await state.storage.deleteAlarm();
+      await Promise.all(attempts);
+      await state.storage.deleteAlarm();
+    });
+  });
   const response = await app.request(
     directNode ? 'https://api.test.example.com/nodes' : 'https://api.test.example.com/',
     {
@@ -486,6 +507,15 @@ describe('explicit unassigned workspace deletion after host owner deletion', () 
       const app = new Hono<{ Bindings: Env }>();
       app.route('/api/workspaces', crudRoutes);
       const background: Promise<unknown>[] = [];
+      fixtureCleanups.push(async () => {
+        release();
+        if (!stub) return;
+        await runInDurableObject(stub, async (_instance, state) => {
+          await state.storage.deleteAlarm();
+          await Promise.all(attempts);
+          await state.storage.deleteAlarm();
+        });
+      });
       const response = await app.request(
         `https://api.test.example.com/api/workspaces/${f.workspaceId}`,
         {
