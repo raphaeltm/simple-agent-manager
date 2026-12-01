@@ -55,6 +55,11 @@ export async function withAuthReadDeadline<T>(
     // The first bootstrap load may itself have timed out. Its pending entry is evicted;
     // use the bounded bootstrap default to try the actual read again.
   } finally {
+    // Resolving limits wakes a failed first lookup's retry in a microtask, before
+    // the outer timer can fire. Fence that retry if bootstrap used its budget.
+    if (Date.now() - startedAt >= timeoutMs) {
+      firstController.abort(new IoTimeoutError('Session read deadline exceeded'));
+    }
     finishLimits(attempts);
   }
   for (let attempt = 0; attempt < attempts; attempt++) {
@@ -72,6 +77,7 @@ export async function withAuthReadDeadline<T>(
       return await withDeadline(
         async (signal) => {
           if (attempt > 0) return operation(readEnv, signal);
+          firstController.signal.throwIfAborted();
           const result = await firstRead;
           if ('error' in result) throw result.error;
           return result.response;

@@ -142,6 +142,52 @@ describe('bounded session reads', () => {
       expect(mocks.createAuth).toHaveBeenCalledTimes(ending === 'deadline' ? 2 : 1);
     }
   );
+
+  it('does not retry the expired first lookup when settings resolve after its deadline', async () => {
+    let resolveSettings!: (settings: { value: number }[]) => void;
+    mocks.settings.mockImplementation(
+      () =>
+        new Promise<{ value: number }[]>((resolve) => {
+          resolveSettings = resolve;
+        })
+    );
+    const firstLookup = vi
+      .fn<DBAdapter['findOne']>()
+      .mockRejectedValueOnce(new Error('D1_ERROR: Network connection lost.'))
+      .mockResolvedValue({ user: { id: 'expired-attempt' } });
+    const nextLookup = vi
+      .fn<DBAdapter['findOne']>()
+      .mockResolvedValue({ user: { id: 'current' } });
+    let instance = 0;
+    mocks.createAuth.mockImplementation(
+      async (_readEnv: Env, options: { sessionReadRecovery: SessionReadRecovery }) => {
+        // Only findOne is used; keep the actual adapter recovery and deadline composition.
+        const adapter = withSessionLookupRecovery(
+          { findOne: instance++ === 0 ? firstLookup : nextLookup } as DBAdapter,
+          options.sessionReadRecovery
+        );
+        return {
+          handler: async () =>
+            Response.json(
+              await adapter.findOne({
+                model: 'session',
+                where: [{ field: 'token', value: 'test-token' }],
+              })
+            ),
+        };
+      }
+    );
+
+    const result = readAuthSession(env, request());
+    await vi.advanceTimersByTimeAsync(101);
+    expect(firstLookup).toHaveBeenCalledOnce();
+    resolveSettings([{ value: 100 }, { value: 2 }]);
+    await vi.advanceTimersByTimeAsync(2);
+
+    expect(firstLookup).toHaveBeenCalledOnce();
+    expect(await (await result).json()).toEqual({ user: { id: 'current' } });
+    expect(nextLookup).toHaveBeenCalledOnce();
+  });
 });
 
 it.each([

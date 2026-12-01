@@ -25,14 +25,12 @@ export function withSessionLookupRecovery(
         try {
           return await adapter.findOne<T>(query);
         } catch (error) {
-          if (
-            query.model !== 'session' ||
-            d1ErrorCategory(error) !== 'd1_transient' ||
-            attempt >= (await recovery.attempts()) ||
-            recovery.signal.aborted
-          ) {
+          if (query.model !== 'session' || d1ErrorCategory(error) !== 'd1_transient') {
             throw error;
           }
+          const attempts = await recovery.attempts();
+          recovery.signal.throwIfAborted();
+          if (attempt >= attempts) throw error;
         }
       }
     },
