@@ -62,20 +62,21 @@ type snapshotRestoreResponse struct {
 }
 
 type snapshotManifest struct {
-	Version           int                         `json:"version"`
-	ChatSessionID     string                      `json:"chatSessionId"`
-	WorkspaceID       string                      `json:"workspaceId"`
-	AgentSessionID    string                      `json:"agentSessionId,omitempty"`
-	AcpSessionID      string                      `json:"acpSessionId,omitempty"`
-	AgentType         string                      `json:"agentType,omitempty"`
-	HarnessResumeMode string                      `json:"harnessResumeMode,omitempty"`
-	BaseCommit        string                      `json:"baseCommit,omitempty"`
-	Git               *snapshotGitMetadata        `json:"git,omitempty"`
-	Status            string                      `json:"status"`
-	Degradation       string                      `json:"degradation"`
-	Skipped           []snapshotSkippedEntry      `json:"skipped"`
-	Artifacts         map[string]snapshotArtifact `json:"artifacts"`
-	CreatedAt         string                      `json:"createdAt"`
+	Version                  int                         `json:"version"`
+	ChatSessionID            string                      `json:"chatSessionId"`
+	WorkspaceID              string                      `json:"workspaceId"`
+	AgentSessionID           string                      `json:"agentSessionId,omitempty"`
+	AcpSessionID             string                      `json:"acpSessionId,omitempty"`
+	AgentType                string                      `json:"agentType,omitempty"`
+	WorkspaceMutationFenceID string                      `json:"workspaceMutationFenceId,omitempty"`
+	HarnessResumeMode        string                      `json:"harnessResumeMode,omitempty"`
+	BaseCommit               string                      `json:"baseCommit,omitempty"`
+	Git                      *snapshotGitMetadata        `json:"git,omitempty"`
+	Status                   string                      `json:"status"`
+	Degradation              string                      `json:"degradation"`
+	Skipped                  []snapshotSkippedEntry      `json:"skipped"`
+	Artifacts                map[string]snapshotArtifact `json:"artifacts"`
+	CreatedAt                string                      `json:"createdAt"`
 }
 
 type snapshotSkippedEntry struct {
@@ -306,6 +307,12 @@ func (s *Server) hibernateSessionSnapshot(ctx context.Context, input *sessionSna
 		manifest.Status = "degraded"
 	}
 	finalizeFreshHarnessCapture(&manifest, freshHarnessCapture)
+	if input.freshHarnessExpected && manifest.Status == "available" && manifest.Degradation == "none" {
+		manifest.WorkspaceMutationFenceID = s.bindStartupPreservationCapture(input.workspaceID, input.sessionID, prepare.Generation)
+		if manifest.WorkspaceMutationFenceID == "" {
+			return nil, fmt.Errorf("startup workspace mutation fence is unavailable")
+		}
+	}
 	manifest.Skipped = boundSnapshotSkippedEntries(manifest.Skipped, snapshotSkippedEntriesBudget(prepare))
 	nextLifecyclePhase(ctx, "complete")
 	if input.finalEvictionCapture && manifest.Status != "available" {

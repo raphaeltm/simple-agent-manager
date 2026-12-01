@@ -5,9 +5,12 @@
  * thing in TypeScript (the exhaustion release) and SQL (the reapers).
  */
 import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/d1';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
+import { selectSweepCandidates } from '../../../src/scheduled/session-sleep-candidates';
+import { rearmPreservationBlockedSleep } from '../../../src/services/session-sleep-fallback-state';
 import {
   restorableOrInFlightSleepSnapshotPredicateSql,
   sleepLifecyclePredicateBindings,
@@ -18,7 +21,7 @@ import {
   type SessionSleepAttemptState,
   sleepLifecycleOwnsTerminalTaskWorkspaceSql,
 } from '../../../src/services/sleep-preserved-task-status';
-import { createSchemaTables } from '../../helpers/sqlite-d1';
+import { createSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
 
 const NOW = '2026-09-25T11:00:00.000Z';
 const MAX_SLEEP_ATTEMPTS = 9;
@@ -321,6 +324,42 @@ describe('sleep-preserved task status authority', () => {
       nodeRuntimeIncarnationId: 'incarnation',
       workspaceGeneration: '',
     };
+    it('retains the exact unpreserved startup source after budget quarantine without hot rearming', async () => {
+      const record = blockedRecord('retry_ceiling');
+      expect(
+        owned({
+          node: { role: 'workspace', runtime: 'cf-container' },
+          agentStatus: 'error',
+          snapshot: {
+            sleepStatus: 'terminal_failed',
+            sleepFallbackJson: record,
+            sleepAttempts: 99,
+          },
+          startupIntent: JSON.stringify(startupIntent),
+        })
+      ).toBe(true);
+      const query = sqlite.prepare(
+        `SELECT ${restorableOrInFlightSleepSnapshotPredicateSql('s')} AS owned FROM session_snapshots s`
+      );
+      expect(query.get(...sleepLifecyclePredicateBindings({} as never, new Date(NOW)))).toEqual({
+        owned: 1,
+      });
+      const db = drizzle(createSqliteD1(sqlite), { schema });
+      expect(
+        await selectSweepCandidates({} as never, db, new Date(NOW), 25, MAX_SLEEP_ATTEMPTS)
+      ).toEqual([]);
+      expect(
+        await rearmPreservationBlockedSleep(db, {
+          snapshotId: 'snapshot-1',
+          recordJson: record,
+          now: new Date(NOW),
+        })
+      ).toBe(false);
+      sqlite.exec("UPDATE nodes SET runtime_incarnation_id='replacement'");
+      expect(query.get(...sleepLifecyclePredicateBindings({} as never, new Date(NOW)))).toEqual({
+        owned: 0,
+      });
+    });
     it.each(['scheduled', 'failed'])(
       'leaves exact startup preservation in %s to sleep despite an error agent',
       (sleepStatus) => {

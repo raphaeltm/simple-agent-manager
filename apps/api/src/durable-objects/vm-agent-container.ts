@@ -68,6 +68,7 @@ import {
   assertStartupSleepAdmission,
   type StartupSleepStopInput,
   stopContainerForStartupSleep,
+  verifyStartupSleepMutationFence,
 } from './vm-agent-container-startup-sleep';
 
 export const DEFAULT_CF_CONTAINER_SLEEP_AFTER = '1h';
@@ -434,6 +435,19 @@ export class VmAgentContainer extends Container<Env> {
           },
           stop: () => this.stop(),
           endActiveWork: () => this.markActiveWorkEnded('user_sleep'),
+          verifyMutationFence: (scope, deadlineAt) =>
+            verifyStartupSleepMutationFence({
+              env: this.env,
+              nodeId: config.nodeId,
+              port: config.vmAgentPort,
+              scope,
+              deadlineAt,
+              fetch: (request) => {
+                if (!this.ctx.container?.running)
+                  throw new Error('Startup container runtime is unavailable');
+                return this.ctx.container.getTcpPort(config.vmAgentPort).fetch(request);
+              },
+            }),
           clearRecovery: async () => {
             await this.ctx.storage.delete(RECOVERY_STATE_KEY);
             await this.ctx.storage.delete(SOURCE_TASK_WAKE_GUARD_KEY);

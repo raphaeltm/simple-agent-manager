@@ -33,8 +33,10 @@ import {
   resolveSleepRequirement,
   type SleepRequirement,
 } from './session-sleep-requirement';
-import { SessionSleepRuntimeChangedError } from './session-sleep-runtime-identity';
-import { sessionSleepRuntimeChanged } from './session-sleep-runtime-identity';
+import {
+  sessionSleepRuntimeChanged,
+  SessionSleepRuntimeChangedError,
+} from './session-sleep-runtime-identity';
 import { waitForFinalSessionSnapshot } from './session-sleep-snapshot-wait';
 import {
   completeSleepTeardown,

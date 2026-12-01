@@ -3,11 +3,13 @@ import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
+import { WORKSPACE_DELETION_QUARANTINE_MESSAGE } from '../durable-objects/node-lifecycle-workspace-deletion-support';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { loadInstantStartupFailureAgent } from './instant-startup-preservation';
 import { handoffInstantStartupSleepRetry } from './instant-startup-sleep-retry';
 import { getNodeAgentBackgroundRequestTimeoutMs } from './node-agent';
+import { persistError } from './observability';
 import * as projectDataService from './project-data';
 import {
   sessionSleepDeferralReason,
@@ -57,7 +59,7 @@ import {
 export type SessionSleepFallbackOutcome =
   /** Compute released; the session sleeps on its recovery point. */
   | 'slept'
-  /** Legacy blocked outcome retained for callers reading historical results. */
+  /** Preservation could not be proved; the bounded episode retained its source. */
   | 'blocked'
   /** The old intent was blocked; the replacement runtime must be left alone. */
   | 'superseded'
@@ -154,6 +156,11 @@ export async function endSessionSleepEpisodeBlocked(
       chatSessionId: input.chatSessionId,
       runtime: episode.runtime,
       record,
+    }).catch((error: unknown) => {
+      log.error('session_sleep.blocked_notice_failed', {
+        chatSessionId: input.chatSessionId,
+        error: String(error),
+      });
     });
   }
   return true;
@@ -242,6 +249,59 @@ export async function runSessionSleepFallback(
       : null;
     if (startupSnapshot?.startupFailureIntentJson && !startupAgent)
       throw new Error('Startup preservation runtime changed or sibling agent is retained');
+    if (startupAgent) {
+      if (!currentTrigger) {
+        await deferSessionSnapshotSleepBeforeClaim(
+          db,
+          env,
+          chatSessionId,
+          'Startup capture budget was reset before quarantine',
+          undefined,
+          now,
+          { expectedPreparingClaimId: claimId }
+        );
+        return 'deferred';
+      }
+      const reason = sanitizeSessionLifecycleMessage(
+        env,
+        input.lastError ||
+          currentEpisode.sleepError ||
+          'Startup workspace has no complete held-fence checkpoint'
+      );
+      const quarantined = await endSessionSleepEpisodeBlocked(env, {
+        chatSessionId,
+        reason: 'retry_ceiling',
+        trigger: currentTrigger,
+        lastError: reason,
+        expected: { kind: 'claim', claimId },
+        now,
+      });
+      if (quarantined)
+        await persistError(
+          env.OBSERVABILITY_DATABASE,
+          {
+            source: 'api',
+            level: 'error',
+            message: WORKSPACE_DELETION_QUARANTINE_MESSAGE,
+            context: {
+              operation: 'startup_capture',
+              reason,
+              attemptCount: currentEpisode.sleepEpisodeFailures ?? 0,
+            },
+            workspaceId: workspace.id,
+            nodeId: workspace.nodeId,
+            userId: workspace.userId,
+          },
+          env
+        ).catch((error: unknown) => {
+          log.error('session_sleep.startup_capture_quarantine_diagnostic_failed', {
+            chatSessionId,
+            error: String(error),
+          });
+        });
+      return quarantined ? 'blocked' : 'skipped';
+    }
+
     const agentSession = startupAgent ?? (await loadResumableAgentSession(db, workspace.id));
     const requirement = await resolveSleepRequirement(env, workspace, now, {
       // The fallback of a person's failed Sleep is still required (migration 0217).

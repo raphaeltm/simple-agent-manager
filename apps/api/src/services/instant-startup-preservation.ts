@@ -275,6 +275,7 @@ export async function queueInstantStartupFailureSleep(
         sql`EXISTS (SELECT 1 FROM workspaces w JOIN nodes n ON n.id=w.node_id
           WHERE w.id=${workspace.id} AND w.node_id=${node.id}
             AND w.chat_session_id=${workspace.chatSessionId} AND w.user_id=${workspace.userId}
+            AND w.callback_generation IS ${workspace.callbackGeneration}
             AND COALESCE(w.eviction_generation,'')=${workspace.evictionGeneration ?? ''}
             AND w.status IN ('running','recovery') AND n.runtime='cf-container'
             AND n.runtime_incarnation_id=${node.runtimeIncarnationId} AND n.user_id=${workspace.userId})`

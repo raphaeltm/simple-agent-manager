@@ -259,3 +259,53 @@ PR3040 merged into main and this branch; it pins the external Compose installer 
 Completion-validator implementation A/B/E/F PASS, D N/A, C WARN for pending fixed-build staging,
 fixture cleanup, green workflow/explicit coordinator waiver, final quality gates and production
 deploy/version/read-only audit. File stays active. No final staging container has been started.
+
+## Reopened final-capture and incarnation review (2026-12-01 13:43 UTC)
+
+The 13:14 reviewer pass above is superseded. Fresh external review found two valid P1s:
+late PTY/file/agent work could race the final snapshot, and unexpected runtime recovery
+left stale startup intent suppressing ordinary cleanup. The candidate is not merge-ready.
+
+The repair requires an explicit held mutation-fence proof from the standalone agent through
+the actual Cloudflare stop boundary. Admission closes before draining HTTP and existing
+terminal connections; unknown background writers prevent capture rather than losing data.
+Capture failure exhausts the existing attempt/time budget into operator-visible quarantine;
+startup cleanup never substitutes a transcript-only recovery point. Quarantine may retain
+billed compute and is not evidence of physical release.
+
+The canonical recovery writer now invalidates old startup authority, claim and fallback in
+the same batch that rotates the physical incarnation. It retains saved objects and generation
+and the original episode attempt/time budgets. Old callbacks must compare their authenticated
+callback generation in the final grant CAS, so they cannot grant cleanup of a successor.
+Real-writer, held-upload, existing-terminal, late-mutation and actual stop proof controls are
+in progress. No fixed-build staging container has been launched.
+
+The coordinator requires convergence with no new P1s in a fresh review by about 15:30 UTC.
+If merge blockers remain, stop expansion, push the branch, leave the PR draft with an honest
+handoff and record the preservation-versus-narrower-fix tradeoff as an idea.
+
+## Convergence verification (2026-12-01 13:48 UTC)
+
+The held mutation-fence and recovery-writer controls pass. Startup Workers:21/21; existing
+recovery persistence:6/6; public authenticated Sleep after capture quarantine:PASS. The human
+retry retains the exact startup grant and requires a complete fresh-harness checkpoint before
+stopping. Automatic sweeps do not reset that quarantined episode. Terminal and file browsing
+remain closed while the fence is held; no additional salvage or reset API was added.
+
+The actual summary UPDATE exposed D1's expression-depth100 limit in two existing Workers
+suites (five failing tests), despite native SQLite tests passing. Instrumenting the exact
+synthetic UPDATE measured depth105. Joining the workspace within the existing exact grant
+subquery, instead of an outer workspace EXISTS, reduces depth to81 without dropping any
+identity predicate. All17 real ledger and completion-drain tests now pass with their original
+assertions. Local SQL scope/parity controls:98/98; focused API proof/normal wake/fallback
+suites:228/228. Temporary SQL exporter and diagnostic logging were removed.
+
+Unexpected recovery has already ended the original physical incarnation. Revoking its grant
+prevents old queued work from stopping the successor. If the chat was already sleeping, the
+successor can capture and sleep normally. If it is still failed, existing policy may retain
+the successor with bounded terminal runtime_changed; this patch does not widen ordinary
+failed-chat sleep authority or claim that every successor is physically released.
+
+Final full repository tests are running. Full Go server and ACP suites, targeted race tests
+and vet passed before a final bounded-wait refinement; final rechecks pending. Staging and
+production release gates remain unfulfilled.

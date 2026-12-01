@@ -1,7 +1,8 @@
 import type { Env } from '../env';
 import { parsePositiveInt } from '../lib/route-helpers';
 import {
-  startupFailureSleepOwnershipSql,
+  startupCaptureQuarantineSql,
+  startupFailureSleepSnapshotOwnershipSql,
   startupSleepRetryOwnerSql,
 } from './instant-startup-sleep-ownership';
 import {
@@ -75,10 +76,8 @@ export function restorableOrInFlightSleepSnapshotPredicateSql(alias = 'snapshot'
     )
     OR (
       ${s}.sleeping_at IS NULL
-      AND ${startupSleepRetryOwnerSql(s)}
-      AND EXISTS (SELECT 1 FROM workspaces startup_owner
-        WHERE startup_owner.id = ${s}.workspace_id
-          AND ${startupFailureSleepOwnershipSql('startup_owner', s)})
+      AND (${startupSleepRetryOwnerSql(s)} OR ${startupCaptureQuarantineSql(s)})
+      AND ${startupFailureSleepSnapshotOwnershipSql(s)}
     )
     OR (
       ${s}.sleeping_at IS NULL

@@ -19,10 +19,15 @@ import * as schema from '../../src/db/schema';
 import type { NodeLifecycle } from '../../src/durable-objects/node-lifecycle';
 import type { PendingWorkspaceDeletion } from '../../src/durable-objects/node-lifecycle-workspace-deletion-support';
 import type { NotificationService } from '../../src/durable-objects/notification';
+import {
+  persistRuntimeRecovered,
+  persistRuntimeRecovering,
+} from '../../src/durable-objects/vm-agent-container-recovery';
 import type { Env } from '../../src/env';
 import { handleAppError } from '../../src/middleware/app-error-handler';
 import { agentActivityCallbackRoute } from '../../src/routes/projects/agent-activity-callback';
 import { taskCallbackRoute } from '../../src/routes/tasks/callback';
+import { lifecycleRoutes } from '../../src/routes/workspaces/lifecycle';
 import { sessionSnapshotRoutes } from '../../src/routes/workspaces/session-snapshots';
 import { runSessionSleepSweep } from '../../src/scheduled/session-sleep';
 import { commitContainerWake } from '../../src/services/container-wake-commit';
@@ -38,6 +43,7 @@ import {
   seedInstallation,
   seedNode,
   seedProject,
+  seedSignedInUser,
   seedTask,
   seedUser,
   seedWorkspace,
@@ -152,7 +158,8 @@ async function startFixture(olderSibling = false, delegatedCreator = false) {
   async function callback(
     kind: 'activity' | 'task',
     errorMessage = 'agent_start_failed',
-    startupAgentSessionId = agent
+    startupAgentSessionId = agent,
+    bindings: Env = testEnv
   ) {
     const execution = createExecutionContext();
     const response = await app.request(
@@ -179,7 +186,7 @@ async function startFixture(olderSibling = false, delegatedCreator = false) {
               }
         ),
       },
-      testEnv,
+      bindings,
       execution
     );
     const body = await response.text();
@@ -295,6 +302,292 @@ describe('Instant fresh startup failure callback', () => {
       await expectFailureNotification(f);
     });
   }
+
+  it('refuses minting successor authority when real recovery lands after callback authentication', async () => {
+    const f = await startFixture();
+    expect((await f.callback('activity')).status).toBe(204);
+    const incarnation = await env.DATABASE.prepare(
+      'SELECT runtime_incarnation_id FROM nodes WHERE id=?'
+    )
+      .bind(f.node)
+      .first<string>('runtime_incarnation_id');
+    let recovered = false;
+    const recoveryAtNodeRead = {
+      ...testEnv,
+      DATABASE: {
+        prepare: (query: string) => {
+          const statement = env.DATABASE.prepare(query);
+          if (
+            !query.startsWith('select "id", "user_id", "name"') ||
+            !query.includes('from "nodes"')
+          )
+            return statement;
+          const wrap = (prepared: D1PreparedStatement): D1PreparedStatement =>
+            new Proxy(prepared, {
+              get(target, property) {
+                if (property === 'bind')
+                  return (...values: unknown[]) => wrap(target.bind(...values));
+                if (property === 'all' || property === 'raw')
+                  return async () => {
+                    if (!recovered) {
+                      const target = await persistRuntimeRecovering(testEnv, {
+                        nodeId: f.node,
+                        workspaceId: f.workspace,
+                        userId: f.user,
+                        projectId: f.project,
+                        chatSessionId: f.chat,
+                        agentSessionId: f.agent,
+                        runtimeIncarnationId: incarnation,
+                      });
+                      if (!target) throw new Error('Recovery barrier did not rotate runtime');
+                      recovered = true;
+                    }
+                    return property === 'raw' ? target.raw() : target.all();
+                  };
+                const value = Reflect.get(target, property);
+                return typeof value === 'function' ? value.bind(target) : value;
+              },
+            });
+          return wrap(statement);
+        },
+        batch: env.DATABASE.batch.bind(env.DATABASE),
+      },
+    } as unknown as Env;
+    const callback = await f.callback('task', 'agent_start_failed', f.agent, recoveryAtNodeRead);
+    expect(recovered).toBe(true);
+    expect(callback.status).toBe(500);
+    expect(await snapshotOf(f)).toMatchObject({ startup_failure_intent_json: null });
+    expect(await f.runtime.__sleepAttempts()).toBe(0);
+    expect(await f.runtime.__destroyAttempts()).toBe(0);
+  });
+
+  for (const stopping of [false, true]) {
+    it(`revokes a ${stopping ? 'stopping' : 'queued'} startup episode through the actual unexpected recovery writer`, async () => {
+      const f = await startFixture();
+      expect((await f.callback('activity')).status).toBe(204);
+      expect((await f.callback('task')).status).toBe(200);
+      if (stopping) {
+        await f.runtime.__failSleepAttempts(1);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const outageEnv = {
+          ...testEnv,
+          NODE_LIFECYCLE: {
+            idFromName: testEnv.NODE_LIFECYCLE.idFromName.bind(testEnv.NODE_LIFECYCLE),
+            get: () => ({
+              scheduleStartupSleepRetry: async () => {
+                throw new Error('RPC unavailable');
+              },
+            }),
+          },
+        } as unknown as Env;
+        await runSessionSleepSweep(outageEnv);
+        const pending = await snapshotOf(f);
+        expect(pending?.sleep_episode_failures).toBe(1);
+        await runSessionSleepSweep(testEnv, new Date(Date.parse(String(pending!.sleep_after)) + 1));
+      }
+      const before = await snapshotOf(f);
+      const incarnation = await env.DATABASE.prepare(
+        'SELECT runtime_incarnation_id FROM nodes WHERE id=?'
+      )
+        .bind(f.node)
+        .first<string>('runtime_incarnation_id');
+      const target = {
+        nodeId: f.node,
+        workspaceId: f.workspace,
+        userId: f.user,
+        projectId: f.project,
+        chatSessionId: f.chat,
+        agentSessionId: f.agent,
+        runtimeIncarnationId: incarnation,
+      };
+      expect(
+        await persistRuntimeRecovering(testEnv, { ...target, workspaceId: 'unrelated-workspace' })
+      ).toBeNull();
+      expect((await snapshotOf(f))?.startup_failure_intent_json).toBe(
+        before!.startup_failure_intent_json
+      );
+      const recovering = await persistRuntimeRecovering(testEnv, target);
+      expect(recovering?.runtimeIncarnationId).not.toBe(incarnation);
+      expect(await snapshotOf(f)).toMatchObject({
+        startup_failure_intent_json: null,
+        sleep_status: null,
+        sleep_after: null,
+        sleep_claim_id: null,
+        capture_generation: null,
+        sleep_fallback_json: null,
+        snapshot_generation: before!.snapshot_generation,
+        home_r2_key: before!.home_r2_key,
+        wip_r2_key: before!.wip_r2_key,
+        sleep_episode_failures: before!.sleep_episode_failures,
+        sleep_episode_started_at: before!.sleep_episode_started_at,
+      });
+      if (!recovering) throw new Error('Expected actual recovery transition');
+      expect(await persistRuntimeRecovered(testEnv, recovering, 'manual_retry')).toBe(true);
+      const newToken = await signCallbackToken(f.workspace, testEnv, {
+        callbackGeneration: recovering.runtimeIncarnationId,
+      });
+      await f.runtime.__seedSnapshotCallbackToken(newToken);
+      const ctx = createExecutionContext();
+      const activity = await f.app.request(
+        `/api/projects/${f.project}/acp-sessions/${f.agent}/activity`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${newToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ activity: 'idle', nodeId: f.node, agentType: 'openai-codex' }),
+        },
+        testEnv,
+        ctx
+      );
+      await waitOnExecutionContext(ctx);
+      expect(activity.status).toBe(204);
+      const attemptsBefore = await f.runtime.__sleepAttempts();
+      // An old durable retry must not stop the successor incarnation.
+      const oldEntry = await f.queuedEntry();
+      if (oldEntry) {
+        vi.spyOn(Date, 'now').mockReturnValue(oldEntry.deleteAt + 1);
+        await runInDurableObject(f.lifecycle, async (instance) => instance.alarm());
+        await vi.waitFor(async () => expect(await f.queuedEntry()).toBeUndefined());
+        expect(await f.runtime.__sleepAttempts()).toBe(attemptsBefore);
+        vi.restoreAllMocks();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const due = await snapshotOf(f);
+      const sweep = await runSessionSleepSweep(
+        testEnv,
+        new Date(Date.parse(String(due!.sleep_after)) + 1)
+      );
+      expect(await f.runtime.__snapshotRequest()).not.toHaveProperty('freshHarnessExpected', true);
+      const after = await snapshotOf(f);
+      if (stopping) {
+        expect(
+          await env.DATABASE.prepare('SELECT status FROM workspaces WHERE id=?')
+            .bind(f.workspace)
+            .first()
+        ).toMatchObject({ status: 'sleeping' });
+        expect(after).toMatchObject({
+          sleep_status: 'sleeping',
+          startup_failure_intent_json: null,
+        });
+      } else {
+        // Unexpected recovery ended the original incarnation. The existing
+        // normal guard refuses a failed chat; do not broaden it to stop its
+        // successor under the old startup grant. The attempt ends visibly.
+        expect(sweep.failed).toBeGreaterThanOrEqual(1);
+        expect(after).toMatchObject({
+          sleep_status: 'terminal_failed',
+          sleep_after: null,
+          startup_failure_intent_json: null,
+        });
+        expect(JSON.parse(String(after!.sleep_fallback_json))).toMatchObject({
+          outcome: 'blocked',
+          blockedReason: 'runtime_changed',
+        });
+        expect(await f.runtime.__sleepAttempts()).toBe(attemptsBefore);
+      }
+      expect(after!.snapshot_generation).not.toBe(before!.snapshot_generation);
+      expect(JSON.parse(String(after!.manifest_json))).toMatchObject({
+        acpSessionId: `recovered-${f.agent}`,
+      });
+      expect(await f.runtime.__destroyAttempts()).toBe(0);
+    });
+  }
+
+  it('quarantines startup capture without held-fence proof instead of using lossy fallback', async () => {
+    const f = await startFixture();
+    await f.runtime.__snapshotFenceFault('omit');
+    expect((await f.callback('activity')).status).toBe(204);
+    expect((await f.callback('task')).status).toBe(200);
+    const budgetEnv = { ...testEnv, SESSION_SLEEP_FAILURE_MAX_ATTEMPTS: '1' };
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await runSessionSleepSweep(budgetEnv);
+    const failed = await snapshotOf(f);
+    expect(failed).toMatchObject({ sleep_episode_failures: 1 });
+    expect(String(failed!.sleep_error)).toContain('fence');
+    await runSessionSleepSweep(budgetEnv, new Date(Date.parse(String(failed!.sleep_after)) + 1));
+    const blocked = await snapshotOf(f);
+    expect(blocked).toMatchObject({
+      sleep_status: 'terminal_failed',
+      sleep_after: null,
+      sleeping_at: null,
+      startup_failure_intent_json: expect.any(String),
+    });
+    expect(JSON.parse(String(blocked!.sleep_fallback_json))).toMatchObject({
+      outcome: 'blocked',
+      blockedReason: 'retry_ceiling',
+    });
+    expect(await f.runtime.__sleepAttempts()).toBe(0);
+    expect(await f.runtime.__containerStopSignals()).toBe(0);
+    expect(await f.runtime.__destroyAttempts()).toBe(0);
+    await runSessionSleepSweep(budgetEnv, new Date(Date.now() + 24 * 60 * 60 * 1000));
+    expect(await snapshotOf(f)).toMatchObject({
+      sleep_episode_failures: blocked!.sleep_episode_failures,
+      sleep_status: 'terminal_failed',
+      sleep_after: null,
+    });
+    // The operator resolves the runtime-side blocker, then a human uses the
+    // actual public route. Automatic sweeps above could not reset this budget.
+    await f.runtime.__snapshotFenceFault('none');
+    const cookie = await seedSignedInUser(f.user);
+    const app = new Hono<{ Bindings: Env }>();
+    app.onError(handleAppError);
+    app.route('/api/workspaces', lifecycleRoutes);
+    const execution = createExecutionContext();
+    const response = await app.request(
+      `/api/workspaces/${f.workspace}/sleep`,
+      {
+        method: 'POST',
+        headers: { Cookie: cookie },
+      },
+      budgetEnv,
+      execution
+    );
+    await waitOnExecutionContext(execution);
+    const body = await response.text();
+    expect(response.status, body).toBe(200);
+    expect(JSON.parse(body)).toMatchObject({
+      status: 'sleeping',
+      workspaceId: f.workspace,
+      chatSessionId: f.chat,
+    });
+    expect((await snapshotOf(f))?.startup_failure_intent_json).toBe(
+      blocked!.startup_failure_intent_json
+    );
+    expect(await f.runtime.__snapshotRequest()).toMatchObject({ freshHarnessExpected: true });
+    expect(await f.runtime.__cancelAttempts()).toBe(1);
+    expect(await f.runtime.__containerStopSignals()).toBe(1);
+    await expectReleased(f);
+  });
+
+  it('retains the complete checkpoint when runtime loses its held mutation fence before stop', async () => {
+    const f = await startFixture();
+    await f.runtime.__snapshotFenceFault('drop');
+    expect((await f.callback('activity')).status).toBe(204);
+    expect((await f.callback('task')).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await runSessionSleepSweep(testEnv);
+    const stopping = await snapshotOf(f);
+    expect(stopping).toMatchObject({
+      status: 'available',
+      degradation: 'none',
+      sleep_status: 'stopping',
+      sleeping_at: null,
+    });
+    expect(await f.runtime.__containerStopSignals()).toBe(0);
+    const entry = await f.queuedEntry();
+    expect(entry).toMatchObject({ operation: 'startup_sleep' });
+    vi.spyOn(Date, 'now').mockReturnValue(entry!.deleteAt + 1);
+    await runInDurableObject(f.lifecycle, async (instance) => instance.alarm());
+    await vi.waitFor(async () => expect((await f.queuedEntry())?.attemptCount).toBe(1));
+    await vi.waitFor(async () => expect((await f.queuedEntry())?.lastError).toContain('fence'));
+    expect(await f.runtime.__containerStopSignals()).toBe(0);
+    expect(await f.runtime.__destroyAttempts()).toBe(0);
+    expect(await snapshotOf(f)).toMatchObject({
+      snapshot_generation: stopping!.snapshot_generation,
+      home_r2_key: stopping!.home_r2_key,
+      wip_r2_key: stopping!.wip_r2_key,
+      sleep_fallback_json: null,
+    });
+  });
 
   it('joins concurrent signed callbacks without resetting a spent startup episode', async () => {
     const f = await startFixture();

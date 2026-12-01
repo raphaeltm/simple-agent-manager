@@ -631,8 +631,9 @@ If an agent cannot start in a newly created Instant workspace, SAM schedules sna
 sleep before releasing its container. Terminal edits can exist even though the agent never
 started, so SAM tries to preserve the filesystem too. With a verified saved workspace,
 fix the profile's credential and reply to the sleeping chat to restore its files with a fresh
-agent. If capture fails, the normal bounded fallback described below applies. A temporary teardown
-failure can show **Stopping** while
+agent. If the startup checkpoint cannot safely complete within its retry budget, SAM retains
+the workspace and alerts the operator; it does not use the transcript-only fallback described
+below. A temporary teardown failure can show **Stopping** while
 [durable cleanup retries](/docs/guides/instant-sessions/#starting-a-chat-is-durable).
 
 A task can fail for reasons that have nothing to do with its work: nobody answered a question the

@@ -8,6 +8,7 @@ import type { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { parsePositiveInt } from '../lib/route-helpers';
+import { startupCaptureQuarantineOwnershipSql } from '../services/instant-startup-sleep-ownership';
 import { rearmableSessionSleepBlockSql } from '../services/session-sleep-fallback-record';
 import { DEFAULT_SESSION_SLEEP_CLAIM_LEASE_MS } from '../services/session-snapshots';
 
@@ -63,6 +64,7 @@ export function selectSweepCandidates(
       and(
         inArray(snapshots.status, ['pending', 'available', 'degraded', 'failed', 'expired']),
         isNull(snapshots.sleepingAt),
+        sql.raw(`NOT ${startupCaptureQuarantineOwnershipSql('session_snapshots')}`),
         sql`CASE WHEN json_valid(${snapshots.startupFailureIntentJson})
           THEN COALESCE(json_extract(${snapshots.startupFailureIntentJson}, '$.sleepRetry.owner'), '') NOT IN ('node_lifecycle', 'handoff_quarantined')
           ELSE 1 END`,

@@ -14,6 +14,10 @@ import type { Env } from '../../../src/env';
 import { withTimeout } from '../../../src/services/sandbox';
 import { createSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
 
+vi.mock('../../../src/services/jwt', () => ({
+  signNodeManagementToken: async () => ({ token: 'node-management-token' }),
+}));
+
 const grant = {
   version: 1,
   taskId: 'task',
@@ -41,6 +45,8 @@ const request = (): StartupSleepStopInput => ({
   deadlineAt: Date.now() + 10000,
   scope: {
     workspaceId: 'workspace',
+    agentSessionId: 'agent',
+    workspaceMutationFenceId: 'held-fence',
     userId: 'user',
     nodeRuntimeIncarnationId: 'runtime1',
     workspaceGeneration: 'w1',
@@ -83,6 +89,9 @@ describe('scoped startup container stop at the actual SDK boundary', () => {
       VALUES ('snapshot','workspace','node','user','project','chat','cf-container','agent','stopping','claim1','snapshot1',?)`
       )
       .run(JSON.stringify(grant));
+    sqlite
+      .prepare('UPDATE session_snapshots SET manifest_json=?')
+      .run(JSON.stringify({ workspaceMutationFenceId: 'held-fence' }));
   });
   afterEach(() => {
     sqlite.close();
@@ -90,7 +99,7 @@ describe('scoped startup container stop at the actual SDK boundary', () => {
     vi.restoreAllMocks();
   });
 
-  function fixture(onSignal?: () => void, sync = async () => {}) {
+  function fixture(onSignal?: () => void, sync = async () => {}, fenceStatus = 200) {
     const values = new Map<string, unknown>([
       ['launchConfig', config],
       ['lifecycleStatus', 'running'],
@@ -102,7 +111,14 @@ describe('scoped startup container stop at the actual SDK boundary', () => {
       },
       delete: async (key: string) => values.delete(key),
     };
-    const container = { running: true, signal: vi.fn(() => onSignal?.()) };
+    const verifyFence = vi.fn(
+      async (_request: Request) => new Response(null, { status: fenceStatus })
+    );
+    const container = {
+      running: true,
+      signal: vi.fn(() => onSignal?.()),
+      getTcpPort: () => ({ fetch: verifyFence }),
+    };
     const sdk = { container, syncPendingStoppedEvents: sync };
     const proto = VmAgentContainer.prototype as unknown as Record<
       string,
@@ -126,7 +142,7 @@ describe('scoped startup container stop at the actual SDK boundary', () => {
     const launch = () =>
       VmAgentContainer.prototype.launch.call(fake as never, config, { nodeCallbackToken: '' });
     const wake = () => proto.ensureAwake?.call(fake);
-    return { fake, values, container, sleep, launch, wake };
+    return { fake, values, container, sleep, launch, wake, verifyFence };
   }
 
   it.each([
@@ -138,6 +154,33 @@ describe('scoped startup container stop at the actual SDK boundary', () => {
     const f = fixture();
     sqlite.exec(mutation);
     await expect(f.sleep()).rejects.toThrow('claim changed');
+    expect(f.container.signal).not.toHaveBeenCalled();
+  });
+
+  it('refuses physical stop if the held runtime fence was lost after capture', async () => {
+    const f = fixture(undefined, async () => {}, 409);
+    await expect(f.sleep()).rejects.toThrow('mutation fence is not held (409)');
+    expect(f.container.signal).not.toHaveBeenCalled();
+    expect(f.verifyFence).toHaveBeenCalledOnce();
+    const request = f.verifyFence.mock.calls[0]?.[0];
+    expect(request?.url).toContain(
+      '/workspaces/workspace/agent-sessions/agent/preservation-fence/verify'
+    );
+    expect(request?.headers.get('Authorization')).toBe('Bearer node-management-token');
+    expect(await request?.json()).toEqual({
+      mutationFenceId: 'held-fence',
+      snapshotGeneration: 'snapshot1',
+    });
+    expect(f.values.has(STARTUP_SLEEP_STOP_KEY)).toBe(true);
+  });
+
+  it('refuses a stale completed-manifest fence before probing or stopping', async () => {
+    const f = fixture();
+    sqlite
+      .prepare('UPDATE session_snapshots SET manifest_json=?')
+      .run(JSON.stringify({ workspaceMutationFenceId: 'replacement' }));
+    await expect(f.sleep()).rejects.toThrow('mutation fence changed');
+    expect(f.verifyFence).not.toHaveBeenCalled();
     expect(f.container.signal).not.toHaveBeenCalled();
   });
 

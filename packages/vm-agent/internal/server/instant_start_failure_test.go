@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -175,6 +176,9 @@ func newInstantStartupFixture(t *testing.T, tc instantStartupScenario) *instantS
 	s := newEvictionTestServer()
 	initializeEvictionTestStore(t, s)
 	f.server = s
+	// This in-process harness shares the test runner namespace; process inventory
+	// is exercised separately against real child processes.
+	s.startupPreservationProcessCheck = func(context.Context) error { return nil }
 	s.config.NodeID = "node-test"
 	s.config.Role = config.RoleStandalone
 	s.config.ContainerMode = false

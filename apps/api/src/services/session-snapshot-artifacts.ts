@@ -77,6 +77,8 @@ export interface SessionSnapshotManifest {
   agentType?: string;
   /** Files are complete; the initial harness never started, so wake creates one. */
   harnessResumeMode?: 'fresh';
+  /** Held by the standalone runtime from final capture until container exit. */
+  workspaceMutationFenceId?: string;
   baseCommit?: string;
   git?: {
     branch?: string;

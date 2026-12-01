@@ -125,25 +125,7 @@ func TestInstantStartupFailurePreservesTerminalWorkThroughFreshHarnessRoundTrip(
 
 func writeAndCloseStartupTerminal(t *testing.T, s *Server, runtime *WorkspaceRuntime, command string) {
 	t.Helper()
-	s.config.AllowedOrigins = []string{"*"}
-	s.config.DefaultShell = "/bin/sh"
-	s.config.TerminalWSMaxMessageBytes = config.DefaultTerminalWSMaxMessageBytes
-	s.config.TerminalWSReadTimeout = config.DefaultTerminalWSReadTimeout
-	s.config.TerminalWSPingInterval = config.DefaultTerminalWSPingInterval
-	s.sessionManager = auth.NewSessionManager("session", false, time.Hour)
-	session, err := s.sessionManager.CreateSession(&auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: "test-user"}, Workspace: runtime.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime.PTY = pty.NewManager(pty.ManagerConfig{DefaultShell: "/bin/sh", WorkDir: runtime.WorkspaceDir, DefaultRows: 24, DefaultCols: 80})
-	t.Cleanup(runtime.PTY.CloseAllSessions)
-	server := httptest.NewServer(http.HandlerFunc(s.handleTerminalWS))
-	defer server.Close()
-	header := http.Header{"Cookie": {"session=" + session.ID}, "X-SAM-Workspace-Id": {runtime.ID}}
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), header)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := openStartupPreservationTerminal(t, s, runtime)
 	readMsgOfType(t, conn, MessageTypeSession)
 	if err := conn.WriteJSON(map[string]any{"type": "input", "data": map[string]string{"data": command}}); err != nil {
 		t.Fatal(err)
@@ -154,6 +136,31 @@ func writeAndCloseStartupTerminal(t *testing.T, s *Server, runtime *WorkspaceRun
 	}, "terminal edit persisted")
 	conn.Close()
 	waitUntil(t, func() bool { return runtime.PTY.SessionCount() == 0 }, "terminal closed before startup failure")
+}
+
+func openStartupPreservationTerminal(t *testing.T, s *Server, runtime *WorkspaceRuntime) *websocket.Conn {
+	t.Helper()
+	s.config.AllowedOrigins = []string{"*"}
+	s.config.DefaultShell = "/bin/sh"
+	s.config.TerminalWSMaxMessageBytes = config.DefaultTerminalWSMaxMessageBytes
+	s.config.TerminalWSReadTimeout = config.DefaultTerminalWSReadTimeout
+	s.config.TerminalWSPingInterval = config.DefaultTerminalWSPingInterval
+	s.sessionManager = auth.NewSessionManager("session", false, time.Hour)
+	session, err := s.sessionManager.CreateSession(&auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: "test-user"}, Workspace: runtime.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.PTY = pty.NewManager(pty.ManagerConfig{ProcessGroup: true, DefaultShell: "/bin/sh", WorkDir: runtime.WorkspaceDir, DefaultRows: 24, DefaultCols: 80})
+	t.Cleanup(runtime.PTY.CloseAllSessions)
+	server := httptest.NewServer(s.startupPreservationHandler(s.handleTerminalWS))
+	t.Cleanup(server.Close)
+	header := http.Header{"Cookie": {"session=" + session.ID}, "X-SAM-Workspace-Id": {runtime.ID}}
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
 }
 
 func restoreStartupSnapshot(t *testing.T, source *instantStartupFixture, destination string) map[string]any {

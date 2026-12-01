@@ -4,13 +4,13 @@ import { startupSleepRetryOwner } from '../services/instant-startup-sleep-retry'
 import { getNodeAgentBackgroundRequestTimeoutMs } from '../services/node-agent';
 import { sleepWorkspaceSession } from '../services/session-sleep-execution';
 import { loadWorkspaceDeletionSnapshot } from '../services/workspace-deletion';
-import { deletionEntryMatchesScheduledIdentity } from './node-lifecycle-workspace-deletion-entry';
 import {
+  deletionEntryMatchesScheduledIdentity,
   deletionIdentityFromEntry,
   sameDeletionIdentity,
 } from './node-lifecycle-workspace-deletion-entry';
-import type { PendingWorkspaceDeletion } from './node-lifecycle-workspace-deletion-support';
 import {
+  type PendingWorkspaceDeletion,
   type StartupSleepRetryIdentity,
   type WorkspaceDeletionAttemptDispatcher,
   workspaceDeletionMaxResidenceMs,
@@ -49,8 +49,7 @@ export async function startupSleepRetryMatches(
     current &&
     sameDeletionIdentity(current, expected) &&
     current.chatSessionId === entry.chatSessionId &&
-    snapshot &&
-    snapshot.status === 'stopping' &&
+    snapshot?.status === 'stopping' &&
     snapshot.generation === scope.snapshotGeneration &&
     snapshot.claimId === scope.sleepClaimId &&
     sameInstantStartupFailureIntentScope(snapshot.intent, scope.startupFailureIntentJson)
@@ -94,8 +93,7 @@ export async function scheduleStartupSleepRetry(input: {
   const { env, storage, nodeId, workspaceId, userId, scope } = input;
   const identity = await loadWorkspaceDeletionSnapshot(env.DATABASE, workspaceId);
   if (
-    !identity ||
-    identity.nodeId !== nodeId ||
+    identity?.nodeId !== nodeId ||
     identity.userId !== userId ||
     identity.nodeRuntime !== 'cf-container' ||
     identity.nodeUserId !== userId ||

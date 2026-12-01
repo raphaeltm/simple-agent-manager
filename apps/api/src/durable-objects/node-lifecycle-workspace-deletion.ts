@@ -38,12 +38,12 @@ import {
   workspaceDeletionDueIndexKey,
   workspaceDeletionDueIndexTimestamp,
 } from './node-lifecycle-workspace-deletion-index';
-import type { StartupSleepRetryIdentity } from './node-lifecycle-workspace-deletion-support';
 import {
   claimWorkspaceDeletionInD1,
   type NodeLifecycleDeletionEnv,
   type PendingWorkspaceDeletion,
   recordWorkspaceDeletionQuarantine,
+  type StartupSleepRetryIdentity,
   workspaceDeletionAlarmBatchSize,
   type WorkspaceDeletionAttemptDispatcher,
   type WorkspaceDeletionClaimResult,

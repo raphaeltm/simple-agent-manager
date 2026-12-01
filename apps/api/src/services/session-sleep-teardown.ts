@@ -207,6 +207,10 @@ export async function completeSleepTeardown(
   options: { fallback?: boolean; requestTimeoutMs?: number; requirement?: SleepRequirement } = {}
 ) {
   const db = drizzle(env.DATABASE, { schema });
+  if (verified?.startupFailureIntentJson && options.fallback)
+    throw new Error(
+      'Startup preservation requires a complete held-fence checkpoint; lossy fallback is forbidden'
+    );
   await assertSleepRuntimeIdentity(env, workspace);
   const activity = await projectDataService.getSessionState(
     env,
@@ -234,10 +238,22 @@ export async function completeSleepTeardown(
       );
       if (typeof startupIntent.nodeRuntimeIncarnationId !== 'string')
         throw new Error('Startup sleep runtime incarnation is unavailable');
+      const manifest = expectJsonRecord(
+        JSON.parse(verified.manifestJson ?? '{}'),
+        'startup snapshot manifest'
+      );
+      if (
+        typeof manifest.workspaceMutationFenceId !== 'string' ||
+        !manifest.workspaceMutationFenceId ||
+        !verified.agentSessionId
+      )
+        throw new Error('Startup snapshot has no held workspace mutation fence');
       await sleepVmAgentContainer(env, workspace.nodeId, {
         requestTimeoutMs: options.requestTimeoutMs,
         startupScope: {
           workspaceId: workspace.id,
+          agentSessionId: verified.agentSessionId,
+          workspaceMutationFenceId: manifest.workspaceMutationFenceId,
           userId: workspace.userId,
           nodeRuntimeIncarnationId: startupIntent.nodeRuntimeIncarnationId,
           workspaceGeneration: workspace.evictionGeneration ?? null,

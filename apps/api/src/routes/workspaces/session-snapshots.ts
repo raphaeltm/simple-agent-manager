@@ -77,6 +77,7 @@ const SessionSnapshotManifestSchema = v.object({
   acpSessionId: v.optional(v.string()),
   agentType: v.optional(v.string()),
   harnessResumeMode: v.optional(v.literal('fresh')),
+  workspaceMutationFenceId: v.optional(v.pipe(v.string(), v.minLength(1))),
   baseCommit: v.optional(v.string()),
   git: v.optional(
     v.object({
@@ -521,7 +522,18 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/complete', async (c) => {
   if (!authorization) {
     throw errors.conflict('Snapshot capture generation is no longer current');
   }
-  if (freshHarness) {
+  const startupCapture = Boolean(authorization.startupFailureIntentJson) && status === 'available';
+  if (manifest.workspaceMutationFenceId && !startupCapture)
+    throw errors.badRequest(
+      'Workspace mutation fence requires current startup preservation authority'
+    );
+  if (startupCapture && !manifest.workspaceMutationFenceId)
+    throw errors.badRequest(
+      'Startup preservation snapshot requires a held workspace mutation fence'
+    );
+  if (startupCapture && body.quiesced === true)
+    throw errors.badRequest('Startup mutation fence is not a stopped-source deletion proof');
+  if (freshHarness || startupCapture) {
     const startupAgent = await loadInstantStartupFailureAgent(c.env, authorization);
     if (
       !startupAgent ||
@@ -532,7 +544,7 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/complete', async (c) => {
       stringField(body, 'runtime', false) !== 'cf-container' ||
       status !== 'available' ||
       degradation !== 'none' ||
-      acpSessionId !== null ||
+      (freshHarness && acpSessionId !== null) ||
       !agentType ||
       manifest.skipped.length !== 0
     ) {
@@ -600,7 +612,7 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/complete', async (c) => {
   }
   const totalArtifactBytes = (artifactSizes.homeBytes ?? 0) + (artifactSizes.wipBytes ?? 0);
   if (
-    freshHarness &&
+    (freshHarness || startupCapture) &&
     (!(artifactSizes.homeBytes && artifactSizes.homeBytes > 0) ||
       !baseCommit ||
       !manifest.git ||
@@ -634,7 +646,7 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/complete', async (c) => {
     status,
     degradation,
     manifest,
-    ...(freshHarness
+    ...(freshHarness || startupCapture
       ? { expectedStartupFailureIntentJson: authorization.startupFailureIntentJson }
       : {}),
     artifactSizes,

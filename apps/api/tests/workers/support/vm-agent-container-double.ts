@@ -65,6 +65,16 @@ export class VmAgentContainerTestDouble extends DurableObject<Env> {
   /** HTTP runtime boundary for delivery tests; control-plane scheduling runs unchanged. */
   async proxyHttp(request: Request): Promise<Response> {
     if (new URL(request.url).pathname.endsWith('/hibernate')) return this.captureSnapshot(request);
+    if (new URL(request.url).pathname.endsWith('/cancel')) {
+      await this.ctx.storage.put(
+        'cancelAttempts',
+        ((await this.ctx.storage.get<number>('cancelAttempts')) ?? 0) + 1
+      );
+      return Response.json(
+        { error: 'workspace is preserving its final startup checkpoint' },
+        { status: 409 }
+      );
+    }
     const { versionedPromptCapabilities, acceptedPromptResponse } =
       await import('../../helpers/vm-prompt-delivery-fixtures');
     if (request.method === 'GET') return Response.json(versionedPromptCapabilities('test-runtime'));
@@ -87,8 +97,6 @@ export class VmAgentContainerTestDouble extends DurableObject<Env> {
       freshHarnessExpected?: boolean;
     };
     await this.ctx.storage.put('snapshotRequest', body);
-    if (!body.freshHarnessExpected)
-      throw new Error('Expected trusted fresh harness capture request');
     body.workspaceCallbackToken ||=
       (await this.ctx.storage.get<string>('snapshotCallbackToken')) ?? '';
     const parts = new URL(request.url).pathname.split('/');
@@ -125,6 +133,14 @@ export class VmAgentContainerTestDouble extends DurableObject<Env> {
         runtime: body.runtime,
       })
     ).json()) as { generation: string };
+    const fenceFault = await this.ctx.storage.get<string>('snapshotFenceFault');
+    if (body.freshHarnessExpected && fenceFault !== 'omit')
+      await this.ctx.storage.put('heldWorkspaceMutationFence', {
+        mutationFenceId: `fence-${prepared.generation}`,
+        snapshotGeneration: prepared.generation,
+        agentSessionId,
+        workspaceId,
+      });
     const artifacts: Record<string, { sizeBytes: number; sha256: string }> = {};
     for (const artifact of ['home', 'wip']) {
       const bytes = new TextEncoder().encode(
@@ -163,7 +179,14 @@ export class VmAgentContainerTestDouble extends DurableObject<Env> {
         workspaceId,
         agentSessionId,
         agentType: body.agentType,
-        harnessResumeMode: 'fresh',
+        ...(body.freshHarnessExpected
+          ? {
+              harnessResumeMode: 'fresh',
+              ...(fenceFault === 'omit'
+                ? {}
+                : { workspaceMutationFenceId: `fence-${prepared.generation}` }),
+            }
+          : { acpSessionId: `recovered-${agentSessionId}` }),
         baseCommit: 'a'.repeat(40),
         git: { branch: 'main', detached: false },
         status: 'available',
@@ -173,6 +196,7 @@ export class VmAgentContainerTestDouble extends DurableObject<Env> {
         createdAt: new Date().toISOString(),
       },
     });
+    if (fenceFault === 'drop') await this.ctx.storage.delete('heldWorkspaceMutationFence');
     return Response.json({ status: 'pending', accepted: true });
   }
 
@@ -202,6 +226,20 @@ export class VmAgentContainerTestDouble extends DurableObject<Env> {
         expected,
         ...identity,
         isRunning: () => running,
+        verifyMutationFence: async (scope) => {
+          const held = await this.ctx.storage.get<{
+            mutationFenceId: string;
+            snapshotGeneration: string;
+            workspaceId: string;
+          }>('heldWorkspaceMutationFence');
+          if (
+            !held ||
+            held.mutationFenceId !== scope.workspaceMutationFenceId ||
+            held.snapshotGeneration !== scope.snapshotGeneration ||
+            held.workspaceId !== scope.workspaceId
+          )
+            throw new Error('Runtime mutation fence proof changed');
+        },
         clearRecovery: async () => {
           await this.ctx.storage.delete('runtimeRecovery');
           await this.ctx.storage.delete('sourceTaskWakeGuard');
@@ -210,6 +248,10 @@ export class VmAgentContainerTestDouble extends DurableObject<Env> {
           await this.ctx.storage.delete(ACTIVE_WORK_KEY);
         },
         stop: async () => {
+          await this.ctx.storage.put(
+            'containerStopSignals',
+            ((await this.ctx.storage.get<number>('containerStopSignals')) ?? 0) + 1
+          );
           if (remaining > 0 && !(await this.ctx.storage.get('sleepFailureAfterPersist'))) {
             await this.ctx.storage.put('sleepFailuresRemaining', remaining - 1);
             throw new Error('Test runtime temporarily refused container sleep');
@@ -238,6 +280,18 @@ export class VmAgentContainerTestDouble extends DurableObject<Env> {
       throw new Error('Test runtime temporarily refused container sleep');
     }
     await this.ctx.storage.put(LIFECYCLE_STATUS_KEY, 'sleeping');
+  }
+
+  async __snapshotFenceFault(mode: 'omit' | 'drop' | 'none'): Promise<void> {
+    await this.ctx.storage.put('snapshotFenceFault', mode);
+  }
+
+  async __cancelAttempts(): Promise<number> {
+    return (await this.ctx.storage.get<number>('cancelAttempts')) ?? 0;
+  }
+
+  async __containerStopSignals(): Promise<number> {
+    return (await this.ctx.storage.get<number>('containerStopSignals')) ?? 0;
   }
 
   async __sleepAttempts(): Promise<number> {
