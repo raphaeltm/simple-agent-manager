@@ -40,9 +40,13 @@ try {
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
       continue;
     }
-    lastStatus = `health=${health.status}, anonymous=${anonymous.status}; cf-ray=${anonymous.headers.get('cf-ray')}`;
-    // Only retry deployment-not-ready responses; never hide an auth regression.
-    if (![401, 404, 503].includes(anonymous.status))
+    lastStatus = `health=${health.status} (${health.headers.get('content-type')}), anonymous=${anonymous.status}; cf-ray=${anonymous.headers.get('cf-ray')}`;
+    // Only retry deployment-not-ready responses; never hide an auth regression. A new
+    // Worker answers every path, /health included, through its Durable Object, and that
+    // can answer 500 for the first seconds after the upload (run 46657022290, 2026-12-01:
+    // health=500, anonymous=500 six seconds in, on code that passed three runs before). A
+    // 500 that lasts is still a failure: it is reported when the window ends.
+    if (![401, 404, 500, 503].includes(anonymous.status))
       throw new Error(`Unauthenticated bootstrap expected401; ${lastStatus}`);
     if (health.ok && anonymous.status === 401) {
       const data = (await health.json()) as { kind?: string };

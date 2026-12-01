@@ -70,10 +70,23 @@ describe('bounded staging bootstrap verification', () => {
   it('bounds propagation by its time window and cleans up on exhaustion', async () => {
     const count = setup([404]);
     await expect(import('../scripts/staging-smoke')).rejects.toThrow(
-      'propagation timed out after 120000 ms; health=200, anonymous=404'
+      /propagation timed out after 120000 ms; health=200 \(application\/json\), anonymous=404/
     );
     // One poll every 2 seconds for the whole 120-second window.
     expect(count()).toBe(60);
+    expect(mocks.cloudflare).toHaveBeenCalledOnce();
+  });
+  it('waits out a 500 from a Worker whose Durable Object is not ready yet', async () => {
+    // Run 46657022290: both paths answered 500 six seconds after the upload.
+    const count = setup([500, 500, 401]);
+    await import('../scripts/staging-smoke');
+    expect(count()).toBe(3);
+  });
+  it('still fails on a 500 that lasts, and reports it', async () => {
+    setup([500]);
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow(
+      /propagation timed out after 120000 ms; .*anonymous=500/
+    );
     expect(mocks.cloudflare).toHaveBeenCalledOnce();
   });
   it('keeps waiting past 12 polls when the Worker is slow to propagate', async () => {
