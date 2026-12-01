@@ -61,7 +61,10 @@ account leave open, so you may see fewer screens than this:
 
    - **Which cloud should I use?** Connect your cloud account (only if you chose your own).
    - **Let me into GitHub.** **Install the GitHub app** on the repositories you want, in the new
-     tab. SAM notices when you're done.
+     tab. SAM notices when you're done. If you signed in with an email code or Google, this step
+     shows **Connect GitHub** instead, which takes you to **Settings → GitHub**: connect GitHub there
+     (see [Add a Repository](#4-add-a-repository)) and install the GitHub App on the same page.
+     Setup closes when you leave it; select **Complete Setup** in the sidebar to finish the rest.
    - **What are we building?** Name a new project, or choose a **Repository**, then **Create
      project**. SAM also creates the project's first [agent profile](/docs/guides/agents/#agent-profiles)
      for the agent you picked: an Instant chat profile, or a full-machine profile that works on its
@@ -90,6 +93,22 @@ You need cloud compute to submit tasks. On an instance someone else runs, the ad
 
 To work on GitHub repositories, go to **Settings → GitHub** and click **Install GitHub App** on the repositories you want to use with SAM. This grants SAM access to those repositories. Skip this if SAM will host your new repository.
 
+**Signed in with an email code or Google?** SAM starts work on a repository with your own GitHub
+authorization, so connect GitHub to your SAM account before you install the app:
+
+1. In **Settings → GitHub**, under **Connected accounts**, select **Connect GitHub** (or
+   **Connect GitLab**, where your installation offers it).
+2. SAM emails you a one-time confirmation. Open its link **in the same browser**; it expires after
+   five minutes.
+3. Select **Confirm connection to GitHub**, then approve on GitHub. You come back to SAM with GitHub
+   listed as connected, and can install the GitHub App.
+
+![Connected accounts in Settings → GitHub after opening the confirmation link: "Confirm the connection below to finish the email sign-in check.", with GitHub not connected and a Confirm connection to GitHub button, and GitLab with a Connect GitLab button.](/images/docs/connected-accounts-confirm.png)
+
+GitHub now also works as a sign-in method for that same account. **Disconnect GitHub** in the same
+list removes it again. If you were added to a GitHub project without connecting GitHub, starting a chat
+there shows **Connect GitHub to continue** with a button that opens this page.
+
 Then, from the **Dashboard**, click **New Project** and pick a repository that has the GitHub App installed, or, where your instance offers it, let SAM create and host a new repository for you with no GitHub needed. A project links that repo to its chats, agents, and activity. During setup, your conversation agent becomes the project's default agent. If you also configure a task agent, that agent becomes the default instead. Tasks and automations without a selected profile use this default; change it later in **Project Settings → Agents → Default Agent Type**.
 
 ### 5. Chat
@@ -112,35 +131,21 @@ That's the whole loop: **pick a repository → chat → ask for a pull request �
 
 ## Self-Hosting
 
-There are two ways to run your own SAM. Both need a Cloudflare account on the **Workers Paid plan**
-($5/month, for Durable Objects and Containers) and a domain whose DNS Cloudflare manages.
+To run your own SAM you need a Cloudflare account on the **Workers Paid plan** ($5/month, for
+Durable Objects and Containers) and a domain whose DNS Cloudflare manages.
 
-- **The installer**, from your browser: sign in with Cloudflare, pick a domain, approve, and about
-  half an hour later your SAM is live. No GitHub fork or secrets to copy. For now, though, the
-  hosted installer only works for a few accounts, so most people host the installer themselves
-  first (a terminal and a Cloudflare API token) or use the fork. See
-  [Install SAM with the installer](/docs/guides/installer/).
-- **A GitHub fork**, deployed by GitHub Actions. More steps, and you control every setting. The
-  rest of this section summarizes it; it also needs a GitHub account.
+Install with **the installer**: sign in with Cloudflare, pick a domain, approve, and about half an
+hour later your SAM is live, with no GitHub fork and no secrets to copy. For now the hosted
+installer only works for a few accounts, so most people first host the installer in their own
+Cloudflare account, which takes a terminal and a Cloudflare API token. See
+[Install SAM with the installer](/docs/guides/installer/).
 
-### Quick Deploy from a Fork
-
-1. **Fork** the [SAM repository](https://github.com/raphaeltm/simple-agent-manager)
-2. **Create a GitHub Environment** named `production` in your fork's Settings, then restrict its deployment branches and tags to the selected branch `main` only
-3. **Add the required secrets** — see the [Self-Hosting Guide](/docs/guides/self-hosting/) for the full list
-4. **Run Deploy Production** — in your fork, go to Actions → Deploy Production → Run workflow, choose `main`, and leave `target_commit_sha` empty (it deploys the current `main` tip)
-
-The deployment workflow:
-
-- Provisions Cloudflare infrastructure (D1, KV, R2, DNS)
-- Deploys the API Worker and Web UI
-- Builds and uploads VM Agent binaries
-- Runs database migrations
-- Verifies with a health check
-
-For future updates, run the **Update Self-Hosted Instance** workflow to automatically sync the latest upstream release and deploy, or manually sync your fork's `main` branch and run **Deploy Production** (SHA is optional and must be the current `main` tip when supplied). Pushing to `main` alone does not update a self-hosted instance.
-
-For detailed step-by-step instructions, see the [Self-Hosting Guide](/docs/guides/self-hosting/).
+**Already run SAM from a GitHub fork?** Installing and updating through a fork's GitHub Actions is
+being retired, because it runs your installation's deploy in public CI logs. An installer from 27
+November 2026 or later (for most people, one you host yourself) can
+[take over](/docs/guides/installer/#move-an-existing-sam-to-the-installer) the SAM your fork deployed, so
+updates come from the installation service in your own account instead. Until you move, the fork
+keeps working as described in the [Self-Hosting Guide](/docs/guides/self-hosting/).
 
 ## Next Steps
 

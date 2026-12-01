@@ -11,8 +11,8 @@ Code & multi-" on the slab `div.sam-glass.sam-glass--slab`.
 
 Found 2026-11-04 while building `apps/web/tests/playwright/chat-immersive-audit.spec.ts`.
 Reproduced on unmodified `main` code (same 3px clip) with `setupGlassChatMocks` on the
-`Tablet (768x1024)` project, so it predates that change. Not the session-list title bug in
-`2026-11-04-session-title-zero-width-beside-long-connector-chip.md`.
+`Tablet (768x1024)` project, so it predates that change. Not the session-list title bug (fixed in #2717; its task file was deleted
+in the 2026-11-30 weekly reconciliation).
 
 Also at 768px: `acp-permission-chat-audit.spec.ts`'s "Mobile" cases fail `assertNoClippedOverflow`
 locally on the `Tablet (768x1024)` project (the same header clip, plus a tool-activity card clipped

@@ -553,6 +553,8 @@ behalf while `operations.operatorNodeDeletionAllowAgentSessions` is on (the defa
 decision); turn it off to require a person's own session. The audit entry records whether an agent
 made the request either way.
 
+![The Remove a stuck node dialog. It says to check Hetzner first and continue only if it has no server for the node's name and label, shown as copyable chips, and that SAM checks again and refuses if it finds the server. The typed node ID reads Matches, What did you check? is filled in with "Searched the Hetzner console by name and label.", and Remove node sits beside Cancel.](/images/docs/admin-stuck-node-remove.png)
+
 1. SAM asks the provider with the node's own credential, or every enabled platform credential if
    that one no longer resolves (never the owner's own credentials), and refuses if any returns a
    server for the node. If a SAM credential exists but cannot be read, it asks you to retry. A node with no server ID whose ownership labels cannot be built is
@@ -813,6 +815,29 @@ These limit [workflows](/docs/guides/workflows/), under the **Operations** categ
 | `workflow.launchRetryBackoffMs`     | 30,000      | 300,000     | Milliseconds before the first retry of an unconfirmed step start         |
 | `workflow.repositoryCheckTimeoutMs` | 5,000       | 10,000      | Milliseconds for each repository access check before a step starts       |
 | `workflow.handoffMaxChars`          | 8,000       | 16,000      | Characters of a finished step's summary passed to the steps that need it |
+
+## AI spending limit per user
+
+When agents' model calls go through SAM (the **SAM** provider mode, or the installation's platform
+credential), each user can set daily token limits and a monthly cost cap in **Settings → Usage →
+Budget Controls**. Set `aiProxy.perUserMonthlyCostCeilingUsd` (whole US dollars, `0` = none) to put
+a ceiling over every user's own cap:
+
+- It is per user, not a total across users. No user can spend more than it in a UTC month, and
+  nobody can save a cap above it; clearing their own cap leaves the ceiling in place. In Budget
+  Controls their cap reads **Monthly Cost Cap (administrator limit)** when the ceiling is the one
+  that applies, and an empty cap field in **Budget Settings** says **Administrator limit**.
+- It counts only calls paid with the platform key. Calls on a user's or project's own account are
+  not counted.
+- With Cloudflare AI Gateway, it takes effect within minutes: SAM adds its own estimate of recent
+  calls to the gateway's hourly total. `aiProxy.costEstimateGatewayLagSeconds` sets how far back
+  both are counted, to cover gateway logs that arrive late.
+- A gateway installation without the Cloudflare account API (`CF_API_TOKEN`) cannot price spend, so
+  neither the ceiling nor users' caps apply there.
+
+A user who reaches a limit sees **AI usage limit reached** in their chat
+([what they can do](/docs/guides/session-troubleshooting/#ai-usage-limit-reached)). The full
+behavior is in the [configuration reference](/docs/reference/configuration/).
 
 ## AI models
 
@@ -1090,7 +1115,7 @@ New installations keep their defaults.
 
 Releases before v2026.10.17 ignore values saved here: they read cron sweeps and alarms only
 from KV, and the stalled-turn check only from its variable. Those releases can no longer be deployed
-anyway ([Update forward, not back](/docs/guides/self-hosting/#option-a-update-self-hosted-instance-workflow-recommended)),
+anyway ([Update forward, not back](/docs/guides/self-hosting/#option-a-update-self-hosted-instance-workflow)),
 but if you run one, set the KV switches to the values you want and check them. Rolling back the
 Worker doesn't roll back saved settings, and the tables that hold them must stay.
 

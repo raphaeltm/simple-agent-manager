@@ -153,3 +153,7 @@ annotated with commit a23a3e46e; deploy run 45883738470 failed only at the runne
   was refused 28 s after the first (19:51:54): "Monthly cost cap exceeded". The KV total was still
   $0.001386 afterwards, so the local estimate refused it. Cap cleared, SAM disabled.
 - Real spend: about $0.01.
+
+## Reconciliation (2026-11-30 weekly queue hygiene)
+
+Merged as #3015 on 2026-11-26 (main); staging proof recorded above. Archived from tasks/active/; 0 stale unchecked item(s) checked off on that evidence.
