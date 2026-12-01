@@ -19,9 +19,9 @@ session (`56eef3e8…`) did not leak, so the leak is intermittent. Four other In
 
 ## Acceptance Criteria
 
-- [ ] An Instant session whose agent fails to start tears down (or sleeps) its workspace and releases the
+- [x] An Instant session whose agent fails to start tears down (or sleeps) its workspace and releases the
       container instance, with a test through the real startup-failure path
-- [ ] Startup-failure Instant workspaces with exact preservation intent have a bounded stopping escape (rule 47; coordinator narrowing below)
+- [x] Startup-failure Instant workspaces with exact preservation intent have a bounded stopping escape (rule 47; coordinator narrowing below)
 - [x] Root cause explains the intermittent escape mechanism; historical fourth ordering remains inference
 
 ## Current-main verification (2026-12-01)
@@ -45,15 +45,17 @@ workspace-deletion authority that #2579 added to normal Instant archive cleanup.
 - [x] Make startup stopping retries bounded; actual CF release must be observed before success.
 - [x] Prove real PTY work survives startup failure, capture and wake; include callback ordering and exact identity controls.
 - [x] Complete stopping handoff/outage/quarantine and CF actual-stop fencing controls.
-- [ ] Run local quality checks and specialist reviews, request CodeRabbit with ready PR.
-- [ ] Staging invalid-credential Instant reproduction and cleanup (green workflow or parent-relayed waiver).
+- [x] Run local quality checks and specialist reviews, request CodeRabbit with ready PR.
+- [x] Actual staging invalid-credential Instant failure, preservation, wake, single delivery and strict cleanup (2026-12-01 evidence below).
+- [ ] Required staging Health Check green, or an actual human waiver explicitly covering this PR and that check.
 - [ ] Archive this file in PR; merge only after gates; monitor production deploy.
 - [ ] Read-only production version check and D1 list of running Instant workspaces with terminal chats.
 
 ## Preflight
 
 Classes: cross-component-change, business-logic-change. The billed resource is one Cloudflare
-container per Instant node/workspace. No VM is required for verification. Flow:
+container per Instant node/workspace. This original Instant-only preflight was superseded by the
+required fresh shared-VM verification for the Go changes, completed below. Flow:
 `continueInstantSessionLaunch` -> `startSamAwareAgentSession` -> `/agent-sessions/:id/start`
 (202) -> background `SelectAgent` -> ACP `session/new` -> error activity + task completion callback.
 Activity errors fail chat/agent session but do not stop compute. A sufficiently early failure
@@ -443,16 +445,16 @@ ACP interruption or chat sleep. The existing DO idle-sleep path likewise retains
 VM retirement remains unchanged. Safe attention cleanup already rechecks D1 and canonical chat.
 
 - [x] Inventory proxy/fetch, ordinary wake, recover/resume, queued follow-ups, cancellation, delayed
-  awake/finalization and late cleanup writers; independently verify the binding P1 before editing.
+      awake/finalization and late cleanup writers; independently verify the binding P1 before editing.
 - [x] Correct common recovery admission and all finalization mirrors using existing owner/CAS.
 - [x] Real authenticated port proxy at physical-stop/D1 barrier: no launch/rotation, exact claim and
-  artifact references retained, same accepted follow-up held then delivered once; WIP/HOME retained.
+      artifact references retained, same accepted follow-up held then delivered once; WIP/HOME retained.
 - [x] Real Workers/D1 stale finalizer and scope/phase/resume/interruption controls; successful owned
-  accounting close; both delayed cleanup paths preserve successor chat/ACP/accounting.
+      accounting close; both delayed cleanup paths preserve successor chat/ACP/accounting.
 - [x] Surgical proof: removing only recovery admission launches successor compute (1 versus0);
-  removing stopping ownership terminalizes the held follow-up; removing incarnation protection
-  overwrites real recovered successor; removing claim protection fails all4 takeover controls;
-  restoring delayed cleanup fails both successor-mirror controls. Every mutant was restored.
+      removing stopping ownership terminalizes the held follow-up; removing incarnation protection
+      overwrites real recovered successor; removing claim protection fails all4 takeover controls;
+      restoring delayed cleanup fails both successor-mirror controls. Every mutant was restored.
 
 Focused SDK/SQL/normal idle-wake tests51/51; startup Workers25/25; finalization contract22/22
 (independent rerun22/22); targeted sleep unit44/44 pass. Full root typecheck38tasks and lint23tasks
@@ -534,15 +536,15 @@ No new namespace or trust boundary is needed; the image already runs as `USER no
       init with PPID0 and all four root UIDs, permitted only for a nonroot real/effective agent.
       Keep every unknown live user/root/orphan writer refusal and original self-PID1 behavior.
 - [x] Re-run adversarial malformed/spoofed-init/kernel/user-worker controls and Go specialist reviews.
-- [ ] Verify the corrected build's actual startup preservation, held wake/delivery and WIP/HOME.
-- [ ] Verify the affected shared VM path on one bounded fresh VM after Instant cleanup, as
+- [x] Verify the corrected build's actual startup preservation, held wake/delivery and WIP/HOME.
+- [x] Verify the affected shared VM path on one bounded fresh VM after Instant cleanup, as
       required by the current continuation authorization; the earlier preflight note is historical.
 - [ ] Obtain green staging or an actual human waiver covering this PR, then finish release gates.
 
 The original PR was returned to draft after the live failure. Both fixture projects and compute
 have been cleaned; hosted repository deletion is an API best-effort outcome and is not independently
-claimed. No VM has been launched. Acceptance remains unchecked and this task remains unarchived.
-
+claimed. At this historical20:23 checkpoint no VM had been launched and live acceptance was
+unchecked. The later results below supersede it; the task remains unarchived.
 
 ### Native process correction validation — 20:24 UTC
 
@@ -556,3 +558,149 @@ correction and green after it. Full server/ACP tests pass; focused race tests pa
 Go vet passes. Independent adversarial security/Cloudflare and test-engineer reviews pass with
 no P1/high findings. The fixed build has not yet been deployed or accepted live. No paid fixture
 is active, and both staging lease queues are free as of20:23 UTC.
+
+### Corrected-build Instant acceptance — 2026-12-01 21:17 UTC
+
+Corrected candidate `357eed6aa2a1723140c0e696a70fc7cb7507224d` passed full ready CI46737742612,
+including required Durable Object Workers, plus E2E46737656583 and a clean fresh external review.
+All local specialist reviews pass; the completion audit still requires the shared VM and release
+gates. Sonar's quality gate passes. Its new eight-argument test-fixture helper finding is a true
+low-risk maintainability observation: the test handle/root plus six independent kernel identity
+fields are intentionally explicit for adversarial controls. Independent Go review found no
+P1/high correctness or security consequence; this is not described as a false positive or a
+server-side Sonar acceptance. Current CodeRabbit request46737743193 failed401 and its comment
+also reports Review skipped; the best-effort wait ended without a retry loop.
+
+The corrected Worker was verified at100%, the actual container application1745/imagef651ef8c
+completed rollout100% at20:49:03, and the immutable binary contains the exact release/build date.
+Authenticated desktop/mobile app smoke and API health pass. Staging46737933850 then failed solely
+the shared runner Health Check. Fresh20:53 human setup/waiver reads remain open and unanswered;
+no waiver naming3039 exists. No unchanged deployment retry or duplicate human ask was made.
+
+One fresh invalid-credential Instant fixture on project01M8SNZPJ9AYM5QWA10M4035VF proves:
+
+- Actual ACP Authentication required; both repository and HOME files written through PTY match
+  SHA256 `dbdbbc10b0e24195ca984cfcca53b1af834cb72124611c8dc16d5bb2bcdc7c4a`.
+- Exactly one accepted follow-up01M8SP2YRP3MEAF7PA5GTZC2TR stayed held through capture and stopping.
+  Only the temporary fixture profile pin changed to an existing valid configuration reference.
+- Automatic capture completed available/none with WIP and HOME generation01M8SQ4QGVGVMES6R8GT6RGATP;
+  the unchanged terminal-task drain expired21:06:49 and normal cron selected it21:10:59.
+- Exact Cloudflare instance051740f7312247022f727bc692a338b1cca6fb98c11548eddbef107338a6e1dd was
+  independently observed inactive at21:11:23; the API reported updated21:11:18. No manual
+  capture or stop produced this. Cloudflare projection timestamps are not precise event-order proof.
+- Actual staging logs show initial teardown refusal21:11:07.785 and sweep awaiting confirmed
+  release21:11:10.786, followed by successful durable NodeLifecycle retry21:12:17.978 with the
+  unique reason Startup failure sleep retry. Enrollment time and claim were not logged; no
+  invented timing precision is claimed. This verifies the bounded stopping escape.
+- D1 recorded sleeping_at21:12:17.058 on original incarnation2ddb96e0-c1d3-4cc8-bcf4-e193529b7513;
+  sleeping was observed at21:12:22. This field is not an exact D1 commit timestamp.
+  Legitimate wake rotated to85076f1c-ec9e-4c7d-b438-87a03b68e56d and stayed running, preserving
+  the snapshot. The first target-preparation deadline elapsed while booting; the same durable
+  follow-up retried and was acknowledged/delivered21:13:59.980, with five delivery attempts
+  comprising four preceding nondelivery attempts and one actual accepted delivery.
+- Actual restored PTY reads matched both original hashes. The wake trace succeeded in38,797ms.
+  Partial chat pagination was not used to infer missing assistant output or lost work.
+- Normal archive/cleanup released compute21:15:38 and removed all temporary CC/profile objects.
+  Independent21:16 CF/D1 reads prove exact inactive hardware, absent workspace/snapshot/agents,
+  no open usage, and the retained deleted node's exact new incarnation with termination proof
+  21:15:38.556. The separate cleanup backstop was cancelled before it fired.
+
+At21:17, Instant fixture compute had been released and no VM had yet been provisioned. The fresh
+project was retained for the required sequential shared VM verification; native2vCPU/4GB GCP
+placement preflight passed. The current VM status below supersedes that historical checkpoint.
+Shared VM validation, the unwaived deployment gate, merge and production verification remain
+unchecked. This task remains unarchived.
+
+### Current shared VM verification — 2026-12-01 21:27 UTC
+
+One shared VM source node `01M8SQPRR331609TA0QBCC9W6Z` is active, after strict Instant cleanup.
+Its heartbeat is fresh and reports the exact corrected `357eed6aa` agent (`currentAgent:true`).
+The sole task submission at21:27:24 returned API400 and is under read-only diagnosis; it has not
+been replayed. No second VM or Instant fixture is active. Lease-only renewal46746969262 succeeded
+and expires21:49:35, with no deploy, scheduling, concurrency or resource-default change.
+The source VM's hard cleanup deadline remains21:40:53; the coordinator retains foreground
+monitoring and cleanup ownership. Shared VM acceptance and the unwaived Health Check remain
+open. No archive, merge or task-completion claim is made.
+
+### Shared VM admission follow-up — 2026-12-01 21:31 UTC
+
+The21:27:24 API400 was reconciled as zero task effects. A corrected fixture-only GCP/small
+request on the same preferred source node was accepted21:30:56: task `01M8SR91V2AJZ7987VM2FZC1V9`,
+chat `42a0fe68-4aae-44db-9966-7c67be926a27`, workspace `01M8SR97NYXZ7F98RSS5ERGCSA` now booting.
+Only source VM `01M8SQPRR331609TA0QBCC9W6Z` is active. Its exact corrected agent heartbeat
+remains fresh. No global defaults changed. The coordinator retains foreground ownership and
+source cleanup deadline21:40:53; shared VM acceptance remains pending. Fresh PR review/check
+reads find no unresolved review threads or new human constraints. Both existing setup/waiver
+asks remain open with answer null; the waiver ask does not name3039. No new ask or retrigger.
+
+### Shared VM source preservation and strict release — 2026-12-01 21:35 UTC
+
+The fresh GCP us-central1-a/e2-medium source ran exact corrected agent357eed6aa with a fresh
+authenticated heartbeat and real assistant response. Real terminal access wrote repository and
+HOME files, both verified as SHA256 aeb7b6f215a358963fa69886fd3a0b0225356475b0da9a1a9d1811f4e8b6012b.
+The assistant marker spanned streamed message fragments; the ignored harness was corrected to
+join only assistant strings in chronological order, independently reviewed. User/tool content
+cannot satisfy this assertion. The normal session-sleep API separately checks idleness.
+
+Ordinary sleep succeeded21:34:02. Independent actual D1 reads confirm available, undegraded
+snapshot01M8SRE5FDXHTWYAESYDNAPQXR, complete HOME/WIP hashes, cleared claim/capture, ordinary
+NULL startup intent and recorded sleeping_at21:33:52.954. Strict normal node deletion bound
+provider instance4313115575982392492 before the request, acknowledged confirmed termination
+21:34:53.791 and verified exact D1 node absence21:34:54.024. The workspace records runtime
+deletion confirmation21:34:51.869. This is stronger than a terminal status or bare row absence.
+
+No paid test compute remains at this checkpoint. The source was released before its21:40:53
+hard deadline. One sequential replacement restore remains pending; lease-only renewal
+46750344235 is queued. A new20-minute restore window may begin only after renewal success,
+fresh checks of both queues and the bounded same-zone pool. Global defaults remain unchanged.
+Shared VM acceptance is still unchecked until restored bytes and cleanup are verified.
+The shared Health Check remains an unwaived merge blocker; no task archive/completion.
+
+### Final shared VM acceptance and cleanup — 2026-12-01 21:56 UTC
+
+Shared VM verification passes on exact agent357eed6aa. After the source was strictly released,
+one queued follow-up01M8SRYACS9CEWJX9VK524DX66 initiated the sole sequential replacement.
+Fresh same-zone placement checks admitted only GCP us-central1-a/e2-medium (2 CPU/4096 MB).
+Replacement01M8SRYP6F5DZKC019RH3PVGSP, provider instance2533135460409180594, reported the current
+binary and fresh heartbeat. Its initial missing-ready-signal wait cleared when agent_ready_at
+was recorded21:46:54.928; this was not a persistent readiness blocker.
+
+The new workspace01M8SS6FN8FKN98V8R5BAGC1M8 restored the preserved session. The actual wake
+trace succeeded in49,847 ms at21:48:14.825. Direct authenticated terminal reads verified both
+original WIP/HOME hashes aeb7b6f215a358963fa69886fd3a0b0225356475b0da9a1a9d1811f4e8b6012b.
+The assistant reported restoration; a100-message page, restricted to assistant strings,
+resolved earlier partial-page ambiguity. The ledger contains exactly one accepted follow-up,
+acknowledged/delivered21:48:20.390: four prior nondelivery attempts and one actual accepted
+delivery. Session activity was idle before cleanup. No duplicate prompt or provisioning.
+
+Normal conversation stop cancelled the task21:51:13.354. Explicit strict node deletion bound
+the replacement provider ID, acknowledged confirmed termination21:51:54.310 and checked D1
+absence. Both own profile objects were removed. The first cleanup pass encountered only the
+already-deleted source workspace's null node binding in the ignored harness; its existing
+runtime-deletion marker and strict source-node acknowledgement authorized normal metadata
+deletion. The idempotent retry completed with no cleanup failures21:53:03. No product changes
+were needed for either harness correction.
+
+Independent21:54:32–33 reads prove the exact Instant instance inactive with its unchanged
+incarnation/termination marker, both VM nodes absent, zero project workspaces, agent sessions
+and open usage, and terminal failed-Instant/cancelled-VM tasks. The Instant task intentionally
+retains its verified deleted-node binding; this is not live compute. Both strict VM deletion
+acknowledgements are tied to their exact provider IDs. Both cleanup backstops were cancelled
+before they ran cleanup children; no paid test compute remains.
+
+Normal project cleanup revalidated fresh release proof, acknowledged deletion and verified
+GET404 at21:55:37. Hosted repository deletion remains independently unconfirmed under the
+API's best-effort cleanup contract. Lease-release-only workflow46754349164 was dispatched
+without another deployment. Global scheduling, concurrency and resource defaults are intact.
+Additional cleanup traces include a sleep error at phase complete21:51:09.777; no cause or
+user-facing failure is inferred from that trace. Restored bytes, single delivery, terminal
+tasks, strict physical release and final cleanup independently passed.
+
+Implementation and live acceptance are complete. The shared runner Health Check in actual
+deployment46737933850 remains an unwaived policy-origin merge blocker. Canonical setup ask
+01M86G5HPXQFHMAVENVXWPBACV and scoped waiver ask01M8R81V4Q5376Y1TCTW1AQMZ6 remain open and
+unanswered; the latter does not name3039. Coordinate PR3014 owner01M84XXMBA4P3C39RR9EDKG9NV.
+Release requires a green required gate after setup, or actual human wording explicitly
+covering3039 and that check, then final current-head gates, authorized merge and actual
+production deployment/basic smoke/read-only leak query. No production lifecycle testing,
+new duplicate human ask, secret readback, gate weakening, archive or completion claim.
