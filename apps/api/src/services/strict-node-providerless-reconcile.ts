@@ -2,7 +2,11 @@
  * Providerless strict teardown: a `destroying` VM row whose provider create response was lost.
  * Split out of `strict-node-deletion.ts` (rule 18); behavior unchanged.
  */
-import { type ProviderRequestContext, type VMInstance } from '@simple-agent-manager/providers';
+import {
+  type Provider,
+  type ProviderRequestContext,
+  type VMInstance,
+} from '@simple-agent-manager/providers';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
@@ -97,6 +101,43 @@ async function requirePinnedProviderlessCredential(
   );
 }
 
+async function discoverProviderlessVm(
+  provider: Provider,
+  node: NodeRow,
+  labels: Record<string, string>,
+  requestContext?: ProviderRequestContext
+): Promise<VMInstance | undefined> {
+  const exactName = `node-${node.id.toLowerCase()}`;
+  if (node.cloudProvider === 'gcp' && !provider.getVMByNameInLocation) {
+    throw new NodeTeardownBlockedError(
+      'teardown_allocation_unresolved',
+      `node=${node.id}: provider cannot prove exact name absence`
+    );
+  }
+  const lookupByName = provider.getVMByNameInLocation?.bind(provider);
+  const named =
+    node.cloudProvider === 'gcp' && lookupByName
+      ? await lookupByName(exactName, node.vmLocation, requestContext)
+      : undefined;
+  const servers =
+    named === undefined
+      ? await provider.listVMs(labels, requestContext)
+      : [named].filter((vm): vm is VMInstance => vm !== null);
+
+  if (servers.some((server) => !nodeProviderLabelsMatch(server.labels, labels))) {
+    throw new Error(
+      `Cannot reconcile providerless VM ${node.id}: provider inventory returned foreign or ambiguous ownership`
+    );
+  }
+  if (servers.length > 1) {
+    throw new Error(
+      `Cannot reconcile providerless VM ${node.id}: provider inventory returned duplicate exact ownership`
+    );
+  }
+
+  return servers[0];
+}
+
 function assertCreateSettledBeforeAbsence(node: NodeRow, env: Env): void {
   const started = node.providerCreateStartedAt ?? null;
   const settled = node.providerCreateSettledAt ?? null;
@@ -189,34 +230,7 @@ export async function reconcileStrictProviderlessVm(
   }
   const provider = providerResult.provider;
   const exactName = `node-${node.id.toLowerCase()}`;
-  if (node.cloudProvider === 'gcp' && !provider.getVMByNameInLocation) {
-    throw new NodeTeardownBlockedError(
-      'teardown_allocation_unresolved',
-      `node=${node.id}: provider cannot prove exact name absence`
-    );
-  }
-  const lookupByName = provider.getVMByNameInLocation?.bind(provider);
-  const named =
-    node.cloudProvider === 'gcp' && lookupByName
-      ? await lookupByName(exactName, node.vmLocation, requestContext)
-      : undefined;
-  const servers =
-    named === undefined
-      ? await provider.listVMs(labels, requestContext)
-      : [named].filter((vm): vm is VMInstance => vm !== null);
-
-  if (servers.some((server) => !nodeProviderLabelsMatch(server.labels, labels))) {
-    throw new Error(
-      `Cannot reconcile providerless VM ${node.id}: provider inventory returned foreign or ambiguous ownership`
-    );
-  }
-  if (servers.length > 1) {
-    throw new Error(
-      `Cannot reconcile providerless VM ${node.id}: provider inventory returned duplicate exact ownership`
-    );
-  }
-
-  const discovered = servers[0];
+  const discovered = await discoverProviderlessVm(provider, node, labels, requestContext);
   if (!discovered) {
     if (node.cloudProvider === 'gcp') {
       assertCreateSettledBeforeAbsence(node, env);
@@ -252,6 +266,7 @@ export async function reconcileStrictProviderlessVm(
     );
   }
 
+  const lookupByName = provider.getVMByNameInLocation?.bind(provider);
   const current =
     node.cloudProvider === 'gcp' && lookupByName
       ? await lookupByName(exactName, node.vmLocation, requestContext)
