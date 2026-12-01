@@ -40,7 +40,9 @@ func (e *Engine) Teardown(ctx context.Context) error {
 	}
 	if currentSeq > 0 {
 		composeFile := e.disk.ComposeFilePath(currentSeq)
-		if err := e.composeDown(ctx, composeFile, interpolationEnv); err != nil {
+		// A newer interrupted update can leave services absent from the current
+		// compose file. Retire the entire environment project on explicit teardown.
+		if err := e.runCompose(ctx, composeFile, interpolationEnv, "down", "--remove-orphans"); err != nil {
 			errs = append(errs, fmt.Sprintf("compose down: %v", err))
 			if envErr != nil {
 				if fallbackErr := e.cleanupComposeProjectByLabel(ctx); fallbackErr != nil {
