@@ -23,6 +23,7 @@ const sleepBoundaryMocks = vi.hoisted(() => ({
   stopAgent: vi.fn(),
   getAcpSession: vi.fn(),
   getSession: vi.fn(),
+  getSessionAccess: vi.fn(),
   getSessionState: vi.fn(),
   recordSessionTurnEnd: vi.fn(),
   hibernateAgentSessionOnNode: vi.fn(),
@@ -52,6 +53,7 @@ vi.mock('../../src/services/node-agent', async (importOriginal) => ({
 }));
 
 vi.mock('../../src/services/project-data', () => ({
+  getSessionAccess: (...args: unknown[]) => sleepBoundaryMocks.getSessionAccess(...args),
   syncProviderLimitAttention: (...args: unknown[]) =>
     sleepBoundaryMocks.syncProviderLimitAttention(...args),
   listActiveAttentionMarkers: (...args: unknown[]) =>

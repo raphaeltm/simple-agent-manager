@@ -1,0 +1,238 @@
+/** Real combined app + real SQL + real sleep service; only external planes are faked. */
+import type Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { Env } from '../../src/env';
+import { log } from '../../src/lib/logger';
+import { fetchWithTimeout } from '../../src/services/fetch-timeout';
+import { isSafeSleepDeferral } from '../../src/services/session-sleep';
+import { SessionSleepError } from '../../src/services/session-sleep-errors';
+
+const {
+  sleepBoundaryMocks: mocks,
+  createSessionSleepFixture,
+  SLEEP_START: START,
+} = await vi.hoisted(() => import('../helpers/session-sleep-fixture'));
+
+vi.mock('../../src/middleware/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/middleware/auth')>()),
+  getUserId: () => 'user-1',
+  requireAuth: () => async (_c: unknown, next: () => Promise<void>) => next(),
+  requireApproved: () => async (_c: unknown, next: () => Promise<void>) => next(),
+}));
+
+vi.mock('@cloudflare/sandbox', () => ({ Sandbox: class {} }));
+
+const { app } = await import('../../src/index');
+
+describe('chat sleep designed outcomes through the combined app', () => {
+  let fixture: ReturnType<typeof createSessionSleepFixture>;
+  let sqlite: Database.Database;
+  let env: Env;
+  let errorLog: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    fixture = createSessionSleepFixture('in_progress', () => ({
+      activity: 'idle',
+      activityAt: START.getTime() - 60_000,
+    }));
+    ({ sqlite, env } = fixture);
+    Object.assign(env, {
+      BASE_DOMAIN: 'example.test',
+      NODE_AGENT_BACKGROUND_REQUEST_TIMEOUT_MS: '5000',
+    });
+    sqlite.prepare("UPDATE projects SET user_id = 'user-1' WHERE id = 'project-1'").run();
+    sqlite
+      .prepare(
+        `INSERT INTO project_members (project_id, user_id, role, status)
+      VALUES ('project-1', 'user-1', 'owner', 'active')`
+      )
+      .run();
+    mocks.getSessionAccess.mockImplementation(async () => ({
+      session: { id: 'chat-1', status: fixture.sessionStatus, createdByUserId: 'user-1' },
+      access: {
+        found: true,
+        ownerUserId: 'user-1',
+        sessionStatus: fixture.sessionStatus,
+        role: 'owner',
+        grant: null,
+      },
+    }));
+    errorLog = vi.spyOn(log, 'error');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    fixture.dispose();
+  });
+
+  async function post() {
+    return app.request(
+      'https://api.example.test/api/projects/project-1/sessions/chat-1/sleep',
+      { method: 'POST' },
+      env
+    );
+  }
+
+  async function expectRefusal(message: string, status = 409, code = 'CONFLICT') {
+    const response = await post();
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({ error: code, message });
+    expect(errorLog).not.toHaveBeenCalled();
+    expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
+  }
+
+  it('sleeps normally and releases compute (200 control)', async () => {
+    const response = await post();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      status: 'sleeping',
+      workspaceId: 'workspace-1',
+      chatSessionId: 'chat-1',
+      snapshotExpiresAt: expect.any(String),
+    });
+    expect(sqlite.prepare("SELECT status FROM workspaces WHERE id = 'workspace-1'").get()).toEqual({
+      status: 'sleeping',
+    });
+    expect(mocks.stopWorkspaceOnNode).toHaveBeenCalledOnce();
+    expect(mocks.stopComputeTracking).toHaveBeenCalled();
+    expect(errorLog).not.toHaveBeenCalled();
+    expect((await post()).status).toBe(200);
+  });
+
+  it('reports a foreign sleep claim as a conflict', async () => {
+    sqlite
+      .prepare(
+        `UPDATE session_snapshots SET workspace_id = 'workspace-1', node_id = 'node-1',
+      agent_session_id = 'agent-1', runtime = 'vm', status = 'available',
+      sleep_status = 'preparing', sleep_claim_id = 'another-owner', sleep_claimed_at = ?`
+      )
+      .run(START.toISOString());
+    await expectRefusal('Sleep is already in progress. Wait a moment and try again.');
+    expect(sqlite.prepare('SELECT sleep_claim_id FROM session_snapshots').get()).toEqual({
+      sleep_claim_id: 'another-owner',
+    });
+  });
+
+  it('reports no agent session as a documented conflict', async () => {
+    sqlite.prepare('DELETE FROM agent_sessions').run();
+    await expectRefusal(
+      'This workspace has no agent session to save. Start an agent before trying to sleep.'
+    );
+  });
+
+  it('reports a capture still waiting for acceptance after the configured window', async () => {
+    mocks.hibernateAgentSessionOnNode.mockResolvedValue({ status: 'pending', accepted: false });
+    const pending = expectRefusal(
+      'The workspace snapshot is still being saved. Wait a moment and try again.'
+    );
+    await vi.advanceTimersByTimeAsync(1100);
+    await pending;
+  });
+
+  it('reports a slow upload at the no-progress window without a 500', async () => {
+    env.SESSION_SNAPSHOT_PROGRESS_IDLE_TIMEOUT_MS = '5600';
+    mocks.hibernateAgentSessionOnNode.mockResolvedValue({ status: 'pending', accepted: true });
+    const pending = expectRefusal(
+      'The workspace snapshot is still being saved. Wait a moment and try again.'
+    );
+    await vi.advanceTimersByTimeAsync(5700);
+    await pending;
+    expect(
+      sqlite.prepare('SELECT sleep_status, sleep_episode_failures FROM session_snapshots').get()
+    ).toEqual({ sleep_status: 'failed', sleep_episode_failures: 1 });
+  });
+
+  it('reports a real hibernate transport deadline as retryable', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+          })
+      )
+    );
+    mocks.hibernateAgentSessionOnNode.mockImplementation(() =>
+      fetchWithTimeout(
+        'https://node.example.test/workspaces/workspace-1/agent-sessions/agent-1/hibernate',
+        { method: 'POST' },
+        5000
+      )
+    );
+    const pending = expectRefusal(
+      'The workspace took too long to acknowledge sleep. It may still be saving; wait a moment and try again.'
+    );
+    await vi.advanceTimersByTimeAsync(5100);
+    await pending;
+  });
+
+  it('reports a completed but incomplete capture as retryable', async () => {
+    const capture = mocks.hibernateAgentSessionOnNode.getMockImplementation()!;
+    mocks.hibernateAgentSessionOnNode.mockImplementation(async (...args) => {
+      const result = await capture(...args);
+      sqlite
+        .prepare("UPDATE session_snapshots SET status = 'degraded', degradation = 'home-skipped'")
+        .run();
+      return result;
+    });
+    await expectRefusal(
+      'Sleep could not save a complete snapshot. The required sleep will retry automatically; try again shortly.'
+    );
+  });
+
+  it.each([
+    'entry exceeds size threshold',
+    'staged entry exceeds size threshold',
+    'snapshot budget exhausted',
+  ])('reports a size refusal from the real captured manifest (%s)', async (reason) => {
+    const capture = mocks.hibernateAgentSessionOnNode.getMockImplementation()!;
+    mocks.hibernateAgentSessionOnNode.mockImplementation(async (...args) => {
+      const result = await capture(...args);
+      const row = sqlite.prepare('SELECT manifest_json FROM session_snapshots').get() as {
+        manifest_json: string;
+      };
+      sqlite
+        .prepare(
+          "UPDATE session_snapshots SET status = 'degraded', degradation = 'wip-skipped', manifest_json = ?"
+        )
+        .run(
+          JSON.stringify({
+            ...JSON.parse(row.manifest_json),
+            skipped: [{ path: 'private-file.bin', reason, sizeBytes: 420 * 1024 * 1024 }],
+          })
+        );
+      return result;
+    });
+    await expectRefusal(
+      'Sleep could not save all files because the snapshot size limit was exceeded. Reduce large files and try again.',
+      422,
+      'SNAPSHOT_SIZE_LIMIT'
+    );
+  });
+
+  it('retains the unrelated server-fault control', async () => {
+    mocks.hibernateAgentSessionOnNode.mockRejectedValue(new Error('unexpected capture fault'));
+    const response = await post();
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({
+      error: 'INTERNAL_ERROR',
+      message: 'Internal server error',
+    });
+    expect(errorLog).toHaveBeenCalledOnce();
+  });
+
+  it('does not turn these failures into scheduler safe deferrals', () => {
+    for (const kind of [
+      'claim_unavailable',
+      'no_agent_session',
+      'snapshot_pending',
+      'snapshot_incomplete',
+      'snapshot_size_limit',
+      'hibernate_timeout',
+    ] as const) {
+      expect(isSafeSleepDeferral(new SessionSleepError(kind, 'expected outcome'))).toBe(false);
+    }
+  });
+});
