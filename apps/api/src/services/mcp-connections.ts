@@ -337,17 +337,36 @@ export async function updateMcpConnection(
     updates.name = name;
   }
 
+  const nextAuthType = input.authType
+    ? assertAuthType(input.authType)
+    : assertAuthType(existing.authType);
+
   if (input.url !== undefined) {
     const { url, urlHost } = validateMcpConnectionUrl(input.url, input.limits.urlMaxBytes);
+    // A caller may edit a shared connection without knowing its secrets. Changing its
+    // origin must never turn that write access into delivery of stored secrets to a new host.
+    // urlHost is the normalized scheme + host + port written by validateMcpConnectionUrl.
+    if (urlHost !== existing.urlHost) {
+      if (nextAuthType === 'bearer' && input.token === undefined) {
+        throw errors.badRequest(
+          'Changing the URL scheme, host or port requires you to re-enter the bearer token or remove bearer authentication'
+        );
+      }
+      if (
+        (input.headers === undefined && (existing.encryptedHeaders || existing.headersIv)) ||
+        input.headers?.some((header) => header.value === undefined)
+      ) {
+        throw errors.badRequest(
+          'Changing the URL scheme, host or port requires you to re-enter every header value or remove the headers'
+        );
+      }
+    }
     const encryptedUrl = await encrypt(url, input.encryptionKey);
     updates.encryptedUrl = encryptedUrl.ciphertext;
     updates.urlIv = encryptedUrl.iv;
     updates.urlHost = urlHost;
   }
 
-  const nextAuthType = input.authType
-    ? assertAuthType(input.authType)
-    : assertAuthType(existing.authType);
   if (input.authType !== undefined) {
     updates.authType = nextAuthType;
   }
