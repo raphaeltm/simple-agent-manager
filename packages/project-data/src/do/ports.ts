@@ -275,6 +275,8 @@ export interface SessionLifecyclePort {
 
 /** The live agent a durable prompt delivery reaches. */
 export interface VmPromptDeliveryTarget {
+  /** Harness identity from the agent-session row, including older VM hosts. */
+  agentType?: string;
   projectId: string;
   chatSessionId: string;
   workspaceId: string;

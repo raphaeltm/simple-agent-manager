@@ -48,6 +48,7 @@ const fixture = JSON.parse(
 };
 
 const runningRow = {
+  agent_type: 'openai-codex',
   workspace_id: 'workspace-01',
   user_id: 'user-1',
   workspace_status: 'running',
@@ -172,6 +173,59 @@ describe('live steer delivery adapter', () => {
       kind: 'ambiguous',
       reason: 'runtime_changed',
     });
+  });
+
+  it.each(['vm', 'cf-container'])(
+    'queues Claude notices on %s even when an old host advertises steering',
+    async (runtime) => {
+      vm({ steer: () => fixture.injectedSteer });
+      const input = steerInput();
+      expect(
+        await submitSteerDelivery(
+          envWithTarget({ ...runningRow, node_runtime: runtime, agent_type: 'claude-code' }),
+          input
+        )
+      ).toMatchObject({
+        kind: 'steer_fallback',
+        reason: 'runtime_steering_unsupported',
+      });
+      expect(mocks.nodeAgentRequest).not.toHaveBeenCalled();
+      expect(input.beforeSubmit).not.toHaveBeenCalled();
+      expect(mocks.ensureSessionRecovery).not.toHaveBeenCalled();
+    }
+  );
+
+  it('queues an unknown harness on older hosts instead of trusting an unsafe advertisement', async () => {
+    vm({ steer: () => fixture.injectedSteer });
+    expect(
+      await submitSteerDelivery(envWithTarget({ ...runningRow, agent_type: null }), steerInput())
+    ).toMatchObject({ kind: 'steer_fallback' });
+    expect(mocks.nodeAgentRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(['openai-codex', 'opencode'])(
+    'preserves verified live steering for %s',
+    async (agentType) => {
+      vm({ steer: () => fixture.injectedSteer });
+      expect(
+        await submitSteerDelivery(
+          envWithTarget({ ...runningRow, agent_type: agentType }),
+          steerInput()
+        )
+      ).toMatchObject({ kind: 'steered' });
+      expect(steerCalls()).toHaveLength(1);
+    }
+  );
+
+  it('still reconciles a Claude steer that crossed the send boundary before rollout', async () => {
+    vm({ receipt: () => fixture.injectedSteer.receipt });
+    expect(
+      await reconcileSteerDelivery(
+        envWithTarget({ ...runningRow, agent_type: 'claude-code' }),
+        steerInput('reconcile')
+      )
+    ).toMatchObject({ kind: 'steered' });
+    expect(steerCalls()).toHaveLength(0);
   });
 
   it('gives an old VM agent the queue without sending anything', async () => {

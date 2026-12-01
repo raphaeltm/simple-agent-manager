@@ -74,7 +74,9 @@ A message you send with **Steer** shows what happened to it underneath:
 | **Delivery unconfirmed**  | SAM couldn't confirm whether the agent got it (for example, the agent restarted at that moment). SAM won't send it again, because a duplicate could repeat work; resend it if the agent didn't respond to it. |
 | **Not delivered**         | It never reached the agent.                                                                                                                                                                                   |
 
-Steering works with Claude Code, OpenCode, and Codex. Codex steers through SAM's Codex runtime,
+Steering works with SAM OpenCode and verified Codex builds. Claude Code uses the next-turn queue
+because its current adapter can turn a steering cancellation into a false human-stop instruction.
+Codex steers through SAM's Codex runtime,
 which every Codex chat and task uses unless its agent profile sets `SAM_CODEX_C2_CANDIDATE=0` (use
 that only for a devcontainer the runtime can't run in: it needs x86_64 and Node 22 or newer). When
 the agent can't steer, the chip shows **Queue** while it works and can't be switched; hover it to

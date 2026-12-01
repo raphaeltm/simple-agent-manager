@@ -485,7 +485,9 @@ Agents read the same data with the `sessions_read` MCP tool and `{"method": "res
 A message can carry a delivery intent: `queue` (the default) waits for the target's next turn,
 and `steer` adds it to the turn the target is running, without stopping it (see
 [Sending a message while the agent works](/docs/guides/chat-features/#sending-a-message-while-the-agent-works)).
-Steering needs durable prompt delivery.
+Steering needs durable prompt delivery. Claude Code uses the next-turn queue because its current
+ACP adapter can label interrupted queued tools as a human stop. Verified Codex and SAM OpenCode
+builds keep live steering. Genuine user stops and explicitly urgent agent messages still interrupt.
 
 - `POST /api/projects/:id/sessions/:sessionId/prompt` accepts `"deliveryIntent": "steer"`. It
   returns `409` when durable delivery is off and `400` with attachments, which travel only with a

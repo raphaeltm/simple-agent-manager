@@ -74,6 +74,7 @@ interface DeliveryTargetRow {
   agent_version: string | null;
   node_runtime: string | null;
   agent_session_id: string | null;
+  agent_type: string | null;
   agent_session_status: string | null;
   agent_session_updated_at: string | null;
   snapshot_sleep_status: string | null;
@@ -179,6 +180,7 @@ function readyTarget(
       workspaceId: row.workspace_id,
       nodeId,
       agentSessionId,
+      agentType: row.agent_type ?? undefined,
       userId: row.user_id,
       runtimeIdentity: [
         nodeId,
@@ -288,6 +290,7 @@ export async function resolveVmPromptDeliveryTarget(
             n.agent_version AS agent_version,
             n.runtime AS node_runtime,
             a.id AS agent_session_id,
+            a.agent_type AS agent_type,
             a.status AS agent_session_status,
             a.updated_at AS agent_session_updated_at,
             s.project_id AS snapshot_project_id,

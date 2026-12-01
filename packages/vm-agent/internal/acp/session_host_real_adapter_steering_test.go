@@ -328,34 +328,3 @@ func anthropicMessage(w http.ResponseWriter, text string) {
 		"stop_reason": "end_turn", "stop_sequence": nil, "usage": map[string]any{"input_tokens": 1, "output_tokens": 1}})
 	_, _ = w.Write(data)
 }
-
-func TestShippedClaudeAdapterSteersRunningTurn(t *testing.T) {
-	adapter, claude := os.Getenv("SAM_STEER_CLAUDE_ACP"), os.Getenv("SAM_STEER_CLAUDE_CODE")
-	if adapter == "" || claude == "" {
-		t.Skip("set SAM_STEER_CLAUDE_ACP (claude-agent-acp 0.102.0 bin) and SAM_STEER_CLAUDE_CODE (claude 2.1.321)")
-	}
-	const turnMarker = "Create a todo file for the project."
-	model, server := newSteerModel(t, func(p string) bool { return strings.HasSuffix(p, "/v1/messages") },
-		func(w http.ResponseWriter, _ int, body string) {
-			text := "Working on it."
-			if strings.Contains(body, "STEER-PROBE") {
-				text = "Using notes.md as requested."
-			}
-			if strings.Contains(body, `"stream":true`) {
-				anthropicStream(w, text)
-				return
-			}
-			anthropicMessage(w, text)
-		})
-	// Park the agent's own turn request, not Claude Code's side requests.
-	model.hold = func(body string) bool {
-		return strings.Contains(body, turnMarker) && strings.Contains(body, `"tools"`)
-	}
-	home := t.TempDir()
-	runRealAdapterSteer(t, realAdapterSteerCase{
-		agentType: "claude-code", command: adapter, cwd: home,
-		env: []string{"HOME=" + home, "CLAUDE_CODE_EXECUTABLE=" + claude, "ANTHROPIC_BASE_URL=" + server.URL,
-			"ANTHROPIC_API_KEY=probe-only", "DISABLE_TELEMETRY=1", "DISABLE_AUTOUPDATER=1",
-			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_ERROR_REPORTING=1"},
-	}, model)
-}
