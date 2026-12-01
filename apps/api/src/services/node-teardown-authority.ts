@@ -305,7 +305,7 @@ export async function resolveStrictNodeTeardownAuthority(
 }
 
 /** The exact labels SAM stamped on this node's VM at creation (`provisionNode`). */
-function expectedNodeOwnershipLabels(node: NodeRow, env: Env): Record<string, string> {
+export function expectedNodeOwnershipLabels(node: NodeRow, env: Env): Record<string, string> {
   const installationId = resolveInstallationId(env);
   const environmentLabel = resolveEnvironmentLabel(env);
   if (!installationId || !environmentLabel) {

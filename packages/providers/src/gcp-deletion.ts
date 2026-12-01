@@ -117,9 +117,22 @@ async function sendInstanceDelete(
 export async function deleteGcpInstance(
   scope: GcpDeletionScope,
   id: string,
-  context?: ProviderRequestContext
+  context?: ProviderRequestContext,
+  options?: VmDeletionRequestOptions
 ): Promise<void> {
   throwIfProviderRequestAborted(context);
+  if (options?.expectedInstance) {
+    const sent = await requestGcpInstanceDeletionWithOperation(scope, id, context, options);
+    if (sent.state === 'absent') return;
+    const body = parseTicket(sent.ticket);
+    await pollGcpOperation(
+      scope,
+      `${scope.projectUrl}/zones/${body.zone}/operations/${sent.operationName}`,
+      { validationContext: 'pollOperation', timeoutSubject: 'GCP operation' },
+      context
+    );
+    return;
+  }
   const instance = await findGcpInstanceByIdOrName(scope, scope.zones, id, context);
   if (!instance) return; // Idempotent — already deleted
   const zone = gcpInstanceZone(instance, scope.defaultZone);
@@ -151,6 +164,16 @@ export async function requestGcpInstanceDeletion(
   context?: ProviderRequestContext,
   options?: VmDeletionRequestOptions
 ): Promise<VmDeletionRequestResult> {
+  const result = await requestGcpInstanceDeletionWithOperation(scope, id, context, options);
+  return result.state === 'absent' ? result : { state: 'requested', ticket: result.ticket };
+}
+
+async function requestGcpInstanceDeletionWithOperation(
+  scope: GcpDeletionScope,
+  id: string,
+  context?: ProviderRequestContext,
+  options?: VmDeletionRequestOptions
+): Promise<{ state: 'absent' } | { state: 'requested'; ticket: string; operationName: string }> {
   throwIfProviderRequestAborted(context);
   const expected = options?.expectedInstance;
   // A caller that already proved the instance's zone reads it there directly (one GET) rather
@@ -225,7 +248,7 @@ export async function requestGcpInstanceDeletion(
   const op = await sendInstanceDelete(scope, zone, instance.name, context);
   // A 404 on the DELETE means the instance vanished between lookup and send: same as `deleteVM`.
   if (!op) return { state: 'absent' };
-  return { state: 'requested', ticket };
+  return { state: 'requested', ticket, operationName: op.name };
 }
 
 /**

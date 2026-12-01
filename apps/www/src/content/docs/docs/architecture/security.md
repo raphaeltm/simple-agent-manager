@@ -249,6 +249,35 @@ VMs (`resolveStrictNodeTeardownAuthority()` in
   prove ownership again before its own delete
   (`deleteWithCurrentOwnerCredential()`).
 
+For a managed node with no recorded server ID, SAM resolves only its pinned
+credential generation (`reconcileStrictProviderlessVm()` in
+`strict-node-providerless-reconcile.ts`). GCP recovery reads the unique name
+`node-<lowercased node ID>` in the node's recorded zone. A matching VM must carry
+the exact installation, environment, role, node and incarnation labels and
+match its recorded type, zone and creation time. SAM re-reads it, records its
+ID with an incarnation compare-and-set, then uses normal strict teardown.
+The provider revalidates the immutable ID and ownership labels immediately
+before both synchronous and asynchronous GCP deletion.
+
+A name lookup returning not-found is absence proof only after provisioning's
+recovery window, with no unsettled create attempt. `createNodeProviderVm()`
+records each create's start and settlement in D1; a late attempt has its own
+recovery window, independent of node age. An unsettled attempt after a worker
+crash stays fail-closed and uses the existing owner/operator removal attestation
+path. Existing nodes without attempt timestamps retain the original node-age
+recovery window. Errors, malformed responses, changed identity and foreign
+labels preserve the VM. Empty label-filtered inventory alone remains
+inconclusive. Other providers use numeric/UUID lookup APIs and display names
+that are not equivalent to GCP's unique zonal resource key; they retain their
+existing ownership/inventory and attestation paths.
+
+When recovery finds a destroying VM running, SAM stores
+`destroying_vm_found_running` in its node lifecycle decision log before deletion;
+exact-name absence is stored as `exact_name_not_found`. These observations
+remain queryable if a later deletion fails. The existing
+`node_destroying_too_long` anomaly reports unfinished teardown from stored node
+state (`fleet-ops/anomalies.ts`).
+
 The cleanup cron does not wait for a provider's long-running delete. GCP deletes
 an instance through an operation that runs from about 20 seconds to a few
 minutes, longer than one cron attempt may take. For a provider that supports it
