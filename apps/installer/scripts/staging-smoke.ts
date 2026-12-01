@@ -10,13 +10,23 @@ if (!token || !accountId) throw new Error('Staging credentials missing');
 const name = `sam-installer-smoke-${randomSecret().slice(0, 12)}`;
 const key = randomSecret();
 const origin = `https://install.${process.env.BASE_DOMAIN}`;
+// How long a new Worker may take to answer on workers.dev. The wait is bounded by this
+// window alone: an earlier cap of 12 polls ended it after about 25 seconds, and a Worker
+// that took longer to propagate failed the run (2026-12-01).
+const DEFAULT_READY_TIMEOUT_MS = 120000;
+const POLL_MS = 2000;
+const configuredReadyMs = Number(process.env.INSTALLER_SMOKE_READY_TIMEOUT_MS || '');
+const readyTimeoutMs =
+  Number.isInteger(configuredReadyMs) && configuredReadyMs > 0
+    ? configuredReadyMs
+    : DEFAULT_READY_TIMEOUT_MS;
 try {
   const url = await provision(token, accountId, name, key, origin, Date.now() + 120000);
   if (!url) throw new Error('Staging workers.dev subdomain unavailable');
-  const readinessDeadline = Date.now() + 60000;
+  const readinessDeadline = Date.now() + readyTimeoutMs;
   let ready = false;
   let lastStatus = 'No response';
-  for (let attempt = 0; attempt < 12 && Date.now() < readinessDeadline; attempt++) {
+  while (Date.now() < readinessDeadline) {
     let health: Response;
     let anonymous: Response;
     try {
@@ -27,7 +37,7 @@ try {
       anonymous = await fetch(url, { signal: AbortSignal.timeout(5000), redirect: 'manual' });
     } catch {
       lastStatus = 'Network request failed during propagation';
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
       continue;
     }
     lastStatus = `health=${health.status}, anonymous=${anonymous.status}; cf-ray=${anonymous.headers.get('cf-ray')}`;
@@ -40,9 +50,10 @@ try {
       ready = true;
       break;
     }
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
-  if (!ready) throw new Error(`Bootstrap propagation timed out; ${lastStatus}`);
+  if (!ready)
+    throw new Error(`Bootstrap propagation timed out after ${readyTimeoutMs} ms; ${lastStatus}`);
   // The readiness loop above saw one edge location answer. The requests below can reach
   // another that does not serve the new Worker yet (404, 503), so those two statuses are
   // retried inside the same window. Anything else, such as a refused claim, fails at once
@@ -50,10 +61,9 @@ try {
   const settled = async (label: string, request: () => Promise<Response>) => {
     for (;;) {
       const response = await request();
-      if (![404, 503].includes(response.status) || Date.now() >= readinessDeadline)
-        return response;
+      if (![404, 503].includes(response.status) || Date.now() >= readinessDeadline) return response;
       lastStatus = `${label}=${response.status}; cf-ray=${response.headers.get('cf-ray')}`;
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
   };
   const recovery = await digest(randomSecret());

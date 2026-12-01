@@ -13,16 +13,17 @@ afterEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
 });
-function setup(
-  statuses: number[],
-  later: { claim?: number[]; landing?: number[] } = {}
-) {
+function setup(statuses: number[], later: { claim?: number[]; landing?: number[] } = {}) {
   vi.stubEnv('INSTALLER_ENVIRONMENT', 'staging');
   vi.stubEnv('CLOUDFLARE_API_TOKEN', 'synthetic-deploy-token');
   vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'a'.repeat(32));
   vi.stubEnv('BASE_DOMAIN', 'example.com');
   vi.spyOn(console, 'log').mockImplementation(() => {});
-  vi.stubGlobal('setTimeout', (callback: () => void) => {
+  // Sleeps return at once and move the clock, so a time-bounded wait ends without waiting.
+  let now = 1_800_000_000_000;
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  vi.stubGlobal('setTimeout', (callback: () => void, ms = 0) => {
+    now += ms;
     callback();
     return 0;
   });
@@ -66,11 +67,27 @@ describe('bounded staging bootstrap verification', () => {
     expect(count()).toBe(1);
     expect(mocks.cloudflare).toHaveBeenCalledOnce();
   });
-  it('bounds propagation retries and cleans up on exhaustion', async () => {
+  it('bounds propagation by its time window and cleans up on exhaustion', async () => {
     const count = setup([404]);
-    await expect(import('../scripts/staging-smoke')).rejects.toThrow('propagation timed out');
-    expect(count()).toBe(12);
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow(
+      'propagation timed out after 120000 ms; health=200, anonymous=404'
+    );
+    // One poll every 2 seconds for the whole 120-second window.
+    expect(count()).toBe(60);
     expect(mocks.cloudflare).toHaveBeenCalledOnce();
+  });
+  it('keeps waiting past 12 polls when the Worker is slow to propagate', async () => {
+    // 2026-12-01: a new Worker still answered 404 after the old 12-poll cap (about 25 s).
+    const count = setup([...Array<number>(19).fill(404), 401]);
+    await import('../scripts/staging-smoke');
+    expect(count()).toBe(20);
+    expect(mocks.cloudflare).toHaveBeenCalledOnce();
+  });
+  it('takes its window from INSTALLER_SMOKE_READY_TIMEOUT_MS', async () => {
+    const count = setup([404]);
+    vi.stubEnv('INSTALLER_SMOKE_READY_TIMEOUT_MS', '10000');
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow('timed out after 10000 ms');
+    expect(count()).toBe(5);
   });
   it('retries a claim and a landing that reach an edge not yet serving the Worker', async () => {
     setup([401], { claim: [404, 503], landing: [404] });

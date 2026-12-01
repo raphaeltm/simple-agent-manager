@@ -122,12 +122,19 @@ const scopes =
       : template.vars.OAUTH_SCOPES.split(/\s+/);
 const scopesChanged = !sameScopes(scopes, deployedScopes);
 // With BASE_DOMAIN the installer is served at install.<domain>. Without it, an existing
-// installer keeps its address and a new one uses the account's workers.dev address, which
-// needs no zone permissions and leaves no DNS record or route behind.
+// installer on a custom domain keeps its address, and any other installer uses the
+// account's workers.dev address, which needs no zone permissions and leaves no DNS record
+// or route behind. An existing workers.dev installer is resolved from the account's current
+// subdomain, not from its stored address: Wrangler publishes under the current subdomain,
+// so after the account's subdomain is renamed the stored address no longer serves this
+// Worker. The difference then shows as an address move, which is refused below.
 async function resolveOrigin() {
   if (domain) return `https://install.${domain}`;
-  if (existing && /^https:\/\/[a-z0-9.-]+$/.test(currentVars.APP_ORIGIN || ''))
-    return currentVars.APP_ORIGIN;
+  const stored =
+    existing && /^https:\/\/[a-z0-9.-]+$/.test(currentVars.APP_ORIGIN || '')
+      ? currentVars.APP_ORIGIN
+      : undefined;
+  if (stored && !new URL(stored).hostname.endsWith('.workers.dev')) return stored;
   let subdomain;
   try {
     subdomain = (await api(`${base}/workers/subdomain`))?.subdomain;

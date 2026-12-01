@@ -124,12 +124,17 @@ jobs:
           # Prebuilt artifacts (installer-artifacts.yml) are used only where the GitHub
           # Environment names their location; otherwise the installer builds from source.
           ARTIFACT_BASE_URL: ${{ vars.INSTALLER_ARTIFACT_BASE_URL || 'none' }}
-      # The same check the recipe step uses. SAM's own domains answer CI runners with a
-      # Cloudflare challenge, in which case it verifies the deployed commit, mode and OAuth
-      # secrets through the Cloudflare API and says that sign-in was not exercised.
+      # The same check the recipe step uses, which expects full mode there: a fresh installer
+      # must be able to install SAM. SAM's own domains answer CI runners with a Cloudflare
+      # challenge, in which case it verifies the deployed commit, mode and OAuth secrets
+      # through the Cloudflare API and says that sign-in was not exercised.
       - name: Verify deployed version
         run: pnpm --filter @simple-agent-manager/installer run check-live
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           INSTALLER_ENVIRONMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || (github.ref == 'refs/heads/main' && 'production' || 'staging') }}
+          # The same value the deploy step above was given as INSTALLER_MODE. For `preserve`
+          # (the default) the check takes the mode from the Worker's settings, so an installer
+          # deliberately left in bootstrap mode is not failed.
+          INSTALLER_EXPECTED_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || vars.INSTALLER_MODE || 'preserve' }}

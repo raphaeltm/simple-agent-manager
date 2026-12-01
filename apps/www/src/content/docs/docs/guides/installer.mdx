@@ -42,20 +42,22 @@ keep your projects' code itself; otherwise you connect GitHub after setup.
    lifetime, and create it. This token only deploys the installer. The permissions SAM itself
    needs are approved later, when you sign in with Cloudflare.
 
-2. **Get SAM's source.**
+2. **Get SAM's source at one fixed commit.**
 
    ```sh
    git clone https://github.com/raphaeltm/simple-agent-manager.git
    cd simple-agent-manager
+   git checkout <full commit ID>
    pnpm install --frozen-lockfile
    ```
 
-   The installer installs exactly the commit you have checked out, so it has to be a commit that
-   exists in the SAM repository, not local changes; the deploy command checks this
-   (`resolveSourceCommit`, `apps/installer/scripts/deploy.mjs`). A fresh clone is on `main`, the
-   version the SAM project deploys for itself (`.github/workflows/deploy.yml`). To install a
-   tagged release instead, check it out before you deploy. Releases up to and including
-   v2026.11.24 do not have this one-command deploy.
+   The checkout line names a full commit ID: the commit on `main` that this page was built from
+   (`pinnedCheckout`, `apps/www/src/lib/installer-source.ts`), so it contains the installer
+   described here. The installer installs exactly the commit you have checked out, and the deploy
+   command refuses one that is not in the SAM repository, such as local changes
+   (`resolveSourceCommit`, `apps/installer/scripts/deploy.mjs`). To install another version, check
+   out its full commit ID. Don't use a branch name, which installs whatever the branch holds that
+   day, and note that releases up to and including v2026.11.24 do not have this one-command deploy.
 
 3. **Deploy the installer.** Supply the token through your shell or secret manager; do not commit
    it or paste it into an issue or chat. Your account ID is on the account's **Overview** page in
@@ -390,7 +392,8 @@ Workers Routes on that domain. An installer that already exists keeps its addres
 again without `BASE_DOMAIN`.
 
 An installer is not moved in place: deploying an existing one with a different address stops and
-says so (`apps/installer/scripts/deploy.mjs`). To change its address, [remove it](#remove-the-installer)
+says so (`apps/installer/scripts/deploy.mjs`). Renaming your account's `workers.dev` subdomain
+changes the address of an installer served there, so it counts as a move (`resolveOrigin`). To change its address, [remove it](#remove-the-installer)
 with `REMOVE_OAUTH_CLIENT=true` and deploy again.
 
 ### Use prebuilt parts

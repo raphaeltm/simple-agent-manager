@@ -849,6 +849,24 @@ describe('an installer is never moved in place', () => {
     expect(capture.calls.some((call) => call.method !== 'GET')).toBe(false);
     expect(capture.calls.some((call) => call.path.includes('/oauth_clients'))).toBe(false);
   });
+  it('refuses a workers.dev installer whose account subdomain was renamed since', async () => {
+    // Wrangler would publish under the new subdomain while the Worker's stored address and
+    // its OAuth callback still named the old one, and the command would report an address
+    // that no longer serves this Worker.
+    await expect(
+      deploy({ ...selfHosted, existing: 'full', existingOrigin: SELF_ORIGIN, subdomain: 'renamed' })
+    ).rejects.toThrow(
+      `This installer is already deployed at ${SELF_ORIGIN}. To serve it at https://sam-installer-self-hosted.renamed.workers.dev, remove it first`
+    );
+    expect(published()).toBe(false);
+    expect(capture.writes).toHaveLength(0);
+    expect(capture.calls.some((call) => call.method !== 'GET')).toBe(false);
+  });
+  it('an existing workers.dev installer reads the account’s current subdomain', async () => {
+    await deploy({ ...selfHosted, existing: 'full', existingOrigin: SELF_ORIGIN });
+    expect(capture.calls.some((call) => call.path.endsWith('/workers/subdomain'))).toBe(true);
+    expect(config().vars.APP_ORIGIN).toBe(SELF_ORIGIN);
+  });
   it('control: the same address deploys and keeps the client and its secrets', async () => {
     await deploy({ ...selfHosted, existing: 'full', existingOrigin: SELF_ORIGIN });
     expect(published()).toBe(true);

@@ -10,7 +10,7 @@ import {
 } from './installer-target.mjs';
 
 // Checks a deployed installer the way a visitor reaches it: it answers on its own
-// address, runs the expected commit in full mode, and "Sign in with Cloudflare"
+// address, runs the expected commit in the expected mode, and "Sign in with Cloudflare"
 // redirects to Cloudflare with this installer's client and callback.
 const { token, name, base, worker } = readTarget();
 const api = createApi({ token, base });
@@ -24,6 +24,17 @@ const deployed = (variable) =>
 const origin = deployed('APP_ORIGIN');
 if (typeof origin !== 'string' || !/^https:\/\/[a-z0-9.-]+$/.test(origin))
   throw new Error(`Installer ${name} has no deployed address.`);
+// The mode this deployment is meant to be in, in the words the deploy command uses for
+// INSTALLER_MODE. `full` (the default) is what the documented recipe must produce.
+// `bootstrap` is for a deploy that asked for bootstrap mode. `preserve` is for a deploy
+// that kept the existing mode: the mode is then read from the Worker's settings (a full
+// installer pins a source commit, `deploy.mjs`) and the public pages must agree with them.
+const expectedMode = process.env.INSTALLER_EXPECTED_MODE || 'full';
+if (!['full', 'bootstrap', 'preserve'].includes(expectedMode))
+  throw new Error('INSTALLER_EXPECTED_MODE must be full, bootstrap or preserve.');
+const expectFull =
+  expectedMode === 'preserve' ? !!deployed('INSTALL_SOURCE_COMMIT') : expectedMode === 'full';
+const modeName = expectFull ? 'full' : 'bootstrap';
 async function read(path, init = {}) {
   return fetch(`${origin}${path}`, {
     cache: 'no-store',
@@ -35,7 +46,7 @@ async function read(path, init = {}) {
 // The zone's bot protection can answer a non-browser client, such as a CI runner, with a
 // challenge instead of the installer (SAM's own domains since 2026-11-24). The public pages
 // cannot be checked from such a client, so what the Cloudflare API reports for the deployed
-// Worker is checked instead: the commit it runs, full mode, its OAuth secrets, and that the
+// Worker is checked instead: the commit it runs, its mode, its OAuth secrets, and that the
 // address leads to it. That does not exercise sign-in, and the message says so. An installer that is not challenged, such
 // as one on workers.dev, always gets the full check.
 async function verifyThroughApi() {
@@ -45,11 +56,11 @@ async function verifyThroughApi() {
   );
   if (
     deployed('BUILD_SHA') !== expected ||
-    deployed('INSTALL_SOURCE_COMMIT') !== expected ||
+    deployed('INSTALL_SOURCE_COMMIT') !== (expectFull ? expected : undefined) ||
     !secrets
   )
     throw new Error(
-      `Installer ${name} is not the expected deployment; expected=${expected} ${state} oauthSecrets=${secrets} (Cloudflare API; the public address answers this client with a challenge)`
+      `Installer ${name} is not the expected deployment; expected=${expected} mode=${modeName} ${state} oauthSecrets=${secrets} (Cloudflare API; the public address answers this client with a challenge)`
     );
   // A challenge is answered before the request reaches any Worker, so it says nothing about
   // which Worker the address leads to. That is read from the API too.
@@ -79,7 +90,7 @@ async function verifyThroughApi() {
     routing = 'its custom domain and route lead to this Worker';
   }
   console.log(
-    `Installer at ${origin}: Cloudflare answers this client with a challenge, so its public pages were not checked. Through the Cloudflare API: commit ${expected}, full mode, OAuth secrets present, ${routing}. Sign-in was not exercised.`
+    `Installer at ${origin}: Cloudflare answers this client with a challenge, so its public pages were not checked. Through the Cloudflare API: commit ${expected}, ${modeName} mode, OAuth secrets present, ${routing}. Sign-in was not exercised.`
   );
 }
 // A freshly written Worker secret or version can take a few seconds to reach every edge.
@@ -99,8 +110,12 @@ for (;;) {
     }
     const health = JSON.parse(await answer.text());
     const config = await (await read('/api/config')).json();
-    last = `expected=${expected} sha=${health.sha} oauthConfigured=${health.oauthConfigured} fullInstaller=${config.fullInstaller}`;
-    if (health.sha === expected && health.oauthConfigured === true && config.fullInstaller === true)
+    last = `expected=${expected} mode=${modeName} sha=${health.sha} oauthConfigured=${health.oauthConfigured} fullInstaller=${config.fullInstaller}`;
+    if (
+      health.sha === expected &&
+      health.oauthConfigured === true &&
+      config.fullInstaller === expectFull
+    )
       break;
   } catch (error) {
     last += ` (${error instanceof Error ? error.name : 'unknown'})`;
@@ -154,7 +169,7 @@ async function checkSignIn() {
     );
   }
   console.log(
-    `Installer live at ${origin}: commit ${expected}, full mode, Cloudflare accepts its sign-in client and callback.`
+    `Installer live at ${origin}: commit ${expected}, ${modeName} mode, Cloudflare accepts its sign-in client and callback.`
   );
 }
 if (challenged) await verifyThroughApi();

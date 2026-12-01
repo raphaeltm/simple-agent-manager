@@ -38,6 +38,8 @@ interface Options {
   unconfiguredStarts?: number;
   /** Where the installer sends the sign-in; null sends no Location. */
   startLocation?: string | null;
+  /** INSTALLER_EXPECTED_MODE; unset means the default, full. */
+  expectedMode?: string;
 }
 async function check(options: Options = {}) {
   const logs: string[] = [];
@@ -50,6 +52,7 @@ async function check(options: Options = {}) {
   vi.stubEnv('GITHUB_SHA', '');
   vi.stubEnv('INSTALLER_READY_TIMEOUT_MS', options.timeoutMs ?? '0');
   vi.stubEnv('INSTALLER_READY_POLL_MS', options.pollMs ?? '1');
+  vi.stubEnv('INSTALLER_EXPECTED_MODE', options.expectedMode ?? '');
   let staleHealthChecks = options.staleHealthChecks ?? 0;
   let unconfiguredStarts = options.unconfiguredStarts ?? 0;
   const deployedOrigin = options.origin ?? ORIGIN;
@@ -206,7 +209,7 @@ describe('live check of a deployed installer', () => {
   });
   it('reports what it last saw when the installer never converges', async () => {
     await expect(check({ sha: 'c'.repeat(40) })).rejects.toThrow(
-      `expected=${'d'.repeat(40)} sha=${'c'.repeat(40)} oauthConfigured=true fullInstaller=true`
+      `expected=${'d'.repeat(40)} mode=full sha=${'c'.repeat(40)} oauthConfigured=true fullInstaller=true`
     );
   });
   it.each([
@@ -247,6 +250,46 @@ describe('live check of a deployed installer', () => {
         new URL(String(input)).hostname === 'api.cloudflare.com' ? 'Bearer DEPLOY_TOKEN' : null
       );
     }
+  });
+});
+describe('the mode a deployment is expected to be in', () => {
+  // A deploy that asked for bootstrap mode, or preserved one, is a successful deploy. The
+  // check must not turn it red by demanding full mode (workflow input `mode`).
+  it('accepts a bootstrap installer when bootstrap mode was asked for', async () => {
+    const output = await check({
+      expectedMode: 'bootstrap',
+      fullInstaller: false,
+      apiBootstrap: true,
+    });
+    expect(output).toContain(`Installer live at ${ORIGIN}`);
+    expect(output).toContain('bootstrap mode');
+  });
+  it('fails when bootstrap mode was asked for and the installer is still full', async () => {
+    await expect(check({ expectedMode: 'bootstrap' })).rejects.toThrow(
+      'mode=bootstrap sha=' + 'd'.repeat(40) + ' oauthConfigured=true fullInstaller=true'
+    );
+  });
+  it('takes a preserved bootstrap mode from the deployed settings', async () => {
+    expect(
+      await check({ expectedMode: 'preserve', fullInstaller: false, apiBootstrap: true })
+    ).toContain('bootstrap mode');
+  });
+  it('takes a preserved full mode from the deployed settings', async () => {
+    expect(await check({ expectedMode: 'preserve' })).toContain('full mode');
+  });
+  it.each([
+    ['settings say full, pages say bootstrap', { fullInstaller: false }, 'mode=full'],
+    ['settings say bootstrap, pages say full', { apiBootstrap: true }, 'mode=bootstrap'],
+  ] as const)('fails a preserved mode when %s', async (_label, options, message) => {
+    await expect(check({ expectedMode: 'preserve', ...options })).rejects.toThrow(message);
+  });
+  it('control: with nothing set, a bootstrap installer is still a failure', async () => {
+    await expect(check({ fullInstaller: false, apiBootstrap: true })).rejects.toThrow('mode=full');
+  });
+  it('refuses a mode it does not know', async () => {
+    await expect(check({ expectedMode: 'UNKNOWN' })).rejects.toThrow(
+      'INSTALLER_EXPECTED_MODE must be full, bootstrap or preserve.'
+    );
   });
 });
 describe('an installer address that answers this client with a Cloudflare challenge', () => {
@@ -310,6 +353,18 @@ describe('an installer address that answers this client with a Cloudflare challe
   it('control: a 403 that is not a challenge is still a failure', async () => {
     await expect(check({ forbidden: true })).rejects.toThrow(
       'is not ready; status=403 type=text/html'
+    );
+  });
+  it.each([
+    ['bootstrap', { expectedMode: 'bootstrap', apiBootstrap: true }],
+    ['the preserved mode, bootstrap', { expectedMode: 'preserve', apiBootstrap: true }],
+  ] as const)('accepts a challenged installer in %s', async (_label, options) => {
+    const output = await check({ challenged: true, ...options });
+    expect(output).toContain('bootstrap mode, OAuth secrets present');
+  });
+  it('fails when a challenged installer asked for bootstrap mode still pins a source', async () => {
+    await expect(check({ challenged: true, expectedMode: 'bootstrap' })).rejects.toThrow(
+      `mode=bootstrap BUILD_SHA=${'d'.repeat(40)} INSTALL_SOURCE_COMMIT=${'d'.repeat(40)}`
     );
   });
   it('control: an installer that answers gets the full check, not the API shortcut', async () => {
