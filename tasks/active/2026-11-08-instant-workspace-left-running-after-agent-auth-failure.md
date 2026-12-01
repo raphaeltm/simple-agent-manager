@@ -309,3 +309,41 @@ failed-chat sleep authority or claim that every successor is physically released
 Final full repository tests are running. Full Go server and ACP suites, targeted race tests
 and vet passed before a final bounded-wait refinement; final rechecks pending. Staging and
 production release gates remain unfulfilled.
+
+## Follow-up race reopened by fresh review (2026-12-01 14:02 UTC)
+
+Candidate29c54f27b passed all local lint/typecheck/test/build tasks, full Go server/ACP, race
+and vet, and all three local reviews. Fresh Codex review then found P1 discussion4755252700:
+sendChat cancels the startup intent and claim after the runtime has fenced mutations but
+before snapshot completion. Its expected-intent CAS fails, leaving a healthy but fenced
+runtime. This candidate is not merge-ready; no fixed-build staging container was launched.
+
+The smallest repair must cover both the cancellation writer and the durable delivery
+consumer. Retaining only the intent is insufficient: delivery currently classifies the
+errored startup agent as terminal before ordinary sleep holds. An exact startup ownership
+hold can reuse existing not_ready retries until normal sleeping/cold-wake delivery, with
+no new queue. The real sendChat/capture barrier and eventual same-delivery tests are pending.
+
+## Follow-up repair verified locally (2026-12-01 14:16 UTC)
+
+The producer and consumer repair reuses the existing exact startup ownership predicate and
+durable not_ready delivery retries/TTL. Cancellation keeps the live claim and budget; delayed
+awake commits cannot clear it or rebind a different workspace. Current-intent CAS protects
+prepare against a concurrent signed grant; ensure/rebind and generic new-episode scheduling
+cannot revoke current startup authority. Genuine sleeping restore and no-snapshot awake
+behavior remain valid. No Go fence-release mechanism, queue, timer, configuration or new
+ProjectData policy was added.
+
+The actual sleep claim clears sleep_after. A real barrier test caught that the shared
+predicate failed to recognize this preparing state. It now recognizes the exact nonempty
+preparing claim while retaining every runtime/task/agent/generation check. Delivery selects
+the captured owner even if a newer stopped sibling exists; stale grants and ordinary agent
+errors remain terminal.
+
+Real signed failure → prepare/R2 uploads → held completion → delayed awake refusal → real
+authenticated sendChat202 preserves grant/claim/budget → actual durable runner holds → capture
+finishes → strict sleep → same accepted delivery wakes through actual recovery writers and
+delivers exactly once. Producer Workers25/25, writer units133/133, consumer/ledger/drain
+Workers25/25, scope SQL99/99 and normal adapter/wake103/103 pass. Independent specialists
+found no remaining concrete blocker. Full repository checks are running on the frozen
+repair; fresh external review, fixed-build staging, cleanup and release gates remain pending.

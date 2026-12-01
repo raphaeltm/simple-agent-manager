@@ -9,6 +9,7 @@ import * as schema from '../db/schema';
 import { DEFAULT_CF_CONTAINER_SLEEP_AFTER } from '../durable-objects/vm-agent-container';
 import type { Env } from '../env';
 import { parsePositiveInt } from '../lib/route-helpers';
+import { startupFailureSleepSnapshotOwnershipSql } from './instant-startup-sleep-ownership';
 import { DEFAULT_SESSION_SLEEP_AFTER_MS } from './session-snapshot-artifacts';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
@@ -104,6 +105,11 @@ export async function scheduleSessionSnapshotSleep(
       and(
         eq(schema.sessionSnapshots.chatSessionId, chatSessionId),
         eligibleSnapshot,
+        options.startNewEpisode && !options.preserveStartupFailureIntent
+          ? sql`CASE WHEN ${schema.sessionSnapshots.startupFailureIntentJson} IS NOT NULL
+              THEN NOT (${sql.raw(startupFailureSleepSnapshotOwnershipSql('session_snapshots'))})
+              ELSE 1 END`
+          : undefined,
         isNull(schema.sessionSnapshots.sleepingAt),
         or(
           isNull(schema.sessionSnapshots.sleepStatus),

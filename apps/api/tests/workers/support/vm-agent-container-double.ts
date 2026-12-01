@@ -37,6 +37,10 @@ import {
   type VmAgentContainerLifecycleInspection,
   type VmAgentContainerLifecycleStatus,
 } from '../../../src/durable-objects/vm-agent-container-lifecycle';
+import {
+  persistRuntimeRecovered,
+  persistRuntimeRecovering,
+} from '../../../src/durable-objects/vm-agent-container-recovery';
 import { persistRuntimeSleeping } from '../../../src/durable-objects/vm-agent-container-runtime';
 import {
   type StartupSleepStopInput,
@@ -59,6 +63,18 @@ const LIFECYCLE_STATUS_KEY = 'lifecycleStatus';
 const RECOVERY_STATE_KEY = 'runtimeRecovery';
 
 export class VmAgentContainerTestDouble extends DurableObject<Env> {
+  private releaseSnapshotCompletion?: () => void;
+  async __holdSnapshotCompletion(): Promise<void> {
+    await this.ctx.storage.put('holdSnapshotCompletion', true);
+  }
+  async __snapshotCompletionBlocked(): Promise<boolean> {
+    return (await this.ctx.storage.get<boolean>('snapshotCompletionBlocked')) ?? false;
+  }
+  async __releaseSnapshotCompletion(): Promise<void> {
+    await this.ctx.storage.delete('holdSnapshotCompletion');
+    this.releaseSnapshotCompletion?.();
+  }
+
   async markActiveWorkStarted(): Promise<void> {}
   async markActiveWorkEnded(): Promise<void> {}
 
@@ -74,6 +90,42 @@ export class VmAgentContainerTestDouble extends DurableObject<Env> {
         { error: 'workspace is preserving its final startup checkpoint' },
         { status: 409 }
       );
+    }
+    // Physical restore is the external runtime boundary; commit its real D1
+    // recovery writers before returning the restored runtime's capabilities.
+    if ((await this.ctx.storage.get<boolean>('simulatedContainerRunning')) === false) {
+      const identity = await this.ctx.storage.get<{ workspaceId: string; nodeId: string }>(
+        'snapshotRuntimeIdentity'
+      );
+      if (identity) {
+        const row = await this.env.DATABASE.prepare(
+          `SELECT w.user_id,w.project_id,w.chat_session_id,
+          s.agent_session_id,n.runtime_incarnation_id FROM workspaces w JOIN nodes n ON n.id=w.node_id
+          JOIN session_snapshots s ON s.workspace_id=w.id WHERE w.id=?`
+        )
+          .bind(identity.workspaceId)
+          .first<{
+            user_id: string;
+            project_id: string;
+            chat_session_id: string;
+            agent_session_id: string;
+            runtime_incarnation_id: string;
+          }>();
+        if (!row) throw new Error('Cold wake identity missing');
+        const target = await persistRuntimeRecovering(this.env, {
+          ...identity,
+          userId: row.user_id,
+          projectId: row.project_id,
+          chatSessionId: row.chat_session_id,
+          agentSessionId: row.agent_session_id,
+          runtimeIncarnationId: row.runtime_incarnation_id,
+        });
+        if (!target || !(await persistRuntimeRecovered(this.env, target, 'none')))
+          throw new Error('Cold wake refused');
+        await this.ctx.storage.put('simulatedContainerRunning', true);
+        await this.ctx.storage.delete('heldWorkspaceMutationFence');
+        await this.ctx.storage.put('lifecycleStatus', 'running');
+      }
     }
     const { versionedPromptCapabilities, acceptedPromptResponse } =
       await import('../../helpers/vm-prompt-delivery-fixtures');
@@ -164,6 +216,12 @@ export class VmAgentContainerTestDouble extends DurableObject<Env> {
       if (!response.ok)
         throw new Error(`Snapshot artifact: ${response.status} ${await response.text()}`);
       artifacts[artifact] = { sizeBytes: bytes.length, sha256 };
+    }
+    if (await this.ctx.storage.get('holdSnapshotCompletion')) {
+      await this.ctx.storage.put('snapshotCompletionBlocked', true);
+      await new Promise<void>((resolve) => {
+        this.releaseSnapshotCompletion = resolve;
+      });
     }
     await call('complete', 'POST', {
       chatSessionId: body.chatSessionId,

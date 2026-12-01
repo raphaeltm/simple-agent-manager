@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
 import { selectSweepCandidates } from '../../../src/scheduled/session-sleep-candidates';
+import { startupFailureSleepSnapshotOwnershipSql } from '../../../src/services/instant-startup-sleep-ownership';
 import { rearmPreservationBlockedSleep } from '../../../src/services/session-sleep-fallback-state';
 import {
   restorableOrInFlightSleepSnapshotPredicateSql,
@@ -360,6 +361,27 @@ describe('sleep-preserved task status authority', () => {
         owned: 0,
       });
     });
+    it.each(['claim-1', ''])(
+      'recognizes a claimed startup capture without a due time only with a held claim (%s)',
+      (claimId) => {
+        expect(
+          owned({
+            node: { role: 'workspace', runtime: 'cf-container' },
+            agentStatus: 'error',
+            snapshot: { sleepStatus: 'preparing' },
+            captureClaim: { at: NOW, claimId },
+            startupIntent: JSON.stringify(startupIntent),
+          })
+        ).toBe(true);
+        expect(
+          sqlite
+            .prepare(
+              `SELECT ${startupFailureSleepSnapshotOwnershipSql('s')} AS owned FROM session_snapshots s`
+            )
+            .get()
+        ).toEqual({ owned: claimId.length > 0 ? 1 : 0 });
+      }
+    );
     it.each(['scheduled', 'failed'])(
       'leaves exact startup preservation in %s to sleep despite an error agent',
       (sleepStatus) => {

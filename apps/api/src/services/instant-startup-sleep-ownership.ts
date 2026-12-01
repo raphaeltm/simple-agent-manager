@@ -47,7 +47,10 @@ function startupOwnershipSql(
       AND (
       startup_sleep.sleeping_at IS NULL
       AND ((startup_sleep.sleep_status IN ('scheduled', 'preparing', 'stopping', 'failed')
-        AND (startup_sleep.sleep_after IS NOT NULL OR ${startupSleepRetryOwnerSql('startup_sleep')}))
+        AND (startup_sleep.sleep_after IS NOT NULL
+          OR (startup_sleep.sleep_status = 'preparing' AND startup_sleep.sleep_claim_id IS NOT NULL
+            AND startup_sleep.sleep_claim_id != '')
+          OR ${startupSleepRetryOwnerSql('startup_sleep')}))
         OR ${startupCaptureQuarantineSql('startup_sleep')}))
       ${snapshotAlias ? `AND startup_sleep.id = ${snapshotAlias}.id` : ''}
       AND (startup_node.runtime = 'cf-container' AND startup_node.user_id = ${w}.user_id

@@ -1,3 +1,7 @@
+import { resolveDurableExecutionConfig } from '@simple-agent-manager/project-data/internal/do/durable-execution-config';
+import type { ProjectData } from '@simple-agent-manager/project-data/internal/do/index';
+import { claimDuePromptDeliveries } from '@simple-agent-manager/project-data/internal/do/prompt-delivery';
+import { runPromptDeliveryClaim } from '@simple-agent-manager/project-data/internal/do/prompt-delivery-runner';
 /** Runtime -> real callback route -> terminal cleanup -> exact container deletion.
  * The Go counterpart drives authenticated /start against an ACP peer that rejects
  * session/new; this suite consumes its pinned wire outcome without pre-writing
@@ -25,6 +29,8 @@ import {
 } from '../../src/durable-objects/vm-agent-container-recovery';
 import type { Env } from '../../src/env';
 import { handleAppError } from '../../src/middleware/app-error-handler';
+import { requireApproved, requireAuth } from '../../src/middleware/auth';
+import { chatRoutes } from '../../src/routes/chat';
 import { agentActivityCallbackRoute } from '../../src/routes/projects/agent-activity-callback';
 import { taskCallbackRoute } from '../../src/routes/tasks/callback';
 import { lifecycleRoutes } from '../../src/routes/workspaces/lifecycle';
@@ -35,9 +41,12 @@ import { fileTaskFailure } from '../../src/services/inbox/system-errors';
 import { signCallbackToken } from '../../src/services/jwt';
 import * as projectData from '../../src/services/project-data';
 import {
+  cancelScheduledSessionSleep,
   ensureSessionSnapshotForSleep,
+  prepareSessionSnapshot,
   scheduleSessionSnapshotSleep,
 } from '../../src/services/session-snapshots';
+import { DefaultVmPromptDeliveryAdapter } from '../../src/services/vm-prompt-delivery-adapter';
 import {
   seedAgentSession,
   seedInstallation,
@@ -492,6 +501,183 @@ describe('Instant fresh startup failure callback', () => {
     });
   }
 
+  for (const corruption of ['none', 'malformed', 'stale'] as const) {
+    it(`cancellation preserves only exact startup authority (${corruption})`, async () => {
+      const f = await startFixture();
+      expect((await f.callback('activity')).status).toBe(204);
+      expect((await f.callback('task')).status).toBe(200);
+      const before = await snapshotOf(f);
+      if (corruption !== 'none') {
+        const value =
+          corruption === 'malformed'
+            ? '{broken'
+            : JSON.stringify({
+                ...JSON.parse(String(before!.startup_failure_intent_json)),
+                nodeRuntimeIncarnationId: 'obsolete-incarnation',
+              });
+        await env.DATABASE.prepare(
+          'UPDATE session_snapshots SET startup_failure_intent_json=? WHERE chat_session_id=?'
+        )
+          .bind(value, f.chat)
+          .run();
+      }
+      await cancelScheduledSessionSleep(drizzle(env.DATABASE, { schema }), f.chat);
+      expect(await snapshotOf(f)).toMatchObject(
+        corruption === 'none'
+          ? {
+              sleep_status: before!.sleep_status,
+              startup_failure_intent_json: before!.startup_failure_intent_json,
+              sleep_after: before!.sleep_after,
+              sleep_episode_failures: before!.sleep_episode_failures,
+            }
+          : { sleep_status: null, startup_failure_intent_json: null, sleep_after: null }
+      );
+      if (corruption === 'none') {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        await runSessionSleepSweep(testEnv);
+        await expectReleased(f);
+      }
+    });
+  }
+
+  it('keeps an accepted human follow-up through held capture, then wakes and delivers it once', async () => {
+    const f = await startFixture();
+    const stub = env.PROJECT_DATA.get(
+      env.PROJECT_DATA.idFromName(f.project)
+    ) as DurableObjectStub<ProjectData>;
+    await runInDurableObject(stub, async (_instance, state) => {
+      await state.storage.deleteAlarm();
+      vi.spyOn(state.storage, 'setAlarm').mockResolvedValue();
+    });
+    expect((await f.callback('activity')).status).toBe(204);
+    expect((await f.callback('task')).status).toBe(200);
+    await f.runtime.__holdSnapshotCompletion();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const sleeping = runSessionSleepSweep(testEnv);
+    try {
+      await vi.waitFor(async () =>
+        expect(await f.runtime.__snapshotCompletionBlocked()).toBe(true)
+      );
+      const held = await snapshotOf(f);
+      expect(held?.sleep_status).toBe('preparing');
+      const db = drizzle(env.DATABASE, { schema });
+      const wrongTarget = {
+        projectId: f.project,
+        chatSessionId: f.chat,
+        workspaceId: f.workspace,
+        nodeId: f.node,
+        userId: f.user,
+        agentSessionId: 'unrelated-agent',
+        runtime: 'cf-container',
+      };
+      await expect(ensureSessionSnapshotForSleep(db, testEnv, wrongTarget)).rejects.toThrow(
+        'ownership conflict'
+      );
+      await expect(prepareSessionSnapshot(db, testEnv, wrongTarget)).rejects.toThrow();
+      expect(
+        await scheduleSessionSnapshotSleep(db, testEnv, f.chat, new Date(), {
+          allowIncomplete: true,
+          startNewEpisode: true,
+          resetAttempts: true,
+        })
+      ).toBe(false);
+
+      // A capabilities probe resolved before the callback but commits only now.
+      // It must not revive the source task/chat or revoke the in-flight capture.
+      expect(
+        await commitContainerWake(testEnv, {
+          projectId: f.project,
+          chatSessionId: f.chat,
+          workspaceId: f.workspace,
+        })
+      ).toMatchObject({ kind: 'retry', reason: 'not_ready' });
+      const cookie = await seedSignedInUser(f.user);
+      const app = new Hono<{ Bindings: Env }>();
+      app.onError(handleAppError);
+      app.use('/api/projects/*', requireAuth(), requireApproved());
+      app.route('/api/projects/:projectId/sessions', chatRoutes);
+      const execution = createExecutionContext();
+      const response = await app.request(
+        `/api/projects/${f.project}/sessions/${f.chat}/prompt`,
+        {
+          method: 'POST',
+          headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content: 'Please continue after preserving my terminal edits' }),
+        },
+        testEnv,
+        execution
+      );
+      await waitOnExecutionContext(execution);
+      const accepted = (await response.json()) as { deliveryId: string };
+      expect(response.status, JSON.stringify(accepted)).toBe(202);
+      expect(accepted.deliveryId).toEqual(expect.any(String));
+      expect(await snapshotOf(f)).toMatchObject({
+        startup_failure_intent_json: held!.startup_failure_intent_json,
+        sleep_claim_id: held!.sleep_claim_id,
+        capture_generation: held!.capture_generation,
+        sleep_episode_failures: held!.sleep_episode_failures,
+        sleep_episode_started_at: held!.sleep_episode_started_at,
+        sleep_status: 'preparing',
+      });
+      expect(
+        await env.DATABASE.prepare('SELECT status FROM tasks WHERE id=?')
+          .bind(f.task)
+          .first('status')
+      ).toBe('failed');
+      const tick = async (now = Date.now()) =>
+        runInDurableObject(stub, async (_instance, state) => {
+          const config = resolveDurableExecutionConfig(testEnv);
+          const claims = claimDuePromptDeliveries(state.storage.sql, config, now);
+          expect(claims).toHaveLength(1);
+          expect(claims[0]!.message.id).toBe(accepted.deliveryId);
+          const result = await runPromptDeliveryClaim(
+            state.storage.sql,
+            testEnv,
+            config,
+            claims[0]!,
+            new DefaultVmPromptDeliveryAdapter(testEnv),
+            {
+              projectId: f.project,
+              recalculateAlarm: async () => {},
+              broadcastEvent: () => {},
+              armIdleCleanup: () => {},
+              nudgeDeliveries: () => 0,
+              scheduleSummarySync: () => {},
+            }
+          );
+          return {
+            result,
+            row: state.storage.sql
+              .exec(
+                'SELECT delivery_state,delivery_attempts FROM session_inbox WHERE id=?',
+                accepted.deliveryId
+              )
+              .toArray()[0],
+          };
+        });
+      expect(await tick()).toMatchObject({
+        result: { kind: 'retry', reason: 'not_ready' },
+        row: { delivery_state: 'retry_wait', delivery_attempts: 1 },
+      });
+      expect(await f.runtime.__promptSubmissions()).toEqual([]);
+      await f.runtime.__releaseSnapshotCompletion();
+      await sleeping;
+      await expectReleased(f);
+      expect(await tick(Date.now() + 60_000)).toMatchObject({
+        result: { kind: 'accepted' },
+        row: { delivery_state: 'acked' },
+      });
+      expect(await f.runtime.__promptSubmissions()).toEqual([accepted.deliveryId]);
+      expect(await snapshotOf(f)).toMatchObject({
+        startup_failure_intent_json: null,
+        sleeping_at: null,
+      });
+    } finally {
+      await f.runtime.__releaseSnapshotCompletion();
+      await sleeping;
+    }
+  });
+
   it('quarantines startup capture without held-fence proof instead of using lossy fallback', async () => {
     const f = await startFixture();
     await f.runtime.__snapshotFenceFault('omit');
@@ -518,6 +704,13 @@ describe('Instant fresh startup failure callback', () => {
     expect(await f.runtime.__sleepAttempts()).toBe(0);
     expect(await f.runtime.__containerStopSignals()).toBe(0);
     expect(await f.runtime.__destroyAttempts()).toBe(0);
+    await cancelScheduledSessionSleep(drizzle(env.DATABASE, { schema }), f.chat);
+    expect(await snapshotOf(f)).toMatchObject({
+      sleep_status: 'terminal_failed',
+      startup_failure_intent_json: blocked!.startup_failure_intent_json,
+      sleep_episode_failures: blocked!.sleep_episode_failures,
+      sleep_fallback_json: blocked!.sleep_fallback_json,
+    });
     await runSessionSleepSweep(budgetEnv, new Date(Date.now() + 24 * 60 * 60 * 1000));
     expect(await snapshotOf(f)).toMatchObject({
       sleep_episode_failures: blocked!.sleep_episode_failures,
@@ -928,7 +1121,7 @@ describe('Instant fresh startup failure callback', () => {
     expect(await f.runtime.__snapshotRequest()).toBeUndefined();
   });
 
-  it('clears startup authority on an ordinary new episode and on canonical agent rebinding', async () => {
+  it('requires runtime replacement before ordinary episode or agent rebinding can revoke startup authority', async () => {
     const f = await startFixture();
     expect((await f.callback('activity')).status).toBe(204);
     expect((await f.callback('task')).status).toBe(200);
@@ -939,13 +1132,39 @@ describe('Instant fresh startup failure callback', () => {
         allowIncomplete: true,
         startNewEpisode: true,
       })
-    ).toBe(true);
-    expect((await snapshotOf(f))?.startup_failure_intent_json).toBeNull();
+    ).toBe(false);
+    expect((await snapshotOf(f))?.startup_failure_intent_json).toEqual(expect.any(String));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await runSessionSleepSweep(testEnv);
+    await expectReleased(f);
     const next = await startFixture();
     expect((await next.callback('activity')).status).toBe(204);
     expect((await next.callback('task')).status).toBe(200);
     const replacement = `replacement-${next.agent}`;
     await seedAgentSession(replacement, next.workspace, next.user, { status: 'running' });
+    const target = {
+      workspaceId: next.workspace,
+      nodeId: next.node,
+      userId: next.user,
+      projectId: next.project,
+      chatSessionId: next.chat,
+      agentSessionId: replacement,
+      runtime: 'cf-container',
+    };
+    await expect(ensureSessionSnapshotForSleep(db, testEnv, target)).rejects.toThrow(
+      'ownership conflict'
+    );
+    const incarnation = await env.DATABASE.prepare(
+      'SELECT runtime_incarnation_id FROM nodes WHERE id=?'
+    )
+      .bind(next.node)
+      .first<string>('runtime_incarnation_id');
+    const recovering = await persistRuntimeRecovering(testEnv, {
+      ...target,
+      agentSessionId: next.agent,
+      runtimeIncarnationId: incarnation,
+    });
+    expect(recovering).not.toBeNull();
     await ensureSessionSnapshotForSleep(db, testEnv, {
       workspaceId: next.workspace,
       nodeId: next.node,

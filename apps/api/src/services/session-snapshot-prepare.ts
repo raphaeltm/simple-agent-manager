@@ -5,6 +5,7 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { ulid } from '../lib/ulid';
 import { errors } from '../middleware/error';
+import { startupFailureSleepSnapshotOwnershipSql } from './instant-startup-sleep-ownership';
 import {
   buildSessionSnapshotR2Key,
   getSessionSnapshotConfig,
@@ -123,6 +124,15 @@ export async function prepareSessionSnapshot(
     }
     const captureAllowed = and(
       eq(schema.sessionSnapshots.id, snapshotId),
+      sql`CASE WHEN ${schema.sessionSnapshots.startupFailureIntentJson} IS NOT NULL
+          AND (${sql.raw(startupFailureSleepSnapshotOwnershipSql('session_snapshots'))})
+          THEN ${schema.sessionSnapshots.workspaceId} IS ${input.workspaceId}
+            AND ${schema.sessionSnapshots.nodeId} IS ${input.nodeId}
+            AND ${schema.sessionSnapshots.agentSessionId} IS ${input.agentSessionId}
+          ELSE 1 END`,
+      current.startupFailureIntentJson === null
+        ? isNull(schema.sessionSnapshots.startupFailureIntentJson)
+        : eq(schema.sessionSnapshots.startupFailureIntentJson, current.startupFailureIntentJson),
       isNull(schema.sessionSnapshots.sleepingAt),
       or(
         isNull(schema.sessionSnapshots.sleepStatus),
@@ -298,6 +308,13 @@ export async function ensureSessionSnapshotForSleep(
       },
       setWhere: and(
         eq(schema.sessionSnapshots.userId, input.userId),
+        sql`CASE WHEN ${schema.sessionSnapshots.startupFailureIntentJson} IS NOT NULL
+          AND ${schema.sessionSnapshots.sleepingAt} IS NULL
+          AND (${sql.raw(startupFailureSleepSnapshotOwnershipSql('session_snapshots'))})
+          THEN ${schema.sessionSnapshots.workspaceId} IS ${input.workspaceId}
+            AND ${schema.sessionSnapshots.nodeId} IS ${input.nodeId}
+            AND ${schema.sessionSnapshots.agentSessionId} IS ${input.agentSessionId}
+          ELSE 1 END`,
         input.projectId === null
           ? isNull(schema.sessionSnapshots.projectId)
           : eq(schema.sessionSnapshots.projectId, input.projectId)

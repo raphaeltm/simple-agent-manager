@@ -157,7 +157,9 @@ stop writers or complete capture within the sleep-episode budget, it retains the
 and alerts the operator. This startup path never discards unsaved files through the
 transcript-only fallback. While preservation is fenced, terminal and file access stay closed.
 After the capture problem is resolved, use **Sleep** to retry preservation; this explicit action
-starts a fresh retry budget. See
+starts a fresh retry budget. Follow-ups use the normal delivery queue while startup
+preservation finishes, then wake the saved chat. Fix an expired credential before sending
+the follow-up. See
 [Session Troubleshooting](/docs/guides/session-troubleshooting/#when-a-task-fails).
 
 Initial Instant uploads keep their staged source until the installation’s temporary-upload
