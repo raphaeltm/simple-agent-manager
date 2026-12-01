@@ -100,6 +100,24 @@ describe('bounded staging bootstrap verification', () => {
     expect(count()).toBe(20);
     expect(mocks.cloudflare).toHaveBeenCalledOnce();
   });
+  it('gives each readiness request and wait no more than the time left in the window', async () => {
+    const timeouts = vi.spyOn(AbortSignal, 'timeout');
+    setup([404]);
+    vi.stubEnv('INSTALLER_SMOKE_READY_TIMEOUT_MS', '3000');
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow('timed out after 3000 ms');
+    // Polls at 0 and 2 seconds: two requests each, with 3 and then 1 second left.
+    expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([3000, 3000, 1000, 1000]);
+    // The second wait is cut to the second that remains.
+    expect(sleeps).toEqual([2000, 1000]);
+  });
+  it('gives a claim no more than the time left in its own window', async () => {
+    setup([401], { claim: Array<number>(99).fill(404) });
+    vi.stubEnv('INSTALLER_SMOKE_SETTLE_TIMEOUT_MS', '3000');
+    const timeouts = vi.spyOn(AbortSignal, 'timeout');
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow('claim=404');
+    // After the readiness pair (5 seconds each): claims at 0 and 2 seconds of a 3-second window.
+    expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([5000, 5000, 3000, 1000]);
+  });
   it('takes its window from INSTALLER_SMOKE_READY_TIMEOUT_MS', async () => {
     const count = setup([404]);
     vi.stubEnv('INSTALLER_SMOKE_READY_TIMEOUT_MS', '10000');

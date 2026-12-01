@@ -125,8 +125,10 @@ for (;;) {
   } catch (error) {
     last += ` (${error instanceof Error ? error.name : 'unknown'})`;
   }
+  // Decided again after the wait: no probe starts once the window has ended.
   if (Date.now() >= deadline) throw new Error(`Installer at ${origin} is not ready; ${last}`);
   await sleepWithin(deadline, pollMs);
+  if (Date.now() >= deadline) throw new Error(`Installer at ${origin} is not ready; ${last}`);
 }
 async function checkSignIn() {
   // The health answer above came from one edge location. For a short while after a deploy
@@ -144,6 +146,7 @@ async function checkSignIn() {
     start = await read('/oauth/start', { method: 'POST', headers: { Origin: origin } });
     if (![404, 500, 503].includes(start.status) || Date.now() >= signInDeadline) break;
     await sleepWithin(signInDeadline, pollMs);
+    if (Date.now() >= signInDeadline) break;
   }
   const location = start.headers.get('Location') || '';
   let target;

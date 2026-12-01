@@ -214,6 +214,25 @@ describe('live check of a deployed installer', () => {
       check({ sha: 'c'.repeat(40), timeoutMs: '30', pollMs: '2147483647' })
     ).rejects.toThrow('is not ready');
   });
+  it('starts no readiness probe once its window has ended', async () => {
+    // Probes at 0 and 200 ms; the wait that follows ends the 300 ms window.
+    await expect(
+      check({ staleHealthChecks: 1e6, timeoutMs: '300', pollMs: '200' })
+    ).rejects.toThrow('is not ready');
+    const probes = vi
+      .mocked(fetch)
+      .mock.calls.filter(([input]) => String(input).endsWith('/health'));
+    expect(probes).toHaveLength(2);
+  });
+  it('starts no sign-in request once its window has ended', async () => {
+    await expect(
+      check({ unconfiguredStarts: 1e6, timeoutMs: '300', pollMs: '200' })
+    ).rejects.toThrow('Sign-in did not redirect to Cloudflare (status 503)');
+    const starts = vi
+      .mocked(fetch)
+      .mock.calls.filter(([input]) => String(input).endsWith('/oauth/start'));
+    expect(starts).toHaveLength(2);
+  });
   it('waits for sign-in to be configured at the edge it reaches', async () => {
     expect(await check({ unconfiguredStarts: 2, timeoutMs: '5000' })).toContain('Installer live');
     const starts = vi

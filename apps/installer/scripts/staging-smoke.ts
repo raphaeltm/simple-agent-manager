@@ -15,6 +15,8 @@ const origin = `https://install.${process.env.BASE_DOMAIN}`;
 // that took longer to propagate failed the run (2026-12-01).
 const DEFAULT_READY_TIMEOUT_MS = 120000;
 const POLL_MS = 2000;
+const PROBE_TIMEOUT_MS = 5000;
+const SETTLE_REQUEST_TIMEOUT_MS = 10000;
 // How long each request made after readiness (the claim, then the landing) may keep
 // reaching an edge that does not serve the Worker yet. Each gets this window to itself: if
 // they shared the readiness window, a Worker that became ready late would leave them none.
@@ -31,18 +33,24 @@ try {
   const readinessDeadline = Date.now() + readyTimeoutMs;
   let ready = false;
   let lastStatus = 'No response';
+  // Neither a request nor a wait may run past the window: each takes the time that is left.
+  const left = () => readinessDeadline - Date.now();
+  const probe = (target: string) =>
+    fetch(target, {
+      signal: AbortSignal.timeout(Math.max(1, Math.min(PROBE_TIMEOUT_MS, left()))),
+      redirect: 'manual',
+    });
+  const pause = () =>
+    new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(POLL_MS, left()))));
   while (Date.now() < readinessDeadline) {
     let health: Response;
     let anonymous: Response;
     try {
-      health = await fetch(`${url}/health`, {
-        signal: AbortSignal.timeout(5000),
-        redirect: 'manual',
-      });
-      anonymous = await fetch(url, { signal: AbortSignal.timeout(5000), redirect: 'manual' });
+      health = await probe(`${url}/health`);
+      anonymous = await probe(url);
     } catch {
       lastStatus = 'Network request failed during propagation';
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      await pause();
       continue;
     }
     lastStatus = `health=${health.status} (${health.headers.get('content-type')}), anonymous=${anonymous.status}; cf-ray=${anonymous.headers.get('cf-ray')}`;
@@ -59,7 +67,7 @@ try {
       ready = true;
       break;
     }
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    await pause();
   }
   if (!ready)
     throw new Error(`Bootstrap propagation timed out after ${readyTimeoutMs} ms; ${lastStatus}`);
@@ -67,10 +75,13 @@ try {
   // another that does not serve the new Worker yet (404, 503), so those two statuses are
   // retried, each request inside a window of its own. Anything else, such as a refused
   // claim, fails at once and reports its status: an auth regression is never retried away.
-  const settled = async (label: string, request: () => Promise<Response>) => {
+  const settled = async (label: string, request: (timeoutMs: number) => Promise<Response>) => {
     const settleDeadline = Date.now() + settleTimeoutMs;
     for (;;) {
-      const response = await request();
+      // A request gets at most the time left in its window.
+      const response = await request(
+        Math.max(1, Math.min(SETTLE_REQUEST_TIMEOUT_MS, settleDeadline - Date.now()))
+      );
       const remaining = settleDeadline - Date.now();
       if (![404, 503].includes(response.status) || remaining <= 0) return response;
       lastStatus = `${label}=${response.status}; cf-ray=${response.headers.get('cf-ray')}`;
@@ -80,9 +91,9 @@ try {
     }
   };
   const recovery = await digest(randomSecret());
-  const claim = await settled('claim', () =>
+  const claim = await settled('claim', (timeoutMs) =>
     fetch(`${url}/claim`, {
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(timeoutMs),
       method: 'POST',
       headers: { Origin: origin },
       body: new URLSearchParams({ key, recovery }),
@@ -94,8 +105,8 @@ try {
       `Owner handoff failed; claim=${claim.status}, cookie=${claim.headers.has('set-cookie')}; cf-ray=${claim.headers.get('cf-ray')}`
     );
   const cookie = claim.headers.get('set-cookie')!.split(';')[0]!;
-  const landing = await settled('landing', () =>
-    fetch(url, { signal: AbortSignal.timeout(10000), headers: { Cookie: cookie } })
+  const landing = await settled('landing', (timeoutMs) =>
+    fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Cookie: cookie } })
   );
   if (!landing.ok || !(await landing.text()).includes('Ownership handoff verified.'))
     throw new Error(
