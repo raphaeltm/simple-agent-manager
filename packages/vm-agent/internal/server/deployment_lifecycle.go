@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/deploy"
 )
 
 func (s *Server) handleTeardownDeploymentEnvironment(w http.ResponseWriter, r *http.Request) {
@@ -27,14 +29,20 @@ func (s *Server) handleTeardownDeploymentEnvironment(w http.ResponseWriter, r *h
 	s.deployMu.Lock()
 	engine := s.deployEngines[environmentID]
 	s.deployMu.Unlock()
-	if engine == nil {
-		writeError(w, http.StatusNotFound, "deployment environment is not active on this node")
-		return
-	}
-
 	ctx, cancel := context.WithTimeout(r.Context(), s.deployTeardownTimeout())
 	defer cancel()
-	if err := engine.Teardown(ctx); err != nil {
+	if engine == nil {
+		// Missing memory is not proof: a compose project survives an agent restart.
+		err := deploy.CheckComposeProjectAbsent(ctx, s.config.DeployComposeCmd, "sam-env-"+deploy.SafeEnvironmentFilePart(environmentID))
+		if err != nil {
+			status := http.StatusInternalServerError
+			if errors.Is(err, deploy.ErrComposeProjectHasContainers) {
+				status = http.StatusConflict
+			}
+			writeError(w, status, err.Error())
+			return
+		}
+	} else if err := engine.Teardown(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

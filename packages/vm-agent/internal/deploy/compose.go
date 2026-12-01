@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -45,6 +46,29 @@ func (e *Engine) cleanupComposeProjectByLabel(ctx context.Context) error {
 		}
 	}
 	_ = exec.CommandContext(ctx, dockerCmd, "network", "rm", e.cfg.ComposeProjectName+"_default").Run()
+	return nil
+}
+
+// ErrComposeProjectHasContainers withholds teardown proof, including stopped
+// containers whose restart policy could bring them back after a disk is detached.
+var ErrComposeProjectHasContainers = errors.New("deployment compose project still has containers")
+
+// CheckComposeProjectAbsent queries Docker's inventory independently of engine
+// memory and current-release state, both of which may be absent after a restart
+// or a failed first apply. Inspection failures are never absence proof.
+func CheckComposeProjectAbsent(ctx context.Context, composeCmd, projectName string) error {
+	parts := strings.Fields(composeCmd)
+	binary := "docker"
+	if len(parts) > 0 {
+		binary = parts[0]
+	}
+	containers, err := exec.CommandContext(ctx, binary, "ps", "-aq", "--filter", "label=com.docker.compose.project="+projectName).Output()
+	if err != nil {
+		return fmt.Errorf("inspect deployment compose project: %w", err)
+	}
+	if strings.TrimSpace(string(containers)) != "" {
+		return ErrComposeProjectHasContainers
+	}
 	return nil
 }
 

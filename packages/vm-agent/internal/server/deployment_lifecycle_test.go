@@ -40,7 +40,7 @@ func TestHandleTeardownDeploymentEnvironment(t *testing.T) {
 
 	composeLog := filepath.Join(dir, "compose.log")
 	composeScript := filepath.Join(dir, "compose.sh")
-	if err := os.WriteFile(composeScript, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$COMPOSE_LOG\"\n"), 0755); err != nil {
+	if err := os.WriteFile(composeScript, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$COMPOSE_LOG\"\n"), 0755); err != nil {
 		t.Fatalf("write compose script: %v", err)
 	}
 	reloadScript := filepath.Join(dir, "reload.sh")
@@ -128,28 +128,55 @@ func TestHandleTeardownDeploymentEnvironmentRejectsWorkspaceNode(t *testing.T) {
 	}
 }
 
-func TestHandleTeardownDeploymentEnvironmentRejectsUnknownEnvironment(t *testing.T) {
-	dir := t.TempDir()
-	validator, key := newWorkspaceCreateJWTValidator(t, "node-1")
-	s := &Server{
-		config: &config.Config{
-			Role:          config.RoleDeployment,
-			NodeID:        "node-1",
-			DeployBaseDir: filepath.Join(dir, "deploy"),
-		},
-		jwtValidator:  validator,
-		deployEngines: map[string]*deploy.Engine{},
-	}
-
-	mux := http.NewServeMux()
-	s.setupRoutes(mux)
-	req := httptest.NewRequest(http.MethodPost, "/deployment/environments/env-unknown/teardown", nil)
-	req.Header.Set("Authorization", "Bearer "+signWorkspaceCreateNodeToken(t, key, "node-1", ""))
-	req.Header.Set("X-SAM-Node-Id", "node-1")
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("expected 404, got %d: %s", rec.Code, rec.Body.String())
+// A missing engine is normal after a failed first apply or an agent restart.
+// Docker, rather than the in-memory map, owns the authoritative inventory.
+func TestHandleTeardownDeploymentEnvironmentWithoutEngine(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		output   string
+		exitCode string
+		status   int
+	}{
+		{"failed first apply with no containers", "", "0", http.StatusOK},
+		{"compose project survives agent restart", "database-container", "0", http.StatusConflict},
+		{"Docker inspection fails", "", "1", http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			script := filepath.Join(dir, "docker")
+			logPath := filepath.Join(dir, "args")
+			if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$DOCKER_ARGS\"\nprintf '%s' \"$CONTAINERS\"\nexit \"$DOCKER_EXIT\"\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("DOCKER_ARGS", logPath)
+			t.Setenv("CONTAINERS", tc.output)
+			t.Setenv("DOCKER_EXIT", tc.exitCode)
+			validator, key := newWorkspaceCreateJWTValidator(t, "node-1")
+			s := &Server{
+				config:        &config.Config{Role: config.RoleDeployment, NodeID: "node-1", DeployComposeCmd: script + " compose"},
+				jwtValidator:  validator,
+				deployEngines: map[string]*deploy.Engine{},
+			}
+			mux := http.NewServeMux()
+			s.setupRoutes(mux)
+			req := httptest.NewRequest(http.MethodPost, "/deployment/environments/env-1/teardown", nil)
+			req.Header.Set("Authorization", "Bearer "+signWorkspaceCreateNodeToken(t, key, "node-1", ""))
+			req.Header.Set("X-SAM-Node-Id", "node-1")
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != tc.status {
+				t.Fatalf("expected %d, got %d: %s", tc.status, rec.Code, rec.Body.String())
+			}
+			args, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(args) != "ps\n-aq\n--filter\nlabel=com.docker.compose.project=sam-env-env-1\n" {
+				t.Fatalf("wrong project inventory command: %s", args)
+			}
+			if tc.status == http.StatusOK && !strings.Contains(rec.Body.String(), `"status":"torn_down"`) {
+				t.Fatalf("missing absence proof: %s", rec.Body.String())
+			}
+		})
 	}
 }

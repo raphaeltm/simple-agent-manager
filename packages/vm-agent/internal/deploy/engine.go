@@ -105,6 +105,12 @@ func (e *Engine) Teardown(ctx context.Context) error {
 		errs = append(errs, fmt.Sprintf("read current release: %v", err))
 	}
 
+	// Even a failed first apply may have started containers before current was
+	// persisted. Never unmount disks or acknowledge teardown while those remain.
+	if err := CheckComposeProjectAbsent(ctx, e.cfg.ComposeCmd, e.cfg.ComposeProjectName); err != nil {
+		return fmt.Errorf("verify deployment teardown: %w", err)
+	}
+
 	if err := e.teardownVolumeMountRoots(ctx, mountRoots); err != nil {
 		errs = append(errs, fmt.Sprintf("teardown volume mounts: %v", err))
 	}
