@@ -397,6 +397,23 @@ async function waitUntilServed() {
     await sleepWithin(deadline, timing.livePollMs);
   }
 }
+// Two deploys of the same installer running at once can both find no client, each create
+// one, and write their two secrets in an interleaved order, leaving the Worker with one
+// client's ID and the other's secret. Nothing here can lock against that, and a secret
+// cannot be read back to compare. What can be seen is its trace: more than one client for
+// this installer, or one that is not the client this run wrote. Readiness is then not
+// reported, and the message gives the way out. Whichever deploy finishes last sees it.
+async function confirmSoleClient(writtenClientId) {
+  const clients = await api(`${base}/oauth_clients`);
+  if (!Array.isArray(clients)) throw new Error('Invalid OAuth client list');
+  const mine = clients.filter(
+    (candidate) => candidate.client_name === name && candidate.client_uri === origin
+  );
+  if (mine.length === 1 && (!writtenClientId || mine[0].client_id === writtenClientId)) return;
+  throw new Error(
+    `Another deploy of this installer appears to have run at the same time (${mine.length} OAuth clients named ${name}), so its sign-in settings cannot be trusted. Remove the installer (pnpm --filter @simple-agent-manager/installer run remove, with REMOVE_OAUTH_CLIENT=true) and deploy it once.`
+  );
+}
 const generated = '.wrangler-deploy.json';
 await writeFile(generated, JSON.stringify(config, null, 2), { mode: 0o600 });
 try {
@@ -407,6 +424,7 @@ try {
     for (const [key, value] of Object.entries(credentials))
       if (value)
         await api(`${worker}/secrets`, 'PUT', { name: key, text: value, type: 'secret_text' });
+    await confirmSoleClient(credentials.OAUTH_CLIENT_ID);
   }
   // The secrets list can lag a just-published version or secret write by a
   // few seconds (observed 2026-11-06), so poll briefly before failing.

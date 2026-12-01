@@ -46,6 +46,8 @@ Single requests have their own limits: `INSTALLER_API_TIMEOUT_MS` (default 30000
 
 A normal first deploy finishes in seconds (staging, 2026-11-23: 8 s from publish to ready). If every wait ran to its limit, a first deploy would take about five minutes before failing.
 
+Run one deploy of an installer at a time. Two at once can each create an OAuth client and interleave their secret writes; nothing can lock against that, so after writing the secrets the deploy lists the installer's clients and, unless there is exactly one and it is the one it wrote, stops without reporting readiness and says to `remove` the installer (with `REMOVE_OAUTH_CLIENT=true`) and deploy once.
+
 An installer is never moved in place. Its OAuth client is registered for its address and the client's secret cannot be read back, so deploying an existing installer with a different address stops before changing anything and says to `remove` it (with `REMOVE_OAUTH_CLIENT=true`) and deploy again. A `workers.dev` installer's address is worked out from the account's current `workers.dev` subdomain on every deploy, so renaming that subdomain counts as a move too.
 
 The installer Worker is built from the working tree, and the pinned commit is the checked-out one: uncommitted local changes to the installer are deployed under that commit's SHA.

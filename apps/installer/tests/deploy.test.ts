@@ -106,6 +106,8 @@ interface Options {
   failedClientCreations?: number;
   /** A failed creation that nevertheless left a client behind. */
   concurrentDeployCreatesClient?: boolean;
+  /** After this run creates its client, the list shows a second one for the same installer. */
+  secondClientAfterCreation?: boolean;
   failedCreationLeavesClient?: boolean;
   /** How a failed creation fails: an HTTP status (default 500), a dropped connection, or a
    * refusal with no JSON body. */
@@ -197,7 +199,16 @@ async function deploy(options: Options = {}) {
         )
         .map((id) => ({ id }));
     else if (path.endsWith('/oauth_clients')) {
-      if (method === 'GET') result = client ? [client] : [];
+      if (method === 'GET')
+        result = client
+          ? [
+              client,
+              // Another deploy of the same installer created its own client meanwhile.
+              ...(options.secondClientAfterCreation && client.client_id === 'new'
+                ? [{ ...client, client_id: 'theirs' }]
+                : []),
+            ]
+          : [];
       // Cloudflare refused creation while the logo/policy URLs on a not yet
       // published installer origin were unreachable (production, 2026-11-08).
       else if (wranglerRuns().length === 0)
@@ -802,6 +813,27 @@ describe('creating the OAuth client after a first publish', () => {
     ).rejects.toThrow('OAuth secret missing');
     expect(clientDeletions()).toEqual([]);
     expect(creations()).toHaveLength(1);
+  });
+  it('does not report readiness when a second client for this installer appeared', async () => {
+    // Two deploys at once can each create a client and interleave their secret writes.
+    await expect(deploy({ ...selfHosted, secondClientAfterCreation: true })).rejects.toThrow(
+      'Another deploy of this installer appears to have run at the same time (2 OAuth clients named sam-installer-self-hosted)'
+    );
+    expect(logged()).not.toContain('Installer ready');
+    expect(clientDeletions()).toEqual([]);
+  });
+  it('control: a single client that this run wrote is confirmed and readiness is reported', async () => {
+    await deploy(selfHosted);
+    const lists = capture.calls.filter(
+      (call) => call.path.endsWith('/oauth_clients') && call.method === 'GET'
+    );
+    // The last client call of the run is the confirming list, after both secrets are written.
+    const order = capture.calls.map((call) => `${call.method} ${call.path.split('/').pop()}`);
+    expect(order.lastIndexOf('GET oauth_clients')).toBeGreaterThan(
+      order.lastIndexOf('PUT secrets')
+    );
+    expect(lists.length).toBeGreaterThan(1);
+    expect(logged()).toContain(`Installer ready: ${SELF_ORIGIN}`);
   });
   it('marks every creation request of a run with the same marker, in a field nothing reads', async () => {
     await deploy({ ...selfHosted, failedClientCreations: 2 });
