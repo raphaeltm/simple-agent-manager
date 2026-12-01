@@ -13,6 +13,8 @@ afterEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
 });
+/** Every sleep the script asked for, in milliseconds. */
+const sleeps: number[] = [];
 function setup(statuses: number[], later: { claim?: number[]; landing?: number[] } = {}) {
   vi.stubEnv('INSTALLER_ENVIRONMENT', 'staging');
   vi.stubEnv('CLOUDFLARE_API_TOKEN', 'synthetic-deploy-token');
@@ -22,7 +24,9 @@ function setup(statuses: number[], later: { claim?: number[]; landing?: number[]
   // Sleeps return at once and move the clock, so a time-bounded wait ends without waiting.
   let now = 1_800_000_000_000;
   vi.spyOn(Date, 'now').mockImplementation(() => now);
+  sleeps.length = 0;
   vi.stubGlobal('setTimeout', (callback: () => void, ms = 0) => {
+    sleeps.push(ms);
     now += ms;
     callback();
     return 0;
@@ -136,11 +140,11 @@ describe('bounded staging bootstrap verification', () => {
     await expect(import('../scripts/staging-smoke')).rejects.toThrow(
       'Owner handoff failed; claim=404'
     );
-    // One request every 2 seconds for 30 seconds, and the one that finds the time is up.
+    // One request every 2 seconds, at 0 to 28 seconds: none is started once 30 have passed.
     const claims = vi
       .mocked(fetch)
       .mock.calls.filter(([input]) => String(input).endsWith('/claim'));
-    expect(claims).toHaveLength(16);
+    expect(claims).toHaveLength(15);
   });
   it('takes that window from INSTALLER_SMOKE_SETTLE_TIMEOUT_MS', async () => {
     setup([401], { claim: Array<number>(99).fill(503) });
@@ -149,7 +153,17 @@ describe('bounded staging bootstrap verification', () => {
     const claims = vi
       .mocked(fetch)
       .mock.calls.filter(([input]) => String(input).endsWith('/claim'));
-    expect(claims).toHaveLength(3);
+    expect(claims).toHaveLength(2);
+  });
+  it('never sleeps past a window shorter than its poll interval, or asks again after it', async () => {
+    setup([401], { claim: Array<number>(99).fill(404) });
+    vi.stubEnv('INSTALLER_SMOKE_SETTLE_TIMEOUT_MS', '500');
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow('claim=404');
+    const claims = vi
+      .mocked(fetch)
+      .mock.calls.filter(([input]) => String(input).endsWith('/claim'));
+    expect(claims).toHaveLength(1);
+    expect(sleeps).toEqual([500]);
   });
   it('fails at once when the owner session is rejected, and reports the status', async () => {
     setup([401], { landing: [401, 200] });

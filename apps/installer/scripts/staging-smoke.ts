@@ -71,9 +71,12 @@ try {
     const settleDeadline = Date.now() + settleTimeoutMs;
     for (;;) {
       const response = await request();
-      if (![404, 503].includes(response.status) || Date.now() >= settleDeadline) return response;
+      const remaining = settleDeadline - Date.now();
+      if (![404, 503].includes(response.status) || remaining <= 0) return response;
       lastStatus = `${label}=${response.status}; cf-ray=${response.headers.get('cf-ray')}`;
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      // Never sleep past the window, and never start a request once it has ended.
+      await new Promise((resolve) => setTimeout(resolve, Math.min(POLL_MS, remaining)));
+      if (Date.now() >= settleDeadline) return response;
     }
   };
   const recovery = await digest(randomSecret());

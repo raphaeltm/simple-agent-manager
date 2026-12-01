@@ -38,6 +38,8 @@ interface Options {
   unconfiguredStarts?: number;
   /** How many times sign-in answers 500 first: its Durable Object is not reachable yet. */
   failingStarts?: number;
+  /** How many times sign-in answers 404 first: that edge does not serve the Worker yet. */
+  notServedStarts?: number;
   /** Where the installer sends the sign-in; null sends no Location. */
   startLocation?: string | null;
   /** INSTALLER_EXPECTED_MODE; unset means the default, full. */
@@ -58,6 +60,7 @@ async function check(options: Options = {}) {
   let staleHealthChecks = options.staleHealthChecks ?? 0;
   let unconfiguredStarts = options.unconfiguredStarts ?? 0;
   let failingStarts = options.failingStarts ?? 0;
+  let notServedStarts = options.notServedStarts ?? 0;
   const deployedOrigin = options.origin ?? ORIGIN;
   const authorize = new URL('https://dash.cloudflare.com/oauth2/auth');
   authorize.search = new URLSearchParams({
@@ -143,6 +146,7 @@ async function check(options: Options = {}) {
       if (url.pathname === '/oauth/start' && init.method === 'POST') {
         if (new Headers(init.headers).get('Origin') !== deployedOrigin)
           return Response.json({ error: 'Forbidden' }, { status: 403 });
+        if (notServedStarts-- > 0) return new Response('', { status: 404 });
         if (failingStarts-- > 0) return new Response('error code: 1101', { status: 500 });
         if (unconfiguredStarts-- > 0)
           return Response.json(
@@ -213,6 +217,19 @@ describe('live check of a deployed installer', () => {
       .mocked(fetch)
       .mock.calls.filter(([input]) => String(input).endsWith('/oauth/start'));
     expect(starts).toHaveLength(3);
+  });
+  it('waits out a 404 from an edge that does not serve the new installer yet', async () => {
+    // Run 46665404808: sign-in answered 404 four seconds after a first deploy.
+    expect(await check({ notServedStarts: 2, timeoutMs: '5000' })).toContain('Installer live');
+    const starts = vi
+      .mocked(fetch)
+      .mock.calls.filter(([input]) => String(input).endsWith('/oauth/start'));
+    expect(starts).toHaveLength(3);
+  });
+  it('fails when sign-in keeps answering 404', async () => {
+    await expect(check({ notServedStarts: 1e6, timeoutMs: '30' })).rejects.toThrow(
+      'Sign-in did not redirect to Cloudflare (status 404)'
+    );
   });
   it('fails when sign-in keeps answering 500', async () => {
     await expect(check({ failingStarts: 1e6, timeoutMs: '30' })).rejects.toThrow(

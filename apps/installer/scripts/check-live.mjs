@@ -125,19 +125,20 @@ for (;;) {
   await sleepWithin(deadline, pollMs);
 }
 async function checkSignIn() {
-  // The health answer above came from one edge location. A just-written OAuth secret can
-  // still be missing at another, where sign-in answers 503 "not configured yet". Sign-in
-  // also starts a session in the installer's Durable Object, which a freshly created
-  // installer can fail to reach for its first seconds: that is a 500 (run 46662617791,
-  // 2026-12-01, 11 seconds after a first deploy; /health does not use the object and had
-  // already passed). Both statuses are retried, in a window of their own that is as long
-  // as the readiness window, so an installer that became ready late still gets it. A status
-  // that lasts is reported when the window ends. Anything else is judged at once.
+  // The health answer above came from one edge location. For a short while after a deploy
+  // another location can still answer sign-in as "not ready yet", in three ways seen on
+  // staging on 2026-12-01: 404, it does not serve the new Worker yet (run 46665404808, 4
+  // seconds after a first deploy); 503, the just-written OAuth secret is not there yet; 500,
+  // the installer's Durable Object, where sign-in starts a session, is not reachable yet
+  // (run 46662617791; /health does not use the object). These are retried, in a window of
+  // their own that is as long as the readiness window, so an installer that became ready
+  // late still gets it. A status that lasts is reported when the window ends. Anything
+  // else is judged at once.
   const signInDeadline = Date.now() + readyTimeoutMs;
   let start;
   for (;;) {
     start = await read('/oauth/start', { method: 'POST', headers: { Origin: origin } });
-    if (![500, 503].includes(start.status) || Date.now() >= signInDeadline) break;
+    if (![404, 500, 503].includes(start.status) || Date.now() >= signInDeadline) break;
     await sleepWithin(signInDeadline, pollMs);
   }
   const location = start.headers.get('Location') || '';
