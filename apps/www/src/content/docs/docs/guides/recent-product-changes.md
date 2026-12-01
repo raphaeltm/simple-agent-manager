@@ -98,8 +98,9 @@ What to do when you update:
   → [Signup approval](/docs/guides/self-hosting/#signup-approval)
 - **Installation keys leave Pulumi state.** On an installation deployed before 26 November 2026,
   the first deploy of a newer release removes the copies of its keys from its Pulumi state. Older
-  state checkpoints (`.pulumi/history/` and `.pulumi/backups/` in the deploy-state bucket) still hold
-  copies; once the update works, delete them, but never `.pulumi/stacks/`.
+  state checkpoints (everything under `.pulumi/history/` and `.pulumi/backups/` in the deploy-state
+  bucket, including those the update run writes) still hold copies; once the update works, delete
+  them, but never `.pulumi/stacks/`.
   → [Updating an existing self-hosted instance](/docs/guides/self-hosting/#updating-an-existing-self-hosted-instance)
 - **Moving off a GitHub fork.** Installing and updating through a fork's GitHub Actions is being
   retired. An installer from 27 November 2026 or later can take over the SAM a fork deployed, so it

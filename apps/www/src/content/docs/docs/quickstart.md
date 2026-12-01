@@ -63,8 +63,8 @@ account leave open, so you may see fewer screens than this:
    - **Let me into GitHub.** **Install the GitHub app** on the repositories you want, in the new
      tab. SAM notices when you're done. If you signed in with an email code or Google, this step
      shows **Connect GitHub** instead, which takes you to **Settings → GitHub**: connect GitHub there
-     (see [Add a Repository](#4-add-a-repository)), install the GitHub App on the same page, and
-     then carry on with the steps below.
+     (see [Add a Repository](#4-add-a-repository)) and install the GitHub App on the same page.
+     Setup closes when you leave it; select **Complete Setup** in the sidebar to finish the rest.
    - **What are we building?** Name a new project, or choose a **Repository**, then **Create
      project**. SAM also creates the project's first [agent profile](/docs/guides/agents/#agent-profiles)
      for the agent you picked: an Instant chat profile, or a full-machine profile that works on its
