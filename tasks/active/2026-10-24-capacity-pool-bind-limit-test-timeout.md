@@ -49,3 +49,14 @@ test. `tasks/archive/2026-10-22-automation-attention-card-test-flake.md` is the 
 - [ ] Measured before and after, with the suite running under coverage, and both numbers recorded.
 - [ ] Check the sibling case: run the API suite with coverage and list any other test within 2x of
       its timeout, so this is fixed as a class rather than one symptom.
+
+## Implementation (2026-12-01)
+
+Work is grouped in SAM task 01M8RACESFMCQAVEESDRTS66PB on `sam/fix-flaky-tests-deploy-ts66pb`.
+
+- Main at `6f6b51eb2` retains the reported cause.
+- [ ] Regression and mutation checks
+- [ ] Repeated affected-file validation (20 runs each)
+- [ ] Specialist review
+- [ ] Staging deploy and migration-safety evidence
+- [ ] Merge, green main CI and production deploy verification

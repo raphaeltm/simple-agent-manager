@@ -49,6 +49,7 @@ async function setup(
     /** Admin setting applied before the POST, so even an automatically delivered first alarm sees it. */
     attemptDeadlineMs?: number;
     requestTimeoutMs?: number;
+    tunnelBudgetMs?: number;
   } = {}
 ) {
   const { attemptDeadlineMs } = options;
@@ -104,6 +105,7 @@ async function setup(
         }
       : {}),
   };
+  const attempts: Promise<unknown>[] = [];
   let stub!: DurableObjectStub<NodeLifecycle>;
   const testEnv = {
     ...env,
@@ -118,7 +120,13 @@ async function setup(
             identity: Parameters<NodeLifecycle['confirmUnassignedWorkspaceDeletion']>[0]
           ) => target.confirmUnassignedWorkspaceDeletion(identity),
           startProvisioning: async (input: Parameters<NodeLifecycle['startProvisioning']>[0]) => {
-            await runInDurableObject(stub, async (instance) => {
+            await runInDurableObject(stub, async (instance, state) => {
+              // Observe the actual DO owner before start can schedule its first alarm.
+              const waitUntil = state.waitUntil.bind(state);
+              vi.spyOn(state, 'waitUntil').mockImplementation((promise) => {
+                attempts.push(promise);
+                waitUntil(promise);
+              });
               Object.assign((instance as unknown as { env: Env }).env, overrides);
             });
             await stub.startProvisioning(input);
@@ -209,10 +217,17 @@ async function setup(
     env: testEnv,
     owner: { userId, projectId },
   });
-  if (attemptDeadlineMs !== undefined) {
+  if (attemptDeadlineMs !== undefined || options.tunnelBudgetMs !== undefined) {
     await updateAdminSettings(testEnv, {
       actorUserId: userId,
-      changes: [{ name: 'operations.nodeProvisioningAttemptDeadlineMs', value: attemptDeadlineMs }],
+      changes: [
+        ...(attemptDeadlineMs === undefined
+          ? []
+          : [{ name: 'operations.nodeProvisioningAttemptDeadlineMs', value: attemptDeadlineMs }]),
+        ...(options.tunnelBudgetMs === undefined
+          ? []
+          : [{ name: 'vmTunnels.provisioningBudgetMs', value: options.tunnelBudgetMs }]),
+      ],
     });
   }
   const app = new Hono<{ Bindings: Env }>();
@@ -253,6 +268,18 @@ async function setup(
       await instance.alarm();
     });
   }
+  async function drainAttempts() {
+    // alarm() returns after dispatch, before lastError/nextAttemptAt are durable.
+    // Join waitUntil's real owner promise, including the final persistence and cleanup.
+    await tick(true);
+    expect(attempts.length).toBeGreaterThan(0);
+    let joined = 0;
+    while (joined < attempts.length) {
+      const batch = attempts.slice(joined);
+      joined = attempts.length;
+      await Promise.all(batch);
+    }
+  }
   async function intent() {
     return runInDurableObject(stub, (_instance, state) =>
       state.storage.get<DirectProvisioningIntent>(DIRECT_PROVISIONING_KEY)
@@ -266,6 +293,7 @@ async function setup(
     dispatches,
     logicalWorkspaces,
     release,
+    drainAttempts,
     tick,
     intent,
     inventory,
@@ -277,7 +305,8 @@ async function setup(
 async function orphanedDirectCreation() {
   const f = await setup(true);
   await f.tick(true);
-  await vi.waitFor(async () => expect((await f.intent())?.lastError).toMatch(/unresolved/));
+  await f.drainAttempts();
+  expect((await f.intent())?.lastError).toMatch(/unresolved/);
   const intent = (await f.intent())!;
   await runInDurableObject(f.stub, async (instance, state) => {
     await state.storage.put(DIRECT_PROVISIONING_KEY, {
@@ -639,9 +668,8 @@ describe('durable direct workspace allocation', () => {
         .first()
     ).toEqual({ node_id: null });
     f.release();
-    await vi.waitFor(async () => expect((await f.intent())?.status).toBe('complete'), {
-      timeout: 5000,
-    });
+    await f.drainAttempts();
+    expect((await f.intent())?.status).toBe('complete');
     expect(f.dispatches).toHaveLength(1);
     expect(
       await env.DATABASE.prepare(
@@ -673,9 +701,8 @@ describe('durable direct workspace allocation', () => {
         .first()
     ).toEqual({ provider_instance_id: null });
     f.release();
-    await vi.waitFor(async () => expect((await f.intent())?.status).toBe('complete'), {
-      timeout: 5000,
-    });
+    await f.drainAttempts();
+    expect((await f.intent())?.status).toBe('complete');
     expect(
       await env.DATABASE.prepare('SELECT provider_instance_id,status FROM nodes WHERE id=?')
         .bind(f.workspaceId)
@@ -688,15 +715,15 @@ describe('durable direct workspace allocation', () => {
   it('resumes a persisted uncertain allocation by exact incarnation without issuing another paid create', async () => {
     const f = await setup(true);
     if ((await f.intent())?.attempts === 0) await f.tick();
-    await vi.waitFor(async () => expect((await f.intent())?.lastError).toMatch(/unresolved/));
+    await f.drainAttempts();
+    expect((await f.intent())?.lastError).toMatch(/unresolved/);
     await runInDurableObject(f.stub, async (instance) => {
       (instance as unknown as { provisioningController: unknown }).provisioningController =
         undefined;
     });
     await f.tick();
-    await vi.waitFor(async () => expect((await f.intent())?.status).toBe('complete'), {
-      timeout: 5000,
-    });
+    await f.drainAttempts();
+    expect((await f.intent())?.status).toBe('complete');
     expect(f.creates).toHaveLength(1);
     expect(f.dispatches).toHaveLength(1);
     expect(
@@ -709,10 +736,8 @@ describe('durable direct workspace allocation', () => {
     const f = await setup(false, true);
     f.release();
     if ((await f.intent())?.attempts === 0) await f.tick();
-    await vi.waitFor(
-      async () => expect((await f.intent())?.lastError).toMatch(/dispatch response/),
-      { timeout: 5000 }
-    );
+    await f.drainAttempts();
+    expect((await f.intent())?.lastError).toMatch(/dispatch response/);
     expect(
       await env.DATABASE.prepare('SELECT status,dispatched_at FROM workspaces WHERE id=?')
         .bind(f.workspaceId)
@@ -723,9 +748,8 @@ describe('durable direct workspace allocation', () => {
         undefined;
     });
     await f.tick();
-    await vi.waitFor(async () => expect((await f.intent())?.status).toBe('complete'), {
-      timeout: 5000,
-    });
+    await f.drainAttempts();
+    expect((await f.intent())?.status).toBe('complete');
     expect(f.creates).toHaveLength(1);
     expect(f.dispatches).toHaveLength(2);
     expect(f.logicalWorkspaces.size).toBe(1);
@@ -813,9 +837,8 @@ describe('the durable attempt deadline (operations.nodeProvisioningAttemptDeadli
     );
     const f = await setup(false);
     await holdCreateFor(f, 3500);
-    await vi.waitFor(async () => expect((await f.intent())?.status).toBe('complete'), {
-      timeout: 8000,
-    });
+    await f.drainAttempts();
+    expect((await f.intent())?.status).toBe('complete');
     const intent = (await f.intent())!;
     expect(intent.attempts).toBe(1);
     expect(intent.lastError).toBeNull();
@@ -832,10 +855,8 @@ describe('the durable attempt deadline (operations.nodeProvisioningAttemptDeadli
     const warn = vi.spyOn(console, 'warn');
     const f = await setup(false, false, false, undefined, { attemptDeadlineMs: 5000 });
     await holdCreateFor(f, 5500);
-    await vi.waitFor(
-      async () => expect((await f.intent())?.lastError).toMatch(/deadline elapsed/),
-      { timeout: 8000 }
-    );
+    await f.drainAttempts();
+    expect((await f.intent())?.lastError).toMatch(/deadline elapsed/);
     // The started create was not cut: its VM identity is on the row, the node is still
     // `creating` (not `error`, not deleted), and the cut DNS step left no record id.
     expect(await nodeRow(f)).toEqual({
@@ -879,9 +900,8 @@ describe('the durable attempt deadline (operations.nodeProvisioningAttemptDeadli
         undefined;
     });
     await f.tick();
-    await vi.waitFor(async () => expect((await f.intent())?.status).toBe('complete'), {
-      timeout: 8000,
-    });
+    await f.drainAttempts();
+    expect((await f.intent())?.status).toBe('complete');
     expect((await f.intent())!.attempts).toBe(2);
     expect(f.creates).toHaveLength(1);
     expect(f.dispatches).toHaveLength(1);
@@ -896,7 +916,8 @@ describe('the durable attempt deadline (operations.nodeProvisioningAttemptDeadli
     const warn = vi.spyOn(console, 'warn');
     const f = await setup(true);
     if ((await f.intent())?.attempts === 0) await f.tick();
-    await vi.waitFor(async () => expect((await f.intent())?.lastError).toMatch(/unresolved/));
+    await f.drainAttempts();
+    expect((await f.intent())?.lastError).toMatch(/unresolved/);
     const intent = (await f.intent())!;
     // The fake's create throws a TypeError whose text providerFetch embeds in its message.
     expect(intent.lastError).toBe(
@@ -927,22 +948,17 @@ describe('durable direct allocation on Cloudflare Tunnel transport', () => {
     // used here) plus a 1 ms tunnel budget. The first tunnel list takes 2.5 s and the create
     // 2.8 s (each well under the per-call timeout), so the real AbortController fires inside the
     // create POST (between ~2.5 s and 5.3 s): a lost response that commits later.
+    cf.inject('tunnel.list', { kind: 'hook', run: () => sleep(2500) });
+    cf.inject('tunnel.create', { kind: 'hook', run: () => sleep(2800) });
     const f = await setup(false, false, true, cf, {
       attemptDeadlineMs: 5000,
       requestTimeoutMs: 4500,
-    });
-    await updateAdminSettings(f.testEnv, {
-      actorUserId: f.userId,
-      changes: [{ name: 'vmTunnels.provisioningBudgetMs', value: 1 }],
+      tunnelBudgetMs: 1,
     });
     f.release();
-    cf.inject('tunnel.list', { kind: 'hook', run: () => sleep(2500) });
-    cf.inject('tunnel.create', { kind: 'hook', run: () => sleep(2800) });
     if ((await f.intent())?.attempts === 0) await f.tick();
-    await vi.waitFor(
-      async () => expect((await f.intent())?.lastError).toMatch(/deadline elapsed/),
-      { timeout: 8000 }
-    );
+    await f.drainAttempts();
+    expect((await f.intent())?.lastError).toMatch(/deadline elapsed/);
     const nodeId = f.workspaceId;
     const afterFirst = await env.DATABASE.prepare(
       `SELECT status, tunnel_id, pending_create_count, last_error FROM node_cloudflare_tunnels
@@ -964,9 +980,8 @@ describe('durable direct allocation on Cloudflare Tunnel transport', () => {
         undefined;
     });
     await f.tick();
-    await vi.waitFor(async () => expect((await f.intent())?.status).toBe('complete'), {
-      timeout: 8000,
-    });
+    await f.drainAttempts();
+    expect((await f.intent())?.status).toBe('complete');
     // One paid create (no "second create is forbidden" deadlock), one tunnel (adopted by name).
     expect(f.creates).toHaveLength(1);
     expect(cf.callCount('tunnel.create')).toBe(1);

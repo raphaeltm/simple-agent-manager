@@ -23,3 +23,14 @@ AssertionError. The TypeError probably also escapes the `waitFor` retry.
       `expect(lastError ?? '').toMatch(...)`) so `vi.waitFor` keeps polling until the error is recorded
 - [ ] Confirm the intended `lastError` shape (string vs object) matches the producer
 - [ ] Run the file 20x in the Workers pool without a failure
+
+## Implementation (2026-12-01)
+
+Work is grouped in SAM task 01M8RACESFMCQAVEESDRTS66PB on `sam/fix-flaky-tests-deploy-ts66pb`.
+
+- Main at `6f6b51eb2` retains the reported cause.
+- [ ] Regression and mutation checks
+- [ ] Repeated affected-file validation (20 runs each)
+- [ ] Specialist review
+- [ ] Staging deploy and migration-safety evidence
+- [ ] Merge, green main CI and production deploy verification

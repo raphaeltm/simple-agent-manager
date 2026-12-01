@@ -25,3 +25,14 @@ percentage cap alone cannot tell a one-row release from a wipe.
 - [ ] Business tables keep zero decrease tolerance
 - [ ] Tests: 1 -> 0 on a churning table passes; a large churning table losing more than the
       cap still blocks; a business table 1 -> 0 still blocks
+
+## Implementation (2026-12-01)
+
+Work is grouped in SAM task 01M8RACESFMCQAVEESDRTS66PB on `sam/fix-flaky-tests-deploy-ts66pb`.
+
+- Main at `6f6b51eb2` retains the reported cause.
+- [ ] Regression and mutation checks
+- [ ] Repeated affected-file validation (20 runs each)
+- [ ] Specialist review
+- [ ] Staging deploy and migration-safety evidence
+- [ ] Merge, green main CI and production deploy verification

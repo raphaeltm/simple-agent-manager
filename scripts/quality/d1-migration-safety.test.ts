@@ -8,6 +8,7 @@ import {
   discoverProtectedTables,
   parseAllowlist,
   parseChurningTableMaxDecreasePercent,
+  parseChurningTableMaxDecreaseRows,
   parseChurningTableSelectors,
   parseWranglerJsonOutput,
   runSafeRemoteMigrations,
@@ -507,6 +508,99 @@ describe('D1 migration safety gates', () => {
         50
       )
     ).not.toThrow();
+  });
+
+  it('allows a single lease release during a real migration run', () => {
+    const runner = new FakeRunner(
+      { main: ['d1_migrations', 'vm_provisioning_leases', 'users'] },
+      { 'main:vm_provisioning_leases': [1, 0], 'main:users': [1, 1] },
+      { main: 1 }
+    );
+    expect(() =>
+      runSafeRemoteMigrations({
+        environment: 'production',
+        databases: [{ binding: 'DATABASE', name: 'main' }],
+        runner,
+      })
+    ).not.toThrow();
+  });
+
+  it('still blocks a one-row business-table loss during a migration', () => {
+    const runner = new FakeRunner(
+      { main: ['d1_migrations', 'users'] },
+      { 'main:users': [1, 0] },
+      { main: 1 }
+    );
+    expect(() =>
+      runSafeRemoteMigrations({
+        environment: 'production',
+        databases: [{ binding: 'DATABASE', name: 'main' }],
+        runner,
+      })
+    ).toThrow(/DATABASE.users: 1 -> 0/);
+  });
+
+  it('validates the absolute allowance and supports disabling it', () => {
+    expect(parseChurningTableMaxDecreaseRows(undefined)).toBe(1);
+    expect(parseChurningTableMaxDecreaseRows('')).toBe(1);
+    expect(parseChurningTableMaxDecreaseRows('0')).toBe(0);
+    expect(parseChurningTableMaxDecreaseRows('7')).toBe(7);
+    for (const value of ['-1', '1.5', 'Infinity', 'NaN', '9007199254740992']) {
+      expect(() => parseChurningTableMaxDecreaseRows(value)).toThrow(/non-negative safe integer/);
+    }
+  });
+
+  it.each([
+    [undefined, 1, 0, true],
+    ['0', 1, 0, false],
+    ['3', 3, 0, true],
+    ['3', 4, 0, false],
+    ['3', 100, 49, false],
+    ['3', 100, 50, true],
+  ])(
+    'applies the environment row allowance %s to a lease change %s -> %s',
+    (override, before, after, accepted) => {
+      if (override !== undefined)
+        vi.stubEnv('D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_ROWS', override);
+      const runner = new FakeRunner(
+        { main: ['d1_migrations', 'vm_provisioning_leases'] },
+        { 'main:vm_provisioning_leases': [before, after] },
+        { main: 1 }
+      );
+      const run = () =>
+        runSafeRemoteMigrations({
+          environment: 'staging',
+          databases: [{ binding: 'DATABASE', name: 'main' }],
+          runner,
+        });
+      try {
+        if (accepted) expect(run).not.toThrow();
+        else expect(run).toThrow(/churning-table limit/);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }
+  );
+
+  it('prefers the explicit row allowance over the environment', () => {
+    vi.stubEnv('D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_ROWS', '9');
+    try {
+      const runner = new FakeRunner(
+        { main: ['d1_migrations', 'vm_provisioning_leases'] },
+        { 'main:vm_provisioning_leases': [1, 0] },
+        { main: 1 }
+      );
+      expect(() =>
+        runSafeRemoteMigrations({
+          environment: 'staging',
+          databases: [{ binding: 'DATABASE', name: 'main' }],
+          runner,
+          maxChurningTableDecreaseRows: 0,
+        })
+      ).toThrow(/churning-table limit/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('blocks a churning-table decrease above the configured percentage limit', () => {
