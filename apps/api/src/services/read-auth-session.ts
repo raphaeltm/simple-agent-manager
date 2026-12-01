@@ -34,9 +34,16 @@ export async function withAuthReadDeadline<T>(
   };
   // Start the normal read alongside limit resolution. Both share the existing settings
   // snapshot, so adding a deadline does not add a configuration round trip or waterfall.
+  let firstReadSettled = false;
   const firstRead = operation(env, AbortSignal.any([request.signal, firstController.signal])).then(
-    (response) => ({ response }),
-    (error: unknown) => ({ error })
+    (response) => {
+      firstReadSettled = true;
+      return { response };
+    },
+    (error: unknown) => {
+      firstReadSettled = true;
+      return { error };
+    }
   );
   let timeoutMs = DEFAULT_CONFIG_READ_TIMEOUT_MS;
   try {
@@ -57,8 +64,9 @@ export async function withAuthReadDeadline<T>(
     // use the bounded bootstrap default to try the actual read again.
   } finally {
     // Resolving limits wakes a failed first lookup's retry in a microtask, before
-    // the outer timer can fire. Fence that retry if bootstrap used its budget.
-    if (Date.now() - startedAt >= timeoutMs) {
+    // the outer timer can fire. Fence unfinished work if bootstrap used its budget;
+    // preserve a read that already finished while settings were still loading.
+    if (!firstReadSettled && Date.now() - startedAt >= timeoutMs) {
       firstController.abort(new IoTimeoutError('Session read deadline exceeded'));
     }
     finishLimits(attempts);

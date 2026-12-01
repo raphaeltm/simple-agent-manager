@@ -189,6 +189,37 @@ describe('bounded session reads', () => {
     expect(nextLookup).toHaveBeenCalledOnce();
   });
 
+  it.each([1, 2])(
+    'preserves a completed first session when delayed settings supply a %i-attempt budget',
+    async (attempts) => {
+      let resolveSettings!: (settings: { value: number }[]) => void;
+      mocks.settings.mockImplementation(
+        () =>
+          new Promise<{ value: number }[]>((resolve) => {
+            resolveSettings = resolve;
+          })
+      );
+      const firstHandler = vi.fn(async () => Response.json({ user: { id: 'first-session' } }));
+      const retryHandler = vi.fn(async () => Response.json({ user: { id: 'unexpected-retry' } }));
+      mocks.createAuth
+        .mockResolvedValueOnce({ handler: firstHandler })
+        .mockResolvedValue({ handler: retryHandler });
+
+      const result = readAuthSession(env, request());
+      await vi.advanceTimersByTimeAsync(101);
+      // Session work finished before settings resolved, within the bootstrap's own budget.
+      expect(firstHandler).toHaveBeenCalledOnce();
+      resolveSettings([{ value: 100 }, { value: attempts }]);
+      await vi.advanceTimersByTimeAsync(2);
+
+      const response = await result;
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ user: { id: 'first-session' } });
+      expect(mocks.createAuth).toHaveBeenCalledOnce();
+      expect(retryHandler).not.toHaveBeenCalled();
+    }
+  );
+
   it.each(['success', 'persistent transient failure', 'stalled'] as const)(
     'shares three lookup attempts across transient and timeout recovery: %s',
     async (outcome) => {
