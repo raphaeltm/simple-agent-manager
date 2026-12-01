@@ -14,10 +14,10 @@ The required Devcontainer Volume Mount gate intermittently fails inside the exte
 ## Checklist
 - [x] Reconcile #3039 head/reviews/comments, all337associations/7pages,28active agents and queued/delegated duplicates.
 - [x] Inspect actual failed job and real trigger; verify upstream option and binary/checksum artifacts.
-- [ ] Pin Compose5.8.0 only in the CI merged fixture; preserve other feature options and runtime source/mount settings.
-- [ ] Verify actual candidate Devcontainer Volume Mount CI succeeds including creation, shared mount, features and lifecycle; inspect cleanup.
-- [ ] Complete relevant lint/type/test/build gates and local specialist review; address findings.
-- [ ] Use documented config-only staging exception if diff remains exclusively CI/tool pinning; no staging/VM allocation.
+- [x] Pin Compose5.8.0 only in the CI merged fixture; preserve other feature options and runtime source/mount settings.
+- [x] Verify actual candidate Devcontainer Volume Mount CI succeeds including creation, shared mount, features and lifecycle; inspect cleanup.
+- [x] Complete relevant lint/type/test/build gates and local specialist review; address findings.
+- [x] Use documented config-only staging exception if diff remains exclusively CI/tool pinning; no staging/VM allocation.
 - [ ] Ready PR, request CodeRabbit once, reconcile every current gate/review before merge; publish evidence to maintenance.pr-shepherd and existing idea01M8RRAJTCMVTQPCG3FSEVHS4F.
 
 ## Acceptance criteria
@@ -30,3 +30,15 @@ https://github.com/raphaeltm/simple-agent-manager/actions/runs/46642909477/job/1
 https://github.com/devcontainers/features/blob/main/src/docker-in-docker/install.sh
 https://github.com/devcontainers/features/blob/main/src/docker-in-docker/scripts/version-resolution.sh
 https://github.com/docker/compose/releases/tag/v5.8.0
+
+## Validation evidence
+- Actual corrected-candidate Devcontainer Volume Mount job142641460784 in run46647137280 PASS on726bc668eee7e1bc544f9c5fe9ff204601dd73f9: Compose5.8.0 checksum OK; devcontainer creation, named volume/workspaces, no recovery marker, features, lifecycle dependencies/build artifacts passed; container+volume+host clone cleanup complete12:37:57UTC.
+- Independent test-engineer validated actual logs and executed actual-builder controls: defaults/latest/extra options pin correctly; deep equality preserves features/options/privileged/capAdd/securityOpt/mount/image/env/user/lifecycle; missing config/runtime and read errors fail closed. Origin/main pin assertion fails, candidate passes.
+- Constitution/doc-sync reviews PASS. GitHub Codex currenthead no findings; Sonar0new issues. Local lint23/23, typecheck38/38, build19/19 PASS. Root suite41/41 tasks PASS: API1214files/18893tests passed,4files/8tests skipped; web439files/5602tests passed.
+- CodeRabbit requested once at ready12:32UTC; request46647149737 failed401; bot also reports review skipped. Best-effort step satisfied, no retrigger.
+- Task-only main push was rejected by branch protection; task evidence travels through this PR without bypass.
+
+- Independent task-completion review: A/B/C/F PASS, D/E N/A, no implementation findings. Final head checks and release reconciliation remain required before merge.
+
+## Release status at archive
+Implementation and substantive completion validation are complete (independent completion-review A/B/C/F PASS, D/E N/A). Final-head CI/review reconciliation, merge and completion reporting remain explicitly pending in PR #3040; this archive does not claim release gates passed. No implementation changes are pending.
