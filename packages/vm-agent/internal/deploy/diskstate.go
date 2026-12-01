@@ -85,7 +85,7 @@ func (d *DiskState) ReadState(seq int64) (*ReleaseState, error) {
 }
 
 // WriteRelease atomically writes a release's compose file, Caddyfile, and metadata to disk.
-func (d *DiskState) WriteRelease(state *ReleaseState, composeYAML string, caddyfile string) (writeErr error) {
+func (d *DiskState) WriteRelease(state *ReleaseState, composeYAML, caddyfile string) (writeErr error) {
 	dir := d.releaseDir(state.Seq)
 	mkdirErr := os.Mkdir(dir, 0755)
 	if mkdirErr != nil && !os.IsExist(mkdirErr) {

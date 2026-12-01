@@ -60,9 +60,9 @@ async function markEnvironmentStopFailed(
 /**
  * Old agents acquire their apply lock after fetching a release. Their teardown
  * acknowledgement cannot fence a delayed payload, so only strict VM absence
- * permits releasing its disks. Unknown builds take the same conservative path.
+ * permits completing Pause. Unknown builds take the same conservative path.
  */
-export async function terminateUnfencedDeploymentNodeBeforeDetach(
+export async function terminateUnfencedDeploymentNodeBeforeStop(
   db: DeploymentDb,
   env: Env,
   userId: string,
@@ -93,7 +93,7 @@ export async function terminateUnfencedDeploymentNodeBeforeDetach(
   if (!cleanup.nodeDeleted) {
     const message =
       cleanup.warnings.join('; ') ||
-      'This deployment agent cannot fence pending applies; the node must have no other active environments before its volumes can be safely released.';
+      'This deployment agent cannot fence pending applies; the node must have no other active environments before it can be safely stopped.';
     await markEnvironmentStopFailed(
       db,
       envId,
@@ -373,9 +373,13 @@ export async function stopDeploymentEnvironment(params: {
   if (stopClaim.meta.changes !== 1)
     throw errors.conflict('Deployment environment changed before stop could be claimed');
 
-  const terminatedNode = attachedVolumes
-    ? await terminateUnfencedDeploymentNodeBeforeDetach(db, env, userId, envId, previousNodeId)
-    : null;
+  const terminatedNode = await terminateUnfencedDeploymentNodeBeforeStop(
+    db,
+    env,
+    userId,
+    envId,
+    previousNodeId
+  );
   const teardown = terminatedNode
     ? {
         providerInstanceId: terminatedNode.providerInstanceId,

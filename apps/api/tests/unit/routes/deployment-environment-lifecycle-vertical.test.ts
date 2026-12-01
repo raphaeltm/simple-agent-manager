@@ -870,7 +870,90 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
     });
   });
 
-  it('does not delete a shared node with another active environment', async () => {
+  it.each([
+    ['previous-agent', 'current-agent'],
+    [null, 'current-agent'],
+    ['current-agent', undefined],
+  ])(
+    'refuses volume-free Pause on a shared unfenced agent %s with required version %s',
+    async (agentVersion, requiredVersion) => {
+      env.VM_AGENT_REQUIRED_VERSION = requiredVersion;
+      await seedNode({ agentVersion });
+      await seedEnvironment();
+      await drizzle(env.DATABASE).insert(schema.deploymentEnvironments).values({
+        id: 'sibling',
+        projectId: 'project',
+        name: 'sibling',
+        nodeId: 'node',
+        status: 'active',
+      });
+      expect((await stop()).status).toBe(409);
+      expect(environment()).toMatchObject({ status: 'error', node_id: 'node' });
+      expect(row()).toMatchObject({ status: 'running', runtime_termination_confirmed_at: null });
+      expect(
+        sqlite
+          .prepare("SELECT status,node_id FROM deployment_environments WHERE id = 'sibling'")
+          .get()
+      ).toEqual({ status: 'active', node_id: 'node' });
+      expect(provider.deleteVM).not.toHaveBeenCalled();
+      expect(teardownDeploymentEnvironmentOnNode).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ['previous-agent', 'current-agent'],
+    [null, 'current-agent'],
+    ['current-agent', undefined],
+  ])(
+    'confirms physical absence before completing volume-free owner Pause on agent %s with required version %s',
+    async (agentVersion, requiredVersion) => {
+      env.VM_AGENT_REQUIRED_VERSION = requiredVersion;
+      await seedNode({ agentVersion });
+      await seedEnvironment();
+      provider.getVM.mockResolvedValue({ id: '123', status: 'running' });
+      expect((await stop()).status).toBe(409);
+      expect(environment()).toMatchObject({ status: 'error', node_id: 'node' });
+      expect(row().runtime_termination_confirmed_at).toBeNull();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      onTestFinished(() => vi.useRealTimers());
+      vi.setSystemTime(new Date(String(row().cleanup_backoff_until)).getTime() + 1);
+      expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 1 });
+      expect(row().runtime_termination_confirmed_at).toBeNull();
+      provider.getVM.mockResolvedValue(null);
+      expect((await stop()).status).toBe(200);
+      expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
+      expect(row().status).toBe('deleted');
+      expect(provider.detachVolume).not.toHaveBeenCalled();
+      expect(teardownDeploymentEnvironmentOnNode).not.toHaveBeenCalled();
+    }
+  );
+
+  it('does not require another node stopping environment to fence an orphan legacy node', async () => {
+    await seedNode({ agentVersion: 'previous-agent' });
+    await seedNode({ id: 'foreign-node', providerInstanceId: '456' });
+    await drizzle(env.DATABASE).insert(schema.deploymentEnvironments).values({
+      id: 'foreign-environment',
+      projectId: 'project',
+      name: 'foreign',
+      nodeId: 'foreign-node',
+      status: 'stopping',
+    });
+    provider.getVM.mockRejectedValue(new Error('must not inspect unrelated orphan cleanup'));
+    expect((await cleanupDeploymentNode(env, 'node', 'user', options)).nodeDeleted).toBe(true);
+    expect(provider.getVM).not.toHaveBeenCalled();
+    expect(
+      sqlite
+        .prepare(
+          "SELECT status,node_id FROM deployment_environments WHERE id = 'foreign-environment'"
+        )
+        .get()
+    ).toEqual({ status: 'stopping', node_id: 'foreign-node' });
+    expect(sqlite.prepare("SELECT status FROM nodes WHERE id = 'foreign-node'").get()).toEqual({
+      status: 'running',
+    });
+  });
+
+  it('allows current-agent volume-free Pause while preserving an active sibling on the shared node', async () => {
     await seedNode();
     await seedEnvironment();
     await drizzle(env.DATABASE)
@@ -886,6 +969,7 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
     expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
     expect(row().status).toBe('running');
     expect(provider.deleteVM).not.toHaveBeenCalled();
+    expect(teardownDeploymentEnvironmentOnNode).toHaveBeenCalledOnce();
   });
 
   it('does not mutate another owner or user-owned hardware', async () => {

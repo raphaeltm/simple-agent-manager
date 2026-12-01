@@ -162,48 +162,9 @@ func (e *Engine) applyLocked(ctx context.Context, payload *ApplyPayload) error {
 		}
 	}
 
-	// Authenticate to private registry if credentials are provided
-	if payload.RegistryCredentials != nil {
-		slog.Info("deploy.apply: authenticating to container registry",
-			"server", payload.RegistryCredentials.Server)
-		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.registry_login_started", "registry_login", "authenticating to container registry", map[string]any{"server": payload.RegistryCredentials.Server})
-		loginFn := e.cfg.DockerLogin
-		if loginFn == nil {
-			loginFn = cache.DockerLogin
-		}
-		if err := loginFn(ctx,
-			payload.RegistryCredentials.Server,
-			payload.RegistryCredentials.Username,
-			payload.RegistryCredentials.Password,
-		); err != nil {
-			return e.handleApplyFailure(ctx, newState, currentSeq, redactor.redactError(fmt.Errorf("docker login: %w", err)), applyEnv)
-		}
-		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.registry_login_completed", "registry_login", "container registry authentication completed", map[string]any{"server": payload.RegistryCredentials.Server})
-	}
-
-	if len(payload.VolumeMounts) > 0 {
-		volumeMounter := e.cfg.VolumeMounter
-		if volumeMounter == nil {
-			volumeMounter = NewRealVolumeMounter()
-		}
-		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.volume_mount_started", "volume_mounts", "mounting deployment volumes", map[string]any{"volumeMountCount": len(payload.VolumeMounts)})
-		if err := volumeMounter.MountVolumes(ctx, payload.VolumeMounts); err != nil {
-			return e.handleApplyFailure(ctx, newState, currentSeq, redactor.redactError(fmt.Errorf("mount volumes: %w", err)), applyEnv)
-		}
-		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.volume_mount_completed", "volume_mounts", "deployment volumes mounted", map[string]any{"volumeMountCount": len(payload.VolumeMounts)})
-	}
-
-	// Volume mount guard: refuse to apply if required SAM volumes are not mounted.
-	// This prevents starting containers against a fell-through empty directory
-	// when the provider volume has not been attached to this node.
-	mountChecker := e.cfg.MountChecker
-	if mountChecker == nil {
-		mountChecker = RealMountChecker{}
-	}
-	if err := verifyVolumeMounts(payload.ComposeYAML, mountChecker); err != nil {
+	if err := e.prepareApplyRuntime(ctx, payload); err != nil {
 		return e.handleApplyFailure(ctx, newState, currentSeq, redactor.redactError(err), applyEnv)
 	}
-	e.reportApplyEvent(ctx, payload, "info", "deployment.apply.volume_mounts_verified", "volume_mounts", "volume mounts verified", nil)
 
 	// Execute docker compose
 	composeFile := e.disk.ComposeFilePath(payload.Seq)
@@ -279,6 +240,55 @@ func (e *Engine) applyLocked(ctx context.Context, payload *ApplyPayload) error {
 
 	slog.Info("deploy.apply: success", "seq", payload.Seq)
 	e.reportApplyEvent(ctx, payload, "info", "deployment.apply.succeeded", "succeeded", "deployment apply succeeded", nil)
+	return nil
+}
+
+// prepareApplyRuntime authenticates image pulls and verifies provider volumes
+// before any artifact or Compose operation can start containers.
+func (e *Engine) prepareApplyRuntime(ctx context.Context, payload *ApplyPayload) error {
+	// Authenticate to private registry if credentials are provided
+	if payload.RegistryCredentials != nil {
+		slog.Info("deploy.apply: authenticating to container registry",
+			"server", payload.RegistryCredentials.Server)
+		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.registry_login_started", "registry_login", "authenticating to container registry", map[string]any{"server": payload.RegistryCredentials.Server})
+		loginFn := e.cfg.DockerLogin
+		if loginFn == nil {
+			loginFn = cache.DockerLogin
+		}
+		if err := loginFn(ctx,
+			payload.RegistryCredentials.Server,
+			payload.RegistryCredentials.Username,
+			payload.RegistryCredentials.Password,
+		); err != nil {
+			return fmt.Errorf("docker login: %w", err)
+		}
+		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.registry_login_completed", "registry_login", "container registry authentication completed", map[string]any{"server": payload.RegistryCredentials.Server})
+	}
+
+	if len(payload.VolumeMounts) > 0 {
+		volumeMounter := e.cfg.VolumeMounter
+		if volumeMounter == nil {
+			volumeMounter = NewRealVolumeMounter()
+		}
+		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.volume_mount_started", "volume_mounts", "mounting deployment volumes", map[string]any{"volumeMountCount": len(payload.VolumeMounts)})
+		if err := volumeMounter.MountVolumes(ctx, payload.VolumeMounts); err != nil {
+			return fmt.Errorf("mount volumes: %w", err)
+		}
+		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.volume_mount_completed", "volume_mounts", "deployment volumes mounted", map[string]any{"volumeMountCount": len(payload.VolumeMounts)})
+	}
+
+	// Volume mount guard: refuse to apply if required SAM volumes are not mounted.
+	// This prevents starting containers against a fell-through empty directory
+	// when the provider volume has not been attached to this node.
+	mountChecker := e.cfg.MountChecker
+	if mountChecker == nil {
+		mountChecker = RealMountChecker{}
+	}
+	if err := verifyVolumeMounts(payload.ComposeYAML, mountChecker); err != nil {
+		return err
+	}
+	e.reportApplyEvent(ctx, payload, "info", "deployment.apply.volume_mounts_verified", "volume_mounts", "volume mounts verified", nil)
+
 	return nil
 }
 

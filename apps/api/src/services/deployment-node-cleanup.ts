@@ -6,6 +6,7 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { deleteDNSRecord } from './dns';
 import { getTimeoutMs } from './fetch-timeout';
+import { isNodeAgentVersionCompatible, normalizeAgentVersion } from './node-agent-compatibility';
 import {
   DEFAULT_NODE_DECISION_DEDUPE_WINDOW_MS,
   recordNodeLifecycleDecision,
@@ -44,17 +45,22 @@ export async function cleanupDeploymentNode(
          SELECT 1 FROM deployment_environments de WHERE de.node_id = nodes.id
            AND de.status != 'stopping'
        )
-     RETURNING status, runtime_termination_confirmed_at AS runtimeTerminationConfirmedAt,
+     RETURNING status, agent_version AS agentVersion, runtime_termination_confirmed_at AS runtimeTerminationConfirmedAt,
                provider_instance_id AS providerInstanceId,
                runtime_incarnation_id AS runtimeIncarnationId, backend_dns_record_id AS backendDnsRecordId,
                EXISTS (SELECT 1 FROM deployment_volumes dv
                  INNER JOIN deployment_environments de ON de.id = dv.environment_id
                  WHERE de.node_id = nodes.id AND dv.attached_server_id = nodes.provider_instance_id
-               ) AS hasAttachedVolumes`
+               ) AS hasAttachedVolumes,
+               EXISTS (SELECT 1 FROM deployment_environments de
+                 WHERE de.node_id = nodes.id AND de.status = 'stopping'
+               ) AS hasStoppingEnvironment`
   )
     .bind(now, nodeId, userId)
     .first<{
       status: string;
+      agentVersion: string | null;
+      hasStoppingEnvironment: number;
       runtimeTerminationConfirmedAt: string | null;
       providerInstanceId: string | null;
       runtimeIncarnationId: string | null;
@@ -64,7 +70,12 @@ export async function cleanupDeploymentNode(
   if (!claim) return { nodeDeleted: false, warnings: [] };
   // The attachment itself retains this safety requirement across API retries and
   // the cleanup sweep. Capture it atomically with the exact node incarnation.
-  const requireProviderAbsence = options.requireProviderAbsence || claim.hasAttachedVolumes === 1;
+  const unfencedStoppingEnvironment =
+    claim.hasStoppingEnvironment === 1 &&
+    (!normalizeAgentVersion(env.VM_AGENT_REQUIRED_VERSION) ||
+      !isNodeAgentVersionCompatible(claim.agentVersion, env.VM_AGENT_REQUIRED_VERSION));
+  const requireProviderAbsence =
+    options.requireProviderAbsence || claim.hasAttachedVolumes === 1 || unfencedStoppingEnvironment;
 
   // The blocked clock survives retries, so the stranded-node sweep's alert deadline and the
   // recorded reason are not erased by the next attempt; `retireDeletedDeploymentNodeRecord`
