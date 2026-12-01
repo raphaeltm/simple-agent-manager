@@ -52,9 +52,11 @@ existed (`01M7JBNTEY1AZE8R714FX9JKQK`, created 14:20:17Z).
 - [x] Guard initial and stale-reclaim budget writes; retry refusal classification.
 - [x] Normal and confirmed-cleanup wake controls.
 - [x] Race and scope controls; focused real SQL and alarm tests.
-- [ ] Final full quality suite and Workers runtime validation.
-- [ ] Local specialist reviews and task-completion validation.
-- [ ] Staging sleep/wake, cleanup, CI and CodeRabbit.
+- [x] Final full quality suite and Workers runtime validation.
+- [x] Local specialist reviews.
+- [x] Final task-completion validation: implementation PASS; release WARN (hold below).
+- [x] Staging real VM sleep/wake, cleanup, full CI and best-effort CodeRabbit.
+- [ ] Green staging workflow or explicit waiver: release gate pending (see below).
 - [ ] Archive this task in PR after validation (explicit task authorization).
 - [ ] Merge, monitor production deployment and read-only post-deploy signature check.
 
@@ -74,3 +76,18 @@ Codex PR review `4750400777` identified a narrower interleaving: attempt A can b
 The snapshot writer has one production caller, `ensureSessionLinked`, updated to pass exact string-or-NULL authority and check the returned verdict. Its existing direct helper test now records the task binding as production does and includes the required snapshot owner. Four real SQL tests pause before task/snapshot linkage for both nonce and legacy NULL attempts. They all failed on the preceding candidate (4 failed, 49 controls passed), then passed after the final fences. Focused integration/authority/TaskRunner tests: 124/124 passed. Real Cloudflare Workers rerun: 24/24 passed. SQL specialist review PASS; per-write CAS preserves authorized earlier writes and refuses stale later writes.
 
 Full local quality before this final review follow-up: 87/87 tasks successful; API 18,886 passed, 8 skipped (1,218 files), web 5,602 passed, ProjectData 572 passed. Repeat full validation follows the final follow-up. Staging2 remains queued behind another task; no live test resources have been created.
+
+### Final validation and live staging (2026-12-01)
+
+- Final source: `b56b97ce1ec756d3aff07375192019aa06468895`. Full local lint/typecheck/test/build rerun passed **87/87 tasks**; API **18,890 passed, 8 skipped**, 1,218 files; web 5,602 passed; ProjectData 572 passed. Focused final linkage tests 124/124, real Workers 24/24; independent test review 87/87 with JSON success. Both specialist reviewers PASS. Codex finding `4750400777` fixed, explained and resolved; incremental review completed with no findings.
+- Full ready CI [46595601856](https://github.com/raphaeltm/simple-agent-manager/actions/runs/46595601856) passed, including required Durable Object Workers. CodeRabbit requested on ready via label; automatic review explicitly skipped and trusted workflow 46594355728 failed GitHub401. No CodeRabbit findings arrived; no retrigger loop.
+- Staging2 deploy [46596593211](https://github.com/raphaeltm/simple-agent-manager/actions/runs/46596593211) verified the exact source SHA and uploaded/deployed API version `a65bee54-cd97-4c7c-89c1-d5deeb0cb759` at 07:20:34 UTC. All uploads succeeded; final runner Health Check timed out. Authenticated live health returned200. The workspace CF_TOKEN fails token verification401, so direct D1/Worker API reads were unavailable; deployment output plus authenticated live API/Playwright are the recorded evidence.
+- Provisioned one GCP e2-medium (2vCPU/4GB) test node `01M8R7R420Y26YAW7AZPPNMDVG`, chat `3abd9235-c7bb-46c5-bae7-5d9c74d43801`, stable task `01M8R7QXWSEP2V6Y1D3T4NXDEA`, temporary VM profile `01M8R7QXCY0CSWM9HMGD690548`. Real agent became idle after returning READY-WAKE3031. Session-scoped sleep returned200 sleeping with expiry December8. A queued follow-up woke the same task/chat from workspace `01M8R808ADNM1BVV2SWG31GAVP` into `01M8R85F824HBTJY41X9P7NBMK` on the same VM. The restored agent returned **WAKE3031-DEC01**, all original message IDs survived, session returned active, task in_progress/awaiting_followup, no task error. This validates replacement allocation/linking through the live wake path.
+- Dashboard, project, settings and chat loaded through Playwright with no page errors. Screenshots inspected. Live collision was not induced: constructing a retained stopped replacement requires deliberately interrupting the watchdog/runner boundary or direct D1 writes. That race is covered by the discriminating real SQL and Workers tests; no unsupported data mutation was attempted.
+- Cleanup: closed the test conversation (completed), supported node deletion returned200 and subsequent node GET404; temporary profile deleted and absent from profile list. Unrelated sleeping node `01M7M63HHAKV258FPFNC9Y04AB` remained sleeping. Only one VM was used. Lease release workflow46599427269 succeeded after cleanup; queue confirms no holder.
+
+### Remaining release gates (explicit; task not complete)
+
+The coordinator corrected earlier advice: `.claude/rules/13-staging-verification.md` forbids merge with a known staging failure. Hold merge until a green staging workflow or Raphaël's explicit waiver for this exact runner-health failure. Coordinator request `ask:01M8R81V4Q5376Y1TCTW1AQMZ6` is already open; do not duplicate it. No waiver received as of this record. After that gate: archive in this PR after completion validation, reconcile final CI, merge, confirm the production deploy and run a read-only UNIQUE-signature search since its deployment timestamp. Post-deploy verification cannot run before the release. Related idea remains open for its separate October refusal case.
+
+Final task-completion review: A/B/C/E/F PASS, D N/A. No missing implementation or test work. Overall WARN solely because the recorded green-staging/waiver gate remains open; archiving now is premature under this release sequence. Keep active until that gate clears, then archive in this PR without another confirmation (explicit user authorization). Production deployment/check remain explicitly pending after the pre-merge archive move.
