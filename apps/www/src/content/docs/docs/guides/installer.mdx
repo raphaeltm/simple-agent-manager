@@ -42,17 +42,20 @@ keep your projects' code itself; otherwise you connect GitHub after setup.
    lifetime, and create it. This token only deploys the installer. The permissions SAM itself
    needs are approved later, when you sign in with Cloudflare.
 
-2. **Get SAM's source at the latest release.**
+2. **Get SAM's source.**
 
    ```sh
    git clone https://github.com/raphaeltm/simple-agent-manager.git
    cd simple-agent-manager
-   git checkout "$(git describe --tags --abbrev=0)"
    pnpm install --frozen-lockfile
    ```
 
-   The installer installs exactly the version you have checked out, so it has to be a commit that
-   exists in the SAM repository: a release, not local changes.
+   The installer installs exactly the commit you have checked out, so it has to be a commit that
+   exists in the SAM repository, not local changes; the deploy command checks this
+   (`resolveSourceCommit`, `apps/installer/scripts/deploy.mjs`). A fresh clone is on `main`, the
+   version the SAM project deploys for itself (`.github/workflows/deploy.yml`). To install a
+   tagged release instead, check it out before you deploy. Releases up to and including
+   v2026.11.24 do not have this one-command deploy.
 
 3. **Deploy the installer.** Supply the token through your shell or secret manager; do not commit
    it or paste it into an issue or chat. Your account ID is on the account's **Overview** page in

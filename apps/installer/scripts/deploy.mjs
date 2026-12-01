@@ -178,7 +178,7 @@ async function resolveSourceCommit() {
   }
   if (response.status === 404)
     throw new Error(
-      `Commit ${revision} is not in ${UPSTREAM_REPOSITORY}. Installations build SAM from that repository, so check out a released version (git checkout <release tag>) and run again.`
+      `Commit ${revision} is not in ${UPSTREAM_REPOSITORY}. Installations build SAM from that repository, so run this from an unmodified clone of it.`
     );
   if (!response.ok)
     throw new Error(

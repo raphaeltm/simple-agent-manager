@@ -539,8 +539,12 @@ describe('own-account installer deployment (the documented command)', () => {
     expect(checked).toBeLessThan(capture.events.indexOf('write-config'));
   });
   it('stops before publishing when the checked-out commit is not upstream', async () => {
+    // The remedy is an unmodified clone, never "the latest release": a release can predate
+    // this command (v2026.11.24 does), and its deploy script would then be the one that runs.
     await expect(deploy({ ...selfHosted, upstream: 404 })).rejects.toThrow(
-      `Commit ${'d'.repeat(40)} is not in raphaeltm/simple-agent-manager`
+      new RegExp(
+        `Commit ${'d'.repeat(40)} is not in raphaeltm/simple-agent-manager\\..*unmodified clone of it\\.$`
+      )
     );
     expect(published()).toBe(false);
     expect(capture.writes).toHaveLength(0);
