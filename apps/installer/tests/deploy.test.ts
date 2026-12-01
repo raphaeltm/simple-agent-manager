@@ -105,6 +105,7 @@ interface Options {
   /** Client creations Cloudflare answers with 500 after the installer is published. */
   failedClientCreations?: number;
   /** A failed creation that nevertheless left a client behind. */
+  concurrentDeployCreatesClient?: boolean;
   failedCreationLeavesClient?: boolean;
   /** How a failed creation fails: an HTTP status (default 500), a dropped connection, or a
    * refusal with no JSON body. */
@@ -203,6 +204,14 @@ async function deploy(options: Options = {}) {
         return Response.json({ success: false }, { status: 500 });
       else if (failedClientCreations-- > 0) {
         if (options.failedCreationLeavesClient) client = { ...body, client_id: 'half-made' };
+        // Another deploy of the same installer created its client at the same moment: same
+        // name and address, but not this run's marker.
+        if (options.concurrentDeployCreatesClient)
+          client = {
+            ...body,
+            tos_uri: `${String(body.client_uri)}/privacy.html?deploy=another-run`,
+            client_id: 'theirs',
+          };
         clock += options.clockStepMs ?? 0;
         if (options.creationFailure === 'offline') throw new Error('socket hang up');
         if (options.creationFailure === 'empty-403') return new Response('', { status: 403 });
@@ -784,6 +793,22 @@ describe('creating the OAuth client after a first publish', () => {
       .map((call) => `${call.method} ${call.path.split('/oauth_clients')[1] || '/'}`);
     expect(clientCalls).toEqual(['POST /', 'DELETE /half-made', 'POST /']);
     expect(logged()).toContain(`Installer ready: ${SELF_ORIGIN}`);
+  });
+  it('never deletes a client that another deploy created at the same moment', async () => {
+    // It has this installer's name and address but not this run's marker, and it may be in
+    // use: the other deploy holds its secret.
+    await expect(
+      deploy({ ...selfHosted, failedClientCreations: 1, concurrentDeployCreatesClient: true })
+    ).rejects.toThrow('OAuth secret missing');
+    expect(clientDeletions()).toEqual([]);
+    expect(creations()).toHaveLength(1);
+  });
+  it('marks every creation request of a run with the same marker, in a field nothing reads', async () => {
+    await deploy({ ...selfHosted, failedClientCreations: 2 });
+    const links = creations().map((call) => String((call.body as { tos_uri?: string }).tos_uri));
+    expect(links).toHaveLength(3);
+    expect(new Set(links).size).toBe(1);
+    expect(links[0]).toMatch(new RegExp(`^${SELF_ORIGIN}/privacy\\.html\\?deploy=[0-9a-f-]{36}$`));
   });
   it('control: a failed creation that left nothing behind deletes nothing', async () => {
     await deploy({ ...selfHosted, failedClientCreations: 2 });

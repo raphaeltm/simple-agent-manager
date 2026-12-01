@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -279,32 +280,40 @@ function matchesOAuthClient(client, desired) {
 // Cloudflare can answer a creation with an error and create the client anyway (staging,
 // 2026-12-01: the request failed and the client was listed 15 seconds later). That client's
 // secret was in the lost response, so nobody holds it and it cannot have been used to sign
-// in. Left in place it would stop every later deploy with "OAuth secret missing". It is
-// this installer's by name and address, and `createOAuthClient` is only called when no
-// such client existed, so it is deleted: this run, or the next, can then create one whose
-// secret it receives. A client that existed before this run is never touched here.
-async function removeClientWithLostSecret() {
-  const unusable = await findOAuthClient();
-  if (!unusable) return;
+// in. Left in place it would stop every later deploy with "OAuth secret missing", so it is
+// deleted and this run, or the next, creates one whose secret it receives.
+//
+// Only a client this run can prove it created is deleted. Every creation request of a run
+// carries the run's own marker in the client's terms-of-service link, a field nothing else
+// here reads. A client that appears without that marker was made by something else, for
+// example another deploy of the same installer running at the same moment, and may be in
+// use: it is reported and left alone, as is any client that existed before the run.
+const runMarker = randomUUID();
+const marked = (desired) => ({ ...desired, tos_uri: `${desired.tos_uri}?deploy=${runMarker}` });
+async function removeClientWithLostSecret(created) {
+  const found = await findOAuthClient();
+  if (!found) return;
+  if (found.tos_uri !== created.tos_uri) throw new Error(OAUTH_SECRET_MISSING);
   try {
-    await api(`${base}/oauth_clients/${encodeURIComponent(unusable.client_id)}`, 'DELETE');
+    await api(`${base}/oauth_clients/${encodeURIComponent(found.client_id)}`, 'DELETE');
   } catch (error) {
     if (!(error instanceof ApiFailure) || error.status !== 404) throw error;
   }
 }
 async function createOAuthClient(desired) {
   const deadline = Date.now() + timing.clientCreateTimeoutMs;
+  const body = marked(desired);
   for (;;) {
     let failure;
     try {
-      return await api(`${base}/oauth_clients`, 'POST', desired);
+      return await api(`${base}/oauth_clients`, 'POST', body);
     } catch (error) {
       if (error instanceof ApiFailure && error.status < 500) throw error;
       failure = error;
     }
     // Never wait past the deadline, and decide on it again after the wait and the cleanup.
     await sleepWithin(deadline, timing.clientCreateRetryMs);
-    await removeClientWithLostSecret();
+    await removeClientWithLostSecret(body);
     if (Date.now() >= deadline) throw failure;
   }
 }
