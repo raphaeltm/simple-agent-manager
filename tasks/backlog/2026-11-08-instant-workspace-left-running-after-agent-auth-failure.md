@@ -347,3 +347,44 @@ delivers exactly once. Producer Workers25/25, writer units133/133, consumer/ledg
 Workers25/25, scope SQL99/99 and normal adapter/wake103/103 pass. Independent specialists
 found no remaining concrete blocker. Full repository checks are running on the frozen
 repair; fresh external review, fixed-build staging, cleanup and release gates remain pending.
+
+## Coordinator timebox handoff — 2026-12-01 14:45 UTC
+
+**The bug is not fixed and this task remains in backlog. Do not merge draft PR #3039.**
+The coordinator ended implementation after a fresh review found another wake/finalization
+race. No code or test changes were made for that finding.
+
+Proven on candidate 8e82b3ed2: asynchronous startup failure detection through the real
+signed callback, terminal WIP and HOME preservation through real ACP failure/capture/restore,
+and the real authenticated follow-up/capture barrier followed by exactly-once delivery after
+sleep/wake. Full local validation passed: lint 23 tasks, typecheck 38, tests 41 (API 18,946
+passed, 8 skipped; web 5,602 passed), build 19. These tests do not prove the remaining race safe.
+
+Open P1: https://github.com/raphaeltm/simple-agent-manager/pull/3039#discussion_r4755807905 .
+Physical container stop clears the Durable Object fence before the D1 sleep commit. An
+authenticated workspace/port proxy can wake a successor during that gap; recovery rotates
+its incarnation and clears the startup claim. The old finalizer lacks incarnation/claim
+protection and can then mark the successor sleeping. Retaining the local stop key alone
+would be incomplete: pre-admitted proxy errors, resume and interrupted-request recovery
+also reach the common recovery transition. A complete preservation design needs one
+finalization owner across all wake sources, plus finalization bound to the exact incarnation
+and claim. No proposed repair or real proxy barrier test was implemented after the stop.
+
+Decision idea: https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/ideas/01M8S10402PWG1EDP2WQQTB1SF .
+Option A finishes durable preservation with that common authority. Option B chooses a narrower
+failed-start marker/existing idle-sleep or bounded auto-stop policy, with explicit acceptance
+of its preservation/timing edge cases. Neither alternative has been validated for release.
+Related legacy stopping work: idea 01M8RPJB1J2G5RYP6J9VDZYZ5P.
+
+Only the main baseline used a live test container, already archived through normal API cleanup.
+No fixed-build container was started. No final staging deployment passed, no waiver was received,
+and no production deployment or post-deploy production query was performed. Earlier staging
+candidate deployments were red at the known bot-block Health Check or cancelled. Temporary
+invalid profile, pin, configuration and credential were deleted through the normal staging API
+at handoff. Final cleanup verification is recorded in the PR and coordinator report.
+
+Final staging read-only cleanup query at 14:46 UTC returned zero for live baseline workspace,
+live baseline node, fixture profile, credential, configuration and pin. Cloudflare's exact
+node-named instance was `inactive`, updated at 11:29 UTC. No fixed-build container or staged
+attachment was created. The ready CI run was cancelled, and review/CI subscriptions and
+fallback/deadline schedules were cancelled for this handoff. The latest P1 remains open.
