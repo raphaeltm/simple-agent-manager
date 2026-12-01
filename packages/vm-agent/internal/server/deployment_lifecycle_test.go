@@ -276,14 +276,7 @@ func TestMissingEngineTeardownBoundsControlPlaneReconciliation(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	validator, key := newWorkspaceCreateJWTValidator(t, "node-1")
 	s := &Server{config: &config.Config{Role: config.RoleDeployment, NodeID: "node-1", DeployBaseDir: filepath.Join(dir, "deploy"), DeployComposeCmd: script, ControlPlaneURL: controlPlane.URL, DeployTeardownTimeout: 50 * time.Millisecond}, callbackToken: "callback", jwtValidator: validator, deployEngines: map[string]*deploy.Engine{}}
-	mux := http.NewServeMux()
-	s.setupRoutes(mux)
-	req := httptest.NewRequest(http.MethodPost, "/deployment/environments/env-1/teardown", nil)
-	req.Header.Set("Authorization", "Bearer "+signWorkspaceCreateNodeToken(t, key, "node-1", ""))
-	req.Header.Set("X-SAM-Node-Id", "node-1")
-	rec := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() { mux.ServeHTTP(rec, req); close(done) }()
+	rec, done := startDeploymentTeardownRequest(s, signWorkspaceCreateNodeToken(t, key, "node-1", ""))
 	select {
 	case <-done:
 	case <-time.After(time.Second):
@@ -325,14 +318,7 @@ func TestHandleTeardownReportsBusyLifecycle(t *testing.T) {
 	}
 	validator, key := newWorkspaceCreateJWTValidator(t, "node-1")
 	s := &Server{config: &config.Config{Role: config.RoleDeployment, NodeID: "node-1"}, jwtValidator: validator, deployEngines: map[string]*deploy.Engine{"env-1": engine}}
-	mux := http.NewServeMux()
-	s.setupRoutes(mux)
-	req := httptest.NewRequest(http.MethodPost, "/deployment/environments/env-1/teardown", nil)
-	req.Header.Set("Authorization", "Bearer "+signWorkspaceCreateNodeToken(t, key, "node-1", ""))
-	req.Header.Set("X-SAM-Node-Id", "node-1")
-	rec := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() { mux.ServeHTTP(rec, req); close(done) }()
+	rec, done := startDeploymentTeardownRequest(s, signWorkspaceCreateNodeToken(t, key, "node-1", ""))
 	select {
 	case <-done:
 	case <-time.After(time.Second):
@@ -341,4 +327,21 @@ func TestHandleTeardownReportsBusyLifecycle(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("expected lifecycle busy 409, got %d: %s", rec.Code, rec.Body.String())
 	}
+}
+
+// startDeploymentTeardownRequest exercises the authenticated route asynchronously
+// so deadline and busy-lifecycle tests can assert bounded completion.
+func startDeploymentTeardownRequest(s *Server, nodeToken string) (*httptest.ResponseRecorder, <-chan struct{}) {
+	mux := http.NewServeMux()
+	s.setupRoutes(mux)
+	request := httptest.NewRequest(http.MethodPost, "/deployment/environments/env-1/teardown", nil)
+	request.Header.Set("Authorization", "Bearer "+nodeToken)
+	request.Header.Set("X-SAM-Node-Id", "node-1")
+	response := httptest.NewRecorder()
+	finished := make(chan struct{})
+	go func() {
+		mux.ServeHTTP(response, request)
+		close(finished)
+	}()
+	return response, finished
 }
