@@ -74,11 +74,22 @@ async function check(options: Options = {}) {
       if (url.hostname === 'api.cloudflare.com') {
         const host = new URL(deployedOrigin).hostname;
         const result = (value: unknown) => Response.json({ success: true, result: value });
-        if (url.pathname.endsWith('/workers/domains'))
-          return result([
+        if (url.pathname.endsWith('/workers/domains')) {
+          const all = [
             { hostname: 'install.unrelated.example', service: 'sam-installer-self-hosted' },
             { hostname: host, service: options.domainService ?? 'sam-installer-self-hosted' },
-          ]);
+          ];
+          const hostname = url.searchParams.get('hostname');
+          const service = url.searchParams.get('service');
+          const matching = all.filter(
+            (domain) =>
+              (!hostname || domain.hostname === hostname) &&
+              (!service || domain.service === service)
+          );
+          // The real list is paginated. A request that does not name both the hostname and
+          // the Worker gets a first page that does not reach this installer's entry.
+          return result(hostname && service ? matching : matching.slice(0, 1));
+        }
         if (url.pathname === '/client/v4/zones')
           return result([{ id: 'z'.repeat(32), name: url.searchParams.get('name') }]);
         if (url.pathname.endsWith('/workers/routes'))
@@ -361,7 +372,10 @@ describe('an installer address that answers this client with a Cloudflare challe
       .map((url) => url.pathname + url.search);
     expect(asked).toEqual(
       expect.arrayContaining([
-        expect.stringMatching(/\/workers\/domains\?zone_name=example\.com$/),
+        // By hostname and Worker: the unfiltered list is paginated.
+        expect.stringMatching(
+          /\/workers\/domains\?hostname=install\.example\.com&service=sam-installer-self-hosted$/
+        ),
         '/client/v4/zones?name=example.com',
         `/client/v4/zones/${'z'.repeat(32)}/workers/routes`,
       ])

@@ -73,7 +73,11 @@ async function verifyThroughApi() {
     routing = 'its workers.dev address is enabled';
   } else {
     const zoneName = host.replace(/^install\./, '');
-    const domains = await api(`${base}/workers/domains?zone_name=${encodeURIComponent(zoneName)}`);
+    // Asked for by hostname and Worker: the unfiltered list is paginated, and this
+    // installer's entry need not be on its first page.
+    const domains = await api(
+      `${base}/workers/domains?hostname=${encodeURIComponent(host)}&service=${encodeURIComponent(name)}`
+    );
     const customDomain =
       Array.isArray(domains) &&
       domains.some((domain) => domain.hostname === host && domain.service === name);
