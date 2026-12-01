@@ -1,3 +1,4 @@
+import type { DBAdapter } from 'better-auth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../../src/env';
@@ -10,6 +11,10 @@ vi.mock('../../../src/services/admin-settings', () => ({
 import { createRequestScopedD1 } from '../../../src/lib/d1-session';
 import { AppError } from '../../../src/middleware/error';
 import { readAuthSession, withAuthReadDeadline } from '../../../src/services/read-auth-session';
+import {
+  type SessionReadRecovery,
+  withSessionLookupRecovery,
+} from '../../../src/services/session-lookup-recovery';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -66,6 +71,77 @@ describe('bounded session reads', () => {
     await rejected;
     expect(mocks.createAuth).toHaveBeenCalledOnce();
   });
+
+  it.each(['deadline', 'caller cancellation'] as const)(
+    'does not retry a late transient lookup after %s',
+    async (ending) => {
+      let rejectLookup!: (error: Error) => void;
+      const pendingLookup = new Promise<never>((_, reject) => {
+        rejectLookup = reject;
+      });
+      const firstLookup = vi
+        .fn<DBAdapter['findOne']>()
+        .mockImplementationOnce(() => pendingLookup)
+        .mockResolvedValue({ user: { id: 'late' } });
+      const nextLookup = vi
+        .fn<DBAdapter['findOne']>()
+        .mockResolvedValue({ user: { id: 'current' } });
+      let instance = 0;
+      mocks.createAuth.mockImplementation(
+        async (_readEnv: Env, options: { sessionReadRecovery: SessionReadRecovery }) => {
+          const findOne = instance++ === 0 ? firstLookup : nextLookup;
+          // This handler only uses findOne; the production retry wrapper still runs unchanged.
+          const adapter = withSessionLookupRecovery(
+            { findOne } as DBAdapter,
+            options.sessionReadRecovery
+          );
+          return {
+            handler: async () =>
+              Response.json(
+                await adapter.findOne({
+                  model: 'session',
+                  where: [{ field: 'token', value: 'test-token' }],
+                })
+              ),
+          };
+        }
+      );
+      const controller = new AbortController();
+      if (ending === 'caller cancellation') {
+        // Cancellation during settings bootstrap never reaches the outer retry-loop catch.
+        // The adapter must inherit the caller signal directly, independently of timeout cleanup.
+        mocks.settings.mockImplementation(() => new Promise(() => undefined));
+      }
+      const result = readAuthSession(env, new Request(request(), { signal: controller.signal }));
+      // Attach rejection handling before triggering cancellation.
+      const outcome = result.then(
+        (response) => ({ response }),
+        (error: unknown) => ({ error })
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(firstLookup).toHaveBeenCalledOnce();
+
+      if (ending === 'deadline') {
+        await vi.advanceTimersByTimeAsync(101);
+        const completed = await outcome;
+        expect('response' in completed && (await completed.response.json())).toEqual({
+          user: { id: 'current' },
+        });
+        expect(nextLookup).toHaveBeenCalledOnce();
+      } else {
+        const reason = new Error('left page');
+        controller.abort(reason);
+        expect(await outcome).toEqual({ error: reason });
+        expect(nextLookup).not.toHaveBeenCalled();
+      }
+
+      // D1 cannot cancel an issued query. Its late error must not submit another one.
+      rejectLookup(new Error('D1_ERROR: Network connection lost.'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(firstLookup).toHaveBeenCalledOnce();
+      expect(mocks.createAuth).toHaveBeenCalledTimes(ending === 'deadline' ? 2 : 1);
+    }
+  );
 });
 
 it.each([

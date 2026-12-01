@@ -1,5 +1,5 @@
 import { SYSTEM_USER_ID } from '@simple-agent-manager/shared';
-import { betterAuth } from 'better-auth';
+import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import type { GithubProfile, SocialProviders } from 'better-auth/social-providers';
 import { drizzle } from 'drizzle-orm/d1';
@@ -306,7 +306,7 @@ export async function createAuth(env: Env, options: CreateAuthOptions = {}) {
   }
 
   return betterAuth({
-    database: (authOptions) => {
+    database: (authOptions: BetterAuthOptions) => {
       const adapter = drizzleAdapter(db, { provider: 'sqlite', usePlural: true })(authOptions);
       return options.sessionReadRecovery
         ? withSessionLookupRecovery(adapter, options.sessionReadRecovery)
