@@ -17,3 +17,6 @@ Found 2026-11-13 while running the audit for the usage-windows / per-run account
 
 - [ ] Every test in the spec dismisses the onboarding wizard (shared `beforeEach` init script)
 - [ ] The spec passes at 375x667 and 1280x800
+- [ ] Remove `nested-session-sidebar-audit.spec.ts` from `apps/web/tests/playwright/visual-audit-quarantine.txt`
+      once it passes (absorbed from `2026-11-04-session-title-zero-width-beside-long-connector-chip.md`,
+      whose title-width bug shipped in #2717; deleted in the 2026-11-30 weekly reconciliation)

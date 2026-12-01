@@ -79,3 +79,7 @@ gated by a fixed non-secret header, created only by the staging pipeline.
   gateway logs and the budget API still reports exceeded.
 - Switched off: allowlist [], ceiling 0, test user's daily limits null, temporary profile deleted,
   both test workspaces deleted, lease released.
+
+## Reconciliation (2026-11-30 weekly queue hygiene)
+
+Merged as #3021 on 2026-11-28 (main); staging verification recorded above. Archived from tasks/active/; 0 stale unchecked item(s) checked off on that evidence.

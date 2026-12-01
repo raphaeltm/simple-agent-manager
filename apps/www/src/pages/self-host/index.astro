@@ -486,9 +486,10 @@ const cfPermissions = [
           </details>
 
           <div class="sh-callout sh-callout-info">
-            Security keys (<code>ENCRYPTION_KEY</code>, <code>JWT_*</code>) and Origin CA credentials are
-            generated automatically by Pulumi — no manual setup.
+            Origin CA credentials are generated automatically by Pulumi.
             <code>GH_*</code> secrets are mapped to <code>GITHUB_*</code> Worker secrets at deploy time.
+            Installation keys (<code>ENCRYPTION_KEY</code>, <code>JWT_*</code> and the other signing keys) are
+            not set here and not created by the deploy: see Step 7.
           </div>
 
           <details class="sh-details">
@@ -528,6 +529,13 @@ const cfPermissions = [
             provisions D1, KV, R2, and DNS, deploys the Worker and web UI, runs migrations, and builds
             the VM agent.
           </p>
+          <div class="sh-callout sh-callout-warn">
+            On a brand-new install the first run stops at its installation-key check: the deploy never
+            creates <code>ENCRYPTION_KEY</code>, <code>JWT_*</code> or the other installation keys. Give the
+            new API Worker its keys once, from a machine you own, then run the workflow again. The
+            <a href="/docs/guides/self-hosting/#step-6-configure-github-environment">self-hosting guide</a>
+            has the command.
+          </div>
           <h4 class="sh-subhead">Verify the API is healthy</h4>
           <div class="sh-copy-field sh-copy-field-block">
             <code id="sh-health-cmd"></code>
