@@ -15,11 +15,16 @@ const origin = `https://install.${process.env.BASE_DOMAIN}`;
 // that took longer to propagate failed the run (2026-12-01).
 const DEFAULT_READY_TIMEOUT_MS = 120000;
 const POLL_MS = 2000;
-const configuredReadyMs = Number(process.env.INSTALLER_SMOKE_READY_TIMEOUT_MS || '');
-const readyTimeoutMs =
-  Number.isInteger(configuredReadyMs) && configuredReadyMs > 0
-    ? configuredReadyMs
-    : DEFAULT_READY_TIMEOUT_MS;
+// How long each request made after readiness (the claim, then the landing) may keep
+// reaching an edge that does not serve the Worker yet. Each gets this window to itself: if
+// they shared the readiness window, a Worker that became ready late would leave them none.
+const DEFAULT_SETTLE_TIMEOUT_MS = 30000;
+const positiveMs = (name: string, fallback: number) => {
+  const configured = Number(process.env[name] || '');
+  return Number.isInteger(configured) && configured > 0 ? configured : fallback;
+};
+const readyTimeoutMs = positiveMs('INSTALLER_SMOKE_READY_TIMEOUT_MS', DEFAULT_READY_TIMEOUT_MS);
+const settleTimeoutMs = positiveMs('INSTALLER_SMOKE_SETTLE_TIMEOUT_MS', DEFAULT_SETTLE_TIMEOUT_MS);
 try {
   const url = await provision(token, accountId, name, key, origin, Date.now() + 120000);
   if (!url) throw new Error('Staging workers.dev subdomain unavailable');
@@ -60,12 +65,13 @@ try {
     throw new Error(`Bootstrap propagation timed out after ${readyTimeoutMs} ms; ${lastStatus}`);
   // The readiness loop above saw one edge location answer. The requests below can reach
   // another that does not serve the new Worker yet (404, 503), so those two statuses are
-  // retried inside the same window. Anything else, such as a refused claim, fails at once
-  // and reports its status: an auth regression is never retried away.
+  // retried, each request inside a window of its own. Anything else, such as a refused
+  // claim, fails at once and reports its status: an auth regression is never retried away.
   const settled = async (label: string, request: () => Promise<Response>) => {
+    const settleDeadline = Date.now() + settleTimeoutMs;
     for (;;) {
       const response = await request();
-      if (![404, 503].includes(response.status) || Date.now() >= readinessDeadline) return response;
+      if (![404, 503].includes(response.status) || Date.now() >= settleDeadline) return response;
       lastStatus = `${label}=${response.status}; cf-ray=${response.headers.get('cf-ray')}`;
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
