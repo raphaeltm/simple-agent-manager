@@ -162,3 +162,31 @@ All affected unit failures from the full run have been repaired: new optional wi
 and one logger factory mock; protocol constant no longer depends on whole-module runner mocks.
 Targeted13files:11passed immediately, remaining2files34/34pass after fixture correction.
 Final full pnpm test/lint/typecheck/build are running or queued on the final candidate.
+
+
+## Review follow-ups: uploads and failure notifications
+
+Codex discussions 4753715985/4753715996 identified transferred-upload loss and notification
+ordering. Initial Instant transfer now uses existing `retainStaged: true`: uploaded bytes remain
+under the existing R2 `temp-uploads/` lifecycle (default 1 day, configurable infra `tempUploadTtlDays`).
+The normal transfer default still deletes staged bytes. Task retry retains description/path text
+but does not automatically retransfer attachments; users must reattach them on Retry. No promise
+of snapshot restoration or indefinite upload retention is added.
+
+The actual accept+continue launch regression runs real attachment transfer with stateful R2 and
+an external upload double, verifies uploaded bytes and surviving source bytes, and retains fresh
+startup disposal authority. It failed before the retention flag was passed. Simply withholding
+fresh authority is insufficient on activity-first failure: the error agent is non-resumable, so
+preservation cannot hand it to sleep and strict deletion correctly refuses unpreserved bytes.
+
+The callback now captures and authorizes notification prerequisites before cleanup, queues existing
+inbox filing/deduped notification independently, and then tears down compute. It never relaxes
+callback JWT/generation validation or reuses the callback identity for new runtime effects after
+closure. Real Worker callback tests initially produced zero notifications for successful deletion
+and pending 500; all three passed after ordering was fixed, including one real Inbox filing and
+one notification per task. Full follow-up validation results are recorded by the parent.
+
+Follow-up checks: focused API suite 35/35 passed; Workers suite 4/4 passed; API typecheck,
+narrow lint and diff whitespace checks passed. The added fourth Worker case confirms that a
+generic fatal startup after activity error retains unproven workspace data, so attachment-only
+exclusion would not by itself guarantee compute release. Retained staging avoids that path.

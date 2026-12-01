@@ -14,10 +14,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { NodeLifecycle } from '../../src/durable-objects/node-lifecycle';
 import type { PendingWorkspaceDeletion } from '../../src/durable-objects/node-lifecycle-workspace-deletion-support';
+import type { NotificationService } from '../../src/durable-objects/notification';
 import type { Env } from '../../src/env';
 import { handleAppError } from '../../src/middleware/app-error-handler';
 import { agentActivityCallbackRoute } from '../../src/routes/projects/agent-activity-callback';
 import { taskCallbackRoute } from '../../src/routes/tasks/callback';
+import { fileTaskFailure } from '../../src/services/inbox/system-errors';
 import { signCallbackToken } from '../../src/services/jwt';
 import * as projectData from '../../src/services/project-data';
 import {
@@ -121,7 +123,7 @@ async function startFixture() {
     // Match the route environment: the pool default leaves Containers disabled.
     (instance.env as unknown as Record<string, string>).CF_CONTAINER_ENABLED = 'true';
   });
-  async function callback(kind: 'activity' | 'task') {
+  async function callback(kind: 'activity' | 'task', errorMessage = 'agent_start_failed') {
     const execution = createExecutionContext();
     const response = await app.request(
       kind === 'activity'
@@ -142,7 +144,7 @@ async function startFixture() {
             : {
                 toStatus: 'failed',
                 reason: 'Agent failed to start',
-                errorMessage: 'agent_start_failed',
+                errorMessage,
               }
         ),
       },
@@ -158,7 +160,31 @@ async function startFixture() {
       instance.ctx.storage.get<PendingWorkspaceDeletion>(`ws-delete:${workspace}`)
     );
   }
-  return { task, node, workspace, agent, runtime, lifecycle, callback, queuedEntry };
+  return {
+    task,
+    node,
+    workspace,
+    agent,
+    runtime,
+    lifecycle,
+    callback,
+    queuedEntry,
+    user,
+    project,
+    chat,
+  };
+}
+
+async function expectFailureNotification(f: Awaited<ReturnType<typeof startFixture>>) {
+  const notifications = testEnv.NOTIFICATION.get(
+    testEnv.NOTIFICATION.idFromName(f.user)
+  ) as DurableObjectStub<NotificationService>;
+  const page = await notifications.listNotifications(f.user);
+  expect(page.notifications.filter((n) => n.taskId === f.task)).toMatchObject([
+    { type: 'error', sessionId: f.chat, projectId: f.project },
+  ]);
+  // Inline filing won; a sweep/repeated filer does not create another inbox item.
+  expect((await fileTaskFailure(testEnv, f.project, f.task))?.created).toBe(false);
 }
 
 async function expectReleased(f: Awaited<ReturnType<typeof startFixture>>) {
@@ -207,6 +233,7 @@ describe('Instant fresh startup failure callback', () => {
     const task = await f.callback('task');
     expect(task.status, task.diagnostic).toBe(200);
     await expectReleased(f);
+    await expectFailureNotification(f);
   });
 
   it('releases compute when the task callback arrives first and refuses late activity', async () => {
@@ -216,6 +243,24 @@ describe('Instant fresh startup failure callback', () => {
     const lateActivity = await f.callback('activity');
     expect(lateActivity.status, lateActivity.diagnostic).toBe(410);
     await expectReleased(f);
+    await expectFailureNotification(f);
+  });
+
+  it('does not discard an established workspace after activity-first generic startup failure', async () => {
+    const f = await startFixture();
+    const activity = await f.callback('activity');
+    expect(activity.status, activity.diagnostic).toBe(204);
+    // Merely removing fresh-workspace authority does not guarantee snapshot
+    // sleep: error activity has already made the only agent non-resumable.
+    const task = await f.callback('task', 'agent_prompt_failed');
+    expect(task.status, task.diagnostic).toBe(500);
+    expect(await f.runtime.__destroyAttempts()).toBe(0);
+    expect(await f.runtime.inspectLifecycle()).toMatchObject({ status: 'running' });
+    expect(
+      await env.DATABASE.prepare('SELECT status FROM workspaces WHERE id=?')
+        .bind(f.workspace)
+        .first<string>('status')
+    ).toBe('running');
   });
 
   it('retains exact deletion authority after a runtime failure and releases stopping via the real alarm', async () => {
@@ -223,6 +268,7 @@ describe('Instant fresh startup failure callback', () => {
     await f.runtime.__failDestroyAttempts(1);
     const task = await f.callback('task');
     expect(task.status, task.diagnostic).toBe(500);
+    await expectFailureNotification(f);
     expect(await f.runtime.__destroyAttempts()).toBe(1);
     expect(await f.runtime.inspectLifecycle()).toMatchObject({ status: 'running' });
     expect(
@@ -253,5 +299,6 @@ describe('Instant fresh startup failure callback', () => {
     );
     clock.mockRestore();
     await expectReleased(f);
+    await expectFailureNotification(f);
   });
 });

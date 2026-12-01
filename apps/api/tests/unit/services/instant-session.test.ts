@@ -592,11 +592,21 @@ describe('launchInstantSession', () => {
     'uploads attachments between workspace creation and agent startup (upload status %s)',
     async (status) => {
       const { db } = makeDb();
-      const get = vi.fn(async () => ({
-        body: new Blob(['test']).stream(),
-        httpMetadata: { contentType: 'text/plain' },
-      }));
-      const remove = vi.fn(async () => undefined);
+      const key = 'temp-uploads/user-1/upload-1/debug.txt';
+      const objects = new Map([[key, 'test']]);
+      const get = vi.fn(async (objectKey: string) => {
+        const bytes = objects.get(objectKey);
+        return bytes === undefined
+          ? null
+          : {
+              body: new Blob([bytes]).stream(),
+              size: bytes.length,
+              httpMetadata: { contentType: 'text/plain' },
+            };
+      });
+      const remove = vi.fn(async (objectKey: string) => {
+        objects.delete(objectKey);
+      });
       const attachmentEnv = { ...env, R2: { get, delete: remove } } as never;
       const attachment = {
         uploadId: 'upload-1',
@@ -622,7 +632,15 @@ describe('launchInstantSession', () => {
         expect(mocks.nodeAgent.fetchNodeAgent.mock.invocationCallOrder[0]).toBeLessThan(
           mocks.nodeAgent.startAgentSessionOnNode.mock.invocationCallOrder[0]!
         );
-        expect(remove).toHaveBeenCalledWith('temp-uploads/user-1/upload-1/debug.txt');
+        // A rejected initial agent handshake can delete its new container; the
+        // staged upload must remain available until the R2 retention deadline.
+        expect(remove).not.toHaveBeenCalled();
+        expect(objects.get(key)).toBe('test');
+        const upload = mocks.nodeAgent.fetchNodeAgent.mock.calls[0]![3].body as FormData;
+        expect(await (upload.get('files') as File).text()).toBe('test');
+        expect(mocks.nodeAgent.startAgentSessionOnNode.mock.calls[0]?.[9]).toMatchObject({
+          freshWorkspace: true,
+        });
       } else {
         await expect(launch).rejects.toThrow('Attachment transfer failed for debug.txt: 403');
         expect(mocks.nodeAgent.createAgentSessionOnNode).not.toHaveBeenCalled();

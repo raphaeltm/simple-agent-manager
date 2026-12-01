@@ -514,6 +514,9 @@ export async function continueInstantSessionLaunch(
       nodeId,
       workspaceId,
       attachments: input.attachments ?? [],
+      // Initial ACP rejection can dispose this container before any agent work.
+      // Keep the upload source under the existing temporary-upload lifecycle.
+      retainStaged: true,
     });
     const acpSessionCreateStart = Date.now();
     const phaseDurations = new Map<string, number>();

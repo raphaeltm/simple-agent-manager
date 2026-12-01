@@ -152,6 +152,11 @@ credential has expired—SAM fails the task and releases that container. A faile
 snapshot restore still follows the work-preservation path described in
 [Session Troubleshooting](/docs/guides/session-troubleshooting/#when-a-task-fails).
 
+Initial Instant uploads keep their staged source until the installation’s temporary-upload
+retention expires (one day by default, configurable with `tempUploadTtlDays`). This protects
+the upload when startup cleanup releases the container. **Retry** does not automatically
+restore these uploads; attach them again when starting a new task.
+
 Container deletion is recorded before the runtime request. If that request fails, the
 workspace can show **Stopping** while durable cleanup retries: one minute initially, then
 exponential backoff capped at one hour. After 24 hours, the next due retry quarantines the
