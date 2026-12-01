@@ -164,6 +164,20 @@ export async function waitForNodeAgentReady(nodeId: string, env: Env): Promise<v
   return waitForNodeAgentReadyWith(fetchNodeAgent, nodeId, env);
 }
 
+async function readNodeAgentJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch (err) {
+    // A deadline while reading the body is still a transport timeout, not invalid JSON.
+    if (err instanceof IoTimeoutError) throw err;
+    throw new Error(
+      err instanceof Error
+        ? `Node Agent returned invalid JSON: ${err.message}`
+        : 'Node Agent returned invalid JSON'
+    );
+  }
+}
+
 export async function nodeAgentRequest(
   nodeId: string,
   env: Env,
@@ -259,17 +273,7 @@ export async function nodeAgentRequest(
     return undefined;
   }
 
-  try {
-    return await response.json();
-  } catch (err) {
-    // A deadline while reading the body is still a transport timeout, not invalid JSON.
-    if (err instanceof IoTimeoutError) throw err;
-    throw new Error(
-      err instanceof Error
-        ? `Node Agent returned invalid JSON: ${err.message}`
-        : 'Node Agent returned invalid JSON'
-    );
-  }
+  return readNodeAgentJson(response);
 }
 
 /** A node redirect is a failed control response. Discard its Location and body:
