@@ -28,6 +28,10 @@ type Engine struct {
 	// Apply mutex: only one apply at a time. Use TryLock() to reject concurrent applies.
 	applyMu sync.Mutex
 
+	// Concurrent stop owners share one result; applies still reject promptly.
+	teardownMu     sync.Mutex
+	teardownFlight *deploymentTeardownFlight
+
 	// Observed state (thread-safe reads)
 	observedMu sync.RWMutex
 	observed   ObservedState

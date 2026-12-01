@@ -6,7 +6,6 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { deleteDNSRecord } from './dns';
 import { getTimeoutMs } from './fetch-timeout';
-import { isNodeAgentVersionCompatible, normalizeAgentVersion } from './node-agent-compatibility';
 import {
   DEFAULT_NODE_DECISION_DEDUPE_WINDOW_MS,
   recordNodeLifecycleDecision,
@@ -20,8 +19,6 @@ const CLEANUP_BLOCKED_REASON_MAX_LENGTH = 500;
 export interface DeploymentNodeCleanupResult {
   nodeDeleted: boolean;
   warnings: string[];
-  /** Exact server covered by the retirement proof, when absence was explicitly required. */
-  providerInstanceId?: string | null;
 }
 
 /**
@@ -33,7 +30,7 @@ export async function cleanupDeploymentNode(
   env: Env,
   nodeId: string,
   userId: string,
-  options: { retryAfterMs: number; requestTimeoutMs: number; requireProviderAbsence?: boolean }
+  options: { retryAfterMs: number; requestTimeoutMs: number }
 ): Promise<DeploymentNodeCleanupResult> {
   const now = new Date().toISOString();
   const claim = await env.DATABASE.prepare(
@@ -45,37 +42,19 @@ export async function cleanupDeploymentNode(
          SELECT 1 FROM deployment_environments de WHERE de.node_id = nodes.id
            AND de.status != 'stopping'
        )
-     RETURNING status, agent_version AS agentVersion, runtime_termination_confirmed_at AS runtimeTerminationConfirmedAt,
+     RETURNING status, runtime_termination_confirmed_at AS runtimeTerminationConfirmedAt,
                provider_instance_id AS providerInstanceId,
-               runtime_incarnation_id AS runtimeIncarnationId, backend_dns_record_id AS backendDnsRecordId,
-               EXISTS (SELECT 1 FROM deployment_volumes dv
-                 INNER JOIN deployment_environments de ON de.id = dv.environment_id
-                 WHERE de.node_id = nodes.id AND dv.attached_server_id = nodes.provider_instance_id
-               ) AS hasAttachedVolumes,
-               EXISTS (SELECT 1 FROM deployment_environments de
-                 WHERE de.node_id = nodes.id AND de.status = 'stopping'
-               ) AS hasStoppingEnvironment`
+               runtime_incarnation_id AS runtimeIncarnationId, backend_dns_record_id AS backendDnsRecordId`
   )
     .bind(now, nodeId, userId)
     .first<{
       status: string;
-      agentVersion: string | null;
-      hasStoppingEnvironment: number;
       runtimeTerminationConfirmedAt: string | null;
       providerInstanceId: string | null;
       runtimeIncarnationId: string | null;
       backendDnsRecordId: string | null;
-      hasAttachedVolumes: number;
     }>();
   if (!claim) return { nodeDeleted: false, warnings: [] };
-  // The attachment itself retains this safety requirement across API retries and
-  // the cleanup sweep. Capture it atomically with the exact node incarnation.
-  const unfencedStoppingEnvironment =
-    claim.hasStoppingEnvironment === 1 &&
-    (!normalizeAgentVersion(env.VM_AGENT_REQUIRED_VERSION) ||
-      !isNodeAgentVersionCompatible(claim.agentVersion, env.VM_AGENT_REQUIRED_VERSION));
-  const requireProviderAbsence =
-    options.requireProviderAbsence || claim.hasAttachedVolumes === 1 || unfencedStoppingEnvironment;
 
   // The blocked clock survives retries, so the stranded-node sweep's alert deadline and the
   // recorded reason are not erased by the next attempt; `retireDeletedDeploymentNodeRecord`
@@ -84,12 +63,11 @@ export async function cleanupDeploymentNode(
     const signal = AbortSignal.timeout(options.requestTimeoutMs);
     const deadline = Date.now() + options.requestTimeoutMs;
     const proof =
-      claim.status === 'deleted' && !requireProviderAbsence
+      claim.status === 'deleted'
         ? claim
         : await deleteNodeResourcesStrict(nodeId, userId, env, {
             expectedRuntime: { userId, runtime: 'vm', ...claim },
             cleanupDns: false,
-            requireProviderAbsence,
             providerRequestContext: { signal },
             requestDeadlineMs: deadline,
           });
@@ -120,11 +98,7 @@ export async function cleanupDeploymentNode(
       decision: 'destroyed',
       reason: 'strict_termination_proof',
     });
-    return {
-      nodeDeleted: true,
-      warnings: [],
-      ...(requireProviderAbsence ? { providerInstanceId: proof.providerInstanceId } : {}),
-    };
+    return { nodeDeleted: true, warnings: [] };
   } catch (error) {
     const cause = error instanceof Error ? error.message : String(error);
     const message = `${DEPLOYMENT_STOP_ERROR_PREFIX} during managed node teardown: ${cause}`;

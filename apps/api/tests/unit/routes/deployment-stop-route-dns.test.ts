@@ -134,7 +134,6 @@ async function seedNode(id: string, ip: string, overrides: Partial<schema.Node> 
       vmLocation: 'fsn1',
       cloudProvider: 'hetzner',
       providerInstanceId: `vm-${id}`,
-      agentVersion: 'current-agent',
       runtimeIncarnationId: `incarnation-${id}`,
       ipAddress: ip,
       createdAt: '2026-10-22T08:53:43.601Z',
@@ -239,7 +238,6 @@ beforeEach(async () => {
   createAllSchemaTables(sqlite, schema);
   env = {
     DATABASE: createSqliteD1(sqlite),
-    VM_AGENT_REQUIRED_VERSION: 'current-agent',
     KV: createMemoryKv(),
     ENVIRONMENT: 'production',
     SAM_INSTALLATION_ID: '0123456789abcdef0123456789abcdef',

@@ -83,7 +83,6 @@ function matchesExpectedRuntime(
 
 interface ProviderDeletionOptions {
   mode: ProviderDeletionMode;
-  requireProviderAbsence?: boolean;
   confirmMaxMs: number;
   /** How long after its record a sent DELETE may still be in flight (see `confirmPending…`). */
   sendGraceMs: number;
@@ -151,8 +150,7 @@ async function deleteStrictProviderInstance(
       authority.providerResult.provider,
       deletion.mode,
       deletion.sendGraceMs,
-      requestContext,
-      deletion.requireProviderAbsence
+      requestContext
     );
   }
   // The placement credential no longer resolves (rotated, re-saved, reconnected). Ownership
@@ -166,15 +164,7 @@ async function deleteStrictProviderInstance(
     },
     requestContext,
     (provider) =>
-      sendProviderDeletion(
-        db,
-        node,
-        provider,
-        deletion.mode,
-        deletion.sendGraceMs,
-        requestContext,
-        deletion.requireProviderAbsence
-      )
+      sendProviderDeletion(db, node, provider, deletion.mode, deletion.sendGraceMs, requestContext)
   );
 }
 
@@ -229,8 +219,6 @@ export async function deleteNodeResourcesStrict(
      * Default `wait`.
      */
     providerDeletion?: ProviderDeletionMode;
-    /** Legacy deployment teardown additionally verifies the exact provider VM is absent. */
-    requireProviderAbsence?: boolean;
     /** How long a started deletion may stay unconfirmed before `teardown_deletion_unconfirmed`. */
     providerDeletionConfirmMaxMs?: number;
     /** Per-attempt budget of the sender; a record younger than this may still be in flight. */
@@ -294,24 +282,6 @@ export async function deleteNodeResourcesStrict(
   const node = await claimManagedNodeDeletion(db, initialNode);
 
   if (node.runtimeTerminationConfirmedAt) {
-    if (options.requireProviderAbsence && node.providerInstanceId) {
-      await deleteStrictProviderInstance(
-        db,
-        node,
-        userId,
-        env,
-        {
-          mode: 'wait',
-          requireProviderAbsence: true,
-          confirmMaxMs:
-            options.providerDeletionConfirmMaxMs ?? DEFAULT_NODE_PROVIDER_DELETION_CONFIRM_MAX_MS,
-          sendGraceMs:
-            options.providerDeletionSendGraceMs ??
-            DEFAULT_NODE_PROVIDER_DELETION_REQUEST_TIMEOUT_MS,
-        },
-        options.providerRequestContext
-      );
-    }
     // A providerless proof is trusted from an exact managed placement, or when the row never
     // requested a create at all: the insert-time absence proof survives only until the provider
     // identity claim, so nothing can exist at the provider (`isNeverRequestedVmPlaceholder`).
@@ -397,7 +367,6 @@ export async function deleteNodeResourcesStrict(
             env,
             {
               mode: options.providerDeletion ?? 'wait',
-              requireProviderAbsence: options.requireProviderAbsence,
               confirmMaxMs:
                 options.providerDeletionConfirmMaxMs ??
                 DEFAULT_NODE_PROVIDER_DELETION_CONFIRM_MAX_MS,

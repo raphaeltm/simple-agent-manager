@@ -20,10 +20,6 @@ import { buildDeploymentEnvironmentResponse } from '../services/deployment-envir
 import { cleanupDeploymentNode } from '../services/deployment-node-cleanup';
 import { detachEnvironmentVolumes, listEnvironmentVolumes } from '../services/deployment-volumes';
 import { teardownDeploymentEnvironmentOnNode } from '../services/node-agent';
-import {
-  isNodeAgentVersionCompatible,
-  normalizeAgentVersion,
-} from '../services/node-agent-compatibility';
 import { recordDeploymentEnvironmentLifecycleEventBestEffort } from '../services/project-lifecycle-events';
 
 export type DeploymentDb = ReturnType<typeof drizzle<typeof schema>>;
@@ -55,58 +51,6 @@ async function markEnvironmentStopFailed(
           : isNull(schema.deploymentEnvironments.nodeId)
       )
     );
-}
-
-/**
- * Old agents acquire their apply lock after fetching a release. Their teardown
- * acknowledgement cannot fence a delayed payload, so only strict VM absence
- * permits completing Pause. Unknown builds take the same conservative path.
- */
-export async function terminateUnfencedDeploymentNodeBeforeStop(
-  db: DeploymentDb,
-  env: Env,
-  userId: string,
-  envId: string,
-  nodeId: string | null
-): Promise<{ nodeDeleted: true; warnings: string[]; providerInstanceId: string | null } | null> {
-  if (!nodeId) return null;
-  const [node] = await db
-    .select({
-      agentVersion: schema.nodes.agentVersion,
-    })
-    .from(schema.nodes)
-    .where(and(eq(schema.nodes.id, nodeId), eq(schema.nodes.userId, userId)))
-    .limit(1);
-  if (!node) return null; // Existing live-teardown guard reports the missing link.
-  if (
-    normalizeAgentVersion(env.VM_AGENT_REQUIRED_VERSION) &&
-    isNodeAgentVersionCompatible(node.agentVersion, env.VM_AGENT_REQUIRED_VERSION)
-  )
-    return null;
-
-  const config = resolveCleanupConfig(env);
-  const cleanup = await cleanupDeploymentNode(env, nodeId, userId, {
-    retryAfterMs: config.failureBackoffMs,
-    requestTimeoutMs: config.stoppedHandoffRequestTimeoutMs,
-    requireProviderAbsence: true,
-  });
-  if (!cleanup.nodeDeleted) {
-    const message =
-      cleanup.warnings.join('; ') ||
-      'This deployment agent cannot fence pending applies; the node must have no other active environments before it can be safely stopped.';
-    await markEnvironmentStopFailed(
-      db,
-      envId,
-      `${DEPLOYMENT_STOP_ERROR_PREFIX}: ${message}`,
-      nodeId
-    );
-    throw errors.conflict(message);
-  }
-  return {
-    nodeDeleted: true,
-    warnings: cleanup.warnings,
-    providerInstanceId: cleanup.providerInstanceId ?? null,
-  };
 }
 
 export async function teardownLinkedDeploymentNode(
@@ -373,36 +317,19 @@ export async function stopDeploymentEnvironment(params: {
   if (stopClaim.meta.changes !== 1)
     throw errors.conflict('Deployment environment changed before stop could be claimed');
 
-  const terminatedNode = await terminateUnfencedDeploymentNodeBeforeStop(
+  const teardown = await teardownLinkedDeploymentNode(db, env, userId, envId, previousNodeId, {
+    requireLiveTeardownBeforeDetach: attachedVolumes,
+  });
+  const volumesDetached = await detachVolumesForEnvironmentStop(
     db,
     env,
     userId,
     envId,
+    collectAttachedServerIds(volumes, teardown.providerInstanceId),
     previousNodeId
   );
-  const teardown = terminatedNode
-    ? {
-        providerInstanceId: terminatedNode.providerInstanceId,
-        nodeStatus: 'deleted',
-        warnings: terminatedNode.warnings,
-      }
-    : await teardownLinkedDeploymentNode(db, env, userId, envId, previousNodeId, {
-        requireLiveTeardownBeforeDetach: attachedVolumes,
-      });
-  const volumesDetached = terminatedNode
-    ? volumes.filter((volume) => volume.attachedServerId === terminatedNode.providerInstanceId)
-        .length
-    : await detachVolumesForEnvironmentStop(
-        db,
-        env,
-        userId,
-        envId,
-        collectAttachedServerIds(volumes, teardown.providerInstanceId),
-        previousNodeId
-      );
 
-  const nodeCleanup =
-    terminatedNode ?? (await cleanupDeploymentNodeIfUnassigned(db, env, userId, previousNodeId));
+  const nodeCleanup = await cleanupDeploymentNodeIfUnassigned(db, env, userId, previousNodeId);
   if (nodeCleanup.warnings.length > 0) {
     throw errors.conflict(nodeCleanup.warnings.join('; '));
   }

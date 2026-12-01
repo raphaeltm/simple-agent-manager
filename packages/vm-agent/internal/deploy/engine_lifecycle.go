@@ -14,11 +14,14 @@ var ErrDeploymentLifecycleBusy = errors.New("deployment environment lifecycle op
 
 // Teardown stops the current compose project and removes only this
 // environment's active Caddy snippet from the node-level import directory.
-func (e *Engine) Teardown(ctx context.Context) error {
-	if !e.applyMu.TryLock() {
-		return ErrDeploymentLifecycleBusy
+func (e *Engine) Teardown(ctx context.Context) (resultErr error) {
+	flight, err := e.beginTeardown(ctx)
+	if flight == nil {
+		return err
 	}
-	defer e.applyMu.Unlock()
+	// If this owner panics, coalesced callers must never receive success proof.
+	resultErr = errors.New("deployment teardown did not complete")
+	defer e.finishTeardown(flight, &resultErr)
 
 	var errs []string
 	mountRoots, hasReleases, rootsErr := e.teardownMountRoots()
@@ -175,4 +178,42 @@ func (e *Engine) partialApplyTeardownSeq() (int64, error) {
 		}
 	}
 	return latest, nil
+}
+
+// deploymentTeardownFlight's result is published by closing done.
+type deploymentTeardownFlight struct {
+	done chan struct{}
+	err  error
+}
+
+// beginTeardown coalesces stop owners, while unrelated apply work stays busy.
+// A joining caller waits only within its own request/retirement deadline.
+func (e *Engine) beginTeardown(ctx context.Context) (*deploymentTeardownFlight, error) {
+	e.teardownMu.Lock()
+	if flight := e.teardownFlight; flight != nil {
+		e.teardownMu.Unlock()
+		select {
+		case <-flight.done:
+			return nil, flight.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if !e.applyMu.TryLock() {
+		e.teardownMu.Unlock()
+		return nil, ErrDeploymentLifecycleBusy
+	}
+	flight := &deploymentTeardownFlight{done: make(chan struct{})}
+	e.teardownFlight = flight
+	e.teardownMu.Unlock()
+	return flight, nil
+}
+
+func (e *Engine) finishTeardown(flight *deploymentTeardownFlight, resultErr *error) {
+	e.teardownMu.Lock()
+	defer e.teardownMu.Unlock()
+	flight.err = *resultErr
+	e.applyMu.Unlock()
+	e.teardownFlight = nil
+	close(flight.done)
 }

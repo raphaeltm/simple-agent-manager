@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -276,7 +278,7 @@ func TestMissingEngineTeardownBoundsControlPlaneReconciliation(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	validator, key := newWorkspaceCreateJWTValidator(t, "node-1")
 	s := &Server{config: &config.Config{Role: config.RoleDeployment, NodeID: "node-1", DeployBaseDir: filepath.Join(dir, "deploy"), DeployComposeCmd: script, ControlPlaneURL: controlPlane.URL, DeployTeardownTimeout: 50 * time.Millisecond}, callbackToken: "callback", jwtValidator: validator, deployEngines: map[string]*deploy.Engine{}}
-	rec, done := startDeploymentTeardownRequest(s, signWorkspaceCreateNodeToken(t, key, "node-1", ""))
+	rec, done := startDeploymentTeardownRequest(s, signWorkspaceCreateNodeToken(t, key, "node-1", ""), "env-1", "node-1")
 	select {
 	case <-done:
 	case <-time.After(time.Second):
@@ -318,7 +320,7 @@ func TestHandleTeardownReportsBusyLifecycle(t *testing.T) {
 	}
 	validator, key := newWorkspaceCreateJWTValidator(t, "node-1")
 	s := &Server{config: &config.Config{Role: config.RoleDeployment, NodeID: "node-1"}, jwtValidator: validator, deployEngines: map[string]*deploy.Engine{"env-1": engine}}
-	rec, done := startDeploymentTeardownRequest(s, signWorkspaceCreateNodeToken(t, key, "node-1", ""))
+	rec, done := startDeploymentTeardownRequest(s, signWorkspaceCreateNodeToken(t, key, "node-1", ""), "env-1", "node-1")
 	select {
 	case <-done:
 	case <-time.After(time.Second):
@@ -331,12 +333,12 @@ func TestHandleTeardownReportsBusyLifecycle(t *testing.T) {
 
 // startDeploymentTeardownRequest exercises the authenticated route asynchronously
 // so deadline and busy-lifecycle tests can assert bounded completion.
-func startDeploymentTeardownRequest(s *Server, nodeToken string) (*httptest.ResponseRecorder, <-chan struct{}) {
+func startDeploymentTeardownRequest(s *Server, nodeToken, environmentID, nodeID string) (*httptest.ResponseRecorder, <-chan struct{}) {
 	mux := http.NewServeMux()
 	s.setupRoutes(mux)
-	request := httptest.NewRequest(http.MethodPost, "/deployment/environments/env-1/teardown", nil)
+	request := httptest.NewRequest(http.MethodPost, "/deployment/environments/"+environmentID+"/teardown", nil)
 	request.Header.Set("Authorization", "Bearer "+nodeToken)
-	request.Header.Set("X-SAM-Node-Id", "node-1")
+	request.Header.Set("X-SAM-Node-Id", nodeID)
 	response := httptest.NewRecorder()
 	finished := make(chan struct{})
 	go func() {
@@ -344,4 +346,64 @@ func startDeploymentTeardownRequest(s *Server, nodeToken string) (*httptest.Resp
 		close(finished)
 	}()
 	return response, finished
+}
+
+func TestHeartbeatRetirementCoalescesHTTPTeardown(t *testing.T) {
+	h := newDeploymentHeartbeatHarness(t, func(resp *heartbeatResponse) {
+		resp.Deployment.RetireEnvironments = []deploymentEnvironmentResponse{{EnvironmentID: "env-a"}}
+	})
+	dir := t.TempDir()
+	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
+	t.Setenv("COALESCED_INVENTORY_STARTED", started)
+	t.Setenv("COALESCED_INVENTORY_RELEASE", release)
+	body := `#!/bin/sh
+printf '%s\n' "$*" >> "$COMPOSE_LOG"
+if [ "$1" = ps ]; then
+  touch "$COALESCED_INVENTORY_STARTED"
+  while [ ! -f "$COALESCED_INVENTORY_RELEASE" ]; do sleep 0.01; done
+fi
+`
+	if err := os.WriteFile(h.server.config.DeployComposeCmd, []byte(body), 0755); err != nil {
+		t.Fatal(err)
+	}
+	unblock := func() {
+		if err := os.WriteFile(release, nil, 0600); err != nil {
+			t.Error(err)
+		}
+	}
+	defer unblock()
+	validator, key := newWorkspaceCreateJWTValidator(t, "node-deploy")
+	h.server.jwtValidator = validator
+	h.server.sendNodeHeartbeat()
+	waitForFile(t, started)
+	engine := h.server.deploymentEnginesSnapshot()["env-a"]
+	if engine == nil {
+		t.Fatal("retirement did not hold canonical engine")
+	}
+	rec, done := startDeploymentTeardownRequest(h.server, signWorkspaceCreateNodeToken(t, key, "node-deploy", ""), "env-a", "node-deploy")
+	select {
+	case <-done:
+		t.Fatalf("HTTP stop did not join retirement: %d %s", rec.Code, rec.Body.String())
+	case <-time.After(50 * time.Millisecond):
+	}
+	// Joining retirement obeys the joining caller's deadline without cancelling
+	// the background owner or claiming successful absence proof.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	if err := engine.Teardown(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("unbounded or false joined result: %v", err)
+	}
+	unblock()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("joined HTTP teardown did not finish")
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("retirement made HTTP stop fail: %d %s", rec.Code, rec.Body.String())
+	}
+	commands, err := os.ReadFile(h.composeLog)
+	if err != nil || strings.Count(string(commands), "ps -aq") != 1 {
+		t.Fatalf("teardown owners ran separately: %s %v", commands, err)
+	}
 }
