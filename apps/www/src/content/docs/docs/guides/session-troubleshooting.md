@@ -627,6 +627,12 @@ If a reason isn't in this list, or a fixable one keeps coming back after you fix
 
 ## When a task fails
 
+If an agent cannot start in a newly created Instant workspace, SAM releases that container
+because no agent work has run yet. Fix the profile's credential before starting again. This
+exception does not apply to a failed restart or snapshot restore: those still try to preserve
+work as described below. A temporary teardown failure can show **Stopping** while
+[durable cleanup retries](/docs/guides/instant-sessions/#starting-a-chat-is-durable).
+
 A task can fail for reasons that have nothing to do with its work: nobody answered a question the
 agent asked with its `request_human_input` tool, or a usage limit ran out in the **SAM** provider
 mode or, on your own subscription or key or a project credential, one SAM can't wait out (see

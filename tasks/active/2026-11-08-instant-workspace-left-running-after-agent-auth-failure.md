@@ -40,10 +40,10 @@ workspace-deletion authority that #2579 added to normal Instant archive cleanup.
       task callback, failed-work preservation, container lifecycle and strict deletion paths.
 - [x] Check recent changes: #2579 fixed archive deletion; it did not wire terminal task cleanup.
 - [x] Reproduce current-main defects before production-code changes (real ACP and real SQL).
-- [ ] Report startup failure as terminal even in conversation mode; retain recoverable prompt errors.
-- [ ] Use canonical proof-bearing Instant workspace deletion after preservation decisions.
-- [ ] Make container stopping converge without relying on a later stop notification; bound retry I/O.
-- [ ] Add both ordering controls, sleep preservation, owner/incarnation guards and stopping regressions.
+- [x] Report startup failure as terminal even in conversation mode; retain recoverable prompt errors.
+- [x] Use canonical proof-bearing Instant workspace deletion after preservation decisions.
+- [x] Make container stopping converge without relying on a later stop notification; bound retry I/O.
+- [x] Add both ordering controls, sleep preservation, owner/incarnation guards and stopping regressions.
 - [ ] Run local quality checks and specialist reviews, request CodeRabbit with ready PR.
 - [ ] Staging invalid-credential Instant reproduction and cleanup (green workflow or parent-relayed waiver).
 - [ ] Archive this file in PR; merge only after gates; monitor production deploy.
@@ -64,3 +64,62 @@ No new infrastructure or credential model is planned. Reuse lifecycle deletion a
 preservation. Public Instant documentation will describe failed-start cleanup if behavior changes.
 Staging direct D1 read initially returned Cloudflare code 10000 (authentication error);
 try workload-identity/browser access before declaring a blocker. Do not file a second staging-waiver ask.
+
+## Root cause and scope
+
+Recoverable conversation prompt errors (#1483, `6b9d48dab`) use `awaiting_followup`.
+The asynchronous `/start` failure also used ordinary `error`, so it was incorrectly classified
+as recoverable. The activity callback independently failed the chat/agent session but owned no
+compute teardown. If that activity arrived before the launch's ACP-running transition, the
+transition threw and its catch destroyed the container; if later, launch had finished and no
+catch ran. This ordering explains the observed one-in-four escape mechanism; the exact ordering
+of historical session `56eef3e8…` is inference, not recovered historical trace evidence.
+
+The older task cleanup (#1560, `56cb8ba9d`) directly retired the container's node. Strict artifact
+proof gates correctly refuse this now: only canonical workspace deletion carries exact workspace,
+owner, generation and runtime-incarnation authority. Recent archive repair #2579 fixed archive's
+path but did not change this startup path.
+
+Initial Instant launch now explicitly sends `freshWorkspace`. Only this authority plus a never-
+prompted agent with no prior ACP context produces `agent_start_failed`. Restores, siblings, generic
+VM starts and restarts retain preservation. Canonical deletion persists an explicit exact intent
+before runtime I/O, so a failed physical destroy leaves a durable stopping retry instead of relying
+on an eventual container onStop notification. No new cron selector or retry owner was added.
+
+## Bounded cleanup and evidence
+
+The new behavior handles one workspace/container per Instant node, independent of repository file
+count. Immediate task cleanup retains its existing 5-second delay. Each deletion attempt makes
+one container destroy RPC; the NodeLifecycle alarm dispatches it in background after durable claim,
+so unreachable runtime I/O is outside the synchronous alarm. Existing defaults retry after 60s,
+then 2/4/8/16/32/60 minutes (cap60m). Retry residence24h is checked at the next due tick: quarantine
+by25h plus scheduling delay. This is a retry/hot-loop bound, NOT proof or a guarantee of paid compute
+release during a Cloudflare control-plane outage. Stored deletion diagnostics and operator quarantine
+retain the unconfirmed state. At the deployment's6-container ceiling there are6 independent node
+queues, each with1 workspace: no serial6×runtime timeout within an alarm. No widened sweep/page cap.
+
+Startup failure callback uses existing terminal activity retry settings: default5×10s attempts +
+4×1s backoff =54s maximum, retrying transport/5xx only; designed4xx ends delivery. A total callback
+outage can still require existing task reconciliation/preservation; no false termination proof.
+
+Automated real trigger: authenticated Go `/start` returns202, an actual ACP subprocess rejects
+`session/new` with -32000 Authentication required. Conversation/task, noflag, priorprompt/ACP,
+sibling and degraded-restore controls passed; guard bypass independently reddened unsafe controls.
+Real Worker signed task/activity callback order tests drive D1, ProjectData, NodeLifecycle and
+strict container proof. A runtime-only destroy refusal leaves stopping with attempt1; at persisted
+deadline realalarm attempt2 releases container and clears intent. No terminal rows/intents seeded.
+Real-SQL cleanup regression failed against main's direct node retirement, then passed canonical deletion.
+
+Staging baseline (2026-12-01 11:24-11:29 UTC): one new Instant using a temporary profile pinned to
+synthetic invalid Codex auth reached exactly `ACP new session failed: {"code":-32000,"message":"Authentication required"}`.
+Chat `2fe324e1-d326-4574-85fb-148138b07a84` failed while task `01M8RNJ8KF0XJ2Y49336H9AJB4`
+remained in_progress and workspace `01M8RNJ98EPH56C7Y9NR553NBD`/node `01M8RNJ92B34WB127HPFX449PJ`
+remained running. Normal archive returned workspaceDeleted:true and D1 no longer found the workspace.
+The test profile/credential are retained only until fixed-build verification, then must be deleted.
+Initial staging inventory had0 running/stopping Instant workspaces (188deleted,2sleeping), so the
+historic unrelated stopping rows were not still present and were not modified.
+
+Local validation so far: full typecheck38tasks and build19tasks passed. Full test first attempt had
+all439web files/5602tests pass but one unrelated retired-trial asynchronous glass-module teardown
+error; rerunning suite after build completed. APIWorkers3/3 and focusedrealSQL/bootstrap15/15 passed.
+Go race/vet passed. Full lint initially3import-order errors, now corrected. Final results pending.

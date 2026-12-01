@@ -640,6 +640,8 @@ export interface AgentSessionOverrides {
 }
 
 export interface AgentSessionTaskContext {
+  /** Only the initial launch into a newly created Instant workspace may discard a rejected start. */
+  freshWorkspace?: boolean;
   projectId: string;
   taskId: string;
   taskMode?: string | null;
@@ -695,6 +697,7 @@ export async function startAgentSessionOnNode(
   if (taskContext) {
     body.projectId = taskContext.projectId;
     body.taskId = taskContext.taskId;
+    body.freshWorkspace = taskContext.freshWorkspace === true;
     if (taskContext.taskMode != null) {
       body.taskMode = taskContext.taskMode;
     }

@@ -56,13 +56,17 @@ type profileOverrides struct {
 // that owns a specific agent session. It must be session-scoped: nodes can host
 // multiple workspaces over their lifetime.
 type taskCallbackContext struct {
-	ProjectID   string
-	TaskID      string
-	WorkspaceID string
-	TaskMode    string
+	ProjectID      string
+	TaskID         string
+	WorkspaceID    string
+	TaskMode       string
+	FreshWorkspace bool // Initial Instant launch only; absent/false preserves existing workspace work.
 }
 
 const fatalErrorStopReason = acp.FatalErrorStopReason
+
+// Protocol code consumed by API task cleanup; no prompt or ACP session ever started.
+const agentStartupFailedStopReason = "agent_start_failed"
 
 var safePromptTimeoutMessage = regexp.MustCompile(`^Prompt timed out after [0-9hms.µ]+$`)
 
@@ -1489,6 +1493,14 @@ func (s *Server) makeTaskCompletionCallback(
 			return
 		}
 
+		if stopReason == agentStartupFailedStopReason {
+			s.postTaskCallback(callbackURL, taskID, s.callbackTokenForWorkspace(workspaceID), map[string]interface{}{
+				"toStatus": "failed", "reason": "Agent failed to start",
+				"errorMessage": agentStartupFailedStopReason,
+			})
+			return
+		}
+
 		if stopReason == fatalErrorStopReason {
 			reason := "Agent prompt failed"
 			errorMessage := taskCallbackErrorMessage(promptErr)
@@ -1588,34 +1600,70 @@ func awaitingFollowupCallbackBody(pushResult *gitPushResult) map[string]interfac
 
 // postTaskCallback sends a JSON payload to the task status callback endpoint.
 func (s *Server) postTaskCallback(callbackURL, taskID, token string, body map[string]interface{}) {
+	if body["errorMessage"] != agentStartupFailedStopReason {
+		s.postTaskCallbackAttempt(callbackURL, taskID, token, body, 0)
+		return
+	}
+	// Startup cleanup is terminal activity. Reuse its configured delivery budget:
+	// defaults allow 5 x 10s requests + 4 x 1s backoffs = at most 54s.
+	attempts := config.DefaultACPTerminalActivityReportAttempts
+	backoff := config.DefaultACPTerminalActivityReportBackoff
+	timeout := config.DefaultACPActivityReportTimeout
+	if s.config != nil {
+		if s.config.ACPTerminalActivityReportAttempts > 0 {
+			attempts = s.config.ACPTerminalActivityReportAttempts
+		}
+		if s.config.ACPTerminalActivityReportBackoff > 0 {
+			backoff = s.config.ACPTerminalActivityReportBackoff
+		}
+		if s.config.ACPActivityReportTimeout > 0 {
+			timeout = s.config.ACPActivityReportTimeout
+		}
+	}
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if !s.postTaskCallbackAttempt(callbackURL, taskID, token, body, timeout) || attempt == attempts {
+			return
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-s.done:
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+// Returns true only for retryable transport/server failure. Callers must bound retries.
+func (s *Server) postTaskCallbackAttempt(callbackURL, taskID, token string, body map[string]interface{}, timeout time.Duration) bool {
 	if s.controlPlaneCallbacksStopped() {
 		slog.Warn("Task callback: terminal callback state latched, skipping", "taskId", taskID)
-		return
+		return false
 	}
 
 	payload, err := json.Marshal(body)
 	if err != nil {
 		slog.Error("Task callback: marshal error", "error", err)
-		return
+		return false
 	}
 
 	if token == "" {
 		slog.Warn("Task callback: no callback token available, skipping")
-		return
+		return false
 	}
 
 	req, err := http.NewRequest("POST", callbackURL, bytes.NewReader(payload))
 	if err != nil {
 		slog.Error("Task callback: request creation error", "error", err)
-		return
+		return false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 
-	resp, err := s.controlPlaneHTTPClient(0).Do(req)
+	resp, err := s.controlPlaneHTTPClient(timeout).Do(req)
 	if err != nil {
 		slog.Error("Task callback: request failed", "error", err, "url", callbackURL, "taskId", taskID)
-		return
+		return true
 	}
 	defer resp.Body.Close()
 	responseBody := readBoundedResponseBody(resp.Body)
@@ -1639,6 +1687,7 @@ func (s *Server) postTaskCallback(callbackURL, taskID, token string, body map[st
 			"responseBody", responseBody,
 		)
 	}
+	return resp.StatusCode >= http.StatusInternalServerError
 }
 
 const maxLoggedResponseBodyBytes int64 = 2048

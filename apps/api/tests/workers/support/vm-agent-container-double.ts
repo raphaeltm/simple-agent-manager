@@ -118,7 +118,22 @@ export class VmAgentContainerTestDouble extends DurableObject<Env> {
    * cf-container task is failed. The workers tests only need the RPC contract
    * and persisted terminal lifecycle; no real container runtime exists here.
    */
+  async __failDestroyAttempts(attempts: number): Promise<void> {
+    await this.ctx.storage.put('destroyFailuresRemaining', attempts);
+  }
+
+  async __destroyAttempts(): Promise<number> {
+    return (await this.ctx.storage.get<number>('destroyAttempts')) ?? 0;
+  }
+
   async destroyForUser(_userId: string): Promise<void> {
+    const attempts = (await this.ctx.storage.get<number>('destroyAttempts')) ?? 0;
+    await this.ctx.storage.put('destroyAttempts', attempts + 1);
+    const remaining = (await this.ctx.storage.get<number>('destroyFailuresRemaining')) ?? 0;
+    if (remaining > 0) {
+      await this.ctx.storage.put('destroyFailuresRemaining', remaining - 1);
+      throw new Error('Test runtime temporarily refused container destruction');
+    }
     await this.ctx.storage.put(LIFECYCLE_STATUS_KEY, 'stopped');
   }
 }

@@ -147,6 +147,17 @@ what each one means for your work and what to do next.
 
 Launching an Instant session takes several steps. SAM does the bookkeeping up front — the node, workspace, and chat session records, and your first message — then **accepts** the request and finishes the slow parts in the background: starting the container, cloning the repository, starting the agent, and delivering your prompt, so closing the tab or losing your connection partway through no longer strands the chat in a queued state. Come back to the session list and the session will either be running or have a visible failure — not stuck.
 
+If the agent rejects its first start in a new Instant workspace—for example, because its
+credential has expired—SAM fails the task and releases that container. A failed restart or
+snapshot restore still follows the work-preservation path described in
+[Session Troubleshooting](/docs/guides/session-troubleshooting/#when-a-task-fails).
+
+Container deletion is recorded before the runtime request. If that request fails, the
+workspace can show **Stopping** while durable cleanup retries: one minute initially, then
+exponential backoff capped at one hour. After 24 hours, the next due retry quarantines the
+attempt for operator attention (within 25 hours, plus scheduling delay). Quarantine bounds
+retries; it does not confirm that an unavailable container service released compute.
+
 ## Limits worth knowing
 
 | Behavior                                           | Default                   | Setting                                                                                |

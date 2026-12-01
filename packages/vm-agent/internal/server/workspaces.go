@@ -1261,22 +1261,24 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 	}
 
 	var body struct {
-		ProtocolVersion  int                             `json:"protocolVersion,omitempty"`
-		DeliveryID       string                          `json:"deliveryId,omitempty"`
-		MessageID        string                          `json:"messageId,omitempty"`
-		AgentType        string                          `json:"agentType"`
-		InitialPrompt    string                          `json:"initialPrompt"`
-		McpServers       []acp.McpServerEntry            `json:"mcpServers,omitempty"`
-		SettingsResolved bool                            `json:"settingsResolved,omitempty"`
-		Model            string                          `json:"model,omitempty"`
-		PermissionMode   string                          `json:"permissionMode,omitempty"`
-		Effort           string                          `json:"effort,omitempty"`
-		OpencodeProvider string                          `json:"opencodeProvider,omitempty"`
-		OpencodeBaseURL  string                          `json:"opencodeBaseUrl,omitempty"`
-		ProjectID        string                          `json:"projectId,omitempty"`
-		TaskID           string                          `json:"taskId,omitempty"`
-		TaskMode         string                          `json:"taskMode,omitempty"`
-		AcpInteractions  acp.AcpInteractionRuntimeConfig `json:"acpInteractions,omitempty"`
+		ProtocolVersion  int                  `json:"protocolVersion,omitempty"`
+		DeliveryID       string               `json:"deliveryId,omitempty"`
+		MessageID        string               `json:"messageId,omitempty"`
+		AgentType        string               `json:"agentType"`
+		InitialPrompt    string               `json:"initialPrompt"`
+		McpServers       []acp.McpServerEntry `json:"mcpServers,omitempty"`
+		SettingsResolved bool                 `json:"settingsResolved,omitempty"`
+		Model            string               `json:"model,omitempty"`
+		PermissionMode   string               `json:"permissionMode,omitempty"`
+		Effort           string               `json:"effort,omitempty"`
+		OpencodeProvider string               `json:"opencodeProvider,omitempty"`
+		OpencodeBaseURL  string               `json:"opencodeBaseUrl,omitempty"`
+		ProjectID        string               `json:"projectId,omitempty"`
+		TaskID           string               `json:"taskId,omitempty"`
+		TaskMode         string               `json:"taskMode,omitempty"`
+		// Only the control plane's initial Instant launch may authorize dropping an unstarted workspace.
+		FreshWorkspace  bool                            `json:"freshWorkspace,omitempty"`
+		AcpInteractions acp.AcpInteractionRuntimeConfig `json:"acpInteractions,omitempty"`
 		// InjectedInstructions is SAM-managed system-injected prompt text (e.g. the
 		// get_instructions reminder). Delivered to the agent as model input but
 		// mirrored as a separate origin="system" user message the UI collapses.
@@ -1376,10 +1378,11 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 			taskMode = config.TaskModeTask
 		}
 		s.sessionTaskCtx[hostKey] = taskCallbackContext{
-			ProjectID:   projectIDForTask,
-			TaskID:      taskID,
-			WorkspaceID: workspaceID,
-			TaskMode:    taskMode,
+			ProjectID:      projectIDForTask,
+			TaskID:         taskID,
+			WorkspaceID:    workspaceID,
+			TaskMode:       taskMode,
+			FreshWorkspace: body.FreshWorkspace,
 		}
 	} else {
 		delete(s.sessionTaskCtx, hostKey)
@@ -1494,6 +1497,10 @@ func (s *Server) startAgentWithPrompt(host *acp.SessionHost, workspaceID, sessio
 
 func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, workspaceID, sessionID, agentType, initialPrompt, injectedInstructions, messageID string, observer acp.PromptTerminalObserver, fingerprints ...string) {
 	ctx := context.Background()
+	// Capture start authority before SelectAgent performs asynchronous I/O.
+	s.sessionHostMu.Lock()
+	freshWorkspace := s.sessionTaskCtx[workspaceID+":"+sessionID].FreshWorkspace
+	s.sessionHostMu.Unlock()
 
 	// Idempotency: if the host is already prompting, a prompt is in progress —
 	// do not send a duplicate. If already ready, skip agent selection.
@@ -1524,7 +1531,14 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, workspaceID
 			// can transition the task to failed.
 			promptErr := fmt.Errorf("%s: agent status is %s", errMsg, host.Status())
 			if cb := host.OnPromptCompleteCallback(); cb != nil {
-				cb("error", promptErr)
+				// A fresh rejected handshake has no work to preserve. A restart
+				// of an existing session must keep the normal preservation path.
+				stopReason := fatalErrorStopReason
+				if session, ok := s.agentSessions.Get(workspaceID, sessionID); ok &&
+					freshWorkspace && currentStatus == acp.HostIdle && session.AcpSessionID == "" && session.LastPrompt == "" {
+					stopReason = agentStartupFailedStopReason
+				}
+				cb(stopReason, promptErr)
 			}
 			if observer != nil {
 				observer("error", promptErr)

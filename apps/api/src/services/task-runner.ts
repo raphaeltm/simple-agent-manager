@@ -29,7 +29,12 @@ import { stopWorkspaceOnNode } from './node-agent';
 import { handOffEmptyWorkspaceNode } from './node-warm-handoff';
 import { stopNodeResources } from './nodes';
 import { sleptFallbackRecord } from './session-sleep-episode';
+import { cleanupWorkspaceForDeletion } from './workspace-cleanup';
 import { finalizeWorkspaceLifecycleClosure } from './workspace-lifecycle-finalizer';
+
+/** Wire code from vm-agent server.go agentStartupFailedStopReason; issued only
+ * for instant-session.ts's freshWorkspace launch before any prompt ran. */
+export const AGENT_START_FAILED = 'agent_start_failed';
 
 function getCleanupDelayMs(env: Env): number {
   const value = env.TASK_RUN_CLEANUP_DELAY_MS;
@@ -178,7 +183,25 @@ export async function cleanupTaskRun(
       });
       return;
     }
-    await stopNodeResources(workspace.nodeId, cleanupUserId, env);
+    if (task.errorMessage !== AGENT_START_FAILED) {
+      await stopNodeResources(workspace.nodeId, cleanupUserId, env);
+      return;
+    }
+    // A container IS the workspace. The canonical deletion operation supplies
+    // exact workspace/incarnation authority to strict node teardown; retiring
+    // the node directly is correctly refused while it still owns these bytes.
+    const outcome = await cleanupWorkspaceForDeletion({
+      db,
+      env,
+      workspace,
+      userId: cleanupUserId,
+      deleteConfirmedRow: false,
+      mode: 'explicit',
+      logContext: { closePath: 'terminal_task_cleanup', taskId },
+    });
+    if (outcome.status !== 'confirmed') {
+      throw new Error('Instant task cleanup pending; durable workspace deletion retained');
+    }
     log.info('task_run.cleanup.cf_container_destroyed', {
       taskId,
       workspaceId: workspace.id,

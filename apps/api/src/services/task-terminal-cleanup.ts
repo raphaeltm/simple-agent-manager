@@ -13,7 +13,7 @@ import {
 import * as projectDataService from './project-data';
 import { queueWorkspaceSessionSleep } from './session-sleep';
 import { retireTaskCancellationPrompts } from './task-cancellation-prompts';
-import { cleanupTaskRun } from './task-runner';
+import { AGENT_START_FAILED, cleanupTaskRun } from './task-runner';
 import { cancelVmTaskAdmission } from './vm-admission-control';
 import { cleanupWorkspaceForDeletion } from './workspace-cleanup';
 
@@ -156,7 +156,20 @@ export async function cleanupTerminalTaskResources(
     return;
   }
 
-  if (options.status === 'failed' && !options.destructiveSessionEnd) {
+  // The runtime marker is issued only for the initial launch into an empty
+  // Instant workspace (see instant-session.ts / vm-agent workspaces.go). Never
+  // extend this exception to VM workspaces or ordinary agent/restart failures.
+  const startupNode =
+    task.errorMessage === AGENT_START_FAILED && workspace?.nodeId
+      ? await db
+          .select({ runtime: schema.nodes.runtime })
+          .from(schema.nodes)
+          .where(eq(schema.nodes.id, workspace.nodeId))
+          .limit(1)
+      : [];
+  const freshInstantStartFailed = startupNode[0]?.runtime === 'cf-container';
+
+  if (options.status === 'failed' && !options.destructiveSessionEnd && !freshInstantStartFailed) {
     if (options.requireStopAcknowledgement) {
       throw new Error('Work preservation cannot acknowledge a SAM stop');
     }

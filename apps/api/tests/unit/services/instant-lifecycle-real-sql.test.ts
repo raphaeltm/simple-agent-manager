@@ -16,6 +16,7 @@ import {
 } from '../../../src/scheduled/node-cleanup/shared';
 import { sweepTerminalCfContainers } from '../../../src/scheduled/node-cleanup/terminal-cf-container-phase';
 import { stopNodeResources } from '../../../src/services/node-resource-lifecycle';
+import { cleanupTaskRun } from '../../../src/services/task-runner';
 import { attemptWorkspaceDeletion } from '../../../src/services/workspace-deletion';
 import { finalizeWorkspaceLifecycleClosure } from '../../../src/services/workspace-lifecycle-finalizer';
 import { createAllSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
@@ -70,6 +71,24 @@ describe('Instant lifecycle with real SQL and ordered container callbacks', () =
   });
   afterEach(() => sqlite.close());
 
+  it('releases an Instant container through real terminal-task cleanup without pre-existing deletion proof', async () => {
+    sqlite.exec(
+      "UPDATE nodes SET status='running'; UPDATE workspaces SET status='running'; UPDATE tasks SET status='failed', error_message='agent_start_failed', workspace_id='workspace'"
+    );
+    env.TASK_RUN_CLEANUP_DELAY_MS = '0';
+    env.NODE_LIFECYCLE = {
+      idFromName: (id: string) => id,
+      get: () => ({
+        claimWorkspaceDeletionAttempt: async () => 'claimed',
+        confirmWorkspaceDeletion: async () => {},
+        scheduleWorkspaceDeletion: async () => true,
+      }),
+    } as unknown as Env['NODE_LIFECYCLE'];
+    await cleanupTaskRun('task', env);
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(row('nodes').runtime_termination_confirmed_at).toBeTruthy();
+    expect(row('workspaces').status).toBe('deleted');
+  });
   it('keeps the sleeping wake target beyond both node lifetime ceilings', async () => {
     const result = emptyResult();
     await sweepMaxLifetimeNodes(

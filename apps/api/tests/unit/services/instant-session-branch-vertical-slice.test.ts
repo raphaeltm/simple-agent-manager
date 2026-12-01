@@ -13,6 +13,7 @@
  * `baseBranch`, or forwarding the wrong installation id.
  */
 import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/d1';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -88,6 +89,7 @@ import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import {
   acceptInstantSession,
+  continueInstantSessionLaunch,
   InstantBranchUnavailableError,
 } from '../../../src/services/instant-session';
 import { createSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
@@ -348,5 +350,92 @@ describe('acceptInstantSession — real branch guard against the GitHub boundary
       acceptInstantSession(db as never, env, launchInput(GENERATED_OUTPUT_BRANCH))
     ).resolves.toMatchObject({ branch: GENERATED_OUTPUT_BRANCH });
     expect(mocks.nodes.createNodeRecord).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Instant launch completion racing the asynchronous agent startup callback', () => {
+  beforeEach(() => {
+    createSchemaTables(sqlite, [
+      schema.tasks,
+      schema.workspaces,
+      schema.agentSessions,
+      schema.projects,
+      schema.agentSettings,
+      schema.mcpConnections,
+    ]);
+    sqlite
+      .prepare("INSERT INTO tasks (id, user_id, status) VALUES ('task-1', 'user-1', 'queued')")
+      .run();
+    env.KV = {
+      put: vi.fn().mockResolvedValue(undefined),
+      delete: vi.fn().mockResolvedValue(undefined),
+    } as unknown as KVNamespace;
+    mocks.container.getVmAgentContainerConfig.mockReturnValue({ vmAgentPort: 8080 });
+    mocks.container.runContainerPhase.mockImplementation(async (_name, _detail, run) => run());
+    mocks.projectData.getAcpSession.mockResolvedValue(null);
+    mocks.projectData.createAcpSession.mockResolvedValue({ id: 'acp-1' });
+    mocks.projectData.transitionAcpSession.mockResolvedValue(undefined);
+  });
+
+  it('does not revive a task terminalized while the agent start response is in flight', async () => {
+    let startReached!: () => void;
+    let releaseStart!: () => void;
+    const started = new Promise<void>((resolve) => {
+      startReached = resolve;
+    });
+    const release = new Promise<void>((resolve) => {
+      releaseStart = resolve;
+    });
+    mocks.nodeAgent.startAgentSessionOnNode.mockImplementationOnce(async () => {
+      startReached();
+      await release;
+    });
+    const db = drizzle(env.DATABASE, { schema });
+    const input = launchInput(null);
+    const accepted = await acceptInstantSession(db, env, input);
+    const launch = continueInstantSessionLaunch(db, env, input, accepted);
+    await started;
+    // The Go start endpoint answers asynchronously: its terminal callback can
+    // commit before this launch request sees the accepted start response.
+    await env.DATABASE.prepare(
+      "UPDATE tasks SET status = 'failed', error_message = 'agent_start_failed' WHERE id = 'task-1'"
+    ).run();
+    releaseStart();
+    await launch;
+    expect(
+      sqlite.prepare("SELECT status, error_message FROM tasks WHERE id = 'task-1'").get()
+    ).toEqual({
+      status: 'failed',
+      error_message: 'agent_start_failed',
+    });
+    expect(mocks.nodeAgent.startAgentSessionOnNode).toHaveBeenCalledWith(
+      'node-1',
+      'workspace-1',
+      expect.any(String),
+      'claude-code',
+      'do the thing',
+      env,
+      'user-1',
+      expect.any(Array),
+      expect.any(Object),
+      expect.objectContaining({ taskId: 'task-1', freshWorkspace: true }),
+      expect.any(String),
+      undefined,
+      expect.any(Object)
+    );
+  });
+
+  it('marks a normal accepted startup in progress and delivers the fresh workspace flag', async () => {
+    const db = drizzle(env.DATABASE, { schema });
+    const input = launchInput(null);
+    const accepted = await acceptInstantSession(db, env, input);
+    await continueInstantSessionLaunch(db, env, input, accepted);
+    expect(sqlite.prepare("SELECT status FROM tasks WHERE id = 'task-1'").get()).toEqual({
+      status: 'in_progress',
+    });
+    expect(mocks.nodeAgent.startAgentSessionOnNode.mock.calls.at(-1)?.[9]).toMatchObject({
+      taskId: 'task-1',
+      freshWorkspace: true,
+    });
   });
 });
