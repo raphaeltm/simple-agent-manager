@@ -18,6 +18,7 @@ import {
   capacityPlacementSnapshotSqlValues,
 } from './capacity-placement-snapshot';
 import type { PlacementAuthorityNodeClass } from './placement-authority';
+import { recoveryWorkspaceWriteFence } from './session-recovery-workspace-binding';
 import {
   buildWorkspaceAdmissionSql,
   workspaceAdmissionEligibilitySql,
@@ -63,6 +64,8 @@ export interface WorkspacePlacementTaskLifecycleGuard {
   chatSessionId: string | null;
   requireChatSessionMatch?: boolean;
   reservedIntentFingerprint?: string | null;
+  /** Undefined for ordinary starts; a recovery must carry its exact claim nonce. */
+  recoveryAttemptId?: string | null;
 }
 
 /**
@@ -87,6 +90,14 @@ export async function reserveWorkspacePlacement(
   }
   const admission = buildWorkspaceAdmissionSql(input, policy, policy.lifetimeAdmissionCutoffAgeMs);
   const taskLifecyclePredicate = buildTaskLifecyclePlacementPredicate(input.taskLifecycleGuard);
+  const recoveryFence = recoveryWorkspaceWriteFence(
+    input.taskLifecycleGuard?.recoveryAttemptId !== undefined
+      ? {
+          ...input.taskLifecycleGuard,
+          recoveryAttemptId: input.taskLifecycleGuard.recoveryAttemptId,
+        }
+      : undefined
+  );
   const result = await database
     .prepare(
       `${admission.sql}
@@ -108,7 +119,8 @@ export async function reserveWorkspacePlacement(
        FROM node_scope n, requested_reservation requested, active_reservations active, admission_policy policy
          WHERE ${workspaceAdmissionEligibilitySql()}
          AND (? IS NULL OR active.startup_backlog <= ?)
-         ${taskLifecyclePredicate.sql}`
+         ${taskLifecyclePredicate.sql}
+         ${recoveryFence.sql}`
     )
     .bind(
       ...admission.binds,
@@ -136,7 +148,8 @@ export async function reserveWorkspacePlacement(
       input.createdAt,
       input.maxStartupBacklog ?? null,
       input.maxStartupBacklog ?? null,
-      ...taskLifecyclePredicate.binds
+      ...taskLifecyclePredicate.binds,
+      ...recoveryFence.params
     )
     .run();
 

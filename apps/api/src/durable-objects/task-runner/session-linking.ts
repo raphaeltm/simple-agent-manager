@@ -1,4 +1,9 @@
 import { log } from '../../lib/logger';
+import {
+  sessionRecoveryAuthorityRevoked,
+  SessionRecoveryAuthorityRevokedError,
+} from '../../services/session-recovery-authority-revocation';
+import { recoveryWorkspaceWriteFence } from '../../services/session-recovery-workspace-binding';
 import { projectDataGuardForReservedSubmission } from './reserved-project-data-guard';
 import type { TaskRunnerContext, TaskRunnerState } from './types';
 
@@ -19,13 +24,34 @@ export async function ensureSessionLinked(
   if (!chatSessionId) return;
 
   const now = new Date().toISOString();
+  const recoveryFence = recoveryWorkspaceWriteFence(
+    state.config.resumeSnapshotChatSessionId
+      ? {
+          taskId: state.taskId,
+          projectId: state.projectId,
+          userId: state.userId,
+          chatSessionId,
+          recoveryAttemptId: state.config.recoveryAttemptId ?? null,
+        }
+      : undefined
+  );
 
   try {
-    await rc.env.DATABASE.prepare(
-      `UPDATE workspaces SET chat_session_id = ?, updated_at = ? WHERE id = ?`
+    const linked = await rc.env.DATABASE.prepare(
+      `UPDATE workspaces SET chat_session_id = ?, updated_at = ? WHERE id = ? ${recoveryFence.sql}`
     )
-      .bind(chatSessionId, now, workspaceId)
+      .bind(chatSessionId, now, workspaceId, ...recoveryFence.params)
       .run();
+    if (state.config.resumeSnapshotChatSessionId && !linked.meta.changes) {
+      throw await sessionRecoveryAuthorityRevoked(rc.env.DATABASE, {
+        check: 'recovery_attempt_not_current',
+        site: 'task_runner.session_linking',
+        taskId: state.taskId,
+        projectId: state.projectId,
+        chatSessionId,
+        recoveryAttemptId: state.config.recoveryAttemptId ?? null,
+      });
+    }
 
     const taskLink = await rc.env.DATABASE.prepare(
       `UPDATE tasks
@@ -72,6 +98,7 @@ export async function ensureSessionLinked(
       workspaceId,
     });
   } catch (err) {
+    if (err instanceof SessionRecoveryAuthorityRevokedError) throw err;
     log.error('task_runner_do.session_d1_link_failed', {
       taskId: state.taskId,
       sessionId: chatSessionId,

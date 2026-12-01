@@ -1,0 +1,58 @@
+# Wake fails three times with UNIQUE constraint on workspaces.chat_session_id
+
+## Problem
+
+Production session `9d7a8b42-66f9-42a7-aef5-3a7a57b12f28` (task stuck-failed then woken) spent its
+whole wake budget on 2026-11-16 between 14:48Z and 16:30Z: five wake claims each returned to sleep
+with `Wake attempt failed; saved conversation retained: D1_ERROR: UNIQUE constraint failed:
+workspaces.chat_session_id`. The snapshot ended at `recovery_attempts = 3`, "SAM spent the wake retry
+budget for this sleep snapshot".
+
+## Context
+
+Found during task `01M7MZJJWKJYV88BSMQEGJPBXB` (provider-limit holds, idea
+`01M7MMRHF3VZRKREC2XBMSC7HF`), verifying whether usage-limit rejections spend the wake budget. They
+did not here: this collision is unrelated. The task had earlier been failed by the stuck-queued
+watchdog at 14:20Z (idea `01M7JC0VW2GHT3JEM1P0WE064P`) while a workspace bound to the chat already
+existed (`01M7JBNTEY1AZE8R714FX9JKQK`, created 14:20:17Z).
+
+## Acceptance Criteria
+
+- [ ] Root cause of the collision identified (which writer binds the chat to a second workspace while
+      the first still holds `chat_session_id`).
+- [ ] A wake for a chat whose previous workspace still holds the binding either releases it or
+      reports a retry-class refusal; it never spends the wake budget on the collision.
+- [ ] Regression test through the real wake path on a real SQL engine.
+
+## Research and implementation (2026-12-01)
+
+- Production read-only checks at 06:23–06:25 UTC: `ops_find_anomalies` showed zero stalled wakes or snapshot failures. `ops_search_errors` with `contains=workspaces.chat_session_id`, since 2026-11-16, limit 5 returned total 0 and no further page. The full-message query initially failed; Workers Observability was unreachable, so this is not proof of no historical occurrences. The affected session story still shows its bound replacement (now deleted with strict deletion proof); its snapshot expired on November 23.
+- Read cancelled task 01M58JARRQQ01A3DB9JEDA2E9G, merged PR #2377 and both idea updates. #2377 already fixed confirmed-deleted predecessors. The remaining November case is a stopped replacement; the October stopped-chat cleanup refusal is a separate outstanding issue and this PR does not claim to resolve that whole idea.
+- Root writer: `task-runner/workspace-steps.ts:createAndProvisionWorkspace` passes the chat into `workspace-placement.ts:reserveWorkspacePlacement`'s INSERT; `task-runner/session-linking.ts:ensureSessionLinked` also assigns it on replay. The stuck-queued watchdog failed the November wake outside `recovery-failure-cleanup`, leaving the replacement bound. The next wake's release batch excludes that stopped replacement because its retained snapshot names an older workspace.
+- Fix: guard both atomic snapshot claim/reclaim writes against a binding the existing release batch cannot move. Return retry-class `workspace_session_binding_unreleased`; no new attempts, task mutation, runtime, unbinding or terminal snapshot verdict. Once strict deletion completes, ordinary wake works. No changes to watchdog terminal verdicts or the shared resumer/expiry/budget policy (rule 58).
+- Regression: real `ensureSessionRecovery` through `ensureSessionLinked` on better-sqlite3 with a UNIQUE index; stopped replacement, failed task, older snapshot; both failed and stale-waking claims. Before fix both cases reproduced the UNIQUE error. Five repeated refusals must preserve the entire snapshot row, then confirmed cleanup permits a real successful bind. Existing normal wake and confirmed-deleted/concurrent wake controls remain.
+
+## Binding writer inventory (rule 44)
+
+| Writer                                                                                                                       | Binding behavior / impact                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `services/workspace-placement.ts:reserveWorkspacePlacement` via TaskRunner `workspace-steps.ts` and workspace creation route | INSERT chat binding; colliding replacement allocation is now refused before claim/start. Workspace route normally allocates with null, then creates a fresh session. |
+| `task-runner/session-linking.ts:ensureSessionLinked`                                                                         | UPDATE replay/repair binding; regression drives this real writer.                                                                                                    |
+| `routes/workspaces/workspace-create.ts`                                                                                      | UPDATE binds newly created standalone chat; no snapshot replacement.                                                                                                 |
+| `services/instant-session.ts`                                                                                                | INSERT binds a fresh Instant chat; its wakes reuse the workspace, exempt from VM replacement guard.                                                                  |
+| `services/session-recovery.ts:reactivateSleepingTask`                                                                        | NULL snapshot binding or same-user/project confirmed-deleted predecessor; guard mirrors this exact eligibility.                                                      |
+| `task-runner/recovery-failure-cleanup.ts`                                                                                    | NULL binding for exact failed wake; watchdog did not take this path.                                                                                                 |
+| `services/session-recovery-task.ts:restorePreviousSessionBindings`                                                           | Restores original binding only if no workspace owns it.                                                                                                              |
+| `services/session-recovery-handoff.ts:restoreRecoveryHandoffBindings`, `abandonRecoveryHandoff`                              | Restore original binding only if no owner exists, fenced on snapshot claim.                                                                                          |
+
+## Implementation / release checklist
+
+- [x] Read previous attempt and production evidence before implementation.
+- [x] Reproduce collision through real wake/link path before fix.
+- [x] Guard initial and stale-reclaim budget writes; retry refusal classification.
+- [x] Normal and confirmed-cleanup wake controls.
+- [ ] Race and scope controls; relevant quality suite.
+- [ ] Local specialist reviews and task-completion validation.
+- [ ] Staging sleep/wake, cleanup, CI and CodeRabbit.
+- [ ] Archive this task in PR after validation (explicit task authorization).
+- [ ] Merge, monitor production deployment and read-only post-deploy signature check.
