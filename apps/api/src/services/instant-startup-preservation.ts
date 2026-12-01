@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
+import { maybeJsonRecord } from '../lib/runtime-validation';
 import { ensureSessionSnapshotForSleep } from './session-snapshots';
 
 interface StartupFailureIntent {
@@ -25,11 +26,11 @@ function parseIntent(value: string | null | undefined): StartupFailureIntent | n
   if (!value) return null;
   try {
     const parsed: unknown = JSON.parse(value);
-    if (!parsed || typeof parsed !== 'object') return null;
-    const row = parsed as Record<string, unknown>;
+    const row = maybeJsonRecord(parsed);
+    if (!row) return null;
     if (row.version !== 1 || typeof row.workspaceGeneration !== 'string') return null;
     if (row.sleepRetry !== undefined) {
-      const retry = row.sleepRetry as Record<string, unknown> | null;
+      const retry = maybeJsonRecord(row.sleepRetry);
       if (
         !retry ||
         typeof retry !== 'object' ||
@@ -42,19 +43,47 @@ function parseIntent(value: string | null | undefined): StartupFailureIntent | n
       )
         return null;
     }
-    for (const key of [
-      'taskId',
-      'workspaceId',
-      'nodeId',
-      'userId',
-      'projectId',
-      'chatSessionId',
-      'agentSessionId',
-      'nodeRuntimeIncarnationId',
-    ]) {
-      if (typeof row[key] !== 'string' || !row[key]) return null;
-    }
-    return row as unknown as StartupFailureIntent;
+    const {
+      taskId,
+      workspaceId,
+      nodeId,
+      userId,
+      projectId,
+      chatSessionId,
+      agentSessionId,
+      nodeRuntimeIncarnationId,
+    } = row;
+    if (
+      typeof taskId !== 'string' ||
+      !taskId ||
+      typeof workspaceId !== 'string' ||
+      !workspaceId ||
+      typeof nodeId !== 'string' ||
+      !nodeId ||
+      typeof userId !== 'string' ||
+      !userId ||
+      typeof projectId !== 'string' ||
+      !projectId ||
+      typeof chatSessionId !== 'string' ||
+      !chatSessionId ||
+      typeof agentSessionId !== 'string' ||
+      !agentSessionId ||
+      typeof nodeRuntimeIncarnationId !== 'string' ||
+      !nodeRuntimeIncarnationId
+    )
+      return null;
+    return {
+      version: 1,
+      taskId,
+      workspaceId,
+      nodeId,
+      userId,
+      projectId,
+      chatSessionId,
+      agentSessionId,
+      nodeRuntimeIncarnationId,
+      workspaceGeneration: row.workspaceGeneration,
+    };
   } catch {
     return null;
   }

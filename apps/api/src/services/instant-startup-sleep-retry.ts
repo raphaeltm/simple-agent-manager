@@ -5,11 +5,11 @@ import { and, eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
-import { WORKSPACE_DELETION_QUARANTINE_MESSAGE } from '../durable-objects/node-lifecycle-workspace-deletion';
+import { WORKSPACE_DELETION_QUARANTINE_MESSAGE } from '../durable-objects/node-lifecycle-workspace-deletion-support';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
-import { expectJsonRecord } from '../lib/runtime-validation';
+import { expectJsonRecord, maybeJsonRecord } from '../lib/runtime-validation';
 import {
   loadInstantStartupFailureAgent,
   sameInstantStartupFailureIntentScope,
@@ -38,16 +38,23 @@ interface RetryOwner {
 export function startupSleepRetryOwner(json: string | null | undefined): RetryOwner | null {
   if (!json) return null;
   try {
-    const value = JSON.parse(json)?.sleepRetry;
+    const parsed: unknown = JSON.parse(json);
+    const value = maybeJsonRecord(maybeJsonRecord(parsed)?.sleepRetry);
     if (
       !value ||
-      !['handoff_pending', 'node_lifecycle', 'handoff_quarantined'].includes(value.owner) ||
+      (value.owner !== 'handoff_pending' &&
+        value.owner !== 'node_lifecycle' &&
+        value.owner !== 'handoff_quarantined') ||
       typeof value.sleepClaimId !== 'string' ||
       !value.sleepClaimId ||
       (value.snapshotGeneration !== null && typeof value.snapshotGeneration !== 'string')
     )
       return null;
-    return value as RetryOwner;
+    return {
+      owner: value.owner,
+      sleepClaimId: value.sleepClaimId,
+      snapshotGeneration: value.snapshotGeneration,
+    };
   } catch {
     return null;
   }
