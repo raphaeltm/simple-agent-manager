@@ -521,8 +521,10 @@ in its `toolMetadata`, plus `steerOutcome` (`steered`, `queued_fallback`, `uncon
 `failed`) and `steerReason` once known, so the label survives a reload.
 
 On the VM, `GET /workspaces/:workspaceId/agent-capabilities` advertises `steering` (`supported`, `version`, `lookup`,
-receipt `states`) when the VM agent can steer; older VM agents omit it and every steer to them
-falls back to the queue. The control plane calls
+receipt `states`, `interruptionSafe`) when the VM agent can steer. Live delivery requires
+`interruptionSafe: true`; hosts without that safety capability use the queue until refreshed.
+The session host checks the current harness again at admission, so switching agents cannot
+bypass Claude Code's queued fallback. The control plane calls
 `POST /workspaces/:workspaceId/agent-sessions/:sessionId/steer` with
 `{ protocolVersion, deliveryId, messageId, prompt }` and recovers a lost response from
 `GET .../steer-receipts/:deliveryId` instead of steering again. Each receipt is `accepted`,

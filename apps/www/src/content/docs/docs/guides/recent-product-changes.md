@@ -328,7 +328,7 @@ Nothing needs doing when you update: every new permission and setting above is o
   → [Usage limits](/docs/guides/agents/#usage-limits)
 - **Change the model or effort for one chat** under **Chat options** (the sliders button by **To**),
   without editing the profile. → [Choosing a profile for a new chat](/docs/guides/agents/#choosing-a-profile-for-a-new-chat)
-- **Steer a busy agent.** While supported Codex or SAM OpenCode builds work, your message tries to join their
+- **Steer a busy agent.** While supported Codex or SAM OpenCode builds work on an updated host, your message tries to join their
   current turn by default; Claude Code uses the next-turn queue to preserve stop semantics. Tap the **Steer** chip to **Queue** it for after the turn instead. A
   message with files always queues, and if the agent can't take it mid-turn it is sent next; the
   label under the message says which happened.

@@ -178,7 +178,16 @@ describe('live steer delivery adapter', () => {
   it.each(['vm', 'cf-container'])(
     'queues Claude notices on %s even when an old host advertises steering',
     async (runtime) => {
-      vm({ steer: () => fixture.injectedSteer });
+      vm({
+        capabilities: {
+          ...fixture.capabilities,
+          steering: {
+            ...(fixture.capabilities.steering as Record<string, unknown>),
+            interruptionSafe: undefined,
+          },
+        },
+        steer: () => fixture.injectedSteer,
+      });
       const input = steerInput();
       expect(
         await submitSteerDelivery(
@@ -189,19 +198,54 @@ describe('live steer delivery adapter', () => {
         kind: 'steer_fallback',
         reason: 'runtime_steering_unsupported',
       });
-      expect(mocks.nodeAgentRequest).not.toHaveBeenCalled();
+      expect(mocks.nodeAgentRequest).toHaveBeenCalledTimes(1);
+      expect(steerCalls()).toHaveLength(0);
       expect(input.beforeSubmit).not.toHaveBeenCalled();
       expect(mocks.ensureSessionRecovery).not.toHaveBeenCalled();
     }
   );
 
   it('queues an unknown harness on older hosts instead of trusting an unsafe advertisement', async () => {
-    vm({ steer: () => fixture.injectedSteer });
+    vm({
+      capabilities: {
+        ...fixture.capabilities,
+        steering: {
+          ...(fixture.capabilities.steering as Record<string, unknown>),
+          interruptionSafe: undefined,
+        },
+      },
+      steer: () => fixture.injectedSteer,
+    });
     expect(
       await submitSteerDelivery(envWithTarget({ ...runningRow, agent_type: null }), steerInput())
     ).toMatchObject({ kind: 'steer_fallback' });
-    expect(mocks.nodeAgentRequest).not.toHaveBeenCalled();
+    expect(mocks.nodeAgentRequest).toHaveBeenCalledTimes(1);
+    expect(steerCalls()).toHaveLength(0);
   });
+
+  it.each([undefined, false])(
+    'queues an old host after a harness switch leaves the persisted Codex identity stale (%s)',
+    async (interruptionSafe) => {
+      // Browser select_agent changes the live host but does not update the D1
+      // row. Old Claude hosts still advertise supported=true after that switch.
+      const oldCapabilities = {
+        ...fixture.capabilities,
+        steering: {
+          ...(fixture.capabilities.steering as Record<string, unknown>),
+          interruptionSafe,
+        },
+      };
+      vm({ capabilities: oldCapabilities, steer: () => fixture.injectedSteer });
+      const input = steerInput();
+      expect(await submitSteerDelivery(envWithTarget(runningRow), input)).toMatchObject({
+        kind: 'steer_fallback',
+        reason: 'runtime_steering_unsupported',
+      });
+      expect(mocks.nodeAgentRequest).toHaveBeenCalledTimes(1);
+      expect(steerCalls()).toHaveLength(0);
+      expect(input.beforeSubmit).not.toHaveBeenCalled();
+    }
+  );
 
   it.each(['openai-codex', 'opencode'])(
     'preserves verified live steering for %s',
@@ -218,7 +262,14 @@ describe('live steer delivery adapter', () => {
   );
 
   it('still reconciles a Claude steer that crossed the send boundary before rollout', async () => {
-    vm({ receipt: () => fixture.injectedSteer.receipt });
+    const oldCapabilities = {
+      ...fixture.capabilities,
+      steering: {
+        ...(fixture.capabilities.steering as Record<string, unknown>),
+        interruptionSafe: undefined,
+      },
+    };
+    vm({ capabilities: oldCapabilities, receipt: () => fixture.injectedSteer.receipt });
     expect(
       await reconcileSteerDelivery(
         envWithTarget({ ...runningRow, agent_type: 'claude-code' }),

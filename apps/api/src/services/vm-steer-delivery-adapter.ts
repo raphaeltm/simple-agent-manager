@@ -100,15 +100,6 @@ async function resolveSteerTarget(
   }
   const guarded = await runSideEffectGuard(input);
   if (guarded) return guarded;
-  // Older busy VM hosts may still advertise Claude steering as safe. Queue
-  // before probing/sending so rollout protects those sessions as well as fresh
-  // VM and Instant hosts (SessionHost also rejects direct Claude steers).
-  if (!resolution.target.agentType || resolution.target.agentType === 'claude-code') {
-    return fallback(
-      'runtime_steering_unsupported',
-      'Unverified or Claude Code harness notices wait for the next turn to preserve user-stop semantics'
-    );
-  }
   const capabilities = await getDeliveryCapabilities(
     env,
     resolution.target,
@@ -120,6 +111,9 @@ async function resolveSteerTarget(
     return fallback('capability_probe_failed', 'Target VM capability probe did not complete');
   if (
     !capabilities.steering?.supported ||
+    // The persisted type may predate a browser select_agent switch. Only a host
+    // with an admission-time safety guard can safely steer that mutable session.
+    capabilities.steering.interruptionSafe !== true ||
     capabilities.steering.version !== VM_STEER_DELIVERY_PROTOCOL_VERSION
   ) {
     // Agents that predate live steering, or speak another version, get the queue.
