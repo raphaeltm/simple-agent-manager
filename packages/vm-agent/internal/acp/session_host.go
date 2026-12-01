@@ -206,9 +206,10 @@ type SessionHost struct {
 	agentSupportsLoadSession bool
 	// steering is what the loaded adapter proved at ACP Initialize
 	// (session_host_steering.go). Cleared whenever the ACP connection is.
-	steering  steeringSupport
-	status    SessionHostStatus
-	statusErr string
+	steering       steeringSupport
+	status         SessionHostStatus
+	statusErr      string
+	startupRetired atomic.Bool // Terminal admission fence for positively unstarted workspace teardown.
 	// selectionInProgress is set for the duration of a selectAgent call (from
 	// beginAgentSelection until selectAgent returns). It guards the fresh-host
 	// window where h.process is still nil during the multi-second

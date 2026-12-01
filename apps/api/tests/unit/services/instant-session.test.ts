@@ -368,7 +368,7 @@ describe('launchInstantSession', () => {
         permissionMode: 'bypassPermissions',
         taskContext: { projectId: 'project-1', taskId: 'task-1', taskMode: 'conversation' },
       }),
-      { projectId: 'project-1', taskId: 'task-1', taskMode: 'conversation' },
+      { projectId: 'project-1', taskId: 'task-1', taskMode: 'conversation', freshWorkspace: true },
       expect.stringContaining('MUST call'),
       undefined,
       expect.objectContaining({
@@ -466,7 +466,7 @@ describe('launchInstantSession', () => {
         effort: null,
         taskContext: { projectId: 'project-1', taskId: 'task-1', taskMode: 'task' },
       }),
-      { projectId: 'project-1', taskId: 'task-1', taskMode: 'task' },
+      { projectId: 'project-1', taskId: 'task-1', taskMode: 'task', freshWorkspace: true },
       expect.anything(),
       undefined,
       expect.objectContaining({ formsEnabled: false, urlsEnabled: false, protocolVersion: 1 })

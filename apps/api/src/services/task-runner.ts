@@ -25,16 +25,13 @@ import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
+import { AGENT_START_FAILED } from './agent-startup-failure';
 import { stopWorkspaceOnNode } from './node-agent';
 import { handOffEmptyWorkspaceNode } from './node-warm-handoff';
 import { stopNodeResources } from './nodes';
 import { sleptFallbackRecord } from './session-sleep-episode';
 import { cleanupWorkspaceForDeletion } from './workspace-cleanup';
 import { finalizeWorkspaceLifecycleClosure } from './workspace-lifecycle-finalizer';
-
-/** Wire code from vm-agent server.go agentStartupFailedStopReason; issued only
- * for instant-session.ts's freshWorkspace launch before any prompt ran. */
-export const AGENT_START_FAILED = 'agent_start_failed';
 
 function getCleanupDelayMs(env: Env): number {
   const value = env.TASK_RUN_CLEANUP_DELAY_MS;
@@ -57,7 +54,7 @@ export async function cleanupTaskRun(
   env: Env,
   warmTimeoutOverrideMs?: number | null,
   requiredUserId?: string,
-  options: { requireStopAcknowledgement?: boolean } = {}
+  options: { requireStopAcknowledgement?: boolean; freshInstantStartupFailure?: boolean } = {}
 ): Promise<void> {
   const db = drizzle(env.DATABASE, { schema });
   const cleanupDelay = getCleanupDelayMs(env);
@@ -183,7 +180,7 @@ export async function cleanupTaskRun(
       });
       return;
     }
-    if (task.errorMessage !== AGENT_START_FAILED) {
+    if (options.freshInstantStartupFailure !== true || task.errorMessage !== AGENT_START_FAILED) {
       await stopNodeResources(workspace.nodeId, cleanupUserId, env);
       return;
     }

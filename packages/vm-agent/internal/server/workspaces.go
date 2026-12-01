@@ -1147,6 +1147,11 @@ func (s *Server) handleCreateAgentSession(w http.ResponseWriter, r *http.Request
 	}
 	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	s.sessionHostMu.Lock()
+	if s.startupDiscardPending[workspaceID] {
+		s.sessionHostMu.Unlock()
+		writeError(w, http.StatusConflict, "workspace startup teardown is pending")
+		return
+	}
 	if _, exists := s.agentSessions.Get(workspaceID, strings.TrimSpace(body.SessionID)); !exists && s.workspaceRestorePendingLocked(workspaceID) {
 		s.sessionHostMu.Unlock()
 		writeError(w, http.StatusConflict, "workspace snapshot restore is in progress")
@@ -1345,6 +1350,11 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 	// Always store profile overrides so getOrCreateSessionHost can apply them.
 	// Even empty overrides are stored to distinguish "no profile" from "not set".
 	s.sessionHostMu.Lock()
+	if s.startupDiscardPending[workspaceID] {
+		s.sessionHostMu.Unlock()
+		writeError(w, http.StatusConflict, "workspace startup teardown is pending")
+		return
+	}
 	if s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID) {
 		s.sessionHostMu.Unlock()
 		writeError(w, http.StatusConflict, "workspace session bootstrap is in progress")
@@ -1534,10 +1544,23 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, workspaceID
 				// A fresh rejected handshake has no work to preserve. A restart
 				// of an existing session must keep the normal preservation path.
 				stopReason := fatalErrorStopReason
-				if session, ok := s.agentSessions.Get(workspaceID, sessionID); ok &&
-					freshWorkspace && currentStatus == acp.HostIdle && session.AcpSessionID == "" && session.LastPrompt == "" {
+				s.sessionHostMu.Lock()
+				key := workspaceID + ":" + sessionID
+				start := s.sessionTaskCtx[key]
+				// One-shot authority. A sibling admitted during SelectAgent makes
+				// the whole workspace ineligible, even if that sibling has stopped.
+				s.sessionTaskCtx[key] = taskCallbackContext{ProjectID: start.ProjectID, TaskID: start.TaskID, WorkspaceID: start.WorkspaceID, TaskMode: start.TaskMode}
+				if freshWorkspace && start.FreshWorkspace && currentStatus == acp.HostIdle &&
+					!s.startupDiscardPending[workspaceID] && s.agentSessions.IsSolePristineSession(workspaceID, sessionID) && host.RetireFailedStartup() {
+					if s.startupDiscardPending == nil {
+						s.startupDiscardPending = make(map[string]bool)
+					}
+					// Session creation/start hold this same mutex, closing the
+					// observation-to-callback window without holding a lock over I/O.
+					s.startupDiscardPending[workspaceID] = true
 					stopReason = agentStartupFailedStopReason
 				}
+				s.sessionHostMu.Unlock()
 				cb(stopReason, promptErr)
 			}
 			if observer != nil {

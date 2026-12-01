@@ -11,6 +11,7 @@ import { toTaskResponse } from '../../lib/mappers';
 import { requireRouteParam } from '../../lib/route-helpers';
 import { errors } from '../../middleware/error';
 import { jsonValidator, UpdateTaskStatusSchema } from '../../schemas';
+import { AGENT_START_FAILED } from '../../services/agent-startup-failure';
 import { fileTaskFailure } from '../../services/inbox/system-errors';
 import { verifyCallbackToken } from '../../services/jwt';
 import * as notificationService from '../../services/notification';
@@ -304,6 +305,9 @@ taskCallbackRoute.post(
       await revalidateWorkspace();
       await cleanupTerminalTaskResourcesOrThrow(c.env, taskId, {
         status: callbackTerminalStatus,
+        ...(body.toStatus === 'failed' && body.errorMessage === AGENT_START_FAILED
+          ? { freshInstantStartupFailure: true }
+          : {}),
         errorMessage: task.errorMessage,
         projectId,
         failureLogEvent: 'task.callback_terminal_cleanup_failed',
@@ -449,6 +453,9 @@ taskCallbackRoute.post(
     ) {
       await cleanupTerminalTaskResourcesOrThrow(c.env, taskId, {
         status: body.toStatus,
+        ...(body.toStatus === 'failed' && body.errorMessage === AGENT_START_FAILED
+          ? { freshInstantStartupFailure: true }
+          : {}),
         errorMessage: updatedTask.errorMessage,
         projectId,
         failureLogEvent: 'task.callback_terminal_cleanup_failed',

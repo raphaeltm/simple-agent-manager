@@ -247,6 +247,16 @@ func (m *Manager) List(workspaceID string) []Session {
 	return result
 }
 
+// IsSolePristineSession observes all rows under one lock, including stopped
+// siblings: their filesystem work still belongs to the workspace.
+func (m *Manager) IsSolePristineSession(workspaceID, sessionID string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	sessions := m.workspaceSessions[workspaceID]
+	session, exists := sessions[sessionID]
+	return exists && len(sessions) == 1 && session.AcpSessionID == "" && session.LastPrompt == ""
+}
+
 func (m *Manager) Get(workspaceID, sessionID string) (Session, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

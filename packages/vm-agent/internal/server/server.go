@@ -107,6 +107,7 @@ type Server struct {
 	sessionMcpServers      map[string][]acp.McpServerEntry   // hostKey → MCP servers for ACP injection
 	sessionProfileOvr      map[string]profileOverrides       // hostKey → model/permissionMode/effort overrides from agent profiles
 	sessionTaskCtx         map[string]taskCallbackContext    // hostKey → task callback ownership context
+	startupDiscardPending  map[string]bool                   // guarded by sessionHostMu; blocks new work until this Instant runtime is removed
 	store                  *persistence.Store
 	executionRuntimeID     string
 	errorReporter          *errorreport.Reporter

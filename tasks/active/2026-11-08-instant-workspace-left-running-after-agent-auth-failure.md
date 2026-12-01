@@ -21,7 +21,7 @@ session (`56eef3e8…`) did not leak, so the leak is intermittent. Four other In
 
 - [ ] An Instant session whose agent fails to start tears down (or sleeps) its workspace and releases the
       container instance, with a test through the real startup-failure path
-- [ ] Workspaces stuck in `stopping` for Instant runtimes have a bounded escape (rule 47)
+- [ ] Startup-failure Instant workspaces with exact deletion intent have a bounded stopping escape (rule 47; coordinator narrowing below)
 - [ ] Root cause explains why one of four identical failures did not leak
 
 ## Current-main verification (2026-12-01)
@@ -123,3 +123,42 @@ Local validation so far: full typecheck38tasks and build19tasks passed. Full tes
 all439web files/5602tests pass but one unrelated retired-trial asynchronous glass-module teardown
 error; rerunning suite after build completed. APIWorkers3/3 and focusedrealSQL/bootstrap15/15 passed.
 Go race/vet passed. Full lint initially3import-order errors, now corrected. Final results pending.
+
+## Coordinator scope decision and review follow-up
+
+Coordinator message `014d310b-a269-4867-91ad-4048a34c9e9a` explicitly accepted narrowing the
+stopping criterion to startup-failure cleanup and exact-intent retries: no blanket legacy
+recovery and no weakened data safety. Ambiguous legacy stopping without preserved data or
+explicit intent is tracked as idea `01M8RPJB1J2G5RYP6J9VDZYZ5P`, linked to PR3039. Today's staging
+inventory had no such rows; absence is not evidence that arbitrary legacy stopping is repaired.
+
+External Codex review on8be997c found two further P1 preservation cases (being addressed):
+
+- Editable error_message must not itself grant teardown authority; only trusted callback context
+  may opt into the fresh-Instant exception. Public status mutation with same text must preserve.
+- Sibling creation during initial asynchronous SelectAgent can invalidate empty-workspace proof;
+  recheck sole untouched session and fence subsequent work admission before destructive marker.
+
+Task-completion validator reviewed candidate8be997c: A/B/E/F PASS, D N/A, C WARN for this scope
+and pending live/release gates. Archive remains deferred until fixes and fixed-build staging.
+
+## Review fixes verified11:53 UTC
+
+Both external P1s addressed. Cleanup now requires a callback-only option in both the preservation
+exception and explicit deletion; editable persisted error text alone cannot grant it. Real owner
+public-status attack went RED (container destroyed) then GREEN (preservation queued, no destroy).
+The protocol code is isolated in agent-startup-failure.ts, avoiding mock coupling.
+
+Runtime rechecks all session rows after handshake, including stopped siblings, and atomically
+retires the failed host plus latches workspace admission before publishing the destructive marker.
+A sibling admitted first invalidates disposal; after retirement, HTTP create/start, WebSocket
+admission and attached host select/prompt entry reject work. The latch ends only at runtime removal.
+Ordinary error recovery remains restartable. Barrier tests exercise real ACP rejection, sibling
+HTTP creation and a held callback with attempted late admission. Bypassing sole-session and host
+retirement checks independently reddened the controls. Independent lifecycle_review finalstaticPASS;
+Go race server/acp/agentsessions and vet allPASS. Main startup scenario factored for readability.
+
+All affected unit failures from the full run have been repaired: new optional wire expectations
+and one logger factory mock; protocol constant no longer depends on whole-module runner mocks.
+Targeted13files:11passed immediately, remaining2files34/34pass after fixture correction.
+Final full pnpm test/lint/typecheck/build are running or queued on the final candidate.

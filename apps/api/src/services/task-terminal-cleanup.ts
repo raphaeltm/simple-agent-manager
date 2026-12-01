@@ -5,6 +5,7 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { errors } from '../middleware/error';
+import { AGENT_START_FAILED } from './agent-startup-failure';
 import {
   preserveFailedTaskWork,
   surfaceFailedTaskWorkLoss,
@@ -13,7 +14,7 @@ import {
 import * as projectDataService from './project-data';
 import { queueWorkspaceSessionSleep } from './session-sleep';
 import { retireTaskCancellationPrompts } from './task-cancellation-prompts';
-import { AGENT_START_FAILED, cleanupTaskRun } from './task-runner';
+import { cleanupTaskRun } from './task-runner';
 import { cancelVmTaskAdmission } from './vm-admission-control';
 import { cleanupWorkspaceForDeletion } from './workspace-cleanup';
 
@@ -28,6 +29,8 @@ export interface TerminalTaskCleanupOptions {
   logContext?: Record<string, unknown>;
   /** Archive/delete intent: discard the seven-day restore state. */
   destructiveSessionEnd?: boolean;
+  /** Trusted runtime callback only; persisted/user-supplied error text is never deletion authority. */
+  freshInstantStartupFailure?: boolean;
   /** Callback paths revalidate the exact workspace immediately before each side effect. */
   beforeSideEffect?: () => Promise<unknown>;
 }
@@ -160,7 +163,9 @@ export async function cleanupTerminalTaskResources(
   // Instant workspace (see instant-session.ts / vm-agent workspaces.go). Never
   // extend this exception to VM workspaces or ordinary agent/restart failures.
   const startupNode =
-    task.errorMessage === AGENT_START_FAILED && workspace?.nodeId
+    options.freshInstantStartupFailure === true &&
+    task.errorMessage === AGENT_START_FAILED &&
+    workspace?.nodeId
       ? await db
           .select({ runtime: schema.nodes.runtime })
           .from(schema.nodes)
@@ -259,6 +264,11 @@ export async function cleanupTerminalTaskResources(
   if (options.requireStopAcknowledgement) {
     await cleanupTaskRun(taskId, env, undefined, options.requiredUserId, {
       requireStopAcknowledgement: true,
+      ...(options.freshInstantStartupFailure === true ? { freshInstantStartupFailure: true } : {}),
+    });
+  } else if (options.freshInstantStartupFailure === true) {
+    await cleanupTaskRun(taskId, env, undefined, options.requiredUserId, {
+      freshInstantStartupFailure: true,
     });
   } else {
     await cleanupTaskRun(taskId, env, undefined, options.requiredUserId);
