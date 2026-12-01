@@ -1,0 +1,137 @@
+package deploy
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+)
+
+// Teardown stops the current compose project and removes only this
+// environment's active Caddy snippet from the node-level import directory.
+func (e *Engine) Teardown(ctx context.Context) error {
+	e.applyMu.Lock()
+	defer e.applyMu.Unlock()
+
+	var errs []string
+	mountRoots, hasReleases, rootsErr := e.teardownMountRoots()
+	if rootsErr != nil {
+		return fmt.Errorf("read teardown mount roots: %w", rootsErr)
+	}
+	interpolationEnv, envErr := e.fetchCurrentInterpolationEnv(ctx)
+	if envErr != nil {
+		slog.Warn("deploy.teardown: failed to fetch current interpolation env; falling back to label cleanup if compose down fails", "error", envErr)
+	}
+	if currentSeq, err := e.disk.CurrentSeq(); err == nil && currentSeq > 0 {
+		composeFile := e.disk.ComposeFilePath(currentSeq)
+		if err := e.composeDown(ctx, composeFile, interpolationEnv); err != nil {
+			errs = append(errs, fmt.Sprintf("compose down: %v", err))
+			if envErr != nil {
+				if fallbackErr := e.cleanupComposeProjectByLabel(ctx); fallbackErr != nil {
+					errs = append(errs, fmt.Sprintf("compose label cleanup: %v", fallbackErr))
+				}
+			}
+		}
+	} else if err != nil {
+		errs = append(errs, fmt.Sprintf("read current release: %v", err))
+	}
+
+	// Even a failed first apply may have started containers before current was
+	// persisted. Never unmount disks or acknowledge teardown while those remain.
+	if err := CheckComposeProjectAbsent(ctx, e.cfg.ComposeCmd, e.cfg.ComposeProjectName); err != nil {
+		return fmt.Errorf("verify deployment teardown: %w", err)
+	}
+
+	if err := e.teardownVolumeMountRoots(ctx, mountRoots); err != nil {
+		errs = append(errs, fmt.Sprintf("teardown volume mounts: %v", err))
+	}
+
+	// A genuinely fresh environment has no Caddy state to reload. Otherwise
+	// reload even when a previous teardown removed the snippet then failed.
+	_, rootErr := os.Stat(e.cfg.CaddyfilePath)
+	_, snippetErr := os.Stat(e.activeSnippetPath())
+	if hasReleases || !os.IsNotExist(rootErr) || !os.IsNotExist(snippetErr) {
+		if err := e.clearActiveCaddySnippet(ctx); err != nil {
+			errs = append(errs, fmt.Sprintf("clear Caddy routes: %v", err))
+		}
+	}
+
+	if len(errs) > 0 {
+		return fmt.Errorf("teardown environment %s: %s", e.cfg.EnvironmentID, strings.Join(errs, "; "))
+	}
+	if err := e.disk.ClearCurrent(); err != nil {
+		return fmt.Errorf("teardown environment %s: %w", e.cfg.EnvironmentID, err)
+	}
+	e.setObserved(ObservedState{})
+	return nil
+}
+
+// ReconcileOnStart reads disk state and verifies running containers match.
+// It never recreates containers — it only updates the observed state.
+func (e *Engine) ReconcileOnStart(ctx context.Context) error {
+	state, err := e.disk.CurrentState()
+	if err != nil {
+		slog.Warn("deploy.reconcile: failed to read current state", "error", err)
+		e.setObserved(ObservedState{})
+		return nil // No state is a valid initial condition
+	}
+	if state == nil {
+		slog.Info("deploy.reconcile: no previous release on disk")
+		e.setObserved(ObservedState{})
+		return nil
+	}
+
+	slog.Info("deploy.reconcile: found release on disk",
+		"seq", state.Seq, "status", state.Status)
+
+	// Check container state without modifying anything
+	interpolationEnv, envErr := e.fetchCurrentInterpolationEnv(ctx)
+	if envErr != nil {
+		slog.Warn("deploy.reconcile: failed to fetch current interpolation env; skipping service details",
+			"seq", state.Seq, "error", envErr)
+		e.setObserved(ObservedState{
+			AppliedSeq:      state.Seq,
+			Status:          state.Status,
+			RoutingRevision: state.RoutingRevision,
+			RoutingStatus:   state.RoutingStatus,
+			RoutingError:    state.RoutingError,
+		})
+		return nil
+	}
+
+	services, err := e.inspectServices(ctx, state.Seq, interpolationEnv)
+	if err != nil {
+		slog.Warn("deploy.reconcile: failed to inspect services",
+			"seq", state.Seq, "error", err)
+	}
+
+	e.setObserved(ObservedState{
+		AppliedSeq:      state.Seq,
+		Status:          state.Status,
+		RoutingRevision: state.RoutingRevision,
+		RoutingStatus:   state.RoutingStatus,
+		RoutingError:    state.RoutingError,
+		Services:        services,
+	})
+
+	return nil
+}
+
+// A failed initial release has persisted mount roots but no current pointer.
+// Retained releases also cover an interrupted cleanup after an update.
+func (e *Engine) teardownMountRoots() ([]string, bool, error) {
+	seqs, err := e.disk.listReleaseSeqs()
+	if err != nil {
+		return nil, false, err
+	}
+	var roots []string
+	for _, seq := range seqs {
+		releaseRoots, err := e.releaseVolumeMountRoots(seq)
+		if err != nil {
+			return nil, false, err
+		}
+		roots = append(roots, releaseRoots...)
+	}
+	return uniqueNonEmptyStrings(roots), len(seqs) > 0, nil
+}

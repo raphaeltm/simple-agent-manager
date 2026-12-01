@@ -199,10 +199,15 @@ func (d *DiskState) ReadComposeFile(seq int64) (string, error) {
 
 // ListReleaseSeqs returns all release sequence numbers on disk, unsorted.
 func (d *DiskState) ListReleaseSeqs() []int64 {
+	seqs, _ := d.listReleaseSeqs()
+	return seqs
+}
+
+func (d *DiskState) listReleaseSeqs() ([]int64, error) {
 	releasesDir := filepath.Join(d.baseDir, "desired", "releases")
 	entries, err := os.ReadDir(releasesDir)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("list deployment releases: %w", err)
 	}
 	var seqs []int64
 	for _, e := range entries {
@@ -215,7 +220,7 @@ func (d *DiskState) ListReleaseSeqs() []int64 {
 		}
 		seqs = append(seqs, seq)
 	}
-	return seqs
+	return seqs, nil
 }
 
 func (d *DiskState) releaseDir(seq int64) string {

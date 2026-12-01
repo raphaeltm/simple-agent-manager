@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import { AppError } from '../../../src/middleware/error';
-import { nodesRoutes } from '../../../src/routes/nodes';
 import { registerDeploymentEnvironmentLifecycleRoutes } from '../../../src/routes/deployment-environment-lifecycle';
+import { nodesRoutes } from '../../../src/routes/nodes';
 import { runDeploymentNodeCleanup } from '../../../src/scheduled/deployment-node-cleanup';
 import { cleanupDeploymentNode } from '../../../src/services/deployment-node-cleanup';
 import { provisionDeploymentNode } from '../../../src/services/deployment-provisioning';

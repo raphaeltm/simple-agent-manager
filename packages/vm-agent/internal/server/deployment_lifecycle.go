@@ -26,24 +26,21 @@ func (s *Server) handleTeardownDeploymentEnvironment(w http.ResponseWriter, r *h
 		return
 	}
 
-	s.deployMu.Lock()
-	engine := s.deployEngines[environmentID]
-	s.deployMu.Unlock()
+	// Use the canonical disk-backed engine even when the process lost its map.
+	// Its lifecycle mutex covers payload fetching, apply and full mount cleanup.
+	engine := s.ensureDeployEngine(environmentID)
+	if engine == nil {
+		writeError(w, http.StatusInternalServerError, "could not recover deployment environment state")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), s.deployTeardownTimeout())
 	defer cancel()
-	if engine == nil {
-		// Missing memory is not proof: a compose project survives an agent restart.
-		err := deploy.CheckComposeProjectAbsent(ctx, s.config.DeployComposeCmd, "sam-env-"+deploy.SafeEnvironmentFilePart(environmentID))
-		if err != nil {
-			status := http.StatusInternalServerError
-			if errors.Is(err, deploy.ErrComposeProjectHasContainers) {
-				status = http.StatusConflict
-			}
-			writeError(w, status, err.Error())
-			return
+	if err := engine.Teardown(ctx); err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, deploy.ErrComposeProjectHasContainers) {
+			status = http.StatusConflict
 		}
-	} else if err := engine.Teardown(ctx); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, status, err.Error())
 		return
 	}
 

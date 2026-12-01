@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/deploy"
@@ -153,7 +154,7 @@ func TestHandleTeardownDeploymentEnvironmentWithoutEngine(t *testing.T) {
 			t.Setenv("DOCKER_EXIT", tc.exitCode)
 			validator, key := newWorkspaceCreateJWTValidator(t, "node-1")
 			s := &Server{
-				config:        &config.Config{Role: config.RoleDeployment, NodeID: "node-1", DeployComposeCmd: script + " compose"},
+				config:        &config.Config{Role: config.RoleDeployment, NodeID: "node-1", DeployComposeCmd: script + " compose", DeployBaseDir: filepath.Join(dir, "deploy")},
 				jwtValidator:  validator,
 				deployEngines: map[string]*deploy.Engine{},
 			}
@@ -178,5 +179,65 @@ func TestHandleTeardownDeploymentEnvironmentWithoutEngine(t *testing.T) {
 				t.Fatalf("missing absence proof: %s", rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestMissingEngineTeardownFencesHeartbeatApply(t *testing.T) {
+	dir := t.TempDir()
+	started := filepath.Join(dir, "inventory-started")
+	release := filepath.Join(dir, "release-inventory")
+	script := filepath.Join(dir, "docker")
+	body := "#!/bin/sh\ntouch \"$INVENTORY_STARTED\"\nwhile [ ! -f \"$INVENTORY_RELEASE\" ]; do sleep 0.01; done\n"
+	if err := os.WriteFile(script, []byte(body), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("INVENTORY_STARTED", started)
+	t.Setenv("INVENTORY_RELEASE", release)
+	unblock := func() {
+		if err := os.WriteFile(release, nil, 0600); err != nil {
+			t.Error(err)
+		}
+	}
+	defer unblock()
+	validator, key := newWorkspaceCreateJWTValidator(t, "node-1")
+	s := &Server{config: &config.Config{Role: config.RoleDeployment, NodeID: "node-1", DeployBaseDir: filepath.Join(dir, "deploy"), DeployComposeCmd: script}, jwtValidator: validator, deployEngines: map[string]*deploy.Engine{}}
+	mux := http.NewServeMux()
+	s.setupRoutes(mux)
+	req := httptest.NewRequest(http.MethodPost, "/deployment/environments/env-1/teardown", nil)
+	req.Header.Set("Authorization", "Bearer "+signWorkspaceCreateNodeToken(t, key, "node-1", ""))
+	req.Header.Set("X-SAM-Node-Id", "node-1")
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { mux.ServeHTTP(rec, req); close(done) }()
+	deadline := time.After(5 * time.Second)
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	waiting := true
+	for waiting {
+		select {
+		case <-deadline:
+			t.Fatal("inventory did not reach barrier")
+		case <-ticker.C:
+			if _, err := os.Stat(started); err == nil {
+				waiting = false
+			}
+		}
+	}
+	// Enter the exact heartbeat engine-discovery path while inventory is suspended.
+	engine := s.ensureDeployEngine("env-1")
+	if engine == nil {
+		t.Fatal("heartbeat could not find canonical engine")
+	}
+	if err := engine.FetchAndApply(t.Context(), 1); err == nil || err.Error() != "apply in progress" {
+		t.Fatalf("late heartbeat was not fenced: %v", err)
+	}
+	unblock()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("teardown did not finish")
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("teardown failed: %d %s", rec.Code, rec.Body.String())
 	}
 }
