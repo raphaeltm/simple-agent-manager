@@ -75,9 +75,9 @@ When someone opens an invite link, they land on a page that shows the project na
 ![The invite landing page a recipient sees: a "Request access" card naming the project (Payments API) and its repository, with a Request Access button.](/images/docs/collaboration-invite-request.png)
 
 - Clicking **Request Access** creates a pending request and shows "Your request will be reviewed by a project owner or admin."
-- If the repository is on GitHub, SAM checks whether your GitHub sign-in already has access to that repository and shows the result on the request (for example "GitHub sign-in needed" or "no repo access") so approvers can decide. If you see "GitHub sign-in needed," connect GitHub in your SAM settings so SAM can confirm your repository access.
+- If the repository is on GitHub, SAM checks whether your GitHub sign-in already has access to that repository and shows the result on the request (for example "GitHub sign-in needed" or "no repo access") so approvers can decide. If you see "GitHub sign-in needed," connect GitHub in **Settings → GitHub → Connected accounts** so SAM can confirm your repository access (see [Add a Repository](/docs/quickstart/#4-add-a-repository)). An approver sees a note when you haven't: they can still approve you, but you can't start chats or tasks in a GitHub project until you connect GitHub.
 
-**You must be signed in to SAM to request access.** If you do not have a SAM account yet, create one first (SAM uses GitHub or Google sign-in), then re-open the invite link to return to the Request Access page.
+**You must be signed in to SAM to request access.** If you do not have a SAM account yet, create one first (with an email sign-in code, or GitHub or Google where your installation offers them), then re-open the invite link to return to the Request Access page.
 
 **How you'll know you're approved.** SAM does not email you when a request is approved. To check, re-open the same invite link — once an owner or admin approves you it shows **Open Project** — or open the project directly from your SAM dashboard, where approved projects appear in your project list.
 
