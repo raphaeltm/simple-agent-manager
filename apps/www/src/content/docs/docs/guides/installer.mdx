@@ -53,11 +53,14 @@ keep your projects' code itself; otherwise you connect GitHub after setup.
 
    The checkout line names a full commit ID: the commit on `main` that this page was built from
    (`pinnedCheckout`, `apps/www/src/lib/installer-source.ts`), so it contains the installer
-   described here. The installer installs exactly the commit you have checked out, and the deploy
-   command refuses one that is not in the SAM repository, such as local changes
-   (`resolveSourceCommit`, `apps/installer/scripts/deploy.mjs`). To install another version, check
-   out its full commit ID. Don't use a branch name, which installs whatever the branch holds that
-   day, and note that releases up to and including v2026.11.24 do not have this one-command deploy.
+   described here. Your SAM is built from exactly that commit, fetched from the SAM repository
+   (`apps/installer/src/source-policy.ts`), and the deploy command stops if the commit is not
+   there, as with a commit you made yourself (`resolveSourceCommit`,
+   `apps/installer/scripts/deploy.mjs`). It does not look for uncommitted edits: the installer
+   itself is built from the files in your checkout, so deploy from an unmodified clone. To install
+   another version, check out its full commit ID. Don't use a branch name, which installs whatever
+   the branch holds that day, and note that releases up to and including v2026.11.24 do not have
+   this one-command deploy.
 
 3. **Deploy the installer.** Supply the token through your shell or secret manager; do not commit
    it or paste it into an issue or chat. Your account ID is on the account's **Overview** page in
