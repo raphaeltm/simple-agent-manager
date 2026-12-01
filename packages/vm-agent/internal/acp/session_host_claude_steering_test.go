@@ -35,18 +35,7 @@ func testClaudeQueuedToolNotice(t *testing.T, adapter, cli string, cancelTurn bo
 	home := t.TempDir()
 	ready, release := filepath.Join(home, "ready"), filepath.Join(home, "release")
 	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0600) })
-	var issued atomic.Bool
-	model, server := newSteerModel(t, func(path string) bool { return strings.HasSuffix(path, "/v1/messages") }, nil)
-	model.hold = func(string) bool { return false }
-	model.respond = func(w http.ResponseWriter, _ int, body string) {
-		if strings.Contains(body, `"name":"Bash"`) && !issued.Swap(true) {
-			anthropicQueuedBash(w, t, "touch "+ready+"; while [ ! -f "+release+" ]; do sleep 0.05; done; printf TOOL_DONE")
-		} else if strings.Contains(body, `"stream":true`) {
-			anthropicStream(w, "Completed bounded work.")
-		} else {
-			anthropicMessage(w, "Diagnostic")
-		}
-	}
+	model, modelURL := newClaudeQueuedToolModel(t, ready, release)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	completions := make(chan promptCompletion, 4)
@@ -55,7 +44,7 @@ func testClaudeQueuedToolNotice(t *testing.T, adapter, cli string, cancelTurn bo
 		OnPromptComplete: func(reason string, err error) { completions <- promptCompletion{stopReason: reason, err: err} },
 	}, MessageBufferSize: 200, ViewerSendBuffer: 64})
 	defer host.Stop()
-	stdin, stdout, stop := startACPAdapterProcess(ctx, t, home, []string{"HOME=" + home, "CLAUDE_CODE_EXECUTABLE=" + cli, "ANTHROPIC_BASE_URL=" + server.URL, "ANTHROPIC_API_KEY=probe-only", "DISABLE_TELEMETRY=1", "DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_ERROR_REPORTING=1"}, adapter)
+	stdin, stdout, stop := startACPAdapterProcess(ctx, t, home, []string{"HOME=" + home, "CLAUDE_CODE_EXECUTABLE=" + cli, "ANTHROPIC_BASE_URL=" + modelURL, "ANTHROPIC_API_KEY=probe-only", "DISABLE_TELEMETRY=1", "DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_ERROR_REPORTING=1"}, adapter)
 	defer stop()
 	client := acpsdk.NewClientSideConnection(&sessionHostClient{host: host}, stdin, stdout)
 	host.mu.Lock()
@@ -82,16 +71,7 @@ func testClaudeQueuedToolNotice(t *testing.T, adapter, cli string, cancelTurn bo
 		go host.HandlePrompt(context.Background(), json.RawMessage(`"`+id+`"`), params, "control-plane", false)
 	}
 	prompt("Run the two bounded Bash diagnostics.", "initial")
-	for {
-		if _, err := os.Stat(ready); err == nil {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal("first Bash did not start")
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
+	waitForClaudeBash(t, ctx, ready)
 	var steerResult SteerResult
 	claimed := false
 	if cancelTurn {
@@ -105,32 +85,76 @@ func testClaudeQueuedToolNotice(t *testing.T, adapter, cli string, cancelTurn bo
 	if err := os.WriteFile(release, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case c := <-completions:
-		if !cancelTurn && c.err != nil {
-			t.Fatalf("notice ended work: %+v", c)
-		}
-	case <-ctx.Done():
-		t.Fatal("turn never finished")
+	c := waitForClaudeCompletion(t, ctx, completions, "turn never finished")
+	if !cancelTurn && c.err != nil {
+		t.Fatalf("notice ended work: %+v", c)
 	}
 	// This is the ordinary queue continuation after an unsupported steer. SAM's
 	// real API/ProjectData queue path is covered by the delivery integration test.
 	prompt(steerProbeText, "queued-notice")
-	select {
-	case c := <-completions:
-		if c.err != nil {
-			t.Fatal(c.err)
-		}
-	case <-ctx.Done():
-		t.Fatal("queued notice never completed")
+	if c := waitForClaudeCompletion(t, ctx, completions, "queued notice never completed"); c.err != nil {
+		t.Fatal(c.err)
 	}
 	all := strings.Join(model.calls(), "\n")
 	if !strings.Contains(all, "STEER-PROBE") {
 		t.Fatal("notice did not reach the model in the next prompt")
 	}
-	interrupted := strings.Contains(all, "[Request interrupted by user")
+	interrupted := strings.Contains(all, "[Request interrupted by user") || claudeTranscriptInterrupted(home)
+	if cancelTurn {
+		if !interrupted {
+			t.Fatal("genuine stop did not produce the user-interruption signal")
+		}
+		return
+	}
+	assertClaudeNoticePreservesWork(t, host, all, interrupted, steerResult, claimed)
+}
+
+func newClaudeQueuedToolModel(t *testing.T, ready, release string) (*steerModel, string) {
+	t.Helper()
+	var issued atomic.Bool
+	model, server := newSteerModel(t, func(path string) bool { return strings.HasSuffix(path, "/v1/messages") }, nil)
+	model.hold = func(string) bool { return false }
+	model.respond = func(w http.ResponseWriter, _ int, body string) {
+		if strings.Contains(body, `"name":"Bash"`) && !issued.Swap(true) {
+			anthropicQueuedBash(w, t, "touch "+ready+"; while [ ! -f "+release+" ]; do sleep 0.05; done; printf TOOL_DONE")
+		} else if strings.Contains(body, `"stream":true`) {
+			anthropicStream(w, "Completed bounded work.")
+		} else {
+			anthropicMessage(w, "Diagnostic")
+		}
+	}
+	return model, server.URL
+}
+
+func waitForClaudeBash(t *testing.T, ctx context.Context, ready string) {
+	t.Helper()
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("first Bash did not start")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func waitForClaudeCompletion(t *testing.T, ctx context.Context, completions <-chan promptCompletion, message string) promptCompletion {
+	t.Helper()
+	select {
+	case c := <-completions:
+		return c
+	case <-ctx.Done():
+		t.Fatal(message)
+		return promptCompletion{}
+	}
+}
+
+func claudeTranscriptInterrupted(home string) bool {
 	// SDK transcripts retain the genuine cancel even when the next API request
 	// normalizes history differently. Inspect only message content, not prompts.
+	interrupted := false
 	_ = filepath.WalkDir(filepath.Join(home, ".claude"), func(path string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".jsonl") {
 			b, _ := os.ReadFile(path)
@@ -138,23 +162,22 @@ func testClaudeQueuedToolNotice(t *testing.T, adapter, cli string, cancelTurn bo
 		}
 		return nil
 	})
-	if cancelTurn {
-		if !interrupted {
-			t.Fatal("genuine stop did not produce the user-interruption signal")
-		}
-	} else {
-		if interrupted || strings.Contains(all, "The user doesn't want") || strings.Contains(all, "STOP what you are doing") {
-			t.Fatal("system notice manufactured a human-stop signal")
-		}
-		if steerResult.Outcome != SteerUnsupported || steerResult.Consumed() || claimed {
-			t.Fatalf("notice should stay unclaimed in queue: %+v claimed=%v", steerResult, claimed)
-		}
-		if host.SteeringSupported() {
-			t.Fatal("unsafe Claude steering advertised")
-		}
-		if !strings.Contains(all, "TOOL_DONE") || !strings.Contains(all, "QUEUED_DONE") {
-			t.Fatal("original queued tools did not both complete")
-		}
+	return interrupted
+}
+
+func assertClaudeNoticePreservesWork(t *testing.T, host *SessionHost, all string, interrupted bool, steerResult SteerResult, claimed bool) {
+	t.Helper()
+	if interrupted || strings.Contains(all, "The user doesn't want") || strings.Contains(all, "STOP what you are doing") {
+		t.Fatal("system notice manufactured a human-stop signal")
+	}
+	if steerResult.Outcome != SteerUnsupported || steerResult.Consumed() || claimed {
+		t.Fatalf("notice should stay unclaimed in queue: %+v claimed=%v", steerResult, claimed)
+	}
+	if host.SteeringSupported() {
+		t.Fatal("unsafe Claude steering advertised")
+	}
+	if !strings.Contains(all, "TOOL_DONE") || !strings.Contains(all, "QUEUED_DONE") {
+		t.Fatal("original queued tools did not both complete")
 	}
 }
 

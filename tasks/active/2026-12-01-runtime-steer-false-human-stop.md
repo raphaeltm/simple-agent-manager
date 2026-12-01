@@ -28,7 +28,7 @@ Assumptions to verify: whether a user-interrupt marker exists; whether another s
 - [x] Audit Claude, Codex, OpenCode and other installed harnesses; preserve safe steering.
 - [x] Add regression through the real delivery path, prove discrimination, preserve genuine stop.
 - [x] Update affected public behavior documentation.
-- [ ] Run appropriate tests, lint, typecheck, build and quality checks.
+- [x] Run appropriate tests, lint, typecheck, build and quality checks.
 - [x] Local specialist review: completion, Go, tests, constitution, docs, Cloudflare; all findings addressed and follow-up reviews passed.
 - [ ] Deploy candidate to staging; require green workflow or coordinator-provided explicit waiver; verify multiple notices and completion on a fresh VM.
 - [ ] Clean up reproduction/validation workspaces and VMs, release lease.
@@ -69,3 +69,5 @@ Earlier safe cases establish the timing/tool-queue boundary; they do not disprov
 ## Candidate validation
 
 PR https://github.com/raphaeltm/simple-agent-manager/pull/3034. Go ACP package suite passed76.9s; server steering/capability tests passed; pinned real Claude queued-tool/cancel regression passed4s. API93 unit tests and5 Workers real-event tests passed. API and project-data typecheck; API lint; docs production build307pages; agent-context budget92rules all passed. Surgical API guard disable failed the real Workers event delivery test while4controls passed; restored5pass. Shared guard surgical disable failed actualmodelhumanstop assertion while genuinecancel passed. All local reviewers completed and follow-up findings addressed. Original reproduction VMs strictlydeleted via API; node listing confirms onlypreexistingsleepingCloudflare node remains.
+
+CI46607966925 attempt2 passed on2605eccf4; only initial PR Evidence failure was missing literal repository paths in the PR body, corrected before rerun. Sonar quality gate passed but reported test-helper cognitive complexity; extracted focused helpers, retained timing/native/model assertions and cancel control, pinned real adapter tests passed4.65s. Candidate staging Worker2605eccf4 published08:44:39Z (versionca1502aa-33d3-4233-b46a-0c49a177b534,100%); read-only Cloudflare script check confirms the queue guard. Fresh GCP e2-medium node01M8RCQB2EBH0NP0PM6KCS2RQM heartbeat08:51:53Z; task01M8RCQ3WF9PV75RW37CRXJSRT validation underway. Candidate authenticated Playwright projects/overview/settings smoke all200 with no page errors. Staging workflow46607958152 remains in Health Check; no waiver received.
