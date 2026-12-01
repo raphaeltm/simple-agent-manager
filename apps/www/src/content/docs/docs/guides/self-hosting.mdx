@@ -25,7 +25,7 @@ deployed that way, it keeps working as described here until you
 | Requirement              | Purpose                   | Tier                 |
 | ------------------------ | ------------------------- | -------------------- |
 | **Cloudflare account**   | API hosting, DNS, storage | Workers Paid ($5/mo) |
-| **GitHub account**       | Authentication, CI/CD     | Free tier            |
+| **GitHub account**       | Sign-in, repositories; CI/CD for fork-deployed installs | Free tier            |
 | **Domain on Cloudflare** | Workspace URLs            | Any registrar        |
 
 **Workers Paid** is required because SAM uses Durable Objects for real-time chat, task execution, and node lifecycle, and Cloudflare Containers for the default instant-session runtime. Go to **Workers & Pages** in the Cloudflare dashboard to upgrade. You also need **R2** enabled for Pulumi state and **Analytics Engine** enabled (free): **Workers & Pages** → **Analytics Engine** → **Enable**.
@@ -372,9 +372,9 @@ The reviewed default churning selectors are listed in the [configuration referen
 
 The guided setup generates `RESOURCE_PREFIX` from `BASE_DOMAIN` as `s` plus the
 first six hex characters of the domain's SHA-256 hash. Use that generated value
-Deploys automatically create `preview.BASE_DOMAIN` and its Worker route, and use the installation's `PREVIEW_SIGNING_KEY`, one of its installation keys (see below). No manual GitHub secret is required. Keep the default hostname single-level so Cloudflare Universal SSL covers it. An override is for operators who have separately arranged DNS/TLS for that full hostname.
-
 instead of choosing a generic prefix.
+
+Deploys automatically create `preview.BASE_DOMAIN` and its Worker route, and use the installation's `PREVIEW_SIGNING_KEY`, one of its installation keys (see below). No manual GitHub secret is required. Keep the default hostname single-level so Cloudflare Universal SSL covers it. An override is for operators who have separately arranged DNS/TLS for that full hostname.
 
 Leaving `CF_CONTAINER_ENABLED` at the `true` the deploy workflow injects lets users start work
 without their own cloud credential, on [Instant sessions](/docs/guides/instant-sessions/).
@@ -438,7 +438,8 @@ See [Configuration → Analytics](/docs/reference/configuration/#analytics) for 
 
 ## Step 7: Deploy
 
-If this is the first deploy of a new installation from a fork, the run stops at its installation
+New installations should use the [installer](/docs/guides/installer/). If you nonetheless deploy a
+new installation from a fork, its first run stops at its installation
 key check, because a Deploy Production run never creates keys. Create them from a machine you own,
 then run the deploy again; see the **Installation keys** note at the end of
 [Step 6](#step-6-configure-github-environment).
@@ -545,9 +546,11 @@ Updating through the fork (Options A and B below) is being retired, and keeps wo
 
 If your instance was deployed before 26 November 2026, its first deploy of a release that includes
 this change (any release after v2026.11.24) removes the copies of its installation keys from its
-Pulumi state. Older checkpoints of that state, in the
-deploy-state bucket, still hold copies until you delete them (see the **Installation keys** note in
-[Step 6](#step-6-configure-github-environment)).
+Pulumi state. Older checkpoints of that state still hold copies: the objects under
+`.pulumi/history/` and `.pulumi/backups/` in your deploy-state bucket that were written before the
+update. They are also the only copies of your keys outside the Worker, so once the update has
+deployed and SAM works, delete those objects for your stack. Never delete `.pulumi/stacks/`: that is
+the current state your next deploy needs.
 
 Pushing upstream changes to your fork's `main` branch does **not** update the running instance by itself. Self-host forks skip the canonical repository's full `main`-push CI path, so the automatic `workflow_run` production deploy is not the update mechanism for forks.
 
@@ -702,6 +705,18 @@ Signup approval is **on by default**. To let new accounts in without approval, t
 **Upgrading:** before November 2026, approval was off unless `REQUIRE_APPROVAL` was `true`. An installation that never set the variable and never used the switch now creates new accounts as pending. Existing accounts are unchanged.
 
 When signup approval is on, new accounts are created **pending** (the very first is promoted to an active superadmin when its first session starts) and stay pending until a superadmin approves them there. Accounts created while approval was off stay active. A pending account can sign in, see that it is waiting for approval, sign out, and link its own GitHub App installation. SAM's features answer `403 APPROVAL_REQUIRED` until the account is approved, including the SAM and project agent chats, API token management, every project route, and browser-session workspace access. This also applies to pending accounts that already own resources when approval is turned on. Admins and superadmins are never held for approval, and suspended accounts are refused on authenticated account surfaces. Publicly published workspace ports and valid port-access links use their own anonymous or capability access model.
+
+### Connect a repository sign-in to an email account
+
+A person who signs in by email or Google can open **Settings → GitHub** to connect GitHub or GitLab, if that provider is configured. Connecting adds a sign-in method and repository authorization to the same SAM account. Google cannot be linked to an existing account.
+
+Choose **Connect**, then open the confirmation email in the same browser. Choose **Confirm connection** to continue to the provider's consent screen. The email is a fresh, one-time sign-in check for that account, session and provider; an existing session alone cannot add a new sign-in method. Confirmation expires after five minutes by default. An administrator can change `security.accountLinkProofTtlSeconds` (60–900 seconds) in **Admin → Settings → Email**; new confirmation emails use the updated value and existing proofs keep their original deadline. A revoked session or expired confirmation must start again. Your account email must already be confirmed and the installation must support email delivery. If your provider has not confirmed it, sign in with that provider after confirming your email there, or contact the installation administrator.
+
+The existing OAuth application registration stays unchanged: GitHub uses `https://api.<your-domain>/api/auth/callback/github` and GitLab uses `https://api.<your-domain>/api/auth/callback/gitlab`. Flow context travels in protected OAuth state, never in per-user redirect URIs. GitLab retains its configured host and identity-trust restrictions.
+
+The connected provider may have a different email. Linking and later provider sign-ins preserve the already-verified SAM account email; name and avatar may refresh. SAM sends a linked-provider security notification to the account owner's stored email. Review the connected provider in **Settings → GitHub** and choose **Disconnect** if you do not recognize it. Disconnect requires a confirmed account email and available email sign-in, so removing a provider cannot remove your last sign-in method. An old session may require signing out and signing in again first.
+
+Accounts created by a provider with an unverified email receive a provider-sign-in reminder instead of a sign-in code. Their email-code redemption is refused so BetterAuth cannot remove their provider link while proving a previously unverified email. Existing verified email users can continue using email codes after connecting or disconnecting a provider.
 
 ### Storage and archive circuit breakers
 
@@ -979,18 +994,6 @@ statement metadata; restrict access to observability data as you would for produ
 Instant sessions publish applications through a dedicated Cloudflare Container build executor. Cloudflare Containers are already part of SAM's supported setup, so this adds no separate cloud account or manual secret prerequisite. Deployment targets remain VMs. VM sessions retain the node executor by default; keep `deployments.buildExecutor=node` in **Admin → Settings** until a staging VM trial verifies a served release with unchanged source build/save counters. VM publishing through Cloudflare remains unverified. `DEPLOY_BUILDER_INSTANCE_TYPE` and `DEPLOY_BUILDER_MAX_INSTANCES` are deployment-time sizing controls; see the [configuration reference](/docs/reference/configuration/#cloudflare-application-build-executor).
 
 The builder runs one job per ephemeral container and can execute arbitrary Dockerfile steps as root inside DinD with host build networking and unrestricted internet access, just like VM workspaces. Context and image transfers use direct presigned URLs; no outbound proxy or HTTPS interception CA is installed. It receives no user or installation credentials, runtime secret values or workspace token. Its callback token stays in the Go supervisor's memory and authorizes only one job and attempt until that job's deadline or terminal state. Treat arbitrary root code as having that job's authority. The bootstrap listener closes before build steps run, and a durable alarm attempts to destroy the microVM at the hard deadline, independent of source-session liveness. If shutdown cannot be confirmed, cron force-releases the reservation after the stored deadline plus `deployments.builderReservationGraceMs` (five minutes by default), marks unfinished jobs `unknown` and records an alert. This permits deletion and new admissions without claiming physical shutdown; Cloudflare capacity can remain occupied until reclaimed. See the [build trust model](/docs/architecture/security/#application-build-executor) for the enforcing code paths.
-
-### Connect a repository sign-in to an email account
-
-A person who signs in by email or Google can open **Settings → GitHub** to connect GitHub or GitLab, if that provider is configured. Connecting adds a sign-in method and repository authorization to the same SAM account. Google cannot be linked to an existing account.
-
-Choose **Connect**, then open the confirmation email in the same browser. Choose **Confirm connection** to continue to the provider's consent screen. The email is a fresh, one-time sign-in check for that account, session and provider; an existing session alone cannot add a new sign-in method. Confirmation expires after five minutes by default. An administrator can change `security.accountLinkProofTtlSeconds` (60–900 seconds) in **Admin → Settings → Email**; new confirmation emails use the updated value and existing proofs keep their original deadline. A revoked session or expired confirmation must start again. Your account email must already be confirmed and the installation must support email delivery. If your provider has not confirmed it, sign in with that provider after confirming your email there, or contact the installation administrator.
-
-The existing OAuth application registration stays unchanged: GitHub uses `https://api.<your-domain>/api/auth/callback/github` and GitLab uses `https://api.<your-domain>/api/auth/callback/gitlab`. Flow context travels in protected OAuth state, never in per-user redirect URIs. GitLab retains its configured host and identity-trust restrictions.
-
-The connected provider may have a different email. Linking and later provider sign-ins preserve the already-verified SAM account email; name and avatar may refresh. SAM sends a linked-provider security notification to the account owner's stored email. Review the connected provider in **Settings → GitHub** and choose **Disconnect** if you do not recognize it. Disconnect requires a confirmed account email and available email sign-in, so removing a provider cannot remove your last sign-in method. An old session may require signing out and signing in again first.
-
-Accounts created by a provider with an unverified email receive a provider-sign-in reminder instead of a sign-in code. Their email-code redemption is refused so BetterAuth cannot remove their provider link while proving a previously unverified email. Existing verified email users can continue using email codes after connecting or disconnecting a provider.
 
 ## Single-box builds (experimental)
 

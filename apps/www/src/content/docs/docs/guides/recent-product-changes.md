@@ -22,7 +22,7 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
   on what the Inbox holds. → [The list](/docs/guides/inbox/#the-list)
 - **Library files open over the page you are on.** A Library link in the Inbox, a chat, an idea, the
   Comments page or a workflow opens the file in a preview; close it to get back to where you were,
-  or choose **Open in Library**.
+  or choose **Open in Library**. → [Inbox](/docs/guides/inbox/#what-agents-file)
 - **Your project's Overview starts with a short brief.** A few sentences written by SAM, with links:
   what is holding work up, what keeps failing, what landed. On a phone it is one line under **Needs
   you**; tap it to read the rest. **Running now** also lists every chat that is actually running
@@ -36,8 +36,8 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
   which profile merges with least rework: it can read the same figures as Insights with its
   `project_insights` tool. → [SAM MCP tools](/docs/guides/agents/)
 - **Signed in with an email code? Connect GitHub to work on GitHub repositories.** **Settings →
-  GitHub → Connected accounts** has **Connect GitHub** (and **Connect GitLab**); SAM emails you a
-  one-time confirmation first. Setup asks you to do this before installing the GitHub App.
+  GitHub → Connected accounts** has **Connect GitHub** (and **Connect GitLab**, where offered); SAM
+  emails you a one-time confirmation first. The same applies if you signed in with Google. Setup asks you to do this before installing the GitHub App.
   → [Add a Repository](/docs/quickstart/#4-add-a-repository)
 - **A clear message when SAM's own AI limit stops a chat.** If your daily token limit or monthly
   cost cap in **Settings → Usage** is reached, the chat shows **AI usage limit reached** instead of
@@ -72,11 +72,14 @@ Also changed:
 Which release brought what, if you update a self-hosted instance:
 
 - **v2026.11.18**: everything on the previous cycle's v2026.11.18 line, plus Result items, Connect GitHub, the Overview brief, Insights People and API-key spend, the
-  `project_insights` tool, **Resume anyway**, **Start chatting with &lt;agent&gt;**, Mistral Vibe
-  permission modes, Infomaniak boot volumes.
+  `project_insights` tool, **Resume anyway**, **Start chatting with &lt;agent&gt;**, Archive not
+  telling the agent (questions and reviews), messages kept through provider-limit holds, Mistral
+  Vibe permission modes, Infomaniak boot volumes.
 - **v2026.11.19**: Admin **Stuck nodes**, one owner per Google Cloud workload identity pool,
-  **Download saved work**, follow-ups held for the first machine.
-- **v2026.11.20**: signup approval on by default, the accurate **Running now**.
+  **Download saved work**, follow-ups held for the first machine, Archive for every kind of item,
+  the Amp and MCP-header start fix.
+- **v2026.11.20**: signup approval on by default, the accurate **Running now**, agents' own
+  reminders no longer counted as failing automations, incident triage dispatching again.
 - **v2026.11.21**: Inbox replies and the one-row header, Library previews, incident watching and
   spike escalation.
 - **v2026.11.22**: the debug agent and AI proxy moved off retired Workers AI models.
@@ -95,18 +98,25 @@ What to do when you update:
   → [Signup approval](/docs/guides/self-hosting/#signup-approval)
 - **Installation keys leave Pulumi state.** On an installation deployed before 26 November 2026,
   the first deploy of a newer release removes the copies of its keys from its Pulumi state. Older
-  state checkpoints in the deploy-state bucket still hold copies until you delete them.
+  state checkpoints (`.pulumi/history/` and `.pulumi/backups/` in the deploy-state bucket) still hold
+  copies; once the update works, delete them, but never `.pulumi/stacks/`.
   → [Updating an existing self-hosted instance](/docs/guides/self-hosting/#updating-an-existing-self-hosted-instance)
 - **Moving off a GitHub fork.** Installing and updating through a fork's GitHub Actions is being
-  retired. The installer can now take over the SAM a fork deployed, so it is updated from an
-  installation service in your Cloudflare account; afterwards, disable the fork's workflows and
-  retire its credentials. The fork keeps working until you move.
+  retired. An installer from 27 November 2026 or later can take over the SAM a fork deployed, so it
+  is updated from an installation service in your Cloudflare account. The hosted installer's sign-in
+  is still private, so for now most people [host the installer
+  themselves](/docs/guides/installer/#host-the-installer-yourself) first. Afterwards, disable the
+  fork's workflows and retire its credentials. The fork keeps working until you move.
   → [Move an existing SAM to the installer](/docs/guides/installer/#move-an-existing-sam-to-the-installer)
 - **Google Cloud workload identity.** A workload identity pool now has one owner: saving a
   credential for a pool someone else owns is refused. Setup now scopes access to your user; to narrow
   a connection made by an older SAM, re-run Google setup. → [Google Cloud](/docs/guides/google-cloud/)
 - **Infomaniak nodes boot from an 80 GB volume** (`infomaniak.bootVolumeGb`), which counts against
   your Infomaniak block-storage quota. → [Infomaniak boot volume](/docs/guides/admin-settings/#infomaniak-boot-volume)
+- **A per-user AI spending ceiling you set now takes effect on AI Gateway installations.** Before,
+  `aiProxy.perUserMonthlyCostCeilingUsd` was not applied there. Once you update to a release that
+  includes it, a user already over the ceiling for this month has SAM-funded model calls refused
+  until the 1st (UTC). → [AI spending limit per user](/docs/guides/admin-settings/#ai-spending-limit-per-user)
 
 Also for admins:
 
@@ -115,8 +125,8 @@ Also for admins:
   your note in the audit log. An agent may do it on a person's behalf by default
   (`operations.operatorNodeDeletionAllowAgentSessions`).
   → [Stuck nodes](/docs/guides/admin-settings/#stuck-nodes-on-sams-capacity)
-- **A per-user AI spending ceiling that holds.** `aiProxy.perUserMonthlyCostCeilingUsd` now applies on
-  installations with Cloudflare AI Gateway too, within minutes rather than an hour late.
+- **AI spending limits bind within minutes on AI Gateway installations**, users' own caps included,
+  instead of up to an hour after the limit was crossed.
   → [AI spending limit per user](/docs/guides/admin-settings/#ai-spending-limit-per-user)
 - **App deployments clean up after themselves.** A deployment server deleted in the provider's
   console is released after two "not found" checks, and pausing or releasing a deployment node

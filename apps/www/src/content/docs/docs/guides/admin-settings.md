@@ -548,13 +548,12 @@ that means the server may be live (a delete the provider refused or never confir
 ownership mismatch) shows a note to resolve it at the provider instead.
 
 After checking the provider's console yourself, select **Remove…**, type the node ID and say what
-you checked (`recordOperatorNodeDeletion()`).
-
-![The Remove a stuck node dialog. It says to check Hetzner first and continue only if it has no server for the node's name and label, shown as copyable chips, and that SAM checks again and refuses if it finds the server. The typed node ID reads Matches, What did you check? is filled in with "Searched the Hetzner console by name and label.", and Remove node sits beside Cancel.](/images/docs/admin-stuck-node-remove.png)
- An agent sign-in session may do this on a person's
+you checked (`recordOperatorNodeDeletion()`). An agent sign-in session may do this on a person's
 behalf while `operations.operatorNodeDeletionAllowAgentSessions` is on (the default, by owner
 decision); turn it off to require a person's own session. The audit entry records whether an agent
 made the request either way.
+
+![The Remove a stuck node dialog. It says to check Hetzner first and continue only if it has no server for the node's name and label, shown as copyable chips, and that SAM checks again and refuses if it finds the server. The typed node ID reads Matches, What did you check? is filled in with "Searched the Hetzner console by name and label.", and Remove node sits beside Cancel.](/images/docs/admin-stuck-node-remove.png)
 
 1. SAM asks the provider with the node's own credential, or every enabled platform credential if
    that one no longer resolves (never the owner's own credentials), and refuses if any returns a
@@ -830,7 +829,7 @@ a ceiling over every user's own cap:
   that applies, and an empty cap field in **Budget Settings** says **Administrator limit**.
 - It counts only calls paid with the platform key. Calls on a user's or project's own account are
   not counted.
-- With Cloudflare AI Gateway, it now applies within minutes: SAM adds its own estimate of recent
+- With Cloudflare AI Gateway, it takes effect within minutes: SAM adds its own estimate of recent
   calls to the gateway's hourly total. `aiProxy.costEstimateGatewayLagSeconds` sets how far back
   both are counted, to cover gateway logs that arrive late.
 - A gateway installation without the Cloudflare account API (`CF_API_TOKEN`) cannot price spend, so

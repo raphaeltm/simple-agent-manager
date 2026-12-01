@@ -246,20 +246,23 @@ limit resets.
 **What happened:** the agent's model calls go through SAM (the **SAM** provider mode, or the
 installation's platform credential), and SAM's own limit for you stopped them. This is not the
 provider's limit on your subscription or key (that one pauses the work instead; see
-[Waiting for a provider limit reset](#waiting-for-a-provider-limit-reset)). Before this card
-existed, the same refusal read **Provider overloaded**.
+[Waiting for a provider limit reset](#waiting-for-a-provider-limit-reset)).
 
 **What to do:**
 
-1. Open **Settings → Usage**. Under **Budget Controls**, a limit you reached says so: **Monthly Cost
-   Cap** or **Monthly Cost Cap (administrator limit)**, or the daily input or output token limit.
+1. Open **Settings → Usage**. **Budget Controls** shows a **Budget Exceeded** notice, and which limit
+   you reached: **Monthly Cost Cap**, **Monthly Cost Cap (administrator limit)**, **Daily Input
+   Tokens** or **Daily Output Tokens**.
 2. Daily token limits reset at midnight UTC and the monthly cap on the 1st (UTC). You can raise
    your own limits there, but not above a monthly limit your administrator set.
 3. If the administrator's limit is the one you reached, ask them to raise it
    (`aiProxy.perUserMonthlyCostCeilingUsd` in **Admin → Settings**; see
-   [Configuration](/docs/reference/configuration/)), or connect your own agent account under
-   **Settings → Agents**, which these limits don't count.
-4. The chat stays open: once the limit has reset or been raised, send a message in it to continue.
+   [Configuration](/docs/reference/configuration/)). Or run the agent on your own key or
+   subscription instead: connect it under **Settings → Agents** and switch the agent's provider
+   mode from **SAM** to your own account. These limits don't count calls on your own account.
+4. Once the limit has reset or been raised: in a chat, send a message to continue (the session stays
+   open). A task stops as failed; start it again with **Retry** in the
+   [session tool rail](/docs/guides/chat-features/#the-session-tool-rail).
 
 ## SAM paused automatic check-ins
 
