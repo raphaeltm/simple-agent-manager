@@ -507,15 +507,6 @@ describe('explicit unassigned workspace deletion after host owner deletion', () 
       const app = new Hono<{ Bindings: Env }>();
       app.route('/api/workspaces', crudRoutes);
       const background: Promise<unknown>[] = [];
-      fixtureCleanups.push(async () => {
-        release();
-        if (!stub) return;
-        await runInDurableObject(stub, async (_instance, state) => {
-          await state.storage.deleteAlarm();
-          await Promise.all(attempts);
-          await state.storage.deleteAlarm();
-        });
-      });
       const response = await app.request(
         `https://api.test.example.com/api/workspaces/${f.workspaceId}`,
         {

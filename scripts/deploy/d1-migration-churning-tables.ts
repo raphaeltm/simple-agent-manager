@@ -50,7 +50,7 @@ export function validateChurningTableSelectors(selectors: readonly string[]): st
   const unique = new Set<string>();
 
   for (const selector of normalized) {
-    if (!selector || !selector.includes('.')) {
+    if (!selector?.includes('.')) {
       throw new MigrationSafetyError(
         `Invalid D1 churning-table selector "${selector}". Expected <binding>.<table>`
       );
