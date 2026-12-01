@@ -318,6 +318,32 @@ async function requireScopedConnection(
   return row;
 }
 
+/** Reject retaining write-only authentication when its delivery origin changes. */
+function assertMcpOriginSecretsReplaced(
+  existing: schema.McpConnectionRow,
+  input: UpdateMcpConnectionInput,
+  nextAuthType: McpConnectionAuthType,
+  urlHost: string
+): void {
+  // A caller may edit a shared connection without knowing its secrets. Changing its
+  // origin must never turn that write access into delivery of stored secrets to a new host.
+  // urlHost is the normalized scheme + host + port written by validateMcpConnectionUrl.
+  if (urlHost === existing.urlHost) return;
+  if (nextAuthType === 'bearer' && input.token === undefined) {
+    throw errors.badRequest(
+      'Changing the URL scheme, host or port requires you to re-enter the bearer token or remove bearer authentication'
+    );
+  }
+  if (
+    (input.headers === undefined && (existing.encryptedHeaders || existing.headersIv)) ||
+    input.headers?.some((header) => header.value === undefined)
+  ) {
+    throw errors.badRequest(
+      'Changing the URL scheme, host or port requires you to re-enter every header value or remove the headers'
+    );
+  }
+}
+
 export async function updateMcpConnection(
   db: Db,
   input: UpdateMcpConnectionInput
@@ -343,24 +369,7 @@ export async function updateMcpConnection(
 
   if (input.url !== undefined) {
     const { url, urlHost } = validateMcpConnectionUrl(input.url, input.limits.urlMaxBytes);
-    // A caller may edit a shared connection without knowing its secrets. Changing its
-    // origin must never turn that write access into delivery of stored secrets to a new host.
-    // urlHost is the normalized scheme + host + port written by validateMcpConnectionUrl.
-    if (urlHost !== existing.urlHost) {
-      if (nextAuthType === 'bearer' && input.token === undefined) {
-        throw errors.badRequest(
-          'Changing the URL scheme, host or port requires you to re-enter the bearer token or remove bearer authentication'
-        );
-      }
-      if (
-        (input.headers === undefined && (existing.encryptedHeaders || existing.headersIv)) ||
-        input.headers?.some((header) => header.value === undefined)
-      ) {
-        throw errors.badRequest(
-          'Changing the URL scheme, host or port requires you to re-enter every header value or remove the headers'
-        );
-      }
-    }
+    assertMcpOriginSecretsReplaced(existing, input, nextAuthType, urlHost);
     const encryptedUrl = await encrypt(url, input.encryptionKey);
     updates.encryptedUrl = encryptedUrl.ciphertext;
     updates.urlIv = encryptedUrl.iv;

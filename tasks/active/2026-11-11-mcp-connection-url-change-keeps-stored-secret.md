@@ -74,3 +74,14 @@ build (19 tasks) passed. Full tests retrying at concurrency two after unrelated 
 contract flake (focused rerun 15/15 pass). Local edit screenshots reviewed on mobile/desktop;
 helper text wraps without overlap or clipping. Independent security/Cloudflare and test/completion
 reviewers passed (each independently ran route suite 37/37). UI review pending screenshot attestation.
+
+Release scope update from dispatching coordinator (2026-12-01, SAM event
+`1b877e9c-82cc-42c5-82b6-4514c91f3136`): production verification is read-only.
+Confirm deployed Worker version includes the merge commit and inspect postdeploy MCP-route
+error logs; do not authenticate to production or create production fixture rows.
+
+SonarCloud flagged cognitive complexity in the update function; extracted the identical
+origin guard into `assertMcpOriginSecretsReplaced`. Independent security review confirmed
+equivalence. Focused tests remain 96/96; bypassing the extracted helper again yields eight
+attack failures and five passing controls. Final candidate supersedes the first staging build.
+All 20 local visual scenarios plus two light-theme edit checks pass.
