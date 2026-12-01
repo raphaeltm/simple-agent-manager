@@ -6,12 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 )
@@ -242,61 +238,6 @@ func (s *Server) requireStartupPreservationJobsIdle(workspaceID string) error {
 				return errors.New("secret execution work is still active")
 			}
 		}
-	}
-	return nil
-}
-func verifyStandalonePreservationProcesses(ctx context.Context) error {
-	// The baked bootstrap execs vm-agent as PID 1; adopted detached children
-	// remain visible here even after their terminal process group exits.
-	if os.Getpid() != 1 {
-		return errors.New("startup preservation requires the isolated PID 1 runtime")
-	}
-	return verifyPreservationProcessInventory(ctx, "/proc", os.Getpid())
-}
-func verifyPreservationProcessInventory(ctx context.Context, root string, self int) error {
-	dir, err := os.Open(root)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		entries, readErr := dir.ReadDir(1)
-		for _, entry := range entries {
-			if err := verifyPreservationProcessEntry(root, entry.Name(), self); err != nil {
-				return err
-			}
-		}
-		if errors.Is(readErr, io.EOF) {
-			return nil
-		}
-		if readErr != nil {
-			return readErr
-		}
-	}
-}
-
-func verifyPreservationProcessEntry(root, name string, self int) error {
-	pid, err := strconv.Atoi(name)
-	if err != nil || pid == self {
-		return nil
-	}
-	data, err := os.ReadFile(filepath.Join(root, name, "stat"))
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	end := strings.LastIndexByte(string(data), ')')
-	if end < 0 || len(data) <= end+2 {
-		return errors.New("cannot establish workspace process state")
-	}
-	state := data[end+2]
-	if state != 'Z' && state != 'X' {
-		return fmt.Errorf("workspace process %d remains outside the drained runtime", pid)
 	}
 	return nil
 }

@@ -496,3 +496,63 @@ still served old e0c3aa4d at18:47. Both queues checked; one bounded failed-job r
 is underway, with no HealthCheck retry/waiver inference. No continuation paid fixture was created.
 Existing HealthCheck human asks remain open and no applicable3039 waiver exists. Acceptance,
 archive, merge and production verification remain pending.
+
+### Fixed-build staging follow-up — 2026-12-01 20:18 UTC
+
+Final ready-head `7fdb33b8b` passed the full CI run46721619701 and the complete local root
+suite41/41tasks (API18,960 assertions,8 skipped). Fresh external review found no issues;
+CodeRabbit's trusted request failed401 and ended the best-effort wait. Staging46721282194
+uploaded the exact Worker and container image, then failed solely the existing runner Health
+Check. Neither existing human ask has an answer or a waiver covering3039.
+
+One actual invalid-credential Instant fixture confirmed ACP `Authentication required`, both
+repository WIP and HOME marker hashes, and exactly one accepted follow-up held in `retry_wait`
+with no delivery timestamp. Its first automatic capture ran after the existing15-minute terminal
+task drain and failed before artifact preparation. Actual staging VM-error logs identify the
+immediate cause: `startup preservation requires the isolated PID 1 runtime`. The120-second
+no-progress watchdog reported that earlier error later; no callback403 or WAF failure occurred.
+The original incarnation and preservation intent remained; no successor was launched. Automatic
+release, restore and eventual delivery acceptance therefore remain unmet. Normal archive/delete
+released the exact compute before another capture attempt; all temporary metadata and the
+fixture project were removed. The deleted node tombstone retains its exact incarnation and
+runtime termination proof, independently corroborated by the inactive Cloudflare instance.
+
+A separate topology-only fixture used a supervised two-minute outer budget and completed
+normal cleanup in68 seconds. It measured the baked nonroot vm-agent under privileged PID1
+`init`, alongside kernel threads in Cloudflare's microVM process table. PID numbers other than
+Linux's init identity are observations, not implementation constants. No arguments, environment
+values or secrets were collected. The probe did not collect process flags; their meaning comes
+from the [Linux proc ABI](https://www.kernel.org/doc/html/latest/filesystems/proc.html) and
+[PF_KTHREAD definition](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux.git/+/master/include/linux/sched.h).
+No new namespace or trust boundary is needed; the image already runs as `USER node`.
+
+- [x] Independently disprove an HTTP/PTY drain deadlock through real production routing, ACP
+      auth failure, three closed terminals and one open terminal; targeted race repeat passes.
+- [x] Demonstrate native init/kernel process inventory positives fail before correction,
+      including real HTTP capture that never reaches prepare with the old inventory.
+- [x] Correct only native process recognition: actual PF_KTHREAD kernel threads; exact PID1
+      init with PPID0 and all four root UIDs, permitted only for a nonroot real/effective agent.
+      Keep every unknown live user/root/orphan writer refusal and original self-PID1 behavior.
+- [x] Re-run adversarial malformed/spoofed-init/kernel/user-worker controls and Go specialist reviews.
+- [ ] Verify the corrected build's actual startup preservation, held wake/delivery and WIP/HOME.
+- [ ] Verify the affected shared VM path on one bounded fresh VM after Instant cleanup, as
+      required by the current continuation authorization; the earlier preflight note is historical.
+- [ ] Obtain green staging or an actual human waiver covering this PR, then finish release gates.
+
+The original PR was returned to draft after the live failure. Both fixture projects and compute
+have been cleaned; hosted repository deletion is an API best-effort outcome and is not independently
+claimed. No VM has been launched. Acceptance remains unchecked and this task remains unarchived.
+
+
+### Native process correction validation — 20:24 UTC
+
+The correction scans the entire process table, accepts only the Linux PF_KTHREAD flag and
+exact privileged native init identity for an actually nonroot agent, and retains refusal of
+unknown live writers. Eighteen topology controls and eleven malformed identity controls pass.
+The real HTTP startup/terminal/capture regression now uses the native process model and reaches
+artifact preparation. A separate real production wrapper cancellation regression fails when
+only the former PID1 precondition is surgically restored. These tests were observed red before
+correction and green after it. Full server/ACP tests pass; focused race tests pass five times;
+Go vet passes. Independent adversarial security/Cloudflare and test-engineer reviews pass with
+no P1/high findings. The fixed build has not yet been deployed or accepted live. No paid fixture
+is active, and both staging lease queues are free as of20:23 UTC.
