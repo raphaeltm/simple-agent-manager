@@ -258,8 +258,9 @@ provider's limit on your subscription or key (that one pauses the work instead; 
 3. If the administrator's limit is the one you reached, ask them to raise it
    (`aiProxy.perUserMonthlyCostCeilingUsd` in **Admin → Settings**; see
    [Configuration](/docs/reference/configuration/)). Or run the agent on your own key or
-   subscription instead: connect it under **Settings → Agents** and switch the agent's provider
-   mode from **SAM** to your own account. These limits don't count calls on your own account.
+   subscription instead: connect it under **Settings → Agents** and change the agent's **Billing**
+   (in **Agent settings**) from **SAM platform** to your API key or subscription (see
+   [AI Provider Modes](/docs/guides/agents/#ai-provider-modes)). These limits don't count calls on your own account.
 4. Once the limit has reset or been raised: in a chat, send a message to continue (the session stays
    open). A task stops as failed; start it again with **Retry** in the
    [session tool rail](/docs/guides/chat-features/#the-session-tool-rail).
