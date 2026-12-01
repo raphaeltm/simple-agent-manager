@@ -14,9 +14,9 @@ Yearly/monthly non-UTC cron searches repeat the same month jump up to 1,051,200 
 
 ## Checklist
 - [x] Inspect code/callers and baseline package checks.
-- [ ] Read-only production D1 restricted non-UTC trigger audit and error search.
-- [ ] Correct date-boundary conversion and DST progress with independent work budget.
-- [ ] Exact timezone x schedule matrix, DST/fold/skipped-date controls, impossible schedule and budget tests; prove regression fails before fix.
+- [x] Read-only production D1 restricted non-UTC trigger audit and error search.
+- [x] Correct date-boundary conversion and DST progress with independent work budget.
+- [x] Exact timezone x schedule matrix, DST/fold/skipped-date controls, impossible schedule and budget tests; prove regression fails before fix.
 - [ ] Relevant lint/typecheck/test/build and specialist reviews, completion validation.
 - [ ] Staging deploy, authenticated real API save with exact next fire time and latency, delete fixture.
 - [ ] Ready PR, CI and best-effort CodeRabbit review, merge, deployed production SHA and sweep-log smoke.
@@ -24,3 +24,8 @@ Yearly/monthly non-UTC cron searches repeat the same month jump up to 1,051,200 
 
 ## Release notes
 Production deployment may have an unrelated final runner health-check failure (#3014); independently verify Upload outcome and the live version before judging deployment. Preserve that distinction in reporting.
+
+## Validation evidence (in progress)
+97/97 package tests pass in two files; lint/typecheck/build pass. Initial old-code regression run failed nine targeted cases. Final local correctness reviewer compared 210 cases with a minute-by-minute Intl oracle, zero mismatches; constitution/doc/completion review passed implementation, release gates pending. Production read-only audit: 9 non-UTC cron triggers, none with month/DOM restrictions and no corresponding errors since November 24; zero database writes. PR #3033: https://github.com/raphaeltm/simple-agent-manager/pull/3033.
+
+Parser extracted without behavior change to keep cron-utils under 500 lines (455); cron-parser is 161 lines. Package checks, file-size/context-budget checks and independent extraction delta review pass. Work-budget guard is discriminating: temporarily relaxing the cap makes its targeted regression fail; restored implementation passes. Full repository validation, staging and deployment remain pending.

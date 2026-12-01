@@ -19,5 +19,8 @@ no partial result is returned. Impossible month/day combinations (such as Februa
 including by `validateCronExpression`. February 29 remains valid but can fall outside
 the two-year search horizon.
 
+Parsing lives in `src/cron-parser.ts`; the matcher and public helpers remain in
+`src/cron-utils.ts`.
+
 This package has no environment or runtime I/O. Callers that need a different work
 budget pass options explicitly.
