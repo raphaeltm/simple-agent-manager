@@ -15,10 +15,20 @@ The project-authorization backlog task is a different lookup and stays out of sc
 - [x] Retry only session adapter reads on d1_transient using existing configurable budget.
 - [x] Cover persistent, non-transient, unauthenticated/expired, and write failures.
 - [x] Update recovery documentation and setting description.
-- [ ] Run validation and local specialist reviews.
-- [ ] Deploy and verify live staging; release lease.
-- [ ] Complete CI/CodeRabbit, merge, monitor production and private incident count.
-- [ ] Note PR on linked idea; complete only after successful production deployment.
+- [x] Run validation and local specialist reviews. Full CI46593485352 passed on runtime head eb2535db9241152b9ff454297907d2e441d2c4e0; all local specialists passed; incremental GitHub review found no issues.
+- [x] Deploy runtime to staging, verify live authentication and protected navigation, release lease.
+- [x] Complete full CI, specialist reviews and CodeRabbit request/skip.
+- [ ] Obtain green staging workflow or explicit human exception for its failed runner health check.
+- [ ] Merge, monitor production deployment and verify private incident count.
+- [x] Note PR on linked idea.
+- [ ] Complete linked idea only after successful production deployment.
 
 ## Acceptance
 Synthetic first-failure session lookup succeeds automatically through browser and protected API entry points. Persistent errors stay failures; invalid identity never retries or grants access. Writes do not retry. Live staging and basic production smoke pass.
+
+## Validation and release followthrough
+PR: https://github.com/raphaeltm/simple-agent-manager/pull/3030
+Runtime head eb2535db9241152b9ff454297907d2e441d2c4e0 passed full CI46593485352 and final incremental review. Task-completion validator: implementation PASS; release monitoring pending. This record moves administratively under the explicitly invoked /do workflow; the SAM task and linked idea remain open.
+Staging Worker version604e509e-5705-4fc8-99b8-8730d912581d runs that runtime commit at100%. Health200; real Chromium uncached session lookup200, protected agents200, dashboard/projects/settings load, anonymous agents401. Full browser smoke passed at2026-12-01T07:28:40Z. Lease release46598534387 succeeded and lease confirmed free.
+Deploy workflow46593577072 failed only its runner Health Check after successful upload. Merge remains blocked pending green workflow or explicit human exception. Separate GitHub OAuth availability behavior was investigated and confirmed pre-existing; its route and token lookup are unchanged here.
+Production deployment, post-deploy observation and linked-idea completion remain pending. Durable followthrough lives in the PR and local .do-state.md. No production diagnostics are published in this record.
