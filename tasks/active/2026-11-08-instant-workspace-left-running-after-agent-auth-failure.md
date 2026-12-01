@@ -21,8 +21,8 @@ session (`56eef3e8…`) did not leak, so the leak is intermittent. Four other In
 
 - [ ] An Instant session whose agent fails to start tears down (or sleeps) its workspace and releases the
       container instance, with a test through the real startup-failure path
-- [ ] Startup-failure Instant workspaces with exact deletion intent have a bounded stopping escape (rule 47; coordinator narrowing below)
-- [ ] Root cause explains why one of four identical failures did not leak
+- [ ] Startup-failure Instant workspaces with exact preservation intent have a bounded stopping escape (rule 47; coordinator narrowing below)
+- [x] Root cause explains the intermittent escape mechanism; historical fourth ordering remains inference
 
 ## Current-main verification (2026-12-01)
 
@@ -41,9 +41,10 @@ workspace-deletion authority that #2579 added to normal Instant archive cleanup.
 - [x] Check recent changes: #2579 fixed archive deletion; it did not wire terminal task cleanup.
 - [x] Reproduce current-main defects before production-code changes (real ACP and real SQL).
 - [x] Report startup failure as terminal even in conversation mode; retain recoverable prompt errors.
-- [x] Use canonical proof-bearing Instant workspace deletion after preservation decisions.
-- [x] Make container stopping converge without relying on a later stop notification; bound retry I/O.
-- [x] Add both ordering controls, sleep preservation, owner/incarnation guards and stopping regressions.
+- [x] Preserve initial startup failures through the existing scoped snapshot/sleep lifecycle before release.
+- [x] Make startup stopping retries bounded; actual CF release must be observed before success.
+- [x] Prove real PTY work survives startup failure, capture and wake; include callback ordering and exact identity controls.
+- [x] Complete stopping handoff/outage/quarantine and CF actual-stop fencing controls.
 - [ ] Run local quality checks and specialist reviews, request CodeRabbit with ready PR.
 - [ ] Staging invalid-credential Instant reproduction and cleanup (green workflow or parent-relayed waiver).
 - [ ] Archive this file in PR; merge only after gates; monitor production deploy.
@@ -80,35 +81,41 @@ proof gates correctly refuse this now: only canonical workspace deletion carries
 owner, generation and runtime-incarnation authority. Recent archive repair #2579 fixed archive's
 path but did not change this startup path.
 
-Initial Instant launch now explicitly sends `freshWorkspace`. Only this authority plus a never-
-prompted agent with no prior ACP context produces `agent_start_failed`. Restores, siblings, generic
-VM starts and restarts retain preservation. Canonical deletion persists an explicit exact intent
-before runtime I/O, so a failed physical destroy leaves a durable stopping retry instead of relying
-on an eventual container onStop notification. No new cron selector or retry owner was added.
+Initial Instant launch explicitly sends `freshWorkspace`, identifying the initial-start callback;
+it is not proof that the filesystem is empty. The implementation is being revised to persist an
+exact startup-failure preservation intent and use the existing snapshot/sleep owner. A complete
+filesystem checkpoint may expect a fresh harness when ACP never started. Capture and wake must
+agree on this contract, while ordinary degraded/error predicates stay strict. Canonical teardown
+retains exact lifecycle proof and durable stopping retries. No new cron selector or retry owner.
 
-## Bounded cleanup and evidence
+## Bounded cleanup and evidence (preservation candidate)
 
-The new behavior handles one workspace/container per Instant node, independent of repository file
-count. Immediate task cleanup retains its existing 5-second delay. Each deletion attempt makes
-one container destroy RPC; the NodeLifecycle alarm dispatches it in background after durable claim,
-so unreachable runtime I/O is outside the synchronous alarm. Existing defaults retry after 60s,
-then 2/4/8/16/32/60 minutes (cap60m). Retry residence24h is checked at the next due tick: quarantine
-by25h plus scheduling delay. This is a retry/hot-loop bound, NOT proof or a guarantee of paid compute
-release during a Cloudflare control-plane outage. Stored deletion diagnostics and operator quarantine
-retain the unconfirmed state. At the deployment's6-container ceiling there are6 independent node
-queues, each with1 workspace: no serial6×runtime timeout within an alarm. No widened sweep/page cap.
+The startup callback now queues the existing snapshot/sleep lifecycle. A verified complete
+filesystem checkpoint supports a fresh harness when ACP never created context. Go's real
+PTY test writes and closes a terminal during the authentication-failing handshake, captures
+WIP/HOME through production handlers, restores both files, and requires a fresh ready ACP ID.
+Full server, targeted race and vet checks pass. Ordinary missing-context snapshots stay degraded.
 
-Startup failure callback uses existing terminal activity retry settings: default5×10s attempts +
-4×1s backoff =54s maximum, retrying transport/5xx only; designed4xx ends delivery. A total callback
-outage can still require existing task reconciliation/preservation; no false termination proof.
+Real Worker tests drive signed startup and activity callbacks in both orders, actual sleep
+selection, prepare/upload/R2/complete and canonical sleep. Transient/ambiguous stop enters the
+existing NodeLifecycle queue with the same snapshot generation and claim; the ordinary sweep
+then issues no competing stop. Real alarm tests cover success and default residence quarantine.
+Exact agent/runtime/sibling and malformed intent controls fail closed. No new deletion proof
+or logical node/workspace tombstone is produced.
 
-Automated real trigger: authenticated Go `/start` returns202, an actual ACP subprocess rejects
-`session/new` with -32000 Authentication required. Conversation/task, noflag, priorprompt/ACP,
-sibling and degraded-restore controls passed; guard bypass independently reddened unsafe controls.
-Real Worker signed task/activity callback order tests drive D1, ProjectData, NodeLifecycle and
-strict container proof. A runtime-only destroy refusal leaves stopping with attempt1; at persisted
-deadline realalarm attempt2 releases container and clears intent. No terminal rows/intents seeded.
-Real-SQL cleanup regression failed against main's direct node retirement, then passed canonical deletion.
+The existing queue defaults are1-minute first retry, exponential backoff capped1hour,24-hour
+maximum residence, checked at the next due tick: quarantine within25hours plus alarm/backlog
+latency after durable handoff. Defaultbatch3 adds at most6 D1 scope reads per alarm. At the
+installation6-container ceiling there are6 independent one-workspace queues, without a
+serial6×runtime timeout in the alarm. Runtime I/O runs outside the alarm critical path.
+Pre-handoff enqueue failure budget and actual CF stop timeout/identity fencing are undergoing
+final review. Until those checks pass, the candidate is not ready for deployment.
+Quarantine bounds hot retries and retains checkpoint/ownership; it does not prove physical
+release during a Cloudflare control-plane outage.
+
+Startup failure callback uses existing terminal activity retry settings: default5×10s requests
+plus4×1s waits=54s; transport/5xx retry, designed4xx ends delivery. Total callback outage may
+require existing task reconciliation; no false release proof is recorded.
 
 Staging baseline (2026-12-01 11:24-11:29 UTC): one new Instant using a temporary profile pinned to
 synthetic invalid Codex auth reached exactly `ACP new session failed: {"code":-32000,"message":"Authentication required"}`.
@@ -119,10 +126,10 @@ The test profile/credential are retained only until fixed-build verification, th
 Initial staging inventory had0 running/stopping Instant workspaces (188deleted,2sleeping), so the
 historic unrelated stopping rows were not still present and were not modified.
 
-Local validation so far: full typecheck38tasks and build19tasks passed. Full test first attempt had
-all439web files/5602tests pass but one unrelated retired-trial asynchronous glass-module teardown
-error; rerunning suite after build completed. APIWorkers3/3 and focusedrealSQL/bootstrap15/15 passed.
-Go race/vet passed. Full lint initially3import-order errors, now corrected. Final results pending.
+Final preservation validation is in progress. Prior full root suite passed41tasks; latest
+full suite is running with new queue controls. Root lint23tasks passes. Final typecheck/build
+will follow stable CF boundary changes. Earlier direct-disposal test results below describe
+superseded candidates and do not approve current behavior.
 
 ## Coordinator scope decision and review follow-up
 
@@ -163,7 +170,6 @@ and one logger factory mock; protocol constant no longer depends on whole-module
 Targeted13files:11passed immediately, remaining2files34/34pass after fixture correction.
 Final full pnpm test/lint/typecheck/build are running or queued on the final candidate.
 
-
 ## Review follow-ups: uploads and failure notifications
 
 Codex discussions 4753715985/4753715996 identified transferred-upload loss and notification
@@ -190,3 +196,66 @@ Follow-up checks: focused API suite 35/35 passed; Workers suite 4/4 passed; API 
 narrow lint and diff whitespace checks passed. The added fourth Worker case confirms that a
 generic fatal startup after activity error retains unproven workspace data, so attachment-only
 exclusion would not by itself guarantee compute release. Retained staging avoids that path.
+
+## Terminal-work review and preservation revision (2026-12-01 12:22 UTC)
+
+Codex P1 discussion4753869526 identified a real flaw in the prior disposable candidate:
+agent-session history misses PTY/file/proxy work during a slow ACP handshake. Closed terminals
+also leave no active-PTY signal. Prior direct-disposal/latch evidence above is historical,
+not approval of the final behavior; that fast path is being removed.
+
+The smaller status-gate fix was checked first. Existing failed-task preservation and sleep
+queue/teardown exclude errored agents. Go captures WIP/HOME without ACP but marks the result
+`degraded/agent-context-skipped`; ordinary sleep execution/artifact gates require `available/none`.
+Instant fallback deliberately discards the recovery point and uses transcript only. Instant cold
+wake accepts `restored`, whereas ordinary no-ACP restore returns `degraded` after files are applied.
+Changing only idle eligibility cannot preserve and wake this workspace correctly.
+
+The revision reuses existing sleep queue/execution/required-sleep budgets with exact durable
+startup intent. Explicit fresh-harness capture/manifest mode is valid only for a complete verified
+filesystem checkpoint and a matching restore that applies files and reaches a ready fresh harness.
+Normal missing-context/degraded snapshots remain unchanged. A nullable snapshot intent field is
+authority for one exact async preservation episode, not an informational cause label. Ordinary
+new episodes/rebindings must clear it; stale identity must not grant capture or teardown.
+
+No destructive fixed-build live test ran. Both prior staging deployments reached Cloudflare but
+failed the known runner Health Check. Obsolete queued deploy46642962691 was cancelled; lease release
+46644980762 succeeded and primary staging is free as of12:20UTC. Temporary invalid profile/credential
+remain for one safe final run, then cleanup. Full prior-candidate root tests41/41tasks passed;
+final preservation implementation and real PTY capture/wake proof remain pending.
+
+## Final preservation candidate (2026-12-01 13:14 UTC)
+
+All implementation reviewers now pass. The direct disposal exception, agent-session pristine
+graph and runtime retirement/admission latches were removed. Signed initial-start failure
+identity grants only an exact filesystem-preserving sleep episode. Intent and initial scheduling
+are minted atomically; concurrent/repeated callbacks cannot reset the budget. A complete fresh
+harness checkpoint restores WIP and HOME before a ready new ACP identity permits restored.
+
+Actual startup callback -> D1/ProjectData -> real prepare/upload/R2/complete -> canonical sleep ->
+actual NodeLifecycle alarm is covered by16 Worker tests. These include either callback order,
+transient and ambiguous stop, hung enqueue, quarantine and late delivery, delegated task creator,
+canonical wake and missing R2 data with exhausted budget (checkpoint never downgraded). Exact
+ownership/reaper and SDK controls passed204 tests; post-format subset12 passed. Real SDK tests
+prove resolved SIGTERM alone is insufficient, confirm !running, fence timed-out duplicates and
+replacement launch, and prevent an admitted proxy from implicitly restarting released compute.
+SDK callback reentrancy is tested through actual installed readiness code; ordinary crash recovery
+still runs. Release-proof and implicit-start guards each demonstrated surgical RED then GREEN.
+
+A failed queue handoff uses the existing3-attempt/15-minute sleep-episode budget and background
+RPC deadline, then retains checkpoint/claim in typed quarantine and alerts Operations. The global
+sweep has batch10/wall20s; six5-second enqueue outages require at least two passes before each has
+one attempt (D1 overhead reduces throughput). With5-minute sweeps a single episode normally fails
+at0/5/10minutes; elapsed exhaustion is evaluated when next selected, with selector/backlog and
+scheduler/D1 delay added. The per-node durable queue has24-hour residence plus up to1-hour capped
+next retry: quarantine within25hours plus delivery/backlog delay after successful handoff. No
+physical-release guarantee is claimed during a Cloudflare outage. Existing checkpoints are retained.
+
+Root lint23/typecheck38/build19 tasks passed before the final SDK refinement; final rechecks and
+full repository suite are running. Four older SQL/mock fixtures were corrected without weakening
+assertions:180/180 pass. Migration safety251FK/0violations and file-size checks pass. CI repair
+PR3040 merged into main and this branch; it pins the external Compose installer fixture.
+
+Completion-validator implementation A/B/E/F PASS, D N/A, C WARN for pending fixed-build staging,
+fixture cleanup, green workflow/explicit coordinator waiver, final quality gates and production
+deploy/version/read-only audit. File stays active. No final staging container has been started.

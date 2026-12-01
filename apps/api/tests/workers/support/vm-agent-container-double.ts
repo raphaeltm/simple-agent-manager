@@ -29,6 +29,7 @@
  * the container runtime itself is replaced.
  */
 import { DurableObject } from 'cloudflare:workers';
+import { Hono } from 'hono';
 
 import { ACTIVE_WORK_KEY } from '../../../src/durable-objects/vm-agent-container-active-work';
 import {
@@ -36,7 +37,14 @@ import {
   type VmAgentContainerLifecycleInspection,
   type VmAgentContainerLifecycleStatus,
 } from '../../../src/durable-objects/vm-agent-container-lifecycle';
+import { persistRuntimeSleeping } from '../../../src/durable-objects/vm-agent-container-runtime';
+import {
+  type StartupSleepStopInput,
+  stopContainerForStartupSleep,
+} from '../../../src/durable-objects/vm-agent-container-startup-sleep';
 import type { Env } from '../../../src/env';
+import { handleAppError } from '../../../src/middleware/app-error-handler';
+import { sessionSnapshotRoutes } from '../../../src/routes/workspaces/session-snapshots';
 import {
   isSessionRecoverySourceTaskGuardValid,
   type SessionRecoverySourceTaskGuard,
@@ -56,6 +64,7 @@ export class VmAgentContainerTestDouble extends DurableObject<Env> {
 
   /** HTTP runtime boundary for delivery tests; control-plane scheduling runs unchanged. */
   async proxyHttp(request: Request): Promise<Response> {
+    if (new URL(request.url).pathname.endsWith('/hibernate')) return this.captureSnapshot(request);
     const { versionedPromptCapabilities, acceptedPromptResponse } =
       await import('../../helpers/vm-prompt-delivery-fixtures');
     if (request.method === 'GET') return Response.json(versionedPromptCapabilities('test-runtime'));
@@ -67,6 +76,177 @@ export class VmAgentContainerTestDouble extends DurableObject<Env> {
     return Response.json(
       acceptedPromptResponse(sessionId, body.deliveryId, 'test-runtime', Date.now())
     );
+  }
+
+  async captureSnapshot(request: Request): Promise<Response> {
+    const body = (await request.json()) as {
+      chatSessionId: string;
+      workspaceCallbackToken: string;
+      runtime: string;
+      agentType: string;
+      freshHarnessExpected?: boolean;
+    };
+    await this.ctx.storage.put('snapshotRequest', body);
+    if (!body.freshHarnessExpected)
+      throw new Error('Expected trusted fresh harness capture request');
+    body.workspaceCallbackToken ||=
+      (await this.ctx.storage.get<string>('snapshotCallbackToken')) ?? '';
+    const parts = new URL(request.url).pathname.split('/');
+    const workspaceId = parts[2]!;
+    const agentSessionId = parts[4]!;
+    const nodeId = await this.env.DATABASE.prepare('SELECT node_id FROM workspaces WHERE id=?')
+      .bind(workspaceId)
+      .first<string>('node_id');
+    await this.ctx.storage.put('snapshotRuntimeIdentity', { workspaceId, nodeId });
+    const app = new Hono<{ Bindings: Env }>();
+    app.onError(handleAppError);
+    app.route('/api/workspaces', sessionSnapshotRoutes);
+    const call = async (path: string, method: string, payload: unknown) => {
+      const response = await app.request(
+        `/api/workspaces/${workspaceId}/session-snapshot/${path}`,
+        {
+          method,
+          headers: {
+            Authorization: `Bearer ${body.workspaceCallbackToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+        },
+        this.env
+      );
+      if (!response.ok)
+        throw new Error(`Snapshot ${path}: ${response.status} ${await response.text()}`);
+      return response;
+    };
+    const prepared = (await (
+      await call('prepare', 'POST', {
+        chatSessionId: body.chatSessionId,
+        agentSessionId,
+        runtime: body.runtime,
+      })
+    ).json()) as { generation: string };
+    const artifacts: Record<string, { sizeBytes: number; sha256: string }> = {};
+    for (const artifact of ['home', 'wip']) {
+      const bytes = new TextEncoder().encode(
+        `saved ${artifact}: PTY edits before ACP auth failure`
+      );
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      const sha256 = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+      const response = await app.request(
+        `/api/workspaces/${workspaceId}/session-snapshot/artifacts/${artifact}?chatSessionId=${body.chatSessionId}&generation=${prepared.generation}`,
+        {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${body.workspaceCallbackToken}`,
+            'Content-Length': String(bytes.length),
+            'x-sam-content-sha256': sha256,
+          },
+          body: bytes,
+        },
+        this.env
+      );
+      if (!response.ok)
+        throw new Error(`Snapshot artifact: ${response.status} ${await response.text()}`);
+      artifacts[artifact] = { sizeBytes: bytes.length, sha256 };
+    }
+    await call('complete', 'POST', {
+      chatSessionId: body.chatSessionId,
+      agentSessionId,
+      generation: prepared.generation,
+      status: 'available',
+      degradation: 'none',
+      runtime: body.runtime,
+      baseCommit: 'a'.repeat(40),
+      manifest: {
+        version: 1,
+        chatSessionId: body.chatSessionId,
+        workspaceId,
+        agentSessionId,
+        agentType: body.agentType,
+        harnessResumeMode: 'fresh',
+        baseCommit: 'a'.repeat(40),
+        git: { branch: 'main', detached: false },
+        status: 'available',
+        degradation: 'none',
+        skipped: [],
+        artifacts,
+        createdAt: new Date().toISOString(),
+      },
+    });
+    return Response.json({ status: 'pending', accepted: true });
+  }
+
+  async __seedSnapshotCallbackToken(token: string): Promise<void> {
+    await this.ctx.storage.put('snapshotCallbackToken', token);
+  }
+
+  async __snapshotRequest(): Promise<unknown> {
+    return this.ctx.storage.get('snapshotRequest');
+  }
+
+  async sleepForUser(expected?: StartupSleepStopInput): Promise<void> {
+    const remaining = (await this.ctx.storage.get<number>('sleepFailuresRemaining')) ?? 0;
+    await this.ctx.storage.put(
+      'sleepAttempts',
+      ((await this.ctx.storage.get<number>('sleepAttempts')) ?? 0) + 1
+    );
+    if (expected) {
+      const identity = await this.ctx.storage.get<{ nodeId: string; workspaceId: string }>(
+        'snapshotRuntimeIdentity'
+      );
+      if (!identity) throw new Error('Snapshot runtime identity missing');
+      let running = (await this.ctx.storage.get<boolean>('simulatedContainerRunning')) ?? true;
+      await stopContainerForStartupSleep({
+        env: this.env,
+        storage: this.ctx.storage,
+        expected,
+        ...identity,
+        isRunning: () => running,
+        clearRecovery: async () => {
+          await this.ctx.storage.delete('runtimeRecovery');
+          await this.ctx.storage.delete('sourceTaskWakeGuard');
+        },
+        endActiveWork: async () => {
+          await this.ctx.storage.delete(ACTIVE_WORK_KEY);
+        },
+        stop: async () => {
+          if (remaining > 0 && !(await this.ctx.storage.get('sleepFailureAfterPersist'))) {
+            await this.ctx.storage.put('sleepFailuresRemaining', remaining - 1);
+            throw new Error('Test runtime temporarily refused container sleep');
+          }
+          running = false;
+          await this.ctx.storage.put('simulatedContainerRunning', false);
+        },
+      });
+      if (remaining > 0) {
+        await persistRuntimeSleeping(this.env, identity);
+        await this.ctx.storage.put('sleepFailuresRemaining', remaining - 1);
+        throw new Error('Test lost successful sleep response');
+      }
+      return;
+    }
+    if (remaining > 0) {
+      if (await this.ctx.storage.get('sleepFailureAfterPersist')) {
+        const identity = await this.ctx.storage.get<{ nodeId: string; workspaceId: string }>(
+          'snapshotRuntimeIdentity'
+        );
+        if (!identity) throw new Error('Snapshot runtime identity missing');
+        await persistRuntimeSleeping(this.env, identity);
+        await this.ctx.storage.put(LIFECYCLE_STATUS_KEY, 'sleeping');
+      }
+      await this.ctx.storage.put('sleepFailuresRemaining', remaining - 1);
+      throw new Error('Test runtime temporarily refused container sleep');
+    }
+    await this.ctx.storage.put(LIFECYCLE_STATUS_KEY, 'sleeping');
+  }
+
+  async __sleepAttempts(): Promise<number> {
+    return (await this.ctx.storage.get<number>('sleepAttempts')) ?? 0;
+  }
+
+  async __failSleepAttempts(attempts: number, afterPersist = false): Promise<void> {
+    await this.ctx.storage.put('sleepFailureAfterPersist', afterPersist);
+    await this.ctx.storage.put('sleepFailuresRemaining', attempts);
   }
 
   async __promptSubmissions(): Promise<string[]> {
@@ -111,6 +291,7 @@ export class VmAgentContainerTestDouble extends DurableObject<Env> {
    */
   async __seedLifecycle(status: VmAgentContainerLifecycleStatus): Promise<void> {
     await this.ctx.storage.put(LIFECYCLE_STATUS_KEY, status);
+    await this.ctx.storage.put('simulatedContainerRunning', status === 'running');
   }
 
   /**

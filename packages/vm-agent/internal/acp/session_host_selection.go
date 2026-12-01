@@ -115,9 +115,6 @@ type previousAgentSelection struct {
 func (h *SessionHost) beginAgentSelection(agentType string) (previousAgentSelection, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.startupRetired.Load() {
-		return previousAgentSelection{}, false
-	}
 
 	slog.Info("SessionHost: agent selection requested", "sessionID", h.config.SessionID, "agentType", agentType)
 	if h.agentType == agentType && h.process != nil && (h.status == HostReady || h.status == HostStarting) {
@@ -145,19 +142,6 @@ func (h *SessionHost) beginAgentSelection(agentType string) (previousAgentSelect
 	h.selectionInProgress = true
 	h.resetStderrBuffer()
 	return previous, true
-}
-
-// RetireFailedStartup prevents an attached viewer from restarting the host after
-// its empty workspace has been claimed for teardown. A concurrent selection wins
-// by changing status first; callers must preserve the workspace in that case.
-func (h *SessionHost) RetireFailedStartup() bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.status != HostError || h.sessionID != "" || h.selectionInProgress || h.startupRetired.Load() {
-		return false
-	}
-	h.startupRetired.Store(true)
-	return true
 }
 
 // capturePreviousAgentSelection reads the reconnect/restore identity to attempt

@@ -224,6 +224,10 @@ function createMockD1(
           if (query.includes('WITH RECURSIVE supersession_chain')) {
             return null;
           }
+          // Snapshot ownership includes nested task lookups; dispatch on the root table.
+          if (query.includes('FROM session_snapshots')) {
+            return sleepSnapshotRow;
+          }
           if (query.includes('FROM tasks')) {
             return richTaskRow(args[0] as string);
           }
@@ -249,9 +253,6 @@ function createMockD1(
           }
           if (query.includes('FROM acp_sessions')) {
             return { id: `acp-${args[0]}` };
-          }
-          if (query.includes('FROM session_snapshots')) {
-            return sleepSnapshotRow;
           }
           return null;
         }),

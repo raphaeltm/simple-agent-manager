@@ -1147,11 +1147,6 @@ func (s *Server) handleCreateAgentSession(w http.ResponseWriter, r *http.Request
 	}
 	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	s.sessionHostMu.Lock()
-	if s.startupDiscardPending[workspaceID] {
-		s.sessionHostMu.Unlock()
-		writeError(w, http.StatusConflict, "workspace startup teardown is pending")
-		return
-	}
 	if _, exists := s.agentSessions.Get(workspaceID, strings.TrimSpace(body.SessionID)); !exists && s.workspaceRestorePendingLocked(workspaceID) {
 		s.sessionHostMu.Unlock()
 		writeError(w, http.StatusConflict, "workspace snapshot restore is in progress")
@@ -1266,24 +1261,23 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 	}
 
 	var body struct {
-		ProtocolVersion  int                  `json:"protocolVersion,omitempty"`
-		DeliveryID       string               `json:"deliveryId,omitempty"`
-		MessageID        string               `json:"messageId,omitempty"`
-		AgentType        string               `json:"agentType"`
-		InitialPrompt    string               `json:"initialPrompt"`
-		McpServers       []acp.McpServerEntry `json:"mcpServers,omitempty"`
-		SettingsResolved bool                 `json:"settingsResolved,omitempty"`
-		Model            string               `json:"model,omitempty"`
-		PermissionMode   string               `json:"permissionMode,omitempty"`
-		Effort           string               `json:"effort,omitempty"`
-		OpencodeProvider string               `json:"opencodeProvider,omitempty"`
-		OpencodeBaseURL  string               `json:"opencodeBaseUrl,omitempty"`
-		ProjectID        string               `json:"projectId,omitempty"`
-		TaskID           string               `json:"taskId,omitempty"`
-		TaskMode         string               `json:"taskMode,omitempty"`
-		// Only the control plane's initial Instant launch may authorize dropping an unstarted workspace.
-		FreshWorkspace  bool                            `json:"freshWorkspace,omitempty"`
-		AcpInteractions acp.AcpInteractionRuntimeConfig `json:"acpInteractions,omitempty"`
+		ProtocolVersion  int                             `json:"protocolVersion,omitempty"`
+		DeliveryID       string                          `json:"deliveryId,omitempty"`
+		MessageID        string                          `json:"messageId,omitempty"`
+		AgentType        string                          `json:"agentType"`
+		InitialPrompt    string                          `json:"initialPrompt"`
+		McpServers       []acp.McpServerEntry            `json:"mcpServers,omitempty"`
+		SettingsResolved bool                            `json:"settingsResolved,omitempty"`
+		Model            string                          `json:"model,omitempty"`
+		PermissionMode   string                          `json:"permissionMode,omitempty"`
+		Effort           string                          `json:"effort,omitempty"`
+		OpencodeProvider string                          `json:"opencodeProvider,omitempty"`
+		OpencodeBaseURL  string                          `json:"opencodeBaseUrl,omitempty"`
+		ProjectID        string                          `json:"projectId,omitempty"`
+		TaskID           string                          `json:"taskId,omitempty"`
+		TaskMode         string                          `json:"taskMode,omitempty"`
+		FreshWorkspace   bool                            `json:"freshWorkspace,omitempty"`
+		AcpInteractions  acp.AcpInteractionRuntimeConfig `json:"acpInteractions,omitempty"`
 		// InjectedInstructions is SAM-managed system-injected prompt text (e.g. the
 		// get_instructions reminder). Delivered to the agent as model input but
 		// mirrored as a separate origin="system" user message the UI collapses.
@@ -1350,11 +1344,6 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 	// Always store profile overrides so getOrCreateSessionHost can apply them.
 	// Even empty overrides are stored to distinguish "no profile" from "not set".
 	s.sessionHostMu.Lock()
-	if s.startupDiscardPending[workspaceID] {
-		s.sessionHostMu.Unlock()
-		writeError(w, http.StatusConflict, "workspace startup teardown is pending")
-		return
-	}
 	if s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID) {
 		s.sessionHostMu.Unlock()
 		writeError(w, http.StatusConflict, "workspace session bootstrap is in progress")
@@ -1507,7 +1496,6 @@ func (s *Server) startAgentWithPrompt(host *acp.SessionHost, workspaceID, sessio
 
 func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, workspaceID, sessionID, agentType, initialPrompt, injectedInstructions, messageID string, observer acp.PromptTerminalObserver, fingerprints ...string) {
 	ctx := context.Background()
-	// Capture start authority before SelectAgent performs asynchronous I/O.
 	s.sessionHostMu.Lock()
 	freshWorkspace := s.sessionTaskCtx[workspaceID+":"+sessionID].FreshWorkspace
 	s.sessionHostMu.Unlock()
@@ -1541,26 +1529,12 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, workspaceID
 			// can transition the task to failed.
 			promptErr := fmt.Errorf("%s: agent status is %s", errMsg, host.Status())
 			if cb := host.OnPromptCompleteCallback(); cb != nil {
-				// A fresh rejected handshake has no work to preserve. A restart
-				// of an existing session must keep the normal preservation path.
+				// Initial startup failure must reach bounded snapshot/sleep even in conversation mode.
+				// Agent history says nothing about filesystem work from terminals or other tools.
 				stopReason := fatalErrorStopReason
-				s.sessionHostMu.Lock()
-				key := workspaceID + ":" + sessionID
-				start := s.sessionTaskCtx[key]
-				// One-shot authority. A sibling admitted during SelectAgent makes
-				// the whole workspace ineligible, even if that sibling has stopped.
-				s.sessionTaskCtx[key] = taskCallbackContext{ProjectID: start.ProjectID, TaskID: start.TaskID, WorkspaceID: start.WorkspaceID, TaskMode: start.TaskMode}
-				if freshWorkspace && start.FreshWorkspace && currentStatus == acp.HostIdle &&
-					!s.startupDiscardPending[workspaceID] && s.agentSessions.IsSolePristineSession(workspaceID, sessionID) && host.RetireFailedStartup() {
-					if s.startupDiscardPending == nil {
-						s.startupDiscardPending = make(map[string]bool)
-					}
-					// Session creation/start hold this same mutex, closing the
-					// observation-to-callback window without holding a lock over I/O.
-					s.startupDiscardPending[workspaceID] = true
+				if freshWorkspace {
 					stopReason = agentStartupFailedStopReason
 				}
-				s.sessionHostMu.Unlock()
 				cb(stopReason, promptErr)
 			}
 			if observer != nil {

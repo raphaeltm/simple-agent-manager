@@ -148,20 +148,27 @@ what each one means for your work and what to do next.
 Launching an Instant session takes several steps. SAM does the bookkeeping up front — the node, workspace, and chat session records, and your first message — then **accepts** the request and finishes the slow parts in the background: starting the container, cloning the repository, starting the agent, and delivering your prompt, so closing the tab or losing your connection partway through no longer strands the chat in a queued state. Come back to the session list and the session will either be running or have a visible failure — not stuck.
 
 If the agent rejects its first start in a new Instant workspace—for example, because its
-credential has expired—SAM fails the task and releases that container. A failed restart or
-snapshot restore still follows the work-preservation path described in
+credential has expired—SAM fails the task and schedules the workspace for snapshot and sleep.
+This preserves files you may have changed through a terminal while the agent was starting.
+After verifying the saved workspace, SAM releases the container. When you fix the credential
+and wake the saved chat, SAM restores its files and starts a fresh agent. If capture cannot
+complete, the normal bounded fallback can keep the transcript and available backups while
+unsaved files may be lost. See
 [Session Troubleshooting](/docs/guides/session-troubleshooting/#when-a-task-fails).
 
 Initial Instant uploads keep their staged source until the installation’s temporary-upload
-retention expires (one day by default, configurable with `tempUploadTtlDays`). This protects
-the upload when startup cleanup releases the container. **Retry** does not automatically
+retention expires (one day by default, configurable with `tempUploadTtlDays`). This also keeps
+the upload source available while startup preservation runs. **Retry** does not automatically
 restore these uploads; attach them again when starting a new task.
 
-Container deletion is recorded before the runtime request. If that request fails, the
-workspace can show **Stopping** while durable cleanup retries: one minute initially, then
+If container sleep cannot be confirmed after the checkpoint, the workspace can show
+**Stopping** while durable cleanup retries: one minute initially, then
 exponential backoff capped at one hour. After 24 hours, the next due retry quarantines the
 attempt for operator attention (within 25 hours, plus scheduling delay). Quarantine bounds
 retries; it does not confirm that an unavailable container service released compute.
+If SAM cannot hand the stop to durable cleanup, it uses the existing sleep-episode budget
+(three failed attempts or 15 minutes by default), then retains the checkpoint for operator
+attention. The five-minute sweep can add one further interval before it records that outcome.
 
 ## Limits worth knowing
 

@@ -75,6 +75,8 @@ export interface SessionSnapshotManifest {
   agentSessionId?: string;
   acpSessionId?: string;
   agentType?: string;
+  /** Files are complete; the initial harness never started, so wake creates one. */
+  harnessResumeMode?: 'fresh';
   baseCommit?: string;
   git?: {
     branch?: string;
@@ -125,6 +127,7 @@ export interface PrepareSessionSnapshotInput {
 }
 
 export interface CompleteSessionSnapshotInput {
+  expectedStartupFailureIntentJson?: string | null;
   workspaceId: string;
   chatSessionId: string;
   agentSessionId: string | null;

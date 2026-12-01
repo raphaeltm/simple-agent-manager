@@ -60,6 +60,9 @@ export async function cancelScheduledSessionSleep(
       sleepEpisodeFailures: preserve
         ? sql`CASE WHEN ${completing} THEN ${snapshots.sleepEpisodeFailures} ELSE 0 END`
         : 0,
+      startupFailureIntentJson: preserve
+        ? sql`CASE WHEN ${completing} THEN ${snapshots.startupFailureIntentJson} ELSE NULL END`
+        : null,
       sleepFallbackJson: preserve ? sql`${snapshots.sleepFallbackJson}` : null,
       sleepError: null,
       sleepClaimId: null,

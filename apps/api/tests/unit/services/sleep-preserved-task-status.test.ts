@@ -9,6 +9,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
 import {
+  restorableOrInFlightSleepSnapshotPredicateSql,
+  sleepLifecyclePredicateBindings,
+} from '../../../src/services/session-snapshot-sleep-predicate';
+import {
   exhaustedSessionSleepSql,
   isSessionSleepExhausted,
   type SessionSleepAttemptState,
@@ -222,6 +226,7 @@ describe('sleep-preserved task status authority', () => {
       node?: { role: string; runtime: string } | null;
       agentStatus?: string | null;
       snapshot?: Partial<SessionSleepAttemptState> | null;
+      startupIntent?: string;
       captureClaim?: {
         at: string;
         workspace?: string;
@@ -268,6 +273,18 @@ describe('sleep-preserved task status authority', () => {
           .run(fixture.agentStatus ?? 'running', NOW);
       }
       if (fixture.snapshot) seedSnapshot(fixture.snapshot);
+      if (fixture.startupIntent !== undefined) {
+        sqlite.exec(
+          "UPDATE nodes SET runtime_incarnation_id='incarnation'; UPDATE tasks SET chat_session_id='chat-1'; UPDATE agent_sessions SET user_id='user-1'"
+        );
+        sqlite
+          .prepare(
+            `UPDATE session_snapshots SET workspace_id='ws-1', node_id='node-1',
+          project_id='project-1', user_id='user-1', agent_session_id='agent-1', runtime='cf-container',
+          startup_failure_intent_json=?`
+          )
+          .run(fixture.startupIntent);
+      }
       if (fixture.captureClaim) {
         const claim = fixture.captureClaim;
         sqlite
@@ -291,6 +308,120 @@ describe('sleep-preserved task status authority', () => {
         .get(new Date(Date.parse(NOW) - 30 * 60 * 1000).toISOString()) as { owned: number };
       return row.owned === 1;
     }
+
+    const startupIntent = {
+      version: 1,
+      taskId: 'task-1',
+      workspaceId: 'ws-1',
+      nodeId: 'node-1',
+      userId: 'user-1',
+      projectId: 'project-1',
+      chatSessionId: 'chat-1',
+      agentSessionId: 'agent-1',
+      nodeRuntimeIncarnationId: 'incarnation',
+      workspaceGeneration: '',
+    };
+    it.each(['scheduled', 'failed'])(
+      'leaves exact startup preservation in %s to sleep despite an error agent',
+      (sleepStatus) => {
+        expect(
+          owned({
+            node: { role: 'workspace', runtime: 'cf-container' },
+            agentStatus: 'error',
+            snapshot: { sleepStatus, sleepAfter: NOW },
+            startupIntent: JSON.stringify(startupIntent),
+          })
+        ).toBe(true);
+      }
+    );
+    it.each(['handoff_pending', 'node_lifecycle', 'handoff_quarantined'])(
+      'retains exact %s ownership beyond the ordinary age ceiling with no cron due time',
+      (owner) => {
+        expect(
+          owned({
+            node: { role: 'workspace', runtime: 'cf-container' },
+            agentStatus: 'sleeping',
+            snapshot: { sleepStatus: 'stopping' },
+            captureClaim: { at: '2026-09-24T00:00:00.000Z' },
+            startupIntent: JSON.stringify({
+              ...startupIntent,
+              sleepRetry: {
+                owner,
+                sleepClaimId: 'claim-1',
+                snapshotGeneration: null,
+              },
+            }),
+          })
+        ).toBe(true);
+        const predicate = restorableOrInFlightSleepSnapshotPredicateSql('s');
+        const query = sqlite.prepare(`SELECT ${predicate} AS owned FROM session_snapshots s`);
+        expect(query.get(...sleepLifecyclePredicateBindings({} as never, new Date(NOW)))).toEqual({
+          owned: 1,
+        });
+        sqlite.exec("UPDATE nodes SET runtime_incarnation_id='replacement'");
+        expect(query.get(...sleepLifecyclePredicateBindings({} as never, new Date(NOW)))).toEqual({
+          owned: 0,
+        });
+      }
+    );
+    it('does not trust half-written queued ownership missing its generation field', () => {
+      expect(
+        owned({
+          node: { role: 'workspace', runtime: 'cf-container' },
+          agentStatus: 'error',
+          snapshot: { sleepStatus: 'stopping' },
+          captureClaim: { at: '2026-09-24T00:00:00.000Z' },
+          startupIntent: JSON.stringify({
+            ...startupIntent,
+            sleepRetry: {
+              owner: 'node_lifecycle',
+              sleepClaimId: 'claim-1',
+            },
+          }),
+        })
+      ).toBe(false);
+    });
+    it('does not trust queued ownership with a mismatched sleep claim', () => {
+      expect(
+        owned({
+          node: { role: 'workspace', runtime: 'cf-container' },
+          agentStatus: 'error',
+          snapshot: { sleepStatus: 'stopping' },
+          captureClaim: { at: '2026-09-24T00:00:00.000Z' },
+          startupIntent: JSON.stringify({
+            ...startupIntent,
+            sleepRetry: {
+              owner: 'node_lifecycle',
+              sleepClaimId: 'another-claim',
+              snapshotGeneration: null,
+            },
+          }),
+        })
+      ).toBe(false);
+    });
+    it.each(Object.keys(startupIntent))(
+      'refuses startup preservation whose %s no longer matches',
+      (key) => {
+        expect(
+          owned({
+            node: { role: 'workspace', runtime: 'cf-container' },
+            agentStatus: 'error',
+            snapshot: { sleepStatus: 'scheduled', sleepAfter: NOW },
+            startupIntent: JSON.stringify({ ...startupIntent, [key]: 'different' }),
+          })
+        ).toBe(false);
+      }
+    );
+    it('does not let malformed JSON manufacture startup ownership', () => {
+      expect(
+        owned({
+          node: { role: 'workspace', runtime: 'cf-container' },
+          agentStatus: 'error',
+          snapshot: { sleepStatus: 'scheduled', sleepAfter: NOW },
+          startupIntent: '{broken',
+        })
+      ).toBe(false);
+    });
 
     it.each<[string, Fixture]>([
       ['a claimable running VM', {}],

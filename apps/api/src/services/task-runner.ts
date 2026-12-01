@@ -25,12 +25,10 @@ import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
-import { AGENT_START_FAILED } from './agent-startup-failure';
 import { stopWorkspaceOnNode } from './node-agent';
 import { handOffEmptyWorkspaceNode } from './node-warm-handoff';
 import { stopNodeResources } from './nodes';
 import { sleptFallbackRecord } from './session-sleep-episode';
-import { cleanupWorkspaceForDeletion } from './workspace-cleanup';
 import { finalizeWorkspaceLifecycleClosure } from './workspace-lifecycle-finalizer';
 
 function getCleanupDelayMs(env: Env): number {
@@ -54,7 +52,7 @@ export async function cleanupTaskRun(
   env: Env,
   warmTimeoutOverrideMs?: number | null,
   requiredUserId?: string,
-  options: { requireStopAcknowledgement?: boolean; freshInstantStartupFailure?: boolean } = {}
+  options: { requireStopAcknowledgement?: boolean } = {}
 ): Promise<void> {
   const db = drizzle(env.DATABASE, { schema });
   const cleanupDelay = getCleanupDelayMs(env);
@@ -180,25 +178,7 @@ export async function cleanupTaskRun(
       });
       return;
     }
-    if (options.freshInstantStartupFailure !== true || task.errorMessage !== AGENT_START_FAILED) {
-      await stopNodeResources(workspace.nodeId, cleanupUserId, env);
-      return;
-    }
-    // A container IS the workspace. The canonical deletion operation supplies
-    // exact workspace/incarnation authority to strict node teardown; retiring
-    // the node directly is correctly refused while it still owns these bytes.
-    const outcome = await cleanupWorkspaceForDeletion({
-      db,
-      env,
-      workspace,
-      userId: cleanupUserId,
-      deleteConfirmedRow: false,
-      mode: 'explicit',
-      logContext: { closePath: 'terminal_task_cleanup', taskId },
-    });
-    if (outcome.status !== 'confirmed') {
-      throw new Error('Instant task cleanup pending; durable workspace deletion retained');
-    }
+    await stopNodeResources(workspace.nodeId, cleanupUserId, env);
     log.info('task_run.cleanup.cf_container_destroyed', {
       taskId,
       workspaceId: workspace.id,

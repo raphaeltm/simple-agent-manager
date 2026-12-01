@@ -52,6 +52,8 @@ export async function scheduleSessionSnapshotSleep(
      * generation must not, or a capture could reset the budget it is bounded by.
      */
     startNewEpisode?: boolean;
+    /** Signed startup callback retains its exact durable filesystem-preservation grant. */
+    preserveStartupFailureIntent?: boolean;
     runtime?: string;
     expectedWorkspaceId?: string;
     expectedNodeId?: string;
@@ -85,7 +87,12 @@ export async function scheduleSessionSnapshotSleep(
       END`,
       ...(resetAttempts ? { sleepAttempts: 0 } : {}),
       ...(options.startNewEpisode
-        ? { sleepEpisodeStartedAt: null, sleepEpisodeFailures: 0, sleepFallbackJson: null }
+        ? {
+            sleepEpisodeStartedAt: null,
+            sleepEpisodeFailures: 0,
+            sleepFallbackJson: null,
+            ...(!options.preserveStartupFailureIntent ? { startupFailureIntentJson: null } : {}),
+          }
         : {}),
       sleepError: null,
       sleepClaimId: null,

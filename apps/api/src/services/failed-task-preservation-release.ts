@@ -131,6 +131,15 @@ export async function releaseExhaustedFailedTaskPreservation(
   env: Env,
   input: { chatSessionId: string }
 ): Promise<boolean> {
+  // Startup preservation has its own exact agent/incarnation grant and guarded
+  // bounded sleep fallback. The legacy resumable-agent reaper must not reinterpret
+  // its expected error status as authority to retire a successor runtime.
+  const startupIntent = await drizzle(env.DATABASE, { schema })
+    .select({ intent: schema.sessionSnapshots.startupFailureIntentJson })
+    .from(schema.sessionSnapshots)
+    .where(eq(schema.sessionSnapshots.chatSessionId, input.chatSessionId))
+    .get();
+  if (startupIntent?.intent) return false;
   const owner = failedTaskOwner(await loadPreservationSnapshotOwner(env, input.chatSessionId));
   if (!owner) return false;
   if (!isSessionSleepExhausted(owner, sessionSleepMaxAttempts(env))) return false;
@@ -233,6 +242,15 @@ export async function releaseStalledFailedTaskPreservation(
   input: { chatSessionId: string; workspaceId: string },
   now = new Date()
 ): Promise<boolean> {
+  // Startup preservation has its own exact agent/incarnation grant and guarded
+  // bounded sleep fallback. The legacy resumable-agent reaper must not reinterpret
+  // its expected error status as authority to retire a successor runtime.
+  const startupIntent = await drizzle(env.DATABASE, { schema })
+    .select({ intent: schema.sessionSnapshots.startupFailureIntentJson })
+    .from(schema.sessionSnapshots)
+    .where(eq(schema.sessionSnapshots.chatSessionId, input.chatSessionId))
+    .get();
+  if (startupIntent?.intent) return false;
   const owner = failedTaskOwner(await loadPreservationSnapshotOwner(env, input.chatSessionId));
   if (!owner || owner.sleepingAt) return false;
   const gap = await failedTaskRuntimeGap(env, owner.projectId, input.workspaceId);

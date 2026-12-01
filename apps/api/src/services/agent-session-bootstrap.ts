@@ -58,7 +58,7 @@ export interface SamAwareAgentStartInput {
   restoreSnapshotChatSessionId?: string | null;
   promptKind: McpInstructionContextType;
   taskContext?: {
-    /** True only for the initial launch into an empty Instant workspace; never a restore. */
+    /** True only for the initial launch into a new Instant workspace; never a restore. */
     freshWorkspace?: boolean;
     taskId: string;
     taskMode: McpTaskMode;

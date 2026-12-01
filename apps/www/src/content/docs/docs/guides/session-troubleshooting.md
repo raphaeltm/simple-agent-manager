@@ -627,10 +627,12 @@ If a reason isn't in this list, or a fixable one keeps coming back after you fix
 
 ## When a task fails
 
-If an agent cannot start in a newly created Instant workspace, SAM releases that container
-because no agent work has run yet. Fix the profile's credential before starting again. This
-exception does not apply to a failed restart or snapshot restore: those still try to preserve
-work as described below. A temporary teardown failure can show **Stopping** while
+If an agent cannot start in a newly created Instant workspace, SAM schedules snapshot and
+sleep before releasing its container. Terminal edits can exist even though the agent never
+started, so SAM tries to preserve the filesystem too. With a verified saved workspace,
+fix the profile's credential and reply to the sleeping chat to restore its files with a fresh
+agent. If capture fails, the normal bounded fallback described below applies. A temporary teardown
+failure can show **Stopping** while
 [durable cleanup retries](/docs/guides/instant-sessions/#starting-a-chat-is-durable).
 
 A task can fail for reasons that have nothing to do with its work: nobody answered a question the

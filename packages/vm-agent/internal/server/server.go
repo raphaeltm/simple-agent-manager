@@ -60,12 +60,12 @@ type taskCallbackContext struct {
 	TaskID         string
 	WorkspaceID    string
 	TaskMode       string
-	FreshWorkspace bool // Initial Instant launch only; absent/false preserves existing workspace work.
+	FreshWorkspace bool // Initial launch failure classification only; never authorizes discarding workspace data.
 }
 
 const fatalErrorStopReason = acp.FatalErrorStopReason
 
-// Protocol code consumed by API task cleanup; no prompt or ACP session ever started.
+// Protocol code consumed by API startup-failure preservation; never deletion authority.
 const agentStartupFailedStopReason = "agent_start_failed"
 
 var safePromptTimeoutMessage = regexp.MustCompile(`^Prompt timed out after [0-9hms.µ]+$`)
@@ -107,7 +107,6 @@ type Server struct {
 	sessionMcpServers      map[string][]acp.McpServerEntry   // hostKey → MCP servers for ACP injection
 	sessionProfileOvr      map[string]profileOverrides       // hostKey → model/permissionMode/effort overrides from agent profiles
 	sessionTaskCtx         map[string]taskCallbackContext    // hostKey → task callback ownership context
-	startupDiscardPending  map[string]bool                   // guarded by sessionHostMu; blocks new work until this Instant runtime is removed
 	store                  *persistence.Store
 	executionRuntimeID     string
 	errorReporter          *errorreport.Reporter
@@ -1437,6 +1436,28 @@ func (a *messageReporterAdapter) Enqueue(entry acp.MessageReportEntry) error {
 	})
 }
 
+// makeTaskCompletionCallbackForSession binds initial startup failures to their
+// actual agent session while keeping ordinary prompt completion behavior shared.
+func (s *Server) makeTaskCompletionCallbackForSession(
+	agentSessionID, controlPlaneURL, projectID, taskID, workspaceID, taskMode string,
+	completion ...acp.PromptCompletionContext,
+) func(stopReason string, promptErr error) {
+	ordinary := s.makeTaskCompletionCallback(controlPlaneURL, projectID, taskID, workspaceID, taskMode, completion...)
+	callbackURL := fmt.Sprintf("%s/api/projects/%s/tasks/%s/status/callback",
+		strings.TrimRight(controlPlaneURL, "/"), projectID, taskID)
+	return func(stopReason string, promptErr error) {
+		if stopReason != agentStartupFailedStopReason {
+			ordinary(stopReason, promptErr)
+			return
+		}
+		s.postTaskCallback(callbackURL, taskID, s.callbackTokenForWorkspace(workspaceID), map[string]interface{}{
+			"toStatus": "failed", "reason": "Agent failed to start",
+			"errorMessage":          agentStartupFailedStopReason,
+			"startupAgentSessionId": agentSessionID,
+		})
+	}
+}
+
 // makeTaskCompletionCallback reports prompt outcomes without changing or publishing
 // repository state. Commits, pushes and review requests are agent-directed.
 // Successful turns leave the task running for follow-up messages.
@@ -1491,14 +1512,6 @@ func (s *Server) makeTaskCompletionCallback(
 				body["providerLimitResetsAt"] = *limit.ResetsAt
 			}
 			s.postTaskCallback(callbackURL, taskID, s.callbackTokenForWorkspace(workspaceID), body)
-			return
-		}
-
-		if stopReason == agentStartupFailedStopReason {
-			s.postTaskCallback(callbackURL, taskID, s.callbackTokenForWorkspace(workspaceID), map[string]interface{}{
-				"toStatus": "failed", "reason": "Agent failed to start",
-				"errorMessage": agentStartupFailedStopReason,
-			})
 			return
 		}
 

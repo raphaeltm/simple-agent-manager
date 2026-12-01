@@ -11,6 +11,7 @@ import {
   surfaceFailedTaskWorkLoss,
   withholdsFailedTaskTeardown,
 } from './failed-task-preservation';
+import { queueInstantStartupFailureSleep } from './instant-startup-preservation';
 import * as projectDataService from './project-data';
 import { queueWorkspaceSessionSleep } from './session-sleep';
 import { retireTaskCancellationPrompts } from './task-cancellation-prompts';
@@ -29,8 +30,9 @@ export interface TerminalTaskCleanupOptions {
   logContext?: Record<string, unknown>;
   /** Archive/delete intent: discard the seven-day restore state. */
   destructiveSessionEnd?: boolean;
-  /** Trusted runtime callback only; persisted/user-supplied error text is never deletion authority. */
+  /** Trusted runtime callback only; persisted/user-supplied error text cannot grant fresh-harness preservation. */
   freshInstantStartupFailure?: boolean;
+  startupAgentSessionId?: string;
   /** Callback paths revalidate the exact workspace immediately before each side effect. */
   beforeSideEffect?: () => Promise<unknown>;
 }
@@ -159,22 +161,25 @@ export async function cleanupTerminalTaskResources(
     return;
   }
 
-  // The runtime marker is issued only for the initial launch into an empty
-  // Instant workspace (see instant-session.ts / vm-agent workspaces.go). Never
-  // extend this exception to VM workspaces or ordinary agent/restart failures.
-  const startupNode =
+  // Only the signed runtime callback can grant an exact startup preservation
+  // episode. The error text supplied through the owner API grants no authority.
+  if (
+    options.status === 'failed' &&
+    !options.destructiveSessionEnd &&
     options.freshInstantStartupFailure === true &&
     task.errorMessage === AGENT_START_FAILED &&
-    workspace?.nodeId
-      ? await db
-          .select({ runtime: schema.nodes.runtime })
-          .from(schema.nodes)
-          .where(eq(schema.nodes.id, workspace.nodeId))
-          .limit(1)
-      : [];
-  const freshInstantStartFailed = startupNode[0]?.runtime === 'cf-container';
+    workspace
+  ) {
+    if (options.requireStopAcknowledgement)
+      throw new Error('Queued sleep cannot acknowledge a SAM stop');
+    if (options.requiredUserId && options.requiredUserId !== workspace.userId)
+      throw errors.forbidden('Startup preservation workspace owner mismatch');
+    await options.beforeSideEffect?.();
+    if (await queueInstantStartupFailureSleep(env, task, workspace, options.startupAgentSessionId))
+      return;
+  }
 
-  if (options.status === 'failed' && !options.destructiveSessionEnd && !freshInstantStartFailed) {
+  if (options.status === 'failed' && !options.destructiveSessionEnd) {
     if (options.requireStopAcknowledgement) {
       throw new Error('Work preservation cannot acknowledge a SAM stop');
     }
@@ -264,11 +269,6 @@ export async function cleanupTerminalTaskResources(
   if (options.requireStopAcknowledgement) {
     await cleanupTaskRun(taskId, env, undefined, options.requiredUserId, {
       requireStopAcknowledgement: true,
-      ...(options.freshInstantStartupFailure === true ? { freshInstantStartupFailure: true } : {}),
-    });
-  } else if (options.freshInstantStartupFailure === true) {
-    await cleanupTaskRun(taskId, env, undefined, options.requiredUserId, {
-      freshInstantStartupFailure: true,
     });
   } else {
     await cleanupTaskRun(taskId, env, undefined, options.requiredUserId);

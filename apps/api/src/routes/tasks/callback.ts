@@ -306,7 +306,7 @@ taskCallbackRoute.post(
       await cleanupTerminalTaskResourcesOrThrow(c.env, taskId, {
         status: callbackTerminalStatus,
         ...(body.toStatus === 'failed' && body.errorMessage === AGENT_START_FAILED
-          ? { freshInstantStartupFailure: true }
+          ? { freshInstantStartupFailure: true, startupAgentSessionId: body.startupAgentSessionId }
           : {}),
         errorMessage: task.errorMessage,
         projectId,
@@ -504,7 +504,7 @@ taskCallbackRoute.post(
       await cleanupTerminalTaskResourcesOrThrow(c.env, taskId, {
         status: body.toStatus,
         ...(body.toStatus === 'failed' && body.errorMessage === AGENT_START_FAILED
-          ? { freshInstantStartupFailure: true }
+          ? { freshInstantStartupFailure: true, startupAgentSessionId: body.startupAgentSessionId }
           : {}),
         errorMessage: updatedTask.errorMessage,
         projectId,

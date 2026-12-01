@@ -82,16 +82,9 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		requestedSessionID = "session-" + randomEventID()
 	}
 
-	s.sessionHostMu.Lock()
-	if s.startupDiscardPending[workspaceID] {
-		s.sessionHostMu.Unlock()
-		writeSessionError(w, http.StatusConflict, "workspace_stopping", "workspace startup teardown is pending")
-		return
-	}
 	session, exists := s.agentSessions.Get(workspaceID, requestedSessionID)
 	if !exists {
 		created, _, err := s.agentSessions.Create(workspaceID, requestedSessionID, "", idempotencyKey)
-		s.sessionHostMu.Unlock()
 		if err != nil {
 			writeSessionError(w, http.StatusConflict, "session_create_failed", err.Error())
 			return
@@ -125,8 +118,6 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 				"sessionId": requestedSessionID,
 			})
 		}
-	} else {
-		s.sessionHostMu.Unlock()
 	}
 
 	// Auto-resume suspended sessions on WebSocket attach. This handles the case
@@ -237,7 +228,7 @@ func (s *Server) getOrCreateSessionHost(hostKey, workspaceID, sessionID string, 
 func (s *Server) getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionID string, session agentsessions.Session, runtime *WorkspaceRuntime, requestedWorktree string, restoreOwner bool) *acp.SessionHost {
 	// Fast path: check if host already exists.
 	s.sessionHostMu.Lock()
-	if s.startupDiscardPending[workspaceID] || s.isEvictionFinalizing(workspaceID) || (!restoreOwner && (s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID))) {
+	if s.isEvictionFinalizing(workspaceID) || (!restoreOwner && (s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID))) {
 		s.sessionHostMu.Unlock()
 		return nil
 	}
@@ -261,7 +252,7 @@ func (s *Server) getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionI
 
 	s.sessionHostMu.Lock()
 	defer s.sessionHostMu.Unlock()
-	if s.startupDiscardPending[workspaceID] || s.isEvictionFinalizing(workspaceID) || (!restoreOwner && (s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID))) {
+	if s.isEvictionFinalizing(workspaceID) || (!restoreOwner && (s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID))) {
 		return nil
 	}
 
@@ -360,9 +351,9 @@ func (s *Server) getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionI
 	}
 	cfg.SAMEnvFallback = s.sessionSAMEnvFallback(workspaceID, runtime, sessionTask, session.RoutedChatSessionID())
 	if hasTaskCtx && s.config != nil && taskCtx.ProjectID != "" && taskCtx.TaskID != "" && taskCtx.WorkspaceID != "" {
-		cfg.OnPromptComplete = s.makeTaskCompletionCallback(s.config.ControlPlaneURL, taskCtx.ProjectID, taskCtx.TaskID, taskCtx.WorkspaceID, taskCtx.TaskMode)
+		cfg.OnPromptComplete = s.makeTaskCompletionCallbackForSession(sessionID, s.config.ControlPlaneURL, taskCtx.ProjectID, taskCtx.TaskID, taskCtx.WorkspaceID, taskCtx.TaskMode)
 		cfg.OnPromptCompleteWithContext = func(reason string, err error, completion acp.PromptCompletionContext) {
-			s.makeTaskCompletionCallback(
+			s.makeTaskCompletionCallbackForSession(sessionID,
 				s.config.ControlPlaneURL,
 				taskCtx.ProjectID,
 				taskCtx.TaskID,

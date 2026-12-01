@@ -3,15 +3,19 @@
  * session/new; this suite consumes its pinned wire outcome without pre-writing
  * a failed task, stopped chat, error agent or deletion proof.
  */
+import { sessionSleepRuntimeIsCurrent } from '@simple-agent-manager/project-data/internal/do/session-sleep-runtime-guard';
+import { DEFAULT_WORKSPACE_DELETION_MAX_RESIDENCE_MS } from '@simple-agent-manager/shared';
 import {
   createExecutionContext,
   env,
   runInDurableObject,
   waitOnExecutionContext,
 } from 'cloudflare:test';
+import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import * as schema from '../../src/db/schema';
 import type { NodeLifecycle } from '../../src/durable-objects/node-lifecycle';
 import type { PendingWorkspaceDeletion } from '../../src/durable-objects/node-lifecycle-workspace-deletion-support';
 import type { NotificationService } from '../../src/durable-objects/notification';
@@ -19,9 +23,16 @@ import type { Env } from '../../src/env';
 import { handleAppError } from '../../src/middleware/app-error-handler';
 import { agentActivityCallbackRoute } from '../../src/routes/projects/agent-activity-callback';
 import { taskCallbackRoute } from '../../src/routes/tasks/callback';
+import { sessionSnapshotRoutes } from '../../src/routes/workspaces/session-snapshots';
+import { runSessionSleepSweep } from '../../src/scheduled/session-sleep';
+import { commitContainerWake } from '../../src/services/container-wake-commit';
 import { fileTaskFailure } from '../../src/services/inbox/system-errors';
 import { signCallbackToken } from '../../src/services/jwt';
 import * as projectData from '../../src/services/project-data';
+import {
+  ensureSessionSnapshotForSleep,
+  scheduleSessionSnapshotSleep,
+} from '../../src/services/session-snapshots';
 import {
   seedAgentSession,
   seedInstallation,
@@ -37,11 +48,15 @@ const testEnv = {
   ...env,
   CF_CONTAINER_ENABLED: 'true',
   TASK_RUN_CLEANUP_DELAY_MS: '0',
+  SESSION_SLEEP_AFTER_MS: '1',
 } as unknown as Env;
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
-async function startFixture() {
+async function startFixture(olderSibling = false, delegatedCreator = false) {
   const suffix = crypto.randomUUID();
   const user = `user-${suffix}`;
   const project = `project-${suffix}`;
@@ -50,6 +65,8 @@ async function startFixture() {
   const task = `task-${suffix}`;
   const agent = `agent-${suffix}`;
   await seedUser(user);
+  const creator = delegatedCreator ? `creator-${suffix}` : user;
+  if (delegatedCreator) await seedUser(creator);
   await seedInstallation(`install-${suffix}`, user);
   await seedProject(project, user, `install-${suffix}`);
   await seedNode(node, user, { status: 'running' });
@@ -71,7 +88,7 @@ async function startFixture() {
     chatSessionId: chat,
     status: 'running',
   });
-  await seedTask(task, project, user, {
+  await seedTask(task, project, creator, {
     status: 'in_progress',
     taskMode: 'conversation',
     workspaceId: workspace,
@@ -79,6 +96,11 @@ async function startFixture() {
   await env.DATABASE.prepare('UPDATE tasks SET chat_session_id=? WHERE id=?')
     .bind(chat, task)
     .run();
+  if (olderSibling)
+    await seedAgentSession(`older-${agent}`, workspace, user, {
+      status: 'running',
+      createdAt: '2000-01-01T00:00:00.000Z',
+    });
   await seedAgentSession(agent, workspace, user, {
     status: 'running',
     agentType: 'openai-codex',
@@ -111,19 +133,27 @@ async function startFixture() {
   });
   app.route('/api/projects', agentActivityCallbackRoute);
   app.route('/api/projects', taskCallbackRoute);
+  app.route('/api/workspaces', sessionSnapshotRoutes);
   const runtime = testEnv.VM_AGENT_CONTAINER!.get(
     testEnv.VM_AGENT_CONTAINER!.idFromName(node.toLowerCase())
   ) as unknown as DurableObjectStub<VmAgentContainerTestDouble>;
   // The substituted runtime really owns live compute before cleanup begins.
   await runtime.__seedLifecycle('running');
+  await runtime.__seedSnapshotCallbackToken(token);
   const lifecycle = testEnv.NODE_LIFECYCLE.get(
     testEnv.NODE_LIFECYCLE.idFromName(node)
   ) as DurableObjectStub<NodeLifecycle>;
   await runInDurableObject(lifecycle, async (instance) => {
     // Match the route environment: the pool default leaves Containers disabled.
     (instance.env as unknown as Record<string, string>).CF_CONTAINER_ENABLED = 'true';
+    (instance.env as unknown as Record<string, string>).SESSION_SLEEP_AFTER_MS = '1';
+    (instance.env as unknown as Record<string, string>).TASK_RUN_CLEANUP_DELAY_MS = '0';
   });
-  async function callback(kind: 'activity' | 'task', errorMessage = 'agent_start_failed') {
+  async function callback(
+    kind: 'activity' | 'task',
+    errorMessage = 'agent_start_failed',
+    startupAgentSessionId = agent
+  ) {
     const execution = createExecutionContext();
     const response = await app.request(
       kind === 'activity'
@@ -143,6 +173,7 @@ async function startFixture() {
               }
             : {
                 toStatus: 'failed',
+                startupAgentSessionId,
                 reason: 'Agent failed to start',
                 errorMessage,
               }
@@ -169,6 +200,8 @@ async function startFixture() {
     lifecycle,
     callback,
     queuedEntry,
+    app,
+    token,
     user,
     project,
     chat,
@@ -187,6 +220,27 @@ async function expectFailureNotification(f: Awaited<ReturnType<typeof startFixtu
   expect((await fileTaskFailure(testEnv, f.project, f.task))?.created).toBe(false);
 }
 
+async function snapshotOf(f: Awaited<ReturnType<typeof startFixture>>) {
+  return env.DATABASE.prepare('SELECT * FROM session_snapshots WHERE chat_session_id=?')
+    .bind(f.chat)
+    .first<Record<string, unknown>>();
+}
+
+async function sleepFromQueue(f: Awaited<ReturnType<typeof startFixture>>) {
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const stats = await runSessionSleepSweep(testEnv);
+  expect(
+    stats,
+    JSON.stringify({
+      snapshot: await snapshotOf(f),
+      chat: await projectData.getSession(testEnv, f.project, f.chat),
+      workspace: await env.DATABASE.prepare('SELECT * FROM workspaces WHERE id=?')
+        .bind(f.workspace)
+        .first(),
+    })
+  ).toMatchObject({ slept: 1, failed: 0 });
+}
+
 async function expectReleased(f: Awaited<ReturnType<typeof startFixture>>) {
   expect(
     await env.DATABASE.prepare('SELECT status, error_message FROM tasks WHERE id=?')
@@ -194,111 +248,460 @@ async function expectReleased(f: Awaited<ReturnType<typeof startFixture>>) {
       .first()
   ).toMatchObject({ status: 'failed', error_message: 'agent_start_failed' });
   expect(
-    await env.DATABASE.prepare(
-      'SELECT status, runtime_termination_confirmed_at FROM nodes WHERE id=?'
-    )
-      .bind(f.node)
-      .first()
-  ).toMatchObject({
-    status: 'deleted',
-    runtime_termination_confirmed_at: expect.any(String),
-  });
+    await env.DATABASE.prepare('SELECT status FROM workspaces WHERE id=?').bind(f.workspace).first()
+  ).toMatchObject({ status: 'sleeping' });
   expect(
-    await env.DATABASE.prepare('SELECT status, runtime_deletion_proof FROM workspaces WHERE id=?')
-      .bind(f.workspace)
-      .first()
-  ).toMatchObject({
-    status: 'deleted',
-    runtime_deletion_proof: 'node_runtime_terminated',
+    await env.DATABASE.prepare('SELECT status FROM agent_sessions WHERE id=?').bind(f.agent).first()
+  ).toMatchObject({ status: 'sleeping' });
+  expect(await f.runtime.inspectLifecycle()).toMatchObject({ status: 'sleeping' });
+  expect(await f.runtime.__destroyAttempts()).toBe(0);
+  const snapshot = await snapshotOf(f);
+  expect(snapshot).toMatchObject({
+    status: 'available',
+    degradation: 'none',
+    sleep_status: 'sleeping',
+    snapshot_generation: expect.any(String),
+    capture_generation: null,
   });
-  expect(['stopped', 'error', 'completed']).toContain(
-    await env.DATABASE.prepare('SELECT status FROM agent_sessions WHERE id=?')
-      .bind(f.agent)
-      .first<string>('status')
+  expect(JSON.parse(String(snapshot?.manifest_json))).toMatchObject({
+    harnessResumeMode: 'fresh',
+    agentSessionId: f.agent,
+  });
+  expect(await (await env.R2.get(String(snapshot?.wip_r2_key)))?.text()).toContain(
+    'PTY edits before ACP auth failure'
   );
-  expect(await f.runtime.inspectLifecycle()).toMatchObject({ status: 'stopped' });
-  expect(await f.queuedEntry()).toBeUndefined();
+  expect(await (await env.R2.get(String(snapshot?.home_r2_key)))?.text()).toContain(
+    'PTY edits before ACP auth failure'
+  );
+  expect(await f.runtime.__snapshotRequest()).toMatchObject({ freshHarnessExpected: true });
 }
 
 describe('Instant fresh startup failure callback', () => {
-  it('releases compute when activity reports the auth failure before the task callback', async () => {
+  for (const activityFirst of [true, false]) {
+    it(`snapshots before releasing compute when activity arrives ${activityFirst ? 'first' : 'last'}`, async () => {
+      const f = await startFixture();
+      if (activityFirst) expect((await f.callback('activity')).status).toBe(204);
+      const task = await f.callback('task');
+      expect(task.status, task.diagnostic).toBe(200);
+      const queued = await snapshotOf(f);
+      expect(queued).toMatchObject({
+        sleep_status: 'scheduled',
+        startup_failure_intent_json: expect.any(String),
+      });
+      expect(await f.runtime.inspectLifecycle()).toMatchObject({ status: 'running' });
+      if (!activityFirst) expect((await f.callback('activity')).status).toBe(204);
+      await sleepFromQueue(f);
+      await expectReleased(f);
+      await expectFailureNotification(f);
+    });
+  }
+
+  it('joins concurrent signed callbacks without resetting a spent startup episode', async () => {
     const f = await startFixture();
-    const activity = await f.callback('activity');
-    expect(activity.status, activity.diagnostic).toBe(204);
-    expect(
-      await env.DATABASE.prepare('SELECT status FROM agent_sessions WHERE id=?')
-        .bind(f.agent)
-        .first<string>('status')
-    ).toBe('error');
-    const task = await f.callback('task');
-    expect(task.status, task.diagnostic).toBe(200);
-    await expectReleased(f);
-    await expectFailureNotification(f);
+    expect((await f.callback('activity')).status).toBe(204);
+    const callbacks = await Promise.all([f.callback('task'), f.callback('task')]);
+    expect(callbacks.some((result) => result.status === 200)).toBe(true);
+    expect(callbacks.every((result) => [200, 410].includes(result.status))).toBe(true);
+    await f.runtime.__failSleepAttempts(100);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await runSessionSleepSweep(testEnv);
+    const spent = await snapshotOf(f);
+    expect(spent).toMatchObject({ sleep_status: 'stopping' });
+    expect((await f.callback('task')).status).toBe(200);
+    const joined = await snapshotOf(f);
+    expect(joined).toMatchObject({
+      sleep_episode_failures: spent!.sleep_episode_failures,
+      sleep_episode_started_at: spent!.sleep_episode_started_at,
+      sleep_claim_id: spent!.sleep_claim_id,
+      snapshot_generation: spent!.snapshot_generation,
+      startup_failure_intent_json: spent!.startup_failure_intent_json,
+    });
+    expect((await f.queuedEntry())?.firstScheduledAt).toBeDefined();
   });
 
-  it('releases compute when the task callback arrives first and refuses late activity', async () => {
+  it('retains the exact stopping claim after an ambiguous completed stop, and retries forward', async () => {
     const f = await startFixture();
-    const task = await f.callback('task');
-    expect(task.status, task.diagnostic).toBe(200);
-    const lateActivity = await f.callback('activity');
-    expect(lateActivity.status, lateActivity.diagnostic).toBe(410);
-    await expectReleased(f);
-    await expectFailureNotification(f);
-  });
-
-  it('does not discard an established workspace after activity-first generic startup failure', async () => {
-    const f = await startFixture();
-    const activity = await f.callback('activity');
-    expect(activity.status, activity.diagnostic).toBe(204);
-    // Merely removing fresh-workspace authority does not guarantee snapshot
-    // sleep: error activity has already made the only agent non-resumable.
-    const task = await f.callback('task', 'agent_prompt_failed');
-    expect(task.status, task.diagnostic).toBe(500);
-    expect(await f.runtime.__destroyAttempts()).toBe(0);
-    expect(await f.runtime.inspectLifecycle()).toMatchObject({ status: 'running' });
+    await f.runtime.__failSleepAttempts(1, true);
+    expect((await f.callback('activity')).status).toBe(204);
+    expect((await f.callback('task')).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(await runSessionSleepSweep(testEnv)).toMatchObject({ failed: 1, slept: 0 });
+    const stopping = await snapshotOf(f);
+    expect(stopping).toMatchObject({
+      sleep_status: 'stopping',
+      sleeping_at: null,
+      snapshot_generation: expect.any(String),
+      startup_failure_intent_json: expect.any(String),
+    });
+    expect(await f.runtime.inspectLifecycle()).toMatchObject({ status: 'sleeping' });
+    const scope = JSON.parse(String(stopping!.startup_failure_intent_json));
+    // Corrupt the intent produced by the real callback; malformed JSON must be
+    // rejected as false by actual D1 rather than throwing during JOIN evaluation.
+    await env.DATABASE.prepare(
+      'UPDATE session_snapshots SET startup_failure_intent_json=? WHERE chat_session_id=?'
+    )
+      .bind('{invalid', f.chat)
+      .run();
     expect(
-      await env.DATABASE.prepare('SELECT status FROM workspaces WHERE id=?')
-        .bind(f.workspace)
-        .first<string>('status')
-    ).toBe('running');
-  });
-
-  it('retains exact deletion authority after a runtime failure and releases stopping via the real alarm', async () => {
-    const f = await startFixture();
-    await f.runtime.__failDestroyAttempts(1);
-    const task = await f.callback('task');
-    expect(task.status, task.diagnostic).toBe(500);
-    await expectFailureNotification(f);
-    expect(await f.runtime.__destroyAttempts()).toBe(1);
-    expect(await f.runtime.inspectLifecycle()).toMatchObject({ status: 'running' });
-    expect(
-      await env.DATABASE.prepare('SELECT status FROM workspaces WHERE id=?')
-        .bind(f.workspace)
-        .first<string>('status')
-    ).toBe('stopping');
+      await sessionSleepRuntimeIsCurrent(env.DATABASE, f.chat, {
+        projectId: f.project,
+        userId: f.user,
+        workspaceId: f.workspace,
+        nodeId: f.node,
+        evictionGeneration: null,
+        claimId: String(stopping!.sleep_claim_id),
+        allowFailedStartup: true,
+      })
+    ).toBe(false);
+    await env.DATABASE.prepare(
+      'UPDATE session_snapshots SET startup_failure_intent_json=? WHERE chat_session_id=?'
+    )
+      .bind(JSON.stringify(scope), f.chat)
+      .run();
     const pending = await f.queuedEntry();
     expect(pending).toMatchObject({
-      mode: 'explicit',
-      nodeId: f.node,
-      workspaceId: f.workspace,
-      nodeRuntimeIncarnationId: expect.any(String),
-      attemptCount: 1,
-      deadLetteredAt: null,
+      operation: 'startup_sleep',
+      attemptCount: 0,
+      startupSleepRetry: {
+        snapshotGeneration: stopping!.snapshot_generation,
+        sleepClaimId: stopping!.sleep_claim_id,
+      },
     });
-    // Move only the clock: the route created this exact intent and due index.
-    // No failed task, stopping workspace, proof or retry deadline is hand-fed.
-    const due = pending!.deleteAt;
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(due + 1);
+    expect(
+      JSON.parse(String((await snapshotOf(f))?.startup_failure_intent_json)).sleepRetry.owner
+    ).toBe('node_lifecycle');
+    // The ordinary sweep has handed off ownership and cannot issue another stop.
+    const before = await f.runtime.__sleepAttempts();
+    await runSessionSleepSweep(testEnv);
+    expect(await f.runtime.__sleepAttempts()).toBe(before);
+    vi.spyOn(Date, 'now').mockReturnValue(pending!.deleteAt + 1);
+    await runInDurableObject(f.lifecycle, async (instance) => instance.alarm());
+    await vi.waitFor(async () => expect(await f.queuedEntry()).toBeUndefined(), { timeout: 5000 });
+    expect((await snapshotOf(f))?.snapshot_generation).toBe(stopping?.snapshot_generation);
+    await expectReleased(f);
+    await commitContainerWake(testEnv, {
+      projectId: f.project,
+      chatSessionId: f.chat,
+      workspaceId: f.workspace,
+    });
+    expect(await snapshotOf(f)).toMatchObject({
+      startup_failure_intent_json: null,
+      sleeping_at: null,
+      snapshot_generation: stopping!.snapshot_generation,
+      workspace_id: f.workspace,
+      node_id: f.node,
+    });
+    expect((await projectData.getSession(testEnv, f.project, f.chat))?.status).toBe('active');
+    expect(
+      await env.DATABASE.prepare('SELECT runtime_deletion_proof FROM workspaces WHERE id=?')
+        .bind(f.workspace)
+        .first()
+    ).toMatchObject({ runtime_deletion_proof: null });
+  });
+
+  it('removes a queued retry without touching a replacement container incarnation', async () => {
+    const f = await startFixture();
+    await f.runtime.__failSleepAttempts(1, true);
+    expect((await f.callback('activity')).status).toBe(204);
+    expect((await f.callback('task')).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await runSessionSleepSweep(testEnv);
+    const pending = await f.queuedEntry();
+    expect(pending).toMatchObject({ operation: 'startup_sleep' });
+    await env.DATABASE.prepare('UPDATE nodes SET runtime_incarnation_id=? WHERE id=?')
+      .bind('replacement-after-handoff', f.node)
+      .run();
+    vi.spyOn(Date, 'now').mockReturnValue(pending!.deleteAt + 1);
+    await runInDurableObject(f.lifecycle, async (instance) => instance.alarm());
+    await vi.waitFor(async () => expect(await f.queuedEntry()).toBeUndefined(), { timeout: 5000 });
+    expect(await f.runtime.__sleepAttempts()).toBe(1);
+    expect(await f.runtime.__destroyAttempts()).toBe(0);
+  });
+
+  it('bounds permanent startup stop uncertainty with the existing queue residence limit', async () => {
+    const f = await startFixture();
+    await f.runtime.__failSleepAttempts(100);
+    expect((await f.callback('activity')).status).toBe(204);
+    expect((await f.callback('task')).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await runSessionSleepSweep(testEnv);
+    const pending = await f.queuedEntry();
+    expect(pending).toMatchObject({
+      operation: 'startup_sleep',
+      firstScheduledAt: expect.any(Number),
+    });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(pending!.deleteAt + 1);
+    await runInDurableObject(f.lifecycle, async (instance) => instance.alarm());
+    await vi.waitFor(async () => expect(await f.runtime.__sleepAttempts()).toBe(2), {
+      timeout: 5000,
+    });
+    await vi.waitFor(async () => expect((await f.queuedEntry())?.attemptCount).toBe(1), {
+      timeout: 5000,
+    });
+    expect((await f.queuedEntry())?.firstScheduledAt).toBe(pending!.firstScheduledAt);
+    clock.mockReturnValue(
+      pending!.firstScheduledAt! + DEFAULT_WORKSPACE_DELETION_MAX_RESIDENCE_MS + 1
+    );
     await runInDurableObject(f.lifecycle, async (instance) => instance.alarm());
     await vi.waitFor(
-      async () => {
-        expect(await f.runtime.__destroyAttempts()).toBe(2);
-        expect(await f.queuedEntry()).toBeUndefined();
-      },
-      { timeout: 5000, interval: 25 }
+      async () =>
+        expect(await f.queuedEntry()).toMatchObject({
+          deadLetteredAt: expect.any(Number),
+          deadLetterReason: 'maximum startup sleep retry residence exceeded',
+        }),
+      { timeout: 5000 }
     );
-    clock.mockRestore();
+    expect(await f.runtime.__sleepAttempts()).toBe(2);
+    expect(await f.runtime.inspectLifecycle()).toMatchObject({ status: 'sleep-preparing' });
+    expect(await f.runtime.__destroyAttempts()).toBe(0);
+    expect(await snapshotOf(f)).toMatchObject({
+      sleep_status: 'stopping',
+      sleeping_at: null,
+      snapshot_generation: expect.any(String),
+      status: 'available',
+    });
+  });
+
+  it('retains a verified queued checkpoint when later R2 failure meets an exhausted episode budget', async () => {
+    const f = await startFixture();
+    await f.runtime.__failSleepAttempts(100);
+    expect((await f.callback('activity')).status).toBe(204);
+    expect((await f.callback('task')).status).toBe(200);
+    // One external enqueue outage spends the real episode budget after the
+    // producer has completed and verified the filesystem checkpoint.
+    const outageEnv = {
+      ...testEnv,
+      NODE_LIFECYCLE: {
+        idFromName: testEnv.NODE_LIFECYCLE.idFromName.bind(testEnv.NODE_LIFECYCLE),
+        get: () => ({
+          scheduleStartupSleepRetry: async () => {
+            throw new Error('RPC unavailable');
+          },
+        }),
+      },
+    } as unknown as Env;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await runSessionSleepSweep(outageEnv);
+    const pending = await snapshotOf(f);
+    expect(pending).toMatchObject({ status: 'available', sleep_episode_failures: 1 });
+    // Recover the real queue transport; the same completed claim is handed off.
+    await runSessionSleepSweep(testEnv, new Date(Date.parse(String(pending!.sleep_after)) + 1));
+    const entry = await f.queuedEntry();
+    expect(entry).toMatchObject({ operation: 'startup_sleep' });
+    await runInDurableObject(f.lifecycle, async (instance) => {
+      (instance.env as unknown as Record<string, string>).SESSION_SLEEP_FAILURE_MAX_ATTEMPTS = '1';
+    });
+    // Lose access to one actual object after verification. An exhausted budget
+    // must not turn a saved startup checkpoint into transcript-only authority.
+    await env.R2.delete(String(pending!.wip_r2_key));
+    vi.spyOn(Date, 'now').mockReturnValue(entry!.deleteAt + 1);
+    await runInDurableObject(f.lifecycle, async (instance) => instance.alarm());
+    await vi.waitFor(async () => expect((await f.queuedEntry())?.attemptCount).toBe(1), {
+      timeout: 5000,
+    });
+    await vi.waitFor(async () => expect((await f.queuedEntry())?.lastError).toContain('snapshot'), {
+      timeout: 5000,
+    });
+    expect(await snapshotOf(f)).toMatchObject({
+      sleep_status: 'stopping',
+      sleeping_at: null,
+      sleep_fallback_json: null,
+      snapshot_generation: pending!.snapshot_generation,
+      home_r2_key: pending!.home_r2_key,
+      wip_r2_key: pending!.wip_r2_key,
+    });
+    expect(await f.runtime.__sleepAttempts()).toBe(1);
+    expect(await f.runtime.__destroyAttempts()).toBe(0);
+    expect(await env.R2.head(String(pending!.home_r2_key))).not.toBeNull();
+  });
+
+  it('quarantines unavailable durable handoff within the original episode budget without blocking other work', async () => {
+    const failed = await startFixture();
+    const healthy = await startFixture();
+    await failed.runtime.__failSleepAttempts(100);
+    for (const f of [failed, healthy]) {
+      expect((await f.callback('activity')).status).toBe(204);
+      expect((await f.callback('task')).status).toBe(200);
+    }
+    let enqueueAttempts = 0;
+    let deliverLate: (() => Promise<boolean>) | undefined;
+    const failedId = testEnv.NODE_LIFECYCLE.idFromName(failed.node).toString();
+    // Fail only the external DO RPC transport. The callback, capture, producer,
+    // episode writer, candidate selection and healthy queue remain real.
+    const outageEnv = {
+      ...testEnv,
+      NODE_LIFECYCLE: {
+        idFromName: testEnv.NODE_LIFECYCLE.idFromName.bind(testEnv.NODE_LIFECYCLE),
+        get: (id: DurableObjectId) => {
+          const stub = testEnv.NODE_LIFECYCLE.get(id);
+          if (id.toString() !== failedId) return stub;
+          return {
+            scheduleStartupSleepRetry: async (
+              ...args: Parameters<NodeLifecycle['scheduleStartupSleepRetry']>
+            ) => {
+              enqueueAttempts++;
+              if (enqueueAttempts === 2) {
+                deliverLate = () =>
+                  (stub as DurableObjectStub<NodeLifecycle>).scheduleStartupSleepRetry(...args);
+                return new Promise<boolean>(() => {});
+              }
+              throw new Error('RPC transport unavailable');
+            },
+          };
+        },
+      },
+    } as unknown as Env;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(await runSessionSleepSweep(outageEnv)).toMatchObject({ failed: 1, slept: 1 });
+    await expectReleased(healthy);
+    const initial = await snapshotOf(failed);
+    expect(initial).toMatchObject({ sleep_status: 'stopping', sleep_episode_failures: 1 });
+    expect(JSON.parse(String(initial!.startup_failure_intent_json)).sleepRetry.owner).toBe(
+      'handoff_pending'
+    );
+    for (let attempt = 2; attempt <= 3; attempt++) {
+      const current = await snapshotOf(failed);
+      await runSessionSleepSweep(
+        { ...outageEnv, NODE_AGENT_BACKGROUND_REQUEST_TIMEOUT_MS: '100' },
+        new Date(Date.parse(String(current!.sleep_after)) + 1)
+      );
+      expect((await snapshotOf(failed))?.sleep_episode_failures).toBe(attempt);
+    }
+    const quarantined = await snapshotOf(failed);
+    expect(JSON.parse(String(quarantined!.startup_failure_intent_json)).sleepRetry.owner).toBe(
+      'handoff_quarantined'
+    );
+    expect(quarantined).toMatchObject({
+      sleep_after: null,
+      sleeping_at: null,
+      status: 'available',
+      snapshot_generation: initial!.snapshot_generation,
+      sleep_episode_started_at: initial!.sleep_episode_started_at,
+    });
+    expect(enqueueAttempts).toBe(3);
+    expect(deliverLate).toBeDefined();
+    expect(await deliverLate!()).toBe(false);
+    expect(await failed.runtime.__sleepAttempts()).toBe(1);
+    await runSessionSleepSweep(outageEnv, new Date(Date.now() + 24 * 60 * 60 * 1000));
+    expect(enqueueAttempts).toBe(3);
+    expect(await failed.runtime.__sleepAttempts()).toBe(1);
+    expect(await failed.runtime.__destroyAttempts()).toBe(0);
+    expect(await failed.queuedEntry()).toBeUndefined();
+    expect(await env.R2.head(String(quarantined!.home_r2_key))).not.toBeNull();
+  });
+
+  it('preserves a delegated task whose creator differs from its runtime owner', async () => {
+    const f = await startFixture(false, true);
+    expect((await f.callback('activity')).status).toBe(204);
+    expect((await f.callback('task')).status).toBe(200);
+    await sleepFromQueue(f);
     await expectReleased(f);
-    await expectFailureNotification(f);
+  });
+
+  it('revokes startup preservation when the real in-place wake committer ends sleep', async () => {
+    const f = await startFixture();
+    expect((await f.callback('activity')).status).toBe(204);
+    expect((await f.callback('task')).status).toBe(200);
+    await sleepFromQueue(f);
+    await commitContainerWake(testEnv, {
+      projectId: f.project,
+      chatSessionId: f.chat,
+      workspaceId: f.workspace,
+    });
+    expect(await snapshotOf(f)).toMatchObject({
+      startup_failure_intent_json: null,
+      sleeping_at: null,
+      sleep_status: null,
+    });
+  });
+
+  it('refuses an agent belonging to another workspace instead of choosing an older row', async () => {
+    const f = await startFixture();
+    const other = await startFixture();
+    expect((await f.callback('activity')).status).toBe(204);
+    const task = await f.callback('task', 'agent_start_failed', other.agent);
+    expect(task.status, task.diagnostic).toBe(500);
+    expect((await snapshotOf(f))?.startup_failure_intent_json ?? null).toBeNull();
+    expect(await f.runtime.__destroyAttempts()).toBe(0);
+  });
+
+  it('binds the signed failed agent even when a sibling was created before it', async () => {
+    const f = await startFixture(true);
+    expect((await f.callback('activity')).status).toBe(204);
+    expect((await f.callback('task')).status).toBe(200);
+    const intent = JSON.parse(String((await snapshotOf(f))?.startup_failure_intent_json));
+    expect(intent.agentSessionId).toBe(f.agent);
+    expect(await runSessionSleepSweep(testEnv)).toMatchObject({ slept: 0 });
+    expect(await f.runtime.__snapshotRequest()).toBeUndefined();
+  });
+
+  it('clears startup authority on an ordinary new episode and on canonical agent rebinding', async () => {
+    const f = await startFixture();
+    expect((await f.callback('activity')).status).toBe(204);
+    expect((await f.callback('task')).status).toBe(200);
+    const db = drizzle(testEnv.DATABASE, { schema });
+    expect(
+      await scheduleSessionSnapshotSleep(db, testEnv, f.chat, new Date(), {
+        sleepAfterMs: 0,
+        allowIncomplete: true,
+        startNewEpisode: true,
+      })
+    ).toBe(true);
+    expect((await snapshotOf(f))?.startup_failure_intent_json).toBeNull();
+    const next = await startFixture();
+    expect((await next.callback('activity')).status).toBe(204);
+    expect((await next.callback('task')).status).toBe(200);
+    const replacement = `replacement-${next.agent}`;
+    await seedAgentSession(replacement, next.workspace, next.user, { status: 'running' });
+    await ensureSessionSnapshotForSleep(db, testEnv, {
+      workspaceId: next.workspace,
+      nodeId: next.node,
+      projectId: next.project,
+      userId: next.user,
+      chatSessionId: next.chat,
+      agentSessionId: replacement,
+      runtime: 'cf-container',
+    });
+    expect(await snapshotOf(next)).toMatchObject({
+      startup_failure_intent_json: null,
+      agent_session_id: replacement,
+    });
+  });
+
+  it('does not grant fresh-harness preservation from generic failure error text', async () => {
+    const f = await startFixture();
+    expect((await f.callback('activity')).status).toBe(204);
+    const task = await f.callback('task', 'agent_prompt_failed');
+    expect(task.status, task.diagnostic).toBe(500);
+    expect((await snapshotOf(f))?.startup_failure_intent_json ?? null).toBeNull();
+    expect(await f.runtime.__destroyAttempts()).toBe(0);
+  });
+
+  it('defers for a retained sibling instead of discarding its harness context', async () => {
+    const f = await startFixture();
+    expect((await f.callback('activity')).status).toBe(204);
+    expect((await f.callback('task')).status).toBe(200);
+    await seedAgentSession(`sibling-${f.agent}`, f.workspace, f.user, {
+      status: 'running',
+      agentType: 'openai-codex',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(await runSessionSleepSweep(testEnv)).toMatchObject({ slept: 0 });
+    expect(await f.runtime.inspectLifecycle()).toMatchObject({ status: 'running' });
+    expect(await f.runtime.__snapshotRequest()).toBeUndefined();
+    expect(await f.runtime.__destroyAttempts()).toBe(0);
+  });
+
+  it('refuses a stale incarnation grant without transferring startup authority', async () => {
+    const f = await startFixture();
+    expect((await f.callback('activity')).status).toBe(204);
+    expect((await f.callback('task')).status).toBe(200);
+    await env.DATABASE.prepare('UPDATE nodes SET runtime_incarnation_id=? WHERE id=?')
+      .bind('replacement', f.node)
+      .run();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(await runSessionSleepSweep(testEnv)).toMatchObject({ slept: 0 });
+    expect(await f.runtime.inspectLifecycle()).toMatchObject({ status: 'running' });
+    expect(await f.runtime.__snapshotRequest()).toBeUndefined();
   });
 });

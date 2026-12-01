@@ -125,9 +125,6 @@ func (s *Server) clearRemovedWorkspaceRestores(workspaceID string) {
 	}
 	s.sessionHostMu.Lock()
 	defer s.sessionHostMu.Unlock()
-	// This fence has no retry owner of its own. Runtime removal (or the Instant
-	// container process exiting) is the only point that can admit work again.
-	delete(s.startupDiscardPending, workspaceID)
 	for key, attempt := range s.sessionRestores {
 		if strings.HasPrefix(key, workspaceID+":") {
 			select {

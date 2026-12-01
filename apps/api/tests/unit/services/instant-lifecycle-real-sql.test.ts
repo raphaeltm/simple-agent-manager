@@ -73,7 +73,7 @@ describe('Instant lifecycle with real SQL and ordered container callbacks', () =
   });
   afterEach(() => sqlite.close());
 
-  it('releases an Instant container through real terminal-task cleanup without pre-existing deletion proof', async () => {
+  it('refuses to infer container deletion authority from persisted startup error text', async () => {
     sqlite.exec(
       "UPDATE nodes SET status='running'; UPDATE workspaces SET status='running'; UPDATE tasks SET status='failed', error_message='agent_start_failed', workspace_id='workspace'"
     );
@@ -86,10 +86,10 @@ describe('Instant lifecycle with real SQL and ordered container callbacks', () =
         scheduleWorkspaceDeletion: async () => true,
       }),
     } as unknown as Env['NODE_LIFECYCLE'];
-    await cleanupTaskRun('task', env, undefined, undefined, { freshInstantStartupFailure: true });
-    expect(destroy).toHaveBeenCalledOnce();
-    expect(row('nodes').runtime_termination_confirmed_at).toBeTruthy();
-    expect(row('workspaces').status).toBe('deleted');
+    await expect(cleanupTaskRun('task', env)).rejects.toThrow();
+    expect(destroy).not.toHaveBeenCalled();
+    expect(row('nodes').runtime_termination_confirmed_at).toBeNull();
+    expect(row('workspaces').status).toBe('running');
   });
   it('does not trust public status error text to discard an established Instant workspace', async () => {
     sqlite.exec(`

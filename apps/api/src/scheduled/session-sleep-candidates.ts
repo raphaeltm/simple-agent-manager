@@ -38,6 +38,7 @@ export function selectSweepCandidates(
   return db
     .select({
       snapshotId: snapshots.id,
+      startupFailureIntentJson: snapshots.startupFailureIntentJson,
       workspaceId: snapshots.workspaceId,
       userId: snapshots.userId,
       chatSessionId: snapshots.chatSessionId,
@@ -62,6 +63,9 @@ export function selectSweepCandidates(
       and(
         inArray(snapshots.status, ['pending', 'available', 'degraded', 'failed', 'expired']),
         isNull(snapshots.sleepingAt),
+        sql`CASE WHEN json_valid(${snapshots.startupFailureIntentJson})
+          THEN COALESCE(json_extract(${snapshots.startupFailureIntentJson}, '$.sleepRetry.owner'), '') NOT IN ('node_lifecycle', 'handoff_quarantined')
+          ELSE 1 END`,
         or(
           and(
             eq(snapshots.sleepStatus, 'terminal_failed'),

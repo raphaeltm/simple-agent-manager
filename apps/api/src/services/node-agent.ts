@@ -640,7 +640,7 @@ export interface AgentSessionOverrides {
 }
 
 export interface AgentSessionTaskContext {
-  /** Only the initial launch into a newly created Instant workspace may discard a rejected start. */
+  /** Identifies an initial Instant launch for scoped startup-failure preservation. */
   freshWorkspace?: boolean;
   projectId: string;
   taskId: string;

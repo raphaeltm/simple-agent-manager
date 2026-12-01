@@ -131,6 +131,7 @@ export async function completeSessionSnapshotRecoveryGeneration(
       sleepEpisodeFailures: 0,
       sleepFallbackJson: null,
       sleepingAt: null,
+      startupFailureIntentJson: null,
       recoveryAttempts: 0,
       recoveryFailedAt: null,
       // Set when the claim turns into a restore, never on a retry: the wake's commit starts
@@ -168,6 +169,7 @@ export async function markSessionSnapshotAwakeInPlace(
     .update(schema.sessionSnapshots)
     .set({
       sleepingAt: null,
+      startupFailureIntentJson: null,
       recoveryStatus: 'restored',
       recoveryTaskId: taskId,
       recoveryWorkspaceId: workspaceId,

@@ -12,7 +12,9 @@ import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
+import { expectJsonRecord } from '../lib/runtime-validation';
 import { ulid } from '../lib/ulid';
+import { loadInstantStartupFailureAgent } from './instant-startup-preservation';
 import { NodeAgentHttpError, stopWorkspaceOnNode } from './node-agent';
 import { handOffEmptyWorkspaceNode } from './node-warm-handoff';
 import * as projectDataService from './project-data';
@@ -152,7 +154,8 @@ export async function finishSleepComputeCleanup(
 export async function ensureProjectDataSleeping(
   env: Env,
   workspace: SleepWorkspace,
-  claimId?: string
+  claimId?: string,
+  allowFailedStartup = false
 ): Promise<void> {
   const chatSession = await projectDataService.getSession(
     env,
@@ -169,7 +172,9 @@ export async function ensureProjectDataSleeping(
     ...(claimId
       ? ([
           {
+            ...(allowFailedStartup && chatSession.status === 'failed' ? { failedOnly: true } : {}),
             runtimeGuard: {
+              ...(allowFailedStartup ? { allowFailedStartup: true } : {}),
               projectId: workspace.projectId,
               userId: workspace.userId,
               workspaceId: workspace.id,
@@ -210,12 +215,38 @@ export async function completeSleepTeardown(
   );
   const safe = await sleepTeardownSafetyGate(env, workspace, options.requirement)(activity);
   if (!safe.idle) throw new Error(sessionSleepDeferralReason(safe, activity));
-  await ensureProjectDataSleeping(env, workspace, claimId);
+  if (verified?.startupFailureIntentJson && !(await loadInstantStartupFailureAgent(env, verified)))
+    throw new Error('Startup preservation runtime changed or sibling agent is retained');
+  await ensureProjectDataSleeping(
+    env,
+    workspace,
+    claimId,
+    Boolean(verified?.startupFailureIntentJson)
+  );
 
   // `stopping` is durable before this I/O. An interrupted or ambiguous stop
   // is retried forward; it is never rolled back to a deliverable active chat.
   if (workspace.nodeRuntime === 'cf-container') {
-    await sleepVmAgentContainer(env, workspace.nodeId);
+    if (verified?.startupFailureIntentJson) {
+      const startupIntent = expectJsonRecord(
+        JSON.parse(verified.startupFailureIntentJson),
+        'startup sleep intent'
+      );
+      if (typeof startupIntent.nodeRuntimeIncarnationId !== 'string')
+        throw new Error('Startup sleep runtime incarnation is unavailable');
+      await sleepVmAgentContainer(env, workspace.nodeId, {
+        requestTimeoutMs: options.requestTimeoutMs,
+        startupScope: {
+          workspaceId: workspace.id,
+          userId: workspace.userId,
+          nodeRuntimeIncarnationId: startupIntent.nodeRuntimeIncarnationId,
+          workspaceGeneration: workspace.evictionGeneration ?? null,
+          snapshotGeneration: verified.snapshotGeneration,
+          sleepClaimId: claimId,
+          startupFailureIntentJson: verified.startupFailureIntentJson,
+        },
+      });
+    } else await sleepVmAgentContainer(env, workspace.nodeId);
   } else {
     try {
       await stopWorkspaceOnNode(workspace.nodeId, workspace.id, env, workspace.userId, {

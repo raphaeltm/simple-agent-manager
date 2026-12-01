@@ -5,6 +5,8 @@ import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
+import { loadInstantStartupFailureAgent } from './instant-startup-preservation';
+import { handoffInstantStartupSleepRetry } from './instant-startup-sleep-retry';
 import { getNodeAgentBackgroundRequestTimeoutMs } from './node-agent';
 import * as projectDataService from './project-data';
 import {
@@ -230,7 +232,17 @@ export async function runSessionSleepFallback(
       return 'deferred';
     }
     const fallbackTrigger = currentTrigger ?? input.trigger;
-    const agentSession = await loadResumableAgentSession(db, workspace.id);
+    const startupSnapshot = await db
+      .select()
+      .from(schema.sessionSnapshots)
+      .where(eq(schema.sessionSnapshots.chatSessionId, chatSessionId))
+      .get();
+    const startupAgent = startupSnapshot?.startupFailureIntentJson
+      ? await loadInstantStartupFailureAgent(env, startupSnapshot)
+      : null;
+    if (startupSnapshot?.startupFailureIntentJson && !startupAgent)
+      throw new Error('Startup preservation runtime changed or sibling agent is retained');
+    const agentSession = startupAgent ?? (await loadResumableAgentSession(db, workspace.id));
     const requirement = await resolveSleepRequirement(env, workspace, now, {
       // The fallback of a person's failed Sleep is still required (migration 0217).
       requestedByPerson: isPersonRequiredSleepEpisode(await loadEpisode(db, chatSessionId)),
@@ -428,6 +440,13 @@ export async function runSessionSleepFallback(
     });
     return 'slept';
   } catch (error) {
+    if (pointOfNoReturn && !sessionSleepRuntimeChanged(error))
+      await handoffInstantStartupSleepRetry(env, chatSessionId, claimId).catch((handoffError) => {
+        log.error('session_sleep.startup_retry_handoff_failed', {
+          chatSessionId,
+          error: String(handoffError),
+        });
+      });
     const message = sessionLifecycleError(env, error);
     const recorded = pointOfNoReturn
       ? deferSessionSnapshotStopping(db, env, chatSessionId, claimId, message, now)

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,8 +13,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/gorilla/websocket"
 
 	"github.com/workspace/vm-agent/internal/acp"
 	"github.com/workspace/vm-agent/internal/config"
@@ -49,7 +46,11 @@ func TestInstantRejectedACPProcess(t *testing.T) {
 				io.Copy(io.Discard, resp.Body)
 				resp.Body.Close()
 			}
-			response["error"] = map[string]any{"code": -32000, "message": "Authentication required"}
+			if req.Method == "session/new" && os.Getenv("SAM_TEST_INSTANT_ACCEPT_AUTH") == "1" {
+				response["result"] = map[string]any{"sessionId": "fresh-restored-acp"}
+			} else {
+				response["error"] = map[string]any{"code": -32000, "message": "Authentication required"}
+			}
 		} else {
 			response["result"] = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}}
 		}
@@ -59,7 +60,10 @@ func TestInstantRejectedACPProcess(t *testing.T) {
 	}
 }
 
-type instantRejectedACPLauncher struct{ handshakeBarrierURL string }
+type instantRejectedACPLauncher struct {
+	handshakeBarrierURL string
+	acceptAuth          bool
+}
 
 func (l instantRejectedACPLauncher) Start(cfg acp.ProcessConfig) (*acp.AgentProcess, error) {
 	executable, err := os.Executable()
@@ -69,6 +73,9 @@ func (l instantRejectedACPLauncher) Start(cfg acp.ProcessConfig) (*acp.AgentProc
 	cfg.AcpCommand = executable
 	cfg.AcpArgs = []string{"-test.run=^TestInstantRejectedACPProcess$"}
 	cfg.EnvVars = append(cfg.EnvVars, "SAM_TEST_INSTANT_REJECT_AUTH=1")
+	if l.acceptAuth {
+		cfg.EnvVars = append(cfg.EnvVars, "SAM_TEST_INSTANT_ACCEPT_AUTH=1")
+	}
 	if l.handshakeBarrierURL != "" {
 		cfg.EnvVars = append(cfg.EnvVars, "SAM_TEST_INSTANT_HANDSHAKE_BARRIER="+l.handshakeBarrierURL)
 	}
@@ -78,16 +85,16 @@ func (l instantRejectedACPLauncher) Start(cfg acp.ProcessConfig) (*acp.AgentProc
 type instantStartupScenario struct {
 	name, mode                                                               string
 	freshWorkspace, previousPrompt, previousACP, restored, sibling, retry503 bool
-	siblingDuringHandshake, stoppedSibling, holdCallback                     bool
+	siblingDuringHandshake, stoppedSibling                                   bool
+	terminalDuringHandshake                                                  bool
+	handleExtra                                                              func(http.ResponseWriter, *http.Request) bool
 }
 
 type instantStartupFixture struct {
-	server                           *Server
-	received                         chan map[string]any
-	handshakeReached                 chan struct{}
-	releaseHandshake, finishCallback func()
-	keyRequests                      atomic.Int32
-	viewer                           *websocket.Conn
+	server           *Server
+	received         chan map[string]any
+	handshakeReached chan struct{}
+	releaseHandshake func()
 }
 
 func TestInstantStartupFailureReportsTerminalTaskThroughStartEndpoint(t *testing.T) {
@@ -102,7 +109,6 @@ func TestInstantStartupFailureReportsTerminalTaskThroughStartEndpoint(t *testing
 		{name: "sibling session preserves work", mode: config.TaskModeConversation, freshWorkspace: true, sibling: true},
 		{name: "sibling created during handshake preserves work", mode: config.TaskModeConversation, freshWorkspace: true, siblingDuringHandshake: true},
 		{name: "stopped sibling during handshake preserves work", mode: config.TaskModeConversation, freshWorkspace: true, siblingDuringHandshake: true, stoppedSibling: true},
-		{name: "pending callback fences subsequent work", mode: config.TaskModeConversation, freshWorkspace: true, holdCallback: true},
 		{name: "fresh failure retries service unavailable", mode: config.TaskModeConversation, freshWorkspace: true, retry503: true},
 	} {
 		t.Run(tc.name, tc.run)
@@ -122,31 +128,26 @@ func (tc instantStartupScenario) run(t *testing.T) {
 	select {
 	case body := <-f.received:
 		expectedCode := agentStartupFailedStopReason
-		if tc.hasPriorWork() {
+		if !tc.freshWorkspace {
 			expectedCode = "agent_prompt_failed"
 		}
 		if body["toStatus"] != "failed" || body["errorMessage"] != expectedCode {
 			t.Fatalf("startup classification got %#v, want failed/%s", body, expectedCode)
 		}
-		if tc.holdCallback {
-			f.assertPendingTeardownFences(t)
+		if tc.freshWorkspace && body["startupAgentSessionId"] != "agent-1" {
+			t.Fatalf("startup failure did not identify its actual agent session: %#v", body)
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("startup failure never reached task callback")
 	}
 }
 
-func (tc instantStartupScenario) hasPriorWork() bool {
-	return !tc.freshWorkspace || tc.previousPrompt || tc.previousACP || tc.sibling || tc.siblingDuringHandshake
-}
-
 func newInstantStartupFixture(t *testing.T, tc instantStartupScenario) *instantStartupFixture {
 	t.Helper()
 	f := &instantStartupFixture{received: make(chan map[string]any, 4), handshakeReached: make(chan struct{})}
-	releaseHandshake, callbackRelease := make(chan struct{}), make(chan struct{})
-	var handshakeOnce, handshakeSignal, callbackOnce sync.Once
+	releaseHandshake := make(chan struct{})
+	var handshakeOnce, handshakeSignal sync.Once
 	f.releaseHandshake = func() { handshakeOnce.Do(func() { close(releaseHandshake) }) }
-	f.finishCallback = func() { callbackOnce.Do(func() { close(callbackRelease) }) }
 	var attempts atomic.Int32
 	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -156,20 +157,19 @@ func newInstantStartupFixture(t *testing.T, tc instantStartupScenario) *instantS
 			<-releaseHandshake
 			io.WriteString(w, `{}`)
 		case strings.HasSuffix(r.URL.Path, "/agent-key"):
-			f.keyRequests.Add(1)
 			io.WriteString(w, `{"apiKey":"test-only-invalid","credentialKind":"api-key","credentialProvider":"openai","providerMode":"direct"}`)
 		case strings.HasSuffix(r.URL.Path, "/runtime-assets"):
 			io.WriteString(w, `{"workspaceId":"workspace-1","envVars":[{"key":"SAM_CODEX_C2_CANDIDATE","value":"0"}],"files":[]}`)
 		case strings.HasSuffix(r.URL.Path, "/status/callback"):
 			f.receiveCallback(t, tc, w, r, &attempts)
-			if tc.holdCallback {
-				<-callbackRelease
-			}
 		default:
+			if tc.handleExtra != nil && tc.handleExtra(w, r) {
+				return
+			}
 			io.WriteString(w, `{}`)
 		}
 	}))
-	t.Cleanup(func() { f.releaseHandshake(); f.finishCallback(); control.Close() })
+	t.Cleanup(func() { f.releaseHandshake(); control.Close() })
 	bin := t.TempDir()
 	installACPAdapterFixtureShims(t, bin)
 	s := newEvictionTestServer()
@@ -184,14 +184,13 @@ func newInstantStartupFixture(t *testing.T, tc instantStartupScenario) *instantS
 	s.config.ACPTerminalActivityReportBackoff = time.Millisecond
 	s.config.ACPActivityReportTimeout = time.Second
 	launcher := instantRejectedACPLauncher{}
-	if tc.siblingDuringHandshake {
+	if tc.siblingDuringHandshake || tc.terminalDuringHandshake {
 		launcher.handshakeBarrierURL = control.URL + "/handshake-barrier"
 	}
 	s.acpConfig = acp.GatewayConfig{ControlPlaneURL: control.URL, CallbackToken: "test-token", NodeID: "node-test", ProcessLauncher: launcher, ContainerWorkDir: bin, SettingsResolved: true, TerminalActivityReportAttempts: 1, ActivityReportTimeout: time.Second}
 	s.workspaces["workspace-1"] = &WorkspaceRuntime{ID: "workspace-1", Repository: "org/repo", Branch: "main", Status: "running", WorkspaceDir: filepath.Join(bin, "repo"), ContainerWorkDir: bin, CallbackToken: "test-token"}
 	t.Cleanup(func() {
 		f.releaseHandshake()
-		f.finishCallback()
 		s.sessionHostMu.Lock()
 		host := s.sessionHosts["workspace-1:agent-1"]
 		s.sessionHostMu.Unlock()
@@ -268,69 +267,6 @@ func (f *instantStartupFixture) admitSiblingDuringHandshake(t *testing.T, stop b
 		}
 	}
 	f.releaseHandshake()
-}
-
-func (f *instantStartupFixture) assertPendingTeardownFences(t *testing.T) {
-	t.Helper()
-	s := f.server
-	created := nodeManagementPOST(t, s, s.handleCreateAgentSession, "workspace-1", "late-agent", "/workspaces/workspace-1/agent-sessions", map[string]any{"sessionId": "late-agent"})
-	if created.Code != http.StatusConflict {
-		t.Fatalf("late sibling create=%d, want fenced", created.Code)
-	}
-	restarted := nodeManagementPOST(t, s, s.handleStartAgentSession, "workspace-1", "agent-1", "/workspaces/workspace-1/agent-sessions/agent-1/start", map[string]any{"agentType": "openai-codex", "initialPrompt": "new work"})
-	if restarted.Code != http.StatusConflict {
-		t.Fatalf("late start=%d, want fenced", restarted.Code)
-	}
-	s.sessionHostMu.Lock()
-	host := s.sessionHosts["workspace-1:agent-1"]
-	s.sessionHostMu.Unlock()
-	f.attachExistingViewer(t)
-	if err := f.viewer.WriteJSON(map[string]string{"type": "select_agent", "agentType": "openai-codex"}); err != nil {
-		t.Fatal(err)
-	}
-	// An attached viewer invokes this exact method, bypassing HTTP admission.
-	host.SelectAgent(context.Background(), "openai-codex")
-	if f.keyRequests.Load() != 1 || host.Status() != acp.HostError {
-		t.Fatalf("retired host restarted: key requests=%d status=%s", f.keyRequests.Load(), host.Status())
-	}
-	f.finishCallback()
-}
-
-func (f *instantStartupFixture) attachExistingViewer(t *testing.T) {
-	t.Helper()
-	f.server.sessionHostMu.Lock()
-	host := f.server.sessionHosts["workspace-1:agent-1"]
-	f.server.sessionHostMu.Unlock()
-	attached := make(chan struct{})
-	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		viewer := host.AttachViewer("existing-viewer", conn)
-		if viewer == nil {
-			t.Error("viewer could not attach to starting host")
-			conn.Close()
-			return
-		}
-		defer host.DetachViewer("existing-viewer")
-		close(attached)
-		acp.NewGateway(host, conn, "existing-viewer", viewer.Done()).Run(context.Background())
-	}))
-	t.Cleanup(server.Close)
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.viewer = conn
-	t.Cleanup(func() { conn.Close() })
-	select {
-	case <-attached:
-	case <-time.After(5 * time.Second):
-		t.Fatal("viewer never attached")
-	}
 }
 
 func TestInstantStartupCallbackDeliveryBudget(t *testing.T) {

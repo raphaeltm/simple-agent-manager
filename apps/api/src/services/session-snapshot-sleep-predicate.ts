@@ -1,6 +1,10 @@
 import type { Env } from '../env';
 import { parsePositiveInt } from '../lib/route-helpers';
 import {
+  startupFailureSleepOwnershipSql,
+  startupSleepRetryOwnerSql,
+} from './instant-startup-sleep-ownership';
+import {
   sessionRecoveryBudgetAvailableSql,
   sessionRecoveryDecayCutoffIso,
   sessionRecoveryMaxAttempts,
@@ -49,6 +53,8 @@ export function sessionSleepInFlightMaxAgeMs(env: SleepPredicateEnv): number {
  * may be temporarily rate-limited; preserve it through cooldown until expiry.
  * The resumer's attempt budget decays. Failed sleep rows remain sweep-owned
  * regardless of capture count, within the existing finite in-flight age bound.
+ * Exact startup stops handed to NodeLifecycle instead retain its durable retry
+ * ownership, including operator quarantine, until the episode/runtime changes.
  */
 export function restorableOrInFlightSleepSnapshotPredicateSql(alias = 'snapshot'): string {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(alias)) {
@@ -66,6 +72,13 @@ export function restorableOrInFlightSleepSnapshotPredicateSql(alias = 'snapshot'
         (${s}.status = 'available' AND ${s}.degradation = 'none')
         OR (${s}.status = 'degraded' AND ${s}.degradation IS NOT NULL AND ${s}.degradation != 'none')
       )
+    )
+    OR (
+      ${s}.sleeping_at IS NULL
+      AND ${startupSleepRetryOwnerSql(s)}
+      AND EXISTS (SELECT 1 FROM workspaces startup_owner
+        WHERE startup_owner.id = ${s}.workspace_id
+          AND ${startupFailureSleepOwnershipSql('startup_owner', s)})
     )
     OR (
       ${s}.sleeping_at IS NULL
