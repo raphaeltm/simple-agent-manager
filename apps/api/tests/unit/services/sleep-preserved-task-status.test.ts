@@ -231,6 +231,7 @@ describe('sleep-preserved task status authority', () => {
       agentStatus?: string | null;
       snapshot?: Partial<SessionSleepAttemptState> | null;
       startupIntent?: string;
+      snapshotGeneration?: string | null;
       captureClaim?: {
         at: string;
         workspace?: string;
@@ -303,6 +304,11 @@ describe('sleep-preserved task status authority', () => {
             claim.chat ?? 'chat-1',
             claim.stoppingSince ?? null
           );
+      }
+      if (fixture.snapshotGeneration !== undefined) {
+        sqlite
+          .prepare('UPDATE session_snapshots SET snapshot_generation = ?')
+          .run(fixture.snapshotGeneration);
       }
       const row = sqlite
         .prepare(
@@ -380,6 +386,95 @@ describe('sleep-preserved task status authority', () => {
             )
             .get()
         ).toEqual({ owned: claimId.length > 0 ? 1 : 0 });
+      }
+    );
+    it.each([
+      ['completed initial stop', 'claim-1', 'generation-1', undefined, true],
+      ['initial stop with empty claim', '', 'generation-1', undefined, false],
+      ['initial stop with no claim', null, 'generation-1', undefined, false],
+      ['initial stop with empty generation', 'claim-1', '', undefined, false],
+      ['initial stop with no generation', 'claim-1', null, undefined, false],
+      ['null retry', 'claim-1', 'generation-1', null, false],
+      ['empty retry', 'claim-1', 'generation-1', {}, false],
+      ['string retry', 'claim-1', 'generation-1', 'invalid', false],
+      ['array retry', 'claim-1', 'generation-1', [], false],
+      [
+        'retry missing generation',
+        'claim-1',
+        'generation-1',
+        {
+          owner: 'node_lifecycle',
+          sleepClaimId: 'claim-1',
+        },
+        false,
+      ],
+      [
+        'retry with wrong claim',
+        'claim-1',
+        'generation-1',
+        {
+          owner: 'node_lifecycle',
+          sleepClaimId: 'wrong',
+          snapshotGeneration: 'generation-1',
+        },
+        false,
+      ],
+      [
+        'retry with wrong generation',
+        'claim-1',
+        'generation-1',
+        {
+          owner: 'node_lifecycle',
+          sleepClaimId: 'claim-1',
+          snapshotGeneration: 'wrong',
+        },
+        false,
+      ],
+      [
+        'retry with unknown owner',
+        'claim-1',
+        'generation-1',
+        {
+          owner: 'unknown',
+          sleepClaimId: 'claim-1',
+          snapshotGeneration: 'generation-1',
+        },
+        false,
+      ],
+      [
+        'exact queued retry',
+        'claim-1',
+        'generation-1',
+        {
+          owner: 'node_lifecycle',
+          sleepClaimId: 'claim-1',
+          snapshotGeneration: 'generation-1',
+        },
+        true,
+      ],
+    ] as const)(
+      'checks stopping authority without a due time: %s',
+      (_name, claimId, generation, retry, expected) => {
+        owned({
+          node: { role: 'workspace', runtime: 'cf-container' },
+          agentStatus: 'error',
+          snapshot: { sleepStatus: 'stopping' },
+          snapshotGeneration: generation,
+          captureClaim: { at: '2026-09-24T00:00:00.000Z', claimId },
+          startupIntent: JSON.stringify({
+            ...startupIntent,
+            ...(retry === undefined ? {} : { sleepRetry: retry }),
+          }),
+        });
+        // Query the shared production predicate directly: another reaper's
+        // independent in-flight age branch must not mask this ownership check.
+        expect(
+          sqlite
+            .prepare(
+              `SELECT ${startupFailureSleepSnapshotOwnershipSql('s')} AS owned FROM session_snapshots s`
+            )
+            .get()
+        ).toEqual({ owned: expected ? 1 : 0 });
       }
     );
     it.each(['scheduled', 'failed'])(

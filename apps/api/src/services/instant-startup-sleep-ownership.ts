@@ -48,8 +48,14 @@ function startupOwnershipSql(
       startup_sleep.sleeping_at IS NULL
       AND ((startup_sleep.sleep_status IN ('scheduled', 'preparing', 'stopping', 'failed')
         AND (startup_sleep.sleep_after IS NOT NULL
-          OR (startup_sleep.sleep_status IN ('preparing', 'stopping') AND startup_sleep.sleep_claim_id IS NOT NULL
+          OR (startup_sleep.sleep_status = 'preparing' AND startup_sleep.sleep_claim_id IS NOT NULL
             AND startup_sleep.sleep_claim_id != '')
+          -- The first stopping claim has no retry record or due time yet. Once
+          -- a retry record exists, only its exact queued owner can retain it.
+          OR (startup_sleep.sleep_status = 'stopping' AND startup_sleep.sleep_claim_id IS NOT NULL
+            AND startup_sleep.sleep_claim_id != '' AND startup_sleep.snapshot_generation IS NOT NULL
+            AND startup_sleep.snapshot_generation != ''
+            AND CASE WHEN json_valid(${intent}) THEN json_type(${intent}, '$.sleepRetry') IS NULL ELSE 0 END)
           OR ${startupSleepRetryOwnerSql('startup_sleep')}))
         OR ${startupCaptureQuarantineSql('startup_sleep')}))
       ${snapshotAlias ? `AND startup_sleep.id = ${snapshotAlias}.id` : ''}

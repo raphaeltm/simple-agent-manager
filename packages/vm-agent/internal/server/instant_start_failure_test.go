@@ -39,14 +39,7 @@ func TestInstantRejectedACPProcess(t *testing.T) {
 		}
 		response := map[string]any{"jsonrpc": "2.0", "id": req.ID}
 		if req.Method == "session/new" || req.Method == "session/load" {
-			if barrierURL := os.Getenv("SAM_TEST_INSTANT_HANDSHAKE_BARRIER"); barrierURL != "" {
-				resp, err := http.Get(barrierURL)
-				if err != nil {
-					os.Exit(3)
-				}
-				io.Copy(io.Discard, resp.Body)
-				resp.Body.Close()
-			}
+			waitForInstantTestHandshakeBarrier()
 			if req.Method == "session/new" && os.Getenv("SAM_TEST_INSTANT_ACCEPT_AUTH") == "1" {
 				response["result"] = map[string]any{"sessionId": "fresh-restored-acp"}
 			} else {
@@ -59,6 +52,19 @@ func TestInstantRejectedACPProcess(t *testing.T) {
 			os.Exit(2)
 		}
 	}
+}
+
+func waitForInstantTestHandshakeBarrier() {
+	barrierURL := os.Getenv("SAM_TEST_INSTANT_HANDSHAKE_BARRIER")
+	if barrierURL == "" {
+		return
+	}
+	resp, err := http.Get(barrierURL)
+	if err != nil {
+		os.Exit(3)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
 }
 
 type instantRejectedACPLauncher struct {

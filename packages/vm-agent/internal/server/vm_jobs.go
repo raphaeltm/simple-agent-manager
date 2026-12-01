@@ -108,7 +108,9 @@ func (s *Server) claimJob(jobID string) (release func(), claimed bool) {
 	s.startupPreservation.mu.Lock()
 	defer s.startupPreservation.mu.Unlock()
 	if s.startupPreservation.held {
-		return func() {}, false
+		return func() {
+			// Preservation refused this claim, so there is no job ownership to release.
+		}, false
 	}
 	s.inFlightJobsMu.Lock()
 	defer s.inFlightJobsMu.Unlock()

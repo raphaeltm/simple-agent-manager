@@ -160,6 +160,36 @@ export async function loadInstantStartupFailureAgent(
   return row;
 }
 
+/** Retries may join only the original signed grant and its existing episode. */
+async function joinExistingStartupPreservation(
+  env: Env,
+  existing: schema.SessionSnapshot | undefined,
+  startupAgentSessionId: string
+): Promise<boolean> {
+  if (existing?.sleepingAt || existing?.sleepStatus === 'stopping') {
+    if (
+      existing.agentSessionId === startupAgentSessionId &&
+      (await loadInstantStartupFailureAgent(env, existing, {
+        allowSibling: true,
+        allowSleeping: true,
+      }))
+    )
+      return true;
+    throw new Error('Startup preservation grant was superseded');
+  }
+  if (existing?.startupFailureIntentJson) {
+    if (
+      existing.agentSessionId === startupAgentSessionId &&
+      (await loadInstantStartupFailureAgent(env, existing, { allowSibling: true }))
+    ) {
+      if (!existing.sleepStatus) throw new Error('Startup preservation episode was cancelled');
+      return true;
+    }
+    throw new Error('Startup preservation grant was superseded');
+  }
+  return false;
+}
+
 export async function queueInstantStartupFailureSleep(
   env: Env,
   task: { id: string; projectId: string | null; chatSessionId: string | null },
@@ -192,27 +222,7 @@ export async function queueInstantStartupFailureSleep(
     .from(schema.sessionSnapshots)
     .where(eq(schema.sessionSnapshots.chatSessionId, workspace.chatSessionId))
     .get();
-  if (existing?.sleepingAt || existing?.sleepStatus === 'stopping') {
-    if (
-      existing.agentSessionId === startupAgentSessionId &&
-      (await loadInstantStartupFailureAgent(env, existing, {
-        allowSibling: true,
-        allowSleeping: true,
-      }))
-    )
-      return true;
-    throw new Error('Startup preservation grant was superseded');
-  }
-  if (existing?.startupFailureIntentJson) {
-    if (
-      existing.agentSessionId === startupAgentSessionId &&
-      (await loadInstantStartupFailureAgent(env, existing, { allowSibling: true }))
-    ) {
-      if (!existing.sleepStatus) throw new Error('Startup preservation episode was cancelled');
-      return true;
-    }
-    throw new Error('Startup preservation grant was superseded');
-  }
+  if (await joinExistingStartupPreservation(env, existing, startupAgentSessionId)) return true;
   const agent = await db
     .select()
     .from(schema.agentSessions)

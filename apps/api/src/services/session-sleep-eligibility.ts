@@ -151,6 +151,42 @@ export function idlenessStateChanged(
   );
 }
 
+/** Keep signed startup ownership separate from the ordinary newest-agent lookup. */
+async function resolveAutomaticSleepAgent(
+  env: Env,
+  workspaceId: string,
+  chatSessionId: string,
+  startupFailureIntentPresent: boolean | undefined
+) {
+  const db = drizzle(env.DATABASE, { schema });
+  const startupSnapshot = startupFailureIntentPresent
+    ? await db
+        .select()
+        .from(schema.sessionSnapshots)
+        .where(eq(schema.sessionSnapshots.chatSessionId, chatSessionId))
+        .get()
+    : null;
+  const startupAgent = startupSnapshot?.startupFailureIntentJson
+    ? await loadInstantStartupFailureAgent(env, startupSnapshot)
+    : null;
+  if (startupSnapshot?.startupFailureIntentJson && !startupAgent)
+    return { agentSession: null, startupOwnershipChanged: true };
+  const [ordinaryAgentSession] = startupAgent
+    ? []
+    : await db
+        .select({ id: schema.agentSessions.id })
+        .from(schema.agentSessions)
+        .where(
+          and(
+            eq(schema.agentSessions.workspaceId, workspaceId),
+            inArray(schema.agentSessions.status, ['running', 'recovery', 'sleeping'])
+          )
+        )
+        .orderBy(desc(schema.agentSessions.createdAt))
+        .limit(1);
+  return { agentSession: startupAgent ?? ordinaryAgentSession, startupOwnershipChanged: false };
+}
+
 /**
  * Check the authoritative ProjectData work-activity clock before the sweep
  * consumes a sleep attempt. Node/ACP heartbeats are deliberately absent: they
@@ -234,32 +270,14 @@ export async function checkAutomaticSessionSleepEligibility(
     }
     return { eligible: true };
   }
-  const startupSnapshot = input.startupFailureIntentPresent
-    ? await db
-        .select()
-        .from(schema.sessionSnapshots)
-        .where(eq(schema.sessionSnapshots.chatSessionId, workspace.chatSessionId))
-        .get()
-    : null;
-  const startupAgent = startupSnapshot?.startupFailureIntentJson
-    ? await loadInstantStartupFailureAgent(env, startupSnapshot)
-    : null;
-  if (startupSnapshot?.startupFailureIntentJson && !startupAgent)
+  const { agentSession, startupOwnershipChanged } = await resolveAutomaticSleepAgent(
+    env,
+    input.workspaceId,
+    workspace.chatSessionId,
+    input.startupFailureIntentPresent
+  );
+  if (startupOwnershipChanged)
     return { eligible: false, reason: 'startup_preservation_runtime_or_sibling_changed' };
-  const [ordinaryAgentSession] = startupAgent
-    ? []
-    : await db
-        .select({ id: schema.agentSessions.id })
-        .from(schema.agentSessions)
-        .where(
-          and(
-            eq(schema.agentSessions.workspaceId, input.workspaceId),
-            inArray(schema.agentSessions.status, ['running', 'recovery', 'sleeping'])
-          )
-        )
-        .orderBy(desc(schema.agentSessions.createdAt))
-        .limit(1);
-  const agentSession = startupAgent ?? ordinaryAgentSession;
   const state = agentSession
     ? await projectDataService
         .getSessionState(env, workspace.projectId, agentSession.id)

@@ -466,3 +466,33 @@ Independent Go/adversarial security/Cloudflare/test-engineer/constitution/doc-sy
 reviews pass. Fresh Go startup/preservation race tests and server/ACP vet pass; Go code is unchanged
 from the predecessor's full tested candidate. Completion audit A/B/E/F PASS, D N/A, C WARN for open
 live/release gates. This file remains unarchived and acceptance unchecked.
+
+### Final QA follow-up — 18:55 UTC
+
+The first complete continuation root run reached40/41 successful tasks and18,943 passing API
+assertions, exposing two real SQLite regressions in the widened stopping ownership arm and
+one obsolete generic-Instant-cleanup expectation. Initial stopping now requires a nonempty
+completed snapshot generation and no retry record; any present retry record must satisfy the
+existing exact queued claim/generation contract. Preparing and existing due-time semantics
+remain unchanged. Fourteen additional matrix cases discriminate this:12 failures before the
+correction,104/104 green after; normal snapshot predicates9/9 and real Workers producer plus
+finalization47/47 pass. The cleanup expectation retains VM behavior and forbids unguarded
+Instant generic cleanup; failed-task preservation26/26 passes. Final whole-root repeat pending.
+
+Fresh Sonar analysis passed its quality gate but raised critical maintainability findings.
+Small private helper extractions fix introduced complexity in startup preservation and automatic
+sleep selection (91 unit and25 Workers assertions, API typecheck/lint/format pass), and Go proc
+inspection/test handshake complexity; a refused-claim no-op now documents its reason. Independent
+cross-review found no behavioral/security changes. Full Go server/ACP tests, targeted race and
+vet pass. Three other Go complexity reports are baseline control flow, precisely disproved:
+`handleCreateWorkspace` and `downloadAndExtractSessionStateTar` are byte-identical to main;
+`sessionSnapshotHandlerInput` differs only by two data-field entries, removing which yields
+byte-identical control flow. They do not represent introduced complexity.
+
+Local root build19tasks, lint23tasks, format ratchet2174/2180 and file-size/migration checks pass.
+The binding P1 was replied with commit/regression evidence and resolved at discussion4759171951.
+Staging run46718270273 attempt1 stopped before upload on R2 state GetObject HTTP429; Cloudflare
+still served old e0c3aa4d at18:47. Both queues checked; one bounded failed-job retry after cooldown
+is underway, with no HealthCheck retry/waiver inference. No continuation paid fixture was created.
+Existing HealthCheck human asks remain open and no applicable3039 waiver exists. Acceptance,
+archive, merge and production verification remain pending.
