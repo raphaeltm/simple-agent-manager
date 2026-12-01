@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../src/env';
 import { log } from '../../src/lib/logger';
-import { fetchWithTimeout } from '../../src/services/fetch-timeout';
 import { isSafeSleepDeferral } from '../../src/services/session-sleep';
 import { SessionSleepError } from '../../src/services/session-sleep-errors';
 
@@ -22,6 +21,20 @@ vi.mock('../../src/middleware/auth', async (importOriginal) => ({
 }));
 
 vi.mock('@cloudflare/sandbox', () => ({ Sandbox: class {} }));
+vi.mock('../../src/services/jwt', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/services/jwt')>()),
+  signNodeManagementToken: vi.fn(async () => ({ token: 'fixture-management-token' })),
+}));
+vi.mock('../../src/services/workspace-callback-token-binding', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/services/workspace-callback-token-binding')>()),
+  mintWorkspaceCallbackTokenForNodeDelivery: vi.fn(async () => null),
+}));
+const realNodeAgent = await vi.importActual<typeof import('../../src/services/node-agent')>(
+  '../../src/services/node-agent'
+);
+const realSnapshots = await vi.importActual<
+  typeof import('../../src/services/node-agent-session-snapshots')
+>('../../src/services/node-agent-session-snapshots');
 
 const { app } = await import('../../src/index');
 
@@ -144,29 +157,36 @@ describe('chat sleep designed outcomes through the combined app', () => {
     ).toEqual({ sleep_status: 'failed', sleep_episode_failures: 1 });
   });
 
-  it('reports a real hibernate transport deadline as retryable', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        (_url, init) =>
-          new Promise((_resolve, reject) => {
+  it.each(['headers', 'body'] as const)(
+    'reports a real hibernate transport deadline while reading %s as retryable',
+    async (phase) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((_url, init) => {
+          if (phase === 'body') {
+            return Promise.resolve(
+              new Response(new ReadableStream({ start() {} }), {
+                headers: { 'content-type': 'application/json' },
+              })
+            );
+          }
+          return new Promise((_resolve, reject) => {
             init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
-          })
-      )
-    );
-    mocks.hibernateAgentSessionOnNode.mockImplementation(() =>
-      fetchWithTimeout(
-        'https://node.example.test/workspaces/workspace-1/agent-sessions/agent-1/hibernate',
-        { method: 'POST' },
-        5000
-      )
-    );
-    const pending = expectRefusal(
-      'The workspace took too long to acknowledge sleep. It may still be saving; wait a moment and try again.'
-    );
-    await vi.advanceTimersByTimeAsync(5100);
-    await pending;
-  });
+          });
+        })
+      );
+      mocks.nodeAgentRequest.mockImplementation(realNodeAgent.nodeAgentRequest);
+      mocks.hibernateAgentSessionOnNode.mockImplementation(
+        realSnapshots.hibernateAgentSessionOnNode
+      );
+      const pending = expectRefusal(
+        'The workspace took too long to acknowledge sleep. It may still be saving; wait a moment and try again.'
+      );
+      await vi.advanceTimersByTimeAsync(5100);
+      await pending;
+      expect(fetch).toHaveBeenCalledOnce();
+    }
+  );
 
   it('reports a completed but incomplete capture as retryable', async () => {
     const capture = mocks.hibernateAgentSessionOnNode.getMockImplementation()!;
@@ -210,6 +230,27 @@ describe('chat sleep designed outcomes through the combined app', () => {
       422,
       'SNAPSHOT_SIZE_LIMIT'
     );
+  });
+
+  it('retains malformed hibernate JSON as a genuine server fault', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response('invalid-json', {
+            headers: { 'content-type': 'application/json' },
+          })
+      )
+    );
+    mocks.nodeAgentRequest.mockImplementation(realNodeAgent.nodeAgentRequest);
+    mocks.hibernateAgentSessionOnNode.mockImplementation(realSnapshots.hibernateAgentSessionOnNode);
+    const response = await post();
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({
+      error: 'INTERNAL_ERROR',
+      message: 'Internal server error',
+    });
+    expect(errorLog).toHaveBeenCalledOnce();
   });
 
   it('retains the unrelated server-fault control', async () => {

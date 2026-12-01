@@ -13,7 +13,7 @@ import type { Env } from '../env';
 import { expectJsonRecord, maybeJsonRecord } from '../lib/runtime-validation';
 import { AppError } from '../middleware/error';
 import { buildAcpInteractionRuntimeConfig } from './acp-interaction-runtime-config';
-import { fetchWithTimeout, getTimeoutMs } from './fetch-timeout';
+import { fetchWithTimeout, getTimeoutMs, IoTimeoutError } from './fetch-timeout';
 import { signNodeManagementToken, signTerminalToken } from './jwt';
 import {
   getNodeAgentReadyPollIntervalMs,
@@ -262,6 +262,8 @@ export async function nodeAgentRequest(
   try {
     return await response.json();
   } catch (err) {
+    // A deadline while reading the body is still a transport timeout, not invalid JSON.
+    if (err instanceof IoTimeoutError) throw err;
     throw new Error(
       err instanceof Error
         ? `Node Agent returned invalid JSON: ${err.message}`
