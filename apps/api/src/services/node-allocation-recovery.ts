@@ -173,7 +173,9 @@ export async function recoverNodeAllocation(
       )
     : undefined;
   const servers =
-    named === undefined ? await provider.listVMs(labels, context) : named ? [named] : [];
+    named === undefined
+      ? await provider.listVMs(labels, context)
+      : [named].filter((vm): vm is NonNullable<typeof vm> => vm !== null);
   // Do not trust provider filtering. Every result must prove exact ownership locally.
   const exact = servers.filter((server) =>
     Object.entries(labels).every(

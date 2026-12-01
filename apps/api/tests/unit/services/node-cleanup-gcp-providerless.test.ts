@@ -39,7 +39,10 @@ type Mode =
   | 'boundary-change'
   | 'html404'
   | 'empty404'
-  | 'conflicting404';
+  | 'conflicting404'
+  | 'late-html404'
+  | 'final-html404'
+  | 'delete-html404';
 async function setup(
   mode: Mode = 'present',
   onRead?: (f: Awaited<ReturnType<typeof handoffFixture>>, count: number) => void
@@ -119,6 +122,8 @@ async function setup(
         });
       if (url.pathname.includes('/instances/')) {
         if (init?.method === 'DELETE') {
+          if (mode === 'delete-html404')
+            return new Response('<html>proxy not found</html>', { status: 404 });
           expect(
             f.sqlite.prepare("SELECT provider_instance_id FROM nodes WHERE id='host'").get()
           ).toEqual({ provider_instance_id: '777' });
@@ -128,7 +133,11 @@ async function setup(
         }
         reads++;
         onRead?.(f, reads);
-        if (mode === 'html404')
+        if (
+          mode === 'html404' ||
+          (mode === 'late-html404' && reads >= 3) ||
+          (mode === 'final-html404' && reads >= 4)
+        )
           return new Response('<html>proxy not found</html>', { status: 404 });
         if (mode === 'empty404') return Response.json({}, { status: 404 });
         if (mode === 'conflicting404')
@@ -322,6 +331,24 @@ describe('GCP recovery fencing controls', () => {
       await runNodeCleanupSweep(f.env);
       expect(f.row().status).toBe('destroying');
       expect(f.row().runtime_termination_confirmed_at).toBeNull();
+    }
+  );
+  it.each(['late-html404', 'final-html404', 'delete-html404'] as const)(
+    'keeps adopted identity unresolved after %s at either deletion boundary',
+    async (failure) => {
+      for (const boundary of ['request', 'wait'] as const) {
+        const f = await setup(failure);
+        if (boundary === 'request') await runNodeCleanupSweep(f.env);
+        else
+          await expect(
+            deleteNodeResourcesStrict('host', 'user-1', f.env, { providerDeletion: 'wait' })
+          ).rejects.toThrow();
+        expect(f.row().provider_instance_id).toBe('777');
+        expect(f.row().status).toBe('destroying');
+        expect(f.row().runtime_termination_confirmed_at).toBeNull();
+        expect(f.deletes).toBe(0);
+        expect(f.exists).toBe(true);
+      }
     }
   );
   it.each(['request', 'wait'] as const)(

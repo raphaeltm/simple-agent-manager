@@ -25,7 +25,7 @@ SAM supplied the output branch/workspace; use it rather than an extra checkout. 
 - [x] Document provider differences and behavior
 - [ ] Specialist reviews, full relevant checks, CodeRabbit request/wait
 - [ ] Green staging deploy and live one-small-GCP-VM test, confirm cleanup
-- [ ] Archive related backlog only to extent resolved, PR notes on two ideas
+- [x] Retain broader backlog residual scope; PR notes posted on both ideas (completion waits deployment)
 - [ ] Merge/deploy; read-only production version and NULL-ID destroying/error query
 
 ## Acceptance / release constraints
@@ -54,3 +54,5 @@ The existing `ListVMsOptions.requireComplete` contract supports ID-existence che
 - 118 cleanup/allocation tests across four suites and 84 provider tests passed before formatting. New cleanup controls cover malformed/conflicting404, ID/incarnation/clock races, in-flight create, unsettled crash, settled convergence, migration compatibility, failed settlement persistence, pending/failed receipts, and final async/sync ownership checks.
 - Baseline root typecheck: 38/38 packages successful. Lint import sorting addressed; final full checks pending.
 - Coordinator clarified the clear-ID live fixture was an agent suggestion, not a human authorization. No D1 mutation path exists. Live plan: normal one-small-GCP-node creation; read-only exact-name presence/absence with real provider code; normal delete and confirm at GCP. Lost response is covered by real SQL tests. No production resource mutation.
+
+- Final specialist reviews: security, SQL/test, completion/constitution/docs PASS. 28 SQL cleanup cases and all 962 provider cases passed. Root lint23/23, typecheck38/38 and build19/19 pass. Root tests still running. Final late404 controls explicitly preserve adopted ID without termination proof.

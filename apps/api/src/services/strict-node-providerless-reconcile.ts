@@ -97,6 +97,25 @@ async function requirePinnedProviderlessCredential(
   );
 }
 
+function assertCreateSettledBeforeAbsence(node: NodeRow, env: Env): void {
+  const started = node.providerCreateStartedAt ?? null;
+  const settled = node.providerCreateSettledAt ?? null;
+  if (
+    (started !== null || settled !== null) &&
+    (!settled ||
+      !Number.isFinite(Date.parse(started ?? '')) ||
+      !Number.isFinite(Date.parse(settled)) ||
+      Date.parse(settled) < Date.parse(started ?? '') ||
+      Date.now() - Math.max(Date.parse(started ?? ''), Date.parse(settled)) <
+        getProvisioningTimeoutMs(env))
+  ) {
+    throw new NodeTeardownBlockedError(
+      'teardown_allocation_unresolved',
+      `node=${node.id}: provider create is unsettled or still within its recovery window`
+    );
+  }
+}
+
 /**
  * Resolve a stale providerless destroy claim against the exact provider identity.
  *
@@ -182,7 +201,9 @@ export async function reconcileStrictProviderlessVm(
       ? await lookupByName(exactName, node.vmLocation, requestContext)
       : undefined;
   const servers =
-    named === undefined ? await provider.listVMs(labels, requestContext) : named ? [named] : [];
+    named === undefined
+      ? await provider.listVMs(labels, requestContext)
+      : [named].filter((vm): vm is VMInstance => vm !== null);
 
   if (servers.some((server) => !nodeProviderLabelsMatch(server.labels, labels))) {
     throw new Error(
@@ -198,21 +219,7 @@ export async function reconcileStrictProviderlessVm(
   const discovered = servers[0];
   if (!discovered) {
     if (node.cloudProvider === 'gcp') {
-      const started = node.providerCreateStartedAt;
-      const settled = node.providerCreateSettledAt;
-      if (
-        started &&
-        (!settled ||
-          !Number.isFinite(Date.parse(started)) ||
-          !Number.isFinite(Date.parse(settled)) ||
-          Date.now() - Math.max(Date.parse(started), Date.parse(settled)) <
-            getProvisioningTimeoutMs(env))
-      ) {
-        throw new NodeTeardownBlockedError(
-          'teardown_allocation_unresolved',
-          `node=${node.id}: provider create is unsettled or still within its recovery window`
-        );
-      }
+      assertCreateSettledBeforeAbsence(node, env);
       await requireSameNodeIncarnation(db, node, 'exact name absence');
       await recordNodeLifecycleDecision(env.DATABASE, {
         nodeId: node.id,

@@ -132,10 +132,17 @@ export async function createGcpVm(
     rethrowIfProviderRequestAborted(error, context);
     // An accepted insert can boot even when its operation response is lost. Reconcile this
     // unique name in this zone before returning the uncertainty; never issue a second POST.
-    const recovered = await getGcpInstanceInZone(scope, zone, config.name, context);
+    let recovered;
+    try {
+      recovered = await getGcpInstanceInZone(scope, zone, config.name, context);
+    } catch (lookupError) {
+      rethrowIfProviderRequestAborted(lookupError, context);
+      // An inconclusive recovery must preserve the original operation error/category. Losing
+      // the stockout/quota evidence here would prevent the caller's correct recovery action.
+      throw error;
+    }
     if (
-      !recovered ||
-      recovered.name !== config.name ||
+      recovered?.name !== config.name ||
       recovered.zone?.split('/').pop() !== zone ||
       recovered.machineType.split('/').pop() !== nativeConfig.instanceType ||
       !Object.entries(body.labels).every(
