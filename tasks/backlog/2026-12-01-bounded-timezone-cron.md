@@ -1,0 +1,26 @@
+# Bounded timezone-aware cron next-fire search
+
+## Problem and acceptance
+Yearly/monthly non-UTC cron searches repeat the same month jump up to 1,051,200 times, exhausting Worker CPU on trigger save and scheduled advancement. Fix idea 01M7JSC8YPHKQ57Y7AJ2KQBP4X through production, with exact timezone regression tests and bounded work, read-only production trigger inspection, real staging API create/delete, and deployed-version/log checks.
+
+## Preflight and research
+- Classification: business-logic-change. Public three-argument calls remain compatible; dependency-free packages/cron remains free of environment and runtime I/O.
+- Root cause: buildDateInTimezone infers a full date difference from day/month comparisons. January 1 UTC formats as December 31 in New York; its correction goes backwards and the next month jump repeats.
+- Flow: services/trigger-create.ts:createTrigger and routes/triggers/crud.ts update -> packages/cron:cronToNextFire -> persisted nextFireAt; scheduled/cron-triggers.ts advancement uses the same function once per selected occurrence (sweep default 5).
+- Existing 40 package tests, lint and typecheck pass; only one non-UTC daily case existed. Offset changes also allow local jumps to skip a repeated hour or cycle in a spring gap.
+- Retain existing parser, calendar jumps and two-year search horizon. Use full calendar timestamp subtraction, one formatter per call, UTC minute traversal near offset transitions, strict progress, independent configurable work bound, and fast impossible calendar rejection respecting DOM/DOW OR.
+- No new library, database, network call, or deployment configuration. Tests/task notes document the corrected behavior; user-facing cron syntax remains unchanged.
+- Relevant lessons: rules 39 (debug existing system), 59 (reuse canonical implementation), 62 (real entrypoint and discriminating regression), 81 (work/throughput arithmetic); tasks/archive/2026-11-04-cron-advancement-recovery.md isolates advancement failures but did not cover this pure-function loop.
+
+## Checklist
+- [x] Inspect code/callers and baseline package checks.
+- [ ] Read-only production D1 restricted non-UTC trigger audit and error search.
+- [ ] Correct date-boundary conversion and DST progress with independent work budget.
+- [ ] Exact timezone x schedule matrix, DST/fold/skipped-date controls, impossible schedule and budget tests; prove regression fails before fix.
+- [ ] Relevant lint/typecheck/test/build and specialist reviews, completion validation.
+- [ ] Staging deploy, authenticated real API save with exact next fire time and latency, delete fixture.
+- [ ] Ready PR, CI and best-effort CodeRabbit review, merge, deployed production SHA and sweep-log smoke.
+- [ ] Note PR URL on idea; complete idea only after successful production deployment; report coordinator.
+
+## Release notes
+Production deployment may have an unrelated final runner health-check failure (#3014); independently verify Upload outcome and the live version before judging deployment. Preserve that distinction in reporting.
