@@ -53,7 +53,7 @@ Existing real-SQL route harness exercises real project authorization and persist
 - [x] Explain secret re-entry in the real edit form and user MCP guide.
 - [x] Delete the origin guard once, verify attack cases red and controls green, restore.
 - [x] Local mobile/desktop screenshots and quality review.
-- [ ] Full local quality checks and independent specialist review.
+- [x] Full local quality checks and independent specialist review.
 - [ ] Live staging UI/API verification and cleanup.
 - [ ] Archive task, merge after gates, monitor production deploy and minimal production check.
 
@@ -85,3 +85,7 @@ origin guard into `assertMcpOriginSecretsReplaced`. Independent security review 
 equivalence. Focused tests remain 96/96; bypassing the extracted helper again yields eight
 attack failures and five passing controls. Final candidate supersedes the first staging build.
 All 20 local visual scenarios plus two light-theme edit checks pass.
+
+Full-suite retry passed: 41/41 Turbo tasks successful; API 1,214 test files passed,
+four skipped, 18,893 tests passed and eight skipped. Staging and release verification remain
+merge-blocking gates recorded in the PR; archive contains the implementation/post-mortem.
