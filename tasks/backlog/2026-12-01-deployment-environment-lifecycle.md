@@ -1,0 +1,28 @@
+# Deployment environment lifecycle fixes
+
+## Problem
+Pause fails after a failed first apply when the node agent has no in-memory engine. Node deletion leaves environment volumes attached to the deleted provider server in D1.
+
+## Research and preflight
+- Classes: cross-component-change, business-logic-change, infra-change, docs-sync-change.
+- Verified both defects on origin/main `6f6b51eb2aa9aa543ab47dc3bf53ab69f49014d3` before editing code: `deployment_lifecycle.go` returns 404 for a missing engine; `node-resource-deletion.ts` drops `StrictNodeDeletionResult.providerInstanceId` before `nodes/delete.ts` passes it to `retireDeletedDeploymentNodeRecord`, whose SQL predicate requires it.
+- Pause trace: lifecycle route → teardownLinkedDeploymentNode → node-agent POST teardown → Go handler/Engine.Teardown → provider detach → strict VM deletion → retirement D1 batch. Delete trace: real DELETE node route → deleteNodeResources → strict provider termination → retirement batch → volume row release.
+- Multiplication: lifecycle-only operations, no additional hot-request queries. Docker project inventory must inspect the environment's compose label, including stopped containers that could restart; no inference from engine absence or legacy 404.
+- Existing compatibility: keep existing successful teardown response; old agent 404 remains fatal before detach. Fresh VM agent binary required for staging (rules 27/54). No new env vars, schema migrations, dependencies, auth models, or infrastructure.
+- Relevant incident guidance: rules 28 (real SQL predicates), 44 (lifecycle finalizer writer contracts), 54 (rollout), 71 (legacy lifecycle capability), and 62 (real triggers). Existing strict deletion already returns provider identity; preserve it rather than re-reading mutable node state.
+- API reference loaded for node Delete. Public deployment lifecycle guide will describe safe pause behavior and preserved volumes.
+
+## Implementation
+- [ ] Go regressions through authenticated teardown route: empty project, project surviving agent restart, Docker inspection failure; protect existing teardown.
+- [ ] Agent returns teardown success only with real absence evidence when engine is absent; inspect before unmount/detach for partial applies too.
+- [ ] API stop route tests: safe empty-project answer, still-running refusal, legacy-agent 404 refusal.
+- [ ] Real DELETE /api/nodes/:id with real SQLite and real deletion adapter releases only volume attached to deleted server; different-server and different-environment controls survive.
+- [ ] Propagate provider server identity from strict deletion result.
+- [ ] Relevant lint/typecheck/test/build and regression discrimination.
+- [ ] Local specialists and task-completion review; address findings.
+- [ ] Staging deploy green (or coordinator-relayed explicit waiver); reproduce failed apply → Pause and node Delete → Start, at most one VM; clean all resources and verify absence.
+- [ ] PR note on idea 01M822HR6XW0QG3QX5SSYR05V8; complete idea only after production deploy.
+- [ ] Merge gates/CodeRabbit; production deploy and read-only version ancestry check plus D1 orphan attachment query; report to coordinator.
+
+## Acceptance and release constraints
+All user acceptance criteria apply. No production data repair. Existing staging-health waiver ask is 01M8R81V4Q5376Y1TCTW1AQMZ6; do not duplicate. PR URL, deployment outcome, and production query result required in final report.
