@@ -6,12 +6,12 @@
  * runtime takes the steer or hands it back to the queue.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getNodeBackendBaseUrl } from '../../src/services/node-agent-readiness';
-import { resolveVmPromptDeliveryTarget } from '../../src/services/vm-prompt-delivery-target';
-import { acceptedPromptResponse } from '../helpers/vm-prompt-delivery-fixtures';
 
+import { getNodeBackendBaseUrl } from '../../src/services/node-agent-readiness';
 import * as svc from '../../src/services/project-data';
 import { DefaultVmPromptDeliveryAdapter } from '../../src/services/vm-prompt-delivery-adapter';
+import { resolveVmPromptDeliveryTarget } from '../../src/services/vm-prompt-delivery-target';
+import { acceptedPromptResponse } from '../helpers/vm-prompt-delivery-fixtures';
 import {
   okBody,
   testEnv,
@@ -100,7 +100,7 @@ describe('runtime_steer event wakes through the materializer and delivery alarm'
         f.projectId,
         f.a.sessionId,
         undefined,
-        undefined,
+        async () => null,
         { allowWake: false }
       );
       expect(target).toMatchObject({ kind: 'ready', target: { agentType: 'claude-code' } });

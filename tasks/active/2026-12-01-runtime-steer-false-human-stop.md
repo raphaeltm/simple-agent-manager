@@ -15,8 +15,8 @@ Classes: cross-component-change, business-logic-change, infra-change if the VM a
 - Shipped Claude ACP 0.102.0 uses SDK input priority=now except pending permission/elicitation (later); its comments document generation pre-emption. Codex C2.3 and SAM OpenCode have native steering paths. Other adapters are gated by advertisement and idle semantics.
 - Original lifecycle 03:49:30–03:51:00Z contains steer injections at 03:49:42, 03:50:02 and 03:50:12, normal prompt completion at 03:50:20, and a new prompt at 03:50:45; no SAM cancel recorded. This does not establish what Claude's model saw.
 - Local pinned-adapter probes have not shown a user-stop marker during generation, foreground Bash, repeated Bash steers or slow MCP. MCP input moves its tool to background and labels the notice as user input.
-- Initial staging2 peer-message reproduction: task `01M8R8YMXPRG44H3GQ224C9YW5`, driver `01M8R965DS1B7YFP8QZ6K2P3ZQ`. Three peer events reached a running Claude task at 07:53:42 and 07:54:12Z on 2026-12-01; it read/acked them and continued. Native transcript contains no user-stop marker; Bash results say moved to background and not interrupted. Generic project-event variant and genuine-stop control remain.
-- Existing real-adapter regression checks steer arrival and eventual completion, without checking model-facing content or a real cancel control.
+- Initial staging2 peer-message reproduction: task `01M8R8YMXPRG44H3GQ224C9YW5`, driver `01M8R965DS1B7YFP8QZ6K2P3ZQ`. Three peer events reached a running Claude task at 07:53:42 and 07:54:12Z on 2026-12-01; it read/acked them and continued. Native transcript contains no user-stop marker; Bash results say moved to background and not interrupted. At that initial checkpoint, generic project-event variant and genuine-stop control remained (completed below).
+- Initial existing real-adapter regression checked steer arrival and eventual completion, without model-facing content or a real cancel control (replaced below).
 
 Assumptions to verify: whether a user-interrupt marker exists; whether another synthetic harness signal causes the false hold; whether every harness preserves stop/steer distinction. Reuse existing queues and capability mechanisms. Documentation changes depend on the verified remedy.
 
@@ -26,10 +26,10 @@ Assumptions to verify: whether a user-interrupt marker exists; whether another s
 - [x] Capture native transcript and ACP/delivery evidence, including a genuine user-stop control.
 - [x] Identify the trigger with evidence and choose the smallest complete fix.
 - [x] Audit Claude, Codex, OpenCode and other installed harnesses; preserve safe steering.
-- [ ] Add regression through the real delivery path, prove discrimination, preserve genuine stop.
-- [ ] Update affected public behavior documentation.
+- [x] Add regression through the real delivery path, prove discrimination, preserve genuine stop.
+- [x] Update affected public behavior documentation.
 - [ ] Run appropriate tests, lint, typecheck, build and quality checks.
-- [ ] Local specialist review: completion, Go, tests, constitution, docs; Cloudflare if API touched.
+- [x] Local specialist review: completion, Go, tests, constitution, docs, Cloudflare; all findings addressed and follow-up reviews passed.
 - [ ] Deploy candidate to staging; require green workflow or coordinator-provided explicit waiver; verify multiple notices and completion on a fresh VM.
 - [ ] Clean up reproduction/validation workspaces and VMs, release lease.
 - [ ] CI, CodeRabbit request/wait, resolve findings, merge when gates pass.
@@ -65,3 +65,7 @@ Target chat `a11c2091-01b7-4fc5-911e-0e7be0c7e16a`, task `01M8R8YMXPRG44H3GQ224C
 - Assistant after processing/acking event: "I did not retry it, because that message says to stop and wait for you." The second file does not exist. This reproduces the false human-stop inference through real event admission, materialization, durable delivery, VM ACP steer, native tool history and model response.
 
 Earlier safe cases establish the timing/tool-queue boundary; they do not disprove this trigger. Genuine stop control07:56:47.890Z retains its literal user-interruption marker. Local final real-adapter regression with guard surgically disabled fails `system notice manufactured a human-stop signal`; genuine-stop subtest still passes. Restored guard: both pass.
+
+## Candidate validation
+
+PR https://github.com/raphaeltm/simple-agent-manager/pull/3034. Go ACP package suite passed76.9s; server steering/capability tests passed; pinned real Claude queued-tool/cancel regression passed4s. API93 unit tests and5 Workers real-event tests passed. API and project-data typecheck; API lint; docs production build307pages; agent-context budget92rules all passed. Surgical API guard disable failed the real Workers event delivery test while4controls passed; restored5pass. Shared guard surgical disable failed actualmodelhumanstop assertion while genuinecancel passed. All local reviewers completed and follow-up findings addressed. Original reproduction VMs strictlydeleted via API; node listing confirms onlypreexistingsleepingCloudflare node remains.
