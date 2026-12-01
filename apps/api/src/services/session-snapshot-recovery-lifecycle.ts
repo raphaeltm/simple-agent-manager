@@ -5,7 +5,10 @@ import type { Env } from '../env';
 import { log } from '../lib/logger';
 import type { SessionRecoverySourceTaskGuard } from './session-recovery-authority';
 import { reconcileSessionRecoveryBindingFailure } from './session-recovery-binding-failure';
-import { sessionRecoveryWorkspaceBindingAvailable } from './session-recovery-workspace-binding';
+import {
+  hasAvailableSessionRecoveryWorkspaceBinding,
+  sessionRecoveryWorkspaceBindingAvailable,
+} from './session-recovery-workspace-binding';
 import {
   isRestorableSnapshot,
   type SessionSnapshotRecoveryClaim,
@@ -197,20 +200,7 @@ async function claimOnce(
       )
     )
     .limit(1);
-  const bindingIsAvailable = async () =>
-    Boolean(
-      await db
-        .select({ id: schema.sessionSnapshots.id })
-        .from(schema.sessionSnapshots)
-        .where(
-          and(
-            eq(schema.sessionSnapshots.chatSessionId, input.chatSessionId),
-            eq(schema.sessionSnapshots.userId, input.userId),
-            sessionRecoveryWorkspaceBindingAvailable()
-          )
-        )
-        .get()
-    );
+  const bindingIsAvailable = () => hasAvailableSessionRecoveryWorkspaceBinding(db, input);
   if (snapshot?.recoveryStatus === 'waking' && snapshot.recoveryTaskId) {
     if (!(await sourceTaskGuardIsValid(db, input.sourceTaskGuard))) {
       return { status: 'unavailable', reason: 'source_task_not_wakeable' };

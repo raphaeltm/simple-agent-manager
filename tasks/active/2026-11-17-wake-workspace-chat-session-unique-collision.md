@@ -51,8 +51,18 @@ existed (`01M7JBNTEY1AZE8R714FX9JKQK`, created 14:20:17Z).
 - [x] Reproduce collision through real wake/link path before fix.
 - [x] Guard initial and stale-reclaim budget writes; retry refusal classification.
 - [x] Normal and confirmed-cleanup wake controls.
-- [ ] Race and scope controls; relevant quality suite.
+- [x] Race and scope controls; focused real SQL and alarm tests.
+- [ ] Final full quality suite and Workers runtime validation.
 - [ ] Local specialist reviews and task-completion validation.
 - [ ] Staging sleep/wake, cleanup, CI and CodeRabbit.
 - [ ] Archive this task in PR after validation (explicit task authorization).
 - [ ] Merge, monitor production deployment and read-only post-deploy signature check.
+
+### Final writer/race validation
+
+- Final allocation and replay-link SQL share an exact snapshot/task/project/user/attempt fence; the allocation correlates its existing task alias to add only one nonce parameter under D1's 100-bind cap. A legacy NULL attempt matches only NULL and loses when a new claim supplies a nonce.
+- The missing approved-runner bootstrap also checks the same binding availability before rebuilding a claimed wake.
+- Surgical removal of the final fence failed exactly the late-link and real TaskRunner final-INSERT barrier tests. A concurrent already-bound winner still converges to waking.
+- Initial full quality run: 86/87 tasks passed; only API test failed, on 23 claims in two fixtures missing workspace/node tables for the new subquery. Those 48 fixture tests pass after adding the actual schema tables. Final full rerun follows.
+- Local Cloudflare/security/constitution and test/docs reviewers PASS. Workers runtime caught the bind cap before staging; correlated fence fixes it, runtime rerun passed 24/24 tests.
+- Related idea note posted with PR #3031. Its distinct October stopped-chat cleanup refusal remains open; do not mark the entire idea complete for this narrower November fix.

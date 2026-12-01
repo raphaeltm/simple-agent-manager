@@ -90,14 +90,6 @@ export async function reserveWorkspacePlacement(
   }
   const admission = buildWorkspaceAdmissionSql(input, policy, policy.lifetimeAdmissionCutoffAgeMs);
   const taskLifecyclePredicate = buildTaskLifecyclePlacementPredicate(input.taskLifecycleGuard);
-  const recoveryFence = recoveryWorkspaceWriteFence(
-    input.taskLifecycleGuard?.recoveryAttemptId !== undefined
-      ? {
-          ...input.taskLifecycleGuard,
-          recoveryAttemptId: input.taskLifecycleGuard.recoveryAttemptId,
-        }
-      : undefined
-  );
   const result = await database
     .prepare(
       `${admission.sql}
@@ -119,8 +111,7 @@ export async function reserveWorkspacePlacement(
        FROM node_scope n, requested_reservation requested, active_reservations active, admission_policy policy
          WHERE ${workspaceAdmissionEligibilitySql()}
          AND (? IS NULL OR active.startup_backlog <= ?)
-         ${taskLifecyclePredicate.sql}
-         ${recoveryFence.sql}`
+         ${taskLifecyclePredicate.sql}`
     )
     .bind(
       ...admission.binds,
@@ -148,8 +139,7 @@ export async function reserveWorkspacePlacement(
       input.createdAt,
       input.maxStartupBacklog ?? null,
       input.maxStartupBacklog ?? null,
-      ...taskLifecyclePredicate.binds,
-      ...recoveryFence.params
+      ...taskLifecyclePredicate.binds
     )
     .run();
 
@@ -309,6 +299,11 @@ function buildTaskLifecyclePlacementPredicate(
 
   const requireChatSessionMatch = guard.requireChatSessionMatch === true ? 1 : 0;
   const reservedIntentFingerprint = guard.reservedIntentFingerprint ?? null;
+  const recoveryFence = recoveryWorkspaceWriteFence(
+    guard.recoveryAttemptId !== undefined
+      ? { ...guard, recoveryAttemptId: guard.recoveryAttemptId, taskAlias: 'guarded_task' }
+      : undefined
+  );
   return {
     sql: `AND EXISTS (
            SELECT 1
@@ -335,6 +330,7 @@ function buildTaskLifecyclePlacementPredicate(
                      AND guarded_checkpoint.chat_session_id = ?
                 )
               )
+              ${recoveryFence.sql}
          )`,
     binds: [
       guard.taskId,
@@ -346,6 +342,7 @@ function buildTaskLifecyclePlacementPredicate(
       reservedIntentFingerprint,
       reservedIntentFingerprint,
       guard.chatSessionId,
+      ...recoveryFence.params,
     ],
   };
 }

@@ -16,7 +16,10 @@ import { crudRoutes } from '../../src/routes/tasks/crud';
 import { runWorkspaceEvictionRecovery } from '../../src/scheduled/workspace-eviction-recovery';
 import { cancelTask } from '../../src/services/cancel-task';
 import * as projectDataService from '../../src/services/project-data';
-import { ensureSessionRecovery } from '../../src/services/session-recovery';
+import {
+  ensureSessionRecovery,
+  startMissingSessionRecoveryRunner,
+} from '../../src/services/session-recovery';
 import * as terminalCleanup from '../../src/services/task-terminal-cleanup';
 import { cancelVmTaskAdmission } from '../../src/services/vm-admission-control';
 import { ensurePoolsWithStarterMachines } from '../helpers/capacity-pool-picks';
@@ -472,6 +475,44 @@ describe('session recovery stable task identity', () => {
         }),
         { reactivate: true }
       );
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('defers rebuilding a missing approved runner while an older replacement owns the binding', async () => {
+    const sqlite = new Database(':memory:');
+    try {
+      await seedStableRecoveryFixture(sqlite);
+      sqlite.exec(`UPDATE workspaces SET chat_session_id=NULL;
+        INSERT INTO workspaces (id,user_id,project_id,status,chat_session_id)
+        VALUES ('retained','user-1','project-1','stopped','chat-1');
+        UPDATE tasks SET status='queued', workspace_id=NULL WHERE id='task-1';
+        UPDATE session_snapshots SET recovery_status='waking', recovery_task_id='task-1',
+          recovery_attempt_id='current-attempt', recovery_attempts=1`);
+      const before = sqlite.prepare('SELECT * FROM session_snapshots').get();
+      await expect(
+        startMissingSessionRecoveryRunner(
+          { DATABASE: createSqliteD1(sqlite) } as Env,
+          'project-1',
+          'chat-1',
+          {
+            taskId: 'task-1',
+            projectId: 'project-1',
+            chatSessionId: 'chat-1',
+            providerLimitApproval: {
+              receipt: 'receipt',
+              ownerUserId: 'user-1',
+              snapshotId: 'snapshot-1',
+              expiresAt: Date.now() + 60_000,
+              sourceCredentialReference: null,
+            },
+          },
+          'current-attempt'
+        )
+      ).resolves.toEqual({ status: 'unavailable', reason: 'workspace_session_binding_unreleased' });
+      expect(sqlite.prepare('SELECT * FROM session_snapshots').get()).toEqual(before);
+      expect(startTaskRunnerDOMock).not.toHaveBeenCalled();
     } finally {
       sqlite.close();
     }

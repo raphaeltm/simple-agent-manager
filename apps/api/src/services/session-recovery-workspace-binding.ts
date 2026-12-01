@@ -1,4 +1,7 @@
-import { type SQL, sql } from 'drizzle-orm';
+import { and, eq, type SQL, sql } from 'drizzle-orm';
+
+import * as schema from '../db/schema';
+import type { Db } from './session-recovery-task-guard';
 
 /**
  * Mirror reactivateSleepingTask's binding-release UPDATE in the snapshot claim
@@ -27,6 +30,26 @@ export function sessionRecoveryWorkspaceBindingAvailable(): SQL {
   ))`;
 }
 
+/** Diagnose a refused claim and guard rebuilding an already-claimed missing runner. */
+export async function hasAvailableSessionRecoveryWorkspaceBinding(
+  db: Db,
+  input: { chatSessionId: string; userId: string }
+): Promise<boolean> {
+  return Boolean(
+    await db
+      .select({ id: schema.sessionSnapshots.id })
+      .from(schema.sessionSnapshots)
+      .where(
+        and(
+          eq(schema.sessionSnapshots.chatSessionId, input.chatSessionId),
+          eq(schema.sessionSnapshots.userId, input.userId),
+          sessionRecoveryWorkspaceBindingAvailable()
+        )
+      )
+      .get()
+  );
+}
+
 /** Final-write fence shared by replacement allocation and linkage replay. */
 export function recoveryWorkspaceWriteFence(input?: {
   taskId: string;
@@ -34,8 +57,14 @@ export function recoveryWorkspaceWriteFence(input?: {
   userId: string;
   chatSessionId: string | null;
   recoveryAttemptId: string | null;
+  /** Internal allocation alias reuses existing binds to stay below D1's 100-bind cap. */
+  taskAlias?: 'guarded_task';
 }): { sql: string; params: Array<string | null> } {
   if (!input) return { sql: '', params: [] };
+  const scope = input.taskAlias
+    ? `owner.id = guarded_task.id AND snapshot.project_id = guarded_task.project_id
+       AND snapshot.user_id = guarded_task.user_id AND snapshot.chat_session_id = guarded_task.chat_session_id`
+    : 'owner.id = ? AND snapshot.project_id = ? AND snapshot.user_id = ? AND snapshot.chat_session_id = ?';
   return {
     sql: `AND EXISTS (
       SELECT 1 FROM session_snapshots snapshot JOIN tasks owner
@@ -43,15 +72,13 @@ export function recoveryWorkspaceWriteFence(input?: {
        AND owner.project_id = snapshot.project_id AND owner.user_id = snapshot.user_id
        AND owner.chat_session_id = snapshot.chat_session_id
        AND owner.status NOT IN ('completed', 'failed', 'cancelled')
-       WHERE owner.id = ? AND snapshot.project_id = ? AND snapshot.user_id = ?
-         AND snapshot.chat_session_id = ? AND snapshot.recovery_attempt_id IS ?
+       WHERE ${scope} AND snapshot.recovery_attempt_id IS ?
          AND snapshot.recovery_status IN ('waking', 'restored')
     )`,
     params: [
-      input.taskId,
-      input.projectId,
-      input.userId,
-      input.chatSessionId,
+      ...(input.taskAlias
+        ? []
+        : [input.taskId, input.projectId, input.userId, input.chatSessionId]),
       input.recoveryAttemptId,
     ],
   };
