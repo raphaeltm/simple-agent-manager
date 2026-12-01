@@ -118,6 +118,7 @@ async function setup(
       : {}),
   };
   const attempts: Promise<unknown>[] = [];
+  const scheduledAlarms: number[] = [];
   let stub!: DurableObjectStub<NodeLifecycle>;
   const testEnv = {
     ...env,
@@ -140,6 +141,17 @@ async function setup(
                 waitUntil(promise);
               });
               Object.assign((instance as unknown as { env: Env }).env, overrides);
+              // Own delivery, not scheduling logic: persist each real alarm then
+              // cancel automatic delivery under the input gate. tick() explicitly
+              // invokes the real handler, including real deadline timers/network work.
+              const setAlarm = state.storage.setAlarm.bind(state.storage);
+              vi.spyOn(state.storage, 'setAlarm').mockImplementation(async (time) => {
+                await state.blockConcurrencyWhile(async () => {
+                  scheduledAlarms.push(time instanceof Date ? time.getTime() : time);
+                  await setAlarm(time);
+                  await state.storage.deleteAlarm();
+                });
+              });
             });
             await stub.startProvisioning(input);
           },
@@ -278,15 +290,23 @@ async function setup(
   const body = (await response.json()) as { id: string; error?: string };
   expect(response.status, body.error).toBe(201);
   await Promise.all(requestBackground);
+  const initialIntent = await runInDurableObject(stub, (_instance, state) =>
+    state.storage.get<DirectProvisioningIntent>(DIRECT_PROVISIONING_KEY)
+  );
+  expect(scheduledAlarms).toEqual([initialIntent!.nextAttemptAt]);
   async function tick(onlyInitialAttempt = false) {
     await runInDurableObject(stub, async (instance, state) => {
-      const intent = await state.storage.get<DirectProvisioningIntent>(DIRECT_PROVISIONING_KEY);
-      // An automatically delivered first alarm can win the caller's read race.
-      // Do not accidentally run recovery while building an interrupted-create fixture.
-      if (onlyInitialAttempt && intent?.attempts !== 0) return;
-      if (intent?.status === 'pending')
-        await state.storage.put(DIRECT_PROVISIONING_KEY, { ...intent, nextAttemptAt: 0 });
-      await instance.alarm();
+      await state.blockConcurrencyWhile(async () => {
+        const controller = (
+          instance as unknown as { provisioningController?: { inFlight: boolean } }
+        ).provisioningController;
+        const intent = await state.storage.get<DirectProvisioningIntent>(DIRECT_PROVISIONING_KEY);
+        if (controller?.inFlight || (onlyInitialAttempt && intent?.attempts !== 0)) return;
+        if (intent?.status === 'pending')
+          await state.storage.put(DIRECT_PROVISIONING_KEY, { ...intent, nextAttemptAt: 0 });
+        await instance.alarm();
+        await state.storage.deleteAlarm();
+      });
     });
   }
   async function drainAttempts() {
@@ -294,12 +314,18 @@ async function setup(
     // Join waitUntil's real owner promise, including the final persistence and cleanup.
     await tick(true);
     expect(attempts.length).toBeGreaterThan(0);
-    let joined = 0;
-    while (joined < attempts.length) {
-      const batch = attempts.slice(joined);
-      joined = attempts.length;
-      await Promise.all(batch);
-    }
+    const inFlight = await runInDurableObject(stub, async (instance) => {
+      let joined = 0;
+      while (joined < attempts.length) {
+        const batch = attempts.slice(joined);
+        joined = attempts.length;
+        await Promise.all(batch);
+      }
+      const controller = (instance as unknown as { provisioningController?: { inFlight: boolean } })
+        .provisioningController;
+      return controller?.inFlight;
+    });
+    expect(inFlight).toBe(false);
   }
   async function intent() {
     return runInDurableObject(stub, (_instance, state) =>
@@ -683,6 +709,14 @@ describe('durable direct workspace allocation', () => {
     const f = await setup(false);
     await f.tick();
     await vi.waitFor(() => expect(f.creates).toHaveLength(1));
+    const inFlightIntent = (await f.intent())!;
+    expect(inFlightIntent).toMatchObject({
+      attempts: 1,
+      nextAttemptAt: expect.any(Number),
+      lastError: null,
+    });
+    await f.tick();
+    expect(await f.intent()).toEqual(inFlightIntent);
     expect(
       await env.DATABASE.prepare('SELECT node_id FROM workspaces WHERE id=?')
         .bind(f.workspaceId)
@@ -758,7 +792,11 @@ describe('durable direct workspace allocation', () => {
     f.release();
     if ((await f.intent())?.attempts === 0) await f.tick();
     await f.drainAttempts();
-    expect((await f.intent())?.lastError).toMatch(/dispatch response/);
+    expect(await f.intent()).toMatchObject({
+      attempts: 1,
+      status: 'pending',
+      lastError: expect.stringMatching(/dispatch response/),
+    });
     expect(
       await env.DATABASE.prepare('SELECT status,dispatched_at FROM workspaces WHERE id=?')
         .bind(f.workspaceId)
@@ -938,8 +976,21 @@ describe('the durable attempt deadline (operations.nodeProvisioningAttemptDeadli
     const f = await setup(true);
     if ((await f.intent())?.attempts === 0) await f.tick();
     await f.drainAttempts();
-    expect((await f.intent())?.lastError).toMatch(/unresolved/);
     const intent = (await f.intent())!;
+    expect({
+      attempts: intent.attempts,
+      status: intent.status,
+      lastError: intent.lastError,
+      creates: f.creates.length,
+      dispatches: f.dispatches.length,
+    }).toMatchObject({
+      attempts: 1,
+      status: 'pending',
+      lastError: expect.any(String),
+      creates: 1,
+      dispatches: 0,
+    });
+    expect(intent.lastError).toMatch(/unresolved/);
     // The fake's create throws a TypeError whose text providerFetch embeds in its message.
     expect(intent.lastError).toBe(
       'Provider allocation is unresolved; exact resource reconciliation is required (ProviderError (hetzner, no HTTP response))'
