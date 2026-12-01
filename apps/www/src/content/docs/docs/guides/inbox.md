@@ -28,7 +28,7 @@ the item on the Inbox page; **Open inbox** opens the page. On a phone the icon o
 
 ## The list
 
-![The Inbox on a desktop: filter chips across the top, the list of items on the left, and the open permission request on the right with its command, link chips, a collapsed Context line and Allow once, Always allow in this chat and Deny pinned at the bottom.](/images/docs/inbox-desktop.png)
+![The Inbox on a desktop: the Inbox title, the ? button and the filter chips on one row, the list of items on the left, and the open permission request on the right with its command, link chips, a collapsed Context line and the Allow once, Deny and Always allow in this chat buttons inside the message. The reply box at the bottom says Why decline? Tell the agent….](/images/docs/inbox-desktop.png)
 
 Each row is the ask in one sentence, then the project (in the cross-project Inbox), the chat, how
 long ago, and what the agent is doing: **paused on this** in amber when it is stopped waiting for
@@ -38,8 +38,9 @@ time left instead. Several asks from one chat are stacked: the row says **3 from
 The order is: items with a live deadline first, then the ones an agent is stopped on, oldest first,
 then the rest, oldest first.
 
-The chips filter the list: **Needs you** (everything you can act on), **Blocking** (agents stopped
-on you), **Tasks**, **Reviews**, and **Updates**. Results have no chip of their own: they are
+The title, the filter chips and the **⋯** menu share one row at the top; **?** beside the title opens a
+short note on what the Inbox holds. The chips filter the list: **Needs you** (everything you can act
+on), **Blocking** (agents stopped on you), **Tasks**, **Reviews**, and **Updates**. Results have no chip of their own: they are
 under **Needs you**. **Updates** holds the notifications that are not
 asks: finished tasks, pull requests, mentions, comments, shared chats and failures. Selecting one
 marks it read and opens it. **Archived**, in the **⋯** menu, lists what you archived.
@@ -76,7 +77,7 @@ last item of a stack moves on to the next stack; answering the last item leaves 
 the item was answered somewhere else meanwhile (in the chat card, another tab or by a teammate), it
 closes by itself. If sending fails, the item stays open with the error.
 
-![A question opened full screen on a phone: "1 of 3 from Ship billing", the question, the agent's reason, link chips, a collapsed Context line, and the answer buttons.](/images/docs/inbox-item-mobile.png)
+![A question opened full screen on a phone: "1 of 3 from Ship billing", the question, the agent's reason, link chips, a collapsed Context line, and the Include VAT and Show VAT separately buttons, and the Reply to the agent… box pinned at the bottom.](/images/docs/inbox-item-mobile.png)
 
 **Open chat** (the speech bubble at the top) opens the conversation the ask came from. An answer
 given in the chat card is the same answer, so the Inbox catches up.

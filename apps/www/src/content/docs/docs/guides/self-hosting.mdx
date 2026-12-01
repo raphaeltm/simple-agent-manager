@@ -1,296 +1,24 @@
 ---
 title: Self-Hosting Guide
-description: Deploy SAM to your own infrastructure with Cloudflare Workers, Pulumi, and GitHub Actions.
+description: Reference for running SAM in your own Cloudflare account, including installations deployed from a GitHub fork, their settings, updates, costs and troubleshooting.
 ---
 
 import GitHubAppSetup from '../../../../components/GitHubAppSetup.astro';
 
-This guide walks you through deploying Simple Agent Manager to your own infrastructure. Deployment runs through the **Deploy Production** GitHub Actions workflow in your own fork, with Pulumi provisioning the Cloudflare resources.
+This guide covers running Simple Agent Manager in your own Cloudflare account: what it needs, the
+integrations you can add after it is up, how to update it, what it costs, and how to fix common
+problems.
 
-If you'd rather not fork and configure a repository, the [installer](/docs/guides/installer/) builds and deploys a complete SAM in your Cloudflare account from your browser, and updates it later (check [who can use the hosted installer today](/docs/guides/installer/)). This guide is the fork-based path: more steps, and full control over every setting.
+:::caution[New installation? Use the installer]
+To install a new SAM, use the [installer](/docs/guides/installer/): it builds and deploys SAM in your
+Cloudflare account and updates it later, from an installation service you control. For now most
+people [host the installer themselves](/docs/guides/installer/#host-the-installer-yourself).
 
-## Single-box transport foundation
-
-The single-box deployment is being landed in separate slices. Its reverse-tunnel API foundation
-is build-specific: lease allocation and frps authorization live under `apps/api/src/selfhost/`
-and are absent from the Cloudflare Worker entry. Setting `VM_AGENT_TRANSPORT=reverse-tunnel`
-on a Cloudflare deployment does not install that transport and fails before VM allocation.
-
-The self-host build supplies the frpc boot renderer and installs its transport adapter before
-requests or Durable Object dispatch. It appends the migration manifest from
-`apps/api/src/selfhost/reverse-tunnel-migrations.ts` to the **same database's** flat migration
-projection after the shared migrations, rejecting filename collisions. Cloudflare databases do
-not receive the reverse-tunnel lease table. Existing boxes keep the additive table created by
-the earlier migration number.
-
-Product analytics on the box use the same pattern. The self-host entry installs a D1 analytics
-sink (`installAnalyticsD1Sink()` in `apps/api/src/selfhost/analytics/`), and the build appends
-`apps/api/src/selfhost/observability-migrations.ts` to the **observability** database's flat
-projection (`appendSelfhostObservabilityMigrations()` in `scripts/selfhost/`). Cloudflare
-observability databases never receive the `analytics_events` table.
-
-The transport setting admits new leases. Existing allocations adopt their original lease only
-while its exact stored owner remains live. Cleanup and the backstop follow the installed
-self-host driver, so changing the setting cannot strand an old lease. A build without that
-driver performs no reverse-lease SQL.
-
-Lease credentials and frps session IDs use separate HKDF-derived HMAC keys. One pinned frps
-instance owns session replacement. Its Login plugin must apply the server-selected `run_id`
-with `unchange: false`, and every subsequent operation checks that session against the lease.
-Credential-key rotation recovery is tracked separately. Changing the root key rejects stale
-resume derivation and old session IDs, but a credential matching the stored lease hash can
-still log in and obtain the new session ID; root-key rotation alone does not revoke that lease. Installer packaging follows this foundation.
-
-The node boot document for this transport comes from `@simple-agent-manager/cloud-init`. A
-non-empty `reverseTunnelCredential` selects reverse-tunnel mode (`isReverseTunnelMode` in
-`packages/cloud-init/src/reverse-tunnel.ts`). The node then gets the Cloudflare Tunnel firewall
-(no public agent or SSH ingress), no Origin CA certificate and no cloudflared. It installs a
-pinned frpc release, checked against a per-architecture sha256, and runs it as the unprivileged
-`sam-frpc` unit (`packages/cloud-init/src/template-reverse-tunnel.ts`). frpc dials the control
-plane host over `wss` on its public HTTPS port, verifies its certificate against the system CA
-store, and exposes only the agent's loopback tunnel listener as one TCP proxy on the leased port.
-The credential is written only to the root-only `/etc/sam/frpc/credential.env`; `frpc.toml`
-reads it through frp's environment template. A failed frpc install reports the
-`frpc_install` boot-failure reason. Cloudflare nodes never set these variables and render
-exactly as before.
-
-The self-host entry wraps the shared Worker with `withReverseTunnel(worker, render)` from
-`apps/api/src/selfhost/reverse-tunnel/entry.ts`. That call installs the transport driver, serves
-the gateway endpoints under `/api/self-host/gateway/` before the shared app sees the request,
-and runs the lease backstop after the shared handler on the five-minute sweep cron. The
-backstop logs `cron.reverse_tunnel_lease_sweep` with its release count, or why it skipped, and
-it honours the operational cron switch. Its node-transport endpoints:
-
-- `POST /api/self-host/gateway/frps-plugin`: the frps server plugin. frps authenticates with
-  HTTP basic auth, user `frps`, password `REVERSE_TUNNEL_GATEWAY_SECRET`. A Login allow is
-  answered `{reject:false, unchange:false, content}`, so frps applies the server-selected
-  `run_id`. Every other allow is `{reject:false, unchange:true}`.
-- `GET /api/self-host/gateway/node-websocket`: Caddy `forward_auth` for node WebSockets,
-  authenticated with the `X-SAM-Gateway-Secret` header. The original request runs through the
-  normal ws-_ or node log-stream authentication. The answer is either that handler's refusal or
-  `X-SAM-Upstream`/`X-SAM-Upstream-_` headers naming the loopback lease port and the credentials
-  Caddy forwards.
-- `GET /api/self-host/gateway/app-route`: Caddy `forward_auth` for every request to a deployment
-  app hostname (`*.apps.<BASE_DOMAIN>`), same header. It answers 404 (or 503 while the node's
-  tunnel is down) or the node's lease upstream, the agent's `/deployment/app-ingress/<host>/...`
-  URI and a short-lived token for that node and hostname, which Caddy sends as `X-SAM-Node-Authorization`
-  (`authorizeAppRouteRequest` in `apps/api/src/selfhost/reverse-tunnel/app-route.ts`).
-
-Without a gateway secret of at least 32 characters, every endpoint answers 404; a wrong secret
-gets 401. The Cloudflare Worker never imports this entry.
-
-Control-plane requests, the task liveness probe and WebSocket decisions reach a reverse-tunnel
-node through the active lease of its current incarnation (`resolveNodeAgentRoute` in
-`apps/api/src/services/node-agent-route.ts`). A released or superseded lease is never routed to,
-so revocation applies to control-plane traffic on the next request. frps drops the node's
-control session within one heartbeat timeout, because a refused Ping does not refresh it. A
-reverse-tunnel node is never chosen as a snapshot-upload relay, since it has no public hostname.
-
-The self-host build supplies these bootstrap settings; they are not Cloudflare Worker bindings:
-
-| Setting                                                             | Default and contract                                                                     |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `REVERSE_TUNNEL_GATEWAY_SECRET`                                     | Required random secret, at least 32 characters, shared with the frps/plugin gateway.     |
-| `REVERSE_TUNNEL_GATEWAY_SECRET_ALTERNATE`                           | Unset; optional second gateway secret during a coordinated rotation.                     |
-| `REVERSE_TUNNEL_PORT_RANGE_START` / `REVERSE_TUNNEL_PORT_RANGE_END` | `20000` / `29999`; ports 1024–65535, at most 20,000 ports; must match frps `allowPorts`. |
-| `REVERSE_TUNNEL_HEARTBEAT_TIMEOUT_SECONDS`                          | `90`; 60–3600 seconds; the build must supply the same timeout to frps.                   |
-| `REVERSE_TUNNEL_PORT_REUSE_MIN_AGE_SECONDS`                         | `180`; cannot be shorter than twice the heartbeat timeout; maximum 86400 seconds.        |
-
-Allocation considers the whole bounded port range in one atomic SQL statement, with indexed
-history lookups. Release checks all active leases in one local statement, without network calls
-or pagination. At the outer normal limit of 20,000 active leases, one backstop pass releases all
-eligible leases; the self-host entry runs that backstop every five minutes. A newly
-freed port still waits for its cooling interval. A full range and a cooling range have distinct
-errors so operators can distinguish capacity exhaustion from a wait for safe reuse.
-
-## Speech endpoints on a single-box build
-
-This is a build integration foundation for the single-box runtime. Its entry must call
-`installSpeechEndpoints()` before serving requests and apply the shared database migrations,
-including `0259_speech_synthesis_rate_limits.sql`. The Cloudflare fork and browser-installer
-paths described below use Workers AI instead: they do not install these endpoint settings.
-A runtime without Workers AI or this installed backend cannot offer server speech.
-
-Once your single-box build includes that integration:
-
-1. Choose an OpenAI-compatible speech provider or run a compatible server reachable from SAM's
-   API process. It must support multipart `POST /audio/transcriptions` for voice input and/or
-   JSON `POST /audio/speech` returning real audio bytes for read-aloud. Check that provider's
-   documentation for its supported model IDs and synthesis voice IDs. Speech recordings and
-   read-aloud text leave SAM for the selected provider; configure only an endpoint you trust.
-2. Sign in as a superadmin and open [**Admin → Settings**](/docs/guides/admin-settings/),
-   category **AI models**. Configure either feature independently with the exact names below.
-   Use a base URL such as `https://speech.example.com/v1`; SAM appends the audio route, so do
-   not include `/audio/transcriptions` or `/audio/speech`, credentials, a query, or a fragment.
-
-   | Voice input setting                        | Read-aloud setting                     | Value                                                                        |
-   | ------------------------------------------ | -------------------------------------- | ---------------------------------------------------------------------------- |
-   | `speech.transcription.baseUrl`             | `speech.synthesis.baseUrl`             | The provider's API base URL.                                                 |
-   | `speech.transcription.model`               | `speech.synthesis.model`               | A model ID supported by that endpoint.                                       |
-   | —                                          | `speech.synthesis.voice`               | A voice ID supported by the synthesis model; required.                       |
-   | `speech.transcription.apiKey`              | `speech.synthesis.apiKey`              | Optional Bearer API key; required when the provider requires authentication. |
-   | `speech.transcription.allowPrivateNetwork` | `speech.synthesis.allowPrivateNetwork` | Defaults to `false`; opt in only for a trusted private endpoint.             |
-
-3. Enter keys in the secret setting fields, never in the URL, repository, or GitHub Actions
-   logs. SAM stores them encrypted in its credential store and sends them as Bearer tokens.
-   An endpoint that requires no key can leave its key unset. Changing risky endpoint settings
-   requires the normal admin confirmation. HTTPS is required for public hosts. Plain HTTP is
-   allowed only for private hosts with that feature's `allowPrivateNetwork` enabled. Loopback
-   and Docker names resolve from the API process/container, so `localhost` must actually run
-   the provider there. Cloud metadata and link-local destinations remain refused after opt-in.
-4. Keep `TTS_ENCODING=mp3` in the runtime configuration for chunked read-aloud. Other supported
-   encodings work only for a single chunk; SAM refuses multi-chunk container formats before
-   spending provider calls. Raw `pcm` output is unsupported and refused before a provider call,
-   because the browser audio route cannot play it. Single-chunk Ogg Opus output is stored and
-   served as `audio/ogg`. Keep `TTS_ENABLED` enabled for read-aloud.
-5. Refresh the app after saving. Capability queries may remain fresh in the existing browser
-   query cache for up to five minutes. Check `/api/config/platform-capabilities` for
-   `speechToText` and `textToSpeech`, then record a short known sentence in project chat and
-   play read-aloud on a response. Verify the actual transcript and audible result: configured
-   capabilities indicate a complete configuration, not that provider credentials are valid.
-   Failed endpoint calls return a generic unavailable response; check server diagnostics without
-   publishing credentials. Clear that feature's base URL to disable its endpoint backend.
-
-The **AI models** category also exposes `speech.endpointTimeoutMs` (60,000 ms per provider call),
-`speech.transcription.maxResponseBytes` (1 MiB JSON), `speech.synthesis.maxAudioBytes` (8 MiB
-combined audio per read-aloud request), and `speech.synthesis.maxRequestsPerHour` (120 requests
-per user per clock hour). The hourly limit uses an atomic database counter and includes cache
-hits and failed requests; database-counter failures refuse synthesis. A 429 response includes
-`Retry-After` seconds until the next window. Provider billing, models, voices, availability and
-quotas remain the endpoint operator's responsibility.
-
-## Email on a single-box build
-
-A Cloudflare deployment sends SAM's email through Cloudflare Email Sending (the `AGENT_EMAIL`
-binding) and receives agent email through Email Routing; nothing below changes that. The
-transport is chosen in one place, `emailTransportKind()` in
-`packages/agent-email/src/provider.ts`, and the binding wins whenever it exists.
-
-A single-box build has no binding. It can send sign-in codes, owner security alerts and
-account-link confirmations through an SMTP relay instead. These are bootstrap settings in the
-box configuration, because the first account may sign up by email before any administrator
-exists. The Cloudflare pipeline does not forward them.
-
-| Setting         | Default                               | Description                                                                                                                     |
-| --------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `SMTP_HOST`     | _(unset)_                             | Relay host. Unset means no SMTP transport.                                                                                      |
-| `SMTP_TLS`      | `starttls`                            | `starttls`, `tls` (implicit TLS) or `none`. `none` is accepted only for a loopback host (a mail collector on the same machine). |
-| `SMTP_PORT`     | `587` for `starttls`, `465` for `tls` | Required with `none`.                                                                                                           |
-| `SMTP_USERNAME` | _(unset)_                             | Sent with `AUTH PLAIN`, only after TLS (or over loopback). Set with `SMTP_PASSWORD` (a secret) or not at all.                   |
-| `SMTP_FROM`     | _(required)_                          | The address SAM's email comes from. It must be one the relay accepts.                                                           |
-
-`resolveSmtpConfig()` (`packages/agent-email/src/smtp-config.ts`) refuses an invalid set as a
-whole and logs the reason once; email sign-in is then not offered. A server that does not offer
-STARTTLS in `starttls` mode is refused rather than used in plaintext, and the certificate chain is
-verified by the runtime. The whole exchange is bounded by the `agentEmail.smtpTimeoutMs` admin
-setting (15 seconds by default). Every other email sign-in rule (codes only for existing accounts
-or the installer's owner, identical responses, rate limits) is the same as on Cloudflare.
-
-Before first-run setup can finish on email alone, SAM checks the relay
-(`emailSignInReadiness()` in `apps/api/src/services/email-sign-in.ts`): it connects, starts TLS,
-authenticates, and offers `SMTP_FROM` as sender and the owner email as recipient, then abandons the
-transaction so nothing is sent. If the relay refuses any step or does not answer, setup asks for a
-sign-in provider instead, and the reason is logged as `email_sign_in.smtp_relay_unusable`. The check
-cannot prove the mailbox receives mail, only that the relay would accept it.
-
-**Inbound agent email.** The box can also run `sam-mx` (`deploy/selfhost/sam-mx`), an SMTP
-receiver for `agent+<key>@agents.<BASE_DOMAIN>`. It requires the From domain to be authenticated
-(aligned SPF or DKIM) and hands each message, during the SMTP session, to the loopback-only route
-`POST /api/self-host/gateway/inbound-email` (`apps/api/src/selfhost/reverse-tunnel/inbound-email.ts`),
-which runs the same inbound handler as Cloudflare Email Routing. Replies from `reply_to_email` go
-through the SMTP relay above, from `SMTP_FROM` with `Reply-To` set to the trigger's address
-(`selfHostAgentEmailSender()` in `apps/api/src/services/agent-email/self-host-inbound.ts`). Agent
-email is on only when `AGENT_EMAIL_INBOUND_SMTP=true` (the receiver is installed), the gateway
-secret is set and an SMTP relay works. The admin loopback test needs Email Routing and is refused
-on a box; send a test email from an allowed sender instead.
-
-## DNS on a single-box build
-
-A Cloudflare deployment keeps its DNS records in its Cloudflare zone, and nothing below changes
-that: the DNS functions in `apps/api/src/services/dns-core.ts`, `dns-app-routes.ts`,
-`dns-node-backend.ts` and `dns-workspace.ts` make the same Cloudflare API calls as before.
-
-A single-box build can answer DNS for its own domain instead. The self-host entry installs a box
-backend (`installBoxDns()` in `apps/api/src/selfhost/dns/`), active only when the box sets
-`SAM_DNS_PROVIDER=box`. The box deploy sets it when its `dns` compose profile is on. Then:
-
-- the records SAM writes, such as app deployment routes
-  (`r<n>-<service>-<port>-<env>.apps.<BASE_DOMAIN>`, pointing at the box), go to a table in the box's own database
-  instead of the Cloudflare API (`upsertBoxARecord()` in `apps/api/src/selfhost/dns/records.ts`);
-- the cleanup that deletes app-route records left pointing at a deleted deployment server reads and
-  deletes them in that table too (`listBoxARecords()` in the same file), so stopping an
-  environment leaves no record behind on a box either;
-- a deployment server deleted in the box's GCP project outside SAM is found by the same
-  provider-existence check as on any install (`runDeploymentNodeProviderExistenceSweep()` in
-  `apps/api/src/services/deployment-node-provider-existence.ts`): two "not found" answers through
-  the box's own GCP credential, 10 minutes apart, release the server and its records here too;
-- the box's DNS server, `sam-dns` (`deploy/selfhost/sam-dns`), syncs them over a loopback-only,
-  secret-checked route (`GET /api/self-host/gateway/dns-records`), and answers for the whole domain:
-  every other name points at the box;
-- Caddy gets the wildcard certificate by DNS-01 against `sam-dns` over RFC 2136, signed with a
-  TSIG key SAM generates (`SAM_TLS_MODE=dns-rfc2136`). No cloud DNS account is involved.
-
-**One-time setup.** Delegate the domain to the box in its parent zone, and open inbound UDP and TCP
-port 53 to the box. For `BASE_DOMAIN=sam.example.com` on a box at `203.0.113.5`, the parent zone
-`example.com` gets:
-
-```
-sam.example.com.      3600  IN  NS  ns1.sam.example.com.
-ns1.sam.example.com.  3600  IN  A   203.0.113.5
-```
-
-If your DNS host does not allow the second record (glue below a delegated name), set
-`SAM_DNS_NAMESERVER` to a name outside the domain, such as `sam-ns.example.com`, and give that name
-the A record instead. The step-by-step guide, the settings and the switch from Cloud DNS are in
-`deploy/selfhost/README.md` ("DNS on the box").
-
-**Verify.** `dig +short api.sam.example.com` returns the box address; `dig @203.0.113.5
-example.org` is `REFUSED` (no recursion); `dig @203.0.113.5 sam.example.com AXFR` fails (no zone
-transfers). A deployment node's `<node-id>.vm.` record resolves to the node.
-
-**App deployments on a box.** Deployment nodes use the box's reverse tunnel, like workspace nodes, so
-they need no Cloudflare Origin CA certificate and open no public port: their firewall drops 80 and
-443 too. App routes resolve to the box: with DNS on the box, one record per route pointing at
-`SAM_DNS_PUBLIC_IPV4`; with your own DNS, a `*.apps.<BASE_DOMAIN>` wildcard record pointing at the
-box. `*.<BASE_DOMAIN>` alone stops matching app names while the `*.apps` certificate's DNS-01
-challenge record exists. The box's Caddy serves them with its own `*.apps.<BASE_DOMAIN>` wildcard
-certificate. For each request it asks SAM which node may answer
-(`authorizeAppRouteRequest()` in `apps/api/src/selfhost/reverse-tunnel/app-route.ts`): the hostname
-must be a route of its environment's latest release, on that environment's live node. The request
-then travels through the tunnel to the node, whose agent re-checks the route and passes it to the
-node's loopback-only Caddy. Custom domains on app deployments are not served on a box yet.
-`deploy/selfhost/README.md` ("App deployments on a box") has the checks.
-
-**What the box accepts.** `sam-dns` is authoritative only: it answers for its domain and refuses
-every other name, never recurses, refuses zone transfers, NOTIFY and UPDATE on port 53, gives ANY
-the minimal RFC 8482 answer, truncates UDP answers above 1232 bytes, and rate limits each client
-network (/24 for IPv4, /56 for IPv6). Updates are accepted only on `127.0.0.1`, only with the TSIG
-key, and only for `_acme-challenge` TXT records, which live in memory. The egress fence keeps
-Worker code away from that port. Answers carry a one-hour TTL, so names resolvers recently looked
-up keep resolving through a short box outage; a second name server is planned.
-
-## Replacing a single-box build
-
-This applies only to the single-box build; a Cloudflare deployment is not affected. A box keeps its
-data (database, Durable Objects, files, SAM-hosted repositories) in its fleet bucket, but its
-sealed secrets, the platform keys that data is encrypted under, were on its own disk. With
-`SAM_REPLACEABLE_BOX=true` the box also copies them to the bucket, as ciphertext sealed by its
-cloud key (`scripts/selfhost/replaceable-box.ts`), so a dead box can be rebuilt on a new VM from the
-bucket and the key alone.
-
-- **It needs a key held off the box:** Cloud KMS, AWS KMS, Azure Key Vault or a Vault/OpenBao
-  transit key. A key file on the box, plaintext secrets and the bundled object store are refused,
-  because they would die with the box.
-- **Replacing a dead box:** create a VM with the same identity (allowed to use the key) and,
-  ideally, the same static IP address; put the old `.env` in place; run `pnpm selfhost:rebuild`,
-  then `pnpm selfhost:deploy --init`, start Docker Compose and deploy. Users, sign-in, stored
-  credentials and repositories come back as they were, and nodes reconnect by themselves.
-- **What it trusts:** your `.env` (bucket, domain, which key) and the VM's access to that key. The
-  rebuild never takes the key from the bucket, and refuses anything in the bucket that does not
-  open under that key.
-
-The full runbook, including what a rebuild loses, is in `deploy/selfhost/README.md` ("Replaceable
-box").
+Installing and updating from a GitHub fork through its GitHub Actions workflows (Steps 2 to 7 below)
+is being retired, because it runs your installation's deploys in public CI logs. If your SAM was
+deployed that way, it keeps working as described here until you
+[move it to the installer](/docs/guides/installer/#move-an-existing-sam-to-the-installer).
+:::
 
 ## Prerequisites
 
@@ -710,6 +438,11 @@ See [Configuration → Analytics](/docs/reference/configuration/#analytics) for 
 
 ## Step 7: Deploy
 
+If this is the first deploy of a new installation from a fork, the run stops at its installation
+key check, because a Deploy Production run never creates keys. Create them from a machine you own,
+then run the deploy again; see the **Installation keys** note at the end of
+[Step 6](#step-6-configure-github-environment).
+
 Go to Actions → Deploy Production → Run workflow. Choose the `main` branch. You may leave `target_commit_sha` empty to deploy the current `main` tip, or paste the current `main` tip's exact 40-character commit SHA. Historical commits and non-`main` commits are rejected. No additional commit is needed after the environment is configured.
 
 The workflow:
@@ -805,13 +538,22 @@ If you enabled GitLab in platform configuration, create a test project from a Gi
 
 ## Updating an Existing Self-Hosted Instance
 
-To stop deploying from GitHub Actions altogether, an installation service in your Cloudflare account can take over this instance and update it from then on: see [Move an existing SAM to the installer](/docs/guides/installer/#move-an-existing-sam-to-the-installer).
+**Recommended: move to the installer.** An installation service in your Cloudflare account can
+take over this instance and update it from then on, so its deploys no longer run in your fork's
+GitHub Actions: see [Move an existing SAM to the installer](/docs/guides/installer/#move-an-existing-sam-to-the-installer).
+Updating through the fork (Options A and B below) is being retired, and keeps working until you move.
+
+If your instance was deployed before 26 November 2026, its first deploy of a release that includes
+this change (any release after v2026.11.24) removes the copies of its installation keys from its
+Pulumi state. Older checkpoints of that state, in the
+deploy-state bucket, still hold copies until you delete them (see the **Installation keys** note in
+[Step 6](#step-6-configure-github-environment)).
 
 Pushing upstream changes to your fork's `main` branch does **not** update the running instance by itself. Self-host forks skip the canonical repository's full `main`-push CI path, so the automatic `workflow_run` production deploy is not the update mechanism for forks.
 
 Before you update, read the **For self-hosters & admins** notes in [Recent Product Changes](/docs/guides/recent-product-changes/) for every cycle since your last update. They list new and changed settings, and from the 23–29 September 2026 cycle on, they also say whether updating needs any action from you.
 
-### Option A: Update Self-Hosted Instance workflow (recommended)
+### Option A: Update Self-Hosted Instance workflow
 
 The **Update Self-Hosted Instance** workflow (`update-self-hosted.yml`) automates the entire update process. It fetches the upstream release, fast-forwards your fork's `main` branch, and triggers a production deploy automatically.
 
@@ -1249,3 +991,297 @@ The existing OAuth application registration stays unchanged: GitHub uses `https:
 The connected provider may have a different email. Linking and later provider sign-ins preserve the already-verified SAM account email; name and avatar may refresh. SAM sends a linked-provider security notification to the account owner's stored email. Review the connected provider in **Settings → GitHub** and choose **Disconnect** if you do not recognize it. Disconnect requires a confirmed account email and available email sign-in, so removing a provider cannot remove your last sign-in method. An old session may require signing out and signing in again first.
 
 Accounts created by a provider with an unverified email receive a provider-sign-in reminder instead of a sign-in code. Their email-code redemption is refused so BetterAuth cannot remove their provider link while proving a previously unverified email. Existing verified email users can continue using email codes after connecting or disconnecting a provider.
+
+## Single-box builds (experimental)
+
+:::caution[Not a supported way to run SAM]
+A single-box build runs all of SAM on one VM you manage (Docker Compose, Caddy, a reverse tunnel
+for nodes). It is an experiment the SAM team uses for its own test box, landing in slices, and it is
+**not a supported deployment option** (`deploy/selfhost/README.md`). The supported way to run SAM is
+the Cloudflare deployment described in the rest of this guide and in
+[Install SAM with the installer](/docs/guides/installer/). The notes below record how the
+experimental build behaves; nothing in them affects a Cloudflare deployment.
+:::
+
+### Single-box transport foundation
+
+The single-box deployment is being landed in separate slices. Its reverse-tunnel API foundation
+is build-specific: lease allocation and frps authorization live under `apps/api/src/selfhost/`
+and are absent from the Cloudflare Worker entry. Setting `VM_AGENT_TRANSPORT=reverse-tunnel`
+on a Cloudflare deployment does not install that transport and fails before VM allocation.
+
+The self-host build supplies the frpc boot renderer and installs its transport adapter before
+requests or Durable Object dispatch. It appends the migration manifest from
+`apps/api/src/selfhost/reverse-tunnel-migrations.ts` to the **same database's** flat migration
+projection after the shared migrations, rejecting filename collisions. Cloudflare databases do
+not receive the reverse-tunnel lease table. Existing boxes keep the additive table created by
+the earlier migration number.
+
+Product analytics on the box use the same pattern. The self-host entry installs a D1 analytics
+sink (`installAnalyticsD1Sink()` in `apps/api/src/selfhost/analytics/`), and the build appends
+`apps/api/src/selfhost/observability-migrations.ts` to the **observability** database's flat
+projection (`appendSelfhostObservabilityMigrations()` in `scripts/selfhost/`). Cloudflare
+observability databases never receive the `analytics_events` table.
+
+The transport setting admits new leases. Existing allocations adopt their original lease only
+while its exact stored owner remains live. Cleanup and the backstop follow the installed
+self-host driver, so changing the setting cannot strand an old lease. A build without that
+driver performs no reverse-lease SQL.
+
+Lease credentials and frps session IDs use separate HKDF-derived HMAC keys. One pinned frps
+instance owns session replacement. Its Login plugin must apply the server-selected `run_id`
+with `unchange: false`, and every subsequent operation checks that session against the lease.
+Credential-key rotation recovery is tracked separately. Changing the root key rejects stale
+resume derivation and old session IDs, but a credential matching the stored lease hash can
+still log in and obtain the new session ID; root-key rotation alone does not revoke that lease. Installer packaging follows this foundation.
+
+The node boot document for this transport comes from `@simple-agent-manager/cloud-init`. A
+non-empty `reverseTunnelCredential` selects reverse-tunnel mode (`isReverseTunnelMode` in
+`packages/cloud-init/src/reverse-tunnel.ts`). The node then gets the Cloudflare Tunnel firewall
+(no public agent or SSH ingress), no Origin CA certificate and no cloudflared. It installs a
+pinned frpc release, checked against a per-architecture sha256, and runs it as the unprivileged
+`sam-frpc` unit (`packages/cloud-init/src/template-reverse-tunnel.ts`). frpc dials the control
+plane host over `wss` on its public HTTPS port, verifies its certificate against the system CA
+store, and exposes only the agent's loopback tunnel listener as one TCP proxy on the leased port.
+The credential is written only to the root-only `/etc/sam/frpc/credential.env`; `frpc.toml`
+reads it through frp's environment template. A failed frpc install reports the
+`frpc_install` boot-failure reason. Cloudflare nodes never set these variables and render
+exactly as before.
+
+The self-host entry wraps the shared Worker with `withReverseTunnel(worker, render)` from
+`apps/api/src/selfhost/reverse-tunnel/entry.ts`. That call installs the transport driver, serves
+the gateway endpoints under `/api/self-host/gateway/` before the shared app sees the request,
+and runs the lease backstop after the shared handler on the five-minute sweep cron. The
+backstop logs `cron.reverse_tunnel_lease_sweep` with its release count, or why it skipped, and
+it honours the operational cron switch. Its node-transport endpoints:
+
+- `POST /api/self-host/gateway/frps-plugin`: the frps server plugin. frps authenticates with
+  HTTP basic auth, user `frps`, password `REVERSE_TUNNEL_GATEWAY_SECRET`. A Login allow is
+  answered `{reject:false, unchange:false, content}`, so frps applies the server-selected
+  `run_id`. Every other allow is `{reject:false, unchange:true}`.
+- `GET /api/self-host/gateway/node-websocket`: Caddy `forward_auth` for node WebSockets,
+  authenticated with the `X-SAM-Gateway-Secret` header. The original request runs through the
+  normal ws-_ or node log-stream authentication. The answer is either that handler's refusal or
+  `X-SAM-Upstream`/`X-SAM-Upstream-_` headers naming the loopback lease port and the credentials
+  Caddy forwards.
+- `GET /api/self-host/gateway/app-route`: Caddy `forward_auth` for every request to a deployment
+  app hostname (`*.apps.<BASE_DOMAIN>`), same header. It answers 404 (or 503 while the node's
+  tunnel is down) or the node's lease upstream, the agent's `/deployment/app-ingress/<host>/...`
+  URI and a short-lived token for that node and hostname, which Caddy sends as `X-SAM-Node-Authorization`
+  (`authorizeAppRouteRequest` in `apps/api/src/selfhost/reverse-tunnel/app-route.ts`).
+
+Without a gateway secret of at least 32 characters, every endpoint answers 404; a wrong secret
+gets 401. The Cloudflare Worker never imports this entry.
+
+Control-plane requests, the task liveness probe and WebSocket decisions reach a reverse-tunnel
+node through the active lease of its current incarnation (`resolveNodeAgentRoute` in
+`apps/api/src/services/node-agent-route.ts`). A released or superseded lease is never routed to,
+so revocation applies to control-plane traffic on the next request. frps drops the node's
+control session within one heartbeat timeout, because a refused Ping does not refresh it. A
+reverse-tunnel node is never chosen as a snapshot-upload relay, since it has no public hostname.
+
+The self-host build supplies these bootstrap settings; they are not Cloudflare Worker bindings:
+
+| Setting                                                             | Default and contract                                                                     |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `REVERSE_TUNNEL_GATEWAY_SECRET`                                     | Required random secret, at least 32 characters, shared with the frps/plugin gateway.     |
+| `REVERSE_TUNNEL_GATEWAY_SECRET_ALTERNATE`                           | Unset; optional second gateway secret during a coordinated rotation.                     |
+| `REVERSE_TUNNEL_PORT_RANGE_START` / `REVERSE_TUNNEL_PORT_RANGE_END` | `20000` / `29999`; ports 1024–65535, at most 20,000 ports; must match frps `allowPorts`. |
+| `REVERSE_TUNNEL_HEARTBEAT_TIMEOUT_SECONDS`                          | `90`; 60–3600 seconds; the build must supply the same timeout to frps.                   |
+| `REVERSE_TUNNEL_PORT_REUSE_MIN_AGE_SECONDS`                         | `180`; cannot be shorter than twice the heartbeat timeout; maximum 86400 seconds.        |
+
+Allocation considers the whole bounded port range in one atomic SQL statement, with indexed
+history lookups. Release checks all active leases in one local statement, without network calls
+or pagination. At the outer normal limit of 20,000 active leases, one backstop pass releases all
+eligible leases; the self-host entry runs that backstop every five minutes. A newly
+freed port still waits for its cooling interval. A full range and a cooling range have distinct
+errors so operators can distinguish capacity exhaustion from a wait for safe reuse.
+
+### Speech endpoints on a single-box build
+
+This is a build integration foundation for the single-box runtime. Its entry must call
+`installSpeechEndpoints()` before serving requests and apply the shared database migrations,
+including `0259_speech_synthesis_rate_limits.sql`. The Cloudflare fork and browser-installer
+paths described below use Workers AI instead: they do not install these endpoint settings.
+A runtime without Workers AI or this installed backend cannot offer server speech.
+
+Once your single-box build includes that integration:
+
+1. Choose an OpenAI-compatible speech provider or run a compatible server reachable from SAM's
+   API process. It must support multipart `POST /audio/transcriptions` for voice input and/or
+   JSON `POST /audio/speech` returning real audio bytes for read-aloud. Check that provider's
+   documentation for its supported model IDs and synthesis voice IDs. Speech recordings and
+   read-aloud text leave SAM for the selected provider; configure only an endpoint you trust.
+2. Sign in as a superadmin and open [**Admin → Settings**](/docs/guides/admin-settings/),
+   category **AI models**. Configure either feature independently with the exact names below.
+   Use a base URL such as `https://speech.example.com/v1`; SAM appends the audio route, so do
+   not include `/audio/transcriptions` or `/audio/speech`, credentials, a query, or a fragment.
+
+   | Voice input setting                        | Read-aloud setting                     | Value                                                                        |
+   | ------------------------------------------ | -------------------------------------- | ---------------------------------------------------------------------------- |
+   | `speech.transcription.baseUrl`             | `speech.synthesis.baseUrl`             | The provider's API base URL.                                                 |
+   | `speech.transcription.model`               | `speech.synthesis.model`               | A model ID supported by that endpoint.                                       |
+   | —                                          | `speech.synthesis.voice`               | A voice ID supported by the synthesis model; required.                       |
+   | `speech.transcription.apiKey`              | `speech.synthesis.apiKey`              | Optional Bearer API key; required when the provider requires authentication. |
+   | `speech.transcription.allowPrivateNetwork` | `speech.synthesis.allowPrivateNetwork` | Defaults to `false`; opt in only for a trusted private endpoint.             |
+
+3. Enter keys in the secret setting fields, never in the URL, repository, or GitHub Actions
+   logs. SAM stores them encrypted in its credential store and sends them as Bearer tokens.
+   An endpoint that requires no key can leave its key unset. Changing risky endpoint settings
+   requires the normal admin confirmation. HTTPS is required for public hosts. Plain HTTP is
+   allowed only for private hosts with that feature's `allowPrivateNetwork` enabled. Loopback
+   and Docker names resolve from the API process/container, so `localhost` must actually run
+   the provider there. Cloud metadata and link-local destinations remain refused after opt-in.
+4. Keep `TTS_ENCODING=mp3` in the runtime configuration for chunked read-aloud. Other supported
+   encodings work only for a single chunk; SAM refuses multi-chunk container formats before
+   spending provider calls. Raw `pcm` output is unsupported and refused before a provider call,
+   because the browser audio route cannot play it. Single-chunk Ogg Opus output is stored and
+   served as `audio/ogg`. Keep `TTS_ENABLED` enabled for read-aloud.
+5. Refresh the app after saving. Capability queries may remain fresh in the existing browser
+   query cache for up to five minutes. Check `/api/config/platform-capabilities` for
+   `speechToText` and `textToSpeech`, then record a short known sentence in project chat and
+   play read-aloud on a response. Verify the actual transcript and audible result: configured
+   capabilities indicate a complete configuration, not that provider credentials are valid.
+   Failed endpoint calls return a generic unavailable response; check server diagnostics without
+   publishing credentials. Clear that feature's base URL to disable its endpoint backend.
+
+The **AI models** category also exposes `speech.endpointTimeoutMs` (60,000 ms per provider call),
+`speech.transcription.maxResponseBytes` (1 MiB JSON), `speech.synthesis.maxAudioBytes` (8 MiB
+combined audio per read-aloud request), and `speech.synthesis.maxRequestsPerHour` (120 requests
+per user per clock hour). The hourly limit uses an atomic database counter and includes cache
+hits and failed requests; database-counter failures refuse synthesis. A 429 response includes
+`Retry-After` seconds until the next window. Provider billing, models, voices, availability and
+quotas remain the endpoint operator's responsibility.
+
+### Email on a single-box build
+
+A Cloudflare deployment sends SAM's email through Cloudflare Email Sending (the `AGENT_EMAIL`
+binding) and receives agent email through Email Routing; nothing below changes that. The
+transport is chosen in one place, `emailTransportKind()` in
+`packages/agent-email/src/provider.ts`, and the binding wins whenever it exists.
+
+A single-box build has no binding. It can send sign-in codes, owner security alerts and
+account-link confirmations through an SMTP relay instead. These are bootstrap settings in the
+box configuration, because the first account may sign up by email before any administrator
+exists. The Cloudflare pipeline does not forward them.
+
+| Setting         | Default                               | Description                                                                                                                     |
+| --------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `SMTP_HOST`     | _(unset)_                             | Relay host. Unset means no SMTP transport.                                                                                      |
+| `SMTP_TLS`      | `starttls`                            | `starttls`, `tls` (implicit TLS) or `none`. `none` is accepted only for a loopback host (a mail collector on the same machine). |
+| `SMTP_PORT`     | `587` for `starttls`, `465` for `tls` | Required with `none`.                                                                                                           |
+| `SMTP_USERNAME` | _(unset)_                             | Sent with `AUTH PLAIN`, only after TLS (or over loopback). Set with `SMTP_PASSWORD` (a secret) or not at all.                   |
+| `SMTP_FROM`     | _(required)_                          | The address SAM's email comes from. It must be one the relay accepts.                                                           |
+
+`resolveSmtpConfig()` (`packages/agent-email/src/smtp-config.ts`) refuses an invalid set as a
+whole and logs the reason once; email sign-in is then not offered. A server that does not offer
+STARTTLS in `starttls` mode is refused rather than used in plaintext, and the certificate chain is
+verified by the runtime. The whole exchange is bounded by the `agentEmail.smtpTimeoutMs` admin
+setting (15 seconds by default). Every other email sign-in rule (codes only for existing accounts
+or the installer's owner, identical responses, rate limits) is the same as on Cloudflare.
+
+Before first-run setup can finish on email alone, SAM checks the relay
+(`emailSignInReadiness()` in `apps/api/src/services/email-sign-in.ts`): it connects, starts TLS,
+authenticates, and offers `SMTP_FROM` as sender and the owner email as recipient, then abandons the
+transaction so nothing is sent. If the relay refuses any step or does not answer, setup asks for a
+sign-in provider instead, and the reason is logged as `email_sign_in.smtp_relay_unusable`. The check
+cannot prove the mailbox receives mail, only that the relay would accept it.
+
+**Inbound agent email.** The box can also run `sam-mx` (`deploy/selfhost/sam-mx`), an SMTP
+receiver for `agent+<key>@agents.<BASE_DOMAIN>`. It requires the From domain to be authenticated
+(aligned SPF or DKIM) and hands each message, during the SMTP session, to the loopback-only route
+`POST /api/self-host/gateway/inbound-email` (`apps/api/src/selfhost/reverse-tunnel/inbound-email.ts`),
+which runs the same inbound handler as Cloudflare Email Routing. Replies from `reply_to_email` go
+through the SMTP relay above, from `SMTP_FROM` with `Reply-To` set to the trigger's address
+(`selfHostAgentEmailSender()` in `apps/api/src/services/agent-email/self-host-inbound.ts`). Agent
+email is on only when `AGENT_EMAIL_INBOUND_SMTP=true` (the receiver is installed), the gateway
+secret is set and an SMTP relay works. The admin loopback test needs Email Routing and is refused
+on a box; send a test email from an allowed sender instead.
+
+### DNS on a single-box build
+
+A Cloudflare deployment keeps its DNS records in its Cloudflare zone, and nothing below changes
+that: the DNS functions in `apps/api/src/services/dns-core.ts`, `dns-app-routes.ts`,
+`dns-node-backend.ts` and `dns-workspace.ts` make the same Cloudflare API calls as before.
+
+A single-box build can answer DNS for its own domain instead. The self-host entry installs a box
+backend (`installBoxDns()` in `apps/api/src/selfhost/dns/`), active only when the box sets
+`SAM_DNS_PROVIDER=box`. The box deploy sets it when its `dns` compose profile is on. Then:
+
+- the records SAM writes, such as app deployment routes
+  (`r<n>-<service>-<port>-<env>.apps.<BASE_DOMAIN>`, pointing at the box), go to a table in the box's own database
+  instead of the Cloudflare API (`upsertBoxARecord()` in `apps/api/src/selfhost/dns/records.ts`);
+- the cleanup that deletes app-route records left pointing at a deleted deployment server reads and
+  deletes them in that table too (`listBoxARecords()` in the same file), so stopping an
+  environment leaves no record behind on a box either;
+- a deployment server deleted in the box's GCP project outside SAM is found by the same
+  provider-existence check as on any install (`runDeploymentNodeProviderExistenceSweep()` in
+  `apps/api/src/services/deployment-node-provider-existence.ts`): two "not found" answers through
+  the box's own GCP credential, 10 minutes apart, release the server and its records here too;
+- the box's DNS server, `sam-dns` (`deploy/selfhost/sam-dns`), syncs them over a loopback-only,
+  secret-checked route (`GET /api/self-host/gateway/dns-records`), and answers for the whole domain:
+  every other name points at the box;
+- Caddy gets the wildcard certificate by DNS-01 against `sam-dns` over RFC 2136, signed with a
+  TSIG key SAM generates (`SAM_TLS_MODE=dns-rfc2136`). No cloud DNS account is involved.
+
+**One-time setup.** Delegate the domain to the box in its parent zone, and open inbound UDP and TCP
+port 53 to the box. For `BASE_DOMAIN=sam.example.com` on a box at `203.0.113.5`, the parent zone
+`example.com` gets:
+
+```
+sam.example.com.      3600  IN  NS  ns1.sam.example.com.
+ns1.sam.example.com.  3600  IN  A   203.0.113.5
+```
+
+If your DNS host does not allow the second record (glue below a delegated name), set
+`SAM_DNS_NAMESERVER` to a name outside the domain, such as `sam-ns.example.com`, and give that name
+the A record instead. The step-by-step guide, the settings and the switch from Cloud DNS are in
+`deploy/selfhost/README.md` ("DNS on the box").
+
+**Verify.** `dig +short api.sam.example.com` returns the box address; `dig @203.0.113.5
+example.org` is `REFUSED` (no recursion); `dig @203.0.113.5 sam.example.com AXFR` fails (no zone
+transfers). A deployment node's `<node-id>.vm.` record resolves to the node.
+
+**App deployments on a box.** Deployment nodes use the box's reverse tunnel, like workspace nodes, so
+they need no Cloudflare Origin CA certificate and open no public port: their firewall drops 80 and
+443 too. App routes resolve to the box: with DNS on the box, one record per route pointing at
+`SAM_DNS_PUBLIC_IPV4`; with your own DNS, a `*.apps.<BASE_DOMAIN>` wildcard record pointing at the
+box. `*.<BASE_DOMAIN>` alone stops matching app names while the `*.apps` certificate's DNS-01
+challenge record exists. The box's Caddy serves them with its own `*.apps.<BASE_DOMAIN>` wildcard
+certificate. For each request it asks SAM which node may answer
+(`authorizeAppRouteRequest()` in `apps/api/src/selfhost/reverse-tunnel/app-route.ts`): the hostname
+must be a route of its environment's latest release, on that environment's live node. The request
+then travels through the tunnel to the node, whose agent re-checks the route and passes it to the
+node's loopback-only Caddy. Custom domains on app deployments are not served on a box yet.
+`deploy/selfhost/README.md` ("App deployments on a box") has the checks.
+
+**What the box accepts.** `sam-dns` is authoritative only: it answers for its domain and refuses
+every other name, never recurses, refuses zone transfers, NOTIFY and UPDATE on port 53, gives ANY
+the minimal RFC 8482 answer, truncates UDP answers above 1232 bytes, and rate limits each client
+network (/24 for IPv4, /56 for IPv6). Updates are accepted only on `127.0.0.1`, only with the TSIG
+key, and only for `_acme-challenge` TXT records, which live in memory. The egress fence keeps
+Worker code away from that port. Answers carry a one-hour TTL, so names resolvers recently looked
+up keep resolving through a short box outage; a second name server is planned.
+
+### Replacing a single-box build
+
+This applies only to the single-box build; a Cloudflare deployment is not affected. A box keeps its
+data (database, Durable Objects, files, SAM-hosted repositories) in its fleet bucket, but its
+sealed secrets, the platform keys that data is encrypted under, were on its own disk. With
+`SAM_REPLACEABLE_BOX=true` the box also copies them to the bucket, as ciphertext sealed by its
+cloud key (`scripts/selfhost/replaceable-box.ts`), so a dead box can be rebuilt on a new VM from the
+bucket and the key alone.
+
+- **It needs a key held off the box:** Cloud KMS, AWS KMS, Azure Key Vault or a Vault/OpenBao
+  transit key. A key file on the box, plaintext secrets and the bundled object store are refused,
+  because they would die with the box.
+- **Replacing a dead box:** create a VM with the same identity (allowed to use the key) and,
+  ideally, the same static IP address; put the old `.env` in place; run `pnpm selfhost:rebuild`,
+  then `pnpm selfhost:deploy --init`, start Docker Compose and deploy. Users, sign-in, stored
+  credentials and repositories come back as they were, and nodes reconnect by themselves.
+- **What it trusts:** your `.env` (bucket, domain, which key) and the VM's access to that key. The
+  rebuild never takes the key from the bucket, and refuses anything in the bucket that does not
+  open under that key.
+
+The full runbook, including what a rebuild loses, is in `deploy/selfhost/README.md` ("Replaceable
+box").

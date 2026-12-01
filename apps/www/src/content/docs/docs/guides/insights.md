@@ -129,6 +129,8 @@ Which account each run used, and how often an account's usage limit paused the w
 is a stored credential: a Claude or ChatGPT subscription login, an API key, or SAM's own platform
 credential.
 
+![The Accounts tab over 30 days. Personal Max, a Claude Code subscription: 64 runs, 41 merged, 3 limit pauses totalling 1.9 hours and paused now, 48.2M tokens or 1.2M per merged pull request, and its current limits (Claude 5h 86%, week 71%). Teammates' accounts (2), two OpenAI Codex subscriptions described without names. Work API key, pay as you go: 21.6M tokens and an estimated spend of about $41.27, about $3.44 per merged pull request, estimated at SAM's model prices. SAM platform, a teammate's API key with its spend shown as Private, and a Spare API key whose spend is Not reported.](/images/docs/insights-accounts.png)
+
 ### Whose accounts you see
 
 Your own accounts are listed one by one, by the name you gave them in Settings. Other members'
@@ -192,6 +194,8 @@ the tab says so rather than showing it empty.
 
 Where work is waiting on people right now, and how quickly people pick it up. It never counts how
 much anyone did: there is no per-person tally of answers, reviews or merges anywhere on the tab.
+
+![The People tab over 30 days. Four figures: Waiting on people now 6 open items, Longest wait 3.2 days, Review pickup median 2.4 hours from 14 requests, and Answered by the first person asked 83% (19 of 23). Waiting on lists Priya Natarajan with 3 open, oldest 3.2 days and 1 blocking an agent: two rows read An item you cannot open with only their age, and a task, Rotate the Stripe webhook secret on staging, has a Reassign button. You follows with 2 open. On the right, Review pickup shows a 2.4 hour median and 9 in 10 within 19 hours.](/images/docs/insights-people.png)
 
 ### The four figures
 
