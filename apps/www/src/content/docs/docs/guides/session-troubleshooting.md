@@ -234,6 +234,33 @@ While a task is waiting, SAM holds project event prompts until the wait is relea
 limit events about the task's own credential stay recorded without prompting that agent, so a
 rejection cannot start a notification/rejection loop.
 
+## AI usage limit reached
+
+**What you see:** a failure card under the chat header that says **AI usage limit reached**: "SAM
+refused the model call because your AI usage limit was reached (a monthly spending limit or the
+daily token budget)." It has no **Recoverable** badge, because retrying will not help until the
+limit resets.
+
+![The AI usage limit reached failure card: a warning icon, the title AI usage limit reached, and the explanation that SAM refused the model call because a monthly spending limit or the daily token budget was reached.](/images/docs/chat-ai-usage-limit.png)
+
+**What happened:** the agent's model calls go through SAM (the **SAM** provider mode, or the
+installation's platform credential), and SAM's own limit for you stopped them. This is not the
+provider's limit on your subscription or key (that one pauses the work instead; see
+[Waiting for a provider limit reset](#waiting-for-a-provider-limit-reset)). Before this card
+existed, the same refusal read **Provider overloaded**.
+
+**What to do:**
+
+1. Open **Settings → Usage**. Under **Budget Controls**, a limit you reached says so: **Monthly Cost
+   Cap** or **Monthly Cost Cap (administrator limit)**, or the daily input or output token limit.
+2. Daily token limits reset at midnight UTC and the monthly cap on the 1st (UTC). You can raise
+   your own limits there, but not above a monthly limit your administrator set.
+3. If the administrator's limit is the one you reached, ask them to raise it
+   (`aiProxy.perUserMonthlyCostCeilingUsd` in **Admin → Settings**; see
+   [Configuration](/docs/reference/configuration/)), or connect your own agent account under
+   **Settings → Agents**, which these limits don't count.
+4. The chat stays open: once the limit has reset or been raised, send a message in it to continue.
+
 ## SAM paused automatic check-ins
 
 Your work is safe: pausing check-ins doesn't stop the task, the workspace, or anything the agent
