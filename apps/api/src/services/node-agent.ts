@@ -87,9 +87,10 @@ function runtimeRecoveryStatus(code: RuntimeRecoveryCode): number {
 }
 
 export class NodeAgentRequestError extends AppError {
-  constructor(statusCode: number, code: RuntimeRecoveryCode, message: string) {
+  constructor(statusCode: number, code: RuntimeRecoveryCode, message: string, cause?: unknown) {
     super(statusCode, code, message);
     this.name = 'NodeAgentRequestError';
+    this.cause = cause;
   }
 }
 
@@ -380,7 +381,7 @@ export async function fetchNodeAgent(
           ),
       new Promise<Response>((_resolve, reject) => {
         timeoutHandle = setTimeout(
-          () => reject(new Error(`Request timed out after ${requestTimeoutMs}ms`)),
+          () => reject(new IoTimeoutError(`Request timed out after ${requestTimeoutMs}ms`)),
           requestTimeoutMs
         );
       }),
@@ -403,7 +404,8 @@ export async function fetchNodeAgent(
       throw new NodeAgentRequestError(
         runtimeRecoveryStatus(recovery.code),
         recovery.code,
-        getRuntimeRecoveryMessage(recovery.code)
+        getRuntimeRecoveryMessage(recovery.code),
+        error
       );
     }
     throw error;

@@ -36,3 +36,10 @@ PR #2627 does not touch the sleep or snapshot path.
 - [ ] The budget is derived from realistic capture and upload times at the outer limit
 - [ ] The logged error names the failed phase and cause without leaking secrets
 - [ ] A test drives a capture slower than the verify window through the real route
+
+
+## Resolution (2026-12-01)
+
+Implementation resolved by [PR #3036](https://github.com/raphaeltm/simple-agent-manager/pull/3036): the manual chat Sleep route now reports designed, explanatory statuses for contention, missing agent sessions, incomplete/oversized captures and VM/Instant hibernate deadlines. Required-sleep retry accounting and compute-release guarantees are preserved. Combined production-app route tests use real SQLite, exact status/message assertions and successful-sleep/unrelated-fault controls; surgical mapping and timeout-cause mutations prove discrimination.
+
+Staging/deployment verification is pending and remains tracked in [the active release task](../active/2026-12-01-chat-sleep-designed-errors.md). This incident archive records the implementation resolution, not a completed deployment.

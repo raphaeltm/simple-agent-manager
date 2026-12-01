@@ -18,9 +18,9 @@ Use typed domain errors with original internal messages, translated only by the 
 - [x] Delete each mapping separately and record red tests
 - [x] Verify chat UI displays exact messages
 - [x] Update API contract reference
-- [ ] Local quality gates and specialist review
+- [x] Local quality gates and specialist review
 - [ ] Staging normal 200, conflict 409, no-agent 409; VM cleanup
-- [ ] Archive three backlog files after completion validation
+- [x] Archive three backlog files after completion validation (release gates remain here)
 - [ ] PR idea note, green staging or coordinator-relayed waiver before merge
 - [ ] Production version and ops_search_errors; then idea completion and coordinator report
 
@@ -32,7 +32,9 @@ Never merge on red staging health check without coordinator relay of Raphaël wa
 
 - Combined app regression initially 12/12; transport review added real nodeAgentRequest with stalled headers/body and malformed JSON control.
 - All six mapping deletions fail only their cases; success and unrelated faults stay green. Removing the response-body timeout type preservation fails only the body timeout test (headers control passes).
-- Existing sleep regression suites: 161/161 pass. Full workspace build/typecheck pass; full tests still running.
+- Existing sleep regression suites: 161/161 pass. Full workspace lint/build/typecheck pass; frozen API JSON success=true, 18,907 passed / 8 skipped / 0 failed. Final Instant follow-up API rerun is running.
 - Playwright real Sleep button, all six messages at 375×667 and 1280×800: 2/2 scenarios pass; no overflow. Reviewed mobile size-refusal and desktop timeout screenshots; text wraps and is fully visible. Temporary harness uses Docker Playwright because host lacks libnspr4. No UI source change needed.
-- Draft PR: https://github.com/raphaeltm/simple-agent-manager/pull/3036. Idea note posted; remains draft until shipped.
+- Ready PR: https://github.com/raphaeltm/simple-agent-manager/pull/3036. Idea note posted; remains draft until shipped.
 - Staging queue reserved: position 2, turn 2026-12-01T09:46:58Z (subject to early release).
+
+- Cloud Codex review P2 found Instant hibernate deadlines were wrapped as runtime interruption. Preserve the typed timeout as the recovery error cause and classify it at sleep wait; existing recovery action/status/messages remain unchanged. Real-SQL route coverage now 18 tests, including VM/Instant 200 controls, Instant recovery-mark success/failure 409, and unrelated Instant 500. Both new mutations fail exactly corresponding cases. Cloudflare/constitution and completion reviewers PASS this follow-up and archive readiness; staging/production gates remain open.

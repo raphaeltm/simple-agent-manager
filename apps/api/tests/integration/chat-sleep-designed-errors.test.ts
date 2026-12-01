@@ -188,6 +188,52 @@ describe('chat sleep designed outcomes through the combined app', () => {
     }
   );
 
+  it('sleeps an Instant workspace normally (200 control)', async () => {
+    sqlite.prepare("UPDATE nodes SET runtime = 'cf-container'").run();
+    const response = await post();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: 'sleeping' });
+    expect(mocks.sleepVmAgentContainer).toHaveBeenCalledOnce();
+    expect(mocks.stopComputeTracking).toHaveBeenCalled();
+    expect(errorLog).not.toHaveBeenCalled();
+  });
+
+  it('retains a non-timeout Instant transport fault as a server error', async () => {
+    sqlite.prepare("UPDATE nodes SET runtime = 'cf-container'").run();
+    env.VM_AGENT_CONTAINER = {} as Env['VM_AGENT_CONTAINER'];
+    mocks.fetchVmAgentContainer.mockRejectedValue(new Error('unexpected container fault'));
+    mocks.nodeAgentRequest.mockImplementation(realNodeAgent.nodeAgentRequest);
+    mocks.hibernateAgentSessionOnNode.mockImplementation(realSnapshots.hibernateAgentSessionOnNode);
+    expect((await post()).status).toBe(500);
+    expect(errorLog).toHaveBeenCalledOnce();
+    expect(mocks.markVmAgentContainerRequestInterrupted).not.toHaveBeenCalled();
+  });
+
+  it.each(['marked', 'mark-failed'] as const)(
+    'reports a real Instant hibernate deadline when recovery is %s',
+    async (recovery) => {
+      sqlite.prepare("UPDATE nodes SET runtime = 'cf-container'").run();
+      env.VM_AGENT_CONTAINER = {} as Env['VM_AGENT_CONTAINER'];
+      mocks.fetchVmAgentContainer.mockImplementation(() => new Promise(() => {}));
+      if (recovery === 'marked') {
+        mocks.markVmAgentContainerRequestInterrupted.mockResolvedValue({
+          code: 'RUNTIME_REQUEST_INTERRUPTED', message: 'Runtime interrupted',
+        });
+      } else {
+        mocks.markVmAgentContainerRequestInterrupted.mockRejectedValue(new Error('mark unavailable'));
+      }
+      mocks.nodeAgentRequest.mockImplementation(realNodeAgent.nodeAgentRequest);
+      mocks.hibernateAgentSessionOnNode.mockImplementation(realSnapshots.hibernateAgentSessionOnNode);
+      const pending = expectRefusal(
+        'The workspace took too long to acknowledge sleep. It may still be saving; wait a moment and try again.'
+      );
+      await vi.advanceTimersByTimeAsync(5100);
+      await pending;
+      expect(mocks.fetchVmAgentContainer).toHaveBeenCalledOnce();
+      expect(mocks.markVmAgentContainerRequestInterrupted).toHaveBeenCalledOnce();
+    }
+  );
+
   it('reports a completed but incomplete capture as retryable', async () => {
     const capture = mocks.hibernateAgentSessionOnNode.getMockImplementation()!;
     mocks.hibernateAgentSessionOnNode.mockImplementation(async (...args) => {

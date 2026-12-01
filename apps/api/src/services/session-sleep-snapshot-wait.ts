@@ -5,7 +5,11 @@ import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
 import { IoTimeoutError } from './fetch-timeout';
-import { hibernateAgentSessionOnNode, type HibernateCallbackTokenDelivery } from './node-agent';
+import {
+  hibernateAgentSessionOnNode,
+  type HibernateCallbackTokenDelivery,
+  NodeAgentRequestError,
+} from './node-agent';
 import { SessionSleepError } from './session-sleep-errors';
 import {
   completeActiveSessionSnapshotAsDegraded,
@@ -97,7 +101,10 @@ export async function waitForFinalSessionSnapshot(
       },
       tokenDelivery
     ).catch((error: unknown) => {
-      if (error instanceof IoTimeoutError) {
+      if (
+        error instanceof IoTimeoutError ||
+        (error instanceof NodeAgentRequestError && error.cause instanceof IoTimeoutError)
+      ) {
         throw new SessionSleepError('hibernate_timeout', error.message);
       }
       throw error;

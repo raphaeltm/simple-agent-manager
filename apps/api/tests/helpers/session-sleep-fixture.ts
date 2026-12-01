@@ -28,6 +28,8 @@ const sleepBoundaryMocks = vi.hoisted(() => ({
   recordSessionTurnEnd: vi.fn(),
   hibernateAgentSessionOnNode: vi.fn(),
   sleepVmAgentContainer: vi.fn(),
+  fetchVmAgentContainer: vi.fn(),
+  markVmAgentContainerRequestInterrupted: vi.fn(),
   markIdle: vi.fn(),
   r2Head: vi.fn(),
   scheduleWorkspaceDeletion: vi.fn(),
@@ -90,6 +92,10 @@ vi.mock('../../src/services/task-runner', () => ({
 }));
 
 vi.mock('../../src/services/vm-agent-container', () => ({
+  getVmAgentContainerConfig: () => ({ enabled: true, vmAgentPort: 8443 }),
+  fetchVmAgentContainer: (...args: unknown[]) => sleepBoundaryMocks.fetchVmAgentContainer(...args),
+  markVmAgentContainerRequestInterrupted: (...args: unknown[]) =>
+    sleepBoundaryMocks.markVmAgentContainerRequestInterrupted(...args),
   markVmAgentContainerActiveWorkStarted: vi.fn(),
   sleepVmAgentContainer: (...args: unknown[]) => sleepBoundaryMocks.sleepVmAgentContainer(...args),
 }));
