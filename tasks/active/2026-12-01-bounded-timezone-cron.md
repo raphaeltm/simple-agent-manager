@@ -20,7 +20,7 @@ Yearly/monthly non-UTC cron searches repeat the same month jump up to 1,051,200 
 - [x] Read-only production D1 restricted non-UTC trigger audit and error search.
 - [x] Correct date-boundary conversion and DST progress with independent work budget.
 - [x] Exact timezone x schedule matrix, DST/fold/skipped-date controls, impossible schedule and budget tests; prove regression fails before fix.
-- [ ] Relevant lint/typecheck/test/build and specialist reviews, completion validation.
+- [x] Relevant lint/typecheck/test/build and specialist reviews, completion validation.
 - [ ] Staging deploy, authenticated real API save with exact next fire time and latency, delete fixture.
 - [ ] Ready PR, CI and best-effort CodeRabbit review, merge, deployed production SHA and sweep-log smoke.
 - [ ] Note PR URL on idea; complete idea only after successful production deployment; report coordinator.
@@ -36,3 +36,5 @@ Production deployment may have an unrelated final runner health-check failure (#
 Parser extracted without behavior change to keep cron-utils under 500 lines (455); cron-parser is 161 lines. Package checks, file-size/context-budget checks and independent extraction delta review pass. Work-budget guard is discriminating: temporarily relaxing the cap makes its targeted regression fail; restored implementation passes. Full repository validation, staging and deployment remain pending.
 
 All-IANA manual smoke: all 418 runtime-supported IANA zones × yearly/monthly/day31 schedules passed (1,254 cases). Sonar complexity finding addressed by extracting shared day matching and time-of-day advancement; delta review passed with another 216 minute-oracle cases and no mismatches.
+
+Full local suite passed: 29,557 tests (API 18,880 tests in 1,214 passing files; 4 files and 8 tests skipped), plus root lint/typecheck/build. Codex PR review completed with no findings. Sonar reports zero code issues; its migration-data duplication match on the transition test tuples is addressed by named fixture records, with all ten rows verified identical. Staging and production verification remain pending.

@@ -55,71 +55,77 @@ describe.each(zones)('%s restricted calendar schedules', (zone, utcTime) => {
 
 describe('timezone transitions and search bounds', () => {
   it.each([
-    [
-      'NY spring gap',
-      '30 2 * * *',
-      'America/New_York',
-      '2026-03-08T06:59:00Z',
-      '2026-03-09T06:30:00Z',
-    ],
-    [
-      'NY second folded occurrence',
-      '30 1 * * *',
-      'America/New_York',
-      '2026-11-01T05:31:00Z',
-      '2026-11-01T06:30:00Z',
-    ],
-    [
-      'NY folded hourly wrap',
-      '*/15 1 * * *',
-      'America/New_York',
-      '2026-11-01T05:46:00Z',
-      '2026-11-01T06:00:00Z',
-    ],
-    [
-      'Lord Howe half-hour gap',
-      '15,30 2 * * *',
-      'Australia/Lord_Howe',
-      '2026-10-03T15:29:00Z',
-      '2026-10-03T15:30:00Z',
-    ],
-    [
-      'Lord Howe second folded occurrence',
-      '45 1 * * *',
-      'Australia/Lord_Howe',
-      '2026-04-04T14:46:00Z',
-      '2026-04-04T15:15:00Z',
-    ],
-    [
-      'Auckland southern spring gap',
-      '30 2 * * *',
-      'Pacific/Auckland',
-      '2026-09-26T13:59:00Z',
-      '2026-09-27T13:30:00Z',
-    ],
-    [
-      'Santiago midnight gap',
-      '0 0 * * *',
-      'America/Santiago',
-      '2026-09-06T03:59:00Z',
-      '2026-09-07T03:00:00Z',
-    ],
-    [
-      'Apia skipped date',
-      '0 9 * * *',
-      'Pacific/Apia',
-      '2011-12-29T20:00:00Z',
-      '2011-12-30T19:00:00Z',
-    ],
-    ['leap day', '0 9 29 2 *', 'America/New_York', '2026-11-16T19:00:00Z', '2028-02-29T14:00:00Z'],
-    [
-      'DOM and DOW OR control',
-      '0 9 31 2 1',
-      'America/New_York',
-      '2026-11-16T19:00:00Z',
-      '2027-02-01T14:00:00Z',
-    ],
-  ])('%s', (_label, cron, zone, after, expected) => {
+    {
+      label: 'NY spring gap',
+      cron: '30 2 * * *',
+      zone: 'America/New_York',
+      after: '2026-03-08T06:59:00Z',
+      expected: '2026-03-09T06:30:00Z',
+    },
+    {
+      label: 'NY second folded occurrence',
+      cron: '30 1 * * *',
+      zone: 'America/New_York',
+      after: '2026-11-01T05:31:00Z',
+      expected: '2026-11-01T06:30:00Z',
+    },
+    {
+      label: 'NY folded hourly wrap',
+      cron: '*/15 1 * * *',
+      zone: 'America/New_York',
+      after: '2026-11-01T05:46:00Z',
+      expected: '2026-11-01T06:00:00Z',
+    },
+    {
+      label: 'Lord Howe half-hour gap',
+      cron: '15,30 2 * * *',
+      zone: 'Australia/Lord_Howe',
+      after: '2026-10-03T15:29:00Z',
+      expected: '2026-10-03T15:30:00Z',
+    },
+    {
+      label: 'Lord Howe second folded occurrence',
+      cron: '45 1 * * *',
+      zone: 'Australia/Lord_Howe',
+      after: '2026-04-04T14:46:00Z',
+      expected: '2026-04-04T15:15:00Z',
+    },
+    {
+      label: 'Auckland southern spring gap',
+      cron: '30 2 * * *',
+      zone: 'Pacific/Auckland',
+      after: '2026-09-26T13:59:00Z',
+      expected: '2026-09-27T13:30:00Z',
+    },
+    {
+      label: 'Santiago midnight gap',
+      cron: '0 0 * * *',
+      zone: 'America/Santiago',
+      after: '2026-09-06T03:59:00Z',
+      expected: '2026-09-07T03:00:00Z',
+    },
+    {
+      label: 'Apia skipped date',
+      cron: '0 9 * * *',
+      zone: 'Pacific/Apia',
+      after: '2011-12-29T20:00:00Z',
+      expected: '2011-12-30T19:00:00Z',
+    },
+    {
+      label: 'leap day',
+      cron: '0 9 29 2 *',
+      zone: 'America/New_York',
+      after: '2026-11-16T19:00:00Z',
+      expected: '2028-02-29T14:00:00Z',
+    },
+    {
+      label: 'DOM and DOW OR control',
+      cron: '0 9 31 2 1',
+      zone: 'America/New_York',
+      after: '2026-11-16T19:00:00Z',
+      expected: '2027-02-01T14:00:00Z',
+    },
+  ])('$label', ({ cron, zone, after, expected }) => {
     const calls = countWork(10_000);
     expect(cronToNextFire(cron, zone, new Date(after))).toBe(new Date(expected).toISOString());
     expect(calls()).toBeLessThanOrEqual(10_000);
