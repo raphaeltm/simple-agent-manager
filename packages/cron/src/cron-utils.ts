@@ -111,6 +111,29 @@ function nextValue(values: number[], target: number): { value: number; wrapped: 
   return { value: valueAt(values, 0, 'cron field values'), wrapped: true };
 }
 
+/** Standard cron: restricted month-day and weekday fields match with OR. */
+function matchesDay(parsed: ParsedCron, parts: DateParts): boolean {
+  const domMatch = parsed.dayOfMonth.values.includes(parts.day);
+  const dowMatch = parsed.dayOfWeek.values.includes(parts.weekday);
+  if (parsed.dayOfMonth.values.length === 31) return dowMatch;
+  if (parsed.dayOfWeek.values.length === 7) return domMatch;
+  return domMatch || dowMatch;
+}
+
+/** Next matching local time once the current hour/minute pair failed to match. */
+function nextTimeOfDay(parsed: ParsedCron, parts: DateParts) {
+  if (parsed.hour.values.includes(parts.hour)) {
+    const minute = nextValue(parsed.minute.values, parts.minute + 1);
+    if (!minute.wrapped) return { day: parts.day, hour: parts.hour, minute: minute.value };
+  }
+  const hour = nextValue(parsed.hour.values, parts.hour + 1);
+  return {
+    day: parts.day + Number(hour.wrapped),
+    hour: hour.value,
+    minute: valueAt(parsed.minute.values, 0, 'minute field values'),
+  };
+}
+
 /**
  * Compute the next fire time for a cron expression in a specific timezone.
  * Returns an ISO 8601 string.
@@ -118,6 +141,7 @@ function nextValue(values: number[], target: number): { value: number; wrapped: 
  * @param expression - Standard 5-field cron expression
  * @param timezone - IANA timezone string (e.g., "America/New_York")
  * @param after - Start searching after this date (default: now)
+ * @param options - Independent work cap; maxSearchSteps defaults to 4096
  */
 export function cronToNextFire(
   expression: string,
@@ -162,36 +186,16 @@ export function cronToNextFire(
     if (!parsed.month.values.includes(p.month)) {
       // Advance to next valid month
       const nm = nextValue(parsed.month.values, p.month + 1);
-      if (nm.wrapped) {
-        candidate = buildDate(p.year + 1, nm.value, 1, 0, 0);
-      } else {
-        candidate = buildDate(p.year, nm.value, 1, 0, 0);
-      }
+      candidate = buildDate(p.year + Number(nm.wrapped), nm.value, 1, 0, 0);
       continue;
     }
 
-    // Check day (dayOfMonth AND dayOfWeek)
-    const domMatch = parsed.dayOfMonth.values.includes(p.day);
-    const dowMatch = parsed.dayOfWeek.values.includes(p.weekday);
-    // Standard cron behavior: if both dom and dow are restricted (not *), match either
-    const domIsWild = parsed.dayOfMonth.values.length === 31;
-    const dowIsWild = parsed.dayOfWeek.values.length === 7;
-    let dayMatch: boolean;
-    if (domIsWild && dowIsWild) {
-      dayMatch = true;
-    } else if (domIsWild) {
-      dayMatch = dowMatch;
-    } else if (dowIsWild) {
-      dayMatch = domMatch;
-    } else {
-      // Both restricted: OR logic (standard cron behavior)
-      dayMatch = domMatch || dowMatch;
-    }
-
-    if (!dayMatch) {
-      // Advance to next day
+    if (!matchesDay(parsed, p)) {
       candidate = buildDate(p.year, p.month, p.day + 1, 0, 0);
       continue;
+    }
+    if (parsed.hour.values.includes(p.hour) && parsed.minute.values.includes(p.minute)) {
+      return candidate.toISOString();
     }
 
     // Local hour/minute jumps can skip the second occurrence of a folded hour
@@ -206,49 +210,13 @@ export function cronToNextFire(
       // previously checked window even before the candidate reaches its end.
       transitionCheckUntil = transitionAhead ? tomorrow.getTime() : 0;
     }
-    if (transitionAhead &&
-      (!parsed.hour.values.includes(p.hour) || !parsed.minute.values.includes(p.minute))) {
+    if (transitionAhead) {
       candidate = new Date(candidate.getTime() + MINUTE_MS);
       continue;
     }
 
-    // Check hour
-    if (!parsed.hour.values.includes(p.hour)) {
-      const nh = nextValue(parsed.hour.values, p.hour + 1);
-      const firstMinute = valueAt(parsed.minute.values, 0, 'minute field values');
-      if (nh.wrapped) {
-        candidate = buildDate(
-          p.year,
-          p.month,
-          p.day + 1,
-          nh.value,
-          firstMinute
-        );
-      } else {
-        candidate = buildDate(p.year, p.month, p.day, nh.value, firstMinute);
-      }
-      continue;
-    }
-
-    // Check minute
-    if (!parsed.minute.values.includes(p.minute)) {
-      const nm = nextValue(parsed.minute.values, p.minute + 1);
-      if (nm.wrapped) {
-        // Advance to next valid hour
-        const nh = nextValue(parsed.hour.values, p.hour + 1);
-        if (nh.wrapped) {
-          candidate = buildDate(p.year, p.month, p.day + 1, nh.value, nm.value);
-        } else {
-          candidate = buildDate(p.year, p.month, p.day, nh.value, nm.value);
-        }
-      } else {
-        candidate = buildDate(p.year, p.month, p.day, p.hour, nm.value);
-      }
-      continue;
-    }
-
-    // All fields match
-    return candidate.toISOString();
+    const next = nextTimeOfDay(parsed, p);
+    candidate = buildDate(p.year, p.month, next.day, next.hour, next.minute);
   }
 
   throw new Error(`Cron search exceeded work limit of ${maxSteps} steps`);
