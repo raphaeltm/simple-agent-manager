@@ -18,11 +18,11 @@ existed (`01M7JBNTEY1AZE8R714FX9JKQK`, created 14:20:17Z).
 
 ## Acceptance Criteria
 
-- [ ] Root cause of the collision identified (which writer binds the chat to a second workspace while
+- [x] Root cause of the collision identified (which writer binds the chat to a second workspace while
       the first still holds `chat_session_id`).
-- [ ] A wake for a chat whose previous workspace still holds the binding either releases it or
+- [x] A wake for a chat whose previous workspace still holds the binding either releases it or
       reports a retry-class refusal; it never spends the wake budget on the collision.
-- [ ] Regression test through the real wake path on a real SQL engine.
+- [x] Regression test through the real wake path on a real SQL engine.
 
 ## Research and implementation (2026-12-01)
 
@@ -66,3 +66,11 @@ existed (`01M7JBNTEY1AZE8R714FX9JKQK`, created 14:20:17Z).
 - Initial full quality run: 86/87 tasks passed; only API test failed, on 23 claims in two fixtures missing workspace/node tables for the new subquery. Those 48 fixture tests pass after adding the actual schema tables. Final full rerun follows.
 - Local Cloudflare/security/constitution and test/docs reviewers PASS. Workers runtime caught the bind cap before staging; correlated fence fixes it, runtime rerun passed 24/24 tests.
 - Related idea note posted with PR #3031. Its distinct October stopped-chat cleanup refusal remains open; do not mark the entire idea complete for this narrower November fix.
+
+### Review follow-up: every linkage write
+
+Codex PR review `4750400777` identified a narrower interleaving: attempt A can bind a workspace, then cleanup and attempt B can reactivate the stable task before A links the task. The task UPDATE now carries the same final attempt CAS. Snapshot workspace recording requires an exact nonce (including legacy NULL), a scoped nonterminal task owner and that task's current workspace; a refused task or snapshot write raises the existing typed authority refusal before ProjectData linkage.
+
+The snapshot writer has one production caller, `ensureSessionLinked`, updated to pass exact string-or-NULL authority and check the returned verdict. Its existing direct helper test now records the task binding as production does and includes the required snapshot owner. Four real SQL tests pause before task/snapshot linkage for both nonce and legacy NULL attempts. They all failed on the preceding candidate (4 failed, 49 controls passed), then passed after the final fences. Focused integration/authority/TaskRunner tests: 124/124 passed. Real Cloudflare Workers rerun: 24/24 passed. SQL specialist review PASS; per-write CAS preserves authorized earlier writes and refuses stale later writes.
+
+Full local quality before this final review follow-up: 87/87 tasks successful; API 18,886 passed, 8 skipped (1,218 files), web 5,602 passed, ProjectData 572 passed. Repeat full validation follows the final follow-up. Staging2 remains queued behind another task; no live test resources have been created.
