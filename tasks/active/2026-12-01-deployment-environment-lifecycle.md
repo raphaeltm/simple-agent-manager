@@ -21,10 +21,10 @@ Pause fails after a failed first apply when the node agent has no in-memory engi
 - [x] API stop route tests: safe empty-project answer, still-running refusal, legacy-agent 404 refusal.
 - [x] Real DELETE /api/nodes/:id with real SQLite and real deletion adapter releases only volume attached to deleted server; different-server and different-environment controls survive.
 - [x] Propagate provider server identity from strict deletion result.
-- [ ] Relevant lint/typecheck/test/build and regression discrimination.
+- [x] Relevant lint/typecheck/test/build and regression discrimination.
 - [x] Local specialists and implementation completion review; addressed mount recovery, late-fetch race, and Caddy retry findings. Release completion remains pending.
 - [ ] Staging deploy green (or coordinator-relayed explicit waiver); reproduce failed apply → Pause and node Delete → Start, at most one VM; clean all resources and verify absence.
-- [ ] PR note on idea 01M822HR6XW0QG3QX5SSYR05V8; complete idea only after production deploy.
+- [x] PR note on idea 01M822HR6XW0QG3QX5SSYR05V8; complete idea only after production deploy.
 - [ ] Merge gates/CodeRabbit; production deploy and read-only version ancestry check plus D1 orphan attachment query; report to coordinator.
 
 ## Acceptance and release constraints
@@ -33,8 +33,10 @@ All user acceptance criteria apply. No production data repair. Existing staging-
 
 ## Review and validation evidence
 
-Go server/deploy race suites pass. Targeted API: 128 tests pass in 5 files. Baseline and final root lint/typecheck pass; full sequential test/build running. Regressions verified discriminating: missing-engine route returned 404 before change; real DELETE left the matching volume attached; bypass fetch locks makes both fetch barrier cases fail; remove callback lifecycle guards makes all four stopping/stopped refusal cases fail. Reviewers initially found mounted-filesystem recovery and late heartbeat apply gaps; both fixed and re-reviewed PASS. Caddy reload failure retry also fixed with regression coverage.
+Go server/deploy race suites pass. Targeted API: 128 tests pass in 5 files. Final root lint (23 tasks), typecheck (38), test (41) and build (19) pass. API: 1214 files passed/4 skipped, 18901 tests passed/8 skipped; web: 439 files/5602 tests pass. Regressions verified discriminating: missing-engine route returned 404 before change; real DELETE left the matching volume attached; bypass fetch locks makes both fetch barrier cases fail; remove callback lifecycle guards makes all four stopping/stopped refusal cases fail. Reviewers initially found mounted-filesystem recovery and late heartbeat apply gaps; both fixed and re-reviewed PASS. Caddy reload failure retry also fixed with regression coverage.
 
 The agent now recovers the canonical disk-backed engine before teardown. Its mutex covers payload fetching and apply, so teardown cannot be overtaken by a fetched payload. Stopping/stopped environments refuse new release and route-config payloads at the API boundary, including for old agents; interpolation-env reads remain available for cleanup. Persisted mount roots from failed-initial releases are retried. Caddy cleanup retries after partial failure. Engine lifecycle, fetching and Caddy methods were extracted to keep source files under the size budget.
 
 PR: https://github.com/raphaeltm/simple-agent-manager/pull/3037. Task-only direct main push was rejected by GH013; tracking ships through this PR. Existing SAM-isolated output workspace reused.
+
+Ready for review 2026-12-01 10:12 UTC. CodeRabbit label request fired trusted workflow 46624320967, but configured PAT returned HTTP401; bot reports Review skipped/Bot user. No duplicate trigger or waiver requested. Sonar duplication finding in extracted engine fetch methods addressed with one shared authenticated HTTP helper; focused fetch/routes/teardown race tests pass. Staging2 slot reserved for10:53:44 UTC. No test resources created.

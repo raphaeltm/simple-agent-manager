@@ -28,35 +28,13 @@ func (e *Engine) FetchAndApply(ctx context.Context, pendingSeq int64) error {
 }
 
 func (e *Engine) fetchRelease(ctx context.Context, seq int64) (*ApplyPayload, error) {
-	requestURL, err := url.Parse(fmt.Sprintf("%s/api/nodes/%s/deploy-release",
-		strings.TrimRight(e.cfg.ControlPlaneURL, "/"),
-		url.PathEscape(e.cfg.NodeID),
-	))
+	resp, err := e.fetchDeploymentResponse(ctx, "deploy-release", "release", url.Values{
+		"seq": {fmt.Sprintf("%d", seq)},
+	})
 	if err != nil {
-		return nil, fmt.Errorf("build release URL: %w", err)
-	}
-	query := requestURL.Query()
-	query.Set("seq", fmt.Sprintf("%d", seq))
-	query.Set("environmentId", e.cfg.EnvironmentID)
-	requestURL.RawQuery = query.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+e.getCallbackToken())
-
-	resp, err := e.cfg.HTTPClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("http request: %w", err)
+		return nil, err
 	}
 	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("unexpected status %d: %s", resp.StatusCode, string(body))
-	}
-
 	var payload ApplyPayload
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return nil, fmt.Errorf("decode payload: %w", err)
@@ -68,37 +46,46 @@ func (e *Engine) fetchCurrentInterpolationEnv(ctx context.Context) (map[string]s
 	if strings.TrimSpace(e.cfg.ControlPlaneURL) == "" || strings.TrimSpace(e.getCallbackToken()) == "" {
 		return nil, nil
 	}
-	requestURL, err := url.Parse(fmt.Sprintf("%s/api/nodes/%s/deployment-env",
-		strings.TrimRight(e.cfg.ControlPlaneURL, "/"),
-		url.PathEscape(e.cfg.NodeID),
-	))
+	resp, err := e.fetchDeploymentResponse(ctx, "deployment-env", "deployment env", nil)
 	if err != nil {
-		return nil, fmt.Errorf("build deployment env URL: %w", err)
-	}
-	query := requestURL.Query()
-	query.Set("environmentId", e.cfg.EnvironmentID)
-	requestURL.RawQuery = query.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+e.getCallbackToken())
-
-	resp, err := e.cfg.HTTPClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("http request: %w", err)
+		return nil, err
 	}
 	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("unexpected status %d: %s", resp.StatusCode, string(body))
-	}
-
 	var payload DeploymentEnvResponse
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return nil, fmt.Errorf("decode deployment env: %w", err)
 	}
 	return payload.InterpolationEnv, nil
+}
+
+// fetchDeploymentResponse shares the authenticated request; callers own successful
+// response bodies and retain their payload-specific decoding errors.
+func (e *Engine) fetchDeploymentResponse(ctx context.Context, endpoint, urlContext string, query url.Values) (*http.Response, error) {
+	requestURL, err := url.Parse(fmt.Sprintf("%s/api/nodes/%s/%s",
+		strings.TrimRight(e.cfg.ControlPlaneURL, "/"),
+		url.PathEscape(e.cfg.NodeID), endpoint,
+	))
+	if err != nil {
+		return nil, fmt.Errorf("build %s URL: %w", urlContext, err)
+	}
+	if query == nil {
+		query = make(url.Values)
+	}
+	query.Set("environmentId", e.cfg.EnvironmentID)
+	requestURL.RawQuery = query.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+e.getCallbackToken())
+	resp, err := e.cfg.HTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("http request: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return nil, fmt.Errorf("unexpected status %d: %s", resp.StatusCode, string(body))
+	}
+	return resp, nil
 }
