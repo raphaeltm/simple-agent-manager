@@ -37,7 +37,7 @@ func (s *Server) handleTeardownDeploymentEnvironment(w http.ResponseWriter, r *h
 	defer cancel()
 	if err := engine.Teardown(ctx); err != nil {
 		status := http.StatusInternalServerError
-		if errors.Is(err, deploy.ErrComposeProjectHasContainers) {
+		if errors.Is(err, deploy.ErrComposeProjectHasContainers) || errors.Is(err, deploy.ErrDeploymentLifecycleBusy) {
 			status = http.StatusConflict
 		}
 		writeError(w, status, err.Error())

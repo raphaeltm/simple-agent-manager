@@ -2,16 +2,22 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"strings"
 )
 
+// ErrDeploymentLifecycleBusy means another operation still owns the disks.
+var ErrDeploymentLifecycleBusy = errors.New("deployment environment lifecycle operation is in progress")
+
 // Teardown stops the current compose project and removes only this
 // environment's active Caddy snippet from the node-level import directory.
 func (e *Engine) Teardown(ctx context.Context) error {
-	e.applyMu.Lock()
+	if !e.applyMu.TryLock() {
+		return ErrDeploymentLifecycleBusy
+	}
 	defer e.applyMu.Unlock()
 
 	var errs []string
@@ -23,7 +29,16 @@ func (e *Engine) Teardown(ctx context.Context) error {
 	if envErr != nil {
 		slog.Warn("deploy.teardown: failed to fetch current interpolation env; falling back to label cleanup if compose down fails", "error", envErr)
 	}
-	if currentSeq, err := e.disk.CurrentSeq(); err == nil && currentSeq > 0 {
+	currentSeq, currentErr := e.disk.CurrentSeq()
+	if currentErr == nil && currentSeq == 0 {
+		// An interrupted/failed first apply owns containers before SetCurrent.
+		// Recover only a verified local release, never an unknown Docker project.
+		currentSeq, currentErr = e.partialApplyTeardownSeq()
+	}
+	if currentErr != nil {
+		return fmt.Errorf("read teardown release: %w", currentErr)
+	}
+	if currentSeq > 0 {
 		composeFile := e.disk.ComposeFilePath(currentSeq)
 		if err := e.composeDown(ctx, composeFile, interpolationEnv); err != nil {
 			errs = append(errs, fmt.Sprintf("compose down: %v", err))
@@ -33,8 +48,6 @@ func (e *Engine) Teardown(ctx context.Context) error {
 				}
 			}
 		}
-	} else if err != nil {
-		errs = append(errs, fmt.Sprintf("read current release: %v", err))
 	}
 
 	// Even a failed first apply may have started containers before current was
@@ -134,4 +147,30 @@ func (e *Engine) teardownMountRoots() ([]string, bool, error) {
 		roots = append(roots, releaseRoots...)
 	}
 	return uniqueNonEmptyStrings(roots), len(seqs) > 0, nil
+}
+
+// partialApplyTeardownSeq identifies a release that could have reached Compose
+// before becoming current. A file's mere presence is insufficient ownership.
+func (e *Engine) partialApplyTeardownSeq() (int64, error) {
+	seqs, err := e.disk.listReleaseSeqs()
+	if err != nil {
+		return 0, err
+	}
+	var latest int64
+	for _, seq := range seqs {
+		state, err := e.disk.ReadState(seq)
+		if err != nil {
+			continue
+		}
+		if state.Seq != seq || state.EnvironmentID != e.cfg.EnvironmentID || state.NodeID != e.cfg.NodeID {
+			continue
+		}
+		if state.Status != StatusApplying && state.Status != StatusFailedInitial {
+			continue
+		}
+		if seq > latest {
+			latest = seq
+		}
+	}
+	return latest, nil
 }

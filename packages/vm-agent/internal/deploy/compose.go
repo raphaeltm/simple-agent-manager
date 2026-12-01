@@ -33,7 +33,7 @@ func (e *Engine) composeDown(ctx context.Context, composeFile string, interpolat
 }
 
 func (e *Engine) cleanupComposeProjectByLabel(ctx context.Context) error {
-	dockerCmd := e.composeBinary()
+	dockerCmd := e.cfg.DockerCmd
 	containers, err := exec.CommandContext(ctx, dockerCmd, "ps", "-aq", "--filter", "label=com.docker.compose.project="+e.cfg.ComposeProjectName).Output()
 	if err != nil {
 		return fmt.Errorf("list compose project containers: %w", err)

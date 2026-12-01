@@ -2,6 +2,8 @@ package deploy
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -118,20 +120,23 @@ func assertTeardownSerializesWithPayloadFetch(t *testing.T, routes bool) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("payload fetch did not reach barrier")
 	}
-	// This is a real fetch, not a manually-held mutex. Teardown must wait for it.
+	// A blocked real payload fetch must cause prompt, typed teardown refusal.
 	teardownDone := make(chan error, 1)
 	go func() { teardownDone <- engine.Teardown(t.Context()) }()
 	select {
 	case err := <-teardownDone:
-		t.Fatalf("teardown passed an in-flight payload fetch: %v", err)
-	case <-time.After(50 * time.Millisecond):
+		if !errors.Is(err, ErrDeploymentLifecycleBusy) {
+			t.Fatalf("expected typed busy refusal: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("teardown blocked behind payload fetch")
 	}
 	unblock()
 	if err := <-applyDone; err == nil {
 		t.Fatal("expected fixture fetch refusal")
 	}
-	if err := <-teardownDone; err != nil {
-		t.Fatal(err)
+	if err := engine.Teardown(t.Context()); err != nil {
+		t.Fatalf("teardown retry after fetch completion: %v", err)
 	}
 }
 
@@ -285,6 +290,108 @@ func TestTeardownInventoryUsesDockerInsteadOfComposeWrapper(t *testing.T) {
 			engine := NewEngine(disk, nil, EngineConfig{EnvironmentID: "env-a", ComposeCmd: composeCmd})
 			if err := engine.Teardown(t.Context()); !errors.Is(err, ErrComposeProjectHasContainers) {
 				t.Fatalf("did not query Docker independently of %q: %v", composeCmd, err)
+			}
+		})
+	}
+}
+
+func TestTeardownStopsFailedFirstApplyWithoutCurrent(t *testing.T) {
+	dir := t.TempDir()
+	disk := newTestDiskState(t, dir)
+	running := filepath.Join(dir, "running")
+	allowStop := filepath.Join(dir, "allow-stop")
+	t.Setenv("PARTIAL_APPLY_RUNNING", running)
+	t.Setenv("PARTIAL_APPLY_ALLOW_STOP", allowStop)
+	script := filepath.Join(dir, "docker")
+	mustWriteTestFile(t, script, `#!/bin/sh
+case "$*" in
+  *" up "*) touch "$PARTIAL_APPLY_RUNNING"; exit 1 ;;
+  *" down"*) if [ ! -f "$PARTIAL_APPLY_ALLOW_STOP" ]; then exit 1; fi; rm -f "$PARTIAL_APPLY_RUNNING" ;;
+  "ps "*) if [ -f "$PARTIAL_APPLY_RUNNING" ]; then echo surviving-database; fi ;;
+esac
+`, 0755)
+	pub, priv := generateTestKeys(t)
+	verifier, err := NewVerifier(base64.StdEncoding.EncodeToString(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mounts := &recordingVolumeMounter{}
+	cfg := EngineConfig{EnvironmentID: "env-a", NodeID: "node-a", ComposeCmd: script, DockerCmd: script, VolumeMounter: mounts, CaddyfilePath: filepath.Join(dir, "Caddyfile"), CaddyReloadCmd: "/bin/true"}
+	engine := NewEngine(disk, verifier, cfg)
+	payload := &ApplyPayload{EnvironmentID: "env-a", NodeID: "node-a", Seq: 1, ExpiresAt: time.Now().Add(time.Hour).Unix(), ComposeYAML: "services: {}", VolumeMounts: []VolumeMount{{Name: "data", MountRoot: expectedVolumeMountRoot("env-a", "data"), ProviderVolumeID: "volume-a"}}}
+	payload.Signature, err = SignPayload(payload, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Apply(t.Context(), payload); err == nil || !strings.Contains(err.Error(), "compose up") {
+		t.Fatalf("expected apply to start containers then fail: %v", err)
+	}
+	if _, err := os.Stat(running); err != nil {
+		t.Fatalf("incident fixture left no containers: %v", err)
+	}
+	if seq, err := disk.CurrentSeq(); err != nil || seq != 0 {
+		t.Fatalf("expected no current pointer: %d %v", seq, err)
+	}
+	// Recreate the engine to model restart; keep the real failed release on disk.
+	mounts.teardownRoots = nil
+	engine = NewEngine(disk, verifier, cfg)
+	if err := engine.Teardown(t.Context()); !errors.Is(err, ErrComposeProjectHasContainers) {
+		t.Fatalf("acknowledged surviving containers: %v", err)
+	}
+	if len(mounts.teardownRoots) != 0 {
+		t.Fatal("unmounted under surviving containers")
+	}
+	if err := os.WriteFile(allowStop, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Teardown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(running); !os.IsNotExist(err) {
+		t.Fatalf("container survived teardown: %v", err)
+	}
+	if len(mounts.teardownRoots) != 1 {
+		t.Fatalf("volume not cleaned after stop: %v", mounts.teardownRoots)
+	}
+}
+
+func TestTeardownDoesNotStopUnboundPartialRelease(t *testing.T) {
+	for _, field := range []string{"sequence", "environment", "node", "status"} {
+		t.Run(field, func(t *testing.T) {
+			dir := t.TempDir()
+			disk := newTestDiskState(t, dir)
+			state := &ReleaseState{Seq: 1, EnvironmentID: "env-a", NodeID: "node-a", Status: StatusFailedInitial}
+			if err := disk.WriteRelease(state, "services: {}", ""); err != nil {
+				t.Fatal(err)
+			}
+			switch field {
+			case "sequence":
+				state.Seq = 2
+			case "environment":
+				state.EnvironmentID = "other"
+			case "node":
+				state.NodeID = "other"
+			case "status":
+				state.Status = StatusApplied
+			}
+			data, err := json.Marshal(state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(disk.releaseDir(1), "metadata.json"), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			log := filepath.Join(dir, "commands")
+			t.Setenv("UNBOUND_PARTIAL_COMMANDS", log)
+			script := filepath.Join(dir, "docker")
+			mustWriteTestFile(t, script, "#!/bin/sh\necho \"$*\" >> \"$UNBOUND_PARTIAL_COMMANDS\"\nif [ \"$1\" = ps ]; then echo surviving-database; fi\n", 0755)
+			engine := NewEngine(disk, nil, EngineConfig{EnvironmentID: "env-a", NodeID: "node-a", ComposeCmd: script, DockerCmd: script})
+			if err := engine.Teardown(t.Context()); !errors.Is(err, ErrComposeProjectHasContainers) {
+				t.Fatalf("expected absence refusal: %v", err)
+			}
+			commands, err := os.ReadFile(log)
+			if err != nil || strings.Contains(string(commands), "down") {
+				t.Fatalf("stopped unbound release: %s %v", commands, err)
 			}
 		})
 	}

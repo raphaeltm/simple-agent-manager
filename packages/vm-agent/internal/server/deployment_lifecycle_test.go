@@ -296,3 +296,49 @@ func TestMissingEngineTeardownBoundsControlPlaneReconciliation(t *testing.T) {
 		t.Fatal("acknowledged teardown despite deadline")
 	}
 }
+
+func TestHandleTeardownReportsBusyLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	entered, release := make(chan struct{}), make(chan struct{})
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/deployment-release-events") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		close(entered)
+		<-release
+		http.Error(w, "fixture payload refused", http.StatusConflict)
+	}))
+	defer controlPlane.Close()
+	defer close(release)
+	disk, err := deploy.NewDiskState(filepath.Join(dir, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := deploy.NewEngine(disk, nil, deploy.EngineConfig{EnvironmentID: "env-1", NodeID: "node-1", ControlPlaneURL: controlPlane.URL, HTTPClient: controlPlane.Client()})
+	fetchDone := make(chan error, 1)
+	go func() { fetchDone <- engine.FetchAndApply(t.Context(), 1) }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("fetch did not start")
+	}
+	validator, key := newWorkspaceCreateJWTValidator(t, "node-1")
+	s := &Server{config: &config.Config{Role: config.RoleDeployment, NodeID: "node-1"}, jwtValidator: validator, deployEngines: map[string]*deploy.Engine{"env-1": engine}}
+	mux := http.NewServeMux()
+	s.setupRoutes(mux)
+	req := httptest.NewRequest(http.MethodPost, "/deployment/environments/env-1/teardown", nil)
+	req.Header.Set("Authorization", "Bearer "+signWorkspaceCreateNodeToken(t, key, "node-1", ""))
+	req.Header.Set("X-SAM-Node-Id", "node-1")
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { mux.ServeHTTP(rec, req); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("busy teardown did not return promptly")
+	}
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected lifecycle busy 409, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
