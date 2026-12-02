@@ -962,14 +962,16 @@ Each installation has its own OAuth issuer and audience. Pulumi provisions the `
 
 ## API Worker tracing
 
-Deployments enable Cloudflare's native API Worker traces at 100% sampling, alongside existing
-Workers logs. Traces capture dependency timings for D1, KV, outbound HTTP and Durable Object
-calls without an application SDK. Find new traces in the Cloudflare Workers Observability
-dashboard; enabling tracing cannot recover traces for older requests.
+Deployments enable Cloudflare's native API Worker traces at 10% head sampling, alongside
+Workers logs at 100%. Traces capture dependency timings for D1, KV, outbound HTTP and Durable
+Object calls without an application SDK; one request in ten records a trace. Cloudflare samples
+traces and logs independently, so every application log line, including errors, is still kept.
+Find new traces in the Cloudflare Workers Observability dashboard; enabling tracing cannot
+recover traces for older requests.
 
-To reduce sampling or disable tracing, add the standard configuration to the top level of
-`apps/api/wrangler.toml` before deploying. The deployment generator preserves these trace
-settings in both staging and production:
+To change sampling or disable tracing, add the standard configuration to the top level of
+`apps/api/wrangler.toml` before deploying. The deployment generator preserves these trace and
+log settings in both staging and production:
 
 ```toml
 [observability]
@@ -977,14 +979,17 @@ enabled = true
 
 [observability.traces]
 enabled = true
-head_sampling_rate = 0.05 # Trace 5% of requests; use 1 for full capture.
+head_sampling_rate = 1 # Trace every request; the default is 0.1.
 persist = true
+
+[observability.logs]
+head_sampling_rate = 1 # The default keeps every log; lower values drop logs, errors included.
 ```
 
 Set `observability.traces.enabled = false` to disable capture. Traces retain seven days of
-history. Starting December 1, 2026, stored traces count toward account-wide observability
-ingestion and storage allowances; 100% sampling can generate substantial volume on busy
-installations. Review [Cloudflare tracing](https://developers.cloudflare.com/workers/observability/traces/)
+history. Starting December 1, 2026, stored traces and logs count toward account-wide
+observability ingestion and storage allowances, and traces are usually most of that volume;
+raising trace sampling to 100% can generate substantial volume on busy installations. Review [Cloudflare tracing](https://developers.cloudflare.com/workers/observability/traces/)
 and [observability pricing](https://developers.cloudflare.com/observability/pricing/) before
 choosing ongoing sampling. The generated configuration redacts query strings from observability URLs because callback
 and terminal URLs can contain credentials. Traces can still include URL paths and database
