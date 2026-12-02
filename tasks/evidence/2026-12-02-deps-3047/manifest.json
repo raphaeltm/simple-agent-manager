@@ -1,0 +1,168 @@
+{
+  "pr": 3047,
+  "head": "694adda948804bcd1e79df29f30da01e898f37b2",
+  "screenshotCount": 22,
+  "screenshots": [
+    {
+      "path": "agent-content-chat-mermaid-desktop-1280x800.png",
+      "pixelWidth": 2560,
+      "pixelHeight": 1600,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "agent-content-chat-mermaid-mobile-375x667.png",
+      "pixelWidth": 750,
+      "pixelHeight": 1334,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "agent-content-library-mermaid-desktop-1280x800.png",
+      "pixelWidth": 2560,
+      "pixelHeight": 1600,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "agent-content-library-mermaid-mobile-375x667.png",
+      "pixelWidth": 750,
+      "pixelHeight": 1334,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "markdown-chat-mermaid-desktop-fullscreen-1280x800.png",
+      "pixelWidth": 2560,
+      "pixelHeight": 1600,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "markdown-chat-mermaid-desktop-inline-1280x800.png",
+      "pixelWidth": 2560,
+      "pixelHeight": 1600,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "markdown-chat-mermaid-invalid-desktop-1280x800.png",
+      "pixelWidth": 2560,
+      "pixelHeight": 1600,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "markdown-chat-mermaid-invalid-mobile-375x667.png",
+      "pixelWidth": 750,
+      "pixelHeight": 1334,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "markdown-chat-mermaid-mobile-fullscreen-375x667.png",
+      "pixelWidth": 750,
+      "pixelHeight": 1334,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "markdown-chat-mermaid-mobile-inline-375x667.png",
+      "pixelWidth": 750,
+      "pixelHeight": 1334,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "mermaid-labels-desktop-1280x800.png",
+      "pixelWidth": 2560,
+      "pixelHeight": 1600,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "mermaid-labels-mobile-375x667.png",
+      "pixelWidth": 750,
+      "pixelHeight": 1334,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "www-blog-mermaid-archive-recovery-search-desktop-chrome.png",
+      "pixelWidth": 1280,
+      "pixelHeight": 3619,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "www-blog-mermaid-archive-recovery-search-mobile-chrome.png",
+      "pixelWidth": 1031,
+      "pixelHeight": 13736,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "www-blog-mermaid-deployment-recovery-desktop-chrome.png",
+      "pixelWidth": 1280,
+      "pixelHeight": 4437,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "www-blog-mermaid-deployment-recovery-mobile-chrome.png",
+      "pixelWidth": 1031,
+      "pixelHeight": 17586,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "www-blog-mermaid-surface-dark-desktop.png",
+      "pixelWidth": 640,
+      "pixelHeight": 704,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "www-blog-mermaid-surface-dark-mobile.png",
+      "pixelWidth": 327,
+      "pixelHeight": 715,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "www-blog-mermaid-surface-light-desktop.png",
+      "pixelWidth": 640,
+      "pixelHeight": 704,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "www-blog-mermaid-surface-light-mobile.png",
+      "pixelWidth": 327,
+      "pixelHeight": 715,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "www-docs-mermaid-desktop-1280x800.png",
+      "pixelWidth": 1280,
+      "pixelHeight": 800,
+      "visuallyReviewed": true
+    },
+    {
+      "path": "www-docs-mermaid-mobile-375x667.png",
+      "pixelWidth": 375,
+      "pixelHeight": 667,
+      "visuallyReviewed": true
+    }
+  ],
+  "routes": {
+    "agent-content": "/projects/proj-agent-content/chat/sess-agent-content",
+    "labels": "/projects/proj-mermaid-labels/chat/sess-mermaid-labels",
+    "inline-fullscreen-invalid": "/projects/proj-test-1/chat/sess-markdown-render",
+    "docs": "/docs/architecture/overview/",
+    "blog-deployment": "/blog/sams-journal-a-deploy-could-recover/",
+    "blog-archive": "/blog/sams-journal-archives-got-an-exit/"
+  },
+  "results": {
+    "acpUnit": "3 files,72 passed",
+    "webUnit": "2 files,11 passed",
+    "webBrowser": "18 passed;2 plain-Markdown task-list cases timed out at line249 waiting .prose ul.contains-task-list",
+    "wwwBrowser": "10 passed",
+    "builds": "shared/ui/acp/terminal/web/www passed"
+  },
+  "scope": "Read-only implementation review; local generated artifacts only. Actual runtime staging remains blocked. No release clearance.",
+  "incidentalFindings": [
+    {
+      "title": "Plain-Markdown browser task-list selector timeout",
+      "location": "apps/web/tests/playwright/markdown-chat-rendering-audit.spec.ts:249",
+      "repro": "Run selected lists tests at desktop project; the spec explicitly overrides mobile and desktop viewports. Both time out after30s waiting .prose ul.contains-task-list. Fixture includes unchecked/checked tasks at lines72-73 and no Mermaid. All renderer source and markdown dependencies are unchanged; independence from Mermaid inferred, baseline browser run not performed."
+    },
+    {
+      "title": "Docs overview long code spans expand document width",
+      "route": "/docs/architecture/overview/",
+      "repro": "Measure document.documentElement.scrollWidth at375x667 and1280x800 after networkidle:1663 and1971. Remove every div.mermaid: widths remain1663 and1971. Furthest overflowing unchanged code-example span contains prose beginning These still apply. Mermaid SVG widths343/632 fit their containers.",
+      "baseline": "First diagram same source/config rendered with installed Mermaid12.3 and12.4 both viewBox0 0 2046 1760. Dense overview diagram readability preexists."
+    }
+  ]
+}
