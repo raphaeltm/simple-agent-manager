@@ -2147,7 +2147,10 @@ jobs:
               })
                 .then(async (res) => {
                   if (!res.ok) {
-                    const mitigated = res.headers.get("cf-mitigated");
+                    // Log text only: keep the value to a short token so it cannot shape the log.
+                    const mitigated = (res.headers.get("cf-mitigated") || "")
+                      .replace(/[^A-Za-z0-9_-]/g, "")
+                      .slice(0, 32);
                     fail(`HTTP ${res.status}${mitigated ? ` (cf-mitigated: ${mitigated})` : ""}`);
                   }
                   process.stdout.write(await res.text());
@@ -2180,7 +2183,9 @@ jobs:
               exit 1
             fi
 
-            echo "Waiting for API... ($i/30): HTTP 2xx, status '${STATUS:-not JSON or missing}'"
+            # Displayed value only: an untrusted body must not add lines (workflow commands) to the log.
+            SHOWN_STATUS=$(printf '%s' "$STATUS" | tr -cd 'A-Za-z0-9_-' | head -c 32)
+            echo "Waiting for API... ($i/30): HTTP 2xx, status '${SHOWN_STATUS:-not JSON or missing}'"
             sleep 10
           done
 

@@ -506,6 +506,44 @@ describe('deploy-reusable.yml health check probe (run as the workflow runs it)',
     }
   });
 
+  it('reduces a hostile cf-mitigated value to a short token', async () => {
+    const api = await serve(403, { 'cf-mitigated': 'challenge ::add-mask::x	"<b>' });
+    try {
+      expect((await probe(api.url, SECRET)).stderr).toBe(
+        'HTTP 403 (cf-mitigated: challengeadd-maskxb)'
+      );
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('echoes an unexpected 2xx status as one sanitised line', async () => {
+    const api = await serve(200, {}, JSON.stringify({ status: 'x\n::add-mask::secret' }));
+    const script = step
+      .match(/run: \|\n([\s\S]*?)\n {8}env:/)?.[1]
+      ?.split('\n')
+      .map((line) => line.slice(10))
+      .join('\n')
+      .replace('{1..30}', '{1..1}')
+      .replace(/sleep 10/g, 'true');
+    expect(script).toBeTruthy();
+    try {
+      const result = await new Promise<{ stdout: string }>((resolve) => {
+        execFile(
+          'bash',
+          ['-c', script ?? ''],
+          { env: { PATH: process.env.PATH, API_URL: api.url } },
+          (_error, stdout) => resolve({ stdout })
+        );
+      });
+      const lines = result.stdout.trim().split('\n');
+      expect(lines).toContain("Waiting for API... (1/30): HTTP 2xx, status 'xadd-masksecret'");
+      expect(lines.some((line) => line.trimStart().startsWith('::'))).toBe(false);
+    } finally {
+      await api.close();
+    }
+  });
+
   it('logs a plain non-2xx status', async () => {
     const api = await serve(503, {});
     try {
