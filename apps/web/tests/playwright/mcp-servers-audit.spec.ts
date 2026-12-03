@@ -275,6 +275,7 @@ function runScenarios(label: string) {
     await page.getByRole('button', { name: 'Edit many-headers' }).click();
     const form = page.getByRole('form', { name: 'Edit many-headers' });
     await expect(form).toBeVisible();
+    await expect(form.getByText(/Changing the scheme, host or port requires/)).toBeVisible();
     await expect(form.getByText('X-Composio-Consumer-Api-Key', { exact: true })).toBeVisible();
     await expect(form.getByLabel('X-Composio-Consumer-Api-Key value')).toHaveValue('');
     await expect(form.getByLabel('X-Composio-Consumer-Api-Key value')).toHaveAttribute(

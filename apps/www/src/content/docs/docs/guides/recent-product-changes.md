@@ -5,7 +5,167 @@ description: User-facing SAM changes from the latest development cycles, with pr
 
 This page summarizes recent changes that affect how people use SAM. Use it as a quick orientation when returning to the product after a week away, then follow the linked guides for the full workflow.
 
-## This cycle: 10 – 17 November 2026
+## This cycle: 17 November – 1 December 2026
+
+### For everyone
+
+- **Reply to anything in your Inbox.** Every item with a chat behind it now ends with the chat's own
+  message box: type, attach or dictate a reply and it goes to the agent's chat, marked **Re:** the
+  item. The item waits under **Archived**, labelled **With the agent**, and comes back with a green
+  dot and **The agent responded** when it answers. Replying to a pending permission declines it, and
+  the box says so before you send. → [Reply to an item](/docs/guides/inbox/#reply-to-an-item)
+- **Archive never tells the agent.** Archiving any item just takes it off your list: a question,
+  review, result or task closes, a secret request closes as declined, an approval as denied, and a
+  permission stays pending in its chat. It also pauses SAM's automatic check-ins on that chat.
+  → [Archive](/docs/guides/inbox/#archive)
+- **The Inbox header is one row**: the title, the filter chips and **⋯**, with **?** for a short note
+  on what the Inbox holds. → [The list](/docs/guides/inbox/#the-list)
+- **Library files open over the page you are on.** A Library link in the Inbox, a chat, an idea, the
+  Comments page or a workflow opens the file in a preview; close it to get back to where you were,
+  or choose **Open in Library**. → [Inbox](/docs/guides/inbox/#what-agents-file)
+- **Your project's Overview starts with a short brief.** A few sentences written by SAM, with links:
+  what is holding work up, what keeps failing, what landed. On a phone it is one line under **Needs
+  you**; tap it to read the rest. **Running now** also lists every chat that is actually running
+  (it could say nothing was running while agents worked), and each **Budgets** tile shows a short
+  status such as **38% left** or **Out**. → [Project Overview](/docs/guides/project-overview/)
+- **Insights has a People tab**: what is waiting on whom right now, how long reviews take to be
+  picked up, and how often the first person asked answers. **Accounts** now shows, for each API key,
+  an estimated spend and the spend and tokens per merged pull request.
+  → [People](/docs/guides/insights/#people), [Accounts](/docs/guides/insights/#accounts)
+- **Agents can read your project's numbers.** Ask an agent how a run went, which checks are flaky or
+  which profile merges with least rework: it can read the same figures as Insights with its
+  `project_insights` tool. → [SAM MCP tools](/docs/guides/agents/)
+- **Signed in with an email code? Connect GitHub to work on GitHub repositories.** **Settings →
+  GitHub → Connected accounts** has **Connect GitHub** (and **Connect GitLab**, where offered); SAM
+  emails you a one-time confirmation first. The same applies if you signed in with Google. Setup asks you to do this before installing the GitHub App.
+  → [Add a Repository](/docs/quickstart/#4-add-a-repository)
+- **A clear message when SAM's own AI limit stops a chat.** If your daily token limit or monthly
+  cost cap in **Settings → Usage** is reached, the chat shows **AI usage limit reached** instead of
+  **Provider overloaded**, and says retrying won't help until the limit resets.
+  → [AI usage limit reached](/docs/guides/session-troubleshooting/#ai-usage-limit-reached)
+- **Start chatting in one click.** In a project with no profiles, if you have connected exactly one
+  agent, **Start chatting with &lt;agent&gt;** in the chat or the Overview task box creates a profile
+  for it and starts. → [AI Agents](/docs/guides/agents/)
+- **Resume a chat that went to sleep at its account's limit.** The chat's owner can choose **Resume
+  anyway** on the waiting notice after resetting the limit or turning on extra usage; SAM restores
+  the session on the same account and profile.
+  → [Waiting for a provider limit reset](/docs/guides/session-troubleshooting/#waiting-for-a-provider-limit-reset)
+- **Download what a stopped chat saved.** If you started the chat, **Download saved work** above its
+  conversation offers the capture's manifest and a Git bundle of the saved work, without waking it.
+  → [Download retained work](/docs/guides/session-troubleshooting/#download-retained-work)
+
+Also changed:
+
+- **Messages you send early are kept.** A follow-up sent before a task's first machine is ready is
+  delivered once it is, and a message sent while a chat waits for a provider limit is kept until the
+  reset, without a **Wake failed**.
+- **Agents' own reminders no longer count as failing automations** on the Overview and the
+  Automation page. → [Scheduled actions](/docs/guides/scheduled-actions/)
+- **Mistral Vibe follows the profile's permission mode**: Bypass Permissions, Accept Edits and Plan
+  Mode map to Vibe's own modes, and Manual or Don't Ask to asking first.
+  → [AI Agents](/docs/guides/agents/)
+- **Amp chats, and chats using an MCP server configured without headers, no longer fail to start.**
+- **The terminal moved to xterm 6.** Nothing to do; a hidden terminal tab no longer shrinks.
+
+### For self-hosters & admins
+
+Which release brought what, if you update a self-hosted instance:
+
+- **v2026.11.18**: everything on the previous cycle's v2026.11.18 line, plus Result items, Connect GitHub, the Overview brief, Insights People and API-key spend, the
+  `project_insights` tool, **Resume anyway**, **Start chatting with &lt;agent&gt;**, Archive not
+  telling the agent (questions and reviews), messages kept through provider-limit holds, Mistral
+  Vibe permission modes, Infomaniak boot volumes.
+- **v2026.11.19**: Admin **Stuck nodes**, one owner per Google Cloud workload identity pool,
+  **Download saved work**, follow-ups held for the first machine, Archive for every kind of item,
+  the Amp and MCP-header start fix.
+- **v2026.11.20**: signup approval on by default, the accurate **Running now**, agents' own
+  reminders no longer counted as failing automations, incident triage dispatching again.
+- **v2026.11.21**: Inbox replies and the one-row header, Library previews, incident watching and
+  spike escalation.
+- **v2026.11.22**: the debug agent and AI proxy moved off retired Workers AI models.
+- **v2026.11.23**: the agent model refresh, release of deployment servers deleted at the provider,
+  DNS cleanup for released deployment nodes, xterm 6.
+- **v2026.11.24**: project chats check access before streaming.
+- **After v2026.11.24** (not in a release when this was written): installer takeover of an existing
+  SAM, installation keys kept only in the API Worker, the AI spending ceiling on AI Gateway
+  installations, **AI usage limit reached**, API Worker traces at 10% sampling.
+
+What to do when you update:
+
+- **New accounts now wait for approval.** Signup approval is on by default: new sign-ups are
+  pending until an admin approves them in **Admin → Users**. Existing accounts are unaffected. To
+  keep open sign-up, turn the switch off there or set `REQUIRE_APPROVAL=false`.
+  → [Signup approval](/docs/guides/self-hosting/#signup-approval)
+- **Installation keys leave Pulumi state.** On an installation deployed before 26 November 2026,
+  the first deploy of a newer release removes the copies of its keys from its Pulumi state. Older
+  state checkpoints (everything under `.pulumi/history/` and `.pulumi/backups/` in the deploy-state
+  bucket, including those the update run writes) still hold copies; once the update works, delete
+  them, but never `.pulumi/stacks/`.
+  → [Updating an existing self-hosted instance](/docs/guides/self-hosting/#updating-an-existing-self-hosted-instance)
+- **Moving off a GitHub fork.** Installing and updating through a fork's GitHub Actions is being
+  retired. An installer from 27 November 2026 or later can take over the SAM a fork deployed, so it
+  is updated from an installation service in your Cloudflare account. The hosted installer's sign-in
+  is still private, so for now most people [host the installer
+  themselves](/docs/guides/installer/#host-the-installer-yourself) first. Afterwards, disable the
+  fork's workflows and retire its credentials. The fork keeps working until you move.
+  → [Move an existing SAM to the installer](/docs/guides/installer/#move-an-existing-sam-to-the-installer)
+- **Google Cloud workload identity.** A workload identity pool now has one owner: saving a
+  credential for a pool someone else owns is refused. Setup now scopes access to your user; to narrow
+  a connection made by an older SAM, re-run Google setup. → [Google Cloud](/docs/guides/google-cloud/)
+- **Infomaniak nodes boot from an 80 GB volume** (`infomaniak.bootVolumeGb`), which counts against
+  your Infomaniak block-storage quota. → [Infomaniak boot volume](/docs/guides/admin-settings/#infomaniak-boot-volume)
+- **A per-user AI spending ceiling you set now takes effect on AI Gateway installations.** Before,
+  `aiProxy.perUserMonthlyCostCeilingUsd` was not applied there. Once you update to a release that
+  includes it, a user already over the ceiling for this month has SAM-funded model calls refused
+  until the 1st (UTC). → [AI spending limit per user](/docs/guides/admin-settings/#ai-spending-limit-per-user)
+- **API Worker traces drop to 10% sampling; logs stay at 100%.** Traces were most of the
+  observability volume Cloudflare now bills beyond the included allowance. Every application log,
+  errors included, is still kept. A sampling rate you set in `apps/api/wrangler.toml` still wins.
+  → [API Worker tracing](/docs/guides/self-hosting/#api-worker-tracing)
+
+Also for admins:
+
+- **Admin → Infrastructure → Stuck nodes** lists nodes on the installation's own cloud account that
+  SAM failed to tear down. After checking the provider's console, **Remove…** takes one off, with
+  your note in the audit log. An agent may do it on a person's behalf by default
+  (`operations.operatorNodeDeletionAllowAgentSessions`).
+  → [Stuck nodes](/docs/guides/admin-settings/#stuck-nodes-on-sams-capacity)
+- **AI spending limits bind within minutes on AI Gateway installations**, users' own caps included,
+  instead of up to an hour after the limit was crossed.
+  → [AI spending limit per user](/docs/guides/admin-settings/#ai-spending-limit-per-user)
+- **App deployments clean up after themselves.** A deployment server deleted in the provider's
+  console is released after two "not found" checks, and pausing or releasing a deployment node
+  removes its app DNS records. → [App deployments](/docs/guides/app-deployments/)
+- **Incident triage can mark a recurring signature as watching** (Operations project): SAM counts
+  its recurrences instead of reopening it, returns it to pending if it spikes, and closes it after a
+  quiet period. Incident triage dispatches again.
+  → [Reporting issues](/docs/guides/reporting-issues/)
+- **New Admin Settings** include the account-link confirmation lifetime
+  (`security.accountLinkProofTtlSeconds`), the Overview brief (`overviewBrief.*`), Google Cloud
+  workload identity pools (`gcpWif.*`), app-route DNS cleanup (`appRouteDns.*`), deleted deployment
+  servers (`deploymentNodeExistence.*`), the Infomaniak boot volume (`infomaniak.bootVolumeGb`) and
+  AI Gateway spend estimates (`aiProxy.costEstimateGatewayLagSeconds`).
+  → [Admin settings](/docs/guides/admin-settings/)
+- **The debug agent and the AI proxy default model** moved off retired Workers AI models
+  (`DEBUG_AGENT_MODEL` is now DeepSeek V4.1 Flash, the AI proxy default Gemma 4 26B). A saved admin
+  default that points at a retired model is ignored. → [Configuration](/docs/reference/configuration/)
+- **Single-box builds are experimental.** The single-VM self-host build is not a supported way to
+  run SAM; its notes moved to the end of the self-hosting guide.
+  → [Single-box builds](/docs/guides/self-hosting/#single-box-builds-experimental)
+
+### Model changes
+
+- **The SAM assistant's default model** is DeepSeek V4.1 Flash 1017, replacing the retiring GLM 5.3
+  Flash. → [SAM assistant](/docs/guides/sam-assistant/)
+- **OpenCode** adds Gemini 4 Neon, GPT-6.2 Astra, GPT-6.2 Sol, Tidepool Alpha Free, Qwen4 Max Free and,
+  on OpenCode Go, LongCat-2.5. It drops LongCat 2.5 Free, MiniMax M3.1 Flash Free, GLM-5.3-Flash
+  Free, GLM-5, GLM-5.1, GLM-5.2, Gemini 3 Flash, Gemini 3.1 Pro Preview and Inkling 2 Small Free, and
+  on OpenCode Go LongCat 2.5 Free, LongCat-2.0 and GLM-5.2. Check any profile that names one of
+  these.
+- **Mistral Vibe** adds DeepSeek V4.1 Flash 1017 (Preview); **Gemini CLI** adds Gemini 4 Neon.
+- **Codex** keeps its current choices until its runtime supports GPT-6.2.
+
+## Previous cycle: 10 – 17 November 2026
 
 ### For everyone
 
@@ -102,7 +262,7 @@ Which release brought what, if you update a self-hosted instance:
   Google Cloud boot disk sizing and quota handling.
 - **v2026.11.16**: the Inbox in the web app, the Project Overview, Cloudflare Container deployment
   builds, container image reuse, the provisioning attempt deadline.
-- **The next release after v2026.11.16** (not yet tagged when this was written): Overview as the
+- **v2026.11.18**: Overview as the
   landing page, Problems, agent inbox tools and tasks for people, Insights (Flow, Agent setups,
   Accounts), run receipts, Health & cost, Pinned / On demand policies, Codex repository hooks.
 
@@ -143,7 +303,7 @@ Nothing needs doing when you update: every new permission and setting above is o
   Gemini 4 Carbon and Hydrogen, Claude Fable 5.2, Muse Ember 1.0, Qwen4 Max and several free
   models; **Crouton Alpha** was removed. → [Choosing a model](/docs/guides/agents/#choosing-a-model)
 
-## Previous cycle: 3 – 10 November 2026
+## Earlier: 3 – 10 November 2026
 
 ### For everyone
 
@@ -528,7 +688,7 @@ failing come in v2026.10.20.
 - **Plan to update forward, not roll back.** Once v2026.10.18 or later has deployed, deploying an
   older release fails with "Deployed Durable Object migration tag "v22" is not present…". If a
   release misbehaves, update to a newer one.
-  → [Update forward, not back](/docs/guides/self-hosting/#option-a-update-self-hosted-instance-workflow-recommended)
+  → [Update forward, not back](/docs/guides/self-hosting/#option-a-update-self-hosted-instance-workflow)
 - **Admin → Settings** (from v2026.10.17) lets superadmins change sign-in providers, Connector
   limits, trials, and background jobs without redeploying, and collaboration limits from
   v2026.10.20. A value saved
