@@ -42,7 +42,10 @@ vi.mock('../../../src/services/node-lifecycle', () => ({
 vi.mock('../../../src/services/nodes', () => ({
   stopNodeResources: (...args: unknown[]) => mocks.stopNodeResources(...args),
 }));
-vi.mock('../../../src/lib/logger', () => ({ log: mocks.log }));
+vi.mock('../../../src/lib/logger', () => ({
+  log: mocks.log,
+  createModuleLogger: () => mocks.log,
+}));
 
 import { cleanupTaskRun } from '../../../src/services/task-runner';
 

@@ -309,4 +309,42 @@ describe('task callback recoverable errors', () => {
     // Idempotency invariant: the already-terminal row is NOT written again.
     expect(setTaskStatus).not.toHaveBeenCalled();
   });
+  it.each(['in_progress', 'failed'])(
+    'grants startup cleanup only from the verified callback body (%s)',
+    async (status) => {
+      const { cleanupTerminalTaskResourcesOrThrow } =
+        await import('../../../src/services/task-terminal-cleanup');
+      mocks.task.status = status;
+      mocks.task.errorMessage = 'agent_start_failed';
+      const response = await postCallback(app, {
+        toStatus: 'failed',
+        errorMessage: 'agent_start_failed',
+      });
+      await expectOk(response);
+      expect(cleanupTerminalTaskResourcesOrThrow).toHaveBeenCalledWith(
+        expect.anything(),
+        'task-recoverable',
+        expect.objectContaining({ freshInstantStartupFailure: true })
+      );
+      await flushWaitUntil();
+    }
+  );
+
+  it('does not recover startup authority from persisted error text on an ordinary callback', async () => {
+    const { cleanupTerminalTaskResourcesOrThrow } =
+      await import('../../../src/services/task-terminal-cleanup');
+    mocks.task.status = 'failed';
+    mocks.task.errorMessage = 'agent_start_failed';
+    const response = await postCallback(app, {
+      toStatus: 'failed',
+      errorMessage: 'ordinary failure',
+    });
+    await expectOk(response);
+    expect(cleanupTerminalTaskResourcesOrThrow).toHaveBeenCalledWith(
+      expect.anything(),
+      'task-recoverable',
+      expect.not.objectContaining({ freshInstantStartupFailure: true })
+    );
+    await flushWaitUntil();
+  });
 });

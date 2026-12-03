@@ -5,6 +5,13 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { ulid } from '../lib/ulid';
+import { loadInstantStartupFailureAgent } from './instant-startup-preservation';
+import {
+  handoffInstantStartupSleepRetry,
+  startupSleepRetryMatches,
+  startupSleepRetryOwner,
+  type StartupSleepRetryScope,
+} from './instant-startup-sleep-retry';
 import { getNodeAgentBackgroundRequestTimeoutMs } from './node-agent';
 import * as projectDataService from './project-data';
 import {
@@ -26,7 +33,10 @@ import {
   resolveSleepRequirement,
   type SleepRequirement,
 } from './session-sleep-requirement';
-import { sessionSleepRuntimeChanged } from './session-sleep-runtime-identity';
+import {
+  sessionSleepRuntimeChanged,
+  SessionSleepRuntimeChangedError,
+} from './session-sleep-runtime-identity';
 import { waitForFinalSessionSnapshot } from './session-sleep-snapshot-wait';
 import {
   completeSleepTeardown,
@@ -56,7 +66,8 @@ async function verifyAndBeginSleepTeardown(
   workspace: SleepWorkspace,
   agentSession: { id: string; agentType: string | null },
   claimId: string,
-  requirement: SleepRequirement
+  requirement: SleepRequirement,
+  freshHarnessExpected = false
 ) {
   const db = drizzle(env.DATABASE, { schema });
   const stateBefore = await projectDataService.getSessionState(
@@ -84,6 +95,7 @@ async function verifyAndBeginSleepTeardown(
     agentType: agentSession.agentType ?? undefined,
     acpSessionId: typeof acpSessionBefore?.id === 'string' ? acpSessionBefore.id : undefined,
     userId: workspace.userId,
+    ...(freshHarnessExpected ? { freshHarnessExpected: true } : {}),
   });
 
   const verified = await getRestorableSessionSnapshot(db, workspace.chatSessionId);
@@ -102,6 +114,8 @@ async function verifyAndBeginSleepTeardown(
       'Workspace snapshot completion was not durably verified (complete final generation required)'
     );
   }
+  if (freshHarnessExpected && !(await loadInstantStartupFailureAgent(env, verified)))
+    throw new Error('Startup preservation runtime changed or sibling agent is retained');
   const stateAfter = await projectDataService.getSessionState(
     env,
     workspace.projectId,
@@ -168,6 +182,8 @@ export async function sleepWorkspaceSession(
     reason: string;
     sleepClaimId?: string;
     stopRequestTimeoutMs?: number;
+    /** Internal NodeLifecycle owner only, never populated from a public body. */
+    startupSleepRetry?: StartupSleepRetryScope;
   }
 ): Promise<SleepWorkspaceSessionResult> {
   const db = drizzle(env.DATABASE, { schema });
@@ -177,6 +193,12 @@ export async function sleepWorkspaceSession(
   const snapshot = await getRestorableSessionSnapshot(db, workspace.chatSessionId, new Date(), {
     includeIncomplete: true,
   });
+  if (input.startupSleepRetry) {
+    if (!snapshot || !startupSleepRetryMatches(snapshot, input.startupSleepRetry))
+      throw new SessionSleepRuntimeChangedError();
+  } else if (startupSleepRetryOwner(snapshot?.startupFailureIntentJson)) {
+    throw new Error('Startup sleep retry belongs to NodeLifecycle');
+  }
   // A sweep or fallback retry of a person's failed Sleep is still required.
   const requirement = await resolveSleepRequirement(env, workspace, new Date(), {
     requestedByPerson: requestedByPerson || isPersonRequiredSleepEpisode(snapshot),
@@ -193,8 +215,14 @@ export async function sleepWorkspaceSession(
 
   // After teardown a late callback may already have stopped the D1 agent row.
   // Resume the exact captured owner; never choose a newer, unrelated agent.
+  const startupAgent = snapshot?.startupFailureIntentJson
+    ? await loadInstantStartupFailureAgent(env, snapshot)
+    : null;
+  if (snapshot?.startupFailureIntentJson && !startupAgent)
+    throw new Error('Startup preservation runtime changed or sibling agent is retained');
   const agentSession =
-    snapshot?.sleepStatus === 'stopping' && snapshot.agentSessionId
+    startupAgent ??
+    (snapshot?.sleepStatus === 'stopping' && snapshot.agentSessionId
       ? await db
           .select({ id: schema.agentSessions.id, agentType: schema.agentSessions.agentType })
           .from(schema.agentSessions)
@@ -205,7 +233,7 @@ export async function sleepWorkspaceSession(
             )
           )
           .get()
-      : await loadResumableAgentSession(db, workspace.id);
+      : await loadResumableAgentSession(db, workspace.id));
   if (!agentSession) throw new Error('Stopping snapshot agent owner is missing');
 
   await ensureSessionSnapshotForSleep(db, env, {
@@ -260,7 +288,8 @@ export async function sleepWorkspaceSession(
         workspace,
         agentSession,
         claimId,
-        requirement
+        requirement,
+        Boolean(startupAgent)
       );
       pointOfNoReturn = true;
     } else {
@@ -288,6 +317,7 @@ export async function sleepWorkspaceSession(
         : null;
       if (
         !fallbackRecord &&
+        !startupAgent &&
         identityMatches &&
         verified &&
         episodeTrigger &&
@@ -368,6 +398,9 @@ export async function sleepWorkspaceSession(
     });
     const message = error instanceof Error ? error.message : String(error);
     if (pointOfNoReturn) {
+      if (startupAgent && !input.startupSleepRetry && !sessionSleepRuntimeChanged(error)) {
+        await handoffInstantStartupSleepRetry(env, workspace.chatSessionId, claimId);
+      }
       await deferSessionSnapshotStopping(db, env, workspace.chatSessionId, claimId, message);
       if (sessionSleepRuntimeChanged(error)) {
         const { settleUnconfirmedSleepStop } = await import('./session-sleep-stopping-failure');

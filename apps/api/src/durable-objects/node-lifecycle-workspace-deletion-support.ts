@@ -6,7 +6,9 @@ import {
   DEFAULT_WORKSPACE_STOPPED_TTL_MS,
 } from '@simple-agent-manager/shared';
 
+import type { Env } from '../env';
 import { log } from '../lib/logger';
+import { persistError } from '../services/observability';
 import type {
   WorkspaceDeletionIdentity,
   WorkspaceDeletionMode,
@@ -25,7 +27,13 @@ export type NodeLifecycleDeletionEnv = {
   NODE_AGENT_BACKGROUND_REQUEST_TIMEOUT_MS?: string;
 };
 
+export type StartupSleepRetryIdentity =
+  import('../services/instant-startup-sleep-retry').StartupSleepRetryScope;
+
 export interface PendingWorkspaceDeletion {
+  /** Absent means the original deletion operation (backward compatible). */
+  operation?: 'startup_sleep';
+  startupSleepRetry?: StartupSleepRetryIdentity;
   nodeId?: string;
   nodeUserId?: string | null;
   nodeRuntime?: string | null;
@@ -149,4 +157,44 @@ export async function claimWorkspaceDeletionInD1(
     action: 'network_request_refused',
   });
   return false;
+}
+
+/** Persisted to `platform_errors` on every dead-letter; Operations anomaly sweeps match on it. */
+export const WORKSPACE_DELETION_QUARANTINE_MESSAGE =
+  'Workspace deletion entered durable operator quarantine';
+
+export async function recordWorkspaceDeletionQuarantine(
+  env: NodeLifecycleDeletionEnv,
+  entry: PendingWorkspaceDeletion,
+  reason: string
+): Promise<void> {
+  log.error('node_lifecycle.workspace_deletion_dead_lettered', {
+    workspaceId: entry.workspaceId,
+    nodeId: entry.nodeId,
+    userId: entry.userId,
+    attempt: entry.attemptCount ?? 0,
+    reason,
+    operation: entry.operation ?? 'deletion',
+    action:
+      entry.operation === 'startup_sleep'
+        ? 'sleep_checkpoint_retained_for_operator_reconciliation'
+        : 'workspace_retained_stopping_and_replacement_fenced',
+  });
+  await persistError(
+    env.OBSERVABILITY_DATABASE,
+    {
+      source: 'api',
+      level: 'error',
+      message: WORKSPACE_DELETION_QUARANTINE_MESSAGE,
+      context: {
+        reason,
+        attemptCount: entry.attemptCount ?? 0,
+        operation: entry.operation ?? 'deletion',
+      },
+      workspaceId: entry.workspaceId,
+      nodeId: entry.nodeId ?? null,
+      userId: entry.userId,
+    },
+    env as unknown as Env
+  );
 }

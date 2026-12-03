@@ -81,6 +81,9 @@ export async function deferSessionSnapshotStopping(
       and(
         eq(schema.sessionSnapshots.chatSessionId, chatSessionId),
         eq(schema.sessionSnapshots.sleepStatus, 'stopping'),
+        sql`CASE WHEN json_valid(${schema.sessionSnapshots.startupFailureIntentJson})
+          THEN json_extract(${schema.sessionSnapshots.startupFailureIntentJson}, '$.sleepRetry.owner') IS NULL
+          ELSE 1 END`,
         isNull(schema.sessionSnapshots.sleepAfter),
         claimId === null
           ? isNull(schema.sessionSnapshots.sleepClaimId)

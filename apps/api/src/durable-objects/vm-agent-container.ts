@@ -64,6 +64,12 @@ import {
   runtimeRecoveryResponse as recoveryResponse,
   runtimeResultResponse as resultResponse,
 } from './vm-agent-container-runtime';
+import {
+  assertStartupSleepAdmission,
+  type StartupSleepStopInput,
+  stopContainerForStartupSleep,
+  verifyStartupSleepMutationFence,
+} from './vm-agent-container-startup-sleep';
 
 export const DEFAULT_CF_CONTAINER_SLEEP_AFTER = '1h';
 export const DEFAULT_CF_CONTAINER_PORT_READY_TIMEOUT_MS = 30_000;
@@ -141,6 +147,7 @@ export class VmAgentContainer extends Container<Env> {
 
   private wakeChain: Promise<unknown> = Promise.resolve();
   private lifecycleChain: Promise<unknown> = Promise.resolve();
+  private guardedSdkStart = false;
 
   constructor(ctx: DurableObjectState<Record<string, never>>, env: Env) {
     super(ctx, env);
@@ -154,20 +161,24 @@ export class VmAgentContainer extends Container<Env> {
     config: VmAgentContainerLaunchConfig,
     secrets: VmAgentContainerLaunchSecrets
   ): Promise<void> {
-    await this.ctx.storage.put('launchConfig', config);
-    await this.ctx.storage.put('lifecycleStatus', 'launching' satisfies LifecycleStatus);
-    await this.ctx.storage.delete(ACTIVE_WORK_KEY);
-    await this.ctx.storage.delete(RECOVERY_STATE_KEY);
-    await this.ctx.storage.delete(SOURCE_TASK_WAKE_GUARD_KEY);
-    await this.clearKeepaliveSchedule();
+    await assertStartupSleepAdmission(this.ctx.storage);
+    await this.withLifecycleLock(async () => {
+      await assertStartupSleepAdmission(this.ctx.storage);
+      await this.ctx.storage.put('launchConfig', config);
+      await this.ctx.storage.put('lifecycleStatus', 'launching' satisfies LifecycleStatus);
+      await this.ctx.storage.delete(ACTIVE_WORK_KEY);
+      await this.ctx.storage.delete(RECOVERY_STATE_KEY);
+      await this.ctx.storage.delete(SOURCE_TASK_WAKE_GUARD_KEY);
+      await this.clearKeepaliveSchedule();
 
-    try {
-      await this.startRuntime(config, secrets);
-      await this.ctx.storage.put('lifecycleStatus', 'running' satisfies LifecycleStatus);
-    } catch (error) {
-      await this.ctx.storage.put('lifecycleStatus', 'error' satisfies LifecycleStatus);
-      throw error;
-    }
+      try {
+        await this.startRuntime(config, secrets);
+        await this.ctx.storage.put('lifecycleStatus', 'running' satisfies LifecycleStatus);
+      } catch (error) {
+        await this.ctx.storage.put('lifecycleStatus', 'error' satisfies LifecycleStatus);
+        throw error;
+      }
+    });
   }
 
   async proxyHttp(request: Request, port?: number): Promise<Response> {
@@ -407,7 +418,44 @@ export class VmAgentContainer extends Container<Env> {
     await this.stop();
   }
 
-  async sleepForUser(): Promise<void> {
+  async sleepForUser(expected?: StartupSleepStopInput): Promise<void> {
+    if (expected) {
+      await this.withLifecycleLock(async () => {
+        const config = await this.ctx.storage.get<VmAgentContainerLaunchConfig>('launchConfig');
+        if (!config) throw new Error('Startup container launch identity is missing');
+        await stopContainerForStartupSleep({
+          env: this.env,
+          storage: this.ctx.storage,
+          expected,
+          nodeId: config.nodeId,
+          workspaceId: config.workspaceId,
+          isRunning: () => {
+            if (!this.ctx.container) throw new Error('Container runtime state is unavailable');
+            return this.ctx.container.running;
+          },
+          stop: () => this.stop(),
+          endActiveWork: () => this.markActiveWorkEnded('user_sleep'),
+          verifyMutationFence: (scope, deadlineAt) =>
+            verifyStartupSleepMutationFence({
+              env: this.env,
+              nodeId: config.nodeId,
+              port: config.vmAgentPort,
+              scope,
+              deadlineAt,
+              fetch: (request) => {
+                if (!this.ctx.container?.running)
+                  throw new Error('Startup container runtime is unavailable');
+                return this.ctx.container.getTcpPort(config.vmAgentPort).fetch(request);
+              },
+            }),
+          clearRecovery: async () => {
+            await this.ctx.storage.delete(RECOVERY_STATE_KEY);
+            await this.ctx.storage.delete(SOURCE_TASK_WAKE_GUARD_KEY);
+          },
+        });
+      });
+      return;
+    }
     await this.markActiveWorkEnded('user_sleep');
     await this.ctx.storage.put('lifecycleStatus', 'sleeping' satisfies LifecycleStatus);
     await this.ctx.storage.delete(SOURCE_TASK_WAKE_GUARD_KEY);
@@ -457,6 +505,9 @@ export class VmAgentContainer extends Container<Env> {
     exitCode: number;
     reason: 'exit' | 'runtime_signal';
   }): Promise<void> {
+    // SDK readiness awaits callbacks while its owning start holds lifecycleChain.
+    // That start's result handles failure; prior stopped events must not reenter it.
+    if (this.guardedSdkStart) return;
     const status = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
     if (
       status === 'expired' ||
@@ -580,6 +631,7 @@ export class VmAgentContainer extends Container<Env> {
   }
 
   override async onError(error: unknown): Promise<void> {
+    if (this.guardedSdkStart) return;
     const status = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
     if (status === 'stopping') {
       await this.markRuntimeEnded('stopped', 'Container stopped by user request');
@@ -699,6 +751,7 @@ export class VmAgentContainer extends Container<Env> {
     sourceTaskGuard?: VmAgentContainerRequestGuard
   ): Promise<VmAgentContainerRecoveryResult> {
     const run = this.wakeChain.then(async () => {
+      await assertStartupSleepAdmission(this.ctx.storage);
       let status = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
       if (status === 'running' || status === 'launching') {
         return { ok: true, status: 'running' } satisfies VmAgentContainerRecoveryResult;
@@ -882,7 +935,10 @@ export class VmAgentContainer extends Container<Env> {
         callbackGeneration: context.nodeCallbackGeneration,
       });
       await this.assertSourceTaskGuard(sourceTaskGuard);
-      await this.startRuntime(config, { nodeCallbackToken });
+      await this.withLifecycleLock(async () => {
+        await assertStartupSleepAdmission(this.ctx.storage);
+        await this.startRuntime(config, { nodeCallbackToken });
+      });
     } catch (error) {
       if (error instanceof SessionRecoveryAuthorityRevokedError) throw error;
       log.warn('vm_agent_container_recovery_launch_failed', {
@@ -1230,11 +1286,37 @@ export class VmAgentContainer extends Container<Env> {
     };
   }
 
+  /** The SDK proxy can implicitly restart compute after its async health read. */
+  override async startAndWaitForPorts(
+    ...args: Parameters<Container['startAndWaitForPorts']>
+  ): Promise<void> {
+    await this.withLifecycleLock(async () => {
+      await assertStartupSleepAdmission(this.ctx.storage);
+      const status = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
+      if (!status || !['running', 'launching', 'waking', 'restoring'].includes(status))
+        throw new Error('Container lifecycle does not admit an implicit start');
+      await this.startConfiguredContainer(...args);
+    });
+  }
+
+  /** Explicit launch/wake already owns lifecycleChain; never acquire it recursively. */
+  private async startConfiguredContainer(
+    ...args: Parameters<Container['startAndWaitForPorts']>
+  ): Promise<void> {
+    this.guardedSdkStart = true;
+    try {
+      await super.startAndWaitForPorts(...args);
+      if (!this.ctx.container?.running) throw new Error('Container exited during guarded startup');
+    } finally {
+      this.guardedSdkStart = false;
+    }
+  }
+
   private async startRuntime(
     config: VmAgentContainerLaunchConfig,
     secrets: VmAgentContainerLaunchSecrets
   ): Promise<void> {
-    await this.startAndWaitForPorts({
+    await this.startConfiguredContainer({
       ports: config.vmAgentPort,
       startOptions: {
         envVars: {

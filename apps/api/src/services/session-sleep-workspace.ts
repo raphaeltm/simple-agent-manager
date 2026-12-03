@@ -21,6 +21,7 @@ export async function loadSleepWorkspace(env: Env, workspaceId: string, userId: 
       evictionGeneration: schema.workspaces.evictionGeneration,
       nodeId: schema.workspaces.nodeId,
       nodeRuntime: schema.nodes.runtime,
+      nodeRuntimeIncarnationId: schema.nodes.runtimeIncarnationId,
       nodeStatus: schema.nodes.status,
       // Sleep-requirement inputs (`session-sleep-requirement.ts`).
       nodeCreatedAt: schema.nodes.createdAt,

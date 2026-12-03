@@ -351,9 +351,9 @@ func (s *Server) getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionI
 	}
 	cfg.SAMEnvFallback = s.sessionSAMEnvFallback(workspaceID, runtime, sessionTask, session.RoutedChatSessionID())
 	if hasTaskCtx && s.config != nil && taskCtx.ProjectID != "" && taskCtx.TaskID != "" && taskCtx.WorkspaceID != "" {
-		cfg.OnPromptComplete = s.makeTaskCompletionCallback(s.config.ControlPlaneURL, taskCtx.ProjectID, taskCtx.TaskID, taskCtx.WorkspaceID, taskCtx.TaskMode)
+		cfg.OnPromptComplete = s.makeTaskCompletionCallbackForSession(sessionID, s.config.ControlPlaneURL, taskCtx.ProjectID, taskCtx.TaskID, taskCtx.WorkspaceID, taskCtx.TaskMode)
 		cfg.OnPromptCompleteWithContext = func(reason string, err error, completion acp.PromptCompletionContext) {
-			s.makeTaskCompletionCallback(
+			s.makeTaskCompletionCallbackForSession(sessionID,
 				s.config.ControlPlaneURL,
 				taskCtx.ProjectID,
 				taskCtx.TaskID,

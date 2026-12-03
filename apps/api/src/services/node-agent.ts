@@ -640,6 +640,8 @@ export interface AgentSessionOverrides {
 }
 
 export interface AgentSessionTaskContext {
+  /** Identifies an initial Instant launch for scoped startup-failure preservation. */
+  freshWorkspace?: boolean;
   projectId: string;
   taskId: string;
   taskMode?: string | null;
@@ -695,6 +697,7 @@ export async function startAgentSessionOnNode(
   if (taskContext) {
     body.projectId = taskContext.projectId;
     body.taskId = taskContext.taskId;
+    body.freshWorkspace = taskContext.freshWorkspace === true;
     if (taskContext.taskMode != null) {
       body.taskMode = taskContext.taskMode;
     }

@@ -364,6 +364,8 @@ describe('session snapshot progress persistence', () => {
         schema.agentSessions,
         schema.workspaces,
         schema.nodes,
+
+        schema.tasks,
       ]);
       sqlite
         .prepare(
@@ -439,6 +441,8 @@ describe('session snapshot progress persistence', () => {
         schema.agentSessions,
         schema.workspaces,
         schema.nodes,
+
+        schema.tasks,
       ]);
       sqlite
         .prepare(
@@ -1202,6 +1206,9 @@ describe('session snapshot recovery lifecycle', () => {
         schema.sessionSnapshots,
         schema.agentSessions,
         schema.projectDataSessionLocations,
+        schema.tasks,
+        schema.workspaces,
+        schema.nodes,
       ]);
       sqlite
         .prepare(
@@ -1219,7 +1226,15 @@ describe('session snapshot recovery lifecycle', () => {
         .run();
       const testEnv = env({ DATABASE: createSqliteD1(sqlite) });
 
-      await markSessionSnapshotAwakeInPlace(testEnv, 'chat-inplace', 'wake-task-ip', 'ws-new');
+      expect(
+        await markSessionSnapshotAwakeInPlace(testEnv, 'chat-inplace', 'wake-task-ip', 'ws-new')
+      ).toBe(false);
+      expect(
+        sqlite
+          .prepare("SELECT recovery_attempts FROM session_snapshots WHERE id='snapshot-inplace'")
+          .get()
+      ).toEqual({ recovery_attempts: 2 });
+      await markSessionSnapshotAwakeInPlace(testEnv, 'chat-inplace', 'wake-task-ip', 'workspace-1');
 
       const row = sqlite
         .prepare(
@@ -1254,6 +1269,9 @@ describe('session snapshot recovery lifecycle', () => {
         schema.sessionSnapshots,
         schema.agentSessions,
         schema.projectDataSessionLocations,
+        schema.tasks,
+        schema.workspaces,
+        schema.nodes,
       ]);
       sqlite
         .prepare(
@@ -1303,6 +1321,9 @@ describe('session snapshot recovery lifecycle', () => {
         schema.sessionSnapshots,
         schema.agentSessions,
         schema.projectDataSessionLocations,
+        schema.tasks,
+        schema.workspaces,
+        schema.nodes,
       ]);
       sqlite
         .prepare(
