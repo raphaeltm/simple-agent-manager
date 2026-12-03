@@ -8,6 +8,7 @@ import { reactivateSleepingTask, resolveRecoveryPlacement } from './session-reco
 import { loadRecoveryContext } from './session-recovery-context';
 import { type SessionRecoveryResult } from './session-recovery-refusal-report';
 import { startRecoveryTask } from './session-recovery-task';
+import { hasAvailableSessionRecoveryWorkspaceBinding } from './session-recovery-workspace-binding';
 import { type SessionRecoverySourceTaskGuard } from './session-snapshots';
 import { nudgeTaskRunnerDO } from './task-runner-do';
 
@@ -41,6 +42,13 @@ export async function startMissingSessionRecoveryRunner(
         context.sourceTask.workspaceId !== context.snapshot.workspaceId))
   )
     return unavailable;
+  if (
+    !(await hasAvailableSessionRecoveryWorkspaceBinding(db, {
+      chatSessionId,
+      userId: context.snapshot.userId,
+    }))
+  )
+    return { status: 'unavailable', reason: 'workspace_session_binding_unreleased' };
   await assertReplacementDeletionConfirmed(env, {
     sourceTaskId: guard.taskId,
     projectId,
