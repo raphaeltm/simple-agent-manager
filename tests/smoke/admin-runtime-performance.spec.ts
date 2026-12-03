@@ -97,7 +97,14 @@ test('bounded admin and Runtime performance audit', async ({ context }, info) =>
     ['/admin/costs', 'LLM'],
   ];
   const browserTimings = [];
-  await writeFile(`${output}/timings.json`, JSON.stringify({ startedAt, timings }, null, 2));
+  // Routing the browser to add the deploy-check header (fixtures.ts) disables Playwright's HTTP
+  // cache, so browser timings from such a run are not comparable with a run that has the cache.
+  // Every write includes it: a failed audit still uploads the last partial timings.json.
+  const httpCache = deployCheckConfigured() ? 'disabled (deploy-check routing)' : 'enabled';
+  await writeFile(
+    `${output}/timings.json`,
+    JSON.stringify({ startedAt, httpCache, timings }, null, 2)
+  );
   for (const width of [375, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     for (const [path, content] of routes) {
@@ -120,7 +127,7 @@ test('bounded admin and Runtime performance audit', async ({ context }, info) =>
       browserTimings.push({ path, width, contentMs: Math.round(performance.now() - start) });
       await writeFile(
         `${output}/timings.json`,
-        JSON.stringify({ startedAt, timings, browserTimings, errors }, null, 2)
+        JSON.stringify({ startedAt, httpCache, timings, browserTimings, errors }, null, 2)
       );
       await page.screenshot({
         path: `${output}/${width}-${path!.split('/').pop()}.png`,
@@ -217,9 +224,7 @@ test('bounded admin and Runtime performance audit', async ({ context }, info) =>
     startedAt,
     endedAt: new Date().toISOString(),
     auditCodeSha: process.env.GITHUB_SHA,
-    // Routing the browser to add the deploy-check header (fixtures.ts) disables Playwright's HTTP
-    // cache, so browser timings from such a run are not comparable with a run that has the cache.
-    httpCache: deployCheckConfigured() ? 'disabled (deploy-check routing)' : 'enabled',
+    httpCache,
     timings,
     browserTimings,
     errors,
