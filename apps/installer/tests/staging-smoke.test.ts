@@ -13,28 +13,42 @@ afterEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
 });
-function setup(statuses: number[]) {
+/** Every sleep the script asked for, in milliseconds. */
+const sleeps: number[] = [];
+function setup(statuses: number[], later: { claim?: number[]; landing?: number[] } = {}) {
   vi.stubEnv('INSTALLER_ENVIRONMENT', 'staging');
   vi.stubEnv('CLOUDFLARE_API_TOKEN', 'synthetic-deploy-token');
   vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'a'.repeat(32));
   vi.stubEnv('BASE_DOMAIN', 'example.com');
   vi.spyOn(console, 'log').mockImplementation(() => {});
-  vi.stubGlobal('setTimeout', (callback: () => void) => {
+  // Sleeps return at once and move the clock, so a time-bounded wait ends without waiting.
+  let now = 1_800_000_000_000;
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  sleeps.length = 0;
+  vi.stubGlobal('setTimeout', (callback: () => void, ms = 0) => {
+    sleeps.push(ms);
+    now += ms;
     callback();
     return 0;
   });
   let rootRequests = 0;
+  const claims = [...(later.claim ?? [])];
+  const landings = [...(later.landing ?? [])];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string, init?: RequestInit) => {
       if (input.endsWith('/health')) return Response.json({ ok: true, kind: 'sam-maintenance' });
-      if (input.endsWith('/claim'))
+      if (input.endsWith('/claim')) {
+        const status = claims.shift() ?? 200;
         return new Response(null, {
-          status: 200,
-          headers: { 'set-cookie': '__Host-test=synthetic; Path=/' },
+          status,
+          headers: status === 200 ? { 'set-cookie': '__Host-test=synthetic; Path=/' } : {},
         });
-      if (init?.headers && 'Cookie' in init.headers)
-        return new Response('Ownership handoff verified.');
+      }
+      if (init?.headers && 'Cookie' in init.headers) {
+        const status = landings.shift() ?? 200;
+        return new Response(status === 200 ? 'Ownership handoff verified.' : '', { status });
+      }
       return new Response('', { status: statuses[Math.min(rootRequests++, statuses.length - 1)] });
     })
   );
@@ -57,10 +71,123 @@ describe('bounded staging bootstrap verification', () => {
     expect(count()).toBe(1);
     expect(mocks.cloudflare).toHaveBeenCalledOnce();
   });
-  it('bounds propagation retries and cleans up on exhaustion', async () => {
+  it('bounds propagation by its time window and cleans up on exhaustion', async () => {
     const count = setup([404]);
-    await expect(import('../scripts/staging-smoke')).rejects.toThrow('propagation timed out');
-    expect(count()).toBe(12);
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow(
+      /propagation timed out after 120000 ms; health=200 \(application\/json\), anonymous=404/
+    );
+    // One poll every 2 seconds for the whole 120-second window.
+    expect(count()).toBe(60);
+    expect(mocks.cloudflare).toHaveBeenCalledOnce();
+  });
+  it('waits out a 500 from a Worker whose Durable Object is not ready yet', async () => {
+    // Run 46657022290: both paths answered 500 six seconds after the upload.
+    const count = setup([500, 500, 401]);
+    await import('../scripts/staging-smoke');
+    expect(count()).toBe(3);
+  });
+  it('still fails on a 500 that lasts, and reports it', async () => {
+    setup([500]);
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow(
+      /propagation timed out after 120000 ms; .*anonymous=500/
+    );
+    expect(mocks.cloudflare).toHaveBeenCalledOnce();
+  });
+  it('keeps waiting past 12 polls when the Worker is slow to propagate', async () => {
+    // 2026-12-01: a new Worker still answered 404 after the old 12-poll cap (about 25 s).
+    const count = setup([...Array<number>(19).fill(404), 401]);
+    await import('../scripts/staging-smoke');
+    expect(count()).toBe(20);
+    expect(mocks.cloudflare).toHaveBeenCalledOnce();
+  });
+  it('gives each readiness request and wait no more than the time left in the window', async () => {
+    const timeouts = vi.spyOn(AbortSignal, 'timeout');
+    setup([404]);
+    vi.stubEnv('INSTALLER_SMOKE_READY_TIMEOUT_MS', '3000');
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow('timed out after 3000 ms');
+    // Polls at 0 and 2 seconds: two requests each, with 3 and then 1 second left.
+    expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([3000, 3000, 1000, 1000]);
+    // The second wait is cut to the second that remains.
+    expect(sleeps).toEqual([2000, 1000]);
+  });
+  it('gives a claim no more than the time left in its own window', async () => {
+    setup([401], { claim: Array<number>(99).fill(404) });
+    vi.stubEnv('INSTALLER_SMOKE_SETTLE_TIMEOUT_MS', '3000');
+    const timeouts = vi.spyOn(AbortSignal, 'timeout');
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow('claim=404');
+    // After the readiness pair (5 seconds each): claims at 0 and 2 seconds of a 3-second window.
+    expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([5000, 5000, 3000, 1000]);
+  });
+  it('takes its window from INSTALLER_SMOKE_READY_TIMEOUT_MS', async () => {
+    const count = setup([404]);
+    vi.stubEnv('INSTALLER_SMOKE_READY_TIMEOUT_MS', '10000');
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow('timed out after 10000 ms');
+    expect(count()).toBe(5);
+  });
+  it('retries a claim and a landing that reach an edge not yet serving the Worker', async () => {
+    setup([401], { claim: [404, 503], landing: [404] });
+    await import('../scripts/staging-smoke');
+    const requested = vi.mocked(fetch).mock.calls.map(([input]) => String(input));
+    expect(requested.filter((input) => input.endsWith('/claim'))).toHaveLength(3);
+    expect(mocks.cloudflare).toHaveBeenCalledOnce();
+  });
+  it.each([401, 403, 500])(
+    'fails at once on a refused claim (%s) and reports the status',
+    async (status) => {
+      setup([401], { claim: [status, 200] });
+      await expect(import('../scripts/staging-smoke')).rejects.toThrow(
+        `Owner handoff failed; claim=${status}, cookie=false`
+      );
+      const requested = vi.mocked(fetch).mock.calls.map(([input]) => String(input));
+      expect(requested.filter((input) => input.endsWith('/claim'))).toHaveLength(1);
+      expect(mocks.cloudflare).toHaveBeenCalledOnce();
+    }
+  );
+  it('gives the claim and the landing their own time when the Worker became ready late', async () => {
+    // Ready on the last poll of the 120-second window. Sharing that window would leave the
+    // claim one retry and the landing none.
+    setup([...Array<number>(59).fill(404), 401], {
+      claim: [404, 503, 404],
+      landing: [404, 404, 503],
+    });
+    await import('../scripts/staging-smoke');
+    expect(mocks.cloudflare).toHaveBeenCalledOnce();
+  });
+  it('bounds each of them by its own window', async () => {
+    setup([401], { claim: Array<number>(99).fill(404) });
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow(
+      'Owner handoff failed; claim=404'
+    );
+    // One request every 2 seconds, at 0 to 28 seconds: none is started once 30 have passed.
+    const claims = vi
+      .mocked(fetch)
+      .mock.calls.filter(([input]) => String(input).endsWith('/claim'));
+    expect(claims).toHaveLength(15);
+  });
+  it('takes that window from INSTALLER_SMOKE_SETTLE_TIMEOUT_MS', async () => {
+    setup([401], { claim: Array<number>(99).fill(503) });
+    vi.stubEnv('INSTALLER_SMOKE_SETTLE_TIMEOUT_MS', '4000');
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow('claim=503');
+    const claims = vi
+      .mocked(fetch)
+      .mock.calls.filter(([input]) => String(input).endsWith('/claim'));
+    expect(claims).toHaveLength(2);
+  });
+  it('never sleeps past a window shorter than its poll interval, or asks again after it', async () => {
+    setup([401], { claim: Array<number>(99).fill(404) });
+    vi.stubEnv('INSTALLER_SMOKE_SETTLE_TIMEOUT_MS', '500');
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow('claim=404');
+    const claims = vi
+      .mocked(fetch)
+      .mock.calls.filter(([input]) => String(input).endsWith('/claim'));
+    expect(claims).toHaveLength(1);
+    expect(sleeps).toEqual([500]);
+  });
+  it('fails at once when the owner session is rejected, and reports the status', async () => {
+    setup([401], { landing: [401, 200] });
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow(
+      'Authenticated bootstrap landing failed; landing=401'
+    );
     expect(mocks.cloudflare).toHaveBeenCalledOnce();
   });
 });
