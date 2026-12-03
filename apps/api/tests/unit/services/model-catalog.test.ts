@@ -63,6 +63,13 @@ describe('model catalog service', () => {
     expect(catalog.source).toBe('static');
     expect(catalog.updatedAt).toBeNull();
     expect(catalog.groups.length).toBeGreaterThan(0);
+    const models = catalog.groups.flatMap((group) => group.models);
+    expect(models.find((model) => model.id === 'claude-sonnet-4-5-20250929')?.name).toBe(
+      'Claude Sonnet 4.5 (Deprecated; retires 2026-11-30)'
+    );
+    expect(models.find((model) => model.id === 'claude-opus-4-5-20251101')?.name).toBe(
+      'Claude Opus 4.5 (Deprecated; retires 2027-01-22)'
+    );
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -146,6 +153,29 @@ describe('model catalog service', () => {
 
     expect(catalog.source).toBe('static');
     expect(catalog.updatedAt).toBeNull();
+    const models = catalog.groups.flatMap((group) => group.models);
+    expect(models).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'opencode/seaglass-alpha-free',
+          name: 'Seaglass Alpha Free',
+        }),
+        expect.objectContaining({ id: 'opencode/kimi-k3.1-pro', name: 'Kimi K3.1 Pro' }),
+        expect.objectContaining({ id: 'opencode-go/hungerg-free', name: 'HungerG Free' }),
+      ])
+    );
+    for (const id of [
+      'opencode/qwen4-max-free',
+      'opencode/kimi-k2.6',
+      'opencode/kimi-k2.5',
+      'opencode-go/mimo-v2.5',
+      'opencode-go/mimo-v2.5-pro',
+    ]) {
+      expect(
+        models.some((model) => model.id === id),
+        id
+      ).toBe(false);
+    }
     expect(
       catalog.groups
         .flatMap((group) => group.models)

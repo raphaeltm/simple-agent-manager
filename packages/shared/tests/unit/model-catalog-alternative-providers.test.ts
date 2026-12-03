@@ -11,7 +11,9 @@ const EXPECTED_OPENCODE_MODELS = [
   'opencode/gpt-6.2-astra',
   'opencode/gpt-6.2-sol',
   'opencode/tidepool-alpha-free',
-  'opencode/qwen4-max-free',
+  'opencode/seaglass-alpha-free',
+  'opencode/kimi-k3.1-pro',
+  'opencode-go/hungerg-free',
   'opencode/gemini-4-carbon',
   'opencode/claude-fable-5-2',
   'opencode/muse-ember-1.0',
@@ -148,6 +150,11 @@ describe('OpenCode model catalog entries', () => {
 
   it('excludes inactive Models.dev records from the static fallback', () => {
     for (const inactiveModelId of [
+      'opencode/qwen4-max-free',
+      'opencode/kimi-k2.6',
+      'opencode/kimi-k2.5',
+      'opencode-go/mimo-v2.5',
+      'opencode-go/mimo-v2.5-pro',
       'opencode/longcat-2.5-free',
       'opencode/minimax-m3.1-flash-free',
       'opencode/inkling-2-small-free',
