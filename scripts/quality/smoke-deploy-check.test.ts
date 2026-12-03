@@ -1,7 +1,11 @@
 import type { APIRequestContext } from '@playwright/test';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { deployCheckFetch } from '../../tests/smoke/deploy-check';
+import {
+  deployCheckFetch,
+  isSmokeOriginWebSocket,
+  mockSmokeWebSocket,
+} from '../../tests/smoke/deploy-check';
 
 const SECRET = 'DEPLOY_CHECK_CANARY_7f3a';
 
@@ -70,5 +74,37 @@ describe('smoke-test deploy-check API helper', () => {
       'apiRequestContext.fetch: getaddrinfo ENOTFOUND'
     );
     expect(calls[0].options).toEqual({ headers: {}, maxRedirects: 0 });
+  });
+});
+
+describe('smoke-test WebSocket stand-in', () => {
+  const origins = new Set(['https://app.example.test', 'https://api.example.test']);
+
+  it('matches only secure sockets to a smoke origin', () => {
+    expect(
+      isSmokeOriginWebSocket(new URL('wss://api.example.test/api/notifications/ws'), origins)
+    ).toBe(true);
+    expect(isSmokeOriginWebSocket(new URL('wss://api.example.test:8443/ws'), origins)).toBe(false);
+    expect(isSmokeOriginWebSocket(new URL('ws://api.example.test/ws'), origins)).toBe(false);
+    expect(isSmokeOriginWebSocket(new URL('wss://other.example.test/ws'), origins)).toBe(false);
+  });
+
+  it('answers the keep-alive ping with pong and drops everything else', () => {
+    let handler: ((message: string | Buffer) => unknown) | undefined;
+    const sent: string[] = [];
+    mockSmokeWebSocket({
+      onMessage: (h) => {
+        handler = h;
+      },
+      send: (message) => {
+        sent.push(String(message));
+      },
+    });
+    handler?.(JSON.stringify({ type: 'ping' }));
+    handler?.(JSON.stringify({ type: 'subscribe', channel: 'x' }));
+    handler?.('not json');
+    handler?.('null');
+    handler?.(Buffer.from(JSON.stringify({ type: 'ping' })));
+    expect(sent).toEqual([JSON.stringify({ type: 'pong' })]);
   });
 });

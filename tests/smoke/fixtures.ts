@@ -1,6 +1,6 @@
 import { test as base } from '@playwright/test';
 
-import { deployCheckHeaders } from './deploy-check';
+import { deployCheckHeaders, isSmokeOriginWebSocket, mockSmokeWebSocket } from './deploy-check';
 
 export { deployCheckConfigured, deployCheckFetch } from './deploy-check';
 export { expect } from '@playwright/test';
@@ -47,6 +47,12 @@ export const test = base.extend({
           }
           await route.fulfill({ response });
         }
+      );
+      // WebSocket handshakes are not seen by `context.route` and cannot carry the header, so the
+      // app's sockets (notifications, chat) are mocked rather than left to be challenged.
+      await context.routeWebSocket(
+        (url) => isSmokeOriginWebSocket(url, origins),
+        mockSmokeWebSocket
       );
     }
     await use(context);
