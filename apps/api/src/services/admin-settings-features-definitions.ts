@@ -254,7 +254,7 @@ export const FEATURE_SETTINGS: AdminSettingDefinition[] = [
     'performance.authReadAttempts',
     DEFAULT_AUTH_READ_ATTEMPTS,
     'Operations',
-    'Maximum attempts for an idempotent session read after a configuration outage or timeout.',
+    'Maximum session lookup attempts per request across transient D1 failures and timeouts; also bounds configuration recovery attempts.',
     { min: 1, max: 3 }
   ),
   ...AGENT_EMAIL_SETTINGS.map((setting) =>
