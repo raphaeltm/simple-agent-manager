@@ -1,0 +1,66 @@
+# Deployment environment lifecycle fixes
+
+## Problem
+
+Pause fails after a failed first apply when the node agent has no in-memory engine. Node deletion leaves environment volumes attached to the deleted provider server in D1.
+
+## Research and preflight
+
+- Classes: cross-component-change, business-logic-change, infra-change, docs-sync-change.
+- Verified both defects on origin/main `6f6b51eb2aa9aa543ab47dc3bf53ab69f49014d3` before editing code: `deployment_lifecycle.go` returns 404 for a missing engine; `node-resource-deletion.ts` drops `StrictNodeDeletionResult.providerInstanceId` before `nodes/delete.ts` passes it to `retireDeletedDeploymentNodeRecord`, whose SQL predicate requires it.
+- Pause trace: lifecycle route → teardownLinkedDeploymentNode → node-agent POST teardown → Go handler/Engine.Teardown → provider detach → strict VM deletion → retirement D1 batch. Delete trace: real DELETE node route → deleteNodeResources → strict provider termination → retirement batch → volume row release.
+- Multiplication: lifecycle-only operations, no additional hot-request queries. Docker project inventory must inspect the environment's compose label, including stopped containers that could restart; no inference from engine absence or legacy 404.
+- Existing compatibility: keep existing successful teardown response; old agent 404 remains fatal before detach. Fresh VM agent binary required for staging (rules 27/54). No new env vars, schema migrations, dependencies, auth models, or infrastructure.
+- Relevant incident guidance: rules 28 (real SQL predicates), 44 (lifecycle finalizer writer contracts), 54 (rollout), 71 (legacy lifecycle capability), and 62 (real triggers). Existing strict deletion already returns provider identity; preserve it rather than re-reading mutable node state.
+- API reference loaded for node Delete. Public deployment lifecycle guide will describe safe pause behavior and preserved volumes.
+
+## Implementation
+
+- [x] Go regressions through authenticated teardown route: empty project, project surviving agent restart, Docker inspection failure; protect existing teardown.
+- [x] Agent returns teardown success only with real absence evidence when engine is absent; inspect before unmount/detach for partial applies too.
+- [x] API stop route tests: safe empty-project answer, still-running refusal, legacy-agent 404 refusal.
+- [x] Real DELETE /api/nodes/:id with real SQLite and real deletion adapter releases only volume attached to deleted server; different-server and different-environment controls survive.
+- [x] Propagate provider server identity from strict deletion result.
+- [x] Relevant lint/typecheck/test/build and regression discrimination.
+- [x] Local specialists and implementation completion review; addressed mount recovery, late-fetch race, and Caddy retry findings. Release completion remains pending.
+- [ ] Staging deploy green (or coordinator-relayed explicit waiver); reproduce failed apply → Pause and node Delete → Start, at most one VM; clean all resources and verify absence.
+- [x] PR note on idea 01M822HR6XW0QG3QX5SSYR05V8; complete idea only after production deploy.
+- [ ] Merge gates/CodeRabbit; production deploy and read-only version ancestry check plus D1 orphan attachment query; report to coordinator.
+
+## Acceptance and release constraints
+
+All user acceptance criteria apply. No production data repair. Existing staging-health waiver ask is 01M8R81V4Q5376Y1TCTW1AQMZ6; do not duplicate. PR URL, deployment outcome, and production query result required in final report.
+
+## Review and validation evidence
+
+Go server/deploy race suites pass. Targeted API: 128 tests pass in 5 files. Final root lint (23 tasks), typecheck (38), test (41) and build (19) pass. API: 1214 files passed/4 skipped, 18901 tests passed/8 skipped; web: 439 files/5602 tests pass. Regressions verified discriminating: missing-engine route returned 404 before change; real DELETE left the matching volume attached; bypass fetch locks makes both fetch barrier cases fail; remove callback lifecycle guards makes all four stopping/stopped refusal cases fail. Reviewers initially found mounted-filesystem recovery and late heartbeat apply gaps; both fixed and re-reviewed PASS. Caddy reload failure retry also fixed with regression coverage.
+
+The agent now recovers the canonical disk-backed engine before teardown. Its mutex covers payload fetching and apply, so teardown cannot be overtaken by a fetched payload. Stopping/stopped environments refuse new release and route-config payloads at the API boundary, including for old agents; interpolation-env reads remain available for cleanup. Persisted mount roots from failed-initial releases are retried. Caddy cleanup retries after partial failure. Engine lifecycle, fetching and Caddy methods were extracted to keep source files under the size budget.
+
+PR: https://github.com/raphaeltm/simple-agent-manager/pull/3037. Task-only direct main push was rejected by GH013; tracking ships through this PR. Existing SAM-isolated output workspace reused.
+
+Ready for review 2026-12-01 10:12 UTC. CodeRabbit label request fired trusted workflow 46624320967, but configured PAT returned HTTP401; bot reports Review skipped/Bot user. No duplicate trigger or waiver requested. Sonar duplication finding in extracted engine fetch methods addressed with one shared authenticated HTTP helper; focused fetch/routes/teardown race tests pass. Staging2 slot reserved for10:53:44 UTC. No test resources created.
+
+## Final review follow-up
+
+Retained fixes and independent reviews PASS:
+
+- Docker inventory uses its own CLI executable, independently of Compose wrappers.
+- Fresh partial release writes clean up only directories owned by the failed write; prior/corrupt state remains fail-closed.
+- Missing-engine recovery skips startup network reconciliation before request-bounded teardown.
+- Verified failed-initial release metadata permits graceful cleanup before the independent Docker absence check.
+- Explicit teardown removes project orphans left by an interrupted update; generic apply/revert down behavior is unchanged.
+- Fetch and apply share the lifecycle mutex. Busy applies return prompt409, while concurrent heartbeat retirement and explicit Pause coalesce on one teardown result; joiners honor their own deadlines.
+- Saved mount cleanup and Caddy reload can be retried after partial failure.
+
+Regression discrimination covers authenticated missing-engine404 on main, real SQL DELETE attachment release, stopping/stopped callback guards, fetch-lock barriers, failed writes, Compose wrappers, bounded recovery, signed failed-first-apply and interrupted-update restarts, orphan removal, and real heartbeat/HTTP teardown overlap. The original full root suite passed; final scoped full API/Go race and root quality reruns are in progress. Final results will be recorded before release.
+
+## Bounded legacy-agent deferral
+
+Idea **01M8RNDBHW7AKBSZ38SCHTBKD8** tracks the already-delivered legacy payload race from Codex comments4752495186 and4753042809. Main6f6b51eb2 already fetches a payload before acquiring Apply's mutex (engine.go556) while teardown locks only Apply (line79), so an old binary can apply a previously fetched payload after acknowledging teardown. This PR fixes fresh agents and rejects new stopping/stopped fetches, while preserving old successful teardown responses and old missing-engine404 refusal.
+
+The automatic managed-VM deletion fallback was removed after coordinator review under Simplest Viable Solution. Its exact-credential absence checks and scheduled retries widened this task and introduced a post-delete retry-authority gap (comment4753271219); removing that path eliminates the introduced gap. Node provider deletion, strict teardown and cleanup services now match main byte-for-byte; the core deletion-result providerInstanceId propagation remains. Blanket rejection of healthy legacy agents would regress an existing successful protocol path, so it was not added. The wider legacy race is documented rather than claimed fixed. Future work must preserve credential identity and shared-node safety.
+
+## Release state
+
+PR https://github.com/raphaeltm/simple-agent-manager/pull/3037. All retained implementation specialists pass. CodeRabbit requested at readiness, skipped; trusted workflow46624320967 failed configured PAT401, no duplicate trigger. Earlier staging46627454600 failed only known Health Check bot block; no coordinator-relayed waiver yet. Superseded queued runs were cancelled before deployment started. No test resources created. Final candidate staging, live VM tests/cleanup, merge, production deployment/version check and read-only D1 query remain pending.
