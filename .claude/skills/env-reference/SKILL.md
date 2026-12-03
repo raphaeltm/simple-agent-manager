@@ -41,6 +41,7 @@ Uses `GH_*` prefix because GitHub Actions secret names cannot start with `GITHUB
 | Secret   | `GH_APP_SLUG`                                      | Yes                                                                |
 | Secret   | `GH_WEBHOOK_SECRET`                                | Yes when GitHub App webhooks are active                            |
 | Secret   | `AGENT_SIGN_IN_TRUST`                              | No (test instances only: JSON trust config for agent sign-in through workload identity; unset => off and the Worker secret is deleted on deploy; see `apps/www/src/content/docs/docs/guides/agent-sign-in.md`) |
+| Secret   | `DEPLOY_CHECK_HEADER_VALUE`                        | No (environment secret, workflow-only, never a Worker secret: deploy health check, staging smoke tests and audits send it as `X-SAM-Deploy-Check` for an owner-configured Cloudflare skip rule; unset => no header; see `apps/www/src/content/docs/docs/guides/self-hosting.mdx`, "Deploy checks behind Cloudflare bot protection") |
 | Secret   | `ENCRYPTION_KEY`                                   | No (installation key: API Worker only)                                                |
 | Secret   | `JWT_PRIVATE_KEY`                                  | No (installation key: API Worker only)                                                |
 | Secret   | `JWT_PUBLIC_KEY`                                   | No (installation key: API Worker only)                                                |

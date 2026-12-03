@@ -1,4 +1,4 @@
-import type { APIRequestContext, APIResponse, WebSocketRoute } from '@playwright/test';
+import type { APIRequestContext, APIResponse, Route, WebSocketRoute } from '@playwright/test';
 
 /**
  * Header matched by the "SAM deploy checks" Cloudflare skip rule, which lets deploy workflows
@@ -47,6 +47,39 @@ export async function deployCheckFetch(
   } catch (error) {
     throw new Error(redactDeployCheck(error instanceof Error ? error.message : String(error)));
   }
+}
+
+/** The `https:` origins of the deployment under test; browser traffic to them is routed. */
+export function smokeOrigins(): Set<string> {
+  const origins = new Set<string>();
+  for (const url of [process.env.SMOKE_TEST_URL, process.env.SMOKE_TEST_API_URL]) {
+    if (url && new URL(url).protocol === 'https:') origins.add(new URL(url).origin);
+  }
+  return origins;
+}
+
+/**
+ * Route handler for browser requests to a smoke origin (see fixtures.ts): fetch with the header and
+ * without following redirects, then hand the browser the response, so a 3xx is followed by the
+ * browser without the header. A failed fetch aborts the request instead of leaving it pending; it
+ * never falls back to `route.continue()` with the header, and the error (whose call log lists the
+ * request headers, the secret included) is dropped.
+ */
+export async function fetchWithDeployCheck(
+  route: Pick<Route, 'request' | 'fetch' | 'fulfill' | 'abort'>,
+  headers: Record<string, string>
+): Promise<void> {
+  let response;
+  try {
+    response = await route.fetch({
+      headers: { ...route.request().headers(), ...headers },
+      maxRedirects: 0,
+    });
+  } catch {
+    await route.abort('failed');
+    return;
+  }
+  await route.fulfill({ response });
 }
 
 /**

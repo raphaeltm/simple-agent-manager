@@ -1,4 +1,7 @@
+import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
+import { createServer, type IncomingHttpHeaders, type OutgoingHttpHeaders } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
 
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -445,6 +448,105 @@ describe('deploy-reusable.yml health check', () => {
     expect(step).toContain('redirect: "error"');
     expect(step).not.toMatch(/\$\{?DEPLOY_CHECK_HEADER_VALUE/);
     expect(step).not.toMatch(/echo[^\n]*DEPLOY_CHECK_HEADER_VALUE/);
+  });
+});
+
+describe('deploy-reusable.yml health check probe (run as the workflow runs it)', () => {
+  const workflow = readFileSync(
+    new URL('../../.github/workflows/deploy-reusable.yml', import.meta.url),
+    'utf8'
+  );
+  const step =
+    workflow.match(/ {6}- name: Health Check\n[\s\S]*?(?=\n {6}- name:|\n {6}#)/)?.[0] ?? '';
+  // The single-quoted `node -e` program inside health_body(), exactly as the shell passes it.
+  const program = step.match(/node -e '\n([\s\S]*?)\n {12}'\n/)?.[1] ?? '';
+  const SECRET = 'deploy-check-secret-value-0123456789';
+
+  async function serve(status: number, headers: OutgoingHttpHeaders, body = '') {
+    const seen: IncomingHttpHeaders[] = [];
+    const server = createServer((req, res) => {
+      seen.push(req.headers);
+      res.writeHead(status, headers);
+      res.end(body);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    return {
+      url,
+      seen,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    };
+  }
+
+  function probe(apiUrl: string, secret?: string) {
+    const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, API_URL: apiUrl };
+    if (secret) env.DEPLOY_CHECK_HEADER_VALUE = secret;
+    return new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+      execFile(process.execPath, ['-e', program], { env }, (error, stdout, stderr) => {
+        resolve({ code: error ? Number(error.code ?? 1) : 0, stdout, stderr });
+      });
+    });
+  }
+
+  it('extracts the program', () => {
+    expect(program).toContain('process.env.DEPLOY_CHECK_HEADER_VALUE');
+    expect(program).not.toContain("'");
+  });
+
+  it('logs the status and Cloudflare mitigation of a blocked request, never the secret', async () => {
+    const api = await serve(403, { 'cf-mitigated': 'challenge' }, '<html>challenge</html>');
+    try {
+      const result = await probe(api.url, SECRET);
+      expect(result.code).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toBe('HTTP 403 (cf-mitigated: challenge)');
+      expect(api.seen[0]?.['x-sam-deploy-check']).toBe(SECRET);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('logs a plain non-2xx status', async () => {
+    const api = await serve(503, {});
+    try {
+      expect((await probe(api.url, SECRET)).stderr).toBe('HTTP 503');
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('prints the /health body on success, and sends no header without the secret', async () => {
+    const api = await serve(200, { 'content-type': 'application/json' }, '{"status":"healthy"}');
+    try {
+      const result = await probe(api.url);
+      expect(result).toEqual({ code: 0, stdout: '{"status":"healthy"}', stderr: '' });
+      expect(api.seen[0]).not.toHaveProperty('x-sam-deploy-check');
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('refuses a redirect and says so', async () => {
+    const target = await serve(200, {}, '{"status":"healthy"}');
+    const api = await serve(302, { location: `${target.url}/health` });
+    try {
+      const result = await probe(api.url, SECRET);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toBe('redirect refused');
+      expect(target.seen).toHaveLength(0);
+    } finally {
+      await api.close();
+      await target.close();
+    }
+  });
+
+  it('names a network failure by error class and code', async () => {
+    const closed = await serve(200, {});
+    await closed.close();
+    const result = await probe(closed.url, SECRET);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toBe('TypeError ECONNREFUSED');
+    expect(result.stderr).not.toContain(SECRET);
   });
 });
 

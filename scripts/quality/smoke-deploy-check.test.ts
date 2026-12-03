@@ -3,8 +3,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   deployCheckFetch,
+  fetchWithDeployCheck,
   isSmokeOriginWebSocket,
   mockSmokeWebSocket,
+  smokeOrigins,
 } from '../../tests/smoke/deploy-check';
 
 const SECRET = 'DEPLOY_CHECK_CANARY_7f3a';
@@ -106,5 +108,71 @@ describe('smoke-test WebSocket stand-in', () => {
     handler?.('null');
     handler?.(Buffer.from(JSON.stringify({ type: 'ping' })));
     expect(sent).toEqual([JSON.stringify({ type: 'pong' })]);
+  });
+});
+
+describe('smoke-test browser route handler', () => {
+  function fakeRoute(fetchResult: () => Promise<unknown>) {
+    const calls: { fetch: unknown[]; fulfill: unknown[]; abort: unknown[] } = {
+      fetch: [],
+      fulfill: [],
+      abort: [],
+    };
+    const route = {
+      request: () => ({ headers: () => ({ accept: 'text/html', cookie: 'a=b' }) }),
+      fetch: async (options: unknown) => {
+        calls.fetch.push(options);
+        return fetchResult();
+      },
+      fulfill: async (options: unknown) => {
+        calls.fulfill.push(options);
+      },
+      abort: async (code: unknown) => {
+        calls.abort.push(code);
+      },
+    } as unknown as Parameters<typeof fetchWithDeployCheck>[0];
+    return { route, calls };
+  }
+
+  it('adds the header to the request headers, refuses redirects and fulfills with the response', async () => {
+    const { route, calls } = fakeRoute(async () => 'response-302');
+    await fetchWithDeployCheck(route, { 'x-sam-deploy-check': SECRET });
+    expect(calls.fetch).toEqual([
+      {
+        headers: { accept: 'text/html', cookie: 'a=b', 'x-sam-deploy-check': SECRET },
+        maxRedirects: 0,
+      },
+    ]);
+    // The browser gets the 3xx itself and follows it without the header.
+    expect(calls.fulfill).toEqual([{ response: 'response-302' }]);
+    expect(calls.abort).toEqual([]);
+  });
+
+  it('aborts a failed fetch instead of continuing with the header', async () => {
+    const { route, calls } = fakeRoute(async () => {
+      throw new Error(`call log: x-sam-deploy-check: ${SECRET}`);
+    });
+    await expect(fetchWithDeployCheck(route, { 'x-sam-deploy-check': SECRET })).resolves.toBe(
+      undefined
+    );
+    expect(calls.abort).toEqual(['failed']);
+    expect(calls.fulfill).toEqual([]);
+  });
+});
+
+describe('smoke origins', () => {
+  afterEach(() => {
+    delete process.env.SMOKE_TEST_URL;
+    delete process.env.SMOKE_TEST_API_URL;
+  });
+
+  it('routes only https origins of the deployment under test', () => {
+    process.env.SMOKE_TEST_URL = 'https://app.example.com/dashboard';
+    process.env.SMOKE_TEST_API_URL = 'http://api.example.com';
+    expect([...smokeOrigins()]).toEqual(['https://app.example.com']);
+  });
+
+  it('routes nothing when no smoke URL is set', () => {
+    expect(smokeOrigins().size).toBe(0);
   });
 });

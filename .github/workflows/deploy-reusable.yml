@@ -2129,9 +2129,16 @@ jobs:
           # stricter zone protections do not block this runner. Node reads the secret directly from
           # its own environment and prints only the /health body: the value is never formatted,
           # passed as an argument or printed (rule 83).
+          # On failure it prints one reason line to stderr, built only from the response status,
+          # Cloudflare's cf-mitigated response header and the error's name/code, so a challenge,
+          # a non-2xx status and a network error can be told apart in the log.
           health_body() {
             node -e '
               const value = process.env.DEPLOY_CHECK_HEADER_VALUE;
+              const fail = (reason) => {
+                process.stderr.write(reason);
+                process.exit(1);
+              };
               fetch(`${process.env.API_URL}/health`, {
                 headers: value ? { "x-sam-deploy-check": value } : {},
                 // Never follow a redirect: it would carry the header to another origin.
@@ -2139,21 +2146,30 @@ jobs:
                 signal: AbortSignal.timeout(15000),
               })
                 .then(async (res) => {
-                  if (!res.ok) process.exit(1);
+                  if (!res.ok) {
+                    const mitigated = res.headers.get("cf-mitigated");
+                    fail(`HTTP ${res.status}${mitigated ? ` (cf-mitigated: ${mitigated})` : ""}`);
+                  }
                   process.stdout.write(await res.text());
                 })
-                .catch(() => process.exit(1));
+                .catch((error) => {
+                  const cause = error && error.cause;
+                  const code = cause && typeof cause.code === "string" ? cause.code : "";
+                  const redirect = cause && cause.message === "unexpected redirect";
+                  fail(redirect ? "redirect refused" : `${error && error.name}${code ? ` ${code}` : ""}`);
+                });
             '
           }
 
+          reason_file=$(mktemp)
           for i in {1..30}; do
-            RESPONSE=$(health_body 2>/dev/null) || {
-              echo "Waiting for API... ($i/30)"
+            RESPONSE=$(health_body 2>"$reason_file") || {
+              echo "Waiting for API... ($i/30): $(head -c 200 "$reason_file")"
               sleep 10
               continue
             }
 
-            STATUS=$(echo "$RESPONSE" | jq -r '.status // empty')
+            STATUS=$(echo "$RESPONSE" | jq -r '.status // empty' 2>/dev/null)
             if [ "$STATUS" = "healthy" ]; then
               echo "API is healthy"
               echo "$RESPONSE" | jq .
@@ -2164,7 +2180,7 @@ jobs:
               exit 1
             fi
 
-            echo "Waiting for API... ($i/30)"
+            echo "Waiting for API... ($i/30): HTTP 2xx, status '${STATUS:-not JSON or missing}'"
             sleep 10
           done
 

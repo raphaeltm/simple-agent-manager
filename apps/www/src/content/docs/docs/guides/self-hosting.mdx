@@ -599,10 +599,12 @@ Use the manual workflow when you change GitHub Environment variables or deployme
 ### Deploy checks behind Cloudflare bot protection
 
 The deploy workflows finish by calling your API from a GitHub-hosted runner: the **Health Check**
-step of every deploy (`.github/workflows/deploy-reusable.yml`), and on staging the smoke-token
-check and Playwright smoke tests (`.github/workflows/deploy-staging.yml`). If your zone has
-stricter bot protection on (Super Bot Fight Mode, a high Security Level, Browser Integrity Check or
-User Agent Blocking), Cloudflare challenges those requests. The deploy itself succeeds, but the
+step of every deploy on the default path (`.github/workflows/deploy-reusable.yml`), and on staging
+the smoke-token check, the Playwright smoke tests and the opt-in performance audit
+(`.github/workflows/deploy-staging.yml`). The signed GitHub-trigger audits (staging, and
+`.github/workflows/github-trigger-production-audit.yml`) send it on their webhook request too. If
+your zone has stricter bot protection on (Super Bot Fight Mode, a high Security Level, Browser
+Integrity Check or User Agent Blocking), Cloudflare challenges those requests. The deploy itself succeeds, but the
 run is marked failed at **Health Check** and, in production, is not recorded as a successful
 deployment.
 
@@ -623,13 +625,21 @@ To let only these checks through:
 
    Action **Skip**, ticking only **All Super Bot Fight Mode rules** and, under **More components
    to skip**, **Security Level**, **Browser Integrity Check** and **User Agent Blocking**. Do not
-   skip managed rules or rate limiting: the header is only meant to get past bot detection.
+   skip managed rules or rate limiting: the header is only meant to get past bot detection. If one
+   GitHub Environment deploys several installations (each with its own `BASE_DOMAIN`), add the same
+   rule, with that environment's value, to every one of their zones.
 4. Under **Security → Bots**, turn off the simple **Bot Fight Mode** toggle if it is on. No rule
    can skip it; Super Bot Fight Mode is fine. If **I'm Under Attack** mode is on, also add a
    Configuration Rule with the same expression that sets Security Level to *Essentially Off*.
 
 Without the secret, the workflows send no header and behave exactly as before. If a value leaks,
 replace it in both the GitHub Environment secret and the matching Cloudflare rule.
+
+With the secret set, the smoke tests block service workers and stand in for the app's WebSockets
+(a browser cannot add a header to a WebSocket handshake), so those runs do not cover live socket
+delivery. The opt-in shared deployment engine (`use_shared_engine`) runs its own readiness check
+instead of the **Health Check** step, and that check does not send the header yet, so zones with
+strict bot protection can still block it.
 
 ### Deploys wait for container rollout
 
