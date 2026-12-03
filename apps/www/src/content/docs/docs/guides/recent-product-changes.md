@@ -88,7 +88,7 @@ Which release brought what, if you update a self-hosted instance:
 - **v2026.11.24**: project chats check access before streaming.
 - **After v2026.11.24** (not in a release when this was written): installer takeover of an existing
   SAM, installation keys kept only in the API Worker, the AI spending ceiling on AI Gateway
-  installations, **AI usage limit reached**.
+  installations, **AI usage limit reached**, API Worker traces at 10% sampling.
 
 What to do when you update:
 
@@ -118,6 +118,10 @@ What to do when you update:
   `aiProxy.perUserMonthlyCostCeilingUsd` was not applied there. Once you update to a release that
   includes it, a user already over the ceiling for this month has SAM-funded model calls refused
   until the 1st (UTC). → [AI spending limit per user](/docs/guides/admin-settings/#ai-spending-limit-per-user)
+- **API Worker traces drop to 10% sampling; logs stay at 100%.** Traces were most of the
+  observability volume Cloudflare now bills beyond the included allowance. Every application log,
+  errors included, is still kept. A sampling rate you set in `apps/api/wrangler.toml` still wins.
+  → [API Worker tracing](/docs/guides/self-hosting/#api-worker-tracing)
 
 Also for admins:
 

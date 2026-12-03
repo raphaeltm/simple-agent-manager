@@ -65,6 +65,10 @@ const DEFAULT_SANDBOX_CONTAINER_MAX_INSTANCES = 6;
 const DEFAULT_VM_AGENT_CONTAINER_MAX_INSTANCES = 3;
 const CLOUDFLARE_WORKER_TEXT_BINDING_MAX = 350;
 const CLOUDFLARE_WORKER_TEXT_BINDING_HEADROOM = 10;
+/** Fraction of API Worker requests that record a native trace, unless wrangler.toml overrides it. */
+const DEFAULT_TRACE_HEAD_SAMPLING_RATE = 0.1;
+/** Fraction of API Worker invocations whose logs are kept; 1 keeps every log, including errors. */
+const DEFAULT_LOG_HEAD_SAMPLING_RATE = 1;
 export const CLOUDFLARE_WORKER_TEXT_BINDING_GUARD_LIMIT =
   CLOUDFLARE_WORKER_TEXT_BINDING_MAX - CLOUDFLARE_WORKER_TEXT_BINDING_HEADROOM;
 /**
@@ -688,19 +692,24 @@ export function generateApiWorkerEnv(
     routes: getApiWorkerRoutes(outputs.stackSummary.baseDomain),
 
     // Workers Observability: native traces provide dependency timings without an SDK.
+    // Traces and logs are sampled independently by Cloudflare. Traces default to 10% of
+    // requests because stored spans dominate observability ingestion; application logs
+    // (including errors) stay at 100%. Top-level `[observability.traces]` and
+    // `[observability.logs]` values in apps/api/wrangler.toml override these defaults.
     observability: {
       enabled: true,
       // Callback and terminal URLs can carry credentials in query parameters.
       redact_query_string: true,
       traces: {
         enabled: true,
-        head_sampling_rate: 1,
+        head_sampling_rate: DEFAULT_TRACE_HEAD_SAMPLING_RATE,
         persist: true,
         ...topLevel.observability?.traces,
       },
       logs: {
         invocation_logs: true,
-        head_sampling_rate: 1,
+        head_sampling_rate: DEFAULT_LOG_HEAD_SAMPLING_RATE,
+        ...topLevel.observability?.logs,
       },
     },
 
