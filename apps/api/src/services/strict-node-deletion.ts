@@ -24,6 +24,7 @@ import {
 import { releaseTerminatedNodeIngress } from './node-provisioning-ingress';
 import {
   deleteWithCurrentOwnerCredential,
+  expectedNodeOwnershipLabels,
   NodeTeardownBlockedError,
   resolveStrictNodeTeardownAuthority,
 } from './node-teardown-authority';
@@ -139,6 +140,14 @@ async function deleteStrictProviderInstance(
   }
 
   const authority = await resolveStrictNodeTeardownAuthority(db, node, userId, env);
+  const expectedInstance =
+    node.cloudProvider === 'gcp' && hasManagedVmPlacementProof(node)
+      ? {
+          id: providerInstanceId,
+          location: node.vmLocation,
+          labels: expectedNodeOwnershipLabels(node, env),
+        }
+      : undefined;
   await requireSameNodeIncarnation(db, node, 'provider delete');
   await beforeDestroy?.();
   // Black box recorder: bounded and best-effort, never blocks teardown beyond its timeout.
@@ -150,7 +159,8 @@ async function deleteStrictProviderInstance(
       authority.providerResult.provider,
       deletion.mode,
       deletion.sendGraceMs,
-      requestContext
+      requestContext,
+      expectedInstance
     );
   }
   // The placement credential no longer resolves (rotated, re-saved, reconnected). Ownership
@@ -164,7 +174,15 @@ async function deleteStrictProviderInstance(
     },
     requestContext,
     (provider) =>
-      sendProviderDeletion(db, node, provider, deletion.mode, deletion.sendGraceMs, requestContext)
+      sendProviderDeletion(
+        db,
+        node,
+        provider,
+        deletion.mode,
+        deletion.sendGraceMs,
+        requestContext,
+        expectedInstance
+      )
   );
 }
 
@@ -279,7 +297,7 @@ export async function deleteNodeResourcesStrict(
   if (!initialNode.runtimeTerminationConfirmedAt && !pendingProviderDeletionFor(initialNode)) {
     await beforeDestroy?.();
   }
-  const node = await claimManagedNodeDeletion(db, initialNode);
+  let node = await claimManagedNodeDeletion(db, initialNode);
 
   if (node.runtimeTerminationConfirmedAt) {
     // A providerless proof is trusted from an exact managed placement, or when the row never
@@ -350,33 +368,39 @@ export async function deleteNodeResourcesStrict(
   await releaseNodeAppRouteDnsRecords(env, node, options.providerRequestContext?.signal);
   let providerVm: StrictNodeDeletionResult['providerVm'];
   try {
-    providerVm =
-      initialNode.status === 'destroying' && node.runtime === 'vm' && !node.providerInstanceId
-        ? await reconcileStrictProviderlessVm(
-            db,
-            node,
-            userId,
-            env,
-            options.providerRequestContext,
-            beforeDestroy
-          )
-        : await deleteStrictProviderInstance(
-            db,
-            node,
-            userId,
-            env,
-            {
-              mode: options.providerDeletion ?? 'wait',
-              confirmMaxMs:
-                options.providerDeletionConfirmMaxMs ??
-                DEFAULT_NODE_PROVIDER_DELETION_CONFIRM_MAX_MS,
-              sendGraceMs:
-                options.providerDeletionSendGraceMs ??
-                DEFAULT_NODE_PROVIDER_DELETION_REQUEST_TIMEOUT_MS,
-            },
-            options.providerRequestContext,
-            beforeDestroy
-          );
+    let resolvedAbsent = false;
+    if (initialNode.status === 'destroying' && node.runtime === 'vm' && !node.providerInstanceId) {
+      const recovered = await reconcileStrictProviderlessVm(
+        db,
+        node,
+        userId,
+        env,
+        options.providerRequestContext
+      );
+      if (recovered) {
+        node = recovered;
+        // The workspace guard's runtime fence must use the identity we just persisted.
+        initialNode = recovered;
+      } else resolvedAbsent = true;
+    }
+    providerVm = resolvedAbsent
+      ? 'already-absent'
+      : await deleteStrictProviderInstance(
+          db,
+          node,
+          userId,
+          env,
+          {
+            mode: options.providerDeletion ?? 'wait',
+            confirmMaxMs:
+              options.providerDeletionConfirmMaxMs ?? DEFAULT_NODE_PROVIDER_DELETION_CONFIRM_MAX_MS,
+            sendGraceMs:
+              options.providerDeletionSendGraceMs ??
+              DEFAULT_NODE_PROVIDER_DELETION_REQUEST_TIMEOUT_MS,
+          },
+          options.providerRequestContext,
+          beforeDestroy
+        );
   } catch (error) {
     // Every entry point (owner delete, NodeLifecycle stop, cleanup cron, deployment and
     // TaskRunner cleanup) funnels through here, so a named refusal is recorded once, visibly.
