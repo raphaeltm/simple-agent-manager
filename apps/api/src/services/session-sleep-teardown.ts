@@ -20,6 +20,7 @@ import { finishConfirmedSleepAttention } from './session-sleep-attention';
 import { finishSleepingWorkspaceComputeCleanup } from './session-sleep-cleanup';
 import { sessionSleepDeferralReason, sleepTeardownSafetyGate } from './session-sleep-eligibility';
 import { sleptFallbackRecord } from './session-sleep-episode';
+import { SessionSleepError } from './session-sleep-errors';
 import type { SleepRequirement } from './session-sleep-requirement';
 import {
   sessionSleepRuntimeChanged,
@@ -103,7 +104,7 @@ export async function loadResumableAgentSession(
     .orderBy(desc(schema.agentSessions.createdAt))
     .limit(1);
   if (!agentSession) {
-    throw new Error('Workspace has no resumable agent session');
+    throw new SessionSleepError('no_agent_session', 'Workspace has no resumable agent session');
   }
   return agentSession;
 }

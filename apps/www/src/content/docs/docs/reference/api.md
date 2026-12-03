@@ -394,6 +394,39 @@ Checkpoint the workspace's agent HOME, harness identity, exact Git checkout, and
 
 This request, the chat's **Sleep** button (`POST /api/projects/:id/sessions/:sessionId/sleep`) and `sam chat sleep` are explicit sleeps, and an explicit sleep does not wait for the agent. If the agent is still in a turn, SAM first cancels it the way the chat's **Stop** button does: the agent process is stopped (SIGTERM, then SIGKILL if it does not exit) and restarted idle, and the turn ends as cancelled. The turn is not continued after wake. If the sleep then fails, the chat keeps a working agent (`endAgentTurnForRequiredSleep` in `apps/api/src/services/session-sleep-required-turn-end.ts`). If SAM cannot reach the agent, the request fails, and SAM keeps retrying the same sleep without waiting for the turn until it succeeds or the bounded fallback releases the runtime.
 
+### `POST /api/projects/:projectId/sessions/:sessionId/sleep`
+
+The chat Sleep control uses the same required-sleep service as workspace sleep. A session
+writer (owner or active shared-access grantee) acts on the owner's workspace. A successful
+sleep, including a repeat after sleep has completed, returns `200` with `status: "sleeping"`.
+The chat route translates expected outcomes in `registerChatSessionControlRoutes`
+(`apps/api/src/routes/chat-session-controls.ts`):
+
+| Status                    | Condition                                                      | Message                                                                                                        |
+| ------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `409 CONFLICT`            | Another sleep owns the claim                                   | Sleep is already in progress. Wait a moment and try again.                                                     |
+| `409 CONFLICT`            | No resumable agent session                                     | This workspace has no agent session to save. Start an agent before trying to sleep.                            |
+| `409 CONFLICT`            | Snapshot acceptance or progress window elapsed                 | The workspace snapshot is still being saved. Wait a moment and try again.                                      |
+| `409 CONFLICT`            | Hibernate acknowledgement timed out                            | The workspace took too long to acknowledge sleep. It may still be saving; wait a moment and try again.         |
+| `409 CONFLICT`            | Final snapshot incomplete                                      | Sleep could not save a complete snapshot. The required sleep will retry automatically; try again shortly.      |
+| `422 SNAPSHOT_SIZE_LIMIT` | Manifest reports a file threshold or total size budget refusal | Sleep could not save all files because the snapshot size limit was exceeded. Reduce large files and try again. |
+
+These responses retain the existing required-sleep retries and eventual compute release;
+a refusal does not cancel the required sleep or promise that files were saved. The web chat
+shows the returned message. Unexpected faults still return `500`.
+
+The existing configurable budgets are unchanged: hibernate acknowledgement uses
+`NODE_AGENT_BACKGROUND_REQUEST_TIMEOUT_MS` (default 5 seconds), snapshot acceptance uses
+`SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS` (default 5 minutes), and capture progress uses
+`SESSION_SNAPSHOT_PROGRESS_IDLE_TIMEOUT_MS` (default 2 minutes), with polling controlled by
+`SESSION_SNAPSHOT_POLL_INTERVAL_MS` (default 1 second). Each has a `DEFAULT_*` code constant
+in `node-agent.ts` or `session-sleep-snapshot-wait.ts`. The progress window measures silence,
+not total capture time. At the default 256 MiB snapshot size limit, an upload at 1 MiB/s
+needs 256 seconds before capture/verification overhead; a 5-second acknowledgement timeout
+cannot prove that capture failed. The route therefore reports a retryable result rather than
+calling a slow capture an internal fault. Episode failure limits and automatic cleanup remain
+as described above.
+
 ### `POST /api/workspaces/:id/restart`
 
 Restart a stopped or errored workspace. Provisions a new VM and recreates the container. A
