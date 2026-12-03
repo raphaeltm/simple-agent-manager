@@ -141,6 +141,7 @@ describe('sync wrangler config', () => {
         { head_sampling_rate: 0.5 },
         { head_sampling_rate: 0 },
         { invocation_logs: false },
+        { enabled: false },
       ]) {
         const generated = generateApiWorkerEnv(
           { observability: { enabled: true, logs } },

@@ -472,6 +472,7 @@ export interface ObservabilityConfig {
   redact_query_string?: boolean;
   traces?: ObservabilityTracesConfig;
   logs?: {
+    enabled?: boolean;
     invocation_logs?: boolean;
     head_sampling_rate?: number;
   };

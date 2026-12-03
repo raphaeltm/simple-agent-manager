@@ -92,11 +92,6 @@ Which release brought what, if you update a self-hosted instance:
 
 What to do when you update:
 
-- **API Worker traces drop to 10% sampling; logs stay at 100%.** Traces were most of the
-  observability volume Cloudflare now bills beyond the included allowance. Every application log,
-  errors included, is still kept. A sampling rate you set in `apps/api/wrangler.toml` still wins.
-  → [API Worker tracing](/docs/guides/self-hosting/#api-worker-tracing)
-
 - **New accounts now wait for approval.** Signup approval is on by default: new sign-ups are
   pending until an admin approves them in **Admin → Users**. Existing accounts are unaffected. To
   keep open sign-up, turn the switch off there or set `REQUIRE_APPROVAL=false`.
@@ -123,6 +118,10 @@ What to do when you update:
   `aiProxy.perUserMonthlyCostCeilingUsd` was not applied there. Once you update to a release that
   includes it, a user already over the ceiling for this month has SAM-funded model calls refused
   until the 1st (UTC). → [AI spending limit per user](/docs/guides/admin-settings/#ai-spending-limit-per-user)
+- **API Worker traces drop to 10% sampling; logs stay at 100%.** Traces were most of the
+  observability volume Cloudflare now bills beyond the included allowance. Every application log,
+  errors included, is still kept. A sampling rate you set in `apps/api/wrangler.toml` still wins.
+  → [API Worker tracing](/docs/guides/self-hosting/#api-worker-tracing)
 
 Also for admins:
 
