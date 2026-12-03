@@ -24,6 +24,7 @@ export const capabilities: VmPromptDeliveryCapabilities = {
   ...versionedPromptCapabilities('runtime'),
   steering: {
     supported: true,
+    interruptionSafe: true,
     version: 1,
     lookup: true,
     states: ['accepted', 'in_flight', 'injected', 'not_consumed', 'ambiguous'],
