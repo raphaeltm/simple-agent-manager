@@ -21,7 +21,10 @@ export default defineConfig({
   timeout: 30_000,
   use: {
     baseURL: process.env.SMOKE_TEST_URL || 'https://app.sammy.party',
-    trace: 'on-first-retry',
+    // A trace records every request's headers and the options passed to route.fetch() and
+    // request.fetch(), so with the deploy-check header configured it would write the secret into
+    // trace.zip. GitHub log masking does not reach files, so protected runs record no trace.
+    trace: process.env.DEPLOY_CHECK_HEADER_VALUE ? 'off' : 'on-first-retry',
     screenshot: 'only-on-failure',
     browserName: 'chromium',
     viewport: { width: 1280, height: 800 },

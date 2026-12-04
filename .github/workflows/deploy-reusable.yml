@@ -2125,6 +2125,18 @@ jobs:
         run: |
           echo "Waiting for API to be ready at $API_URL..."
 
+          # Per-request deadline (optional GitHub Environment variable, default 15 s). Validated here,
+          # before the first attempt, so a bad value fails once with its name instead of turning every
+          # attempt into an error. Worst case: 30 attempts x (deadline + 10 s sleep), 12.5 min at the
+          # default and 65 min at the 120 s ceiling.
+          DEPLOY_HEALTH_REQUEST_TIMEOUT_MS="${DEPLOY_HEALTH_REQUEST_TIMEOUT_MS:-15000}"
+          if ! [[ "$DEPLOY_HEALTH_REQUEST_TIMEOUT_MS" =~ ^[1-9][0-9]{0,5}$ ]] ||
+            (( DEPLOY_HEALTH_REQUEST_TIMEOUT_MS < 1000 || DEPLOY_HEALTH_REQUEST_TIMEOUT_MS > 120000 )); then
+            echo "::error::DEPLOY_HEALTH_REQUEST_TIMEOUT_MS must be whole milliseconds from 1000 to 120000"
+            exit 1
+          fi
+          export DEPLOY_HEALTH_REQUEST_TIMEOUT_MS
+
           # When the zone's "SAM deploy checks" Cloudflare skip rule is configured, send its header so
           # stricter zone protections do not block this runner. Node reads the secret directly from
           # its own environment and prints only the /health body: the value is never formatted,
@@ -2143,7 +2155,7 @@ jobs:
                 headers: value ? { "x-sam-deploy-check": value } : {},
                 // Never follow a redirect: it would carry the header to another origin.
                 redirect: "error",
-                signal: AbortSignal.timeout(15000),
+                signal: AbortSignal.timeout(Number(process.env.DEPLOY_HEALTH_REQUEST_TIMEOUT_MS)),
               })
                 .then(async (res) => {
                   if (!res.ok) {
@@ -2194,6 +2206,7 @@ jobs:
         env:
           API_URL: ${{ steps.deploy_resources.outputs.api_url }}
           DEPLOY_CHECK_HEADER_VALUE: ${{ secrets.DEPLOY_CHECK_HEADER_VALUE }}
+          DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: ${{ vars.DEPLOY_HEALTH_REQUEST_TIMEOUT_MS }}
 
       # Secondary installations only (never production; the script re-checks the allowlist):
       # seed the two agent test users. No secret value is read, decrypted or copied here; an admin

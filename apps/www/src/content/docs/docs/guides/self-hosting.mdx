@@ -637,7 +637,14 @@ replace it in both the GitHub Environment secret and the matching Cloudflare rul
 
 With the secret set, the smoke tests block service workers and stand in for the app's WebSockets
 (a browser cannot add a header to a WebSocket handshake), so those runs do not cover live socket
-delivery. The opt-in shared deployment engine (`use_shared_engine`) runs its own readiness check
+delivery. They also record no Playwright trace on retry: a trace stores request headers, so it
+would hold the secret.
+
+Each **Health Check** request waits up to `DEPLOY_HEALTH_REQUEST_TIMEOUT_MS` (optional GitHub
+Environment variable, default `15000`, 1000 to 120000) and the staging smoke-token check up to
+`SMOKE_TOKEN_CHECK_TIMEOUT_MS` (default `30000`, 1000 to 90000). Values are whole milliseconds;
+anything else fails the step before the first request. Raise the health deadline if a cold
+installation takes longer to answer `/health`: the step makes 30 attempts 10 seconds apart. The opt-in shared deployment engine (`use_shared_engine`) runs its own readiness check
 instead of the **Health Check** step, and that check does not send the header yet, so zones with
 strict bot protection can still block it.
 
