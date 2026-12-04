@@ -96,7 +96,7 @@ describe('smoke-test traces with the deploy-check secret (real Playwright run)',
       execFile(
         process.execPath,
         [playwrightCli, 'test', '--config', join(smoke, 'playwright.config.ts')],
-        { cwd: smoke, env },
+        { cwd: smoke, env, timeout: 100_000 },
         (error, stdout, stderr) =>
           resolve({ code: error ? Number(error.code ?? 1) : 0, output: `${stdout}${stderr}` })
       );
@@ -122,6 +122,16 @@ describe('smoke-test traces with the deploy-check secret (real Playwright run)',
       rmSync(run.root, { recursive: true, force: true });
     }
   }, 120_000);
+
+  // The config is the only guard: a `--trace` flag on the command line overrides it.
+  it('no workflow passes --trace to a Playwright run', () => {
+    const dir = join(repo, '.github', 'workflows');
+    for (const name of readdirSync(dir)) {
+      const lines = readFileSync(join(dir, name), 'utf8').split('\n');
+      const runs = lines.filter((line) => /playwright[^\n]*\stest\b/.test(line));
+      for (const line of runs) expect(line, name).not.toMatch(/--trace\b/);
+    }
+  });
 
   it('still traces the first retry when the secret is not set', async () => {
     const run = await runSmokeConfig();

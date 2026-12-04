@@ -671,19 +671,36 @@ describe('deploy-reusable.yml health check deadline (DEPLOY_HEALTH_REQUEST_TIMEO
     expect(step).not.toMatch(/AbortSignal\.timeout\(\d/);
   });
 
-  it.each(INVALID_DEADLINES)('fails once, before any request, on %j', async (value) => {
+  it.each([...INVALID_DEADLINES, '100001', '999999'])(
+    'fails once, before any request, on %j',
+    async (value) => {
+      const api = await slowServer(200, '{"status":"healthy"}', 0);
+      try {
+        const result = await runBash(script, {
+          API_URL: api.url,
+          DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: value,
+        });
+        expect(result.code).toBe(1);
+        expect(result.stdout).toContain(
+          '::error::DEPLOY_HEALTH_REQUEST_TIMEOUT_MS must be whole milliseconds from 1000 to 100000'
+        );
+        expect(result.stdout).not.toContain('Waiting for API...');
+        expect(api.requests()).toBe(0);
+      } finally {
+        await api.close();
+      }
+    }
+  );
+
+  it.each(['1000', '100000'])('accepts the bound %s', async (value) => {
     const api = await slowServer(200, '{"status":"healthy"}', 0);
     try {
       const result = await runBash(script, {
         API_URL: api.url,
         DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: value,
       });
-      expect(result.code).toBe(1);
-      expect(result.stdout).toContain(
-        '::error::DEPLOY_HEALTH_REQUEST_TIMEOUT_MS must be whole milliseconds from 1000 to 120000'
-      );
-      expect(result.stdout).not.toContain('Waiting for API...');
-      expect(api.requests()).toBe(0);
+      expect(result.code, result.stdout + result.stderr).toBe(0);
+      expect(result.stdout).toContain('API is healthy');
     } finally {
       await api.close();
     }
@@ -753,15 +770,29 @@ describe('deploy-staging.yml smoke-token check deadline (SMOKE_TOKEN_CHECK_TIMEO
     expect(step).not.toMatch(/AbortSignal\.timeout\(\d/);
   });
 
-  it.each(INVALID_DEADLINES)('fails before any request on %j', async (value) => {
+  it.each([...INVALID_DEADLINES, '90001', '100000'])(
+    'fails before any request on %j',
+    async (value) => {
+      const api = await slowServer(401, '{}', 0);
+      try {
+        const result = await runBash(script, env(api.url, value));
+        expect(result.code).toBe(1);
+        expect(result.stdout).toContain(
+          '::error::SMOKE_TOKEN_CHECK_TIMEOUT_MS must be whole milliseconds from 1000 to 90000'
+        );
+        expect(api.requests()).toBe(0);
+      } finally {
+        await api.close();
+      }
+    }
+  );
+
+  it.each(['1000', '90000'])('accepts the bound %s', async (value) => {
     const api = await slowServer(401, '{}', 0);
     try {
       const result = await runBash(script, env(api.url, value));
-      expect(result.code).toBe(1);
-      expect(result.stdout).toContain(
-        '::error::SMOKE_TOKEN_CHECK_TIMEOUT_MS must be whole milliseconds from 1000 to 90000'
-      );
-      expect(api.requests()).toBe(0);
+      expect(result.code, result.stdout + result.stderr).toBe(0);
+      expect(result.stdout).toContain('The smoke token is not registered on staging2');
     } finally {
       await api.close();
     }
