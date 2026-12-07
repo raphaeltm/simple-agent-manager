@@ -1,7 +1,11 @@
 # Retire the legacy Origin CA key, CSR and certificate from Pulumi state
 
+> **Reconciliation 2026-12-07:** the parent task file is archived and its owner and coordinator
+> tasks were cancelled on 2026-12-04, so this file now carries every open step of that work:
+> PR-B below, the D2 runbook hand-off that waits for it, and the D4 notice (added to the checklist).
+
 Decision D3, approved by Raphaël on 2026-11-26 (relayed by coordinator task 01M7XCE59V5X0WTNF1X3NFZP5J)
-as a follow-up to `tasks/active/2026-11-26-installation-keys-out-of-pulumi-and-ci.md`.
+as a follow-up to `tasks/archive/2026-11-26-installation-keys-out-of-pulumi-and-ci.md`.
 
 ## Problem
 
@@ -69,6 +73,14 @@ shared certificate should be unused.
 - [ ] Revoke the certificate (outward-facing: confirm first that nothing uses it, then do it).
 - [ ] Remove the `originCaKeyPem` exception in `infra/__tests__/secrets.test.ts`.
 - [ ] Docs: rule 07, self-hosting guide.
+- [ ] After PR-B is deployed to production, staging and staging2, and each has had one more update
+      so its `.bak` backup is clean: finish the D2 Pulumi history purge runbook (the draft in the
+      project library opens with "Do not run this yet") and hand it to Raphaël. A names-only check
+      must show none of the three Origin CA resources and none of the six key resources.
+- [ ] D4 (independent of PR-B): tell Raphaël he can delete the `DEPLOY_SIGNING_PRIVATE_KEY` and
+      `DEPLOY_SIGNING_PUBLIC_KEY` GitHub Environment secrets. Its gate (production and staging
+      migrated) was met by #3019, and on 2026-12-07 nothing under `.github/` read either secret.
+      Re-check that before telling him.
 
 ## Acceptance criteria
 

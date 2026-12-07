@@ -1,5 +1,16 @@
 # Installation keys out of Pulumi state and out of CI (self-hosted Cloudflare installs)
 
+> **Reconciliation 2026-12-07 (weekly queue audit): archived.** The mandate shipped in #3019
+> (merged 2026-11-27 12:03Z): key resources and outputs are out of the Pulumi program, deploys
+> check key names only, and production, staging and staging2 were migrated. Its specialist reviews
+> and staging proof are recorded in #3019's body. #3022 (merged 2026-11-27) shipped D3 part 1
+> (`originCaCertificateId` output). #3018, which held the takeover remainder, was closed unmerged
+> on 2026-11-27 after #3011 merged. The owner task (01M8C74NYMDP2YYPAG17VXJB78) and its coordinator
+> (01M7XCE59V5X0WTNF1X3NFZP5J) were both cancelled on 2026-12-04, so nobody holds the rest.
+> Still open, and now tracked in `tasks/backlog/2026-11-26-retire-origin-ca-key.md`: D3 part 2
+> (PR-B, Origin CA retirement), the D2 purge runbook hand-off that waits for PR-B, and the D4
+> GitHub secret deletion notice, whose gate #3019 already met.
+
 SAM task 01M8C74NYMDP2YYPAG17VXJB78. Coordinator task 01M7XCE59V5X0WTNF1X3NFZP5J.
 Supersedes `tasks/backlog/2026-11-17-remove-pulumi-secret-readback.md` (idea 01M7M5PJCY4T3CR715AFKRM74R).
 Hard-coupled with PR #3011 (installer takeover, branch `sam/mechanisms-install-sam-moment-5wt4w0`,
@@ -232,12 +243,12 @@ Update `CLAUDE.md` "Generated platform secrets" and Architecture Principle 3, `.
       real check; workflow guards; infra guards; unit tests)
 - [x] Docs/rules (section F)
 - [x] Supersede `tasks/archive/2026-11-17-remove-pulumi-secret-readback.md` (archived with a note)
-- [ ] Specialist reviews: security-auditor, cloudflare-specialist, env-validator, task-completion-validator
-- [ ] Staging: migrate staging, verify sign-in, credential decrypt, VM callback verification; then staging2
-- [ ] Production plan reported to coordinator before merge
-- [ ] D2 purge runbook (below) written once everything is migrated
-- [ ] Tell the coordinator when D4 is safe
-- [ ] D3 follow-up PR (Origin CA)
+- [x] Specialist reviews: security-auditor, cloudflare-specialist, env-validator, task-completion-validator (recorded in #3019)
+- [x] Staging: migrate staging, verify sign-in, credential decrypt, VM callback verification; then staging2 (#3019 staging evidence)
+- [x] Production plan reported to coordinator before merge (#3019 "Production plan")
+- [ ] D2 purge runbook (below) written once everything is migrated (moved to `tasks/backlog/2026-11-26-retire-origin-ca-key.md`)
+- [ ] Tell the coordinator when D4 is safe (moved to `tasks/backlog/2026-11-26-retire-origin-ca-key.md`; coordinator cancelled)
+- [ ] D3 follow-up PR (Origin CA): part 1 shipped in #3022; part 2 tracked in `tasks/backlog/2026-11-26-retire-origin-ca-key.md`
 
 ## D2: manual Pulumi history purge runbook (for Raphaël; fill in after migration)
 
