@@ -67,7 +67,7 @@ function OptionList({
           >
             <span
               aria-hidden="true"
-              className={`grid h-[18px] w-[18px] shrink-0 place-items-center ${single ? 'rounded-full' : 'rounded-[5px]'} ${on ? 'bg-accent text-fg-on-accent' : 'sam-well'}`}
+              className={`grid h-[18px] w-[18px] shrink-0 place-items-center ${single ? 'rounded-full' : 'rounded-[5px]'} ${on ? 'bg-accent text-fg-on-accent' : 'sam-well text-fg-muted shadow-[inset_0_0_0_1.5px_currentColor]'}`}
             >
               {on && <Check size={12} strokeWidth={3} />}
             </span>
