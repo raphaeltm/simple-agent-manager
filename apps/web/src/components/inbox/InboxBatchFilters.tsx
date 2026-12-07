@@ -1,6 +1,6 @@
-import { SearchField, useClickOutside, useEscapeKey } from '@simple-agent-manager/ui';
+import { Popover, type PopoverAnchorPoint, SearchField } from '@simple-agent-manager/ui';
 import { Check, ChevronDown, Layers, SlidersHorizontal, X } from 'lucide-react';
-import { type ReactNode, useCallback, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import {
   activeFilterCount,
@@ -40,25 +40,27 @@ export function toggleInSet<T>(set: ReadonlySet<T>, value: T): Set<T> {
 }
 
 function OptionList({
+  label,
   options,
   isOn,
   onToggle,
   single,
 }: {
+  label: string;
   options: readonly FilterOption[];
   isOn: (id: string) => boolean;
   onToggle: (id: string) => void;
   single?: boolean;
 }) {
   return (
-    <>
+    <div role={single ? 'radiogroup' : 'group'} aria-label={label} className="flex flex-col">
       {options.map((option) => {
         const on = isOn(option.id);
         return (
           <button
             key={option.id}
             type="button"
-            role={single ? 'menuitemradio' : 'menuitemcheckbox'}
+            role={single ? 'radio' : 'checkbox'}
             aria-checked={on}
             onClick={() => onToggle(option.id)}
             className="flex min-h-11 w-full shrink-0 cursor-pointer items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-2.5 text-left text-sm text-fg-primary hover:bg-[var(--sam-glass-v2-raised)] focus-visible:outline-2 focus-visible:outline-focus-ring sm:min-h-9"
@@ -76,10 +78,16 @@ function OptionList({
           </button>
         );
       })}
-    </>
+    </div>
   );
 }
 
+/**
+ * A filter chip that opens its options in a popover. Portaled with a solid fill (`Popover`), so a
+ * pane's blur or scroll can neither show through it nor clip it. A disclosure, not an ARIA menu:
+ * the options are ordinary checkboxes and radios reached with Tab. Opening focuses the first
+ * option; Escape or an outside click closes it, and focus returns to the chip.
+ */
 function FacetMenu({
   label,
   activeLabel,
@@ -92,33 +100,63 @@ function FacetMenu({
   icon?: ReactNode;
   children: (close: () => void) => ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const close = useCallback(() => setOpen(false), []);
-  useClickOutside(ref, close, open);
-  useEscapeKey(close, open);
+  const [anchor, setAnchor] = useState<PopoverAnchorPoint | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  const open = anchor !== null;
+  const close = useCallback(() => {
+    setAnchor(null);
+    triggerRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    panelRef.current?.querySelector<HTMLElement>('button')?.focus();
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (panelRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+      setAnchor(null);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [open]);
+
   return (
-    <div ref={ref} className="relative shrink-0">
+    <div className="shrink-0">
       <button
+        ref={triggerRef}
         type="button"
         aria-expanded={open}
-        aria-haspopup="menu"
-        onClick={() => setOpen((value) => !value)}
+        aria-controls={open ? panelId : undefined}
+        onClick={() => {
+          if (open) return setAnchor(null);
+          const rect = triggerRef.current?.getBoundingClientRect();
+          if (rect) setAnchor({ x: rect.left, y: rect.bottom + 4 });
+        }}
         className={`${PILL} ${activeLabel ? 'sam-raised font-medium text-fg-primary' : 'sam-well text-fg-muted hover:text-fg-primary'}`}
       >
         {icon}
         <span className="max-w-[160px] truncate">{activeLabel ?? label}</span>
         <ChevronDown size={14} aria-hidden="true" />
       </button>
-      {open && (
+      <Popover
+        open={open}
+        anchorPoint={anchor}
+        onOpenChange={(next) => (next ? undefined : close())}
+        side="bottom"
+        align="start"
+        aria-label={label}
+        className="w-64 rounded-[14px]"
+      >
         <div
-          role="menu"
-          aria-label={label}
-          className="sam-glass sam-glass-rim sam-glass-live absolute top-full left-0 z-50 mt-1 flex max-h-[360px] w-64 flex-col overflow-y-auto rounded-[14px] p-1"
+          id={panelId}
+          ref={panelRef}
+          className="flex max-h-[360px] flex-col overflow-y-auto p-1"
         >
           {children(close)}
         </div>
-      )}
+      </Popover>
     </div>
   );
 }
@@ -179,7 +217,14 @@ export function InboxBatchFilters({
           <button
             type="button"
             onClick={onOpenSheet}
-            aria-label={count ? `Filters, ${count} on` : 'Filters'}
+            aria-haspopup="dialog"
+            aria-label={[
+              'Filters',
+              count ? `${count} on` : null,
+              groupBy !== 'none' ? `grouped by ${groupLabel?.toLowerCase()}` : null,
+            ]
+              .filter(Boolean)
+              .join(', ')}
             className={`${PILL} ${count || groupBy !== 'none' ? 'sam-raised font-medium text-fg-primary' : 'sam-well text-fg-muted'}`}
           >
             <SlidersHorizontal size={15} aria-hidden="true" />
@@ -198,6 +243,7 @@ export function InboxBatchFilters({
             >
               {() => (
                 <OptionList
+                  label="Project"
                   options={facets.projects}
                   isOn={(id) => filters.projects.has(id)}
                   onToggle={(id) =>
@@ -210,6 +256,7 @@ export function InboxBatchFilters({
           <FacetMenu label="Type" activeLabel={summary(facets.types, filters.types, 'types')}>
             {() => (
               <OptionList
+                label="Type"
                 options={facets.types}
                 isOn={(id) => filters.types.has(id as TypeGroupId)}
                 onToggle={(id) =>
@@ -221,6 +268,7 @@ export function InboxBatchFilters({
           <FacetMenu label="Agent" activeLabel={summary(facets.states, filters.states, 'states')}>
             {() => (
               <OptionList
+                label="Agent"
                 options={facets.states}
                 isOn={(id) => filters.states.has(id as StateId)}
                 onToggle={(id) =>
@@ -232,6 +280,7 @@ export function InboxBatchFilters({
           <FacetMenu label="Age" activeLabel={filters.age === 'any' ? null : (age?.label ?? null)}>
             {(close) => (
               <OptionList
+                label="Age"
                 single
                 options={AGE_FILTER_OPTIONS}
                 isOn={(id) => filters.age === id}
@@ -250,6 +299,7 @@ export function InboxBatchFilters({
           >
             {(close) => (
               <OptionList
+                label="Group"
                 single
                 options={GROUP_FILTER_OPTIONS}
                 isOn={(id) => groupBy === id}
@@ -319,7 +369,7 @@ function ActiveFilterPills({
           type="button"
           onClick={pill.remove}
           aria-label={`Remove filter: ${pill.label}`}
-          className="flex min-h-9 max-w-full cursor-pointer items-center gap-1 rounded-full border-0 bg-accent-tint px-2.5 text-xs font-medium text-accent"
+          className="flex min-h-11 max-w-full cursor-pointer items-center gap-1 rounded-full border-0 bg-accent-tint px-3 text-xs font-medium text-accent"
         >
           <span className="min-w-0 truncate">{pill.label}</span>
           <X size={12} aria-hidden="true" className="shrink-0" />
@@ -328,7 +378,7 @@ function ActiveFilterPills({
       <button
         type="button"
         onClick={() => setFilters({ ...EMPTY_BATCH_FILTERS, query: filters.query })}
-        className="min-h-9 cursor-pointer border-0 bg-transparent px-2 text-xs text-fg-muted"
+        className="min-h-11 cursor-pointer border-0 bg-transparent px-2 text-xs text-fg-muted"
       >
         Clear all
       </button>

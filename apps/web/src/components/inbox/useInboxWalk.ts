@@ -4,6 +4,7 @@ import { useLocation, useSearchParams } from 'react-router';
 
 import { INBOX_FROM_PARAM } from '../../lib/project-routes';
 import { isStaleInboxError } from './inbox-actions';
+import { inboxEnvInt } from './inbox-env';
 import { type InboxView, nextAfter, parseInboxView, walkOrder } from './inbox-model';
 import type { InboxReceipt } from './InboxItemView';
 import { useInboxItem, useInboxList, useInvalidateInbox, usePendingArchive } from './useInbox';
@@ -16,11 +17,6 @@ const INBOX_RECEIPT_MS =
     ? configuredReceiptMs
     : DEFAULT_INBOX_RECEIPT_MS;
 
-function envCount(value: string | undefined, fallback: number): number {
-  const parsed = Number.parseInt(value ?? '', 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
-
 /**
  * The Inbox page reads the whole list, so filters, their counts and "select all" cover every
  * item rather than one page: pages of `INBOX_LIST_PAGE_SIZE` (the server caps it with
@@ -28,8 +24,8 @@ function envCount(value: string | undefined, fallback: number): number {
  * the list was cut and offers Load more. Override with VITE_INBOX_LIST_PAGE_SIZE and
  * VITE_INBOX_LIST_MAX_ITEMS.
  */
-export const INBOX_LIST_PAGE_SIZE = envCount(import.meta.env.VITE_INBOX_LIST_PAGE_SIZE, 100);
-export const INBOX_LIST_MAX_ITEMS = envCount(import.meta.env.VITE_INBOX_LIST_MAX_ITEMS, 500);
+export const INBOX_LIST_PAGE_SIZE = inboxEnvInt(import.meta.env.VITE_INBOX_LIST_PAGE_SIZE, 100);
+export const INBOX_LIST_MAX_ITEMS = inboxEnvInt(import.meta.env.VITE_INBOX_LIST_MAX_ITEMS, 500);
 
 /**
  * The inbox walk: which view and item are open (both in the URL, so phone Back returns to the
@@ -71,11 +67,22 @@ export function useInboxWalk({
   // has; a failed page stops the loop (Load more retries it), so this cannot spin.
   const capped = list.items.length >= INBOX_LIST_MAX_ITEMS;
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
+  // `loadedCount` is a dependency on purpose: a page can arrive without a render that shows
+  // `isFetchingNextPage` true, and then no other dependency changes and the loop would stall.
+  const loadedCount = list.items.length;
   useEffect(() => {
     if (view === 'updates' || !hasNextPage || isFetchingNextPage || isFetchNextPageError || capped)
       return;
     void fetchNextPage();
-  }, [view, hasNextPage, isFetchingNextPage, isFetchNextPageError, capped, fetchNextPage]);
+  }, [
+    view,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    capped,
+    fetchNextPage,
+    loadedCount,
+  ]);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   // `hidden` holds what this session answered or archived until the server list catches up. The
   // Archived view lists exactly those archives, so it must not filter them out.
@@ -251,20 +258,29 @@ export function useInboxWalk({
     if (closed) onStale(selectedRef);
   }, [detail.data, detail.error, onStale, selectedRef, view]);
 
+  /** Archives that failed since the last batch settled, for one combined error receipt. */
+  const failuresRef = useRef(0);
   const {
     pending: pendingArchive,
     schedule: scheduleArchive,
     undo: undoPendingArchive,
   } = usePendingArchive({
-    onSent: invalidate,
+    // Once per batch, when every request has finished: the server list then catches up with
+    // what this session hid, and a stale (409/404) item simply is not listed any more.
+    onSettled: () => {
+      failuresRef.current = 0;
+      invalidate();
+    },
     onFailed: (item, error) => {
-      if (isStaleInboxError(error)) {
-        invalidate();
-        return;
-      }
+      if (isStaleInboxError(error)) return;
       unhide(item.ref);
+      failuresRef.current += 1;
+      const reason = error instanceof Error ? error.message : 'request failed';
+      // One error receipt for the batch, counting the items that came back.
       showReceipt(
-        `Could not archive “${item.title}”: ${error instanceof Error ? error.message : 'request failed'}`,
+        failuresRef.current === 1
+          ? `Could not archive “${item.title}”: ${reason}`
+          : `Could not archive ${failuresRef.current} items; they are back in the list: ${reason}`,
         'error'
       );
     },

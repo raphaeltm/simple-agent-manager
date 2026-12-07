@@ -134,12 +134,11 @@ export function InboxListPane({
       <div
         className={`relative flex min-h-0 flex-1 flex-col overflow-y-auto ${isMobile && selecting ? 'pb-24' : ''}`}
       >
-        {!selecting && (
-          <InboxCleanupStrip
-            suggestions={suggestions}
-            onPick={(suggestion) => batch.selectOnly(suggestion.items)}
-          />
-        )}
+        {/* Stays while selecting: removing it would pull the rows up under the thumb. */}
+        <InboxCleanupStrip
+          suggestions={suggestions}
+          onPick={(suggestion) => batch.selectOnly(suggestion.items)}
+        />
         {empty ? (
           filtering ? (
             <div className="flex flex-col items-center gap-2 px-6 py-14 text-center" role="status">

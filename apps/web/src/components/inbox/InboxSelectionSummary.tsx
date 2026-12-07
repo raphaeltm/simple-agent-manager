@@ -82,9 +82,12 @@ export function InboxSelectionSummary({
   setIncludeLive,
   onArchive,
   onClear,
+  hint,
 }: {
   selected: readonly InboxItem[];
   showProject: boolean;
+  /** Why a row click now selects instead of opening (desktop). */
+  hint?: string;
   includeLive: boolean;
   setIncludeLive: (value: boolean) => void;
   onArchive: (plan: BulkArchivePlan) => void;
@@ -105,6 +108,7 @@ export function InboxSelectionSummary({
         </button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4">
+        {hint && <p className="m-0 text-xs text-fg-muted">{hint}</p>}
         {showProject && (
           <Breakdown
             title="By project"
@@ -217,7 +221,9 @@ export function InboxSelectionBar({
         onClick={onReview}
         className="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col items-start justify-center border-0 bg-transparent text-left"
       >
-        <span className="text-sm font-semibold text-fg-primary">{count} selected</span>
+        <span className="text-sm font-semibold text-fg-primary" aria-live="polite">
+          {count} selected
+        </span>
         <span className="text-xs text-accent">See what&apos;s in it</span>
       </button>
       <Button variant="primary" disabled={plan.send.length === 0} onClick={onArchive}>

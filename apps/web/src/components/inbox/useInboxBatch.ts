@@ -1,5 +1,5 @@
 import type { InboxItem } from '@simple-agent-manager/shared';
-import { type MouseEvent, useCallback, useMemo, useState } from 'react';
+import { type MouseEvent, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
 
 import {
   type BatchFilters,
@@ -22,22 +22,25 @@ export function useInboxBatch(now: number) {
   const [groupBy, setGroupBy] = useState<GroupBy>('none');
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [selectMode, setSelectMode] = useState(false);
-  const [anchor, setAnchor] = useState<string | null>(null);
+  /** The last row toggled: where a Shift range starts. A ref keeps `toggle` stable. */
+  const anchorRef = useRef<string | null>(null);
   const [includeLive, setIncludeLive] = useState(false);
 
+  // Typing in the search box re-filters a deferred copy, so each keystroke stays responsive
+  // while the list (up to `INBOX_LIST_MAX_ITEMS` rows) catches up.
+  const query = useDeferredValue(filters.query);
   // Stable for a given filter set and minute, so the walk's order is not rebuilt every render.
-  const matches = useMemo(
-    () =>
-      isFiltering(filters)
-        ? (item: InboxItem) => matchesBatchFilters(item, filters, now)
-        : undefined,
-    [filters, now]
-  );
+  const matches = useMemo(() => {
+    const applied = { ...filters, query };
+    return isFiltering(applied)
+      ? (item: InboxItem) => matchesBatchFilters(item, applied, now)
+      : undefined;
+  }, [filters, query, now]);
 
   const clearSelection = useCallback(() => {
     setSelected(new Set());
     setSelectMode(false);
-    setAnchor(null);
+    anchorRef.current = null;
     setIncludeLive(false);
   }, []);
 
@@ -49,6 +52,8 @@ export function useInboxBatch(now: number) {
     (members: readonly InboxItem[], event: MouseEvent | null, order: readonly InboxItem[]) => {
       const first = members[0];
       if (!first) return;
+      // Read before the update: React runs the updater later, after the anchor below moves.
+      const anchor = anchorRef.current;
       setSelected((current) => {
         const next = new Set(current);
         const from = anchor ? order.findIndex((item) => item.ref === anchor) : -1;
@@ -66,9 +71,9 @@ export function useInboxBatch(now: number) {
         }
         return next;
       });
-      setAnchor(first.ref);
+      anchorRef.current = first.ref;
     },
-    [anchor]
+    []
   );
 
   /** A group's select-all: add or remove all of `items`. */
@@ -88,7 +93,7 @@ export function useInboxBatch(now: number) {
 
   const selectOnly = useCallback((items: readonly InboxItem[]) => {
     setSelected(new Set(items.map((item) => item.ref)));
-    setAnchor(null);
+    anchorRef.current = null;
   }, []);
 
   return {

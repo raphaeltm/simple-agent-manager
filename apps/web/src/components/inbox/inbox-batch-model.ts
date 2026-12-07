@@ -1,5 +1,7 @@
 import type { InboxItem, InboxItemKind } from '@simple-agent-manager/shared';
 
+import { inboxEnvInt } from './inbox-env';
+
 /**
  * Batch triage over the loaded inbox list (task 2026-12-07-inbox-batch-triage): filters with
  * counts, grouping, what a bulk archive does to each selected item, and one-tap cleanups. Pure, so
@@ -8,25 +10,20 @@ import type { InboxItem, InboxItemKind } from '@simple-agent-manager/shared';
 
 const DAY_MS = 24 * 60 * 60_000;
 
-function envDays(value: string | undefined, fallback: number): number {
-  const parsed = Number.parseFloat(value ?? '');
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
-
 /** Quick cleanup thresholds. Override with VITE_INBOX_CLEANUP_PROBLEM_DAYS / _OLD_DAYS. */
 const DEFAULT_CLEANUP_PROBLEM_DAYS = 3;
 const DEFAULT_CLEANUP_OLD_DAYS = 7;
 /** A cleanup is offered only when it would take at least this many items. */
 const DEFAULT_CLEANUP_MIN_ITEMS = 3;
-export const INBOX_CLEANUP_PROBLEM_DAYS = envDays(
+export const INBOX_CLEANUP_PROBLEM_DAYS = inboxEnvInt(
   import.meta.env.VITE_INBOX_CLEANUP_PROBLEM_DAYS,
   DEFAULT_CLEANUP_PROBLEM_DAYS
 );
-export const INBOX_CLEANUP_OLD_DAYS = envDays(
+export const INBOX_CLEANUP_OLD_DAYS = inboxEnvInt(
   import.meta.env.VITE_INBOX_CLEANUP_OLD_DAYS,
   DEFAULT_CLEANUP_OLD_DAYS
 );
-export const INBOX_CLEANUP_MIN_ITEMS = envDays(
+export const INBOX_CLEANUP_MIN_ITEMS = inboxEnvInt(
   import.meta.env.VITE_INBOX_CLEANUP_MIN_ITEMS,
   DEFAULT_CLEANUP_MIN_ITEMS
 );
@@ -293,7 +290,7 @@ export function buildCleanupSuggestions(
     return Number.isFinite(created) && now - created >= days * DAY_MS;
   };
   const archivable = (item: InboxItem) => item.canAct && !isLiveRequest(item);
-  const plural = (days: number) => (days === 1 ? 'a day' : `${days} days`);
+  const span = (days: number) => (days === 1 ? 'a day' : days === 7 ? 'a week' : `${days} days`);
   const candidates: CleanupSuggestion[] = [
     {
       id: 'finished-results',
@@ -305,7 +302,7 @@ export function buildCleanupSuggestions(
     },
     {
       id: 'stale-problems',
-      label: `Problems older than ${plural(INBOX_CLEANUP_PROBLEM_DAYS)}`,
+      label: `Problems older than ${span(INBOX_CLEANUP_PROBLEM_DAYS)}`,
       detail: 'Retry from the chat if one still matters',
       items: items.filter(
         (item) =>
@@ -314,7 +311,7 @@ export function buildCleanupSuggestions(
     },
     {
       id: 'old-items',
-      label: `Anything older than ${INBOX_CLEANUP_OLD_DAYS === 7 ? 'a week' : plural(INBOX_CLEANUP_OLD_DAYS)}`,
+      label: `Anything older than ${span(INBOX_CLEANUP_OLD_DAYS)}`,
       detail: 'No agent is paused on these',
       items: items.filter(
         (item) =>

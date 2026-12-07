@@ -21,7 +21,10 @@ vi.mock('../../../src/components/AuthProvider', async (importOriginal) => ({
 const { InboxPage } = await import('../../../src/pages/inbox/InboxPage');
 const { INBOX_ARCHIVE_UNDO_MS, INBOX_ARCHIVE_CONCURRENCY } =
   await import('../../../src/components/inbox/usePendingArchive');
-const { INBOX_LIST_PAGE_SIZE } = await import('../../../src/components/inbox/useInboxWalk');
+const { INBOX_LIST_PAGE_SIZE, INBOX_LIST_MAX_ITEMS } =
+  await import('../../../src/components/inbox/useInboxWalk');
+const { INBOX_ARCHIVE_KEEPALIVE_MAX } =
+  await import('../../../src/components/inbox/usePendingArchive');
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -66,6 +69,8 @@ interface Server {
   calls: Call[];
   /** Page size the fake server uses when the client sends no limit. */
   pageSize: number;
+  /** Archive responses to fail, by ref: the HTTP status to return. */
+  failArchive?: Record<string, number>;
   /** Hold archive responses until released (concurrency checks). */
   gate?: Promise<void>;
   inFlight: number;
@@ -112,6 +117,13 @@ function installFetch(server: Server) {
         server.maxInFlight = Math.max(server.maxInFlight, server.inFlight);
         if (server.gate) await server.gate;
         server.inFlight -= 1;
+        const failure = server.failArchive?.[archive[1]!];
+        if (failure)
+          return json(failure, {
+            error: failure === 409 ? 'CONFLICT' : 'INTERNAL',
+            message:
+              failure === 409 ? 'This inbox item was already answered or closed' : 'Archive failed',
+          });
         closed.add(archive[1]!);
         return json(200, { ref: archive[1], outcome: 'archived', agentNotified: false });
       }
@@ -195,7 +207,7 @@ async function waitUndoWindow() {
 
 function openMenu(name: string) {
   fireEvent.click(within(list()).getByRole('button', { name: new RegExp(`^${name}$`) }));
-  return screen.getByRole('menu', { name });
+  return screen.getByRole('dialog', { name });
 }
 
 let server: Server;
@@ -273,7 +285,7 @@ describe('Inbox batch — the whole list, filtered', () => {
       String(INBOX_LIST_PAGE_SIZE),
     ]);
     // The only Beta item lives on the second page.
-    fireEvent.click(within(openMenu('Project')).getByRole('menuitemcheckbox', { name: /Beta/ }));
+    fireEvent.click(within(openMenu('Project')).getByRole('checkbox', { name: /Beta/ }));
     await within(list()).findByText(`1 of ${INBOX_LIST_PAGE_SIZE + 5} match`);
     expect(rowTitles()).toEqual([`ask:${INBOX_LIST_PAGE_SIZE + 3}`]);
   });
@@ -283,7 +295,7 @@ describe('Inbox batch — the whole list, filtered', () => {
     installFetch(server);
     renderInbox();
     await within(list()).findByText('7 items');
-    fireEvent.click(within(openMenu('Type')).getByRole('menuitemcheckbox', { name: /Results/ }));
+    fireEvent.click(within(openMenu('Type')).getByRole('checkbox', { name: /Results/ }));
     await waitFor(() => expect(rowTitles()).toEqual(['ask:r1', 'ask:r2']));
     // The default open item is the first one listed, not the first one in the inbox.
     await within(screen.getByRole('region', { name: 'Inbox item' })).findByRole('heading', {
@@ -291,13 +303,11 @@ describe('Inbox batch — the whole list, filtered', () => {
     });
     fireEvent.click(within(list()).getByRole('button', { name: 'Clear filters' }));
     fireEvent.click(
-      within(openMenu('Agent')).getByRole('menuitemcheckbox', { name: /Agent paused on it/ })
+      within(openMenu('Agent')).getByRole('checkbox', { name: /Agent paused on it/ })
     );
     await waitFor(() => expect(rowTitles()).toEqual(['ask:q1', 'secret:s1']));
     fireEvent.click(within(list()).getByRole('button', { name: 'Clear filters' }));
-    fireEvent.click(
-      within(openMenu('Age')).getByRole('menuitemradio', { name: 'Older than 3 days' })
-    );
+    fireEvent.click(within(openMenu('Age')).getByRole('radio', { name: 'Older than 3 days' }));
     await waitFor(() => expect(rowTitles()).toEqual(['ask:e1']));
     fireEvent.click(within(list()).getByRole('button', { name: 'Clear filters' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Search the inbox' }), {
@@ -405,7 +415,7 @@ describe('Inbox batch — archive many', () => {
     installFetch(server);
     renderInbox();
     await within(list()).findByText('7 items');
-    fireEvent.click(within(openMenu('Group')).getByRole('menuitemradio', { name: 'Project' }));
+    fireEvent.click(within(openMenu('Group')).getByRole('radio', { name: 'Project' }));
     fireEvent.click(await within(list()).findByRole('button', { name: 'Archive all 2 in Beta' }));
     await waitUndoWindow();
     await waitFor(() => expect(archivedRefs(server)).toHaveLength(2));
@@ -464,6 +474,83 @@ describe('Inbox batch — archive many', () => {
     const sent = server.calls.filter((call) => call.path.endsWith('/archive'));
     expect(sent.every((call) => call.keepalive)).toBe(true);
   });
+});
+
+describe('Inbox batch — limits and failures', () => {
+  it(`stops reading at ${INBOX_LIST_MAX_ITEMS} items and says so, with Load more`, async () => {
+    server.items = Array.from({ length: INBOX_LIST_MAX_ITEMS + 30 }, (_, i) =>
+      item({ ref: `ask:${i}` })
+    );
+    installFetch(server);
+    renderInbox();
+    // Five pages of 100 and 500 rows: give the jsdom render room.
+    await within(list()).findByText(
+      `${INBOX_LIST_MAX_ITEMS} items · first ${INBOX_LIST_MAX_ITEMS} loaded`,
+      {},
+      { timeout: 15_000 }
+    );
+    // Select all covers what was loaded, and the count says that is not everything.
+    expect(
+      within(list()).getByRole('button', { name: `Select all ${INBOX_LIST_MAX_ITEMS}` })
+    ).toBeInTheDocument();
+    fireEvent.click(within(list()).getByRole('button', { name: 'Load more' }));
+    await within(list()).findByText(`${INBOX_LIST_MAX_ITEMS + 30} items`, {}, { timeout: 15_000 });
+    expect(within(list()).queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('a failed archive comes back with one error; a stale one stays gone; the rest are archived', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    server.items = ['a', 'b', 'c', 'd'].map((id) => item({ ref: `ask:${id}` }));
+    server.failArchive = { 'ask:b': 500, 'ask:c': 409 };
+    installFetch(server);
+    renderInbox();
+    await within(list()).findByText('4 items');
+    fireEvent.click(within(list()).getByRole('button', { name: 'Select all 4' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Archive 4' }));
+    await waitUndoWindow();
+    await waitFor(() => expect(archivedRefs(server)).toHaveLength(4));
+    // The 500 is back in the list with its error; the 409 (closed elsewhere) is not.
+    await waitFor(() => expect(rowTitles()).toEqual(['ask:b']));
+    expect(screen.getByTestId('inbox-receipt')).toHaveTextContent(
+      'Could not archive “Title ask:b”: Archive failed'
+    );
+  });
+
+  it('refreshes the inbox once per batch, not once per item', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    server.items = Array.from({ length: 12 }, (_, i) => item({ ref: `ask:${i}` }));
+    installFetch(server);
+    renderInbox();
+    await within(list()).findByText('12 items');
+    const listReads = () => server.calls.filter((call) => /\/inbox$/.test(call.path)).length;
+    const before = listReads();
+    fireEvent.click(within(list()).getByRole('button', { name: 'Select all 12' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Archive 12' }));
+    await waitUndoWindow();
+    await waitFor(() => expect(archivedRefs(server)).toHaveLength(12));
+    await waitFor(() => expect(listReads()).toBe(before + 1));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(listReads()).toBe(before + 1);
+  });
+
+  it(`a closing page sends the first ${INBOX_ARCHIVE_KEEPALIVE_MAX} with keepalive and starts the rest normally`, async () => {
+    const total = INBOX_ARCHIVE_KEEPALIVE_MAX + 20;
+    server.items = Array.from({ length: total }, (_, i) => item({ ref: `ask:${i}` }));
+    installFetch(server);
+    renderInbox();
+    await within(list()).findByText(`${total} items`, {}, { timeout: 15_000 });
+    fireEvent.click(within(list()).getByRole('button', { name: `Select all ${total}` }));
+    fireEvent.click(await screen.findByRole('button', { name: `Archive ${total}` }));
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    await waitFor(() => expect(archivedRefs(server)).toHaveLength(total));
+    const sent = server.calls.filter((call) => call.path.endsWith('/archive'));
+    expect(sent.filter((call) => call.keepalive)).toHaveLength(INBOX_ARCHIVE_KEEPALIVE_MAX);
+    expect(new Set(archivedRefs(server)).size).toBe(total);
+  }, 30_000);
 });
 
 describe('Inbox batch — phone', () => {

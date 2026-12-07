@@ -125,7 +125,12 @@ export function InboxCheckMark({ state }: { state: InboxCheckState }) {
   return (
     <span
       aria-hidden="true"
-      className={`grid h-5 w-5 shrink-0 place-items-center rounded-[6px] ${state === 'off' ? 'sam-well' : 'bg-accent text-fg-on-accent'}`}
+      className={`grid h-5 w-5 shrink-0 place-items-center rounded-[6px] ${
+        state === 'off'
+          ? // An empty box needs a visible edge (3:1): the muted text colour draws it.
+            'sam-well text-fg-muted shadow-[inset_0_0_0_1.5px_currentColor]'
+          : 'bg-accent text-fg-on-accent'
+      }`}
     >
       {state === 'on' && <Check size={13} strokeWidth={3} />}
       {state === 'some' && <Minus size={13} strokeWidth={3} />}
@@ -133,14 +138,17 @@ export function InboxCheckMark({ state }: { state: InboxCheckState }) {
   );
 }
 
-/** Batch selection on a row (the Inbox page only). */
+/**
+ * Batch selection on a row (the Inbox page only). Primitives plus one stable callback, so the
+ * row's `memo` holds while the list re-renders.
+ */
 export interface InboxRowSelection {
   /** For a stack: every member, some, or none. */
-  state: InboxCheckState;
+  selectionState: InboxCheckState;
   /** Selection mode: a tap on the row toggles it instead of opening it. */
   selecting: boolean;
-  /** `event.shiftKey` asks for a range. */
-  onToggle: (event: MouseEvent) => void;
+  /** Toggle these items; `event.shiftKey` asks for a range. */
+  onToggleSelect: (members: readonly InboxItem[], event: MouseEvent) => void;
 }
 
 /**
@@ -154,7 +162,9 @@ export const InboxRow = memo(function InboxRow({
   showProject,
   now,
   onOpen,
-  selection,
+  selectionState,
+  selecting = false,
+  onToggleSelect,
   children,
 }: {
   row: InboxRowModel;
@@ -164,9 +174,11 @@ export const InboxRow = memo(function InboxRow({
   onOpen: (item: InboxItem) => void;
   /**
    * With selection the kind icon becomes a checkbox you can tap (always shown once selecting or
-   * selected, on hover otherwise), so selection is one tap away on a phone.
+   * selected, on hover or keyboard focus otherwise), so selection is one tap away on a phone.
    */
-  selection?: InboxRowSelection;
+  selectionState?: InboxRowSelection['selectionState'];
+  selecting?: boolean;
+  onToggleSelect?: InboxRowSelection['onToggleSelect'];
   /** Extra content under the row (the quick view's one-tap answers). */
   children?: ReactNode;
 }) {
@@ -174,10 +186,12 @@ export const InboxRow = memo(function InboxRow({
   if (!first) return null;
   const stack = row.type === 'stack' ? row.items : null;
   const selected =
-    !selection?.selecting &&
+    !selecting &&
     (stack ? stack.some((item) => item.ref === selectedRef) : first.ref === selectedRef);
-  const checked = selection && selection.state !== 'off';
-  const showCheck = selection && (selection.selecting || checked);
+  const selectable = selectionState !== undefined && onToggleSelect !== undefined;
+  const members = stack ?? [first];
+  const checked = selectable && selectionState !== 'off';
+  const showCheck = selectable && (selecting || checked);
   return (
     <li className={`relative list-none ${stack ? 'pb-1.5' : ''}`} data-testid="inbox-row">
       {/* The cards behind the first one. The front card is translucent, so each back card is
@@ -199,37 +213,47 @@ export const InboxRow = memo(function InboxRow({
         className={`group/row relative rounded-xl ${checked ? 'bg-accent-tint' : selected ? 'sam-raised' : stack ? 'bg-[var(--sam-glass-v2-fill-quiet)]' : ''}`}
       >
         <div className="flex items-start">
-          {selection && (
+          {selectable && (
             <button
               type="button"
               role="checkbox"
-              aria-checked={selection.state === 'some' ? 'mixed' : selection.state === 'on'}
+              aria-checked={selectionState === 'some' ? 'mixed' : selectionState === 'on'}
               aria-label={
                 stack
                   ? `Select ${stack.length} from ${first.topic ?? 'one chat'}`
                   : `Select: ${first.title}`
               }
-              onClick={selection.onToggle}
+              onClick={(event) => onToggleSelect(members, event)}
               className="grid min-h-11 w-12 shrink-0 cursor-pointer place-items-center self-stretch rounded-l-xl border-0 bg-transparent pl-1 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring"
             >
-              <span className={showCheck ? 'hidden' : 'contents group-hover/row:hidden'}>
+              <span
+                className={
+                  showCheck
+                    ? 'hidden'
+                    : 'contents group-focus-within/row:hidden group-hover/row:hidden'
+                }
+              >
                 <InboxKindIcon item={first} now={now} />
               </span>
               <span
-                className={`h-8 w-8 place-items-center ${showCheck ? 'grid' : 'hidden group-hover/row:grid'}`}
+                className={`h-8 w-8 place-items-center ${showCheck ? 'grid' : 'hidden group-focus-within/row:grid group-hover/row:grid'}`}
               >
-                <InboxCheckMark state={selection.state} />
+                <InboxCheckMark state={selectionState} />
               </span>
             </button>
           )}
           <button
             type="button"
-            onClick={(event) => (selection?.selecting ? selection.onToggle(event) : onOpen(first))}
+            onClick={(event) =>
+              selecting && onToggleSelect ? onToggleSelect(members, event) : onOpen(first)
+            }
+            // While selecting, the row toggles like its checkbox, so say so.
+            aria-pressed={selecting && selectable ? checked : undefined}
             aria-current={selected ? 'true' : undefined}
             data-inbox-refs={(stack ?? [first]).map((member) => member.ref).join(' ')}
-            className={`flex w-full min-w-0 cursor-pointer items-start gap-3 border-0 bg-transparent py-2.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring ${selection ? 'rounded-r-xl pr-3 pl-1' : 'rounded-xl px-3'}`}
+            className={`flex w-full min-w-0 cursor-pointer items-start gap-3 border-0 bg-transparent py-2.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring ${selectable ? 'rounded-r-xl pr-3 pl-1' : 'rounded-xl px-3'}`}
           >
-            {!selection && <InboxKindIcon item={first} now={now} />}
+            {!selectable && <InboxKindIcon item={first} now={now} />}
             <span className="min-w-0 flex-1">
               <span className="line-clamp-3 text-[15px] leading-snug font-medium break-words text-fg-primary [overflow-wrap:anywhere]">
                 <span className="sr-only">{KIND_META[first.kind].label}: </span>

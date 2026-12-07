@@ -1,6 +1,6 @@
 import type { InboxItem } from '@simple-agent-manager/shared';
 import { ChevronDown, Sparkles } from 'lucide-react';
-import { type MouseEvent, useMemo, useState } from 'react';
+import { type MouseEvent, useCallback, useMemo, useRef, useState } from 'react';
 
 import { type CleanupSuggestion, type GroupBy, groupInboxItems } from './inbox-batch-model';
 import { buildRows, type InboxRowModel } from './inbox-model';
@@ -80,7 +80,7 @@ function GroupHeader({
   onArchiveAll: () => void;
 }) {
   return (
-    <div className="sticky top-0 z-10 flex items-center gap-1 rounded-xl bg-[var(--sam-glass-v2-fill-quiet)] px-1 py-0.5">
+    <div className="sam-raised sticky top-0 z-10 flex items-center gap-1 rounded-xl px-1 py-0.5">
       {selectable && (
         <button
           type="button"
@@ -173,6 +173,15 @@ export function InboxBatchList({
     [groups, collapsed, order]
   );
 
+  // One stable toggle for every row, reading the shown order at click time, so rows stay memoized.
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+  const onToggleSelect = useCallback(
+    (members: readonly InboxItem[], event: MouseEvent) =>
+      onToggle(members, event, shownRef.current),
+    [onToggle]
+  );
+
   const renderRows = (rows: InboxRowModel[], projectOnRow: boolean) => (
     <ul className="m-0 flex flex-col gap-1 p-0" aria-label="Items">
       {rows.map((row) => {
@@ -185,15 +194,9 @@ export function InboxBatchList({
             showProject={projectOnRow}
             now={now}
             onOpen={onOpen}
-            selection={
-              selectable
-                ? {
-                    state: checkState(members, selected),
-                    selecting,
-                    onToggle: (event) => onToggle(members, event, shown),
-                  }
-                : undefined
-            }
+            selectionState={selectable ? checkState(members, selected) : undefined}
+            selecting={selecting}
+            onToggleSelect={selectable ? onToggleSelect : undefined}
           />
         );
       })}

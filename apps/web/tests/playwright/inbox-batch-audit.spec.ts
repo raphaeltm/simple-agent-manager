@@ -48,9 +48,7 @@ const listPane = (page: Page) => page.getByRole('region', { name: 'Inbox list' }
 test.describe('Inbox batch triage', () => {
   test('filters, cleanups and the list', async ({ page }) => {
     await openInbox(page);
-    await expect(
-      listPane(page).getByText(/^\d+ items$/)
-    ).toBeVisible();
+    await expect(listPane(page).getByText(/^\d+ items$/)).toBeVisible();
     await expect(page.getByRole('region', { name: 'Quick cleanups' })).toBeVisible();
     await assertNoOverflow(page);
     await screenshot(page, 'inbox-batch-default', { scopeToProject: true });
@@ -79,10 +77,10 @@ test.describe('Inbox batch triage', () => {
       await listPane(page)
         .getByRole('button', { name: /^Project$/ })
         .click();
-      const menu = page.getByRole('menu', { name: 'Project' });
+      const menu = page.getByRole('dialog', { name: 'Project' });
       await expect(menu).toBeVisible();
       await screenshot(page, 'inbox-batch-project-menu', { scopeToProject: true });
-      await menu.getByRole('menuitemcheckbox').first().click();
+      await menu.getByRole('checkbox').first().click();
       await page.keyboard.press('Escape');
     }
     await expect(listPane(page).getByText(/ of \d+ match/)).toBeVisible();
@@ -105,8 +103,8 @@ test.describe('Inbox batch triage', () => {
         .getByRole('button', { name: /^Group$/ })
         .click();
       await page
-        .getByRole('menu', { name: 'Group' })
-        .getByRole('menuitemradio', { name: 'Project' })
+        .getByRole('dialog', { name: 'Group' })
+        .getByRole('radio', { name: 'Project' })
         .click();
     }
     await expect(
@@ -182,8 +180,6 @@ test.describe('Inbox batch triage', () => {
     await assertNoOverflow(page);
     await screenshot(page, 'inbox-batch-no-match', { scopeToProject: true });
     await listPane(page).getByRole('button', { name: 'Clear filters' }).click();
-    await expect(
-      listPane(page).getByText(/^\d+ items$/)
-    ).toBeVisible();
+    await expect(listPane(page).getByText(/^\d+ items$/)).toBeVisible();
   });
 });

@@ -46,7 +46,7 @@ in the PR body.
       configurable concurrency (`VITE_INBOX_ARCHIVE_CONCURRENCY`, default 4), all at once with
       keepalive on pagehide/unmount; per-item failure handling
 - [x] `useInboxList` page size option for the Inbox page (100) + auto-load up to
-      `VITE_INBOX_BATCH_MAX_ITEMS` (default 500), with a disclosed cap
+      `VITE_INBOX_LIST_MAX_ITEMS` (default 500), with a disclosed cap
 - [x] `useInboxWalk`: accept a filter predicate for the walk order; `archiveMany(items)` with one
       receipt + Undo for the whole batch
 - [x] `InboxRow`: optional selection (icon becomes a checkbox; stack selects all members)
@@ -58,7 +58,7 @@ in the PR body.
 - [x] Quick cleanups strip (thresholds configurable)
 - [x] Remove prototype route and files
 - [x] Docs: `apps/www/src/content/docs/docs/guides/inbox.md` (filter, group, select, bulk archive)
-- [x] Tests: model unit tests; `usePendingArchive` batch; InboxPage vertical slice through real
+- [x] Tests: model unit tests; `usePendingArchive` batch (covered through the page: concurrency, settle-once, keepalive cap, unmount, Undo, failures); InboxPage vertical slice through real
       components with fetch mocked at the edge (filter → select → archive → exact archive calls,
       live requests excluded unless opted in, canAct=false skipped, Undo sends nothing, flush on
       unmount); Playwright audit at 375 and 1280

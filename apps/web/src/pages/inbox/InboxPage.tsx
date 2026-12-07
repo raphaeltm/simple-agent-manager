@@ -134,6 +134,11 @@ export function InboxPage({
       setIncludeLive={batch.setIncludeLive}
       onArchive={runArchive}
       onClear={clearSelection}
+      hint={
+        isMobile
+          ? undefined
+          : 'Click rows to add or remove them. Clear the selection to open an item again.'
+      }
     />
   );
   const counts = {
