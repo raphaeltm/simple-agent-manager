@@ -126,8 +126,8 @@ async function readNewestDeployment(
   const deployments = body?.result?.deployments;
   if (body?.success !== true || !Array.isArray(deployments))
     throw new Error('Unreadable Cloudflare API result');
-  // Newest first: the order wrangler and verifyEngineReadiness() (installer-engine-readiness.ts)
-  // rely on.
+  // Cloudflare: "The first deployment in the list is the latest deployment actively serving
+  // traffic." Readable with the Workers Scripts permission every deploy token already has.
   const newest = deployments[0] as
     { versions?: unknown; annotations?: Record<string, unknown> } | undefined;
   if (!newest || typeof newest !== 'object') throw new Error('Worker has no deployments');
