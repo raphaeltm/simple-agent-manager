@@ -36,6 +36,15 @@ Check the work-tracking surfaces against what actually shipped, so the queue sho
   3baa59a1c with Prettier 3.10.1: 2168 unformatted files, down from 2180 on 2026-11-07. The
   formatter field was stale (3.8.3, while main has used 3.10.1 since #3049).
 
+- Six Gitleaks reviewed-baseline groups expired on 2026-12-06 at 12:30Z, so Secret Scan, and through
+  it the required `Durable Object Workers` check, failed on every PR. With pinned Gitleaks
+  8.30.1, the current tree produced 48 findings, all already reviewed and none new.
+  - Every expired or soon-expiring digest that the tree still produces sits at the path and
+    content its review describes: env-var identifiers, PEM delimiters, documented placeholders and
+    synthetic test fixtures.
+  - Groups that expire before the next weekly run (2026-12-14) were handled in the same pass.
+  - Digests the tree no longer produces were dropped: 10, including three whole PR-history groups.
+
 ## Checklist
 
 - [x] Archive the orphaned active file with a reconciliation note, ticking only items with evidence
@@ -44,6 +53,8 @@ Check the work-tracking surfaces against what actually shipped, so the queue sho
 - [x] Repoint references to the moved active path
 - [x] Backlog delta audit (above): nothing to delete this week
 - [x] Status comment on each open PR older than 7 days
+- [x] Re-review the expired Gitleaks baseline groups (Secret Scan failed every branch from
+      2026-12-06 12:30Z) and the ones expiring before the next weekly run
 - [x] Refresh the expired Prettier debt baseline: measured count, current formatter, same 30-day
       review window (`reviewBy` 2027-01-06)
 - [x] SAM memory hygiene (knowledge, ideas, policies): see the task digest
