@@ -31,12 +31,12 @@ const steps = reusable.jobs.deploy?.steps ?? [];
 const boundary = steps.findIndex(
   (step) => step.name === 'Create Pulumi State Bucket (if not exists)'
 );
-function active(step: Step, shared: boolean, dry: boolean): boolean {
+function active(step: Step, shared: boolean, dry: boolean, environment = 'staging'): boolean {
   let expression = (step.if ?? 'true').replace(/^\$\{\{\s*|\s*\}\}$/g, '');
   expression = expression
     .replace(/inputs\.use_shared_engine/g, String(shared))
     .replace(/inputs\.dry_run/g, String(dry))
-    .replace(/inputs\.environment/g, "'staging'")
+    .replace(/inputs\.environment/g, `'${environment}'`)
     .replace(/steps\.first_deploy\.outputs\.is_first/g, "'true'")
     .replace(/steps\.first_deploy\.outputs\.needs_tail_sync/g, "'true'")
     .replace(/always\(\)/g, 'true');
@@ -120,6 +120,43 @@ describe('shared deployment workflow routing', () => {
     expect(wait?.env?.CONTAINER_ROLLOUT_POLL_INTERVAL_MS).toBe(
       '${{ vars.CONTAINER_ROLLOUT_POLL_INTERVAL_MS }}'
     );
+  });
+  it('ends production with the account-API check and every other environment with Health Check', () => {
+    const health = steps.find((step) => step.name === 'Health Check');
+    const verify = steps.find((step) => step.name === 'Verify production deployment');
+    expect(health).toBeDefined();
+    expect(verify).toBeDefined();
+    for (const environment of ['staging', 'staging2']) {
+      expect(active(health ?? {}, false, false, environment)).toBe(true);
+      expect(active(verify ?? {}, false, false, environment)).toBe(false);
+    }
+    expect(active(health ?? {}, false, false, 'production')).toBe(false);
+    expect(active(verify ?? {}, false, false, 'production')).toBe(true);
+    // Neither runs on a dry run or on the shared-engine path, which has its own readiness check.
+    for (const step of [health, verify]) {
+      expect(active(step ?? {}, false, true, 'production')).toBe(false);
+      expect(active(step ?? {}, true, false, 'production')).toBe(false);
+    }
+    // After the Worker is published and its containers have rolled out.
+    expect(steps.indexOf(verify ?? {})).toBeGreaterThan(
+      steps.findIndex((step) => step.name === 'Wait for container rollout completion')
+    );
+    expect(verify?.run).toBe('pnpm tsx scripts/deploy/verify-production-deploy.ts');
+    expect(verify?.env).toEqual({
+      CLOUDFLARE_API_TOKEN: '${{ secrets.CF_API_TOKEN }}',
+      CLOUDFLARE_ACCOUNT_ID: '${{ secrets.CF_ACCOUNT_ID }}',
+      API_WORKER_NAME: '${{ steps.deploy_resources.outputs.api_worker }}',
+      // The same value the deploy step labels the Worker version with.
+      DEPLOY_COMMIT_SHA: '${{ steps.deploy-sha.outputs.value }}',
+      API_URL: '${{ steps.deploy_resources.outputs.api_url }}',
+      DEPLOY_VERIFY_TIMEOUT_MS: '${{ vars.DEPLOY_VERIFY_TIMEOUT_MS }}',
+      DEPLOY_VERIFY_POLL_INTERVAL_MS: '${{ vars.DEPLOY_VERIFY_POLL_INTERVAL_MS }}',
+      DEPLOY_HEALTH_ATTEMPTS: '${{ vars.DEPLOY_HEALTH_ATTEMPTS }}',
+      DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: '${{ vars.DEPLOY_HEALTH_REQUEST_TIMEOUT_MS }}',
+    });
+    const publish = steps.find((step) => step.name === 'Deploy API Worker');
+    expect(publish?.run).toContain('--message "commit:$DEPLOY_COMMIT_SHA"');
+    expect(publish?.env?.DEPLOY_COMMIT_SHA).toBe(verify?.env?.DEPLOY_COMMIT_SHA);
   });
   it('retains output contracts and sends existing secrets only through private environment', () => {
     expect(reusable.jobs.deploy?.outputs?.api_url).toBe(

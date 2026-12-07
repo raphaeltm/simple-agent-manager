@@ -2120,8 +2120,9 @@ jobs:
       # ========================================
       # Phase 5: Validation
       # ========================================
+      # Production ends with "Verify production deployment" below instead.
       - name: Health Check
-        if: ${{ !inputs.use_shared_engine && (inputs.dry_run != true) }}
+        if: ${{ !inputs.use_shared_engine && (inputs.dry_run != true) && inputs.environment != 'production' }}
         run: |
           echo "Waiting for API to be ready at $API_URL..."
 
@@ -2151,6 +2152,24 @@ jobs:
           exit 1
         env:
           API_URL: ${{ steps.deploy_resources.outputs.api_url }}
+
+      # Production's final check. The deployed commit is read from Cloudflare's account API, which
+      # a runner can reach even when the installation's own protections block it. The public
+      # /health request is best effort: only SAM answering degraded, or with server errors on
+      # every attempt, fails the deploy (scripts/deploy/verify-production-deploy.ts).
+      - name: Verify production deployment
+        if: ${{ !inputs.use_shared_engine && (inputs.dry_run != true) && inputs.environment == 'production' }}
+        run: pnpm tsx scripts/deploy/verify-production-deploy.ts
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          API_WORKER_NAME: ${{ steps.deploy_resources.outputs.api_worker }}
+          DEPLOY_COMMIT_SHA: ${{ steps.deploy-sha.outputs.value }}
+          API_URL: ${{ steps.deploy_resources.outputs.api_url }}
+          DEPLOY_VERIFY_TIMEOUT_MS: ${{ vars.DEPLOY_VERIFY_TIMEOUT_MS }}
+          DEPLOY_VERIFY_POLL_INTERVAL_MS: ${{ vars.DEPLOY_VERIFY_POLL_INTERVAL_MS }}
+          DEPLOY_HEALTH_ATTEMPTS: ${{ vars.DEPLOY_HEALTH_ATTEMPTS }}
+          DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: ${{ vars.DEPLOY_HEALTH_REQUEST_TIMEOUT_MS }}
 
       # Secondary installations only (never production; the script re-checks the allowlist):
       # seed the two agent test users. No secret value is read, decrypted or copied here; an admin
