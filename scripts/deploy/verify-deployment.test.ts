@@ -9,8 +9,8 @@ import {
   DEFAULT_DEPLOY_VERIFY_TIMEOUT_MS,
   readDeployCheckSettings,
   readDeployCheckTarget,
-  verifyProductionDeploy,
-} from './verify-production-deploy';
+  verifyDeployment,
+} from './verify-deployment';
 
 const COMMIT = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
@@ -79,10 +79,10 @@ function harness(api: Reply[], health: Reply[]) {
   return { options, lines, calls, count, elapsed: () => time };
 }
 
-describe('verifyProductionDeploy', () => {
+describe('verifyDeployment', () => {
   it('passes when the newest deployment is this commit at 100% and the API is healthy', async () => {
     const h = harness([deployments()], [healthy()]);
-    await expect(verifyProductionDeploy(h.options)).resolves.toBe('healthy');
+    await expect(verifyDeployment(h.options)).resolves.toBe('healthy');
     expect(h.count(DEPLOYMENTS_URL)).toBe(1);
     expect(h.count(HEALTH_URL)).toBe(1);
     expect(h.lines.join('\n')).toContain(`serving commit:${COMMIT} at 100%`);
@@ -95,7 +95,7 @@ describe('verifyProductionDeploy', () => {
 
   it('fails when the newest deployment is another commit, without asking for health', async () => {
     const h = harness([deployments(`commit:${OTHER}`)], [healthy()]);
-    await expect(verifyProductionDeploy(h.options)).rejects.toThrow(
+    await expect(verifyDeployment(h.options)).rejects.toThrow(
       `Newest Worker deployment is "commit:${OTHER}", expected "commit:${COMMIT}"`
     );
     expect(h.count(HEALTH_URL)).toBe(0);
@@ -103,7 +103,7 @@ describe('verifyProductionDeploy', () => {
 
   it('fails on an unlabelled newest deployment, such as a later secret change', async () => {
     const h = harness([deployments(null)], [healthy()]);
-    await expect(verifyProductionDeploy(h.options)).rejects.toThrow(
+    await expect(verifyDeployment(h.options)).rejects.toThrow(
       'Newest Worker deployment is unlabelled'
     );
   });
@@ -120,20 +120,20 @@ describe('verifyProductionDeploy', () => {
     ['no versions', []],
   ])('fails on %s', async (_name, versions) => {
     const h = harness([deployments(`commit:${COMMIT}`, versions)], [healthy()]);
-    await expect(verifyProductionDeploy(h.options)).rejects.toThrow(
+    await expect(verifyDeployment(h.options)).rejects.toThrow(
       'Expected one active Worker version at 100%'
     );
   });
 
   it('fails when the Worker has no deployments or the result is unreadable', async () => {
     const none = harness([json({ success: true, result: { deployments: [] } })], [healthy()]);
-    await expect(verifyProductionDeploy(none.options)).rejects.toThrow('Worker has no deployments');
+    await expect(verifyDeployment(none.options)).rejects.toThrow('Worker has no deployments');
     const failed = harness([json({ success: false, errors: [{ message: 'x' }] })], [healthy()]);
-    await expect(verifyProductionDeploy(failed.options)).rejects.toThrow(
+    await expect(verifyDeployment(failed.options)).rejects.toThrow(
       'Unreadable Cloudflare API result'
     );
     const html = harness([new Response('<html>', { status: 200 })], [healthy()]);
-    await expect(verifyProductionDeploy(html.options)).rejects.toThrow(
+    await expect(verifyDeployment(html.options)).rejects.toThrow(
       'Unreadable Cloudflare API response'
     );
   });
@@ -143,7 +143,7 @@ describe('verifyProductionDeploy', () => {
       [json({}, 500), new Error('socket hang up'), json({}, 429), deployments()],
       [healthy()]
     );
-    await expect(verifyProductionDeploy(h.options)).resolves.toBe('healthy');
+    await expect(verifyDeployment(h.options)).resolves.toBe('healthy');
     expect(h.count(DEPLOYMENTS_URL)).toBe(4);
     expect(h.lines).toContain('Cloudflare API HTTP 500; retrying');
     expect(h.lines).toContain('Cloudflare API request failed; retrying');
@@ -152,7 +152,7 @@ describe('verifyProductionDeploy', () => {
 
   it('fails at the deadline when the Cloudflare API stays unreadable', async () => {
     const h = harness([json({}, 503)], [healthy()]);
-    await expect(verifyProductionDeploy(h.options)).rejects.toThrow(
+    await expect(verifyDeployment(h.options)).rejects.toThrow(
       'Deployment identity could not be read within 100ms (Cloudflare API HTTP 503)'
     );
     // Bounded: it never sleeps past the deadline, and never reaches the health probe.
@@ -163,19 +163,19 @@ describe('verifyProductionDeploy', () => {
 
   it('fails at once on a permission error instead of retrying', async () => {
     const h = harness([json({ success: false }, 403)], [healthy()]);
-    await expect(verifyProductionDeploy(h.options)).rejects.toThrow('Cloudflare API HTTP 403');
+    await expect(verifyDeployment(h.options)).rejects.toThrow('Cloudflare API HTTP 403');
     expect(h.count(DEPLOYMENTS_URL)).toBe(1);
   });
 
   it('fails when SAM answers degraded, even with a healthy answer queued behind it', async () => {
     const h = harness([deployments()], [json({ status: 'degraded' }, 503), healthy()]);
-    await expect(verifyProductionDeploy(h.options)).rejects.toThrow('API reports degraded status');
+    await expect(verifyDeployment(h.options)).rejects.toThrow('API reports degraded status');
     expect(h.count(HEALTH_URL)).toBe(1);
   });
 
   it('passes with a notice when Cloudflare blocks the runner on every attempt', async () => {
     const h = harness([deployments()], [blocked()]);
-    await expect(verifyProductionDeploy(h.options)).resolves.toBe('unreachable');
+    await expect(verifyDeployment(h.options)).resolves.toBe('unreachable');
     expect(h.count(HEALTH_URL)).toBe(3);
     expect(h.lines).toContain('/health attempt 3/3: HTTP 403 cf-mitigated="challenge"');
     const notice = h.lines.find((line) => line.startsWith('::notice '));
@@ -185,20 +185,20 @@ describe('verifyProductionDeploy', () => {
 
   it('passes with a notice when the runner gets no response at all', async () => {
     const h = harness([deployments()], [new Error('timeout')]);
-    await expect(verifyProductionDeploy(h.options)).resolves.toBe('unreachable');
+    await expect(verifyDeployment(h.options)).resolves.toBe('unreachable');
     expect(h.lines.find((line) => line.startsWith('::notice '))).toContain('last: no response');
   });
 
   it('reports healthy when a later attempt gets through', async () => {
     const h = harness([deployments()], [blocked(), healthy()]);
-    await expect(verifyProductionDeploy(h.options)).resolves.toBe('healthy');
+    await expect(verifyDeployment(h.options)).resolves.toBe('healthy');
     expect(h.count(HEALTH_URL)).toBe(2);
     expect(h.lines.some((line) => line.startsWith('::notice '))).toBe(false);
   });
 
   it('fails when every attempt reaches SAM and gets a server error', async () => {
     const h = harness([deployments()], [new Response('error code: 1101', { status: 500 })]);
-    await expect(verifyProductionDeploy(h.options)).rejects.toThrow(
+    await expect(verifyDeployment(h.options)).rejects.toThrow(
       'API answered /health only with server errors (last HTTP 500)'
     );
     expect(h.count(HEALTH_URL)).toBe(3);
@@ -209,7 +209,7 @@ describe('verifyProductionDeploy', () => {
       [deployments()],
       [new Response('', { status: 500 }), new Error('timeout'), new Response('', { status: 502 })]
     );
-    await expect(verifyProductionDeploy(h.options)).rejects.toThrow(
+    await expect(verifyDeployment(h.options)).rejects.toThrow(
       'only with server errors (last HTTP 502)'
     );
   });
@@ -219,20 +219,20 @@ describe('verifyProductionDeploy', () => {
       [deployments()],
       [new Response('', { status: 502 }), blocked(), new Response('', { status: 502 })]
     );
-    await expect(verifyProductionDeploy(h.options)).resolves.toBe('unreachable');
+    await expect(verifyDeployment(h.options)).resolves.toBe('unreachable');
   });
 
   it('does not treat a 200 without a SAM health body as healthy', async () => {
     const h = harness([deployments()], [new Response('<html>interstitial</html>')]);
-    await expect(verifyProductionDeploy(h.options)).resolves.toBe('unreachable');
+    await expect(verifyDeployment(h.options)).resolves.toBe('unreachable');
     expect(h.count(HEALTH_URL)).toBe(3);
   });
 });
 
-describe('verifyProductionDeploy request handling', () => {
+describe('verifyDeployment request handling', () => {
   it('bounds every request, never follows a redirect with the token, and reads health unauthenticated', async () => {
     const h = harness([deployments()], [healthy()]);
-    await verifyProductionDeploy(h.options);
+    await verifyDeployment(h.options);
     for (const call of h.calls) expect(call.init?.signal).toBeInstanceOf(AbortSignal);
     expect(h.calls[0].init?.redirect).toBe('error');
     expect(h.calls[1].init?.redirect).toBe('manual');
@@ -248,29 +248,29 @@ describe('verifyProductionDeploy request handling', () => {
           })
         : inner(url, init);
     h.options.settings = { ...h.options.settings, requestTimeoutMs: 20, healthAttempts: 2 };
-    await expect(verifyProductionDeploy(h.options)).resolves.toBe('unreachable');
+    await expect(verifyDeployment(h.options)).resolves.toBe('unreachable');
     expect(h.lines).toContain('/health attempt 2/2: no response');
   });
 
   it('pauses between health attempts but not after the last', async () => {
     const h = harness([deployments()], [blocked()]);
-    await verifyProductionDeploy(h.options);
+    await verifyDeployment(h.options);
     expect(h.elapsed()).toBe(20);
     const one = harness([deployments()], [blocked()]);
     one.options.settings = { ...one.options.settings, healthAttempts: 1 };
-    await verifyProductionDeploy(one.options);
+    await verifyDeployment(one.options);
     expect(one.count(HEALTH_URL)).toBe(1);
     expect(one.elapsed()).toBe(0);
   });
 
   it('needs a 2xx for healthy and treats a redirect as no health answer', async () => {
     const forbidden = harness([deployments()], [json({ status: 'healthy' }, 403)]);
-    await expect(verifyProductionDeploy(forbidden.options)).resolves.toBe('unreachable');
+    await expect(verifyDeployment(forbidden.options)).resolves.toBe('unreachable');
     const redirected = harness(
       [deployments()],
       [new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/' } })]
     );
-    await expect(verifyProductionDeploy(redirected.options)).resolves.toBe('unreachable');
+    await expect(verifyDeployment(redirected.options)).resolves.toBe('unreachable');
     expect(redirected.count(HEALTH_URL)).toBe(3);
   });
 
@@ -279,13 +279,11 @@ describe('verifyProductionDeploy request handling', () => {
       [deployments(`commit:${COMMIT}`, [{ version_id: 'v1', percentage: '100' }])],
       [healthy()]
     );
-    await expect(verifyProductionDeploy(text.options)).rejects.toThrow(
+    await expect(verifyDeployment(text.options)).rejects.toThrow(
       'Expected one active Worker version at 100%'
     );
     const empty = harness([json({ success: true, result: { deployments: [null] } })], [healthy()]);
-    await expect(verifyProductionDeploy(empty.options)).rejects.toThrow(
-      'Worker has no deployments'
-    );
+    await expect(verifyDeployment(empty.options)).rejects.toThrow('Worker has no deployments');
   });
 
   it('never prints a response value that could start a workflow command', async () => {
@@ -294,7 +292,7 @@ describe('verifyProductionDeploy request handling', () => {
       [deployments('x\n::add-mask::oops\r\n::stop-commands::t')],
       [healthy()]
     );
-    const error = await verifyProductionDeploy(message.options).catch((e: Error) => e.message);
+    const error = await verifyDeployment(message.options).catch((e: Error) => e.message);
     expect(error).toContain('Newest Worker deployment is "x?::add-mask::oops??::stop-commands::t"');
     expect(error).not.toMatch(/[\r\n]/);
 
@@ -310,7 +308,7 @@ describe('verifyProductionDeploy request handling', () => {
         }),
       ]
     );
-    await expect(verifyProductionDeploy(health.options)).resolves.toBe('unreachable');
+    await expect(verifyDeployment(health.options)).resolves.toBe('unreachable');
     // Lines the script starts with `::` on purpose are its own notice; no other line may.
     for (const line of health.lines) {
       expect(line).not.toMatch(/[\r\n]/);
@@ -342,20 +340,19 @@ describe('verifyProductionDeploy request handling', () => {
         ? new Response(body, { status: 403, headers: { 'content-type': 'text/html' } })
         : inner(url, init);
     h.options.settings = { ...h.options.settings, healthAttempts: 1 };
-    await expect(verifyProductionDeploy(h.options)).resolves.toBe('unreachable');
+    await expect(verifyDeployment(h.options)).resolves.toBe('unreachable');
     expect(read).toBe(false);
   });
 });
 
-describe('verify-production-deploy CLI', () => {
+describe('verify-deployment CLI', () => {
   // The step runs this file directly: if the entry guard stopped matching, the step would
   // exit 0 having checked nothing.
   it('runs when executed and exits 1 with an ::error:: line on a bad environment', () => {
-    const result = spawnSync(
-      'pnpm',
-      ['exec', 'tsx', 'scripts/deploy/verify-production-deploy.ts'],
-      { env: { PATH: process.env.PATH, HOME: process.env.HOME }, encoding: 'utf8' }
-    );
+    const result = spawnSync('pnpm', ['exec', 'tsx', 'scripts/deploy/verify-deployment.ts'], {
+      env: { PATH: process.env.PATH, HOME: process.env.HOME },
+      encoding: 'utf8',
+    });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('::error::Cloudflare account and token required');
   }, 60_000);

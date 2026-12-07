@@ -121,17 +121,20 @@ describe('shared deployment workflow routing', () => {
       '${{ vars.CONTAINER_ROLLOUT_POLL_INTERVAL_MS }}'
     );
   });
-  it('ends production with the account-API check and every other environment with Health Check', () => {
+  it('verifies the deployed commit after every deploy, and runs Health Check everywhere but production', () => {
     const health = steps.find((step) => step.name === 'Health Check');
-    const verify = steps.find((step) => step.name === 'Verify production deployment');
+    const verify = steps.find((step) => step.name === 'Verify deployed commit');
     expect(health).toBeDefined();
     expect(verify).toBeDefined();
     for (const environment of ['staging', 'staging2']) {
       expect(active(health ?? {}, false, false, environment)).toBe(true);
-      expect(active(verify ?? {}, false, false, environment)).toBe(false);
+      expect(active(verify ?? {}, false, false, environment)).toBe(true);
     }
+    // Production's last check is the account-API one: a runner blocked by the zone's own
+    // protections can never pass Health Check.
     expect(active(health ?? {}, false, false, 'production')).toBe(false);
     expect(active(verify ?? {}, false, false, 'production')).toBe(true);
+    expect(steps.indexOf(verify ?? {})).toBeLessThan(steps.indexOf(health ?? {}));
     // Neither runs on a dry run or on the shared-engine path, which has its own readiness check.
     for (const step of [health, verify]) {
       expect(active(step ?? {}, false, true, 'production')).toBe(false);
@@ -158,7 +161,7 @@ describe('shared deployment workflow routing', () => {
       expect(upload.env?.DEPLOY_COMMIT_SHA).toBe(verify?.env?.DEPLOY_COMMIT_SHA);
       expect(steps.indexOf(upload)).toBeLessThan(steps.indexOf(verify ?? {}));
     }
-    expect(verify?.run).toBe('pnpm tsx scripts/deploy/verify-production-deploy.ts');
+    expect(verify?.run).toBe('pnpm tsx scripts/deploy/verify-deployment.ts');
     expect(verify?.env).toEqual({
       CLOUDFLARE_API_TOKEN: '${{ secrets.CF_API_TOKEN }}',
       CLOUDFLARE_ACCOUNT_ID: '${{ secrets.CF_ACCOUNT_ID }}',

@@ -1,5 +1,7 @@
 /**
- * Final check of a production deploy (deploy-reusable.yml, "Verify production deployment").
+ * Checks what a deploy published (deploy-reusable.yml, "Verify deployed commit"). It runs after
+ * every deploy and is the final check of a production deploy; other environments also run the
+ * stricter Health Check step after it.
  *
  * 1. Identity, authoritative: Cloudflare's account API must report the API Worker's newest
  *    deployment as one version at 100% whose message is `commit:<sha>`, the message the deploy
@@ -262,7 +264,7 @@ async function probeHealth(options: Required<VerifyOptions>): Promise<HealthOutc
   return 'unreachable';
 }
 
-export async function verifyProductionDeploy(options: VerifyOptions): Promise<HealthOutcome> {
+export async function verifyDeployment(options: VerifyOptions): Promise<HealthOutcome> {
   const resolved: Required<VerifyOptions> = {
     fetcher: fetch,
     now: Date.now,
@@ -276,7 +278,7 @@ export async function verifyProductionDeploy(options: VerifyOptions): Promise<He
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   try {
-    const outcome = await verifyProductionDeploy({
+    const outcome = await verifyDeployment({
       ...readDeployCheckTarget(process.env),
       settings: readDeployCheckSettings(process.env),
     });
@@ -284,9 +286,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       outcome === 'healthy' ? 'API is healthy' : 'Deployment verified; public health not confirmed'
     );
   } catch (error) {
-    console.error(
-      `::error::${error instanceof Error ? error.message : 'Production deploy check failed'}`
-    );
+    console.error(`::error::${error instanceof Error ? error.message : 'Deployment check failed'}`);
     process.exitCode = 1;
   }
 }

@@ -454,7 +454,7 @@ The workflow:
 4. Builds the VM Agent reproducibly and publishes both architectures under immutable keys containing the deployment commit SHA
 5. On a fresh installation only, bootstraps the API Worker and its Tail Worker binding
 6. Deploys the Web UI, applies API Worker secrets in one bulk revision, and publishes the final API Worker code
-7. Checks the result. Production reads the deployed commit from Cloudflare's account API and then tries `/health`; other environments poll `/health` (see [Final check](#final-check))
+7. Checks the result: reads the deployed commit from Cloudflare's account API and tries `/health` (see [Final check](#final-check))
 
 On an established installation, the workflow skips the bootstrap Worker revisions. It publishes the immutable VM Agent artifacts before the API Worker can require them, applies secrets in one bulk revision, and then publishes code once. Re-running the same commit reuses an existing artifact only when its digest matches and fails before Worker publication if the bytes differ.
 
@@ -620,7 +620,7 @@ Worker runtime settings. Timeout errors include the rollout ID and last status.
 
 ### Final check
 
-The last step of a production deploy (`scripts/deploy/verify-production-deploy.ts`) has two parts:
+The last step of a production deploy, **Verify deployed commit** (`scripts/deploy/verify-deployment.ts`), has two parts:
 
 1. **Deployed commit.** It asks Cloudflare's account API for the API Worker's newest deployment
    and requires exactly one version at 100% whose message is `commit:<sha>`, the message the
@@ -641,8 +641,10 @@ Optional GitHub Environment variables, all positive integers: `DEPLOY_VERIFY_TIM
 `120000`, at most `600000`), `DEPLOY_VERIFY_POLL_INTERVAL_MS` (default `5000`, at most `60000`,
 also the pause between health attempts), `DEPLOY_HEALTH_ATTEMPTS` (default `3`, at most `10`) and
 `DEPLOY_HEALTH_REQUEST_TIMEOUT_MS` (default `15000`, at most `100000`, per request). A value
-outside its range fails the step. With the defaults the step takes at most about 3.5 minutes. Staging deploys
-keep the older step, which polls `/health` up to 30 times and fails if none answers `healthy`.
+outside its range fails the step. With the defaults the step takes at most about 3.5 minutes.
+
+Deploys to any other environment, such as staging, run the same step and then a stricter **Health
+Check** that polls `/health` up to 30 times and fails unless one answer is `healthy`.
 
 ### Container image reuse
 

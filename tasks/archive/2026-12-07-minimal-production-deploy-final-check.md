@@ -54,9 +54,10 @@ secret`). The deploy applies secrets before the final code upload, so the newest
 
 ## Design
 
-Production only (`inputs.environment == 'production'`); other environments keep the existing step.
+The step runs after every deploy. Production ends with it; other environments keep the existing
+Health Check step after it (see "Change after the first staging deploy").
 
-`scripts/deploy/verify-production-deploy.ts`:
+`scripts/deploy/verify-deployment.ts`:
 
 1. **Identity (authoritative).** Poll the deployments endpoint until the deadline. Pass when the
    newest deployment has exactly one version at 100% and its `workers/message` is
@@ -79,6 +80,15 @@ Throughput (rule 81), defaults: identity deadline 120 s with 5 s polls and a 15 
 health 3 attempts × (15 s timeout + 5 s pause). Worst case about 3.3 minutes, against 5+ minutes
 for the old step. All four values are optional GitHub Environment variables.
 
+## Change after the first staging deploy (2026-12-07)
+
+The first design made the step production-only, which left nothing staging could exercise: the
+staging run only showed the step being skipped. The step now runs after every deploy
+("Verify deployed commit", `scripts/deploy/verify-deployment.ts`), before the unchanged Health
+Check, and Health Check alone is skipped for production. A staging deploy therefore runs the same
+step, with the same secret and step-output wiring, that ends a production deploy, from a runner
+that the same Cloudflare protections block.
+
 ## Review outcomes (2026-12-07)
 
 - security-auditor: no CRITICAL/HIGH. Adopted: response values are never echoed raw (workflow
@@ -93,9 +103,9 @@ for the old step. All four values are optional GitHub Environment variables.
 
 ## Implementation checklist
 
-- [x] `scripts/deploy/verify-production-deploy.ts`: settings reader, identity check with bounded
+- [x] `scripts/deploy/verify-deployment.ts`: settings reader, identity check with bounded
       retry, health probe, CLI
-- [x] `scripts/deploy/verify-production-deploy.test.ts`, added to
+- [x] `scripts/deploy/verify-deployment.test.ts`, added to
       `installer-engine.vitest.config.ts`
 - [x] `deploy-reusable.yml`: existing Health Check skips production; new "Verify production
       deployment" step in the same place
@@ -110,15 +120,16 @@ for the old step. All four values are optional GitHub Environment variables.
       with the last error (tests)
 - [x] Health `degraded` fails; health blocked with 403 HTML passes with a notice that names the
       status; health `healthy` passes; 5xx on every attempt fails (tests)
-- [x] Non-production environments run the unchanged Health Check; production runs only the new
-      step (workflow test)
+- [x] Every environment runs the new step; non-production environments then run the unchanged
+      Health Check, production does not (workflow test)
 - [x] The script passes against the live production API for the commit that is deployed, and
       fails for a different commit (manual, evidence in the PR)
 
 ## Post-merge verification (not an acceptance criterion of the PR)
 
-The step is production-only and production deploys only from `main`, so its run inside a real
-deploy cannot be observed before merge. It is verified after merge by the task that owns PR #3057
+Production deploys only from `main`, so the step's run inside a production deploy cannot be
+observed before merge (its run inside a staging deploy is recorded on the PR). It is verified
+after merge by the task that owns PR #3057
 (`/do` Phase 7b, SAM task `01M98WFM7MG0A28K1EZTMDNP9C`): the next Deploy Production run must finish
 green and run "Record successful production deployment". The outcome is recorded on the PR and
 reported to the owner. If the step fails, the fix goes through a follow-up PR. The step is last and
