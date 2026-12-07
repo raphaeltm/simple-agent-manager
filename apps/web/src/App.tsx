@@ -35,6 +35,11 @@ import { ChatLoadingLayout } from './pages/project-chat/ChatLoadingLayout';
 import { LegacyCloudProviderRedirect, SettingsRedirect } from './pages/settings-redirects';
 
 const AccountMap = lazyNamed(() => import('./pages/AccountMap'), 'AccountMap');
+// PROTOTYPE ONLY: remove before merging to main (.claude/rules/37-prototype-development.md).
+const InboxBatchPrototype = lazyNamed(
+  () => import('./pages/inbox-batch-prototype'),
+  'InboxBatchPrototype'
+);
 const Admin = lazyNamed(() => import('./pages/Admin'), 'Admin');
 const AdminAIProxy = lazyNamed(() => import('./pages/AdminAIProxy'), 'AdminAIProxy');
 const AdminAnalytics = lazyNamed(() => import('./pages/AdminAnalytics'), 'AdminAnalytics');
@@ -323,6 +328,7 @@ export default function App() {
                     <Route path="/oauth/consent" element={page(<ConnectorConsent />)} />
                     <Route path="/device" element={page(<DeviceAuth />)} />
                     <Route path="/setup" element={page(<Setup />)} />
+                    <Route path="/prototype/inbox-batch" element={page(<InboxBatchPrototype />)} />
                     {showDevOnlyRoutes && (
                       <>
                         <Route
