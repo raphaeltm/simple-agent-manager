@@ -109,7 +109,7 @@ describe('OpenCode model catalog entries', () => {
     expect(namesById.get('opencode/gpt-5.6-sol')).toBe('GPT-5.6 Sol');
     expect(namesById.get('opencode/grok-4.7')).toBe('Grok 4.7');
     expect(namesById.get('opencode/gemini-4-argon')).toBe('Gemini 4 Argon');
-    expect(namesById.get('opencode-go/step-5')).toBe('Step 5 Preview');
+    expect(namesById.get('opencode-go/step-5')).toBe('Step 5');
     expect(namesById.get('opencode-go/deepseek-v4-pro')).toBe('DeepSeek V4 Pro');
     expect(namesById.get('opencode-go/gpt-6-luna')).toBe('GPT-6 Luna');
     expect(namesById.has('opencode-go/gpt-6.1-sol')).toBe(false);
