@@ -18,6 +18,11 @@ vi.mock('../../../src/components/AuthProvider', async (importOriginal) => ({
   useAuth: () => ({ user: { id: 'user-1' }, isSuperadmin: false, isLoading: false }),
 }));
 
+// A small cap keeps the cap tests to a few hundred jsdom rows (500 timed out on a slow CI runner),
+// and 150 is not a multiple of the 100-item page, so the overshooting final page is exercised too.
+// Set before the imports below, which read it at module load.
+vi.stubEnv('VITE_INBOX_LIST_MAX_ITEMS', '150');
+
 const { InboxPage } = await import('../../../src/pages/inbox/InboxPage');
 const { INBOX_ARCHIVE_UNDO_MS, INBOX_ARCHIVE_CONCURRENCY } =
   await import('../../../src/components/inbox/usePendingArchive');
@@ -498,24 +503,25 @@ describe('Inbox batch — archive many', () => {
 });
 
 describe('Inbox batch — limits and failures', () => {
-  it(`stops reading at ${INBOX_LIST_MAX_ITEMS} items and says so, with Load more`, async () => {
-    server.items = Array.from({ length: INBOX_LIST_MAX_ITEMS + 30 }, (_, i) =>
-      item({ ref: `ask:${i}` })
-    );
+  it(`stops reading at ${INBOX_LIST_MAX_ITEMS} items exactly and says so, with Load more`, async () => {
+    expect(INBOX_LIST_MAX_ITEMS).toBe(150);
+    expect(INBOX_LIST_MAX_ITEMS % INBOX_LIST_PAGE_SIZE).not.toBe(0);
+    const total = INBOX_LIST_MAX_ITEMS + 30;
+    server.items = Array.from({ length: total }, (_, i) => item({ ref: `ask:${i}` }));
     installFetch(server);
     renderInbox();
-    // Five pages of 100 and 500 rows: give the jsdom render room.
+    // The second page overshoots the cap and is trimmed: exactly the cap is shown.
     await within(list()).findByText(
       `${INBOX_LIST_MAX_ITEMS} items · first ${INBOX_LIST_MAX_ITEMS} loaded`,
       {},
-      { timeout: 15_000 }
+      { timeout: 10_000 }
     );
-    // Select all covers what was loaded, and the count says that is not everything.
+    expect(rowTitles()).toHaveLength(INBOX_LIST_MAX_ITEMS);
     expect(
       within(list()).getByRole('button', { name: `Select all ${INBOX_LIST_MAX_ITEMS}` })
     ).toBeInTheDocument();
     fireEvent.click(within(list()).getByRole('button', { name: 'Load more' }));
-    await within(list()).findByText(`${INBOX_LIST_MAX_ITEMS + 30} items`, {}, { timeout: 15_000 });
+    await within(list()).findByText(`${total} items`, {}, { timeout: 10_000 });
     expect(within(list()).queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
   }, 30_000);
 
