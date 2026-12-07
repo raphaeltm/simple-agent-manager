@@ -43,7 +43,7 @@ Check the work-tracking surfaces against what actually shipped, so the queue sho
     content its review describes: env-var identifiers, PEM delimiters, documented placeholders and
     synthetic test fixtures.
   - Groups that expire before the next weekly run (2026-12-14) were handled in the same pass.
-  - Digests the tree no longer produces were dropped: 10, including three whole PR-history groups.
+  - After the security-auditor's MEDIUM finding, every digest the tree no longer produces was removed, including those in groups not yet expired. That is 32 digests across 11 whole groups, and none is needed by any of the 19 open PR ranges (the auditor scanned each). The baseline now holds exactly the 48 live findings, and its earliest expiry is 2026-12-18.
 
 ## Checklist
 
