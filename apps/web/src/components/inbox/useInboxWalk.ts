@@ -16,6 +16,21 @@ const INBOX_RECEIPT_MS =
     ? configuredReceiptMs
     : DEFAULT_INBOX_RECEIPT_MS;
 
+function envCount(value: string | undefined, fallback: number): number {
+  const parsed = Number.parseInt(value ?? '', 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/**
+ * The Inbox page reads the whole list, so filters, their counts and "select all" cover every
+ * item rather than one page: pages of `INBOX_LIST_PAGE_SIZE` (the server caps it with
+ * `inbox.listPageMax`, 100 by default) until `INBOX_LIST_MAX_ITEMS` are loaded, then the page says
+ * the list was cut and offers Load more. Override with VITE_INBOX_LIST_PAGE_SIZE and
+ * VITE_INBOX_LIST_MAX_ITEMS.
+ */
+export const INBOX_LIST_PAGE_SIZE = envCount(import.meta.env.VITE_INBOX_LIST_PAGE_SIZE, 100);
+export const INBOX_LIST_MAX_ITEMS = envCount(import.meta.env.VITE_INBOX_LIST_MAX_ITEMS, 500);
+
 /**
  * The inbox walk: which view and item are open (both in the URL, so phone Back returns to the
  * list), previous / next, answering, archiving with Undo and closing stale items.
@@ -29,9 +44,12 @@ const INBOX_RECEIPT_MS =
 export function useInboxWalk({
   projectId,
   isMobile,
+  matches,
 }: {
   projectId: string | null;
   isMobile: boolean;
+  /** The batch filters: the list, previous / next and the default selection follow them. */
+  matches?: (item: InboxItem) => boolean;
 }) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
@@ -43,16 +61,37 @@ export function useInboxWalk({
   const projectParam = projectId ?? params.get('project');
   const invalidate = useInvalidateInbox();
 
-  const list = useInboxList(projectId, view === 'updates' ? 'needs_you' : view, view !== 'updates');
+  const list = useInboxList(
+    projectId,
+    view === 'updates' ? 'needs_you' : view,
+    view !== 'updates',
+    INBOX_LIST_PAGE_SIZE
+  );
+  // Load the rest of the list in the background, up to the cap. Each fetch is a page the server
+  // has; a failed page stops the loop (Load more retries it), so this cannot spin.
+  const capped = list.items.length >= INBOX_LIST_MAX_ITEMS;
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
+  useEffect(() => {
+    if (view === 'updates' || !hasNextPage || isFetchingNextPage || isFetchNextPageError || capped)
+      return;
+    void fetchNextPage();
+  }, [view, hasNextPage, isFetchingNextPage, isFetchNextPageError, capped, fetchNextPage]);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   // `hidden` holds what this session answered or archived until the server list catches up. The
   // Archived view lists exactly those archives, so it must not filter them out.
+  /** The list before the batch filters, for their counts. */
+  const available = useMemo(
+    () => (view === 'archived' ? list.items : list.items.filter((item) => !hidden.has(item.ref))),
+    [list.items, hidden, view]
+  );
   const order = useMemo(
     () =>
       walkOrder(
-        view === 'archived' ? list.items : list.items.filter((item) => !hidden.has(item.ref))
+        list.items.filter(
+          (item) => (view === 'archived' || !hidden.has(item.ref)) && (!matches || matches(item))
+        )
       ),
-    [list.items, hidden, view]
+    [list.items, hidden, view, matches]
   );
   const orderRef = useRef(order);
   orderRef.current = order;
@@ -234,19 +273,59 @@ export function useInboxWalk({
   const archiveItem = useCallback(
     (item: InboxItem) => {
       advancePast(item.ref);
-      scheduleArchive(item);
+      scheduleArchive([item]);
       showReceipt('Archived', 'success', item.ref);
     },
     [advancePast, scheduleArchive, showReceipt]
   );
 
+  /**
+   * Archive a batch with one receipt and one Undo. The open item moves on only when it is in the
+   * batch, to the next item that is not.
+   */
+  const archiveMany = useCallback(
+    (items: readonly InboxItem[]) => {
+      const first = items[0];
+      if (!first) return;
+      if (items.length === 1) {
+        if (first.ref === effectiveParam) archiveItem(first);
+        else {
+          setHidden((current) => new Set(current).add(first.ref));
+          scheduleArchive([first]);
+          showReceipt('Archived', 'success', first.ref);
+        }
+        return;
+      }
+      const refs = new Set(items.map((item) => item.ref));
+      if (effectiveParam && refs.has(effectiveParam)) {
+        const current = orderRef.current;
+        const at = current.findIndex((item) => item.ref === effectiveParam);
+        const next =
+          current.slice(at + 1).find((item) => !refs.has(item.ref)) ??
+          current.find((item) => !refs.has(item.ref)) ??
+          null;
+        handedOver.current.set(effectiveParam, next?.ref ?? null);
+        navigateTo(next, true);
+      }
+      setHidden((current) => new Set([...current, ...refs]));
+      scheduleArchive(items);
+      showReceipt(`Archived ${items.length} items`, 'success', first.ref);
+    },
+    [archiveItem, effectiveParam, navigateTo, scheduleArchive, showReceipt]
+  );
+
   const undoArchive = useCallback(() => {
     const restored = undoPendingArchive();
-    if (!restored) return;
-    unhide(restored.ref);
-    navigateTo(restored, true);
+    const first = restored?.[0];
+    if (!restored || !first) return;
+    setHidden((current) => {
+      const next = new Set(current);
+      for (const item of restored) next.delete(item.ref);
+      return next;
+    });
+    if (restored.length === 1) navigateTo(first, true);
     setReceipt(null);
-  }, [navigateTo, undoPendingArchive, unhide]);
+  }, [navigateTo, undoPendingArchive]);
 
   const open = useCallback((item: InboxItem) => navigateTo(item, false), [navigateTo]);
   const step = useCallback((item: InboxItem) => navigateTo(item, true), [navigateTo]);
@@ -258,7 +337,7 @@ export function useInboxWalk({
         text: receipt.text,
         tone: receipt.tone,
         onUndo:
-          receipt.archivedRef && pendingArchive?.ref === receipt.archivedRef
+          receipt.archivedRef && pendingArchive?.[0]?.ref === receipt.archivedRef
             ? undoArchive
             : undefined,
         onDismiss: receipt.tone === 'error' ? () => setReceipt(null) : undefined,
@@ -269,6 +348,7 @@ export function useInboxWalk({
     view,
     setView,
     list,
+    available,
     order,
     selected,
     selectedRef,
@@ -282,5 +362,8 @@ export function useInboxWalk({
     onReplied,
     onStale,
     archiveItem,
+    archiveMany,
+    /** The list stopped loading at `INBOX_LIST_MAX_ITEMS` with more on the server. */
+    capped: capped && Boolean(hasNextPage),
   };
 }
