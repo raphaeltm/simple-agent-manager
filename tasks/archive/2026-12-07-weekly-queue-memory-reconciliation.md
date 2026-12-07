@@ -13,7 +13,7 @@ Check the work-tracking surfaces against what actually shipped, so the queue sho
   kept `2026-11-26-installation-keys-out-of-pulumi-and-ci.md` because its owner task was still
   sleeping. Both the owner (01M8C74NYMDP2YYPAG17VXJB78) and its coordinator
   (01M7XCE59V5X0WTNF1X3NFZP5J) were cancelled on 2026-12-04. #3019 and #3022 merged, and #3018
-  was closed unmerged. The open steps (D3 part 2, the D2 runbook and the D4 notice) belong in
+  was closed as superseded by #3011. The open steps (D3 part 2, the D2 runbook and the D4 notice) belong in
   `tasks/backlog/2026-11-26-retire-origin-ca-key.md`, which already tracks D3.
 - `tasks/backlog/` holds 349 files. Since last week's full audit (#3026, 2026-11-30), the only PRs
   merged to main are #3032, #3040, #3051, docs PRs and dependency bumps. #3032 archived its own
@@ -31,6 +31,10 @@ Check the work-tracking surfaces against what actually shipped, so the queue sho
   6d21h old, so it is not included. Every one is blocked by the same two operator items: staging
   Health Check (the #3014 header setup) and Deploy Production failing at
   "Validate Pulumi R2 Backend Access" since 2026-12-03.
+- The Prettier debt baseline (`scripts/quality/format-baseline.json`) passed its `reviewBy` date at
+  2026-12-07 00:00Z, so `pnpm format:check` failed on every branch. Measured again at `main`
+  3baa59a1c with Prettier 3.10.1: 2168 unformatted files, down from 2180 on 2026-11-07. The
+  formatter field was stale (3.8.3, while main has used 3.10.1 since #3049).
 
 ## Checklist
 
@@ -40,6 +44,8 @@ Check the work-tracking surfaces against what actually shipped, so the queue sho
 - [x] Repoint references to the moved active path
 - [x] Backlog delta audit (above): nothing to delete this week
 - [x] Status comment on each open PR older than 7 days
+- [x] Refresh the expired Prettier debt baseline: measured count, current formatter, same 30-day
+      review window (`reviewBy` 2027-01-06)
 - [x] SAM memory hygiene (knowledge, ideas, policies): see the task digest
 
 ## Acceptance criteria

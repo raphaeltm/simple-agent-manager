@@ -38,7 +38,7 @@ shared certificate should be unused.
 - **PR-A:** add only the plain output `originCaCertificateId`. After it deploys, confirm the output
   holds a value on production and staging.
 - **PR-B:** the retire step revokes exactly the recorded ID when `pulumi stack output
-  originCaCertificateId` returns one. When the output is absent (a fork that takes both releases
+originCaCertificateId` returns one. When the output is absent (a fork that takes both releases
   at once), it skips the revoke and prints one plain line naming the certificate's hostnames and the
   Cloudflare dashboard page where an operator can revoke it by hand. There is no subject-match
   fallback (coordinator, 2026-11-27, after the security review). A revoke cannot be undone, a
