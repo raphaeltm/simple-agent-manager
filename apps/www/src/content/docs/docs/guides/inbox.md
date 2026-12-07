@@ -45,6 +45,45 @@ under **Needs you**. **Updates** holds the notifications that are not
 asks: finished tasks, pull requests, mentions, comments, shared chats and failures. Selecting one
 marks it read and opens it. **Archived**, in the **⋯** menu, lists what you archived.
 
+## Clear many at once
+
+Above the list on the Inbox page are a search box and filters (from `InboxBatchFilters`,
+`apps/web/src/components/inbox/InboxBatchFilters.tsx`):
+
+- **Project**: in the cross-project Inbox only.
+- **Type**: Questions, Reviews, Results, Tasks, Problems, Permissions & secrets, Approvals.
+- **Agent**: paused on it, still working, finished, or no agent running.
+- **Age**: older than a day, 3 days or a week.
+- **Group**: by project, type or chat. Each group header can select the whole group, collapse
+  it, or **Archive all** of it.
+
+Each option shows how many items it would leave. On a phone, the filters are behind the
+**Filters** button, and the filters you have on show as pills you can remove. The filters also
+decide previous and next when you open an item. To make the filters cover every item, the Inbox
+page reads the whole list, not just the first page, up to `VITE_INBOX_LIST_MAX_ITEMS` (500 by
+default). Past that, the count says how many were loaded and **Load more** reads the rest.
+
+To select items, tap an item's icon. It turns into a checkbox. On a desktop, Shift-click selects
+a range, and **Select all** selects everything that matches. On a phone, **Select** turns a tap on a
+row into selecting it. **Quick cleanups** above the list select common clutter in one tap: results
+from finished agents, problems older than 3 days, and anything older than a week that no agent is
+paused on (thresholds `VITE_INBOX_CLEANUP_PROBLEM_DAYS` and `VITE_INBOX_CLEANUP_OLD_DAYS`).
+
+On a desktop, the selection replaces the open item on the right. On a phone, it appears in a bar at
+the bottom. Either way it shows what you picked, by project and by type, then **Archive N**:
+
+- Archive tells no agent anything. If agents are paused on the selection, a note says so: they stay
+  paused until you write in their chat or the request times out.
+- Permission, secret and approval requests are left out unless you tick **Also archive**. They
+  expire on their own: permissions after 30 minutes in a task or 2 hours in a conversation, secret
+  requests after 24 hours, Operations approvals after an hour.
+- A team task someone else took is left alone.
+
+Archiving many works like archiving one ([Archive](#archive)): one receipt with **Undo**, and
+nothing is sent until the Undo window ends. Each item then goes through its own archive request,
+`VITE_INBOX_ARCHIVE_CONCURRENCY` (4 by default) at a time, in `usePendingArchive`
+(`apps/web/src/components/inbox/usePendingArchive.ts`).
+
 ## Answer an item
 
 On a phone, select a row to open the item full screen; **‹** and **›** step to the previous and next
@@ -281,7 +320,7 @@ up to `inbox.archiveCheckinHoldHours`, a week by default), so nothing nudges the
 
 For a few seconds the
 receipt offers **Undo**; nothing is sent until that time is up. If you leave the page or close the
-tab first, the archive is sent then.
+tab first, the archive is sent then. The same holds for a batch ([Clear many at once](#clear-many-at-once)).
 
 ## How it stays up to date
 
