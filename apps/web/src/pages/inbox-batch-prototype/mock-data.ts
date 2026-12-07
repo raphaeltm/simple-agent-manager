@@ -86,6 +86,9 @@ interface Seed {
   withAgent?: boolean;
   body?: string;
   failures?: number;
+  /** Live requests expire on their own (defaults: permissions and sign-in links 30 min in a
+   * task, secrets 24 h, Operations approvals 1 h); null for asks. */
+  lifetimeMs?: number;
 }
 
 const LONG =
@@ -106,7 +109,8 @@ const seeds: Seed[] = [
     kind: 'permission',
     project: 'p-sam',
     title: 'Allow running `pnpm quality:cloudflare-cost` with the production debugging token?',
-    ageMs: 40 * MIN,
+    ageMs: 12 * MIN,
+    lifetimeMs: 30 * MIN,
     state: 'waiting',
     blocking: true,
     topic: 'Cost check',
@@ -116,6 +120,7 @@ const seeds: Seed[] = [
     project: 'p-billing',
     title: 'Paste a Stripe test-mode API key so the webhook replay test can run',
     ageMs: 3 * HOUR,
+    lifetimeMs: DAY,
     state: 'waiting',
     blocking: true,
     topic: 'Webhook replay',
@@ -124,7 +129,8 @@ const seeds: Seed[] = [
     kind: 'approval',
     project: 'p-infra',
     title: 'Approve restarting the VM agent on node prod-fsn1-07',
-    ageMs: 2 * HOUR,
+    ageMs: 25 * MIN,
+    lifetimeMs: HOUR,
     state: 'waiting',
     blocking: true,
     topic: 'Node triage',
@@ -142,7 +148,8 @@ const seeds: Seed[] = [
     kind: 'url',
     project: 'p-docs',
     title: 'Sign in to Vercel so the docs preview can deploy',
-    ageMs: 5 * DAY,
+    ageMs: 20 * MIN,
+    lifetimeMs: 30 * MIN,
     state: 'waiting',
     blocking: true,
     topic: 'Docs preview',
@@ -292,7 +299,9 @@ export function buildMockInbox(now: number): InboxItem[] {
       createdAt: created,
       updatedAt: created,
       failureCount: seed.kind === 'error' ? (seed.failures ?? 1) : null,
-      expiresAt: null,
+      expiresAt: seed.lifetimeMs
+        ? new Date(now - seed.ageMs + seed.lifetimeMs).toISOString()
+        : null,
       dueAt: null,
       answerSpec: specFor(seed.kind, n),
       links: [],
