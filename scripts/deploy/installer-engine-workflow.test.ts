@@ -137,10 +137,27 @@ describe('shared deployment workflow routing', () => {
       expect(active(step ?? {}, false, true, 'production')).toBe(false);
       expect(active(step ?? {}, true, false, 'production')).toBe(false);
     }
-    // After the Worker is published and its containers have rolled out.
-    expect(steps.indexOf(verify ?? {})).toBeGreaterThan(
-      steps.findIndex((step) => step.name === 'Wait for container rollout completion')
+    // After the last step that writes to the Worker (a secret write or an upload after the
+    // check would leave a newer deployment than the one it read), and after the rollout wait.
+    for (const name of [
+      'Configure Worker Secrets',
+      'Deploy API Worker',
+      'Wait for container rollout completion',
+    ]) {
+      const index = steps.findIndex((step) => step.name === name);
+      expect(index, name).toBeGreaterThan(-1);
+      expect(steps.indexOf(verify ?? {}), name).toBeGreaterThan(index);
+    }
+    // Every upload labels the version the same way, so whichever ran last is recognised.
+    const uploads = steps.filter((step) =>
+      step.run?.includes('@simple-agent-manager/api exec wrangler deploy --env')
     );
+    expect(uploads.length).toBeGreaterThanOrEqual(3);
+    for (const upload of uploads) {
+      expect(upload.run).toContain('--message "commit:$DEPLOY_COMMIT_SHA"');
+      expect(upload.env?.DEPLOY_COMMIT_SHA).toBe(verify?.env?.DEPLOY_COMMIT_SHA);
+      expect(steps.indexOf(upload)).toBeLessThan(steps.indexOf(verify ?? {}));
+    }
     expect(verify?.run).toBe('pnpm tsx scripts/deploy/verify-production-deploy.ts');
     expect(verify?.env).toEqual({
       CLOUDFLARE_API_TOKEN: '${{ secrets.CF_API_TOKEN }}',

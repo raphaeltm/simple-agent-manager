@@ -65,7 +65,8 @@ Production only (`inputs.environment == 'production'`); other environments keep 
 2. **Health (best effort).** A few `GET $API_URL/health` attempts, each logging its HTTP status.
    - `healthy`: pass.
    - `degraded`: fail (missing bindings).
-   - a 5xx on every attempt: fail (the request reached SAM's route and SAM is erroring).
+   - answers that are all 5xx (attempts with no response are ignored): fail (the request
+     reached SAM's route and SAM is erroring).
    - anything else (403/429 block or challenge, non-JSON, network error, timeout): `::notice::`
      naming the last status, then pass. Identity was already proven through the account API.
 
@@ -77,6 +78,18 @@ blocks and challenges are 403/429, so this is accepted and the status is printed
 Throughput (rule 81), defaults: identity deadline 120 s with 5 s polls and a 15 s request timeout;
 health 3 attempts × (15 s timeout + 5 s pause). Worst case about 3.3 minutes, against 5+ minutes
 for the old step. All four values are optional GitHub Environment variables.
+
+## Review outcomes (2026-12-07)
+
+- security-auditor: no CRITICAL/HIGH. Adopted: response values are never echoed raw (workflow
+  command injection), `redirect: 'error'` on the Cloudflare call, non-JSON bodies are not read,
+  upper bounds on the four settings, 5xx rule ignores attempts with no response. Not adopted, by
+  the owner's "quite minimal" brief: failing on a `404` or on a `200` that is not a SAM health
+  body. Those print their status and pass with the notice.
+- test-engineer: added tests for request deadlines, a hanging request, pauses, 2xx-only healthy,
+  redirects, string percentage, null deployment, the CLI entry guard, and step order against every
+  Worker write.
+- doc-sync-validator, task-completion-validator: pass.
 
 ## Implementation checklist
 
@@ -92,14 +105,14 @@ for the old step. All four values are optional GitHub Environment variables.
 
 ## Acceptance criteria
 
-- [ ] Matching deployment passes; wrong commit, split traffic and no deployments fail (tests)
-- [ ] One transient API 5xx is retried and passes; persistent API failure fails at the deadline
+- [x] Matching deployment passes; wrong commit, split traffic and no deployments fail (tests)
+- [x] One transient API 5xx is retried and passes; persistent API failure fails at the deadline
       with the last error (tests)
-- [ ] Health `degraded` fails; health blocked with 403 HTML passes with a notice that names the
+- [x] Health `degraded` fails; health blocked with 403 HTML passes with a notice that names the
       status; health `healthy` passes; 5xx on every attempt fails (tests)
-- [ ] Non-production environments run the unchanged Health Check; production runs only the new
+- [x] Non-production environments run the unchanged Health Check; production runs only the new
       step (workflow test)
-- [ ] The script passes against the live production API for the commit that is deployed, and
+- [x] The script passes against the live production API for the commit that is deployed, and
       fails for a different commit (manual, evidence in the PR)
 - [ ] The next Deploy Production run after merge finishes green and records the deployment
 

@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -175,7 +177,7 @@ describe('verifyProductionDeploy', () => {
     const h = harness([deployments()], [blocked()]);
     await expect(verifyProductionDeploy(h.options)).resolves.toBe('unreachable');
     expect(h.count(HEALTH_URL)).toBe(3);
-    expect(h.lines).toContain('/health attempt 3/3: HTTP 403 cf-mitigated=challenge');
+    expect(h.lines).toContain('/health attempt 3/3: HTTP 403 cf-mitigated="challenge"');
     const notice = h.lines.find((line) => line.startsWith('::notice '));
     expect(notice).toContain('last: HTTP 403');
     expect(notice).toContain('confirmed through the Cloudflare API');
@@ -197,9 +199,19 @@ describe('verifyProductionDeploy', () => {
   it('fails when every attempt reaches SAM and gets a server error', async () => {
     const h = harness([deployments()], [new Response('error code: 1101', { status: 500 })]);
     await expect(verifyProductionDeploy(h.options)).rejects.toThrow(
-      'API answered /health with a server error on every attempt (last HTTP 500)'
+      'API answered /health only with server errors (last HTTP 500)'
     );
     expect(h.count(HEALTH_URL)).toBe(3);
+  });
+
+  it('fails on server errors even when another attempt got no response', async () => {
+    const h = harness(
+      [deployments()],
+      [new Response('', { status: 500 }), new Error('timeout'), new Response('', { status: 502 })]
+    );
+    await expect(verifyProductionDeploy(h.options)).rejects.toThrow(
+      'only with server errors (last HTTP 502)'
+    );
   });
 
   it('does not fail on server errors mixed with a block', async () => {
@@ -215,6 +227,138 @@ describe('verifyProductionDeploy', () => {
     await expect(verifyProductionDeploy(h.options)).resolves.toBe('unreachable');
     expect(h.count(HEALTH_URL)).toBe(3);
   });
+});
+
+describe('verifyProductionDeploy request handling', () => {
+  it('bounds every request, never follows a redirect with the token, and reads health unauthenticated', async () => {
+    const h = harness([deployments()], [healthy()]);
+    await verifyProductionDeploy(h.options);
+    for (const call of h.calls) expect(call.init?.signal).toBeInstanceOf(AbortSignal);
+    expect(h.calls[0].init?.redirect).toBe('error');
+    expect(h.calls[1].init?.redirect).toBe('manual');
+  });
+
+  it('cuts off a hanging health request and counts it as no response', async () => {
+    const h = harness([deployments()], [healthy()]);
+    const inner = h.options.fetcher;
+    h.options.fetcher = (url, init) =>
+      url === HEALTH_URL
+        ? new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          })
+        : inner(url, init);
+    h.options.settings = { ...h.options.settings, requestTimeoutMs: 20, healthAttempts: 2 };
+    await expect(verifyProductionDeploy(h.options)).resolves.toBe('unreachable');
+    expect(h.lines).toContain('/health attempt 2/2: no response');
+  });
+
+  it('pauses between health attempts but not after the last', async () => {
+    const h = harness([deployments()], [blocked()]);
+    await verifyProductionDeploy(h.options);
+    expect(h.elapsed()).toBe(20);
+    const one = harness([deployments()], [blocked()]);
+    one.options.settings = { ...one.options.settings, healthAttempts: 1 };
+    await verifyProductionDeploy(one.options);
+    expect(one.count(HEALTH_URL)).toBe(1);
+    expect(one.elapsed()).toBe(0);
+  });
+
+  it('needs a 2xx for healthy and treats a redirect as no health answer', async () => {
+    const forbidden = harness([deployments()], [json({ status: 'healthy' }, 403)]);
+    await expect(verifyProductionDeploy(forbidden.options)).resolves.toBe('unreachable');
+    const redirected = harness(
+      [deployments()],
+      [new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/' } })]
+    );
+    await expect(verifyProductionDeploy(redirected.options)).resolves.toBe('unreachable');
+    expect(redirected.count(HEALTH_URL)).toBe(3);
+  });
+
+  it('fails closed on a string percentage and on a null newest deployment', async () => {
+    const text = harness(
+      [deployments(`commit:${COMMIT}`, [{ version_id: 'v1', percentage: '100' }])],
+      [healthy()]
+    );
+    await expect(verifyProductionDeploy(text.options)).rejects.toThrow(
+      'Expected one active Worker version at 100%'
+    );
+    const empty = harness([json({ success: true, result: { deployments: [null] } })], [healthy()]);
+    await expect(verifyProductionDeploy(empty.options)).rejects.toThrow(
+      'Worker has no deployments'
+    );
+  });
+
+  it('never prints a response value that could start a workflow command', async () => {
+    // A deployment message, a health word and a header are all written by someone else.
+    const message = harness(
+      [deployments('x\n::add-mask::oops\r\n::stop-commands::t')],
+      [healthy()]
+    );
+    const error = await verifyProductionDeploy(message.options).catch((e: Error) => e.message);
+    expect(error).toContain('Newest Worker deployment is "x?::add-mask::oops??::stop-commands::t"');
+    expect(error).not.toMatch(/[\r\n]/);
+
+    const health = harness(
+      [deployments()],
+      [
+        new Response(JSON.stringify({ status: 'up\n::error::forged' }), {
+          status: 200,
+          headers: {
+            'content-type': 'application/json',
+            'cf-mitigated': `::warning::${'b'.repeat(200)}`,
+          },
+        }),
+      ]
+    );
+    await expect(verifyProductionDeploy(health.options)).resolves.toBe('unreachable');
+    // Lines the script starts with `::` on purpose are its own notice; no other line may.
+    for (const line of health.lines) {
+      expect(line).not.toMatch(/[\r\n]/);
+      if (line.startsWith('::')) expect(line.startsWith('::notice title=Public health')).toBe(true);
+    }
+    expect(health.lines.join(' ')).not.toContain('forged');
+    // A header cannot carry a line break; it is still bounded and quoted, never line-initial.
+    expect(health.lines).toContain(
+      `/health attempt 1/3: HTTP 200 cf-mitigated="::warning::${'b'.repeat(109)}"`
+    );
+  });
+
+  it('does not read a non-JSON body, however large', async () => {
+    let read = false;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          read = true;
+          controller.enqueue(new Uint8Array(1024));
+        },
+      },
+      // Nothing is produced until someone reads.
+      { highWaterMark: 0 }
+    );
+    const h = harness([deployments()], [healthy()]);
+    const inner = h.options.fetcher;
+    h.options.fetcher = async (url, init) =>
+      url === HEALTH_URL
+        ? new Response(body, { status: 403, headers: { 'content-type': 'text/html' } })
+        : inner(url, init);
+    h.options.settings = { ...h.options.settings, healthAttempts: 1 };
+    await expect(verifyProductionDeploy(h.options)).resolves.toBe('unreachable');
+    expect(read).toBe(false);
+  });
+});
+
+describe('verify-production-deploy CLI', () => {
+  // The step runs this file directly: if the entry guard stopped matching, the step would
+  // exit 0 having checked nothing.
+  it('runs when executed and exits 1 with an ::error:: line on a bad environment', () => {
+    const result = spawnSync(
+      'pnpm',
+      ['exec', 'tsx', 'scripts/deploy/verify-production-deploy.ts'],
+      { env: { PATH: process.env.PATH, HOME: process.env.HOME }, encoding: 'utf8' }
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('::error::Cloudflare account and token required');
+  }, 60_000);
 });
 
 describe('deploy check configuration', () => {
@@ -245,10 +389,20 @@ describe('deploy check configuration', () => {
       healthAttempts: 1,
       requestTimeoutMs: 2000,
     });
-    for (const value of ['0', '-1', '1.5', 'abc'])
+    for (const value of ['0', '-1', '1.5', 'abc', '11'])
       expect(() => readDeployCheckSettings({ DEPLOY_HEALTH_ATTEMPTS: value })).toThrow(
-        'DEPLOY_HEALTH_ATTEMPTS must be a positive integer'
+        'DEPLOY_HEALTH_ATTEMPTS must be a positive integer of at most 10'
       );
+    // A mistyped deadline must not hold the job until its own timeout.
+    expect(() => readDeployCheckSettings({ DEPLOY_VERIFY_TIMEOUT_MS: '6000000' })).toThrow(
+      'at most 600000'
+    );
+    expect(() => readDeployCheckSettings({ DEPLOY_VERIFY_POLL_INTERVAL_MS: '60001' })).toThrow(
+      'at most 60000'
+    );
+    expect(() => readDeployCheckSettings({ DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: '100001' })).toThrow(
+      'at most 100000'
+    );
   });
 
   it('requires a full commit SHA, a Worker name and an https API URL', () => {

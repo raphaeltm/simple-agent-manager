@@ -2155,8 +2155,8 @@ jobs:
 
       # Production's final check. The deployed commit is read from Cloudflare's account API, which
       # a runner can reach even when the installation's own protections block it. The public
-      # /health request is best effort: only SAM answering degraded, or with server errors on
-      # every attempt, fails the deploy (scripts/deploy/verify-production-deploy.ts).
+      # /health request is best effort: only SAM answering degraded, or answers that are all
+      # server errors, fail the deploy (scripts/deploy/verify-production-deploy.ts).
       - name: Verify production deployment
         if: ${{ !inputs.use_shared_engine && (inputs.dry_run != true) && inputs.environment == 'production' }}
         run: pnpm tsx scripts/deploy/verify-production-deploy.ts

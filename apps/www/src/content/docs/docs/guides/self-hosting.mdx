@@ -629,18 +629,19 @@ The last step of a production deploy (`scripts/deploy/verify-production-deploy.t
    the deadline. This call does not go through your domain, so security rules on your zone that
    block GitHub's runners do not affect it.
 2. **Public health, best effort.** It requests `https://api.<your domain>/health` a few times and
-   prints each HTTP status. A `healthy` answer passes. A `degraded` answer, or a server error on
-   every attempt, fails the deploy. If the runner never gets a health answer (for example a `403`
-   block or challenge from Cloudflare, or a timeout), the step prints a notice and passes: the
-   deployed commit was already confirmed.
+   prints each HTTP status. A `healthy` answer passes. A `degraded` answer fails the deploy, and so
+   do answers that are all server errors (`5xx`). If the runner never gets a health answer (for
+   example a `403` block or challenge from Cloudflare, or a timeout), the step prints a notice and
+   passes: the deployed commit was already confirmed.
 
 A secret changed between the code upload and this step also creates a new, unlabelled Worker
 deployment, and the check then fails; re-run the deploy.
 
 Optional GitHub Environment variables, all positive integers: `DEPLOY_VERIFY_TIMEOUT_MS` (default
-`120000`), `DEPLOY_VERIFY_POLL_INTERVAL_MS` (default `5000`, also the pause between health
-attempts), `DEPLOY_HEALTH_ATTEMPTS` (default `3`) and `DEPLOY_HEALTH_REQUEST_TIMEOUT_MS` (default
-`15000`, per request). With the defaults the step takes at most about 3.5 minutes. Staging deploys
+`120000`, at most `600000`), `DEPLOY_VERIFY_POLL_INTERVAL_MS` (default `5000`, at most `60000`,
+also the pause between health attempts), `DEPLOY_HEALTH_ATTEMPTS` (default `3`, at most `10`) and
+`DEPLOY_HEALTH_REQUEST_TIMEOUT_MS` (default `15000`, at most `100000`, per request). A value
+outside its range fails the step. With the defaults the step takes at most about 3.5 minutes. Staging deploys
 keep the older step, which polls `/health` up to 30 times and fails if none answers `healthy`.
 
 ### Container image reuse

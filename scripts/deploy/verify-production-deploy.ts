@@ -6,11 +6,13 @@
  *    step passes to `wrangler deploy`. The account API is not behind the installation's own zone
  *    protections, so a runner that cannot reach the public API can still prove what is live.
  * 2. Health, best effort: a few public `/health` requests. SAM answering `degraded`, or a server
- *    error on every attempt, fails the deploy. A runner that never reaches SAM (a Cloudflare block
- *    or challenge, a timeout) is reported as a notice and does not fail it.
+ *    error on every attempt that got an answer, fails the deploy. A runner that never reaches SAM
+ *    (a Cloudflare block or challenge, a timeout) is reported as a notice and does not fail it.
  *
  * Worst case with the defaults: 120 s identity deadline plus one 15 s request, then
- * 3 x (15 s request + 5 s pause): about 3.3 minutes. Read-only; never logs the token.
+ * 3 x (15 s request + 5 s pause): about 3.3 minutes. Read-only; never logs the token. Values
+ * that come from a response are never echoed raw: a log line starting with `::` is a workflow
+ * command to the runner.
  */
 import { pathToFileURL } from 'node:url';
 
@@ -18,6 +20,10 @@ export const DEFAULT_DEPLOY_VERIFY_TIMEOUT_MS = 120_000;
 export const DEFAULT_DEPLOY_VERIFY_POLL_INTERVAL_MS = 5_000;
 export const DEFAULT_DEPLOY_HEALTH_ATTEMPTS = 3;
 export const DEFAULT_DEPLOY_HEALTH_REQUEST_TIMEOUT_MS = 15_000;
+export const MAX_DEPLOY_VERIFY_TIMEOUT_MS = 600_000;
+export const MAX_DEPLOY_VERIFY_POLL_INTERVAL_MS = 60_000;
+export const MAX_DEPLOY_HEALTH_ATTEMPTS = 10;
+export const MAX_DEPLOY_HEALTH_REQUEST_TIMEOUT_MS = 100_000;
 const CLOUDFLARE_API_BASE_URL = 'https://api.cloudflare.com/client/v4';
 
 export interface DeployCheckSettings {
@@ -50,24 +56,35 @@ export interface VerifyOptions extends DeployCheckTarget {
 class TransientApiError extends Error {}
 
 export function readDeployCheckSettings(env: NodeJS.ProcessEnv): DeployCheckSettings {
-  function positive(name: string, fallback: number) {
+  // Upper bounds keep a mistyped variable from holding the job until its own timeout.
+  function positive(name: string, fallback: number, max: number) {
     const raw = env[name];
     if (!raw) return fallback;
     const value = Number(raw);
-    if (!Number.isSafeInteger(value) || value <= 0)
-      throw new Error(`${name} must be a positive integer`);
+    if (!Number.isSafeInteger(value) || value <= 0 || value > max)
+      throw new Error(`${name} must be a positive integer of at most ${max}`);
     return value;
   }
   return {
-    timeoutMs: positive('DEPLOY_VERIFY_TIMEOUT_MS', DEFAULT_DEPLOY_VERIFY_TIMEOUT_MS),
+    timeoutMs: positive(
+      'DEPLOY_VERIFY_TIMEOUT_MS',
+      DEFAULT_DEPLOY_VERIFY_TIMEOUT_MS,
+      MAX_DEPLOY_VERIFY_TIMEOUT_MS
+    ),
     pollIntervalMs: positive(
       'DEPLOY_VERIFY_POLL_INTERVAL_MS',
-      DEFAULT_DEPLOY_VERIFY_POLL_INTERVAL_MS
+      DEFAULT_DEPLOY_VERIFY_POLL_INTERVAL_MS,
+      MAX_DEPLOY_VERIFY_POLL_INTERVAL_MS
     ),
-    healthAttempts: positive('DEPLOY_HEALTH_ATTEMPTS', DEFAULT_DEPLOY_HEALTH_ATTEMPTS),
+    healthAttempts: positive(
+      'DEPLOY_HEALTH_ATTEMPTS',
+      DEFAULT_DEPLOY_HEALTH_ATTEMPTS,
+      MAX_DEPLOY_HEALTH_ATTEMPTS
+    ),
     requestTimeoutMs: positive(
       'DEPLOY_HEALTH_REQUEST_TIMEOUT_MS',
-      DEFAULT_DEPLOY_HEALTH_REQUEST_TIMEOUT_MS
+      DEFAULT_DEPLOY_HEALTH_REQUEST_TIMEOUT_MS,
+      MAX_DEPLOY_HEALTH_REQUEST_TIMEOUT_MS
     ),
   };
 }
@@ -108,6 +125,8 @@ async function readNewestDeployment(
       `${CLOUDFLARE_API_BASE_URL}/accounts/${encodeURIComponent(target.account)}/workers/scripts/${encodeURIComponent(target.worker)}/deployments`,
       {
         headers: { Authorization: `Bearer ${target.token}` },
+        // The token never follows a redirect to another host.
+        redirect: 'error',
         signal: AbortSignal.timeout(requestTimeoutMs),
       }
     );
@@ -165,19 +184,31 @@ async function verifyDeployedCommit(options: Required<VerifyOptions>): Promise<v
   if (message !== expected)
     throw new Error(
       message
-        ? `Newest Worker deployment is "${message}", expected "${expected}"`
+        ? `Newest Worker deployment is ${printable(message)}, expected "${expected}"`
         : `Newest Worker deployment is unlabelled, expected "${expected}". ` +
             'A secret changed after the code upload creates an unlabelled deployment.'
     );
   log(`Worker ${options.worker} is serving ${expected} at 100%`);
 }
 
-function healthStatus(text: string): string | undefined {
+/** A value from a response, made safe to print: no control characters, bounded, quoted. */
+function printable(value: string): string {
+  return JSON.stringify(value.replace(/[^\x20-\x7e]/g, '?').slice(0, 120));
+}
+
+/** SAM's own health word, or undefined for anything that is not a SAM health body. */
+async function samHealth(response: Response): Promise<'healthy' | 'degraded' | undefined> {
+  // Only a JSON answer can be SAM's. Block and challenge pages are HTML and are not read.
+  if (!(response.headers.get('content-type') ?? '').includes('json')) {
+    // Not awaited: discarding the body must never hold the check.
+    void response.body?.cancel().catch(() => undefined);
+    return undefined;
+  }
   try {
-    const body = JSON.parse(text) as unknown;
+    const body = JSON.parse(await response.text()) as unknown;
     if (!body || typeof body !== 'object') return undefined;
     const status = (body as Record<string, unknown>).status;
-    return typeof status === 'string' ? status : undefined;
+    return status === 'healthy' || status === 'degraded' ? status : undefined;
   } catch {
     return undefined;
   }
@@ -185,12 +216,13 @@ function healthStatus(text: string): string | undefined {
 
 /**
  * The condition for not failing is "this runner cannot reach SAM"; the signal is "no attempt
- * returned a SAM health body or a server error". Cloudflare blocks and challenges are 403/429,
- * so a server error on every attempt is treated as SAM answering, and fails.
+ * returned a SAM health body, and the answers were not all server errors". Cloudflare blocks and
+ * challenges are 403/429, so answers that are only server errors are treated as SAM answering,
+ * and fail.
  */
 async function probeHealth(options: Required<VerifyOptions>): Promise<HealthOutcome> {
   const { settings, sleep, log } = options;
-  const observed: (number | null)[] = [];
+  const answered: number[] = [];
   for (let attempt = 1; attempt <= settings.healthAttempts; attempt++) {
     let response: Response | undefined;
     try {
@@ -203,16 +235,15 @@ async function probeHealth(options: Required<VerifyOptions>): Promise<HealthOutc
     }
     const prefix = `/health attempt ${attempt}/${settings.healthAttempts}:`;
     if (!response) {
-      observed.push(null);
       log(`${prefix} no response`);
     } else {
-      const status = healthStatus(await response.text().catch(() => ''));
+      const status = await samHealth(response);
       const mitigated = response.headers.get('cf-mitigated');
-      observed.push(response.status);
+      answered.push(response.status);
       log(
         `${prefix} HTTP ${response.status}` +
           (status ? ` status=${status}` : '') +
-          (mitigated ? ` cf-mitigated=${mitigated}` : '')
+          (mitigated ? ` cf-mitigated=${printable(mitigated)}` : '')
       );
       if (response.ok && status === 'healthy') return 'healthy';
       if (status === 'degraded')
@@ -220,14 +251,12 @@ async function probeHealth(options: Required<VerifyOptions>): Promise<HealthOutc
     }
     if (attempt < settings.healthAttempts) await sleep(settings.pollIntervalMs);
   }
-  const last = observed.at(-1);
-  if (observed.every((status) => status !== null && status >= 500))
-    throw new Error(
-      `API answered /health with a server error on every attempt (last HTTP ${last})`
-    );
+  const last = answered.at(-1);
+  if (answered.length && answered.every((status) => status >= 500))
+    throw new Error(`API answered /health only with server errors (last HTTP ${last})`);
   log(
     `::notice title=Public health not confirmed::This runner could not get a health answer from ` +
-      `${options.apiUrl}/health (last: ${last === null ? 'no response' : `HTTP ${last}`}). ` +
+      `${options.apiUrl}/health (last: ${last === undefined ? 'no response' : `HTTP ${last}`}). ` +
       'The deployed commit was confirmed through the Cloudflare API.'
   );
   return 'unreachable';
