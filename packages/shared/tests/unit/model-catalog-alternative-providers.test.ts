@@ -53,7 +53,6 @@ const EXPECTED_OPENCODE_MODELS = [
   'opencode-go/gpt-6-luna',
   'opencode-go/grok-4.7',
   'opencode-go/gpt-5.6-luna',
-  'opencode-go/hy3',
   'opencode-go/kimi-k3',
   'opencode-go/muse-spark-1.3-contributor',
   'opencode-go/qwen3.8-max',
@@ -114,7 +113,7 @@ describe('OpenCode model catalog entries', () => {
     expect(namesById.get('opencode-go/gpt-6-luna')).toBe('GPT-6 Luna');
     expect(namesById.has('opencode-go/gpt-6.1-sol')).toBe(false);
     expect(namesById.get('opencode-go/gpt-5.6-luna')).toBe('GPT-5.6 Luna');
-    expect(namesById.get('opencode-go/hy3')).toBe('Hy3');
+    expect(namesById.has('opencode-go/hy3')).toBe(false);
     expect(namesById.get('opencode-go/kimi-k3')).toBe('Kimi K3');
     expect(namesById.get('opencode-go/kimi-k3.1-pro')).toBe('Kimi K3.1 Pro');
   });

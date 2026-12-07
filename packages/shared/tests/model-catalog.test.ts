@@ -200,7 +200,7 @@ describe('model-catalog', () => {
       const groups = getModelGroupsForAgent('opencode');
       expect(groups.length).toBeGreaterThanOrEqual(2);
       const allModels = groups.flatMap((g) => g.models);
-      expect(allModels).toHaveLength(115);
+      expect(allModels).toHaveLength(114);
       for (const [id, name] of [
         ['opencode/gemini-4-neon', 'Gemini 4 Neon'],
         ['opencode/gpt-6.2-astra', 'GPT-6.2 Astra'],
@@ -231,6 +231,7 @@ describe('model-catalog', () => {
         'opencode-go/beam-free',
         'opencode-go/step-5-preview',
         'opencode-go/mimo-v2.5-pro',
+        'opencode-go/hy3',
         'opencode-go/hy4-preview',
         'opencode-go/kimi-k2.7-code',
         'opencode/longcat-2.5-free',

@@ -255,7 +255,6 @@ const OPENCODE_MODELS: ModelGroup[] = [
     { id: 'opencode-go/minimax-m3', name: 'MiniMax-M3' },
     { id: 'opencode-go/gpt-5.6-luna', name: 'GPT-5.6 Luna' },
     { id: 'opencode-go/qwen3.8-flash', name: 'Qwen3.8 Flash' },
-    { id: 'opencode-go/hy3', name: 'Hy3' },
     { id: 'opencode-go/muse-spark-1.2-contributor', name: 'Muse Spark 1.2 Contributor' },
     { id: 'opencode-go/gpt-6-luna', name: 'GPT-6 Luna' },
     { id: 'opencode-go/deepseek-v4-pro', name: 'DeepSeek V4 Pro' },

@@ -171,7 +171,7 @@ describe('model catalog service', () => {
         .some((model) => model.id === 'opencode-go/glm-5.4')
     ).toBe(true);
     const fallbackIds = catalog.groups.flatMap((group) => group.models).map((model) => model.id);
-    expect(fallbackIds).toHaveLength(115);
+    expect(fallbackIds).toHaveLength(114);
     expect(fallbackIds).toContain('opencode/tinsel-alpha-free');
     expect(fallbackIds).not.toContain('opencode/qwen4-max-free');
     expect(fallbackIds).not.toContain('opencode-go/step-5-preview');
