@@ -40,39 +40,39 @@ in the PR body.
 
 ## Implementation checklist
 
-- [ ] `inbox-batch-model.ts`: filters (project, type group, agent state, age, search), facet counts,
+- [x] `inbox-batch-model.ts`: filters (project, type group, agent state, age, search), facet counts,
       grouping (none/project/type/chat), bulk plan (archive / live opt-in / skipped), quick cleanups
-- [ ] `usePendingArchive` holds a batch: schedule(items[]), undo returns all, flush sends with
+- [x] `usePendingArchive` holds a batch: schedule(items[]), undo returns all, flush sends with
       configurable concurrency (`VITE_INBOX_ARCHIVE_CONCURRENCY`, default 4), all at once with
       keepalive on pagehide/unmount; per-item failure handling
-- [ ] `useInboxList` page size option for the Inbox page (100) + auto-load up to
+- [x] `useInboxList` page size option for the Inbox page (100) + auto-load up to
       `VITE_INBOX_BATCH_MAX_ITEMS` (default 500), with a disclosed cap
-- [ ] `useInboxWalk`: accept a filter predicate for the walk order; `archiveMany(items)` with one
+- [x] `useInboxWalk`: accept a filter predicate for the walk order; `archiveMany(items)` with one
       receipt + Undo for the whole batch
-- [ ] `InboxRow`: optional selection (icon becomes a checkbox; stack selects all members)
-- [ ] Filter bar: search, Project (cross-project only), Type, Agent, Age, Group; phone sheet;
+- [x] `InboxRow`: optional selection (icon becomes a checkbox; stack selects all members)
+- [x] Filter bar: search, Project (cross-project only), Type, Agent, Age, Group; phone sheet;
       active pills on phone; Clear
-- [ ] Grouped list with group headers (select all in group, Archive all, collapse)
-- [ ] Selection summary (desktop right pane / phone sheet) + phone bottom bar; corrected copy for
+- [x] Grouped list with group headers (select all in group, Archive all, collapse)
+- [x] Selection summary (desktop right pane / phone sheet) + phone bottom bar; corrected copy for
       paused agents; live-request opt-in copy matches real archive semantics
-- [ ] Quick cleanups strip (thresholds configurable)
-- [ ] Remove prototype route and files
-- [ ] Docs: `apps/www/src/content/docs/docs/guides/inbox.md` (filter, group, select, bulk archive)
-- [ ] Tests: model unit tests; `usePendingArchive` batch; InboxPage vertical slice through real
+- [x] Quick cleanups strip (thresholds configurable)
+- [x] Remove prototype route and files
+- [x] Docs: `apps/www/src/content/docs/docs/guides/inbox.md` (filter, group, select, bulk archive)
+- [x] Tests: model unit tests; `usePendingArchive` batch; InboxPage vertical slice through real
       components with fetch mocked at the edge (filter → select → archive → exact archive calls,
       live requests excluded unless opted in, canAct=false skipped, Undo sends nothing, flush on
       unmount); Playwright audit at 375 and 1280
 
 ## Acceptance criteria
 
-- [ ] Filtering by project / type / agent / age / search narrows the list and the walk
-- [ ] Select by icon, shift range, group, all matching, quick cleanup
-- [ ] Archive N sends one archive request per eligible item after the Undo window; Undo sends none
-- [ ] Live requests excluded by default; included when opted in
-- [ ] Items the viewer cannot act on are never sent
-- [ ] Paused-agent note states archive does not tell the agent
-- [ ] No horizontal overflow at 375 and 1280; both themes
-- [ ] Prototype route and files gone
+- [x] Filtering by project / type / agent / age / search narrows the list and the walk
+- [x] Select by icon, shift range, group, all matching, quick cleanup
+- [x] Archive N sends one archive request per eligible item after the Undo window; Undo sends none
+- [x] Live requests excluded by default; included when opted in
+- [x] Items the viewer cannot act on are never sent
+- [x] Paused-agent note states archive does not tell the agent
+- [x] No horizontal overflow at 375 and 1280; both themes
+- [x] Prototype route and files gone
 
 ## Throughput (rule 81)
 
