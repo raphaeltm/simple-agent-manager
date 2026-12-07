@@ -4,10 +4,12 @@ import { describe, expect, it } from 'vitest';
 import {
   buildBatchFacets,
   buildCleanupSuggestions,
+  capInboxItems,
   EMPTY_BATCH_FILTERS,
   groupInboxItems,
   INBOX_CLEANUP_OLD_DAYS,
   INBOX_CLEANUP_PROBLEM_DAYS,
+  isLiveRequest,
   matchesBatchFilters,
   planBulkArchive,
   stateOf,
@@ -143,5 +145,28 @@ describe('inbox batch model', () => {
     expect(byId['stale-problems']).toEqual(['e1', 'e2', 'e3']);
     // Too few old items besides the paused question and the secret: not offered.
     expect(byId['old-items']).toBeUndefined();
+  });
+
+  it('a question held in the attention store is not a live request', () => {
+    const old = item({ ref: 'attention:s1:m1', store: 'attention', kind: 'question' });
+    const permission = item({ ref: 'attention:s2:m2', store: 'attention', kind: 'permission' });
+    expect(isLiveRequest(old)).toBe(false);
+    expect(isLiveRequest(permission)).toBe(true);
+    const plan = planBulkArchive([old, permission], false);
+    expect(plan.send.map((i) => i.ref)).toEqual(['attention:s1:m1']);
+    expect(plan.liveLeftOut.map((i) => i.ref)).toEqual(['attention:s2:m2']);
+  });
+
+  it('caps the list exactly, even when a page overshoots the limit', () => {
+    const items = Array.from({ length: 200 }, (_, i) => i);
+    // A 150 cap with 100-item pages: the second page overshoots, and is trimmed.
+    expect(capInboxItems(items, 150, true)).toEqual({ items: items.slice(0, 150), capped: true });
+    expect(capInboxItems(items, 150, false).items).toHaveLength(150);
+    expect(capInboxItems(items.slice(0, 150), 150, true).capped).toBe(true);
+    expect(capInboxItems(items.slice(0, 150), 150, false).capped).toBe(false);
+    expect(capInboxItems(items.slice(0, 100), 150, true)).toEqual({
+      items: items.slice(0, 100),
+      capped: false,
+    });
   });
 });

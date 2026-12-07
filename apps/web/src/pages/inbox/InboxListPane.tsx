@@ -13,7 +13,6 @@ import { InboxBatchList, InboxCleanupStrip } from '../../components/inbox/InboxB
 import { InboxEmptyState } from '../../components/inbox/InboxRow';
 import { InboxUpdatesList } from '../../components/inbox/InboxUpdatesList';
 import type { InboxBatch } from '../../components/inbox/useInboxBatch';
-import { INBOX_LIST_MAX_ITEMS } from '../../components/inbox/useInboxWalk';
 import type { InboxWalk } from './InboxItemPane';
 
 /**
@@ -103,7 +102,7 @@ export function InboxListPane({
               {filtering
                 ? `${shown.length} of ${walk.available.length} match`
                 : `${shown.length} item${shown.length === 1 ? '' : 's'}`}
-              {walk.capped && ` · first ${INBOX_LIST_MAX_ITEMS} loaded`}
+              {walk.capped && ` · first ${walk.itemLimit} loaded`}
             </span>
             {selectable && !empty && (
               <span className="flex items-center gap-1">
@@ -175,11 +174,11 @@ export function InboxListPane({
             onArchiveGroup={onArchiveGroup}
           />
         )}
-        {list.hasNextPage && (walk.capped || list.isFetchNextPageError) && (
+        {(walk.capped || (list.hasNextPage && list.isFetchNextPageError)) && (
           <div className="flex justify-center pb-3">
             <button
               type="button"
-              onClick={() => void list.fetchNextPage()}
+              onClick={() => (walk.capped ? walk.loadMore() : void list.fetchNextPage())}
               disabled={list.isFetchingNextPage}
               className="min-h-11 cursor-pointer border-0 bg-transparent px-3 text-sm text-accent disabled:opacity-60"
             >

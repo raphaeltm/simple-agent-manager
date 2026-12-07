@@ -240,8 +240,30 @@ export function groupInboxItems(
  * chat (`archiveInboxItem`, packages/operations). They expire by themselves, so a bulk archive
  * leaves them out unless the person opts in (Raphaël, 2026-12-07).
  */
+const LIVE_REQUEST_KINDS: ReadonlySet<InboxItemKind> = new Set([
+  'permission',
+  'form',
+  'url',
+  'secret',
+  'approval',
+]);
+
+/**
+ * Keyed on the kind, not the store: a question asked before inbox slice G is still held in the
+ * `attention` store, and it archives like any other question.
+ */
 export function isLiveRequest(item: InboxItem): boolean {
-  return item.store !== 'ask';
+  return LIVE_REQUEST_KINDS.has(item.kind);
+}
+
+/** Bring at most `limit` items, and say whether the list holds more than that. */
+export function capInboxItems<T>(
+  items: readonly T[],
+  limit: number,
+  hasMoreOnServer: boolean
+): { items: readonly T[]; capped: boolean } {
+  if (items.length > limit) return { items: items.slice(0, limit), capped: true };
+  return { items, capped: items.length === limit && hasMoreOnServer };
 }
 
 export interface BulkArchivePlan {

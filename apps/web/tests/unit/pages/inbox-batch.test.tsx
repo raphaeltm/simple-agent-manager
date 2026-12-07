@@ -422,6 +422,27 @@ describe('Inbox batch — archive many', () => {
     expect(new Set(archivedRefs(server))).toEqual(new Set(['ask:r2', 'ask:e1']));
   });
 
+  it('a group’s Archive all shows the summary first when an agent is paused in it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    server.items = mixedInbox();
+    installFetch(server);
+    renderInbox();
+    await within(list()).findByText('7 items');
+    fireEvent.click(within(openMenu('Group')).getByRole('radio', { name: 'Project' }));
+    // Acme holds the paused question, the secret, the approval and the task someone else took.
+    fireEvent.click(await within(list()).findByRole('button', { name: 'Archive all 5 in Acme' }));
+    const summary = await screen.findByTestId('inbox-selection-summary');
+    expect(within(summary).getByRole('heading', { name: '5 selected' })).toBeInTheDocument();
+    expect(within(summary).getByTestId('inbox-paused-note')).toBeInTheDocument();
+    await waitUndoWindow();
+    expect(archivedRefs(server)).toEqual([]);
+    fireEvent.click(within(summary).getByRole('button', { name: 'Archive 2' }));
+    await waitUndoWindow();
+    await waitFor(() =>
+      expect(new Set(archivedRefs(server))).toEqual(new Set(['ask:q1', 'ask:r1']))
+    );
+  });
+
   it('a quick cleanup selects the finished results only', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     server.items = [

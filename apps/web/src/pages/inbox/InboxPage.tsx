@@ -110,9 +110,27 @@ export function InboxPage({
     },
     [archiveMany, clearSelection]
   );
+  const { selectOnly } = batch;
+  /**
+   * A group's Archive all goes straight through only when nothing in it needs a look. If an agent
+   * is paused on it, or it holds live requests or items someone else took, it becomes the
+   * selection instead, so the summary's note and opt-in are seen first (phone: in the sheet).
+   */
   const archiveGroup = useCallback(
-    (items: readonly InboxItem[]) => archiveMany(planBulkArchive(items, false).send),
-    [archiveMany]
+    (items: readonly InboxItem[]) => {
+      const groupPlan = planBulkArchive(items, false);
+      if (
+        groupPlan.pausedAgents === 0 &&
+        groupPlan.liveLeftOut.length === 0 &&
+        groupPlan.notYours.length === 0
+      ) {
+        archiveMany(groupPlan.send);
+        return;
+      }
+      selectOnly(items);
+      if (isMobile) setSelectionSheet(true);
+    },
+    [archiveMany, isMobile, selectOnly]
   );
   const setView = useCallback(
     (next: InboxView) => {

@@ -4,6 +4,7 @@ import { useLocation, useSearchParams } from 'react-router';
 
 import { INBOX_FROM_PARAM } from '../../lib/project-routes';
 import { isStaleInboxError } from './inbox-actions';
+import { capInboxItems } from './inbox-batch-model';
 import { inboxEnvInt } from './inbox-env';
 import { type InboxView, nextAfter, parseInboxView, walkOrder } from './inbox-model';
 import type { InboxReceipt } from './InboxItemView';
@@ -65,13 +66,26 @@ export function useInboxWalk({
   );
   // Load the rest of the list in the background, up to the cap. Each fetch is a page the server
   // has; a failed page stops the loop (Load more retries it), so this cannot spin.
-  const capped = list.items.length >= INBOX_LIST_MAX_ITEMS;
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
+  // The cap is exact: a final page that overshoots it is trimmed, so the page never renders more
+  // than it says it loaded. Load more raises it by a page.
+  const [itemLimit, setItemLimit] = useState(INBOX_LIST_MAX_ITEMS);
+  const { items: listItems, capped } = useMemo(
+    () => capInboxItems(list.items, itemLimit, Boolean(hasNextPage)),
+    [list.items, itemLimit, hasNextPage]
+  );
+  const loadMore = useCallback(() => setItemLimit((limit) => limit + INBOX_LIST_PAGE_SIZE), []);
   // `loadedCount` is a dependency on purpose: a page can arrive without a render that shows
   // `isFetchingNextPage` true, and then no other dependency changes and the loop would stall.
   const loadedCount = list.items.length;
   useEffect(() => {
-    if (view === 'updates' || !hasNextPage || isFetchingNextPage || isFetchNextPageError || capped)
+    if (
+      view === 'updates' ||
+      !hasNextPage ||
+      isFetchingNextPage ||
+      isFetchNextPageError ||
+      list.items.length >= itemLimit
+    )
       return;
     void fetchNextPage();
   }, [
@@ -79,7 +93,7 @@ export function useInboxWalk({
     hasNextPage,
     isFetchingNextPage,
     isFetchNextPageError,
-    capped,
+    itemLimit,
     fetchNextPage,
     loadedCount,
   ]);
@@ -88,17 +102,17 @@ export function useInboxWalk({
   // Archived view lists exactly those archives, so it must not filter them out.
   /** The list before the batch filters, for their counts. */
   const available = useMemo(
-    () => (view === 'archived' ? list.items : list.items.filter((item) => !hidden.has(item.ref))),
-    [list.items, hidden, view]
+    () => (view === 'archived' ? listItems : listItems.filter((item) => !hidden.has(item.ref))),
+    [listItems, hidden, view]
   );
   const order = useMemo(
     () =>
       walkOrder(
-        list.items.filter(
+        listItems.filter(
           (item) => (view === 'archived' || !hidden.has(item.ref)) && (!matches || matches(item))
         )
       ),
-    [list.items, hidden, view, matches]
+    [listItems, hidden, view, matches]
   );
   const orderRef = useRef(order);
   orderRef.current = order;
@@ -379,7 +393,9 @@ export function useInboxWalk({
     onStale,
     archiveItem,
     archiveMany,
-    /** The list stopped loading at `INBOX_LIST_MAX_ITEMS` with more on the server. */
-    capped: capped && Boolean(hasNextPage),
+    /** The list stopped at `itemLimit` (from `INBOX_LIST_MAX_ITEMS`) with more on the server. */
+    capped,
+    itemLimit,
+    loadMore,
   };
 }
