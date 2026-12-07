@@ -114,7 +114,15 @@ for the old step. All four values are optional GitHub Environment variables.
       step (workflow test)
 - [x] The script passes against the live production API for the commit that is deployed, and
       fails for a different commit (manual, evidence in the PR)
-- [ ] The next Deploy Production run after merge finishes green and records the deployment
+
+## Post-merge verification (not an acceptance criterion of the PR)
+
+The step is production-only and production deploys only from `main`, so its run inside a real
+deploy cannot be observed before merge. It is verified after merge by the task that owns PR #3057
+(`/do` Phase 7b, SAM task `01M98WFM7MG0A28K1EZTMDNP9C`): the next Deploy Production run must finish
+green and run "Record successful production deployment". The outcome is recorded on the PR and
+reported to the owner. If the step fails, the fix goes through a follow-up PR. The step is last and
+read-only, so a fault in it cannot change production.
 
 ## References
 
