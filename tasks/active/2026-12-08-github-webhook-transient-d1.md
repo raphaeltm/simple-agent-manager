@@ -19,10 +19,10 @@ Classification: business-logic-change, docs-sync-change, security-sensitive-chan
 - [x] Add lazy, request-shared transient-only recovery and runtime settings with DEFAULT constants.
 - [x] Make installation-created user insert conflict-safe; verify every repeated step.
 - [x] Real route + SQL tests: recovery at multiple points, exact-once rows, persistent failure classification, nontransient/signature/payload controls, configured limit/deadline.
-- [ ] Documentation, lint/typecheck/test/build.
-- [ ] Local specialists and task completion review; CodeRabbit and full CI.
-- [ ] Staging deploy and real GitHub webhook; cleanup and release lease.
-- [ ] Note incident idea with PR; report parent. Hold ready PR if runner health challenge is sole deploy failure; otherwise merge and production smoke/error observation.
+- [x] Documentation, lint/typecheck/test/build; integration refresh: build19/lint23/typecheck38 tasks passed; focused13 unit/route and14 real Workers route tests passed.
+- [x] Independent security, Cloudflare, test, constitution, documentation and implementation-completion reviews passed after normal main integration; original CodeRabbit skip/startup-failure ends best-effort. Fresh current-head CI remains required below.
+- [ ] Fresh current-head full CI, normal green final staging, real GitHub-originated webhook intake, cleanup and lease release.
+- [ ] Update incident idea with PR evidence (never complete auto-created incident idea), report coordinator, merge after all required gates and verify any existing authorized automatic production rollout plus bounded read-only webhook observation.
 
 ## Acceptance / limits
 
@@ -31,3 +31,7 @@ Successful retry fully persists exactly once before 200. Exhaustion preserves ex
 ## Workflow
 
 Use SAM-provided branch/workspace rather than another worktree. Task record travels with PR because main is branch-protected. Do not commit .do-state.md or runtime .codex config.
+
+## Release continuation — 2026-12-08
+
+The PR Shepherd owns release after the completed implementation handoff. The prior runner-health condition changed after #3014 and a successful normal staging deployment; it does not waive this candidate’s own final staging or actual webhook gate. Original PR, branch and history are preserved. Normal main integration adds no new webhook runtime changes. A real GitHub-originated staging delivery remains unverified; synthetic signed fixtures and idle windows do not satisfy it. Current direction does not authorize a manual production deployment.
