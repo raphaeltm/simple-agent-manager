@@ -192,6 +192,7 @@ export function Workspace() {
     activeTerminalSessionId,
     setActiveTerminalSessionId,
     worktrees: nav.worktrees,
+    projectId: core.workspace?.projectId,
     chatSessionId: core.workspace?.chatSessionId,
     agentSessions: core.agentSessions,
     setAgentSessions: core.setAgentSessions,

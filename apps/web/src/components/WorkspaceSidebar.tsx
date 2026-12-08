@@ -29,8 +29,11 @@ export interface SidebarTab {
   id: string;
   kind: 'terminal' | 'chat';
   sessionId: string;
+  /** The agent session Stop acts on; chat rows without one cannot be stopped. */
+  agentSessionId?: string | null;
   title: string;
-  status: string;
+  /** `null` when a chat row has no known agent session. */
+  status: string | null;
   hostStatus?: string | null;
   viewerCount?: number | null;
 }
@@ -111,7 +114,7 @@ function useRelativeTime(isoDate: string | null | undefined): string {
   return `${hours}h ${minutes % 60}m`;
 }
 
-function sessionStatusColor(status: string, hostStatus?: string | null): string {
+function sessionStatusColor(status: string | null, hostStatus?: string | null): string {
   // Use live hostStatus for finer-grained colors when available
   if (hostStatus) {
     switch (hostStatus) {
@@ -427,7 +430,12 @@ export const WorkspaceSidebar: FC<WorkspaceSidebarProps> = ({
               {workspaceTabs.map((tab) => {
                 const active = activeTabId === tab.id;
                 const isChat = tab.kind === 'chat';
-                const canStop = isChat && onStopSession && tab.status === 'running';
+                const stopTargetId = isChat && tab.status === 'running' ? tab.agentSessionId : null;
+                // A chat whose agent is not live (sleeping, stopped) says so instead of offering Stop.
+                const chatStatusLabel =
+                  isChat && !tab.hostStatus && tab.status && tab.status !== 'running'
+                    ? tab.status
+                    : null;
                 return (
                   <div
                     key={tab.id}
@@ -475,8 +483,16 @@ export const WorkspaceSidebar: FC<WorkspaceSidebarProps> = ({
                           {hostStatusLabel(tab.hostStatus)}
                         </span>
                       )}
-                      {/* Active label for non-chat or when no hostStatus */}
-                      {active && !(isChat && tab.hostStatus) && (
+                      {chatStatusLabel && (
+                        <span
+                          className="shrink-0 text-fg-muted"
+                          style={{ fontSize: 'var(--sam-type-caption-size)' }}
+                        >
+                          {chatStatusLabel}
+                        </span>
+                      )}
+                      {/* Active label for non-chat or when no status label */}
+                      {active && !(isChat && (tab.hostStatus || chatStatusLabel)) && (
                         <span
                           className="shrink-0"
                           style={{
@@ -489,11 +505,11 @@ export const WorkspaceSidebar: FC<WorkspaceSidebarProps> = ({
                       )}
                     </button>
                     {/* Stop button for chat sessions */}
-                    {canStop && (
+                    {stopTargetId && onStopSession && (
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          onStopSession?.(tab.sessionId);
+                          onStopSession(stopTargetId);
                         }}
                         title="Stop session"
                         aria-label={`Stop session ${tab.title}`}
