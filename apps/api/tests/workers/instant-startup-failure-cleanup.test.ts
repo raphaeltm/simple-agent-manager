@@ -1289,19 +1289,53 @@ describe('Instant fresh startup failure callback', () => {
     expect(await f.runtime.__destroyAttempts()).toBe(0);
   });
 
-  it('defers for a retained sibling instead of discarding its harness context', async () => {
-    const f = await startFixture();
-    expect((await f.callback('activity')).status).toBe(204);
-    expect((await f.callback('task')).status).toBe(200);
-    await seedAgentSession(`sibling-${f.agent}`, f.workspace, f.user, {
-      status: 'running',
-      agentType: 'openai-codex',
-    });
+  it('defers a full page of retained siblings so the next sweep releases later compute', async () => {
+    const held = [];
+    for (let index = 0; index < 2; index++) {
+      const f = await startFixture();
+      expect((await f.callback('activity')).status).toBe(204);
+      expect((await f.callback('task')).status).toBe(200);
+      await seedAgentSession(`sibling-${f.agent}`, f.workspace, f.user, {
+        status: 'running',
+        agentType: 'openai-codex',
+      });
+      held.push({ fixture: f, before: await snapshotOf(f) });
+    }
+    const later = await startFixture();
+    expect((await later.callback('activity')).status).toBe(204);
+    expect((await later.callback('task')).status).toBe(200);
+    const laterBefore = await snapshotOf(later);
+    for (const { before } of held)
+      expect(String(before!.sleep_after) < String(laterBefore!.sleep_after)).toBe(true);
+    const sweepEnv = { ...testEnv, SESSION_SLEEP_SWEEP_BATCH_SIZE: '2' };
     await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(await runSessionSleepSweep(testEnv)).toMatchObject({ slept: 0 });
-    expect(await f.runtime.inspectLifecycle()).toMatchObject({ status: 'running' });
-    expect(await f.runtime.__snapshotRequest()).toBeUndefined();
-    expect(await f.runtime.__destroyAttempts()).toBe(0);
+    const started = Date.now();
+    expect(await runSessionSleepSweep(sweepEnv)).toMatchObject({
+      selected: 2,
+      deferred: 2,
+      slept: 0,
+      claimed: 0,
+    });
+    for (const { fixture: f, before } of held) {
+      const after = await snapshotOf(f);
+      expect(Date.parse(String(after!.sleep_after))).toBeGreaterThan(started);
+      expect(after).toMatchObject({
+        sleep_status: 'scheduled',
+        sleep_attempts: before!.sleep_attempts,
+        sleep_episode_failures: before!.sleep_episode_failures,
+        startup_failure_intent_json: before!.startup_failure_intent_json,
+        sleep_error: 'startup_preservation_runtime_or_sibling_changed',
+      });
+      expect(await f.runtime.inspectLifecycle()).toMatchObject({ status: 'running' });
+      expect(await f.runtime.__snapshotRequest()).toBeUndefined();
+      expect(await f.runtime.__destroyAttempts()).toBe(0);
+    }
+    const deferred = await Promise.all(held.map(({ fixture }) => snapshotOf(fixture)));
+    // Other tests may leave unrelated candidates in this shared D1 fixture.
+    expect(await runSessionSleepSweep(sweepEnv)).toMatchObject({ slept: 1 });
+    await expectReleased(later);
+    for (const [index, { fixture }] of held.entries())
+      expect(await snapshotOf(fixture)).toEqual(deferred[index]);
   });
 
   it('refuses a stale incarnation grant without transferring startup authority', async () => {

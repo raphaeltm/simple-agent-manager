@@ -276,8 +276,23 @@ export async function checkAutomaticSessionSleepEligibility(
     workspace.chatSessionId,
     input.startupFailureIntentPresent
   );
-  if (startupOwnershipChanged)
-    return { eligible: false, reason: 'startup_preservation_runtime_or_sibling_changed' };
+  if (startupOwnershipChanged) {
+    const reason = 'startup_preservation_runtime_or_sibling_changed';
+    // Keep sibling work and the signed startup grant, but move this unclaimed
+    // candidate off the bounded sweep page without spending a capture attempt.
+    await deferSessionSnapshotSleepBeforeClaim(
+      db,
+      env,
+      workspace.chatSessionId,
+      reason,
+      undefined,
+      now,
+      input.sleepStatus === 'preparing'
+        ? { expectedPreparingClaimId: input.sleepClaimId ?? null }
+        : undefined
+    );
+    return { eligible: false, reason };
+  }
   const state = agentSession
     ? await projectDataService
         .getSessionState(env, workspace.projectId, agentSession.id)

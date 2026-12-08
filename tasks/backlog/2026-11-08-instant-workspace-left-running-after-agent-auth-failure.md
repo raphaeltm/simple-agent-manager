@@ -704,3 +704,45 @@ Release requires a green required gate after setup, or actual human wording expl
 covering3039 and that check, then final current-head gates, authorized merge and actual
 production deployment/basic smoke/read-only leak query. No production lifecycle testing,
 new duplicate human ask, secret readback, gate weakening, archive or completion claim.
+
+## 2026-12-08 continuation: repaired deploy prerequisite and sibling sweep fairness
+
+Resumed from persisted chat and fresh Git/PR evidence after failed workspace capture;
+exact filesystem recovery was not verified. PR3014 and successful staging deployment
+48019819428 cleared the historical shared Health Check setup prerequisite. Current main
+fe19f0607398b1f001e00ed7388456d2ff65c0cc merged cleanly onto the original branch as
+c6a0c03f51a4d17a48014b215c6e67a4f635f870. Of97 original PR paths96 were byte-identical;
+the sole overlap schema.ts adds main's unrelated inbox reply delivery state. Inherited
+main changes mean the entire binary is not claimed equivalent to the earlier runtime.
+Prior actual Instant/WIP/HOME/held-delivery/physical-release/VM evidence remains above.
+
+New binding Codex P1 discussion_r4840700595 was independently reproduced: startup
+preservation refused a retained sibling before writing the ordinary preclaim deferral,
+and the legacy failed-task release deliberately refused its signed startup intent.
+A full bounded sweep page of such rows retained overdue sleep_after and starved later
+sessions. The correction calls the existing configurable preclaim deferral helper in
+that refusal branch. It preserves signed intent, sibling runtimes, capture attempts and
+episode failures; exact preparing claim guards and stopping/sleeping exclusions remain.
+No candidate selection, resource, scheduling or concurrency defaults change.
+
+The Workers regression drives authenticated activity/task failure callbacks for two
+sibling-held startups (the configured full page) and a later eligible startup, then
+runs the real D1-backed sweep twice. Before the fix it fails on the unchanged overdue
+deadline; after the fix both blocked rows receive future deadlines without a claim or
+attempt, remain byte-identical through the second sweep, and the later runtime is
+actually released. Other suite tests may leave unrelated candidates in this shared D1,
+so the regression asserts the intended runtime's release instead of a global second-page
+row count. Full instant-startup-failure-cleanup Workers suite passes25/25; changed-file
+ESLint passes. Initial standalone typecheck found stale generated dependency types from
+the fresh checkout; rebuilding all12 API dependency packages and rerunning API typecheck
+passed. Formatting and git diff --check also pass.
+Independent read-only sibling_deferral_review returned PASS for Cloudflare/ownership,
+adversarial safety, test discrimination and configurable-budget scope; no P1/high delta
+findings, including after the shared-fixture assertion correction.
+
+Current-head CI and final green leased candidate staging/basic smoke remain required.
+Staging2 reservation48058842135 is confirmed at position5 with an estimated14:20UTC
+turn; no lease held or deployment repeated. Existing source-only CodeRabbit request
+failed401 historically; current auto review is explicitly skipped. No re-trigger loop,
+merge, archive or completion claim. Production verification remains health/version and
+the exact read-only leak query after actual automatic deployment, never lifecycle tests.
