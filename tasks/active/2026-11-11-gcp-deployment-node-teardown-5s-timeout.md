@@ -52,10 +52,10 @@ a receipt as proof. Pending keeps stopping/placement; genuine failure keeps erro
 Relevant lessons: rules 47, 56, 62, 81. Existing tests use real SQLite D1 plus provider
 boundary mocks; add a route/sweep/start regression with controlled provider operation.
 
-- [ ] Reuse two-phase strict deletion and preserve pending through the stop route
-- [ ] Resume pending receipts on the next sweep, bounded by the existing confirmation age
-- [ ] Test slow delete, interrupted submission, failed operation, expiry and restart
-- [ ] Document recovery, budgets, fleet throughput and dependency relationship
+- [x] Reuse two-phase strict deletion and preserve pending through the stop route
+- [x] Resume pending receipts on the next sweep, bounded by the existing confirmation age
+- [x] Test slow delete, interrupted submission, failed operation, expiry and restart
+- [x] Document recovery, budgets, fleet throughput and dependency relationship
 - [ ] Local specialist reviews, full checks, ready PR / CodeRabbit
 - [ ] Staging2: apply release, stop, verify VM absent, clean up (max 1–2 VMs)
 - [ ] Archive this task, merge when gates pass, observe production after deploy
@@ -65,3 +65,20 @@ and fixes pause/volume release; preserve its behavior and move this small adapte
 change onto its final location when merged. #3038 fixes missing GCP provider IDs and
 strengthens the same strict provider path; reuse its capabilities without duplication.
 SAM already supplied an isolated output branch; keep it. Main rejects direct task pushes.
+
+## Local validation / review
+
+- Baseline root lint23/23, typecheck38/38; implementation build19/19 and API typecheck pass.
+- Real GCP route/sweep/start regression suite38/38 passes. Surgical change back to
+  providerDeletion=wait fails the slow-delete regression (409 vs200); restored.
+- Includes lost accepted DELETE response, timeout before receipt, foreign/expired
+  receipt, replaced runtime, genuine provider operation failure, confirmation expiry,
+  paged deadline progress and two-sweep failed DNS on a proved-deleted linked row.
+- Local cloudflare/security, test-engineer, completion/docs/constitution reviews pass
+  for implementation. Fixed review findings: proved-deleted rows lacked failure
+  backoff under pagination; added timeout-evidence and deadline controls.
+- Initial Sonar S3776 addressed by extracting the paged sweep into a private helper.
+- Staging2 documented OIDC sign-in verified; browser User-Agent avoids Cloudflare1010.
+  Read-only inventory initially0nodes. No fixture VM or other resource created yet.
+- PR3069 depends on3037/3038 merging; final rebase/staging/fullCI and production
+  observation remain release gates. Do not claim these passed yet.

@@ -301,6 +301,56 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
     expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
   });
 
+  it.each(['before_receipt', 'foreign_receipt', 'replacement', 'expired'] as const)(
+    'does not excuse a timed-out GCP request with %s evidence',
+    async (kind) => {
+      const gcp = await gcpDeletion('interrupted');
+      sqlite.prepare("UPDATE deployment_environments SET status = 'stopping'").run();
+      const originalFetch = gcp.fetch.getMockImplementation()!;
+      gcp.fetch.mockImplementation(async (input, init) => {
+        if (kind === 'before_receipt' || init?.method === 'DELETE') {
+          if (kind === 'foreign_receipt') {
+            const receipt = JSON.parse(String(row().provider_deletion_json));
+            sqlite
+              .prepare('UPDATE nodes SET provider_deletion_json = ?')
+              .run(JSON.stringify({ ...receipt, runtimeIncarnationId: 'foreign' }));
+          }
+          if (kind === 'replacement')
+            sqlite
+              .prepare(
+                "UPDATE nodes SET runtime_incarnation_id = 'replacement', error_message = 'replacement diagnostic'"
+              )
+              .run();
+          if (kind === 'expired') vi.setSystemTime(gcp.began + 31 * 60_000);
+          const signal = init!.signal!;
+          return await new Promise<Response>((_resolve, reject) =>
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+          );
+        }
+        return originalFetch(input, init);
+      });
+      const result = await cleanupDeploymentNode(env, 'node', 'user', {
+        ...options,
+        requestTimeoutMs: 100,
+      });
+      expect(result.pending).not.toBe(true);
+      expect(result.warnings).toHaveLength(1);
+      expect(row().runtime_termination_confirmed_at).toBeNull();
+      if (kind === 'replacement') {
+        expect(row()).toMatchObject({
+          runtime_incarnation_id: 'replacement',
+          error_message: 'replacement diagnostic',
+        });
+        expect(environment().status).toBe('stopping');
+      } else
+        expect(environment()).toMatchObject({
+          status: 'error',
+          observed_status: 'failed',
+          node_id: 'node',
+        });
+    }
+  );
+
   it('uses the node limit as a page size and reaches healthy work behind a full failing page', async () => {
     env.NODE_CLEANUP_SWEEP_LIMIT = '2';
     provider.deleteVM.mockImplementation(async (id) => {
@@ -315,6 +365,50 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
     }
     expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 1, failed: 4 });
     expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 0 });
+    expect(provider.deleteVM).toHaveBeenCalledTimes(5);
+  });
+
+  it('backs off a proved-deleted linked node whose DNS cleanup fails, across pages and sweeps', async () => {
+    await seedNode({
+      status: 'deleted',
+      runtimeTerminationConfirmedAt: '2026-12-08T11:00:00Z',
+      backendDnsRecordId: 'dns',
+    });
+    await seedEnvironment('stopping');
+    vi.mocked(deleteDNSRecord).mockRejectedValue(new Error('DNS unavailable'));
+    onTestFinished(() => vi.mocked(deleteDNSRecord).mockResolvedValue(undefined));
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 1 });
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 0 });
+    expect(deleteDNSRecord).toHaveBeenCalledTimes(1);
+    expect(row()).toMatchObject({
+      status: 'deleted',
+      runtime_termination_confirmed_at: '2026-12-08T11:00:00Z',
+      backend_dns_record_id: 'dns',
+    });
+    expect(environment()).toMatchObject({ status: 'error', node_id: 'node' });
+    expect(provider.deleteVM).not.toHaveBeenCalled();
+  });
+
+  it('stops at the sweep deadline and reaches the next page on a later tick', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-08T12:00:00Z'), toFake: ['Date'] });
+    onTestFinished(() => vi.useRealTimers());
+    env.NODE_CLEANUP_SWEEP_LIMIT = '2';
+    provider.deleteVM.mockImplementation(async (id) => {
+      vi.setSystemTime(Date.now() + 10_000);
+      if (id !== 'last') throw new Error('provider refused');
+    });
+    for (let i = 0; i < 5; i++)
+      await seedNode({
+        id: `page-${i}`,
+        providerInstanceId: i === 4 ? 'last' : `vm-${i}`,
+        status: 'destroying',
+      });
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 2 });
+    expect(provider.deleteVM).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 2 });
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 1, failed: 0 });
     expect(provider.deleteVM).toHaveBeenCalledTimes(5);
   });
 

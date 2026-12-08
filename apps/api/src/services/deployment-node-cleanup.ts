@@ -11,8 +11,8 @@ import {
   DEFAULT_NODE_DECISION_DEDUPE_WINDOW_MS,
   recordNodeLifecycleDecision,
 } from './node-lifecycle-decisions';
-import { retireDeletedDeploymentNodeRecord } from './node-resource-lifecycle';
 import { pendingProviderDeletionFor } from './node-provider-deletion';
+import { retireDeletedDeploymentNodeRecord } from './node-resource-lifecycle';
 import { deleteNodeResourcesStrict } from './strict-node-deletion';
 import { requireStrictNode } from './strict-node-deletion-shared';
 
@@ -163,7 +163,9 @@ export async function cleanupDeploymentNode(
     await env.DATABASE.prepare(
       `UPDATE nodes SET error_message = ?, cleanup_backoff_until = ?, updated_at = ?,
          cleanup_blocked_since = COALESCE(cleanup_blocked_since, ?), cleanup_blocked_reason = ?
-       WHERE id = ? AND user_id = ? AND status = 'destroying'
+       WHERE id = ? AND user_id = ?
+         AND (status = 'destroying' OR
+           (status = 'deleted' AND runtime_termination_confirmed_at IS NOT NULL))
          AND provider_instance_id IS ? AND runtime_incarnation_id IS ?`
     )
       .bind(
@@ -190,7 +192,9 @@ export async function cleanupDeploymentNode(
          observed_error_message = ?, updated_at = ?
        WHERE node_id = ? AND status = 'stopping'
          AND EXISTS (SELECT 1 FROM nodes n WHERE n.id = ? AND n.user_id = ?
-           AND n.status = 'destroying' AND n.provider_instance_id IS ?
+           AND (n.status = 'destroying' OR
+             (n.status = 'deleted' AND n.runtime_termination_confirmed_at IS NOT NULL))
+           AND n.provider_instance_id IS ?
            AND n.runtime_incarnation_id IS ?)`
     )
       .bind(
