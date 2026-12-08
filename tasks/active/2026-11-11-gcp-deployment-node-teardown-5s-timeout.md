@@ -129,3 +129,16 @@ its limit. All three failing suites55/55pass, JSONsuccess=true. Final root rerun
   calls); lifecycle49/49 and related caller59/59 tests, API typecheck and lint PASS.
   Retries, shared-node stops, synchronous stops and failed retirement are covered.
   CodeRabbit skipped review with “Bot user detected” after the15:05UTC request.
+
+## Final review follow-up
+
+- Strict teardown helpers reduce the touched orchestration function complexity while
+  preserving recovery callback timing, identity fences, ProviderRequestContext and
+  proof ordering. Seven focused suites189/189PASS; API typecheck/lint and final
+  Cloudflare/security delta review PASS. Remote Sonar confirmation is pending.
+- Three sequential-await findings are intentionally annotated: durable eligibility
+  writes must precede destructive I/O, and each completed attempt changes the shared
+  remaining deadline before the next candidate starts. Provider cleanup stays serial.
+- Final broad run40/41tasks: API19006passed/8skipped, one unrelated request-context
+  integration failed on a non-JSON `missing attempt` response. Isolated rerun passed
+  with no source/test changes; full ready-PR CI remains required.

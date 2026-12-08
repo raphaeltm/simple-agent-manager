@@ -100,21 +100,23 @@ async function sweepPendingDeploymentTeardowns(
       if (deadline - Date.now() < minimumTeardownAttemptMs(config)) break;
       // Persist eligibility before network I/O so process interruption also backs
       // off. Claim again atomically against consumer status inside the operation.
-      await env.DATABASE.prepare(
+      // These awaits are sequential: each durable write precedes its delete, and each
+      // completed attempt determines the remaining shared budget before the next starts.
+      await /* NOSONAR S9382 */ env.DATABASE.prepare(
         `UPDATE deployment_environments SET status = 'stopping', updated_at = ?
        WHERE node_id = ? AND status = 'error'
          AND substr(observed_error_message, 1, length(?)) = ?`
       )
         .bind(now, node.id, DEPLOYMENT_STOP_ERROR_PREFIX, DEPLOYMENT_STOP_ERROR_PREFIX)
         .run();
-      await env.DATABASE.prepare(
+      await /* NOSONAR S9382 */ env.DATABASE.prepare(
         `UPDATE nodes SET cleanup_backoff_until = ? WHERE id = ? AND user_id = ?
        AND (nodes.status IN ('destroying', 'deleting', 'error') OR
          (nodes.status = 'deleted' AND runtime_termination_confirmed_at IS NOT NULL))`
       )
         .bind(new Date(Date.now() + config.failureBackoffMs).toISOString(), node.id, node.userId)
         .run();
-      const cleanup = await cleanupDeploymentNode(env, node.id, node.userId, {
+      const cleanup = await /* NOSONAR S9382 */ cleanupDeploymentNode(env, node.id, node.userId, {
         retryAfterMs: config.failureBackoffMs,
         requestTimeoutMs: Math.max(
           1,
