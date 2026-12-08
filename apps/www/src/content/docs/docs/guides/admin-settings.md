@@ -225,10 +225,10 @@ failure before SAM acknowledges it. Project events, pull-request state and trigg
 finish saving before the response is successful. Invalid signatures, invalid payloads and
 non-transient database errors keep their existing responses.
 
-| Setting | Default | Range | Purpose |
-| --- | --- | --- | --- |
-| `operations.githubWebhookD1Attempts` | 3 | 1–5 | One initial attempt plus a shared allowance for retries across all intake steps. Set 1 to disable retries. |
-| `operations.githubWebhookD1RetryWindowMs` | 2,000 | 1–5,000 | Time after the first transient failure in which another retry may start. |
+| Setting                                   | Default | Range   | Purpose                                                                                                    |
+| ----------------------------------------- | ------- | ------- | ---------------------------------------------------------------------------------------------------------- |
+| `operations.githubWebhookD1Attempts`      | 3       | 1–5     | One initial attempt plus a shared allowance for retries across all intake steps. Set 1 to disable retries. |
+| `operations.githubWebhookD1RetryWindowMs` | 2,000   | 1–5,000 | Time after the first transient failure in which another retry may start.                                   |
 
 Healthy deliveries add no configuration reads. There is no sleep between attempts. By default,
 a delivery can repeat failing steps at most twice; at the maximum setting, four times. Retry
