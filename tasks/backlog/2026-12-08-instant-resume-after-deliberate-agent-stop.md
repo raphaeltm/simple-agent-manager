@@ -356,3 +356,25 @@ touched lint and whitespace checks pass. Official new-head Sonar reanalysis and
 full CI remain required. Normal b260 staging48147893017 is still in progress; it
 will finish before a sequential normal deployment of the clarity candidate. No
 fixture compute has been created for either final-candidate attempt.
+
+## Follow-up Sonar parameter and context correction
+
+The b1a8 review completed without findings, but Sonar's passing gate still
+reported two new issues. The host factory now takes seven parameters; its
+creation options carry the requested worktree, preserving every caller's value
+and existing empty-string default. Snapshot creation uses the accepted restore
+operation's bounded context. That operation survives an HTTP disconnect; the host
+does not retain the operation context. Cancellation can now reject publication
+before a host is installed, while restore authority and lock order stay intact.
+
+A regression enters the authenticated restore handler, waits at the actual host
+factory boundary, cancels the registered operation, and requires the admission
+refusal plus no host. It passes; reverting only the snapshot factory context
+produces a host and fails the exact diagnostic assertion. Existing request
+disconnect, operation deadline, inactive-row LoadSession, viewer cancellation,
+worktree and host lifetime controls also pass focused races. Root and independent
+security source reviews pass; vet passes. The final full Go race suite passes
+across all packages (server158.447s), with whitespace checks passing. Official
+new-head Sonar/CI and leased live staging remain pending. The b260 normal staging
+run finished successfully; sequential b1a8 run48154488967 is in progress, with no
+fixture compute created.

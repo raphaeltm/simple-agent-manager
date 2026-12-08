@@ -1,12 +1,16 @@
 package server
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/pprof"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/workspace/vm-agent/internal/acp"
 	"github.com/workspace/vm-agent/internal/agentsessions"
@@ -114,4 +118,103 @@ func runSnapshotRestoreInactiveRow(t *testing.T, status agentsessions.Status) {
 		t.Fatalf("snapshot did not load exact context: session=%+v host=%v", current, host)
 	}
 	s.shutdownReporter("workspace-1")
+}
+
+// Cancel the accepted operation at the real factory boundary, rather than at an
+// earlier download. HTTP cancellation alone intentionally cannot cancel a restore.
+func TestSnapshotOperationCancellationPreventsHostPublication(t *testing.T) {
+	admitted := make(chan context.CancelFunc, 1)
+	diagnostic := make(chan string, 1)
+	var f *instantStartupFixture
+	f = newInstantStartupFixture(t, instantStartupScenario{handleExtra: func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/session-snapshot/restore"):
+			// Admission has registered the real attempt. Hold publication's mutex
+			// until its goroutine reaches the factory, then cancel its own context.
+			f.server.sessionHostMu.Lock()
+			admitted <- f.server.sessionRestores["workspace-1:agent-1"].cancel
+			_, _ = w.Write([]byte(`{"available":true,"status":"available","degradation":"none","manifest":{"agentType":"openai-codex","acpSessionId":"saved-acp","artifacts":{"home":{}}}}`))
+			return true
+		case strings.HasSuffix(r.URL.Path, "/session-snapshot/restore-result"):
+			var result map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&result)
+			diagnostic <- result["message"]
+			_, _ = w.Write([]byte(`{}`))
+			return true
+		}
+		return false
+	}})
+	s := f.server
+	s.messageReporters = make(map[string]*messagereport.Reporter)
+	s.acpConfig.ProcessLauncher = hostRestoreAdmissionLauncher{}
+	runtime := s.workspaces["workspace-1"]
+	runtime.Repository = ""
+	runtime.ProjectID = "project"
+	runtime.ChatSessionID = "chat-1"
+	runtime.WorkspaceDir = filepath.Join(t.TempDir(), "repo")
+	runtime.ContainerWorkDir = runtime.WorkspaceDir
+	s.config.WorkspaceDir = runtime.WorkspaceDir
+	s.config.ContainerWorkDir = runtime.WorkspaceDir
+	if _, _, err := s.agentSessions.CreateRouted("workspace-1", "agent-1", "Restored", "", "project", "chat-1"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		nodeManagementPOST(t, s, s.handleRestoreAgentSession, "workspace-1", "agent-1", "/workspaces/workspace-1/agent-sessions/agent-1/restore", map[string]any{"chatSessionId": "chat-1", "runtime": "cf-container", "agentType": "openai-codex", "workspaceCallbackToken": "test-token"})
+	}()
+	var cancel context.CancelFunc
+	select {
+	case cancel = <-admitted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("snapshot restore did not reach the control plane")
+	}
+	locked := true
+	defer func() {
+		if locked {
+			s.sessionHostMu.Unlock()
+		}
+	}()
+	waitForSnapshotFactoryBoundary(t)
+	cancel()
+	s.sessionHostMu.Unlock()
+	locked = false
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled restore did not finish")
+	}
+	// This exact diagnostic proves refusal before NewSessionHost, rather than
+	// publication followed by a cancelled ACP startup and compensating removal.
+	select {
+	case message := <-diagnostic:
+		if !strings.Contains(message, "workspace session admission is fenced") {
+			t.Fatalf("cancelled operation passed host publication: %s", message)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled restore did not report its admission refusal")
+	}
+	s.sessionHostMu.Lock()
+	host := s.sessionHosts["workspace-1:agent-1"]
+	s.sessionHostMu.Unlock()
+	if host != nil {
+		t.Fatal("cancelled snapshot operation published a host")
+	}
+	s.shutdownReporter("workspace-1")
+}
+
+func waitForSnapshotFactoryBoundary(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var stacks bytes.Buffer
+		if err := pprof.Lookup("goroutine").WriteTo(&stacks, 2); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(stacks.String(), "(*Server).getOrCreateSessionHostForRestore(") {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("snapshot restore did not reach the host factory")
 }

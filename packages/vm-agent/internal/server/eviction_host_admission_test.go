@@ -45,7 +45,7 @@ func TestEvictionStopRejectsLateSessionHosts(t *testing.T) {
 			}
 			for _, restoreOwner := range []bool{false, true} {
 				registerHostSessionFixture(t, s, "workspace-1", "late")
-				if s.getOrCreateSessionHostForRestore(context.Background(), "workspace-1:late", "workspace-1", "late", agentsessions.Session{}, nil, "", sessionHostCreationOptions{restoreOwner: restoreOwner}) != nil {
+				if s.getOrCreateSessionHostForRestore(context.Background(), "workspace-1:late", "workspace-1", "late", agentsessions.Session{}, nil, sessionHostCreationOptions{restoreOwner: restoreOwner}) != nil {
 					t.Error("new host admitted after eviction collected its hosts")
 				}
 			}

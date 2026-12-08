@@ -151,7 +151,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 	// The SessionHost persists independently of any WebSocket connection.
 	hostKey := workspaceID + ":" + requestedSessionID
 	requestedWorktree := strings.TrimSpace(r.URL.Query().Get("worktree"))
-	host := s.getOrCreateSessionHostForRestore(r.Context(), hostKey, workspaceID, requestedSessionID, session, runtime, requestedWorktree, sessionHostCreationOptions{})
+	host := s.getOrCreateSessionHostForRestore(r.Context(), hostKey, workspaceID, requestedSessionID, session, runtime, sessionHostCreationOptions{requestedWorktree: requestedWorktree})
 	if host == nil {
 		writeSessionError(w, http.StatusConflict, "session_initializing", "Workspace session bootstrap is in progress")
 		return
@@ -221,17 +221,19 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 
 // getOrCreateSessionHost returns an existing SessionHost or creates a new one.
 func (s *Server) getOrCreateSessionHost(hostKey, workspaceID, sessionID string, session agentsessions.Session, runtime *WorkspaceRuntime, requestedWorktree string) *acp.SessionHost {
-	return s.getOrCreateSessionHostForRestore(context.Background(), hostKey, workspaceID, sessionID, session, runtime, requestedWorktree, sessionHostCreationOptions{})
+	return s.getOrCreateSessionHostForRestore(context.Background(), hostKey, workspaceID, sessionID, session, runtime, sessionHostCreationOptions{requestedWorktree: requestedWorktree})
 }
 
 type sessionHostCreationOptions struct {
-	restoreOwner bool
+	// Empty keeps the existing default worktree; this configures creation only.
+	requestedWorktree string
+	restoreOwner      bool
 	// Non-nil only after headless resume validated the live container and cwd
 	// under the workspace lifecycle lock. That path must never re-enter recovery.
 	resumeWorkDir *string
 }
 
-func (s *Server) getOrCreateSessionHostForRestore(ctx context.Context, hostKey, workspaceID, sessionID string, session agentsessions.Session, runtime *WorkspaceRuntime, requestedWorktree string, options sessionHostCreationOptions) *acp.SessionHost {
+func (s *Server) getOrCreateSessionHostForRestore(ctx context.Context, hostKey, workspaceID, sessionID string, session agentsessions.Session, runtime *WorkspaceRuntime, options sessionHostCreationOptions) *acp.SessionHost {
 	// Admission/recovery uses the caller context, never the host lifetime.
 	// Cached hosts require no container work. Never wait for lifecycle while
 	// holding sessionHostMu: Stop, restore and eviction take those locks in that order.
@@ -277,7 +279,7 @@ func (s *Server) getOrCreateSessionHostForRestore(ctx context.Context, hostKey, 
 
 	cfg := s.sessionHostGatewayConfig(workspaceID, sessionID, session, runtime)
 	s.configureSessionHostTask(&cfg, hostKey, workspaceID, sessionID, session, runtime)
-	runtimeAssetsProvider := s.configureSessionHostRuntime(&cfg, workspaceID, sessionID, runtime, requestedWorktree, options)
+	runtimeAssetsProvider := s.configureSessionHostRuntime(&cfg, workspaceID, sessionID, runtime, options.requestedWorktree, options)
 
 	s.configureSessionHostOverrides(&cfg, hostKey, workspaceID, sessionID, prefetchedMcpServers)
 
