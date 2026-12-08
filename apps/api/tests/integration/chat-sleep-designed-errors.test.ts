@@ -190,11 +190,25 @@ describe('chat sleep designed outcomes through the combined app', () => {
 
   it('sleeps an Instant workspace normally (200 control)', async () => {
     sqlite.prepare("UPDATE nodes SET runtime = 'cf-container'").run();
+    sqlite
+      .prepare(
+        `INSERT INTO compute_usage
+      (id, user_id, workspace_id, node_id, server_type, vcpu_count, started_at)
+      VALUES ('instant-usage', 'user-1', 'workspace-1', 'node-1', 'instant', 1, ?)`
+      )
+      .run(START.toISOString());
     const response = await post();
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ status: 'sleeping' });
     expect(mocks.sleepVmAgentContainer).toHaveBeenCalledOnce();
-    expect(mocks.stopComputeTracking).toHaveBeenCalled();
+    // Instant usage closes inside the exact-claim finalization batch, not the VM helper.
+    expect(
+      sqlite.prepare("SELECT ended_at FROM compute_usage WHERE id = 'instant-usage'").get()
+    ).toEqual({ ended_at: expect.any(String) });
+    expect(sqlite.prepare("SELECT status FROM nodes WHERE id = 'node-1'").get()).toEqual({
+      status: 'sleeping',
+    });
+    expect(mocks.stopComputeTracking).not.toHaveBeenCalled();
     expect(errorLog).not.toHaveBeenCalled();
   });
 

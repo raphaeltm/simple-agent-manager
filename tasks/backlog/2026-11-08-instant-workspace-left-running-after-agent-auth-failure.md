@@ -835,3 +835,14 @@ files, rejects extra/replacement files. Independent integrationreview PASS; 42 A
 10 ordering,26 startupWorkers pass; lint/format pass. Newcandidate CI/staging required.
 Queued release48105349512 cancelled beforeeffect; ownlease stillactive, nextqueueowner
 notified. No productionmerge/deploy/completion/archive claimed.
+
+### Inherited chat-sleep integration expectation (2026-12-08)
+
+CI1686 APIshard2 found one inherited Instant200 control expecting the VM
+stopComputeTracking helper. Instant teardown closes compute_usage in its exactclaim
+D1 finalization batch. Updated only the test to seed an open usage row and assert
+ended_at plus node sleeping through the real route; retains containerstop once and
+VMhelper absence, while separate VM control retains helper assertion. All18 integration
+tests, lint/format and independent test/SQL review PASS. Production source unchanged
+from1686, so ongoing48106237885 deployment remains source-equivalent for this test-only
+repair; no costly runtime fixtures repeated. Full newheadCI remains required.
