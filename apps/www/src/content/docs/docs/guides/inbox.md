@@ -45,20 +45,37 @@ under **Needs you**. **Updates** holds the notifications that are not
 asks: finished tasks, pull requests, mentions, comments, shared chats and failures. Selecting one
 marks it read and opens it. **Archived**, in the **⋯** menu, lists what you archived.
 
-Under the chips, the Inbox page has a search box and filters for narrowing the list and clearing
-many items at once ([Clear many at once](#clear-many-at-once)).
+Under the chips (except in **Updates**), the Inbox page has a search box and filters for narrowing
+the list and clearing many items at once ([Clear many at once](#clear-many-at-once)).
 
 ## Clear many at once
 
 When the Inbox fills up with results you have read, old problems and asks that no longer matter,
-clear them in one go instead of archiving one by one:
+clear them in one go instead of archiving one by one. Selecting works under **Needs you**,
+**Blocking**, **Tasks** and **Reviews**. **Updates** has no selection: dismiss each update on its
+own. **Archived** can be searched and filtered but not selected.
 
-1. **Narrow the list** with the search box and filters above it, or skip this step.
-2. **Select** what to clear: tap items' icons, select a whole group, **Select all**, or use a
-   **Quick cleanup** (**Select these** on one of the cards above the list).
-3. **Check the summary**, then choose **Archive N**. You have a few seconds to **Undo**.
+1. **Start with a Quick cleanup** if one fits: under **Needs you**, with no search or filter on,
+   cards above the list offer common clutter in one tap. Otherwise, **narrow the list** with the
+   search box and filters, then **select** what to clear.
+2. **Archive.** On a desktop, the summary beside the list shows what archiving will do; choose
+   **Archive N** there. On a phone, **Archive N** in the bottom bar goes straight through unless
+   something in the selection needs a look first (an agent paused on it, a permission, secret or
+   approval request, or a team task someone else took); then the summary opens first. Either way
+   you have a few seconds to **Undo**.
 
-![The Inbox on a desktop after choosing the Results from finished agents cleanup. Above the list: a search box, the Project, Type, Agent, Age and Group filters, "17 items" with Select all 17, and two Quick cleanups cards. On the right, "9 selected" with a breakdown by project (Acme Billing 7, Infra 2) and by type (Results 9), and an Archive 9 button with "You can undo for a few seconds." under it.](/images/docs/inbox-batch-selected.png)
+![The Inbox on a desktop with all 17 items selected: every row has a ticked checkbox and Select all has become Select none. On the right, "17 selected" with a breakdown by project and by type, an amber note "2 agents are paused waiting on these. Archiving doesn't tell them: they stay paused until you write in the chat or the request times out.", an unticked "Also archive 3 permission, secret or approval requests" checkbox, and an Archive 14 button with "You can undo for a few seconds." under it.](/images/docs/inbox-batch-selected.png)
+
+### Quick cleanups
+
+Each card selects its items; check them in the list, then archive. A card is offered only when it
+would pick up at least three items.
+
+- **Results from finished agents**: nothing is waiting on these.
+- **Problems older than 3 days**: if one still matters, retry it from its chat.
+- **Anything older than a week** that no agent is paused on.
+
+The cards show only under **Needs you** and disappear while a search or filter is on.
 
 ### Narrow the list
 
@@ -68,7 +85,9 @@ clear them in one go instead of archiving one by one:
   running) and **Age** (older than a day, 3 days or a week). Each option shows how many items it
   would leave.
 - **Group** sorts the list under headers by project, type or chat. A group header can select the
-  whole group, collapse it, or **Archive all** of it.
+  whole group, collapse it, or **Archive all** of it. **Archive all** follows the same rule as
+  **Archive**: it goes straight through, or selects the group and shows the summary when
+  something in it needs a look.
 
 The filters also decide which item **‹** and **›** step to when you open one. On a phone they are
 behind the filters button (the sliders icon beside the search box); **Show N items** closes the
@@ -78,45 +97,50 @@ sheet, and the filters you have on show as pills you can remove.
 
 ### Select
 
-- **Tap an item's icon**: it turns into a checkbox. On a desktop, Shift-click selects a range, and
-  while anything is selected a click on a row adds or removes it. Clear the selection to open items
-  again.
-- **On a phone**, **Select** turns a tap on a row into selecting it; **Done** goes back.
-- **Select all N** selects everything that matches your filters.
-- **Quick cleanups** select common clutter in one tap: **Results from finished agents**, **Problems
-  older than 3 days**, and **Anything older than a week** that no agent is paused on. Each is
-  offered only when it would pick up at least three items.
+- **On a desktop**, click an item's icon: it turns into a checkbox. Shift-click selects a range.
+  While anything is selected, clicking a row adds or removes it instead of opening it; **Clear**
+  the selection to open items again. **Select all N** selects everything that matches.
+- **On a phone**, tap **Select**: a tap on a row now selects it, and **Select all N** appears.
+  **Done** clears the selection.
+- A stacked row (**3 from** a chat) selects every item in its stack.
+
+![The Inbox on a phone filtered to Results: a Results pill, "9 of 17 match", Select none and Done, every row ticked, and a bar pinned at the bottom with a close button, "9 selected" with "See what's in it" under it, and an Archive 9 button.](/images/docs/inbox-batch-selected-mobile.png)
 
 ### Archive what you picked
 
-On a desktop the selection takes the place of the open item on the right; on a phone a bar at the
-bottom shows the count and **Archive N**, and **See what's in it** opens the same summary. The
-summary breaks the selection down by project and by type, and tells you what archiving will do:
+On a desktop the selection takes the place of the open item on the right. On a phone a bar at the
+bottom shows the count and **Archive N**; **See what's in it** opens the summary. The summary
+shows what you picked by type (and by project, in the cross-project Inbox), and what archiving
+will do:
 
 - **Archive tells no agent anything.** If agents are paused on the selection, a note says so:
   they stay paused until you write in their chat or the request times out.
 - **Permission, secret and approval requests are left out** unless you tick **Also archive**.
-  They expire on their own: permissions after 30 minutes in a task or 2 hours in a conversation,
-  secret requests after 24 hours, Operations approvals after an hour.
+  Left out, they expire on their own: permissions after 30 minutes in a task or 2 hours in a
+  conversation, secret requests after 24 hours, Operations approvals after an hour. Archived, a
+  secret request is declined and an approval denied, and a permission leaves your inbox but can
+  still be answered in its chat.
 - **A team task someone else took** is left alone.
 
-![The Inbox on a phone after choosing the Results from finished agents cleanup: the list has checkboxes and a Done button, and a bar pinned at the bottom shows a close button, "9 selected" with "See what's in it" under it, and an Archive 9 button.](/images/docs/inbox-batch-selected-mobile.png)
-
 Archiving many works like archiving one ([Archive](#archive)): one receipt with **Undo**, and
-nothing is sent until the Undo window ends. If you leave the page first, the archives are sent
+nothing is sent until the Undo window ends. **Undo** covers only your latest archive: starting
+another one sends the previous one at once. If you leave the page first, the archives are sent
 then.
 
 ### Limits
 
-To make the filters cover every item, the Inbox page reads the whole list, up to 500 items
-(`VITE_INBOX_LIST_MAX_ITEMS`). Past that, the count says how many were loaded and **Load more**
-reads the rest. The cleanup ages are `VITE_INBOX_CLEANUP_PROBLEM_DAYS` and
-`VITE_INBOX_CLEANUP_OLD_DAYS`. Each selected item is archived through its own request, four at a
-time (`VITE_INBOX_ARCHIVE_CONCURRENCY`). These are build-time settings of the web app.
+To make the filters cover every item, the Inbox page reads the whole list, up to 500 items. Past
+that, the count says how many were loaded and **Load more** reads the rest.
+
+These limits and the cleanup ages are set when the web app is built (`VITE_INBOX_LIST_MAX_ITEMS`,
+`VITE_INBOX_CLEANUP_PROBLEM_DAYS`, `VITE_INBOX_CLEANUP_OLD_DAYS`,
+`VITE_INBOX_ARCHIVE_CONCURRENCY`). The standard deploy does not pass them, so changing them means
+building the web app yourself.
 
 Implementation: `InboxBatchFilters` (`apps/web/src/components/inbox/InboxBatchFilters.tsx`), the
-filter, cleanup and archive rules in `apps/web/src/components/inbox/inbox-batch-model.ts`, and
-`usePendingArchive` (`apps/web/src/components/inbox/usePendingArchive.ts`).
+filter, cleanup and archive rules in `apps/web/src/components/inbox/inbox-batch-model.ts`, the
+straight-through rule in `apps/web/src/pages/inbox/InboxPage.tsx`, and `usePendingArchive`
+(`apps/web/src/components/inbox/usePendingArchive.ts`).
 
 ## Answer an item
 
@@ -124,7 +148,8 @@ On a phone, select a row to open the item full screen; **‹** and **›** step 
 item. On a desktop the open item sits beside the list.
 
 The item reads as a conversation with the agent. Its first message is the ask: the kind, the
-agent's state and how long ago it was filed (point at it for the exact date and time), the ask, the agent's reason, links to the ideas, files or pull requests it
+agent's state and how long ago it was filed (on a desktop, point at it for the exact date and
+time), the ask, the agent's reason, links to the ideas, files or pull requests it
 mentioned, and **Context** (the messages before the ask and what the agent has done since). The
 answer controls sit inside that message. Your replies and the agent's responses follow in time
 order, and once the agent responds the controls move to its latest response, so there is only one
@@ -150,7 +175,7 @@ last item of a stack moves on to the next stack; answering the last item leaves 
 the item was answered somewhere else meanwhile (in the chat card, another tab or by a teammate), it
 closes by itself. If sending fails, the item stays open with the error.
 
-![A question opened full screen on a phone: "1 of 3 from Ship billing", the question, the agent's reason, link chips, a collapsed Context line, and the Include VAT and Show VAT separately buttons, and the Reply to the agent… box pinned at the bottom.](/images/docs/inbox-item-mobile.png)
+![A question opened full screen on a phone: "1 of 3 from Ship billing", then "Question · Paused, waiting on this · 13m ago", the question, the agent's reason, link chips, a collapsed Context line, the Include VAT and Show VAT separately buttons, and the Reply to the agent… box pinned at the bottom.](/images/docs/inbox-item-mobile.png)
 
 **Open chat** (the speech bubble at the top) opens the conversation the ask came from. An answer
 given in the chat card is the same answer, so the Inbox catches up.
@@ -326,7 +351,7 @@ button (`packages/operations/src/inbox-error-core.ts`, `apps/api/src/services/in
 | An automation keeps failing, or SAM paused it                      | **Automation "Nightly deps" was paused after 3 failed runs**    | **Resume** when paused, otherwise none      |
 | Your answer to an agent was never confirmed delivered              | **Your answer didn't reach the agent in "Ship billing"**        | **Open chat**                               |
 
-![A Problem open in the Inbox on a desktop. The list on the left ends with "“Fix rounding in tax totals” couldn't start", never started. The open item reads Problem · Never started, the same title, "The workspace or VM did not finish starting up.", a collapsed Context line, and Retry and Open chat buttons pinned at the bottom.](/images/docs/inbox-problem.png)
+![A Problem open in the Inbox on a desktop. The list on the left, under the search box and filters, ends with "“Fix rounding in tax totals” couldn't start", never started. The open item reads "Problem · Never started · 13m ago", the same title, "The workspace or VM did not finish starting up.", a collapsed Context line, and Retry and Open chat buttons under it.](/images/docs/inbox-problem.png)
 
 **Retry** starts the task again from its original request right away, in a new chat and workspace; it does
 not continue the failed chat. To keep the work the chat already did, use **Open chat** and reply

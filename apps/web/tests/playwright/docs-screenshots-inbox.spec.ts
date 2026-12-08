@@ -5,7 +5,7 @@
  * Write the committed images with:
  *   DOCS_SHOTS=1 npx playwright test docs-screenshots-inbox --project="Desktop (1280x800)"
  */
-import { expect, type Page, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
 import { assertNoOverflow } from './audit-helpers';
 import { docsShot } from './docs-shot';
@@ -47,14 +47,6 @@ const FINISHED_RESULTS = [
 
 const BATCH_ITEMS = [...DOCS_ITEMS, ...FINISHED_RESULTS];
 
-/** Select every result from a finished agent with the quick cleanup. */
-async function selectFinishedResults(page: Page) {
-  await setupInboxMocks(page, { items: BATCH_ITEMS, answered: [], archived: [] });
-  await page.goto('/inbox');
-  await expect(page.getByTestId('inbox-batch-filters')).toBeVisible();
-  await page.getByRole('button', { name: /Results from finished agents/ }).click();
-}
-
 test.describe('docs: inbox on a desktop', () => {
   test.use({ viewport: { width: 1280, height: 800 }, isMobile: false });
 
@@ -83,10 +75,13 @@ test.describe('docs: inbox on a desktop', () => {
     await docsShot(page, 'inbox-quick-view', dialog);
   });
 
-  test('clearing many: finished results selected, with what Archive will do', async ({ page }) => {
-    await selectFinishedResults(page);
+  test('clearing many: everything selected, with what Archive will do', async ({ page }) => {
+    await setupInboxMocks(page, { items: BATCH_ITEMS, answered: [], archived: [] });
+    await page.goto('/inbox');
+    await page.getByRole('button', { name: /^Select all \d+$/ }).click();
     const summary = page.getByTestId('inbox-selection-summary');
-    await expect(summary.getByRole('button', { name: 'Archive 9' })).toBeVisible();
+    await expect(summary.getByTestId('inbox-paused-note')).toBeVisible();
+    await expect(summary.getByRole('checkbox', { name: /Also archive/ })).toBeVisible();
     await assertNoOverflow(page);
     await docsShot(page, 'inbox-batch-selected');
   });
@@ -115,8 +110,19 @@ test.describe('docs: inbox on a phone', () => {
     await docsShot(page, 'inbox-batch-filters-mobile');
   });
 
-  test('clearing many: the selection bar', async ({ page }) => {
-    await selectFinishedResults(page);
+  test('clearing many: results selected, with the selection bar', async ({ page }) => {
+    await setupInboxMocks(page, { items: BATCH_ITEMS, answered: [], archived: [] });
+    await page.goto('/inbox');
+    const list = page.getByRole('region', { name: 'Inbox list' });
+    await list.getByRole('button', { name: 'Filters' }).click();
+    const sheet = page.getByRole('dialog', { name: 'Filters' });
+    await sheet
+      .getByRole('region', { name: 'Type' })
+      .getByRole('button', { name: /Results/ })
+      .click();
+    await sheet.getByRole('button', { name: /^Show \d+ items?$/ }).click();
+    await list.getByRole('button', { name: 'Select', exact: true }).click();
+    await list.getByRole('button', { name: /^Select all \d+$/ }).click();
     const bar = page.getByTestId('inbox-selection-bar');
     await expect(bar.getByRole('button', { name: 'Archive 9' })).toBeVisible();
     await assertNoOverflow(page);
