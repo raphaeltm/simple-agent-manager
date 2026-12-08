@@ -28,21 +28,24 @@ The real-entry regression reproduces the observed shape on the original code: fi
 - [x] Idle reply exactly once; permission and attachment/oversize controls
 - [x] Bounded pending/failed visibility across detail/list/count/agent
 - [x] Respond refusal names pending IDs
-- [x] Documentation and specialist reviews (follow-up writer tests pending final run)
-- [ ] Final lint/typecheck/test/build and full CI
-- [ ] Live staging two-reply exchange and cleanup
-- [ ] Ready PR (done), CI and staging pending; CodeRabbit skipped (bot user), honor runner Health Check hold
+- [x] Documentation and specialist reviews; all follow-up writer tests passed
+- [x] Final local lint/typecheck/test/build
+- [ ] Full CI after central upstream lint correction
+- [x] Live staging two-reply exchange and cleanup
+- [x] Ready PR and staging green; CodeRabbit terminal skip (bot user); Health Check passed, normal release gates apply
 - [x] Idea PR note (idea stays open)
 - [ ] Coordinator handoff; complete idea only after production
 
 ## Validation and release
 
-Initial red/green real-entry tests: 2 fail on original queue lane; 2 pass after fix. Extended Workers capability/regression suite: 20 passed including expired-grant renewal. Permission/acceptance controls: 17 passed. Web model/deadline tests passed. Full typecheck 38/38 and build 19/19 succeeded; lint 23/23 succeeded with existing warnings. Full test rerun in progress (first attempt collided with concurrent www build; next exposed newly added grant-replacement red test during implementation).
+Initial red/green real-entry tests: 2 fail on original queue lane; 2 pass after fix. Extended Workers capability/regression suite: 20 passed including expired-grant renewal. Permission/acceptance controls: 17 passed. Web model/deadline tests passed. Full typecheck 38/38 and build 19/19 succeeded; lint 23/23 succeeded with existing warnings. Final full `pnpm test` passed 41/41 tasks: API 18,899 passed/8 skipped across 1,214 passing files/4 skipped; web 5,638 passed; ProjectData 576 passed.
 UI specialist PASS: mobile/desktop in dark/light, 4 screenshot cases passed, rubric 4/4/4/4/5. Screenshot evidence PR3064 comment 7511137216.
-PR https://github.com/raphaeltm/simple-agent-manager/pull/3064. Primary staging turn available at 08:46 UTC; deployment next. If staging's sole failure is runner Health Check, verify live then hold ready PR without merging. Production validation is normal-operation smoke only; explicitly record if no natural two-reply exchange occurs.
+PR https://github.com/raphaeltm/simple-agent-manager/pull/3064. Primary staging deployment 48024404963 passed including Health Check and smoke tests. Live Playwright passed 09:20–09:23 UTC on b3bcc08dd: both replies posted during the same running turn, both exact headers observed and IDs acknowledged. Dashboard, project overview/settings and chat loaded without page errors. Test item archived, session stopped, workspace confirmed absent. Production validation is normal-operation smoke only; explicitly record if no natural two-reply exchange occurs.
 
 ## Review follow-up
 
 External Codex P2: browser clock skew could leave the original absolute-deadline timer unarmed after an early fetch. Count now supplies nextReplyCheckInMs; the timer re-arms on a successful response even if the duration repeats. Four rendered tests cover clock skew, repeated responses, deadline visibility, and bounded fallback, with discrimination. Security review PASS: permission preflight precedes steer, attribution remains server-derived, D1 projection cannot acknowledge or grant access.
-Full local API run: 1212 files passed,2 fixtures failed (37 cases) because one recreated table lacked0271 and one fault injector matched the old query. Corrected fixtures/optional count assertions; focused100 tests and Workers20 pass. Final full suite rerun pending. Sonar style findings addressed by extracting attribution/preparation and flattening conditional strings. Sequential D1 batch await retained deliberately to bound in-flight I/O under mass expiry/cancellation; parallelizing would remove backpressure.
-Primary staging lease acquired; initial run48022988257 cancelled while Cloudflare deployment job was still queued (no Worker upload) to include review corrections. Final-head deploy next. CodeRabbit requested08:48 via label/trusted workflow; skipped Bot user detected; trusted requests report startup_failure/no jobs. No retry loop or waiver.
+Full local API run: 1212 files passed,2 fixtures failed (37 cases) because one recreated table lacked0271 and one fault injector matched the old query. Corrected fixtures/optional count assertions; focused100 tests and Workers20 pass. Final full suite passed as recorded above. Sonar style findings addressed by extracting attribution/preparation and flattening conditional strings. Sequential D1 batch await retained deliberately to bound in-flight I/O under mass expiry/cancellation; parallelizing would remove backpressure.
+Primary staging lease acquired; initial run48022988257 cancelled while Cloudflare deployment job was still queued (no Worker upload) to include review corrections. Candidate b3bcc08dd deployed successfully; Cloudflare confirmed 100% Worker version dd642019-c195-411d-a1c6-f277e2ded597 and migration 0271. CodeRabbit requested08:48 via label/trusted workflow; skipped Bot user detected; trusted requests report startup_failure/no jobs. No retry loop or waiver.
+
+Final pre-merge task-completion review: A–F PASS for implementation and staging, no gaps. Remaining release gates: main PR3063 supplies the canonical typed-JSON guard fix for upstream3014 lint break, then final-head CI, merge, production deployment/smoke and natural-exchange observation. Historical mailbox receipt remains unavailable; do not infer a delivery attempt or old-workspace binding.
