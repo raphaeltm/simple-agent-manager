@@ -10,6 +10,7 @@ import { log } from '../../lib/logger';
 import { expectJsonRecord, parseWithSchema } from '../../lib/runtime-validation';
 import { errors } from '../../middleware/error';
 import { isValidGitRefName } from '../../services/branch-name';
+import { loadInstantStartupFailureAgent } from '../../services/instant-startup-preservation';
 import {
   generateSessionSnapshotDirectUploadUrl,
   sessionSnapshotDirectUploadAvailable,
@@ -75,6 +76,8 @@ const SessionSnapshotManifestSchema = v.object({
   agentSessionId: v.optional(v.string()),
   acpSessionId: v.optional(v.string()),
   agentType: v.optional(v.string()),
+  harnessResumeMode: v.optional(v.literal('fresh')),
+  workspaceMutationFenceId: v.optional(v.pipe(v.string(), v.minLength(1))),
   baseCommit: v.optional(v.string()),
   git: v.optional(
     v.object({
@@ -489,7 +492,8 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/complete', async (c) => {
   }
   const acpSessionId = optionalStringField(manifestRecord, 'acpSessionId');
   const agentType = optionalStringField(manifestRecord, 'agentType');
-  if ((acpSessionId === null) !== (agentType === null)) {
+  const freshHarness = manifest.harnessResumeMode === 'fresh';
+  if (!freshHarness && (acpSessionId === null) !== (agentType === null)) {
     throw errors.badRequest('Snapshot agent context identity is incomplete');
   }
   const manifestArtifacts = expectJsonRecord(
@@ -498,7 +502,7 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/complete', async (c) => {
   );
   if (
     status === 'available' &&
-    (acpSessionId === null || agentType === null || manifest.skipped.length > 0)
+    ((!freshHarness && acpSessionId === null) || agentType === null || manifest.skipped.length > 0)
   ) {
     throw errors.badRequest('Complete snapshots require harness identity and no skipped state');
   }
@@ -506,12 +510,7 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/complete', async (c) => {
     throw errors.badRequest('Complete snapshots require the state archive');
   }
   const authorization = await db
-    .select({
-      authorizedHomeBytes: schema.sessionSnapshots.authorizedHomeBytes,
-      authorizedHomeSha256: schema.sessionSnapshots.authorizedHomeSha256,
-      authorizedWipBytes: schema.sessionSnapshots.authorizedWipBytes,
-      authorizedWipSha256: schema.sessionSnapshots.authorizedWipSha256,
-    })
+    .select()
     .from(schema.sessionSnapshots)
     .where(
       and(
@@ -522,6 +521,37 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/complete', async (c) => {
     .get();
   if (!authorization) {
     throw errors.conflict('Snapshot capture generation is no longer current');
+  }
+  const startupCapture = Boolean(authorization.startupFailureIntentJson) && status === 'available';
+  if (manifest.workspaceMutationFenceId && !startupCapture)
+    throw errors.badRequest(
+      'Workspace mutation fence requires current startup preservation authority'
+    );
+  if (startupCapture && !manifest.workspaceMutationFenceId)
+    throw errors.badRequest(
+      'Startup preservation snapshot requires a held workspace mutation fence'
+    );
+  if (startupCapture && body.quiesced === true)
+    throw errors.badRequest('Startup mutation fence is not a stopped-source deletion proof');
+  if (freshHarness || startupCapture) {
+    const startupAgent = await loadInstantStartupFailureAgent(c.env, authorization);
+    if (
+      !startupAgent ||
+      startupAgent.id !== agentSessionId ||
+      startupAgent.agentType !== agentType ||
+      authorization.workspaceId !== workspaceId ||
+      authorization.nodeId !== workspace.nodeId ||
+      stringField(body, 'runtime', false) !== 'cf-container' ||
+      status !== 'available' ||
+      degradation !== 'none' ||
+      (freshHarness && acpSessionId !== null) ||
+      !agentType ||
+      manifest.skipped.length !== 0
+    ) {
+      throw errors.badRequest(
+        'Fresh harness snapshot requires current startup preservation authority'
+      );
+    }
   }
   const artifactSizes: { homeBytes?: number; wipBytes?: number } = {};
   const artifactSha256: { homeSha256?: string; wipSha256?: string } = {};
@@ -581,6 +611,17 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/complete', async (c) => {
     artifactSha256[artifact === 'home' ? 'homeSha256' : 'wipSha256'] = claimedSha256;
   }
   const totalArtifactBytes = (artifactSizes.homeBytes ?? 0) + (artifactSizes.wipBytes ?? 0);
+  if (
+    (freshHarness || startupCapture) &&
+    (!(artifactSizes.homeBytes && artifactSizes.homeBytes > 0) ||
+      !baseCommit ||
+      !manifest.git ||
+      (artifactSizes.wipBytes !== undefined && artifactSizes.wipBytes <= 0))
+  ) {
+    throw errors.badRequest(
+      'Fresh harness snapshot requires complete filesystem recovery artifacts'
+    );
+  }
   if (totalArtifactBytes > getSessionSnapshotConfig(c.env).totalBudgetBytes) {
     throw errors.badRequest('Snapshot artifacts exceed configured total budget');
   }
@@ -605,6 +646,9 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/complete', async (c) => {
     status,
     degradation,
     manifest,
+    ...(freshHarness || startupCapture
+      ? { expectedStartupFailureIntentJson: authorization.startupFailureIntentJson }
+      : {}),
     artifactSizes,
     artifactSha256,
     quiesced: body.quiesced === true,

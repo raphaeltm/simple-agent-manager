@@ -1,3 +1,4 @@
+import { Container } from '@cloudflare/containers';
 /**
  * Vertical slice for idea 01M3JFFC8R6J1YE0HX0J3PS4TN: an Instant (cf-container)
  * session that slept must wake when the user sends a follow-up.
@@ -395,13 +396,17 @@ describe('Instant session wake after idle sleep', () => {
     const instance = new VmAgentContainer(
       {
         storage,
+        container: {
+          get running() {
+            return vmAgent.running;
+          },
+        },
         waitUntil: (promise: Promise<unknown>) => background.push(promise),
       } as unknown as DurableObjectState<Record<string, never>>,
       env
     );
     // The container runtime the Durable Object drives.
     Object.assign(instance, {
-      startAndWaitForPorts: async () => vmAgent.start(),
       stop: async () => vmAgent.stop(),
       destroy: async () => vmAgent.stop(),
       getState: async () => ({ status: vmAgent.running ? 'running' : 'stopped' }),
@@ -748,6 +753,10 @@ describe('Instant session wake after idle sleep', () => {
       },
     });
     vmAgent = new ContainerVmAgent(captureSnapshot);
+    // Substitute only the SDK compute boundary; keep the real guarded startup admission.
+    vi.spyOn(Container.prototype, 'startAndWaitForPorts').mockImplementation(async () =>
+      vmAgent.start()
+    );
     container = newContainer();
     Object.assign(env, {
       VM_AGENT_CONTAINER: { idFromName: (name: string) => name, get: () => container },
@@ -763,6 +772,7 @@ describe('Instant session wake after idle sleep', () => {
     projectData.sql = null;
     d1.close();
     projectDataDb.close();
+    vi.restoreAllMocks();
   });
 
   // The third sleep writer, `persistRuntimeSleepingAfterRevokedWake`, leaves the same rows;

@@ -89,7 +89,8 @@ async function sendInstanceDelete(
   scope: GcpDeletionScope,
   zone: string,
   instanceName: string,
-  context?: ProviderRequestContext
+  context?: ProviderRequestContext,
+  requireNotFoundProof = false
 ): Promise<{ name: string } | null> {
   const headers = await scope.authHeaders(context);
   const url = `${scope.projectUrl}/zones/${zone}/instances/${instanceName}`;
@@ -108,7 +109,12 @@ async function sendInstanceDelete(
     });
   } catch (err) {
     rethrowIfProviderRequestAborted(err, context);
-    if (err instanceof ProviderError && err.statusCode === 404) return null;
+    if (
+      err instanceof ProviderError &&
+      err.statusCode === 404 &&
+      (!requireNotFoundProof || err.context?.gcpAuthoritativeNotFound === true)
+    )
+      return null;
     throw err;
   }
 }
@@ -117,9 +123,22 @@ async function sendInstanceDelete(
 export async function deleteGcpInstance(
   scope: GcpDeletionScope,
   id: string,
-  context?: ProviderRequestContext
+  context?: ProviderRequestContext,
+  options?: VmDeletionRequestOptions
 ): Promise<void> {
   throwIfProviderRequestAborted(context);
+  if (options?.expectedInstance) {
+    const sent = await requestGcpInstanceDeletionWithOperation(scope, id, context, options);
+    if (sent.state === 'absent') return;
+    const body = parseTicket(sent.ticket);
+    await pollGcpOperation(
+      scope,
+      `${scope.projectUrl}/zones/${body.zone}/operations/${sent.operationName}`,
+      { validationContext: 'pollOperation', timeoutSubject: 'GCP operation' },
+      context
+    );
+    return;
+  }
   const instance = await findGcpInstanceByIdOrName(scope, scope.zones, id, context);
   if (!instance) return; // Idempotent — already deleted
   const zone = gcpInstanceZone(instance, scope.defaultZone);
@@ -151,12 +170,22 @@ export async function requestGcpInstanceDeletion(
   context?: ProviderRequestContext,
   options?: VmDeletionRequestOptions
 ): Promise<VmDeletionRequestResult> {
+  const result = await requestGcpInstanceDeletionWithOperation(scope, id, context, options);
+  return result.state === 'absent' ? result : { state: 'requested', ticket: result.ticket };
+}
+
+async function requestGcpInstanceDeletionWithOperation(
+  scope: GcpDeletionScope,
+  id: string,
+  context?: ProviderRequestContext,
+  options?: VmDeletionRequestOptions
+): Promise<{ state: 'absent' } | { state: 'requested'; ticket: string; operationName: string }> {
   throwIfProviderRequestAborted(context);
   const expected = options?.expectedInstance;
   // A caller that already proved the instance's zone reads it there directly (one GET) rather
   // than walking every labelled zone again.
   const instance = expected?.location
-    ? await getGcpInstanceInZone(scope, expected.location, id, context)
+    ? await getGcpInstanceInZone(scope, expected.location, id, context, true)
     : await findGcpInstanceByIdOrName(scope, scope.zones, id, context);
   if (!instance) return { state: 'absent' };
   const zone = gcpInstanceZone(instance, scope.defaultZone);
@@ -189,11 +218,11 @@ export async function requestGcpInstanceDeletion(
   // belongs to a replacement) is refused rather than deleted by name.
   // `instances.get` accepts the numeric id as the resource name (verified read-only against
   // sam-prod-infra on 2026-11-14: GET by id -> 200 with the matching name; unknown id -> 404).
-  const current = await getGcpInstanceInZone(scope, zone, instance.id, context);
+  const current = await getGcpInstanceInZone(scope, zone, instance.id, context, !!expected);
   if (!current) {
     // Fail closed should GET-by-id ever stop resolving: absence is only claimed when the name
     // does not resolve to this same instance either.
-    const byName = await getGcpInstanceInZone(scope, zone, instance.name, context);
+    const byName = await getGcpInstanceInZone(scope, zone, instance.name, context, !!expected);
     if (byName?.id === instance.id) {
       throw new ProviderError(
         'gcp',
@@ -222,10 +251,10 @@ export async function requestGcpInstanceDeletion(
     );
   }
   throwIfProviderRequestAborted(context);
-  const op = await sendInstanceDelete(scope, zone, instance.name, context);
+  const op = await sendInstanceDelete(scope, zone, instance.name, context, !!expected);
   // A 404 on the DELETE means the instance vanished between lookup and send: same as `deleteVM`.
   if (!op) return { state: 'absent' };
-  return { state: 'requested', ticket };
+  return { state: 'requested', ticket, operationName: op.name };
 }
 
 /**

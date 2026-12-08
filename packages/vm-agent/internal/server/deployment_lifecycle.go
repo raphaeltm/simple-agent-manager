@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/deploy"
 )
 
 func (s *Server) handleTeardownDeploymentEnvironment(w http.ResponseWriter, r *http.Request) {
@@ -24,18 +26,21 @@ func (s *Server) handleTeardownDeploymentEnvironment(w http.ResponseWriter, r *h
 		return
 	}
 
-	s.deployMu.Lock()
-	engine := s.deployEngines[environmentID]
-	s.deployMu.Unlock()
+	// Use the canonical disk-backed engine even when the process lost its map.
+	// Its lifecycle mutex covers payload fetching, apply and full mount cleanup.
+	engine := s.ensureDeployEngineForTeardown(environmentID)
 	if engine == nil {
-		writeError(w, http.StatusNotFound, "deployment environment is not active on this node")
+		writeError(w, http.StatusInternalServerError, "could not recover deployment environment state")
 		return
 	}
-
 	ctx, cancel := context.WithTimeout(r.Context(), s.deployTeardownTimeout())
 	defer cancel()
 	if err := engine.Teardown(ctx); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		status := http.StatusInternalServerError
+		if errors.Is(err, deploy.ErrComposeProjectHasContainers) || errors.Is(err, deploy.ErrDeploymentLifecycleBusy) {
+			status = http.StatusConflict
+		}
+		writeError(w, status, err.Error())
 		return
 	}
 

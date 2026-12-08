@@ -91,6 +91,7 @@ function harness(
     schema.agentSessions,
     schema.workspaces,
     schema.nodes,
+    schema.tasks,
   ]);
   const deleted: string[] = [];
   const env = {

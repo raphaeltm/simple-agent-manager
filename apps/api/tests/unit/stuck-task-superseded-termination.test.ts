@@ -234,6 +234,7 @@ beforeEach(() => {
     schema.workspaces,
     schema.nodes,
     schema.sessionSnapshots,
+    schema.agentSessions,
     schema.tasks,
     schema.taskStatusEvents,
     schema.projectEventSourceOutbox,

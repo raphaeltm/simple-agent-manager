@@ -193,6 +193,7 @@ beforeEach(() => {
     schema.workspaces,
     schema.nodes,
     schema.sessionSnapshots,
+    schema.agentSessions,
     schema.tasks,
   ]);
   env = { DATABASE: createSqliteD1(sqlite), BASE_DOMAIN: 'example.test' } as Env;

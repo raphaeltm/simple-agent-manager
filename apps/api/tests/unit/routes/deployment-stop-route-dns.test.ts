@@ -262,6 +262,49 @@ afterEach(() => {
   sqlite.close();
 });
 
+describe('deployment payload admission while pausing', () => {
+  it.each([
+    ['stopping', 'deploy-release?seq=1'],
+    ['stopped', 'deploy-release?seq=1'],
+    ['stopping', 'deploy-routes?revision=1'],
+    ['stopped', 'deploy-routes?revision=1'],
+  ])(
+    'refuses %s environment %s but allows the linked active environment',
+    async (status, endpoint) => {
+      sqlite
+        .prepare("UPDATE deployment_releases SET status = 'created' WHERE environment_id = ?")
+        .run(ENV_ID);
+      sqlite
+        .prepare(
+          'UPDATE deployment_environments SET status = ?, observed_applied_seq = 1, desired_routing_revision = 1, observed_routing_revision = 0 WHERE id = ?'
+        )
+        .run(status, ENV_ID);
+      const app = new Hono<{ Bindings: Env }>();
+      app.onError((e, c) =>
+        c.json({ message: e.message }, e instanceof AppError ? e.statusCode : 500)
+      );
+      app.route('/api/nodes', deployReleaseCallbackRoute);
+      const request = () =>
+        app.request(
+          `/api/nodes/node/${endpoint}&environmentId=${ENV_ID}`,
+          { headers: { Authorization: 'Bearer callback-node' } },
+          env,
+          { waitUntil: vi.fn(), passThroughOnException: vi.fn() } as unknown as ExecutionContext
+        );
+      const refused = await request();
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({
+        message: 'Deployment environment is stopping or stopped',
+      });
+      sqlite
+        .prepare("UPDATE deployment_environments SET status = 'active' WHERE id = ?")
+        .run(ENV_ID);
+      const active = await request();
+      expect(active.status, await active.clone().text()).toBe(200);
+    }
+  );
+});
+
 describe('stopping a deployment environment releases its app-route DNS', () => {
   it('deletes the route record with the node, and Start recreates it through the release fetch', async () => {
     const stopped = await stop();

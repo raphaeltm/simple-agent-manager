@@ -3,11 +3,13 @@ import { Check, ChevronDown, CircleAlert, Undo2, X } from 'lucide-react';
 import { type ReactNode, type Ref, useState } from 'react';
 import { Link } from 'react-router';
 
+import { formatDateTime } from '../../lib/time-utils';
 import { LibraryFileLink } from '../library/LibraryFileLink';
 import { RenderedMarkdown } from '../MarkdownRenderer';
 import {
   agentStateLong,
   contextSummary,
+  formatAge,
   isIrreversibleApproval,
   isPausedOnItem,
   KIND_META,
@@ -224,8 +226,8 @@ export function InboxReceiptRegion({ receipt }: { receipt: InboxReceipt | null }
 }
 
 /**
- * The ask: kind and agent state on one muted line, the title, the agent's reason, link chips and
- * the collapsed context. Answer controls are not here: the page pins them at the bottom.
+ * The ask: kind, agent state and age on one muted line, the title, the agent's reason, link chips
+ * and the collapsed context. Answer controls are not here: the page pins them at the bottom.
  */
 export function InboxItemBody({
   item,
@@ -265,6 +267,14 @@ export function InboxItemBody({
             <span>{item.status}</span>
           </>
         )}
+        <span aria-hidden="true">·</span>
+        <time
+          dateTime={item.createdAt}
+          title={formatDateTime(item.createdAt)}
+          data-testid="inbox-item-created"
+        >
+          {formatAge(item.createdAt, now)} ago
+        </time>
       </p>
       <h2
         ref={headingRef}

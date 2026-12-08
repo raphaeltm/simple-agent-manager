@@ -9,6 +9,10 @@ import {
   releaseStalledFailedTaskPreservation,
 } from '../services/failed-task-preservation-release';
 import {
+  handoffInstantStartupSleepRetry,
+  startupSleepRetryOwner,
+} from '../services/instant-startup-sleep-retry';
+import {
   checkAutomaticSessionSleepEligibility,
   sleepWorkspaceSession,
 } from '../services/session-sleep';
@@ -242,6 +246,16 @@ export async function runSessionSleepSweep(
     const workspaceId = candidate.workspaceId;
     let claimId: string;
     try {
+      if (startupSleepRetryOwner(candidate.startupFailureIntentJson)?.owner === 'handoff_pending') {
+        if (candidate.sleepClaimId)
+          await handoffInstantStartupSleepRetry(
+            env,
+            candidate.chatSessionId,
+            candidate.sleepClaimId
+          );
+        stats.deferred++;
+        continue;
+      }
       if (candidate.sleepStatus === 'terminal_failed') {
         if (
           parseSessionSleepFallbackRecord(candidate.sleepFallbackJson)?.blockedReason ===
@@ -333,6 +347,7 @@ export async function runSessionSleepSweep(
           sleepStatus: candidate.sleepStatus,
           sleepClaimId: candidate.sleepClaimId,
           requiredByPerson: isPersonRequiredSleepEpisode(candidate),
+          startupFailureIntentPresent: Boolean(candidate.startupFailureIntentJson),
         });
         if (!eligibility.eligible) {
           if (eligibility.reason === 'workspace_metadata_missing') {

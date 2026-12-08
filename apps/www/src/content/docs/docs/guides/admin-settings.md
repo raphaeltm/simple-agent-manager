@@ -1216,9 +1216,19 @@ the whole start: it is a total limit, not evidence that the workspace actually w
 
 `performance.configReadTimeoutMs` defaults to 5,000 ms (range 100–30,000) for shared platform
 configuration and each session-read attempt. `performance.authReadAttempts` defaults to 2
-(range 1–3), and applies only to read-only session verification after a timeout or configuration
-outage. A denial is returned unchanged; exhausting attempts returns an unavailable error, never
-a fabricated signed-out session.
+(range 1–3). Session verification retries after a timeout or configuration outage. A transient
+D1 error can retry the read-only session/user lookup. All recovery attempts share one lookup
+budget per request (`services/session-lookup-recovery.ts`), including attempts started after a
+timeout. Session creation, refresh and deletion are never retried for D1 errors. A denial is
+returned unchanged; exhausted recovery remains a verification error, never a fabricated
+signed-out session. The browser retains manual Retry for persistent failures.
+
+The healthy path adds no database reads. With defaults, recovery uses at most two lookups
+(up to four SELECTs), including combined transient failures and timeouts. At the maximum
+setting it uses three lookups (up to six SELECTs). The existing response-time ceiling is
+10 seconds by default and 90 seconds at maximum timeout/attempt settings. D1 cannot cancel an
+already-issued query; an expired attempt cannot start another lookup retry
+(`services/read-auth-session.ts`).
 
 Before D1 can supply these settings, shared configuration storage reads use the 5,000 ms
 bootstrap default. Bootstrap cannot depend on reading its own D1 override. Once settings are
@@ -1323,3 +1333,20 @@ per Worker isolate. Small uploads and previews run together; a transfer that doe
 receives `429` (or an MCP retry error); retry after the active transfer finishes. HTTP reads hold their reservation through response
 consumption/cancellation and use the existing download timeout for their egress deadline. See [Browser Library upload limits](/docs/reference/configuration/#browser-library-upload-limits)
 for defaults and throughput.
+
+### Task submission during a database interruption
+
+If project authorization hits a temporary database error, SAM retries that read before
+creating task work. If it cannot recover, submission returns `503` with `Retry-After`;
+wait that many seconds before trying again. Permission denials and other database
+errors fail immediately.
+
+Under **Operations**, `operations.taskSubmitAuthorizationAttempts` sets the total
+attempts per authorization check (default 3, allowed 1–10; 1 disables retries).
+`operations.taskSubmitAuthorizationRetryWindowMs` bounds the retries (default 1,000 ms,
+allowed 1–5,000 ms). These controls apply to both authorization checks on a web submit
+and the shared check used by connector callers. SAM reads these settings only after
+a transient failure; an unavailable settings store also produces a retryable response.
+The settings lookup has a separate 5-second deadline. Across both web checks the
+maximum extra wait is 12 seconds with defaults or 20 seconds at the largest override.
+Task insertion, session creation, and runner start are never replayed by this retry.

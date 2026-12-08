@@ -1,7 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 
-import { expect, test } from '@playwright/test';
-
+import { deployCheckConfigured, deployCheckFetch, expect, test } from './fixtures';
 import { loginWithToken } from './helpers/auth';
 
 test.describe.configure({ retries: 0 });
@@ -21,7 +20,7 @@ test('bounded admin and Runtime performance audit', async ({ context }, info) =>
     waitUntil: 'domcontentloaded',
   });
   const session = await (
-    await page.request.get(`${api}/api/auth/get-session`, { timeout: auditTimeoutMs })
+    await deployCheckFetch(page.request, `${api}/api/auth/get-session`, { timeout: auditTimeoutMs })
   ).json();
   expect(session.user.role, 'Performance audit requires the staging superadmin smoke account').toBe(
     'superadmin'
@@ -31,7 +30,7 @@ test('bounded admin and Runtime performance audit', async ({ context }, info) =>
     session.user.id
   );
   const projects = await (
-    await page.request.get(`${api}/api/projects?limit=1`, { timeout: auditTimeoutMs })
+    await deployCheckFetch(page.request, `${api}/api/projects?limit=1`, { timeout: auditTimeoutMs })
   ).json();
   const projectId = projects.projects[0]?.id as string | undefined;
   expect(projectId, 'Performance audit requires an accessible staging project').toBeTruthy();
@@ -65,7 +64,9 @@ test('bounded admin and Runtime performance audit', async ({ context }, info) =>
         endpoints.slice(index, index + 3).map(async (path) => {
           const start = performance.now();
           try {
-            const response = await page.request.get(`${api}${path}`, { timeout: auditTimeoutMs });
+            const response = await deployCheckFetch(page.request, `${api}${path}`, {
+              timeout: auditTimeoutMs,
+            });
             await response.body();
             return {
               path,
@@ -96,7 +97,14 @@ test('bounded admin and Runtime performance audit', async ({ context }, info) =>
     ['/admin/costs', 'LLM'],
   ];
   const browserTimings = [];
-  await writeFile(`${output}/timings.json`, JSON.stringify({ startedAt, timings }, null, 2));
+  // Routing the browser to add the deploy-check header (fixtures.ts) disables Playwright's HTTP
+  // cache, so browser timings from such a run are not comparable with a run that has the cache.
+  // Every write includes it: a failed audit still uploads the last partial timings.json.
+  const httpCache = deployCheckConfigured() ? 'disabled (deploy-check routing)' : 'enabled';
+  await writeFile(
+    `${output}/timings.json`,
+    JSON.stringify({ startedAt, httpCache, timings }, null, 2)
+  );
   for (const width of [375, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     for (const [path, content] of routes) {
@@ -119,7 +127,7 @@ test('bounded admin and Runtime performance audit', async ({ context }, info) =>
       browserTimings.push({ path, width, contentMs: Math.round(performance.now() - start) });
       await writeFile(
         `${output}/timings.json`,
-        JSON.stringify({ startedAt, timings, browserTimings, errors }, null, 2)
+        JSON.stringify({ startedAt, httpCache, timings, browserTimings, errors }, null, 2)
       );
       await page.screenshot({
         path: `${output}/${width}-${path!.split('/').pop()}.png`,
@@ -174,7 +182,9 @@ test('bounded admin and Runtime performance audit', async ({ context }, info) =>
     const pattern = `${api}${revisit.apiPath}`;
     await page.route(pattern, async (route) => {
       await gate;
-      await route.continue();
+      // fallback(), not continue(): continue() would skip the context route in fixtures.ts that adds
+      // the deploy-check header, and the gated request would reach Cloudflare without it.
+      await route.fallback();
     });
     try {
       const start = performance.now();
@@ -214,6 +224,7 @@ test('bounded admin and Runtime performance audit', async ({ context }, info) =>
     startedAt,
     endedAt: new Date().toISOString(),
     auditCodeSha: process.env.GITHUB_SHA,
+    httpCache,
     timings,
     browserTimings,
     errors,

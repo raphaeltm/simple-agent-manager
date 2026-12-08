@@ -118,7 +118,7 @@ Code requests and code redemptions are limited per IP address. Requests and rede
 
 ### Session cookie write origin
 
-Workspace port pages (`ws-<id>--<port>.<BASE_DOMAIN>`) are same-site with the API, so a browser sends them the session cookie. Credentialed CORS only stops requests that need a preflight, such as a PUT, or a POST sent with `Content-Type: application/json`. A JSON body sent as `text/plain` needs no preflight. Multipart uploads are CORS-simple requests and skip the preflight. Every cookie-authenticated multipart POST therefore checks the request's origin first: library upload (`routes/library.ts`), chat-session workspace file upload (`routes/projects/files.ts`) and transcription (`routes/transcribe.ts`). Library file replacement is a PUT, so CORS covers it. A request that carries `Origin` or `Sec-Fetch-Site` must come from exactly `https://app.<BASE_DOMAIN>` (any loopback origin when `BASE_DOMAIN` is itself local, for `pnpm dev`) and must not say `cross-site`. A request with neither header, such as the CLI, passes; browsers send `Origin` on every POST. See `requireTrustedWriteOrigin` in `apps/api/src/lib/browser-write-origin.ts`. Answering an agent interaction and supplying a requested secret always require the app origin (`requireExactBrowserOrigin`).
+Workspace port pages (`ws-<id>--<port>.<BASE_DOMAIN>`) are same-site with the API, so a browser sends them the session cookie. Credentialed CORS only stops requests that need a preflight, such as a PUT, or a POST sent with `Content-Type: application/json`. A JSON body sent as `text/plain` needs no preflight. Multipart uploads are CORS-simple requests and skip the preflight. Every cookie-authenticated multipart POST therefore checks the request's origin first: library upload (`routes/library.ts`), chat-session workspace file upload (`routes/projects/files.ts`) and transcription (`routes/transcribe.ts`). Library file replacement is a PUT, so CORS covers it. A request that carries `Origin` or `Sec-Fetch-Site` must come from exactly `https://app.<BASE_DOMAIN>` (or, only when `BASE_DOMAIN` is itself local for `pnpm dev`, exactly the Vite app origin `http://localhost:5173` or `http://127.0.0.1:5173`; other loopback ports are refused, because a different local app on the same host is same-site) and must not say `cross-site`. A request with neither header, such as the CLI, passes; browsers send `Origin` on every POST. See `requireTrustedWriteOrigin` in `apps/api/src/lib/browser-write-origin.ts`. Answering an agent interaction and supplying a requested secret always require that same app origin (`requireExactBrowserOrigin`) and refuse a request with no `Origin`.
 
 POST routes that read a JSON body without rejecting a non-JSON content type do not yet have this protection. That includes raw `c.req.json()`, `parseOptionalBody`, and `jsonValidator` when its schema accepts `{}`, because Hono hands the schema `{}` for a non-JSON content type. Tracked in `tasks/backlog/2026-11-18-text-plain-json-csrf-on-raw-json-routes.md`.
 
@@ -248,6 +248,35 @@ VMs (`resolveStrictNodeTeardownAuthority()` in
   is refused permission to delete it is skipped, and the next credential has to
   prove ownership again before its own delete
   (`deleteWithCurrentOwnerCredential()`).
+
+For a managed node with no recorded server ID, SAM resolves only its pinned
+credential generation (`reconcileStrictProviderlessVm()` in
+`strict-node-providerless-reconcile.ts`). GCP recovery reads the unique name
+`node-<lowercased node ID>` in the node's recorded zone. A matching VM must carry
+the exact installation, environment, role, node and incarnation labels and
+match its recorded type, zone and creation time. SAM re-reads it, records its
+ID with an incarnation compare-and-set, then uses normal strict teardown.
+The provider revalidates the immutable ID and ownership labels immediately
+before both synchronous and asynchronous GCP deletion.
+
+A name lookup returning not-found is absence proof only after provisioning's
+recovery window, with no unsettled create attempt. `createNodeProviderVm()`
+records each create's start and settlement in D1; a late attempt has its own
+recovery window, independent of node age. An unsettled attempt after a worker
+crash stays fail-closed and uses the existing owner/operator removal attestation
+path. Existing nodes without attempt timestamps retain the original node-age
+recovery window. Errors, malformed responses, changed identity and foreign
+labels preserve the VM. Empty label-filtered inventory alone remains
+inconclusive. Other providers use numeric/UUID lookup APIs and display names
+that are not equivalent to GCP's unique zonal resource key; they retain their
+existing ownership/inventory and attestation paths.
+
+When recovery finds a destroying VM running, SAM stores
+`destroying_vm_found_running` in its node lifecycle decision log before deletion;
+exact-name absence is stored as `exact_name_not_found`. These observations
+remain queryable if a later deletion fails. The existing
+`node_destroying_too_long` anomaly reports unfinished teardown from stored node
+state (`fleet-ops/anomalies.ts`).
 
 The cleanup cron does not wait for a provider's long-running delete. GCP deletes
 an instance through an operation that runs from about 20 seconds to a few
