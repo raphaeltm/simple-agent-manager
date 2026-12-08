@@ -4,7 +4,7 @@
  * `session-snapshot-recovery-lifecycle.ts`, which keeps the recovery claim
  * (`.claude/rules/18-file-size-limits.md`).
  */
-import { and, eq, exists, inArray, notInArray, or, sql } from 'drizzle-orm';
+import { and, eq, exists, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { alias } from 'drizzle-orm/sqlite-core';
 
@@ -19,26 +19,44 @@ import {
   TERMINAL_TASK_STATUSES,
 } from './session-snapshot-recovery-conditions';
 
+/** Exact attempt (including legacy NULL) and current task link fence delayed replay writes. */
 export async function recordSessionSnapshotRecoveryWorkspace(
   db: Db,
   chatSessionId: string,
   taskId: string,
   workspaceId: string,
-  recoveryAttemptId?: string
-): Promise<void> {
-  await db
+  recoveryAttemptId: string | null
+): Promise<boolean> {
+  const result = await db
     .update(schema.sessionSnapshots)
     .set({ recoveryWorkspaceId: workspaceId, updatedAt: new Date().toISOString() })
     .where(
       and(
         eq(schema.sessionSnapshots.chatSessionId, chatSessionId),
         eq(schema.sessionSnapshots.recoveryTaskId, taskId),
-        recoveryAttemptId
+        recoveryAttemptId !== null
           ? eq(schema.sessionSnapshots.recoveryAttemptId, recoveryAttemptId)
-          : undefined,
-        inArray(schema.sessionSnapshots.recoveryStatus, ['waking', 'restored'])
+          : isNull(schema.sessionSnapshots.recoveryAttemptId),
+        inArray(schema.sessionSnapshots.recoveryStatus, ['waking', 'restored']),
+        exists(
+          db
+            .select({ id: schema.tasks.id })
+            .from(schema.tasks)
+            .where(
+              and(
+                eq(schema.tasks.id, taskId),
+                eq(schema.tasks.projectId, schema.sessionSnapshots.projectId),
+                eq(schema.tasks.userId, schema.sessionSnapshots.userId),
+                eq(schema.tasks.chatSessionId, schema.sessionSnapshots.chatSessionId),
+                eq(schema.tasks.workspaceId, workspaceId),
+                notInArray(schema.tasks.status, TERMINAL_TASK_STATUSES)
+              )
+            )
+        )
       )
-    );
+    )
+    .run();
+  return result.meta.changes > 0;
 }
 
 export async function completeSessionSnapshotRecovery(

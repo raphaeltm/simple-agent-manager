@@ -23,10 +23,13 @@ const sleepBoundaryMocks = vi.hoisted(() => ({
   stopAgent: vi.fn(),
   getAcpSession: vi.fn(),
   getSession: vi.fn(),
+  getSessionAccess: vi.fn(),
   getSessionState: vi.fn(),
   recordSessionTurnEnd: vi.fn(),
   hibernateAgentSessionOnNode: vi.fn(),
   sleepVmAgentContainer: vi.fn(),
+  fetchVmAgentContainer: vi.fn(),
+  markVmAgentContainerRequestInterrupted: vi.fn(),
   markIdle: vi.fn(),
   r2Head: vi.fn(),
   scheduleWorkspaceDeletion: vi.fn(),
@@ -52,6 +55,7 @@ vi.mock('../../src/services/node-agent', async (importOriginal) => ({
 }));
 
 vi.mock('../../src/services/project-data', () => ({
+  getSessionAccess: (...args: unknown[]) => sleepBoundaryMocks.getSessionAccess(...args),
   syncProviderLimitAttention: (...args: unknown[]) =>
     sleepBoundaryMocks.syncProviderLimitAttention(...args),
   listActiveAttentionMarkers: (...args: unknown[]) =>
@@ -88,6 +92,10 @@ vi.mock('../../src/services/task-runner', () => ({
 }));
 
 vi.mock('../../src/services/vm-agent-container', () => ({
+  getVmAgentContainerConfig: () => ({ enabled: true, vmAgentPort: 8443 }),
+  fetchVmAgentContainer: (...args: unknown[]) => sleepBoundaryMocks.fetchVmAgentContainer(...args),
+  markVmAgentContainerRequestInterrupted: (...args: unknown[]) =>
+    sleepBoundaryMocks.markVmAgentContainerRequestInterrupted(...args),
   markVmAgentContainerActiveWorkStarted: vi.fn(),
   sleepVmAgentContainer: (...args: unknown[]) => sleepBoundaryMocks.sleepVmAgentContainer(...args),
 }));

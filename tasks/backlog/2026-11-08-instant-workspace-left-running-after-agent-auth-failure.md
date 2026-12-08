@@ -47,7 +47,7 @@ workspace-deletion authority that #2579 added to normal Instant archive cleanup.
 - [x] Complete stopping handoff/outage/quarantine and CF actual-stop fencing controls.
 - [x] Run local quality checks and specialist reviews, request CodeRabbit with ready PR.
 - [x] Actual staging invalid-credential Instant failure, preservation, wake, single delivery and strict cleanup (2026-12-01 evidence below).
-- [ ] Required staging Health Check green, or an actual human waiver explicitly covering this PR and that check.
+- [x] Required staging Health Check green (canonical48099844412 on84651318d; prior sharedgate fixed#3014).
 - [ ] Archive this file in PR; merge only after gates; monitor production deploy.
 - [ ] Read-only production version check and D1 list of running Instant workspaces with terminal chats.
 
@@ -816,3 +816,22 @@ compatibility set, with regression rejecting a third filename. All10 ordering te
 ordering check pass. No migration-safety exception added. Independent Cloudflare/test
 review PASS; targeted lint/format/diff checks pass. Current full CI and final staging
 remain required; no merge/deploy claimed.
+
+### 2026-12-08 staging and main integration
+
+Exact84651318d full CI48080459031 and canonical staging2 deployment48099844412
+(including Health Check and workflow smoke) PASS. Live workload sign-in/health/projects API,
+project overview and settings PASS; no pageerrors/HTTP5xx; finalsignout200. Screenshot
+inspection found dashboard onboardingoverlay, so dashboard projectcard visibility is not
+claimed from that capture; harness adjusted to dismiss onboarding for nextcandidate.
+D1 noisecheck againstsam2-observability-staging2 found no significantnoise; Workers
+telemetry denied403, retained as observabilitylimit. No newcompute fixtures created.
+
+Finalmergecheck found newer main94f23ec24 conflicts while stagingwaited. Merged main
+preserving allstartup capture/finalization ownership guards; conflicts only unit test
+fixture schema.tasks arrays (retained) and migrationordering test. Consolidated one
+exact0271 set for already-applied startupintent, nodeprovidercreate and inboxdelivery
+files, rejects extra/replacement files. Independent integrationreview PASS; 42 APIunit,
+10 ordering,26 startupWorkers pass; lint/format pass. Newcandidate CI/staging required.
+Queued release48105349512 cancelled beforeeffect; ownlease stillactive, nextqueueowner
+notified. No productionmerge/deploy/completion/archive claimed.

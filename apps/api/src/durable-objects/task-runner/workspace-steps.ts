@@ -5,9 +5,7 @@
  * Handles workspace_creation; workspace_dispatch, workspace_ready and attachment_transfer live in
  * sibling modules and are re-exported here so the DO's step table keeps one import site.
  */
-import {
-  isResolvedResourceReservation,
-} from '@simple-agent-manager/scheduler-core';
+import { isResolvedResourceReservation } from '@simple-agent-manager/scheduler-core';
 import {
   type CredentialSource,
   DEFAULT_WORKSPACE_PROFILE,
@@ -220,6 +218,9 @@ async function createAndProvisionWorkspace(
         projectId: state.projectId,
         userId: state.userId,
         chatSessionId: state.stepResults.chatSessionId ?? state.config.chatSessionId ?? null,
+        recoveryAttemptId: state.config.resumeSnapshotChatSessionId
+          ? (state.config.recoveryAttemptId ?? null)
+          : undefined,
         requireChatSessionMatch: state.config.startGuard?.kind === 'reserved_submission',
         reservedIntentFingerprint:
           state.config.startGuard?.kind === 'reserved_submission'

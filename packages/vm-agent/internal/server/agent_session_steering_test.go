@@ -219,7 +219,7 @@ func TestSteerValidationAndLookupNotFound(t *testing.T) {
 func TestAgentCapabilitiesAdvertiseSteering(t *testing.T) {
 	h := newSteerTestServer(t)
 	steering, ok := h.s.agentCapabilities()["steering"].(map[string]interface{})
-	if !ok || steering["supported"] != true || steering["version"] != steeringCapabilityVersion || steering["lookup"] != true {
+	if !ok || steering["supported"] != true || steering["interruptionSafe"] != true || steering["version"] != steeringCapabilityVersion || steering["lookup"] != true {
 		t.Fatalf("steering capability = %#v", h.s.agentCapabilities()["steering"])
 	}
 }

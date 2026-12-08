@@ -149,6 +149,10 @@ const LEGACY_ALLOWED_DUPLICATE_FILES = new Map<string, Map<string, Set<string>>>
         '0257',
         new Set(['0257_node_task_provisioned.sql', '0257_provider_limit_recovery_scan_index.sql']),
       ],
+      // PR #3038's node create-attempt migration was applied on 2026-12-01 to staging
+      // as id 304 (10:26:06 UTC) and staging2 as id 292 (12:17:39 UTC), before main's
+      // inbox delivery migration claimed 0271. Both ledgers now contain both exact
+      // filenames. Renaming would replay ALTER TABLE nodes ADD COLUMN on staging.
       // PR #3039 applied the startup-failure intent to staging as d1_migrations
       // id 305 on 2026-12-01 at 18:53:41 UTC. Main's inbox reply delivery
       // migration later claimed 0271 (id 306, 2026-12-08 at 09:05:15 UTC).
@@ -157,6 +161,7 @@ const LEGACY_ALLOWED_DUPLICATE_FILES = new Map<string, Map<string, Set<string>>>
         '0271',
         new Set([
           '0271_inbox_reply_delivery.sql',
+          '0271_node_provider_create_attempt.sql',
           '0271_session_snapshot_startup_failure_intent.sql',
         ]),
       ],

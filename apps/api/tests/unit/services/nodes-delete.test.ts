@@ -719,6 +719,7 @@ describe('node resource deletion services', () => {
       backendDnsDeleted: false,
       runtimeTerminationConfirmedAt: null,
       runtimeIncarnationId: null,
+      providerInstanceId: null,
       errors: [],
     });
   });

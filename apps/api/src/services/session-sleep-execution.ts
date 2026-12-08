@@ -25,6 +25,7 @@ import {
   sessionSleepEpisodeConfig,
   sessionSleepEpisodeTrigger,
 } from './session-sleep-episode';
+import { SessionSleepError, snapshotExceedsSizeLimit } from './session-sleep-errors';
 import { persistSessionSleepFallbackNotice } from './session-sleep-fallback-notices';
 import { confirmSessionSleepFallbackStopping } from './session-sleep-recovery-point';
 import { endAgentTurnForRequiredSleep } from './session-sleep-required-turn-end';
@@ -110,7 +111,10 @@ async function verifyAndBeginSleepTeardown(
     verified.snapshotGeneration !== finalGeneration ||
     verified.captureGeneration
   ) {
-    throw new Error(
+    throw new SessionSleepError(
+      snapshotExceedsSizeLimit(verified?.manifestJson)
+        ? 'snapshot_size_limit'
+        : 'snapshot_incomplete',
       'Workspace snapshot completion was not durably verified (complete final generation required)'
     );
   }
@@ -255,7 +259,10 @@ export async function sleepWorkspaceSession(
     markRequired: requestedByPerson,
   });
   if (claim.status === 'unavailable') {
-    throw new Error(`Workspace sleep claim unavailable: ${claim.reason}`);
+    throw new SessionSleepError(
+      'claim_unavailable',
+      `Workspace sleep claim unavailable: ${claim.reason}`
+    );
   }
 
   const sleepPhaseStartedAt = Date.now();

@@ -311,7 +311,7 @@ func TestTeardownRemovesOnlyEnvironmentSnippetAndComposeProject(t *testing.T) {
 
 	composeLog := filepath.Join(dir, "compose.log")
 	composeScript := filepath.Join(dir, "compose.sh")
-	mustWriteTestFile(t, composeScript, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$COMPOSE_LOG\"\n", 0755)
+	mustWriteTestFile(t, composeScript, "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$COMPOSE_LOG\"\n", 0755)
 	reloadLog := filepath.Join(dir, "reload.log")
 	reloadScript := filepath.Join(dir, "reload.sh")
 	mustWriteTestFile(t, reloadScript, "#!/bin/sh\necho reloaded > \"$1\"\n", 0755)
@@ -321,6 +321,7 @@ func TestTeardownRemovesOnlyEnvironmentSnippetAndComposeProject(t *testing.T) {
 	engine := NewEngine(disk, nil, EngineConfig{
 		EnvironmentID:      "env-a",
 		ComposeCmd:         composeScript,
+		DockerCmd:          composeScript,
 		ComposeProjectName: "sam-env-env-a",
 		CaddyfilePath:      filepath.Join(activeDir, "Caddyfile"),
 		CaddyReloadCmd:     reloadScript + " " + reloadLog,
