@@ -142,3 +142,16 @@ its limit. All three failing suites55/55pass, JSONsuccess=true. Final root rerun
 - Final broad run40/41tasks: API19006passed/8skipped, one unrelated request-context
   integration failed on a non-JSON `missing attempt` response. Isolated rerun passed
   with no source/test changes; full ready-PR CI remains required.
+
+- Codex follow-up4843214144 found an indirect duplicate stopped emitter in the
+  provider-existence release success loop. Removed it; canonical retirement owns
+  every proved node unlink, and only shared/unplaced stops publish from the route.
+  Audited all environment recorder sites, cleanup callers and indirect retirement
+  callers. Real sweep→provider probe→cleanup→strict deletion→retirement regression
+  was red with two events; existence+vertical suites87/87PASS, API typecheck/lint and
+  security/Cloudflare delta review PASS. Controls cover no event on first absence,
+  live sibling untouched, repeated sweep, and one event per environment on a shared node.
+- The strict helper's final Sonar S107 finding is addressed by grouping its callbacks
+  into one typed argument (seven parameters);189/189 focused tests/typecheck/lint PASS.
+- Coordinator temporarily holds merges until the queued main production tip actually
+  deploys; keep other gates progressing. No staging resources created yet.
