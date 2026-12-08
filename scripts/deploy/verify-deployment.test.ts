@@ -409,7 +409,7 @@ describe('deploy check configuration', () => {
       expect(
         readDeployCheckSettings({ DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: value }).requestTimeoutMs
       ).toBe(Number(value));
-    for (const value of ['1', '999', '0'])
+    for (const value of ['1', '999', '0', '1e4', '01000', '1000.0', '0x3E8', ' 2000'])
       expect(() => readDeployCheckSettings({ DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: value })).toThrow(
         'DEPLOY_HEALTH_REQUEST_TIMEOUT_MS must be an integer from 1000 to 100000'
       );

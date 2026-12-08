@@ -64,7 +64,9 @@ export function readDeployCheckSettings(env: NodeJS.ProcessEnv): DeployCheckSett
   function positive(name: string, fallback: number, max: number, min = 1) {
     const raw = env[name];
     if (!raw) return fallback;
-    const value = Number(raw);
+    // Plain decimal digits only, as the Health Check step's shell check requires for the shared
+    // DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: Number() alone would also accept 1e4, 01000 or 0x3E8.
+    const value = /^[1-9]\d*$/.test(raw) ? Number(raw) : Number.NaN;
     if (!Number.isSafeInteger(value) || value < min || value > max)
       throw new Error(
         min === 1
