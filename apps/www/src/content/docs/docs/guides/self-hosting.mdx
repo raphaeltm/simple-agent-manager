@@ -599,14 +599,16 @@ Use the manual workflow when you change GitHub Environment variables or deployme
 ### Deploy checks behind Cloudflare bot protection
 
 The deploy workflows finish by calling your API from a GitHub-hosted runner: the **Health Check**
-step of every deploy on the default path (`.github/workflows/deploy-reusable.yml`), and on staging
-the smoke-token check, the Playwright smoke tests and the opt-in performance audit
+step of every non-production deploy on the default path (`.github/workflows/deploy-reusable.yml`),
+and on staging the smoke-token check, the Playwright smoke tests and the opt-in performance audit
 (`.github/workflows/deploy-staging.yml`). The signed GitHub-trigger audits (staging, and
 `.github/workflows/github-trigger-production-audit.yml`) send it on their webhook request too. If
 your zone has stricter bot protection on (Super Bot Fight Mode, a high Security Level, Browser
-Integrity Check or User Agent Blocking), Cloudflare challenges those requests. The deploy itself succeeds, but the
-run is marked failed at **Health Check** and, in production, is not recorded as a successful
-deployment.
+Integrity Check or User Agent Blocking), Cloudflare challenges those requests. The deploy itself
+succeeds, but a staging run is marked failed at **Health Check** and its smoke tests cannot sign
+in. Production deploys do not need the header: they end with **Verify deployed commit** (see
+[Final check](#final-check)), which confirms the deployed commit through Cloudflare's account API
+and treats a blocked `/health` request as a notice. That step does not send the header.
 
 To let only these checks through:
 
@@ -695,8 +697,9 @@ deployment, and the check then fails; re-run the deploy.
 Optional GitHub Environment variables, all positive integers: `DEPLOY_VERIFY_TIMEOUT_MS` (default
 `120000`, at most `600000`), `DEPLOY_VERIFY_POLL_INTERVAL_MS` (default `5000`, at most `60000`,
 also the pause between health attempts), `DEPLOY_HEALTH_ATTEMPTS` (default `3`, at most `10`) and
-`DEPLOY_HEALTH_REQUEST_TIMEOUT_MS` (default `15000`, at most `100000`, per request). A value
-outside its range fails the step. With the defaults the step takes at most about 3.5 minutes.
+`DEPLOY_HEALTH_REQUEST_TIMEOUT_MS` (default `15000`, from `1000` to `100000`, per request; the
+**Health Check** step reads the same variable with the same range). A value outside its range
+fails the step. With the defaults the step takes at most about 3.5 minutes.
 
 Deploys to any other environment, such as staging, run the same step and then a stricter **Health
 Check** that polls `/health` up to 30 times and fails unless one answer is `healthy`.

@@ -26,6 +26,8 @@ export const MAX_DEPLOY_VERIFY_TIMEOUT_MS = 600_000;
 export const MAX_DEPLOY_VERIFY_POLL_INTERVAL_MS = 60_000;
 export const MAX_DEPLOY_HEALTH_ATTEMPTS = 10;
 export const MAX_DEPLOY_HEALTH_REQUEST_TIMEOUT_MS = 100_000;
+/** Same range the staging Health Check step accepts for this shared variable (deploy-reusable.yml). */
+export const MIN_DEPLOY_HEALTH_REQUEST_TIMEOUT_MS = 1_000;
 const CLOUDFLARE_API_BASE_URL = 'https://api.cloudflare.com/client/v4';
 
 export interface DeployCheckSettings {
@@ -59,12 +61,16 @@ class TransientApiError extends Error {}
 
 export function readDeployCheckSettings(env: NodeJS.ProcessEnv): DeployCheckSettings {
   // Upper bounds keep a mistyped variable from holding the job until its own timeout.
-  function positive(name: string, fallback: number, max: number) {
+  function positive(name: string, fallback: number, max: number, min = 1) {
     const raw = env[name];
     if (!raw) return fallback;
     const value = Number(raw);
-    if (!Number.isSafeInteger(value) || value <= 0 || value > max)
-      throw new Error(`${name} must be a positive integer of at most ${max}`);
+    if (!Number.isSafeInteger(value) || value < min || value > max)
+      throw new Error(
+        min === 1
+          ? `${name} must be a positive integer of at most ${max}`
+          : `${name} must be an integer from ${min} to ${max}`
+      );
     return value;
   }
   return {
@@ -86,7 +92,8 @@ export function readDeployCheckSettings(env: NodeJS.ProcessEnv): DeployCheckSett
     requestTimeoutMs: positive(
       'DEPLOY_HEALTH_REQUEST_TIMEOUT_MS',
       DEFAULT_DEPLOY_HEALTH_REQUEST_TIMEOUT_MS,
-      MAX_DEPLOY_HEALTH_REQUEST_TIMEOUT_MS
+      MAX_DEPLOY_HEALTH_REQUEST_TIMEOUT_MS,
+      MIN_DEPLOY_HEALTH_REQUEST_TIMEOUT_MS
     ),
   };
 }
