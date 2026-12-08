@@ -757,3 +757,46 @@ delta review returned PASS again. Current-head CI/Sonar must verify the extracti
 previous passing checks do not substitute for the new head's gates.
 Post-extraction local startup Workers suite25/25, API typecheck, changed-file ESLint,
 formatting and diff checks all pass. No sibling/ownership/retry behavior changed.
+
+## Rejected sibling admission (Codex P2 r4841102294)
+
+A second review identified a distinct writer race: the direct workspace tab-creation
+route inserted a running agent_sessions row before contacting the runtime. If startup
+capture already held its lifetime mutation fence, the runtime's definitive refusal left
+an error row which the final capture validator correctly treated as potentially worked
+sibling context. That row could not have created a harness, yet it pinned teardown.
+
+The direct route now atomically inserts only when no cf-container startup intent exists
+for that workspace (INSERT SELECT WHERE NOT EXISTS). A separate read is insufficient:
+the intent may be minted during the gap. A grant committed first prevents the row, MCP
+token creation and runtime request; a sibling inserted first remains genuine retained
+work and is caught by the existing capture/teardown checks. The helper maps every original
+inserted field explicitly, preserves normal status/defaults, and returns a designed409.
+It does not reinterpret arbitrary runtime errors or delete potentially worked sessions.
+Invalid retained intents conservatively block admission until normal recovery retires
+them. Existing wake/recovery clears the intent atomically and reopens admission.
+
+Producer inventory: createAgentSessionOnNode is called by this direct sibling route and
+shared startSamAwareAgentSession bootstrap. Bootstrap's ensureAgentSessionRow serves
+fresh Instant workspace startup and TaskRunner startup/recovery; it is not sibling-tab
+admission and retains its exact lifecycle/source guards. Do not blanket-fence bootstrap
+or block legitimate same-agent wake. No Go/resume path or public route shape changes.
+Existing workspace/node/repository/profile authorization stays intact; all SQL values
+are parameterized, and the workspace-scoped predicate matches whole-workspace capture.
+
+New real-route Workers/D1 regression accepts an owner creation before preservation, then
+pauses a second request at its actual INSERT. Authenticated failure callbacks mint the
+intent and the real sweep reaches a controlled held-capture barrier before SQL resumes.
+Both a fresh request and the previously admitted request return409 without new rows or
+runtime calls. Releasing capture completes actual snapshot validation and compute release,
+including original WIP/HOME checks. Surgical AND0 mutation of only the atomic subquery
+fails this regression (201 instead of409); restored predicate passes targeted run.
+Independent sibling_admission_review PASS covers ordering, ownership, auth, recovery,
+configuration and the extracted helper/test. Test engineer sibling_deferral_review
+implemented the regression; final full-suite/local-quality results required before push.
+
+Sonar6aa verification: public API now reports14 open issues and no eligibility S3776,
+confirming the introduced complexity finding was removed. Its E2E smoke passed; old-head
+success is retained as history rather than a substitute for the next candidate's gates.
+Final restored predicate: full startup Workers suite26/26, route/test ESLint, API typecheck,
+formatting and diff checks PASS. Route remains411 lines (below500); tests are exempt.

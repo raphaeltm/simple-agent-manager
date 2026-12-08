@@ -35,6 +35,7 @@ import { requireApproved, requireAuth } from '../../src/middleware/auth';
 import { chatRoutes } from '../../src/routes/chat';
 import { agentActivityCallbackRoute } from '../../src/routes/projects/agent-activity-callback';
 import { taskCallbackRoute } from '../../src/routes/tasks/callback';
+import { agentSessionRoutes } from '../../src/routes/workspaces/agent-sessions';
 import { lifecycleRoutes } from '../../src/routes/workspaces/lifecycle';
 import { sessionSnapshotRoutes } from '../../src/routes/workspaces/session-snapshots';
 import { runSessionSleepSweep } from '../../src/scheduled/session-sleep';
@@ -562,6 +563,143 @@ describe('Instant fresh startup failure callback', () => {
       }
     });
   }
+
+  it('atomically refuses direct agent admission during startup preservation without leaving a phantom sibling', async () => {
+    const f = await startFixture();
+    await env.DATABASE.prepare("UPDATE projects SET repo_provider='artifacts' WHERE id=?")
+      .bind(f.project)
+      .run();
+    const cookie = await seedSignedInUser(f.user);
+    const app = new Hono<{ Bindings: Env }>();
+    app.onError(handleAppError);
+    app.route('/api/workspaces', agentSessionRoutes);
+    let runtimeCreates = 0;
+    const bindings = {
+      ...testEnv,
+      VM_AGENT_CONTAINER: {
+        idFromName: testEnv.VM_AGENT_CONTAINER!.idFromName.bind(testEnv.VM_AGENT_CONTAINER),
+        get: () =>
+          new Proxy(f.runtime, {
+            get(target, property) {
+              if (property === 'proxyHttp')
+                return async (request: Request) => {
+                  if (
+                    request.method === 'POST' &&
+                    new URL(request.url).pathname === `/workspaces/${f.workspace}/agent-sessions`
+                  ) {
+                    runtimeCreates++;
+                    return Response.json({ status: 'created' }, { status: 201 });
+                  }
+                  return target.proxyHttp(request);
+                };
+              const value = Reflect.get(target, property);
+              return typeof value === 'function'
+                ? (...args: unknown[]) => Reflect.apply(value, target, args)
+                : value;
+            },
+          }),
+      },
+    } as unknown as Env;
+    const create = (routeEnv: Env) =>
+      app.request(
+        `/api/workspaces/${f.workspace}/agent-sessions`,
+        {
+          method: 'POST',
+          headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ label: 'Manual agent', agentType: 'openai-codex' }),
+        },
+        routeEnv
+      );
+    const accepted = await create(bindings);
+    expect(accepted.status, await accepted.clone().text()).toBe(201);
+    const created = (await accepted.json()) as { id: string };
+    expect(runtimeCreates).toBe(1);
+    // End the successful control session before the startup preservation episode.
+    await env.DATABASE.prepare("UPDATE agent_sessions SET status='stopped' WHERE id=?")
+      .bind(created.id)
+      .run();
+    const rows = () =>
+      env.DATABASE.prepare('SELECT * FROM agent_sessions WHERE workspace_id=? ORDER BY id')
+        .bind(f.workspace)
+        .all();
+    const before = await rows();
+    let entered!: () => void;
+    let release!: () => void;
+    const atInsert = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const insertBarrier = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const raceEnv = {
+      ...bindings,
+      DATABASE: new Proxy(env.DATABASE, {
+        get(target, property) {
+          if (property === 'prepare')
+            return (query: string) => {
+              const wrap = (statement: D1PreparedStatement): D1PreparedStatement =>
+                new Proxy(statement, {
+                  get(prepared, operation) {
+                    if (operation === 'bind')
+                      return (...values: unknown[]) => wrap(prepared.bind(...values));
+                    const method = Reflect.get(prepared, operation);
+                    if (typeof method !== 'function') return method;
+                    return async (...args: unknown[]) => {
+                      if (/insert\s+into\s+["`]?agent_sessions/i.test(query)) {
+                        entered();
+                        await insertBarrier;
+                      }
+                      return Reflect.apply(method, prepared, args);
+                    };
+                  },
+                });
+              return wrap(target.prepare(query));
+            };
+          const value = Reflect.get(target, property);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      }),
+    } as Env;
+    const racingCreate = create(raceEnv);
+    let sleeping: ReturnType<typeof runSessionSleepSweep> | undefined;
+    try {
+      await atInsert;
+      expect((await f.callback('activity')).status).toBe(204);
+      expect((await f.callback('task')).status).toBe(200);
+      await f.runtime.__holdSnapshotCompletion();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      sleeping = runSessionSleepSweep(testEnv);
+      await vi.waitFor(async () =>
+        expect(await f.runtime.__snapshotCompletionBlocked()).toBe(true)
+      );
+      const held = await snapshotOf(f);
+      expect(held?.sleep_status).toBe('preparing');
+      const rejected = await create(bindings);
+      expect(rejected.status, await rejected.clone().text()).toBe(409);
+      release();
+      const raced = await racingCreate;
+      expect(raced.status, await raced.clone().text()).toBe(409);
+      expect((await rows()).results).toEqual(
+        before.results.map((row) =>
+          row.id === f.agent ? expect.objectContaining({ id: f.agent, status: 'error' }) : row
+        )
+      );
+      expect(runtimeCreates).toBe(1);
+      expect(await snapshotOf(f)).toMatchObject({
+        startup_failure_intent_json: held!.startup_failure_intent_json,
+        sleep_claim_id: held!.sleep_claim_id,
+        sleep_episode_failures: held!.sleep_episode_failures,
+      });
+      await f.runtime.__releaseSnapshotCompletion();
+      expect(await sleeping).toMatchObject({ slept: 1 });
+      await expectReleased(f);
+    } finally {
+      release();
+      await f.runtime.__releaseSnapshotCompletion();
+      await racingCreate;
+      await sleeping;
+    }
+  });
 
   it('holds authenticated port-proxy wake and an accepted follow-up through capture and stopped-runtime finalization', async () => {
     const f = await startFixture();
