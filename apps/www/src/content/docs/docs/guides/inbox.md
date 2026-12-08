@@ -28,7 +28,7 @@ the item on the Inbox page; **Open inbox** opens the page. On a phone the icon o
 
 ## The list
 
-![The Inbox on a desktop: the Inbox title, the ? button and the filter chips on one row, the list of items on the left, and the open permission request on the right with its command, link chips, a collapsed Context line and the Allow once, Deny and Always allow in this chat buttons inside the message. The reply box at the bottom says Why decline? Tell the agent….](/images/docs/inbox-desktop.png)
+![The Inbox on a desktop: the Inbox title, the ? button and the filter chips on one row. On the left, the search box, the Project, Type, Agent, Age and Group filters, "9 items" with Select all 9, and the list. On the right, the open permission request: Permission · Expires in 4m · 13m ago, its command, link chips, a collapsed Context line and the Allow once, Deny and Always allow in this chat buttons. The reply box at the bottom says Why decline? Tell the agent….](/images/docs/inbox-desktop.png)
 
 Each row is the ask in one sentence, then the project (in the cross-project Inbox), the chat, how
 long ago, and what the agent is doing: **paused on this** in amber when it is stopped waiting for
@@ -45,52 +45,86 @@ under **Needs you**. **Updates** holds the notifications that are not
 asks: finished tasks, pull requests, mentions, comments, shared chats and failures. Selecting one
 marks it read and opens it. **Archived**, in the **⋯** menu, lists what you archived.
 
+Under the chips, the Inbox page has a search box and filters for narrowing the list and clearing
+many items at once ([Clear many at once](#clear-many-at-once)).
+
 ## Clear many at once
 
-Above the list on the Inbox page are a search box and filters (from `InboxBatchFilters`,
-`apps/web/src/components/inbox/InboxBatchFilters.tsx`):
+When the Inbox fills up with results you have read, old problems and asks that no longer matter,
+clear them in one go instead of archiving one by one:
 
-- **Project**: in the cross-project Inbox only.
-- **Type**: Questions, Reviews, Results, Tasks, Problems, Permissions & secrets, Approvals.
-- **Agent**: paused on it, still working, finished, or no agent running.
-- **Age**: older than a day, 3 days or a week.
-- **Group**: by project, type or chat. Each group header can select the whole group, collapse
-  it, or **Archive all** of it.
+1. **Narrow the list** with the search box and filters above it, or skip this step.
+2. **Select** what to clear: tap items' icons, select a whole group, **Select all**, or use a
+   **Quick cleanup** (**Select these** on one of the cards above the list).
+3. **Check the summary**, then choose **Archive N**. You have a few seconds to **Undo**.
 
-Each option shows how many items it would leave. On a phone, the filters are behind the
-**Filters** button, and the filters you have on show as pills you can remove. The filters also
-decide previous and next when you open an item. To make the filters cover every item, the Inbox
-page reads the whole list, not just the first page, up to `VITE_INBOX_LIST_MAX_ITEMS` (500 by
-default). Past that, the count says how many were loaded and **Load more** reads the rest.
+![The Inbox on a desktop after choosing the Results from finished agents cleanup. Above the list: a search box, the Project, Type, Agent, Age and Group filters, "17 items" with Select all 17, and two Quick cleanups cards. On the right, "9 selected" with a breakdown by project (Acme Billing 7, Infra 2) and by type (Results 9), and an Archive 9 button with "You can undo for a few seconds." under it.](/images/docs/inbox-batch-selected.png)
 
-To select items, tap an item's icon. It turns into a checkbox. On a desktop, Shift-click selects
-a range, and **Select all** selects everything that matches. On a phone, **Select** turns a tap on a
-row into selecting it. **Quick cleanups** above the list select common clutter in one tap: results
-from finished agents, problems older than 3 days, and anything older than a week that no agent is
-paused on (thresholds `VITE_INBOX_CLEANUP_PROBLEM_DAYS` and `VITE_INBOX_CLEANUP_OLD_DAYS`).
+### Narrow the list
 
-On a desktop, the selection replaces the open item on the right. On a phone, it appears in a bar at
-the bottom. Either way it shows what you picked, by project and by type, then **Archive N**:
+- **Search** matches item titles and chat names (and project names in the cross-project Inbox).
+- **Project** (cross-project Inbox only), **Type** (Questions, Reviews, Results, Tasks, Problems,
+  Permissions & secrets, Approvals), **Agent** (paused on it, still working, finished, or no agent
+  running) and **Age** (older than a day, 3 days or a week). Each option shows how many items it
+  would leave.
+- **Group** sorts the list under headers by project, type or chat. A group header can select the
+  whole group, collapse it, or **Archive all** of it.
 
-- Archive tells no agent anything. If agents are paused on the selection, a note says so: they stay
-  paused until you write in their chat or the request times out.
-- Permission, secret and approval requests are left out unless you tick **Also archive**. They
-  expire on their own: permissions after 30 minutes in a task or 2 hours in a conversation, secret
-  requests after 24 hours, Operations approvals after an hour.
-- A team task someone else took is left alone.
+The filters also decide which item **‹** and **›** step to when you open one. On a phone they are
+behind the filters button (the sliders icon beside the search box); **Show N items** closes the
+sheet, and the filters you have on show as pills you can remove.
+
+![The Filters sheet on a phone, with Reset at the top: Project (Acme Billing 15, Infra 2), Type (Questions 2, Reviews 1, Results 9, Tasks 1, Problems 1, Permissions & secrets 2, Approvals 1), Agent (Agent paused on it 5, Agent finished 11, No agent running 1), the start of Age, and a Show 17 items button at the bottom.](/images/docs/inbox-batch-filters-mobile.png)
+
+### Select
+
+- **Tap an item's icon**: it turns into a checkbox. On a desktop, Shift-click selects a range, and
+  while anything is selected a click on a row adds or removes it. Clear the selection to open items
+  again.
+- **On a phone**, **Select** turns a tap on a row into selecting it; **Done** goes back.
+- **Select all N** selects everything that matches your filters.
+- **Quick cleanups** select common clutter in one tap: **Results from finished agents**, **Problems
+  older than 3 days**, and **Anything older than a week** that no agent is paused on. Each is
+  offered only when it would pick up at least three items.
+
+### Archive what you picked
+
+On a desktop the selection takes the place of the open item on the right; on a phone a bar at the
+bottom shows the count and **Archive N**, and **See what's in it** opens the same summary. The
+summary breaks the selection down by project and by type, and tells you what archiving will do:
+
+- **Archive tells no agent anything.** If agents are paused on the selection, a note says so:
+  they stay paused until you write in their chat or the request times out.
+- **Permission, secret and approval requests are left out** unless you tick **Also archive**.
+  They expire on their own: permissions after 30 minutes in a task or 2 hours in a conversation,
+  secret requests after 24 hours, Operations approvals after an hour.
+- **A team task someone else took** is left alone.
+
+![The Inbox on a phone after choosing the Results from finished agents cleanup: the list has checkboxes and a Done button, and a bar pinned at the bottom shows a close button, "9 selected" with "See what's in it" under it, and an Archive 9 button.](/images/docs/inbox-batch-selected-mobile.png)
 
 Archiving many works like archiving one ([Archive](#archive)): one receipt with **Undo**, and
-nothing is sent until the Undo window ends. Each item then goes through its own archive request,
-`VITE_INBOX_ARCHIVE_CONCURRENCY` (4 by default) at a time, in `usePendingArchive`
-(`apps/web/src/components/inbox/usePendingArchive.ts`).
+nothing is sent until the Undo window ends. If you leave the page first, the archives are sent
+then.
+
+### Limits
+
+To make the filters cover every item, the Inbox page reads the whole list, up to 500 items
+(`VITE_INBOX_LIST_MAX_ITEMS`). Past that, the count says how many were loaded and **Load more**
+reads the rest. The cleanup ages are `VITE_INBOX_CLEANUP_PROBLEM_DAYS` and
+`VITE_INBOX_CLEANUP_OLD_DAYS`. Each selected item is archived through its own request, four at a
+time (`VITE_INBOX_ARCHIVE_CONCURRENCY`). These are build-time settings of the web app.
+
+Implementation: `InboxBatchFilters` (`apps/web/src/components/inbox/InboxBatchFilters.tsx`), the
+filter, cleanup and archive rules in `apps/web/src/components/inbox/inbox-batch-model.ts`, and
+`usePendingArchive` (`apps/web/src/components/inbox/usePendingArchive.ts`).
 
 ## Answer an item
 
 On a phone, select a row to open the item full screen; **‹** and **›** step to the previous and next
 item. On a desktop the open item sits beside the list.
 
-The item reads as a conversation with the agent. Its first message is the ask: the kind and the
-agent's state, the ask, the agent's reason, links to the ideas, files or pull requests it
+The item reads as a conversation with the agent. Its first message is the ask: the kind, the
+agent's state and how long ago it was filed (point at it for the exact date and time), the ask, the agent's reason, links to the ideas, files or pull requests it
 mentioned, and **Context** (the messages before the ask and what the agent has done since). The
 answer controls sit inside that message. Your replies and the agent's responses follow in time
 order, and once the agent responds the controls move to its latest response, so there is only one
