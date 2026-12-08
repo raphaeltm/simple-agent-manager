@@ -305,8 +305,10 @@ async function deleteStrictVm(
   userId: string,
   env: Env,
   options: StrictNodeDeletionOptions,
-  beforeDestroy: (() => Promise<void>) | undefined,
-  onRecovered: (node: NodeRow) => void
+  hooks: {
+    beforeDestroy: (() => Promise<void>) | undefined;
+    onRecovered: (node: NodeRow) => void;
+  }
 ): Promise<{ node: NodeRow; providerVm: StrictNodeDeletionResult['providerVm'] }> {
   let providerVm: StrictNodeDeletionResult['providerVm'];
   try {
@@ -322,7 +324,7 @@ async function deleteStrictVm(
       if (recovered) {
         node = recovered;
         // The workspace guard's runtime fence must use the identity we just persisted.
-        onRecovered(recovered);
+        hooks.onRecovered(recovered);
         if (recovered.providerInstanceId)
           options.onProviderInstanceIdRecovered?.(recovered.providerInstanceId);
       } else resolvedAbsent = true;
@@ -343,7 +345,7 @@ async function deleteStrictVm(
               DEFAULT_NODE_PROVIDER_DELETION_REQUEST_TIMEOUT_MS,
           },
           options.providerRequestContext,
-          beforeDestroy
+          hooks.beforeDestroy
         );
   } catch (error) {
     // Every entry point (owner delete, NodeLifecycle stop, cleanup cron, deployment and
@@ -451,18 +453,12 @@ export async function deleteNodeResourcesStrict(
   // the node `destroying`, so they judge as released. A failure throws here, leaving the VM (and
   // its IP) in place and the node retryable; nothing has been deleted at the provider yet.
   await releaseNodeAppRouteDnsRecords(env, node, options.providerRequestContext?.signal);
-  const deletion = await deleteStrictVm(
-    db,
-    node,
-    initialNode,
-    userId,
-    env,
-    options,
+  const deletion = await deleteStrictVm(db, node, initialNode, userId, env, options, {
     beforeDestroy,
-    (recovered) => {
+    onRecovered: (recovered) => {
       initialNode = recovered;
-    }
-  );
+    },
+  });
   node = deletion.node;
   const providerVm = deletion.providerVm;
   if (providerVm === 'deletion_pending') {
