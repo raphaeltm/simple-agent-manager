@@ -4,6 +4,8 @@ import "time"
 
 // Config holds all configuration values for the VM Agent.
 type Config struct {
+	RuntimeAssetsRetry RuntimeAssetsRetryConfig // RUNTIME_ASSETS_* bounded read retries
+
 	// Node role: "workspace" (default), "deployment", or "standalone"
 	Role string
 
