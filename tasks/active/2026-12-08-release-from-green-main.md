@@ -56,7 +56,7 @@ this change as the first thing that answer starts. Decision record: idea `01M98W
 - [x] Tests: `scripts/quality/release-commit-selection.test.ts` runs the real step against a git
       fixture; `deploy-safety.test.ts` string test updated
 - [x] Docs: `CLAUDE.md`, `guides/self-hosting.mdx`, `guides/installer.mdx`
-- [ ] Dry-run dispatch from the branch, evidence in the PR
+- [x] Dry-run dispatch from the branch, evidence in the PR
 
 ## Acceptance criteria
 
@@ -66,7 +66,8 @@ this change as the first thing that answer starts. Decision record: idea `01M98W
       the commit does not contain the last release (tests)
 - [x] An unreadable CI run list fails the step instead of skipping (test)
 - [x] A non-main dispatch without `dry_run` is refused; with it, nothing is created (tests)
-- [ ] A dry-run dispatch from the branch names a commit on main with a successful CI run (manual)
+- [x] A dry-run dispatch from the branch names a commit on main with a successful CI run (manual:
+      run 48052531165 chose `283e73338`, main's tip, and tag `v2026.12.08`; nothing was created)
 
 ## Post-merge verification (not an acceptance criterion of the PR)
 
