@@ -7,6 +7,7 @@ import { createModuleLogger } from '@simple-agent-manager/worker-core';
 import * as activity from './activity';
 import { invalidCheckpointContinuationTarget } from './checkpoint-continuation-delivery';
 import type { DurableExecutionConfig } from './durable-execution-config';
+import { syncInboxReplyDeliveryVisibility } from './inbox-reply-delivery-visibility';
 import {
   projectDataPorts,
   type VmPromptDeliveryAdapter,
@@ -434,6 +435,9 @@ export async function runPromptDeliveryClaim(
       result: result.kind,
     });
   }
+
+  if (applied)
+    await syncInboxReplyDeliveryVisibility(sql, env, hooks.projectId, [claim.message.id]);
 
   await hooks.recalculateAlarm();
   return result;

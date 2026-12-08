@@ -28,7 +28,7 @@ the item on the Inbox page; **Open inbox** opens the page. On a phone the icon o
 
 ## The list
 
-![The Inbox on a desktop: the Inbox title, the ? button and the filter chips on one row, the list of items on the left, and the open permission request on the right with its command, link chips, a collapsed Context line and the Allow once, Deny and Always allow in this chat buttons inside the message. The reply box at the bottom says Why decline? Tell the agent….](/images/docs/inbox-desktop.png)
+![The Inbox on a desktop: the Inbox title, the ? button and the filter chips on one row. On the left, the search box, the Project, Type, Agent, Age and Group filters, "9 items" with Select all 9, and the list. On the right, the open permission request: Permission · Expires in 4m · 13m ago, its command, link chips, a collapsed Context line and the Allow once, Deny and Always allow in this chat buttons. The reply box at the bottom says Why decline? Tell the agent….](/images/docs/inbox-desktop.png)
 
 Each row is the ask in one sentence, then the project (in the cross-project Inbox), the chat, how
 long ago, and what the agent is doing: **paused on this** in amber when it is stopped waiting for
@@ -45,13 +45,111 @@ under **Needs you**. **Updates** holds the notifications that are not
 asks: finished tasks, pull requests, mentions, comments, shared chats and failures. Selecting one
 marks it read and opens it. **Archived**, in the **⋯** menu, lists what you archived.
 
+Under the chips (except in **Updates**), the Inbox page has a search box and filters for narrowing
+the list and clearing many items at once ([Clear many at once](#clear-many-at-once)).
+
+## Clear many at once
+
+When the Inbox fills up with results you have read, old problems and asks that no longer matter,
+clear them in one go instead of archiving one by one. Selecting works under **Needs you**,
+**Blocking**, **Tasks** and **Reviews**. **Updates** has no selection: dismiss each update on its
+own. **Archived** can be searched and filtered but not selected.
+
+1. **Start with a Quick cleanup** if one fits: under **Needs you**, with no search or filter on,
+   cards above the list offer common clutter in one tap. Otherwise, **narrow the list** with the
+   search box and filters, then **select** what to clear.
+2. **Archive.** On a desktop, the summary beside the list shows what archiving will do; choose
+   **Archive N** there. On a phone, **Archive N** in the bottom bar goes straight through unless
+   something in the selection needs a look first (an agent paused on it, a permission, secret or
+   approval request, or a team task someone else took); then the summary opens first. Either way
+   you have a few seconds to **Undo**.
+
+![The Inbox on a desktop with all 17 items selected: every row has a ticked checkbox and Select all has become Select none. On the right, "17 selected" with a breakdown by project and by type, an amber note "2 agents are paused waiting on these. Archiving doesn't tell them: they stay paused until you write in the chat or the request times out.", an unticked "Also archive 3 permission, secret or approval requests" checkbox, and an Archive 14 button with "You can undo for a few seconds." under it.](/images/docs/inbox-batch-selected.png)
+
+### Quick cleanups
+
+Each card selects its items; check them in the list, then archive. A card is offered only when it
+would pick up at least three items.
+
+- **Results from finished agents**: nothing is waiting on these.
+- **Problems older than 3 days**: if one still matters, retry it from its chat.
+- **Anything older than a week** that no agent is paused on.
+
+The cards show only under **Needs you** and disappear while a search or filter is on.
+
+### Narrow the list
+
+- **Search** matches item titles and chat names (and project names in the cross-project Inbox).
+- **Project** (cross-project Inbox only), **Type** (Questions, Reviews, Results, Tasks, Problems,
+  Permissions & secrets, Approvals), **Agent** (paused on it, still working, finished, or no agent
+  running) and **Age** (older than a day, 3 days or a week). Each option shows how many items it
+  would leave.
+- **Group** sorts the list under headers by project, type or chat. A group header can select the
+  whole group, collapse it, or **Archive all** of it. **Archive all** follows the same rule as
+  **Archive**: it goes straight through, or selects the group and shows the summary when
+  something in it needs a look.
+
+The filters also decide which item **‹** and **›** step to when you open one. On a phone they are
+behind the filters button (the sliders icon beside the search box); **Show N items** closes the
+sheet, and the filters you have on show as pills you can remove.
+
+![The Filters sheet on a phone, with Reset at the top: Project (Acme Billing 15, Infra 2), Type (Questions 2, Reviews 1, Results 9, Tasks 1, Problems 1, Permissions & secrets 2, Approvals 1), Agent (Agent paused on it 5, Agent finished 11, No agent running 1), the start of Age, and a Show 17 items button at the bottom.](/images/docs/inbox-batch-filters-mobile.png)
+
+### Select
+
+- **On a desktop**, click an item's icon: it turns into a checkbox. Shift-click selects a range.
+  While anything is selected, clicking a row adds or removes it instead of opening it; **Clear**
+  the selection to open items again. **Select all N** selects everything that matches.
+- **On a phone**, tap **Select**: a tap on a row now selects it, and **Select all N** appears.
+  **Done** clears the selection.
+- A stacked row (**3 from** a chat) selects every item in its stack.
+
+![The Inbox on a phone filtered to Results: a Results pill, "9 of 17 match", Select none and Done, every row ticked, and a bar pinned at the bottom with a close button, "9 selected" with "See what's in it" under it, and an Archive 9 button.](/images/docs/inbox-batch-selected-mobile.png)
+
+### Archive what you picked
+
+On a desktop the selection takes the place of the open item on the right. On a phone a bar at the
+bottom shows the count and **Archive N**; **See what's in it** opens the summary. The summary
+shows what you picked by type (and by project, in the cross-project Inbox), and what archiving
+will do:
+
+- **Archive tells no agent anything.** If agents are paused on the selection, a note says so:
+  they stay paused until you write in their chat or the request times out.
+- **Permission, secret and approval requests are left out** unless you tick **Also archive**.
+  Left out, they expire on their own: permissions after 30 minutes in a task or 2 hours in a
+  conversation, secret requests after 24 hours, Operations approvals after an hour. If you tick
+  it, a secret request is declined and an approval denied, and a permission leaves your inbox but can
+  still be answered in its chat.
+- **A team task someone else took** is left alone.
+
+Archiving many works like archiving one ([Archive](#archive)): one receipt with **Undo**, and
+nothing is sent until the Undo window ends. **Undo** covers only your latest archive: starting
+another one sends the previous one at once. If you leave the page first, the archives are sent
+then.
+
+### Limits
+
+To make the filters cover every item, the Inbox page reads the whole list, up to 500 items. Past
+that, the count says how many were loaded and **Load more** reads the rest.
+
+The 500-item limit (`VITE_INBOX_LIST_MAX_ITEMS`), the cleanup ages
+(`VITE_INBOX_CLEANUP_PROBLEM_DAYS`, `VITE_INBOX_CLEANUP_OLD_DAYS`) and how many archives are sent at
+once (`VITE_INBOX_ARCHIVE_CONCURRENCY`, 4) are set when the web app is built. The standard deploy
+does not pass them, so changing them means building the web app yourself.
+
+Implementation: `InboxBatchFilters` (`apps/web/src/components/inbox/InboxBatchFilters.tsx`), the
+filter, cleanup and archive rules in `apps/web/src/components/inbox/inbox-batch-model.ts`, the
+straight-through rule in `apps/web/src/pages/inbox/InboxPage.tsx`, and `usePendingArchive`
+(`apps/web/src/components/inbox/usePendingArchive.ts`).
+
 ## Answer an item
 
 On a phone, select a row to open the item full screen; **‹** and **›** step to the previous and next
 item. On a desktop the open item sits beside the list.
 
-The item reads as a conversation with the agent. Its first message is the ask: the kind and the
-agent's state, the ask, the agent's reason, links to the ideas, files or pull requests it
+The item reads as a conversation with the agent. Its first message is the ask: the kind, the
+agent's state and how long ago it was filed (on a desktop, point at it for the exact date and
+time), the ask, the agent's reason, links to the ideas, files or pull requests it
 mentioned, and **Context** (the messages before the ask and what the agent has done since). The
 answer controls sit inside that message. Your replies and the agent's responses follow in time
 order, and once the agent responds the controls move to its latest response, so there is only one
@@ -77,7 +175,7 @@ last item of a stack moves on to the next stack; answering the last item leaves 
 the item was answered somewhere else meanwhile (in the chat card, another tab or by a teammate), it
 closes by itself. If sending fails, the item stays open with the error.
 
-![A question opened full screen on a phone: "1 of 3 from Ship billing", the question, the agent's reason, link chips, a collapsed Context line, and the Include VAT and Show VAT separately buttons, and the Reply to the agent… box pinned at the bottom.](/images/docs/inbox-item-mobile.png)
+![A question opened full screen on a phone: "1 of 3 from Ship billing", then "Question · Paused, waiting on this · 13m ago", the question, the agent's reason, link chips, a collapsed Context line, the Include VAT and Show VAT separately buttons, and the Reply to the agent… box pinned at the bottom.](/images/docs/inbox-item-mobile.png)
 
 **Open chat** (the speech bubble at the top) opens the conversation the ask came from. An answer
 given in the chat card is the same answer, so the Inbox catches up.
@@ -147,12 +245,19 @@ can still reply to it.
 
 In the list, an item that came back shows a green dot and **The agent responded**, with who
 replied. Items still with the agent are listed under **Archived** with a **With the agent** label.
+While delivery is pending they say **Delivering your reply…**. Failed deliveries return to Needs
+you as **Reply delivery not confirmed**; replies still pending after `inbox.replyDeliveryWaitMinutes`
+(two minutes by default, configurable in Admin → Settings) return as **Reply not yet delivered**.
+Open the chat to check before resending. A delivery outcome never acknowledges your message.
 
 ## Replies and the agent’s response
 
 A reply sends your message and attachments to the item’s source chat. The agent receives the item
 reference and decides whether your message answers the ask, needs a response, or changes the ask.
 Your chat transcript keeps your original message; the item guidance is delivered only to the agent.
+Text replies join a running turn through live steering when supported, including after a workspace
+is recreated. An idle or unsupported agent gets the next prompt instead. Attachments and replies
+that exceed the live steering size limit use that next-prompt path.
 
 While your reply is **with the agent**, the open item leaves Needs you and Blocking and appears in
 Archived with who replied. A team item leaves everyone’s inbox. This does not close the ask,
@@ -253,7 +358,7 @@ button (`packages/operations/src/inbox-error-core.ts`, `apps/api/src/services/in
 | An automation keeps failing, or SAM paused it                      | **Automation "Nightly deps" was paused after 3 failed runs**    | **Resume** when paused, otherwise none      |
 | Your answer to an agent was never confirmed delivered              | **Your answer didn't reach the agent in "Ship billing"**        | **Open chat**                               |
 
-![A Problem open in the Inbox on a desktop. The list on the left ends with "“Fix rounding in tax totals” couldn't start", never started. The open item reads Problem · Never started, the same title, "The workspace or VM did not finish starting up.", a collapsed Context line, and Retry and Open chat buttons pinned at the bottom.](/images/docs/inbox-problem.png)
+![A Problem open in the Inbox on a desktop. The list on the left, under the search box and filters, ends with "“Fix rounding in tax totals” couldn't start", never started. The open item reads "Problem · Never started · 13m ago", the same title, "The workspace or VM did not finish starting up.", a collapsed Context line, and Retry and Open chat buttons under it.](/images/docs/inbox-problem.png)
 
 **Retry** starts the task again from its original request right away, in a new chat and workspace; it does
 not continue the failed chat. To keep the work the chat already did, use **Open chat** and reply
@@ -281,7 +386,7 @@ up to `inbox.archiveCheckinHoldHours`, a week by default), so nothing nudges the
 
 For a few seconds the
 receipt offers **Undo**; nothing is sent until that time is up. If you leave the page or close the
-tab first, the archive is sent then.
+tab first, the archive is sent then. The same holds for a batch ([Clear many at once](#clear-many-at-once)).
 
 ## How it stays up to date
 
@@ -291,9 +396,13 @@ you come back to the tab, and when a new notification arrives over the app's liv
 before.
 
 If a permission decision changes before the queued reply can decline it, that delivery fails
-with an inspectable conflict. SAM does not retry the conflicting decision or automatically
-resurface the item. Inspect the chat before sending another reply.
+with an inspectable conflict. SAM does not retry the conflicting decision. The item returns to
+Needs you as undelivered; inspect the chat before sending another reply.
 
-Agent responses and updates return `withAgent`. When true, other replies remain outstanding: `inbox_read` method `get` on the item returns the source chat’s canonical `conversation` and `pendingReplyIds` visible on that page. Follow `replyCursor` / `responseCursor` with the returned conversation cursors to read more, including earlier failed deliveries. Reading acknowledges nothing; handle each observed reply explicitly before resolving the ask. Other chats’ existing item reads do not expose the source conversation.
+Agent responses and updates return `withAgent`. It stays true only while outstanding replies are delivered or within the bounded pending window.
+Even when false, undelivered replies still require explicit handling: `inbox_read` method `get` on the item returns the source chat’s canonical `conversation` and `pendingReplyIds` visible on that page. Follow `replyCursor` / `responseCursor` with the returned conversation cursors to read more, including earlier failed deliveries. Reading acknowledges nothing; handle each observed reply explicitly before resolving the ask. Other chats’ existing item reads do not expose the source conversation.
+
+A response without `replyMessageId` names the pending IDs in its refusal and tells the agent how
+to read them. It never acknowledges a reply implicitly.
 
 Conversation pagination reads both streams initially. On continuation, supply only non-null returned cursors: `replyCursor` advances replies and `responseCursor` advances responses. An omitted stream is skipped on that continuation, preventing already-exhausted replies or responses from restarting. `hasMore` covers the streams requested in that call.

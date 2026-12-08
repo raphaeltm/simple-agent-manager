@@ -831,6 +831,11 @@ describe('generateCloudInit', () => {
       expect(runcmdSection).toContain('systemctl start vm-agent');
     });
 
+    it('allows the Docker stats sampling window in the default heartbeat timeout', () => {
+      const unitFile = getWriteFile('/etc/systemd/system/vm-agent.service');
+      expect(unitFile.content).toContain('Environment=HEARTBEAT_DOCKER_STATS_TIMEOUT=5s');
+    });
+
     it('renders VM-agent and Docker headroom primitives as write_files entries', () => {
       const config = generateCloudInit(
         baseVariables({

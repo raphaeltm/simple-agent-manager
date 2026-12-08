@@ -1,9 +1,8 @@
 import type { InboxFilter, InboxItem } from '@simple-agent-manager/shared';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
-import { archiveInboxItem } from '../../lib/api';
 import {
   inboxCountQueryOptions,
   inboxItemQueryOptions,
@@ -21,14 +20,37 @@ import { isRenderableInboxItem } from './inbox-model';
 /** Badge counts: `projectId` null counts every project. */
 export function useInboxCount(projectId: string | null) {
   const scope = useQueryScope();
-  return useQuery(inboxCountQueryOptions(scope, projectId));
+  const queryClient = useQueryClient();
+  const query = useQuery(inboxCountQueryOptions(scope, projectId));
+  const nextReplyCheckInMs = query.data?.nextReplyCheckInMs;
+  // One deadline-driven refresh, even when the pending item is hidden from the open list.
+  // The server supplies a duration so browser clock skew cannot fire early or postpone it.
+  // A fresh response re-arms even when its duration repeats; elapsed deadlines are omitted.
+  useEffect(() => {
+    if (typeof nextReplyCheckInMs !== 'number' || !Number.isFinite(nextReplyCheckInMs)) return;
+    const timer = setTimeout(
+      () => {
+        void queryClient.invalidateQueries({ queryKey: inboxQueryKeys.all(scope) });
+      },
+      nextReplyCheckInMs > 0
+        ? nextReplyCheckInMs
+        : INBOX_WITH_AGENT_REFRESH_MS || DEFAULT_INBOX_WITH_AGENT_REFRESH_MS
+    );
+    return () => clearTimeout(timer);
+  }, [nextReplyCheckInMs, query.dataUpdatedAt, queryClient, scope]);
+  return query;
 }
 
 /** One list, every loaded page flattened. Refetches keep the previous items on screen. */
-export function useInboxList(projectId: string | null, filter: InboxFilter, enabled = true) {
+export function useInboxList(
+  projectId: string | null,
+  filter: InboxFilter,
+  enabled = true,
+  pageSize?: number
+) {
   const scope = useQueryScope();
   const query = useInfiniteQuery({
-    ...inboxListQueryOptions(scope, projectId, filter),
+    ...inboxListQueryOptions(scope, projectId, filter, pageSize),
     enabled: Boolean(scope) && enabled,
   });
   const items = useMemo<InboxItem[]>(() => {
@@ -78,7 +100,9 @@ export function useInboxItem(projectId: string | null, ref: string | null) {
     ...inboxItemQueryOptions(scope, projectId ?? '', ref ?? ''),
     enabled: Boolean(scope && projectId && ref),
     refetchInterval: (query) =>
-      query.state.data?.item.withAgent === true && INBOX_WITH_AGENT_REFRESH_MS > 0
+      (query.state.data?.item.withAgent === true ||
+        query.state.data?.item.latestReply?.deliveryState === 'pending') &&
+      INBOX_WITH_AGENT_REFRESH_MS > 0
         ? INBOX_WITH_AGENT_REFRESH_MS
         : false,
   });
@@ -99,100 +123,4 @@ export function useInvalidateInbox() {
   }, [queryClient, scope]);
 }
 
-/**
- * How long an archive can be undone before it is sent. Archive closes the item (a secret request
- * as declined, an approval as denied), so a slip of the thumb must be recoverable. Override with
- * VITE_INBOX_ARCHIVE_UNDO_MS.
- */
-const DEFAULT_INBOX_ARCHIVE_UNDO_MS = 5_000;
-const configuredUndoMs = Number.parseInt(import.meta.env.VITE_INBOX_ARCHIVE_UNDO_MS ?? '', 10);
-export const INBOX_ARCHIVE_UNDO_MS =
-  Number.isFinite(configuredUndoMs) && configuredUndoMs >= 0
-    ? configuredUndoMs
-    : DEFAULT_INBOX_ARCHIVE_UNDO_MS;
-
-interface PendingArchive {
-  item: InboxItem;
-  timer: ReturnType<typeof setTimeout>;
-}
-
-/**
- * Archive with an Undo window. `schedule` hides nothing itself: the caller hides the item and
- * shows the receipt. The request is sent when the window ends, when another archive is
- * scheduled, when the page unmounts (navigation), or when the tab is hidden (`visibilitychange`) or
- * closed (`pagehide`), with `keepalive` so a closing tab still delivers it.
- */
-export function usePendingArchive({
-  onSent,
-  onFailed,
-}: {
-  onSent: (item: InboxItem) => void;
-  onFailed: (item: InboxItem, error: unknown) => void;
-}) {
-  const pendingRef = useRef<PendingArchive | null>(null);
-  const [pending, setPending] = useState<InboxItem | null>(null);
-  const callbacks = useRef({ onSent, onFailed });
-  callbacks.current = { onSent, onFailed };
-  const mountedRef = useRef(true);
-
-  const send = useCallback((item: InboxItem, keepalive: boolean) => {
-    archiveInboxItem(item.projectId, item.ref, { keepalive }).then(
-      () => callbacks.current.onSent(item),
-      (error: unknown) => {
-        if (mountedRef.current) callbacks.current.onFailed(item, error);
-        else console.error('Inbox archive failed after leaving the page', { ref: item.ref, error });
-      }
-    );
-  }, []);
-
-  const flush = useCallback(
-    (keepalive: boolean) => {
-      const current = pendingRef.current;
-      if (!current) return;
-      clearTimeout(current.timer);
-      pendingRef.current = null;
-      if (mountedRef.current) setPending(null);
-      send(current.item, keepalive);
-    },
-    [send]
-  );
-
-  const schedule = useCallback(
-    (item: InboxItem) => {
-      flush(false);
-      const timer = setTimeout(() => flush(false), INBOX_ARCHIVE_UNDO_MS);
-      pendingRef.current = { item, timer };
-      setPending(item);
-    },
-    [flush]
-  );
-
-  /** Cancel the pending archive; returns the item so the caller can show it again. */
-  const undo = useCallback((): InboxItem | null => {
-    const current = pendingRef.current;
-    if (!current) return null;
-    clearTimeout(current.timer);
-    pendingRef.current = null;
-    setPending(null);
-    return current.item;
-  }, []);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    const onPageHide = () => flush(true);
-    // A phone may kill a backgrounded tab without a pagehide, so a hidden tab sends it too.
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') flush(true);
-    };
-    window.addEventListener('pagehide', onPageHide);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      window.removeEventListener('pagehide', onPageHide);
-      document.removeEventListener('visibilitychange', onVisibility);
-      mountedRef.current = false;
-      flush(true);
-    };
-  }, [flush]);
-
-  return { pending, schedule, undo };
-}
+export { INBOX_ARCHIVE_UNDO_MS, usePendingArchive } from './usePendingArchive';

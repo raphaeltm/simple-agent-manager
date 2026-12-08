@@ -745,6 +745,16 @@ describe('runner budget (jobs a ready PR starts)', () => {
     expect(jobs(['apps/web/src/main.tsx']).get('deploy-scripts')).not.toBe('success');
   });
 
+  it('Claude workflow and contract changes select their regression suite', () => {
+    for (const path of [
+      '.github/workflows/claude.yml',
+      'scripts/quality/claude-workflow.test.ts',
+    ]) {
+      const jobs = simulate({ eventName: 'pull_request', filters: filtersFor([path]) });
+      expect(jobs.get('deploy-scripts'), path).toBe('success');
+    }
+  });
+
   // Its tests import no workspace package, so it builds none (a full API-dependency build was
   // most of its runtime); the tests that need one run in the API unit suite and Self-host Live.
   it('Validate Deploy Scripts builds no workspace package; Self-host Live builds before its type check', () => {
