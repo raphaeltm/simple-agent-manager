@@ -82,3 +82,9 @@ SAM already supplied an isolated output branch; keep it. Main rejects direct tas
   Read-only inventory initially0nodes. No fixture VM or other resource created yet.
 - PR3069 depends on3037/3038 merging; final rebase/staging/fullCI and production
   observation remain release gates. Do not claim these passed yet.
+
+Final timeout discrimination: with only providerDeletion=request reverted to wait,
+the real GCP adapter's PENDING operation outlasts the15s request and the stop returns
+409 with the exact reported text, “The operation was aborted due to timeout.”
+Restored code passes38/38(JSON success=true) and the final post-stop receipt assertion
+passes the selected slow-GCP test. Root lint23/23, typecheck38/38, build19/19 pass.

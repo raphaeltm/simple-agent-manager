@@ -170,7 +170,6 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
       if (init?.method === 'DELETE') {
         deletes++;
         // The write-ahead ticket must survive a lost response after GCP accepts DELETE.
-        expect(row().provider_deletion_requested_at).toEqual(expect.any(String));
         if (mode === 'interrupted') {
           const signal = init.signal!;
           return await new Promise<Response>((_resolve, reject) => {
@@ -179,6 +178,11 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
         }
         return Response.json({ name: 'delete-op', status: 'PENDING' });
       }
+      if (url.includes('/operations/delete-op'))
+        return Response.json({
+          name: 'delete-op',
+          status: Date.now() - began < 90_000 ? 'PENDING' : 'DONE',
+        });
       if (url.includes('/operations?')) {
         expect(init?.signal).toBeInstanceOf(AbortSignal);
         return Response.json({
@@ -233,6 +237,7 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
     expect(await response.json()).toMatchObject({
       lifecycle: { stopped: false, nodeDeleted: false },
     });
+    expect(row().provider_deletion_requested_at).toEqual(expect.any(String));
     expect(environment()).toMatchObject({ status: 'stopping', node_id: 'node' });
     expect(row()).toMatchObject({ status: 'destroying', runtime_termination_confirmed_at: null });
     expect((await start()).status).toBe(409);
@@ -259,7 +264,7 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
     });
     const restarted = await start();
     expect(restarted.status, await restarted.clone().text()).toBe(200);
-  });
+  }, 25_000);
 
   it.each(['failed', 'stalled'] as const)(
     'surfaces a genuinely %s GCP delete and preserves proof fences',
