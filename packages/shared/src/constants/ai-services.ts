@@ -440,17 +440,6 @@ export const PLATFORM_AI_MODELS: PlatformAIModel[] = [
     fallbackGroup: 'anthropic-fast',
   }),
   anthropicModel({
-    id: 'claude-sonnet-4-5-20250929',
-    label: 'Claude Sonnet 4.5',
-    tier: 'standard',
-    costPer1kInputTokens: 0.003,
-    costPer1kOutputTokens: 0.015,
-    contextWindow: 200000,
-    toolCallSupport: 'excellent',
-    intendedRole: 'workspace-agent',
-    fallbackGroup: 'anthropic-standard',
-  }),
-  anthropicModel({
     id: 'claude-sonnet-4-6',
     label: 'Claude Sonnet 4.6',
     tier: 'standard',
@@ -543,7 +532,7 @@ export const PLATFORM_AI_MODELS: PlatformAIModel[] = [
   }),
   anthropicModel({
     id: 'claude-opus-4-5-20251101',
-    label: 'Claude Opus 4.5',
+    label: 'Claude Opus 4.5 (Deprecated; retires 2027-01-22)',
     tier: 'premium',
     costPer1kInputTokens: 0.005,
     costPer1kOutputTokens: 0.025,
@@ -791,6 +780,15 @@ export const AI_BUDGET_SETTINGS_KV_PREFIX = 'ai-budget-settings';
 
 /** KV key prefix for cached monthly AI cost per user. Written by cron, read by proxy. */
 export const AI_MONTHLY_COST_CACHE_KV_PREFIX = 'ai-monthly-cost';
+
+/**
+ * Default for admin setting `aiProxy.costEstimateGatewayLagSeconds` (AI Gateway installs): how far
+ * before the gateway month total's read time SAM's catalog estimate keeps counting calls.
+ */
+export const DEFAULT_AI_COST_ESTIMATE_GATEWAY_LAG_SECONDS = 600;
+
+/** Largest accepted `aiProxy.costEstimateGatewayLagSeconds` (one hourly cron interval). */
+export const MAX_AI_COST_ESTIMATE_GATEWAY_LAG_SECONDS = 3_600;
 
 /** KV key prefix for admin-managed per-user AI allowance ceilings. */
 export const AI_ADMIN_ALLOWANCE_KV_PREFIX = 'ai-admin-allowance';

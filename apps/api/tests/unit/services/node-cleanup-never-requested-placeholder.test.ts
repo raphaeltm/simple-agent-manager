@@ -314,8 +314,9 @@ describe('uncertain creates on providers without complete inventory', () => {
       taskLinked: true,
       keepFingerprint: true,
     });
-    // A GCP create that may have been sent: claimed (proof cleared, transport stamped).
-    f.sqlite.exec(`UPDATE nodes SET cloud_provider = 'gcp', runtime_termination_confirmed_at = NULL,
+    // A Vultr create has no authoritative exact-name lookup: preserve the generic refusal.
+    f.sqlite
+      .exec(`UPDATE nodes SET cloud_provider = 'vultr', runtime_termination_confirmed_at = NULL,
       transport = 'vm-public-dns', runtime_incarnation_id = 'incarnation-host' WHERE id = 'host'`);
 
     const first = await runNodeCleanupSweep(f.env);

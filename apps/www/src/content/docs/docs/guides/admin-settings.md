@@ -553,6 +553,8 @@ behalf while `operations.operatorNodeDeletionAllowAgentSessions` is on (the defa
 decision); turn it off to require a person's own session. The audit entry records whether an agent
 made the request either way.
 
+![The Remove a stuck node dialog. It says to check Hetzner first and continue only if it has no server for the node's name and label, shown as copyable chips, and that SAM checks again and refuses if it finds the server. The typed node ID reads Matches, What did you check? is filled in with "Searched the Hetzner console by name and label.", and Remove node sits beside Cancel.](/images/docs/admin-stuck-node-remove.png)
+
 1. SAM asks the provider with the node's own credential, or every enabled platform credential if
    that one no longer resolves (never the owner's own credentials), and refuses if any returns a
    server for the node. If a SAM credential exists but cannot be read, it asks you to retry. A node with no server ID whose ownership labels cannot be built is
@@ -813,6 +815,29 @@ These limit [workflows](/docs/guides/workflows/), under the **Operations** categ
 | `workflow.launchRetryBackoffMs`     | 30,000      | 300,000     | Milliseconds before the first retry of an unconfirmed step start         |
 | `workflow.repositoryCheckTimeoutMs` | 5,000       | 10,000      | Milliseconds for each repository access check before a step starts       |
 | `workflow.handoffMaxChars`          | 8,000       | 16,000      | Characters of a finished step's summary passed to the steps that need it |
+
+## AI spending limit per user
+
+When agents' model calls go through SAM (the **SAM** provider mode, or the installation's platform
+credential), each user can set daily token limits and a monthly cost cap in **Settings → Usage →
+Budget Controls**. Set `aiProxy.perUserMonthlyCostCeilingUsd` (whole US dollars, `0` = none) to put
+a ceiling over every user's own cap:
+
+- It is per user, not a total across users. No user can spend more than it in a UTC month, and
+  nobody can save a cap above it; clearing their own cap leaves the ceiling in place. In Budget
+  Controls their cap reads **Monthly Cost Cap (administrator limit)** when the ceiling is the one
+  that applies, and an empty cap field in **Budget Settings** says **Administrator limit**.
+- It counts only calls paid with the platform key. Calls on a user's or project's own account are
+  not counted.
+- With Cloudflare AI Gateway, it takes effect within minutes: SAM adds its own estimate of recent
+  calls to the gateway's hourly total. `aiProxy.costEstimateGatewayLagSeconds` sets how far back
+  both are counted, to cover gateway logs that arrive late.
+- A gateway installation without the Cloudflare account API (`CF_API_TOKEN`) cannot price spend, so
+  neither the ceiling nor users' caps apply there.
+
+A user who reaches a limit sees **AI usage limit reached** in their chat
+([what they can do](/docs/guides/session-troubleshooting/#ai-usage-limit-reached)). The full
+behavior is in the [configuration reference](/docs/reference/configuration/).
 
 ## AI models
 
@@ -1090,7 +1115,7 @@ New installations keep their defaults.
 
 Releases before v2026.10.17 ignore values saved here: they read cron sweeps and alarms only
 from KV, and the stalled-turn check only from its variable. Those releases can no longer be deployed
-anyway ([Update forward, not back](/docs/guides/self-hosting/#option-a-update-self-hosted-instance-workflow-recommended)),
+anyway ([Update forward, not back](/docs/guides/self-hosting/#option-a-update-self-hosted-instance-workflow)),
 but if you run one, set the KV switches to the values you want and check them. Rolling back the
 Worker doesn't roll back saved settings, and the tables that hold them must stay.
 
@@ -1191,9 +1216,19 @@ the whole start: it is a total limit, not evidence that the workspace actually w
 
 `performance.configReadTimeoutMs` defaults to 5,000 ms (range 100–30,000) for shared platform
 configuration and each session-read attempt. `performance.authReadAttempts` defaults to 2
-(range 1–3), and applies only to read-only session verification after a timeout or configuration
-outage. A denial is returned unchanged; exhausting attempts returns an unavailable error, never
-a fabricated signed-out session.
+(range 1–3). Session verification retries after a timeout or configuration outage. A transient
+D1 error can retry the read-only session/user lookup. All recovery attempts share one lookup
+budget per request (`services/session-lookup-recovery.ts`), including attempts started after a
+timeout. Session creation, refresh and deletion are never retried for D1 errors. A denial is
+returned unchanged; exhausted recovery remains a verification error, never a fabricated
+signed-out session. The browser retains manual Retry for persistent failures.
+
+The healthy path adds no database reads. With defaults, recovery uses at most two lookups
+(up to four SELECTs), including combined transient failures and timeouts. At the maximum
+setting it uses three lookups (up to six SELECTs). The existing response-time ceiling is
+10 seconds by default and 90 seconds at maximum timeout/attempt settings. D1 cannot cancel an
+already-issued query; an expired attempt cannot start another lookup retry
+(`services/read-auth-session.ts`).
 
 Before D1 can supply these settings, shared configuration storage reads use the 5,000 ms
 bootstrap default. Bootstrap cannot depend on reading its own D1 override. Once settings are
@@ -1298,3 +1333,20 @@ per Worker isolate. Small uploads and previews run together; a transfer that doe
 receives `429` (or an MCP retry error); retry after the active transfer finishes. HTTP reads hold their reservation through response
 consumption/cancellation and use the existing download timeout for their egress deadline. See [Browser Library upload limits](/docs/reference/configuration/#browser-library-upload-limits)
 for defaults and throughput.
+
+### Task submission during a database interruption
+
+If project authorization hits a temporary database error, SAM retries that read before
+creating task work. If it cannot recover, submission returns `503` with `Retry-After`;
+wait that many seconds before trying again. Permission denials and other database
+errors fail immediately.
+
+Under **Operations**, `operations.taskSubmitAuthorizationAttempts` sets the total
+attempts per authorization check (default 3, allowed 1–10; 1 disables retries).
+`operations.taskSubmitAuthorizationRetryWindowMs` bounds the retries (default 1,000 ms,
+allowed 1–5,000 ms). These controls apply to both authorization checks on a web submit
+and the shared check used by connector callers. SAM reads these settings only after
+a transient failure; an unavailable settings store also produces a retryable response.
+The settings lookup has a separate 5-second deadline. Across both web checks the
+maximum extra wait is 12 seconds with defaults or 20 seconds at the largest override.
+Task insertion, session creation, and runner start are never replayed by this retry.

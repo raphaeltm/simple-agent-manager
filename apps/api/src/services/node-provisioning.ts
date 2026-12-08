@@ -25,6 +25,7 @@ import {
   assertNodeAllocationPlanCurrent,
   type NodeAllocationPlanRole,
 } from './node-allocation-validation';
+import { createNodeProviderVm } from './node-provider-create-attempt';
 import {
   buildNodeProviderLabels,
   resolveEnvironmentLabel,
@@ -260,11 +261,16 @@ export async function provisionNode(
     const isDeploymentNode = !!deploymentContext;
 
     const ingress = await prepareNodeTunnelIngress(env, transport, {
-      nodeId: node.id, userId: node.userId,
+      nodeId: node.id,
+      userId: node.userId,
       runtimeIncarnationId: provisioningRuntimeIncarnationId,
       signal: options?.signal,
-      onOwnershipRecorded: () => { tunnelJournaled = true; },
-      onPhase: (phase) => { tunnelPhase = phase; },
+      onOwnershipRecorded: () => {
+        tunnelJournaled = true;
+      },
+      onPhase: (phase) => {
+        tunnelPhase = phase;
+      },
     });
     const { tunnel } = ingress;
     const tunnelIngress = !!tunnel || !!ingress.renderCloudInit;
@@ -347,9 +353,14 @@ export async function provisionNode(
       const createContext = durable ? undefined : providerContext;
       vm = await (recoverExisting && durable
         ? recoverNodeAllocation(provider, node, env, durable, createContext)
-        : createContext
-          ? provider.createVM(vmConfig, createContext)
-          : provider.createVM(vmConfig));
+        : createNodeProviderVm(
+            db,
+            node,
+            provisioningRuntimeIncarnationId,
+            provider,
+            vmConfig,
+            createContext
+          ));
     } catch (err) {
       if (err instanceof NodeAllocationUncertainError) throw err;
       // Hetzner's placement/capacity retries only repeat rejected creates. A
@@ -589,7 +600,22 @@ export async function provisionNode(
     return { allocationConfirmed: true };
   } catch (err) {
     await handleNodeProvisioningFailure(err, {
-      env, node, options, durable, db, tunnelJournaled, provisioningRuntimeIncarnationId, tunnelPhase, providerCreateRequested, providerContext, attemptedProvider, resolvedCredentialBinding, providerCreateRejected, providerAllocationRejected, providerRejectionProofAt, rejectedPlacementPredicate,
+      env,
+      node,
+      options,
+      durable,
+      db,
+      tunnelJournaled,
+      provisioningRuntimeIncarnationId,
+      tunnelPhase,
+      providerCreateRequested,
+      providerContext,
+      attemptedProvider,
+      resolvedCredentialBinding,
+      providerCreateRejected,
+      providerAllocationRejected,
+      providerRejectionProofAt,
+      rejectedPlacementPredicate,
     });
   }
 }

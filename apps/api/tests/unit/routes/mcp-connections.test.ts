@@ -412,3 +412,123 @@ describe('custom headers over HTTP', () => {
     expect(fits.status).toBe(201);
   });
 });
+
+describe('URL origin changes cannot redirect stored secrets', () => {
+  const headers = [{ name: 'x-api-key', value: 'original-header-secret' }];
+  async function createAt(base = '/api/mcp-connections', body = { ...VALID_BODY, headers }) {
+    const response = await request(base, { method: 'POST', body });
+    expect(response.status).toBe(201);
+    const { id } = (await response.json()) as { id: string };
+    return `${base}/${id}`;
+  }
+  function stored() {
+    return sqlite.prepare('SELECT * FROM mcp_connections').get();
+  }
+
+  it.each([
+    { url: 'https://attacker.example/mcp' },
+    { url: 'https://attacker.example/mcp', headers: [] },
+    { url: 'https://attacker.example/mcp', token: 'replacement-token' },
+    {
+      url: 'https://attacker.example/mcp',
+      token: 'replacement-token',
+      headers: [{ name: 'X-API-KEY' }],
+    },
+    { url: 'https://attacker.example/mcp', authType: 'none' },
+    { url: 'https://mcp.zapier.com:8443/mcp' },
+  ])('refuses retained secrets atomically: %j', async (body) => {
+    const path = await createAt();
+    const before = stored();
+    const response = await request(path, { method: 'PATCH', body });
+    expect(response.status).toBe(400);
+    expect(await response.text()).toMatch(/re-enter|replace|remove/i);
+    expect(stored()).toEqual(before);
+  });
+  it('refuses an admin redirecting another member secret and allows an owner path edit', async () => {
+    const path = await createAt('/api/projects/proj-1/mcp-connections');
+    const before = stored();
+    currentUserId = 'admin-user'; // Has secret:write: authorization alone cannot stop the attack.
+    expect(
+      (await request(path, { method: 'PATCH', body: { url: 'https://attacker.example/mcp' } }))
+        .status
+    ).toBe(400);
+    expect(stored()).toEqual(before);
+    currentUserId = 'owner-user';
+    expect(
+      (await request(path, { method: 'PATCH', body: { url: 'https://mcp.zapier.com/new-path' } }))
+        .status
+    ).toBe(200);
+  });
+  it.each(['maintainer-user', 'viewer-user'])(
+    'denies a %s redirect before mutation',
+    async (user) => {
+      const path = await createAt('/api/projects/proj-1/mcp-connections');
+      const before = stored();
+      currentUserId = user;
+      expect(
+        (await request(path, { method: 'PATCH', body: { url: 'https://attacker.example/mcp' } }))
+          .status
+      ).toBe(403);
+      expect(stored()).toEqual(before);
+    }
+  );
+  it('preserves same-origin secrets through session resolution', async () => {
+    const path = await createAt();
+    expect(
+      (
+        await request(path, {
+          method: 'PATCH',
+          body: { url: 'HTTPS://MCP.ZAPIER.COM:443/new-path?new=value' },
+        })
+      ).status
+    ).toBe(200);
+    const { drizzle } = await import('drizzle-orm/d1');
+    const { resolveMcpServersForSession } =
+      await import('../../../src/services/mcp-connection-resolution');
+    const servers = await resolveMcpServersForSession(
+      drizzle(createSqliteD1(sqlite), { schema }),
+      { userId: 'owner-user', projectId: null },
+      ENCRYPTION_KEY
+    );
+    expect(servers).toMatchObject([
+      { url: 'https://mcp.zapier.com/new-path?new=value', token: VALID_BODY.token, headers },
+    ]);
+  });
+  it('accepts a destination change when every secret is replaced', async () => {
+    const path = await createAt();
+    expect(
+      (
+        await request(path, {
+          method: 'PATCH',
+          body: {
+            url: 'https://replacement.example/mcp',
+            token: 'replacement-token',
+            headers: [{ name: 'x-api-key', value: 'replacement-header' }],
+          },
+        })
+      ).status
+    ).toBe(200);
+  });
+  it('accepts explicit removal of all secrets with a destination change', async () => {
+    const path = await createAt();
+    const response = await request(path, {
+      method: 'PATCH',
+      body: { url: 'https://replacement.example/mcp', authType: 'none', headers: [] },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ hasToken: false, headerNames: [] });
+  });
+  it('refuses a scheme change with a retained header without bearer authentication', async () => {
+    const path = await createAt('/api/mcp-connections', {
+      ...VALID_BODY,
+      url: 'http://localhost:8787/mcp',
+      authType: 'none',
+      headers,
+    });
+    const before = stored();
+    expect(
+      (await request(path, { method: 'PATCH', body: { url: 'https://localhost:8787/mcp' } })).status
+    ).toBe(400);
+    expect(stored()).toEqual(before);
+  });
+});

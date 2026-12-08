@@ -56,18 +56,25 @@ type profileOverrides struct {
 // that owns a specific agent session. It must be session-scoped: nodes can host
 // multiple workspaces over their lifetime.
 type taskCallbackContext struct {
-	ProjectID   string
-	TaskID      string
-	WorkspaceID string
-	TaskMode    string
+	ProjectID      string
+	TaskID         string
+	WorkspaceID    string
+	TaskMode       string
+	FreshWorkspace bool // Initial launch failure classification only; never authorizes discarding workspace data.
 }
 
 const fatalErrorStopReason = acp.FatalErrorStopReason
+
+// Protocol code consumed by API startup-failure preservation; never deletion authority.
+const agentStartupFailedStopReason = "agent_start_failed"
 
 var safePromptTimeoutMessage = regexp.MustCompile(`^Prompt timed out after [0-9hms.µ]+$`)
 
 // Server is the HTTP server for the VM Agent.
 type Server struct {
+	startupPreservation             startupPreservationState
+	startupPreservationProcessCheck func(context.Context) error
+
 	systemProvisioning     *systemProvisioningBarrier
 	config                 *config.Config
 	httpServer             *http.Server
@@ -672,139 +679,6 @@ func (s *Server) SetBootLog(reporter acp.BootLogReporter) {
 	s.acpConfig.BootLog = reporter
 }
 
-// SetDeployEngine wires the deployment engine into the server for heartbeat reporting
-// and pull-based release channel. Only used in deployment mode.
-func (s *Server) SetDeployEngine(engine *deploy.Engine) {
-	if engine == nil {
-		return
-	}
-	s.deployMu.Lock()
-	defer s.deployMu.Unlock()
-	s.deployEngines[engine.EnvironmentID()] = engine
-}
-
-// SetDeployVerifier configures the signing verifier used by deployment engines
-// discovered after startup from heartbeat placement responses.
-func (s *Server) SetDeployVerifier(verifier *deploy.Verifier) {
-	s.deployMu.Lock()
-	defer s.deployMu.Unlock()
-	s.deployVerifier = verifier
-}
-
-func (s *Server) deploymentEnginesSnapshot() map[string]*deploy.Engine {
-	s.deployMu.Lock()
-	defer s.deployMu.Unlock()
-	snapshot := make(map[string]*deploy.Engine, len(s.deployEngines))
-	for envID, engine := range s.deployEngines {
-		snapshot[envID] = engine
-	}
-	return snapshot
-}
-
-func (s *Server) ensureDeployEngine(environmentID string) *deploy.Engine {
-	environmentID = strings.TrimSpace(environmentID)
-	if environmentID == "" {
-		return nil
-	}
-
-	s.deployMu.Lock()
-	if engine := s.deployEngines[environmentID]; engine != nil {
-		s.deployMu.Unlock()
-		return engine
-	}
-	verifier := s.deployVerifier
-	s.deployMu.Unlock()
-
-	disk, err := deploy.NewDiskState(filepath.Join(s.config.DeployBaseDir, deploy.SafeEnvironmentFilePart(environmentID)))
-	if err != nil {
-		slog.Error("deploy: failed to initialize environment disk state", "environmentId", environmentID, "error", err)
-		return nil
-	}
-
-	engine := deploy.NewEngine(disk, verifier, deploy.EngineConfig{
-		EnvironmentID:      environmentID,
-		NodeID:             s.config.NodeID,
-		ControlPlaneURL:    s.config.ControlPlaneURL,
-		CallbackToken:      s.getCallbackToken(),
-		ComposeCmd:         s.config.DeployComposeCmd,
-		ComposeProjectName: "sam-env-" + deploy.SafeEnvironmentFilePart(environmentID),
-		HealthTimeout:      s.config.DeployHealthTimeout,
-		HTTPClient: deploy.NewArtifactHTTPClient(deploy.ArtifactHTTPClientConfig{
-			DialTimeout:           s.config.DeployArtifactDialTimeout,
-			TLSHandshakeTimeout:   s.config.DeployArtifactTLSHandshakeTimeout,
-			ResponseHeaderTimeout: s.config.DeployArtifactResponseHeaderTimeout,
-		}),
-		ArtifactIdleTimeout:         s.config.DeployArtifactIdleTimeout,
-		ApplyProgress:               s.persistApplyProgress,
-		ApplyLiveness:               s.signalApplyLiveness,
-		ComposeOutputRetentionBytes: s.config.ComposeOutputRetentionBytes,
-		ACMEEmail:                   s.config.DeployACMEEmail,
-		ACMECA:                      s.config.DeployACMECA,
-		AppIngressLoopbackPort:      s.config.AppIngressLoopbackPort(),
-	})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	if err := engine.ReconcileOnStart(ctx); err != nil {
-		slog.Error("deploy: reconcile environment on discovery failed", "environmentId", environmentID, "error", err)
-	}
-	cancel()
-
-	s.deployMu.Lock()
-	defer s.deployMu.Unlock()
-	if existing := s.deployEngines[environmentID]; existing != nil {
-		return existing
-	}
-	s.deployEngines[environmentID] = engine
-	return engine
-}
-
-func (s *Server) retireDeployEngines(retireEnvironmentIDs map[string]bool) {
-	if len(retireEnvironmentIDs) == 0 {
-		return
-	}
-
-	s.deployMu.Lock()
-	if s.deployRetiring == nil {
-		s.deployRetiring = make(map[string]bool)
-	}
-	var retired []struct {
-		environmentID string
-		engine        *deploy.Engine
-	}
-	for environmentID, engine := range s.deployEngines {
-		if !retireEnvironmentIDs[environmentID] || s.deployRetiring[environmentID] {
-			continue
-		}
-		s.deployRetiring[environmentID] = true
-		retired = append(retired, struct {
-			environmentID string
-			engine        *deploy.Engine
-		}{environmentID: environmentID, engine: engine})
-	}
-	s.deployMu.Unlock()
-
-	for _, item := range retired {
-		go func(environmentID string, engine *deploy.Engine) {
-			ctx, cancel := context.WithTimeout(context.Background(), s.deployTeardownTimeout())
-			defer cancel()
-			if err := engine.Teardown(ctx); err != nil {
-				s.deployMu.Lock()
-				delete(s.deployRetiring, environmentID)
-				s.deployMu.Unlock()
-				slog.Error("deploy: retired environment teardown failed", "environmentId", environmentID, "error", err)
-				return
-			}
-			s.deployMu.Lock()
-			if s.deployRetiring[environmentID] && s.deployEngines[environmentID] == engine {
-				delete(s.deployEngines, environmentID)
-			}
-			delete(s.deployRetiring, environmentID)
-			s.deployMu.Unlock()
-			slog.Info("deploy: retired environment teardown complete", "environmentId", environmentID)
-		}(item.environmentID, item.engine)
-	}
-}
-
 // GetBootLogBroadcaster returns the broadcaster for a specific workspace.
 // For the boot-time bootstrap path, use the server's configured WorkspaceID.
 // Wire this into the bootlog.Reporter via SetBroadcaster() to enable real-time
@@ -1116,97 +990,102 @@ func (s *Server) StopAllWorkspacesAndSessions() {
 
 // setupRoutes configures the HTTP routes.
 func (s *Server) setupRoutes(mux *http.ServeMux) {
+	register := func(pattern string, handler http.HandlerFunc) {
+		mux.HandleFunc(pattern, s.startupPreservationHandler(handler))
+	}
+
+	register("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/preservation-fence/verify", s.handleVerifyStartupPreservationFence)
 	// Health check
-	mux.HandleFunc("GET /health", s.handleHealth)
+	register("GET /health", s.handleHealth)
 
 	// Terminal WebSocket (single-session and multi-session)
-	mux.HandleFunc("GET /terminal/ws", s.handleTerminalWS)
-	mux.HandleFunc("GET /terminal/ws/multi", s.handleMultiTerminalWS)
-	mux.HandleFunc("POST /terminal/resize", s.handleTerminalResize)
+	register("GET /terminal/ws", s.handleTerminalWS)
+	register("GET /terminal/ws/multi", s.handleMultiTerminalWS)
+	register("POST /terminal/resize", s.handleTerminalResize)
 
 	// Node/workspace management routes (control-plane authenticated).
-	mux.HandleFunc("GET /workspaces", s.handleListWorkspaces)
-	mux.HandleFunc("POST /workspaces", s.handleCreateWorkspace)
-	mux.HandleFunc("POST /deployment/environments/{environmentId}/teardown", s.handleTeardownDeploymentEnvironment)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/events", s.handleListWorkspaceEvents)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/stop", s.handleStopWorkspace)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/restart", s.handleRestartWorkspace)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/rebuild", s.handleRebuildWorkspace)
-	mux.HandleFunc("DELETE /workspaces/{workspaceId}", s.handleSafeDeleteWorkspace)
-	mux.HandleFunc("DELETE /workspaces/{workspaceId}/physical-deletion", s.handleSafeDeleteWorkspace)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/agent-sessions", s.handleListAgentSessions)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions", s.handleCreateAgentSession)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/start", s.handleStartAgentSession)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/cancel", s.handleCancelAgentSession)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/cancel-guarded", s.handleGuardedCancelAgentSession)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/stop", s.handleStopAgentSession)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/suspend", s.handleSuspendAgentSession)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/resume", s.handleResumeAgentSession)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/prompt", s.handleSendPrompt)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/agent-sessions/{sessionId}/prompt-receipts/{deliveryId}", s.handleGetPromptReceipt)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/steer", s.handleSteerPrompt)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/agent-sessions/{sessionId}/steer-receipts/{deliveryId}", s.handleGetSteerReceipt)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/interactions/{interactionId}/answer", s.handleAcpInteractionAnswer)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/checkpoint-rollovers", s.handleCheckpointRollover)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/agent-sessions/{sessionId}/checkpoint-rollovers/{operationId}", s.handleGetCheckpointRollover)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/agent-capabilities", s.handleAgentCapabilities)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/hibernate", s.handleHibernateAgentSession)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/restore", s.handleRestoreAgentSession)
-	mux.HandleFunc("PUT /session-snapshot-upload-relay", s.handleSessionSnapshotUploadRelay)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/tabs", s.handleListTabs)
+	register("GET /workspaces", s.handleListWorkspaces)
+	register("POST /workspaces", s.handleCreateWorkspace)
+	register("POST /deployment/environments/{environmentId}/teardown", s.handleTeardownDeploymentEnvironment)
+	register("GET /workspaces/{workspaceId}/events", s.handleListWorkspaceEvents)
+	register("POST /workspaces/{workspaceId}/stop", s.handleStopWorkspace)
+	register("POST /workspaces/{workspaceId}/restart", s.handleRestartWorkspace)
+	register("POST /workspaces/{workspaceId}/rebuild", s.handleRebuildWorkspace)
+	register("DELETE /workspaces/{workspaceId}", s.handleSafeDeleteWorkspace)
+	register("DELETE /workspaces/{workspaceId}/physical-deletion", s.handleSafeDeleteWorkspace)
+	register("GET /workspaces/{workspaceId}/agent-sessions", s.handleListAgentSessions)
+	register("POST /workspaces/{workspaceId}/agent-sessions", s.handleCreateAgentSession)
+	register("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/start", s.handleStartAgentSession)
+	register("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/cancel", s.handleCancelAgentSession)
+	register("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/cancel-guarded", s.handleGuardedCancelAgentSession)
+	register("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/stop", s.handleStopAgentSession)
+	register("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/suspend", s.handleSuspendAgentSession)
+	register("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/resume", s.handleResumeAgentSession)
+	register("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/prompt", s.handleSendPrompt)
+	register("GET /workspaces/{workspaceId}/agent-sessions/{sessionId}/prompt-receipts/{deliveryId}", s.handleGetPromptReceipt)
+	register("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/steer", s.handleSteerPrompt)
+	register("GET /workspaces/{workspaceId}/agent-sessions/{sessionId}/steer-receipts/{deliveryId}", s.handleGetSteerReceipt)
+	register("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/interactions/{interactionId}/answer", s.handleAcpInteractionAnswer)
+	register("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/checkpoint-rollovers", s.handleCheckpointRollover)
+	register("GET /workspaces/{workspaceId}/agent-sessions/{sessionId}/checkpoint-rollovers/{operationId}", s.handleGetCheckpointRollover)
+	register("GET /workspaces/{workspaceId}/agent-capabilities", s.handleAgentCapabilities)
+	register("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/hibernate", s.handleHibernateAgentSession)
+	register("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/restore", s.handleRestoreAgentSession)
+	register("PUT /session-snapshot-upload-relay", s.handleSessionSnapshotUploadRelay)
+	register("GET /workspaces/{workspaceId}/tabs", s.handleListTabs)
 
 	// Git integration (browser-authenticated via workspace session/token)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/git/status", s.handleGitStatus)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/git/diff", s.handleGitDiff)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/git/file", s.handleGitFile)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/git/branches", s.handleGitBranches)
+	register("GET /workspaces/{workspaceId}/git/status", s.handleGitStatus)
+	register("GET /workspaces/{workspaceId}/git/diff", s.handleGitDiff)
+	register("GET /workspaces/{workspaceId}/git/file", s.handleGitFile)
+	register("GET /workspaces/{workspaceId}/git/branches", s.handleGitBranches)
 
 	// File browser (browser-authenticated via workspace session/token)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/files/list", s.handleFileList)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/files/find", s.handleFileFind)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/files/raw", s.handleFileRaw)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/files/upload", s.handleFileUpload)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/files/download", s.handleFileDownload)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/worktrees", s.handleListWorktrees)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/worktrees", s.handleCreateWorktree)
-	mux.HandleFunc("DELETE /workspaces/{workspaceId}/worktrees", s.handleRemoveWorktree)
+	register("GET /workspaces/{workspaceId}/files/list", s.handleFileList)
+	register("GET /workspaces/{workspaceId}/files/find", s.handleFileFind)
+	register("GET /workspaces/{workspaceId}/files/raw", s.handleFileRaw)
+	register("POST /workspaces/{workspaceId}/files/upload", s.handleFileUpload)
+	register("GET /workspaces/{workspaceId}/files/download", s.handleFileDownload)
+	register("GET /workspaces/{workspaceId}/worktrees", s.handleListWorktrees)
+	register("POST /workspaces/{workspaceId}/worktrees", s.handleCreateWorktree)
+	register("DELETE /workspaces/{workspaceId}/worktrees", s.handleRemoveWorktree)
 
-	mux.HandleFunc("GET /debug-package", s.handleDebugPackage)
-	mux.HandleFunc("POST /admin/restart-agent", s.handleRestartAgent)
-	mux.HandleFunc("GET /events", s.handleListNodeEvents)
-	mux.HandleFunc("GET /events/export", s.handleExportEvents)
-	mux.HandleFunc("GET /metrics/export", s.handleExportMetrics)
-	mux.HandleFunc("GET /system-info", s.handleSystemInfo)
-	mux.HandleFunc("GET /logs", s.handleLogs)
-	mux.HandleFunc("GET /logs/stream", s.handleLogStream)
-	mux.HandleFunc("GET /containers", s.handleContainers)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/ports", s.handleListWorkspacePorts)
-	mux.HandleFunc("/workspaces/{workspaceId}/local-forward/{port}/{path...}", s.handleWorkspaceLocalForward)
-	mux.HandleFunc("/workspaces/{workspaceId}/local-forward/{port}", s.handleWorkspaceLocalForward)
-	mux.HandleFunc("/workspaces/{workspaceId}/ports/{port}/{path...}", s.handleWorkspacePortProxy)
-	mux.HandleFunc("/workspaces/{workspaceId}/ports/{port}", s.handleWorkspacePortProxy)
+	register("GET /debug-package", s.handleDebugPackage)
+	register("POST /admin/restart-agent", s.handleRestartAgent)
+	register("GET /events", s.handleListNodeEvents)
+	register("GET /events/export", s.handleExportEvents)
+	register("GET /metrics/export", s.handleExportMetrics)
+	register("GET /system-info", s.handleSystemInfo)
+	register("GET /logs", s.handleLogs)
+	register("GET /logs/stream", s.handleLogStream)
+	register("GET /containers", s.handleContainers)
+	register("GET /workspaces/{workspaceId}/ports", s.handleListWorkspacePorts)
+	register("/workspaces/{workspaceId}/local-forward/{port}/{path...}", s.handleWorkspaceLocalForward)
+	register("/workspaces/{workspaceId}/local-forward/{port}", s.handleWorkspaceLocalForward)
+	register("/workspaces/{workspaceId}/ports/{port}/{path...}", s.handleWorkspacePortProxy)
+	register("/workspaces/{workspaceId}/ports/{port}", s.handleWorkspacePortProxy)
 
 	// MCP workspace tools (proxied from sam-mcp via API Worker)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/mcp/workspace-info", s.handleMcpWorkspaceInfo)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/mcp/credential-status", s.handleMcpCredentialStatus)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/mcp/network-info", s.handleMcpNetworkInfo)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/mcp/expose-port", s.handleMcpExposePort)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/mcp/diff-summary", s.handleMcpDiffSummary)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/mcp/build-and-publish", s.handleMcpBuildAndPublish)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/mcp/build-and-publish-jobs/{jobId}/start", s.handleMcpBuildAndPublishJobStart)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/mcp/build-and-publish-jobs/{jobId}/collect", s.handleMcpBuildContextCollect)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/mcp/build-and-publish-jobs/{jobId}/cancel", s.handleMcpBuildAndPublishJobCancel)
+	register("GET /workspaces/{workspaceId}/mcp/workspace-info", s.handleMcpWorkspaceInfo)
+	register("GET /workspaces/{workspaceId}/mcp/credential-status", s.handleMcpCredentialStatus)
+	register("GET /workspaces/{workspaceId}/mcp/network-info", s.handleMcpNetworkInfo)
+	register("POST /workspaces/{workspaceId}/mcp/expose-port", s.handleMcpExposePort)
+	register("GET /workspaces/{workspaceId}/mcp/diff-summary", s.handleMcpDiffSummary)
+	register("POST /workspaces/{workspaceId}/mcp/build-and-publish", s.handleMcpBuildAndPublish)
+	register("POST /workspaces/{workspaceId}/mcp/build-and-publish-jobs/{jobId}/start", s.handleMcpBuildAndPublishJobStart)
+	register("POST /workspaces/{workspaceId}/mcp/build-and-publish-jobs/{jobId}/collect", s.handleMcpBuildContextCollect)
+	register("POST /workspaces/{workspaceId}/mcp/build-and-publish-jobs/{jobId}/cancel", s.handleMcpBuildAndPublishJobCancel)
 
-	mux.HandleFunc("POST /workspaces/{workspaceId}/mcp/secret-exec", s.handleMcpSecretExecStart)
-	mux.HandleFunc("GET /workspaces/{workspaceId}/mcp/secret-exec/{jobId}", s.handleMcpSecretExecStatus)
-	mux.HandleFunc("POST /workspaces/{workspaceId}/mcp/secret-exec/{jobId}/cancel", s.handleMcpSecretExecCancel)
+	register("POST /workspaces/{workspaceId}/mcp/secret-exec", s.handleMcpSecretExecStart)
+	register("GET /workspaces/{workspaceId}/mcp/secret-exec/{jobId}", s.handleMcpSecretExecStatus)
+	register("POST /workspaces/{workspaceId}/mcp/secret-exec/{jobId}/cancel", s.handleMcpSecretExecCancel)
 
 	// Boot log WebSocket (available during bootstrap for real-time streaming)
-	mux.HandleFunc("GET /boot-log/ws", s.handleBootLogWS)
+	register("GET /boot-log/ws", s.handleBootLogWS)
 
 	// ACP Agent WebSocket
-	mux.HandleFunc("GET /agent/ws", s.handleAgentWS)
-	mux.HandleFunc("GET /git-credential", s.handleGitCredential)
+	register("GET /agent/ws", s.handleAgentWS)
+	register("GET /git-credential", s.handleGitCredential)
 }
 
 // corsMiddleware adds CORS headers to responses.
@@ -1432,6 +1311,28 @@ func (a *messageReporterAdapter) Enqueue(entry acp.MessageReportEntry) error {
 	})
 }
 
+// makeTaskCompletionCallbackForSession binds initial startup failures to their
+// actual agent session while keeping ordinary prompt completion behavior shared.
+func (s *Server) makeTaskCompletionCallbackForSession(
+	agentSessionID, controlPlaneURL, projectID, taskID, workspaceID, taskMode string,
+	completion ...acp.PromptCompletionContext,
+) func(stopReason string, promptErr error) {
+	ordinary := s.makeTaskCompletionCallback(controlPlaneURL, projectID, taskID, workspaceID, taskMode, completion...)
+	callbackURL := fmt.Sprintf("%s/api/projects/%s/tasks/%s/status/callback",
+		strings.TrimRight(controlPlaneURL, "/"), projectID, taskID)
+	return func(stopReason string, promptErr error) {
+		if stopReason != agentStartupFailedStopReason {
+			ordinary(stopReason, promptErr)
+			return
+		}
+		s.postTaskCallback(callbackURL, taskID, s.callbackTokenForWorkspace(workspaceID), map[string]interface{}{
+			"toStatus": "failed", "reason": "Agent failed to start",
+			"errorMessage":          agentStartupFailedStopReason,
+			"startupAgentSessionId": agentSessionID,
+		})
+	}
+}
+
 // makeTaskCompletionCallback reports prompt outcomes without changing or publishing
 // repository state. Commits, pushes and review requests are agent-directed.
 // Successful turns leave the task running for follow-up messages.
@@ -1588,34 +1489,70 @@ func awaitingFollowupCallbackBody(pushResult *gitPushResult) map[string]interfac
 
 // postTaskCallback sends a JSON payload to the task status callback endpoint.
 func (s *Server) postTaskCallback(callbackURL, taskID, token string, body map[string]interface{}) {
+	if body["errorMessage"] != agentStartupFailedStopReason {
+		s.postTaskCallbackAttempt(callbackURL, taskID, token, body, 0)
+		return
+	}
+	// Startup cleanup is terminal activity. Reuse its configured delivery budget:
+	// defaults allow 5 x 10s requests + 4 x 1s backoffs = at most 54s.
+	attempts := config.DefaultACPTerminalActivityReportAttempts
+	backoff := config.DefaultACPTerminalActivityReportBackoff
+	timeout := config.DefaultACPActivityReportTimeout
+	if s.config != nil {
+		if s.config.ACPTerminalActivityReportAttempts > 0 {
+			attempts = s.config.ACPTerminalActivityReportAttempts
+		}
+		if s.config.ACPTerminalActivityReportBackoff > 0 {
+			backoff = s.config.ACPTerminalActivityReportBackoff
+		}
+		if s.config.ACPActivityReportTimeout > 0 {
+			timeout = s.config.ACPActivityReportTimeout
+		}
+	}
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if !s.postTaskCallbackAttempt(callbackURL, taskID, token, body, timeout) || attempt == attempts {
+			return
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-s.done:
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+// Returns true only for retryable transport/server failure. Callers must bound retries.
+func (s *Server) postTaskCallbackAttempt(callbackURL, taskID, token string, body map[string]interface{}, timeout time.Duration) bool {
 	if s.controlPlaneCallbacksStopped() {
 		slog.Warn("Task callback: terminal callback state latched, skipping", "taskId", taskID)
-		return
+		return false
 	}
 
 	payload, err := json.Marshal(body)
 	if err != nil {
 		slog.Error("Task callback: marshal error", "error", err)
-		return
+		return false
 	}
 
 	if token == "" {
 		slog.Warn("Task callback: no callback token available, skipping")
-		return
+		return false
 	}
 
 	req, err := http.NewRequest("POST", callbackURL, bytes.NewReader(payload))
 	if err != nil {
 		slog.Error("Task callback: request creation error", "error", err)
-		return
+		return false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 
-	resp, err := s.controlPlaneHTTPClient(0).Do(req)
+	resp, err := s.controlPlaneHTTPClient(timeout).Do(req)
 	if err != nil {
 		slog.Error("Task callback: request failed", "error", err, "url", callbackURL, "taskId", taskID)
-		return
+		return true
 	}
 	defer resp.Body.Close()
 	responseBody := readBoundedResponseBody(resp.Body)
@@ -1639,6 +1576,7 @@ func (s *Server) postTaskCallback(callbackURL, taskID, token string, body map[st
 			"responseBody", responseBody,
 		)
 	}
+	return resp.StatusCode >= http.StatusInternalServerError
 }
 
 const maxLoggedResponseBodyBytes int64 = 2048

@@ -95,6 +95,12 @@ export const McpServerForm: FC<McpServerFormProps> = ({
             ? `Saved URL: ${connection.urlHost}/… — stored encrypted and never shown in full.`
             : 'Stored encrypted and never shown again — some providers put the credential in the URL itself.'}
         </p>
+        {editing && (
+          <p className="mt-1 text-xs text-fg-muted break-words">
+            Changing the scheme, host or port requires you to re-enter the bearer token and every
+            header value, or remove that authentication. Path-only changes keep saved secrets.
+          </p>
+        )}
       </div>
 
       <div>

@@ -215,6 +215,7 @@ type SessionHost struct {
 	// credential-fetch/install phase, so two concurrent selections for the same
 	// agent cannot double-spawn a process for one session.
 	selectionInProgress bool
+	preservationFenced  bool
 	// intentionalProcessStop is the agent process that was stopped on purpose,
 	// so the process monitor restarts it in place (LoadSession resume) without
 	// counting a crash: no rapid-exit or active-prompt error, no restartCount

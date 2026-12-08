@@ -129,6 +129,8 @@ export const UpdateTaskSchema = v.object({
 });
 
 export const UpdateTaskStatusSchema = v.object({
+  /** Runtime callback routing identity; public callers cannot grant startup preservation. */
+  startupAgentSessionId: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(128))),
   toStatus: v.optional(TaskStatusSchema),
   executionStep: v.optional(TaskExecutionStepSchema),
   reason: v.optional(v.string()),

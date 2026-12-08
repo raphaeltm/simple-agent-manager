@@ -2068,6 +2068,10 @@ export const nodes = sqliteTable(
     vmLocation: text('vm_location').notNull().default('nbg1'),
     cloudProvider: text('cloud_provider'),
     providerInstanceId: text('provider_instance_id'),
+    /** One create attempt's own clock; a heartbeat/retry never advances it. */
+    providerCreateStartedAt: text('provider_create_started_at'),
+    /** NULL after a start means the create may still be in flight (including a crashed owner). */
+    providerCreateSettledAt: text('provider_create_settled_at'),
     observedProviderInstanceType: text('observed_provider_instance_type'),
     observedProviderInstanceVcpuCount: integer('observed_provider_instance_vcpu_count'),
     observedProviderInstanceMemoryMb: integer('observed_provider_instance_memory_mb'),
@@ -2757,6 +2761,8 @@ export const sessionSnapshots = sqliteTable(
     sleepRequiredEpisodeStartedAt: text('sleep_required_episode_started_at'),
     /** The bounded-failure decision record (`SessionSleepFallbackRecord`), or NULL. */
     sleepFallbackJson: text('sleep_fallback_json'),
+    /** Exact startup-failure runtime/agent scope retained across queued sleep retries. */
+    startupFailureIntentJson: text('startup_failure_intent_json'),
     cleanupIdentityJson: text('cleanup_identity_json'),
     snapshotGeneration: text('snapshot_generation'),
     captureGeneration: text('capture_generation'),
@@ -6373,6 +6379,9 @@ export const inboxReplies = sqliteTable(
     repliedAt: integer('replied_at').notNull(),
     agentActedAt: integer('agent_acted_at'),
     permissionRejected: integer('permission_rejected').notNull().default(0),
+    deliveryState: text('delivery_state', { enum: ['pending', 'delivered', 'failed'] })
+      .notNull()
+      .default('pending'),
   },
   (table) => ({
     messageIdx: uniqueIndex('idx_inbox_replies_message').on(

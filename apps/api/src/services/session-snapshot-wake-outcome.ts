@@ -4,12 +4,13 @@
  * `session-snapshot-recovery-lifecycle.ts`, which keeps the recovery claim
  * (`.claude/rules/18-file-size-limits.md`).
  */
-import { and, eq, exists, inArray, notInArray, or, sql } from 'drizzle-orm';
+import { and, eq, exists, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { alias } from 'drizzle-orm/sqlite-core';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
+import { startupFailureSleepSnapshotOwnershipSql } from './instant-startup-sleep-ownership';
 import { sessionLifecycleError } from './session-snapshot-artifacts';
 import {
   archiveMigrationFenceCondition,
@@ -18,26 +19,44 @@ import {
   TERMINAL_TASK_STATUSES,
 } from './session-snapshot-recovery-conditions';
 
+/** Exact attempt (including legacy NULL) and current task link fence delayed replay writes. */
 export async function recordSessionSnapshotRecoveryWorkspace(
   db: Db,
   chatSessionId: string,
   taskId: string,
   workspaceId: string,
-  recoveryAttemptId?: string
-): Promise<void> {
-  await db
+  recoveryAttemptId: string | null
+): Promise<boolean> {
+  const result = await db
     .update(schema.sessionSnapshots)
     .set({ recoveryWorkspaceId: workspaceId, updatedAt: new Date().toISOString() })
     .where(
       and(
         eq(schema.sessionSnapshots.chatSessionId, chatSessionId),
         eq(schema.sessionSnapshots.recoveryTaskId, taskId),
-        recoveryAttemptId
+        recoveryAttemptId !== null
           ? eq(schema.sessionSnapshots.recoveryAttemptId, recoveryAttemptId)
-          : undefined,
-        inArray(schema.sessionSnapshots.recoveryStatus, ['waking', 'restored'])
+          : isNull(schema.sessionSnapshots.recoveryAttemptId),
+        inArray(schema.sessionSnapshots.recoveryStatus, ['waking', 'restored']),
+        exists(
+          db
+            .select({ id: schema.tasks.id })
+            .from(schema.tasks)
+            .where(
+              and(
+                eq(schema.tasks.id, taskId),
+                eq(schema.tasks.projectId, schema.sessionSnapshots.projectId),
+                eq(schema.tasks.userId, schema.sessionSnapshots.userId),
+                eq(schema.tasks.chatSessionId, schema.sessionSnapshots.chatSessionId),
+                eq(schema.tasks.workspaceId, workspaceId),
+                notInArray(schema.tasks.status, TERMINAL_TASK_STATUSES)
+              )
+            )
+        )
       )
-    );
+    )
+    .run();
+  return result.meta.changes > 0;
 }
 
 export async function completeSessionSnapshotRecovery(
@@ -131,6 +150,7 @@ export async function completeSessionSnapshotRecoveryGeneration(
       sleepEpisodeFailures: 0,
       sleepFallbackJson: null,
       sleepingAt: null,
+      startupFailureIntentJson: null,
       recoveryAttempts: 0,
       recoveryFailedAt: null,
       // Set when the claim turns into a restore, never on a retry: the wake's commit starts
@@ -161,13 +181,14 @@ export async function markSessionSnapshotAwakeInPlace(
   chatSessionId: string,
   taskId: string,
   workspaceId: string
-): Promise<void> {
+): Promise<boolean> {
   const db = drizzle(env.DATABASE, { schema });
   const now = new Date().toISOString();
-  await db
+  const changed = await db
     .update(schema.sessionSnapshots)
     .set({
       sleepingAt: null,
+      startupFailureIntentJson: null,
       recoveryStatus: 'restored',
       recoveryTaskId: taskId,
       recoveryWorkspaceId: workspaceId,
@@ -194,10 +215,27 @@ export async function markSessionSnapshotAwakeInPlace(
     .where(
       and(
         eq(schema.sessionSnapshots.chatSessionId, chatSessionId),
+        eq(schema.sessionSnapshots.workspaceId, workspaceId),
+        sql`CASE WHEN ${schema.sessionSnapshots.startupFailureIntentJson} IS NOT NULL
+          AND ${schema.sessionSnapshots.sleepingAt} IS NULL
+          THEN NOT (${sql.raw(startupFailureSleepSnapshotOwnershipSql('session_snapshots'))})
+          ELSE 1 END`,
         restorableSnapshotCondition(),
         archiveMigrationFenceCondition(db, chatSessionId)
       )
-    );
+    )
+    .returning({ id: schema.sessionSnapshots.id });
+  if (changed.length > 0) return true;
+  // No snapshot is an ordinary awake session. A held unslept startup capture
+  // must also withhold the ProjectData/task wake, not only its D1 marker update.
+  const held = await env.DATABASE.prepare(
+    `SELECT 1 AS held FROM session_snapshots
+    WHERE chat_session_id=? AND (workspace_id IS NOT ? OR (
+      sleeping_at IS NULL AND (${startupFailureSleepSnapshotOwnershipSql('session_snapshots')}))) LIMIT 1`
+  )
+    .bind(chatSessionId, workspaceId)
+    .first();
+  return held === null;
 }
 
 export async function failSessionSnapshotRecovery(

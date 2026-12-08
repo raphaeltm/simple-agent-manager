@@ -19,6 +19,8 @@ interface SessionSnapshotRequest {
   runtime: string;
   agentType?: string;
   background?: boolean;
+  /** Trusted startup-failure sleep intent: a missing ACP context is expected. */
+  freshHarnessExpected?: boolean;
   /**
    * Fresh workspace-scoped callback token the agent stores before capturing (VM agents
    * accept it on hibernate since 2026-07-11). Without it, a workspace awake longer than
