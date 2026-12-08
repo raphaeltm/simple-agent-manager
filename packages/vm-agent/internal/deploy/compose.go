@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -32,7 +33,7 @@ func (e *Engine) composeDown(ctx context.Context, composeFile string, interpolat
 }
 
 func (e *Engine) cleanupComposeProjectByLabel(ctx context.Context) error {
-	dockerCmd := e.composeBinary()
+	dockerCmd := e.cfg.DockerCmd
 	containers, err := exec.CommandContext(ctx, dockerCmd, "ps", "-aq", "--filter", "label=com.docker.compose.project="+e.cfg.ComposeProjectName).Output()
 	if err != nil {
 		return fmt.Errorf("list compose project containers: %w", err)
@@ -45,6 +46,28 @@ func (e *Engine) cleanupComposeProjectByLabel(ctx context.Context) error {
 		}
 	}
 	_ = exec.CommandContext(ctx, dockerCmd, "network", "rm", e.cfg.ComposeProjectName+"_default").Run()
+	return nil
+}
+
+// ErrComposeProjectHasContainers withholds teardown proof, including stopped
+// containers whose restart policy could bring them back after a disk is detached.
+var ErrComposeProjectHasContainers = errors.New("deployment compose project still has containers")
+
+// CheckComposeProjectAbsent queries Docker's inventory independently of engine
+// memory and current-release state, both of which may be absent after a restart
+// or a failed first apply. dockerCmd is the Docker CLI executable, independently
+// of a Compose command or wrapper. Inspection failures are never absence proof.
+func CheckComposeProjectAbsent(ctx context.Context, dockerCmd, projectName string) error {
+	if dockerCmd == "" {
+		dockerCmd = "docker"
+	}
+	containers, err := exec.CommandContext(ctx, dockerCmd, "ps", "-aq", "--filter", "label=com.docker.compose.project="+projectName).Output()
+	if err != nil {
+		return fmt.Errorf("inspect deployment compose project: %w", err)
+	}
+	if strings.TrimSpace(string(containers)) != "" {
+		return ErrComposeProjectHasContainers
+	}
 	return nil
 }
 
