@@ -198,12 +198,12 @@ describe('undelivered reply visibility', () => {
     expect(
       (await get<{ item: { withAgent: boolean } }>(path, s.ownerCookie)).body.item.withAgent
     ).toBe(true);
-    const initialCount = await get<{ needsYou: number; nextReplyCheckAt?: number }>(
+    const initialCount = await get<{ needsYou: number; nextReplyCheckInMs?: number }>(
       `/api/projects/${s.projectId}/inbox/count`,
       s.ownerCookie
     );
     expect(initialCount.body.needsYou).toBe(0);
-    expect(initialCount.body.nextReplyCheckAt).toBeGreaterThan(Date.now());
+    expect(initialCount.body.nextReplyCheckInMs).toBeGreaterThan(0);
     await testEnv.DATABASE.prepare(
       'INSERT INTO platform_settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value'
     )
@@ -238,7 +238,7 @@ describe('undelivered reply visibility', () => {
       s.ownerCookie
     );
     expect(count.body.needsYou).toBe(1);
-    expect(count.body).not.toHaveProperty('nextReplyCheckAt');
+    expect(count.body).not.toHaveProperty('nextReplyCheckInMs');
     const read = await callTool(s.token, 'inbox_read', { method: 'get', ref });
     expect(read.item).toMatchObject({ withAgent: false, pendingReplyIds: [id] });
     const refusalResponse = await SELF.fetch(`https://api.${testEnv.BASE_DOMAIN}/mcp`, {

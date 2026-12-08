@@ -263,6 +263,18 @@ export async function getInboxItem(
         includeContext: input.context === true,
       })
     : null;
+  await applyReplyAttribution(ctx, item);
+  const conversation = context?.conversation ?? null;
+  // Conversation is top-level only; context keeps its existing before/since contract.
+  return {
+    item,
+    context: input.context && context ? { before: context.before, since: context.since } : null,
+    task,
+    conversation,
+  };
+}
+
+async function applyReplyAttribution(ctx: OperationContext, item: InboxItem): Promise<void> {
   const replyLimits = await getInboxLimits(ctx);
   const latest = await ctx.env.DATABASE.prepare(
     `SELECT r.user_id, u.name, r.message_id, r.replied_at, r.permission_rejected, r.agent_acted_at, ${inboxPendingDeliverySql('r.project_id', 'r.item_ref')} AS delivery_state,
@@ -285,27 +297,16 @@ export async function getInboxItem(
       ).toISOString();
     if (item.kind === 'permission' && item.status === 'done')
       item.canReply = latest.permission_rejected === 1;
+    const deliveryState = v.safeParse(
+      InboxRowSchema.entries.reply_delivery_state,
+      latest.delivery_state
+    );
     item.latestReply = {
       userId: latest.user_id,
       name: typeof latest.name === 'string' ? latest.name : null,
       messageId: latest.message_id,
       repliedAt: new Date(latest.replied_at).toISOString(),
-      deliveryState:
-        latest.delivery_state === 'delivered'
-          ? 'delivered'
-          : latest.delivery_state === 'failed'
-            ? 'failed'
-            : latest.delivery_state === 'pending'
-              ? 'pending'
-              : null,
+      deliveryState: deliveryState.success ? (deliveryState.output ?? null) : null,
     };
   }
-  const conversation = context?.conversation ?? null;
-  // Conversation is top-level only; context keeps its existing before/since contract.
-  return {
-    item,
-    context: input.context && context ? { before: context.before, since: context.since } : null,
-    task,
-    conversation,
-  };
 }

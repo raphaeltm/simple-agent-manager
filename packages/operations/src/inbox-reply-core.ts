@@ -326,11 +326,15 @@ export async function inboxObservedReplyId(
     )
       .bind(projectId, ref, limits.listPageMax)
       .all<{ message_id: string; total: number }>();
-    if (pending.results.length > 0)
+    if (pending.results.length > 0) {
+      const total = pending.results[0]?.total ?? 0;
+      const remaining =
+        total > pending.results.length ? ` (${total} total; continue reading for the rest)` : '';
       throw new OperationError(
         'conflict',
-        `Pending replyMessageIds: ${pending.results.map((row) => row.message_id).join(', ')}${(pending.results[0]?.total ?? 0) > pending.results.length ? ` (${pending.results[0]?.total} total; continue reading for the rest)` : ''}. Read them with inbox_read get { ref } and follow conversation cursors, then pass the observed replyMessageId when responding.`
+        `Pending replyMessageIds: ${pending.results.map((row) => row.message_id).join(', ')}${remaining}. Read them with inbox_read get { ref } and follow conversation cursors, then pass the observed replyMessageId when responding.`
       );
+    }
     return 0;
   }
   const row = await ctx.env.DATABASE.prepare(

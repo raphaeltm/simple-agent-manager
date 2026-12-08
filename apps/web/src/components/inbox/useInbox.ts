@@ -22,19 +22,22 @@ export function useInboxCount(projectId: string | null) {
   const scope = useQueryScope();
   const queryClient = useQueryClient();
   const query = useQuery(inboxCountQueryOptions(scope, projectId));
-  const nextReplyCheckAt = query.data?.nextReplyCheckAt;
+  const nextReplyCheckInMs = query.data?.nextReplyCheckInMs;
   // One deadline-driven refresh, even when the pending item is hidden from the open list.
-  // Invalidating inbox queries cannot re-arm this timer: the server removes an elapsed deadline.
+  // The server supplies a duration so browser clock skew cannot fire early or postpone it.
+  // A fresh response re-arms even when its duration repeats; elapsed deadlines are omitted.
   useEffect(() => {
-    if (typeof nextReplyCheckAt !== 'number') return;
+    if (typeof nextReplyCheckInMs !== 'number' || !Number.isFinite(nextReplyCheckInMs)) return;
     const timer = setTimeout(
       () => {
         void queryClient.invalidateQueries({ queryKey: inboxQueryKeys.all(scope) });
       },
-      Math.max(0, nextReplyCheckAt - Date.now())
+      nextReplyCheckInMs > 0
+        ? nextReplyCheckInMs
+        : INBOX_WITH_AGENT_REFRESH_MS || DEFAULT_INBOX_WITH_AGENT_REFRESH_MS
     );
     return () => clearTimeout(timer);
-  }, [nextReplyCheckAt, queryClient, scope]);
+  }, [nextReplyCheckInMs, query.dataUpdatedAt, queryClient, scope]);
   return query;
 }
 

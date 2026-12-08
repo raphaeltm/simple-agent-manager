@@ -16,7 +16,7 @@ The real-entry regression reproduces the observed shape on the original code: fi
 ## Implementation and writer inventory
 
 - sendChat selects existing steering only for inbox text fitting the final enriched/header mailbox limit; attachment/oversize payloads retain the prompt lane. Both adapter lanes enforce inbox permission preflight.
-- Canonical mailbox remains authoritative. Additive D1 delivery_state projection has pending/delivered/failed states; no legacy delivery confirmation is invented. Shared list/count/detail/agent visibility predicate returns failed or overdue pending items. Runtime inbox.replyDeliveryWaitMinutes defaults to 2, configurable 0–30. Count supplies the next deadline, and the mounted badge invalidates inbox queries once at that deadline.
+- Canonical mailbox remains authoritative. Additive D1 delivery_state projection has pending/delivered/failed states; no legacy delivery confirmation is invented. Shared list/count/detail/agent visibility predicate returns failed or overdue pending items. Runtime inbox.replyDeliveryWaitMinutes defaults to 2, configurable 0–30. Count supplies the server-relative delay to the next deadline, and the mounted badge invalidates inbox queries once at that deadline.
 - Terminal writers projected after canonical commit: delivery runner success/failure/ambiguity; alarm TTL/max-attempt retirement; task cancellation (including uncertain retry quarantine); explicit mailbox cancellation; sender revocation/departure; expired-grant sweep; expired-grant replacement during grant creation. Projection failures leave pending rows visible after the bound. D1 updates are scoped by project/ref/message and only transition pending once.
 - withAgent is separate from pendingReplyIds/acknowledgement; refusal lists pending IDs with bounded disclosure and recovery instructions. Failure copy says delivery is not confirmed, since ambiguous transport does not prove non-delivery.
 
@@ -31,7 +31,7 @@ The real-entry regression reproduces the observed shape on the original code: fi
 - [x] Documentation and specialist reviews (follow-up writer tests pending final run)
 - [ ] Final lint/typecheck/test/build and full CI
 - [ ] Live staging two-reply exchange and cleanup
-- [ ] Ready PR, CI, CodeRabbit; honor runner Health Check hold
+- [ ] Ready PR (done), CI and staging pending; CodeRabbit skipped (bot user), honor runner Health Check hold
 - [x] Idea PR note (idea stays open)
 - [ ] Coordinator handoff; complete idea only after production
 
@@ -40,3 +40,9 @@ The real-entry regression reproduces the observed shape on the original code: fi
 Initial red/green real-entry tests: 2 fail on original queue lane; 2 pass after fix. Extended Workers capability/regression suite: 20 passed including expired-grant renewal. Permission/acceptance controls: 17 passed. Web model/deadline tests passed. Full typecheck 38/38 and build 19/19 succeeded; lint 23/23 succeeded with existing warnings. Full test rerun in progress (first attempt collided with concurrent www build; next exposed newly added grant-replacement red test during implementation).
 UI specialist PASS: mobile/desktop in dark/light, 4 screenshot cases passed, rubric 4/4/4/4/5. Screenshot evidence PR3064 comment 7511137216.
 PR https://github.com/raphaeltm/simple-agent-manager/pull/3064. Primary staging turn available at 08:46 UTC; deployment next. If staging's sole failure is runner Health Check, verify live then hold ready PR without merging. Production validation is normal-operation smoke only; explicitly record if no natural two-reply exchange occurs.
+
+## Review follow-up
+
+External Codex P2: browser clock skew could leave the original absolute-deadline timer unarmed after an early fetch. Count now supplies nextReplyCheckInMs; the timer re-arms on a successful response even if the duration repeats. Four rendered tests cover clock skew, repeated responses, deadline visibility, and bounded fallback, with discrimination. Security review PASS: permission preflight precedes steer, attribution remains server-derived, D1 projection cannot acknowledge or grant access.
+Full local API run: 1212 files passed,2 fixtures failed (37 cases) because one recreated table lacked0271 and one fault injector matched the old query. Corrected fixtures/optional count assertions; focused100 tests and Workers20 pass. Final full suite rerun pending. Sonar style findings addressed by extracting attribution/preparation and flattening conditional strings. Sequential D1 batch await retained deliberately to bound in-flight I/O under mass expiry/cancellation; parallelizing would remove backpressure.
+Primary staging lease acquired; initial run48022988257 cancelled while Cloudflare deployment job was still queued (no Worker upload) to include review corrections. Final-head deploy next. CodeRabbit requested08:48 via label/trusted workflow; skipped Bot user detected; trusted requests report startup_failure/no jobs. No retry loop or waiver.

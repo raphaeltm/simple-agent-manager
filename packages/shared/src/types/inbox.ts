@@ -201,8 +201,8 @@ export interface InboxListResponse {
 }
 
 export interface InboxCountResponse {
-  /** Earliest pending delivery visibility deadline; lets mounted inboxes refresh once at it. */
-  nextReplyCheckAt?: number;
+  /** Server-relative delay until pending delivery visibility changes; independent of browser clock. */
+  nextReplyCheckInMs?: number;
   /** Open items this viewer can act on (the badge). */
   needsYou: number;
   /** Of those, the ones an agent is stopped on. */

@@ -227,6 +227,16 @@ export function inboxItemsSql(
     });
   }
 
+  const withAgent = inboxWithAgentSql(
+    'base.project_id',
+    replyRefSql('base'),
+    input.pendingReplySince
+  );
+  let visibility = `NOT ${withAgent}`;
+  if (input.forCount) visibility = '1';
+  else if (input.filter === 'archived')
+    visibility = `(base.status IN ('archived', 'answered') OR ${withAgent})`;
+
   return {
     sql: `SELECT base.*, lr.user_id AS reply_user_id, u.name AS reply_name,
       lr.message_id AS reply_message_id, lr.replied_at AS replied_at,
@@ -243,13 +253,7 @@ export function inboxItemsSql(
           WHERE latest.project_id = base.project_id AND latest.item_ref = ${replyRefSql('base')}
           ORDER BY latest.id DESC LIMIT 1)
       LEFT JOIN users u ON u.id = lr.user_id
-      WHERE ${
-        input.forCount
-          ? '1'
-          : input.filter === 'archived'
-            ? `(base.status IN ('archived', 'answered') OR ${inboxWithAgentSql('base.project_id', replyRefSql('base'), input.pendingReplySince)})`
-            : `NOT ${inboxWithAgentSql('base.project_id', replyRefSql('base'), input.pendingReplySince)}`
-      }`,
+      WHERE ${visibility}`,
     params: parts.flatMap((part) => part.params),
   };
 }
@@ -357,12 +361,13 @@ export async function countInbox(
   input: { projectId?: string }
 ): Promise<InboxCountResponse> {
   const limits = await getInboxLimits(ctx);
+  const now = Date.now();
   const items = inboxItemsSql(ctx, {
     projectId: input.projectId,
     filter: 'needs_you',
-    now: Date.now(),
+    now,
     forCount: true,
-    pendingReplySince: Date.now() - limits.replyDeliveryWaitMinutes * 60_000,
+    pendingReplySince: now - limits.replyDeliveryWaitMinutes * 60_000,
   });
   const row = await ctx.env.DATABASE.prepare(
     `WITH items AS (${items.sql})
@@ -377,7 +382,9 @@ export async function countInbox(
     needsYou: Number(row?.needs_you ?? 0),
     blocking: Number(row?.blocking ?? 0),
     ...(typeof row?.pending_reply_at === 'number'
-      ? { nextReplyCheckAt: row.pending_reply_at + limits.replyDeliveryWaitMinutes * 60_000 }
+      ? {
+          nextReplyCheckInMs: row.pending_reply_at + limits.replyDeliveryWaitMinutes * 60_000 - now,
+        }
       : {}),
   };
 }

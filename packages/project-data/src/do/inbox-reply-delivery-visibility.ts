@@ -7,6 +7,35 @@ import type { Env } from './types';
 
 const log = createModuleLogger('project_data.inbox_reply_visibility');
 
+function prepareInboxReplyVisibility(
+  sql: SqlStorage,
+  env: Env,
+  projectId: string,
+  deliveryId: string
+): D1PreparedStatement | null {
+  try {
+    // getMessage isolates malformed rows itself; isolate read/preparation failures too so
+    // a single delivery cannot discard the valid projections before and after it.
+    const message = getMessage(sql, deliveryId);
+    if (message?.sourceKind !== 'inbox_reply' || typeof message.metadata?.inboxRef !== 'string')
+      return null;
+    const delivered = ['delivered', 'acked'].includes(message.deliveryState);
+    if (!delivered && !['failed', 'expired', 'ambiguous'].includes(message.deliveryState))
+      return null;
+    return env.DATABASE.prepare(
+      `UPDATE inbox_replies SET delivery_state = ?
+        WHERE project_id = ? AND item_ref = ? AND message_id = ? AND delivery_state = 'pending'`
+    ).bind(delivered ? 'delivered' : 'failed', projectId, message.metadata.inboxRef, deliveryId);
+  } catch (error) {
+    log.warn('inbox.reply_delivery_projection_row_skipped', {
+      projectId,
+      deliveryId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+}
+
 /** Call after the canonical mutation commits, never from inside its transaction. */
 export async function syncInboxReplyDeliveryVisibility(
   sql: SqlStorage,
@@ -19,31 +48,13 @@ export async function syncInboxReplyDeliveryVisibility(
     // Snapshot synchronously: later awaits cannot change which canonical verdict we project.
     const statements: D1PreparedStatement[] = [];
     for (const id of new Set(deliveryIds)) {
-      try {
-        // getMessage isolates malformed rows itself; isolate read/preparation failures too so
-        // a single delivery cannot discard the valid projections before and after it.
-        const message = getMessage(sql, id);
-        if (message?.sourceKind !== 'inbox_reply' || typeof message.metadata?.inboxRef !== 'string')
-          continue;
-        const delivered = ['delivered', 'acked'].includes(message.deliveryState);
-        if (!delivered && !['failed', 'expired', 'ambiguous'].includes(message.deliveryState))
-          continue;
-        statements.push(
-          env.DATABASE.prepare(
-            `UPDATE inbox_replies SET delivery_state = ?
-        WHERE project_id = ? AND item_ref = ? AND message_id = ? AND delivery_state = 'pending'`
-          ).bind(delivered ? 'delivered' : 'failed', projectId, message.metadata.inboxRef, id)
-        );
-      } catch (error) {
-        log.warn('inbox.reply_delivery_projection_row_skipped', {
-          projectId,
-          deliveryId: id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
+      const statement = prepareInboxReplyVisibility(sql, env, projectId, id);
+      if (statement) statements.push(statement);
     }
     const batchSize = resolveDurableExecutionConfig(env).maxCandidatesPerAlarm;
     for (let offset = 0; offset < statements.length; offset += batchSize) {
+      // Deliberately await each bounded batch: one D1 request in flight applies backpressure
+      // during mass expiry/cancellation instead of issuing a burst proportional to queue size.
       await env.DATABASE.batch(statements.slice(offset, offset + batchSize));
     }
   } catch (error) {
