@@ -43,13 +43,13 @@ was not reachable from the workspace page. The project chat's own resume
 
 ## Acceptance Criteria
 
-- [ ] Resuming a deliberately stopped Instant agent session returns it to `running` without a
+- [x] Resuming a deliberately stopped Instant agent session returns it to `running` without a
       degraded-recovery error, and the next prompt is delivered.
-- [ ] Crash recovery of a dead container still restores from its checkpoint (control).
+- [x] Crash recovery of a dead container still restores from its checkpoint (control).
 - [x] A worker test drives the real stop route, then the real resume route, on a live Instant
       runtime fixture, and asserts the agent session is `running` and a queued prompt is
       delivered.
-- [ ] Staging: stop an Instant chat's agent from the workspace page, send a follow-up, and get a
+- [x] Staging: stop an Instant chat's agent from the workspace page, send a follow-up, and get a
       reply.
 
 ## Backend continuation research (2026-12-08)
@@ -124,7 +124,7 @@ Local evidence as of the backend continuation:
       the exact manager, ACP identity and host map remain unchanged, with zero restores.
 - [x] Preserve an unfenced success control with no initial prompt.
 - [x] Validate real D1 startup ownership, all-three-write CAS and attempt cleanup controls.
-- [ ] Complete current-head CI and leased live Instant and fresh VM validation.
+- [x] Complete current-head code/test CI and leased live Instant and fresh VM validation.
 - [ ] Resolve binding review proof, validate completion and archive after live success.
 - [ ] Merge normally, observe automatic production deployment and basic health, and
       confirm cleanup of owned fixtures and staging lease.
@@ -220,3 +220,64 @@ running mirror, retained draft, visible error and no prompt POST. Both refusal
 screenshots were inspected: no overflow, clipping or readability issues. Rubric
 (hierarchy/interaction/mobile/accessibility/consistency): 4/5/4/4/5. Web typecheck
 and touched-file lint pass. Final live staging validation remains pending.
+
+## Final candidate live Instant evidence (2026-12-08 18:55 UTC)
+
+Normal deployment48127514414 on bcdc9b43ad389fc4ac1534e90f970fb9820ab65c passed
+actual deploy, all container rollouts, health and smoke12/12 (one legitimate skip).
+All code/test CI checks pass; Sonar has zero new/accepted issues and Codex reports
+zero findings. The engineering hold is retained until fresh VM access, cleanup and
+completion validation finish.
+
+The real workspace UI Stop returned200 targeting canonical agent session
+01M9BFQF6GGEYY4NP9H33R6KBZ. Follow-up resumed it with200, posted one prompt with202,
+and produced exactly one RESUMED-b451a8cdc621 marker. The transcript contains one
+follow-up user row and one initial marker; the runtime returned to idle. The agent
+read the preserved untracked file and remembered its earlier INITIAL response.
+Workspace01M9BFQ2BHH3DZHQHZBX4D09GT and virtual node01M9BFQ25SHFY5HPJSCF748266
+remained unchanged. Authenticated runtime events record LoadSession of native ACP
+01a256fc-593a-7d60-a802-dd3f292cc986 and load_session_ok with that exact identity,
+followed by agent.ready and agent_session.resumed. There was one original initial
+prompt event and no replacement initial prompt on either resume.
+
+An initial browser harness closed before observing prompt acceptance; it was corrected
+to await the actual prompt HTTP response and final rendered assistant marker. The
+pre-retry transcript had no accepted follow-up row; the bounded repeat used the same
+owned fixture. This did not require a product change or new runtime.
+
+Desktop and mobile screenshots were inspected, with no overflow or clipping issues:
+[desktop](https://raw.githubusercontent.com/raphaeltm/simple-agent-manager/sam/evidence-workspace-linked-chat-stop/screenshots/live-3065-instant-resumed-desktop.png),
+[mobile](https://raw.githubusercontent.com/raphaeltm/simple-agent-manager/sam/evidence-workspace-linked-chat-stop/screenshots/live-3065-instant-resumed-mobile.png).
+Cleanup returned deletionStatus=confirmed; workspace and virtual node reads both
+return404, and the chat is stopped. Fresh VM verification remains pending.
+
+Fresh VM verification completed19:01UTC: own Hetznercx23 node01M9BG6VTVDJAYFFZ3TAXPNK5C
+(2vCPU,4GB; created18:56:12) reported a real heartbeat19:00:51. Authenticated
+system-info returned200 with exact bcdc9b43ad389fc4ac1534e90f970fb9820ab65c agent
+build and Go1.26.11. The real browser node page returned200, zero page errors, and
+its authenticated control-plane→Go WebSocket opened and received a frame. No VM
+workspace or agent task was created. DELETE returned200 after canonical strict
+runtime termination proof, followed by node404. Normal staging release48137256805
+succeeded; the next primary queue owner was notified and the cleanup backstop cancelled.
+
+Checkpoint controls verified by final completion review: integration/instant-idle-sleep-wake.test.ts
+physically stops the fake container, drives onStop(exitCode1), and executes the real
+workspace resume through the container DO/snapshot lifecycle/SQLite; it asserts a
+new start and awake state. Real Miniflare persistence controls and exact cold-wake
+workspace/create + agent/restore protocol controls cover restored credentials and
+final running state; missing checkpoints still degrade. All corresponding full CI
+checks pass. No additional live crash lifecycle was needed.
+
+Release proof:48137256805 queue/leaseSUCCESS, deploymentSKIPPED as expected for release.
+No own fixture compute remains. Current-main e92 production48132363099 also passed
+actual deployment and its successful-production record before merge preparation.
+
+Final completion review passed all six checks after live verification, cleanup and
+lease release. All three binding review threads are resolved. The temporary agent
+engineering hold was removed after these checks completed. Merge, automatic
+production deployment, production health verification and task archival remain pending.
+
+The PR Evidence rerun still observes the original event's blocking label because
+the checker intentionally unions event and current labels. This evidence-only
+commit starts a fresh normal CI event after the hold was removed. It changes no
+implementation or deployment artifact; the tested implementation remains bcdc9b43a.
