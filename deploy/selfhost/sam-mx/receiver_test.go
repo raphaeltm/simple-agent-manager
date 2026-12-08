@@ -120,6 +120,7 @@ type harness struct {
 	stop     chan struct{}
 	stopOnce sync.Once
 	served   chan error
+	done     chan struct{}
 }
 
 func (h *harness) shutdown() { h.stopOnce.Do(func() { close(h.stop) }) }
@@ -171,11 +172,16 @@ func newHarness(t *testing.T, mutate func(map[string]string)) *harness {
 		t.Fatal(err)
 	}
 	h := &harness{t: t, addr: ln.Addr().String(), dns: dns, gateway: gw, cfg: cfg, key: priv, server: server,
-		stop: make(chan struct{}), served: make(chan error, 1)}
-	go func() { h.served <- serveUntil(server, newLimitedListener(ln, cfg), h.stop, cfg.ShutdownGrace) }()
+		stop: make(chan struct{}), served: make(chan error, 1), done: make(chan struct{})}
+	go func() {
+		defer close(h.done)
+		h.served <- serveUntil(server, newLimitedListener(ln, cfg), h.stop, cfg.ShutdownGrace)
+	}()
 	t.Cleanup(func() {
+		// serveUntil owns server shutdown. Racing Close against its Shutdown can
+		// double-close go-smtp's done channel. Join it before closing the gateway.
 		h.shutdown()
-		_ = server.Close()
+		<-h.done
 	})
 	return h
 }
