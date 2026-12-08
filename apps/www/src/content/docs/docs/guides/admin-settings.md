@@ -1333,3 +1333,20 @@ per Worker isolate. Small uploads and previews run together; a transfer that doe
 receives `429` (or an MCP retry error); retry after the active transfer finishes. HTTP reads hold their reservation through response
 consumption/cancellation and use the existing download timeout for their egress deadline. See [Browser Library upload limits](/docs/reference/configuration/#browser-library-upload-limits)
 for defaults and throughput.
+
+### Task submission during a database interruption
+
+If project authorization hits a temporary database error, SAM retries that read before
+creating task work. If it cannot recover, submission returns `503` with `Retry-After`;
+wait that many seconds before trying again. Permission denials and other database
+errors fail immediately.
+
+Under **Operations**, `operations.taskSubmitAuthorizationAttempts` sets the total
+attempts per authorization check (default 3, allowed 1–10; 1 disables retries).
+`operations.taskSubmitAuthorizationRetryWindowMs` bounds the retries (default 1,000 ms,
+allowed 1–5,000 ms). These controls apply to both authorization checks on a web submit
+and the shared check used by connector callers. SAM reads these settings only after
+a transient failure; an unavailable settings store also produces a retryable response.
+The settings lookup has a separate 5-second deadline. Across both web checks the
+maximum extra wait is 12 seconds with defaults or 20 seconds at the largest override.
+Task insertion, session creation, and runner start are never replayed by this retry.

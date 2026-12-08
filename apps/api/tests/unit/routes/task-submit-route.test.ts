@@ -13,9 +13,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
+import { handleAppError } from '../../../src/middleware/app-error-handler';
 import { AppError } from '../../../src/middleware/error';
+import { invalidateAdminSettings } from '../../../src/services/admin-settings';
 import { ensurePoolsWithStarterMachines } from '../../helpers/capacity-pool-picks';
-import { createAllSchemaTables, createSqliteD1WithBindLimit } from '../../helpers/sqlite-d1';
+import {
+  applySqliteMigration,
+  createAllSchemaTables,
+  createSqliteD1WithBindLimit,
+} from '../../helpers/sqlite-d1';
 import { seedCloudCredential, seedProjectWithMember, seedUser } from './capacity-pool-test-seeds';
 
 const authState = vi.hoisted(() => ({ userId: 'user-1' }));
@@ -110,11 +116,7 @@ const ENCRYPTION_KEY = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
 
 function createApp() {
   const app = new Hono<{ Bindings: Env }>();
-  app.onError((err, c) =>
-    err instanceof AppError
-      ? c.json(err.toJSON(), err.statusCode as never)
-      : c.json({ error: 'INTERNAL_ERROR', message: err.message }, 500)
-  );
+  app.onError(handleAppError);
   app.route('/api/projects/:projectId/tasks', submitRoutes);
   return app;
 }
@@ -122,6 +124,10 @@ function createApp() {
 async function createEnv() {
   const sqlite = new Database(':memory:');
   createAllSchemaTables(sqlite, schema);
+  applySqliteMigration(
+    sqlite,
+    new URL('../../../src/db/migrations/0189_cli_operation_receipts.sql', import.meta.url)
+  );
   seedUser(sqlite, 'user-1');
   seedProjectWithMember(sqlite, { projectId: 'project-1', userId: 'user-1', role: 'owner' });
   seedProjectWithMember(sqlite, { projectId: 'project-2', userId: 'user-1', role: 'owner' });
@@ -200,10 +206,19 @@ const executionCtx = {
   passThroughOnException: vi.fn(),
 } as unknown as ExecutionContext;
 
-function submit(app: Hono<{ Bindings: Env }>, env: Env, body: Record<string, unknown>) {
+function submit(
+  app: Hono<{ Bindings: Env }>,
+  env: Env,
+  body: Record<string, unknown>,
+  headers: Record<string, string> = {}
+) {
   return app.request(
     '/api/projects/project-1/tasks/submit',
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    },
     env,
     executionCtx
   );
@@ -240,6 +255,353 @@ describe('POST /tasks/submit with sourceIdeaId', () => {
     mocks.truncateTitle.mockReturnValue('Work on the idea');
     mocks.generateTaskTitle.mockResolvedValue('Work on the idea');
     mocks.enrichMessageWithMentions.mockResolvedValue({ enrichedMessage: 'Match the window.' });
+  });
+
+  describe('transient D1 authorization recovery', () => {
+    function injectFault(env: Env, fail: (sql: string) => boolean, error: Error) {
+      const prepare = env.DATABASE.prepare.bind(env.DATABASE);
+      let failures = 0;
+      vi.spyOn(env.DATABASE, 'prepare').mockImplementation((sql) => {
+        const statement = prepare(sql);
+        const bind = statement.bind.bind(statement);
+        vi.spyOn(statement, 'bind').mockImplementation((...params) => {
+          const bound = bind(...params);
+          const raw = bound.raw.bind(bound);
+          const run = bound.run.bind(bound);
+          const check = () => {
+            if (fail(sql)) {
+              failures++;
+              throw error;
+            }
+          };
+          // Fail at D1 execution, so Drizzle creates the real Failed query cause chain.
+          vi.spyOn(bound, 'raw').mockImplementation(async (...args) => {
+            check();
+            return raw(...args);
+          });
+          vi.spyOn(bound, 'run').mockImplementation(async (...args) => {
+            check();
+            return run(...args);
+          });
+          return bound;
+        });
+        return statement;
+      });
+      return () => failures;
+    }
+
+    const transient = () => new Error('D1_ERROR: Network connection lost.');
+    const projectRead = (sql: string) => /^select /i.test(sql) && sql.includes('from "projects"');
+
+    it.each([1, 2])(
+      'recovers the %ith authorization read and inserts exactly one task',
+      async (read) => {
+        const { sqlite, env } = await createEnv();
+        try {
+          let reads = 0;
+          const failures = injectFault(
+            env,
+            (sql) => projectRead(sql) && ++reads === read,
+            transient()
+          );
+          const before = linkRows(sqlite);
+          const response = await submit(createApp(), env, {
+            message: 'Recover a read.',
+            taskMode: 'task',
+          });
+          expect(response.status).toBe(202);
+          expect(failures()).toBe(1);
+          expect(linkRows(sqlite)).toBe(before + 1);
+          expect(mocks.createSession).toHaveBeenCalledTimes(1);
+          expect(mocks.startTaskRunnerDO).toHaveBeenCalledTimes(1);
+        } finally {
+          sqlite.close();
+        }
+      }
+    );
+
+    it('does not retry a non-transient D1 failure', async () => {
+      const { sqlite, env } = await createEnv();
+      try {
+        const failures = injectFault(
+          env,
+          projectRead,
+          new Error('D1_ERROR: no such table: projects')
+        );
+        const before = linkRows(sqlite);
+        const response = await submit(createApp(), env, { message: 'Fail immediately.' });
+        expect(response.status).toBe(500);
+        expect(failures()).toBe(1);
+        expect(linkRows(sqlite)).toBe(before);
+      } finally {
+        sqlite.close();
+      }
+    });
+
+    it('returns a retryable 503 when authorization retries are exhausted', async () => {
+      const { sqlite, env } = await createEnv();
+      try {
+        const failures = injectFault(env, projectRead, transient());
+        const before = linkRows(sqlite);
+        const response = await submit(createApp(), env, { message: 'Retry later.' });
+        expect(response.status).toBe(503);
+        expect(response.headers.get('Retry-After')).toBe('1');
+        expect(await response.json()).toMatchObject({
+          error: 'TASK_SUBMIT_AUTHORIZATION_UNAVAILABLE',
+        });
+        expect(failures()).toBe(3);
+        expect(linkRows(sqlite)).toBe(before);
+        expect(mocks.createSession).not.toHaveBeenCalled();
+      } finally {
+        sqlite.close();
+      }
+    });
+
+    function setLimit(sqlite: Database.Database, env: Env, name: string, value: number) {
+      sqlite
+        .prepare(
+          'INSERT OR REPLACE INTO platform_settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)'
+        )
+        .run(name, String(value), NOW, 'user-1');
+      invalidateAdminSettings(env);
+    }
+
+    it.each([1, 10])('honors the configured %i-attempt outer budget', async (attempts) => {
+      const { sqlite, env } = await createEnv();
+      try {
+        setLimit(sqlite, env, 'operations.taskSubmitAuthorizationAttempts', attempts);
+        let reads = 0;
+        const failures = injectFault(
+          env,
+          (sql) => projectRead(sql) && ++reads < attempts,
+          transient()
+        );
+        // Force one failure for the disabled-retry control; otherwise succeed on attempt ten.
+        if (attempts === 1) {
+          vi.restoreAllMocks();
+          injectFault(env, projectRead, transient());
+        }
+        const before = linkRows(sqlite);
+        const response = await submit(createApp(), env, {
+          message: 'Respect the budget.',
+          taskMode: 'task',
+        });
+        expect(response.status).toBe(attempts === 1 ? 503 : 202);
+        expect(linkRows(sqlite)).toBe(before + (attempts === 1 ? 0 : 1));
+        if (attempts === 10) expect(failures()).toBe(9);
+      } finally {
+        sqlite.close();
+      }
+    });
+
+    it('recovers concurrent submits without duplicating tasks', async () => {
+      const { sqlite, env } = await createEnv();
+      try {
+        let reads = 0;
+        const failures = injectFault(env, (sql) => projectRead(sql) && ++reads <= 3, transient());
+        const before = linkRows(sqlite);
+        const responses = await Promise.all(
+          Array.from({ length: 4 }, (_, n) =>
+            submit(createApp(), env, {
+              message: `Concurrent submit ${n}`,
+              taskMode: 'task',
+            })
+          )
+        );
+        expect(responses.map((response) => response.status)).toEqual([202, 202, 202, 202]);
+        expect(failures()).toBe(3);
+        expect(linkRows(sqlite)).toBe(before + 4);
+        expect(mocks.startTaskRunnerDO).toHaveBeenCalledTimes(4);
+      } finally {
+        sqlite.close();
+      }
+    });
+
+    it('preserves a non-transient error reached on a retry', async () => {
+      const { sqlite, env } = await createEnv();
+      try {
+        let reads = 0;
+        const prepare = env.DATABASE.prepare.bind(env.DATABASE);
+        vi.spyOn(env.DATABASE, 'prepare').mockImplementation((sql) => {
+          if (projectRead(sql)) {
+            reads++;
+            throw reads === 1 ? transient() : new Error('D1_ERROR: no such table: projects');
+          }
+          return prepare(sql);
+        });
+        const response = await submit(createApp(), env, { message: 'Do not hide schema errors.' });
+        expect(response.status).toBe(500);
+        expect(reads).toBe(2);
+        expect(mocks.createSession).not.toHaveBeenCalled();
+      } finally {
+        sqlite.close();
+      }
+    });
+
+    it('bounds a slow retry and prevents late success from creating a task', async () => {
+      const { sqlite, env } = await createEnv();
+      try {
+        setLimit(sqlite, env, 'operations.taskSubmitAuthorizationRetryWindowMs', 10);
+        let release!: () => void;
+        const delayed = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const prepare = env.DATABASE.prepare.bind(env.DATABASE);
+        let reads = 0;
+        vi.spyOn(env.DATABASE, 'prepare').mockImplementation((sql) => {
+          const statement = prepare(sql);
+          if (!projectRead(sql)) return statement;
+          if (++reads === 1) throw transient();
+          const bind = statement.bind.bind(statement);
+          vi.spyOn(statement, 'bind').mockImplementation((...params) => {
+            const bound = bind(...params);
+            const raw = bound.raw.bind(bound);
+            vi.spyOn(bound, 'raw').mockImplementation(async (...args) => {
+              await delayed;
+              return raw(...args);
+            });
+            return bound;
+          });
+          return statement;
+        });
+        const before = linkRows(sqlite);
+        const startedAt = performance.now();
+        const response = await submit(createApp(), env, { message: 'A slow read must end.' });
+        expect(response.status).toBe(503);
+        expect(performance.now() - startedAt).toBeLessThan(1_000);
+        release();
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        expect(reads).toBe(2);
+        expect(linkRows(sqlite)).toBe(before);
+        expect(mocks.createSession).not.toHaveBeenCalled();
+      } finally {
+        sqlite.close();
+      }
+    });
+
+    it('releases a keyed receipt after shared authorization exhaustion and accepts the same key once', async () => {
+      const { sqlite, env } = await createEnv();
+      try {
+        let reads = 0;
+        const failures = injectFault(
+          env,
+          (sql) => projectRead(sql) && ++reads >= 2 && reads <= 4,
+          transient()
+        );
+        const before = linkRows(sqlite);
+        const body = { message: 'A keyed authorization retry.', taskMode: 'task' };
+        const headers = { 'Idempotency-Key': 'authorization-retry' };
+        const app = createApp();
+        const rejected = await submit(app, env, body, headers);
+        expect(rejected.status).toBe(503);
+        expect(rejected.headers.get('Retry-After')).toBe('1');
+        expect(await rejected.json()).toMatchObject({ rejectedBeforeEffects: true });
+        expect(failures()).toBe(3);
+        expect(linkRows(sqlite)).toBe(before);
+        expect(
+          sqlite.prepare('SELECT COUNT(*) AS count FROM cli_operation_receipts').get()
+        ).toEqual({ count: 0 });
+        const accepted = await submit(app, env, body, headers);
+        expect(accepted.status).toBe(202);
+        const replayed = await submit(app, env, body, headers);
+        expect(replayed.status).toBe(202);
+        expect(replayed.headers.get('SAM-Receipt-Replayed')).toBe('true');
+        expect(linkRows(sqlite)).toBe(before + 1);
+        expect(mocks.startTaskRunnerDO).toHaveBeenCalledTimes(1);
+      } finally {
+        sqlite.close();
+      }
+    });
+
+    it.each(['viewer', 'missing'])('never retries %s membership rejection', async (membership) => {
+      const { sqlite, env } = await createEnv();
+      try {
+        if (membership === 'missing')
+          sqlite.prepare("DELETE FROM project_members WHERE project_id='project-1'").run();
+        else
+          sqlite
+            .prepare("UPDATE project_members SET role='viewer' WHERE project_id='project-1'")
+            .run();
+        let reads = 0;
+        injectFault(
+          env,
+          (sql) => {
+            if (projectRead(sql)) reads++;
+            return false;
+          },
+          transient()
+        );
+        const response = await submit(createApp(), env, {
+          message: 'Keep authorization enforced.',
+        });
+        expect(response.status).toBe(membership === 'viewer' ? 403 : 404);
+        expect(reads).toBe(1);
+        expect(mocks.createSession).not.toHaveBeenCalled();
+      } finally {
+        sqlite.close();
+      }
+    });
+
+    it('returns 503 without task work when recovery settings are unavailable', async () => {
+      const { sqlite, env } = await createEnv();
+      try {
+        invalidateAdminSettings(env);
+        const prepare = env.DATABASE.prepare.bind(env.DATABASE);
+        let reads = 0;
+        vi.spyOn(env.DATABASE, 'prepare').mockImplementation((sql) => {
+          if (projectRead(sql)) {
+            reads++;
+            throw transient();
+          }
+          if (sql.includes('FROM platform_settings')) throw transient();
+          return prepare(sql);
+        });
+        const before = linkRows(sqlite);
+        const response = await submit(createApp(), env, { message: 'Settings are also down.' });
+        expect(response.status).toBe(503);
+        expect(response.headers.get('Retry-After')).toBe('1');
+        expect(reads).toBe(1);
+        expect(linkRows(sqlite)).toBe(before);
+      } finally {
+        sqlite.close();
+      }
+    });
+
+    it('never retries the task insert', async () => {
+      const { sqlite, env } = await createEnv();
+      try {
+        const failures = injectFault(env, (sql) => /^insert into "tasks"/i.test(sql), transient());
+        const before = linkRows(sqlite);
+        const response = await submit(createApp(), env, {
+          message: 'Do not replay writes.',
+          taskMode: 'task',
+        });
+        expect(response.status).toBe(500);
+        expect(failures()).toBe(1);
+        expect(linkRows(sqlite)).toBe(before);
+        expect(mocks.createSession).not.toHaveBeenCalled();
+      } finally {
+        sqlite.close();
+      }
+    });
+
+    it('never repeats submission after a transient failure following insertion', async () => {
+      const { sqlite, env } = await createEnv();
+      try {
+        const before = linkRows(sqlite);
+        mocks.createSession.mockRejectedValueOnce(transient());
+        const response = await submit(createApp(), env, {
+          message: 'An insert already happened.',
+          taskMode: 'task',
+        });
+        expect(response.status).toBe(500);
+        expect(linkRows(sqlite)).toBe(before + 1);
+        expect(mocks.createSession).toHaveBeenCalledTimes(1);
+        expect(mocks.startTaskRunnerDO).not.toHaveBeenCalled();
+      } finally {
+        sqlite.close();
+      }
+    });
   });
 
   it.each(['creating', 'running'])(

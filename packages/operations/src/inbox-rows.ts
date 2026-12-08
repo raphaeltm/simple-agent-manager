@@ -51,6 +51,10 @@ export const InboxRowSchema = v.object({
   reply_user_id: v.optional(nullableText, null),
   reply_name: v.optional(nullableText, null),
   reply_message_id: v.optional(nullableText, null),
+  reply_delivery_state: v.optional(
+    v.nullable(v.picklist(['pending', 'delivered', 'failed'])),
+    null
+  ),
   replied_at: v.optional(v.nullable(int), null),
   agent_acted_at: v.optional(v.nullable(int), null),
   permission_rejected: v.optional(v.union([v.literal(0), v.literal(1)]), 0),
@@ -271,6 +275,7 @@ export function inboxItemFromRow(row: InboxRow, now: number): InboxItem {
             name: row.reply_name,
             messageId: row.reply_message_id,
             repliedAt: new Date(row.replied_at).toISOString(),
+            deliveryState: row.reply_delivery_state,
           }
         : null,
     untrustedContent: true,

@@ -6321,6 +6321,9 @@ export const inboxReplies = sqliteTable(
     repliedAt: integer('replied_at').notNull(),
     agentActedAt: integer('agent_acted_at'),
     permissionRejected: integer('permission_rejected').notNull().default(0),
+    deliveryState: text('delivery_state', { enum: ['pending', 'delivered', 'failed'] })
+      .notNull()
+      .default('pending'),
   },
   (table) => ({
     messageIdx: uniqueIndex('idx_inbox_replies_message').on(
