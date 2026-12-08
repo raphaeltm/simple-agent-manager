@@ -23,7 +23,7 @@ Pause fails after a failed first apply when the node agent has no in-memory engi
 - [x] Propagate provider server identity from strict deletion result.
 - [x] Relevant lint/typecheck/test/build and regression discrimination.
 - [x] Local specialists and implementation completion review; addressed mount recovery, late-fetch race, and Caddy retry findings. Release completion remains pending.
-- [ ] Staging deploy green (or coordinator-relayed explicit waiver); reproduce failed apply → Pause and node Delete → Start, at most one VM; clean all resources and verify absence.
+- [x] Staging deploy green; reproduced failed apply → Pause and node Delete → Start with a real volume, at most one VM; cleaned all resources and verified strict termination and D1 absence.
 - [x] PR note on idea 01M822HR6XW0QG3QX5SSYR05V8; complete idea only after production deploy.
 - [ ] Merge gates/CodeRabbit; production deploy and read-only version ancestry check plus D1 orphan attachment query; report to coordinator.
 
@@ -61,7 +61,7 @@ Idea **01M8RNDBHW7AKBSZ38SCHTBKD8** tracks the already-delivered legacy payload 
 
 The automatic managed-VM deletion fallback was removed after coordinator review under Simplest Viable Solution. Its exact-credential absence checks and scheduled retries widened this task and introduced a post-delete retry-authority gap (comment4753271219); removing that path eliminates the introduced gap. Node provider deletion, strict teardown and cleanup services now match main byte-for-byte; the core deletion-result providerInstanceId propagation remains. Blanket rejection of healthy legacy agents would regress an existing successful protocol path, so it was not added. The wider legacy race is documented rather than claimed fixed. Future work must preserve credential identity and shared-node safety.
 
-## Release state
+## Historical release state (2026-12-01)
 
 PR https://github.com/raphaeltm/simple-agent-manager/pull/3037 at e2b4505ccdfeed249800b17d10f72459edab830e. CI/reviews/quality pass; CodeRabbit skipped. Final staging46636660327 deployed API/Web/exact agent but failed known GitHub-runner Health Check. No coordinator-relayed human waiver; merge held. Production deploy/version/query and idea completion remain pending.
 
@@ -78,3 +78,26 @@ PR3038 recovered the exact lost provider ID through supported SAM cleanup; node 
 ## Release audit correction
 
 Shepherd audit e0f11d64 (2026-12-01) correctly separates the runner-health waiver from original feature acceptance. Live volume release and Start-after-delete remain unverified/merge-blocking. Agent coordinator acceptance of bounded nonvolume GCP evidence is not a human waiver. Keep this criterion open even if the runner waiver is granted; use a supported effective volume provider in bounded leased staging verification after release prerequisites, without changing shared defaults. All prior test resources are gone. Real SQLite route coverage remains valid but does not substitute for the live criterion.
+
+
+## Release verification resumed 2026-12-08
+
+Current code candidate `8d39e873359c1352b0b9220b3d0dc6fce7dcf11d` merges current main, including #3014 Health Check and #3063 lint fixes. Actual staging2 deployment [48051636901](https://github.com/raphaeltm/simple-agent-manager/actions/runs/48051636901) succeeded, including Health Check and 12 smoke tests. No waiver is used. Refreshed local lint23/typecheck38/build19, focused Go race tests, Go/API reviews, and implementation completion review pass. Current-head Codex review has no findings; all ten prior review threads remain resolved. Full CI is still completing.
+
+The supported live volume path is an isolated artifacts project owned by the existing bootstrap admin with no user/project cloud credential or pool override, inheriting the installation Hetzner credential/pool. No shared settings or credentials were changed. Project `01M9ARH6DM120ERDF6JVZQ7JS6`, environment `01M9ARHSP8B1ZPHEA4YBN227SQ`, volume `pgdata` / Hetzner `107797642` (10 GB, hel1). One CX23/hel1 placement failed with412 before VM allocation; an explicit service reservation selected CX33/hel1. At most one VM exists at a time.
+
+- Fresh node `01M9ARNVNQF0NH5JS0AMQPGH0M` / server `179556055` reported exact candidate version and healthy HTTPS. First heartbeat12:08:04 followed about three minutes of provisioning. Its first actual apply failed12:09:19 on the deliberately missing nginx digest, with no previous release to revert. Playwright Pause initially returned409 while an automatic retry held the lifecycle mutex; D1 still showed the volume attached and node running. UI retry completed200/stopped12:10:47, detached one volume without warnings, and deleted the node. D1 confirmed volume available/attached-server NULL and strict VM termination12:10:46.757 before replacement creation. The reviewed screenshot showed saved data stored, not attached; zero page errors.
+- Valid nginx release3 was submitted while paused. Real UI Start200 created node `01M9AS3W9C9FK0632835F1Y4X9` / server `179556986`12:12:37.548, and the same disk attached12:12:44.642. Fresh exact-version agent heartbeat arrived12:16:54; UI showed Live v3 and HTTPS returned200 with the nginx welcome page.
+- Real `DELETE /api/nodes/01M9AS3W9C9FK0632835F1Y4X9` returned200. D1 confirmed `pgdata` available/attached-server NULL12:18:14.445, environment stopped/node NULL, and strict VM termination12:18:13.285. This verifies the actual live deletion adapter releases the volume.
+- Real UI Start immediately after deletion returned200 with node `01M9ASF90C43QB2H7XD6AG96AH`, without an already-attached error. The same provider volume attached to new server `179557842`12:19:00.731. Fresh exact-version agent heartbeat arrived12:21:05.099 and HTTPS served the nginx welcome page with20012:22. The UI showed saved data in use and no page errors; its summary still awaited the next heartbeat, so the direct app response is the runtime proof.
+
+Production deployed-version ancestry, read-only D1 orphan query, original idea completion, and coordinator report remain post-shipping requirements. No production rows will be modified.
+
+
+### Final live cleanup 2026-12-08 12:23 UTC
+
+The third node DELETE returned200; strict provider runtime termination is12:23:05.628. Environment DELETE returned200 with `volumesDeleted:1` and no warnings, deleting provider volume107797642 through the supported volume adapter. The isolated artifacts project DELETE returned200. Read-only D1 at12:23:35 confirmed all three node tombstones are deleted with provider-instance NULL and their distinct strict termination records; test environment, volume and project counts are each0. Owner GET `/api/nodes` is empty. The failed initial placement created no VM/node row. Every created resource is cleaned up; no shared setting or credential was changed. The previous Dec1 resources also remain cleaned up.
+
+Live acceptance is complete. Remaining release gates are final PR CI/reviews and deployment monitoring. The production version/D1 query and idea completion remain post-deploy work, never justification to alter production rows.
+
+Final completion review: implementation and live staging acceptance PASS; independently inspected Pause/Delete/Start/exact-agent/nginx and cleanup artifacts. No additional premerge code/test gaps. Production/version/D1/idea-complete work remains open until actual shipping.
