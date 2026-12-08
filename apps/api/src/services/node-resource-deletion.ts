@@ -23,6 +23,8 @@ export interface DeleteNodeResourcesResult {
   backendDnsDeleted: boolean;
   runtimeTerminationConfirmedAt: string | null;
   runtimeIncarnationId: string | null;
+  /** Provider identity covered by strict termination proof, before retirement clears it. */
+  providerInstanceId: string | null;
   errors: string[];
 }
 
@@ -64,6 +66,7 @@ async function deleteManagedNodeRuntime(
     });
     result.runtimeTerminationConfirmedAt = strictResult.runtimeTerminationConfirmedAt;
     result.runtimeIncarnationId = strictResult.runtimeIncarnationId;
+    result.providerInstanceId = strictResult.providerInstanceId;
     result.providerVmDeleted = strictResult.providerVm === 'deleted';
     if (!result.providerVmDeleted) {
       result.providerVmDeleteSkippedReason =
@@ -120,6 +123,7 @@ export async function deleteNodeResources(
     backendDnsDeleted: false,
     runtimeTerminationConfirmedAt: null,
     runtimeIncarnationId: null,
+    providerInstanceId: null,
     errors: [],
   };
 

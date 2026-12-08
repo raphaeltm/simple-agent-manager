@@ -695,22 +695,8 @@ func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A replay only observes an admitted provision; it must not queue behind the
-	// long-running bootstrap that owns lifecycle effects.
-	if !s.config.IsStandaloneMode() {
-		s.workspaceMu.RLock()
-		current := s.workspaces[body.WorkspaceID]
-		active := current != nil && current.ProvisioningActive
-		s.workspaceMu.RUnlock()
-		if active {
-			if err := s.requireNoWorkspaceDeletion(body.WorkspaceID); err != nil {
-				writeError(w, 409, err.Error())
-				return
-			}
-			if s.maybeHandleDuplicateWorkspaceCreate(w, body.WorkspaceID, strings.TrimSpace(body.Repository), createWorkspaceBranch(body.Branch), strings.TrimSpace(body.DevcontainerConfigName), body.Lightweight) {
-				return
-			}
-		}
+	if s.handleActiveWorkspaceCreateReplay(w, body) {
+		return
 	}
 
 	lock := s.workspaceLifecycleLock(body.WorkspaceID)
@@ -754,6 +740,27 @@ func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.handleAsyncWorkspaceCreate(w, body, runtime, branch)
+}
+
+// A replay observes an admitted provision without waiting behind its bootstrap.
+func (s *Server) handleActiveWorkspaceCreateReplay(w http.ResponseWriter, body createWorkspaceRequest) bool {
+	if !s.config.IsStandaloneMode() {
+		s.workspaceMu.RLock()
+		current := s.workspaces[body.WorkspaceID]
+		active := current != nil && current.ProvisioningActive
+		s.workspaceMu.RUnlock()
+		if active {
+			if err := s.requireNoWorkspaceDeletion(body.WorkspaceID); err != nil {
+				writeError(w, 409, err.Error())
+				return true
+			}
+			if s.maybeHandleDuplicateWorkspaceCreate(w, body.WorkspaceID, strings.TrimSpace(body.Repository), createWorkspaceBranch(body.Branch), strings.TrimSpace(body.DevcontainerConfigName), body.Lightweight) {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 func (s *Server) handleStandaloneWorkspaceCreate(
@@ -1276,6 +1283,7 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 		ProjectID        string                          `json:"projectId,omitempty"`
 		TaskID           string                          `json:"taskId,omitempty"`
 		TaskMode         string                          `json:"taskMode,omitempty"`
+		FreshWorkspace   bool                            `json:"freshWorkspace,omitempty"`
 		AcpInteractions  acp.AcpInteractionRuntimeConfig `json:"acpInteractions,omitempty"`
 		// InjectedInstructions is SAM-managed system-injected prompt text (e.g. the
 		// get_instructions reminder). Delivered to the agent as model input but
@@ -1376,10 +1384,11 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 			taskMode = config.TaskModeTask
 		}
 		s.sessionTaskCtx[hostKey] = taskCallbackContext{
-			ProjectID:   projectIDForTask,
-			TaskID:      taskID,
-			WorkspaceID: workspaceID,
-			TaskMode:    taskMode,
+			ProjectID:      projectIDForTask,
+			TaskID:         taskID,
+			WorkspaceID:    workspaceID,
+			TaskMode:       taskMode,
+			FreshWorkspace: body.FreshWorkspace,
 		}
 	} else {
 		delete(s.sessionTaskCtx, hostKey)
@@ -1398,7 +1407,7 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Create or retrieve the SessionHost for this session.
-	host := s.getOrCreateSessionHost(hostKey, workspaceID, sessionID, session, runtime, "")
+	host := s.getOrCreateSessionHostForRestore(r.Context(), hostKey, workspaceID, sessionID, session, runtime, sessionHostCreationOptions{})
 	if host == nil {
 		writeError(w, http.StatusConflict, "workspace snapshot restore is in progress")
 		return
@@ -1494,6 +1503,9 @@ func (s *Server) startAgentWithPrompt(host *acp.SessionHost, workspaceID, sessio
 
 func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, workspaceID, sessionID, agentType, initialPrompt, injectedInstructions, messageID string, observer acp.PromptTerminalObserver, fingerprints ...string) {
 	ctx := context.Background()
+	s.sessionHostMu.Lock()
+	freshWorkspace := s.sessionTaskCtx[workspaceID+":"+sessionID].FreshWorkspace
+	s.sessionHostMu.Unlock()
 
 	// Idempotency: if the host is already prompting, a prompt is in progress —
 	// do not send a duplicate. If already ready, skip agent selection.
@@ -1524,7 +1536,13 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, workspaceID
 			// can transition the task to failed.
 			promptErr := fmt.Errorf("%s: agent status is %s", errMsg, host.Status())
 			if cb := host.OnPromptCompleteCallback(); cb != nil {
-				cb("error", promptErr)
+				// Initial startup failure must reach bounded snapshot/sleep even in conversation mode.
+				// Agent history says nothing about filesystem work from terminals or other tools.
+				stopReason := fatalErrorStopReason
+				if freshWorkspace {
+					stopReason = agentStartupFailedStopReason
+				}
+				cb(stopReason, promptErr)
 			}
 			if observer != nil {
 				observer("error", promptErr)
@@ -2131,145 +2149,4 @@ func (s *Server) handleCancelAgentSession(w http.ResponseWriter, r *http.Request
 		"status":  "cancelled",
 		"message": "Prompt cancel signal sent",
 	})
-}
-
-func (s *Server) handleStopAgentSession(w http.ResponseWriter, r *http.Request) {
-	workspaceID := r.PathValue("workspaceId")
-	sessionID := r.PathValue("sessionId")
-	if workspaceID == "" || sessionID == "" {
-		writeError(w, http.StatusBadRequest, "workspaceId and sessionId are required")
-		return
-	}
-	if !s.requireNodeManagementAuth(w, r, workspaceID) {
-		return
-	}
-
-	session, err := s.agentSessions.Stop(workspaceID, sessionID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
-		return
-	}
-
-	s.stopSessionHost(workspaceID, sessionID)
-
-	// Remove persisted chat tab
-	if s.store != nil {
-		if err := s.store.DeleteTab(sessionID); err != nil {
-			slog.Warn("Failed to delete persisted chat tab", "error", err)
-		}
-	}
-
-	s.appendNodeEvent(workspaceID, "info", "agent_session.stopped", "Agent session stopped", map[string]interface{}{"sessionId": sessionID})
-	writeJSON(w, http.StatusOK, session)
-}
-
-// suspendSessionHost suspends a SessionHost: stops the agent process but
-// preserves the AcpSessionID for later resumption via LoadSession.
-func (s *Server) suspendSessionHost(workspaceID, sessionID string) (acpSessionID string, agentType string) {
-	hostKey := workspaceID + ":" + sessionID
-	s.sessionHostMu.Lock()
-	existing := s.sessionHosts[hostKey]
-	if existing != nil {
-		acpSessionID, agentType = existing.Suspend()
-		delete(s.sessionHosts, hostKey)
-	}
-	s.sessionHostMu.Unlock()
-	return acpSessionID, agentType
-}
-
-// handleAutoSuspend is called by the SessionHost's OnSuspend callback when
-// auto-suspend fires. It removes the SessionHost from the map (the host has
-// already stopped itself) and transitions the session to suspended status.
-func (s *Server) handleAutoSuspend(workspaceID, sessionID string) {
-	// Remove the SessionHost and its in-memory MCP config from the map (the host
-	// has already stopped). MCP servers are intentionally NOT deleted from SQLite
-	// so they can be recovered when the session resumes via getOrCreateSessionHost.
-	hostKey := workspaceID + ":" + sessionID
-	s.sessionHostMu.Lock()
-	delete(s.sessionHosts, hostKey)
-	delete(s.sessionMcpServers, hostKey)
-	// Note: sessionProfileOvr is intentionally NOT deleted on suspend so that
-	// overrides survive suspend/resume cycles (same rationale as MCP servers
-	// in SQLite — profile overrides are re-read from the in-memory map when
-	// getOrCreateSessionHost rebuilds the SessionHost on resume).
-	s.sessionHostMu.Unlock()
-
-	// Transition the in-memory session to suspended.
-	session, err := s.agentSessions.Suspend(workspaceID, sessionID)
-	if err != nil {
-		slog.Warn("Auto-suspend: failed to transition session", "workspace", workspaceID, "session", sessionID, "error", err)
-		return
-	}
-
-	slog.Info("Auto-suspend: session suspended", "workspace", workspaceID, "session", sessionID, "acpSessionId", session.AcpSessionID)
-}
-
-func (s *Server) handleSuspendAgentSession(w http.ResponseWriter, r *http.Request) {
-	workspaceID := r.PathValue("workspaceId")
-	sessionID := r.PathValue("sessionId")
-	if workspaceID == "" || sessionID == "" {
-		writeError(w, http.StatusBadRequest, "workspaceId and sessionId are required")
-		return
-	}
-	if !s.requireNodeManagementAuth(w, r, workspaceID) {
-		return
-	}
-
-	// Suspend the SessionHost first (stops agent process, preserves AcpSessionID).
-	acpSessionID, agentType := s.suspendSessionHost(workspaceID, sessionID)
-
-	// Transition the in-memory session to suspended.
-	session, err := s.agentSessions.Suspend(workspaceID, sessionID)
-	if err != nil {
-		writeError(w, http.StatusConflict, err.Error())
-		return
-	}
-
-	// Preserve AcpSessionID if the SessionHost provided one that the session
-	// doesn't already have (e.g. was set during this agent's lifecycle).
-	if acpSessionID != "" && session.AcpSessionID == "" {
-		_ = s.agentSessions.UpdateAcpSessionID(workspaceID, sessionID, acpSessionID, agentType)
-		session.AcpSessionID = acpSessionID
-		session.AgentType = agentType
-	}
-
-	s.appendNodeEvent(workspaceID, "info", "agent_session.suspended", "Agent session suspended", map[string]interface{}{
-		"sessionId":    sessionID,
-		"acpSessionId": session.AcpSessionID,
-		"agentType":    session.AgentType,
-	})
-
-	writeJSON(w, http.StatusOK, session)
-}
-
-func (s *Server) handleResumeAgentSession(w http.ResponseWriter, r *http.Request) {
-	workspaceID := r.PathValue("workspaceId")
-	sessionID := r.PathValue("sessionId")
-	if workspaceID == "" || sessionID == "" {
-		writeError(w, http.StatusBadRequest, "workspaceId and sessionId are required")
-		return
-	}
-	if !s.requireNodeManagementAuth(w, r, workspaceID) {
-		return
-	}
-
-	// Transition the in-memory session back to running.
-	session, err := s.agentSessions.Resume(workspaceID, sessionID)
-	if err != nil {
-		writeError(w, http.StatusConflict, err.Error())
-		return
-	}
-
-	// Note: we do NOT create a SessionHost here. The SessionHost will be
-	// created on-demand when a viewer connects via WebSocket (handleAgentWS).
-	// The hydrated AcpSessionID in the session record will trigger LoadSession
-	// when the SessionHost starts its agent.
-
-	s.appendNodeEvent(workspaceID, "info", "agent_session.resumed", "Agent session resumed", map[string]interface{}{
-		"sessionId":    sessionID,
-		"acpSessionId": session.AcpSessionID,
-		"agentType":    session.AgentType,
-	})
-
-	writeJSON(w, http.StatusOK, session)
 }

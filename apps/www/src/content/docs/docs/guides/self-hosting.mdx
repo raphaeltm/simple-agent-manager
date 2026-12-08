@@ -353,6 +353,7 @@ installations must add this policy before their next production deployment.
 | `D1_RESTORE_RECOVERY_WINDOW_DAYS`                  | Optional D1 restore window for accounts with narrower retention. Defaults to `30`; range `1`–`30`.                                                                        | `7`                                      |
 | `D1_MIGRATION_CHURNING_TABLES`                     | Optional comma-separated `<binding>.<table>` subset of the reviewed retention/expiry table list. May narrow the built-in list but cannot expand it.                       | `OBSERVABILITY_DATABASE.platform_errors` |
 | `D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_PERCENT` | Maximum allowed decrease for reviewed churning tables. Defaults to `50`; range `0`–`100`. A decrease exactly at the limit is accepted.                                    | `25`                                     |
+| `D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_ROWS` | Absolute row allowance for reviewed churning tables, in addition to the percentage allowance. Defaults to `1`; non-negative safe integer. Set `0` to disable the absolute allowance. Business tables retain zero tolerance. | `1` |
 | `ACP_INTERACTIONS_ENABLED`                         | Optional. `true` lets agents ask users for permission in chat; off unless set. See [Let agents ask in chat](#let-agents-ask-in-chat) for it and the two related switches. | `true`                                   |
 
 By default, each deploy enables D1 read replication (`read_replication.mode = "auto"`) on the
@@ -409,6 +410,7 @@ compute credential configured by an administrator.
 | `CF_AIG_TOKEN`                             | Optional narrower Cloudflare AI Gateway Unified Billing token                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `DEVCONTAINER_CACHE_CLOUDFLARE_API_TOKEN`  | Optional narrower Cloudflare token for managed devcontainer registry credentials                                                                                                                                                                                                                                                                                                                                                                                         |
 | `DEVCONTAINER_CACHE_CLOUDFLARE_ACCOUNT_ID` | Optional Cloudflare account override for managed devcontainer registry credentials                                                                                                                                                                                                                                                                                                                                                                                       |
+| `DEPLOY_CHECK_HEADER_VALUE`                | Optional. Lets non-production deploys' health check and staging smoke tests through Cloudflare bot protection. Use a separate random value per environment, and add the matching skip rule: see [Deploy checks behind Cloudflare bot protection](#deploy-checks-behind-cloudflare-bot-protection)                                                                                                                                                                                   |
 
 :::note
 GitHub App secrets use `GH_*` prefix because GitHub Actions secret names cannot start with `GITHUB_*`. When present, the deployment workflow maps those `GH_*` secrets to `GITHUB_*` Worker secrets and SAM uses them as environment fallbacks. Values saved in `/setup`, **Admin → Integrations**, or [**Admin → Settings**](/docs/guides/admin-settings/) take precedence.
@@ -473,7 +475,7 @@ payloads, durable `library/` data, or release-referenced `compose-image-artifact
 
 If migration state cannot be read or does not match the checked-in history, deployment stops before Wrangler runs rather than risking migration replay or namespace replacement.
 
-The workflow also records D1 row counts before migrations. It compares a database only when that database's D1 migration ledger advances, so ordinary traffic cannot fail a deploy when no migration ran. Business tables have zero decrease tolerance. Code-reviewed tables with automatic retention or expiry use a 50% default limit so small routine churn is accepted while a destructive wipe still blocks deployment. Self-hosters can narrow (but not expand) that reviewed table list with the `D1_MIGRATION_CHURNING_TABLES` repository variable and tune the limit with `D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_PERCENT` (0–100).
+The workflow also records D1 row counts before migrations. It compares a database only when that database's D1 migration ledger advances, so ordinary traffic cannot fail a deploy when no migration ran. Business tables have zero decrease tolerance. Code-reviewed tables with automatic retention or expiry allow a decrease of one row or up to 50% by default, so a single lease release is accepted while a larger wipe still blocks deployment. Self-hosters can narrow (but not expand) that reviewed table list with the `D1_MIGRATION_CHURNING_TABLES` repository variable and tune the limit with `D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_PERCENT` (0–100). The additional absolute allowance is controlled by `D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_ROWS` (default `1`, non-negative safe integer); `0` restores percentage-only checks.
 
 If deployment stops with `POST-MIGRATION DATA INTEGRITY CHECK FAILED`, it has blocked Worker deployment before serving against the suspect database state. The failed step prints the pre-migration RFC3339 recovery timestamp and an exact `wrangler d1 time-travel restore` command for each database. Preserve that output and inspect the reported table decreases before restoring.
 
@@ -561,6 +563,11 @@ Before you update, read the **For self-hosters & admins** notes in [Recent Produ
 
 The **Update Self-Hosted Instance** workflow (`update-self-hosted.yml`) automates the entire update process. It fetches the upstream release, fast-forwards your fork's `main` branch, and triggers a production deploy automatically.
 
+An upstream release is the newest commit on SAM's `main` branch whose full test run succeeded,
+tagged daily as `vYYYY.MM.DD` (`.github/workflows/release.yml`, "Find the release commit").
+Releases only move forward: each one contains the one before it. A release does not mean the
+commit has already been deployed to any installation.
+
 1. Open **Actions → Update Self-Hosted Instance → Run workflow** in your fork.
 2. Leave `release` as `latest` to use the most recent upstream release, or enter a specific CalVer tag (e.g. `v2026.09.20`).
 3. The workflow fast-forwards `main` to the release commit and triggers Deploy Production.
@@ -595,6 +602,62 @@ There's no rollback. If a release misbehaves, update to a newer one that fixes i
 
 Use the manual workflow when you change GitHub Environment variables or deployment credentials, or want to re-apply Pulumi-managed infrastructure. Deploys never change installation keys.
 
+### Deploy checks behind Cloudflare bot protection
+
+The deploy workflows finish by calling your API from a GitHub-hosted runner: the **Health Check**
+step of every non-production deploy on the default path (`.github/workflows/deploy-reusable.yml`),
+and on staging the smoke-token check, the Playwright smoke tests and the opt-in performance audit
+(`.github/workflows/deploy-staging.yml`). The signed GitHub-trigger audits (staging, and
+`.github/workflows/github-trigger-production-audit.yml`) send it on their webhook request too. If
+your zone has stricter bot protection on (Super Bot Fight Mode, a high Security Level, Browser
+Integrity Check or User Agent Blocking), Cloudflare challenges those requests. The deploy itself
+succeeds, but a staging run is marked failed at **Health Check** and its smoke tests cannot sign
+in. Production deploys do not need the header: they end with **Verify deployed commit** (see
+[Final check](#final-check)), which confirms the deployed commit through Cloudflare's account API
+and treats a blocked `/health` request as a notice. That step does not send the header.
+
+To let only these checks through:
+
+1. Generate a random value for each GitHub Environment you deploy from (`openssl rand -hex 32`).
+   Use a **different** value per environment.
+2. Add it as the **environment** secret `DEPLOY_CHECK_HEADER_VALUE` of that environment (for
+   example `production`), not as a repository secret. The workflows then send it in an
+   `X-SAM-Deploy-Check` header. They never print it and never follow a redirect with it.
+3. In the Cloudflare zone for that environment's `BASE_DOMAIN`, open **Security → WAF → Custom
+   rules** and create a rule named `SAM deploy checks`, placed **first**. Match only your `api.`
+   and `app.` hosts and the exact value:
+
+   ```text
+   (http.host in {"api.example.com" "app.example.com"} and any(http.request.headers["x-sam-deploy-check"][*] eq "<value>"))
+   ```
+
+   Action **Skip**, ticking only **All Super Bot Fight Mode rules** and, under **More components
+   to skip**, **Security Level**, **Browser Integrity Check** and **User Agent Blocking**. Do not
+   skip managed rules or rate limiting: the header is only meant to get past bot detection. If one
+   GitHub Environment deploys several installations (each with its own `BASE_DOMAIN`), add the same
+   rule, with that environment's value, to every one of their zones.
+4. Under **Security → Bots**, turn off the simple **Bot Fight Mode** toggle if it is on. No rule
+   can skip it; Super Bot Fight Mode is fine. If **I'm Under Attack** mode is on, also add a
+   Configuration Rule with the same expression that sets Security Level to *Essentially Off*.
+
+Without the secret, the workflows send no header and behave exactly as before. If a value leaks,
+replace it in both the GitHub Environment secret and the matching Cloudflare rule.
+
+With the secret set, the smoke tests block service workers and stand in for the app's WebSockets
+(a browser cannot add a header to a WebSocket handshake), so those runs do not cover live socket
+delivery. They also record no Playwright trace on retry: a trace stores request headers, so it
+would hold the secret. The opt-in shared deployment engine (`use_shared_engine`) runs its own
+readiness check instead of the **Health Check** step, and that check does not send the header yet,
+so zones with strict bot protection can still block it.
+
+Each **Health Check** request waits up to `DEPLOY_HEALTH_REQUEST_TIMEOUT_MS` (optional GitHub
+Environment variable, default `15000`, from 1000 to 100000). The step makes 30 attempts 10 seconds
+apart, so it gives up after about 12.5 minutes at the default and 55 minutes at the maximum. Raise
+it if a cold installation takes longer to answer `/health`. It does not apply with
+`use_shared_engine`. On a secondary staging installation, the smoke-token check waits up to
+`SMOKE_TOKEN_CHECK_TIMEOUT_MS` (default `30000`, from 1000 to 90000). Values are whole
+milliseconds; anything else fails the step before its first request.
+
 ### Deploys wait for container rollout
 
 Staging and production deployments wait for container application rollouts to reach
@@ -607,7 +670,10 @@ without holding a finished rollout. Application version alone never establishes
 completion. Multiple new rollouts fail as ambiguous; no-op or
 metadata-only updates require no new rollout, but await an existing pending one.
 Gradual rollout behavior
-is preserved. API errors, unreadable state and timeout fail the deployment.
+is preserved. During polling, HTTP 429, 5xx and network errors are logged and retried at the
+configured poll interval within the existing deadline. Other API errors, unreadable
+state and rollout failures remain immediate failures. Timeout diagnostics include
+the last read error. Pre-deploy snapshot errors remain immediate failures.
 The wait closes the window where deployment reports success mid-rollout; it does
 not prove every running instance's binary version. The authenticated `/ready`
 callback logs `instant_session.agent_version_mismatch` with expected and reported
@@ -640,8 +706,9 @@ deployment, and the check then fails; re-run the deploy.
 Optional GitHub Environment variables, all positive integers: `DEPLOY_VERIFY_TIMEOUT_MS` (default
 `120000`, at most `600000`), `DEPLOY_VERIFY_POLL_INTERVAL_MS` (default `5000`, at most `60000`,
 also the pause between health attempts), `DEPLOY_HEALTH_ATTEMPTS` (default `3`, at most `10`) and
-`DEPLOY_HEALTH_REQUEST_TIMEOUT_MS` (default `15000`, at most `100000`, per request). A value
-outside its range fails the step. With the defaults the step takes at most about 3.5 minutes.
+`DEPLOY_HEALTH_REQUEST_TIMEOUT_MS` (default `15000`, from `1000` to `100000`, per request; the
+**Health Check** step reads the same variable with the same range). A value outside its range
+fails the step. With the defaults the step takes at most about 3.5 minutes.
 
 Deploys to any other environment, such as staging, run the same step and then a stricter **Health
 Check** that polls `/health` up to 30 times and fails unless one answer is `healthy`.

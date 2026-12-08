@@ -258,9 +258,20 @@ export const ALLOCATION_ENTRYPOINT_INVENTORY: readonly AllocationEntrypointInven
     requiredEvidence: CANONICAL_TASK_START,
   },
   {
+    filePath: 'apps/api/src/services/node-provider-create-attempt.ts',
+    owner: 'createNodeProviderVm',
+    entrypoint: 'createVM',
+    scope: 'service',
+    role: 'workspace and deployment',
+    admission:
+      'provisionNode validates allocation authority and native plan before this shared wrapper; exact incarnation and lifecycle CAS persist the in-flight create fence before provider allocation',
+    status: 'role-adapter',
+    requiredEvidence: [{ kind: 'call', name: 'run' }],
+  },
+  {
     filePath: 'apps/api/src/services/node-provisioning.ts',
     owner: 'provisionNode',
-    entrypoint: 'createVM',
+    entrypoint: 'createNodeProviderVm',
     scope: 'service',
     role: 'workspace',
     admission:

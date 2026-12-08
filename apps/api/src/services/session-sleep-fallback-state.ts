@@ -10,6 +10,7 @@ import type { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { parsePositiveInt } from '../lib/route-helpers';
+import { startupCaptureQuarantineOwnershipSql } from './instant-startup-sleep-ownership';
 import {
   isRearmableSessionSleepBlock,
   parseSessionSleepFallbackRecord,
@@ -311,6 +312,7 @@ export async function rearmPreservationBlockedSleep(
     })
     .where(
       and(
+        sql.raw(`NOT ${startupCaptureQuarantineOwnershipSql('session_snapshots')}`),
         eq(s.id, input.snapshotId),
         eq(s.sleepStatus, 'terminal_failed'),
         eq(s.sleepFallbackJson, input.recordJson),

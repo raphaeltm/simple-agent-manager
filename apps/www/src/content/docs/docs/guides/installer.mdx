@@ -133,7 +133,9 @@ confirm; the old one keeps working until then) and **Sign out**. A session lasts
 In the installation service, select **Check for an update**. If a newer SAM release exists, **Review
 your update** shows which version it would install; select **Approve and deploy this version**.
 Updates only move forward to newer releases. An update changes SAM's code, not its data: it is not
-a database rollback, so rolling back to an older version isn't offered.
+a database rollback, so rolling back to an older version isn't offered. A release is the newest
+commit on SAM's `main` branch whose full test run succeeded, tagged daily as `vYYYY.MM.DD`
+(`.github/workflows/release.yml`).
 
 ## Move an existing SAM to the installer
 

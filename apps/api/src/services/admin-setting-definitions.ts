@@ -186,6 +186,8 @@ export type AdminSettingName =
   | 'performance.projectRecentTimeoutMs'
   | 'performance.externalReadTimeoutMs'
   | 'performance.configReadTimeoutMs'
+  | 'operations.taskSubmitAuthorizationAttempts'
+  | 'operations.taskSubmitAuthorizationRetryWindowMs'
   | 'performance.authReadAttempts';
 
 export interface AdminSettingDefinition {

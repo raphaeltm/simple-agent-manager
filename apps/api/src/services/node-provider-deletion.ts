@@ -19,6 +19,7 @@
 import {
   type Provider,
   type ProviderRequestContext,
+  type VmDeletionRequestOptions,
   type VmDeletionStatus,
   type VmDeletionTicket,
 } from '@simple-agent-manager/providers';
@@ -300,7 +301,8 @@ export async function sendProviderDeletion(
   provider: Provider,
   mode: ProviderDeletionMode,
   sendGraceMs: number,
-  context?: ProviderRequestContext
+  context?: ProviderRequestContext,
+  expectedInstance?: VmDeletionRequestOptions['expectedInstance']
 ): Promise<ProviderDeletionOutcome> {
   const instanceId = node.providerInstanceId;
   if (!instanceId) {
@@ -311,12 +313,14 @@ export async function sendProviderDeletion(
   }
   if (mode === 'request' && provider.requestVMDeletion && provider.getVMDeletionStatus) {
     const result = await provider.requestVMDeletion(instanceId, context, {
+      ...(expectedInstance ? { expectedInstance } : {}),
       beforeSend: (ticket) => recordProviderDeletionRequested(db, node, ticket, sendGraceMs),
     });
     // `absent` is the same quiet return `deleteVM` gives for an instance its lookup cannot find.
     return result.state === 'absent' ? 'deleted' : 'deletion_pending';
   }
-  if (context) await provider.deleteVM(instanceId, context);
+  if (expectedInstance) await provider.deleteVM(instanceId, context, { expectedInstance });
+  else if (context) await provider.deleteVM(instanceId, context);
   else await provider.deleteVM(instanceId);
   return 'deleted';
 }

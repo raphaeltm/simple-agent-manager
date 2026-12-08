@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
+import { startupSleepFinalizationOwnerSql } from '../services/instant-startup-sleep-ownership';
 import {
   parseSessionRuntimeContract,
   resolveSessionRuntimeContract,
@@ -72,6 +73,8 @@ export interface RuntimeRecoveryContext {
   chatSessionId: string;
   agentSessionId: string;
   agentType: string | null;
+  /** Canonical agent-session checkout, retained across headless live resumes. */
+  worktreePath?: string | null;
   runtimeContract: SessionRuntimeContract | null;
   runtimeIncarnationId: string | null;
   /** Credential generations the runtime being started must be minted with. */
@@ -146,6 +149,7 @@ export async function loadRuntimeRecoveryContext(
       id: schema.agentSessions.id,
       agentType: schema.agentSessions.agentType,
       runtimeContractJson: schema.agentSessions.runtimeContractJson,
+      worktreePath: schema.agentSessions.worktreePath,
     })
     .from(schema.agentSessions)
     .where(
@@ -194,6 +198,7 @@ export async function loadRuntimeRecoveryContext(
     chatSessionId: workspace.chatSessionId,
     agentSessionId: agentSession.id,
     agentType: agentSession.agentType,
+    worktreePath: agentSession.worktreePath,
     runtimeContract,
     runtimeIncarnationId: workspace.runtimeIncarnationId,
     workspaceCallbackGeneration: workspace.workspaceCallbackGeneration,
@@ -231,6 +236,9 @@ export async function persistRuntimeRecovering(
              AND w.chat_session_id IS ?
              AND w.status IN (${IN_PLACE_WAKEABLE_STATUSES_SQL})
              AND w.runtime_deletion_confirmed_at IS NULL
+             -- Physical release alone is not the sleep commit. Every recovery
+             -- source loses admission until this exact stopping owner finalizes.
+             AND NOT (${startupSleepFinalizationOwnerSql('w', 'nodes')})
          )`
     ).bind(
       RUNTIME_RECOVERING_MESSAGE,
@@ -312,6 +320,38 @@ export async function persistRuntimeRecovering(
       target.userId,
       runtimeIncarnationId
     ),
+    // Rotating the physical runtime revokes the old startup episode atomically.
+    // Keep saved bytes, but never let its claim stop the successor incarnation.
+    env.DATABASE.prepare(
+      `UPDATE session_snapshots
+       SET startup_failure_intent_json = NULL,
+           sleep_status = CASE WHEN sleeping_at IS NULL THEN NULL ELSE sleep_status END,
+           sleep_after = NULL, sleep_claim_id = NULL, sleep_claimed_at = NULL,
+           sleep_fallback_json = NULL,
+           sleep_stopping_since = NULL, capture_generation = NULL, updated_at = ?
+       WHERE workspace_id = ? AND node_id = ? AND user_id = ?
+         AND project_id = ? AND chat_session_id = ?
+         AND startup_failure_intent_json IS NOT NULL
+         AND EXISTS (SELECT 1 FROM workspaces w JOIN nodes n ON n.id = w.node_id
+           WHERE w.id = session_snapshots.workspace_id
+             AND w.node_id = session_snapshots.node_id
+             AND w.user_id = session_snapshots.user_id
+             AND w.project_id = session_snapshots.project_id
+             AND w.chat_session_id = session_snapshots.chat_session_id
+             AND w.callback_generation = ? AND w.status = 'recovery'
+             AND w.runtime_deletion_confirmed_at IS NULL
+             AND n.user_id = session_snapshots.user_id AND n.runtime = 'cf-container'
+             AND n.runtime_incarnation_id = ? AND n.status = 'recovery')`
+    ).bind(
+      now,
+      target.workspaceId,
+      target.nodeId,
+      target.userId,
+      target.projectId,
+      target.chatSessionId,
+      runtimeIncarnationId,
+      runtimeIncarnationId
+    ),
   ]);
   if ((nodeResult?.meta.changes ?? 0) !== 1 || (workspaceResult?.meta.changes ?? 0) !== 1) {
     return null;
@@ -322,12 +362,15 @@ export async function persistRuntimeRecovering(
 export async function persistRuntimeRecovered(
   env: Env,
   target: RuntimeRecoveryTarget,
-  promptDisposition: RuntimeRecoveryState['promptDisposition']
+  promptDisposition: RuntimeRecoveryState['promptDisposition'],
+  observationFence?: { sql: string; bindings: (string | null)[] }
 ): Promise<boolean> {
   const now = new Date().toISOString();
+  const fenceSql = observationFence ? `AND (${observationFence.sql})` : '';
+  const fenceBindings = observationFence?.bindings ?? [];
   const agentMessage =
     promptDisposition === 'manual_retry' ? RUNTIME_REQUEST_INTERRUPTED_MESSAGE : null;
-  const [nodeResult, workspaceResult] = await env.DATABASE.batch([
+  const [nodeResult, workspaceResult, agentResult] = await env.DATABASE.batch([
     env.DATABASE.prepare(
       `UPDATE nodes
        SET cleanup_blocked_since = NULL, cleanup_blocked_reason = NULL, cleanup_blocked_alerted_at = NULL, status = 'running',
@@ -349,7 +392,8 @@ export async function persistRuntimeRecovered(
               AND w.chat_session_id IS ?
               AND w.status IN ('running', 'recovery')
               AND w.runtime_deletion_confirmed_at IS NULL
-         )`
+         )
+         ${fenceSql}`
     ).bind(
       now,
       target.nodeId,
@@ -358,7 +402,8 @@ export async function persistRuntimeRecovered(
       target.workspaceId,
       target.userId,
       target.projectId,
-      target.chatSessionId
+      target.chatSessionId,
+      ...fenceBindings
     ),
     env.DATABASE.prepare(
       `UPDATE workspaces
@@ -377,7 +422,8 @@ export async function persistRuntimeRecovered(
              AND runtime = 'cf-container'
              AND runtime_incarnation_id IS ?
              AND status = 'running'
-         )`
+         )
+         ${fenceSql}`
     ).bind(
       now,
       target.workspaceId,
@@ -387,11 +433,12 @@ export async function persistRuntimeRecovered(
       target.chatSessionId,
       target.nodeId,
       target.userId,
-      target.runtimeIncarnationId
+      target.runtimeIncarnationId,
+      ...fenceBindings
     ),
     env.DATABASE.prepare(
       `UPDATE agent_sessions
-       SET status = 'running', stopped_at = NULL, error_message = ?, updated_at = ?
+       SET status = 'running', stopped_at = NULL, suspended_at = NULL, error_message = ?, updated_at = ?
        WHERE id = ?
          AND workspace_id = ?
          AND user_id = ?
@@ -410,7 +457,8 @@ export async function persistRuntimeRecovered(
               AND n.runtime = 'cf-container'
               AND n.runtime_incarnation_id IS ?
               AND n.status = 'running'
-         )`
+         )
+         ${fenceSql}`
     ).bind(
       agentMessage,
       now,
@@ -423,8 +471,13 @@ export async function persistRuntimeRecovered(
       target.projectId,
       target.chatSessionId,
       target.userId,
-      target.runtimeIncarnationId
+      target.runtimeIncarnationId,
+      ...fenceBindings
     ),
   ]);
-  return (nodeResult?.meta.changes ?? 0) === 1 && (workspaceResult?.meta.changes ?? 0) === 1;
+  return (
+    (nodeResult?.meta.changes ?? 0) === 1 &&
+    (workspaceResult?.meta.changes ?? 0) === 1 &&
+    (!observationFence || (agentResult?.meta.changes ?? 0) === 1)
+  );
 }

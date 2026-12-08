@@ -370,8 +370,8 @@ Nothing needs doing when you update: every new permission and setting above is o
   → [Usage limits](/docs/guides/agents/#usage-limits)
 - **Change the model or effort for one chat** under **Chat options** (the sliders button by **To**),
   without editing the profile. → [Choosing a profile for a new chat](/docs/guides/agents/#choosing-a-profile-for-a-new-chat)
-- **Steer a busy agent.** While Claude Code, Codex or OpenCode works, your message tries to join its
-  current turn by default; tap the **Steer** chip to **Queue** it for after the turn instead. A
+- **Steer a busy agent.** While supported Codex or SAM OpenCode builds work on an updated host, your message tries to join their
+  current turn by default; Claude Code uses the next-turn queue to preserve stop semantics. Tap the **Steer** chip to **Queue** it for after the turn instead. A
   message with files always queues, and if the agent can't take it mid-turn it is sent next; the
   label under the message says which happened.
   → [Sending a message while the agent works](/docs/guides/chat-features/#sending-a-message-while-the-agent-works)
@@ -1428,7 +1428,7 @@ pasting it into Deploy Production — a step that was easy to get wrong and impo
 
 Run **Actions → Update Self-Hosted Instance** instead. Leave `release` as `latest` (or name a
 `vYYYY.MM.DD` tag), and the workflow fast-forwards your fork's `main` to that release and triggers
-the production deploy. Upstream now tags the latest successful production deployment daily, so
+the production deploy. Upstream now tags the newest green `main` commit daily, so
 those release tags exist to point at. If your fork carries local commits the fast-forward fails
 loudly rather than doing something surprising — merge manually and use Deploy Production, whose
 `target_commit_sha` input is now optional and defaults to your current `main` tip.

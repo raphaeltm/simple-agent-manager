@@ -1,5 +1,5 @@
 import type { AgentSession } from '@simple-agent-manager/shared';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
 
@@ -29,6 +29,42 @@ import {
 } from './_helpers';
 
 const agentSessionRoutes = new Hono<{ Bindings: Env }>();
+
+async function insertWorkspaceAgentSession(
+  db: ReturnType<typeof drizzle<typeof schema>>,
+  row: Pick<
+    schema.AgentSession,
+    | 'id'
+    | 'workspaceId'
+    | 'userId'
+    | 'label'
+    | 'agentType'
+    | 'agentProfileId'
+    | 'worktreePath'
+    | 'createdAt'
+    | 'updatedAt'
+  >
+): Promise<void> {
+  // Serialize sibling admission with the signed startup grant in D1. A read
+  // before this INSERT races capture: a runtime-rejected creation would leave
+  // an error row that falsely claims retained work and pins the held fence.
+  const inserted = await db.run(sql`
+    INSERT INTO agent_sessions
+      (id, workspace_id, user_id, status, label, agent_type, agent_profile_id,
+       worktree_path, created_at, updated_at)
+    SELECT ${row.id}, ${row.workspaceId}, ${row.userId}, 'running',
+      ${row.label}, ${row.agentType},
+      ${row.agentProfileId}, ${row.worktreePath}, ${row.createdAt}, ${row.updatedAt}
+    WHERE NOT EXISTS (
+      SELECT 1 FROM session_snapshots
+      WHERE workspace_id = ${row.workspaceId} AND runtime = 'cf-container'
+        AND startup_failure_intent_json IS NOT NULL
+    )
+  `);
+  if (!inserted.meta.changes) {
+    throw errors.conflict('Workspace is preserving its final startup checkpoint');
+  }
+}
 
 async function requireWorkspaceAgentGitHubAccess(
   env: Env,
@@ -181,11 +217,10 @@ agentSessionRoutes.post(
     const sessionId = ulid();
     const now = new Date().toISOString();
 
-    await db.insert(schema.agentSessions).values({
+    await insertWorkspaceAgentSession(db, {
       id: sessionId,
       workspaceId: workspace.id,
       userId,
-      status: 'running',
       label: body.label?.trim() || null,
       agentType: profileAgentType ?? requestedAgentType,
       agentProfileId: profileId ?? null,

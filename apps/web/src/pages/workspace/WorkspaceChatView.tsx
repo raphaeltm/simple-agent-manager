@@ -51,6 +51,12 @@ import { useWorkspaceChatSocket } from './useWorkspaceChatSocket';
 interface WorkspaceChatViewProps {
   projectId: string;
   sessionId: string;
+  /**
+   * Set when the chat's agent session was stopped (for example from the Sessions list):
+   * the next follow-up restarts it first, as the project chat does, because prompt
+   * delivery refuses a stopped agent session. Rejects when the agent did not restart.
+   */
+  resumeAgent?: (() => Promise<void>) | null;
 }
 
 /**
@@ -60,6 +66,7 @@ interface WorkspaceChatViewProps {
 export const WorkspaceChatView: FC<WorkspaceChatViewProps> = memo(function WorkspaceChatView({
   projectId,
   sessionId,
+  resumeAgent = null,
 }) {
   const virtuosoRef = useRef<VirtuosoHandle>(null);
 
@@ -196,6 +203,21 @@ export const WorkspaceChatView: FC<WorkspaceChatViewProps> = memo(function Works
     // old banner up would attach it to work it has nothing to do with.
     clearCancelError();
     try {
+      // A stopped agent session refuses prompts; restart it first, as the project chat
+      // does. On failure the text stays in the composer and no message is shown as sent.
+      if (resumeAgent) {
+        try {
+          await resumeAgent();
+          setError(null);
+        } catch (err) {
+          setAgentActivity('idle');
+          setError(
+            `Could not restart the agent: ${err instanceof Error ? err.message : 'unknown error'}`
+          );
+          return;
+        }
+      }
+
       if (sessionState === 'idle') {
         resetIdleTimer(projectId, sessionId)
           .then((result) => {
@@ -248,6 +270,7 @@ export const WorkspaceChatView: FC<WorkspaceChatViewProps> = memo(function Works
     sessionId,
     clearCancelError,
     setAgentActivity,
+    resumeAgent,
   ]);
 
   // ── Upload files ──

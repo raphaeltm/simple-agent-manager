@@ -326,7 +326,7 @@ export function cancelUndeliveredSenderPrompts(
   // bind count does not grow with the number of revoked people. A scheduled message carries its
   // creator as the sender with sender type `system`; these senders do not own the session, so
   // any of theirs here was made under a grant.
-  quarantineUncertainPromptRetries(sql, sessionId, {
+  const uncertain = quarantineUncertainPromptRetries(sql, sessionId, {
     userIds: senderUserIds,
     humanSources: SESSION_WRITER_PROMPT_SOURCES,
   });
@@ -353,7 +353,7 @@ export function cancelUndeliveredSenderPrompts(
       JSON.stringify(SESSION_WRITER_PROMPT_SOURCES)
     )
     .toArray();
-  const deliveryIds: string[] = [];
+  const deliveryIds: string[] = [...uncertain];
   for (const row of rows) {
     if (typeof row.id !== 'string') continue;
     deliveryIds.push(row.id);

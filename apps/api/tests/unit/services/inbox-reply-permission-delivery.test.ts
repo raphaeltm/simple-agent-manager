@@ -3,6 +3,14 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const edge = vi.hoisted(() => ({ answer: vi.fn(), probe: vi.fn(), send: vi.fn() }));
+const chat = vi.hoisted(() => ({ accept: vi.fn(), enrich: vi.fn(), cancel: vi.fn() }));
+vi.mock('drizzle-orm/d1', () => ({ drizzle: vi.fn(() => ({})) }));
+vi.mock('../../../src/services/mention-enrichment', () => ({
+  enrichMessageWithMentions: chat.enrich,
+}));
+vi.mock('../../../src/services/session-snapshots', () => ({
+  cancelScheduledSessionSleep: chat.cancel,
+}));
 vi.mock('../../../src/routes/chat-acp-interactions', () => ({
   answerAgentInteraction: edge.answer,
 }));
@@ -11,10 +19,14 @@ vi.mock('../../../src/services/node-agent', () => ({
   sendPromptToAgentOnNode: edge.send,
   NodeAgentHttpError: class extends Error {},
 }));
-vi.mock('../../../src/services/project-data', () => ({ wakeSession: vi.fn() }));
+vi.mock('../../../src/services/project-data', () => ({
+  wakeSession: vi.fn(),
+  acceptPromptDelivery: chat.accept,
+}));
 
 import type { Env } from '../../../src/env';
 import { AppError } from '../../../src/middleware/error';
+import { type AuthorizedSendChat, sendChat } from '../../../src/services/send-chat';
 import {
   DefaultVmPromptDeliveryAdapter,
   type VmPromptDeliveryAdapterInput,
@@ -130,6 +142,21 @@ describe('permission rejection owned by a durable inbox reply', () => {
     }
   );
 
+  it('steering retries permission rejection before probing the runtime', async () => {
+    const { adapter, input, prepare } = harness();
+    edge.answer.mockRejectedValueOnce(new Error('private upstream payload'));
+    expect(await adapter.steer(input)).toMatchObject({ kind: 'retry', reason: 'not_ready' });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(edge.probe).not.toHaveBeenCalled();
+    expect(edge.send).not.toHaveBeenCalled();
+    edge.answer.mockRejectedValueOnce(new AppError(409, 'REFUSED', 'private payload'));
+    expect(await adapter.steer(input)).toMatchObject({
+      kind: 'failed',
+      reason: 'delivery_conflict',
+    });
+    expect(edge.probe).not.toHaveBeenCalled();
+  });
+
   it('keeps a server-side permission failure retryable', async () => {
     const { adapter, input } = harness();
     edge.answer.mockRejectedValueOnce(new AppError(503, 'UPSTREAM', 'private transport payload'));
@@ -205,6 +232,154 @@ describe('permission rejection owned by a durable inbox reply', () => {
       expect(edge.answer).not.toHaveBeenCalled();
       expect(prepare).not.toHaveBeenCalled();
       expect(edge.send).not.toHaveBeenCalled();
+    }
+  );
+});
+
+// Exercise the real send service at the durable acceptance boundary. The worker suite
+// separately covers its browser route, D1 reservation, alarm and runtime transport.
+describe('inbox reply delivery intent controls', () => {
+  const attachment = {
+    uploadId: 'reply-upload',
+    filename: 'context.txt',
+    size: 5,
+    contentType: 'text/plain',
+  };
+  const authorized = {
+    project: {},
+    writer: {
+      projectId: 'project',
+      sessionId: 'chat',
+      actorUserId: 'owner',
+      ownerUserId: 'owner',
+      role: 'owner',
+      grantId: null,
+    },
+    wake: {
+      allowed: true,
+      mode: 'trusted_project',
+      trigger: 'user_followup',
+      sessionId: 'chat',
+      actorUserId: 'owner',
+      onBehalfOfUserId: 'owner',
+      actorRole: 'owner',
+      grantId: null,
+      teammateInput: false,
+    },
+  } as AuthorizedSendChat;
+  const inboxReply = {
+    ref: 'ask:release',
+    title: 'Release question',
+    deliveryId: 'reply-delivery',
+    beforeDelivery: vi.fn(async () => {}),
+  };
+  const env = {
+    DURABLE_PROMPT_DELIVERY_ENABLED: 'true',
+    MAILBOX_MESSAGE_MAX_LENGTH: '4096',
+    R2: { head: vi.fn(async () => ({ size: 5 })) },
+  } as unknown as Env;
+
+  beforeEach(() => {
+    chat.accept.mockResolvedValue({
+      message: { id: 'reply-delivery' },
+      transcriptMessageId: 'row',
+    });
+    chat.enrich.mockImplementation(async (message: string) => ({ enrichedMessage: message }));
+  });
+
+  it('keeps inbox attachments on the prompt path with their exact file context', async () => {
+    await sendChat(
+      env,
+      'owner',
+      'project',
+      'chat',
+      {
+        content: 'Read this file',
+        attachments: [attachment],
+      },
+      authorized,
+      { inboxReply }
+    );
+    expect(chat.accept).toHaveBeenCalledOnce();
+    expect(chat.accept).toHaveBeenCalledWith(
+      env,
+      'project',
+      expect.objectContaining({
+        deliveryIntent: 'queue',
+        sourceKind: 'inbox_reply',
+        deliveryContent: expect.stringContaining('/workspaces/.private/reply-upload/context.txt'),
+        metadata: expect.objectContaining({ attachments: [attachment] }),
+      })
+    );
+    expect(env.R2.head).toHaveBeenCalledWith('temp-uploads/owner/reply-upload/context.txt');
+    expect(inboxReply.beforeDelivery).toHaveBeenCalledOnce();
+  });
+
+  it('bounds the enriched inbox payload including its header, while keeping display text short', async () => {
+    const expanded = 'x'.repeat(3500);
+    expect(expanded.length).toBeLessThan(4096);
+    chat.enrich.mockResolvedValue({ enrichedMessage: expanded });
+    await sendChat(
+      env,
+      'owner',
+      'project',
+      'chat',
+      { content: '@reviewer please check' },
+      authorized,
+      { inboxReply }
+    );
+    expect(chat.accept).toHaveBeenCalledOnce();
+    expect(chat.accept).toHaveBeenCalledWith(
+      env,
+      'project',
+      expect.objectContaining({
+        deliveryIntent: 'queue',
+        sourceKind: 'inbox_reply',
+        displayContent: '@reviewer please check',
+        deliveryContent: expect.stringContaining(expanded),
+      })
+    );
+    expect(chat.accept.mock.calls[0]![2].deliveryContent.length).toBeGreaterThan(4096);
+  });
+
+  it('steers a small text inbox reply with the reply header', async () => {
+    await sendChat(env, 'owner', 'project', 'chat', { content: 'Please reconsider' }, authorized, {
+      inboxReply,
+    });
+    expect(chat.accept).toHaveBeenCalledOnce();
+    expect(chat.accept).toHaveBeenCalledWith(
+      env,
+      'project',
+      expect.objectContaining({
+        deliveryIntent: 'steer',
+        sourceKind: 'inbox_reply',
+        deliveryContent: expect.stringContaining('Reply message id: reply-delivery'),
+      })
+    );
+  });
+
+  it.each(['queue', 'steer'] as const)(
+    'preserves ordinary non-inbox %s intent',
+    async (deliveryIntent) => {
+      await sendChat(
+        env,
+        'owner',
+        'project',
+        'chat',
+        { content: 'Ordinary follow-up', deliveryIntent },
+        authorized
+      );
+      expect(chat.accept).toHaveBeenCalledOnce();
+      expect(chat.accept).toHaveBeenCalledWith(
+        env,
+        'project',
+        expect.objectContaining({
+          deliveryIntent,
+          sourceKind: 'user_followup',
+          deliveryContent: 'Ordinary follow-up',
+        })
+      );
+      expect(inboxReply.beforeDelivery).not.toHaveBeenCalled();
     }
   );
 });

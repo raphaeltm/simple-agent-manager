@@ -242,8 +242,10 @@ disagreement is diagnostic and does not veto the completed rollout.
 Multiple new rollouts fail as ambiguous. An unchanged or metadata-only deployment
 awaits any existing pending rollout; a first direct creation needs no rollout.
 Application GET can report the old version during rollout, so version equality
-alone cannot prove a no-op. API errors, unreadable status and timeout fail the
-step. This closes the window where deploy reports success mid-rollout; it does
+alone cannot prove a no-op. During polling, HTTP 429, 5xx and network errors are logged and retried at the
+configured interval within the deadline; timeout diagnostics include the last read
+error. Other API errors, unreadable status and rollout-state failures fail the step
+immediately. Pre-deploy snapshot errors remain immediate failures. This closes the window where deploy reports success mid-rollout; it does
 not prove every running instance's binary. The unexplained post-rollout version
 transition remains tracked in idea01M7BQJ14BKVMPMKRA2GCSP8MJ. Keep gradual rollouts: even one 100% step has a mixed-image window while
 instances are replaced. After workflow success, verify the new Instant node's

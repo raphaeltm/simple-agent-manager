@@ -55,9 +55,7 @@ import {
   type WorkspaceEvictionIdentity,
   type WorkspaceStopIdentity,
 } from '../services/workspace-eviction-lifecycle';
-import {
-  ACTIVE_WORKSPACE_RESERVATION_STATUS_SQL,
-} from '../services/workspace-reservation-usage';
+import { ACTIVE_WORKSPACE_RESERVATION_STATUS_SQL } from '../services/workspace-reservation-usage';
 import {
   hasActiveWorkspace,
   hasRecentPlacementClaim,
@@ -383,6 +381,20 @@ export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
     }
   ): Promise<boolean> {
     return await this.workspaceDeletionQueue().schedule(nodeId, workspaceId, userId, options);
+  }
+
+  async scheduleStartupSleepRetry(
+    nodeId: string,
+    workspaceId: string,
+    userId: string,
+    identity: import('./node-lifecycle-workspace-deletion-support').StartupSleepRetryIdentity
+  ): Promise<boolean> {
+    return this.workspaceDeletionQueue().scheduleStartupSleepRetry(
+      nodeId,
+      workspaceId,
+      userId,
+      identity
+    );
   }
 
   /**

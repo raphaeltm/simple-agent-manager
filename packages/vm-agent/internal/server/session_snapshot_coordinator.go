@@ -59,6 +59,12 @@ func (s *Server) sessionSnapshotLock(chatSessionID string) sessionSnapshotLock {
 }
 
 func (s *Server) runSessionSnapshot(ctx context.Context, input *sessionSnapshotHandlerInput) (map[string]interface{}, error) {
+	if input.freshHarnessExpected {
+		if err := s.quiesceStartupPreservation(ctx, input); err != nil {
+			return nil, err
+		}
+	}
+
 	if s.sessionSnapshotRunner != nil {
 		return s.sessionSnapshotRunner(ctx, input)
 	}

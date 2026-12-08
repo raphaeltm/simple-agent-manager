@@ -51,7 +51,7 @@ func TestHTTPCreateFreshMcpThenRestoreAdmitsPersistedTabAndPreservesCredentials(
 			t.Error("created session disappeared before restore")
 			return nil
 		}
-		host := s.getOrCreateSessionHostForRestore("ws:session", "ws", "session", session, input.runtime, "", true)
+		host := s.getOrCreateSessionHostForRestore(context.Background(), "ws:session", "ws", "session", session, input.runtime, sessionHostCreationOptions{restoreOwner: true})
 		if host == nil {
 			t.Error("restore could not create host after HTTP session preparation")
 		}

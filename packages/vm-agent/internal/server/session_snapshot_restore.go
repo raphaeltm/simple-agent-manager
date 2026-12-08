@@ -74,6 +74,14 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, runtime *WorkspaceR
 		_ = s.reportSnapshotRestoreResult(ctx, runtime.ID, chatSessionID, "missing", restore.Reason, callbackToken)
 		return map[string]interface{}{"status": "transcript-replay", "reason": restore.Reason}, nil
 	}
+	if restore.Manifest != nil && restore.Manifest.HarnessResumeMode != "" {
+		if _, _, _, err := snapshotHarnessRestoreIdentity(restore.Manifest, sessionID, agentType); err != nil {
+			return nil, err
+		}
+		if restore.Download.Home == "" || (restore.Manifest.Artifacts["wip"].SizeBytes > 0) != (restore.Download.WIP != "") {
+			return nil, fmt.Errorf("fresh-harness snapshot download inventory is incomplete")
+		}
+	}
 	gitState, err := snapshotRestoreGitState(restore)
 	if err != nil {
 		_ = s.reportSnapshotRestoreResult(ctx, runtime.ID, chatSessionID, "git_failed", err.Error(), callbackToken)
@@ -167,7 +175,7 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, runtime *WorkspaceR
 	}
 
 	nextLifecyclePhase(ctx, "agent_restore")
-	acpSessionID, savedAgentType, identityErr := snapshotHarnessResumeIdentity(restore.Manifest, sessionID, agentType)
+	acpSessionID, savedAgentType, freshHarness, identityErr := snapshotHarnessRestoreIdentity(restore.Manifest, sessionID, agentType)
 	if identityErr != nil {
 		return nil, identityErr
 	}
@@ -186,15 +194,23 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, runtime *WorkspaceR
 		return nil, fmt.Errorf("restored agent session is unavailable")
 	}
 	hostKey := runtime.ID + ":" + sessionID
-	host := s.getOrCreateSessionHostForRestore(hostKey, runtime.ID, sessionID, session, runtime, "", true)
+	host := s.getOrCreateSessionHostForRestore(ctx, hostKey, runtime.ID, sessionID, session, runtime, sessionHostCreationOptions{restoreOwner: true})
 	if host == nil {
 		return nil, fmt.Errorf("resume saved agent context: workspace session admission is fenced")
 	}
-	if restoreErr := host.RestoreAgent(ctx, savedAgentType); restoreErr != nil {
+	if freshHarness {
+		host.SelectAgent(ctx, savedAgentType)
+	} else if restoreErr := host.RestoreAgent(ctx, savedAgentType); restoreErr != nil {
 		return nil, fmt.Errorf("resume saved agent context: %w", restoreErr)
 	}
 	if host.Status() != acp.HostReady {
 		return nil, fmt.Errorf("restored agent failed to become ready: %s", host.Status())
+	}
+	if freshHarness {
+		started, exists := s.agentSessions.Get(runtime.ID, sessionID)
+		if !exists || strings.TrimSpace(started.AcpSessionID) == "" || started.AgentType != savedAgentType {
+			return nil, fmt.Errorf("fresh restored agent has no durable session identity")
+		}
 	}
 	nextLifecyclePhase(ctx, "verify")
 	if err := s.reportRestoredSnapshotIfGitStateMatches(ctx, runtime.ID, chatSessionID, callbackToken, validateRestoredGitState); err != nil {
@@ -259,6 +275,17 @@ func snapshotHarnessResumeIdentity(manifest *snapshotManifest, sessionID, reques
 		return "", "", fmt.Errorf("snapshot agent type does not match requested agent")
 	}
 	return acpSessionID, savedAgentType, nil
+}
+
+func snapshotHarnessRestoreIdentity(manifest *snapshotManifest, sessionID, requestedAgentType string) (string, string, bool, error) {
+	if manifest == nil || manifest.HarnessResumeMode == "" {
+		id, agent, err := snapshotHarnessResumeIdentity(manifest, sessionID, requestedAgentType)
+		return id, agent, false, err
+	}
+	if manifest.HarnessResumeMode != "fresh" || !completeFreshHarnessSnapshot(manifest) || manifest.AgentType != requestedAgentType {
+		return "", "", false, fmt.Errorf("snapshot does not contain a complete fresh-harness recovery point")
+	}
+	return "", manifest.AgentType, true, nil
 }
 
 // primeRestoredMessageReporter ensures the per-workspace message reporter exists

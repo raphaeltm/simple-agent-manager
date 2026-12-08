@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as schema from '../../../src/db/schema';
 import { persistRuntimeEnded } from '../../../src/durable-objects/vm-agent-container-runtime';
 import type { Env } from '../../../src/env';
+import { handleAppError } from '../../../src/middleware/app-error-handler';
 import { AppError } from '../../../src/middleware/error';
+import { crudRoutes } from '../../../src/routes/tasks/crud';
 import { workspaceStopRoutes } from '../../../src/routes/workspaces/workspace-stop';
 import { sweepMaxLifetimeNodes } from '../../../src/scheduled/node-cleanup/node-phases';
 import {
@@ -16,6 +18,7 @@ import {
 } from '../../../src/scheduled/node-cleanup/shared';
 import { sweepTerminalCfContainers } from '../../../src/scheduled/node-cleanup/terminal-cf-container-phase';
 import { stopNodeResources } from '../../../src/services/node-resource-lifecycle';
+import { cleanupTaskRun } from '../../../src/services/task-runner';
 import { attemptWorkspaceDeletion } from '../../../src/services/workspace-deletion';
 import { finalizeWorkspaceLifecycleClosure } from '../../../src/services/workspace-lifecycle-finalizer';
 import { createAllSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
@@ -70,6 +73,71 @@ describe('Instant lifecycle with real SQL and ordered container callbacks', () =
   });
   afterEach(() => sqlite.close());
 
+  it('refuses to infer container deletion authority from persisted startup error text', async () => {
+    sqlite.exec(
+      "UPDATE nodes SET status='running'; UPDATE workspaces SET status='running'; UPDATE tasks SET status='failed', error_message='agent_start_failed', workspace_id='workspace'"
+    );
+    env.TASK_RUN_CLEANUP_DELAY_MS = '0';
+    env.NODE_LIFECYCLE = {
+      idFromName: (id: string) => id,
+      get: () => ({
+        claimWorkspaceDeletionAttempt: async () => 'claimed',
+        confirmWorkspaceDeletion: async () => {},
+        scheduleWorkspaceDeletion: async () => true,
+      }),
+    } as unknown as Env['NODE_LIFECYCLE'];
+    await expect(cleanupTaskRun('task', env)).rejects.toThrow();
+    expect(destroy).not.toHaveBeenCalled();
+    expect(row('nodes').runtime_termination_confirmed_at).toBeNull();
+    expect(row('workspaces').status).toBe('running');
+  });
+  it('does not trust public status error text to discard an established Instant workspace', async () => {
+    sqlite.exec(`
+      INSERT INTO projects (id,user_id,name,repository) VALUES ('project','user','Test','org/repo');
+      INSERT INTO project_members (project_id,user_id,role,status) VALUES ('project','user','owner','active');
+      UPDATE nodes SET status='running';
+      UPDATE workspaces SET status='running',project_id='project',chat_session_id='chat';
+      UPDATE tasks SET status='in_progress',project_id='project',workspace_id='workspace',chat_session_id='chat';
+      INSERT INTO agent_sessions (id,workspace_id,user_id,status) VALUES ('agent','workspace','user','running');
+      CREATE UNIQUE INDEX idx_session_snapshots_chat_session_id ON session_snapshots(chat_session_id);
+    `);
+    env.TASK_RUN_CLEANUP_DELAY_MS = '0';
+    env.NODE_LIFECYCLE = {
+      idFromName: (id: string) => id,
+      get: () => ({
+        claimWorkspaceDeletionAttempt: async () => 'claimed',
+        confirmWorkspaceDeletion: async () => {},
+        scheduleWorkspaceDeletion: async () => true,
+      }),
+    } as unknown as Env['NODE_LIFECYCLE'];
+    const pending: Promise<unknown>[] = [];
+    const app = new Hono<{ Bindings: Env }>();
+    app.onError(handleAppError);
+    app.route('/api/projects/:projectId/tasks', crudRoutes);
+    const response = await app.request(
+      '/api/projects/project/tasks/task/status',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ toStatus: 'failed', errorMessage: 'agent_start_failed' }),
+      },
+      env,
+      { waitUntil: (promise: Promise<unknown>) => pending.push(promise) } as ExecutionContext
+    );
+    const body = await response.text();
+    await Promise.allSettled(pending);
+    expect(response.status, body).toBe(200);
+    expect(sqlite.prepare("SELECT status,error_message FROM tasks WHERE id='task'").get()).toEqual({
+      status: 'failed',
+      error_message: 'agent_start_failed',
+    });
+    expect(destroy).not.toHaveBeenCalled();
+    expect(row('nodes').runtime_termination_confirmed_at).toBeNull();
+    expect(row('workspaces').status).toBe('running');
+    expect(
+      sqlite.prepare("SELECT sleep_after FROM session_snapshots WHERE chat_session_id='chat'").get()
+    ).toEqual({ sleep_after: expect.any(String) });
+  });
   it('keeps the sleeping wake target beyond both node lifetime ceilings', async () => {
     const result = emptyResult();
     await sweepMaxLifetimeNodes(

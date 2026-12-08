@@ -179,6 +179,16 @@ func (m *Manager) Suspend(workspaceID, sessionID string) (Session, error) {
 
 // Resume transitions a session from suspended back to running.
 func (m *Manager) Resume(workspaceID, sessionID string) (Session, error) {
+	return m.resume(workspaceID, sessionID, false)
+}
+
+// ResumeStopped is the explicit management resume. Viewer attach retains the
+// suspended-only Resume contract and cannot restart an intentionally stopped agent.
+func (m *Manager) ResumeStopped(workspaceID, sessionID string) (Session, error) {
+	return m.resume(workspaceID, sessionID, true)
+}
+
+func (m *Manager) resume(workspaceID, sessionID string, explicit bool) (Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -192,13 +202,17 @@ func (m *Manager) Resume(workspaceID, sessionID string) (Session, error) {
 		return Session{}, fmt.Errorf("session not found: %s", sessionID)
 	}
 
-	if session.Status != StatusSuspended {
+	if explicit && session.Status == StatusRunning {
+		return session, nil
+	}
+	if session.Status != StatusSuspended && !(explicit && session.Status == StatusStopped) {
 		return Session{}, fmt.Errorf("session cannot be resumed from status %s", session.Status)
 	}
 
 	now := time.Now().UTC()
 	session.Status = StatusRunning
 	session.SuspendedAt = nil
+	session.StoppedAt = nil
 	session.UpdatedAt = now
 	workspaceMap[sessionID] = session
 	return session, nil
@@ -325,6 +339,12 @@ func (m *Manager) MarkError(workspaceID, sessionID, agentType, message string) e
 	if !ok {
 		return fmt.Errorf("session not found: %s", sessionID)
 	}
+	// Credential/install I/O can finish after explicit Stop/suspend. Its late
+	// failure has no authority to replace that intentional inactive state.
+	if session.Status == StatusStopped || session.Status == StatusSuspended {
+		return nil
+	}
+
 	session.Status = StatusError
 	session.AgentType = agentType
 	session.Error = message

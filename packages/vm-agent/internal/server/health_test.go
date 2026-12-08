@@ -496,7 +496,7 @@ func newDeploymentHeartbeatHarness(t *testing.T, configureResponse func(*heartbe
 
 	composeLog := filepath.Join(dir, "compose.log")
 	composeScript := filepath.Join(dir, "compose.sh")
-	if err := os.WriteFile(composeScript, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$COMPOSE_LOG\"\n"), 0755); err != nil {
+	if err := os.WriteFile(composeScript, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$COMPOSE_LOG\"\n"), 0755); err != nil {
 		t.Fatalf("write compose script: %v", err)
 	}
 	reloadLog := filepath.Join(dir, "reload.log")
@@ -542,6 +542,7 @@ func newDeploymentHeartbeatHarness(t *testing.T, configureResponse func(*heartbe
 		ControlPlaneURL:    cfg.ControlPlaneURL,
 		CallbackToken:      cfg.CallbackToken,
 		ComposeCmd:         composeScript,
+		DockerCmd:          composeScript,
 		ComposeProjectName: "sam-env-env-a",
 		CaddyfilePath:      filepath.Join(activeDir, "Caddyfile"),
 		CaddyReloadCmd:     reloadScript + " " + reloadLog,
