@@ -1,7 +1,6 @@
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { getNodeAgentBackgroundRequestTimeoutMs } from '../services/node-agent';
-import { persistError } from '../services/observability';
 import { retireConfirmedContainerWorkspaceNode } from '../services/workspace-confirmed-container-retirement';
 import {
   attemptWorkspaceDeletion,
@@ -12,6 +11,11 @@ import {
   type WorkspaceDeletionMode,
 } from '../services/workspace-deletion';
 import { automaticDeletionPreservationAvailable } from '../services/workspace-deletion-preservation';
+import {
+  getWorkspaceDeletionAttemptState,
+  processStartupSleepRetry,
+  scheduleStartupSleepRetry,
+} from './node-lifecycle-startup-sleep';
 import {
   claimedDeletionEntry,
   deletionEntryClaimedWithoutNodeIncarnation,
@@ -38,6 +42,8 @@ import {
   claimWorkspaceDeletionInD1,
   type NodeLifecycleDeletionEnv,
   type PendingWorkspaceDeletion,
+  recordWorkspaceDeletionQuarantine,
+  type StartupSleepRetryIdentity,
   workspaceDeletionAlarmBatchSize,
   type WorkspaceDeletionAttemptDispatcher,
   type WorkspaceDeletionClaimResult,
@@ -50,16 +56,13 @@ import {
   releaseExactAutomaticEntry,
 } from './node-lifecycle-workspace-deletion-wake-target';
 
-/** Persisted to `platform_errors` on every dead-letter; Operations anomaly sweeps match on it. */
-export const WORKSPACE_DELETION_QUARANTINE_MESSAGE =
-  'Workspace deletion entered durable operator quarantine';
-
 export type { WorkspaceDeletionMode } from '../services/workspace-deletion';
 export { workspaceDeletionDueIndexKey } from './node-lifecycle-workspace-deletion-index';
 export type {
   NodeLifecycleDeletionEnv,
   WorkspaceDeletionClaimResult,
 } from './node-lifecycle-workspace-deletion-support';
+export { WORKSPACE_DELETION_QUARANTINE_MESSAGE } from './node-lifecycle-workspace-deletion-support';
 
 /** Durable queue for proof-bearing VM workspace deletion attempts. */
 export class NodeLifecycleWorkspaceDeletionQueue {
@@ -69,6 +72,24 @@ export class NodeLifecycleWorkspaceDeletionQueue {
     private readonly getWarmAlarmTime: () => Promise<number | null>,
     private readonly getStoredNodeId: () => Promise<string | undefined>
   ) {}
+
+  async scheduleStartupSleepRetry(
+    nodeId: string,
+    workspaceId: string,
+    userId: string,
+    scope: StartupSleepRetryIdentity
+  ): Promise<boolean> {
+    return scheduleStartupSleepRetry({
+      env: this.env as Env,
+      storage: this.storage,
+      nodeId,
+      workspaceId,
+      userId,
+      scope,
+      warmAlarmTime: this.getWarmAlarmTime,
+      persist: (tx, key, entry, warm, now) => this.putEntryAndAlarm(tx, key, entry, warm, now),
+    });
+  }
 
   async schedule(
     nodeId: string,
@@ -100,6 +121,7 @@ export class NodeLifecycleWorkspaceDeletionQueue {
       return false;
     }
     const existing = await this.storage.get<PendingWorkspaceDeletion>(key);
+    if (existing?.operation === 'startup_sleep') return false;
     if (
       await keepWakeTarget(this.env, existing, workspaceId, () =>
         this.releaseExactAutomatic(key, existing)
@@ -206,6 +228,8 @@ export class NodeLifecycleWorkspaceDeletionQueue {
     const warmAlarmTime = await this.getWarmAlarmTime();
     const claim = await this.storage.transaction(async (transaction) => {
       const existing = await transaction.get<PendingWorkspaceDeletion>(key);
+      if (existing?.operation === 'startup_sleep')
+        return { result: 'fenced' as const, entry: existing };
       const existingMatches = deletionEntryMatchesClaimIdentity({
         entry: existing,
         nodeId,
@@ -299,11 +323,7 @@ export class NodeLifecycleWorkspaceDeletionQueue {
   async getAttemptState(
     workspaceId: string
   ): Promise<{ pending: boolean; attemptStarted: boolean }> {
-    const entry = await this.storage.get<PendingWorkspaceDeletion>(`ws-delete:${workspaceId}`);
-    return {
-      pending: Boolean(entry),
-      attemptStarted: Boolean((entry?.attemptCount ?? 0) > 0 || entry?.lastAttemptAt != null),
-    };
+    return getWorkspaceDeletionAttemptState(this.storage, workspaceId);
   }
 
   async confirm(workspaceId: string): Promise<void> {
@@ -321,7 +341,11 @@ export class NodeLifecycleWorkspaceDeletionQueue {
     const outcome = await this.storage.transaction(async (transaction) => {
       const entry = await transaction.get<PendingWorkspaceDeletion>(key);
       if (!entry) return { cancelled: true, attemptCount: 0 };
-      if ((entry.attemptCount ?? 0) > 0 || entry.lastAttemptAt != null) {
+      if (
+        entry.operation === 'startup_sleep' ||
+        (entry.attemptCount ?? 0) > 0 ||
+        entry.lastAttemptAt != null
+      ) {
         return { cancelled: false, attemptCount: entry.attemptCount ?? 0 };
       }
       await transaction.delete(workspaceDeletionDueIndexKey(entry));
@@ -389,6 +413,21 @@ export class NodeLifecycleWorkspaceDeletionQueue {
     storedNodeId: string | undefined,
     dispatch: WorkspaceDeletionAttemptDispatcher
   ): Promise<void> {
+    if (entry.operation === 'startup_sleep') {
+      await processStartupSleepRetry({
+        env: this.env as Env,
+        key,
+        entry,
+        now,
+        dispatch,
+        claim: (expected, claimed) => this.claimExactEntryWithAlarm(key, expected, claimed),
+        remove: (claimId) => this.deleteExact(key, claimId),
+        quarantine: (claimId, reason) => this.deadLetterExact(key, claimId, entry, reason),
+        update: (claimId, update) => this.updateExactClaim(key, claimId, update),
+        recalculate: async () => this.recalculateAlarm(await this.getWarmAlarmTime()),
+      });
+      return;
+    }
     if (
       await keepWakeTarget(this.env, entry, entry.workspaceId, () =>
         this.releaseExactAutomatic(key, entry)
@@ -754,27 +793,7 @@ export class NodeLifecycleWorkspaceDeletionQueue {
     });
     if (!retained) return;
 
-    log.error('node_lifecycle.workspace_deletion_dead_lettered', {
-      workspaceId: entry.workspaceId,
-      nodeId: entry.nodeId,
-      userId: entry.userId,
-      attempt: entry.attemptCount ?? 0,
-      reason,
-      action: 'workspace_retained_stopping_and_replacement_fenced',
-    });
-    await persistError(
-      this.env.OBSERVABILITY_DATABASE,
-      {
-        source: 'api',
-        level: 'error',
-        message: WORKSPACE_DELETION_QUARANTINE_MESSAGE,
-        context: { reason, attemptCount: entry.attemptCount ?? 0 },
-        workspaceId: entry.workspaceId,
-        nodeId: entry.nodeId ?? null,
-        userId: entry.userId,
-      },
-      this.env as unknown as Env
-    );
+    await recordWorkspaceDeletionQuarantine(this.env, entry, reason);
     await this.recalculateAlarm(await this.getWarmAlarmTime());
   }
 }

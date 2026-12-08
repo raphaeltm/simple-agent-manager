@@ -12,11 +12,15 @@ import (
 )
 
 func (e *Engine) FetchAndApplyRoutes(ctx context.Context, pendingRevision int64) error {
+	if !e.applyMu.TryLock() {
+		return fmt.Errorf("apply in progress")
+	}
+	defer e.applyMu.Unlock()
 	payload, err := e.fetchRouteConfig(ctx, pendingRevision)
 	if err != nil {
 		return fmt.Errorf("fetch route config revision=%d: %w", pendingRevision, err)
 	}
-	return e.ApplyRoutes(ctx, payload)
+	return e.applyRoutesLocked(ctx, payload)
 }
 
 func (e *Engine) ApplyRoutes(ctx context.Context, payload *RouteConfigPayload) error {
@@ -24,7 +28,10 @@ func (e *Engine) ApplyRoutes(ctx context.Context, payload *RouteConfigPayload) e
 		return fmt.Errorf("apply in progress")
 	}
 	defer e.applyMu.Unlock()
+	return e.applyRoutesLocked(ctx, payload)
+}
 
+func (e *Engine) applyRoutesLocked(ctx context.Context, payload *RouteConfigPayload) error {
 	state, err := e.disk.CurrentState()
 	if err != nil {
 		return fmt.Errorf("read current release state: %w", err)

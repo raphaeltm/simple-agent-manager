@@ -10,7 +10,7 @@
 # - the build fails unless the binary carries exactly the requested module versions.
 # Change the DNS provider with CADDY_DNS_MODULE=github.com/caddy-dns/<provider>@<version> in .env,
 # add a matching tls/dns-<provider>.caddy snippet, then `docker compose build caddy`.
-FROM caddy:2.11.9-builder@sha256:f9beaa5ddbe7df6f26ebbcf9cbf44e05a1917b9bba464f0c3229038d7e2e6e13 AS build
+FROM caddy:2.11.9-builder@sha256:cda07fe9d82728c7ac44d844306d435e98131423dc7b114f05a8a8ecfff94707 AS build
 ARG CADDY_DNS_MODULE=github.com/caddy-dns/googleclouddns@v1.1.0
 ARG CADDY_RATELIMIT_MODULE=github.com/mholt/caddy-ratelimit@v0.1.0
 ENV GOPROXY=https://proxy.golang.org \

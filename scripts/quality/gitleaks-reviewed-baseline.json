@@ -5,24 +5,18 @@
   "groups": [
     {
       "classification": "code-identifier",
-      "reason": "Fresh pinned current-tree review: analytics-forward.ts reads an environment-variable identifier (same bytes at line 339, and at line 343 after PR #2889 added four lines above it); github-app-tokens.ts findings span PEM delimiter comments and parser/encoder code, with no embedded key body. Exact current rule/path/line/bytes only.",
+      "reason": "Fresh pinned current-tree review: analytics-forward.ts reads an environment-variable identifier (same bytes at line 339, and at line 343 after PR #2889 added four lines above it); github-app-tokens.ts findings span PEM delimiter comments and parser/encoder code, with no embedded key body. Exact current rule/path/line/bytes only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 1 digest(s) still produced by the current tree at the paths described, content unchanged in kind; 4 digest(s) no longer produced were removed.",
       "owner": "security",
-      "reviewedAt": "2026-11-06T12:30:14.413Z",
-      "expiresAt": "2026-12-06T12:30:14.413Z",
-      "digests": [
-        "43311ab05444a3deed84ddf803f7d4a523e4ab4a97d044200e84fedc73661f5f",
-        "ecc456aef877ed66b358ddeca553c9a7ae1f9cf5aa429fb514335a9b0942de31",
-        "81f3369b6025e96d9c0e14739af278a7174b8ea9387c1e8a307e7ee1b50ad36e",
-        "b0eb549c5588a1c5a61aec95eca31cc8d4008a6f86f9f78845482246d19a19fb",
-        "b1dcd2817cc876421ba0377a672cd178370f310251e33ea7936f5e25436359c6"
-      ]
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
+      "digests": ["ecc456aef877ed66b358ddeca553c9a7ae1f9cf5aa429fb514335a9b0942de31"]
     },
     {
       "classification": "documented-example",
-      "reason": "Fresh pinned current-tree review: local mock quickstart uses a bearer placeholder; browser-terminal quickstart shows PEM wrappers with explicit placeholder bodies. Public documentation examples contain no usable credential. Exact current findings only.",
+      "reason": "Fresh pinned current-tree review: local mock quickstart uses a bearer placeholder; browser-terminal quickstart shows PEM wrappers with explicit placeholder bodies. Public documentation examples contain no usable credential. Exact current findings only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 2 digest(s) still produced by the current tree at the paths described, content unchanged in kind.",
       "owner": "security",
-      "reviewedAt": "2026-11-06T12:30:14.413Z",
-      "expiresAt": "2026-12-06T12:30:14.413Z",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
       "digests": [
         "21b2baa363c78a8d2fbbf78ddd5eecca2b70b37963a71df4a550215d58b53259",
         "8dd3a631fc752a17596f955300a74f538d73d9deea3588b16b5bfdd08ca562d8"
@@ -30,10 +24,10 @@
     },
     {
       "classification": "synthetic-test-fixture",
-      "reason": "Fresh pinned current-tree review: deterministic encryption/JWT/RSA test fixtures, mock credential/API responses, and redaction/parity tests in API, web, shared and VM-agent tests. RSA fixtures are shared test signing keys; token and payment-key strings are synthetic test inputs. Includes the deterministic debugging Worker encryption fixture previously classified as an identifier. Exact current findings only.",
+      "reason": "Fresh pinned current-tree review: deterministic encryption/JWT/RSA test fixtures, mock credential/API responses, and redaction/parity tests in API, web, shared and VM-agent tests. RSA fixtures are shared test signing keys; token and payment-key strings are synthetic test inputs. Includes the deterministic debugging Worker encryption fixture previously classified as an identifier. Exact current findings only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 23 digest(s) still produced by the current tree at the paths described, content unchanged in kind; 6 digest(s) no longer produced were removed.",
       "owner": "security",
-      "reviewedAt": "2026-11-06T12:30:14.413Z",
-      "expiresAt": "2026-12-06T12:30:14.413Z",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
       "digests": [
         "08b6973beb0309ed23f7288fa1a81b5e4d8186dd2259960aa8d2fff7710d105a",
         "110a101b7443fd2b7bdaeade081aeffd784ee639475a2f770ab53c3befb8ed17",
@@ -41,26 +35,20 @@
         "28a56effde34ab107713ed618f3c9a27a53df8899e2490ebe3bc77aea41fafc8",
         "2e6676622a4a6e94ba7bf6de164bfe502d67dca554c389a167ee9692ea19f6d0",
         "34cefde848f0c1c49f44cabb11bcc7d20d84cf9a30d6025488bc6cbd02d21385",
-        "368a9bf4a2991fecfd51146398eb4f41fe2d23cccdfbb75f631c60de8f90f0cb",
         "4c9d69a7f1d0c2d6daa664a73d4afb0ca5172a57f60a0b7c22adabfc4ca18125",
         "56829340ae1505987a940275bcce15f0af85b3d9cc75012c8afdf5961b0f5b9e",
         "62856b14639eb5d80d6316e127f70a71fa6050e0ead1dc601ff8f4a179d11778",
         "65065c32e9ba182668d746c2a1bbdd2af0a907fb63d7c7bc43c3ab1ca821da83",
-        "79903f8b1d301733295e3f1dc78c89eecb8e47444d8e4096c62a6ac05e4fccf4",
-        "7dbc5937804a972332e230a6d6d50eac993eb834d6fe61c5b403ee860c415a63",
         "8009176958a550f96020124cae059ef1d34dee7131f3603cee39787a4ae38146",
         "88698eceb54eb6fd1933a663b1842bd3e52e0766bafceffa5d2769df72cb45ae",
         "8aac78085d75ef3930f5a144559771548aeda1b931a533b69bcc8e1655d77ca2",
-        "979f104248115742f8866eb8a3d35206073505d05311b729897506fe5744c396",
         "9e7fb998333cc94b17aedf775be2e8d203d2e27a348feddc79427c19b0fe9ea2",
-        "a023ede2e719bc0fc7bfd82991494ded0d40ec34dcd511111476b0680000a90b",
         "a3bfb2168fbf3c197263b1921502632fc3b1a6415a4c740efabe5bedd8eecc6d",
         "b50f9b586a3498492c93826306367d25795cfba4d3852b2ec12a2650c19d56b4",
         "c4d8a64d82cf39d956a885a828d716ce960fd13c0cec8e359556b427200255b8",
         "b55c5634a135cf75d1b25da87eedc3d81566ac67a961db06685d3433110c1ffc",
         "cd372c5591f22da97528170ccaafdcaa070378522bfb8757a108d7935d335a68",
         "eb874737e51d373527bec3648c9b802c5f2d5d00b108588fc62ba19dee2eedfb",
-        "ee1e620aa06730c6e08f309ced2a3eb5a9a02e6c60bb4c19a86bec3c2afefaea",
         "f2e7c7af178ea8c025dd158f595741b249a114e7052bf8df9237d927ee97db0d",
         "27dec585063a35af3eaf5eb006860600cdb7c79545706f6c3cc8ba60f335b63b",
         "5df62a0d499038d1b76cc34e61c556cb7a0e8710c8845445576cb4e79b89be4b"
@@ -68,18 +56,18 @@
     },
     {
       "classification": "code-identifier",
-      "reason": "Fresh pinned current-tree review: scripts/deploy/types.ts lists a VAPID environment secret name in the Worker secret inventory; the scanner matches the configuration identifier, not a secret value. Exact current finding only.",
+      "reason": "Fresh pinned current-tree review: scripts/deploy/types.ts lists a VAPID environment secret name in the Worker secret inventory; the scanner matches the configuration identifier, not a secret value. Exact current finding only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 1 digest(s) still produced by the current tree at the paths described, content unchanged in kind.",
       "owner": "security",
-      "reviewedAt": "2026-11-06T12:30:14.413Z",
-      "expiresAt": "2026-12-06T12:30:14.413Z",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
       "digests": ["eb95f7cd4b658cb44cbce7fbf945705166d8af057ddf8f65475f8f7f69bdc028"]
     },
     {
       "classification": "synthetic-test-fixture",
-      "reason": "Fresh pinned current-tree review: web-push unit and notification Durable Object tests use the public RFC 8291 section 5 known-answer authentication secret and sender private-key vector. These deterministic published protocol inputs are not deployment credentials. Exact current findings only.",
+      "reason": "Fresh pinned current-tree review: web-push unit and notification Durable Object tests use the public RFC 8291 section 5 known-answer authentication secret and sender private-key vector. These deterministic published protocol inputs are not deployment credentials. Exact current findings only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 4 digest(s) still produced by the current tree at the paths described, content unchanged in kind.",
       "owner": "security",
-      "reviewedAt": "2026-11-06T12:30:14.413Z",
-      "expiresAt": "2026-12-06T12:30:14.413Z",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
       "digests": [
         "0107cbaea77a574305b0138d8f7d0f0aaf940ba45e27dbeddb63cea14661bb82",
         "79f6810f927733e7390adee75db901c182c7702f69a884f4d29b890fab25a6ea",
@@ -88,94 +76,27 @@
       ]
     },
     {
-      "classification": "code-identifier",
-      "reason": "Re-reviewed exact historical findings from e079597ab21ce94d5962a04e8c97bf6a320783b7: apps/api/src/services/github-app.ts lines 204/211/222 span PEM delimiter comments, conditional checks, stripping and ASN.1 wrapping/encoding code in convertPkcs1ToPkcs8(), with no embedded key body. All three digests reproduced with pinned Gitleaks 8.30.1; retained for PR-range history. Current converter is separately reviewed at packages/repo-hosting/src/github-app-tokens.ts.",
-      "owner": "security",
-      "reviewedAt": "2026-11-17T00:18:34.412Z",
-      "expiresAt": "2026-12-17T00:18:34.412Z",
-      "digests": [
-        "1b2e5830af04890ec8044656187a4435d76062a4c0c4b19b561046bac67d32a0",
-        "0ed74e33345c51812e64da9c1525503195b08302331375958aaa089366731f2d",
-        "47c37335119e59f588cdc57fe5b2c667193257ab22d0164ee26ec1ac02139c0e"
-      ]
-    },
-    {
-      "classification": "synthetic-test-fixture",
-      "reason": "Reviewed deterministic unit-test encryption key literal introduced in an intermediate compute-pool reconciliation commit and removed from the current tree; exact PR-range finding only, not live credential material.",
-      "owner": "security",
-      "reviewedAt": "2026-08-29T00:00:00.000Z",
-      "expiresAt": "2026-11-27T00:00:00.000Z",
-      "digests": ["1c07295d3aedeb8f1aaa6f5e33e7d9150bdd0171741d258ee02cc59809aae0c9"]
-    },
-    {
       "classification": "documented-example",
-      "reason": "Fresh pinned current-tree review: archived node-pool completion checklist prose describes administrator credential visibility, queue, fallback, empty-pool and migration states. The detector spans ordinary prose, with no credential assignment. Exact current finding only.",
+      "reason": "Fresh pinned current-tree review: archived node-pool completion checklist prose describes administrator credential visibility, queue, fallback, empty-pool and migration states. The detector spans ordinary prose, with no credential assignment. Exact current finding only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 1 digest(s) still produced by the current tree at the paths described, content unchanged in kind.",
       "owner": "security",
-      "reviewedAt": "2026-11-06T12:30:14.413Z",
-      "expiresAt": "2026-12-06T12:30:14.413Z",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
       "digests": ["9677b1effbe286eaf5f4a5217b92e8956d54f96d8550b6956ebda0446285d24b"]
     },
     {
       "classification": "code-identifier",
-      "reason": "Re-reviewed 2026-11-12 after expiry: the single finding is apps/www/src/components/GitHubAppSetup.astro line 689, a display row mapping GH_APP_PRIVATE_KEY to a truncated variable expression (code identifier, no key material). Digest unchanged against current tree.",
+      "reason": "Re-reviewed 2026-11-12 after expiry: the single finding is apps/www/src/components/GitHubAppSetup.astro line 689, a display row mapping GH_APP_PRIVATE_KEY to a truncated variable expression (code identifier, no key material). Digest unchanged against current tree. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 1 digest(s) still produced by the current tree at the paths described, content unchanged in kind.",
       "owner": "security",
-      "reviewedAt": "2026-11-12T08:20:00.000Z",
-      "expiresAt": "2026-12-12T08:20:00.000Z",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
       "digests": ["15613fa56910bf18e53abb4161fda7fda6689b25010a23bd1e30d254ccc8ade5"]
     },
     {
       "classification": "synthetic-test-fixture",
-      "reason": "Intermediate PR-range bytes only: commit 334588f93 wrapped the non-secret test marker env-github-app-key-canary-91c2 in a fake RSA PEM header in apps/api/tests/unit/routes/setup.test.ts; commit 749f5a945 replaced it with a plain multi-line value, so the bytes are absent from the tree. Exact finding only.",
+      "reason": "Worker modularization W4 (PR #2686) re-pin, no new bytes: the same already-reviewed synthetic fixtures moved or shifted lines. The JWT-format fixture in deployment-publish-jobs.test.ts and the placeholder API key in compose-preview-parity.test.ts moved from apps/api/tests/unit/services/ to packages/app-deployment/tests/unit/; the deterministic encryption key and the Stripe-format env value in apps/api/tests/workers/deployment-environment-config.test.ts shifted lines after an import and the cipher constant were added. Each digest's match bytes equal a digest already reviewed in group 2 at the old path or line. Exact current rule/path/line/bytes only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 4 digest(s) still produced by the current tree at the paths described, content unchanged in kind.",
       "owner": "security",
-      "reviewedAt": "2026-09-27T00:00:00.000Z",
-      "expiresAt": "2026-12-26T00:00:00.000Z",
-      "digests": ["6e7d007b454a727e2d53a1ccfb0b9b3bf6b38081674abc35260efe50410cbc21"]
-    },
-    {
-      "classification": "synthetic-test-fixture",
-      "reason": "Reviewed existing synthetic Worker-test cryptographic fixtures in apps/api/vitest.workers.config.ts after adding the INTERACTION_STORE test binding shifted exact finding digests. These are deterministic local Miniflare/JWT/VAPID/encryption fixtures only, not live credentials.",
-      "owner": "security",
-      "reviewedAt": "2026-09-29T00:00:00.000Z",
-      "expiresAt": "2026-12-28T00:00:00.000Z",
-      "digests": [
-        "54c818c7ade8518dca18c82bf022302d7e93251d161d7311130d92d63e919aa7",
-        "cebc591fa06ac4eb357e4355bd9685d7f9b717e68c0ca19f8a2d601b50f989c8",
-        "d1825d5702b57ea0ab87a15624a93992cd2ad7a00aecaf179bb0d1be452fe8fb",
-        "f6d1743fd44e06fc5d7dcc504d756ab055f1bc32107b8f52558d6dbd4a4bcc38",
-        "dc129225455f2dbc23a7fa8fe3db5d384531c51f35591f0127147b35539660c0",
-        "98b280aaf4995807cacf73b857f1dc0a798796dcdfee42b6dc6ccebcca23b529"
-      ]
-    },
-    {
-      "classification": "synthetic-test-fixture",
-      "reason": "Intermediate PR-range bytes only: a unit-test map associated a public HTTP header name with an environment-variable identifier, which the generic API-key detector interpreted as a credential assignment. The literal map entry is absent from the current tree and contained no credential material.",
-      "owner": "security",
-      "reviewedAt": "2026-09-29T00:00:00.000Z",
-      "expiresAt": "2026-12-28T00:00:00.000Z",
-      "digests": ["662cc0d541ef21f3ab25c0d51d96e5959d225d317f9930c4b151d449dce64376"]
-    },
-    {
-      "classification": "synthetic-test-fixture",
-      "reason": "PR-range review (PR #2598): intermediate commit fc68aa49d prettier-reformatted the existing shared RSA test signing key in apps/api/tests/unit/services/callback-token-unified-scope.test.ts (quotes/wrapping only, same synthetic key already reviewed in its current-tree bytes). The tip restores the original bytes. Exact intermediate-commit rule/path/line/bytes only.",
-      "owner": "security",
-      "reviewedAt": "2026-11-09T01:00:00.000Z",
-      "expiresAt": "2026-12-09T01:00:00.000Z",
-      "digests": ["c76d36e487bee10de3b2aa6bb76a1a7aea74c8ecea171f2be31ae244a366cd50"]
-    },
-    {
-      "classification": "synthetic-test-fixture",
-      "reason": "Intermediate PR-range bytes only: a cloud-init test encoded placeholder account, tunnel and connector identities as one base64 literal. The identities are not valid Cloudflare account/tunnel IDs. The current tree constructs visibly synthetic fixture JSON at runtime instead. Exact rule/path/line/bytes only.",
-      "owner": "security",
-      "reviewedAt": "2026-11-10T09:21:52.185Z",
-      "expiresAt": "2026-12-10T09:21:52.185Z",
-      "digests": ["753cf5e5f0b0593379205af9e29a8f277d5e70a4cb78aec374dc3b006eec7de2"]
-    },
-    {
-      "classification": "synthetic-test-fixture",
-      "reason": "Worker modularization W4 (PR #2686) re-pin, no new bytes: the same already-reviewed synthetic fixtures moved or shifted lines. The JWT-format fixture in deployment-publish-jobs.test.ts and the placeholder API key in compose-preview-parity.test.ts moved from apps/api/tests/unit/services/ to packages/app-deployment/tests/unit/; the deterministic encryption key and the Stripe-format env value in apps/api/tests/workers/deployment-environment-config.test.ts shifted lines after an import and the cipher constant were added. Each digest's match bytes equal a digest already reviewed in group 2 at the old path or line. Exact current rule/path/line/bytes only.",
-      "owner": "security",
-      "reviewedAt": "2026-11-12T10:50:00.000Z",
-      "expiresAt": "2026-12-12T10:50:00.000Z",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
       "digests": [
         "0668540266fe1a84120dbf112dd614e4d5f0289442c7687e1b80ea641bbf00b5",
         "a795774a2e28631c0e44d5de0b4b1c2fe44f1fc637e733cdf52e83801de9f297",
@@ -185,10 +106,10 @@
     },
     {
       "classification": "code-identifier",
-      "reason": "Reviewed 2026-11-12 for worker modularization W7: the PEM header/footer string literals in convertPkcs1ToPkcs8() moved unchanged from apps/api/src/services/github-app-tokens.ts to packages/repo-hosting/src/github-app-tokens.ts. Delimiter references only, no key body. Exact current rule/path/line/bytes only.",
+      "reason": "Reviewed 2026-11-12 for worker modularization W7: the PEM header/footer string literals in convertPkcs1ToPkcs8() moved unchanged from apps/api/src/services/github-app-tokens.ts to packages/repo-hosting/src/github-app-tokens.ts. Delimiter references only, no key body. Exact current rule/path/line/bytes only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 3 digest(s) still produced by the current tree at the paths described, content unchanged in kind.",
       "owner": "security",
-      "reviewedAt": "2026-11-12T13:58:35.588Z",
-      "expiresAt": "2026-12-12T13:58:35.588Z",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
       "digests": [
         "b050c606ef9d5554f41019a04b6037b9e7222d429a3e5a6c21c03a7414f7a740",
         "e29d9f39d5d508901ff20c3a7d881fb4a7e1e47fb2d68a4b7afcb424b48c105c",
@@ -197,18 +118,10 @@
     },
     {
       "classification": "synthetic-test-fixture",
-      "reason": "PR #2718 history: commit 538817fbb's worker test fixture held a placement_credential_reference of the form credentials:<ULID> (a credentials row id, not secret material). Replaced by a fake id in 6c39434d; only the exact historical rule/path/line/bytes are accepted.",
+      "reason": "PR 2760 registers the pre-migration message fixture Durable Object, shifting three previously reviewed test-only signing/encryption fixtures in apps/api/vitest.workers.config.ts by four lines. Verified full matched spans byte-identical to origin/main and each prior line-specific digest already reviewed; only the exact shifted digests are added. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 3 digest(s) still produced by the current tree at the paths described, content unchanged in kind.",
       "owner": "security",
-      "reviewedAt": "2026-11-14T01:20:00.000Z",
-      "expiresAt": "2026-12-14T01:20:00.000Z",
-      "digests": ["3baab23fcd18d079d16ea924fd23f9846a7353b819614beeaf9fa2698251b2ee"]
-    },
-    {
-      "classification": "synthetic-test-fixture",
-      "reason": "PR 2760 registers the pre-migration message fixture Durable Object, shifting three previously reviewed test-only signing/encryption fixtures in apps/api/vitest.workers.config.ts by four lines. Verified full matched spans byte-identical to origin/main and each prior line-specific digest already reviewed; only the exact shifted digests are added.",
-      "owner": "security",
-      "reviewedAt": "2026-11-15T16:12:25.640Z",
-      "expiresAt": "2026-12-06T12:30:14.413Z",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
       "digests": [
         "caec4310082d0b8549cf4445c9030ecdb8a23e98613f581e9050228cfe5582dc",
         "e80c7e20e86a0c09d48491a9ad0f681a161185399834abf689c491cc58404d18",
@@ -217,14 +130,11 @@
     },
     {
       "classification": "code-identifier",
-      "reason": "Self-host inbound email (L21, #2887): deploy/selfhost/sam-mx config.go agentAddressKeyChars is the public agent-address alphabet (Crockford-style base32 characters), not key material. Exact findings only: the current line and the same line at its earlier position in the port commit 1c023420a.",
+      "reason": "Self-host inbound email (L21, #2887): deploy/selfhost/sam-mx config.go agentAddressKeyChars is the public agent-address alphabet (Crockford-style base32 characters), not key material. Exact findings only: the current line and the same line at its earlier position in the port commit 1c023420a. 2026-12-07: 1 digest(s) no longer produced by the current tree or any open PR range were removed.",
       "owner": "security",
       "reviewedAt": "2026-11-18T15:45:00.000Z",
       "expiresAt": "2026-12-18T15:45:00.000Z",
-      "digests": [
-        "9129fd74cffbdc8442feed3af75699051839080524f42afdafdcbaedc227ef56",
-        "eab7bddde682c4104f263aefb4b6004bff8ce1ba7a01c73787b347142fa7241d"
-      ]
+      "digests": ["9129fd74cffbdc8442feed3af75699051839080524f42afdafdcbaedc227ef56"]
     },
     {
       "classification": "synthetic-test-fixture",
@@ -238,14 +148,6 @@
       ]
     },
     {
-      "classification": "synthetic-test-fixture",
-      "reason": "PR #2906 commit range: scripts/selfhost/deploy-harness.ts BASE_BOX_ENV sets AWS_SECRET_ACCESS_KEY to a fixed, human-readable fleet fixture lengthened to 24+ characters for the objectstore minimum (commit 6ffc0c89d). It is the deploy test harness box .env, never a real credential. Exact finding only.",
-      "owner": "security",
-      "reviewedAt": "2026-11-19T08:20:34.012Z",
-      "expiresAt": "2026-12-19T08:20:34.012Z",
-      "digests": ["bf079eb1d64eb9f1ada2812def7fc669b390aaa9b56fc1010923fe4095706b31"]
-    },
-    {
       "classification": "documented-example",
       "reason": "Self-host AWS KMS provider (sealed secrets): scripts/selfhost/testdata/aws-sigv4/get-vanilla-with-session-token holds AWS's published SigV4 test-suite example session token (awslabs/aws-c-auth, AKIDEXAMPLE credentials), copied byte-exact so the signer is checked against AWS's own vectors. Not a credential. Exact current findings only.",
       "owner": "security",
@@ -254,42 +156,6 @@
       "digests": [
         "2f680fbf092613edf6d693f56b9f6935342a3210f0d3bc2f14c5c4a6f68aefb2",
         "89e46bd75a609cb349a30aa5488628928ae95c50aa7f3c8f1161f1857f539762"
-      ]
-    },
-    {
-      "classification": "synthetic-test-fixture",
-      "reason": "Intermediate PR-range bytes only (sealed secrets landing slice): scripts/selfhost/agent-vm-credentials.test.ts briefly held a fixed, human-readable fake bucket secret; the tip generates it with randomBytes at test time. No credential. Exact rule/path/line/bytes only.",
-      "owner": "security",
-      "reviewedAt": "2026-11-20T08:00:00.000Z",
-      "expiresAt": "2026-12-20T08:00:00.000Z",
-      "digests": ["e5bd003b9f7208606c3924b881aa5a4e175bcddcf7332b53fa8dffe22f517066"]
-    },
-    {
-      "classification": "synthetic-test-fixture",
-      "reason": "PR #2960 history only: commit 8d4c598d9 added a test-only TSIG key constant in deploy/selfhost/sam-dns/zone_test.go:12 (base64 of a readable 'sam-dns-test-key' phrase, never used outside go test). The tree now builds it at run time; this digest covers only the historical commit, which cannot be rewritten without a force push. Exact rule/path/line/bytes only.",
-      "owner": "security",
-      "reviewedAt": "2026-11-21T12:15:00.000Z",
-      "expiresAt": "2026-12-21T12:15:00.000Z",
-      "digests": ["3a21e85ace0487849684219c304ea50f026912329b377658c85ba2caba14b8dc"]
-    },
-    {
-      "classification": "synthetic-test-fixture",
-      "reason": "PR #2987 commit 4fc3f59e0 only: scripts/selfhost/live/box-object-urls.live.test.ts line 208 held the literal box-object token `samobj1.forged.forged`, an unsigned placeholder that cannot verify (no key material; the live test asserts it is refused). The next commit replaced it with a built string. Exact rule/path/line/bytes of that historical commit only.",
-      "owner": "security",
-      "reviewedAt": "2026-11-23T11:30:00.000Z",
-      "expiresAt": "2026-12-23T11:30:00.000Z",
-      "digests": ["f0ab4cc7c363ddebbe09343c7edcd324a9452b23845ea42579402888d7795332"]
-    },
-    {
-      "classification": "synthetic-test-fixture",
-      "reason": "PR #2989 history only: commit c914f7c7b used readable placeholder values ('rotated-...', 'second-...') for an operator secret named OPERATOR_TOKEN in scripts/selfhost/bundle-head.test.ts (rotation tests against a fake Cloud KMS; never real credentials). The tree now uses OPERATOR_SETTING with plain words; these digests cover only that historical commit, which cannot be rewritten (no force push). Exact rule/path/line/bytes only.",
-      "owner": "security",
-      "reviewedAt": "2026-11-23T12:05:00.000Z",
-      "expiresAt": "2026-12-23T12:05:00.000Z",
-      "digests": [
-        "b0dda46d8a0e9e74cd1f29976c2f68701ad395de5df55e004c3b22ba765afc62",
-        "70b8ebe21dea95ac7b4c8879f6e8c21b7b72e4253dfcfb4fb5b498b110dcfc26",
-        "284ac3fa36b74a594b12879564cfad0c4bbac7e64993fd9aac55b9ddda450bac"
       ]
     }
   ]

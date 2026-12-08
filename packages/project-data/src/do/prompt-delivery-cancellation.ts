@@ -11,7 +11,7 @@ export function quarantineUncertainPromptRetries(
   senderScope?: { userIds: string[]; humanSources: readonly string[] },
   projectId?: string | null,
   acceptedBefore?: number
-): void {
+): string[] {
   const retired = sql
     .exec(
       `UPDATE session_inbox SET delivery_state = 'ambiguous', terminal_reason = 'receipt_unavailable',
@@ -38,6 +38,7 @@ export function quarantineUncertainPromptRetries(
     for (const row of retired)
       if (row.source_kind === 'project_event_wake' && typeof row.id === 'string')
         settleRetiredProjectEventPrompt(sql, exactProjectId, row.id, 'receipt_unavailable');
+  return retired.flatMap((row) => (typeof row.id === 'string' ? [row.id] : []));
 }
 
 /** Shared by access revocation and task cancellation; these are distinct terminal reasons. */
@@ -70,7 +71,8 @@ export function cancelUnissuedSessionPrompts(
   sessionId: string,
   taskId: string,
   projectId: string | null,
-  acceptedBefore?: number
+  acceptedBefore?: number,
+  onRetired?: (deliveryId: string) => void
 ): CancelUnissuedSessionPromptsResult {
   const session = sql
     .exec('SELECT task_id FROM chat_sessions WHERE id = ?', sessionId)
@@ -82,7 +84,14 @@ export function cancelUnissuedSessionPrompts(
       cancelled: 0,
       reason: session.task_id === null ? 'task_unbound' : 'task_mismatch',
     };
-  quarantineUncertainPromptRetries(sql, sessionId, undefined, projectId, acceptedBefore);
+  const uncertain = quarantineUncertainPromptRetries(
+    sql,
+    sessionId,
+    undefined,
+    projectId,
+    acceptedBefore
+  );
+  for (const id of uncertain) onRetired?.(id);
   const cancelled = sql
     .exec(
       `UPDATE session_inbox SET delivery_state = 'failed', terminal_reason = 'task_cancelled',
@@ -97,6 +106,7 @@ export function cancelUnissuedSessionPrompts(
     )
     .toArray();
   for (const row of cancelled) {
+    if (typeof row.id === 'string') onRetired?.(row.id);
     if (row.source_kind === 'project_event_wake' && typeof row.id === 'string')
       settleRetiredProjectEventPrompt(sql, projectId, row.id, 'task_cancelled');
     if (typeof row.prompt_message_id === 'string')

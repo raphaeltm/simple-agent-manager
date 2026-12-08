@@ -1,5 +1,6 @@
 import type { Env } from '../env';
 import { parsePositiveInt } from '../lib/route-helpers';
+import { startupFailureSleepOwnershipSql } from './instant-startup-sleep-ownership';
 import {
   isRearmableSessionSleepBlock,
   rearmableSessionSleepBlockSql,
@@ -173,7 +174,7 @@ const SLEEP_LIFECYCLE_OWNERSHIP: Record<
         AND CASE WHEN active_capture.sleep_status = 'stopping'
           THEN COALESCE(active_capture.sleep_stopping_since, active_capture.sleep_claimed_at)
           ELSE active_capture.sleep_claimed_at END > ?
-    ))
+    ) OR ${startupFailureSleepOwnershipSql(w)})
     AND NOT ${exhaustedSessionSleepSql(`${w}.chat_session_id`, maxSleepAttempts)}
   )`,
 };

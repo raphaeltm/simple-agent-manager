@@ -14,6 +14,7 @@ import { ulid } from '@simple-agent-manager/worker-core';
 import * as v from 'valibot';
 
 import { OperationError } from './errors';
+import { getInboxLimits } from './inbox-settings';
 import { requireActable } from './inbox-write-core';
 import type { OperationContext } from './types';
 
@@ -76,8 +77,8 @@ export async function replyToInboxItem(
     }
     if (message?.metadata?.inboxReplyFingerprint === fingerprint) {
       assertReplyBinding(message, binding);
-      // Only a new human POST may retry a terminal delivery. Retain its ledger: a delivery
-      // outcome never brings the item back; only an agent response/update does that.
+      // Only a new human POST may retry a terminal delivery. Retain its ledger:
+      // delivery visibility is separate from the agent acknowledging this reply.
       // Expiry is not proof of nonreceipt, so this is an explicit resend, not an automatic retry.
       if (message.deliveryState !== 'failed' && message.deliveryState !== 'expired')
         return acceptedReply(message, binding);
@@ -319,16 +320,21 @@ export async function inboxObservedReplyId(
   replyMessageId?: string
 ): Promise<number> {
   if (replyMessageId === undefined) {
+    const limits = await getInboxLimits(ctx);
     const pending = await ctx.env.DATABASE.prepare(
-      'SELECT id FROM inbox_replies WHERE project_id = ? AND item_ref = ? AND agent_acted_at IS NULL LIMIT 1'
+      'SELECT message_id, COUNT(*) OVER() AS total FROM inbox_replies WHERE project_id = ? AND item_ref = ? AND agent_acted_at IS NULL ORDER BY id LIMIT ?'
     )
-      .bind(projectId, ref)
-      .first();
-    if (pending)
+      .bind(projectId, ref, limits.listPageMax)
+      .all<{ message_id: string; total: number }>();
+    if (pending.results.length > 0) {
+      const total = pending.results[0]?.total ?? 0;
+      const remaining =
+        total > pending.results.length ? ` (${total} total; continue reading for the rest)` : '';
       throw new OperationError(
         'conflict',
-        'Pass replyMessageId from the inbox reply header you received'
+        `Pending replyMessageIds: ${pending.results.map((row) => row.message_id).join(', ')}${remaining}. Read them with inbox_read get { ref } and follow conversation cursors, then pass the observed replyMessageId when responding.`
       );
+    }
     return 0;
   }
   const row = await ctx.env.DATABASE.prepare(

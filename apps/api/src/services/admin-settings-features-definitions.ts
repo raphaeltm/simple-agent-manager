@@ -38,6 +38,10 @@ import { CONNECTOR_READ_SETTINGS } from './connector-read-settings-definition';
 import { INBOX_SETTINGS } from './inbox-settings-definition';
 import { ENV_KEYS, SETTING_KEYS } from './platform-config-store';
 import { RUNTIME_SECRET_REQUEST_SETTINGS } from './runtime-secret-request-settings-definition';
+import {
+  DEFAULT_TASK_SUBMIT_AUTHORIZATION_ATTEMPTS,
+  DEFAULT_TASK_SUBMIT_AUTHORIZATION_RETRY_WINDOW_MS,
+} from './task-submit-authorization-defaults';
 import { WORKFLOW_DEFAULTS, WORKFLOW_SETTING_DETAILS } from './workflow-defaults';
 export const FEATURE_SETTINGS: AdminSettingDefinition[] = [
   {
@@ -251,10 +255,24 @@ export const FEATURE_SETTINGS: AdminSettingDefinition[] = [
     ),
   },
   integerDefinition(
+    'operations.taskSubmitAuthorizationAttempts',
+    DEFAULT_TASK_SUBMIT_AUTHORIZATION_ATTEMPTS,
+    'Operations',
+    'Total attempts per read-only task-submit project authorization check; never retries task creation.',
+    { min: 1, max: 10 }
+  ),
+  integerDefinition(
+    'operations.taskSubmitAuthorizationRetryWindowMs',
+    DEFAULT_TASK_SUBMIT_AUTHORIZATION_RETRY_WINDOW_MS,
+    'Operations',
+    'Deadline in milliseconds for authorization retries after the first transient D1 failure and bounded configuration lookup.',
+    { min: 1, max: 5_000 }
+  ),
+  integerDefinition(
     'performance.authReadAttempts',
     DEFAULT_AUTH_READ_ATTEMPTS,
     'Operations',
-    'Maximum attempts for an idempotent session read after a configuration outage or timeout.',
+    'Maximum session lookup attempts per request across transient D1 failures and timeouts; also bounds configuration recovery attempts.',
     { min: 1, max: 3 }
   ),
   ...AGENT_EMAIL_SETTINGS.map((setting) =>

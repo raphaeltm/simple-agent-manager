@@ -55,7 +55,13 @@ describe('findRestorableOrInFlightSleepSnapshot', () => {
 
   beforeEach(() => {
     sqlite = new Database(':memory:');
-    createSchemaTables(sqlite, [schema.sessionSnapshots]);
+    createSchemaTables(sqlite, [
+      schema.sessionSnapshots,
+      schema.workspaces,
+      schema.nodes,
+      schema.agentSessions,
+      schema.tasks,
+    ]);
     database = createSqliteD1(sqlite);
   });
 

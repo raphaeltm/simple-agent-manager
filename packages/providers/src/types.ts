@@ -322,7 +322,11 @@ export interface Provider extends ProviderVmDeletionRequests {
   createVM(config: VMConfig, context?: ProviderRequestContext): Promise<VMInstance>;
 
   /** Delete a VM. MUST be idempotent (no error on 404). */
-  deleteVM(id: string, context?: ProviderRequestContext): Promise<void>;
+  deleteVM(
+    id: string,
+    context?: ProviderRequestContext,
+    options?: import('./vm-deletion').VmDeletionRequestOptions
+  ): Promise<void>;
 
   /** Get VM by ID. Returns null if not found (no throw). */
   getVM(id: string, context?: ProviderRequestContext): Promise<VMInstance | null>;
@@ -341,6 +345,17 @@ export interface Provider extends ProviderVmDeletionRequests {
    */
   getVMInLocation?(
     id: string,
+    location: string,
+    context?: ProviderRequestContext
+  ): Promise<VMInstance | null>;
+
+  /**
+   * Exact unique name lookup in one location. Null proves that name is absent; errors and
+   * ambiguous responses must throw. Only implement where the provider enforces name uniqueness.
+   * Names locate candidates; callers still require ownership labels before adoption/deletion.
+   */
+  getVMByNameInLocation?(
+    name: string,
     location: string,
     context?: ProviderRequestContext
   ): Promise<VMInstance | null>;

@@ -190,6 +190,7 @@ deployReleaseCallbackRoute.get('/:id/deploy-release', async (c) => {
       projectId: schema.deploymentEnvironments.projectId,
       nodeId: schema.deploymentEnvironments.nodeId,
       requiresVolumes: schema.deploymentEnvironments.requiresVolumes,
+      status: schema.deploymentEnvironments.status,
     })
     .from(schema.deploymentEnvironments)
     .innerJoin(schema.projects, eq(schema.deploymentEnvironments.projectId, schema.projects.id))
@@ -205,6 +206,10 @@ deployReleaseCallbackRoute.get('/:id/deploy-release', async (c) => {
   const deployEnv = envRows[0];
   if (!deployEnv) {
     throw errors.notFound('Deployment environment');
+  }
+
+  if (deployEnv.status === 'stopping' || deployEnv.status === 'stopped') {
+    throw errors.conflict('Deployment environment is stopping or stopped');
   }
 
   // Volume-requiring environments need the node's providerInstanceId to build
@@ -569,6 +574,9 @@ deployReleaseCallbackRoute.get('/:id/deploy-routes', async (c) => {
   const deployEnv = envRows.at(0);
   if (!deployEnv) {
     throw errors.notFound('Deployment environment');
+  }
+  if (deployEnv.status === 'stopping' || deployEnv.status === 'stopped') {
+    throw errors.conflict('Deployment environment is stopping or stopped');
   }
   if (routingRevision < deployEnv.desiredRoutingRevision) {
     throw errors.conflict('Requested routing revision is stale; wait for the latest heartbeat');

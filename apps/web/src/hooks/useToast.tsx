@@ -1,5 +1,15 @@
 import { ToastContainer, type ToastData, type ToastVariant } from '@simple-agent-manager/ui';
-import { createContext, type FC, type ReactNode,useCallback, useContext, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  type FC,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 /**
  * Default auto-dismiss duration (milliseconds).
@@ -39,6 +49,17 @@ export const ToastProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<ToastData[]>([]);
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+      // StrictMode can replay effects without discarding state. Drop notifications
+      // whose timers were canceled so they cannot remain visible indefinitely.
+      setToasts([]);
+    };
+  }, []);
+
   const dismiss = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
     const timer = timersRef.current.get(id);
@@ -67,10 +88,19 @@ export const ToastProvider: FC<{ children: ReactNode }> = ({ children }) => {
     [dismiss]
   );
 
-  const success = useCallback((message: string) => addToast({ message, variant: 'success' }), [addToast]);
-  const error = useCallback((message: string) => addToast({ message, variant: 'error', duration: 6000 }), [addToast]);
+  const success = useCallback(
+    (message: string) => addToast({ message, variant: 'success' }),
+    [addToast]
+  );
+  const error = useCallback(
+    (message: string) => addToast({ message, variant: 'error', duration: 6000 }),
+    [addToast]
+  );
   const info = useCallback((message: string) => addToast({ message, variant: 'info' }), [addToast]);
-  const warning = useCallback((message: string) => addToast({ message, variant: 'warning' }), [addToast]);
+  const warning = useCallback(
+    (message: string) => addToast({ message, variant: 'warning' }),
+    [addToast]
+  );
 
   const value = useMemo<ToastContextValue>(
     () => ({ addToast, success, error, info, warning }),
