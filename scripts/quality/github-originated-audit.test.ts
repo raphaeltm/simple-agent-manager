@@ -60,8 +60,8 @@ globalThis.fetch = async (url, opts) => {
  }
  if(path==='/repos/test/repo/issues/7' && method==='GET') return json(issue);
  if(path==='/app/hook/deliveries?per_page=100' && process.env.TEST_VARIANT==='pending') return json([]);
- if(path==='/app/hook/deliveries?per_page=100') return json([{id:88,guid:'github-assigned-guid',event:'issues',action:'opened',installation_id:12345,repository_id:9876,delivered_at:new Date().toISOString(),status_code:200}]);
- if(path==='/app/hook/deliveries/88') return json({guid:'github-assigned-guid',status_code:200,event:'issues',request:{headers:{'X-Hub-Signature-256':'SIGNATURE_PRIVATE_CANARY'},payload:{action:'opened',repository:{id:9876,full_name:'test/repo'},issue:{number:7,title:f.marker}}}});
+ if(path==='/app/hook/deliveries?per_page=100') return json([{id:process.env.TEST_VARIANT==='int64'?9223372036854775807:88,guid:'12345678-1234-1234-1234-123456789abc',event:'issues',action:'opened',installation_id:process.env.TEST_VARIANT==='delivery-installation'?1:12345,repository_id:process.env.TEST_VARIANT==='delivery-repository'?9:9876,delivered_at:new Date().toISOString(),status_code:200}]);
+
  throw Error('UNEXPECTED_REQUEST '+path);
 };
 process.on('exit',()=>console.log(JSON.stringify({testHTTPCounts:{requests,posts,closes,listed}})));
@@ -112,12 +112,12 @@ function run(variant = '', patch = {}, environment = 'staging') {
   }
 }
 describe('real GitHub-originated staging audit CLI', () => {
-  it('creates exactly one scoped real issue, confirms cleanup, and reports only actual delivery metadata', () => {
+  it('creates exactly one scoped real issue, confirms cleanup, and keeps intake acceptance pending until correlated', () => {
     const result = run();
     expect(result.status).toBe(0);
     expect(result.output).toContain('"closed":true');
     expect(result.output).toContain('"posts":1,"closes":1');
-    expect(result.output).toContain('github-assigned-guid');
+    expect(result.output).toContain('githubOriginatedDeliveryPending');
     expect(result.output).not.toMatch(/PRIVATE_CANARY|syntheticSignedDelivery|BEGIN RSA/);
   });
   it('reconciles an ambiguous create once without retrying and closes the uniquely owned issue', () => {
@@ -149,19 +149,66 @@ describe('real GitHub-originated staging audit CLI', () => {
       operation: 'inspect',
       issueNumber: 7,
       startedAt: '2026-12-08T22:00:00.000Z',
+      expectedDeliveryIds: ['12345678-1234-1234-1234-123456789abc'],
     });
     expect(result.status).toBe(0);
-    expect(result.output).toContain('github-assigned-guid');
+    expect(result.output).toContain('12345678-1234-1234-1234-123456789abc');
     expect(result.output).not.toContain('githubOriginatedFixturePlanned');
     expect(result.output).toContain('"posts":0,"closes":0');
   });
   it('keeps acceptance pending when GitHub has not reported delivery yet', () => {
-    const result = run('pending');
+    const result = run('pending', {
+      operation: 'inspect',
+      issueNumber: 7,
+      startedAt: '2026-12-08T22:00:00.000Z',
+      expectedDeliveryIds: ['12345678-1234-1234-1234-123456789abc'],
+    });
     expect(result.status).toBe(0);
     expect(result.output).toContain('githubOriginatedDeliveryPending');
     expect(result.output).toContain('"closed":true');
-    expect(result.output).not.toContain('github-assigned-guid');
+    expect(result.output).not.toContain('"githubOriginatedDelivery":true');
   });
+  it('correlates a known durable GUID without routing through a lossy int64 delivery ID', () => {
+    const result = run('int64', {
+      operation: 'inspect',
+      issueNumber: 7,
+      startedAt: '2026-12-08T22:00:00.000Z',
+      expectedDeliveryIds: ['12345678-1234-1234-1234-123456789abc'],
+    });
+    expect(result.status).toBe(0);
+    expect(result.output).toContain('12345678-1234-1234-1234-123456789abc');
+    expect(result.output).toContain('"status":200');
+    expect(result.output).toContain('"posts":0,"closes":0');
+  });
+  it.each([
+    ['invalid-guid'],
+    ['12345678-1234-1234-1234-123456789abc', '12345678-1234-1234-1234-123456789abc'],
+    [],
+  ])('refuses invalid expected GUIDs before network: %j', (...ids) => {
+    const result = run('', {
+      operation: 'inspect',
+      issueNumber: 7,
+      startedAt: '2026-12-08T22:00:00.000Z',
+      expectedDeliveryIds: ids,
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('"requests":0,"posts":0,"closes":0');
+  });
+  it.each(['delivery-installation', 'delivery-repository'])(
+    'does not corroborate a GUID from the wrong metadata scope: %s',
+    (variant) => {
+      const result = run(variant, {
+        operation: 'inspect',
+        issueNumber: 7,
+        startedAt: '2026-12-08T22:00:00.000Z',
+        expectedDeliveryIds: ['12345678-1234-1234-1234-123456789abc'],
+      });
+      expect(result.status).toBe(0);
+      expect(result.output).toContain('githubOriginatedDeliveryPending');
+      expect(result.output).toContain('"closed":true');
+      expect(result.output).not.toContain('"githubOriginatedDelivery":true');
+    }
+  );
   it('refuses production before credentials or network access', () => {
     const result = run('', {}, 'production');
     expect(result.status).not.toBe(0);

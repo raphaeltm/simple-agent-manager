@@ -37,6 +37,19 @@ function validateFixture(fixture, environment) {
       'Invalid fixture start'
     );
   }
+  if (fixture.expectedDeliveryIds !== undefined) {
+    assert(
+      inspect &&
+        Array.isArray(fixture.expectedDeliveryIds) &&
+        fixture.expectedDeliveryIds.length > 0 &&
+        fixture.expectedDeliveryIds.length <= 2 &&
+        new Set(fixture.expectedDeliveryIds).size === fixture.expectedDeliveryIds.length &&
+        fixture.expectedDeliveryIds.every(
+          (id) => typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)
+        ),
+      'Invalid expected durable delivery GUIDs'
+    );
+  }
   return { inspect, startedAt: inspect ? fixture.startedAt : new Date().toISOString() };
 }
 
@@ -181,48 +194,11 @@ async function closeFixtureIssue({ fixture, inspect, request, prefix, owned, iss
 }
 
 async function observeDelivery({ fixture, appRequest, issue, startedAt }) {
-  // This is a bounded observation, not a delivery retry. GitHub may still be
-  // delivering; absence here leaves acceptance pending. Never emit raw delivery
-  // request headers, response bodies, or signing material.
-  const deliveries = await appRequest('/app/hook/deliveries?per_page=100');
-  assert(Array.isArray(deliveries), 'Invalid GitHub delivery list');
-  const recent = deliveries
-    .filter(
-      (item) =>
-        item.event === 'issues' &&
-        item.installation_id === fixture.installationId &&
-        item.repository_id === fixture.repositoryId &&
-        item.delivered_at >= startedAt
-    )
-    .slice(0, 2);
-  let matched = 0;
-  await Promise.all(
-    recent.map(async (delivery) => {
-      assert(Number.isSafeInteger(delivery.id) && delivery.id > 0, 'Invalid GitHub delivery ID');
-      const detail = await appRequest(`/app/hook/deliveries/${delivery.id}`);
-      const payload = detail.request?.payload;
-      if (
-        payload?.repository?.id === fixture.repositoryId &&
-        payload.repository.full_name === fixture.repository &&
-        payload.issue?.number === issue.number &&
-        payload.issue.title === fixture.marker &&
-        typeof detail.guid === 'string'
-      ) {
-        matched++;
-        console.log(
-          JSON.stringify({
-            githubOriginatedDelivery: true,
-            deliveryId: detail.guid,
-            event: detail.event,
-            action: payload.action,
-            issueNumber: issue.number,
-            status: detail.status_code,
-          })
-        );
-      }
-    })
-  );
-  if (!matched)
+  // GUIDs come from the operator's durable-intake evidence. GitHub documents its
+  // numeric delivery IDs as int64, so never route through a lossy JS number or
+  // read delivery-detail payloads/headers just to correlate already-known GUIDs.
+  const expected = fixture.expectedDeliveryIds;
+  if (!expected) {
     console.log(
       JSON.stringify({
         githubOriginatedDeliveryPending: true,
@@ -230,6 +206,49 @@ async function observeDelivery({ fixture, appRequest, issue, startedAt }) {
         issueNumber: issue.number,
       })
     );
+    return;
+  }
+  const deliveries = await appRequest('/app/hook/deliveries?per_page=100');
+  assert(Array.isArray(deliveries), 'Invalid GitHub delivery list');
+  const matching = deliveries.filter(
+    (item) =>
+      expected.includes(item.guid) &&
+      item.event === 'issues' &&
+      item.installation_id === fixture.installationId &&
+      item.repository_id === fixture.repositoryId &&
+      item.delivered_at >= startedAt
+  );
+  for (const deliveryId of expected) {
+    const matches = matching.filter((item) => item.guid === deliveryId);
+    if (matches.length !== 1) {
+      console.log(
+        JSON.stringify({
+          githubOriginatedDeliveryPending: true,
+          deliveryId,
+          issueNumber: issue.number,
+        })
+      );
+      continue;
+    }
+    const [delivery] = matches;
+    assert(
+      Number.isInteger(delivery.status_code) &&
+        delivery.status_code >= 100 &&
+        delivery.status_code <= 599,
+      'Invalid GitHub response status'
+    );
+    assert(typeof delivery.action === 'string', 'Invalid GitHub event action');
+    console.log(
+      JSON.stringify({
+        githubOriginatedDelivery: true,
+        deliveryId,
+        event: 'issues',
+        action: delivery.action,
+        issueNumber: issue.number,
+        status: delivery.status_code,
+      })
+    );
+  }
 }
 
 export async function runGitHubOriginatedAudit({ fixture, environment, appRequest, timeoutMs }) {
