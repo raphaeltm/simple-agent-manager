@@ -217,13 +217,18 @@ describe('chat sleep designed outcomes through the combined app', () => {
       mocks.fetchVmAgentContainer.mockImplementation(() => new Promise(() => {}));
       if (recovery === 'marked') {
         mocks.markVmAgentContainerRequestInterrupted.mockResolvedValue({
-          code: 'RUNTIME_REQUEST_INTERRUPTED', message: 'Runtime interrupted',
+          code: 'RUNTIME_REQUEST_INTERRUPTED',
+          message: 'Runtime interrupted',
         });
       } else {
-        mocks.markVmAgentContainerRequestInterrupted.mockRejectedValue(new Error('mark unavailable'));
+        mocks.markVmAgentContainerRequestInterrupted.mockRejectedValue(
+          new Error('mark unavailable')
+        );
       }
       mocks.nodeAgentRequest.mockImplementation(realNodeAgent.nodeAgentRequest);
-      mocks.hibernateAgentSessionOnNode.mockImplementation(realSnapshots.hibernateAgentSessionOnNode);
+      mocks.hibernateAgentSessionOnNode.mockImplementation(
+        realSnapshots.hibernateAgentSessionOnNode
+      );
       const pending = expectRefusal(
         'The workspace took too long to acknowledge sleep. It may still be saving; wait a moment and try again.'
       );

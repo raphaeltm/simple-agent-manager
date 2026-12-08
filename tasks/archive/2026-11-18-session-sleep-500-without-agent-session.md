@@ -21,7 +21,6 @@ was captured.
       agent session" to a documented 4xx through the chat sleep route
 - [ ] A route test drives a workspace with no agent session and asserts the status and message
 
-
 ## Resolution (2026-12-01)
 
 Implementation resolved by [PR #3036](https://github.com/raphaeltm/simple-agent-manager/pull/3036): the manual chat Sleep route now reports designed, explanatory statuses for contention, missing agent sessions, incomplete/oversized captures and VM/Instant hibernate deadlines. Required-sleep retry accounting and compute-release guarantees are preserved. Combined production-app route tests use real SQLite, exact status/message assertions and successful-sleep/unrelated-fault controls; surgical mapping and timeout-cause mutations prove discrimination.
