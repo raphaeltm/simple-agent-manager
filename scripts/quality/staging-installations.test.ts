@@ -1,4 +1,7 @@
+import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
+import { createServer, type IncomingHttpHeaders, type OutgoingHttpHeaders } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
 
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -399,8 +402,425 @@ describe('deploy-staging.yml smoke-token probe', () => {
 
   it('skips only on a refusal and never prints the token', () => {
     expect(probe).toContain('if [ "$status" = "401" ]; then');
-    expect(probe).toContain('--data-binary @-');
+    // Rule 83: the consumer reads each secret straight from its own environment and prints only
+    // the HTTP status; neither value is formatted, piped or passed as an argument by the shell.
+    expect(probe).toContain('process.env.SMOKE_TEST_TOKEN');
+    expect(probe).toContain('process.env.DEPLOY_CHECK_HEADER_VALUE');
+    expect(probe).toContain('process.stdout.write(String(res.status))');
+    // A redirect would carry the header and the token body to another origin.
+    expect(probe).toContain('redirect: "error"');
     expect(probe).not.toMatch(/echo[^\n]*SMOKE_TEST_TOKEN/);
+    expect(probe).not.toMatch(/\$\{?DEPLOY_CHECK_HEADER_VALUE/);
+    expect(probe).not.toMatch(/\$\{?SMOKE_TEST_TOKEN/);
+  });
+});
+
+describe('deploy-staging.yml deploy-check secret scope', () => {
+  const workflow = readFileSync(
+    new URL('../../.github/workflows/deploy-staging.yml', import.meta.url),
+    'utf8'
+  );
+  const job = workflow.match(/\n {2}smoke-tests:\n[\s\S]*?(?=\n {2}[a-z][\w-]*:\n)/)?.[0] ?? '';
+  const jobEnv = job.match(/\n {4}env:\n[\s\S]*?(?=\n {4}steps:)/)?.[0] ?? '';
+
+  it('exposes the bypass secret only to the steps that send requests', () => {
+    expect(job).not.toBe('');
+    expect(jobEnv).not.toBe('');
+    expect(jobEnv).not.toContain('DEPLOY_CHECK_HEADER_VALUE');
+    const scopedSteps = job.match(/DEPLOY_CHECK_HEADER_VALUE: \$\{\{ secrets\./g) ?? [];
+    // Token probe, smoke tests, performance audit, signed GitHub trigger sender.
+    expect(scopedSteps).toHaveLength(4);
+  });
+});
+
+describe('deploy-reusable.yml health check', () => {
+  const workflow = readFileSync(
+    new URL('../../.github/workflows/deploy-reusable.yml', import.meta.url),
+    'utf8'
+  );
+  const step =
+    workflow.match(/ {6}- name: Health Check\n[\s\S]*?(?=\n {6}- name:|\n {6}#)/)?.[0] ?? '';
+
+  it('sends the deploy-check header without the shell touching the secret', () => {
+    expect(step).not.toBe('');
+    expect(step).toContain('DEPLOY_CHECK_HEADER_VALUE: ${{ secrets.DEPLOY_CHECK_HEADER_VALUE }}');
+    expect(step).toContain('process.env.DEPLOY_CHECK_HEADER_VALUE');
+    expect(step).toContain('redirect: "error"');
+    expect(step).not.toMatch(/\$\{?DEPLOY_CHECK_HEADER_VALUE/);
+    expect(step).not.toMatch(/echo[^\n]*DEPLOY_CHECK_HEADER_VALUE/);
+  });
+});
+
+describe('deploy-reusable.yml health check probe (run as the workflow runs it)', () => {
+  const workflow = readFileSync(
+    new URL('../../.github/workflows/deploy-reusable.yml', import.meta.url),
+    'utf8'
+  );
+  const step =
+    workflow.match(/ {6}- name: Health Check\n[\s\S]*?(?=\n {6}- name:|\n {6}#)/)?.[0] ?? '';
+  // The single-quoted `node -e` program inside health_body(), exactly as the shell passes it.
+  const program = step.match(/node -e '\n([\s\S]*?)\n {12}'\n/)?.[1] ?? '';
+  const SECRET = 'deploy-check-secret-value-0123456789';
+
+  async function serve(status: number, headers: OutgoingHttpHeaders, body = '') {
+    const seen: IncomingHttpHeaders[] = [];
+    const server = createServer((req, res) => {
+      seen.push(req.headers);
+      res.writeHead(status, headers);
+      res.end(body);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    return {
+      url,
+      seen,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    };
+  }
+
+  function probe(apiUrl: string, secret?: string) {
+    // The step validates and exports the deadline before calling the program.
+    const env: NodeJS.ProcessEnv = {
+      PATH: process.env.PATH,
+      API_URL: apiUrl,
+      DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: '15000',
+    };
+    if (secret) env.DEPLOY_CHECK_HEADER_VALUE = secret;
+    return new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+      execFile(process.execPath, ['-e', program], { env }, (error, stdout, stderr) => {
+        resolve({ code: error ? Number(error.code ?? 1) : 0, stdout, stderr });
+      });
+    });
+  }
+
+  it('extracts the program', () => {
+    expect(program).toContain('process.env.DEPLOY_CHECK_HEADER_VALUE');
+    expect(program).not.toContain("'");
+  });
+
+  it('logs the status and Cloudflare mitigation of a blocked request, never the secret', async () => {
+    const api = await serve(403, { 'cf-mitigated': 'challenge' }, '<html>challenge</html>');
+    try {
+      const result = await probe(api.url, SECRET);
+      expect(result.code).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toBe('HTTP 403 (cf-mitigated: challenge)');
+      expect(api.seen[0]?.['x-sam-deploy-check']).toBe(SECRET);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('reduces a hostile cf-mitigated value to a short token', async () => {
+    const api = await serve(403, { 'cf-mitigated': 'challenge ::add-mask::x	"<b>' });
+    try {
+      expect((await probe(api.url, SECRET)).stderr).toBe(
+        'HTTP 403 (cf-mitigated: challengeadd-maskxb)'
+      );
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('echoes an unexpected 2xx status as one sanitised line', async () => {
+    const api = await serve(200, {}, JSON.stringify({ status: 'x\n::add-mask::secret' }));
+    const script = step
+      .match(/run: \|\n([\s\S]*?)\n {8}env:/)?.[1]
+      ?.split('\n')
+      .map((line) => line.slice(10))
+      .join('\n')
+      .replace('{1..30}', '{1..1}')
+      .replace(/sleep 10/g, 'true');
+    expect(script).toBeTruthy();
+    try {
+      const result = await new Promise<{ stdout: string }>((resolve) => {
+        execFile(
+          'bash',
+          ['-c', script ?? ''],
+          { env: { PATH: process.env.PATH, API_URL: api.url } },
+          (_error, stdout) => resolve({ stdout })
+        );
+      });
+      const lines = result.stdout.trim().split('\n');
+      expect(lines).toContain("Waiting for API... (1/30): HTTP 2xx, status 'xadd-masksecret'");
+      expect(lines.some((line) => line.trimStart().startsWith('::'))).toBe(false);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('logs a plain non-2xx status', async () => {
+    const api = await serve(503, {});
+    try {
+      expect((await probe(api.url, SECRET)).stderr).toBe('HTTP 503');
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('prints the /health body on success, and sends no header without the secret', async () => {
+    const api = await serve(200, { 'content-type': 'application/json' }, '{"status":"healthy"}');
+    try {
+      const result = await probe(api.url);
+      expect(result).toEqual({ code: 0, stdout: '{"status":"healthy"}', stderr: '' });
+      expect(api.seen[0]).not.toHaveProperty('x-sam-deploy-check');
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('refuses a redirect and says so', async () => {
+    const target = await serve(200, {}, '{"status":"healthy"}');
+    const api = await serve(302, { location: `${target.url}/health` });
+    try {
+      const result = await probe(api.url, SECRET);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toBe('redirect refused');
+      expect(target.seen).toHaveLength(0);
+    } finally {
+      await api.close();
+      await target.close();
+    }
+  });
+
+  it('names a network failure by error class and code', async () => {
+    const closed = await serve(200, {});
+    await closed.close();
+    const result = await probe(closed.url, SECRET);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toBe('TypeError ECONNREFUSED');
+    expect(result.stderr).not.toContain(SECRET);
+  });
+});
+
+/** A step's `run: |` script, unindented, as the runner's bash receives it. */
+function stepScript(step: string): string {
+  return (
+    step
+      .match(/run: \|\n([\s\S]*?)\n {8}env:/)?.[1]
+      ?.split('\n')
+      .map((line) => line.slice(10))
+      .join('\n') ?? ''
+  );
+}
+
+function runBash(script: string, env: NodeJS.ProcessEnv) {
+  return new Promise<{ code: number; stdout: string; stderr: string; ms: number }>((resolve) => {
+    const started = Date.now();
+    execFile(
+      'bash',
+      ['-e', '-c', script],
+      { env: { PATH: process.env.PATH, ...env } },
+      (error, stdout, stderr) =>
+        resolve({
+          code: error ? Number(error.code ?? 1) : 0,
+          stdout,
+          stderr,
+          ms: Date.now() - started,
+        })
+    );
+  });
+}
+
+/** A server that records each request and answers only after `delayMs` (never, when Infinity). */
+async function slowServer(status: number, body: string, delayMs: number) {
+  let requests = 0;
+  const server = createServer((_req, res) => {
+    requests += 1;
+    if (delayMs === Infinity) return;
+    setTimeout(() => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(body);
+    }, delayMs);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    requests: () => requests,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+// Codex P2 on #3014: the request deadlines are optional GitHub Environment variables, validated
+// before any request, with the previous literals as defaults.
+const INVALID_DEADLINES = ['abc', '0', '999', '015000', '1e4', '15000 ', '-1', '9999999'];
+
+describe('deploy-reusable.yml health check deadline (DEPLOY_HEALTH_REQUEST_TIMEOUT_MS)', () => {
+  const workflow = readFileSync(
+    new URL('../../.github/workflows/deploy-reusable.yml', import.meta.url),
+    'utf8'
+  );
+  const step =
+    workflow.match(/ {6}- name: Health Check\n[\s\S]*?(?=\n {6}- name:|\n {6}#)/)?.[0] ?? '';
+  // One attempt, no sleeps: the loop is otherwise the workflow's own.
+  const script = stepScript(step)
+    .replace('{1..30}', '{1..1}')
+    .replace(/sleep 10/g, 'true');
+
+  it('reads the deadline from the environment variable, defaulting to 15 s', () => {
+    expect(step).toContain(
+      'DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: ${{ vars.DEPLOY_HEALTH_REQUEST_TIMEOUT_MS }}'
+    );
+    expect(script).toContain(
+      'DEPLOY_HEALTH_REQUEST_TIMEOUT_MS="${DEPLOY_HEALTH_REQUEST_TIMEOUT_MS:-15000}"'
+    );
+    expect(step).not.toMatch(/AbortSignal\.timeout\(\d/);
+  });
+
+  it.each([...INVALID_DEADLINES, '100001', '999999'])(
+    'fails once, before any request, on %j',
+    async (value) => {
+      const api = await slowServer(200, '{"status":"healthy"}', 0);
+      try {
+        const result = await runBash(script, {
+          API_URL: api.url,
+          DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: value,
+        });
+        expect(result.code).toBe(1);
+        expect(result.stdout).toContain(
+          '::error::DEPLOY_HEALTH_REQUEST_TIMEOUT_MS must be whole milliseconds from 1000 to 100000'
+        );
+        expect(result.stdout).not.toContain('Waiting for API...');
+        expect(api.requests()).toBe(0);
+      } finally {
+        await api.close();
+      }
+    }
+  );
+
+  it.each(['1000', '100000'])('accepts the bound %s', async (value) => {
+    const api = await slowServer(200, '{"status":"healthy"}', 0);
+    try {
+      const result = await runBash(script, {
+        API_URL: api.url,
+        DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: value,
+      });
+      expect(result.code, result.stdout + result.stderr).toBe(0);
+      expect(result.stdout).toContain('API is healthy');
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('aborts a request at the configured deadline and names the timeout', async () => {
+    const api = await slowServer(200, '{"status":"healthy"}', Infinity);
+    try {
+      const result = await runBash(script, {
+        API_URL: api.url,
+        DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: '1000',
+      });
+      expect(result.stdout).toContain('Waiting for API... (1/30): TimeoutError');
+      expect(result.ms).toBeLessThan(8000);
+      expect(api.requests()).toBe(1);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('waits past a shorter deadline when the variable is unset', async () => {
+    const api = await slowServer(200, '{"status":"healthy"}', 1500);
+    try {
+      const result = await runBash(script, { API_URL: api.url });
+      expect(result.code, result.stdout + result.stderr).toBe(0);
+      expect(result.stdout).toContain('API is healthy');
+      // Control: the same slow response with a 1 s deadline times out.
+      const short = await runBash(script, {
+        API_URL: api.url,
+        DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: '1000',
+      });
+      expect(short.stdout).toContain('TimeoutError');
+    } finally {
+      await api.close();
+    }
+  });
+});
+
+describe('deploy-staging.yml smoke-token check deadline (SMOKE_TOKEN_CHECK_TIMEOUT_MS)', () => {
+  const workflow = readFileSync(
+    new URL('../../.github/workflows/deploy-staging.yml', import.meta.url),
+    'utf8'
+  );
+  const step =
+    workflow.match(
+      / {6}- name: Check smoke token on a secondary installation\n[\s\S]*?(?=\n {6}- name:)/
+    )?.[0] ?? '';
+  const script = stepScript(step);
+
+  function env(apiUrl: string, deadline?: string): NodeJS.ProcessEnv {
+    return {
+      SMOKE_TEST_API_URL: apiUrl,
+      SMOKE_TEST_TOKEN: 'smoke-token',
+      INSTALLATION: 'staging2',
+      GITHUB_OUTPUT: '/dev/null',
+      ...(deadline === undefined ? {} : { SMOKE_TOKEN_CHECK_TIMEOUT_MS: deadline }),
+    };
+  }
+
+  it('reads the deadline from the environment variable, defaulting to 30 s', () => {
+    expect(step).toContain(
+      'SMOKE_TOKEN_CHECK_TIMEOUT_MS: ${{ vars.SMOKE_TOKEN_CHECK_TIMEOUT_MS }}'
+    );
+    expect(script).toContain(
+      'SMOKE_TOKEN_CHECK_TIMEOUT_MS="${SMOKE_TOKEN_CHECK_TIMEOUT_MS:-30000}"'
+    );
+    expect(step).not.toMatch(/AbortSignal\.timeout\(\d/);
+  });
+
+  it.each([...INVALID_DEADLINES, '90001', '100000'])(
+    'fails before any request on %j',
+    async (value) => {
+      const api = await slowServer(401, '{}', 0);
+      try {
+        const result = await runBash(script, env(api.url, value));
+        expect(result.code).toBe(1);
+        expect(result.stdout).toContain(
+          '::error::SMOKE_TOKEN_CHECK_TIMEOUT_MS must be whole milliseconds from 1000 to 90000'
+        );
+        expect(api.requests()).toBe(0);
+      } finally {
+        await api.close();
+      }
+    }
+  );
+
+  it.each(['1000', '90000'])('accepts the bound %s', async (value) => {
+    const api = await slowServer(401, '{}', 0);
+    try {
+      const result = await runBash(script, env(api.url, value));
+      expect(result.code, result.stdout + result.stderr).toBe(0);
+      expect(result.stdout).toContain('The smoke token is not registered on staging2');
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('aborts at the configured deadline and still runs the tests', async () => {
+    const api = await slowServer(401, '{}', Infinity);
+    try {
+      const result = await runBash(script, env(api.url, '1000'));
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain('Smoke token check on staging2: HTTP request failed');
+      expect(result.ms).toBeLessThan(8000);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('waits past a shorter deadline when the variable is unset', async () => {
+    const api = await slowServer(401, '{}', 1500);
+    try {
+      const result = await runBash(script, env(api.url));
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain('The smoke token is not registered on staging2');
+      const short = await runBash(script, env(api.url, '1000'));
+      expect(short.stdout).toContain('HTTP request failed');
+    } finally {
+      await api.close();
+    }
   });
 });
 

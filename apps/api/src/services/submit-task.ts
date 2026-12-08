@@ -10,6 +10,7 @@ import { AppError } from '../middleware/error';
 import type { SubmitTaskSchema } from '../schemas';
 import type { ReconciledSamDispatch, SamDispatchReservation } from './sam-dispatch-reservation';
 import { submitTaskImplementation } from './submit-task-implementation';
+import { TaskSubmitAuthorizationUnavailableError } from './task-submit-authorization';
 
 export async function submitTask(
   env: Env,
@@ -51,7 +52,10 @@ export async function submitTask(
     // task/session work. Only a known rejection in this phase proves safe retry.
     if (
       !taskEffectsStarted &&
-      (via === 'connector' || via === 'pat' || body.sourceSessionId) &&
+      (error instanceof TaskSubmitAuthorizationUnavailableError ||
+        via === 'connector' ||
+        via === 'pat' ||
+        body.sourceSessionId) &&
       error instanceof AppError
     )
       markRejectedBeforeEffects(error);

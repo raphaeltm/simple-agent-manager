@@ -8,12 +8,17 @@ import type {
   ResolvedResourceReservation,
 } from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
+import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
 import type { TaskRunnerContext, TaskRunnerState } from '../../../src/durable-objects/task-runner/types';
 import { tryClaimWarmNode } from '../../../src/durable-objects/task-runner/warm-node-claim';
+import type { Env } from '../../../src/env';
+import { nodeLifecycleRoutes } from '../../../src/routes/node-lifecycle';
+import * as jwtService from '../../../src/services/jwt';
 import { isNodePastLifetimeAdmissionCutoff } from '../../../src/services/node-lifetime-admission';
+import * as projectDataService from '../../../src/services/project-data';
 import { filterReusableNodesByCurrentAuthority } from '../../../src/services/reusable-node-authority';
 import {
   attachPrecreatedWorkspacePlacement,
@@ -898,6 +903,85 @@ describe('reserveWorkspacePlacement', () => {
     ).resolves.toBe(false);
     expect(countWorkspace('workspace-1')).toBe(0);
   });
+
+  it.each([false, true])(
+    'uses heartbeat workspace memory in atomic admission (reported=%s)',
+    async (reported) => {
+      const database = createDb();
+      seedNode({ health_status: 'healthy' });
+      seedActiveWorkspace('observed-tenant', JSON.stringify(reservation({ memoryMb: 3072 })));
+      const observation = {
+        workspaceId: 'observed-tenant',
+        memoryUsageBytes: 3 * 1024 * 1024 * 1024,
+        memoryLimitBytes: 4 * 1024 * 1024 * 1024,
+        containerId: 'running-container',
+        collectedAt: new Date().toISOString(),
+      };
+      const verifyToken = vi.spyOn(jwtService, 'verifyCallbackToken').mockResolvedValue({
+        workspace: 'node-1',
+        scope: 'node',
+        type: 'callback',
+        callbackGeneration: 'generation-1',
+      });
+      const refreshToken = vi.spyOn(jwtService, 'shouldRefreshCallbackToken').mockReturnValue(false);
+      const updateHeartbeats = vi
+        .spyOn(projectDataService, 'updateNodeHeartbeats')
+        .mockResolvedValue(0);
+      const pending: Promise<unknown>[] = [];
+      try {
+        const app = new Hono<{ Bindings: Env }>();
+        app.route('/api/nodes', nodeLifecycleRoutes);
+        const response = await app.request(
+          '/api/nodes/node-1/heartbeat',
+          {
+            method: 'POST',
+            headers: { Authorization: 'Bearer node-token', 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              agentVersion: 'workspace-memory-release',
+              creatingWorkspaces: 0,
+              metrics: {
+                cpuLoadAvg1: 0.2,
+                memoryPercent: 75,
+                diskPercent: 10,
+                ...(reported ? { workspaceMemory: [observation] } : {}),
+              },
+            }),
+          },
+          { DATABASE: database } as Env,
+          { waitUntil: (work: Promise<unknown>) => pending.push(work), passThroughOnException() {} }
+        );
+        expect(response.status).toBe(200);
+        await Promise.all(pending);
+        const stored = await database
+          .prepare('SELECT last_metrics AS metrics FROM nodes WHERE id = ?')
+          .bind('node-1')
+          .first<{ metrics: string }>();
+        expect(JSON.parse(stored!.metrics)).toEqual({
+          cpuLoadAvg1: 0.2,
+          memoryPercent: 75,
+          diskPercent: 10,
+          creatingWorkspaces: 0,
+          ...(reported ? { workspaceMemory: [observation] } : {}),
+        });
+        // The 16-GiB node measures 12 GiB in use. Without the 3-GiB running
+        // container credit, adding its reservation and a 2-GiB request exceeds
+        // the node. With the credit the same atomic INSERT must succeed.
+        await expect(
+          reserveWorkspacePlacement(
+            database,
+            { ...reserveInput(capacitySnapshot()), resolvedReservation: reservation({ memoryMb: 2048 }) },
+            admissionPolicy()
+          )
+        ).resolves.toBe(reported);
+        expect(countWorkspace('workspace-1')).toBe(reported ? 1 : 0);
+        expect(countWorkspace('observed-tenant')).toBe(1);
+      } finally {
+        verifyToken.mockRestore();
+        refreshToken.mockRestore();
+        updateHeartbeats.mockRestore();
+      }
+    }
+  );
 
   it.each([
     ['fresh matching running container', 'running', 'valid', true],
