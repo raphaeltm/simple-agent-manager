@@ -31,13 +31,13 @@ PR #2627 does not touch teardown, strict deletion or providers.
 
 ## Acceptance Criteria
 
-- [ ] Stopping a GCP-placed deployment environment completes (or hands off to a sweep that
+- [x] Stopping a GCP-placed deployment environment completes (or hands off to a sweep that
       completes) without leaving the env in `error`
-- [ ] The teardown budget is sized from the provider's real delete latency (rule 81: state the
+- [x] The teardown budget is sized from the provider's real delete latency (rule 81: state the
       worst case), and stays resumable: a retry recognises an already-submitted delete
-- [ ] A test drives a provider whose delete takes longer than one request budget, and asserts
+- [x] A test drives a provider whose delete takes longer than one request budget, and asserts
       the node is eventually confirmed deleted and the env can be started again
-- [ ] An env left in `error` by a failed teardown has a documented recovery path
+- [x] An env left in `error` by a failed teardown has a documented recovery path
 
 ## Implementation plan (2026-12-08)
 
@@ -56,9 +56,10 @@ boundary mocks; add a route/sweep/start regression with controlled provider oper
 - [x] Resume pending receipts on the next sweep, bounded by the existing confirmation age
 - [x] Test slow delete, interrupted submission, failed operation, expiry and restart
 - [x] Document recovery, budgets, fleet throughput and dependency relationship
-- [ ] Local specialist reviews, full checks, ready PR / CodeRabbit
-- [ ] Staging2: apply release, stop, verify VM absent, clean up (max 1–2 VMs)
-- [ ] Archive this task, merge when gates pass, observe production after deploy
+- [x] Local specialist reviews, full checks, ready PR / CodeRabbit
+- [x] Staging2: apply release, stop, verify VM absent, clean up (max 1–2 VMs)
+- [x] Archive this task in the PR after staging acceptance and final review
+- [ ] Merge when gates pass, then observe production after deploy
 
 PR relationships: #3037 moves stop orchestration into deployment-environment-stop.ts
 and fixes pause/volume release; this adapter now uses its final location. #3038 fixes
@@ -66,7 +67,9 @@ missing GCP provider IDs and strengthens the same strict provider path; both mer
 prerequisites are integrated below, with their capabilities reused without duplication.
 SAM already supplied an isolated output branch; keep it. Main rejects direct task pushes.
 
-## Local validation / review
+## Historical local validation / review
+
+These chronological investigation notes are superseded by the final release evidence below.
 
 - Baseline root lint23/23, typecheck38/38; implementation build19/19 and API typecheck pass.
 - Real GCP route/sweep/start regression suite38/38 passes. Surgical change back to
@@ -155,3 +158,40 @@ its limit. All three failing suites55/55pass, JSONsuccess=true. Final root rerun
   into one typed argument (seven parameters);189/189 focused tests/typecheck/lint PASS.
 - Coordinator temporarily holds merges until the queued main production tip actually
   deploys; keep other gates progressing. No staging resources created yet.
+
+
+## Final release evidence (2026-12-08)
+
+- Source head `4aed9f28f61bbeff4ccb27ceae25a47f85a51a66`: full ready CI
+  `48095592682`, smoke `48095592607`, all local specialists and Sonar PASS.
+  Final root tests41/41tasks, API19008passed/8skipped, lint23/23,
+  typecheck38/38 and build19/19 PASS. CodeRabbit skipped; both Codex findings resolved.
+- Staging2 deploy `48132562205` SUCCESS on the exact source head, including commit
+  verification and runner Health Check. No Cloudflare403 exception applies.
+- Created one fixture in existing project `01M7M62YQ2XRZ6HYT1VYJ3WDS2`:
+  environment `01M9BG82D9QZQ7RNFH5TKE8HYE`, release
+  `01M9BG8ABE5XG8WC1D3AN9TAG1`, node `01M9BG8BDM996CHXG05H0TBR2F`.
+  Small GCP `e2-medium` in `us-central1-a`; no resourceRequirements supplied.
+  Actual release reached applied19:01:50Z; heartbeat19:01:45Z. Apply events confirmed
+  health checks and Caddy reload succeeded.
+- Playwright clicked Pause, then the real confirmation button. The actual Stop POST
+  returned200 in9426ms, beyond the old5s budget, with no error/warnings. Environment
+  stayed stopping and linked while GCP deletion remained pending. No manual retry.
+- Read-only GCP GET for exact `sam-staging-infra/us-central1-a/`
+  `node-01m9bg8bdm996chxg05h0tbr2f` established instance164757559863274985 and
+  matching node/installation/incarnation ownership labels: RUNNING before Pause,
+  STOPPING19:02:27Z, structured404/code404 at19:03:56Z.
+- Read-only staging2 D1 confirmed nodes.status=deleted and
+  runtime_termination_confirmed_at=2026-12-08T19:05:44.244Z. API observation19:05:45Z
+  confirmed environment stopped/nodeId=null, without error. Playwright showed Paused
+  and an enabled Start button. The automated real-GCP/SQLite test exercises actual
+  Start success; a second live VM was unnecessary.
+- Dashboard, Projects and Settings browser smoke passed with zero page errors.
+  No UI or infrastructure paths changed; their visual-change matrices are N/A.
+- Fixture DELETE200/no warnings; node and environment lists empty. Only our fixture
+  was removed; existing project retained. Exact GCP absence independently confirmed.
+- Final task-completion review PASS for implementation, tests, docs and live gates;
+  archive gate PASS. Lease release48138645026 SUCCESS; live queue19:10:46Z showed
+  holder=null and next task in its protected turn; next task notified.
+- Production deployment and15-minute/three-cron read-only observation remain pending
+  until merge. Count real teardown attempts and disclose a zero-attempt observation gap.
