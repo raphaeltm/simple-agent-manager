@@ -1,4 +1,5 @@
 import { env } from 'cloudflare:test';
+import { Hono } from 'hono';
 import { expect, vi } from 'vitest';
 
 import { VmAgentContainer } from '../../../src/durable-objects/vm-agent-container';
@@ -7,8 +8,37 @@ import type {
   RuntimeRecoveryTarget,
 } from '../../../src/durable-objects/vm-agent-container-recovery';
 import type { Env } from '../../../src/env';
+import { handleAppError } from '../../../src/middleware/app-error-handler';
 import { seedInstallation, seedNode, seedProject, seedUser, seedWorkspace } from './seed-d1';
 export const bindings = env as unknown as Env;
+
+export function ownerRouteApp(userId: string, sessionId = 'test-auth') {
+  const app = new Hono<{ Bindings: Env }>();
+  app.onError(handleAppError);
+  app.use('*', async (c, next) => {
+    c.set('auth', {
+      user: {
+        id: userId,
+        email: 'owner@example.test',
+        name: 'Owner',
+        avatarUrl: null,
+        role: 'user',
+        status: 'active',
+      },
+      session: {
+        id: sessionId,
+        token: 'test-token',
+        expiresAt: new Date(Date.now() + 3600000),
+        agentSignIn: false,
+        hardExpiresAt: null,
+      },
+    });
+    c.set('signupApprovalRequired', false);
+    await next();
+  });
+  return app;
+}
+
 export async function seed(status: 'stopped' | 'suspended' = 'stopped') {
   const p = `deliberate-${crypto.randomUUID()}`;
   const target: RuntimeRecoveryTarget = {
@@ -86,18 +116,6 @@ export async function callLiveResume(
   const { target } = fixture;
   const requests: Request[] = [];
   const remote = { activeAttemptId: null as string | null };
-  const values = new Map<string, unknown>([
-    ['lifecycleStatus', 'running'],
-    [
-      'launchConfig',
-      {
-        nodeId: target.nodeId,
-        workspaceId: target.workspaceId,
-        projectId: target.projectId,
-        vmAgentPort: 8080,
-      },
-    ],
-  ]);
   const fetch = vi.fn(async (_url: string, request: Request) => {
     requests.push(request);
     expect(request.headers.get('Authorization')).toMatch(/^Bearer /);
@@ -129,6 +147,30 @@ export async function callLiveResume(
         })
       : Response.json({ error: 'restore failed' }, { status: 409 });
   });
+  const { fake, values, resume } = liveResumeContainer(target, fetch);
+  const result = await resume();
+  expect(fake.beginUnexpectedRecovery).not.toHaveBeenCalled();
+  expect(fake.ensureAwake).not.toHaveBeenCalled();
+  expect(values.get('lifecycleStatus')).toBe('running');
+  return { result, requests, remote };
+}
+
+export function liveResumeContainer(
+  target: RuntimeRecoveryTarget,
+  fetch: (url: string, request: Request) => Promise<Response>
+) {
+  const values = new Map<string, unknown>([
+    ['lifecycleStatus', 'running'],
+    [
+      'launchConfig',
+      {
+        nodeId: target.nodeId,
+        workspaceId: target.workspaceId,
+        projectId: target.projectId,
+        vmAgentPort: 8080,
+      },
+    ],
+  ]);
   // The private lock is called with the same promise-chain field as production.
   const prototype = VmAgentContainer.prototype as unknown as {
     withLifecycleLock(this: unknown, fn: () => Promise<unknown>): Promise<unknown>;
@@ -149,9 +191,5 @@ export async function callLiveResume(
       throw new Error('deliberate Stop restarted the container');
     }),
   };
-  const result = await prototype.resumeRuntime.call(fake, target.agentSessionId);
-  expect(fake.beginUnexpectedRecovery).not.toHaveBeenCalled();
-  expect(fake.ensureAwake).not.toHaveBeenCalled();
-  expect(values.get('lifecycleStatus')).toBe('running');
-  return { result, requests, remote };
+  return { fake, values, resume: () => prototype.resumeRuntime.call(fake, target.agentSessionId) };
 }

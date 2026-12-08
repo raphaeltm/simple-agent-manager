@@ -3,15 +3,13 @@ import { claimDuePromptDeliveries } from '@simple-agent-manager/project-data/int
 import { runPromptDeliveryClaim } from '@simple-agent-manager/project-data/internal/do/prompt-delivery-runner';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { Hono } from 'hono';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-import { VmAgentContainer } from '../../src/durable-objects/vm-agent-container';
 import {
   loadLiveAgentResumeAuthority,
   persistLiveAgentResumed,
 } from '../../src/durable-objects/vm-agent-container-agent-resume';
 import type { Env } from '../../src/env';
-import { handleAppError } from '../../src/middleware/app-error-handler';
 import { registerChatPromptRoute } from '../../src/routes/chat-prompt-route';
 import { registerChatSessionControlRoutes } from '../../src/routes/chat-session-controls';
 import { persistAgentCredentialAttribution } from '../../src/routes/workspaces/agent-credential-attribution';
@@ -24,7 +22,14 @@ import {
   versionedPromptCapabilities,
 } from '../helpers/vm-prompt-delivery-fixtures';
 import { projectStub } from './helpers/agent-message-channels';
-import { agent, bindings, callLiveResume, seed } from './helpers/deliberate-agent-resume';
+import {
+  agent,
+  bindings,
+  callLiveResume,
+  liveResumeContainer,
+  ownerRouteApp,
+  seed,
+} from './helpers/deliberate-agent-resume';
 
 const refusals = [
   ['workspace stopped', "UPDATE workspaces SET status='stopped' WHERE id=?", 'workspaceId'],
@@ -331,29 +336,7 @@ describe('workspace Stop then resume production routes', () => {
         DURABLE_PROMPT_DELIVERY_ENABLED: 'true',
         VM_AGENT_CONTAINER: { idFromName: () => target.nodeId, get: () => stub },
       } as unknown as Env;
-      const app = new Hono<{ Bindings: Env }>();
-      app.onError(handleAppError);
-      app.use('*', async (c, next) => {
-        c.set('auth', {
-          user: {
-            id: target.userId,
-            email: 'owner@example.test',
-            name: 'Owner',
-            avatarUrl: null,
-            role: 'user',
-            status: 'active',
-          },
-          session: {
-            id: 'test-auth',
-            token: 'test-token',
-            expiresAt: new Date(Date.now() + 3600000),
-            agentSignIn: false,
-            hardExpiresAt: null,
-          },
-        });
-        c.set('signupApprovalRequired', false);
-        await next();
-      });
+      const app = ownerRouteApp(target.userId);
       app.route('/api/workspaces', agentSessionRoutes);
       app.route('/api/workspaces', agentSessionSuspendResumeRoutes);
       const chat = new Hono<{ Bindings: Env }>();
@@ -429,18 +412,6 @@ describe('workspace Stop then resume production routes', () => {
 describe('overlapping deliberate resumes on one container DO', () => {
   it('restores once and lets the queued caller observe the same ready agent', async () => {
     const { target, context } = await seed();
-    const values = new Map<string, unknown>([
-      ['lifecycleStatus', 'running'],
-      [
-        'launchConfig',
-        {
-          nodeId: target.nodeId,
-          workspaceId: target.workspaceId,
-          projectId: target.projectId,
-          vmAgentPort: 8080,
-        },
-      ],
-    ]);
     let remoteStatus: 'stopped' | 'running' = 'stopped';
     let probes = 0;
     const posts: string[] = [];
@@ -492,30 +463,11 @@ describe('overlapping deliberate resumes on one container DO', () => {
         status: 'running',
       });
     };
-    // Same physical Container boundary and same production promise-chain mutex
-    // for both requests; the remote state changes only after the actual POST.
-    const prototype = VmAgentContainer.prototype as unknown as {
-      withLifecycleLock(this: unknown, operation: () => Promise<unknown>): Promise<unknown>;
-      resumeRuntime(this: unknown, id: string): Promise<{ ok: boolean; status: string }>;
-    };
-    const fake = {
-      env: bindings,
-      lifecycleChain: Promise.resolve(),
-      ctx: {
-        storage: { get: async (key: string) => values.get(key) },
-        container: { running: true, getTcpPort: () => ({ fetch }) },
-      },
-      withLifecycleLock: prototype.withLifecycleLock,
-      beginUnexpectedRecovery: vi.fn(async () => {
-        throw new Error('overlap entered crash recovery');
-      }),
-      ensureAwake: vi.fn(async () => {
-        throw new Error('overlap restarted compute');
-      }),
-    };
-    const first = prototype.resumeRuntime.call(fake, target.agentSessionId);
+    // Both calls share the real promise-chain mutex and physical TCP boundary.
+    const { fake, resume } = liveResumeContainer(target, fetch);
+    const first = resume();
     await restoreEntered;
-    const second = prototype.resumeRuntime.call(fake, target.agentSessionId);
+    const second = resume();
     await Promise.race([secondProbe, new Promise<void>((resolve) => setTimeout(resolve, 100))]);
     release();
     const results = await Promise.all([first, second]);
@@ -629,29 +581,7 @@ describe('live probe cannot revoke a later deliberate Stop', () => {
         }),
       },
     } as unknown as Env;
-    const app = new Hono<{ Bindings: Env }>();
-    app.onError(handleAppError);
-    app.use('*', async (c, next) => {
-      c.set('auth', {
-        user: {
-          id: target.userId,
-          email: 'owner@example.test',
-          name: 'Owner',
-          avatarUrl: null,
-          role: 'user',
-          status: 'active',
-        },
-        session: {
-          id: 'test-auth',
-          token: 'test-token',
-          expiresAt: new Date(Date.now() + 3600000),
-          agentSignIn: false,
-          hardExpiresAt: null,
-        },
-      });
-      c.set('signupApprovalRequired', false);
-      await next();
-    });
+    const app = ownerRouteApp(target.userId);
     app.route('/api/workspaces', agentSessionRoutes);
     const stopped = await app.request(
       `/api/workspaces/${target.workspaceId}/agent-sessions/${target.agentSessionId}/stop`,

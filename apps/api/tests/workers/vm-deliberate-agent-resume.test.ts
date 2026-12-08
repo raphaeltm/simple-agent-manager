@@ -1,12 +1,11 @@
 import { env } from 'cloudflare:test';
-import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../src/env';
-import { handleAppError } from '../../src/middleware/app-error-handler';
 import { persistAgentCredentialAttribution } from '../../src/routes/workspaces/agent-credential-attribution';
 import { agentSessionSuspendResumeRoutes } from '../../src/routes/workspaces/agent-session-suspend-resume';
 import { agentSessionRoutes } from '../../src/routes/workspaces/agent-sessions';
+import { ownerRouteApp } from './helpers/deliberate-agent-resume';
 import {
   seedInstallation,
   seedNode,
@@ -49,29 +48,7 @@ async function vmFixture() {
   )
     .bind(target.agentSessionId, target.workspaceId, target.userId)
     .run();
-  const app = new Hono<{ Bindings: Env }>();
-  app.onError(handleAppError);
-  app.use('*', async (c, next) => {
-    c.set('auth', {
-      user: {
-        id: target.userId,
-        email: 'owner@example.test',
-        name: 'Owner',
-        avatarUrl: null,
-        role: 'user',
-        status: 'active',
-      },
-      session: {
-        id: 'session',
-        token: 'test-token',
-        expiresAt: new Date(Date.now() + 3600000),
-        agentSignIn: false,
-        hardExpiresAt: null,
-      },
-    });
-    c.set('signupApprovalRequired', false);
-    await next();
-  });
+  const app = ownerRouteApp(target.userId, 'session');
   app.route('/api/workspaces', agentSessionRoutes);
   app.route('/api/workspaces', agentSessionSuspendResumeRoutes);
   const path = `/api/workspaces/${target.workspaceId}/agent-sessions/${target.agentSessionId}`;
