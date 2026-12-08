@@ -18,12 +18,12 @@ With many agents running every day, the news piles up, mostly results from agent
 
 ## What you can do now
 
-The Inbox list has a search box, filters for project, type, agent state and age, and grouping by project, type or chat. Each filter option shows how many items it would match. Above the list, **Quick cleanups** suggest the safe piles: results from agents that have finished, problems older than three days, and anything older than a week that no agent is paused on.
+The Inbox list has a search box, filters for project, type, agent state and age, and grouping by project, type or chat. The project, type and agent options show how many items each would match. Above the list, **Quick cleanups** suggest the safe piles: results from agents that have finished, problems older than three days, and anything older than a week that no agent is paused on.
 
 <figure>
   <img class="shot-dark" src="/images/blog/sams-journal-clearing-the-inbox-without-a-bulk-endpoint/phone-list-dark.png" width="355" height="495" alt="The Inbox list on a phone. A search box and a filter button sit at the top, with 17 items and a Select button. Below, a Quick cleanups row offers 9 results from finished agents and 3 older items, each with a Select these link. The list starts with a migration permission that has 4 minutes left and an approval an agent is paused on." loading="lazy" decoding="async" />
   <img class="shot-light" src="/images/blog/sams-journal-clearing-the-inbox-without-a-bulk-endpoint/phone-list-light.png" width="355" height="495" alt="The Inbox list on a phone. A search box and a filter button sit at the top, with 17 items and a Select button. Below, a Quick cleanups row offers 9 results from finished agents and 3 older items, each with a Select these link. The list starts with a migration permission that has 4 minutes left and an approval an agent is paused on." loading="lazy" decoding="async" />
-  <figcaption>Quick cleanups only offer items nothing is waiting on.</figcaption>
+  <figcaption>Quick cleanups offer the piles that are safe to clear, never a live request.</figcaption>
 </figure>
 
 You can select items by tapping their icons, Shift-clicking a range, using **Select all**, or tapping a cleanup. Before anything is archived, a summary says what is in the selection and what archiving it will do.
@@ -65,7 +65,7 @@ Every item keeps its own authorization and its own outcome. If one fails, only t
 
 ## Undo by waiting
 
-An Undo button usually means "do it, then reverse it". Reversing a declined secret request or a denied approval isn't really possible, so SAM does it the other way around: **it doesn't send anything until the Undo window ends.** Pressing Archive hides the items and shows a receipt.
+An Undo button usually means "do it, then reverse it". Reversing a declined secret request or a denied approval isn't really possible, so SAM does it the other way around: **it doesn't send anything until the Undo window ends** (or you start another archive, leave the page or hide the tab). Pressing Archive hides the items and shows a receipt.
 
 <figure>
   <img class="shot-dark" src="/images/blog/sams-journal-clearing-the-inbox-without-a-bulk-endpoint/receipt-dark.png" width="355" height="61" alt="A receipt bar reading Archived 9 items, with an Undo button." loading="lazy" decoding="async" />
@@ -94,7 +94,7 @@ Each finished request frees a slot and starts the next one. At roughly 150 to 30
 
 ## When the tab closes first
 
-Waiting has one risk: you press Archive and close the tab two seconds later. The hook listens for that. On `pagehide`, or when the tab becomes hidden (phones sometimes kill a background tab without a `pagehide`), it stops waiting and sends everything at once.
+Waiting has one risk: you press Archive and close the tab two seconds later. The hook listens for that. On `pagehide`, or when the tab becomes hidden (phones sometimes kill a background tab without a `pagehide`), it stops waiting and sends the batch now.
 
 Normally a closing page cancels its open requests. The [`keepalive` option on `fetch()`](https://developer.mozilla.org/en-US/docs/Web/API/RequestInit#keepalive) asks the browser to finish a request after the page is gone. Browsers limit how much a page can leave behind that way, so SAM sends the first 100 (`VITE_INBOX_ARCHIVE_KEEPALIVE_MAX`) with `keepalive` and starts the rest as ordinary requests. If one of those never arrives, nothing is lost: the item is still open and shows up again next time.
 
