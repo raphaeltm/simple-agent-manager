@@ -16,10 +16,10 @@ test file is leaking past teardown.
 
 ## Acceptance Criteria
 
-- [ ] The toast auto-dismiss timers are cleared on unmount, or the test file uses fake timers and
+- [x] The toast auto-dismiss timers are cleared on unmount, or the test file uses fake timers and
       drains or clears them before teardown
-- [ ] A test asserts no toast timer fires after the provider unmounts
-- [ ] The web unit suite runs without unhandled errors
+- [x] A test asserts no toast timer fires after the provider unmounts
+- [x] The web unit suite runs without unhandled errors
 
 ## Research and preflight (2026-12-08)
 
@@ -47,8 +47,8 @@ changes toasts state but does not re-run cleanup or context consumers' effects.
 - [x] Cancel and clear all owned timer handles on unmount.
 - [x] Preserve default/error/custom/no-auto-dismiss and manual dismissal behavior.
 - [x] Prove final regressions fail before and pass after; record repetition counts.
-- [ ] Local mobile/desktop screenshots and behavior audit, specialist review.
-- [ ] Quality checks and completion validation, then archive this backlog record.
+- [x] Local mobile/desktop screenshots and behavior audit, specialist review.
+- [x] Quality checks and completion validation, then archive this backlog record.
 - [ ] Ready PR CI, CodeRabbit, green staging deploy and real toast auto-dismiss check.
 - [ ] Merge, verify affected main jobs and resulting production deployment.
 
@@ -72,3 +72,15 @@ not a claim that the baseline layout defects are fixed.
 
 Staging2 reservation accepted via48086943298; position6, estimated turn
 15:49:48Z-15:59:48Z (queue may move). No deploy until our turn.
+
+Final local acceptance: full web suite442/442 files,5644/5644 tests passed, zero
+unhandled errors (133.93s). Root lint23/23, typecheck38/38, build19/19 passed.
+UI specialist reviewed28 screenshots (7scenarios ×2viewports ×2themes), all
+geometry exactly equal to baseline. Real-browser auto-dismiss, keyboard dismissal,
+unmount/remount and StrictMode child-effect replay passed. Durable mobile/desktop
+Library files01M9B2WGCNEW1JNFD9BHVN9A3B /01M9B2WEQMKACEFHTCFHQ1X1H9.
+PR https://github.com/raphaeltm/simple-agent-manager/pull/3072; staging, ready CI,
+merge and release follow-through remain tracked in PR and local /do state.
+
+Task-completion-validator final local PASS (checksA-F); archival records completed
+local acceptance only. Operational release steps above remain explicitly pending.
