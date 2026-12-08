@@ -304,9 +304,9 @@ describe('Workspace page: Stop on a chat-linked workspace', () => {
     expect(screen.getByTestId('workspace-chat-view')).toHaveAttribute('data-can-resume', 'no');
   });
 
-  it('a degraded-recovery answer still counts when the agent session is running again', async () => {
+  it('a rejected resume remains failed when persisted status changes to running', async () => {
     await stopTheLinkedChat();
-    // Instant restart from a deliberate stop: 409 although the agent came back.
+    // A running mirror does not prove that the backend committed resume authority.
     mocks.resumeChatSessionAgent.mockImplementation(async () => {
       setAgentSessions([agentSession()]);
       throw new Error('The Instant session could not restore its last safe checkpoint.');
@@ -317,7 +317,7 @@ describe('Workspace page: Stop on a chat-linked workspace', () => {
     await waitFor(() =>
       expect(screen.getByTestId('workspace-chat-view')).toHaveAttribute(
         'data-resume-outcome',
-        'resumed'
+        'failed: The Instant session could not restore its last safe checkpoint.'
       )
     );
   });

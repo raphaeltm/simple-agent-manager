@@ -42,7 +42,7 @@ const MOCK_WORKSPACE = {
   updatedAt: '2026-12-08T09:05:00.000Z',
 };
 
-type Scenario = 'running' | 'sleeping' | 'no-agent-session';
+type Scenario = 'running' | 'sleeping' | 'no-agent-session' | 'resume-refused';
 
 function agentSessions(scenario: Scenario) {
   const unrelated = {
@@ -59,7 +59,7 @@ function agentSessions(scenario: Scenario) {
     {
       id: AGENT_SESSION_ID,
       workspaceId: WORKSPACE_ID,
-      status: scenario,
+      status: scenario === 'resume-refused' ? 'stopped' : scenario,
       label: 'Claude Code',
       createdAt: '2026-12-08T09:01:00.000Z',
       updatedAt: '2026-12-08T09:01:00.000Z',
@@ -89,6 +89,14 @@ async function setupMocks(page: Page, scenario: Scenario, stopCalls: string[]) {
       return stop[1] === AGENT_SESSION_ID
         ? fulfill(route, { status: 'stopped' })
         : fulfill(route, { error: 'NOT_FOUND', message: 'Agent session not found' }, 404);
+    }
+    if (
+      path === `/api/projects/${PROJECT_ID}/sessions/${CHAT_SESSION_ID}/agent-sessions/${AGENT_SESSION_ID}/resume` &&
+      method === 'POST'
+    ) {
+      const linked = sessions.find((session) => session.id === AGENT_SESSION_ID);
+      if (linked) linked.status = 'running';
+      return fulfill(route, { error: 'RUNTIME_RECOVERING', message: 'Runtime authority changed.' }, 409);
     }
     if (path === `/api/projects/${PROJECT_ID}/sessions/${CHAT_SESSION_ID}/state`) {
       return fulfill(route, {
@@ -179,6 +187,25 @@ async function gotoLinkedWorkspace(page: Page, scenario: Scenario, stopCalls: st
 }
 
 test.describe('Workspace linked chat Stop', () => {
+  test('a refused resume keeps the follow-up unsent despite a running mirror', async ({ page }) => {
+    await gotoLinkedWorkspace(page, 'resume-refused', []);
+    const sentPrompts: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/prompt')) {
+        sentPrompts.push(request.url());
+      }
+    });
+    const draft = 'Keep this follow-up until the original agent can resume.';
+    const composer = page.locator('textarea').first();
+    await composer.fill(draft);
+    await page.getByRole('button', { name: /^Send/ }).click();
+    await expect(page.getByText('Could not restart the agent: Runtime authority changed.')).toBeVisible();
+    await expect(composer).toHaveValue(draft);
+    expect(sentPrompts).toEqual([]);
+    await assertNoOverflow(page);
+    await screenshot(page, 'workspace-linked-chat-resume-refused', { scopeToProject: true });
+  });
+
   test('running agent: Stop targets the agent session id', async ({ page }) => {
     const stopCalls: string[] = [];
     await gotoLinkedWorkspace(page, 'running', stopCalls);

@@ -178,3 +178,45 @@ Full server/ACP race validation passed 2,972 test/subtest events (157.879s and
 80.235s). The final typed factory wiring passed 82 focused race events, followed
 by the single-probe check; vet and formatting pass. Live release validation remains
 required.
+
+
+## Final static analysis follow-up
+
+The 7525cd80b analysis reports four newly surfaced issues despite a passing quality gate:
+
+- [x] Extract the repeated cancellation response into one constant.
+- [x] Reduce the touched session-host factory's cognitive complexity while preserving
+      its mutex, admission and session configuration behavior.
+- [x] Reduce two touched restore-reservation test callbacks' complexity without
+      weakening their assertions or coverage.
+
+These are being corrected before final candidate staging validation. No issue is
+accepted or suppressed.
+
+
+The static-analysis cleanup preserves the factory's admission, lock and configuration
+order. The factory now has complexity 11; extracted configuration helpers are at most
+8, and the two test runners are 12 and 13. The existing diagnostic assertions and cases
+remain intact. Focused race validation passes 285 events plus 14 identity checks; vet,
+formatting and diff checks pass. Sonar reanalysis remains required on the pushed head.
+
+## Completion audit correction
+
+- [x] Remove the frontend workaround that converted a rejected resume into success
+      solely because a D1-backed session list reported running.
+- [x] Verify rejection stays observable even when that mirror changes to running,
+      while successful resume and stopped-session refusal controls still pass.
+- [x] Verify the existing mobile/desktop controls and refusal draft retention in Playwright.
+
+The rendered regression failed meaningfully before removal (one failure, seven passing
+controls). After correction both workspace suites pass 11/11. Resume errors propagate
+to the existing composer error and draft-retention behavior; no new layout or control
+is introduced. The interaction considered retaining the workaround, probing the runtime
+again, and propagating the authenticated resume result; the last uses the backend's
+actual readiness/authority decision without an additional competing readiness check.
+
+Playwright passes 8/8 at 375×667 and 1280×800, including rejected resume with a
+running mirror, retained draft, visible error and no prompt POST. Both refusal
+screenshots were inspected: no overflow, clipping or readability issues. Rubric
+(hierarchy/interaction/mobile/accessibility/consistency): 4/5/4/4/5. Web typecheck
+and touched-file lint pass. Final live staging validation remains pending.

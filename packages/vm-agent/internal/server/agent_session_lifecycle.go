@@ -13,7 +13,10 @@ import (
 	"github.com/workspace/vm-agent/internal/agentsessions"
 )
 
-const agentSessionIdentityRequired = "workspaceId and sessionId are required"
+const (
+	agentSessionIdentityRequired = "workspaceId and sessionId are required"
+	agentSessionResumeCanceled   = "session resume canceled"
+)
 
 type resumeAgentSessionRequest struct {
 	RestoreAgent    bool   `json:"restoreAgent"`
@@ -188,7 +191,7 @@ func (s *Server) handleResumeAgentSession(w http.ResponseWriter, r *http.Request
 	}
 	lock := s.workspaceLifecycleLock(workspaceID)
 	if err := lock.Lock(r.Context()); err != nil {
-		writeError(w, http.StatusRequestTimeout, "session resume canceled")
+		writeError(w, http.StatusRequestTimeout, agentSessionResumeCanceled)
 		return
 	}
 	defer lock.Unlock()
@@ -308,7 +311,7 @@ func (s *Server) restoreAgentSessionForResume(w http.ResponseWriter, r *http.Req
 	}
 	if r.Context().Err() != nil {
 		s.rollbackAgentSessionResume(workspaceID, sessionID, previous.Status)
-		writeError(w, http.StatusRequestTimeout, "session resume canceled")
+		writeError(w, http.StatusRequestTimeout, agentSessionResumeCanceled)
 		return false
 	}
 	return true
@@ -349,7 +352,7 @@ func (s *Server) prepareHeadlessResumeWorkDir(w http.ResponseWriter, r *http.Req
 		workDir = resolved
 	}
 	if r.Context().Err() != nil {
-		writeError(w, http.StatusRequestTimeout, "session resume canceled")
+		writeError(w, http.StatusRequestTimeout, agentSessionResumeCanceled)
 		return "", false
 	}
 	return workDir, true

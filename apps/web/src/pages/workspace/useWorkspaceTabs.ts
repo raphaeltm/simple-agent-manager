@@ -236,19 +236,9 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
     if (!id || !projectId || !chatSessionId || !linkedChatResumeAgentSessionId) return null;
     const agentSessionId = linkedChatResumeAgentSessionId;
     return async () => {
-      try {
-        // The chat-scoped route, as the project chat's resume uses (rule 26).
-        await resumeChatSessionAgent(projectId, chatSessionId, agentSessionId);
-      } catch (err) {
-        // An Instant runtime restarted from a deliberate stop has no checkpoint to restore,
-        // so the resume answers 409 RUNTIME_RECOVERY_DEGRADED although the agent is running
-        // again (seen on staging, 2026-12-08). The agent session's own status is the
-        // authority: continue when it is running, otherwise report the resume error.
-        const sessions = await listAgentSessions(id).catch(() => null);
-        if (sessions) setAgentSessions(sessions);
-        if (sessions?.find((s) => s.id === agentSessionId)?.status === 'running') return;
-        throw err;
-      }
+      // Only a successful chat-scoped resume proves runtime readiness and authority.
+      // A stale running mirror cannot turn a refused resume into an accepted follow-up.
+      await resumeChatSessionAgent(projectId, chatSessionId, agentSessionId);
       setAgentSessions(await listAgentSessions(id));
     };
   }, [chatSessionId, id, linkedChatResumeAgentSessionId, projectId, setAgentSessions]);
