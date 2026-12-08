@@ -10,11 +10,20 @@ Classes: business-logic-change, cross-component-change, infra-change, docs-sync-
 
 ## Checklist and acceptance
 
-- [ ] Failing provisioning regression: transient5xx succeeds, persistent failure terminalizes, 401/403 immediate; bootstrap once and sanitized classification/attempts.
-- [ ] Configurable retry defaults, environment loading/validation tests and docs.
-- [ ] GET-only retries with deadline/cancellation and safe errors/telemetry; no response body logging.
-- [ ] Cancellation during request/backoff, local/parent budgets, redirect and invalid-payload controls.
+- [x] Failing provisioning regression: transient5xx succeeds, persistent failure terminalizes, 401/403 immediate; bootstrap once and sanitized classification/attempts.
+- [x] Configurable retry defaults, environment loading/validation tests and docs.
+- [x] GET-only retries with deadline/cancellation and safe errors/telemetry; no response body logging.
+- [x] Cancellation during request/backoff, local/parent budgets, redirect and invalid-payload controls.
 - [ ] Go and repository checks; local specialist reviews and findings addressed.
 - [ ] Fresh staging VM: real task, runtime-assets fetched, agent starts, heartbeat/access, prompt cleanup.
 - [ ] CI/CodeRabbit. If runner Health Check403 is sole failure, leave ready with explicit merge hold and report coordinator.
 - [ ] Otherwise merge and production normal-operation verification; original idea completed only after production deploy.
+
+## Validation and review
+
+- Regression failed on original one-request implementation; focused tests and scoped race tests now pass. Full Go suite and repository quality suite run separately.
+- Local Go/test specialist: PASS, including revised scenario helpers and deterministic post-failure backoff cancellation barrier.
+- Local security/config/env/docs specialist: PASS; identity checks untouched, secret-safe failures, defaults extraction byte-identical.
+- Local completion validator: local acceptance PASS; staging/CI/release acceptance remains pending.
+- Sonar's three initial test cognitive-complexity findings addressed by extracting scenario helpers; scan pending.
+- Staging reserved and acquired; zero nodes before binary refresh. Workload-identity sign-in works.
