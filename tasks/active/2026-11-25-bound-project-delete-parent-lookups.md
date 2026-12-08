@@ -30,3 +30,9 @@ Four route tests pass on the full shipped chain. Omitting migration 0271 makes t
 Full-suite validation found a historical catalog fixture applying every later migration while deliberately omitting the catalog-table creation migration. Defer the new dependent index migration alongside that omitted migration, then apply both in dependency order. The three catalog-chain tests pass after the fixture correction, which independent test review also passed. Application code and migration semantics did not change.
 
 Local validation completed: root lint (23 packages), typecheck (38 packages), build (19 packages); full tests had one historical-fixture failure, corrected and its three-case rerun passed. The other 18,726 API tests and all other package tests passed. Focused deletion/cron/isolation/secret-expiry tests: 52 passed. Both independent specialist reviews pass. Live/release evidence is maintained in the PR body as those gates finish.
+
+## Release continuation — 2026-12-08
+
+Returned to active while required release gates remain incomplete. Original PR #3010 and branch history are preserved. Current-main integration retains the exact 0271 migration, project-delete route and route regression source. Staging2's applied ledger records `0271_project_deletion_foreign_key_indexes.sql` as id 291 on November 25; the ordering guard now preserves precisely the four applied 0271 filenames and still rejects extra or replacement files.
+
+The original bounded real deletion, overlapping session verification and authenticated Playwright acceptance remain valid feature evidence for the unchanged correction. The old shared runner-health prerequisite is resolved by #3014. A normal green final-head staging deployment, current-head CI and release reconciliation are still required; no production deployment is authorized by this continuation.

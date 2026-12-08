@@ -93,10 +93,11 @@ describe('D1 migration ordering check', () => {
     ]);
   });
 
-  it('preserves only the exact staging-applied startup, provider-create and inbox files', () => {
+  it('preserves only the exact staging-applied project-index, startup, provider-create and inbox files', () => {
     expectOnlyTheseDuplicateFiles('0271', [
       '0271_inbox_reply_delivery.sql',
       '0271_node_provider_create_attempt.sql',
+      '0271_project_deletion_foreign_key_indexes.sql',
       '0271_session_snapshot_startup_failure_intent.sql',
     ]);
     expect(
