@@ -20,3 +20,55 @@ test file is leaking past teardown.
       drains or clears them before teardown
 - [ ] A test asserts no toast timer fires after the provider unmounts
 - [ ] The web unit suite runs without unhandled errors
+
+## Research and preflight (2026-12-08)
+
+Confirmed main CI48072630756 job147506175680: 221 files / 2,880 tests passed,
+one uncaught `window is not defined` in useToast dismiss from auto-dismiss after
+jsdom teardown. This occurrence was attributed to automation-flows.test.ts,
+showing provider cleanup is needed across consumers. #3035 has no coverage here.
+ToastProvider already owns a timer Map and cancels individual timers on dismissal,
+but has no unmount effect. Provider → success/error → setTimeout → dismiss/setState
+is the real trigger; cleanup must cancel all owned callbacks.
+
+Classification: ui-change, business-logic-change. No new UI, API, env, infra or
+external contract. Principle X: one provider cleanup effect using existing Map;
+context callbacks/value identities remain stable. Default durations unchanged.
+Variants: (1) provider lifecycle cleanup (selected: fixes real leak globally,
+retains existing interaction/layout); (2) drain fake timers only in accounts test
+(rejected: other consumers still leak); (3) suppress state updates after unmount
+(rejected: timers retain provider until they fire). No layout redesign needed.
+Effect trace: empty-deps cleanup captures existing Map; adding/dismissing toasts
+changes toasts state but does not re-run cleanup or context consumers' effects.
+
+## Implementation checklist
+
+- [x] Reproduce pending auto-dismiss timers after real provider unmount with fake time.
+- [x] Cancel and clear all owned timer handles on unmount.
+- [x] Preserve default/error/custom/no-auto-dismiss and manual dismissal behavior.
+- [x] Prove final regressions fail before and pass after; record repetition counts.
+- [ ] Local mobile/desktop screenshots and behavior audit, specialist review.
+- [ ] Quality checks and completion validation, then archive this backlog record.
+- [ ] Ready PR CI, CodeRabbit, green staging deploy and real toast auto-dismiss check.
+- [ ] Merge, verify affected main jobs and resulting production deployment.
+
+
+## Implementation evidence
+
+Final13-test file against original provider via isolated Vite transform (no working
+source changes): **10/10 runs failed exactly2 unmount regressions**,20failed /
+110 passing controls. Final provider: **50/50 isolated runs,650/650 tests passed**.
+Independent test-engineer13/13 passed. Timer-only cleanup independently failed
+one new child-mount-effect StrictMode regression while12 controls passed; cleanup
+now drops notifications whose timers were canceled to avoid ghost toasts after
+StrictMode effect replay. Error6000/custom500/zero/manual/default timing controls
+pass with fake time and explicit intermediate assertions.
+
+UI markup/styles unchanged. Audit discovered pre-existing clipping/stack bounds;
+explicitly deferred with evidence to
+`tasks/backlog/2026-12-08-toast-long-content-viewport-bounds.md` following coordinator
+scope clarification836b969a. Final audit checks lifecycle and visual equivalence,
+not a claim that the baseline layout defects are fixed.
+
+Staging2 reservation accepted via48086943298; position6, estimated turn
+15:49:48Z-15:59:48Z (queue may move). No deploy until our turn.
