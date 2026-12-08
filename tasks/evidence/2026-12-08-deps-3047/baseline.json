@@ -1,0 +1,6 @@
+{
+  "version": "12.3.0",
+  "rejected": true,
+  "bodyText": "Syntax error in text\nmermaid version 12.3.0\nNo diagram type detected matching given configuration for text: this is not\nvalid mermaid syntax",
+  "bodySvgCount": 1
+}

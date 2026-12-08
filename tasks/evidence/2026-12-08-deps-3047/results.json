@@ -1,0 +1,23 @@
+{
+  "results": [
+    {
+      "viewport": "mobile",
+      "persistedLibraryMermaid": 3,
+      "invalidSourceFallback": 1,
+      "inertSvg": true,
+      "previewModal": "PASS",
+      "overflow": "PASS",
+      "modalCloseCleanup": "PASS"
+    },
+    {
+      "viewport": "desktop",
+      "persistedLibraryMermaid": 3,
+      "invalidSourceFallback": 1,
+      "inertSvg": true,
+      "previewModal": "PASS",
+      "overflow": "PASS",
+      "modalCloseCleanup": "PASS"
+    }
+  ],
+  "errors": []
+}
