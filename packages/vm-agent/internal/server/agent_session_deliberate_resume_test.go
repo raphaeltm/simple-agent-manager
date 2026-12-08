@@ -3,8 +3,11 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -727,5 +730,170 @@ func TestDeliberateHeadlessResumeUnfencedStandaloneControl(t *testing.T) {
 	resumed, _ := s.agentSessions.Get("ws", "session")
 	if resumed.Status != agentsessions.StatusRunning || resumed.AcpSessionID != "original-acp" || s.sessionHosts["ws:session"] == nil {
 		t.Fatalf("unfenced resume lost its canonical native identity or host: %+v", resumed)
+	}
+}
+
+func TestDeliberateHeadlessResumeUnavailableContainerDoesNotReenterLifecycleLock(t *testing.T) {
+	for _, available := range []bool{false, true} {
+		t.Run(fmt.Sprint(available), func(t *testing.T) {
+			runDeliberateContainerAvailability(t, available)
+		})
+	}
+}
+
+func newDeliberateContainerResumeFixture(t *testing.T) *Server {
+	t.Helper()
+	s, _ := newRestoreRetryTestServer(t)
+	s.config.ContainerMode = true
+	s.workspaces["ws"].ContainerLabelValue = "/workspace/resume"
+	s.workspaces["ws"].ContainerWorkDir = "/workspaces/project"
+	if err := s.agentSessions.UpdateAcpSessionID("ws", "session", "original-acp", "codex"); err != nil {
+		t.Fatal(err)
+	}
+	response := nodeManagementPOST(t, s, s.handleStopAgentSession, "ws", "session", "/workspaces/ws/agent-sessions/session/stop", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("initial Stop=%d", response.Code)
+	}
+	return s
+}
+
+func assertDeliberateContainerResumeUnchanged(t *testing.T, s *Server, before agentsessions.Session, calls *int) {
+	t.Helper()
+	after, _ := s.agentSessions.Get("ws", "session")
+	if !reflect.DeepEqual(before, after) || *calls != 0 {
+		t.Errorf("unavailable resume mutated manager/native identity or restored: before=%+v after=%+v calls=%d", before, after, *calls)
+	}
+	s.sessionHostMu.Lock()
+	defer s.sessionHostMu.Unlock()
+	if len(s.sessionHosts) != 0 {
+		t.Error("unavailable resume installed a host")
+	}
+}
+
+func TestDeliberateHeadlessResumeContainerProbeUsesRequestCancellation(t *testing.T) {
+	s := newDeliberateContainerResumeFixture(t)
+	before, _ := s.agentSessions.Get("ws", "session")
+	calls := installDeliberatePreservationRestoreProbe(t)
+	dir := t.TempDir()
+	entered := filepath.Join(dir, "entered")
+	docker := filepath.Join(dir, "docker")
+	script := "#!/bin/sh\ntouch '" + entered + "'\nexec sleep 30\n"
+	if err := os.WriteFile(docker, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SAM_DOCKER_CLI_PATH", docker)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		handler := func(w http.ResponseWriter, r *http.Request) { s.handleResumeAgentSession(w, r.WithContext(ctx)) }
+		done <- nodeManagementPOST(t, s, handler, "ws", "session", "/workspaces/ws/agent-sessions/session/resume", map[string]any{"restoreAgent": true})
+	}()
+	waitUntil(t, func() bool { _, err := os.Stat(entered); return err == nil }, "real Docker probe")
+	cancel()
+	select {
+	case response := <-done:
+		if response.Code < 400 {
+			t.Fatalf("cancelled resume accepted=%d", response.Code)
+		}
+		assertDeliberateContainerResumeUnchanged(t, s, before, calls)
+	case <-time.After(time.Second):
+		t.Fatal("container discovery ignored request cancellation")
+	}
+}
+
+func TestDeliberateHeadlessResumeUsesCanonicalWorktreeOrRefuses(t *testing.T) {
+	for _, worktree := range []string{"/workspaces/project/.worktrees/review-branch", "/workspaces/project/.worktrees/missing"} {
+		t.Run(filepath.Base(worktree), func(t *testing.T) {
+			runDeliberateResumeWorktree(t, worktree)
+		})
+	}
+}
+
+func runDeliberateContainerAvailability(t *testing.T, available bool) {
+	t.Helper()
+	s := newDeliberateContainerResumeFixture(t)
+	currentID := ""
+	if available {
+		currentID = "abcdef123456"
+	}
+	probeLog := setupEvictionDocker(t, currentID)
+	before, _ := s.agentSessions.Get("ws", "session")
+	calls := installDeliberatePreservationRestoreProbe(t)
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- nodeManagementPOST(t, s, s.handleResumeAgentSession, "ws", "session", "/workspaces/ws/agent-sessions/session/resume", map[string]any{"restoreAgent": true})
+	}()
+	select {
+	case response := <-done:
+		if available {
+			if response.Code != http.StatusOK || *calls != 1 {
+				t.Fatalf("available resume=%d calls=%d", response.Code, *calls)
+			}
+			assertDeliberateSingleContainerProbe(t, probeLog)
+			s.stopSessionHost("ws", "session")
+		} else {
+			if response.Code != http.StatusConflict {
+				t.Fatalf("unavailable resume=%d", response.Code)
+			}
+			assertDeliberateContainerResumeUnchanged(t, s, before, calls)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("resume deadlocked while resolving an unavailable container under its lifecycle lock")
+	}
+}
+
+func runDeliberateResumeWorktree(t *testing.T, worktree string) {
+	t.Helper()
+	s := newDeliberateContainerResumeFixture(t)
+	s.config.GitExecTimeout = time.Second
+	s.worktreeCache = make(map[string]cachedWorktreeList)
+	dir := t.TempDir()
+	docker := filepath.Join(dir, "docker")
+	script := `#!/bin/sh
+case "$1" in
+ps) printf 'abcdef123456\n' ;;
+exec)
+ case "$*" in
+  *'git worktree list --porcelain'*) printf 'worktree /workspaces/project\nHEAD abcdef\nbranch refs/heads/main\n\nworktree /workspaces/project/.worktrees/review-branch\nHEAD abcdef\nbranch refs/heads/review-branch\n' ;;
+ esac ;;
+*) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(docker, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SAM_DOCKER_CLI_PATH", docker)
+	originalDocker := dockerBinaryPath
+	dockerBinaryPath = docker
+	t.Cleanup(func() { dockerBinaryPath = originalDocker })
+	before, _ := s.agentSessions.Get("ws", "session")
+	calls := installDeliberatePreservationRestoreProbe(t)
+	response := nodeManagementPOST(t, s, s.handleResumeAgentSession, "ws", "session", "/workspaces/ws/agent-sessions/session/resume", map[string]any{"restoreAgent": true, "worktreePath": worktree})
+	if filepath.Base(worktree) == "missing" {
+		if response.Code != http.StatusConflict {
+			t.Errorf("invalid worktree resume=%d", response.Code)
+		}
+		assertDeliberateContainerResumeUnchanged(t, s, before, calls)
+		return
+	}
+	t.Cleanup(func() { s.stopSessionHost("ws", "session") })
+	if response.Code != http.StatusOK || *calls != 1 {
+		t.Fatalf("worktree resume=%d calls=%d body=%s", response.Code, *calls, response.Body.String())
+	}
+	host := s.sessionHosts["ws:session"]
+	if host == nil || host.ContainerWorkDir() != worktree {
+		t.Fatal("resumed host defaulted ACP cwd instead of the canonical worktree")
+	}
+}
+
+func assertDeliberateSingleContainerProbe(t *testing.T, path string) {
+	t.Helper()
+	log, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(strings.Split(strings.TrimSpace(string(log)), "\n")) != 1 {
+		t.Fatalf("headless factory repeated container discovery/recovery after locked preflight: %s", log)
 	}
 }

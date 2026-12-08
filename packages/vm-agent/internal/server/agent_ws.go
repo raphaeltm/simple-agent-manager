@@ -222,13 +222,20 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 
 // getOrCreateSessionHost returns an existing SessionHost or creates a new one.
 func (s *Server) getOrCreateSessionHost(hostKey, workspaceID, sessionID string, session agentsessions.Session, runtime *WorkspaceRuntime, requestedWorktree string) *acp.SessionHost {
-	return s.getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionID, session, runtime, requestedWorktree, false)
+	return s.getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionID, session, runtime, requestedWorktree, sessionHostCreationOptions{})
 }
 
-func (s *Server) getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionID string, session agentsessions.Session, runtime *WorkspaceRuntime, requestedWorktree string, restoreOwner bool) *acp.SessionHost {
+type sessionHostCreationOptions struct {
+	restoreOwner bool
+	// Non-nil only after headless resume validated the live container and cwd
+	// under the workspace lifecycle lock. That path must never re-enter recovery.
+	resumeWorkDir *string
+}
+
+func (s *Server) getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionID string, session agentsessions.Session, runtime *WorkspaceRuntime, requestedWorktree string, options sessionHostCreationOptions) *acp.SessionHost {
 	// Fast path: check if host already exists.
 	s.sessionHostMu.Lock()
-	if s.isEvictionFinalizing(workspaceID) || (!restoreOwner && (s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID))) {
+	if s.isEvictionFinalizing(workspaceID) || (!options.restoreOwner && (s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID))) {
 		s.sessionHostMu.Unlock()
 		return nil
 	}
@@ -252,7 +259,7 @@ func (s *Server) getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionI
 
 	s.sessionHostMu.Lock()
 	defer s.sessionHostMu.Unlock()
-	if s.isEvictionFinalizing(workspaceID) || (!restoreOwner && (s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID))) {
+	if s.isEvictionFinalizing(workspaceID) || (!options.restoreOwner && (s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID))) {
 		return nil
 	}
 
@@ -369,8 +376,8 @@ func (s *Server) getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionI
 		)
 	}
 	if runtime != nil {
-		if resolver := s.ptyManagerContainerResolverForLabel(runtime.ContainerLabelValue); resolver != nil {
-			if _, resolveErr := resolver(); !restoreOwner && isContainerUnavailableError(resolveErr) {
+		if resolver := s.ptyManagerContainerResolverForLabel(runtime.ContainerLabelValue); resolver != nil && options.resumeWorkDir == nil {
+			if _, resolveErr := resolver(); !options.restoreOwner && isContainerUnavailableError(resolveErr) {
 				slog.Warn("SessionHost detected unavailable container, attempting recovery", "workspace", workspaceID, "error", resolveErr)
 				if recoverErr := s.recoverWorkspaceRuntime(context.Background(), runtime); recoverErr != nil {
 					slog.Error("SessionHost recovery failed", "workspace", workspaceID, "error", recoverErr)
@@ -382,6 +389,9 @@ func (s *Server) getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionI
 		}
 		if user := strings.TrimSpace(runtime.ContainerUser); user != "" {
 			cfg.ContainerUser = user
+		}
+		if options.resumeWorkDir != nil {
+			cfg.ContainerWorkDir = *options.resumeWorkDir
 		}
 		if requestedWorktree != "" {
 			containerID, defaultWorkDir, user, resolveErr := s.resolveContainerForWorkspace(workspaceID)

@@ -84,7 +84,11 @@ async function restoreInactiveAgent(
   const resumeAttemptId = crypto.randomUUID();
   let restored = false;
   try {
-    restored = await resumeInactiveRuntimeAgent(input, resumeAttemptId);
+    restored = await resumeInactiveRuntimeAgent(
+      input,
+      resumeAttemptId,
+      context.worktreePath ?? undefined
+    );
   } catch {
     /* a failed agent restore is not a container crash */
   }

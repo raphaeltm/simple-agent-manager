@@ -73,6 +73,8 @@ export interface RuntimeRecoveryContext {
   chatSessionId: string;
   agentSessionId: string;
   agentType: string | null;
+  /** Canonical agent-session checkout, retained across headless live resumes. */
+  worktreePath?: string | null;
   runtimeContract: SessionRuntimeContract | null;
   runtimeIncarnationId: string | null;
   /** Credential generations the runtime being started must be minted with. */
@@ -147,6 +149,7 @@ export async function loadRuntimeRecoveryContext(
       id: schema.agentSessions.id,
       agentType: schema.agentSessions.agentType,
       runtimeContractJson: schema.agentSessions.runtimeContractJson,
+      worktreePath: schema.agentSessions.worktreePath,
     })
     .from(schema.agentSessions)
     .where(
@@ -195,6 +198,7 @@ export async function loadRuntimeRecoveryContext(
     chatSessionId: workspace.chatSessionId,
     agentSessionId: agentSession.id,
     agentType: agentSession.agentType,
+    worktreePath: agentSession.worktreePath,
     runtimeContract,
     runtimeIncarnationId: workspace.runtimeIncarnationId,
     workspaceCallbackGeneration: workspace.workspaceCallbackGeneration,

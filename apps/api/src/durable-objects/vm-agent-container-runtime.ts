@@ -153,7 +153,7 @@ type RuntimeAgentInput = Parameters<typeof inspectRuntimeAgentSession>[0];
 async function requestRuntimeAgentLifecycle(
   input: RuntimeAgentInput,
   operation: 'resume' | 'stop',
-  body: { restoreAgent?: boolean; resumeAttemptId?: string }
+  body: { restoreAgent?: boolean; resumeAttemptId?: string; worktreePath?: string }
 ): Promise<Response> {
   const { token } = await signNodeManagementToken(
     input.userId,
@@ -184,11 +184,13 @@ async function requestRuntimeAgentLifecycle(
 /** Resume a known inactive manager record, never replay a prompt or restore HOME/WIP. */
 export async function resumeInactiveRuntimeAgent(
   input: RuntimeAgentInput,
-  resumeAttemptId?: string
+  resumeAttemptId?: string,
+  worktreePath?: string
 ): Promise<boolean> {
   const response = await requestRuntimeAgentLifecycle(input, 'resume', {
     restoreAgent: true,
     resumeAttemptId,
+    worktreePath,
   });
   if (!response.ok) return false;
   const session = await readResponseJson(

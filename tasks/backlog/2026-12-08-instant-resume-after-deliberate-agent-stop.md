@@ -149,3 +149,32 @@ running/recovery labels after a live-host proof, while a new inactive-agent proc
 requires running node/workspace authority. Real persistRuntimeRecovering fixtures (including
 its incarnation/generation rotation) cover healing and newer Stop, sleep claim, callback generation
 and chat rebind controls. SQL fences repeat at commit; all three writes must succeed.
+
+
+## Ready candidate review follow-up
+
+Fresh Codex review on 25210b3c6 found two additional continuation gaps:
+
+- [x] Avoid re-entering the workspace lifecycle lock when a headless restore's host
+      factory finds a stopped or missing devcontainer. Preserve manager/ACP state on
+      refusal and prove cancellation does not leave the global host mutex wedged.
+- [x] Carry the canonical session worktree into headless restoration and prove the
+      agent/ACP cwd retains its branch context, with a default-directory control.
+
+Both corrections are implemented and independently source-reviewed. The real host
+factory now receives a validated directory without triggering generic recovery under
+its caller's lock, while its ordinary WebSocket and snapshot-restore callers preserve
+their existing admission. Container discovery and worktree validation use the request
+context before manager mutation. Unavailable containers and invalid worktrees return
+409 without changing the saved session. Canonical worktree paths propagate from D1 on
+both VM and Instant paths.
+
+Regression evidence: the original factory deadlocked on an unavailable container,
+ignored request cancellation, and restored the wrong cwd or accepted an invalid worktree.
+The added tests fail on those paths before the correction. API tests pass 101/101
+Workers and 5/5 focused route units; typecheck and touched-file lint pass. A real ACP
+LoadSession protocol assertion verifies the exact worktree cwd and original session ID.
+Full server/ACP race validation passed 2,972 test/subtest events (157.879s and
+80.235s). The final typed factory wiring passed 82 focused race events, followed
+by the single-probe check; vet and formatting pass. Live release validation remains
+required.

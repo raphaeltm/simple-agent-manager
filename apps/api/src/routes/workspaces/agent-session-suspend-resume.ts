@@ -175,6 +175,7 @@ export async function resumeOwnedAgentSession(
       throw errors.conflict('Workspace is not running.');
     await resumeAgentSessionOnNode(workspace.nodeId, workspace.id, session.id, env, userId, {
       restoreAgent: true,
+      worktreePath: session.worktreePath ?? undefined,
     });
   }
 

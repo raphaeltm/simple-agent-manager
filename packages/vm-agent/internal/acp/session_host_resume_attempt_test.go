@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -179,5 +180,37 @@ func TestStopResumeAttemptRetiresBeforeBlockingCleanupAndRejectsLateSelections(t
 	}
 	if host.Status() != HostStopped || processes[0].stopCount.Load() != 1 {
 		t.Fatal("winning cleanup did not terminate exactly its selected process")
+	}
+}
+
+func TestRestoreAgentAttemptLoadsCanonicalWorktreeCwd(t *testing.T) {
+	installFakeAgentBinary(t, "claude-agent-acp")
+	keyServer := newAgentKeyServer(t, 0)
+	remote := newFakeACPServer(true, false)
+	remote.loadSessionParams = make(chan json.RawMessage, 1)
+	host := newRestoreTestHost(t, keyServer.URL, remote, nil)
+	const worktree = "/workspaces/project/.worktrees/review-branch"
+	host.config.ContainerWorkDir = worktree
+	defer host.Stop()
+	if err := host.RestoreAgentAttempt(context.Background(), "claude-code", "acp-session-1", "worktree-attempt"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case raw := <-remote.loadSessionParams:
+		var request struct {
+			Cwd       string `json:"cwd"`
+			SessionID string `json:"sessionId"`
+		}
+		if err := json.Unmarshal(raw, &request); err != nil {
+			t.Fatal(err)
+		}
+		if request.Cwd != worktree || request.SessionID != "acp-session-1" {
+			t.Fatalf("LoadSession changed canonical cwd or native identity: %+v", request)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("restore did not reach actual ACP LoadSession")
+	}
+	if remote.newSessionCalls.Load() != 0 {
+		t.Fatal("worktree restore forked a fresh ACP session")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/workspace/vm-agent/internal/acp"
 	"github.com/workspace/vm-agent/internal/agentsessions"
@@ -17,6 +18,7 @@ const agentSessionIdentityRequired = "workspaceId and sessionId are required"
 type resumeAgentSessionRequest struct {
 	RestoreAgent    bool   `json:"restoreAgent"`
 	ResumeAttemptID string `json:"resumeAttemptId"`
+	WorktreePath    string `json:"worktreePath"`
 }
 
 func (s *Server) handleStopAgentSession(w http.ResponseWriter, r *http.Request) {
@@ -203,6 +205,14 @@ func (s *Server) resumeAgentSessionLocked(w http.ResponseWriter, r *http.Request
 	if !valid {
 		return
 	}
+	var resumeWorkDir string
+	if body.RestoreAgent {
+		var ready bool
+		resumeWorkDir, ready = s.prepareHeadlessResumeWorkDir(w, r, runtime, body.WorktreePath)
+		if !ready {
+			return
+		}
+	}
 	var session agentsessions.Session
 	var err error
 	if body.RestoreAgent {
@@ -214,7 +224,7 @@ func (s *Server) resumeAgentSessionLocked(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	if body.RestoreAgent && !s.restoreAgentSessionForResume(w, r, previous, session, runtime, body.ResumeAttemptID) {
+	if body.RestoreAgent && !s.restoreAgentSessionForResume(w, r, previous, session, runtime, body.ResumeAttemptID, resumeWorkDir) {
 		return
 	}
 
@@ -275,13 +285,18 @@ func (s *Server) validateAgentSessionResume(w http.ResponseWriter, r *http.Reque
 }
 
 // Caller retains the workspace lifecycle lock, including rollback and the final cancellation check.
-func (s *Server) restoreAgentSessionForResume(w http.ResponseWriter, r *http.Request, previous, session agentsessions.Session, runtime *WorkspaceRuntime, attemptID string) bool {
+func (s *Server) restoreAgentSessionForResume(w http.ResponseWriter, r *http.Request, previous, session agentsessions.Session, runtime *WorkspaceRuntime, attemptID, resumeWorkDir string) bool {
 	workspaceID, sessionID := session.WorkspaceID, session.ID
-	host := s.getOrCreateSessionHost(workspaceID+":"+sessionID, workspaceID, sessionID, session, runtime, "")
+	host := s.getOrCreateSessionHostForRestore(workspaceID+":"+sessionID, workspaceID, sessionID, session, runtime, "", sessionHostCreationOptions{resumeWorkDir: &resumeWorkDir})
 
 	if host == nil {
 		s.rollbackAgentSessionResume(workspaceID, sessionID, previous.Status)
 		writeError(w, http.StatusConflict, "workspace session bootstrap is in progress")
+		return false
+	}
+	if strings.TrimSpace(resumeWorkDir) != "" && host.ContainerWorkDir() != resumeWorkDir {
+		s.rollbackAgentSessionResume(workspaceID, sessionID, previous.Status)
+		writeError(w, http.StatusConflict, "agent session working directory does not match")
 		return false
 	}
 	if err := restoreResumedSessionAgent(r.Context(), host, session.AgentType, session.AcpSessionID, attemptID); err != nil {
@@ -309,4 +324,33 @@ func (s *Server) rollbackAgentSessionResume(workspaceID, sessionID string, previ
 	} else {
 		_, _ = s.agentSessions.Suspend(workspaceID, sessionID)
 	}
+}
+
+// Caller retains startup admission and the workspace lifecycle lock. Container
+// recovery also takes that lock, so deliberate continuation refuses unavailable
+// compute instead of rebuilding it from inside the host factory.
+func (s *Server) prepareHeadlessResumeWorkDir(w http.ResponseWriter, r *http.Request, runtime *WorkspaceRuntime, requested string) (string, bool) {
+	workDir := runtime.ContainerWorkDir
+	var containerID, user string
+	if s.config.ContainerMode || s.config.IsStandaloneMode() {
+		var err error
+		containerID, workDir, user, err = s.resolveContainerForWorkspaceContext(r.Context(), runtime.ID)
+		if err != nil {
+			writeError(w, http.StatusConflict, "workspace container is unavailable for session resume")
+			return "", false
+		}
+	}
+	if strings.TrimSpace(requested) != "" {
+		resolved, err := s.resolveExplicitWorktreeWorkDir(r.Context(), runtime.ID, containerID, user, workDir, requested)
+		if err != nil {
+			writeError(w, http.StatusConflict, "session worktree is unavailable for resume")
+			return "", false
+		}
+		workDir = resolved
+	}
+	if r.Context().Err() != nil {
+		writeError(w, http.StatusRequestTimeout, "session resume canceled")
+		return "", false
+	}
+	return workDir, true
 }

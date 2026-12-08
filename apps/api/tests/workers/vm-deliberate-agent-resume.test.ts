@@ -17,7 +17,7 @@ import {
 const bindings = env as unknown as Env;
 afterEach(() => vi.restoreAllMocks());
 
-async function vmFixture() {
+async function vmFixture(worktreePath: string | null = null) {
   const p = `vm-resume-${crypto.randomUUID()}`;
   const target = {
     userId: `${p}-u`,
@@ -48,6 +48,9 @@ async function vmFixture() {
   )
     .bind(target.agentSessionId, target.workspaceId, target.userId)
     .run();
+  await env.DATABASE.prepare('UPDATE agent_sessions SET worktree_path=? WHERE id=?')
+    .bind(worktreePath, target.agentSessionId)
+    .run();
   const app = ownerRouteApp(target.userId, 'session');
   app.route('/api/workspaces', agentSessionRoutes);
   app.route('/api/workspaces', agentSessionSuspendResumeRoutes);
@@ -74,7 +77,7 @@ async function vmFixture() {
       return Response.json({ status: 'stopped' });
     }
     expect(pathname).toBe(`${prefix}/resume`);
-    expect(body).toEqual({ restoreAgent: true });
+    expect(body).toEqual({ restoreAgent: true, ...(worktreePath ? { worktreePath } : {}) });
     if (remote.resumeFailure)
       return Response.json({ error: 'saved context unavailable' }, { status: 409 });
     remote.running = true;
@@ -98,6 +101,18 @@ async function vmFixture() {
 }
 
 describe('VM Stop and exact agent resume through real routes and D1', () => {
+  it.each([null, '/workspaces/project/.worktrees/review-branch'])(
+    'restores the canonical worktree %s through the node service payload',
+    async (worktreePath) => {
+      const f = await vmFixture(worktreePath);
+      expect((await f.post('resume')).status).toBe(200);
+      expect(f.remote.requests.at(-1)?.body).toEqual({
+        restoreAgent: true,
+        ...(worktreePath ? { worktreePath } : {}),
+      });
+      expect(await f.row()).toMatchObject({ status: 'running', worktree_path: worktreePath });
+    }
+  );
   it('admits credential attribution during acknowledged resume without treating updated_at as a new episode', async () => {
     const f = await vmFixture();
     const stopped = await f.row();

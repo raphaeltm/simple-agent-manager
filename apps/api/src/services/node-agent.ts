@@ -887,7 +887,7 @@ export async function resumeAgentSessionOnNode(
   sessionId: string,
   env: Env,
   userId: string,
-  options?: { restoreAgent?: boolean }
+  options?: { restoreAgent?: boolean; worktreePath?: string }
 ): Promise<unknown> {
   return nodeAgentRequest(
     nodeId,
@@ -895,7 +895,9 @@ export async function resumeAgentSessionOnNode(
     `/workspaces/${workspaceId}/agent-sessions/${sessionId}/resume`,
     {
       method: 'POST',
-      body: options?.restoreAgent ? JSON.stringify({ restoreAgent: true }) : undefined,
+      body: options?.restoreAgent
+        ? JSON.stringify({ restoreAgent: true, worktreePath: options.worktreePath })
+        : undefined,
       userId,
       workspaceId,
     }
