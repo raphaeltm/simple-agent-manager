@@ -168,7 +168,7 @@ func TestSessionRestoreReservationBlocksOrdinaryHostsAndSurvivesHostCleanup(t *t
 			t.Error("sibling start was admitted while restore owned the files")
 		}
 		// The restore owner alone can hydrate a host under its reservation.
-		host := s.getOrCreateSessionHostForRestore("ws:session", "ws", "session", session, input.runtime, "", sessionHostCreationOptions{restoreOwner: true})
+		host := s.getOrCreateSessionHostForRestore(context.Background(), "ws:session", "ws", "session", session, input.runtime, "", sessionHostCreationOptions{restoreOwner: true})
 		if host == nil {
 			t.Error("restore owner could not create its host")
 		}

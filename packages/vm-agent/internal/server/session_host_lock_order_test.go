@@ -216,7 +216,7 @@ func TestHostFactoryReloadsSessionAfterStopWinsLifecycle(t *testing.T) {
 	if result := <-stopped; result.Code != http.StatusOK {
 		t.Fatalf("Stop=%d", result.Code)
 	}
-	if host := <-created; host != nil {
+	if <-created != nil {
 		t.Fatal("stale factory resurrected a stopped session")
 	}
 	if f.recoveries.Load() != 0 {

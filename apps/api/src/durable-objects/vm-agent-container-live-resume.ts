@@ -38,6 +38,15 @@ export function inactiveAgentResumeFailure(): VmAgentContainerRecoveryResult {
 
 type RuntimeAgentInput = Parameters<typeof inspectRuntimeAgentSession>[0];
 
+/** Errored mirrors require a usable host; other observations retain broad liveness. */
+export function inspectObservedRuntimeAgent(
+  input: RuntimeAgentInput,
+  observed: LiveAgentResumeAuthority | null
+): ReturnType<typeof inspectRuntimeAgentSession> {
+  const options = observed?.status === 'error' ? { requireReadyHost: true } : undefined;
+  return inspectRuntimeAgentSession(input, options);
+}
+
 /** Called only while the owning Container DO holds its lifecycle mutex. */
 export async function reconcileObservedRuntimeAgent(
   input: RuntimeAgentInput,

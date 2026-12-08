@@ -132,14 +132,8 @@ func (s *Server) provisionWorkspaceRuntimeWithLifecycleLockHeld(ctx context.Cont
 	if err := s.requireNoWorkspaceDeletion(runtime.ID); err != nil {
 		return false, err
 	}
-	if s.store != nil {
-		meta, err := s.store.GetWorkspaceMetadata(runtime.ID)
-		if err != nil {
-			return false, err
-		}
-		if meta != nil && meta.EvictionGeneration != runtime.EvictionGeneration {
-			return false, fmt.Errorf("workspace generation changed before provisioning")
-		}
+	if err := s.requireCurrentWorkspaceGeneration(runtime); err != nil {
+		return false, err
 	}
 
 	if err := s.createOwnedWorkspaceRoot(runtime, runtime.WorkspaceDir); err != nil {
@@ -204,6 +198,21 @@ func (s *Server) provisionWorkspaceRuntimeWithLifecycleLockHeld(ctx context.Cont
 	}
 	s.applyDetectedContainerUser(runtime, cfg.ContainerUser)
 	return recoveryMode, nil
+}
+
+// Caller holds the workspace lifecycle lock while validating persisted ownership.
+func (s *Server) requireCurrentWorkspaceGeneration(runtime *WorkspaceRuntime) error {
+	if s.store == nil {
+		return nil
+	}
+	meta, err := s.store.GetWorkspaceMetadata(runtime.ID)
+	if err != nil {
+		return err
+	}
+	if meta != nil && meta.EvictionGeneration != runtime.EvictionGeneration {
+		return fmt.Errorf("workspace generation changed before provisioning")
+	}
+	return nil
 }
 
 // isContainerUnavailableError reports whether err means the devcontainer could not be

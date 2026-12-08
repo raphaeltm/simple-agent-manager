@@ -39,6 +39,7 @@ import {
 } from './vm-agent-container-lifecycle';
 import {
   inactiveAgentResumeFailure,
+  inspectObservedRuntimeAgent,
   reconcileObservedRuntimeAgent,
   stoppedRecoveryResult,
 } from './vm-agent-container-live-resume';
@@ -59,7 +60,6 @@ import {
 } from './vm-agent-container-recovery';
 import { persistRuntimeRecoveryFailed } from './vm-agent-container-recovery-failure';
 import {
-  inspectRuntimeAgentSession,
   interruptedRuntimeRequestResponse as interruptedRequestResponse,
   isMissingSessionHostResponse,
   isMutatingRuntimeRequest as isMutatingRequest,
@@ -352,14 +352,9 @@ export class VmAgentContainer extends Container<Env> {
       };
       const target = toRuntimeRecoveryTarget(config, context);
       const observed = await loadLiveAgentResumeAuthority(this.env, target, context);
-      let state: Awaited<ReturnType<typeof inspectRuntimeAgentSession>>;
+      let state: Awaited<ReturnType<typeof inspectObservedRuntimeAgent>>;
       try {
-        state = container.running
-          ? await inspectRuntimeAgentSession(
-              input,
-              observed?.status === 'error' ? { requireReadyHost: true } : undefined
-            )
-          : 'missing';
+        state = container.running ? await inspectObservedRuntimeAgent(input, observed) : 'missing';
       } catch (error) {
         probeFailed = true;
         throw error;

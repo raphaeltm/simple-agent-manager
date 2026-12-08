@@ -290,7 +290,7 @@ func (s *Server) validateAgentSessionResume(w http.ResponseWriter, r *http.Reque
 // Caller retains the workspace lifecycle lock, including rollback and the final cancellation check.
 func (s *Server) restoreAgentSessionForResume(w http.ResponseWriter, r *http.Request, previous, session agentsessions.Session, runtime *WorkspaceRuntime, attemptID, resumeWorkDir string) bool {
 	workspaceID, sessionID := session.WorkspaceID, session.ID
-	host := s.getOrCreateSessionHostForRestore(workspaceID+":"+sessionID, workspaceID, sessionID, session, runtime, "", sessionHostCreationOptions{resumeWorkDir: &resumeWorkDir})
+	host := s.getOrCreateSessionHostForRestore(context.Background(), workspaceID+":"+sessionID, workspaceID, sessionID, session, runtime, "", sessionHostCreationOptions{resumeWorkDir: &resumeWorkDir})
 
 	if host == nil {
 		s.rollbackAgentSessionResume(workspaceID, sessionID, previous.Status)

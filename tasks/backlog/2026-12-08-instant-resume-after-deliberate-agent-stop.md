@@ -337,3 +337,22 @@ complexity checks pass (factory 15, new helpers at most 3). The final full Go ra
 including request-cancellation and snapshot compatibility controls. Independent
 security and completion delta audits pass. Corrected-head CI, final leased staging
 and fresh candidate VM verification remain pending before merge and production verification.
+
+## Final Sonar clarity correction
+
+The b260 analysis passed its quality gate but reported seven new issues. The
+context now passes as the factory's first parameter instead of an options field;
+ordinary requests retain r.Context and typed restore/legacy callers retain their
+previous background behavior. Generation validation remains at the same locked
+position, and extracted test assertions retain every check. Two unused test
+variables were removed. The TypeScript extraction only computes existing probe
+options; its original physical-container branch, await behavior, exception path
+and lifecycle/commit fences remain unchanged.
+
+Independent root and security reviews confirm behavior equivalence. All Go race
+packages pass (server158.910s), plus focused/caller races and vet. Modified Go
+complexities are14/13/13. All114 Workers and54 recovery units, API typecheck,
+touched lint and whitespace checks pass. Official new-head Sonar reanalysis and
+full CI remain required. Normal b260 staging48147893017 is still in progress; it
+will finish before a sequential normal deployment of the clarity candidate. No
+fixture compute has been created for either final-candidate attempt.
