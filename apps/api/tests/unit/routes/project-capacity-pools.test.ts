@@ -5,7 +5,7 @@ import {
 } from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
 import { Hono } from 'hono';
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
@@ -72,8 +72,8 @@ const { capacityPoolRoutes } = await import('../../../src/routes/projects/capaci
 const { readDefaultCapacityPoolSummaries } =
   await import('../../../src/services/default-capacity-pools');
 const providerCatalogs = await import('../../../src/services/provider-catalogs');
-
-const CATALOG_ADDITION_BIND_LIMIT_TEST_TIMEOUT_MS = 15_000;
+const { resolveCatalogAdditionUpdates } =
+  await import('../../../src/services/default-capacity-pool-update-candidates');
 
 function createApp() {
   const app = new Hono<{ Bindings: Env }>();
@@ -817,83 +817,55 @@ describe('project capacity pool routes', () => {
     });
   });
 
-  it(
-    'chunks catalog addition source reads below the D1 bind limit',
-    async () => {
-      const { sqlite, env } = createEnv({ bindLimit: 100 });
-      // This exercises 99 source IDs against D1's 100-bind ceiling, independently
-      // of catalog throughput. One validated offering per source preserves that boundary.
-      const buildCatalog = vi.mocked(providerCatalogs.buildProviderCatalogForCredential);
-      const originalBuildCatalog = buildCatalog.getMockImplementation()!;
-      buildCatalog.mockImplementation(async (input) => {
-        const catalog = await originalBuildCatalog(input);
-        return { ...catalog, offerings: catalog.offerings.slice(0, 1) };
+  it('chunks catalog addition source reads below the D1 bind limit', async () => {
+    const { sqlite, env } = createEnv({ bindLimit: 100 });
+    seedUser(sqlite, 'user-1');
+    seedProjectMember(sqlite, { projectId: 'project-1', userId: 'user-1', role: 'owner' });
+    const db = drizzle(env.DATABASE, { schema });
+    // Test the production query builder with real SQL and the D1 bind ceiling. No
+    // catalog fetch/reconciliation is needed to exercise the 97-id source batches.
+    const now = new Date().toISOString();
+    const pool = (
+      await db
+        .insert(schema.capacityPools)
+        .values({
+          id: 'chunk-pool',
+          name: 'Chunk pool',
+          scope: 'project',
+          ownerProjectId: 'project-1',
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning()
+    )[0]!;
+    const additions = Array.from({ length: 99 }, (_, index) => ({
+      sourceId: `source-${index}`,
+      provider: 'hetzner' as const,
+      location: 'fsn1',
+      providerInstanceType: 'cx23',
+      providerInstanceSku: null,
+    }));
+    for (const addition of additions) {
+      await db.insert(schema.capacitySources).values({
+        id: addition.sourceId,
+        sourceKind: 'cloud-provider',
+        scope: 'project',
+        ownerProjectId: 'project-1',
+        provider: addition.provider,
+        createdAt: now,
+        updatedAt: now,
       });
-      onTestFinished(() => buildCatalog.mockImplementation(originalBuildCatalog));
-      seedUser(sqlite, 'user-1');
-      seedProjectMember(sqlite, { projectId: 'project-1', userId: 'user-1', role: 'owner' });
-      for (let index = 0; index < 99; index += 1) {
-        seedCloudCredential(sqlite, {
-          id: `project-cloud-${index}`,
-          userId: 'user-1',
-          projectId: 'project-1',
-          provider: 'hetzner',
-        });
-      }
-
-      const reconcile = await createApp().request(
-        '/api/projects/project-1/capacity-pools/defaults/reconcile',
-        { method: 'POST' },
-        env
-      );
-      expect(reconcile.status).toBe(200);
-      const initial = await reconcile.json();
-      const candidateBySourceId = new Map(
-        initial.effective.candidates
-          .filter(
-            (candidate: { providerInstanceType: string | null }) => candidate.providerInstanceType
-          )
-          .map((candidate: { capacitySourceId: string }) => [candidate.capacitySourceId, candidate])
-      );
-      const additions = initial.effective.sources.map((source: { id: string }) => {
-        const candidate = candidateBySourceId.get(source.id) as
-          | {
-              provider: string;
-              location: string;
-              providerInstanceType: string;
-              providerInstanceSku?: string | null;
-            }
-          | undefined;
-        if (!candidate) throw new Error(`Missing candidate for source ${source.id}`);
-        return {
-          sourceId: source.id,
-          provider: candidate.provider,
-          location: candidate.location,
-          providerInstanceType: candidate.providerInstanceType,
-          providerInstanceSku: candidate.providerInstanceSku ?? null,
-        };
-      });
-      expect(additions).toHaveLength(99);
-
-      const res = await createApp().request(
-        '/api/projects/project-1/capacity-pools/defaults',
-        {
-          method: 'PATCH',
-          body: JSON.stringify({ catalogAdditions: additions }),
-        },
-        env
-      );
-
-      expect(res.status).toBe(200);
-      await expect(res.json()).resolves.toMatchObject({
-        effectiveScope: 'project',
-        effective: {
-          pool: { scope: 'project', ownerProjectId: 'project-1' },
-        },
-      });
-    },
-    CATALOG_ADDITION_BIND_LIMIT_TEST_TIMEOUT_MS
-  );
+    }
+    const result = await resolveCatalogAdditionUpdates(db, pool, {
+      scope: 'project',
+      ownerProjectId: 'project-1',
+      catalogAdditions: additions,
+    });
+    expect(result.missingCatalogAdditions).toEqual([]);
+    expect(result.candidateUpdates).toHaveLength(99);
+    expect(new Set(result.candidateUpdates.map(({ id }) => id)).size).toBe(99);
+    expect(result.candidateUpdates.every(({ status }) => status === 'active')).toBe(true);
+  });
 
   it('preserves edited project candidate statuses during GET ensure=true reconciliation', async () => {
     const { sqlite, env } = createEnv({ bindLimit: 100 });

@@ -38,78 +38,22 @@ import { readTaskAcpLivenessSignals } from '@simple-agent-manager/project-data/i
 import type { Env as ProjectDataEnv } from '@simple-agent-manager/project-data/internal/do/types';
 import { checkWorkspaceIdleTimeouts } from '@simple-agent-manager/project-data/internal/do/workspace-idle-timeouts';
 
+import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
 import { getTaskRuntimeLiveness } from '../../src/scheduled/stuck-tasks';
 import { getLocalTaskRuntimeLiveness } from '../../src/services/task-runtime-liveness-local';
-import { createSqliteD1 } from '../helpers/sqlite-d1';
+import { createSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
 import { createSqlStorage } from './durable-objects/sql-storage-test-utils';
 
 const NOW = Date.parse('2026-08-06T12:00:00.000Z');
 const PROJECT_ID = 'project-1';
 const TIMEOUT_MS = 60 * 60 * 1000;
 
-/**
- * Hand-written D1 schema.
- *
- * It drifts: adding `w.created_at` to `loadRuntimeWorkspaceSnapshot` and a
- * `session_snapshots` lookup to the terminal-verdict path made every query in
- * this file throw, and the resulting `workspaceProbeOutcome: 'error'` /
- * withheld-verdict fail-safes turned six assertions red for the wrong reason.
- *
- * Prefer `createSchemaTables(sqlite, [schema.workspaces, ...])` from
- * `tests/helpers/sqlite-d1.ts` for new files — it builds the tables from the
- * drizzle definitions so this cannot happen (`.claude/rules/28`). Kept inline
- * here because this file also hand-builds a ProjectData SqlStorage and the two
- * are seeded together.
- */
+/** Local lifecycle/event fixtures supplement the current production runtime tables. */
 const D1_SCHEMA = `
   CREATE TABLE projects (
     id TEXT PRIMARY KEY,
     workspace_idle_timeout_ms INTEGER
-  );
-  CREATE TABLE nodes (
-    id TEXT PRIMARY KEY,
-    status TEXT NOT NULL,
-    health_status TEXT,
-    last_heartbeat_at TEXT,
-    runtime TEXT, callback_generation TEXT,
-    transport TEXT
-  );
-  CREATE TABLE workspaces (
-    id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL,
-    user_id TEXT NOT NULL,
-    chat_session_id TEXT,
-    node_id TEXT,
-    status TEXT NOT NULL,
-    created_at TEXT,
-    updated_at TEXT NOT NULL, callback_generation TEXT
-  );
-  -- Read by the terminal-verdict sleep guard in services/task-sleep-preservation.ts.
-  -- Left empty by seed(): these fixtures are NOT sleeping, so the guard must find
-  -- no row and allow terminalization, which is what the 'failed' assertions below
-  -- depend on.
-  CREATE TABLE session_snapshots (
-    id TEXT PRIMARY KEY,
-    project_id TEXT,
-    workspace_id TEXT,
-    chat_session_id TEXT,
-    status TEXT,
-    degradation TEXT,
-    expires_at TEXT,
-    sleeping_at TEXT,
-    sleep_status TEXT,
-    sleep_after TEXT,
-    sleep_attempts INTEGER NOT NULL DEFAULT 0,
-    sleep_claimed_at TEXT,
-    sleep_stopping_since TEXT,
-    capture_generation TEXT,
-    recovery_workspace_id TEXT,
-    recovery_status TEXT,
-    recovery_attempts INTEGER NOT NULL DEFAULT 0,
-    recovery_failed_at TEXT,
-    created_at TEXT,
-    updated_at TEXT
   );
   CREATE TABLE trigger_executions (
     id TEXT PRIMARY KEY,
@@ -186,6 +130,12 @@ describe('ProjectData idle cleanup runtime liveness contract', () => {
           .all(workspaceId)
           .map((session) => ({ ...(session as object), hostStatus: 'ready' })),
       }));
+    createSchemaTables(d1Db, [
+      schema.nodes,
+      schema.workspaces,
+      schema.sessionSnapshots,
+      schema.agentSessions,
+    ]);
     d1Db.exec(D1_SCHEMA);
     d1Db
       .prepare('INSERT INTO projects (id, workspace_idle_timeout_ms) VALUES (?, NULL)')

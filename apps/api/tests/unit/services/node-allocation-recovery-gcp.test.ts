@@ -100,3 +100,25 @@ describe('durable allocation recovery with a hardware-less inventory', () => {
     );
   });
 });
+
+it('recovers deployment ownership by exact name without another create or inventory fallback', async () => {
+  const vm = gcpVm({ labels: { ...labels, role: 'deployment' } });
+  const p = {
+    listVMs: vi.fn(() => {
+      throw new Error('inventory must not be used');
+    }),
+    getVMByNameInLocation: vi.fn(async () => vm),
+    createVM: vi.fn(),
+  };
+  await expect(
+    recoverNodeAllocation(
+      p as unknown as Provider,
+      { ...node, nodeRole: 'deployment' },
+      env,
+      allocation
+    )
+  ).resolves.toMatchObject({ id: vm.id });
+  expect(p.getVMByNameInLocation).toHaveBeenCalledWith(vm.name, node.vmLocation, undefined);
+  expect(p.createVM).not.toHaveBeenCalled();
+  expect(p.listVMs).not.toHaveBeenCalled();
+});

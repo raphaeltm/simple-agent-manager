@@ -72,3 +72,16 @@ func (s *Server) populateSnapshotHarnessIdentity(manifest *snapshotManifest, wor
 		manifest.AgentType = strings.TrimSpace(capturedAgentType)
 	}
 }
+
+// The capture and restore sides share the same fresh-harness filesystem proof.
+// An available capture with Git metadata and no WIP artifact records clean Git;
+// dirty work must have produced its ordinary WIP artifact before becoming available.
+func completeFreshHarnessSnapshot(manifest *snapshotManifest) bool {
+	if manifest == nil {
+		return false
+	}
+	wip, hasWIP := manifest.Artifacts["wip"]
+	return (!hasWIP || wip.SizeBytes > 0) && manifest.Status == "available" && manifest.Degradation == "none" &&
+		len(manifest.Skipped) == 0 && manifest.AcpSessionID == "" && manifest.AgentType != "" &&
+		manifest.Artifacts["home"].SizeBytes > 0 && manifest.BaseCommit != "" && manifest.Git != nil
+}

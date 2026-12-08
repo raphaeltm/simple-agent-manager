@@ -7,8 +7,10 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { getNodeBackendBaseUrl } from '../../src/services/node-agent-readiness';
 import * as svc from '../../src/services/project-data';
 import { DefaultVmPromptDeliveryAdapter } from '../../src/services/vm-prompt-delivery-adapter';
+import { acceptedPromptResponse } from '../helpers/vm-prompt-delivery-fixtures';
 import {
   okBody,
   testEnv,
@@ -85,6 +87,122 @@ describe('runtime_steer event wakes through the materializer and delivery alarm'
       });
     });
   });
+
+  it.each([
+    { agentType: 'claude-code', interruptionSafe: false },
+    { agentType: 'openai-codex', interruptionSafe: false },
+    { agentType: 'openai-codex', interruptionSafe: true },
+  ])(
+    'queues a Claude event exactly once (persisted $agentType, safe host admission: $interruptionSafe)',
+    async ({ agentType, interruptionSafe }) => {
+      await withAgentMessageChannels(async () => {
+        const f = await twoAgentProject();
+        await testEnv.DATABASE.prepare('UPDATE agent_sessions SET agent_type = ? WHERE id = ?')
+          .bind(agentType, f.a.agentSessionId)
+          .run();
+        await withQuietAlarms(f, async () => {
+          const epoch = Date.now();
+          await f.stub.reportActivity(f.a.sessionId, 'prompting', { promptStartedAt: epoch });
+          const batchId = await steerWakeBatch(f);
+          let busy = true;
+          const sent: string[] = [];
+          const requests: string[] = [];
+          const base = getNodeBackendBaseUrl(f.ownerNodeId, testEnv);
+          const passthrough = globalThis.fetch;
+          vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+            const request = input instanceof Request ? input : new Request(String(input), init);
+            if (!request.url.startsWith(base)) return passthrough(input, init);
+            const path = new URL(request.url).pathname;
+            requests.push(path);
+            if (path.endsWith('/agent-capabilities')) {
+              // select_agent updates the old host's live harness without changing
+              // D1. Its supported=true advertisement cannot prove safe admission.
+              return Response.json(
+                interruptionSafe
+                  ? capabilities
+                  : {
+                      ...capabilities,
+                      steering: { ...capabilities.steering, interruptionSafe: undefined },
+                    }
+              );
+            }
+            if (path.endsWith('/steer') && interruptionSafe) {
+              // Patched hosts check the actual selected Claude adapter at the
+              // final admission boundary, even when D1 still says Codex.
+              const body = JSON.parse(
+                typeof init?.body === 'string' ? init.body : await request.text()
+              );
+              return Response.json({
+                status: 'not_consumed',
+                sessionId: f.a.agentSessionId,
+                receipt: {
+                  deliveryId: body.deliveryId,
+                  state: 'not_consumed',
+                  reason: 'adapter_steering_interrupts_queued_tools',
+                  runtimeIdentity: 'runtime',
+                  promptEpoch: null,
+                  acceptedAt: Date.now(),
+                  completedAt: Date.now(),
+                },
+              });
+            }
+            if (path.endsWith('/prompt')) {
+              const body = JSON.parse(
+                typeof init?.body === 'string' ? init.body : await request.text()
+              );
+              if (busy)
+                return Response.json(
+                  {
+                    ...acceptedPromptResponse(
+                      f.a.agentSessionId,
+                      body.deliveryId,
+                      'runtime',
+                      Date.now()
+                    ),
+                    status: 'not_ready',
+                  },
+                  { status: 409 }
+                );
+              sent.push(body.deliveryId);
+              return Response.json(
+                acceptedPromptResponse(f.a.agentSessionId, body.deliveryId, 'runtime', Date.now())
+              );
+            }
+            throw new Error(`Unexpected node request: ${path}`);
+          });
+          await deliveryPass(f);
+          expect(await snapshot(f, batchId)).toMatchObject({
+            inbox: {
+              delivery_intent: 'queue',
+              steer_outcome: 'queued_fallback',
+              steer_reason: interruptionSafe
+                ? 'adapter_steering_interrupts_queued_tools'
+                : 'runtime_steering_unsupported',
+            },
+            attempts: ['retry'],
+          });
+          expect(requests).toHaveLength(interruptionSafe ? 2 : 1);
+          expect(requests.filter((path) => path.endsWith('/steer'))).toHaveLength(
+            interruptionSafe ? 1 : 0
+          );
+          await deliveryPass(f);
+          expect(sent).toEqual([]);
+          expect((await snapshot(f, batchId)).batch).not.toMatchObject({ state: 'delivered' });
+          busy = false;
+          await f.stub.reportActivity(f.a.sessionId, 'idle', { promptStartedAt: epoch });
+          await deliveryPass(f);
+          expect(sent).toEqual([batchId]);
+          expect((await snapshot(f, batchId)).batch).toMatchObject({ state: 'delivered' });
+          await deliveryPass(f);
+          expect(sent).toEqual([batchId]);
+          expect(requests.filter((path) => path.endsWith('/steer'))).toHaveLength(
+            interruptionSafe ? 1 : 0
+          );
+          expect(requests.some((path) => path.endsWith('/cancel'))).toBe(false);
+        });
+      });
+    }
+  );
 
   it('hands a steer the runtime did not take to the queue, and delivers it once', async () => {
     await withAgentMessageChannels(async () => {

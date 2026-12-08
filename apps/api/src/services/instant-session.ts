@@ -5,7 +5,7 @@ import {
   DEFAULT_TASK_TITLE_MAX_LENGTH,
   taskExecutionStep,
 } from '@simple-agent-manager/shared';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { type drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
@@ -514,6 +514,9 @@ export async function continueInstantSessionLaunch(
       nodeId,
       workspaceId,
       attachments: input.attachments ?? [],
+      // Initial ACP rejection can dispose this container before any agent work.
+      // Keep the upload source under the existing temporary-upload lifecycle.
+      retainStaged: true,
     });
     const acpSessionCreateStart = Date.now();
     const phaseDurations = new Map<string, number>();
@@ -530,7 +533,7 @@ export async function continueInstantSessionLaunch(
       visibleInitialPrompt: input.initialPrompt,
       historicalContext: input.historicalContext,
       promptKind: taskMode === 'task' ? 'task' : 'conversation',
-      taskContext: { taskId: input.taskId, taskMode },
+      taskContext: { taskId: input.taskId, taskMode, freshWorkspace: true },
       overrides: input.overrides,
       // Task-mode Instant sessions do not yet have the TaskRunner DO execution-timeout
       // watchdog. Keep this gap tracked by idea 01KXZNPR69JGK7S99KMPFCRZWJ and
@@ -577,7 +580,14 @@ export async function continueInstantSessionLaunch(
         autoProvisionedNodeId: nodeId,
         updatedAt: new Date().toISOString(),
       })
-      .where(eq(schema.tasks.id, input.taskId));
+      // The async start can report terminal failure before its accepted HTTP
+      // response reaches this request. Preserve that callback's outcome.
+      .where(
+        and(
+          eq(schema.tasks.id, input.taskId),
+          inArray(schema.tasks.status, ['queued', 'delegated', 'in_progress'])
+        )
+      );
 
     const totalDurationMs = Date.now() - startedAt;
     const preContainerDurationMs = launchStart - startedAt;

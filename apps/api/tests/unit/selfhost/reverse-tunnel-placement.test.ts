@@ -39,10 +39,16 @@ describe('self-host-only placement', () => {
     const scratch = mkdtempSync(join(scratchRoot, 'l17a-placement-'));
     try {
       const entry = join(scratch, 'entry.ts');
-      const modulePath = resolve(API_SRC, 'selfhost/reverse-tunnel/transport.ts');
-      writeFileSync(entry, `import '${relative(scratch, modulePath)}';`);
+      // A neutral intermediary proves transitive discovery without walking the transport's
+      // entire application graph again (the real Worker graph is covered above).
+      const modulePath = resolve(API_SRC, 'selfhost/reverse-tunnel/limits.ts');
+      writeFileSync(
+        join(scratch, 'bridge.ts'),
+        `export * from '${relative(scratch, modulePath)}';`
+      );
+      writeFileSync(entry, "import './bridge';");
       expect(selfhostOnlyFindings(collectImportGraph(entry))).toContain(
-        'apps/api/src/selfhost/reverse-tunnel/transport.ts'
+        'apps/api/src/selfhost/reverse-tunnel/limits.ts'
       );
       writeFileSync(entry, "import 'pako';");
       expect(selfhostOnlyFindings(collectImportGraph(entry))).toContain(

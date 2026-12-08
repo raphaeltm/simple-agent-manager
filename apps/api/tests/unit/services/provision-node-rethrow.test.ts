@@ -648,7 +648,7 @@ describe('provisionNode backend DNS records', () => {
 });
 
 describe('provisionNode rethrowProviderError', () => {
-  it('forwards optional cancellation and performs no D1, DNS, or observability work after abort', async () => {
+  it('forwards cancellation and only settles its create fence after abort', async () => {
     nodeRows.length = 0;
     nodeRows.push({
       id: 'node-1',
@@ -693,7 +693,11 @@ describe('provisionNode rethrowProviderError', () => {
 
     expect(receivedSignal).toBe(controller.signal);
     expect(operationCountAtAbort).toBeGreaterThanOrEqual(0);
-    expect(ops.slice(operationCountAtAbort)).toEqual([]);
+    // Attempt settlement is owned by the create lifetime, so cleanup can safely distinguish
+    // a returned cancellation from a worker crash. No lifecycle/DNS/error bookkeeping follows.
+    expect(ops.slice(operationCountAtAbort)).toEqual([
+      { kind: 'update', set: { providerCreateSettledAt: expect.any(String) } },
+    ]);
     expect(createNodeBackendDNSRecord).not.toHaveBeenCalled();
     expect(persistError).not.toHaveBeenCalled();
   });
@@ -757,25 +761,29 @@ describe('provisionNode rethrowProviderError', () => {
     const provisioning = provisionNode('node-1', ENV, undefined, {
       signal: controller.signal,
     });
-    // ops[0] claims the provider identity before the paid call, ops[1] records
-    // the returned provider instance without lifecycle mutation, and ops[2] is
-    // the terminal write under test.
-    await vi.waitFor(() => expect(ops).toHaveLength(3));
+    // Claim allocation, start and settle the create attempt, publish identity, then
+    // hold the terminal write under test. The create observations never mutate lifecycle.
+    await vi.waitFor(() => expect(ops).toHaveLength(5));
     expect(createVM).toHaveBeenCalledTimes(1);
     expect(ops[0]).toEqual({
       kind: 'update',
       set: expect.objectContaining({ cloudProvider: 'hetzner' }),
     });
-    expect(ops[1]).toEqual({
+    expect(ops[3]).toEqual({
       kind: 'update',
       set: expect.objectContaining({ providerInstanceId: 'provider-vm-1' }),
     });
-    expect(ops[1].set).not.toHaveProperty('cloudProvider');
-    expect(ops[1].set).not.toHaveProperty('status');
-    expect(ops[2]).toEqual({
+    expect(ops[3].set).not.toHaveProperty('cloudProvider');
+    expect(ops[3].set).not.toHaveProperty('status');
+    expect(ops[4]).toEqual({
       kind: 'update',
       set: expect.objectContaining(expectedTerminalSet),
     });
+    expect(ops[1].set).toEqual({
+      providerCreateStartedAt: expect.any(String),
+      providerCreateSettledAt: null,
+    });
+    expect(ops[2].set).toEqual({ providerCreateSettledAt: expect.any(String) });
     const operationCountAtAbort = ops.length;
     controller.abort(callerReason);
     releaseUpdate();
@@ -823,7 +831,7 @@ describe('provisionNode rethrowProviderError', () => {
   });
 
   it('cleans the exact created VM when lifecycle changes before provider identity can be recorded', async () => {
-    nextWriteChanges = [1, 0, 0];
+    nextWriteChanges = [1, 1, 1, 0, 0];
 
     await expect(
       provisionNode('node-1', ENV, undefined, { rethrowProviderError: true })
@@ -841,11 +849,11 @@ describe('provisionNode rethrowProviderError', () => {
     });
     expect(deleteVM).not.toHaveBeenCalled();
     expect(ops.some((op) => op.set?.status === 'running')).toBe(false);
-    expect(ops[1]).toEqual({
+    expect(ops[3]).toEqual({
       kind: 'update',
       set: expect.objectContaining({ providerInstanceId: 'provider-vm-1' }),
     });
-    expect(ops[1].set).not.toHaveProperty('status');
+    expect(ops[3].set).not.toHaveProperty('status');
   });
 
   it('surfaces cleanup failure after authority is revoked after provider allocation', async () => {

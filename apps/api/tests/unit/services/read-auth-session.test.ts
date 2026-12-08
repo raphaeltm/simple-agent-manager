@@ -1,3 +1,4 @@
+import type { DBAdapter } from 'better-auth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../../src/env';
@@ -10,6 +11,10 @@ vi.mock('../../../src/services/admin-settings', () => ({
 import { createRequestScopedD1 } from '../../../src/lib/d1-session';
 import { AppError } from '../../../src/middleware/error';
 import { readAuthSession, withAuthReadDeadline } from '../../../src/services/read-auth-session';
+import {
+  type SessionReadRecovery,
+  withSessionLookupRecovery,
+} from '../../../src/services/session-lookup-recovery';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -66,6 +71,208 @@ describe('bounded session reads', () => {
     await rejected;
     expect(mocks.createAuth).toHaveBeenCalledOnce();
   });
+
+  it.each(['deadline', 'caller cancellation'] as const)(
+    'does not retry a late transient lookup after %s',
+    async (ending) => {
+      let rejectLookup!: (error: Error) => void;
+      const pendingLookup = new Promise<never>((_, reject) => {
+        rejectLookup = reject;
+      });
+      const firstLookup = vi
+        .fn<DBAdapter['findOne']>()
+        .mockImplementationOnce(() => pendingLookup)
+        .mockResolvedValue({ user: { id: 'late' } });
+      const nextLookup = vi
+        .fn<DBAdapter['findOne']>()
+        .mockResolvedValue({ user: { id: 'current' } });
+      let instance = 0;
+      mocks.createAuth.mockImplementation(
+        async (_readEnv: Env, options: { sessionReadRecovery: SessionReadRecovery }) => {
+          const findOne = instance++ === 0 ? firstLookup : nextLookup;
+          // This handler only uses findOne; the production retry wrapper still runs unchanged.
+          const adapter = withSessionLookupRecovery(
+            { findOne } as DBAdapter,
+            options.sessionReadRecovery
+          );
+          return {
+            handler: async () =>
+              Response.json(
+                await adapter.findOne({
+                  model: 'session',
+                  join: { user: true },
+                  where: [{ field: 'token', value: 'test-token' }],
+                })
+              ),
+          };
+        }
+      );
+      const controller = new AbortController();
+      if (ending === 'caller cancellation') {
+        // Cancellation during settings bootstrap never reaches the outer retry-loop catch.
+        // The adapter must inherit the caller signal directly, independently of timeout cleanup.
+        mocks.settings.mockImplementation(() => new Promise(() => undefined));
+      }
+      const result = readAuthSession(env, new Request(request(), { signal: controller.signal }));
+      // Attach rejection handling before triggering cancellation.
+      const outcome = result.then(
+        (response) => ({ response }),
+        (error: unknown) => ({ error })
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(firstLookup).toHaveBeenCalledOnce();
+
+      if (ending === 'deadline') {
+        await vi.advanceTimersByTimeAsync(101);
+        const completed = await outcome;
+        expect('response' in completed && (await completed.response.json())).toEqual({
+          user: { id: 'current' },
+        });
+        expect(nextLookup).toHaveBeenCalledOnce();
+      } else {
+        const reason = new Error('left page');
+        controller.abort(reason);
+        expect(await outcome).toEqual({ error: reason });
+        expect(nextLookup).not.toHaveBeenCalled();
+      }
+
+      // D1 cannot cancel an issued query. Its late error must not submit another one.
+      rejectLookup(new Error('D1_ERROR: Network connection lost.'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(firstLookup).toHaveBeenCalledOnce();
+      expect(mocks.createAuth).toHaveBeenCalledTimes(ending === 'deadline' ? 2 : 1);
+    }
+  );
+
+  it('does not retry the expired first lookup when settings resolve after its deadline', async () => {
+    let resolveSettings!: (settings: { value: number }[]) => void;
+    mocks.settings.mockImplementation(
+      () =>
+        new Promise<{ value: number }[]>((resolve) => {
+          resolveSettings = resolve;
+        })
+    );
+    const firstLookup = vi
+      .fn<DBAdapter['findOne']>()
+      .mockRejectedValueOnce(new Error('D1_ERROR: Network connection lost.'))
+      .mockResolvedValue({ user: { id: 'expired-attempt' } });
+    const nextLookup = vi.fn<DBAdapter['findOne']>().mockResolvedValue({ user: { id: 'current' } });
+    let instance = 0;
+    mocks.createAuth.mockImplementation(
+      async (_readEnv: Env, options: { sessionReadRecovery: SessionReadRecovery }) => {
+        // Only findOne is used; keep the actual adapter recovery and deadline composition.
+        const adapter = withSessionLookupRecovery(
+          { findOne: instance++ === 0 ? firstLookup : nextLookup } as DBAdapter,
+          options.sessionReadRecovery
+        );
+        return {
+          handler: async () =>
+            Response.json(
+              await adapter.findOne({
+                model: 'session',
+                join: { user: true },
+                where: [{ field: 'token', value: 'test-token' }],
+              })
+            ),
+        };
+      }
+    );
+
+    const result = readAuthSession(env, request());
+    await vi.advanceTimersByTimeAsync(101);
+    expect(firstLookup).toHaveBeenCalledOnce();
+    resolveSettings([{ value: 100 }, { value: 2 }]);
+    await vi.advanceTimersByTimeAsync(2);
+
+    expect(firstLookup).toHaveBeenCalledOnce();
+    expect(await (await result).json()).toEqual({ user: { id: 'current' } });
+    expect(nextLookup).toHaveBeenCalledOnce();
+  });
+
+  it.each([1, 2])(
+    'preserves a completed first session when delayed settings supply a %i-attempt budget',
+    async (attempts) => {
+      let resolveSettings!: (settings: { value: number }[]) => void;
+      mocks.settings.mockImplementation(
+        () =>
+          new Promise<{ value: number }[]>((resolve) => {
+            resolveSettings = resolve;
+          })
+      );
+      const firstHandler = vi.fn(async () => Response.json({ user: { id: 'first-session' } }));
+      const retryHandler = vi.fn(async () => Response.json({ user: { id: 'unexpected-retry' } }));
+      mocks.createAuth
+        .mockResolvedValueOnce({ handler: firstHandler })
+        .mockResolvedValue({ handler: retryHandler });
+
+      const result = readAuthSession(env, request());
+      await vi.advanceTimersByTimeAsync(101);
+      // Session work finished before settings resolved, within the bootstrap's own budget.
+      expect(firstHandler).toHaveBeenCalledOnce();
+      resolveSettings([{ value: 100 }, { value: attempts }]);
+      await vi.advanceTimersByTimeAsync(2);
+
+      const response = await result;
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ user: { id: 'first-session' } });
+      expect(mocks.createAuth).toHaveBeenCalledOnce();
+      expect(retryHandler).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['success', 'persistent transient failure', 'stalled'] as const)(
+    'shares three lookup attempts across transient and timeout recovery: %s',
+    async (outcome) => {
+      mocks.settings.mockResolvedValue([{ value: 100 }, { value: 3 }]);
+      const lookup = vi
+        .fn<DBAdapter['findOne']>()
+        .mockRejectedValueOnce(new Error('D1_ERROR: Network connection lost.'))
+        .mockImplementationOnce(() => new Promise(() => undefined));
+      if (outcome === 'success') {
+        lookup.mockResolvedValue({ user: { id: 'third-lookup' } });
+      } else if (outcome === 'persistent transient failure') {
+        lookup.mockRejectedValue(new Error('D1_ERROR: Network connection lost.'));
+      } else {
+        lookup.mockImplementation(() => new Promise(() => undefined));
+      }
+      mocks.createAuth.mockImplementation(
+        async (_readEnv: Env, options: { sessionReadRecovery: SessionReadRecovery }) => {
+          // Each outer attempt gets its own wrapper but must reserve from one request budget.
+          const adapter = withSessionLookupRecovery(
+            { findOne: lookup } as DBAdapter,
+            options.sessionReadRecovery
+          );
+          return {
+            handler: async () =>
+              Response.json(
+                await adapter.findOne({
+                  model: 'session',
+                  join: { user: true },
+                  where: [{ field: 'token', value: 'test-token' }],
+                })
+              ),
+          };
+        }
+      );
+
+      const result = readAuthSession(env, request());
+      await vi.advanceTimersByTimeAsync(0);
+      // The first instance consumed one transient failure and started one stalled read.
+      expect(lookup).toHaveBeenCalledTimes(2);
+      expect(mocks.createAuth).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(301);
+      const response = await result;
+
+      expect(lookup).toHaveBeenCalledTimes(3);
+      expect(mocks.createAuth.mock.calls.length).toBeGreaterThanOrEqual(2);
+      if (outcome === 'success') {
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ user: { id: 'third-lookup' } });
+      } else {
+        expect(response.status).toBeGreaterThanOrEqual(500);
+      }
+    }
+  );
 });
 
 it.each([

@@ -520,21 +520,20 @@ describe('deployment workflow safety wiring', () => {
     expect(combined).not.toContain('abcdefghijklmnopqrstuvwxyz');
   });
 
-  it('release.yml creates CalVer tags from the latest successful production deploy (canonical only)', () => {
+  it('release.yml creates CalVer tags from the newest green main commit (canonical only)', () => {
     const release = workflow('release.yml');
 
     expect(release).toContain("cron: '0 6 * * *'");
     expect(release).toContain('workflow_dispatch');
     expect(release).toContain("github.repository == 'raphaeltm/simple-agent-manager'");
-    expect(release).toContain('deployments: read');
+    // The release commit comes from main's own successful CI runs, never from a production
+    // deploy (release-commit-selection.test.ts runs the selection step).
+    expect(release).toContain('actions: read');
+    expect(release).not.toContain('deployments');
     expect(release).toContain(
-      'gh api --paginate "repos/${GH_REPOSITORY}/deployments?environment=production&per_page=100"'
+      'actions/workflows/ci.yml/runs?branch=main&event=push&status=success'
     );
-    expect(release).toContain(
-      '(.payload | type) == "object" and .payload.workflow == "deploy.yml" and .payload.dry_run == false'
-    );
-    expect(release).toContain('statuses?per_page=1');
-    expect(release).toContain('No successful non-dry-run production deployment marker found');
+    expect(release).toContain('No main commit with a successful CI run found');
     expect(release).toContain('gh release view "$TAG_NAME"');
     expect(release).toContain('git tag -a');
     expect(release).toContain('gh release create');
@@ -611,8 +610,9 @@ describe('deployment workflow safety wiring', () => {
     git(['config', 'user.useConfigOnly', 'true'], repo);
 
     writeFileSync(notesFromApi, options.generatedNotes);
-    // Answers per subcommand so the script's real control flow runs: an empty
-    // `release list` is the no-previous-release case that broke the first
+    // Answers per subcommand so the script's real control flow runs. The
+    // previous release arrives as PREVIOUS_TAG from the selection step; an
+    // empty value is the no-previous-release case that broke the first
     // release. Any unrecognised call is an error, so the stub cannot silently
     // satisfy a command the workflow was not supposed to make.
     writeFileSync(
@@ -621,10 +621,6 @@ describe('deployment workflow safety wiring', () => {
         '#!/usr/bin/env bash',
         'set -eu',
         `printf '%s\\n' "$*" >> "$STUB_GH_LOG"`,
-        'if [ "${1:-}" = "release" ] && [ "${2:-}" = "list" ]; then',
-        `  printf '%s' "$STUB_PREVIOUS_TAG"`,
-        '  exit 0',
-        'fi',
         'if [ "${1:-}" = "api" ]; then',
         '  cat "$STUB_NOTES_FROM_API"',
         '  exit 0',
@@ -653,13 +649,13 @@ describe('deployment workflow safety wiring', () => {
       GITHUB_OUTPUT: join(root, 'github-output'),
       TAG_NAME: 'v2026.09.21',
       TAG_EXISTS: 'false',
-      DEPLOY_SHA: deploySha,
+      RELEASE_SHA: deploySha,
       GH_TOKEN: 'fixture-token',
       GH_REPOSITORY: 'raphaeltm/simple-agent-manager',
       GH_SERVER_URL: 'https://github.com',
       RELEASE_NOTES_MAX_BYTES: options.maxBytes ?? '120000',
       STUB_GH_LOG: ghLog,
-      STUB_PREVIOUS_TAG: options.previousTag,
+      PREVIOUS_TAG: options.previousTag,
       STUB_NOTES_FROM_API: notesFromApi,
       STUB_CAPTURED_NOTES: capturedNotes,
     };

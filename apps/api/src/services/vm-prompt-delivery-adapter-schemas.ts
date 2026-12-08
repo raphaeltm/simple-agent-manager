@@ -43,6 +43,7 @@ export const CapabilitiesSchema = v.object({
   steering: v.optional(
     v.object({
       supported: v.boolean(),
+      interruptionSafe: v.optional(v.boolean()),
       version: v.number(),
       lookup: v.boolean(),
       states: v.array(v.picklist(VM_STEER_RECEIPT_STATES)),

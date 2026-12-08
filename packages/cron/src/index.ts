@@ -1,1 +1,6 @@
-export { cronToHumanReadable, cronToNextFire, validateCronExpression } from './cron-utils';
+export {
+  cronToHumanReadable,
+  cronToNextFire,
+  DEFAULT_CRON_MAX_SEARCH_STEPS,
+  validateCronExpression,
+} from './cron-utils';
