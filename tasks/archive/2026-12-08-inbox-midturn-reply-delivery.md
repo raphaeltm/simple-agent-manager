@@ -33,7 +33,7 @@ The real-entry regression reproduces the observed shape on the original code: fi
 - [x] Full CI on refreshed head and merged main passed
 - [x] Live staging two-reply exchange and cleanup
 - [x] Ready PR and staging green; CodeRabbit terminal skip (bot user); Health Check passed, normal release gates apply
-- [x] Idea PR note (idea stays open)
+- [x] Idea PR note; idea kept open until production shipment
 - [x] Production deployment, smoke and bounded natural-exchange observation; idea completed after shipment
 - [x] Coordinator handoff recorded with release evidence
 
