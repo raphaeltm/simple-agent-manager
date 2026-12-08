@@ -75,9 +75,13 @@ describe('model catalog service', () => {
     );
     const vibe = await getModelCatalogForAgent(makeEnv(), 'mistral-vibe');
     expect(vibe.groups.flatMap((group) => group.models)).toContainEqual({
-      id: 'zai-glm-5-4', name: 'Z.ai GLM 5.4', group: 'Frontier (Latest)',
+      id: 'zai-glm-5-4',
+      name: 'Z.ai GLM 5.4',
+      group: 'Frontier (Latest)',
     });
-    expect(vibe.groups.find((group) => group.label === 'Legacy (Deprecated)')?.models).toContainEqual({
+    expect(
+      vibe.groups.find((group) => group.label === 'Legacy (Deprecated)')?.models
+    ).toContainEqual({
       id: 'codestral-latest',
       name: 'Codestral (Deprecated; retires 2026-12-31)',
       group: 'Legacy (Deprecated)',
