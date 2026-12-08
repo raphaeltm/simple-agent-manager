@@ -27,9 +27,16 @@ itself, but it can block `main` CI and therefore production deploys.
 
 ## Acceptance Criteria
 
-- [ ] Decide whether a duplicate create that races past the `ProvisioningActive` check should also
+- [x] Decide whether a duplicate create that races past the `ProvisioningActive` check should also
       return the idempotent 202 without waiting behind provisioning (product behavior), or whether only
       the test needs to order its requests.
-- [ ] The test cannot deadlock: it releases provisioning on a bounded timeout or drives the
+- [x] The test cannot deadlock: it releases provisioning on a bounded timeout or drives the
       second request after the first is admitted.
-- [ ] `-count=1000` of this test passes locally.
+- [x] `-count=1000` of this test passes locally.
+
+## Root fix and evidence (PR #3068)
+The product serializes unadmitted create requests correctly under its lifecycle lock; this test's bootstrap stub artificially holds that lock until after both responses. The assertion is about an admitted duplicate returning 202, so order the first response and bootstrap-start signal before sending the duplicate. Deferred cleanup releases and joins bootstrap before restoring the shared stub, including assertion-failure paths. No product semantics changed.
+
+Before: `go test ./internal/server/ -run '^TestCreateWorkspaceDuplicateProvisioningReturnsIdempotentAccepted$' -v -count=1000 -timeout=45s` passed 579 iterations then deadlocked on iteration580. Dump showed WaitGroup→lifecycle lock→stub release→WaitGroup. An earlier uncounted batch also deadlocked.
+After: 1000/1000 passed in79.547s under CI's existing10m cap; race100 repeats of duplicate/completion/conflict controls (300 tests) passed in37.172s; all create-handler tests under race passed in2.374s. Independent specialist race20 also passed.
+An exploratory after-loop's90s total cap expired in RSA key generation under concurrent repo builds, with no lifecycle wait; the final run used the existing CI10m cap. No configured test timeout was changed.
