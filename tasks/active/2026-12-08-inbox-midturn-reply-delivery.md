@@ -30,7 +30,7 @@ The real-entry regression reproduces the observed shape on the original code: fi
 - [x] Respond refusal names pending IDs
 - [x] Documentation and specialist reviews; all follow-up writer tests passed
 - [x] Final local lint/typecheck/test/build
-- [ ] Full CI after central upstream lint correction
+- [ ] Full CI on refreshed head (central upstream lint correction merged)
 - [x] Live staging two-reply exchange and cleanup
 - [x] Ready PR and staging green; CodeRabbit terminal skip (bot user); Health Check passed, normal release gates apply
 - [x] Idea PR note (idea stays open)
@@ -48,4 +48,6 @@ External Codex P2: browser clock skew could leave the original absolute-deadline
 Full local API run: 1212 files passed,2 fixtures failed (37 cases) because one recreated table lacked0271 and one fault injector matched the old query. Corrected fixtures/optional count assertions; focused100 tests and Workers20 pass. Final full suite passed as recorded above. Sonar style findings addressed by extracting attribution/preparation and flattening conditional strings. Sequential D1 batch await retained deliberately to bound in-flight I/O under mass expiry/cancellation; parallelizing would remove backpressure.
 Primary staging lease acquired; initial run48022988257 cancelled while Cloudflare deployment job was still queued (no Worker upload) to include review corrections. Candidate b3bcc08dd deployed successfully; Cloudflare confirmed 100% Worker version dd642019-c195-411d-a1c6-f277e2ded597 and migration 0271. CodeRabbit requested08:48 via label/trusted workflow; skipped Bot user detected; trusted requests report startup_failure/no jobs. No retry loop or waiver.
 
-Final pre-merge task-completion review: A–F PASS for implementation and staging, no gaps. Remaining release gates: main PR3063 supplies the canonical typed-JSON guard fix for upstream3014 lint break, then final-head CI, merge, production deployment/smoke and natural-exchange observation. Historical mailbox receipt remains unavailable; do not infer a delivery attempt or old-workspace binding.
+Final pre-merge task-completion review: A–F PASS for implementation and staging, no gaps. Remaining release gates: final-head CI, merge, production deployment/smoke and natural-exchange observation. Main PR3063 merged with the canonical typed-JSON guard fix for the upstream3014 lint break; integrated without inbox runtime changes. Historical mailbox receipt remains unavailable; do not infer a delivery attempt or old-workspace binding.
+
+Staging cleanup finished: both test chats stopped, both workspaces absent, inbox items archived. The empty test node was deleted through the owner API (200, subsequent GET404). Lease release48029229272 succeeded and staging is free.
