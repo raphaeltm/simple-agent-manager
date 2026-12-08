@@ -670,7 +670,10 @@ without holding a finished rollout. Application version alone never establishes
 completion. Multiple new rollouts fail as ambiguous; no-op or
 metadata-only updates require no new rollout, but await an existing pending one.
 Gradual rollout behavior
-is preserved. API errors, unreadable state and timeout fail the deployment.
+is preserved. During polling, HTTP 429, 5xx and network errors are logged and retried at the
+configured poll interval within the existing deadline. Other API errors, unreadable
+state and rollout failures remain immediate failures. Timeout diagnostics include
+the last read error. Pre-deploy snapshot errors remain immediate failures.
 The wait closes the window where deployment reports success mid-rollout; it does
 not prove every running instance's binary version. The authenticated `/ready`
 callback logs `instant_session.agent_version_mismatch` with expected and reported
