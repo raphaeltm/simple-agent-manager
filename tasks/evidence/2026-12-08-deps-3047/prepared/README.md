@@ -1,0 +1,9 @@
+# Prepared checks for refreshed head ac83012
+
+Prepared Dec8 around19:10UTC while another task owns staging2. These files contain no session values. No authenticated checks or upload have run on the refreshed candidate yet. Prior results/screenshots in the parent directory belong to9e442a5e.
+
+Copy these scripts into repository `.tmp/` before running. Install the matching Playwright Chromium with `pnpm --filter @simple-agent-manager/web exec playwright install chromium`; `prepare-browser-libs.py` downloads official Debian bookworm packages, verifies metadata SHA256 and extracts them only into the workspace. Its packages and Chromium launch were verified. Set `LD_LIBRARY_PATH` to both `.tmp/browser-libs/root/usr/lib/x86_64-linux-gnu` and `.tmp/browser-libs/root/lib/x86_64-linux-gnu` under the repository root.
+
+Only after the normal leased deployment is green and serves exact candidate SHA: run the auth helper through managed `exec_with_secrets` OIDC with audience `https://api.sammy2.party/api/auth/workload-identity-login`; it saves a private mode600 session file excluded from this archive. Schedule cleanup before lease expiry, create `.tmp/mermaid-live`, then run supported unique upload and browser checks. The browser now asserts actual dashboard/projects/settings headings, non-null authenticated sessions, no verification card, then persisted Mermaid SVG/inertness/fallback/overflow/close at both viewports. It records navigation and preview screenshots/results. Do not copy its private session file into evidence.
+
+Clean only the recorded own fixture with supported DELETE and confirm404, sign out, remove private auth file, then release the lease through the normal workflow and verify holder absence. Do not deploy while another task holds or owns the queuehead turn. If the known test project is absent, reconcile supported fixture choices instead of deleting or repurposing another task's resources.
