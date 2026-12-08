@@ -156,6 +156,8 @@ export interface InboxReplyAttribution {
   name: string | null;
   messageId: string;
   repliedAt: string;
+  /** Worst outstanding reply delivery status on the item; null after an explicit agent action. */
+  deliveryState?: 'pending' | 'delivered' | 'failed' | null;
 }
 
 export interface InboxReplyRequest {
@@ -199,6 +201,8 @@ export interface InboxListResponse {
 }
 
 export interface InboxCountResponse {
+  /** Earliest pending delivery visibility deadline; lets mounted inboxes refresh once at it. */
+  nextReplyCheckAt?: number;
   /** Open items this viewer can act on (the badge). */
   needsYou: number;
   /** Of those, the ones an agent is stopped on. */

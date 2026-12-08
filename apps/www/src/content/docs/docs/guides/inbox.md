@@ -245,12 +245,19 @@ can still reply to it.
 
 In the list, an item that came back shows a green dot and **The agent responded**, with who
 replied. Items still with the agent are listed under **Archived** with a **With the agent** label.
+While delivery is pending they say **Delivering your reply…**. Failed deliveries return to Needs
+you as **Reply delivery not confirmed**; replies still pending after `inbox.replyDeliveryWaitMinutes`
+(two minutes by default, configurable in Admin → Settings) return as **Reply not yet delivered**.
+Open the chat to check before resending. A delivery outcome never acknowledges your message.
 
 ## Replies and the agent’s response
 
 A reply sends your message and attachments to the item’s source chat. The agent receives the item
 reference and decides whether your message answers the ask, needs a response, or changes the ask.
 Your chat transcript keeps your original message; the item guidance is delivered only to the agent.
+Text replies join a running turn through live steering when supported, including after a workspace
+is recreated. An idle or unsupported agent gets the next prompt instead. Attachments and replies
+that exceed the live steering size limit use that next-prompt path.
 
 While your reply is **with the agent**, the open item leaves Needs you and Blocking and appears in
 Archived with who replied. A team item leaves everyone’s inbox. This does not close the ask,
@@ -389,9 +396,13 @@ you come back to the tab, and when a new notification arrives over the app's liv
 before.
 
 If a permission decision changes before the queued reply can decline it, that delivery fails
-with an inspectable conflict. SAM does not retry the conflicting decision or automatically
-resurface the item. Inspect the chat before sending another reply.
+with an inspectable conflict. SAM does not retry the conflicting decision. The item returns to
+Needs you as undelivered; inspect the chat before sending another reply.
 
-Agent responses and updates return `withAgent`. When true, other replies remain outstanding: `inbox_read` method `get` on the item returns the source chat’s canonical `conversation` and `pendingReplyIds` visible on that page. Follow `replyCursor` / `responseCursor` with the returned conversation cursors to read more, including earlier failed deliveries. Reading acknowledges nothing; handle each observed reply explicitly before resolving the ask. Other chats’ existing item reads do not expose the source conversation.
+Agent responses and updates return `withAgent`. It stays true only while outstanding replies are delivered or within the bounded pending window.
+Even when false, undelivered replies still require explicit handling: `inbox_read` method `get` on the item returns the source chat’s canonical `conversation` and `pendingReplyIds` visible on that page. Follow `replyCursor` / `responseCursor` with the returned conversation cursors to read more, including earlier failed deliveries. Reading acknowledges nothing; handle each observed reply explicitly before resolving the ask. Other chats’ existing item reads do not expose the source conversation.
+
+A response without `replyMessageId` names the pending IDs in its refusal and tells the agent how
+to read them. It never acknowledges a reply implicitly.
 
 Conversation pagination reads both streams initially. On continuation, supply only non-null returned cursors: `replyCursor` advances replies and `responseCursor` advances responses. An omitted stream is skipped on that continuation, preventing already-exhausted replies or responses from restarting. `hasMore` covers the streams requested in that call.

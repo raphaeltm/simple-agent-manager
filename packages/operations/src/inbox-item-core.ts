@@ -14,7 +14,9 @@ import * as v from 'valibot';
 import { authorizeProjectOperation } from './authorization';
 import { OperationError } from './errors';
 import { SECRET_VISIBLE } from './inbox-list-core';
+import { inboxPendingDeliverySql, inboxWithAgentSql } from './inbox-reply-visibility';
 import { inboxItemFromRow, InboxRowSchema } from './inbox-rows';
+import { getInboxLimits } from './inbox-settings';
 import { getTaskDetailForPerson } from './inbox-task-core';
 import { TASK_FILER_SQL } from './inbox-task-rows';
 import type { OperationContext } from './types';
@@ -261,10 +263,10 @@ export async function getInboxItem(
         includeContext: input.context === true,
       })
     : null;
+  const replyLimits = await getInboxLimits(ctx);
   const latest = await ctx.env.DATABASE.prepare(
-    `SELECT r.user_id, u.name, r.message_id, r.replied_at, r.permission_rejected, r.agent_acted_at,
-      EXISTS (SELECT 1 FROM inbox_replies h WHERE h.project_id = r.project_id
-        AND h.item_ref = r.item_ref AND h.agent_acted_at IS NULL) AS with_agent
+    `SELECT r.user_id, u.name, r.message_id, r.replied_at, r.permission_rejected, r.agent_acted_at, ${inboxPendingDeliverySql('r.project_id', 'r.item_ref')} AS delivery_state,
+      ${inboxWithAgentSql('r.project_id', 'r.item_ref', Date.now() - replyLimits.replyDeliveryWaitMinutes * 60_000)} AS with_agent
      FROM inbox_replies r LEFT JOIN users u ON u.id = r.user_id
      WHERE r.project_id = ? AND r.item_ref = ? ORDER BY r.id DESC LIMIT 1`
   )
@@ -288,6 +290,14 @@ export async function getInboxItem(
       name: typeof latest.name === 'string' ? latest.name : null,
       messageId: latest.message_id,
       repliedAt: new Date(latest.replied_at).toISOString(),
+      deliveryState:
+        latest.delivery_state === 'delivered'
+          ? 'delivered'
+          : latest.delivery_state === 'failed'
+            ? 'failed'
+            : latest.delivery_state === 'pending'
+              ? 'pending'
+              : null,
     };
   }
   const conversation = context?.conversation ?? null;

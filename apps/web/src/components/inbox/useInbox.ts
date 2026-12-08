@@ -1,6 +1,6 @@
 import type { InboxFilter, InboxItem } from '@simple-agent-manager/shared';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
 import {
@@ -20,7 +20,22 @@ import { isRenderableInboxItem } from './inbox-model';
 /** Badge counts: `projectId` null counts every project. */
 export function useInboxCount(projectId: string | null) {
   const scope = useQueryScope();
-  return useQuery(inboxCountQueryOptions(scope, projectId));
+  const queryClient = useQueryClient();
+  const query = useQuery(inboxCountQueryOptions(scope, projectId));
+  const nextReplyCheckAt = query.data?.nextReplyCheckAt;
+  // One deadline-driven refresh, even when the pending item is hidden from the open list.
+  // Invalidating inbox queries cannot re-arm this timer: the server removes an elapsed deadline.
+  useEffect(() => {
+    if (typeof nextReplyCheckAt !== 'number') return;
+    const timer = setTimeout(
+      () => {
+        void queryClient.invalidateQueries({ queryKey: inboxQueryKeys.all(scope) });
+      },
+      Math.max(0, nextReplyCheckAt - Date.now())
+    );
+    return () => clearTimeout(timer);
+  }, [nextReplyCheckAt, queryClient, scope]);
+  return query;
 }
 
 /** One list, every loaded page flattened. Refetches keep the previous items on screen. */
@@ -82,7 +97,9 @@ export function useInboxItem(projectId: string | null, ref: string | null) {
     ...inboxItemQueryOptions(scope, projectId ?? '', ref ?? ''),
     enabled: Boolean(scope && projectId && ref),
     refetchInterval: (query) =>
-      query.state.data?.item.withAgent === true && INBOX_WITH_AGENT_REFRESH_MS > 0
+      (query.state.data?.item.withAgent === true ||
+        query.state.data?.item.latestReply?.deliveryState === 'pending') &&
+      INBOX_WITH_AGENT_REFRESH_MS > 0
         ? INBOX_WITH_AGENT_REFRESH_MS
         : false,
   });

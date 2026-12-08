@@ -98,7 +98,7 @@ export function InboxReplyLine({ item, now }: { item: InboxItem; now: number }) 
   if (!hint) return null;
   return (
     <span className="mt-1 flex min-w-0 items-center gap-1.5 text-xs" data-testid="inbox-reply-hint">
-      {item.withAgent && (
+      {item.withAgent && !['pending', 'failed'].includes(item.latestReply?.deliveryState ?? '') && (
         <span className="sam-raised shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium text-fg-secondary">
           With the agent
         </span>

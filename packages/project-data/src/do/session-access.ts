@@ -82,7 +82,8 @@ export type CreateSessionAccessGrantResult =
 
 export function createSessionAccessGrant(
   sql: SqlStorage,
-  input: CreateSessionAccessGrantInput
+  input: CreateSessionAccessGrantInput,
+  onRetired?: (deliveryId: string) => void
 ): CreateSessionAccessGrantResult {
   const now = input.now ?? Date.now();
   const actor = resolveSessionAccess(sql, input.sessionId, input.grantedByUserId, now);
@@ -144,7 +145,8 @@ export function createSessionAccessGrant(
   if (current) {
     // An expired grant still holds this person's row. Finish its cleanup first, so prompts
     // queued during the old grant are cancelled rather than revived, then start the new grant.
-    handleExpiredGrants(sql, input.sessionId, [current], now);
+    const retiredIds = handleExpiredGrants(sql, input.sessionId, [current], now);
+    for (const id of retiredIds) onRetired?.(id);
     // Anything this person passed on during the old grant was capped at its end, so it has
     // expired too. Unlink it, so revoking the new grant later does not record a cascade against
     // grants that ended long before.
