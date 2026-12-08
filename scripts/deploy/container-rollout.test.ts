@@ -254,12 +254,20 @@ describe('Cloudflare response boundary', () => {
     };
   }
   describe.each(['applications', 'rollouts'] as const)('%s reads', (endpoint) => {
-    it.each([500, 503, 429, 'network'] as const)(
+    it.each([500, 503, 429, 'network', 'body-network'] as const)(
       'recovers from one mid-rollout %s',
       async (failure) => {
         const h = harness();
         const { api } = pollingApi(h, endpoint, async () => {
           if (failure === 'network') throw new TypeError('secret-token do-not-log');
+          if (failure === 'body-network')
+            return new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.error(new TypeError('secret-token terminated'));
+                },
+              })
+            );
           return new Response('secret-token do-not-log', { status: failure });
         });
         await expect(waitForContainerRollouts(api, before, h.options)).resolves.toBeUndefined();
@@ -335,6 +343,32 @@ describe('Cloudflare response boundary', () => {
     expect(h.options.now()).toBe(30);
     expect(h.options.sleep).toHaveBeenCalledTimes(3);
     expect(h.options.log.mock.calls.flat().join(' ')).not.toContain('secret-token');
+  });
+
+  it('retains the pinned target through a transient read and rejects supersession', async () => {
+    const h = harness();
+    const fetcher = vi.fn(async (url: string | URL | Request) => {
+      const time = h.options.now();
+      if (String(url).endsWith('/rollouts') && time === 10)
+        return new Response('do-not-log', { status: 500 });
+      return new Response(
+        JSON.stringify({
+          success: true,
+          result: String(url).endsWith('/rollouts')
+            ? [time >= 20 ? rollout('completed', 'concurrent', 6) : rollout('progressing')]
+            : [{ id: 'app', name: before[0].name, version: 5 }],
+        })
+      );
+    });
+    const api = createRolloutApi(
+      'account',
+      'secret-token',
+      new AbortController().signal,
+      fetcher as typeof fetch
+    );
+    await expect(waitForContainerRollouts(api, before, h.options)).rejects.toThrow('superseded');
+    expect(h.options.now()).toBe(20);
+    expect(h.options.sleep).toHaveBeenCalledTimes(2);
   });
 
   it('does not hide another application failure behind a transient read', async () => {

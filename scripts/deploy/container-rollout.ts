@@ -105,9 +105,15 @@ export function createRolloutApi(
         throw new TransientRolloutReadError(message);
       throw new Error(message);
     }
+    let body: string;
+    try {
+      body = await response.text();
+    } catch {
+      throw new TransientRolloutReadError('Container rollout API response read failed');
+    }
     let payload: Record<string, unknown>;
     try {
-      payload = record(await response.json());
+      payload = record(JSON.parse(body) as unknown);
     } catch {
       throw new Error('Unreadable container rollout API response');
     }
