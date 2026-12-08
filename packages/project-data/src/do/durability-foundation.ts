@@ -9,6 +9,7 @@ import * as attention from './attention';
 import * as checkpoints from './checkpoint-episodes';
 import { resolveDurableExecutionConfig } from './durable-execution-config';
 import * as idleCleanup from './idle-cleanup';
+import { syncInboxReplyDeliveryVisibility } from './inbox-reply-delivery-visibility';
 import * as mailbox from './mailbox';
 import { projectDataPorts } from './ports';
 import * as delivery from './prompt-delivery';
@@ -395,7 +396,13 @@ export function processPromptDeliveryAlarm(
   try {
     const config = resolveDurableExecutionConfig(env);
     if (!config.deliveryEnabled) return;
-    const expired = hooks.transactionSync(() => delivery.expireDuePromptDeliveries(sql, config));
+    const now = Date.now();
+    const retiredIds: string[] = [];
+    const expired = hooks.transactionSync(() =>
+      delivery.expireDuePromptDeliveries(sql, config, now, (id) => retiredIds.push(id))
+    );
+    if (retiredIds.length > 0)
+      hooks.waitUntil(syncInboxReplyDeliveryVisibility(sql, env, hooks.getProjectId(), retiredIds));
     if (expired.expiredWakeFailures.length > 0) {
       // Filing the inbox item is a D1 write, so it runs after this synchronous alarm step.
       hooks.waitUntil(
@@ -459,7 +466,7 @@ export function processPromptDeliveryAlarm(
         })
       );
     }
-    const claims = hooks.transactionSync(() => delivery.claimDuePromptDeliveries(sql, config));
+    const claims = hooks.transactionSync(() => delivery.claimDuePromptDeliveries(sql, config, now));
     const adapter = projectDataPorts().runtime.createPromptDeliveryAdapter(env);
     for (const claim of claims) {
       hooks.waitUntil(

@@ -108,6 +108,28 @@ describe('rowReplyHint', () => {
     },
   } as unknown as InboxItem;
 
+  it.each(['pending', 'failed'] as const)(
+    'does not claim the agent responded to an undelivered %s reply',
+    (deliveryState) => {
+      const item = {
+        ...base,
+        withAgent: false,
+        latestReply: { ...base.latestReply!, deliveryState },
+      };
+      expect(rowReplyHint(item, 'me', now)?.fresh).toBe(false);
+      expect(rowReplyHint(item, 'me', now)?.text).toMatch(/not.*(delivered|confirmed)/);
+      expect(agentStateLong(item)).toMatch(/not.*(delivered|confirmed)/);
+    }
+  );
+  it('labels a newly pending reply as delivering', () => {
+    const item = {
+      ...base,
+      withAgent: true,
+      latestReply: { ...base.latestReply!, deliveryState: 'pending' as const },
+    };
+    expect(rowReplyHint(item, 'me', now)?.text).toContain('Delivering your reply');
+  });
+
   it('says nothing when nobody replied', () => {
     expect(rowReplyHint({ ...base, latestReply: null }, 'me', now)).toBeNull();
   });
