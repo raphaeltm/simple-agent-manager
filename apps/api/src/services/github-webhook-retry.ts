@@ -28,27 +28,29 @@ export function githubWebhookRecovery(env: Env) {
         if (category !== 'd1_transient') throw error;
         failures++;
         firstFailureAt ??= performance.now();
-        if (!limits) {
-          try {
-            // Bound the entire settings lookup: its cache can repeat individual reads.
-            const [attempts, windowMs] = await withDeadline(
-              () =>
-                Promise.all([
-                  resolveAdminSetting(env, 'operations.githubWebhookD1Attempts'),
-                  resolveAdminSetting(env, 'operations.githubWebhookD1RetryWindowMs'),
-                ]),
-              DEFAULT_CONFIG_READ_TIMEOUT_MS
-            );
-            limits = { attempts: Number(attempts), windowMs: Number(windowMs) };
-          } catch {
-            // Preserve the intake's original classification if its budget cannot be loaded.
-            throw error;
-          }
-        }
+        limits ??= await readRecoveryLimits(env, error);
         if (failures >= limits.attempts || performance.now() - firstFailureAt >= limits.windowMs)
           throw error;
         log.warn('github.webhook.d1_retry', { step, retry: failures });
       }
     }
   };
+}
+
+async function readRecoveryLimits(env: Env, originalError: unknown) {
+  try {
+    // Bound the entire settings lookup: its cache can repeat individual reads.
+    const [attempts, windowMs] = await withDeadline(
+      () =>
+        Promise.all([
+          resolveAdminSetting(env, 'operations.githubWebhookD1Attempts'),
+          resolveAdminSetting(env, 'operations.githubWebhookD1RetryWindowMs'),
+        ]),
+      DEFAULT_CONFIG_READ_TIMEOUT_MS
+    );
+    return { attempts: Number(attempts), windowMs: Number(windowMs) };
+  } catch {
+    // Preserve the intake's original classification if its budget cannot be loaded.
+    throw originalError;
+  }
 }
