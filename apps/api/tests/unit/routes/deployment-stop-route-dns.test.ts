@@ -67,9 +67,18 @@ vi.mock('../../../src/middleware/project-auth', async (original) => ({
   ...(await original<typeof import('../../../src/middleware/project-auth')>()),
   requireProjectCapability: vi.fn(),
 }));
-vi.mock('../../../src/services/admin-settings', () => ({
-  resolveAdminSetting: vi.fn(async () => undefined),
-}));
+vi.mock('../../../src/services/admin-settings', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/services/admin-settings')>();
+  return {
+    ...actual,
+    resolveAdminSetting: vi.fn(async (env, name) =>
+      name === 'operations.nodeProviderDeletionRequestTimeoutMs' ||
+      name === 'operations.nodeProviderDeletionConfirmMaxMs'
+        ? actual.resolveAdminSetting(env, name)
+        : undefined
+    ),
+  };
+});
 // The release fetch's own collaborators that are not under test.
 vi.mock('../../../src/services/jwt', () => ({
   verifyCallbackToken: vi.fn(async (token: string) => ({

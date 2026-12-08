@@ -109,8 +109,8 @@ async function sweepPendingDeploymentTeardowns(
         .run();
       await env.DATABASE.prepare(
         `UPDATE nodes SET cleanup_backoff_until = ? WHERE id = ? AND user_id = ?
-       AND (status IN ('destroying', 'deleting', 'error') OR
-         (status = 'deleted' AND runtime_termination_confirmed_at IS NOT NULL))`
+       AND (nodes.status IN ('destroying', 'deleting', 'error') OR
+         (nodes.status = 'deleted' AND runtime_termination_confirmed_at IS NOT NULL))`
       )
         .bind(new Date(Date.now() + config.failureBackoffMs).toISOString(), node.id, node.userId)
         .run();

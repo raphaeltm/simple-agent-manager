@@ -88,3 +88,11 @@ the real GCP adapter's PENDING operation outlasts the15s request and the stop re
 409 with the exact reported text, “The operation was aborted due to timeout.”
 Restored code passes38/38(JSON success=true) and the final post-stop receipt assertion
 passes the selected slow-GCP test. Root lint23/23, typecheck38/38, build19/19 pass.
+
+Broad test follow-up: initial root run40/41tasks; API18918pass/9fail/8skip
+across1218files. Seven failures were DNS tests mocking every admin setting to
+undefined; delegate the two new deletion settings to the real resolver. The
+finalizer scanner misclassified an unqualified status predicate; qualify it
+without changing the query. A5s recovery test timeout passes without raising
+its limit. All three failing suites55/55pass, JSONsuccess=true. Finalrootrerun
+in progress; no known remaining implementation failure.
