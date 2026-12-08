@@ -224,7 +224,8 @@ function createFakeGcp(project: string, defaultZone: string) {
     if (zonal) {
       const candidate = instances.get(zonal[2]!);
       const instance = candidate && zoneOf(candidate) === zonal[1] ? candidate : undefined;
-      if (!instance) return json({ error: { code: 404, message: 'not found' } }, 404);
+      if (!instance)
+        return json({ error: { code: 404, status: 'NOT_FOUND', message: 'not found' } }, 404);
       if (method === 'DELETE') {
         instances.delete(zonal[2]!);
         return json({ name: 'op-1', status: 'DONE', zone: zonal[1] });

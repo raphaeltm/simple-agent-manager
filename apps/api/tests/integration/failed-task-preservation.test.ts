@@ -592,7 +592,13 @@ describe('failed-task work preservation vertical slice', () => {
       expect(mocks.persistMessage).toHaveBeenCalledTimes(2);
       expect(mocks.persistMessage.mock.calls[0]?.[4]).toContain('unpublished');
       expect(mocks.failSession).not.toHaveBeenCalled();
-      expect(mocks.cleanupTaskRun).toHaveBeenCalledWith('task-1', env, 2700000);
+      if (runtime === 'cf-container') {
+        // Physical release and accounting are committed by the owned Instant
+        // finalizer. Generic cleanup could retire a same-ID successor after wake.
+        expect(mocks.cleanupTaskRun).not.toHaveBeenCalled();
+      } else {
+        expect(mocks.cleanupTaskRun).toHaveBeenCalledWith('task-1', env, 2700000);
+      }
       expect(statusOf('workspaces', 'workspace-1')).toBe('sleeping');
       const later = new Date(fallbackAt.getTime() + 10 * 60_000);
       expect(await runSessionSleepSweep(env, later)).toMatchObject({ selected: 0 });

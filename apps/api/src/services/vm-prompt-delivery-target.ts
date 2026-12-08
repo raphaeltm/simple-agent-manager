@@ -11,6 +11,7 @@ import type {
 import type { PromptDeliveryResult } from '../durable-objects/project-data/prompt-delivery';
 import { IN_PLACE_WAKEABLE_STATUSES } from '../durable-objects/vm-agent-container-recovery';
 import type { Env } from '../env';
+import { startupFailureSleepSnapshotOwnershipSql } from './instant-startup-sleep-ownership';
 import {
   ensureSessionRecovery,
   reportSessionRecoveryRefusal,
@@ -77,6 +78,7 @@ interface DeliveryTargetRow {
   agent_session_status: string | null;
   agent_session_updated_at: string | null;
   snapshot_sleep_status: string | null;
+  startup_sleep_owned?: number;
   snapshot_project_id: string | null;
   snapshot_user_id: string | null;
   snapshot_sleep_claimed_at: string | null;
@@ -293,6 +295,9 @@ export async function resolveVmPromptDeliveryTarget(
             s.project_id AS snapshot_project_id,
             s.user_id AS snapshot_user_id,
             s.sleep_status AS snapshot_sleep_status,
+            CASE WHEN s.agent_session_id = a.id
+              THEN ${startupFailureSleepSnapshotOwnershipSql('s')}
+              ELSE 0 END AS startup_sleep_owned,
             s.sleep_claimed_at AS snapshot_sleep_claimed_at,
             s.runtime AS snapshot_runtime,
             s.recovery_status AS snapshot_recovery_status,
@@ -307,6 +312,8 @@ export async function resolveVmPromptDeliveryTarget(
      LEFT JOIN tasks wake ON wake.id = s.recovery_task_id AND wake.project_id = w.project_id
      WHERE w.project_id = ? AND w.chat_session_id = ?
      ORDER BY w.updated_at DESC,
+       startup_sleep_owned DESC,
+       CASE WHEN s.sleep_status = 'sleeping' AND a.id = s.agent_session_id THEN 0 ELSE 1 END,
        CASE WHEN s.recovery_status = 'restored' AND s.recovery_workspace_id = w.id
          AND wake.status IN ('in_progress', 'awaiting_followup')
          AND a.status = 'running' THEN 0 ELSE 1 END,
@@ -366,6 +373,12 @@ export async function resolveVmPromptDeliveryTarget(
   if (isSleepingContainer(row.snapshot_runtime ?? row.node_runtime, row.snapshot_sleep_status)) {
     if (!allowWake) return notAwake;
     return resolveSleepingContainerTarget(env, projectId, chatSessionId, row, runSideEffectGuard);
+  }
+  if (row.startup_sleep_owned === 1) {
+    if (!allowWake) return notAwake;
+    // This failed startup's held mutation fence cannot accept another turn. Keep
+    // the existing delivery pending until normal sleeping-container wake can restore it.
+    return { kind: 'retry', reason: 'Session is preserving its failed startup workspace' };
   }
   if (TERMINAL_WORKSPACE_STATUSES.includes(row.workspace_status)) {
     return {

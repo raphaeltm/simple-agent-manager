@@ -16,7 +16,10 @@ import { crudRoutes } from '../../src/routes/tasks/crud';
 import { runWorkspaceEvictionRecovery } from '../../src/scheduled/workspace-eviction-recovery';
 import { cancelTask } from '../../src/services/cancel-task';
 import * as projectDataService from '../../src/services/project-data';
-import { ensureSessionRecovery } from '../../src/services/session-recovery';
+import {
+  ensureSessionRecovery,
+  startMissingSessionRecoveryRunner,
+} from '../../src/services/session-recovery';
 import * as terminalCleanup from '../../src/services/task-terminal-cleanup';
 import { cancelVmTaskAdmission } from '../../src/services/vm-admission-control';
 import { ensurePoolsWithStarterMachines } from '../helpers/capacity-pool-picks';
@@ -477,6 +480,293 @@ describe('session recovery stable task identity', () => {
     }
   });
 
+  it('defers rebuilding a missing approved runner while an older replacement owns the binding', async () => {
+    const sqlite = new Database(':memory:');
+    try {
+      await seedStableRecoveryFixture(sqlite);
+      sqlite.exec(`UPDATE workspaces SET chat_session_id=NULL;
+        INSERT INTO workspaces (id,user_id,project_id,status,chat_session_id)
+        VALUES ('retained','user-1','project-1','stopped','chat-1');
+        UPDATE tasks SET status='queued', workspace_id=NULL WHERE id='task-1';
+        UPDATE session_snapshots SET recovery_status='waking', recovery_task_id='task-1',
+          recovery_attempt_id='current-attempt', recovery_attempts=1`);
+      const before = sqlite.prepare('SELECT * FROM session_snapshots').get();
+      await expect(
+        startMissingSessionRecoveryRunner(
+          { DATABASE: createSqliteD1(sqlite) } as Env,
+          'project-1',
+          'chat-1',
+          {
+            taskId: 'task-1',
+            projectId: 'project-1',
+            chatSessionId: 'chat-1',
+            providerLimitApproval: {
+              receipt: 'receipt',
+              ownerUserId: 'user-1',
+              snapshotId: 'snapshot-1',
+              expiresAt: Date.now() + 60_000,
+              sourceCredentialReference: null,
+            },
+          },
+          'current-attempt'
+        )
+      ).resolves.toEqual({ status: 'unavailable', reason: 'workspace_session_binding_unreleased' });
+      expect(sqlite.prepare('SELECT * FROM session_snapshots').get()).toEqual(before);
+      expect(startTaskRunnerDOMock).not.toHaveBeenCalled();
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('refuses late linkage from an old runner after a new claim without touching the binding', async () => {
+    const sqlite = new Database(':memory:');
+    try {
+      await seedStableRecoveryFixture(sqlite);
+      sqlite.exec(`CREATE UNIQUE INDEX workspace_chat_unique ON workspaces(chat_session_id);
+        UPDATE workspaces SET chat_session_id = NULL;
+        INSERT INTO workspaces (id, user_id, project_id, node_id, status)
+        VALUES ('late-workspace', 'user-1', 'project-1', 'node-1', 'creating');
+        UPDATE session_snapshots SET recovery_status='waking', recovery_task_id='task-1',
+          recovery_attempt_id='new-attempt', recovery_attempts=1;
+        UPDATE tasks SET status='queued', workspace_id=NULL WHERE id='task-1'`);
+      const database = createSqliteD1(sqlite);
+      const before = sqlite.prepare('SELECT * FROM session_snapshots').get();
+      await expect(
+        ensureSessionLinked(
+          {
+            taskId: 'task-1',
+            projectId: 'project-1',
+            userId: 'user-1',
+            stepResults: { chatSessionId: 'chat-1' },
+            config: { resumeSnapshotChatSessionId: 'chat-1', recoveryAttemptId: 'old-attempt' },
+          } as TaskRunnerState,
+          'late-workspace',
+          {
+            env: { DATABASE: database },
+            assertRecoveryAuthority: vi.fn(async () => undefined),
+          } as unknown as TaskRunnerContext
+        )
+      ).rejects.toMatchObject({ name: 'SessionRecoveryAuthorityRevokedError' });
+      expect(
+        sqlite
+          .prepare('SELECT chat_session_id FROM workspaces WHERE chat_session_id IS NOT NULL')
+          .all()
+      ).toEqual([]);
+      expect(sqlite.prepare('SELECT * FROM session_snapshots').get()).toEqual(before);
+      expect(projectDataService.linkSessionToWorkspace).not.toHaveBeenCalled();
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it.each([
+    ['task linkage', 'old-attempt'],
+    ['task linkage', null],
+    ['snapshot linkage', 'old-attempt'],
+    ['snapshot linkage', null],
+  ])('refuses supersession between workspace and %s (attempt %s)', async (boundary, attempt) => {
+    const sqlite = new Database(':memory:');
+    try {
+      await seedStableRecoveryFixture(sqlite);
+      sqlite.exec(`CREATE UNIQUE INDEX workspace_chat_unique ON workspaces(chat_session_id);
+        UPDATE workspaces SET chat_session_id=NULL;
+        INSERT INTO workspaces (id,user_id,project_id,node_id,status)
+        VALUES ('obsolete','user-1','project-1','node-1','creating');
+        UPDATE tasks SET status='queued',workspace_id=NULL WHERE id='task-1';
+        UPDATE session_snapshots SET recovery_status='waking',recovery_task_id='task-1',
+          recovery_attempts=1`);
+      sqlite.prepare('UPDATE session_snapshots SET recovery_attempt_id=?').run(attempt);
+      const database = createSqliteD1(sqlite);
+      const prepare = database.prepare.bind(database);
+      let superseded = false;
+      let newerSnapshot: unknown;
+      vi.spyOn(database, 'prepare').mockImplementation((query) => {
+        const statement = prepare(query);
+        const matches =
+          boundary === 'task linkage'
+            ? /^\s*UPDATE tasks/.test(query)
+            : /^\s*UPDATE ["']?session_snapshots/i.test(query);
+        if (!matches) return statement;
+        const bind = statement.bind.bind(statement);
+        statement.bind = (...values: unknown[]) => {
+          const bound = bind(...values);
+          const run = bound.run.bind(bound);
+          bound.run = async () => {
+            if (!superseded) {
+              superseded = true;
+              // Cleanup released attempt A; attempt B reactivated the stable task.
+              // Interleave after A's preceding real SQL write, before its next write.
+              expect(
+                sqlite
+                  .prepare("SELECT chat_session_id FROM workspaces WHERE id='obsolete'")
+                  .pluck()
+                  .get()
+              ).toBe('chat-1');
+              sqlite.exec(`UPDATE workspaces SET chat_session_id=NULL WHERE id='obsolete';
+                UPDATE tasks SET workspace_id=NULL WHERE id='task-1';
+                UPDATE session_snapshots SET recovery_attempt_id='new-attempt',
+                  recovery_workspace_id=NULL,recovery_attempts=2`);
+              newerSnapshot = sqlite.prepare('SELECT * FROM session_snapshots').get();
+            }
+            return run();
+          };
+          return bound;
+        };
+        return statement;
+      });
+      await expect(
+        ensureSessionLinked(
+          {
+            taskId: 'task-1',
+            projectId: 'project-1',
+            userId: 'user-1',
+            stepResults: { chatSessionId: 'chat-1' },
+            config: { resumeSnapshotChatSessionId: 'chat-1', recoveryAttemptId: attempt },
+          } as TaskRunnerState,
+          'obsolete',
+          {
+            env: { DATABASE: database },
+            assertRecoveryAuthority: vi.fn(async () => undefined),
+          } as unknown as TaskRunnerContext
+        )
+      ).rejects.toMatchObject({ name: 'SessionRecoveryAuthorityRevokedError' });
+      expect(superseded).toBe(true);
+      expect(taskRow(sqlite)).toMatchObject({ workspace_id: null, status: 'queued' });
+      expect(sqlite.prepare('SELECT * FROM session_snapshots').get()).toEqual(newerSnapshot);
+      expect(projectDataService.linkSessionToWorkspace).not.toHaveBeenCalled();
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('converges on a concurrent reclaim winner that has already bound its replacement', async () => {
+    const sqlite = new Database(':memory:');
+    try {
+      await seedStableRecoveryFixture(sqlite);
+      sqlite.exec(`UPDATE workspaces SET chat_session_id = NULL;
+        UPDATE tasks SET status='failed', workspace_id=NULL WHERE id='task-1';
+        UPDATE session_snapshots SET recovery_status='waking', recovery_task_id='task-1',
+          recovery_attempt_id='old-attempt', recovery_claimed_at='2026-08-15T00:00:00.000Z', recovery_attempts=1`);
+      const database = createSqliteD1(sqlite);
+      const prepare = database.prepare.bind(database);
+      let writes = 0;
+      vi.spyOn(database, 'prepare').mockImplementation((query) => {
+        const statement = prepare(query);
+        if (!/^update "session_snapshots"/.test(query)) return statement;
+        const bind = statement.bind.bind(statement);
+        statement.bind = (...values: unknown[]) => {
+          const bound = bind(...values);
+          const run = bound.run.bind(bound);
+          bound.run = async () => {
+            if (++writes === 2) {
+              sqlite
+                .prepare(
+                  `UPDATE session_snapshots SET recovery_attempt_id='winner', recovery_claimed_at=?`
+                )
+                .run(new Date().toISOString());
+              sqlite.exec(`UPDATE tasks SET status='queued', workspace_id='winner-workspace' WHERE id='task-1';
+                INSERT INTO workspaces (id,user_id,project_id,status,chat_session_id)
+                VALUES ('winner-workspace','user-1','project-1','creating','chat-1')`);
+            }
+            return run();
+          };
+          return bound;
+        };
+        return statement;
+      });
+      await expect(
+        ensureSessionRecovery({ DATABASE: database } as Env, 'project-1', 'chat-1')
+      ).resolves.toEqual({ status: 'waking', taskId: 'task-1' });
+      expect(writes).toBe(2);
+      expect(startTaskRunnerDOMock).not.toHaveBeenCalled();
+      expect(sqlite.prepare('SELECT recovery_attempts FROM session_snapshots').pluck().get()).toBe(
+        1
+      );
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it.each(['failed', 'waking'])(
+    'defers a stopped replacement binding without spending the %s wake budget, then wakes after deletion',
+    async (recoveryStatus) => {
+      const sqlite = new Database(':memory:');
+      try {
+        await seedStableRecoveryFixture(sqlite);
+        sqlite.exec(`
+          CREATE UNIQUE INDEX workspace_chat_unique ON workspaces(chat_session_id);
+          UPDATE workspaces SET chat_session_id = NULL WHERE id = 'workspace-1';
+          UPDATE tasks SET status = 'failed', workspace_id = NULL WHERE id = 'task-1';
+          INSERT INTO workspaces (id, user_id, project_id, node_id, status, chat_session_id)
+          VALUES ('retained', 'user-1', 'project-1', 'node-1', 'stopped', 'chat-1'),
+                 ('replacement', 'user-1', 'project-1', 'node-1', 'creating', NULL);
+        `);
+        sqlite
+          .prepare(
+            `UPDATE session_snapshots SET recovery_status = ?,
+          recovery_task_id = 'task-1', recovery_attempt_id = 'old-attempt',
+          recovery_claimed_at = '2026-08-15T00:00:00.000Z', recovery_attempts = 1,
+          recovery_failed_at = ?`
+          )
+          .run(recoveryStatus, new Date().toISOString());
+        const database = createSqliteD1(sqlite);
+        // Drive the real asynchronous linking writer; on broken code the UNIQUE
+        // collision is caught as a failed wake and spends another snapshot attempt.
+        startTaskRunnerDOMock.mockImplementation(async (_env, input) => {
+          await ensureSessionLinked(
+            {
+              taskId: 'task-1',
+              projectId: 'project-1',
+              userId: 'user-1',
+              stepResults: { chatSessionId: 'chat-1' },
+              config: {
+                resumeSnapshotChatSessionId: 'chat-1',
+                taskMode: 'conversation',
+                recoveryAttemptId: input.recoveryAttemptId,
+              },
+            } as TaskRunnerState,
+            'replacement',
+            {
+              env: { DATABASE: database },
+              assertRecoveryAuthority: vi.fn(async () => undefined),
+            } as unknown as TaskRunnerContext
+          );
+        });
+        const before = sqlite.prepare('SELECT * FROM session_snapshots').get();
+        for (let i = 0; i < 5; i++) {
+          await expect(
+            ensureSessionRecovery({ DATABASE: database } as Env, 'project-1', 'chat-1')
+          ).resolves.toEqual({
+            status: 'unavailable',
+            reason: 'workspace_session_binding_unreleased',
+          });
+          expect(sqlite.prepare('SELECT * FROM session_snapshots').get()).toEqual(before);
+        }
+        expect(startTaskRunnerDOMock).not.toHaveBeenCalled();
+        expect(taskRow(sqlite)).toMatchObject({ status: 'failed', workspace_id: null });
+        expect(
+          sqlite.prepare("SELECT chat_session_id FROM workspaces WHERE id='retained'").pluck().get()
+        ).toBe('chat-1');
+        // Ordinary cleanup supplies strict proof; the next user wake can proceed.
+        sqlite.exec(`UPDATE workspaces SET status = 'deleted',
+          runtime_deletion_confirmed_at = '2026-08-15T02:00:00.000Z' WHERE id = 'retained'`);
+        await expect(
+          ensureSessionRecovery({ DATABASE: database } as Env, 'project-1', 'chat-1')
+        ).resolves.toEqual({ status: 'waking', taskId: 'task-1' });
+        expect(startTaskRunnerDOMock).toHaveBeenCalledTimes(1);
+        expect(taskRow(sqlite)).toMatchObject({ workspace_id: 'replacement' });
+        expect(
+          sqlite.prepare("SELECT chat_session_id FROM workspaces WHERE id='retained'").pluck().get()
+        ).toBeNull();
+        expect(
+          sqlite.prepare('SELECT recovery_attempts FROM session_snapshots').pluck().get()
+        ).toBe(2);
+      } finally {
+        sqlite.close();
+      }
+    }
+  );
+
   it('wakes from an older snapshot after a later confirmed-deleted runtime retained the binding', async () => {
     const sqlite = new Database(':memory:');
     try {
@@ -496,13 +786,18 @@ describe('session recovery stable task identity', () => {
       const database = createSqliteD1(sqlite);
       // Exercise the actual runtime session-link writer, including the production UNIQUE
       // constraint. A wake response alone misses the asynchronous linking failure.
-      startTaskRunnerDOMock.mockImplementationOnce(async () => {
+      startTaskRunnerDOMock.mockImplementationOnce(async (_env, input) => {
         await ensureSessionLinked(
           {
             taskId: 'task-1',
             projectId: 'project-1',
+            userId: 'user-1',
             stepResults: { chatSessionId: 'chat-1' },
-            config: { resumeSnapshotChatSessionId: 'chat-1', taskMode: 'conversation' },
+            config: {
+              resumeSnapshotChatSessionId: 'chat-1',
+              taskMode: 'conversation',
+              recoveryAttemptId: input.recoveryAttemptId,
+            },
           } as TaskRunnerState,
           'replacement',
           {
@@ -585,7 +880,17 @@ describe('session recovery stable task identity', () => {
           )
           .run(userId, projectId, status, deletionConfirmed);
         sqlite.prepare('UPDATE nodes SET runtime_termination_confirmed_at = ?').run(nodeTerminated);
-        await wake(createSqliteD1(sqlite));
+        const result = await wake(createSqliteD1(sqlite));
+        if (!released) {
+          expect(result).toEqual({
+            status: 'unavailable',
+            reason: 'workspace_session_binding_unreleased',
+          });
+          expect(
+            sqlite.prepare('SELECT recovery_attempts FROM session_snapshots').pluck().get()
+          ).toBe(0);
+          expect(startTaskRunnerDOMock).not.toHaveBeenCalled();
+        }
         expect(
           sqlite.prepare("SELECT chat_session_id FROM workspaces WHERE id='retained'").pluck().get()
         ).toBe(released ? null : 'chat-1');

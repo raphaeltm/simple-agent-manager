@@ -8,6 +8,7 @@
  * selfhost-sealed-secrets-contract.test.ts and scripts/selfhost/live/key-agent-celld.live.test.ts.
  */
 import { generateKeyPairSync, sign } from 'node:crypto';
+import { setImmediate as drainMicrotasks } from 'node:timers/promises';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,6 +20,7 @@ import {
 } from '../../src/selfhost/runtime-secrets';
 import { wrapDurableObject } from '../../src/selfhost/runtime-secrets-durable-object';
 import { wrapWorker } from '../../src/selfhost/runtime-secrets-worker';
+import * as encryptionKeyFallback from '../../src/services/encryption-key-fallback';
 import {
   previousEncryptionKeyFor,
   resetSelfHostRotationScopeForTests,
@@ -515,7 +517,35 @@ describe('wrapDurableObject', () => {
       now = 1_000_000;
       vi.spyOn(Date, 'now').mockImplementation(() => now);
     });
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    // Refusal/transport-failure mocks do no native I/O: drain their stream/promise jobs.
+    // Successful loads also await native WebCrypto, so observe their final installation below.
+    const settle = drainMicrotasks;
+
+    function nextBundleInstallation(secrets: Record<string, string>) {
+      const requested = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const installed = Promise.withResolvers<void>();
+      const setKeys = encryptionKeyFallback.setPreviousEncryptionKeys;
+      // loadRuntimeSecrets publishes its cache before registering the fallback. Preserve the
+      // real registration and signal only after BOTH are installed, including native crypto.
+      vi.spyOn(encryptionKeyFallback, 'setPreviousEncryptionKeys').mockImplementationOnce(
+        (keys) => {
+          setKeys(keys);
+          installed.resolve();
+        }
+      );
+      const respond = ok(secrets);
+      fetchMock.mockImplementationOnce(async (request) => {
+        requested.resolve();
+        await release.promise;
+        return respond(request);
+      });
+      return {
+        requested: requested.promise,
+        release: release.resolve,
+        installed: installed.promise,
+      };
+    }
 
     async function resident() {
       await loadRuntimeSecrets(boundedEnv());
@@ -533,14 +563,16 @@ describe('wrapDurableObject', () => {
     });
 
     it('picks up a rotated value once due (refreshed in the background)', async () => {
-      fetchMock
-        .mockImplementationOnce(ok({ ENCRYPTION_KEY: 'k1' }))
-        .mockImplementation(ok({ ENCRYPTION_KEY: 'k2' }));
+      fetchMock.mockImplementationOnce(ok({ ENCRYPTION_KEY: 'k1' }));
       const object = await resident();
+      const refresh = nextBundleInstallation({ ENCRYPTION_KEY: 'k2' });
       now += 1001;
       expect(object.env.ENCRYPTION_KEY).toBe('k1');
-      await settle();
-      await settle();
+      await refresh.requested;
+      expect(object.env.ENCRYPTION_KEY).toBe('k1');
+      expect(fetchMock).toHaveBeenCalledTimes(2); // overlapping reads share the refresh
+      refresh.release();
+      await refresh.installed;
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(object.env.ENCRYPTION_KEY).toBe('k2');
       expect(object.env.DATABASE).toEqual({ binding: 'db' });
@@ -548,15 +580,19 @@ describe('wrapDurableObject', () => {
 
     it('refreshes the rotation read fallback with the new bundle (Codex P1)', async () => {
       // A rotation's transitional bundle reaches an object built before it, through the refresh.
-      fetchMock
-        .mockImplementationOnce(ok({ ENCRYPTION_KEY: 'k1' }))
-        .mockImplementation(ok({ ENCRYPTION_KEY: 'k2', ENCRYPTION_KEY_PREVIOUS: 'k1' }));
+      fetchMock.mockImplementationOnce(ok({ ENCRYPTION_KEY: 'k1' }));
       const object = await resident();
+      const refresh = nextBundleInstallation({
+        ENCRYPTION_KEY: 'k2',
+        ENCRYPTION_KEY_PREVIOUS: 'k1',
+      });
       expect(previousEncryptionKeyFor('k1')).toBeUndefined();
       now += 1001;
       expect(object.env.ENCRYPTION_KEY).toBe('k1');
-      await settle();
-      await settle();
+      await refresh.requested;
+      expect(previousEncryptionKeyFor('k2')).toBeUndefined();
+      refresh.release();
+      await refresh.installed;
       expect(object.env.ENCRYPTION_KEY).toBe('k2');
       expect(previousEncryptionKeyFor('k2')).toBe('k1');
     });
@@ -569,7 +605,6 @@ describe('wrapDurableObject', () => {
       now += 1001;
       void object.env.ENCRYPTION_KEY;
       await settle();
-      await settle();
       expect(() => object.env.ENCRYPTION_KEY).toThrow(/no longer available/);
     });
 
@@ -580,7 +615,6 @@ describe('wrapDurableObject', () => {
       const object = await resident();
       now += 4999;
       expect(object.env.ENCRYPTION_KEY).toBe('k1');
-      await settle();
       await settle();
       now += 1;
       expect(() => object.env.ENCRYPTION_KEY).toThrow(/no longer available/);

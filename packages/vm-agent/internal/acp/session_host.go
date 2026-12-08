@@ -216,7 +216,8 @@ type SessionHost struct {
 	// agent cannot double-spawn a process for one session.
 	selectionInProgress bool
 	// Identifies only the explicit resume that actually selected this host.
-	resumeAttemptID string
+	resumeAttemptID    string
+	preservationFenced bool
 	// intentionalProcessStop is the agent process that was stopped on purpose,
 	// so the process monitor restarts it in place (LoadSession resume) without
 	// counting a crash: no rapid-exit or active-prompt error, no restartCount

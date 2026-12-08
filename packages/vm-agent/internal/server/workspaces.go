@@ -1283,6 +1283,7 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 		ProjectID        string                          `json:"projectId,omitempty"`
 		TaskID           string                          `json:"taskId,omitempty"`
 		TaskMode         string                          `json:"taskMode,omitempty"`
+		FreshWorkspace   bool                            `json:"freshWorkspace,omitempty"`
 		AcpInteractions  acp.AcpInteractionRuntimeConfig `json:"acpInteractions,omitempty"`
 		// InjectedInstructions is SAM-managed system-injected prompt text (e.g. the
 		// get_instructions reminder). Delivered to the agent as model input but
@@ -1383,10 +1384,11 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 			taskMode = config.TaskModeTask
 		}
 		s.sessionTaskCtx[hostKey] = taskCallbackContext{
-			ProjectID:   projectIDForTask,
-			TaskID:      taskID,
-			WorkspaceID: workspaceID,
-			TaskMode:    taskMode,
+			ProjectID:      projectIDForTask,
+			TaskID:         taskID,
+			WorkspaceID:    workspaceID,
+			TaskMode:       taskMode,
+			FreshWorkspace: body.FreshWorkspace,
 		}
 	} else {
 		delete(s.sessionTaskCtx, hostKey)
@@ -1501,6 +1503,9 @@ func (s *Server) startAgentWithPrompt(host *acp.SessionHost, workspaceID, sessio
 
 func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, workspaceID, sessionID, agentType, initialPrompt, injectedInstructions, messageID string, observer acp.PromptTerminalObserver, fingerprints ...string) {
 	ctx := context.Background()
+	s.sessionHostMu.Lock()
+	freshWorkspace := s.sessionTaskCtx[workspaceID+":"+sessionID].FreshWorkspace
+	s.sessionHostMu.Unlock()
 
 	// Idempotency: if the host is already prompting, a prompt is in progress —
 	// do not send a duplicate. If already ready, skip agent selection.
@@ -1531,7 +1536,13 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, workspaceID
 			// can transition the task to failed.
 			promptErr := fmt.Errorf("%s: agent status is %s", errMsg, host.Status())
 			if cb := host.OnPromptCompleteCallback(); cb != nil {
-				cb("error", promptErr)
+				// Initial startup failure must reach bounded snapshot/sleep even in conversation mode.
+				// Agent history says nothing about filesystem work from terminals or other tools.
+				stopReason := fatalErrorStopReason
+				if freshWorkspace {
+					stopReason = agentStartupFailedStopReason
+				}
+				cb(stopReason, promptErr)
 			}
 			if observer != nil {
 				observer("error", promptErr)

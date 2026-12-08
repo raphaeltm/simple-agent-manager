@@ -6,6 +6,10 @@ import { log } from '../lib/logger';
 import type { SessionRecoverySourceTaskGuard } from './session-recovery-authority';
 import { reconcileSessionRecoveryBindingFailure } from './session-recovery-binding-failure';
 import {
+  hasAvailableSessionRecoveryWorkspaceBinding,
+  sessionRecoveryWorkspaceBindingAvailable,
+} from './session-recovery-workspace-binding';
+import {
   isRestorableSnapshot,
   type SessionSnapshotRecoveryClaim,
 } from './session-snapshot-artifacts';
@@ -148,6 +152,7 @@ async function claimOnce(
         isNotNull(schema.sessionSnapshots.sleepingAt),
         gt(schema.sessionSnapshots.expiresAt, now.toISOString()),
         claimBudgetCondition,
+        sessionRecoveryWorkspaceBindingAvailable(),
         or(
           isNull(schema.sessionSnapshots.recoveryStatus),
           eq(schema.sessionSnapshots.recoveryStatus, 'failed')
@@ -195,6 +200,7 @@ async function claimOnce(
       )
     )
     .limit(1);
+  const bindingIsAvailable = () => hasAvailableSessionRecoveryWorkspaceBinding(db, input);
   if (snapshot?.recoveryStatus === 'waking' && snapshot.recoveryTaskId) {
     if (!(await sourceTaskGuardIsValid(db, input.sourceTaskGuard))) {
       return { status: 'unavailable', reason: 'source_task_not_wakeable' };
@@ -239,6 +245,9 @@ async function claimOnce(
         now: nowIso,
       });
     }
+    if (!(await bindingIsAvailable())) {
+      return { status: 'unavailable', reason: 'workspace_session_binding_unreleased' };
+    }
     if (claimBudgetAvailable(snapshot)) {
       const reclaimed = await db
         .update(schema.sessionSnapshots)
@@ -263,6 +272,7 @@ async function claimOnce(
               lte(schema.sessionSnapshots.recoveryClaimedAt, staleBefore)
             ),
             claimBudgetCondition,
+            sessionRecoveryWorkspaceBindingAvailable(),
             archiveMigrationFenceCondition(db, input.chatSessionId),
             sourceTaskGuardCondition(db, input.sourceTaskGuard)
           )
@@ -293,6 +303,11 @@ async function claimOnce(
   }
   if (!isRestorableSnapshot(snapshot.status, snapshot.degradation)) {
     return { status: 'unavailable', reason: 'snapshot_not_complete' };
+  }
+  // A retained runtime binding is a retry prerequisite, not a terminal verdict
+  // about the snapshot. Diagnose the same predicate as the atomic claim writes.
+  if (!(await bindingIsAvailable())) {
+    return { status: 'unavailable', reason: 'workspace_session_binding_unreleased' };
   }
   if (!claimBudgetAvailable(snapshot)) {
     return { status: 'unavailable', reason: 'recovery_attempts_exhausted' };

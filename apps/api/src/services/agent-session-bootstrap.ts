@@ -58,6 +58,8 @@ export interface SamAwareAgentStartInput {
   restoreSnapshotChatSessionId?: string | null;
   promptKind: McpInstructionContextType;
   taskContext?: {
+    /** True only for the initial launch into a new Instant workspace; never a restore. */
+    freshWorkspace?: boolean;
     taskId: string;
     taskMode: McpTaskMode;
     outputBranch?: string | null;
@@ -381,6 +383,8 @@ export async function startSamAwareAgentSession(
             ? {
                 projectId: input.projectId,
                 taskId: input.taskContext.taskId,
+                freshWorkspace:
+                  input.taskContext.freshWorkspace === true && !input.restoreSnapshotChatSessionId,
                 taskMode: input.taskContext.taskMode,
               }
             : undefined,

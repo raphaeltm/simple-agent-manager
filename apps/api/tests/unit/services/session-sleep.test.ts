@@ -1260,7 +1260,7 @@ describe('sleepWorkspaceSession', () => {
     );
   });
 
-  it('acknowledges a Cloudflare Container stop and commits node sleep in the same D1 batch', async () => {
+  it('acknowledges a Cloudflare Container stop and commits lifecycle and usage in one D1 batch', async () => {
     const db = buildDb('cf-container');
     mocks.drizzle.mockReturnValue(db);
     mocks.getRestorableSessionSnapshot
@@ -1290,7 +1290,9 @@ describe('sleepWorkspaceSession', () => {
     expect(mocks.sleepVmAgentContainer).toHaveBeenCalledWith(expect.anything(), 'node-1');
     expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
     expect(db.batch).toHaveBeenCalledWith(expect.arrayContaining([expect.anything()]));
-    expect(db.batch.mock.calls[0]?.[0]).toHaveLength(3);
+    expect(db.batch.mock.calls[0]?.[0]).toHaveLength(4);
+    expect(mocks.cleanupTaskRun).not.toHaveBeenCalled();
+    expect(mocks.stopComputeTracking).not.toHaveBeenCalled();
   });
 
   it('aborts before teardown when ProjectData activity changes during capture', async () => {

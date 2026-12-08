@@ -860,6 +860,26 @@ describe('workspaces session snapshot callback routes', () => {
     );
     expect(incompleteHarness.status).toBe(400);
 
+    const completedBeforeFreshAttempt = mocks.completeSessionSnapshot.mock.calls.length;
+    const ungrantedFreshHarness = await app.request(
+      '/api/workspaces/WS_1/session-snapshot/complete',
+      {
+        method: 'POST',
+        headers: { Authorization: 'Bearer callback-token', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...body,
+          runtime: 'cf-container',
+          manifest: { ...body.manifest, acpSessionId: undefined, harnessResumeMode: 'fresh' },
+        }),
+      },
+      runtimeBindings
+    );
+    expect(ungrantedFreshHarness.status).toBe(400);
+    await expect(ungrantedFreshHarness.json()).resolves.toMatchObject({
+      message: 'Fresh harness snapshot requires current startup preservation authority',
+    });
+    expect(mocks.completeSessionSnapshot).toHaveBeenCalledTimes(completedBeforeFreshAttempt);
+
     const checksumMismatch = await app.request(
       '/api/workspaces/WS_1/session-snapshot/complete',
       {

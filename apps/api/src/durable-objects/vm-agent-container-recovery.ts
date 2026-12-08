@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
+import { startupSleepFinalizationOwnerSql } from '../services/instant-startup-sleep-ownership';
 import {
   parseSessionRuntimeContract,
   resolveSessionRuntimeContract,
@@ -231,6 +232,9 @@ export async function persistRuntimeRecovering(
              AND w.chat_session_id IS ?
              AND w.status IN (${IN_PLACE_WAKEABLE_STATUSES_SQL})
              AND w.runtime_deletion_confirmed_at IS NULL
+             -- Physical release alone is not the sleep commit. Every recovery
+             -- source loses admission until this exact stopping owner finalizes.
+             AND NOT (${startupSleepFinalizationOwnerSql('w', 'nodes')})
          )`
     ).bind(
       RUNTIME_RECOVERING_MESSAGE,
@@ -310,6 +314,38 @@ export async function persistRuntimeRecovering(
       target.projectId,
       target.chatSessionId,
       target.userId,
+      runtimeIncarnationId
+    ),
+    // Rotating the physical runtime revokes the old startup episode atomically.
+    // Keep saved bytes, but never let its claim stop the successor incarnation.
+    env.DATABASE.prepare(
+      `UPDATE session_snapshots
+       SET startup_failure_intent_json = NULL,
+           sleep_status = CASE WHEN sleeping_at IS NULL THEN NULL ELSE sleep_status END,
+           sleep_after = NULL, sleep_claim_id = NULL, sleep_claimed_at = NULL,
+           sleep_fallback_json = NULL,
+           sleep_stopping_since = NULL, capture_generation = NULL, updated_at = ?
+       WHERE workspace_id = ? AND node_id = ? AND user_id = ?
+         AND project_id = ? AND chat_session_id = ?
+         AND startup_failure_intent_json IS NOT NULL
+         AND EXISTS (SELECT 1 FROM workspaces w JOIN nodes n ON n.id = w.node_id
+           WHERE w.id = session_snapshots.workspace_id
+             AND w.node_id = session_snapshots.node_id
+             AND w.user_id = session_snapshots.user_id
+             AND w.project_id = session_snapshots.project_id
+             AND w.chat_session_id = session_snapshots.chat_session_id
+             AND w.callback_generation = ? AND w.status = 'recovery'
+             AND w.runtime_deletion_confirmed_at IS NULL
+             AND n.user_id = session_snapshots.user_id AND n.runtime = 'cf-container'
+             AND n.runtime_incarnation_id = ? AND n.status = 'recovery')`
+    ).bind(
+      now,
+      target.workspaceId,
+      target.nodeId,
+      target.userId,
+      target.projectId,
+      target.chatSessionId,
+      runtimeIncarnationId,
       runtimeIncarnationId
     ),
   ]);

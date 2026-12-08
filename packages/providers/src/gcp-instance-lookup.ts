@@ -112,11 +112,20 @@ export async function getGcpInstanceInZone(
   scope: GcpApiScope,
   zone: string,
   name: string,
-  context?: ProviderRequestContext
+  context?: ProviderRequestContext,
+  requireNotFoundProof = false
 ): Promise<GcpInstancePayload | null> {
   throwIfProviderRequestAborted(context);
+  if (
+    !GCP_ZONE_PATTERN.test(zone) ||
+    (!GCP_INSTANCE_NAME_PATTERN.test(name) && !GCP_INSTANCE_ID_PATTERN.test(name))
+  ) {
+    throw new ProviderError('gcp', undefined, 'Invalid GCP exact name/zone lookup', {
+      category: 'invalid_config',
+    });
+  }
   const headers = await scope.authHeaders(context);
-  return await findNamedInstance(scope, [zone], name, headers, context);
+  return await findNamedInstance(scope, [zone], name, headers, context, requireNotFoundProof);
 }
 
 async function findNamedInstance(
@@ -124,7 +133,8 @@ async function findNamedInstance(
   zones: readonly string[],
   idOrName: string,
   headers: Record<string, string>,
-  context?: ProviderRequestContext
+  context?: ProviderRequestContext,
+  requireNotFoundProof = false
 ): Promise<GcpInstancePayload | null> {
   for (const zone of zones) {
     throwIfProviderRequestAborted(context);
@@ -140,7 +150,12 @@ async function findNamedInstance(
       return instance;
     } catch (err) {
       rethrowIfProviderRequestAborted(err, context);
-      if (err instanceof ProviderError && err.statusCode === 404) continue;
+      if (
+        err instanceof ProviderError &&
+        err.statusCode === 404 &&
+        (!requireNotFoundProof || err.context?.gcpAuthoritativeNotFound === true)
+      )
+        continue;
       throw err;
     }
   }

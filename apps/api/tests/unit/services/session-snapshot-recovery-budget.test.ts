@@ -135,6 +135,8 @@ beforeEach(() => {
     schema.taskStatusEvents,
     // Read by the claim's archive-migration fence.
     schema.projectDataSessionLocations,
+
+    schema.nodes,
   ]);
 });
 

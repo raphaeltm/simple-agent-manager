@@ -257,6 +257,10 @@ beforeEach(() => {
     sqlite,
     new URL('../../../src/db/migrations/0263_inbox_replies.sql', import.meta.url)
   );
+  applySqliteMigration(
+    sqlite,
+    new URL('../../../src/db/migrations/0271_inbox_reply_delivery.sql', import.meta.url)
+  );
   for (const id of ['owner', 'mate', 'stranger'])
     insert('users', { id, name: id, email: `${id}@x.test`, role: 'superadmin', status: 'active' });
   insert('projects', { id: 'p', user_id: 'owner', name: 'Project' });
@@ -980,7 +984,11 @@ describe('inbox replies through the real route on SQLite', () => {
         { message_id: second.body.messageId, agent_acted_at: null },
       ]);
       expect((await req('')).body.items).toHaveLength(0);
-      expect((await req('/count')).body).toEqual({ needsYou: 0, blocking: 0 });
+      expect((await req('/count')).body).toEqual({
+        needsYou: 0,
+        blocking: 0,
+        nextReplyCheckInMs: expect.any(Number),
+      });
       expect((await req('?filter=archived')).body.items[0]).toMatchObject({ ref, withAgent: true });
     }
   );
@@ -1002,7 +1010,11 @@ describe('inbox replies through the real route on SQLite', () => {
     expect(
       sqlite.prepare('SELECT COUNT(*) AS n FROM inbox_replies WHERE agent_acted_at IS NULL').get()
     ).toEqual({ n: 2 });
-    expect((await req('/count')).body).toEqual({ needsYou: 0, blocking: 0 });
+    expect((await req('/count')).body).toEqual({
+      needsYou: 0,
+      blocking: 0,
+      nextReplyCheckInMs: expect.any(Number),
+    });
     expect((await req('?filter=archived')).body.items[0]).toMatchObject({ ref, withAgent: true });
     const context = ctx();
     context.ports.inboxTasks.createComment = vi
@@ -1404,7 +1416,11 @@ describe('inbox replies through the real route on SQLite', () => {
     expect(delivery.deliveryContent).toContain('Choose the retry cap?');
     expect(delivery.deliveryContent).toContain('inbox_write resolve');
     expect((await req('')).body.items).toHaveLength(0);
-    expect((await req('/count')).body).toEqual({ needsYou: 0, blocking: 0 });
+    expect((await req('/count')).body).toEqual({
+      needsYou: 0,
+      blocking: 0,
+      nextReplyCheckInMs: expect.any(Number),
+    });
     expect((await req('?filter=archived')).body.items[0]).toMatchObject({
       ref,
       status: 'open',
@@ -1721,7 +1737,11 @@ describe('inbox replies through the real route on SQLite', () => {
     expect(failed.status).toBe(500);
     expect(edge.answer).not.toHaveBeenCalled();
     expect(marker.resolvedAt).toBeNull();
-    expect((await req('/count')).body).toEqual({ needsYou: 0, blocking: 0 });
+    expect((await req('/count')).body).toEqual({
+      needsYou: 0,
+      blocking: 0,
+      nextReplyCheckInMs: expect.any(Number),
+    });
     // Acceptance succeeds but the immediate rejection fails; its durable metadata
     // lets the delivery adapter repair the rejection before forwarding the message.
     edge.answer.mockRejectedValueOnce(new Error('InteractionStore unavailable'));
@@ -1743,7 +1763,11 @@ describe('inbox replies through the real route on SQLite', () => {
       })
     ).toBeNull();
     expect(edge.answer.mock.calls[1]![5]).toEqual(edge.answer.mock.calls[0]![5]);
-    expect((await req('/count')).body).toEqual({ needsYou: 0, blocking: 0 });
+    expect((await req('/count')).body).toEqual({
+      needsYou: 0,
+      blocking: 0,
+      nextReplyCheckInMs: expect.any(Number),
+    });
     expect((await req('?filter=archived')).body.items[0]).toMatchObject({
       ref,
       status: 'done',

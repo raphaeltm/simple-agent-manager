@@ -205,7 +205,10 @@ export async function completeSessionSnapshot(
     .where(
       and(
         eq(schema.sessionSnapshots.chatSessionId, input.chatSessionId),
-        eq(schema.sessionSnapshots.captureGeneration, captureGeneration)
+        eq(schema.sessionSnapshots.captureGeneration, captureGeneration),
+        input.expectedStartupFailureIntentJson !== undefined
+          ? sql`${schema.sessionSnapshots.startupFailureIntentJson} IS ${input.expectedStartupFailureIntentJson}`
+          : undefined
       )
     );
   if (!(completed.meta.changes ?? 0)) {
