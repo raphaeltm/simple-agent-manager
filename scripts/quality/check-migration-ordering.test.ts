@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { isAllowedDuplicateSet } from './check-migration-ordering';
@@ -89,6 +90,13 @@ describe('D1 migration ordering check', () => {
     expectOnlyTheseDuplicateFiles('0263', [
       '0263_inbox_replies.sql',
       '0263_platform_feedback_triage_idea_ownership.sql',
+    ]);
+  });
+
+  it('preserves only the exact staging-applied startup intent and inbox delivery pair', () => {
+    expectOnlyTheseDuplicateFiles('0271', [
+      '0271_inbox_reply_delivery.sql',
+      '0271_session_snapshot_startup_failure_intent.sql',
     ]);
   });
 

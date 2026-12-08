@@ -800,3 +800,19 @@ confirming the introduced complexity finding was removed. Its E2E smoke passed; 
 success is retained as history rather than a substitute for the next candidate's gates.
 Final restored predicate: full startup Workers suite26/26, route/test ESLint, API typecheck,
 formatting and diff checks PASS. Route remains411 lines (below500); tests are exempt.
+
+### 2026-12-08 current-head CI repairs
+
+Full CI48067341421 exposed six Amp route test failures after direct admission changed
+from Drizzle insert to atomic db.run; updated only the test adapter to decode the real
+parameterized SQL and preserve existing profile/MCP/no-side-effect assertions. All16
+route tests pass. Production route behavior and26-test Workers evidence remain unchanged.
+
+Main reconciliation also introduced duplicate0271 prefixes. Read-only live D1 on staging
+confirmed startup intent filename applied as id305 at2026-12-01 18:53:41 UTC and inbox
+delivery as id306 at2026-12-08 09:05:15 UTC. Preserve both exact filenames/SQL: renaming
+would replay ADD COLUMN. Added only this exact pair to the existing migration-ordering
+compatibility set, with regression rejecting a third filename. All10 ordering tests and
+ordering check pass. No migration-safety exception added. Independent Cloudflare/test
+review PASS; targeted lint/format/diff checks pass. Current full CI and final staging
+remain required; no merge/deploy claimed.
