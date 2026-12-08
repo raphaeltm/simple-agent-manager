@@ -1,0 +1,53 @@
+{
+  "results": [
+    {
+      "viewport": "mobile",
+      "path": "/dashboard",
+      "status": "PASS"
+    },
+    {
+      "viewport": "mobile",
+      "path": "/projects",
+      "status": "PASS"
+    },
+    {
+      "viewport": "mobile",
+      "path": "/settings",
+      "status": "PASS"
+    },
+    {
+      "viewport": "mobile",
+      "persistedLibraryMermaid": 3,
+      "invalidSourceFallback": 1,
+      "inertSvg": true,
+      "previewModal": "PASS",
+      "overflow": "PASS",
+      "modalCloseCleanup": "PASS"
+    },
+    {
+      "viewport": "desktop",
+      "path": "/dashboard",
+      "status": "PASS"
+    },
+    {
+      "viewport": "desktop",
+      "path": "/projects",
+      "status": "PASS"
+    },
+    {
+      "viewport": "desktop",
+      "path": "/settings",
+      "status": "PASS"
+    },
+    {
+      "viewport": "desktop",
+      "persistedLibraryMermaid": 3,
+      "invalidSourceFallback": 1,
+      "inertSvg": true,
+      "previewModal": "PASS",
+      "overflow": "PASS",
+      "modalCloseCleanup": "PASS"
+    }
+  ],
+  "errors": []
+}
