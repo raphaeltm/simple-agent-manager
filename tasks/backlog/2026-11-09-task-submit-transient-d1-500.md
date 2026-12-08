@@ -17,8 +17,7 @@ Found on staging on 2026-11-09 at 02:38:16Z while verifying queue-aware placemen
 `2026-11-08-queue-aware-workspace-placement.md`, PR #2600). Four submits were sent at once for
 one project. Three failed within 20 ms of each other, all in `project_authorization`, and the
 fourth succeeded. The requests failed before the task insert, so no rows were left behind.
-Request IDs: `6b3fb507-c3de-48ee-9232-eecced28e8cc`, `a27a70a7-688e-40a1-8486-e6bfb05765b1`,
-`2d27b071-dbad-4000-99c5-576281c48182` (staging `platform_errors`). The code path is not
+Private request correlation remains in the SAM idea; it is omitted from public repository text. The code path is not
 changed by PR #2600.
 
 ## Acceptance Criteria
@@ -30,3 +29,26 @@ changed by PR #2600.
 - [ ] No retry happens after any effect, such as a task insert
 - [ ] Test: a D1 stub that fails once with a transient error and then succeeds yields a
       successful submit; a non-transient D1 error still fails immediately
+
+## Research and implementation
+
+- Main's shared `d1ErrorCategory` and `withDeadline` supply classification and deadline handling.
+  PR #3061 retries Go HTTP reads, so it has no TypeScript D1 helper to import. Open PRs
+  #3030 and #3060 have caller-specific loops; consolidation is possible when they land.
+- The current REST route also authorizes before receipt handling. Both that check and
+  the shared submit service check use the same specialized authorization recovery.
+- [x] Add typed admin attempt/window overrides and DEFAULT_* constants.
+- [x] Return sanitized 503 and Retry-After after transient recovery exhaustion.
+- [x] Route tests cover both checks, four concurrent requests, real task row counts,
+      terminal failures, insert/post-insert failure controls, maximum attempts and deadline/late success.
+- [x] Record budget arithmetic in the submit contract and admin guide.
+- [ ] Complete local specialist review and quality checks.
+- [ ] Deploy staging; submit real task, confirm starts and promptly delete test VM.
+- [ ] Merge, monitor production deployment and basic smoke; query submit errors in bounded window.
+- [ ] Link PR on SAM idea and complete idea only after shipment.
+
+## Validation
+
+Original implementation failed exactly the two transient-then-success route tests and
+exhaustion503 test; all 30 controls passed. Current route suite: 38/38 passed.
+Baseline lint23/23 and typecheck38/38 passed. Further validation/release evidence follows.
