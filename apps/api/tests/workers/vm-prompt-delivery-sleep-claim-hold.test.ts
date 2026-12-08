@@ -159,6 +159,86 @@ describe('durable delivery while a sleep is claimed', () => {
     expect(vm.prompts).toHaveLength(1);
   });
 
+  it.each(['exact', 'stale', 'ordinary'] as const)(
+    'keeps startup preservation delivery pending only for an %s grant',
+    async (grant) => {
+      const f = await runningConversationWithQueuedMessage();
+      const vm = installVm(f);
+      await claimSleep(f);
+      const intent = JSON.stringify({
+        version: 1,
+        taskId: f.b.taskId,
+        workspaceId: f.b.workspaceId,
+        nodeId: f.nodeId,
+        userId: f.memberId,
+        projectId: f.projectId,
+        chatSessionId: f.b.sessionId,
+        agentSessionId: f.b.agentSessionId,
+        nodeRuntimeIncarnationId: grant === 'stale' ? 'old-runtime' : 'startup-runtime',
+        workspaceGeneration: '',
+      });
+      await env.DATABASE.batch([
+        env.DATABASE.prepare(
+          "UPDATE nodes SET runtime='cf-container', runtime_incarnation_id='startup-runtime' WHERE id=?"
+        ).bind(f.nodeId),
+        env.DATABASE.prepare("UPDATE tasks SET status='failed' WHERE id=?").bind(f.b.taskId),
+        env.DATABASE.prepare("UPDATE agent_sessions SET status='error' WHERE id=?").bind(
+          f.b.agentSessionId
+        ),
+        env.DATABASE.prepare(
+          "UPDATE session_snapshots SET runtime='cf-container', sleep_status='preparing', sleep_claimed_at='2026-01-01T00:00:00.000Z', startup_failure_intent_json=? WHERE chat_session_id=?"
+        ).bind(grant === 'ordinary' ? null : intent, f.b.sessionId),
+      ]);
+      if (grant === 'exact') {
+        await env.DATABASE.prepare(
+          `INSERT INTO agent_sessions (id,workspace_id,user_id,agent_type,status,created_at,updated_at) VALUES (?,?,?,'openai-codex','stopped','2999-01-01','2999-01-01')`
+        )
+          .bind(crypto.randomUUID(), f.b.workspaceId, f.memberId)
+          .run();
+      }
+      expect(await runDueDelivery(f, Date.now())).toMatchObject(
+        grant === 'exact'
+          ? { kind: 'retry', reason: 'not_ready' }
+          : { kind: 'failed', reason: 'terminal_target' }
+      );
+      expect(vm.prompts).toEqual([]);
+      if (grant === 'exact') {
+        expect(await deliveryState(f)).toMatchObject({ delivery_state: 'retry_wait' });
+        expect(
+          await resolveVmPromptDeliveryTarget(
+            testEnv,
+            f.projectId,
+            f.b.sessionId,
+            undefined,
+            async () => null,
+            { allowWake: false }
+          )
+        ).toEqual({ kind: 'retry', reason: 'session_not_awake' });
+        await env.DATABASE.batch([
+          env.DATABASE.prepare(
+            "UPDATE session_snapshots SET sleep_status='sleeping',sleeping_at=datetime('now') WHERE chat_session_id=?"
+          ).bind(f.b.sessionId),
+          env.DATABASE.prepare("UPDATE agent_sessions SET status='sleeping' WHERE id=?").bind(
+            f.b.agentSessionId
+          ),
+          env.DATABASE.prepare("UPDATE nodes SET status='sleeping' WHERE id=?").bind(f.nodeId),
+          env.DATABASE.prepare("UPDATE workspaces SET status='sleeping' WHERE id=?").bind(
+            f.b.workspaceId
+          ),
+        ]);
+        expect(
+          await resolveVmPromptDeliveryTarget(
+            testEnv,
+            f.projectId,
+            f.b.sessionId,
+            undefined,
+            async () => null
+          )
+        ).toMatchObject({ kind: 'ready', target: { agentSessionId: f.b.agentSessionId } });
+      }
+    }
+  );
+
   it('delivers to a running session with no sleep claim (control)', async () => {
     const f = await runningConversationWithQueuedMessage();
     const vm = installVm(f);

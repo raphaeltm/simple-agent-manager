@@ -5,11 +5,13 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { errors } from '../middleware/error';
+import { AGENT_START_FAILED } from './agent-startup-failure';
 import {
   preserveFailedTaskWork,
   surfaceFailedTaskWorkLoss,
   withholdsFailedTaskTeardown,
 } from './failed-task-preservation';
+import { queueInstantStartupFailureSleep } from './instant-startup-preservation';
 import * as projectDataService from './project-data';
 import { queueWorkspaceSessionSleep } from './session-sleep';
 import { retireTaskCancellationPrompts } from './task-cancellation-prompts';
@@ -28,6 +30,9 @@ export interface TerminalTaskCleanupOptions {
   logContext?: Record<string, unknown>;
   /** Archive/delete intent: discard the seven-day restore state. */
   destructiveSessionEnd?: boolean;
+  /** Trusted runtime callback only; persisted/user-supplied error text cannot grant fresh-harness preservation. */
+  freshInstantStartupFailure?: boolean;
+  startupAgentSessionId?: string;
   /** Callback paths revalidate the exact workspace immediately before each side effect. */
   beforeSideEffect?: () => Promise<unknown>;
 }
@@ -154,6 +159,24 @@ export async function cleanupTerminalTaskResources(
       sleepAfterMs: 0,
     });
     return;
+  }
+
+  // Only the signed runtime callback can grant an exact startup preservation
+  // episode. The error text supplied through the owner API grants no authority.
+  if (
+    options.status === 'failed' &&
+    !options.destructiveSessionEnd &&
+    options.freshInstantStartupFailure === true &&
+    task.errorMessage === AGENT_START_FAILED &&
+    workspace
+  ) {
+    if (options.requireStopAcknowledgement)
+      throw new Error('Queued sleep cannot acknowledge a SAM stop');
+    if (options.requiredUserId && options.requiredUserId !== workspace.userId)
+      throw errors.forbidden('Startup preservation workspace owner mismatch');
+    await options.beforeSideEffect?.();
+    if (await queueInstantStartupFailureSleep(env, task, workspace, options.startupAgentSessionId))
+      return;
   }
 
   if (options.status === 'failed' && !options.destructiveSessionEnd) {

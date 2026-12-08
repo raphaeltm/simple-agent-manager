@@ -38,12 +38,14 @@ function makeFake(env: Record<string, string | undefined>) {
   const startAndWaitForPorts = vi.fn().mockResolvedValue(undefined);
   const fake = {
     env,
-    startAndWaitForPorts,
+    withLifecycleLock: async <T>(run: () => Promise<T>) => run(),
+    startConfiguredContainer: startAndWaitForPorts,
     startRuntime: (VmAgentContainer.prototype as unknown as { startRuntime: unknown }).startRuntime,
     clearKeepaliveSchedule: vi.fn().mockResolvedValue(undefined),
     getRuntimeSettings: () => ({ portReadyTimeoutMs: 30_000 }),
     ctx: {
       storage: {
+        get: vi.fn().mockResolvedValue(undefined),
         put: vi.fn().mockResolvedValue(undefined),
         delete: vi.fn().mockResolvedValue(undefined),
       },

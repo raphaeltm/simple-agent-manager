@@ -116,6 +116,9 @@ func (h *SessionHost) beginAgentSelection(agentType string) (previousAgentSelect
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
+	if h.preservationFenced {
+		return previousAgentSelection{}, false
+	}
 	slog.Info("SessionHost: agent selection requested", "sessionID", h.config.SessionID, "agentType", agentType)
 	if h.agentType == agentType && h.process != nil && (h.status == HostReady || h.status == HostStarting) {
 		slog.Info("SessionHost: agent already running/starting with requested type, skipping restart",
@@ -324,5 +327,19 @@ func (h *SessionHost) startSelectedAgent(ctx context.Context, agentType string, 
 	h.setStatusLocked(HostReady)
 	h.statusErr = ""
 	h.mu.Unlock()
+	return nil
+}
+
+// FenceFailedStartupForPreservation prevents an already queued viewer selection
+// from launching after the server drains its connection. Active work is refused.
+func (h *SessionHost) FenceFailedStartupForPreservation() error {
+	if !h.mu.TryLock() {
+		return errors.New("agent lifecycle is busy; startup preservation cannot quiesce")
+	}
+	defer h.mu.Unlock()
+	if h.selectionInProgress || h.process != nil || (h.status != HostError && h.status != HostIdle && h.status != HostStopped) {
+		return errors.New("agent work is still active; startup preservation cannot quiesce")
+	}
+	h.preservationFenced = true
 	return nil
 }

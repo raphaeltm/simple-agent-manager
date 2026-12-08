@@ -2744,6 +2744,8 @@ export const sessionSnapshots = sqliteTable(
     sleepRequiredEpisodeStartedAt: text('sleep_required_episode_started_at'),
     /** The bounded-failure decision record (`SessionSleepFallbackRecord`), or NULL. */
     sleepFallbackJson: text('sleep_fallback_json'),
+    /** Exact startup-failure runtime/agent scope retained across queued sleep retries. */
+    startupFailureIntentJson: text('startup_failure_intent_json'),
     cleanupIdentityJson: text('cleanup_identity_json'),
     snapshotGeneration: text('snapshot_generation'),
     captureGeneration: text('capture_generation'),

@@ -53,6 +53,7 @@ export async function waitForFinalSessionSnapshot(
     agentType?: string;
     acpSessionId?: string;
     userId: string;
+    freshHarnessExpected?: boolean;
   }
 ): Promise<string> {
   const requestTimeoutMs = parsePositiveInt(
@@ -98,6 +99,7 @@ export async function waitForFinalSessionSnapshot(
         runtime: input.runtime,
         agentType: input.agentType,
         background: true,
+        ...(input.freshHarnessExpected ? { freshHarnessExpected: true } : {}),
       },
       tokenDelivery
     ).catch((error: unknown) => {
