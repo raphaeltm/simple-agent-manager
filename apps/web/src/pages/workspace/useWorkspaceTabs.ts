@@ -24,6 +24,16 @@ import { isSessionActive } from '../../lib/session-utils';
 import type { ViewMode, WorkspaceTab } from './types';
 import { deriveWorktreeBadge, isLinkedChatTab, workspaceTabStatusColor } from './types';
 
+/**
+ * Agent session states the resume route brings back to `running`
+ * (`resumeOwnedAgentSession`); prompt delivery refuses them as a terminal target.
+ */
+const RESUME_BEFORE_PROMPT_STATUSES: ReadonlySet<AgentSession['status']> = new Set([
+  'stopped',
+  'suspended',
+  'error',
+]);
+
 export interface UseWorkspaceTabsParams {
   id: string | undefined;
   navigate: NavigateFunction;
@@ -54,6 +64,12 @@ export interface UseWorkspaceTabsParams {
 
 export interface UseWorkspaceTabsResult {
   workspaceTabs: WorkspaceTab[];
+  /**
+   * The linked chat's agent session when it must be resumed before the chat can take a
+   * prompt (stopped, suspended or errored); `null` when it is live or sleeping (a sleeping
+   * session wakes through prompt delivery) or there is no linked chat.
+   */
+  linkedChatResumeAgentSessionId: string | null;
   activeTabId: string | null;
   tabStripItems: WorkspaceTabItem[];
   handleCreateTerminalTab: () => void;
@@ -208,6 +224,13 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
     worktrees,
   ]);
 
+  const linkedChatResumeAgentSessionId = useMemo(() => {
+    if (!chatSessionId) return null;
+    const linkedTab = workspaceTabs.find((t) => t.kind === 'chat' && isLinkedChatTab(t));
+    if (linkedTab?.kind !== 'chat' || !linkedTab.agentSessionId || !linkedTab.status) return null;
+    return RESUME_BEFORE_PROMPT_STATUSES.has(linkedTab.status) ? linkedTab.agentSessionId : null;
+  }, [chatSessionId, workspaceTabs]);
+
   const handleCreateTerminalTab = () => {
     setViewMode('terminal');
     const params = new URLSearchParams(searchParams);
@@ -338,6 +361,7 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
 
   return {
     workspaceTabs,
+    linkedChatResumeAgentSessionId,
     activeTabId,
     tabStripItems,
     handleCreateTerminalTab,

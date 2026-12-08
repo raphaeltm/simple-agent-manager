@@ -73,9 +73,19 @@ vi.mock('@simple-agent-manager/acp-client', () => ({
 }));
 
 // The transcript is not under test; its own suites cover it.
+// The transcript is not under test; its own suites cover it. The stub exposes the resume
+// target the page hands it, which is what a follow-up after Stop depends on.
 vi.mock('../../../../src/pages/workspace/WorkspaceChatView', () => ({
-  WorkspaceChatView: ({ sessionId }: { sessionId: string }) => (
-    <div data-testid="workspace-chat-view">{sessionId}</div>
+  WorkspaceChatView: ({
+    sessionId,
+    resumeAgentSessionId,
+  }: {
+    sessionId: string;
+    resumeAgentSessionId?: string | null;
+  }) => (
+    <div data-testid="workspace-chat-view" data-resume-agent-session={resumeAgentSessionId ?? ''}>
+      {sessionId}
+    </div>
   ),
 }));
 
@@ -223,6 +233,31 @@ describe('Workspace page: Stop on a chat-linked workspace', () => {
       CHAT_SESSION_ID,
       expect.anything()
     );
+  });
+
+  it('after Stop, the chat view restarts the agent before its next prompt', async () => {
+    linkWorkspaceToChat();
+    setAgentSessions([agentSession()]);
+    renderWorkspace('/workspaces/ws-123?view=conversation&sessionId=' + CHAT_SESSION_ID);
+
+    const chatView = await screen.findByTestId('workspace-chat-view');
+    await screen.findByRole('button', { name: 'Stop session Chat' });
+    // Live agent: nothing to restart.
+    expect(chatView).toHaveAttribute('data-resume-agent-session', '');
+
+    // The stop route marks the agent session stopped; the page re-reads the list.
+    setAgentSessions([agentSession({ status: 'stopped', stoppedAt: '2026-02-08T00:20:00.000Z' })]);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop session Chat' }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('workspace-chat-view')).toHaveAttribute(
+        'data-resume-agent-session',
+        AGENT_SESSION_ID
+      )
+    );
+    expect(mocks.stopAgentSession).toHaveBeenCalledWith('ws-123', AGENT_SESSION_ID);
+    // The conversation stays open on the chat after Stop.
+    expect(screen.getByTestId('workspace-chat-view')).toHaveTextContent(CHAT_SESSION_ID);
   });
 
   it('closing the linked chat tab also stops the agent session', async () => {
