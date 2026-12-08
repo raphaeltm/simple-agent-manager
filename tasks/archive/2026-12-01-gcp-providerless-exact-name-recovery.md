@@ -58,3 +58,14 @@ The existing `ListVMsOptions.requireComplete` contract supports ID-existence che
 - Final specialist reviews: security, SQL/test, completion/constitution/docs PASS. 28 SQL cleanup cases and all 962 provider cases passed. Root lint23/23, typecheck38/38 and build19/19 pass. Root tests still running. Final late404 controls explicitly preserve adopted ID without termination proof.
 
 - Final broad-suite follow-up: all previously failed four suites158/158pass; two additional real GCP fixture suites54/54pass after replacing bare404 with official structuredNOT_FOUND. New guarded teardown correctly rejects ambiguous404. Root rerun still in progress at10:37UTC. Preliminary staging46625125834 deployed and applied0271 but failed known runnerHealthCheck; workspacehealth200healthy. Finalhead deployment/livechecks and releasegates remain pending; track evidence in PR3038 and .do-state.md.
+
+## Migration prefix collision after release resume (2026-12-08)
+
+Main's inbox migration shares prefix 0271 with the node create-attempt migration.
+Read-only D1 confirmed the node migration already applied on staging (ledger id 304,
+2026-12-01 10:26:06 UTC) and staging2 (id 292, 12:17:39 UTC), before inbox delivery.
+Preserve both exact filenames using the ordering checker's existing exact-set mechanism;
+renaming would replay non-idempotent ALTER ADD COLUMN statements. Wrangler records and
+compares complete filenames, not numeric prefixes. Added third-file/replacement refusal
+controls; before fix 2 failed/8 passed, after fix 10/10 pass. Migration safety passes
+(251 FK relationships, zero new violations). Incremental cloudflare-specialist review PASS.
