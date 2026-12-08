@@ -1,0 +1,114 @@
+{
+  "checkedAt": "2026-12-08T22:46:45.143834+00:00",
+  "ci": {
+    "conclusion": "success",
+    "headSha": "1307e9aaf5d3897c7296bbb8dedaa7cc7e443c54",
+    "status": "completed",
+    "url": "https://github.com/raphaeltm/simple-agent-manager/actions/runs/48163241238"
+  },
+  "production": {
+    "conclusion": "success",
+    "headSha": "1307e9aaf5d3897c7296bbb8dedaa7cc7e443c54",
+    "jobs": [
+      {
+        "completedAt": "2026-12-08T22:26:15Z",
+        "conclusion": "success",
+        "databaseId": 147866776997,
+        "name": "Validate automatic production target",
+        "startedAt": "2026-12-08T22:25:32Z",
+        "status": "completed",
+        "steps": [],
+        "url": "https://github.com/raphaeltm/simple-agent-manager/actions/runs/48176207062/job/147866776997"
+      },
+      {
+        "completedAt": "2026-12-08T22:25:30Z",
+        "conclusion": "skipped",
+        "databaseId": 147866778875,
+        "name": "Validate manual production target",
+        "startedAt": "2026-12-08T22:25:30Z",
+        "status": "completed",
+        "steps": [],
+        "url": "https://github.com/raphaeltm/simple-agent-manager/actions/runs/48176207062/job/147866778875"
+      },
+      {
+        "completedAt": "2026-12-08T22:26:20Z",
+        "conclusion": "success",
+        "databaseId": 147867261216,
+        "name": "deploy / Validate Configuration",
+        "startedAt": "2026-12-08T22:26:18Z",
+        "status": "completed",
+        "steps": [],
+        "url": "https://github.com/raphaeltm/simple-agent-manager/actions/runs/48176207062/job/147867261216"
+      },
+      {
+        "completedAt": "2026-12-08T22:44:30Z",
+        "conclusion": "success",
+        "databaseId": 147867312838,
+        "name": "deploy / Deploy to Cloudflare",
+        "startedAt": "2026-12-08T22:26:24Z",
+        "status": "completed",
+        "steps": [
+          {
+            "name": "Resolve and Verify Deployment SHA",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Snapshot container rollout identities",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Wait for container rollout completion",
+            "status": "completed",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify deployed commit",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ],
+        "url": "https://github.com/raphaeltm/simple-agent-manager/actions/runs/48176207062/job/147867312838"
+      },
+      {
+        "completedAt": "2026-12-08T22:44:36Z",
+        "conclusion": "success",
+        "databaseId": 147878663127,
+        "name": "Record successful production deployment",
+        "startedAt": "2026-12-08T22:44:32Z",
+        "status": "completed",
+        "steps": [],
+        "url": "https://github.com/raphaeltm/simple-agent-manager/actions/runs/48176207062/job/147878663127"
+      }
+    ],
+    "status": "completed",
+    "url": "https://github.com/raphaeltm/simple-agent-manager/actions/runs/48176207062"
+  },
+  "deployment": {
+    "created_at": "2026-12-08T22:44:34Z",
+    "environment": "production",
+    "id": 8393634092,
+    "sha": "1307e9aaf5d3897c7296bbb8dedaa7cc7e443c54"
+  },
+  "deploymentStatus": {
+    "created_at": "2026-12-08T22:44:34Z",
+    "id": 24299534355,
+    "state": "success"
+  },
+  "servingCommitLog": [
+    "2026-12-08T22:44:14.7997594Z Worker sam-api-prod is serving commit:1307e9aaf5d3897c7296bbb8dedaa7cc7e443c54 at 100%",
+    "2026-12-08T22:44:25.0098051Z ##[notice]This runner could not get a health answer from https://api.***.org/health (last: HTTP 403). The deployed commit was confirmed through the Cloudflare API."
+  ],
+  "independentBasicHealth": {
+    "api": {
+      "status": "healthy",
+      "timestamp": "2026-12-08T22:46:45.022Z"
+    },
+    "appHttpStatus": 200
+  },
+  "limits": [
+    "Runner health probe and Python urllib probe received HTTP403; serving commit was confirmed through Cloudflare API and separate curl API/app smoke passed.",
+    "No full production lifecycle tests. Scheduled DO performance regression predates this deployment and is tracked in existing Idea01M7JY7175FP1ZCR2AC2FCBYX8."
+  ]
+}
