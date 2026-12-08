@@ -323,11 +323,7 @@ function SortableTabWrapper({
         position: 'relative',
         flexShrink: 0,
         whiteSpace: 'nowrap',
-        backgroundColor: active
-          ? 'var(--sam-workspace-tab-active-bg)'
-          : hovered
-            ? 'var(--sam-workspace-tab-hover-bg)'
-            : 'transparent',
+        backgroundColor: tabBackground(active, hovered),
         color: active || hovered ? 'var(--sam-workspace-tab-fg)' : 'var(--sam-workspace-tab-muted)',
       }}
       onClick={() => {
@@ -525,4 +521,10 @@ function DragOverlayTab({ tab, isMobile }: { tab: WorkspaceTabItem; isMobile: bo
       </span>
     </div>
   );
+}
+
+function tabBackground(active: boolean, hovered: boolean): string {
+  if (active) return 'var(--sam-workspace-tab-active-bg)';
+  if (hovered) return 'var(--sam-workspace-tab-hover-bg)';
+  return 'transparent';
 }

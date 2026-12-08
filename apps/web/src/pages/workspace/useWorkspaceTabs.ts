@@ -123,7 +123,7 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
     () =>
       agentSessions
         .map((s) => s.id)
-        .sort()
+        .sort((a, b) => a.localeCompare(b))
         .join(','),
     [agentSessions]
   );
@@ -157,6 +157,8 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
       // A live host status only describes a running agent session; for a sleeping or stopped
       // one it is stale and would contradict the missing Stop control.
       const live = linked?.status === 'running' && !stopped;
+      let status: AgentSession['status'] | null = null;
+      if (linked) status = stopped ? 'stopped' : linked.status;
       chatTabs = [
         {
           id: `chat:${chatSessionId}`,
@@ -164,7 +166,7 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
           sessionId: chatSessionId,
           agentSessionId: linked?.id ?? null,
           title: 'Chat',
-          status: linked ? (stopped ? 'stopped' : linked.status) : null,
+          status,
           hostStatus: live ? (linked?.hostStatus ?? null) : null,
           viewerCount: linked?.viewerCount ?? null,
         },
