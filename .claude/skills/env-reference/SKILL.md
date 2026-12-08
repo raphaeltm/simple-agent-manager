@@ -900,6 +900,7 @@ Generated deployments validate and pass these values through cloud-init to newly
 
 ### System Info
 
+- `HEARTBEAT_DOCKER_STATS_TIMEOUT` — Shared deadline for heartbeat container discovery and Docker stats sampling (default: 5s, `packages/vm-agent/internal/server/health.go`); cloud-init forwards an optional Worker override.
 - `SYSINFO_DOCKER_TIMEOUT` — Timeout for Docker CLI commands during system info collection (default: 10s)
 - `SYSINFO_VERSION_TIMEOUT` — Timeout for version-check commands (default: 5s)
 - `SYSINFO_CACHE_TTL` — Cache duration for system info results (default: 5s)
