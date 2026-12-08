@@ -57,6 +57,8 @@ export async function completeAttestedNodeRemoval(input: {
       backendDnsDeleted,
       runtimeTerminationConfirmedAt: input.runtimeTerminationConfirmedAt,
       runtimeIncarnationId: node.runtimeIncarnationId,
+      // An owner attestation supplies no strict provider-absence proof.
+      providerInstanceId: null,
       errors: [],
     },
     strandedTasks: input.strandedTasks,

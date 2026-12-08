@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import { createServer } from 'node:net';
+import { createServer, type Server } from 'node:net';
 import { basename, join, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
 
@@ -59,16 +59,38 @@ export function childEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 
 /** A free loopback TCP port (the kernel picks it; closed before returning). */
 export async function freePort(): Promise<number> {
-  return await new Promise((done, fail) => {
-    const server = createServer();
-    server.once('error', fail);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      server.close(() =>
-        typeof address === 'object' && address ? done(address.port) : fail(new Error('no port'))
-      );
+  return (await freePorts(1))[0];
+}
+
+/** Hold the whole batch open so the kernel cannot reissue an earlier port within it. */
+async function freePorts(count: number): Promise<number[]> {
+  const servers: Server[] = [];
+  try {
+    for (let i = 0; i < count; i++) servers.push(createServer());
+    // Settle every bind before cleanup: Promise.all would reject while another listener
+    // could still be starting, letting it open after cleanup had already tried to close it.
+    const reservations = await Promise.allSettled(
+      servers.map(
+        (server) =>
+          new Promise<number>((done, fail) => {
+            server.once('error', fail);
+            server.listen(0, '127.0.0.1', () => {
+              const address = server.address();
+              if (typeof address === 'object' && address) done(address.port);
+              else fail(new Error('no port'));
+            });
+          })
+      )
+    );
+    return reservations.map((reservation) => {
+      if (reservation.status === 'rejected') throw reservation.reason;
+      return reservation.value;
     });
-  });
+  } finally {
+    await Promise.all(
+      servers.map((server) => new Promise<void>((done) => server.close(() => done())))
+    );
+  }
 }
 
 /** Directory holding `frpc` and `frps` for the pinned release, downloaded once and verified. */
@@ -148,8 +170,10 @@ export async function caddyBoxEnv(): Promise<Record<string, string>> {
     REVERSE_TUNNEL_PORT_RANGE_START: String(LIVE_TUNNEL_RANGE.start),
     REVERSE_TUNNEL_PORT_RANGE_END: String(LIVE_TUNNEL_RANGE.end),
   };
-  for (const name of Object.keys(BOX_RESERVED_PORTS)) {
-    const port = String(await freePort());
+  const names = Object.keys(BOX_RESERVED_PORTS);
+  const ports = await freePorts(names.length);
+  for (const [i, name] of names.entries()) {
+    const port = String(ports[i]);
     env[name] = BOX_LISTEN_ADDRESSES.includes(name) ? `:${port}` : port;
   }
   return env;

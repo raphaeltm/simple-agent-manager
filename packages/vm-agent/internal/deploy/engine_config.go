@@ -16,6 +16,7 @@ type EngineConfig struct {
 	NodeID             string
 	ControlPlaneURL    string
 	CallbackToken      string
+	DockerCmd          string // Docker CLI executable; defaults to docker on PATH
 	ComposeCmd         string // e.g., "docker compose"
 	ComposeProjectName string
 	CaddyfilePath      string
@@ -45,6 +46,9 @@ type EngineConfig struct {
 
 // NewEngine creates a new deployment engine.
 func NewEngine(disk *DiskState, verifier *Verifier, cfg EngineConfig) *Engine {
+	if cfg.DockerCmd == "" {
+		cfg.DockerCmd = "docker"
+	}
 	if cfg.ComposeCmd == "" {
 		cfg.ComposeCmd = "docker compose"
 	}

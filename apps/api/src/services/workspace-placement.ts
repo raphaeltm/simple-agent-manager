@@ -18,6 +18,7 @@ import {
   capacityPlacementSnapshotSqlValues,
 } from './capacity-placement-snapshot';
 import type { PlacementAuthorityNodeClass } from './placement-authority';
+import { recoveryWorkspaceWriteFence } from './session-recovery-workspace-binding';
 import {
   buildWorkspaceAdmissionSql,
   workspaceAdmissionEligibilitySql,
@@ -63,6 +64,8 @@ export interface WorkspacePlacementTaskLifecycleGuard {
   chatSessionId: string | null;
   requireChatSessionMatch?: boolean;
   reservedIntentFingerprint?: string | null;
+  /** Undefined for ordinary starts; a recovery must carry its exact claim nonce. */
+  recoveryAttemptId?: string | null;
 }
 
 /**
@@ -296,6 +299,11 @@ function buildTaskLifecyclePlacementPredicate(
 
   const requireChatSessionMatch = guard.requireChatSessionMatch === true ? 1 : 0;
   const reservedIntentFingerprint = guard.reservedIntentFingerprint ?? null;
+  const recoveryFence = recoveryWorkspaceWriteFence(
+    guard.recoveryAttemptId !== undefined
+      ? { ...guard, recoveryAttemptId: guard.recoveryAttemptId, taskAlias: 'guarded_task' }
+      : undefined
+  );
   return {
     sql: `AND EXISTS (
            SELECT 1
@@ -322,6 +330,7 @@ function buildTaskLifecyclePlacementPredicate(
                      AND guarded_checkpoint.chat_session_id = ?
                 )
               )
+              ${recoveryFence.sql}
          )`,
     binds: [
       guard.taskId,
@@ -333,6 +342,7 @@ function buildTaskLifecyclePlacementPredicate(
       reservedIntentFingerprint,
       reservedIntentFingerprint,
       guard.chatSessionId,
+      ...recoveryFence.params,
     ],
   };
 }

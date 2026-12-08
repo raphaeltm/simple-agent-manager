@@ -157,6 +157,11 @@ const LEGACY_ALLOWED_DUPLICATE_FILES = new Map<string, Map<string, Set<string>>>
         '0263',
         new Set(['0263_inbox_replies.sql', '0263_platform_feedback_triage_idea_ownership.sql']),
       ],
+      // PR #3038's node create-attempt migration was applied on 2026-12-01 to staging
+      // as id 304 (10:26:06 UTC) and staging2 as id 292 (12:17:39 UTC), before main's
+      // inbox delivery migration claimed 0271. Both ledgers now contain both exact
+      // filenames. Renaming would replay ALTER TABLE nodes ADD COLUMN on staging.
+      ['0271', new Set(['0271_inbox_reply_delivery.sql', '0271_node_provider_create_attempt.sql'])],
     ]),
   ],
 ]);
