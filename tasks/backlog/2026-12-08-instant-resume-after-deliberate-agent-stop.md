@@ -18,12 +18,12 @@ Prompt delivery refuses a `stopped` agent session as a terminal target
 (`resolveVmPromptDeliveryTarget`, `apps/api/src/services/vm-prompt-delivery-target.ts`), so
 without a working resume the conversation cannot continue after a Stop.
 
-Likely cause (unverified): `resumeOwnedAgentSession`
+Initial hypothesis (now traced below): `resumeOwnedAgentSession`
 (`apps/api/src/routes/workspaces/agent-session-suspend-resume.ts`) sends every cf-container
 resume whose session is not `running` through `resumeVmAgentContainer` (crash recovery from a
 checkpoint). A deliberate stop leaves a live container with no checkpoint to restore. The gate is
 deliberately wide and its comment says not to narrow it without re-checking the recovery
-contract, so this needs a backend design decision.
+contract, so the correction must preserve the recovery contract. Routine backend completion is authorized; no human design decision is pending.
 
 ## Context
 
@@ -46,8 +46,84 @@ was not reachable from the workspace page. The project chat's own resume
 - [ ] Resuming a deliberately stopped Instant agent session returns it to `running` without a
       degraded-recovery error, and the next prompt is delivered.
 - [ ] Crash recovery of a dead container still restores from its checkpoint (control).
-- [ ] A worker test drives the real stop route, then the real resume route, on a live Instant
+- [x] A worker test drives the real stop route, then the real resume route, on a live Instant
       runtime fixture, and asserts the agent session is `running` and a queued prompt is
       delivered.
 - [ ] Staging: stop an Instant chat's agent from the workspace page, send a follow-up, and get a
       reply.
+
+## Backend continuation research (2026-12-08)
+
+PR #3065 remains the implementation PR. The broad API recovery predicate stays intact.
+The running-runtime DO probe requires a live host; the authenticated Go Stop handler removes
+that host while the container remains live. Go's legacy resume accepts only `suspended` and
+creates no headless host, while the prompt endpoint requires one. Stop also removed MCP,
+profile, task and interaction configuration and the persisted ACP tab. A predicate-only
+change therefore cannot restore continuity.
+
+The local correction retains continuation configuration, explicitly restores the exact ACP
+session without a prompt or NewSession fallback, and commits only under the same runtime
+incarnation, credential generations, owner, project, chat and inactive-agent observation.
+Genuine running-but-hostless runtime failures retain checkpoint recovery. Readiness also
+requires the startup-preservation ownership guards from PR #3039 after its normal merge;
+that owner's startup/sweep/fairness work is not duplicated here.
+
+Regression evidence: authenticated Go Stop/resume tests fail against the original handlers
+(metadata deletion and 409), and the DO deliberate-stop test fails before the new path.
+Current focused Go, ACP, route and DO tests pass. Full candidate review, real SQL route slice,
+exact-head CI, leased live Instant and fresh VM validation remain outstanding.
+
+## Backend implementation and review evidence
+
+The live DO branch now probes an already-running physical container, authenticates the exact
+workspace/agent identity, and distinguishes an intentional inactive manager record from a
+missing/crashed host. It retains the broad public recovery gate and checkpoint controls. The
+headless Go restore requires the original ACP identity and LoadSession; it sends no prompt,
+never falls back to NewSession, and retains MCP/profile/task/interactions/tab configuration.
+Stop and resume serialize physical effects under the workspace lifecycle lock.
+
+The observation and final CAS fence the agent's status, stopped_at and suspended_at. A writer
+inventory found credential attribution and label edits also update updated_at, so that timestamp
+cannot identify an inactive episode. The real persistAgentCredentialAttribution writer is covered
+during the handshake. Workspace/node owner, project/chat, deletion, incarnation, callback generations
+and sleep/recovery claims are checked before effects and at final commit. A newer Stop wins over
+a delayed live probe. Concurrent Instant resumes restore once and the queued caller re-probes the
+ready host. Acknowledged restores that lose final CAS use attempt-specific conditional host retirement;
+comparison and cancellation are atomic with selection, and cleanup never stops a successor runtime.
+Transport-uncertain requests do not receive speculative cleanup; the request cancellation barrier
+proves a disconnected Go handler rolls back rather than leaving a successful running mutation.
+
+VM commits use the inactive-episode fence and final workspace/node identity checks. A VM's acknowledged
+restore with an ambiguous final commit deliberately retains its canonical, idle manager/host on the
+same existing compute. Ordinary Stop can still remove it; compensating another VM API request's
+adopted host would be unsafe. No detached process or new runtime is allocated by this path.
+
+Local evidence as of the backend continuation:
+
+- Full API JSON report: success=true, 18,896 passed, zero failed (18,904 total incl skipped).
+- 77 Workers tests pass (51 Instant,10 recovery-observation and16 VM) using real D1, DO lifecycle mutex, both real resume routes, ProjectData
+  prompt queue/claim/runner and versioned delivery acceptance; second tick does not resend.
+- Full Go race suites pass across all packages after replacing an obsolete source-file-location
+  assertion with real handler coverage: server 73.6%, ACP 84.5%, session manager 88.9% coverage.
+- Meaningful red/green controls: original handler metadata deletion/409; false missing-host recovery;
+  incarnation fencing (three SQL/DO failures when removed); late Stop vs probe; overlapping resumes;
+  credential attribution vs old updated_at fence; pending/wrong-context strict restore; late selection
+  after Stop; terminal manager error callbacks; ownership theft; stale cleanup; HTTP cancellation;
+  atomic retirement before slow cleanup and newer-selection preservation.
+- Independent Go, security and Cloudflare reviews found and drove these corrections. Constitution
+  and changed public API documentation pass review. Final integration reviews remain pending.
+
+Release gates still open: inherit #3039 through main and apply its shared signed startup/capture
+ownership SQL before effects and final CAS, DO storage admission, and Go startup preservation
+admission; held-capture controls; final exact-head checks and reviews;
+leased live Instant Stop→follow-up→assistant response and fresh VM heartbeat/access/cleanup;
+binding review-thread proof; normal merge/deploy/basic production health smoke. Preserve the
+agent-origin hold until these pass. No production lifecycle testing or archive yet.
+
+The physical-live branch also retains canonical stale-recovery repair. The existing
+persistRuntimeRecovered reconciler accepts an optional observation fence on all three atomic
+batch writes; its wake-from-snapshot caller retains its prior contract. Observation can heal
+running/recovery labels after a live-host proof, while a new inactive-agent process still
+requires running node/workspace authority. Real persistRuntimeRecovering fixtures (including
+its incarnation/generation rotation) cover healing and newer Stop, sleep claim, callback generation
+and chat rebind controls. SQL fences repeat at commit; all three writes must succeed.

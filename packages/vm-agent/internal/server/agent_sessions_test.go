@@ -27,7 +27,6 @@ func TestAgentSessionsSourceContract(t *testing.T) {
 		"handleCreateAgentSession",
 		"handleStartAgentSession",
 		"handleCancelAgentSession",
-		"handleStopAgentSession",
 		"Idempotency-Key",
 		// Session visibility enrichment
 		"enrichedSession",

@@ -322,12 +322,15 @@ export async function persistRuntimeRecovering(
 export async function persistRuntimeRecovered(
   env: Env,
   target: RuntimeRecoveryTarget,
-  promptDisposition: RuntimeRecoveryState['promptDisposition']
+  promptDisposition: RuntimeRecoveryState['promptDisposition'],
+  observationFence?: { sql: string; bindings: (string | null)[] }
 ): Promise<boolean> {
   const now = new Date().toISOString();
+  const fenceSql = observationFence ? `AND (${observationFence.sql})` : '';
+  const fenceBindings = observationFence?.bindings ?? [];
   const agentMessage =
     promptDisposition === 'manual_retry' ? RUNTIME_REQUEST_INTERRUPTED_MESSAGE : null;
-  const [nodeResult, workspaceResult] = await env.DATABASE.batch([
+  const [nodeResult, workspaceResult, agentResult] = await env.DATABASE.batch([
     env.DATABASE.prepare(
       `UPDATE nodes
        SET cleanup_blocked_since = NULL, cleanup_blocked_reason = NULL, cleanup_blocked_alerted_at = NULL, status = 'running',
@@ -349,7 +352,8 @@ export async function persistRuntimeRecovered(
               AND w.chat_session_id IS ?
               AND w.status IN ('running', 'recovery')
               AND w.runtime_deletion_confirmed_at IS NULL
-         )`
+         )
+         ${fenceSql}`
     ).bind(
       now,
       target.nodeId,
@@ -358,7 +362,8 @@ export async function persistRuntimeRecovered(
       target.workspaceId,
       target.userId,
       target.projectId,
-      target.chatSessionId
+      target.chatSessionId,
+      ...fenceBindings
     ),
     env.DATABASE.prepare(
       `UPDATE workspaces
@@ -377,7 +382,8 @@ export async function persistRuntimeRecovered(
              AND runtime = 'cf-container'
              AND runtime_incarnation_id IS ?
              AND status = 'running'
-         )`
+         )
+         ${fenceSql}`
     ).bind(
       now,
       target.workspaceId,
@@ -387,11 +393,12 @@ export async function persistRuntimeRecovered(
       target.chatSessionId,
       target.nodeId,
       target.userId,
-      target.runtimeIncarnationId
+      target.runtimeIncarnationId,
+      ...fenceBindings
     ),
     env.DATABASE.prepare(
       `UPDATE agent_sessions
-       SET status = 'running', stopped_at = NULL, error_message = ?, updated_at = ?
+       SET status = 'running', stopped_at = NULL, suspended_at = NULL, error_message = ?, updated_at = ?
        WHERE id = ?
          AND workspace_id = ?
          AND user_id = ?
@@ -410,7 +417,8 @@ export async function persistRuntimeRecovered(
               AND n.runtime = 'cf-container'
               AND n.runtime_incarnation_id IS ?
               AND n.status = 'running'
-         )`
+         )
+         ${fenceSql}`
     ).bind(
       agentMessage,
       now,
@@ -423,8 +431,13 @@ export async function persistRuntimeRecovered(
       target.projectId,
       target.chatSessionId,
       target.userId,
-      target.runtimeIncarnationId
+      target.runtimeIncarnationId,
+      ...fenceBindings
     ),
   ]);
-  return (nodeResult?.meta.changes ?? 0) === 1 && (workspaceResult?.meta.changes ?? 0) === 1;
+  return (
+    (nodeResult?.meta.changes ?? 0) === 1 &&
+    (workspaceResult?.meta.changes ?? 0) === 1 &&
+    (!observationFence || (agentResult?.meta.changes ?? 0) === 1)
+  );
 }

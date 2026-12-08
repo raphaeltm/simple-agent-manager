@@ -32,6 +32,11 @@ import {
   startActiveWork,
 } from './vm-agent-container-active-work';
 import {
+  liveAgentResumeCommitFence,
+  loadLiveAgentResumeAuthority,
+  persistLiveAgentResumed,
+} from './vm-agent-container-agent-resume';
+import {
   inspectStoredVmAgentContainerLifecycle,
   type VmAgentContainerLifecycleInspection,
   type VmAgentContainerLifecycleStatus,
@@ -53,16 +58,18 @@ import {
 } from './vm-agent-container-recovery';
 import { persistRuntimeRecoveryFailed } from './vm-agent-container-recovery-failure';
 import {
+  inspectRuntimeAgentSession,
   interruptedRuntimeRequestResponse as interruptedRequestResponse,
   isMissingSessionHostResponse,
   isMutatingRuntimeRequest as isMutatingRequest,
   persistRuntimeEnded,
   persistRuntimeSleeping,
   persistRuntimeSleepingAfterRevokedWake,
-  probeLiveRuntimeSession,
   resolveRuntimeSettings,
+  resumeInactiveRuntimeAgent,
   runtimeRecoveryResponse as recoveryResponse,
   runtimeResultResponse as resultResponse,
+  stopResumedRuntimeAgent,
 } from './vm-agent-container-runtime';
 
 export const DEFAULT_CF_CONTAINER_SLEEP_AFTER = '1h';
@@ -314,52 +321,124 @@ export class VmAgentContainer extends Container<Env> {
   async resumeRuntime(agentSessionId?: string): Promise<VmAgentContainerRecoveryResult> {
     const lifecycle = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
     if (lifecycle === 'running') {
-      const config = await this.ctx.storage.get<VmAgentContainerLaunchConfig>('launchConfig');
-      const context = config
-        ? await loadRuntimeRecoveryContext(this.env, {
-            workspaceId: config.workspaceId,
-            preferredAgentSessionId: agentSessionId,
-          })
-        : null;
-      if (!config || !context) {
-        return {
-          ok: false,
-          status: 'degraded',
-          code: 'RUNTIME_RECOVERY_DEGRADED',
-          message: RUNTIME_RECOVERY_DEGRADED_MESSAGE,
-        };
-      }
+      let missingHost = false;
+      let probeFailed = false;
       try {
-        const live = await probeLiveRuntimeSession({
+        const config = await this.ctx.storage.get<VmAgentContainerLaunchConfig>('launchConfig');
+        const context = config
+          ? await loadRuntimeRecoveryContext(this.env, {
+              workspaceId: config.workspaceId,
+              preferredAgentSessionId: agentSessionId,
+            })
+          : null;
+        if (!config || !context) return stoppedRecoveryResult();
+        // Unlike the SDK fetch, this read cannot restart compute. Stop may win
+        // while it waits: recheck lifecycle under the mutex before any mutation.
+        const container = this.ctx.container;
+        if (!container) {
+          probeFailed = true;
+          throw new Error('runtime_not_running');
+        }
+        const input = {
           env: this.env,
           userId: context.userId,
           nodeId: config.nodeId,
           workspaceId: config.workspaceId,
           agentSessionId: context.agentSessionId,
           vmAgentPort: config.vmAgentPort,
-          containerFetch: (request, port) => this.containerFetch(request, port),
-        });
-        if (live) {
-          const reconciled = await this.withLifecycleLock(async () => {
-            const current = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
-            if (current !== 'running') return false;
-            const persisted = await persistRuntimeRecovered(
-              this.env,
-              toRuntimeRecoveryTarget(config, context),
-              'none'
-            );
-            return persisted !== false;
-          });
-          if (reconciled) return { ok: true, status: 'running' };
-          await this.stop().catch(() => undefined);
-          return stoppedRecoveryResult();
+          containerFetch: (request: Request, port: number) =>
+            container.getTcpPort(port).fetch(request.url, request),
+        };
+        const target = toRuntimeRecoveryTarget(config, context);
+        const observed = await loadLiveAgentResumeAuthority(this.env, target, context);
+        let state: Awaited<ReturnType<typeof inspectRuntimeAgentSession>>;
+        try {
+          state = container.running ? await inspectRuntimeAgentSession(input) : 'missing';
+        } catch (error) {
+          probeFailed = true;
+          throw error;
         }
-        await this.beginUnexpectedRecovery({
-          trigger: 'request',
-          cause: { kind: 'missing_session_host', httpStatus: 404 },
-          promptDisposition: 'none',
-        });
+        const resumed = await this.withLifecycleLock(
+          async (): Promise<VmAgentContainerRecoveryResult | null> => {
+            if ((await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus')) !== 'running')
+              return stoppedRecoveryResult();
+            if (state === 'live' || state === 'inactive') {
+              const authority = await loadLiveAgentResumeAuthority(this.env, target, context);
+              if (!observed || !authority) return stoppedRecoveryResult();
+              if (
+                observed.status !== authority.status ||
+                observed.stopped_at !== authority.stopped_at ||
+                observed.suspended_at !== authority.suspended_at
+              ) {
+                // A queued caller may observe the first resume's ready host. A
+                // newer Stop must instead win without another remote mutation.
+                if (state !== 'inactive' || authority.status !== 'running')
+                  return stoppedRecoveryResult();
+                state = await inspectRuntimeAgentSession(input);
+                if (state !== 'live') return stoppedRecoveryResult();
+              }
+              if (state === 'live') {
+                return (await persistRuntimeRecovered(
+                  this.env,
+                  target,
+                  'none',
+                  liveAgentResumeCommitFence(target, context, authority)
+                ))
+                  ? { ok: true, status: 'running' }
+                  : stoppedRecoveryResult();
+              }
+              if (authority.status !== 'stopped' && authority.status !== 'suspended')
+                return stoppedRecoveryResult();
+              const resumeAttemptId = crypto.randomUUID();
+              let restored = false;
+              try {
+                restored = await resumeInactiveRuntimeAgent(input, resumeAttemptId);
+              } catch {
+                /* a failed agent restore is not a container crash */
+              }
+              if (!restored)
+                return {
+                  ok: false,
+                  status: 'degraded',
+                  code: 'RUNTIME_RECOVERY_DEGRADED',
+                  message:
+                    'The stopped agent could not resume its existing context. Your follow-up has not been sent.',
+                };
+              try {
+                if (await persistLiveAgentResumed(this.env, target, context, authority))
+                  return { ok: true, status: 'running' };
+              } catch (error) {
+                await stopResumedRuntimeAgent(input, resumeAttemptId);
+                throw error;
+              }
+              await stopResumedRuntimeAgent(input, resumeAttemptId);
+              return stoppedRecoveryResult();
+            }
+            missingHost = true;
+            return null;
+          }
+        );
+        if (resumed) return resumed;
+        if (missingHost || this.ctx.container?.running === false) {
+          await this.beginUnexpectedRecovery({
+            trigger: 'request',
+            cause: { kind: 'missing_session_host', httpStatus: 404 },
+            promptDisposition: 'none',
+          });
+        }
       } catch (error) {
+        if (!probeFailed) {
+          log.warn('vm_agent_container_live_agent_resume_failed', {
+            errorName: error instanceof Error ? error.name : 'unknown',
+          });
+          return {
+            ok: false,
+            status: 'degraded',
+            code: 'RUNTIME_RECOVERY_DEGRADED',
+            message:
+              'The stopped agent could not resume its existing context. Your follow-up has not been sent.',
+          };
+        }
         await this.beginUnexpectedRecovery({
           trigger: 'request',
           cause: {

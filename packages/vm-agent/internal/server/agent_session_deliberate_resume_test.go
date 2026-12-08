@@ -1,0 +1,549 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/workspace/vm-agent/internal/acp"
+	"github.com/workspace/vm-agent/internal/agentsessions"
+	"github.com/workspace/vm-agent/internal/persistence"
+)
+
+// Stop terminates the process, but must retain the conversation's continuation state.
+func TestDeliberateStopPreservesContinuationMetadata(t *testing.T) {
+	s, _ := newRestoreRetryTestServer(t)
+	key := "ws:session"
+	mcp := []acp.McpServerEntry{{Name: acp.SamMcpServerName, URL: "https://api.example.test/mcp", Token: "test-session-token"}}
+	profile := profileOverrides{SettingsResolved: true, Model: "test-model", PermissionMode: "default", Effort: "high"}
+	task := taskCallbackContext{ProjectID: "project", TaskID: "task", WorkspaceID: "ws", TaskMode: "task"}
+	interactions := acp.AcpInteractionRuntimeConfig{Enabled: true, URLsEnabled: true, ProtocolVersion: 1}
+	s.registerSessionMcpServers("ws", "session", mcp)
+	beforeMcp, err := s.store.GetSessionMcpServers("ws", "session")
+	if err != nil || len(beforeMcp) != 1 {
+		t.Fatalf("MCP fixture persistence failed: %v", err)
+	}
+	s.sessionProfileOvr[key] = profile
+	s.sessionTaskCtx[key] = task
+	s.sessionManualInteractionConfig = map[string]acp.AcpInteractionRuntimeConfig{key: interactions}
+	if err := s.agentSessions.UpdateAcpSessionID("ws", "session", "original-acp", "codex"); err != nil {
+		t.Fatal(err)
+	}
+	tab := persistence.Tab{ID: "session", WorkspaceID: "ws", Type: "chat", Label: "Original", AgentID: "codex", AcpSessionID: "original-acp", LastPrompt: "Keep my work", SortOrder: 3, CreatedAt: "2026-12-08T00:00:00Z"}
+	if err := s.store.InsertTab(tab); err != nil {
+		t.Fatal(err)
+	}
+	beforeTabs, err := s.store.ListTabs("ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _ := s.agentSessions.Get("ws", "session")
+	host := s.getOrCreateSessionHost(key, "ws", "session", session, s.workspaces["ws"], "")
+	t.Cleanup(func() { s.stopSessionHost("ws", "session") })
+	response := nodeManagementPOST(t, s, s.handleStopAgentSession, "ws", "session", "/workspaces/ws/agent-sessions/session/stop", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("stop status=%d body=%s", response.Code, response.Body.String())
+	}
+	if _, exists := s.sessionHosts[key]; exists {
+		t.Error("Stop retained the live host")
+	}
+	if host.Status() != acp.HostStopped {
+		t.Errorf("host status=%s, want stopped", host.Status())
+	}
+	stopped, exists := s.agentSessions.Get("ws", "session")
+	if !exists || stopped.Status != agentsessions.StatusStopped || stopped.AcpSessionID != "original-acp" || stopped.RoutedChatSessionID() != "chat" {
+		t.Errorf("Stop lost canonical session identity: %+v", stopped)
+	}
+	if !reflect.DeepEqual(s.sessionMcpServers[key], mcp) {
+		t.Error("Stop discarded session MCP configuration")
+	}
+	persisted, err := s.store.GetSessionMcpServers("ws", "session")
+	if err != nil || !reflect.DeepEqual(persisted, beforeMcp) {
+		t.Errorf("Stop discarded persisted MCP configuration: %v", err)
+	}
+	if s.sessionProfileOvr[key] != profile {
+		t.Error("Stop discarded resolved profile settings")
+	}
+	if s.sessionTaskCtx[key] != task {
+		t.Error("Stop discarded task callback binding")
+	}
+	if !reflect.DeepEqual(s.sessionManualInteractionConfig[key], interactions) {
+		t.Error("Stop discarded interaction configuration")
+	}
+	afterTabs, err := s.store.ListTabs("ws")
+	if err != nil || !reflect.DeepEqual(afterTabs, beforeTabs) {
+		t.Errorf("Stop discarded durable tab/ACP history: tabs=%+v err=%v", afterTabs, err)
+	}
+}
+
+func TestDeliberateStopAndSuspendResumeExactSession(t *testing.T) {
+	for _, operation := range []string{"stop", "suspend"} {
+		t.Run(operation, func(t *testing.T) {
+			s, _ := newRestoreRetryTestServer(t)
+			if err := s.agentSessions.UpdateAcpSessionID("ws", "session", "original-acp", "codex"); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := s.agentSessions.CreateRouted("ws", "newer-sibling", "Other", "", "project", "other-chat"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.agentSessions.UpdateAcpSessionID("ws", "newer-sibling", "other-acp", "claude-code"); err != nil {
+				t.Fatal(err)
+			}
+			otherBefore, _ := s.agentSessions.Get("ws", "newer-sibling")
+			s.registerSessionMcpServers("ws", "session", []acp.McpServerEntry{{Name: acp.SamMcpServerName, URL: "https://api.example.test/mcp", Token: "retained-token"}})
+			originalRestore := restoreResumedSessionAgent
+			restoreCalls := 0
+			restoreResumedSessionAgent = func(ctx context.Context, host *acp.SessionHost, agentType, expectedACP, attemptID string) error {
+				restoreCalls++
+				if ctx.Err() != nil || agentType != "codex" || expectedACP != "original-acp" || host != s.sessionHosts["ws:session"] {
+					t.Error("resume did not restore the exact target host")
+				}
+				if !host.UsesMcpServerToken(acp.SamMcpServerName, "retained-token") {
+					t.Error("resumed host lost session MCP credentials")
+				}
+				return nil
+			}
+			t.Cleanup(func() { restoreResumedSessionAgent = originalRestore; s.stopSessionHost("ws", "session") })
+			handler := s.handleStopAgentSession
+			if operation == "suspend" {
+				handler = s.handleSuspendAgentSession
+			}
+			response := nodeManagementPOST(t, s, handler, "ws", "session", "/workspaces/ws/agent-sessions/session/"+operation, nil)
+			if response.Code != http.StatusOK {
+				t.Fatalf("%s status=%d body=%s", operation, response.Code, response.Body.String())
+			}
+			response = nodeManagementPOST(t, s, s.handleResumeAgentSession, "ws", "session", "/workspaces/ws/agent-sessions/session/resume", map[string]any{"restoreAgent": true})
+			if response.Code != http.StatusOK {
+				t.Fatalf("resume after %s status=%d body=%s", operation, response.Code, response.Body.String())
+			}
+			if restoreCalls != 1 {
+				t.Errorf("headless resume handshake calls=%d, want 1", restoreCalls)
+			}
+			resumed, exists := s.agentSessions.Get("ws", "session")
+			if !exists || resumed.Status != agentsessions.StatusRunning || resumed.AcpSessionID != "original-acp" || resumed.AgentType != "codex" || resumed.RoutedChatSessionID() != "chat" || resumed.StoppedAt != nil || resumed.SuspendedAt != nil {
+				t.Errorf("resume lost original continuation identity/state: %+v", resumed)
+			}
+			otherAfter, _ := s.agentSessions.Get("ws", "newer-sibling")
+			if !reflect.DeepEqual(otherAfter, otherBefore) {
+				t.Error("resume selected or mutated the newer sibling")
+			}
+		})
+	}
+}
+
+func TestDeliberateResumeFailurePreservesStoppedOrSuspendedState(t *testing.T) {
+	for _, operation := range []string{"stop", "suspend"} {
+		for _, failure := range []string{"handshake", "missing-acp", "cancelled-request"} {
+			t.Run(operation+"/"+failure, func(t *testing.T) {
+				s, _ := newRestoreRetryTestServer(t)
+				if failure != "missing-acp" {
+					if err := s.agentSessions.UpdateAcpSessionID("ws", "session", "original-acp", "codex"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				s.registerSessionMcpServers("ws", "session", []acp.McpServerEntry{{Name: acp.SamMcpServerName, URL: "https://api.example.test/mcp", Token: "retained-token"}})
+				priorHandler := s.handleStopAgentSession
+				if operation == "suspend" {
+					priorHandler = s.handleSuspendAgentSession
+				}
+				response := nodeManagementPOST(t, s, priorHandler, "ws", "session", "/workspaces/ws/agent-sessions/session/"+operation, nil)
+				if response.Code != http.StatusOK {
+					t.Fatalf("setup %s status=%d", operation, response.Code)
+				}
+				before, _ := s.agentSessions.Get("ws", "session")
+				beforeMcp, err := s.store.GetSessionMcpServers("ws", "session")
+				if err != nil || len(beforeMcp) != 1 {
+					t.Fatalf("missing MCP fixture: %v", err)
+				}
+				original := restoreResumedSessionAgent
+				calls := 0
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				restoreResumedSessionAgent = func(attempt context.Context, host *acp.SessionHost, agentType, expectedACP, attemptID string) error {
+					calls++
+					if failure == "cancelled-request" {
+						cancel()
+						<-attempt.Done()
+						return attempt.Err()
+					}
+					return errors.New("test handshake failed")
+				}
+				t.Cleanup(func() { restoreResumedSessionAgent = original; s.stopSessionHost("ws", "session") })
+				handler := func(w http.ResponseWriter, r *http.Request) { s.handleResumeAgentSession(w, r.WithContext(ctx)) }
+				response = nodeManagementPOST(t, s, handler, "ws", "session", "/workspaces/ws/agent-sessions/session/resume", map[string]any{"restoreAgent": true})
+				if response.Code != http.StatusConflict {
+					t.Errorf("failed resume status=%d body=%s", response.Code, response.Body.String())
+				}
+				after, _ := s.agentSessions.Get("ws", "session")
+				if after.Status != before.Status || after.AcpSessionID != before.AcpSessionID || after.RoutedChatSessionID() != before.RoutedChatSessionID() {
+					t.Errorf("failed resume changed prior state: before=%+v after=%+v", before, after)
+				}
+				afterMcp, err := s.store.GetSessionMcpServers("ws", "session")
+				if err != nil || !reflect.DeepEqual(afterMcp, beforeMcp) {
+					t.Error("failed resume removed saved MCP configuration")
+				}
+				wantCalls := 1
+				if failure == "missing-acp" {
+					wantCalls = 0
+				}
+				if calls != wantCalls {
+					t.Errorf("restore calls=%d want=%d", calls, wantCalls)
+				}
+				if host := s.sessionHosts["ws:session"]; host != nil && host.Status() != acp.HostStopped {
+					t.Error("failed resume left a live host")
+				}
+			})
+		}
+	}
+}
+
+func TestDeliberateStopWaitsForResumeThenWins(t *testing.T) {
+	s, _ := newRestoreRetryTestServer(t)
+	if err := s.agentSessions.UpdateAcpSessionID("ws", "session", "original-acp", "codex"); err != nil {
+		t.Fatal(err)
+	}
+	response := nodeManagementPOST(t, s, s.handleStopAgentSession, "ws", "session", "/workspaces/ws/agent-sessions/session/stop", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("initial Stop status=%d", response.Code)
+	}
+	original := restoreResumedSessionAgent
+	entered, release := make(chan struct{}), make(chan struct{})
+	restoreResumedSessionAgent = func(context.Context, *acp.SessionHost, string, string, string) error {
+		close(entered)
+		<-release
+		return nil
+	}
+	defer func() { restoreResumedSessionAgent = original; s.stopSessionHost("ws", "session") }()
+	resumeDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		resumeDone <- nodeManagementPOST(t, s, s.handleResumeAgentSession, "ws", "session", "/workspaces/ws/agent-sessions/session/resume", map[string]any{"restoreAgent": true})
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("resume never reached the external handshake")
+	}
+	stopDone := make(chan *httptest.ResponseRecorder, 1)
+	stopEntered := make(chan struct{})
+	go func() {
+		handler := func(w http.ResponseWriter, r *http.Request) { close(stopEntered); s.handleStopAgentSession(w, r) }
+		stopDone <- nodeManagementPOST(t, s, handler, "ws", "session", "/workspaces/ws/agent-sessions/session/stop", nil)
+	}()
+	<-stopEntered
+	select {
+	case response := <-stopDone:
+		close(release)
+		<-resumeDone
+		t.Fatalf("Stop returned during blocked resume, status=%d", response.Code)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case response := <-resumeDone:
+		if response.Code != http.StatusOK {
+			t.Errorf("resume status=%d", response.Code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("resume remained blocked")
+	}
+	select {
+	case response := <-stopDone:
+		if response.Code != http.StatusOK {
+			t.Errorf("Stop status=%d", response.Code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop remained blocked after resume")
+	}
+	final, _ := s.agentSessions.Get("ws", "session")
+	if final.Status != agentsessions.StatusStopped || final.AcpSessionID != "original-acp" {
+		t.Errorf("Stop failed to win lifecycle race: %+v", final)
+	}
+	if _, exists := s.sessionHosts["ws:session"]; exists {
+		t.Error("Stop left resumed host registered")
+	}
+}
+
+func TestDeliberateStopCleanupRequiresExactResumeAttempt(t *testing.T) {
+	for _, cleanup := range []string{"matching", "stale-attempt", "ordinary-stop", "host-absent"} {
+		t.Run(cleanup, func(t *testing.T) {
+			s, _ := newRestoreRetryTestServer(t)
+			if err := s.agentSessions.UpdateAcpSessionID("ws", "session", "original-acp", "codex"); err != nil {
+				t.Fatal(err)
+			}
+			session, _ := s.agentSessions.Get("ws", "session")
+			host := s.getOrCreateSessionHost("ws:session", "ws", "session", session, s.workspaces["ws"], "")
+			t.Cleanup(func() { s.stopSessionHost("ws", "session") })
+			// Claim through the actual selection entry point. This fixture has no
+			// provider credential server, so the subsequent external handshake fails;
+			// ownership of the selection is nevertheless established before that I/O.
+			_ = host.RestoreAgentAttempt(context.Background(), "codex", "original-acp", "current-attempt")
+			if !host.OwnsResumeAttempt("current-attempt") {
+				t.Fatal("selection fixture did not establish attempt ownership")
+			}
+			if cleanup == "host-absent" {
+				s.sessionHostMu.Lock()
+				delete(s.sessionHosts, "ws:session")
+				s.sessionHostMu.Unlock()
+				defer host.Stop()
+			}
+			body := map[string]any{"resumeAttemptId": "current-attempt"}
+			if cleanup == "stale-attempt" {
+				body["resumeAttemptId"] = "older-attempt"
+			}
+			if cleanup == "ordinary-stop" {
+				body = nil
+			}
+			before, _ := s.agentSessions.Get("ws", "session")
+			response := nodeManagementPOST(t, s, s.handleStopAgentSession, "ws", "session", "/workspaces/ws/agent-sessions/session/stop", body)
+			if response.Code != http.StatusOK {
+				t.Fatalf("cleanup status=%d body=%s", response.Code, response.Body.String())
+			}
+			after, _ := s.agentSessions.Get("ws", "session")
+			if cleanup == "matching" || cleanup == "ordinary-stop" {
+				if after.Status != agentsessions.StatusStopped || host.Status() != acp.HostStopped {
+					t.Fatal("authorized Stop did not terminate its owned session")
+				}
+				if _, exists := s.sessionHosts["ws:session"]; exists {
+					t.Fatal("authorized Stop left its host installed")
+				}
+			} else {
+				if !reflect.DeepEqual(after, before) {
+					t.Error("stale cleanup mutated the successor manager record")
+				}
+				if cleanup == "stale-attempt" && s.sessionHosts["ws:session"] != host {
+					t.Error("stale cleanup removed a successor host")
+				}
+				if host.Status() == acp.HostStopped {
+					t.Error("stale cleanup stopped a host it did not own")
+				}
+			}
+		})
+	}
+}
+
+func TestDeliberateResumeAttemptIDReachesTheHostSelection(t *testing.T) {
+	s, _ := newRestoreRetryTestServer(t)
+	if err := s.agentSessions.UpdateAcpSessionID("ws", "session", "original-acp", "codex"); err != nil {
+		t.Fatal(err)
+	}
+	stopped := nodeManagementPOST(t, s, s.handleStopAgentSession, "ws", "session", "/workspaces/ws/agent-sessions/session/stop", nil)
+	if stopped.Code != http.StatusOK {
+		t.Fatal("initial Stop failed")
+	}
+	original := restoreResumedSessionAgent
+	calls := 0
+	restoreResumedSessionAgent = func(ctx context.Context, host *acp.SessionHost, agentType, expectedACP, attemptID string) error {
+		calls++
+		if attemptID != "request-attempt" || expectedACP != "original-acp" || agentType != "codex" {
+			t.Error("resume body did not reach exact selection boundary")
+		}
+		return nil
+	}
+	defer func() { restoreResumedSessionAgent = original; s.stopSessionHost("ws", "session") }()
+	response := nodeManagementPOST(t, s, s.handleResumeAgentSession, "ws", "session", "/workspaces/ws/agent-sessions/session/resume", map[string]any{"restoreAgent": true, "resumeAttemptId": "request-attempt"})
+	if response.Code != http.StatusOK || calls != 1 {
+		t.Fatalf("resume status=%d calls=%d", response.Code, calls)
+	}
+}
+
+func TestDeliberateResumeHTTPDisconnectRollsBackItsUnacceptedAttempt(t *testing.T) {
+	s, _ := newRestoreRetryTestServer(t)
+	if err := s.agentSessions.UpdateAcpSessionID("ws", "session", "original-acp", "codex"); err != nil {
+		t.Fatal(err)
+	}
+	initial := nodeManagementPOST(t, s, s.handleStopAgentSession, "ws", "session", "/workspaces/ws/agent-sessions/session/stop", nil)
+	if initial.Code != http.StatusOK {
+		t.Fatal("initial Stop failed")
+	}
+	original := restoreResumedSessionAgent
+	entered, finished := make(chan struct{}), make(chan struct{})
+	restoreResumedSessionAgent = func(ctx context.Context, _ *acp.SessionHost, _, _, attemptID string) error {
+		if attemptID != "cancelled-attempt" {
+			t.Error("missing request attempt identity")
+		}
+		close(entered)
+		<-ctx.Done()
+		// The remote handshake can finish concurrently with client loss. A
+		// success response from that boundary does not accept this HTTP attempt.
+		return nil
+	}
+	defer func() { restoreResumedSessionAgent = original; s.stopSessionHost("ws", "session") }()
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/resume", func(w http.ResponseWriter, r *http.Request) { defer close(finished); s.handleResumeAgentSession(w, r) })
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/workspaces/ws/agent-sessions/session/resume", strings.NewReader(`{"restoreAgent":true,"resumeAttemptId":"cancelled-attempt"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+signWorkspaceCreateNodeToken(t, nodeTestKeys[s], "node-test", "ws"))
+	request.Header.Set("X-SAM-Node-Id", "node-test")
+	request.Header.Set("X-SAM-Workspace-Id", "ws")
+	done := make(chan error, 1)
+	go func() {
+		response, err := server.Client().Do(request)
+		if response != nil {
+			response.Body.Close()
+		}
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatal("HTTP request did not reach restore")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("cancelled HTTP client unexpectedly accepted a response")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled HTTP client remained blocked")
+	}
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled server attempt remained active")
+	}
+	session, _ := s.agentSessions.Get("ws", "session")
+	if session.Status != agentsessions.StatusStopped || session.AcpSessionID != "original-acp" {
+		t.Errorf("disconnect changed prior conversation state: %+v", session)
+	}
+	if _, exists := s.sessionHosts["ws:session"]; exists {
+		t.Fatal("disconnected startup left a host installed")
+	}
+}
+
+func TestDeliberateCompensationDoesNotRevisitAReplacementHost(t *testing.T) {
+	for _, scenario := range []string{"stale-viewer", "replacement-host"} {
+		t.Run(scenario, func(t *testing.T) {
+			s, ts, cookie := newAgentWSTestServer(t)
+			s.config.NodeID = "node-test"
+			s.config.CallbackToken = "test-callback"
+			const workspaceID, sessionID = "WS_TEST", "cleanup-handoff"
+			s.workspaces[workspaceID] = &WorkspaceRuntime{ID: workspaceID, ProjectID: "project", Status: "running", CallbackToken: "test-token"}
+			if _, _, err := s.agentSessions.Create(workspaceID, sessionID, "Original", ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.agentSessions.UpdateAcpSessionID(workspaceID, sessionID, "original-acp", "codex"); err != nil {
+				t.Fatal(err)
+			}
+			session, _ := s.agentSessions.Get(workspaceID, sessionID)
+			key := workspaceID + ":" + sessionID
+			original := s.getOrCreateSessionHost(key, workspaceID, sessionID, session, s.workspaces[workspaceID], "")
+			_ = original.RestoreAgentAttempt(context.Background(), "codex", "original-acp", "cleanup-attempt")
+			if !original.OwnsResumeAttempt("cleanup-attempt") {
+				t.Fatal("fixture did not establish attempt ownership")
+			}
+			cleanupEntered, release := make(chan struct{}), make(chan struct{})
+			s.secretExecJobs = map[string]*secretExecState{"barrier": {WorkspaceID: workspaceID, SessionID: sessionID, Cancel: func() {
+				select {
+				case <-cleanupEntered:
+				default:
+					close(cleanupEntered)
+				}
+				<-release
+			}}}
+			t.Cleanup(func() { s.stopSessionHost(workspaceID, sessionID) })
+			done := make(chan *httptest.ResponseRecorder, 1)
+			go func() {
+				done <- nodeManagementPOST(t, s, s.handleStopAgentSession, workspaceID, sessionID, "/workspaces/"+workspaceID+"/agent-sessions/"+sessionID+"/stop", map[string]any{"resumeAttemptId": "cleanup-attempt"})
+			}()
+			select {
+			case <-cleanupEntered:
+			case <-time.After(5 * time.Second):
+				close(release)
+				t.Fatal("conditional Stop did not reach post-retirement cleanup")
+			}
+			stopped, _ := s.agentSessions.Get(workspaceID, sessionID)
+			s.sessionHostMu.Lock()
+			removed := s.sessionHosts[key] == nil
+			s.sessionHostMu.Unlock()
+			if stopped.Status != agentsessions.StatusStopped || !removed {
+				close(release)
+				<-done
+				t.Fatal("cleanup released host ownership before committing stopped manager state")
+			}
+			if scenario == "stale-viewer" {
+				header := http.Header{}
+				header.Set("Cookie", "session="+cookie)
+				header.Set("X-SAM-Workspace-Id", workspaceID)
+				type dialResult struct {
+					conn     *websocket.Conn
+					response *http.Response
+					err      error
+				}
+				dialDone := make(chan dialResult, 1)
+				dialStarted := make(chan struct{})
+				go func() {
+					close(dialStarted)
+					dialer := websocket.Dialer{HandshakeTimeout: 2 * time.Second}
+					conn, response, err := dialer.Dial("ws"+strings.TrimPrefix(ts.URL, "http")+"?sessionId="+sessionID, header)
+					dialDone <- dialResult{conn, response, err}
+				}()
+				<-dialStarted
+				// Attach takes the real workspace lifecycle lock before reading manager
+				// state, so it must wait for compensation rather than bypass retirement.
+				select {
+				case result := <-dialDone:
+					close(release)
+					<-done
+					if result.conn != nil {
+						result.conn.Close()
+					}
+					t.Fatalf("viewer bypassed cleanup lock: %v", result.err)
+				case <-time.After(50 * time.Millisecond):
+				}
+				close(release)
+				if result := <-done; result.Code != http.StatusOK {
+					t.Fatalf("conditional Stop status=%d", result.Code)
+				}
+				result := <-dialDone
+				if result.conn != nil {
+					result.conn.Close()
+				}
+				if result.err == nil || result.response == nil || result.response.StatusCode != http.StatusConflict {
+					t.Fatalf("stale viewer refusal: err=%v response=%v", result.err, result.response)
+				}
+				result.response.Body.Close()
+				return
+			}
+			// Model a host-factory request already admitted before cleanup. The
+			// factory is intentionally invoked directly to expose a second-lookup race.
+			resumed, err := s.agentSessions.ResumeStopped(workspaceID, sessionID)
+			if err != nil {
+				close(release)
+				<-done
+				t.Fatal(err)
+			}
+			replacement := s.getOrCreateSessionHost(key, workspaceID, sessionID, resumed, s.workspaces[workspaceID], "")
+			if replacement == nil || replacement == original {
+				close(release)
+				<-done
+				t.Fatal("new owner did not install a separate host")
+			}
+			close(release)
+			result := <-done
+			if result.Code != http.StatusOK {
+				t.Fatalf("conditional Stop status=%d", result.Code)
+			}
+			s.sessionHostMu.Lock()
+			current := s.sessionHosts[key]
+			s.sessionHostMu.Unlock()
+			after, _ := s.agentSessions.Get(workspaceID, sessionID)
+			if current != replacement || replacement.Status() == acp.HostStopped || after.Status != agentsessions.StatusRunning {
+				t.Fatal("old compensation revisited and stopped a replacement host")
+			}
+		})
+	}
+}

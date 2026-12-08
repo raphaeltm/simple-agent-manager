@@ -1,0 +1,281 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+
+	"github.com/workspace/vm-agent/internal/acp"
+	"github.com/workspace/vm-agent/internal/agentsessions"
+)
+
+func (s *Server) handleStopAgentSession(w http.ResponseWriter, r *http.Request) {
+	workspaceID := r.PathValue("workspaceId")
+	sessionID := r.PathValue("sessionId")
+	if workspaceID == "" || sessionID == "" {
+		writeError(w, http.StatusBadRequest, "workspaceId and sessionId are required")
+		return
+	}
+	if !s.requireNodeManagementAuth(w, r, workspaceID) {
+		return
+	}
+	lock := s.workspaceLifecycleLock(workspaceID)
+	if err := lock.Lock(r.Context()); err != nil {
+		writeError(w, http.StatusRequestTimeout, "session lifecycle operation canceled")
+		return
+	}
+	defer lock.Unlock()
+
+	var body struct {
+		ResumeAttemptID string `json:"resumeAttemptId"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "invalid stop request")
+			return
+		}
+	}
+	var session agentsessions.Session
+	var err error
+	if body.ResumeAttemptID != "" {
+		s.sessionHostMu.Lock()
+		host := s.sessionHosts[workspaceID+":"+sessionID]
+		matches := host != nil && host.StopResumeAttempt(body.ResumeAttemptID)
+		if matches {
+			session, err = s.agentSessions.Stop(workspaceID, sessionID)
+			delete(s.sessionHosts, workspaceID+":"+sessionID)
+		}
+		s.sessionHostMu.Unlock()
+		if !matches {
+			writeJSON(w, http.StatusOK, map[string]bool{"stopped": false})
+			return
+		}
+		s.cancelSecretExecutionsForOwner(workspaceID, sessionID)
+	} else {
+		session, err = s.agentSessions.Stop(workspaceID, sessionID)
+		// Ordinary Stop owns the session, while compensation owns only its retired host.
+		if err == nil {
+			s.stopResumableAgentProcess(workspaceID, sessionID)
+		}
+	}
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+
+	// Workspace teardown still removes all session bootstrap configuration.
+
+	s.appendNodeEvent(workspaceID, "info", "agent_session.stopped", "Agent session stopped", map[string]interface{}{"sessionId": sessionID})
+	writeJSON(w, http.StatusOK, session)
+}
+
+// suspendSessionHost suspends a SessionHost: stops the agent process but
+// preserves the AcpSessionID for later resumption via LoadSession.
+func (s *Server) suspendSessionHost(workspaceID, sessionID string) (acpSessionID string, agentType string) {
+	hostKey := workspaceID + ":" + sessionID
+	s.sessionHostMu.Lock()
+	existing := s.sessionHosts[hostKey]
+	if existing != nil {
+		acpSessionID, agentType = existing.Suspend()
+		delete(s.sessionHosts, hostKey)
+	}
+	s.sessionHostMu.Unlock()
+	return acpSessionID, agentType
+}
+
+// handleAutoSuspend is called by the SessionHost's OnSuspend callback when
+// auto-suspend fires. It removes the SessionHost from the map (the host has
+// already stopped itself) and transitions the session to suspended status.
+func (s *Server) handleAutoSuspend(workspaceID, sessionID string) {
+	// Remove the SessionHost and its in-memory MCP config from the map (the host
+	// has already stopped). MCP servers are intentionally NOT deleted from SQLite
+	// so they can be recovered when the session resumes via getOrCreateSessionHost.
+	hostKey := workspaceID + ":" + sessionID
+	s.sessionHostMu.Lock()
+	delete(s.sessionHosts, hostKey)
+	delete(s.sessionMcpServers, hostKey)
+	// Note: sessionProfileOvr is intentionally NOT deleted on suspend so that
+	// overrides survive suspend/resume cycles (same rationale as MCP servers
+	// in SQLite — profile overrides are re-read from the in-memory map when
+	// getOrCreateSessionHost rebuilds the SessionHost on resume).
+	s.sessionHostMu.Unlock()
+
+	// Transition the in-memory session to suspended.
+	session, err := s.agentSessions.Suspend(workspaceID, sessionID)
+	if err != nil {
+		slog.Warn("Auto-suspend: failed to transition session", "workspace", workspaceID, "session", sessionID, "error", err)
+		return
+	}
+
+	slog.Info("Auto-suspend: session suspended", "workspace", workspaceID, "session", sessionID, "acpSessionId", session.AcpSessionID)
+}
+
+func (s *Server) handleSuspendAgentSession(w http.ResponseWriter, r *http.Request) {
+	workspaceID := r.PathValue("workspaceId")
+	sessionID := r.PathValue("sessionId")
+	if workspaceID == "" || sessionID == "" {
+		writeError(w, http.StatusBadRequest, "workspaceId and sessionId are required")
+		return
+	}
+	if !s.requireNodeManagementAuth(w, r, workspaceID) {
+		return
+	}
+	lock := s.workspaceLifecycleLock(workspaceID)
+	if err := lock.Lock(r.Context()); err != nil {
+		writeError(w, http.StatusRequestTimeout, "session lifecycle operation canceled")
+		return
+	}
+	defer lock.Unlock()
+
+	// Suspend the SessionHost first (stops agent process, preserves AcpSessionID).
+	acpSessionID, agentType := s.suspendSessionHost(workspaceID, sessionID)
+
+	// Transition the in-memory session to suspended.
+	session, err := s.agentSessions.Suspend(workspaceID, sessionID)
+	if err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+
+	// Preserve AcpSessionID if the SessionHost provided one that the session
+	// doesn't already have (e.g. was set during this agent's lifecycle).
+	if acpSessionID != "" && session.AcpSessionID == "" {
+		_ = s.agentSessions.UpdateAcpSessionID(workspaceID, sessionID, acpSessionID, agentType)
+		session.AcpSessionID = acpSessionID
+		session.AgentType = agentType
+	}
+
+	s.appendNodeEvent(workspaceID, "info", "agent_session.suspended", "Agent session suspended", map[string]interface{}{
+		"sessionId":    sessionID,
+		"acpSessionId": session.AcpSessionID,
+		"agentType":    session.AgentType,
+	})
+
+	writeJSON(w, http.StatusOK, session)
+}
+
+func (s *Server) handleResumeAgentSession(w http.ResponseWriter, r *http.Request) {
+	workspaceID := r.PathValue("workspaceId")
+	sessionID := r.PathValue("sessionId")
+	if workspaceID == "" || sessionID == "" {
+		writeError(w, http.StatusBadRequest, "workspaceId and sessionId are required")
+		return
+	}
+	if !s.requireNodeManagementAuth(w, r, workspaceID) {
+		return
+	}
+
+	// Legacy callers may still resume a suspended session for viewer attach.
+	// Headless callers require exact ACP restoration before admitting a prompt.
+	var body struct {
+		RestoreAgent    bool   `json:"restoreAgent"`
+		ResumeAttemptID string `json:"resumeAttemptId"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "invalid resume request")
+			return
+		}
+	}
+	lock := s.workspaceLifecycleLock(workspaceID)
+	if err := lock.Lock(r.Context()); err != nil {
+		writeError(w, http.StatusRequestTimeout, "session resume canceled")
+		return
+	}
+	defer lock.Unlock()
+	runtime, exists := s.getWorkspaceRuntime(workspaceID)
+	if !exists || runtime.Status != "running" || s.isEvictionFinalizing(workspaceID) {
+		writeError(w, http.StatusConflict, "workspace is not running")
+		return
+	}
+	previous, exists := s.agentSessions.Get(workspaceID, sessionID)
+	if !exists || r.Context().Err() != nil {
+		writeError(w, http.StatusConflict, "session resume is no longer available")
+		return
+	}
+	if body.RestoreAgent && (previous.AcpSessionID == "" || previous.AgentType == "") {
+		writeError(w, http.StatusConflict, "saved agent context is unavailable")
+		return
+	}
+	if body.RestoreAgent && previous.Status == agentsessions.StatusRunning {
+		s.sessionHostMu.Lock()
+		host := s.sessionHosts[workspaceID+":"+sessionID]
+		s.sessionHostMu.Unlock()
+		if host == nil || host.Status() != acp.HostReady || host.AgentType() != previous.AgentType {
+			writeError(w, http.StatusConflict, "agent session is not ready for an idempotent resume")
+			return
+		}
+	}
+	var session agentsessions.Session
+	var err error
+	if body.RestoreAgent {
+		session, err = s.agentSessions.ResumeStopped(workspaceID, sessionID)
+	} else {
+		session, err = s.agentSessions.Resume(workspaceID, sessionID)
+	}
+	if err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if body.RestoreAgent {
+		host := s.getOrCreateSessionHost(workspaceID+":"+sessionID, workspaceID, sessionID, session, runtime, "")
+		rollback := func() {
+			if previous.Status == agentsessions.StatusRunning {
+				return
+			}
+			s.stopResumableAgentProcess(workspaceID, sessionID)
+			if previous.Status == agentsessions.StatusStopped {
+				_, _ = s.agentSessions.Stop(workspaceID, sessionID)
+			} else {
+				_, _ = s.agentSessions.Suspend(workspaceID, sessionID)
+			}
+		}
+		if host == nil {
+			rollback()
+			writeError(w, http.StatusConflict, "workspace session bootstrap is in progress")
+			return
+		}
+		if err := restoreResumedSessionAgent(r.Context(), host, session.AgentType, session.AcpSessionID, body.ResumeAttemptID); err != nil {
+			rollback()
+			// No initial prompt and no NewSession fallback: the caller keeps its
+			// follow-up until the same ACP conversation is usable again.
+			writeError(w, http.StatusConflict, "saved agent context could not be resumed")
+			return
+		}
+		if r.Context().Err() != nil {
+			rollback()
+			writeError(w, http.StatusRequestTimeout, "session resume canceled")
+			return
+		}
+	}
+
+	s.appendNodeEvent(workspaceID, "info", "agent_session.resumed", "Agent session resumed", map[string]interface{}{
+		"sessionId":    sessionID,
+		"acpSessionId": session.AcpSessionID,
+		"agentType":    session.AgentType,
+	})
+
+	writeJSON(w, http.StatusOK, session)
+}
+
+// Only the external agent handshake is substituted by handler tests; lifecycle,
+// manager, host factory, routing and persistence still execute in production order.
+var restoreResumedSessionAgent = func(ctx context.Context, host *acp.SessionHost, agentType, expectedACP, attemptID string) error {
+	return host.RestoreAgentAttempt(ctx, agentType, expectedACP, attemptID)
+}
+
+// Keep the session's immutable routing and startup inputs while releasing all
+// process-owned work. Full workspace/session teardown uses stopSessionHost.
+func (s *Server) stopResumableAgentProcess(workspaceID, sessionID string) {
+	key := workspaceID + ":" + sessionID
+	s.sessionHostMu.Lock()
+	if host := s.sessionHosts[key]; host != nil {
+		host.Stop()
+		delete(s.sessionHosts, key)
+	}
+	s.sessionHostMu.Unlock()
+	s.cancelSecretExecutionsForOwner(workspaceID, sessionID)
+}
