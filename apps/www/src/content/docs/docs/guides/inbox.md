@@ -117,8 +117,8 @@ will do:
   they stay paused until you write in their chat or the request times out.
 - **Permission, secret and approval requests are left out** unless you tick **Also archive**.
   Left out, they expire on their own: permissions after 30 minutes in a task or 2 hours in a
-  conversation, secret requests after 24 hours, Operations approvals after an hour. Archived, a
-  secret request is declined and an approval denied, and a permission leaves your inbox but can
+  conversation, secret requests after 24 hours, Operations approvals after an hour. If you tick
+  it, a secret request is declined and an approval denied, and a permission leaves your inbox but can
   still be answered in its chat.
 - **A team task someone else took** is left alone.
 
@@ -132,10 +132,10 @@ then.
 To make the filters cover every item, the Inbox page reads the whole list, up to 500 items. Past
 that, the count says how many were loaded and **Load more** reads the rest.
 
-These limits and the cleanup ages are set when the web app is built (`VITE_INBOX_LIST_MAX_ITEMS`,
-`VITE_INBOX_CLEANUP_PROBLEM_DAYS`, `VITE_INBOX_CLEANUP_OLD_DAYS`,
-`VITE_INBOX_ARCHIVE_CONCURRENCY`). The standard deploy does not pass them, so changing them means
-building the web app yourself.
+The 500-item limit (`VITE_INBOX_LIST_MAX_ITEMS`), the cleanup ages
+(`VITE_INBOX_CLEANUP_PROBLEM_DAYS`, `VITE_INBOX_CLEANUP_OLD_DAYS`) and how many archives are sent at
+once (`VITE_INBOX_ARCHIVE_CONCURRENCY`, 4) are set when the web app is built. The standard deploy
+does not pass them, so changing them means building the web app yourself.
 
 Implementation: `InboxBatchFilters` (`apps/web/src/components/inbox/InboxBatchFilters.tsx`), the
 filter, cleanup and archive rules in `apps/web/src/components/inbox/inbox-batch-model.ts`, the

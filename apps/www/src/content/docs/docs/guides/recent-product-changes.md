@@ -38,7 +38,7 @@ listed after v2026.11.24 below, is on `main` and arrives with the next release.
   deploy that worked. Deploys to other environments, such as staging, still run the stricter
   **Health Check** afterwards.
   → [Final check](/docs/guides/self-hosting/#final-check)
-- **Reminder: API Worker traces drop to 10% sampling** once you update (merged 2 December and
+- **Reminder: API Worker traces drop to 10% sampling** once you update (merged 3 December and
   listed under the previous cycle). Logs stay at 100%, and a rate you set in
   `apps/api/wrangler.toml` still wins.
   → [API Worker tracing](/docs/guides/self-hosting/#api-worker-tracing)
