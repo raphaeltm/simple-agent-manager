@@ -187,6 +187,16 @@ async function resolveAutomaticSleepAgent(
   return { agentSession: startupAgent ?? ordinaryAgentSession, startupOwnershipChanged: false };
 }
 
+/** A preclaim deferral may release only the preparing claim its caller selected. */
+function preparingDeferralOptions(input: {
+  sleepStatus?: string | null;
+  sleepClaimId?: string | null;
+}) {
+  return input.sleepStatus === 'preparing'
+    ? { expectedPreparingClaimId: input.sleepClaimId ?? null }
+    : undefined;
+}
+
 /**
  * Check the authoritative ProjectData work-activity clock before the sweep
  * consumes a sleep attempt. Node/ACP heartbeats are deliberately absent: they
@@ -287,9 +297,7 @@ export async function checkAutomaticSessionSleepEligibility(
       reason,
       undefined,
       now,
-      input.sleepStatus === 'preparing'
-        ? { expectedPreparingClaimId: input.sleepClaimId ?? null }
-        : undefined
+      preparingDeferralOptions(input)
     );
     return { eligible: false, reason };
   }
@@ -367,9 +375,7 @@ export async function checkAutomaticSessionSleepEligibility(
     reason,
     retryAt,
     now,
-    input.sleepStatus === 'preparing'
-      ? { expectedPreparingClaimId: input.sleepClaimId ?? null }
-      : undefined
+    preparingDeferralOptions(input)
   );
   return { eligible: false, reason, retryAt: retryAt?.toISOString() };
 }

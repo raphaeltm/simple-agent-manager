@@ -746,3 +746,14 @@ turn; no lease held or deployment repeated. Existing source-only CodeRabbit requ
 failed401 historically; current auto review is explicitly skipped. No re-trigger loop,
 merge, archive or completion claim. Production verification remains health/version and
 the exact read-only leak query after actual automatic deployment, never lifecycle tests.
+
+Follow-up quality review on5782: external Codex completed with no findings, both E2E
+smoke jobs passed, and Sonar's gate passed. Inspecting its increased issue count still
+found one introduced CRITICAL S3776 (AaJVscxbOocimrlwmyRu): the eligibility function
+crossed cognitive complexity15->16. Deduplicated the identical preparing-claim options
+into preparingDeferralOptions for both ordinary and startup deferrals. This preserves
+selected claim ID/null normalization and non-preparing undefined exactly; independent
+delta review returned PASS again. Current-head CI/Sonar must verify the extraction;
+previous passing checks do not substitute for the new head's gates.
+Post-extraction local startup Workers suite25/25, API typecheck, changed-file ESLint,
+formatting and diff checks all pass. No sibling/ownership/retry behavior changed.
