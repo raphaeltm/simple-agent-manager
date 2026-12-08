@@ -17,7 +17,7 @@ close is one RPC made after the revocation commits. Gaps that remain:
    tagging sockets with the BetterAuth session id and closing them from a session-delete hook.
 3. Admission race: #2867 re-checks access after acceptance but initially allowed broadcasts
    while the check was pending and kept sockets on lookup failure. The follow-up
-   `tasks/active/2026-11-23-project-socket-admission.md` gates broadcasts with a hibernation
+   `tasks/archive/2026-11-23-project-socket-admission.md` gates broadcasts with a hibernation
    attachment until access is confirmed, closes failed checks with retryable1013, and prevents
    a late positive result from promoting a socket that revocation already closed.
 4. **Sibling long-lived sockets** have the same shape and no close on revocation:

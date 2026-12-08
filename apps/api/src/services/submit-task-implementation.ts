@@ -27,7 +27,6 @@ import { parsePositiveInt } from '../lib/route-helpers';
 import { type TaskSubmitOperation } from '../lib/task-submit-diagnostics';
 import { ulid } from '../lib/ulid';
 import { errors } from '../middleware/error';
-import { requireProjectCapability } from '../middleware/project-auth';
 import { requireRepositoryAccess } from '../routes/projects/_helpers';
 import { type SubmitTaskSchema } from '../schemas';
 import { generateBranchName } from '../services/branch-name';
@@ -44,6 +43,7 @@ import {
   validateSamDispatchReservation,
 } from './sam-dispatch-reservation';
 import { submitVmTask } from './submit-vm-task';
+import { requireTaskSubmitProjectCapability } from './task-submit-authorization';
 import { getInitialTaskTitle, schedulePostSubmitWork } from './task-submit-title';
 
 /** Default max task message length. Override via MAX_TASK_MESSAGE_LENGTH env var. */
@@ -79,7 +79,7 @@ export async function submitTaskImplementation(
   if (samReservation) validateSamDispatchReservation(samReservation, via);
 
   // Validate ownership
-  const project = await requireProjectCapability(db, projectId, userId, 'task:write');
+  const project = await requireTaskSubmitProjectCapability(env, db, projectId, userId);
 
   // Fail-fast user∩app GitHub repo-access gate. Re-verify the user still has
   // access to the bound repository through the app installation BEFORE the

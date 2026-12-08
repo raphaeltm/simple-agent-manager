@@ -79,7 +79,7 @@ afterEach(() => {
 
 describe('sync wrangler config', () => {
   it.each(['staging', 'prod'] as const)(
-    'emits persisted native traces without changing logs for %s',
+    'samples a tenth of native traces and keeps every log for %s',
     (environment) => {
       vi.stubEnv('RESOURCE_PREFIX', 's123abc');
       const checkedIn = TOML.parse(
@@ -93,7 +93,7 @@ describe('sync wrangler config', () => {
         observability: {
           enabled: true,
           redact_query_string: true,
-          traces: { enabled: true, head_sampling_rate: 1, persist: true },
+          traces: { enabled: true, head_sampling_rate: 0.1, persist: true },
           logs: { invocation_logs: true, head_sampling_rate: 1 },
         },
       });
@@ -121,13 +121,45 @@ describe('sync wrangler config', () => {
         expect(generated.observability?.redact_query_string).toBe(true);
         expect(generated.observability?.traces).toEqual({
           enabled: true,
-          head_sampling_rate: 1,
+          head_sampling_rate: 0.1,
           persist: true,
           ...traces,
         });
         expect(generated.observability?.logs).toEqual({
           invocation_logs: true,
           head_sampling_rate: 1,
+        });
+      }
+    }
+  );
+
+  it.each(['staging', 'prod'] as const)(
+    'preserves explicit log overrides without changing trace sampling for %s',
+    (environment) => {
+      vi.stubEnv('RESOURCE_PREFIX', 's123abc');
+      for (const logs of [
+        { head_sampling_rate: 0.5 },
+        { head_sampling_rate: 0 },
+        { invocation_logs: false },
+        { enabled: false },
+      ]) {
+        const generated = generateApiWorkerEnv(
+          { observability: { enabled: true, logs } },
+          outputs,
+          environment,
+          false,
+          false,
+          null
+        );
+        expect(generated.observability?.logs).toEqual({
+          invocation_logs: true,
+          head_sampling_rate: 1,
+          ...logs,
+        });
+        expect(generated.observability?.traces).toEqual({
+          enabled: true,
+          head_sampling_rate: 0.1,
+          persist: true,
         });
       }
     }
@@ -223,6 +255,19 @@ describe('sync wrangler config', () => {
     expect(getApiWorkerVars({}, outputs, 'prod', 'analytics-dataset', true)).not.toHaveProperty(
       'SAM_MODEL'
     );
+  });
+
+  it('points the API Worker at the fake AI upstream on staging and never on production', () => {
+    vi.stubEnv('RESOURCE_PREFIX', 'sam');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const staging = getApiWorkerVars({}, outputs, 'staging', 'analytics-dataset', true);
+    expect(staging).toMatchObject({
+      AI_TEST_UPSTREAM_ENABLED: 'true',
+      AI_TEST_UPSTREAM_GATEWAY_PROVIDER: 'custom-sam-test-upstream',
+    });
+    const production = getApiWorkerVars({}, outputs, 'prod', 'analytics-dataset', true);
+    expect(production).not.toHaveProperty('AI_TEST_UPSTREAM_ENABLED');
+    expect(production).not.toHaveProperty('AI_TEST_UPSTREAM_GATEWAY_PROVIDER');
   });
 
   it('forwards optional VM boot recovery overrides without requiring defaults as bindings', () => {
