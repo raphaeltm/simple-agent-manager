@@ -157,6 +157,29 @@ function assertCreateSettledBeforeAbsence(node: NodeRow, env: Env): void {
   }
 }
 
+function assertProviderlessInventoryIdentity(
+  discovered: VMInstance,
+  node: NodeRow,
+  exactName: string
+): void {
+  const createdAt = Date.parse(discovered.createdAt);
+  const nodeCreatedAt = Date.parse(node.createdAt);
+  if (
+    !Number.isFinite(createdAt) ||
+    !Number.isFinite(nodeCreatedAt) ||
+    createdAt < Math.floor(nodeCreatedAt / 1000) * 1000 ||
+    createdAt > Date.now() ||
+    !discovered.id ||
+    (node.cloudProvider === 'gcp' && discovered.name !== exactName) ||
+    discovered.location !== node.vmLocation ||
+    discovered.serverType !== node.providerInstanceType
+  ) {
+    throw new Error(
+      `Cannot reconcile providerless VM ${node.id}: provider inventory identity is inconsistent`
+    );
+  }
+}
+
 /**
  * Resolve a stale providerless destroy claim against the exact provider identity.
  *
@@ -249,22 +272,7 @@ export async function reconcileStrictProviderlessVm(
       `node=${node.id}: allocation remains unresolved despite empty inventory`
     );
   }
-  const createdAt = Date.parse(discovered.createdAt);
-  const nodeCreatedAt = Date.parse(node.createdAt);
-  if (
-    !Number.isFinite(createdAt) ||
-    !Number.isFinite(nodeCreatedAt) ||
-    createdAt < Math.floor(nodeCreatedAt / 1000) * 1000 ||
-    createdAt > Date.now() ||
-    !discovered.id ||
-    (node.cloudProvider === 'gcp' && discovered.name !== exactName) ||
-    discovered.location !== node.vmLocation ||
-    discovered.serverType !== node.providerInstanceType
-  ) {
-    throw new Error(
-      `Cannot reconcile providerless VM ${node.id}: provider inventory identity is inconsistent`
-    );
-  }
+  assertProviderlessInventoryIdentity(discovered, node, exactName);
 
   const lookupByName = provider.getVMByNameInLocation?.bind(provider);
   const current =
