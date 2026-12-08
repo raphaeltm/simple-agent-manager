@@ -21,20 +21,29 @@ Yearly/monthly non-UTC cron searches repeat the same month jump up to 1,051,200 
 - [x] Correct date-boundary conversion and DST progress with independent work budget.
 - [x] Exact timezone x schedule matrix, DST/fold/skipped-date controls, impossible schedule and budget tests; prove regression fails before fix.
 - [x] Relevant lint/typecheck/test/build and specialist reviews, completion validation.
-- [ ] Staging deploy, authenticated real API save with exact next fire time and latency, delete fixture.
-- [ ] Ready PR, CI and best-effort CodeRabbit review, merge, deployed production SHA and sweep-log smoke.
-- [ ] Note PR URL on idea; complete idea only after successful production deployment; report coordinator.
+- [x] Staging deploy, authenticated real API save with exact next fire time and latency, delete fixture.
+- [x] Ready PR, CI and best-effort CodeRabbit review, merge, deployed production SHA and sweep-log smoke.
+- [x] Note PR URL on idea; complete idea only after successful production deployment; report coordinator.
 
 ## Release notes
 
-Production deployment may have an unrelated final runner health-check failure (#3014); independently verify Upload outcome and the live version before judging deployment. Preserve that distinction in reporting.
+The original runner Health Check failure was resolved by #3014. Current-head staging and production workflows passed, including final health and deployed-commit checks.
 
-## Validation evidence (in progress)
+## Validation evidence
 
 97/97 package tests pass in two files; lint/typecheck/build pass. Initial old-code regression run failed nine targeted cases. Final local correctness reviewer compared 210 cases with a minute-by-minute Intl oracle, zero mismatches; constitution/doc/completion review passed implementation, release gates pending. Production read-only audit: 9 non-UTC cron triggers, none with month/DOM restrictions and no corresponding errors since November 24; zero database writes. PR #3033: https://github.com/raphaeltm/simple-agent-manager/pull/3033.
 
-Parser extracted without behavior change to keep cron-utils under 500 lines (455); cron-parser is 161 lines. Package checks, file-size/context-budget checks and independent extraction delta review pass. Work-budget guard is discriminating: temporarily relaxing the cap makes its targeted regression fail; restored implementation passes. Full repository validation, staging and deployment remain pending.
+Parser extracted without behavior change to keep cron-utils under 500 lines (455); cron-parser is 161 lines. Package checks, file-size/context-budget checks and independent extraction delta review pass. Work-budget guard is discriminating: temporarily relaxing the cap makes its targeted regression fail; restored implementation passes. Full repository validation and release verification are recorded below.
 
 All-IANA manual smoke: all 418 runtime-supported IANA zones × yearly/monthly/day31 schedules passed (1,254 cases). Sonar complexity finding addressed by extracting shared day matching and time-of-day advancement; delta review passed with another 216 minute-oracle cases and no mismatches.
 
-Full local suite passed: 29,557 tests (API 18,880 tests in 1,214 passing files; 4 files and 8 tests skipped), plus root lint/typecheck/build. Codex PR review completed with no findings. Sonar reports zero code issues; its migration-data duplication match on the transition test tuples is addressed by one-line fixture rows (named records also falsely matched adjacent rows), with all ten cases verified identical. Staging and production verification remain pending.
+Full local suite passed: 29,557 tests (API 18,880 tests in 1,214 passing files; 4 files and 8 tests skipped), plus root lint/typecheck/build. Codex PR review completed with no findings. Sonar reports zero code issues; its migration-data duplication match on the transition test tuples is addressed by one-line fixture rows (named records also falsely matched adjacent rows), with all ten cases verified identical. Staging and production verification passed as recorded below.
+
+## Final release verification — 2026-12-08
+
+- PR #3033 merged at 15:21:35 UTC as `692e5cea82025dcd966c458a54552e8a07792228`. Exact-head PR CI, E2E and main CI passed; Codex review had no findings, Sonar zero issues. CodeRabbit skipped automatic review; the earlier trusted request failed HTTP 401 and the best-effort wait ended under policy.
+- [Staging deployment](https://github.com/raphaeltm/simple-agent-manager/actions/runs/48085500521) passed, including Health Check and smoke tests. Real Playwright authentication/navigation passed with zero page errors. API yearly New York create returned `2027-01-01T14:00:00.000Z` in 552 ms; Auckland monthly update returned `2026-12-31T20:00:00.000Z` in 523 ms; Lord Howe day-31 update returned `2026-12-30T22:00:00.000Z` in 500 ms. Fixture deletion returned HTTP 200 in finally.
+- Staging lease release succeeded; holder absence and the next task's turn were independently confirmed, and that task was notified. No VM/workspace/session fixtures were provisioned.
+- [Production deployment](https://github.com/raphaeltm/simple-agent-manager/actions/runs/48096561935) passed. Cloudflare independently confirmed the exact merge commit at 100%, Worker version `e10c1780-34fc-44c3-8fcf-38e7292d5a69`, deployed 15:57:53 UTC. Production health was healthy at 16:10:28 UTC.
+- Narrow production Worker-log and platform-error searches from 16:00 UTC through verification returned zero `cron_sweep.advancement_failed` entries; scheduled invocations were observed at 16:07–16:09. This is a bounded basic smoke. The prior read-only production audit found no restricted non-UTC trigger; the real schedule scenarios were verified on staging. No production fixture lifecycle was run.
+- The source idea received the PR/release evidence and was completed only after production verification.
