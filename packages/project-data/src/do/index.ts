@@ -67,6 +67,7 @@ import * as ideaWork from './idea-work';
 import * as idleCleanup from './idle-cleanup';
 import { countInboxItemWatchers, renewInboxItemWatches } from './inbox-event-wake';
 import * as inboxItemComments from './inbox-item-comments';
+import { syncInboxReplyDeliveryVisibility } from './inbox-reply-delivery-visibility';
 import * as knowledge from './knowledge';
 import * as libraryFileComments from './library-file-comments';
 import * as links from './links';
@@ -974,6 +975,7 @@ export class ProjectData extends DurableObject<Env> {
     taskId: string,
     options?: { acceptedBefore: number }
   ): Promise<import('./prompt-delivery-cancellation').CancelUnissuedSessionPromptsResult> {
+    const retiredIds: string[] = [];
     const cancelled = await this.withArchiveTranscriptLock(() => {
       messages.assertTranscriptWriteAllowed(this.sql, sessionId, 'cancelUnissuedSessionPrompts');
       return this.meteredStorage.transactionSync(() =>
@@ -982,10 +984,14 @@ export class ProjectData extends DurableObject<Env> {
           sessionId,
           taskId,
           this.getProjectId(),
-          options?.acceptedBefore
+          options?.acceptedBefore,
+          (id) => retiredIds.push(id)
         )
       );
     });
+    this.ctx.waitUntil(
+      syncInboxReplyDeliveryVisibility(this.sql, this.env, this.getProjectId(), retiredIds)
+    );
     // An uncertain retry can settle a wake batch without increasing the cancelled count.
     if (cancelled.matched) {
       this.recalculateAlarm().catch((error) =>
@@ -1915,8 +1921,11 @@ export class ProjectData extends DurableObject<Env> {
   }
 
   createSessionAccessGrant(input: Omit<sessionAccess.CreateSessionAccessGrantInput, 'now'>) {
+    const retiredIds: string[] = [];
     const result = this.meteredStorage.transactionSync(() => {
-      const created = sessionAccess.createSessionAccessGrant(this.sql, input);
+      const created = sessionAccess.createSessionAccessGrant(this.sql, input, (id) =>
+        retiredIds.push(id)
+      );
       if (created.status === 'created' || created.status === 'renewed') {
         activity.recordActivityEventInternal(
           this.sql,
@@ -1938,6 +1947,10 @@ export class ProjectData extends DurableObject<Env> {
       }
       return created;
     });
+    if (retiredIds.length > 0)
+      this.ctx.waitUntil(
+        syncInboxReplyDeliveryVisibility(this.sql, this.env, this.getProjectId(), retiredIds)
+      );
     if (result.status === 'created' || result.status === 'renewed') {
       this.broadcastEvent(
         'session.access.changed',
@@ -1981,6 +1994,14 @@ export class ProjectData extends DurableObject<Env> {
       return revoked;
     });
     if (result.status === 'revoked') {
+      this.ctx.waitUntil(
+        syncInboxReplyDeliveryVisibility(
+          this.sql,
+          this.env,
+          this.getProjectId(),
+          result.cancelledDeliveryIds
+        )
+      );
       this.afterSessionAccessRevoked(input.sessionId, result.cancelledDeliveryIds.length);
     }
     return {
@@ -2013,6 +2034,14 @@ export class ProjectData extends DurableObject<Env> {
       return results;
     });
     for (const entry of revoked) {
+      this.ctx.waitUntil(
+        syncInboxReplyDeliveryVisibility(
+          this.sql,
+          this.env,
+          this.getProjectId(),
+          entry.cancelledDeliveryIds
+        )
+      );
       this.afterSessionAccessRevoked(entry.sessionId, entry.cancelledDeliveryIds.length);
     }
     return revoked;
@@ -2045,6 +2074,14 @@ export class ProjectData extends DurableObject<Env> {
       return results;
     });
     for (const entry of expired) {
+      this.ctx.waitUntil(
+        syncInboxReplyDeliveryVisibility(
+          this.sql,
+          this.env,
+          this.getProjectId(),
+          entry.cancelledDeliveryIds
+        )
+      );
       this.broadcastEvent(
         'session.access.changed',
         { sessionId: entry.sessionId, reason: 'expired' },
@@ -4224,7 +4261,10 @@ export class ProjectData extends DurableObject<Env> {
 
   async cancelMailboxMessage(messageId: string): Promise<boolean> {
     const result = mailbox.cancelMessage(this.sql, messageId);
-    if (result) this.broadcastEvent('mailbox.cancelled', { messageId });
+    if (result) {
+      await syncInboxReplyDeliveryVisibility(this.sql, this.env, this.getProjectId(), [messageId]);
+      this.broadcastEvent('mailbox.cancelled', { messageId });
+    }
     return result;
   }
 

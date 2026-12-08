@@ -273,11 +273,13 @@ jobs:
               # guard and effective-config tests must run when only wrangler.toml changes.
               - 'apps/api/wrangler.toml'
               - 'scripts/quality/deploy*.test.ts'
+              - 'scripts/quality/claude-workflow.test.ts'
               - 'scripts/quality/sync-wrangler-config.test.ts'
               - 'scripts/quality/fixtures/github-environment-variables-*.json'
               - 'scripts/quality/fixtures/worker-var-binding-audit-*.json'
               - 'scripts/quality/do-migration-compatibility.test.ts'
               - '.github/workflows/deploy*.yml'
+              - '.github/workflows/claude.yml'
               - '.github/workflows/provision*.yml'
               - '.github/workflows/teardown*.yml'
             ci-workflow:

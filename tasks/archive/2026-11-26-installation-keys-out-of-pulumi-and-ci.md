@@ -1,5 +1,20 @@
 # Installation keys out of Pulumi state and out of CI (self-hosted Cloudflare installs)
 
+> **Reconciliation 2026-12-07 (weekly queue audit): archived.** The mandate shipped in #3019
+> (merged 2026-11-27 12:03Z): key resources and outputs are out of the Pulumi program, deploys
+> check key names only, and staging and staging2 were migrated (#3019's body). Production migrated
+> through Deploy Production run 46009691571 (success on 385771e69, after #3019 merged), which #3018's
+> closing comment records as verified on production. #3019's body records the specialist reviews,
+> the staging proof and the production plan. #3022 (merged 2026-11-27) shipped D3 part 1
+> (`originCaCertificateId` output). #3018 was closed as superseded on 2026-11-27: its takeover
+> remainder moved into #3011, which merged that day (`scripts/deploy/installer-engine-keys.ts`,
+> `installer-engine.test.ts` "migrates a stack that still has the key resources…"). That meets
+> the last acceptance criterion. The owner task (01M8C74NYMDP2YYPAG17VXJB78) and its coordinator
+> (01M7XCE59V5X0WTNF1X3NFZP5J) were both cancelled on 2026-12-04, so nobody holds the rest.
+> Still open, and now tracked in `tasks/backlog/2026-11-26-retire-origin-ca-key.md`: D3 part 2
+> (PR-B, Origin CA retirement), the D2 purge runbook hand-off that waits for PR-B, and the D4
+> GitHub secret deletion notice, whose gate #3019 already met.
+
 SAM task 01M8C74NYMDP2YYPAG17VXJB78. Coordinator task 01M7XCE59V5X0WTNF1X3NFZP5J.
 Supersedes `tasks/backlog/2026-11-17-remove-pulumi-secret-readback.md` (idea 01M7M5PJCY4T3CR715AFKRM74R).
 Hard-coupled with PR #3011 (installer takeover, branch `sam/mechanisms-install-sam-moment-5wt4w0`,
@@ -104,7 +119,7 @@ One TypeScript module, `scripts/deploy/installation-keys.ts`, shared by every pa
   `VAPID_PRIVATE_KEY`+`VAPID_PUBLIC_KEY`; `PREVIEW_SIGNING_KEY`. `VAPID_SUBJECT` is not a key and is
   still derived from `BASE_DOMAIN` by the deploy.
 - `inspect(worker)`: names-only `GET .../workers/scripts/<worker>/secrets` → `present | absent |
-  partial` per group (a pair with one half is `partial`).
+partial` per group (a pair with one half is `partial`).
 - `create(worker)`: allowed only when **every** group is absent (a brand-new installation).
   Generates in-process with `node:crypto`, then writes all groups in **one** script-settings update
   (the same `inherit`-other-bindings call Wrangler's bulk uses), so a failure leaves none written and
@@ -232,12 +247,12 @@ Update `CLAUDE.md` "Generated platform secrets" and Architecture Principle 3, `.
       real check; workflow guards; infra guards; unit tests)
 - [x] Docs/rules (section F)
 - [x] Supersede `tasks/archive/2026-11-17-remove-pulumi-secret-readback.md` (archived with a note)
-- [ ] Specialist reviews: security-auditor, cloudflare-specialist, env-validator, task-completion-validator
-- [ ] Staging: migrate staging, verify sign-in, credential decrypt, VM callback verification; then staging2
-- [ ] Production plan reported to coordinator before merge
-- [ ] D2 purge runbook (below) written once everything is migrated
-- [ ] Tell the coordinator when D4 is safe
-- [ ] D3 follow-up PR (Origin CA)
+- [x] Specialist reviews: security-auditor, cloudflare-specialist, env-validator, task-completion-validator (recorded in #3019)
+- [x] Staging: migrate staging, verify sign-in, credential decrypt, VM callback verification; then staging2 (#3019 staging evidence)
+- [x] Production plan reported to coordinator before merge (written in #3019 "Production plan"; production then migrated in run 46009691571)
+- [ ] D2 purge runbook (below) written once everything is migrated (moved to `tasks/backlog/2026-11-26-retire-origin-ca-key.md`)
+- [ ] Tell the coordinator when D4 is safe (moved to `tasks/backlog/2026-11-26-retire-origin-ca-key.md`; coordinator cancelled)
+- [ ] D3 follow-up PR (Origin CA): part 1 shipped in #3022; part 2 tracked in `tasks/backlog/2026-11-26-retire-origin-ca-key.md`
 
 ## D2: manual Pulumi history purge runbook (for Raphaël; fill in after migration)
 

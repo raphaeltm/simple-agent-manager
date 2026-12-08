@@ -6,11 +6,11 @@ import type { Env } from '../../env';
 import { markTaskSubmitOperation } from '../../lib/task-submit-diagnostics';
 import { getAuth, requireApproved, requireAuth } from '../../middleware/auth';
 import { AppError, errors } from '../../middleware/error';
-import { requireProjectCapability } from '../../middleware/project-auth';
 import { jsonValidator, SubmitTaskSchema } from '../../schemas';
 import { requireArchivedForkSource } from '../../services/archived-chat-fork';
 import { cliOperationReceipt } from '../../services/cli-operation-receipts';
 import { submitTask } from '../../services/submit-task';
+import { requireTaskSubmitProjectCapability } from '../../services/task-submit-authorization';
 import { requireRepositoryUserAccess } from '../projects/_helpers';
 const submitRoutes = new Hono<{ Bindings: Env }>();
 submitRoutes.post(
@@ -22,11 +22,11 @@ submitRoutes.post(
     const projectId = c.req.param('projectId');
     if (!projectId) throw errors.badRequest('projectId is required');
     try {
-      await requireProjectCapability(
+      await requireTaskSubmitProjectCapability(
+        c.env,
         drizzle(c.env.DATABASE, { schema }),
         projectId,
-        getAuth(c).user.id,
-        'task:write'
+        getAuth(c).user.id
       );
     } catch (error) {
       markTaskSubmitOperation(error, 'route_project_authorization');

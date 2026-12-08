@@ -1,15 +1,27 @@
-import { Button, Pane, Spinner } from '@simple-agent-manager/ui';
+import type { InboxItem } from '@simple-agent-manager/shared';
+import { Pane, Spinner } from '@simple-agent-manager/ui';
 import { ArrowLeft } from 'lucide-react';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 
-import { buildRows } from '../../components/inbox/inbox-model';
+import {
+  buildBatchFacets,
+  type BulkArchivePlan,
+  planBulkArchive,
+} from '../../components/inbox/inbox-batch-model';
+import type { InboxView } from '../../components/inbox/inbox-model';
+import { InboxBatchFilterSheet } from '../../components/inbox/InboxBatchFilterSheet';
+import { InboxBatchSheet } from '../../components/inbox/InboxBatchSheet';
 import { InboxFilterBar } from '../../components/inbox/InboxFilterBar';
 import { InboxHelpButton } from '../../components/inbox/InboxHelpButton';
 import { type InboxReceipt, InboxReceiptRegion } from '../../components/inbox/InboxItemView';
-import { InboxEmptyState, InboxRow } from '../../components/inbox/InboxRow';
-import { InboxUpdatesList, useInboxUpdates } from '../../components/inbox/InboxUpdatesList';
+import {
+  InboxSelectionBar,
+  InboxSelectionSummary,
+} from '../../components/inbox/InboxSelectionSummary';
+import { useInboxUpdates } from '../../components/inbox/InboxUpdatesList';
 import { useInboxCount } from '../../components/inbox/useInbox';
+import { useInboxBatch } from '../../components/inbox/useInboxBatch';
 import { useInboxWalk } from '../../components/inbox/useInboxWalk';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { useMinuteClock } from '../../hooks/useMinuteClock';
@@ -19,7 +31,8 @@ import {
   OVERVIEW_BEHIND_STATE,
   projectOverviewPath,
 } from '../../lib/project-routes';
-import { InboxItemPane, type InboxWalk as Walk } from './InboxItemPane';
+import { InboxItemPane } from './InboxItemPane';
+import { InboxListPane } from './InboxListPane';
 
 /**
  * An item opened from the project Overview's Needs you (`?from=overview`): Back goes to the
@@ -54,79 +67,6 @@ function NoItemPane({ receipt, loading }: { receipt: InboxReceipt | null; loadin
   );
 }
 
-function ListPane({
-  walk,
-  showProject,
-  projectId,
-  now,
-}: {
-  walk: Walk;
-  showProject: boolean;
-  projectId: string | null;
-  now: number;
-}) {
-  const rows = useMemo(() => buildRows(walk.order), [walk.order]);
-  if (walk.view === 'updates')
-    return <InboxUpdatesList projectId={projectId} showProject={showProject} now={now} />;
-  const { list } = walk;
-  if (!list.loaded) {
-    return list.error ? (
-      <div role="alert" className="flex flex-col items-start gap-2 px-4 py-6">
-        <p className="m-0 text-sm text-danger-fg [overflow-wrap:anywhere]">
-          Could not load the inbox: {list.error.message}
-        </p>
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => void list.refetch()}
-          className="min-h-11"
-        >
-          Retry
-        </Button>
-      </div>
-    ) : (
-      <div className="flex justify-center py-10" role="status" aria-label="Loading inbox">
-        <Spinner size="sm" />
-      </div>
-    );
-  }
-  if (rows.length === 0)
-    return (
-      <InboxEmptyState
-        view={walk.view}
-        onShowUpdates={walk.view === 'needs_you' ? () => walk.setView('updates') : undefined}
-      />
-    );
-  return (
-    <>
-      <ul className="m-0 flex flex-col gap-1 p-2" aria-label="Items">
-        {rows.map((row) => (
-          <InboxRow
-            key={row.key}
-            row={row}
-            selectedRef={walk.selectedRef}
-            showProject={showProject}
-            now={now}
-            onOpen={walk.open}
-          />
-        ))}
-      </ul>
-      {list.hasNextPage && (
-        <div className="flex justify-center pb-3">
-          <button
-            type="button"
-            onClick={() => void list.fetchNextPage()}
-            disabled={list.isFetchingNextPage}
-            className="min-h-11 cursor-pointer border-0 bg-transparent px-3 text-sm text-accent disabled:opacity-60"
-          >
-            {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
-          </button>
-        </div>
-      )}
-    </>
-  );
-}
-
 /**
  * The Inbox (spec idea 01M7G03ZCQ6TM6CMEYDRKQ8ST9 section 4.1), across every project
  * (`projectId` null) or for one project. Phone: the list, then an item full screen with previous
@@ -142,13 +82,83 @@ export function InboxPage({
 }) {
   const isMobile = useIsMobile();
   const now = useMinuteClock();
-  const walk = useInboxWalk({ projectId, isMobile });
+  const batch = useInboxBatch(now);
+  const walk = useInboxWalk({ projectId, isMobile, matches: batch.matches });
+  const [filterSheet, setFilterSheet] = useState(false);
+  const [selectionSheet, setSelectionSheet] = useState(false);
   const { fromOverview, returnToOverview } = useReturnToOverview(projectId);
   const count = useInboxCount(projectId);
   const { unread } = useInboxUpdates(projectId);
   const showProject = projectId === null;
   const itemOpenOnPhone = walk.itemParam !== null;
   const updates = walk.view === 'updates';
+  // Batch selection works on what is listed and still open: not in Updates or Archived.
+  const selectable = walk.view !== 'updates' && walk.view !== 'archived';
+  const selectedItems = useMemo(
+    () => (selectable ? walk.order.filter((item) => batch.selected.has(item.ref)) : []),
+    [selectable, walk.order, batch.selected]
+  );
+  const selecting = selectable && (selectedItems.length > 0 || batch.selectMode);
+  const plan = planBulkArchive(selectedItems, batch.includeLive);
+  const { archiveMany, setView: setWalkView } = walk;
+  const { clearSelection } = batch;
+  const runArchive = useCallback(
+    (toArchive: BulkArchivePlan) => {
+      archiveMany(toArchive.send);
+      clearSelection();
+      setSelectionSheet(false);
+    },
+    [archiveMany, clearSelection]
+  );
+  const { selectOnly } = batch;
+  /**
+   * A group's Archive all goes straight through only when nothing in it needs a look. If an agent
+   * is paused on it, or it holds live requests or items someone else took, it becomes the
+   * selection instead, so the summary's note and opt-in are seen first (phone: in the sheet).
+   */
+  const archiveGroup = useCallback(
+    (items: readonly InboxItem[]) => {
+      const groupPlan = planBulkArchive(items, false);
+      if (
+        groupPlan.pausedAgents === 0 &&
+        groupPlan.liveLeftOut.length === 0 &&
+        groupPlan.notYours.length === 0
+      ) {
+        archiveMany(groupPlan.send);
+        return;
+      }
+      selectOnly(items);
+      if (isMobile) setSelectionSheet(true);
+    },
+    [archiveMany, isMobile, selectOnly]
+  );
+  const setView = useCallback(
+    (next: InboxView) => {
+      clearSelection();
+      setWalkView(next);
+    },
+    [clearSelection, setWalkView]
+  );
+  const showSummary = selectedItems.length > 0 && !isMobile;
+  const facets = useMemo(
+    () => buildBatchFacets(walk.available, batch.filters, now),
+    [walk.available, batch.filters, now]
+  );
+  const summary = (
+    <InboxSelectionSummary
+      selected={selectedItems}
+      showProject={showProject}
+      includeLive={batch.includeLive}
+      setIncludeLive={batch.setIncludeLive}
+      onArchive={runArchive}
+      onClear={clearSelection}
+      hint={
+        isMobile
+          ? undefined
+          : 'Click rows to add or remove them. Clear the selection to open an item again.'
+      }
+    />
+  );
   const counts = {
     needs_you: count.data?.needsYou,
     blocking: count.data?.blocking,
@@ -191,7 +201,7 @@ export function InboxPage({
         </div>
         <h1 className="sr-only md:hidden">Inbox</h1>
         <div className="min-w-0 md:flex-1">
-          <InboxFilterBar value={walk.view} onChange={walk.setView} counts={counts} />
+          <InboxFilterBar value={walk.view} onChange={setView} counts={counts} />
         </div>
       </Pane>
       <div
@@ -211,31 +221,80 @@ export function InboxPage({
             {/* On a phone with nothing open the receipt shows above the list; on desktop the
                 item pane shows it. */}
             {isMobile && <InboxReceiptRegion receipt={walk.itemParam ? null : walk.receipt} />}
-            <ListPane walk={walk} showProject={showProject} projectId={projectId} now={now} />
+            <InboxListPane
+              walk={walk}
+              batch={batch}
+              facets={facets}
+              showProject={showProject}
+              projectId={projectId}
+              now={now}
+              isMobile={isMobile}
+              selectable={selectable}
+              selecting={selecting}
+              selectedCount={selectedItems.length}
+              onOpenFilters={() => setFilterSheet(true)}
+              onArchiveGroup={archiveGroup}
+            />
           </div>
         </Pane>
         {!updates && (
           <Pane
             className={`min-h-0 min-w-0 flex-col md:flex ${itemOpenOnPhone ? 'flex' : 'hidden'}`}
-            aria-label="Inbox item"
+            aria-label={showSummary ? 'Selection' : 'Inbox item'}
           >
-            {walk.selected ? (
-              <InboxItemPane
-                walk={walk}
-                item={walk.selected}
-                now={now}
-                focusOnMount={walk.itemParam !== null}
-                onBackToOverview={fromOverview ? returnToOverview : null}
-              />
-            ) : (
-              <NoItemPane
-                receipt={isMobile ? null : walk.receipt}
-                loading={Boolean(walk.itemParam) && walk.detail.isLoading}
-              />
-            )}
+            {showSummary && summary}
+            {/* Hidden, not unmounted, while the selection shows: a half-typed answer survives. */}
+            <div className={`min-h-0 flex-1 flex-col ${showSummary ? 'hidden' : 'flex'}`}>
+              {walk.selected ? (
+                <InboxItemPane
+                  walk={walk}
+                  item={walk.selected}
+                  now={now}
+                  focusOnMount={walk.itemParam !== null}
+                  onBackToOverview={fromOverview ? returnToOverview : null}
+                />
+              ) : (
+                <NoItemPane
+                  receipt={isMobile ? null : walk.receipt}
+                  loading={Boolean(walk.itemParam) && walk.detail.isLoading}
+                />
+              )}
+            </div>
           </Pane>
         )}
       </div>
+      {isMobile && selecting && (
+        <InboxSelectionBar
+          count={selectedItems.length}
+          plan={plan}
+          onReview={() => setSelectionSheet(true)}
+          onClear={clearSelection}
+          // Archive goes straight through unless something needs a look first.
+          onArchive={() =>
+            plan.pausedAgents > 0 || plan.liveLeftOut.length > 0 || plan.notYours.length > 0
+              ? setSelectionSheet(true)
+              : runArchive(plan)
+          }
+        />
+      )}
+      <InboxBatchSheet
+        open={isMobile && selectionSheet && selectedItems.length > 0}
+        onClose={() => setSelectionSheet(false)}
+        label="Selection"
+      >
+        {summary}
+      </InboxBatchSheet>
+      <InboxBatchFilterSheet
+        open={isMobile && filterSheet}
+        onClose={() => setFilterSheet(false)}
+        filters={batch.filters}
+        setFilters={batch.setFilters}
+        facets={facets}
+        groupBy={batch.groupBy}
+        setGroupBy={batch.setGroupBy}
+        showProject={showProject}
+        resultCount={walk.order.length}
+      />
     </div>
   );
 }
