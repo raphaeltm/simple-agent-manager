@@ -19,18 +19,33 @@ export async function withAuthReadDeadline<T>(
 ): Promise<T> {
   request.signal.throwIfAborted();
   const startedAt = Date.now();
-  const operation = async (readEnv: Env) => {
-    const auth = await createAuth(readEnv);
+  let attempts = DEFAULT_AUTH_READ_ATTEMPTS;
+  let finishLimits!: (attempts: number) => void;
+  const retryAttempts = new Promise<number>((resolve) => {
+    finishLimits = resolve;
+  });
+  const lookupBudget = { used: 0 };
+  const firstController = new AbortController();
+  const operation = async (readEnv: Env, signal: AbortSignal) => {
+    const auth = await createAuth(readEnv, {
+      sessionReadRecovery: { attempts: () => retryAttempts, signal, lookupBudget },
+    });
     return read(auth);
   };
   // Start the normal read alongside limit resolution. Both share the existing settings
   // snapshot, so adding a deadline does not add a configuration round trip or waterfall.
-  const firstRead = operation(env).then(
-    (response) => ({ response }),
-    (error: unknown) => ({ error })
+  let firstReadSettled = false;
+  const firstRead = operation(env, AbortSignal.any([request.signal, firstController.signal])).then(
+    (response) => {
+      firstReadSettled = true;
+      return { response };
+    },
+    (error: unknown) => {
+      firstReadSettled = true;
+      return { error };
+    }
   );
   let timeoutMs = DEFAULT_CONFIG_READ_TIMEOUT_MS;
-  let attempts = DEFAULT_AUTH_READ_ATTEMPTS;
   try {
     const limits = await withDeadline(
       () =>
@@ -47,6 +62,14 @@ export async function withAuthReadDeadline<T>(
     if (request.signal.aborted) throw error;
     // The first bootstrap load may itself have timed out. Its pending entry is evicted;
     // use the bounded bootstrap default to try the actual read again.
+  } finally {
+    // Resolving limits wakes a failed first lookup's retry in a microtask, before
+    // the outer timer can fire. Fence unfinished work if bootstrap used its budget;
+    // preserve a read that already finished while settings were still loading.
+    if (!firstReadSettled && Date.now() - startedAt >= timeoutMs) {
+      firstController.abort(new IoTimeoutError('Session read deadline exceeded'));
+    }
+    finishLimits(attempts);
   }
   for (let attempt = 0; attempt < attempts; attempt++) {
     try {
@@ -61,8 +84,9 @@ export async function withAuthReadDeadline<T>(
               ),
             };
       return await withDeadline(
-        async () => {
-          if (attempt > 0) return operation(readEnv);
+        async (signal) => {
+          if (attempt > 0) return operation(readEnv, signal);
+          firstController.signal.throwIfAborted();
           const result = await firstRead;
           if ('error' in result) throw result.error;
           return result.response;
@@ -71,6 +95,7 @@ export async function withAuthReadDeadline<T>(
         request.signal
       );
     } catch (error) {
+      if (attempt === 0) firstController.abort(error);
       if (request.signal.aborted) throw error;
       const retryable =
         error instanceof IoTimeoutError || error instanceof AdminSettingsUnavailableError;

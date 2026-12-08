@@ -8,6 +8,7 @@ import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import { AppError } from '../../../src/middleware/error';
 import { registerDeploymentEnvironmentLifecycleRoutes } from '../../../src/routes/deployment-environment-lifecycle';
+import { nodesRoutes } from '../../../src/routes/nodes';
 import { runDeploymentNodeCleanup } from '../../../src/scheduled/deployment-node-cleanup';
 import { cleanupDeploymentNode } from '../../../src/services/deployment-node-cleanup';
 import { provisionDeploymentNode } from '../../../src/services/deployment-provisioning';
@@ -39,7 +40,10 @@ vi.mock('../../../src/services/provider-credentials', () => ({
   ) => exactProviderCredentialBindingFromPlacementSnapshot(snapshot),
 }));
 vi.mock('../../../src/lib/secrets', () => ({ getCredentialEncryptionKey: () => 'test-key' }));
-vi.mock('../../../src/services/dns', () => ({ deleteDNSRecord: vi.fn() }));
+vi.mock('../../../src/services/dns', () => ({
+  deleteDNSRecord: vi.fn(),
+  cleanupAppRouteDNSRecords: vi.fn(async () => 0),
+}));
 vi.mock('../../../src/services/workspace-lifecycle-finalizer', () => ({
   finalizeWorkspaceLifecycleClosure: vi.fn(),
 }));
@@ -415,6 +419,127 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
     vi.setSystemTime(Date.now() + 5 * 60_000);
     expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 1, failed: 0 });
     expect(provider.deleteVM).toHaveBeenCalledTimes(5);
+  });
+
+  function seedAttachedVolume(id = 'volume', serverId = '123', envId = 'environment') {
+    sqlite
+      .prepare(
+        `INSERT INTO deployment_volumes
+      (id,environment_id,name,provider_volume_id,provider_name,location,attached_server_id,linux_device,status)
+      VALUES (?,?,?,?,'hetzner','fsn1',?,'/dev/data','attached')`
+      )
+      .run(id, envId, id, 'physical-' + id, serverId);
+    sqlite
+      .prepare('UPDATE deployment_environments SET requires_volumes = 1 WHERE id = ?')
+      .run(envId);
+  }
+
+  it('pauses a failed first apply when the agent confirms the compose project is absent', async () => {
+    await seedNode();
+    await seedEnvironment('error');
+    seedAttachedVolume();
+    vi.mocked(teardownDeploymentEnvironmentOnNode).mockResolvedValueOnce({
+      environmentId: 'environment',
+      status: 'torn_down',
+    });
+    const response = await stop();
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
+    expect(
+      sqlite.prepare('SELECT status,attached_server_id FROM deployment_volumes').get()
+    ).toEqual({ status: 'available', attached_server_id: null });
+    expect(provider.detachVolume).toHaveBeenCalledOnce();
+    expect(provider.deleteVM).toHaveBeenCalledOnce();
+  });
+
+  it.each(['previous-agent', null])(
+    'preserves existing torn_down Pause success for agent %s',
+    async (agentVersion) => {
+      await seedNode({ agentVersion });
+      await seedEnvironment('active');
+      seedAttachedVolume();
+      env.VM_AGENT_REQUIRED_VERSION = 'current-agent';
+      vi.mocked(teardownDeploymentEnvironmentOnNode).mockResolvedValueOnce({
+        environmentId: 'environment',
+        status: 'torn_down',
+      });
+      expect((await stop()).status).toBe(200);
+      expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
+      expect(
+        sqlite.prepare('SELECT status,attached_server_id FROM deployment_volumes').get()
+      ).toEqual({ status: 'available', attached_server_id: null });
+      expect(teardownDeploymentEnvironmentOnNode).toHaveBeenCalledOnce();
+      expect(provider.detachVolume).toHaveBeenCalledOnce();
+      expect(provider.deleteVM).toHaveBeenCalledOnce();
+    }
+  );
+
+  it.each([
+    'Node Agent request failed: 409 {"error":"deployment compose project still has containers"}',
+    'Node Agent request failed: 404 {"error":"deployment environment is not active on this node"}',
+  ])('refuses to detach on a still-running or legacy unknown answer: %s', async (message) => {
+    await seedNode();
+    await seedEnvironment('error');
+    seedAttachedVolume();
+    vi.mocked(teardownDeploymentEnvironmentOnNode).mockRejectedValueOnce(new Error(message));
+    expect((await stop()).status).toBe(409);
+    expect(environment()).toMatchObject({ status: 'error', node_id: 'node' });
+    expect(
+      sqlite.prepare('SELECT status,attached_server_id FROM deployment_volumes').get()
+    ).toEqual({ status: 'attached', attached_server_id: '123' });
+    expect(provider.detachVolume).not.toHaveBeenCalled();
+    expect(provider.deleteVM).not.toHaveBeenCalled();
+  });
+
+  it('DELETE releases only volumes on the proven deleted server through the real deletion adapter', async () => {
+    await seedNode();
+    await seedEnvironment('error');
+    await drizzle(env.DATABASE)
+      .insert(schema.deploymentEnvironments)
+      .values({ id: 'other-environment', projectId: 'project', name: 'other', status: 'active' });
+    seedAttachedVolume();
+    seedAttachedVolume('other-server-volume', '999');
+    seedAttachedVolume('other-environment-volume', '123', 'other-environment');
+    // Production's owner-removal audit conflict target is declared in migration 0172.
+    sqlite.exec(
+      'CREATE UNIQUE INDEX IF NOT EXISTS deletion_audit_identity ON node_health_events (node_id,episode_started_at,event,reason)'
+    );
+    env.NODE_LIFECYCLE = {
+      idFromName: (id: string) => id,
+      get: () => ({ finalizeDeletion: vi.fn(async () => undefined) }),
+    } as unknown as Env['NODE_LIFECYCLE'];
+    const deleteApp = new Hono<{ Bindings: Env }>();
+    deleteApp.onError((e, c) =>
+      c.json({ message: e.message }, e instanceof AppError ? e.statusCode : 500)
+    );
+    deleteApp.route('/api/nodes', nodesRoutes);
+    const response = await deleteApp.request('/api/nodes/node', { method: 'DELETE' }, env);
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(provider.deleteVM).toHaveBeenCalledOnce();
+    expect(provider.deleteVM.mock.calls[0][0]).toBe('123');
+    expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
+    expect(row()).toMatchObject({ status: 'deleted', provider_instance_id: null });
+    expect(
+      sqlite
+        .prepare(
+          'SELECT id,status,attached_server_id,linux_device FROM deployment_volumes ORDER BY id'
+        )
+        .all()
+    ).toEqual([
+      {
+        id: 'other-environment-volume',
+        status: 'attached',
+        attached_server_id: '123',
+        linux_device: '/dev/data',
+      },
+      {
+        id: 'other-server-volume',
+        status: 'attached',
+        attached_server_id: '999',
+        linux_device: '/dev/data',
+      },
+      { id: 'volume', status: 'available', attached_server_id: null, linux_device: null },
+    ]);
   });
 
   it('retains placement and visible failure, then retries the real stop to strict termination', async () => {
@@ -926,6 +1051,7 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
     expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
     expect(row().status).toBe('running');
     expect(provider.deleteVM).not.toHaveBeenCalled();
+    expect(teardownDeploymentEnvironmentOnNode).toHaveBeenCalledOnce();
   });
 
   it('does not mutate another owner or user-owned hardware', async () => {
