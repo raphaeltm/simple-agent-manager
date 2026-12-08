@@ -61,9 +61,9 @@ boundary mocks; add a route/sweep/start regression with controlled provider oper
 - [ ] Archive this task, merge when gates pass, observe production after deploy
 
 PR relationships: #3037 moves stop orchestration into deployment-environment-stop.ts
-and fixes pause/volume release; preserve its behavior and move this small adapter
-change onto its final location when merged. #3038 fixes missing GCP provider IDs and
-strengthens the same strict provider path; reuse its capabilities without duplication.
+and fixes pause/volume release; this adapter now uses its final location. #3038 fixes
+missing GCP provider IDs and strengthens the same strict provider path; both merged
+prerequisites are integrated below, with their capabilities reused without duplication.
 SAM already supplied an isolated output branch; keep it. Main rejects direct task pushes.
 
 ## Local validation / review
@@ -80,8 +80,8 @@ SAM already supplied an isolated output branch; keep it. Main rejects direct tas
 - Initial Sonar S3776 addressed by extracting the paged sweep into a private helper.
 - Staging2 documented OIDC sign-in verified; browser User-Agent avoids Cloudflare1010.
   Read-only inventory initially0nodes. No fixture VM or other resource created yet.
-- PR3069 depends on3037/3038 merging; final rebase/staging/fullCI and production
-  observation remain release gates. Do not claim these passed yet.
+- Both prerequisites are merged and integrated (details below). PR3069 is ready;
+  staging, full ready-PR CI and production observation remain release gates.
 
 Final timeout discrimination: with only providerDeletion=request reverted to wait,
 the real GCP adapter's PENDING operation outlasts the15s request and the stop returns
@@ -117,4 +117,15 @@ its limit. All three failing suites55/55pass, JSONsuccess=true. Final root rerun
   initially omitted #3038's schema columns/provider methods. No schema/test guard relaxed.
 - Staging fixture remains uncreated. Released own turn (workflow48088095985SUCCESS) for
   the queued Mermaid task while validating the integration; re-reservation48089101214
-  requested. Real GCP release/apply/stop/absence/cleanup and production observation remain.
+  confirmed; current staging2 queue places this task at16:49UTC. Real GCP
+  release/apply/stop/absence/cleanup and production observation remain.
+- Final root lint23/23, sequential typecheck38/38 and build19/19PASS. Running build
+  and typecheck concurrently initially raced the installer generated scene output;
+  the sequential typecheck passed with no source changes. Full test run is pending.
+- Ready-PR Codex review identified a missing stopped lifecycle event on asynchronous
+  finalization; retirement now captures affected environment identities with atomic
+  UPDATE RETURNING and invokes the canonical best-effort stopped recorder. The route
+  avoids duplicate publication. The async regression failed before the fix (zero event
+  calls); lifecycle49/49 and related caller59/59 tests, API typecheck and lint PASS.
+  Retries, shared-node stops, synchronous stops and failed retirement are covered.
+  CodeRabbit skipped review with “Bot user detected” after the15:05UTC request.

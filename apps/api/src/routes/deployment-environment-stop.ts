@@ -352,7 +352,9 @@ export async function stopDeploymentEnvironment(params: {
     }
   );
 
-  if (!nodeCleanup.pending)
+  // Node retirement publishes for every environment whose placement it clears.
+  // Shared-node and unplaced stops remain owned by this route.
+  if (!nodeCleanup.pending && !nodeCleanup.nodeDeleted)
     params.executionCtx.waitUntil(
       recordDeploymentEnvironmentLifecycleEventBestEffort(env, {
         projectId,

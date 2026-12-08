@@ -15,6 +15,7 @@ import { provisionDeploymentNode } from '../../../src/services/deployment-provis
 import { deleteDNSRecord } from '../../../src/services/dns';
 import { teardownDeploymentEnvironmentOnNode } from '../../../src/services/node-agent';
 import { stopNodeResources } from '../../../src/services/node-resource-lifecycle';
+import { recordDeploymentEnvironmentLifecycleEventBestEffort } from '../../../src/services/project-lifecycle-events';
 import { exactProviderCredentialBindingFromPlacementSnapshot } from '../../../src/services/provider-credential-exact';
 import { createProviderForUser } from '../../../src/services/provider-credentials';
 import { createAllSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
@@ -304,6 +305,7 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
     expect(row().provider_deletion_requested_at).toEqual(expect.any(String));
     expect(environment()).toMatchObject({ status: 'stopping', node_id: 'node' });
     expect(row()).toMatchObject({ status: 'destroying', runtime_termination_confirmed_at: null });
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).not.toHaveBeenCalled();
     expect((await start()).status).toBe(409);
     expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 0 });
     vi.setSystemTime(gcp.began + 60_000);
@@ -317,6 +319,21 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
       runtime_termination_confirmed_at: expect.any(String),
     });
     expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).toHaveBeenCalledExactlyOnceWith(
+      env,
+      expect.objectContaining({
+        projectId: 'project',
+        environmentId: 'environment',
+        lifecycle: 'stopped',
+        status: 'stopped',
+        nodeId: 'node',
+        userId: 'user',
+        occurredAt: new Date(gcp.began + 5 * 60_000).toISOString(),
+      })
+    );
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 0 });
+    expect((await stop()).status).toBe(200);
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).toHaveBeenCalledTimes(1);
     vi.mocked(provisionDeploymentNode).mockImplementationOnce(async () => {
       await seedNode({ id: 'replacement', providerInstanceId: '456' });
       sqlite.prepare("UPDATE deployment_environments SET node_id = 'replacement'").run();
@@ -349,6 +366,7 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
       expect((await start()).status).toBe(409);
       expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 0 });
       expect(gcp.deletes()).toBe(1);
+      expect(recordDeploymentEnvironmentLifecycleEventBestEffort).not.toHaveBeenCalled();
     }
   );
 
@@ -721,10 +739,32 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
     expect(row()).toMatchObject({ status: 'destroying', provider_instance_id: '123' });
     expect(row().runtime_termination_confirmed_at).toEqual(expect.any(String));
     expect(environment()).toMatchObject({ status: 'error', node_id: 'node' });
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).not.toHaveBeenCalled();
     sqlite.exec('DROP TRIGGER fail_environment_retirement');
     expect((await stop()).status).toBe(200);
     expect(provider.deleteVM).toHaveBeenCalledTimes(1);
     expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).toHaveBeenCalledTimes(1);
+  });
+
+  it('publishes the synchronous stopped transition once across node retirement and the route', async () => {
+    await seedNode();
+    await seedEnvironment();
+    expect((await stop()).status).toBe(200);
+    expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).toHaveBeenCalledExactlyOnceWith(
+      env,
+      expect.objectContaining({
+        projectId: 'project',
+        environmentId: 'environment',
+        nodeId: 'node',
+        userId: 'user',
+        lifecycle: 'stopped',
+        status: 'stopped',
+      })
+    );
+    expect((await stop()).status).toBe(200);
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).toHaveBeenCalledTimes(1);
   });
 
   it('recovers old partial terminalization from exact persisted proof without provider I/O', async () => {
@@ -1112,6 +1152,15 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
     expect(row().status).toBe('running');
     expect(provider.deleteVM).not.toHaveBeenCalled();
     expect(teardownDeploymentEnvironmentOnNode).toHaveBeenCalledOnce();
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).toHaveBeenCalledExactlyOnceWith(
+      env,
+      expect.objectContaining({
+        environmentId: 'environment',
+        nodeId: 'node',
+        lifecycle: 'stopped',
+        source: 'deployment_environment.stop',
+      })
+    );
   });
 
   it('does not mutate another owner or user-owned hardware', async () => {
