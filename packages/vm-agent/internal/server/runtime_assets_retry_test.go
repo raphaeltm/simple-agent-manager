@@ -8,6 +8,7 @@ import (
 	"github.com/workspace/vm-agent/internal/bootlog"
 	"github.com/workspace/vm-agent/internal/bootstrap"
 	"github.com/workspace/vm-agent/internal/config"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -272,5 +273,59 @@ func runRuntimeAssetsRedactionCase(t *testing.T, status int) {
 	}
 	if status == 503 && failure.category != "upstream_unavailable" {
 		t.Fatal("missing transient classification")
+	}
+}
+
+type runtimeAssetsInterruptedBody struct{}
+
+func (runtimeAssetsInterruptedBody) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+func (runtimeAssetsInterruptedBody) Close() error             { return nil }
+
+func TestRuntimeAssetsInterruptedBodyAndTransport(t *testing.T) {
+	for _, mode := range []string{"body", "transport", "forbidden_body", "configuration"} {
+		t.Run(mode, func(t *testing.T) { runRuntimeAssetsInterruption(t, mode) })
+	}
+}
+
+func runRuntimeAssetsInterruption(t *testing.T, mode string) {
+	t.Helper()
+	calls := 0
+	s := &Server{config: &config.Config{ControlPlaneURL: "https://api.example.com", RuntimeAssetsRetry: config.RuntimeAssetsRetryConfig{RetryDelay: time.Millisecond}}}
+	s.httpClient = &http.Client{Transport: gitTokenTestTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if mode == "transport" && calls == 1 {
+			return nil, fmt.Errorf("private-transport-secret %s", r.Header.Get("Authorization"))
+		}
+		status := http.StatusOK
+		if mode == "forbidden_body" {
+			status = http.StatusForbidden
+		}
+		body := io.ReadCloser(runtimeAssetsInterruptedBody{})
+		if calls > 1 {
+			body = io.NopCloser(strings.NewReader(`{"workspaceId":"ws-assets","envVars":[],"files":[]}`))
+		}
+		return &http.Response{StatusCode: status, Body: body, Header: make(http.Header)}, nil
+	})}
+	if mode == "configuration" {
+		s.config.ControlPlaneURL = ":invalid-private-url"
+	}
+	_, err := s.fetchProjectRuntimeAssetsForWorkspace(t.Context(), "ws-assets", "private-token-secret", "")
+	if mode == "body" || mode == "transport" {
+		if err != nil || calls != 2 {
+			t.Fatalf("recovery calls=%d err=%v", calls, err)
+		}
+		return
+	}
+	wantCalls := 1
+	if mode == "configuration" {
+		wantCalls = 0
+	}
+	if err == nil || calls != wantCalls {
+		t.Fatalf("terminal calls=%d err=%v", calls, err)
+	}
+	for _, secret := range []string{"private-token-secret", "private-transport-secret", "invalid-private-url"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Fatal("secret in failure")
+		}
 	}
 }
