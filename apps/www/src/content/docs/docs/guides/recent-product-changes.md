@@ -5,7 +5,45 @@ description: User-facing SAM changes from the latest development cycles, with pr
 
 This page summarizes recent changes that affect how people use SAM. Use it as a quick orientation when returning to the product after a week away, then follow the linked guides for the full workflow.
 
-## This cycle: 17 November – 1 December 2026
+## This cycle: 1 – 8 December 2026
+
+### For everyone
+
+- **Clear out your Inbox in a few taps.** The Inbox page has a search box and filters for
+  project, type, what the agent is doing, and age, each showing how many items it would leave.
+  You can group the list by project, type or chat. Select items (click their icons on a desktop,
+  **Select** on a phone), a whole group, **Select all** that match, or a **Quick cleanup** such as
+  **Results from finished agents**. **Archive N** then clears them with one **Undo**. Archiving
+  still tells no agent anything, and permission, secret and approval requests are left out unless
+  you tick **Also archive**.
+  → [Clear many at once](/docs/guides/inbox/#clear-many-at-once)
+- **See when an item was filed.** An open Inbox item's top line now ends with how long ago it was
+  filed, such as **3h ago**; on a desktop, point at it for the exact date and time.
+  → [Answer an item](/docs/guides/inbox/#answer-an-item)
+- **Moving an MCP server to a new address asks for its secrets again.** When you edit an MCP
+  server and change its URL's scheme, host or port, re-enter the bearer token and every header
+  value you want to keep, or remove that authentication: SAM refuses an edit that would send a
+  saved secret to a different server. Changing only the path keeps saved secrets.
+  → [MCP servers](/docs/guides/mcp-servers/)
+
+### For self-hosters & admins
+
+There is no new release this cycle (the latest is v2026.11.24). Everything here, like the items
+listed after v2026.11.24 below, is on `main` and arrives with the next release.
+
+- **Deploys no longer fail when your zone blocks GitHub's runners.** **Deploy Production** now ends
+  with **Verify deployed commit**: it reads the API Worker's newest deployment from Cloudflare's
+  account API and checks it is the commit you deployed, then tries `/health` as a best effort. A
+  runner that gets a `403` challenge from your Cloudflare security rules no longer fails a
+  deploy that worked. Deploys to other environments, such as staging, still run the stricter
+  **Health Check** afterwards.
+  → [Final check](/docs/guides/self-hosting/#final-check)
+- **Reminder: API Worker traces drop to 10% sampling** once you update (merged 3 December and
+  listed under the previous cycle). Logs stay at 100%, and a rate you set in
+  `apps/api/wrangler.toml` still wins.
+  → [API Worker tracing](/docs/guides/self-hosting/#api-worker-tracing)
+
+## Previous cycle: 17 November – 1 December 2026
 
 ### For everyone
 
@@ -88,7 +126,7 @@ Which release brought what, if you update a self-hosted instance:
 - **v2026.11.24**: project chats check access before streaming.
 - **After v2026.11.24** (not in a release when this was written): installer takeover of an existing
   SAM, installation keys kept only in the API Worker, the AI spending ceiling on AI Gateway
-  installations, **AI usage limit reached**.
+  installations, **AI usage limit reached**, API Worker traces at 10% sampling.
 
 What to do when you update:
 
@@ -118,6 +156,10 @@ What to do when you update:
   `aiProxy.perUserMonthlyCostCeilingUsd` was not applied there. Once you update to a release that
   includes it, a user already over the ceiling for this month has SAM-funded model calls refused
   until the 1st (UTC). → [AI spending limit per user](/docs/guides/admin-settings/#ai-spending-limit-per-user)
+- **API Worker traces drop to 10% sampling; logs stay at 100%.** Traces were most of the
+  observability volume Cloudflare now bills beyond the included allowance. Every application log,
+  errors included, is still kept. A sampling rate you set in `apps/api/wrangler.toml` still wins.
+  → [API Worker tracing](/docs/guides/self-hosting/#api-worker-tracing)
 
 Also for admins:
 
@@ -161,7 +203,7 @@ Also for admins:
 - **Mistral Vibe** adds DeepSeek V4.1 Flash 1017 (Preview); **Gemini CLI** adds Gemini 4 Neon.
 - **Codex** keeps its current choices until its runtime supports GPT-6.2.
 
-## Previous cycle: 10 – 17 November 2026
+## Earlier: 10 – 17 November 2026
 
 ### For everyone
 

@@ -23,6 +23,7 @@ import type {
 import * as v from 'valibot';
 
 import { OperationError } from './errors';
+import { inboxPendingDeliverySql, inboxWithAgentSql } from './inbox-reply-visibility';
 import { inboxItemFromRow, InboxRowSchema } from './inbox-rows';
 import { getInboxLimits } from './inbox-settings';
 import type { OperationContext } from './types';
@@ -70,7 +71,13 @@ function roleList(roles: readonly string[]): Bound {
  */
 export function inboxItemsSql(
   ctx: OperationContext,
-  input: { projectId?: string; filter: InboxFilter; now: number; forCount: boolean }
+  input: {
+    projectId?: string;
+    filter: InboxFilter;
+    now: number;
+    forCount: boolean;
+    pendingReplySince?: number;
+  }
 ): Bound {
   const me = ctx.actor.userId;
   const projectId = input.projectId ?? ctx.actor.workspace?.projectId;
@@ -220,13 +227,25 @@ export function inboxItemsSql(
     });
   }
 
+  const withAgent = inboxWithAgentSql(
+    'base.project_id',
+    replyRefSql('base'),
+    input.pendingReplySince
+  );
+  let visibility = `NOT ${withAgent}`;
+  if (input.forCount) visibility = '1';
+  else if (input.filter === 'archived')
+    visibility = `(base.status IN ('archived', 'answered') OR ${withAgent})`;
+
   return {
     sql: `SELECT base.*, lr.user_id AS reply_user_id, u.name AS reply_name,
       lr.message_id AS reply_message_id, lr.replied_at AS replied_at,
+      ${inboxPendingDeliverySql('base.project_id', replyRefSql('base'))} AS reply_delivery_state,
+      (SELECT MIN(waiting.replied_at) FROM inbox_replies waiting
+        WHERE waiting.project_id = base.project_id AND waiting.item_ref = ${replyRefSql('base')}
+          AND waiting.agent_acted_at IS NULL AND waiting.delivery_state = 'pending') AS pending_reply_at,
       COALESCE(lr.permission_rejected, 0) AS permission_rejected, lr.agent_acted_at AS agent_acted_at,
-      CASE WHEN EXISTS (SELECT 1 FROM inbox_replies pending
-        WHERE pending.project_id = base.project_id AND pending.item_ref = ${replyRefSql('base')}
-          AND pending.agent_acted_at IS NULL) THEN 1 ELSE 0 END AS with_agent
+      CASE WHEN ${inboxWithAgentSql('base.project_id', replyRefSql('base'), input.pendingReplySince)} THEN 1 ELSE 0 END AS with_agent
       FROM (${parts.map((part) => part.sql).join('\nUNION ALL\n')}) base
       LEFT JOIN inbox_replies lr ON lr.project_id = base.project_id
         AND lr.item_ref = ${replyRefSql('base')}
@@ -234,15 +253,7 @@ export function inboxItemsSql(
           WHERE latest.project_id = base.project_id AND latest.item_ref = ${replyRefSql('base')}
           ORDER BY latest.id DESC LIMIT 1)
       LEFT JOIN users u ON u.id = lr.user_id
-      WHERE ${
-        input.filter === 'archived'
-          ? "(base.status IN ('archived', 'answered') OR EXISTS (SELECT 1 FROM inbox_replies hidden WHERE hidden.project_id = base.project_id AND hidden.item_ref = " +
-            replyRefSql('base') +
-            ' AND hidden.agent_acted_at IS NULL))'
-          : 'NOT EXISTS (SELECT 1 FROM inbox_replies hidden WHERE hidden.project_id = base.project_id AND hidden.item_ref = ' +
-            replyRefSql('base') +
-            ' AND hidden.agent_acted_at IS NULL)'
-      }`,
+      WHERE ${visibility}`,
     params: parts.flatMap((part) => part.params),
   };
 }
@@ -275,7 +286,13 @@ export async function listInbox(
   const cursor = parseCursor(input.cursor);
   const now = Date.now();
   const filter = input.filter ?? 'needs_you';
-  const items = inboxItemsSql(ctx, { projectId: input.projectId, filter, now, forCount: false });
+  const items = inboxItemsSql(ctx, {
+    projectId: input.projectId,
+    filter,
+    now,
+    forCount: false,
+    pendingReplySince: now - limits.replyDeliveryWaitMinutes * 60_000,
+  });
   // `needs_you` lists what this viewer can act on; the other filters list everything assigned.
   const actable = filter === 'needs_you' ? 'WHERE can_act = 1' : '';
   const sql = `WITH items AS (${items.sql}),
@@ -343,18 +360,31 @@ export async function countInbox(
   ctx: OperationContext,
   input: { projectId?: string }
 ): Promise<InboxCountResponse> {
+  const limits = await getInboxLimits(ctx);
+  const now = Date.now();
   const items = inboxItemsSql(ctx, {
     projectId: input.projectId,
     filter: 'needs_you',
-    now: Date.now(),
+    now,
     forCount: true,
+    pendingReplySince: now - limits.replyDeliveryWaitMinutes * 60_000,
   });
   const row = await ctx.env.DATABASE.prepare(
     `WITH items AS (${items.sql})
-     SELECT COUNT(*) AS needs_you, COALESCE(SUM(blocking), 0) AS blocking
+     SELECT COALESCE(SUM(CASE WHEN with_agent = 0 THEN 1 ELSE 0 END), 0) AS needs_you,
+       COALESCE(SUM(CASE WHEN with_agent = 0 THEN blocking ELSE 0 END), 0) AS blocking,
+       MIN(CASE WHEN with_agent = 1 THEN pending_reply_at END) AS pending_reply_at
      FROM items WHERE can_act = 1`
   )
     .bind(...items.params)
-    .first<{ needs_you: number; blocking: number }>();
-  return { needsYou: Number(row?.needs_you ?? 0), blocking: Number(row?.blocking ?? 0) };
+    .first<{ needs_you: number; blocking: number; pending_reply_at: number | null }>();
+  return {
+    needsYou: Number(row?.needs_you ?? 0),
+    blocking: Number(row?.blocking ?? 0),
+    ...(typeof row?.pending_reply_at === 'number'
+      ? {
+          nextReplyCheckInMs: row.pending_reply_at + limits.replyDeliveryWaitMinutes * 60_000 - now,
+        }
+      : {}),
+  };
 }

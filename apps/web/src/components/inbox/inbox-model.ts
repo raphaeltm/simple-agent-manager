@@ -142,6 +142,9 @@ export function agentStateShort(item: InboxItem): string | null {
 
 /** Long agent state for the item meta line ("Paused, waiting on this"). */
 export function agentStateLong(item: InboxItem): string | null {
+  if (item.latestReply?.deliveryState === 'failed') return 'Reply delivery not confirmed';
+  if (item.latestReply?.deliveryState === 'pending')
+    return item.withAgent ? 'Delivering your reply…' : 'Reply not yet delivered';
   if (item.withAgent) return 'With the agent';
   switch (item.agentState) {
     case 'waiting':

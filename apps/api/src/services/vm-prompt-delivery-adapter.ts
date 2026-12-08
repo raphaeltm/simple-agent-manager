@@ -56,22 +56,18 @@ function isMissingActiveAgentSession(error: unknown): boolean {
 export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
   constructor(private readonly env: Env) {}
 
-  steer(input: VmPromptDeliveryAdapterInput): Promise<PromptDeliveryResult> {
-    return submitSteerDelivery(this.env, input);
+  async steer(input: VmPromptDeliveryAdapterInput): Promise<PromptDeliveryResult> {
+    const rejection = await this.prepareInboxReply(input);
+    return rejection ?? submitSteerDelivery(this.env, input);
   }
 
   reconcileSteer(input: VmPromptDeliveryAdapterInput): Promise<PromptDeliveryResult> {
     return reconcileSteerDelivery(this.env, input);
   }
 
-  private async prepareSubmit(input: VmPromptDeliveryAdapterInput): Promise<
-    | PromptDeliveryResult
-    | {
-        kind: 'prepared';
-        target: VmPromptDeliveryTarget;
-        capabilities: VmPromptDeliveryCapabilities;
-      }
-  > {
+  private async prepareInboxReply(
+    input: VmPromptDeliveryAdapterInput
+  ): Promise<PromptDeliveryResult | null> {
     // A permission reply must reject through the existing answer path before target
     // resolution can wake an agent or submission can deliver the person's reason.
     if (
@@ -83,6 +79,19 @@ export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
       const rejection = await rejectInboxReplyPermission(this.env, input);
       if (rejection) return rejection;
     }
+    return null;
+  }
+
+  private async prepareSubmit(input: VmPromptDeliveryAdapterInput): Promise<
+    | PromptDeliveryResult
+    | {
+        kind: 'prepared';
+        target: VmPromptDeliveryTarget;
+        capabilities: VmPromptDeliveryCapabilities;
+      }
+  > {
+    const rejection = await this.prepareInboxReply(input);
+    if (rejection) return rejection;
     const resolution: TargetResolution = input.resolvedTarget
       ? { kind: 'ready', target: input.resolvedTarget }
       : await this.resolveTarget(input.projectId, input.claim.message.targetSessionId, input);
