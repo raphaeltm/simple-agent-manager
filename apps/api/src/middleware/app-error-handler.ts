@@ -12,6 +12,7 @@ import { log, serializeError } from '../lib/logger';
 import { getTaskSubmitOperation } from '../lib/task-submit-diagnostics';
 import { GcpApiError, sanitizeGcpError } from '../services/gcp-errors';
 import { persistError, redactSensitiveData } from '../services/observability';
+import { TaskSubmitAuthorizationUnavailableError } from '../services/task-submit-authorization';
 import { AppError } from './error';
 
 type AppContext = Context<{ Bindings: Env }>;
@@ -121,6 +122,10 @@ export function handleAppError(err: Error, c: AppContext): Response {
       error: err.message,
     });
     return new Response(null, { status: 204 });
+  }
+
+  if (err instanceof TaskSubmitAuthorizationUnavailableError) {
+    c.header('Retry-After', String(err.retryAfterSeconds));
   }
 
   let status: number;

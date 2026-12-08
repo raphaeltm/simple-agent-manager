@@ -14,8 +14,9 @@ import { getInboxCount, getInboxItem, type InboxConversationCursor, listInbox } 
 export const inboxQueryKeys = {
   all: (queryScope: string) => ['auth', queryScope, 'inbox'] as const,
   lists: (queryScope: string) => [...inboxQueryKeys.all(queryScope), 'list'] as const,
-  list: (queryScope: string, projectId: string | null, filter: InboxFilter) =>
-    [...inboxQueryKeys.lists(queryScope), projectId ?? 'all', filter] as const,
+  /** `pageSize` is part of the key: the Inbox page reads bigger pages than the Overview. */
+  list: (queryScope: string, projectId: string | null, filter: InboxFilter, pageSize?: number) =>
+    [...inboxQueryKeys.lists(queryScope), projectId ?? 'all', filter, pageSize ?? 'default'] as const,
   counts: (queryScope: string) => [...inboxQueryKeys.all(queryScope), 'count'] as const,
   count: (queryScope: string, projectId: string | null) =>
     [...inboxQueryKeys.counts(queryScope), projectId ?? 'all'] as const,
@@ -49,11 +50,13 @@ export function inboxCountQueryOptions(queryScope: string, projectId: string | n
 export function inboxListQueryOptions(
   queryScope: string,
   projectId: string | null,
-  filter: InboxFilter
+  filter: InboxFilter,
+  pageSize?: number
 ) {
   return infiniteQueryOptions({
-    queryKey: inboxQueryKeys.list(queryScope, projectId, filter),
-    queryFn: ({ pageParam, signal }) => listInbox({ projectId, filter, cursor: pageParam }, signal),
+    queryKey: inboxQueryKeys.list(queryScope, projectId, filter, pageSize),
+    queryFn: ({ pageParam, signal }) =>
+      listInbox({ projectId, filter, cursor: pageParam, limit: pageSize }, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled: Boolean(queryScope),

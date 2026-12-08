@@ -84,7 +84,7 @@ export function generateCloudInit(
       '100'
     ),
     '{{ docker_memory_min_mb }}': variables.dockerMemoryMinMb ?? '512',
-    '{{ heartbeat_docker_stats_timeout }}': variables.heartbeatDockerStatsTimeout ?? '2s',
+    '{{ heartbeat_docker_stats_timeout }}': variables.heartbeatDockerStatsTimeout ?? '5s',
     '{{ heartbeat_workspace_metrics_max_containers }}':
       variables.heartbeatWorkspaceMetricsMaxContainers ?? '8',
     '{{ heartbeat_workspace_metrics_max_output_bytes }}':
