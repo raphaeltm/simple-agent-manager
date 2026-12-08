@@ -105,6 +105,8 @@ func (s steeringSupport) unsupportedReason() string {
 		return "adapter_does_not_advertise_steering"
 	}
 	if s.Adapter == "@agentclientprotocol/claude-agent-acp" {
+		// Temporary: human inbox replies also wait for turn end. Restore safe
+		// mid-turn Claude delivery in follow-up idea 01M9AW9NEQ7Z1BDM171AQM3BC5.
 		return "adapter_steering_interrupts_queued_tools"
 	}
 	if !s.PromptRequired {
