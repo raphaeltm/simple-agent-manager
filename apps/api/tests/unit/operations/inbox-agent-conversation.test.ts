@@ -179,7 +179,7 @@ describe('agent inbox conversation recovery', () => {
     const prepare = env.DATABASE.prepare.bind(env.DATABASE);
     let fail = true;
     const spy = vi.spyOn(env.DATABASE, 'prepare').mockImplementation((sql) => {
-      if (fail && sql.includes('SELECT EXISTS (SELECT 1 FROM inbox_replies')) {
+      if (fail && sql.includes('AS with_agent') && sql.includes('AS has_pending')) {
         fail = false;
         throw new Error('visibility unavailable');
       }
