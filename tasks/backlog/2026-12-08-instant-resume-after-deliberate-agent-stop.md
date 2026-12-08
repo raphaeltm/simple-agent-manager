@@ -113,12 +113,34 @@ Local evidence as of the backend continuation:
 - Independent Go, security and Cloudflare reviews found and drove these corrections. Constitution
   and changed public API documentation pass review. Final integration reviews remain pending.
 
-Release gates still open: inherit #3039 through main and apply its shared signed startup/capture
-ownership SQL before effects and final CAS, DO storage admission, and Go startup preservation
-admission; held-capture controls; final exact-head checks and reviews;
-leased live Instant Stop→follow-up→assistant response and fresh VM heartbeat/access/cleanup;
-binding review-thread proof; normal merge/deploy/basic production health smoke. Preserve the
-agent-origin hold until these pass. No production lifecycle testing or archive yet.
+## Startup preservation integration
+
+- [x] Inherit #3039 through a normal main merge (dd7755bf included in f6595a91f).
+- [x] Reuse canonical signed startup ownership and finalization SQL before effects,
+      final agent CAS and all three recovery reconciliation writes.
+- [x] Assert canonical DO storage admission inside the existing lifecycle mutex.
+- [x] Run canonical Go preservation admission under the workspace lifecycle lock.
+- [x] Exercise held capture and retained preservation fences through real Go handlers;
+      the exact manager, ACP identity and host map remain unchanged, with zero restores.
+- [x] Preserve an unfenced success control with no initial prompt.
+- [x] Validate real D1 startup ownership, all-three-write CAS and attempt cleanup controls.
+- [ ] Complete current-head CI and leased live Instant and fresh VM validation.
+- [ ] Resolve binding review proof, validate completion and archive after live success.
+- [ ] Merge normally, observe automatic production deployment and basic health, and
+      confirm cleanup of owned fixtures and staging lease.
+
+The 20 new Workers tests plus the previous 77 pass (97/97). Removing the ownership
+SQL produced 11 meaningful failures while nine controls passed. The first combined
+query exceeded D1's expression-depth limit in canonical recovery writes; flattening
+its agent/workspace/node scopes into one joined EXISTS retains the exact shared
+predicate and makes all 97 pass. The Go preservation guard bypass similarly changed
+held refusal into successful mutation while leaving the unfenced control green;
+the final focused race run passed 29 test/subtest events. API typecheck and changed
+source lint pass after rebuilding inherited packages.
+
+Final Go/test, Cloudflare, security, constitution and API documentation integration
+reviews pass. The agent-origin hold remains until live verification and all remaining
+release gates pass. No production lifecycle testing or archive yet.
 
 The physical-live branch also retains canonical stale-recovery repair. The existing
 persistRuntimeRecovered reconciler accepts an optional observation fence on all three atomic

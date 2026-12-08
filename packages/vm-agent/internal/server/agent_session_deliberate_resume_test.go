@@ -13,6 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/workspace/vm-agent/internal/acp"
 	"github.com/workspace/vm-agent/internal/agentsessions"
+	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/persistence"
 )
 
@@ -616,5 +617,115 @@ func assertDeliberateAttemptCleanup(t *testing.T, s *Server, cleanup string, hos
 		if host.Status() == acp.HostStopped {
 			t.Error("stale cleanup stopped a host it did not own")
 		}
+	}
+}
+
+func TestDeliberateHeadlessResumeCannotCrossStartupPreservation(t *testing.T) {
+	f, _, _, prepared, release := startupPreservationBarrierFixture(t)
+	s := f.server
+	f.releaseHandshake()
+	select {
+	case <-f.received:
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup failure did not reach its real callback")
+	}
+	const workspaceID, sessionID = "workspace-1", "resume-target"
+	if _, _, err := s.agentSessions.CreateRouted(workspaceID, sessionID, "Stopped conversation", "", "project-1", "chat-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.agentSessions.UpdateAcpSessionID(workspaceID, sessionID, "preserved-native-acp", "codex"); err != nil {
+		t.Fatal(err)
+	}
+	stopped := nodeManagementPOST(t, s, s.handleStopAgentSession, workspaceID, sessionID, "/workspaces/"+workspaceID+"/agent-sessions/"+sessionID+"/stop", nil)
+	if stopped.Code != http.StatusOK {
+		t.Fatalf("initial Stop=%d %s", stopped.Code, stopped.Body.String())
+	}
+	before, _ := s.agentSessions.Get(workspaceID, sessionID)
+	captured := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		captured <- nodeManagementPOST(t, s, s.handleHibernateAgentSession, workspaceID, "agent-1", "/workspaces/"+workspaceID+"/agent-sessions/agent-1/hibernate", map[string]any{"chatSessionId": "chat-1", "runtime": "cf-container", "agentType": "openai-codex", "freshHarnessExpected": true})
+	}()
+	select {
+	case <-prepared:
+	case response := <-captured:
+		t.Fatalf("capture did not reach prepare: %d %s", response.Code, response.Body.String())
+	case <-time.After(5 * time.Second):
+		t.Fatal("capture never held the real preservation barrier")
+	}
+	calls := installDeliberatePreservationRestoreProbe(t)
+	mux := http.NewServeMux()
+	s.setupRoutes(mux)
+	assertDeliberatePreservationResumeRefused(t, s, mux.ServeHTTP, before, calls)
+	close(release)
+	select {
+	case response := <-captured:
+		if response.Code != http.StatusOK {
+			t.Fatalf("capture=%d %s", response.Code, response.Body.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("capture remained blocked after releasing its external prepare")
+	}
+	// Completion releases the workspace lifecycle lock, but the canonical startup
+	// preservation fence survives until process exit. Direct handlers must agree.
+	assertDeliberatePreservationResumeRefused(t, s, s.handleResumeAgentSession, before, calls)
+}
+
+func installDeliberatePreservationRestoreProbe(t *testing.T) *int {
+	t.Helper()
+	original := restoreResumedSessionAgent
+	calls := new(int)
+	restoreResumedSessionAgent = func(context.Context, *acp.SessionHost, string, string, string) error {
+		*calls++
+		return nil
+	}
+	t.Cleanup(func() { restoreResumedSessionAgent = original })
+	return calls
+}
+
+func assertDeliberatePreservationResumeRefused(t *testing.T, s *Server, handler http.HandlerFunc, before agentsessions.Session, calls *int) {
+	t.Helper()
+	s.sessionHostMu.Lock()
+	hosts := make(map[string]*acp.SessionHost, len(s.sessionHosts))
+	for key, host := range s.sessionHosts {
+		hosts[key] = host
+	}
+	s.sessionHostMu.Unlock()
+	path := "/workspaces/" + before.WorkspaceID + "/agent-sessions/" + before.ID + "/resume"
+	response := nodeManagementPOST(t, s, handler, before.WorkspaceID, before.ID, path, map[string]any{"restoreAgent": true, "resumeAttemptId": "preservation-refusal"})
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "preserving its final startup checkpoint") {
+		t.Errorf("preservation resume=%d %s", response.Code, response.Body.String())
+	}
+	after, _ := s.agentSessions.Get(before.WorkspaceID, before.ID)
+	if !reflect.DeepEqual(after, before) || after.AcpSessionID != "preserved-native-acp" {
+		t.Errorf("refused resume mutated canonical conversation: before=%+v after=%+v", before, after)
+	}
+	s.sessionHostMu.Lock()
+	unchanged := reflect.DeepEqual(s.sessionHosts, hosts)
+	s.sessionHostMu.Unlock()
+	if !unchanged || *calls != 0 {
+		t.Errorf("refused resume changed host ownership or reached external restore: calls=%d", *calls)
+	}
+}
+
+func TestDeliberateHeadlessResumeUnfencedStandaloneControl(t *testing.T) {
+	s, _ := newRestoreRetryTestServer(t)
+	s.config.Role = config.RoleStandalone
+	if err := s.agentSessions.UpdateAcpSessionID("ws", "session", "original-acp", "codex"); err != nil {
+		t.Fatal(err)
+	}
+	stopped := nodeManagementPOST(t, s, s.handleStopAgentSession, "ws", "session", "/workspaces/ws/agent-sessions/session/stop", nil)
+	if stopped.Code != http.StatusOK {
+		t.Fatalf("initial Stop=%d", stopped.Code)
+	}
+	calls := installDeliberatePreservationRestoreProbe(t)
+	t.Cleanup(func() { s.stopSessionHost("ws", "session") })
+	// No initial prompt or viewer attachment participates in this admission.
+	response := nodeManagementPOST(t, s, s.handleResumeAgentSession, "ws", "session", "/workspaces/ws/agent-sessions/session/resume", map[string]any{"restoreAgent": true})
+	if response.Code != http.StatusOK || *calls != 1 {
+		t.Fatalf("unfenced resume=%d calls=%d body=%s", response.Code, *calls, response.Body.String())
+	}
+	resumed, _ := s.agentSessions.Get("ws", "session")
+	if resumed.Status != agentsessions.StatusRunning || resumed.AcpSessionID != "original-acp" || s.sessionHosts["ws:session"] == nil {
+		t.Fatalf("unfenced resume lost its canonical native identity or host: %+v", resumed)
 	}
 }

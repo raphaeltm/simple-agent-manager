@@ -190,6 +190,15 @@ func (s *Server) handleResumeAgentSession(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer lock.Unlock()
+	// Use the canonical preservation admission while holding the lifecycle lock;
+	// it rejects capture-held runtimes before manager or host state can change.
+	s.startupPreservationHandler(func(w http.ResponseWriter, r *http.Request) {
+		s.resumeAgentSessionLocked(w, r, workspaceID, sessionID, body)
+	})(w, r)
+}
+
+// Caller holds the workspace lifecycle lock and canonical startup admission.
+func (s *Server) resumeAgentSessionLocked(w http.ResponseWriter, r *http.Request, workspaceID, sessionID string, body resumeAgentSessionRequest) {
 	previous, runtime, valid := s.validateAgentSessionResume(w, r, workspaceID, sessionID, body.RestoreAgent)
 	if !valid {
 		return

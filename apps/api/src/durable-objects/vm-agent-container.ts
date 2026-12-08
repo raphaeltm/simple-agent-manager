@@ -361,6 +361,8 @@ export class VmAgentContainer extends Container<Env> {
       }
       const resumed = await this.withLifecycleLock(
         async (): Promise<VmAgentContainerRecoveryResult | null> => {
+          // A pending startup release owns admission even before D1 finalizes.
+          await assertStartupSleepAdmission(this.ctx.storage);
           if ((await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus')) !== 'running')
             return stoppedRecoveryResult();
           if (state === 'missing') return null;

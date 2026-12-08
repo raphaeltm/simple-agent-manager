@@ -3,6 +3,10 @@ import * as v from 'valibot';
 
 import type { Env } from '../env';
 import { parseWithSchema } from '../lib/runtime-validation';
+import {
+  startupFailureSleepOwnershipSql,
+  startupSleepFinalizationOwnerSql,
+} from '../services/instant-startup-sleep-ownership';
 import type { RuntimeRecoveryContext, RuntimeRecoveryTarget } from './vm-agent-container-recovery';
 
 const authoritySchema = v.object({
@@ -16,19 +20,23 @@ export type LiveAgentResumeAuthority = v.InferOutput<typeof authoritySchema>;
 // the inactive episode fields prove a newer Stop or Suspend.
 // Both the pre-effect read and final CAS use this exact authority. Sleep and
 // recovery claim writers own the snapshot before D1 workspace status changes.
-const LIVE_RUNTIME_AUTHORITY = `EXISTS (
-  SELECT 1 FROM workspaces w JOIN nodes n ON n.id = w.node_id
-  WHERE w.id = agent_sessions.workspace_id AND w.id = ? AND w.node_id = ?
+const LIVE_RUNTIME_PREDICATE = `w.id = agent_sessions.workspace_id AND w.id = ? AND w.node_id = ?
     AND w.user_id = ? AND w.project_id IS ? AND w.chat_session_id IS ?
     AND w.status IN ('running', 'recovery') AND w.runtime_deletion_confirmed_at IS NULL
     AND w.callback_generation IS ?
     AND n.user_id = ? AND n.runtime = 'cf-container' AND n.status IN ('running', 'recovery')
     AND (agent_sessions.status IN ('running', 'recovery') OR (w.status = 'running' AND n.status = 'running'))
     AND n.runtime_incarnation_id IS ? AND n.callback_generation IS ?
+    -- Startup capture can own a sibling agent before any runtime mirror changes.
+    AND NOT (${startupFailureSleepOwnershipSql('w')})
+    AND NOT (${startupSleepFinalizationOwnerSql('w', 'n')})
     AND NOT EXISTS (SELECT 1 FROM session_snapshots s
       WHERE s.workspace_id = w.id AND s.node_id = n.id
         AND (s.sleep_claim_id IS NOT NULL OR s.sleeping_at IS NOT NULL
-          OR s.sleep_status IN ('preparing', 'stopping') OR s.recovery_status = 'waking'))
+          OR s.sleep_status IN ('preparing', 'stopping') OR s.recovery_status = 'waking'))`;
+const LIVE_RUNTIME_AUTHORITY = `EXISTS (
+  SELECT 1 FROM workspaces w JOIN nodes n ON n.id = w.node_id
+  WHERE ${LIVE_RUNTIME_PREDICATE}
 )`;
 
 function authorityBindings(target: RuntimeRecoveryTarget, context: RuntimeRecoveryContext) {
@@ -93,9 +101,14 @@ export function liveAgentResumeCommitFence(
   authority: LiveAgentResumeAuthority
 ): { sql: string; bindings: (string | null)[] } {
   return {
+    // A single joined scope keeps the canonical startup predicates below D1's
+    // expression-depth limit when embedded in each recovery UPDATE.
     sql: `EXISTS (SELECT 1 FROM agent_sessions
-    WHERE id = ? AND user_id = ? AND status = ? AND stopped_at IS ? AND suspended_at IS ?
-      AND ${LIVE_RUNTIME_AUTHORITY})`,
+      JOIN workspaces w ON w.id = agent_sessions.workspace_id
+      JOIN nodes n ON n.id = w.node_id
+    WHERE agent_sessions.id = ? AND agent_sessions.user_id = ? AND agent_sessions.status = ?
+      AND agent_sessions.stopped_at IS ? AND agent_sessions.suspended_at IS ?
+      AND ${LIVE_RUNTIME_PREDICATE})`,
     bindings: [
       target.agentSessionId,
       target.userId,
