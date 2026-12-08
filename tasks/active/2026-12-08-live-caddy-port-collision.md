@@ -52,3 +52,16 @@ fails before and passes after without changed timeouts or skipped coverage.
   and two unrelated GCP shell tests exceeded 5 seconds during concurrent image
   build/50-loop load. Installed documented prerequisite; standalone full suite **74/74 files, 1,348 tests passed, 6 existing skips**, 67.53s.
   No skips or timeout changes introduced.
+
+### Sonar follow-through
+
+Sonar S9382 flagged the sequential await loop. Allocate listeners concurrently,
+wait for **all** bind outcomes before cleanup, then preserve the first failure.
+The failure regression now holds the last bind ready callback after another
+fails; zero listeners close before release, and all 12 close afterwards.
+Final allocator passed a fresh **50/50 isolated runs (150 tests)** and real Caddy
+mail-collector **10/10 tests**, 9.68 seconds with cached image. Direct ESLint and
+live TypeScript checks passed. Test-engineer re-review independently passed 3/3,
+no blockers. Codex's earlier-head review had no findings; final-head pending.
+CodeRabbit trusted readiness/label workflows failed startup; bot said reviews
+are disabled. No retrigger. Full CI remains pending runner assignment.

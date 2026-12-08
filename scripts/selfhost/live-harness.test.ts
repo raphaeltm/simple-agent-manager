@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import * as net from 'node:net';
+import { setImmediate } from 'node:timers/promises';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,11 +15,12 @@ vi.mock('node:net', async (importOriginal) => {
 afterEach(() => vi.mocked(net.createServer).mockReset());
 
 /** Model a kernel that always returns its lowest currently available port. */
-function reuseReleasedPorts(failAt?: number) {
+function reuseReleasedPorts(failAt?: number, holdLast = false) {
   const held = new Set<number>();
   const allocated: number[] = [];
   let closed = 0;
   let created = 0;
+  let releaseLast = () => {};
   vi.mocked(net.createServer).mockImplementation(() => {
     const server = new EventEmitter();
     const index = created++;
@@ -33,7 +35,8 @@ function reuseReleasedPorts(failAt?: number) {
         while (held.has(port)) port++;
         held.add(port);
         allocated.push(port);
-        ready();
+        if (holdLast && index === Object.keys(BOX_RESERVED_PORTS).length - 1) releaseLast = ready;
+        else ready();
       },
       address: () => ({ port }),
       close: (done: () => void) => {
@@ -43,7 +46,7 @@ function reuseReleasedPorts(failAt?: number) {
       },
     }) as unknown as net.Server;
   });
-  return { held, allocated, closed: () => closed };
+  return { held, allocated, closed: () => closed, releaseLast: () => releaseLast() };
 }
 
 describe('live Caddy port allocation', () => {
@@ -61,12 +64,20 @@ describe('live Caddy port allocation', () => {
     expect(model.closed()).toBe(ports.length);
   });
 
-  it('releases earlier reservations when a later listen fails', async () => {
-    const model = reuseReleasedPorts(1);
-    await expect(caddyBoxEnv()).rejects.toThrow('forced allocation failure');
-    expect(model.allocated).toHaveLength(1);
+  it('settles outstanding binds before releasing reservations after a listen fails', async () => {
+    const model = reuseReleasedPorts(1, true);
+    const failure = expect(caddyBoxEnv()).rejects.toThrow('forced allocation failure');
+    try {
+      await setImmediate();
+      expect(model.closed()).toBe(0);
+      expect(model.held.size).toBe(Object.keys(BOX_RESERVED_PORTS).length - 1);
+    } finally {
+      model.releaseLast();
+    }
+    await failure;
+    expect(model.allocated).toHaveLength(Object.keys(BOX_RESERVED_PORTS).length - 1);
     expect(model.held.size).toBe(0);
-    expect(model.closed()).toBe(2);
+    expect(model.closed()).toBe(Object.keys(BOX_RESERVED_PORTS).length);
   });
 
   it('allocates distinct real socket ports and releases every reservation', async () => {

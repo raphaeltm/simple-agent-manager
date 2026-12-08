@@ -66,22 +66,26 @@ export async function freePort(): Promise<number> {
 async function freePorts(count: number): Promise<number[]> {
   const servers: Server[] = [];
   try {
-    const ports: number[] = [];
-    for (let i = 0; i < count; i++) {
-      const server = createServer();
-      servers.push(server);
-      ports.push(
-        await new Promise<number>((done, fail) => {
-          server.once('error', fail);
-          server.listen(0, '127.0.0.1', () => {
-            const address = server.address();
-            if (typeof address === 'object' && address) done(address.port);
-            else fail(new Error('no port'));
-          });
-        })
-      );
-    }
-    return ports;
+    for (let i = 0; i < count; i++) servers.push(createServer());
+    // Settle every bind before cleanup: Promise.all would reject while another listener
+    // could still be starting, letting it open after cleanup had already tried to close it.
+    const reservations = await Promise.allSettled(
+      servers.map(
+        (server) =>
+          new Promise<number>((done, fail) => {
+            server.once('error', fail);
+            server.listen(0, '127.0.0.1', () => {
+              const address = server.address();
+              if (typeof address === 'object' && address) done(address.port);
+              else fail(new Error('no port'));
+            });
+          })
+      )
+    );
+    return reservations.map((reservation) => {
+      if (reservation.status === 'rejected') throw reservation.reason;
+      return reservation.value;
+    });
   } finally {
     await Promise.all(
       servers.map((server) => new Promise<void>((done) => server.close(() => done())))
