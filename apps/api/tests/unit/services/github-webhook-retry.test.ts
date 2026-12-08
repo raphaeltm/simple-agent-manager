@@ -9,6 +9,7 @@ vi.mock('../../../src/services/admin-settings', () => ({ resolveAdminSetting: se
 const env = {} as Env;
 const transient = () => new Error('D1_ERROR: Network connection lost.');
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   setting.mockReset();
 });
@@ -60,6 +61,17 @@ describe('request-wide GitHub webhook recovery budget', () => {
     await expect(recover('next', next)).rejects.toBe(failure);
     expect(first).toHaveBeenCalledTimes(2);
     expect(next).toHaveBeenCalledTimes(2);
+  });
+
+  it('bounds total configuration lookup time and preserves the original intake failure', async () => {
+    vi.useFakeTimers();
+    setting.mockImplementation(() => new Promise(() => {}));
+    const failure = transient();
+    const operation = vi.fn().mockRejectedValue(failure);
+    const result = githubWebhookRecovery(env)('intake', operation).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await result).toBe(failure);
+    expect(operation).toHaveBeenCalledTimes(1);
   });
 
   it('does not start another retry once configuration resolution used the window', async () => {

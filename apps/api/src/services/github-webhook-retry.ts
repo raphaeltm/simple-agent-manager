@@ -3,6 +3,8 @@ import { d1ErrorCategory } from '../lib/d1-error-code';
 import { log } from '../lib/logger';
 import { resolveAdminSetting } from './admin-settings';
 import { AdminSettingsUnavailableError } from './admin-settings-cache';
+import { DEFAULT_CONFIG_READ_TIMEOUT_MS } from './config-read-deadline';
+import { withDeadline } from './fetch-timeout';
 
 /**
  * One budget for the entire request, not one per intake step. Only call this with
@@ -27,11 +29,21 @@ export function githubWebhookRecovery(env: Env) {
         failures++;
         firstFailureAt ??= performance.now();
         if (!limits) {
-          const [attempts, windowMs] = await Promise.all([
-            resolveAdminSetting(env, 'operations.githubWebhookD1Attempts'),
-            resolveAdminSetting(env, 'operations.githubWebhookD1RetryWindowMs'),
-          ]);
-          limits = { attempts: Number(attempts), windowMs: Number(windowMs) };
+          try {
+            // Bound the entire settings lookup: its cache can repeat individual reads.
+            const [attempts, windowMs] = await withDeadline(
+              () =>
+                Promise.all([
+                  resolveAdminSetting(env, 'operations.githubWebhookD1Attempts'),
+                  resolveAdminSetting(env, 'operations.githubWebhookD1RetryWindowMs'),
+                ]),
+              DEFAULT_CONFIG_READ_TIMEOUT_MS
+            );
+            limits = { attempts: Number(attempts), windowMs: Number(windowMs) };
+          } catch {
+            // Preserve the intake's original classification if its budget cannot be loaded.
+            throw error;
+          }
         }
         if (failures >= limits.attempts || performance.now() - firstFailureAt >= limits.windowMs)
           throw error;

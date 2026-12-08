@@ -333,6 +333,11 @@ describe('real GitHub webhook D1 recovery', () => {
     )
       .bind('operations.githubWebhookD1RetryWindowMs', '5000', new Date().toISOString())
       .run();
+    await env.DATABASE.prepare(
+      'INSERT OR REPLACE INTO platform_settings (key, value, updated_at) VALUES (?, ?, ?)'
+    )
+      .bind('operations.githubWebhookD1Attempts', '5', new Date().toISOString())
+      .run();
     invalidateAdminSettings(testEnv);
     let now = 0;
     const timer = vi.spyOn(performance, 'now').mockImplementation(() => now);
@@ -341,18 +346,23 @@ describe('real GitHub webhook D1 recovery', () => {
       remaining: 9,
       onFailure: () => {
         if (now === 0) now = 100;
+        else if (now === 100) now = 3100;
         else now = 5100;
       },
     });
     testEnv.DATABASE = binding.database;
     try {
       expect((await deliver(testEnv, payload(repository))).response.status).toBe(500);
-      // Retry at the first failure, stop at elapsed 5000ms on the second.
-      expect(binding.failures()).toBe(2);
+      // The persisted 5s override admits elapsed 3s; default 2s would stop early.
+      // Stop at elapsed 5s before exhausting the configured five attempts.
+      expect(binding.failures()).toBe(3);
     } finally {
       timer.mockRestore();
       await env.DATABASE.prepare('DELETE FROM platform_settings WHERE key = ?')
         .bind('operations.githubWebhookD1RetryWindowMs')
+        .run();
+      await env.DATABASE.prepare('DELETE FROM platform_settings WHERE key = ?')
+        .bind('operations.githubWebhookD1Attempts')
         .run();
       invalidateAdminSettings(testEnv);
     }
