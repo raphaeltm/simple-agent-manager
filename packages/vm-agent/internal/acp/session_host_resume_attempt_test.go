@@ -168,7 +168,7 @@ func TestStopResumeAttemptRetiresBeforeBlockingCleanupAndRejectsLateSelections(t
 	stopsBeforeCleanup := processes[0].stopCount.Load()
 	spawnsBeforeCleanup := len(processes)
 	host.promptMu.Unlock()
-	if won := <-done; !won {
+	if !<-done {
 		t.Error("matching cleanup did not win its ownership decision")
 	}
 	if sameErr == nil || differentErr == nil {

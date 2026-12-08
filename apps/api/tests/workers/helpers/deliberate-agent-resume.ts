@@ -180,16 +180,14 @@ export function liveResumeContainer(
     env: bindings,
     lifecycleChain: Promise.resolve(),
     ctx: {
-      storage: { get: async (key: string) => values.get(key) },
+      storage: { get: (key: string) => Promise.resolve(values.get(key)) },
       container: { running: true, getTcpPort: () => ({ fetch }) },
     },
     withLifecycleLock: prototype.withLifecycleLock,
-    beginUnexpectedRecovery: vi.fn(async () => {
-      throw new Error('deliberate Stop entered crash recovery');
-    }),
-    ensureAwake: vi.fn(async () => {
-      throw new Error('deliberate Stop restarted the container');
-    }),
+    beginUnexpectedRecovery: vi.fn(() =>
+      Promise.reject(new Error('deliberate Stop entered crash recovery'))
+    ),
+    ensureAwake: vi.fn(() => Promise.reject(new Error('deliberate Stop restarted the container'))),
   };
   return { fake, values, resume: () => prototype.resumeRuntime.call(fake, target.agentSessionId) };
 }

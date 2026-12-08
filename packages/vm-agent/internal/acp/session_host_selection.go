@@ -36,16 +36,9 @@ func (h *SessionHost) selectAgent(ctx context.Context, agentType string, require
 	}
 	previous, started := h.beginAgentSelection(agentType, resumeAttemptID)
 	if !started {
-		if requireLoadSession {
-			h.mu.Lock()
-			ready := h.status == HostReady && string(h.sessionID) == expectedSessionID && h.lifecycleContext().Err() == nil
-			h.mu.Unlock()
-			if !ready {
-				return fmt.Errorf("exact agent session restore is still in progress")
-			}
-		}
-		return nil
+		return h.validateExistingAgentSelection(requireLoadSession, expectedSessionID)
 	}
+
 	// Release the in-progress guard once the selection resolves (success or
 	// failure), so a later legitimate selection is not blocked as a duplicate.
 	defer h.finishAgentSelection()
@@ -124,6 +117,20 @@ func (h *SessionHost) selectAgent(ctx context.Context, agentType string, require
 		"agentType": agentType,
 	})
 	h.broadcastAgentStatus(StatusReady, agentType, "")
+	return nil
+}
+
+// A duplicate selection succeeds only when strict restoration already reached its exact context.
+func (h *SessionHost) validateExistingAgentSelection(requireLoadSession bool, expectedSessionID string) error {
+	if !requireLoadSession {
+		return nil
+	}
+	h.mu.Lock()
+	ready := h.status == HostReady && string(h.sessionID) == expectedSessionID && h.lifecycleContext().Err() == nil
+	h.mu.Unlock()
+	if !ready {
+		return fmt.Errorf("exact agent session restore is still in progress")
+	}
 	return nil
 }
 

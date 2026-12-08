@@ -695,22 +695,8 @@ func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A replay only observes an admitted provision; it must not queue behind the
-	// long-running bootstrap that owns lifecycle effects.
-	if !s.config.IsStandaloneMode() {
-		s.workspaceMu.RLock()
-		current := s.workspaces[body.WorkspaceID]
-		active := current != nil && current.ProvisioningActive
-		s.workspaceMu.RUnlock()
-		if active {
-			if err := s.requireNoWorkspaceDeletion(body.WorkspaceID); err != nil {
-				writeError(w, 409, err.Error())
-				return
-			}
-			if s.maybeHandleDuplicateWorkspaceCreate(w, body.WorkspaceID, strings.TrimSpace(body.Repository), createWorkspaceBranch(body.Branch), strings.TrimSpace(body.DevcontainerConfigName), body.Lightweight) {
-				return
-			}
-		}
+	if s.handleActiveWorkspaceCreateReplay(w, body) {
+		return
 	}
 
 	lock := s.workspaceLifecycleLock(body.WorkspaceID)
@@ -754,6 +740,27 @@ func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.handleAsyncWorkspaceCreate(w, body, runtime, branch)
+}
+
+// A replay observes an admitted provision without waiting behind its bootstrap.
+func (s *Server) handleActiveWorkspaceCreateReplay(w http.ResponseWriter, body createWorkspaceRequest) bool {
+	if !s.config.IsStandaloneMode() {
+		s.workspaceMu.RLock()
+		current := s.workspaces[body.WorkspaceID]
+		active := current != nil && current.ProvisioningActive
+		s.workspaceMu.RUnlock()
+		if active {
+			if err := s.requireNoWorkspaceDeletion(body.WorkspaceID); err != nil {
+				writeError(w, 409, err.Error())
+				return true
+			}
+			if s.maybeHandleDuplicateWorkspaceCreate(w, body.WorkspaceID, strings.TrimSpace(body.Repository), createWorkspaceBranch(body.Branch), strings.TrimSpace(body.DevcontainerConfigName), body.Lightweight) {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 func (s *Server) handleStandaloneWorkspaceCreate(

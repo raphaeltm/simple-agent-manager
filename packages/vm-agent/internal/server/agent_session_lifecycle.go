@@ -12,11 +12,18 @@ import (
 	"github.com/workspace/vm-agent/internal/agentsessions"
 )
 
+const agentSessionIdentityRequired = "workspaceId and sessionId are required"
+
+type resumeAgentSessionRequest struct {
+	RestoreAgent    bool   `json:"restoreAgent"`
+	ResumeAttemptID string `json:"resumeAttemptId"`
+}
+
 func (s *Server) handleStopAgentSession(w http.ResponseWriter, r *http.Request) {
 	workspaceID := r.PathValue("workspaceId")
 	sessionID := r.PathValue("sessionId")
 	if workspaceID == "" || sessionID == "" {
-		writeError(w, http.StatusBadRequest, "workspaceId and sessionId are required")
+		writeError(w, http.StatusBadRequest, agentSessionIdentityRequired)
 		return
 	}
 	if !s.requireNodeManagementAuth(w, r, workspaceID) {
@@ -117,7 +124,7 @@ func (s *Server) handleSuspendAgentSession(w http.ResponseWriter, r *http.Reques
 	workspaceID := r.PathValue("workspaceId")
 	sessionID := r.PathValue("sessionId")
 	if workspaceID == "" || sessionID == "" {
-		writeError(w, http.StatusBadRequest, "workspaceId and sessionId are required")
+		writeError(w, http.StatusBadRequest, agentSessionIdentityRequired)
 		return
 	}
 	if !s.requireNodeManagementAuth(w, r, workspaceID) {
@@ -161,7 +168,7 @@ func (s *Server) handleResumeAgentSession(w http.ResponseWriter, r *http.Request
 	workspaceID := r.PathValue("workspaceId")
 	sessionID := r.PathValue("sessionId")
 	if workspaceID == "" || sessionID == "" {
-		writeError(w, http.StatusBadRequest, "workspaceId and sessionId are required")
+		writeError(w, http.StatusBadRequest, agentSessionIdentityRequired)
 		return
 	}
 	if !s.requireNodeManagementAuth(w, r, workspaceID) {
@@ -170,10 +177,7 @@ func (s *Server) handleResumeAgentSession(w http.ResponseWriter, r *http.Request
 
 	// Legacy callers may still resume a suspended session for viewer attach.
 	// Headless callers require exact ACP restoration before admitting a prompt.
-	var body struct {
-		RestoreAgent    bool   `json:"restoreAgent"`
-		ResumeAttemptID string `json:"resumeAttemptId"`
-	}
+	var body resumeAgentSessionRequest
 	if r.Body != nil {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 			writeError(w, http.StatusBadRequest, "invalid resume request")
@@ -186,28 +190,9 @@ func (s *Server) handleResumeAgentSession(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer lock.Unlock()
-	runtime, exists := s.getWorkspaceRuntime(workspaceID)
-	if !exists || runtime.Status != "running" || s.isEvictionFinalizing(workspaceID) {
-		writeError(w, http.StatusConflict, "workspace is not running")
+	previous, runtime, valid := s.validateAgentSessionResume(w, r, workspaceID, sessionID, body.RestoreAgent)
+	if !valid {
 		return
-	}
-	previous, exists := s.agentSessions.Get(workspaceID, sessionID)
-	if !exists || r.Context().Err() != nil {
-		writeError(w, http.StatusConflict, "session resume is no longer available")
-		return
-	}
-	if body.RestoreAgent && (previous.AcpSessionID == "" || previous.AgentType == "") {
-		writeError(w, http.StatusConflict, "saved agent context is unavailable")
-		return
-	}
-	if body.RestoreAgent && previous.Status == agentsessions.StatusRunning {
-		s.sessionHostMu.Lock()
-		host := s.sessionHosts[workspaceID+":"+sessionID]
-		s.sessionHostMu.Unlock()
-		if host == nil || host.Status() != acp.HostReady || host.AgentType() != previous.AgentType {
-			writeError(w, http.StatusConflict, "agent session is not ready for an idempotent resume")
-			return
-		}
 	}
 	var session agentsessions.Session
 	var err error
@@ -220,36 +205,8 @@ func (s *Server) handleResumeAgentSession(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	if body.RestoreAgent {
-		host := s.getOrCreateSessionHost(workspaceID+":"+sessionID, workspaceID, sessionID, session, runtime, "")
-		rollback := func() {
-			if previous.Status == agentsessions.StatusRunning {
-				return
-			}
-			s.stopResumableAgentProcess(workspaceID, sessionID)
-			if previous.Status == agentsessions.StatusStopped {
-				_, _ = s.agentSessions.Stop(workspaceID, sessionID)
-			} else {
-				_, _ = s.agentSessions.Suspend(workspaceID, sessionID)
-			}
-		}
-		if host == nil {
-			rollback()
-			writeError(w, http.StatusConflict, "workspace session bootstrap is in progress")
-			return
-		}
-		if err := restoreResumedSessionAgent(r.Context(), host, session.AgentType, session.AcpSessionID, body.ResumeAttemptID); err != nil {
-			rollback()
-			// No initial prompt and no NewSession fallback: the caller keeps its
-			// follow-up until the same ACP conversation is usable again.
-			writeError(w, http.StatusConflict, "saved agent context could not be resumed")
-			return
-		}
-		if r.Context().Err() != nil {
-			rollback()
-			writeError(w, http.StatusRequestTimeout, "session resume canceled")
-			return
-		}
+	if body.RestoreAgent && !s.restoreAgentSessionForResume(w, r, previous, session, runtime, body.ResumeAttemptID) {
+		return
 	}
 
 	s.appendNodeEvent(workspaceID, "info", "agent_session.resumed", "Agent session resumed", map[string]interface{}{
@@ -278,4 +235,69 @@ func (s *Server) stopResumableAgentProcess(workspaceID, sessionID string) {
 	}
 	s.sessionHostMu.Unlock()
 	s.cancelSecretExecutionsForOwner(workspaceID, sessionID)
+}
+
+// Caller holds the workspace lifecycle lock through validation and restoration.
+func (s *Server) validateAgentSessionResume(w http.ResponseWriter, r *http.Request, workspaceID, sessionID string, restoreAgent bool) (agentsessions.Session, *WorkspaceRuntime, bool) {
+	runtime, exists := s.getWorkspaceRuntime(workspaceID)
+	if !exists || runtime.Status != "running" || s.isEvictionFinalizing(workspaceID) {
+		writeError(w, http.StatusConflict, "workspace is not running")
+		return agentsessions.Session{}, nil, false
+	}
+	previous, exists := s.agentSessions.Get(workspaceID, sessionID)
+	if !exists || r.Context().Err() != nil {
+		writeError(w, http.StatusConflict, "session resume is no longer available")
+		return agentsessions.Session{}, nil, false
+	}
+	if restoreAgent && (previous.AcpSessionID == "" || previous.AgentType == "") {
+		writeError(w, http.StatusConflict, "saved agent context is unavailable")
+		return agentsessions.Session{}, nil, false
+	}
+	if restoreAgent && previous.Status == agentsessions.StatusRunning {
+		s.sessionHostMu.Lock()
+		host := s.sessionHosts[workspaceID+":"+sessionID]
+		s.sessionHostMu.Unlock()
+		if host == nil || host.Status() != acp.HostReady || host.AgentType() != previous.AgentType {
+			writeError(w, http.StatusConflict, "agent session is not ready for an idempotent resume")
+			return agentsessions.Session{}, nil, false
+		}
+	}
+	return previous, runtime, true
+}
+
+// Caller retains the workspace lifecycle lock, including rollback and the final cancellation check.
+func (s *Server) restoreAgentSessionForResume(w http.ResponseWriter, r *http.Request, previous, session agentsessions.Session, runtime *WorkspaceRuntime, attemptID string) bool {
+	workspaceID, sessionID := session.WorkspaceID, session.ID
+	host := s.getOrCreateSessionHost(workspaceID+":"+sessionID, workspaceID, sessionID, session, runtime, "")
+
+	if host == nil {
+		s.rollbackAgentSessionResume(workspaceID, sessionID, previous.Status)
+		writeError(w, http.StatusConflict, "workspace session bootstrap is in progress")
+		return false
+	}
+	if err := restoreResumedSessionAgent(r.Context(), host, session.AgentType, session.AcpSessionID, attemptID); err != nil {
+		s.rollbackAgentSessionResume(workspaceID, sessionID, previous.Status)
+		// No initial prompt and no NewSession fallback: the caller keeps its
+		// follow-up until the same ACP conversation is usable again.
+		writeError(w, http.StatusConflict, "saved agent context could not be resumed")
+		return false
+	}
+	if r.Context().Err() != nil {
+		s.rollbackAgentSessionResume(workspaceID, sessionID, previous.Status)
+		writeError(w, http.StatusRequestTimeout, "session resume canceled")
+		return false
+	}
+	return true
+}
+
+func (s *Server) rollbackAgentSessionResume(workspaceID, sessionID string, previousStatus agentsessions.Status) {
+	if previousStatus == agentsessions.StatusRunning {
+		return
+	}
+	s.stopResumableAgentProcess(workspaceID, sessionID)
+	if previousStatus == agentsessions.StatusStopped {
+		_, _ = s.agentSessions.Stop(workspaceID, sessionID)
+	} else {
+		_, _ = s.agentSessions.Suspend(workspaceID, sessionID)
+	}
 }
