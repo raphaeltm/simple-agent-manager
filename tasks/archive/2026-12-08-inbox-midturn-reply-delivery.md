@@ -30,11 +30,12 @@ The real-entry regression reproduces the observed shape on the original code: fi
 - [x] Respond refusal names pending IDs
 - [x] Documentation and specialist reviews; all follow-up writer tests passed
 - [x] Final local lint/typecheck/test/build
-- [ ] Full CI on refreshed head (central upstream lint correction merged)
+- [x] Full CI on refreshed head and merged main passed
 - [x] Live staging two-reply exchange and cleanup
 - [x] Ready PR and staging green; CodeRabbit terminal skip (bot user); Health Check passed, normal release gates apply
 - [x] Idea PR note (idea stays open)
-- [ ] Coordinator handoff; complete idea only after production
+- [x] Production deployment, smoke and bounded natural-exchange observation; idea completed after shipment
+- [x] Coordinator handoff recorded with release evidence
 
 ## Validation and release
 
@@ -51,3 +52,13 @@ Primary staging lease acquired; initial run48022988257 cancelled while Cloudflar
 Final pre-merge task-completion review: A–F PASS for implementation and staging, no gaps. Remaining release gates: final-head CI, merge, production deployment/smoke and natural-exchange observation. Main PR3063 merged with the canonical typed-JSON guard fix for the upstream3014 lint break; integrated without inbox runtime changes. Historical mailbox receipt remains unavailable; do not infer a delivery attempt or old-workspace binding.
 
 Staging cleanup finished: both test chats stopped, both workspaces absent, inbox items archived. The empty test node was deleted through the owner API (200, subsequent GET404). Lease release48029229272 succeeded and staging is free.
+
+## Production release and final validation
+
+PR #3064 merged as `be22f5d87c4ecadde3ba66723880fb6782c588cd` at 10:31:28 UTC. Final PR CI 48032297783 and main CI 48040583596 passed. Production deployment [48043320703](https://github.com/raphaeltm/simple-agent-manager/actions/runs/48043320703) succeeded. Cloudflare verification at 10:59:12 confirmed `sam-api-prod` serving that commit at 100%; API Worker version `e82461ae-ced8-4738-9742-fdd7930f5ee6`, migration 0271 applied. The runner did not confirm public health; workspace smoke at 11:04 UTC independently confirmed `/health` HTTP200 healthy and the app HTTP200. Authenticated project inbox reads also succeeded.
+
+No natural production two-reply exchange was available during the bounded observation from 10:56 UTC through the 11:04 smoke. Available Worker log queries for inbox/reply routes returned no matches, and the current project inbox had no candidate exchange. Inbox-related error search returned zero. These sources are bounded and do not prove an installation-wide absence. No synthetic production resources or replies were created. The real two-reply acceptance test passed on staging; production observation is explicitly unverified rather than fabricated.
+
+The idea was noted with the PR/deployment evidence and marked completed only after production shipment. Historical canonical mailbox receipt remains unavailable; the investigation proves acceptance and the reproduced code defect, not the exact historical transport outcome.
+
+Final task-completion validation: A research/checklist PASS; B implementation/diff PASS; C acceptance/tests and documented production observation exception PASS; D UI/backend PASS (no new inputs); E current/replacement workspace selection PASS; F real-entry vertical slice and live staging PASS. All local reviewer findings addressed; final-head external Codex review completed with no findings, CodeRabbit terminal skip recorded. No deferred implementation or resource cleanup remains. This follow-up only records and archives the completed task.
