@@ -154,8 +154,8 @@ An unavailable settings store also returns 503. `Retry-After` is the retry windo
 up to whole seconds (default 1).
 
 There is no scheduled backoff. At the outer 10-attempt setting each guard performs at
-most nine extra checks, each reading project and membership concurrently: at most 18
-additional read statements per guard, 36 across both REST guards. All retries share
+most nine extra checks, each reading project and membership in one joined query: at most nine
+additional read statements per guard, 18 across both REST guards. All retries share
 that guard's deadline, so slow reads cannot multiply it. Worst-case added response
 latency is 5 s configuration + 1 s retry window per guard by default (12 s for both),
 or 5 s + 5 s at the outer override (20 s for both). The initial D1 read and other submit

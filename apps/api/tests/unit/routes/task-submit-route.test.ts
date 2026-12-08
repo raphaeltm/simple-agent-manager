@@ -17,7 +17,11 @@ import { handleAppError } from '../../../src/middleware/app-error-handler';
 import { AppError } from '../../../src/middleware/error';
 import { invalidateAdminSettings } from '../../../src/services/admin-settings';
 import { ensurePoolsWithStarterMachines } from '../../helpers/capacity-pool-picks';
-import { createAllSchemaTables, createSqliteD1WithBindLimit } from '../../helpers/sqlite-d1';
+import {
+  applySqliteMigration,
+  createAllSchemaTables,
+  createSqliteD1WithBindLimit,
+} from '../../helpers/sqlite-d1';
 import { seedCloudCredential, seedProjectWithMember, seedUser } from './capacity-pool-test-seeds';
 
 const authState = vi.hoisted(() => ({ userId: 'user-1' }));
@@ -120,6 +124,10 @@ function createApp() {
 async function createEnv() {
   const sqlite = new Database(':memory:');
   createAllSchemaTables(sqlite, schema);
+  applySqliteMigration(
+    sqlite,
+    new URL('../../../src/db/migrations/0189_cli_operation_receipts.sql', import.meta.url)
+  );
   seedUser(sqlite, 'user-1');
   seedProjectWithMember(sqlite, { projectId: 'project-1', userId: 'user-1', role: 'owner' });
   seedProjectWithMember(sqlite, { projectId: 'project-2', userId: 'user-1', role: 'owner' });
@@ -198,10 +206,19 @@ const executionCtx = {
   passThroughOnException: vi.fn(),
 } as unknown as ExecutionContext;
 
-function submit(app: Hono<{ Bindings: Env }>, env: Env, body: Record<string, unknown>) {
+function submit(
+  app: Hono<{ Bindings: Env }>,
+  env: Env,
+  body: Record<string, unknown>,
+  headers: Record<string, string> = {}
+) {
   return app.request(
     '/api/projects/project-1/tasks/submit',
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    },
     env,
     executionCtx
   );
@@ -245,11 +262,30 @@ describe('POST /tasks/submit with sourceIdeaId', () => {
       const prepare = env.DATABASE.prepare.bind(env.DATABASE);
       let failures = 0;
       vi.spyOn(env.DATABASE, 'prepare').mockImplementation((sql) => {
-        if (fail(sql)) {
-          failures++;
-          throw error;
-        }
-        return prepare(sql);
+        const statement = prepare(sql);
+        const bind = statement.bind.bind(statement);
+        vi.spyOn(statement, 'bind').mockImplementation((...params) => {
+          const bound = bind(...params);
+          const raw = bound.raw.bind(bound);
+          const run = bound.run.bind(bound);
+          const check = () => {
+            if (fail(sql)) {
+              failures++;
+              throw error;
+            }
+          };
+          // Fail at D1 execution, so Drizzle creates the real Failed query cause chain.
+          vi.spyOn(bound, 'raw').mockImplementation(async (...args) => {
+            check();
+            return raw(...args);
+          });
+          vi.spyOn(bound, 'run').mockImplementation(async (...args) => {
+            check();
+            return run(...args);
+          });
+          return bound;
+        });
+        return statement;
       });
       return () => failures;
     }
@@ -438,6 +474,94 @@ describe('POST /tasks/submit with sourceIdeaId', () => {
         expect(reads).toBe(2);
         expect(linkRows(sqlite)).toBe(before);
         expect(mocks.createSession).not.toHaveBeenCalled();
+      } finally {
+        sqlite.close();
+      }
+    });
+
+    it('releases a keyed receipt after shared authorization exhaustion and accepts the same key once', async () => {
+      const { sqlite, env } = await createEnv();
+      try {
+        let reads = 0;
+        const failures = injectFault(
+          env,
+          (sql) => projectRead(sql) && ++reads >= 2 && reads <= 4,
+          transient()
+        );
+        const before = linkRows(sqlite);
+        const body = { message: 'A keyed authorization retry.', taskMode: 'task' };
+        const headers = { 'Idempotency-Key': 'authorization-retry' };
+        const app = createApp();
+        const rejected = await submit(app, env, body, headers);
+        expect(rejected.status).toBe(503);
+        expect(rejected.headers.get('Retry-After')).toBe('1');
+        expect(await rejected.json()).toMatchObject({ rejectedBeforeEffects: true });
+        expect(failures()).toBe(3);
+        expect(linkRows(sqlite)).toBe(before);
+        expect(
+          sqlite.prepare('SELECT COUNT(*) AS count FROM cli_operation_receipts').get()
+        ).toEqual({ count: 0 });
+        const accepted = await submit(app, env, body, headers);
+        expect(accepted.status).toBe(202);
+        const replayed = await submit(app, env, body, headers);
+        expect(replayed.status).toBe(202);
+        expect(replayed.headers.get('SAM-Receipt-Replayed')).toBe('true');
+        expect(linkRows(sqlite)).toBe(before + 1);
+        expect(mocks.startTaskRunnerDO).toHaveBeenCalledTimes(1);
+      } finally {
+        sqlite.close();
+      }
+    });
+
+    it.each(['viewer', 'missing'])('never retries %s membership rejection', async (membership) => {
+      const { sqlite, env } = await createEnv();
+      try {
+        if (membership === 'missing')
+          sqlite.prepare("DELETE FROM project_members WHERE project_id='project-1'").run();
+        else
+          sqlite
+            .prepare("UPDATE project_members SET role='viewer' WHERE project_id='project-1'")
+            .run();
+        let reads = 0;
+        injectFault(
+          env,
+          (sql) => {
+            if (projectRead(sql)) reads++;
+            return false;
+          },
+          transient()
+        );
+        const response = await submit(createApp(), env, {
+          message: 'Keep authorization enforced.',
+        });
+        expect(response.status).toBe(membership === 'viewer' ? 403 : 404);
+        expect(reads).toBe(1);
+        expect(mocks.createSession).not.toHaveBeenCalled();
+      } finally {
+        sqlite.close();
+      }
+    });
+
+    it('returns 503 without task work when recovery settings are unavailable', async () => {
+      const { sqlite, env } = await createEnv();
+      try {
+        invalidateAdminSettings(env);
+        const prepare = env.DATABASE.prepare.bind(env.DATABASE);
+        let reads = 0;
+        vi.spyOn(env.DATABASE, 'prepare').mockImplementation((sql) => {
+          if (projectRead(sql)) {
+            reads++;
+            throw transient();
+          }
+          if (sql.includes('FROM platform_settings')) throw transient();
+          return prepare(sql);
+        });
+        const before = linkRows(sqlite);
+        const response = await submit(createApp(), env, { message: 'Settings are also down.' });
+        expect(response.status).toBe(503);
+        expect(response.headers.get('Retry-After')).toBe('1');
+        expect(reads).toBe(1);
+        expect(linkRows(sqlite)).toBe(before);
       } finally {
         sqlite.close();
       }

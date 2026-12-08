@@ -22,12 +22,12 @@ changed by PR #2600.
 
 ## Acceptance Criteria
 
-- [ ] A transient D1 error on the read-only authorization step is retried a bounded,
+- [x] A transient D1 error on the read-only authorization step is retried a bounded,
       configurable number of times before failing
-- [ ] If retries are exhausted, the response is a retryable status (for example 503 with
+- [x] If retries are exhausted, the response is a retryable status (for example 503 with
       `Retry-After`), not a generic 500
-- [ ] No retry happens after any effect, such as a task insert
-- [ ] Test: a D1 stub that fails once with a transient error and then succeeds yields a
+- [x] No retry happens after any effect, such as a task insert
+- [x] Test: a D1 stub that fails once with a transient error and then succeeds yields a
       successful submit; a non-transient D1 error still fails immediately
 
 ## Research and implementation
@@ -42,7 +42,7 @@ changed by PR #2600.
 - [x] Route tests cover both checks, four concurrent requests, real task row counts,
       terminal failures, insert/post-insert failure controls, maximum attempts and deadline/late success.
 - [x] Record budget arithmetic in the submit contract and admin guide.
-- [ ] Complete local specialist review and quality checks.
+- [x] Complete local specialist review (all PASS); quality checks tracked below.
 - [ ] Deploy staging; submit real task, confirm starts and promptly delete test VM.
 - [ ] Merge, monitor production deployment and basic smoke; query submit errors in bounded window.
 - [ ] Link PR on SAM idea and complete idea only after shipment.
@@ -50,5 +50,14 @@ changed by PR #2600.
 ## Validation
 
 Original implementation failed exactly the two transient-then-success route tests and
-exhaustion503 test; all 30 controls passed. Current route suite: 38/38 passed.
+exhaustion503 test; all 30 controls passed. Current route suite: 42/42 passed.
 Baseline lint23/23 and typecheck38/38 passed. Further validation/release evidence follows.
+
+Review caught and fixed keyed REST recovery: the second authorization check can follow
+receipt reservation. A typed authorization-outage rejection now releases that receipt
+before task effects, permitting safe same-key retry. The route test also replays the
+successful receipt and confirms exactly one task/runner start.
+
+All local reviews PASS: Cloudflare/security; test engineer; completion/constitution/docs.
+The archive move records implementation completion; staging and shipment remain explicit
+release gates below and in the PR. No claim of production shipment is made yet.
