@@ -77,8 +77,8 @@ export async function replyToInboxItem(
     }
     if (message?.metadata?.inboxReplyFingerprint === fingerprint) {
       assertReplyBinding(message, binding);
-      // Only a new human POST may retry a terminal delivery. Retain its ledger: a delivery
-      // outcome never brings the item back; only an agent response/update does that.
+      // Only a new human POST may retry a terminal delivery. Retain its ledger:
+      // delivery visibility is separate from the agent acknowledging this reply.
       // Expiry is not proof of nonreceipt, so this is an explicit resend, not an automatic retry.
       if (message.deliveryState !== 'failed' && message.deliveryState !== 'expired')
         return acceptedReply(message, binding);
