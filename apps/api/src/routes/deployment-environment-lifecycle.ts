@@ -24,6 +24,7 @@ import { errors } from '../middleware/error';
 import { requireProjectCapability } from '../middleware/project-auth';
 import { resolveCleanupConfig } from '../scheduled/node-cleanup/config';
 import { buildDeploymentEnvironmentResponse } from '../services/deployment-environment-summary';
+import { resolveAdminSetting } from '../services/admin-settings';
 import { cleanupDeploymentNode } from '../services/deployment-node-cleanup';
 import { provisionDeploymentNode } from '../services/deployment-provisioning';
 import { resolveVolumePlacementConstraint } from '../services/deployment-volume-placement';
@@ -77,7 +78,9 @@ async function cleanupDeploymentNodeIfUnassigned(
   const config = resolveCleanupConfig(env);
   return cleanupDeploymentNode(env, nodeId, userId, {
     retryAfterMs: config.failureBackoffMs,
-    requestTimeoutMs: config.stoppedHandoffRequestTimeoutMs,
+    requestTimeoutMs: Number(
+      await resolveAdminSetting(env, 'operations.nodeProviderDeletionRequestTimeoutMs')
+    ),
   });
 }
 
@@ -293,37 +296,41 @@ export async function stopDeploymentEnvironment(params: {
   if (nodeCleanup.warnings.length > 0) {
     throw errors.conflict(nodeCleanup.warnings.join('; '));
   }
-  await markEnvironmentStopped(db, envId, previousNodeId);
+  if (!nodeCleanup.pending) await markEnvironmentStopped(db, envId, previousNodeId);
   const warnings = teardown.warnings;
   const updated = await requireDeploymentEnvironment(db, projectId, envId);
-  log.info('deployment_environment.stopped', {
-    projectId,
-    envId,
-    nodeId: previousNodeId,
-    nodeStatus: teardown.nodeStatus,
-    nodeDeleted: nodeCleanup.nodeDeleted,
-    volumesDetached,
-    warningCount: warnings.length,
-  });
-
-  params.executionCtx.waitUntil(
-    recordDeploymentEnvironmentLifecycleEventBestEffort(env, {
+  log.info(
+    nodeCleanup.pending ? 'deployment_environment.stopping' : 'deployment_environment.stopped',
+    {
       projectId,
-      environmentId: envId,
-      lifecycle: 'stopped',
-      status: 'stopped',
-      fromStatus: previousStatus,
+      envId,
       nodeId: previousNodeId,
-      userId,
-      source: 'deployment_environment.stop',
-      occurredAt: Date.now(),
-    })
+      nodeStatus: teardown.nodeStatus,
+      nodeDeleted: nodeCleanup.nodeDeleted,
+      volumesDetached,
+      warningCount: warnings.length,
+    }
   );
+
+  if (!nodeCleanup.pending)
+    params.executionCtx.waitUntil(
+      recordDeploymentEnvironmentLifecycleEventBestEffort(env, {
+        projectId,
+        environmentId: envId,
+        lifecycle: 'stopped',
+        status: 'stopped',
+        fromStatus: previousStatus,
+        nodeId: previousNodeId,
+        userId,
+        source: 'deployment_environment.stop',
+        occurredAt: Date.now(),
+      })
+    );
 
   return {
     environment: await buildDeploymentEnvironmentResponse(db, env, updated),
     lifecycle: {
-      stopped: true,
+      stopped: !nodeCleanup.pending,
       alreadyStopped: false,
       nodeId: previousNodeId,
       nodeDeleted: nodeCleanup.nodeDeleted,

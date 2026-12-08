@@ -4,6 +4,7 @@ import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
+import { resolveAdminSetting } from './admin-settings';
 import { deleteDNSRecord } from './dns';
 import { getTimeoutMs } from './fetch-timeout';
 import {
@@ -11,13 +12,17 @@ import {
   recordNodeLifecycleDecision,
 } from './node-lifecycle-decisions';
 import { retireDeletedDeploymentNodeRecord } from './node-resource-lifecycle';
+import { pendingProviderDeletionFor } from './node-provider-deletion';
 import { deleteNodeResourcesStrict } from './strict-node-deletion';
+import { requireStrictNode } from './strict-node-deletion-shared';
 
 /** Keeps the recorded cause readable in the node UI; the full text stays in `error_message`. */
 const CLEANUP_BLOCKED_REASON_MAX_LENGTH = 500;
 
 export interface DeploymentNodeCleanupResult {
   nodeDeleted: boolean;
+  /** Accepted provider work; placement stays linked until strict confirmation. */
+  pending?: boolean;
   warnings: string[];
 }
 
@@ -56,12 +61,43 @@ export async function cleanupDeploymentNode(
     }>();
   if (!claim) return { nodeDeleted: false, warnings: [] };
 
+  const confirmMaxMs = Number(
+    await resolveAdminSetting(env, 'operations.nodeProviderDeletionConfirmMaxMs')
+  );
+  const signal = AbortSignal.timeout(options.requestTimeoutMs);
+  const deadline = Date.now() + options.requestTimeoutMs;
+  const db = drizzle(env.DATABASE, { schema });
+  const pending = async (): Promise<DeploymentNodeCleanupResult> => {
+    await env.DATABASE.prepare(
+      `UPDATE nodes SET cleanup_backoff_until = ?, updated_at = ?
+       WHERE id = ? AND user_id = ? AND status = 'destroying'
+         AND provider_instance_id IS ? AND runtime_incarnation_id IS ?`
+    )
+      .bind(
+        // Do not race another sender inside its request budget. Normally the five-minute
+        // cron is the next reader, rather than a failure's one-hour backoff.
+        new Date(Date.now() + options.requestTimeoutMs).toISOString(),
+        new Date().toISOString(),
+        nodeId,
+        userId,
+        claim.providerInstanceId,
+        claim.runtimeIncarnationId
+      )
+      .run();
+    await recordNodeLifecycleDecision(env.DATABASE, {
+      nodeId,
+      source: 'deployment_teardown',
+      decision: 'destroy_pending',
+      reason: 'provider_deletion_in_progress',
+      dedupeWindowMs: DEFAULT_NODE_DECISION_DEDUPE_WINDOW_MS,
+    });
+    return { nodeDeleted: false, pending: true, warnings: [] };
+  };
+
   // The blocked clock survives retries, so the stranded-node sweep's alert deadline and the
   // recorded reason are not erased by the next attempt; `retireDeletedDeploymentNodeRecord`
   // clears them with the terminal proof.
   try {
-    const signal = AbortSignal.timeout(options.requestTimeoutMs);
-    const deadline = Date.now() + options.requestTimeoutMs;
     const proof =
       claim.status === 'deleted'
         ? claim
@@ -70,7 +106,11 @@ export async function cleanupDeploymentNode(
             cleanupDns: false,
             providerRequestContext: { signal },
             requestDeadlineMs: deadline,
+            providerDeletion: 'request',
+            providerDeletionConfirmMaxMs: confirmMaxMs,
+            providerDeletionSendGraceMs: options.requestTimeoutMs,
           });
+    if ('providerVm' in proof && proof.providerVm === 'deletion_pending') return await pending();
     // DNS is retryable cleanup too. Strict deletion's default DNS adapter is
     // best-effort, so retain the record/link rather than losing its ID on failure.
     if (claim.backendDnsRecordId) {
@@ -100,6 +140,20 @@ export async function cleanupDeploymentNode(
     });
     return { nodeDeleted: true, warnings: [] };
   } catch (error) {
+    // A timed-out HTTP request can have submitted DELETE. Only a durable receipt for this
+    // exact runtime allows continuation; a timeout before the write-ahead record is a failure.
+    if (signal.aborted) {
+      const current = await requireStrictNode(db, nodeId, userId);
+      const receipt = pendingProviderDeletionFor(current);
+      if (
+        current.status === 'destroying' &&
+        current.providerInstanceId === claim.providerInstanceId &&
+        current.runtimeIncarnationId === claim.runtimeIncarnationId &&
+        receipt &&
+        Date.now() - Date.parse(receipt.requestedAt) < confirmMaxMs
+      )
+        return await pending();
+    }
     const cause = error instanceof Error ? error.message : String(error);
     const message = `${DEPLOYMENT_STOP_ERROR_PREFIX} during managed node teardown: ${cause}`;
     // Do not reset destroying to error: that would reopen admission. Exact

@@ -38,3 +38,30 @@ PR #2627 does not touch teardown, strict deletion or providers.
 - [ ] A test drives a provider whose delete takes longer than one request budget, and asserts
       the node is eventually confirmed deleted and the env can be started again
 - [ ] An env left in `error` by a failed teardown has a documented recovery path
+
+## Implementation plan (2026-12-08)
+
+Preflight: business-logic-change, cross-component-change, docs-sync-change.
+Existing API/provider capability, no new external interface or dependency.
+Trace: stop route claims stopping -> deployment-node-cleanup -> strict-node-deletion ->
+node-provider-deletion -> GCP requestVMDeletion / getVMDeletionStatus -> persisted exact
+incarnation proof -> retireDeletedDeploymentNodeRecord atomically unlinks environment.
+The deployment adapter currently omits providerDeletion=request. Reuse the existing
+write-ahead ticket and admin settings (15 s request, 30 min confirmation). Never treat
+a receipt as proof. Pending keeps stopping/placement; genuine failure keeps error.
+Relevant lessons: rules 47, 56, 62, 81. Existing tests use real SQLite D1 plus provider
+boundary mocks; add a route/sweep/start regression with controlled provider operation.
+
+- [ ] Reuse two-phase strict deletion and preserve pending through the stop route
+- [ ] Resume pending receipts on the next sweep, bounded by the existing confirmation age
+- [ ] Test slow delete, interrupted submission, failed operation, expiry and restart
+- [ ] Document recovery, budgets, fleet throughput and dependency relationship
+- [ ] Local specialist reviews, full checks, ready PR / CodeRabbit
+- [ ] Staging2: apply release, stop, verify VM absent, clean up (max 1–2 VMs)
+- [ ] Archive this task, merge when gates pass, observe production after deploy
+
+PR relationships: #3037 moves stop orchestration into deployment-environment-stop.ts
+and fixes pause/volume release; preserve its behavior and move this small adapter
+change onto its final location when merged. #3038 fixes missing GCP provider IDs and
+strengthens the same strict provider path; reuse its capabilities without duplication.
+SAM already supplied an isolated output branch; keep it. Main rejects direct task pushes.
