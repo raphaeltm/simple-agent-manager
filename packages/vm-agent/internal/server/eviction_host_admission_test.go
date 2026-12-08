@@ -44,6 +44,7 @@ func TestEvictionStopRejectsLateSessionHosts(t *testing.T) {
 				time.Sleep(5 * time.Millisecond)
 			}
 			for _, restoreOwner := range []bool{false, true} {
+				registerHostSessionFixture(t, s, "workspace-1", "late")
 				if host := s.getOrCreateSessionHostForRestore("workspace-1:late", "workspace-1", "late", agentsessions.Session{}, nil, "", sessionHostCreationOptions{restoreOwner: restoreOwner}); host != nil {
 					t.Error("new host admitted after eviction collected its hosts")
 				}
@@ -57,6 +58,7 @@ func TestEvictionStopRejectsLateSessionHosts(t *testing.T) {
 			if s.isEvictionFinalizing("workspace-1") {
 				t.Fatal("failed stop left admission closed")
 			}
+			registerHostSessionFixture(t, s, "workspace-1", "after")
 			if host := s.getOrCreateSessionHost("workspace-1:after", "workspace-1", "after", agentsessions.Session{}, nil, ""); host == nil {
 				t.Fatal("failed stop did not reopen host admission")
 			}

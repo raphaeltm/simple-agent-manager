@@ -151,7 +151,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 	// The SessionHost persists independently of any WebSocket connection.
 	hostKey := workspaceID + ":" + requestedSessionID
 	requestedWorktree := strings.TrimSpace(r.URL.Query().Get("worktree"))
-	host := s.getOrCreateSessionHost(hostKey, workspaceID, requestedSessionID, session, runtime, requestedWorktree)
+	host := s.getOrCreateSessionHostForRestore(hostKey, workspaceID, requestedSessionID, session, runtime, requestedWorktree, sessionHostCreationOptions{requestContext: r.Context()})
 	if host == nil {
 		writeSessionError(w, http.StatusConflict, "session_initializing", "Workspace session bootstrap is in progress")
 		return
@@ -225,38 +225,59 @@ func (s *Server) getOrCreateSessionHost(hostKey, workspaceID, sessionID string, 
 }
 
 type sessionHostCreationOptions struct {
-	restoreOwner bool
+	// Factory admission/recovery belongs to the calling request, never the host lifetime.
+	requestContext context.Context
+	restoreOwner   bool
 	// Non-nil only after headless resume validated the live container and cwd
 	// under the workspace lifecycle lock. That path must never re-enter recovery.
 	resumeWorkDir *string
 }
 
 func (s *Server) getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionID string, session agentsessions.Session, runtime *WorkspaceRuntime, requestedWorktree string, options sessionHostCreationOptions) *acp.SessionHost {
-	// Fast path: check if host already exists.
-	s.sessionHostMu.Lock()
-	if s.isEvictionFinalizing(workspaceID) || (!options.restoreOwner && (s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID))) {
-		s.sessionHostMu.Unlock()
-		return nil
+	ctx := options.requestContext
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	if host, ok := s.sessionHosts[hostKey]; ok {
-		s.sessionHostMu.Unlock()
+	// Cached hosts require no container work. Never wait for lifecycle while
+	// holding sessionHostMu: Stop, restore and eviction take those locks in that order.
+	if host, resolved := s.lookupSessionHost(hostKey, workspaceID, options); resolved {
 		return host
 	}
-	s.sessionHostMu.Unlock()
+	if !options.restoreOwner && options.resumeWorkDir == nil {
+		lifecycle := s.workspaceLifecycleLock(workspaceID)
+		if err := lifecycle.Lock(ctx); err != nil {
+			return nil
+		}
+		defer lifecycle.Unlock()
+		// Another attach or teardown may have won while this factory waited.
+		if host, resolved := s.lookupSessionHost(hostKey, workspaceID, options); resolved {
+			return host
+		}
+	}
 
-	// Pre-fetch MCP servers from SQLite outside the lock to avoid holding
-	// sessionHostMu during I/O (Go specialist review finding).
+	var available bool
+	session, available = s.currentSessionForHostCreation(workspaceID, sessionID, session, options)
+	if !available {
+		return nil
+	}
 	prefetchedMcpServers := s.loadSessionHostMcpServers(workspaceID, sessionID)
-
+	// The ordinary factory owns lifecycle here; restore and headless resume
+	// already hold it and prohibit recovery through their explicit options.
+	if runtime != nil {
+		s.recoverSessionHostContainer(ctx, runtime, workspaceID, options)
+	}
 	s.sessionHostMu.Lock()
 	defer s.sessionHostMu.Unlock()
-	if s.isEvictionFinalizing(workspaceID) || (!options.restoreOwner && (s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID))) {
+	if ctx.Err() != nil || s.sessionHostCreationBlockedLocked(workspaceID, options) {
 		return nil
 	}
-
-	// Re-check after re-acquiring lock (double-checked locking).
 	if host, ok := s.sessionHosts[hostKey]; ok {
 		return host
+	}
+	// Reload again after recovery: process error callbacks also update the manager.
+	session, available = s.currentSessionForHostCreation(workspaceID, sessionID, session, options)
+	if !available {
+		return nil
 	}
 
 	cfg := s.sessionHostGatewayConfig(workspaceID, sessionID, session, runtime)
@@ -283,4 +304,32 @@ func (s *Server) getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionI
 		"mcpServers", len(cfg.McpServers),
 		"modelOverride", cfg.ModelOverride, "permissionModeOverride", cfg.PermissionModeOverride, "effortOverride", cfg.EffortOverride)
 	return host
+}
+
+// sessionHostMu protects admission and publication; this helper never takes lifecycle.
+func (s *Server) lookupSessionHost(hostKey, workspaceID string, options sessionHostCreationOptions) (*acp.SessionHost, bool) {
+	s.sessionHostMu.Lock()
+	defer s.sessionHostMu.Unlock()
+	if s.sessionHostCreationBlockedLocked(workspaceID, options) {
+		return nil, true
+	}
+	host, exists := s.sessionHosts[hostKey]
+	return host, exists
+}
+
+func (s *Server) sessionHostCreationBlockedLocked(workspaceID string, options sessionHostCreationOptions) bool {
+	// Startup preservation can begin while a factory waits on lifecycle or recovery.
+	s.startupPreservation.mu.Lock()
+	preserved := s.startupPreservation.held
+	s.startupPreservation.mu.Unlock()
+	return preserved || s.isEvictionFinalizing(workspaceID) || (!options.restoreOwner && (s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID)))
+}
+
+func (s *Server) currentSessionForHostCreation(workspaceID, sessionID string, fallback agentsessions.Session, options sessionHostCreationOptions) (agentsessions.Session, bool) {
+	if s.agentSessions == nil {
+		return fallback, true
+	}
+	current, exists := s.agentSessions.Get(workspaceID, sessionID)
+	// Snapshot restore owns separate claimed authority, including inactive rows.
+	return current, exists && (options.restoreOwner || current.Status == agentsessions.StatusRunning)
 }

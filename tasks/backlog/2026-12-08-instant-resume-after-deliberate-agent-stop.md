@@ -307,3 +307,33 @@ An inherited Go version-check test failed once in docs-only CI. Its 100 focused
 race repetitions and the full ACP race suite (79.884 seconds) pass locally with
 no Go changes; the failure's cause remains unproven. The corrected candidate will
 receive the normal CI suite again before merge.
+
+## Binding ordinary-viewer lock-order correction
+
+Codex r4846437724 found that an ordinary viewer could hold `sessionHostMu` while
+container recovery waited for workspace lifecycle, while Stop held lifecycle and
+waited for `sessionHostMu`. The old production files reproduce this deadlock in
+the new real WebSocket/Stop barrier test, including both blocked stacks.
+
+Ordinary cache-miss factories now acquire workspace lifecycle before recovery,
+perform recovery outside the host mutex, then recheck admission before publishing
+the host. The terminal recovery wrapper retains its lock; the factory calls the
+same locked core while owning lifecycle. Snapshot restore and headless resume keep
+their existing typed caller-owned lifecycle authority and do not enter ordinary
+recovery. Viewer and initial-start factories carry the request context, so a
+cancelled request can leave lifecycle admission during startup preservation drain.
+
+Current manager state is reloaded before recovery and final installation, so a
+newer Stop defeats a stale viewer. Typed snapshot restore retains its separate
+claim authority for existing stopped, suspended or errored rows. New authenticated
+restore-route tests use a real ACP subprocess and reject NewSession, proving exact
+LoadSession continuation for those rows. Startup-preservation and late
+attempt-scoped cleanup controls remain intact.
+
+Focused race tests pass for the deadlock, one shared recovery across concurrent
+viewers, Stop winning admission, and late cleanup preserving a successor. Snapshot
+inactive-row controls pass. Independent security source review passes; Go vet and
+complexity checks pass (factory 15, new helpers at most 3). The final full Go race suite passes across all packages (server 155.789 seconds),
+including request-cancellation and snapshot compatibility controls. Independent
+security and completion delta audits pass. Corrected-head CI, final leased staging
+and fresh candidate VM verification remain pending before merge and production verification.

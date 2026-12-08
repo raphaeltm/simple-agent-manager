@@ -379,24 +379,31 @@ func assertDeliberateCompensationBlocksStaleViewer(t *testing.T, fixture deliber
 
 func assertDeliberateCompensationLeavesReplacement(t *testing.T, fixture deliberateCompensationFixture) {
 	t.Helper()
-	// Model a host-factory request already admitted before cleanup. The
-	// factory is intentionally invoked directly to expose a second-lookup race.
+	// A new ordinary factory must wait for the old cleanup lifecycle owner.
 	resumed, err := fixture.s.agentSessions.ResumeStopped(fixture.workspaceID, fixture.sessionID)
 	if err != nil {
 		close(fixture.release)
 		<-fixture.done
 		t.Fatal(err)
 	}
-	replacement := fixture.s.getOrCreateSessionHost(fixture.key, fixture.workspaceID, fixture.sessionID, resumed, fixture.s.workspaces[fixture.workspaceID], "")
-	if replacement == nil || replacement == fixture.original {
-		close(fixture.release)
-		<-fixture.done
-		t.Fatal("new owner did not install a separate host")
-	}
+	replacementDone := make(chan *acp.SessionHost, 1)
+	go func() {
+		replacementDone <- fixture.s.getOrCreateSessionHost(fixture.key, fixture.workspaceID, fixture.sessionID, resumed, fixture.s.workspaces[fixture.workspaceID], "")
+	}()
+	waitForWorkspaceStopLifecycleWaiter(t, fixture.s, fixture.workspaceID)
 	close(fixture.release)
 	result := <-fixture.done
 	if result.Code != http.StatusOK {
 		t.Fatalf("conditional Stop status=%d", result.Code)
+	}
+	replacement := <-replacementDone
+	if replacement == nil || replacement == fixture.original {
+		t.Fatal("new owner did not install a separate host")
+	}
+	// Late compensation for the old attempt still cannot stop the successor.
+	stale := nodeManagementPOST(t, fixture.s, fixture.s.handleStopAgentSession, fixture.workspaceID, fixture.sessionID, "/workspaces/"+fixture.workspaceID+"/agent-sessions/"+fixture.sessionID+"/stop", map[string]any{"resumeAttemptId": "cleanup-attempt"})
+	if stale.Code != http.StatusOK {
+		t.Fatalf("late cleanup status=%d", stale.Code)
 	}
 	fixture.s.sessionHostMu.Lock()
 	current := fixture.s.sessionHosts[fixture.key]

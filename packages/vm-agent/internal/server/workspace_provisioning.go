@@ -233,6 +233,12 @@ func (s *Server) recoverWorkspaceRuntime(ctx context.Context, runtime *Workspace
 		return err
 	}
 	defer lock.Unlock()
+	return s.recoverWorkspaceRuntimeLocked(ctx, runtime)
+}
+
+// Caller holds workspace lifecycle. Factory callers enter here before taking
+// sessionHostMu; terminal recovery uses the locking wrapper above.
+func (s *Server) recoverWorkspaceRuntimeLocked(ctx context.Context, runtime *WorkspaceRuntime) error {
 	snapshot, stateErr := s.refreshWorkspaceEvictionState(runtime)
 	if stateErr != nil {
 		return stateErr

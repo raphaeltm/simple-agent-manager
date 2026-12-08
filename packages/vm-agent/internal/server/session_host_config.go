@@ -10,8 +10,8 @@ import (
 	"github.com/workspace/vm-agent/internal/config"
 )
 
-// Configuration helpers run under the factory's sessionHostMu, except the
-// persisted MCP prefetch, which intentionally precedes that lock.
+// Configuration helpers run under the factory's sessionHostMu. Persisted MCP
+// prefetch and container recovery precede that lock; recovery owns lifecycle.
 func (s *Server) loadSessionHostMcpServers(workspaceID, sessionID string) []acp.McpServerEntry {
 	var prefetchedMcpServers []acp.McpServerEntry
 	if s.store != nil {
@@ -133,7 +133,6 @@ func (s *Server) configureSessionHostRuntime(cfg *acp.GatewayConfig, workspaceID
 		return nil
 	}
 	var runtimeAssetsProvider acp.RuntimeAssetsProvider
-	s.recoverSessionHostContainer(runtime, workspaceID, options)
 	if workDir := strings.TrimSpace(runtime.ContainerWorkDir); workDir != "" {
 		cfg.ContainerWorkDir = workDir
 	}
@@ -200,11 +199,15 @@ func (s *Server) sessionHostTaskContext(hostKey, workspaceID string) (taskCallba
 	return taskCtx, hasTaskCtx
 }
 
-func (s *Server) recoverSessionHostContainer(runtime *WorkspaceRuntime, workspaceID string, options sessionHostCreationOptions) {
-	if resolver := s.ptyManagerContainerResolverForLabel(runtime.ContainerLabelValue); resolver != nil && options.resumeWorkDir == nil {
-		if _, resolveErr := resolver(); !options.restoreOwner && isContainerUnavailableError(resolveErr) {
+// Caller holds workspace lifecycle and MUST NOT hold sessionHostMu.
+func (s *Server) recoverSessionHostContainer(ctx context.Context, runtime *WorkspaceRuntime, workspaceID string, options sessionHostCreationOptions) {
+	if options.restoreOwner || options.resumeWorkDir != nil {
+		return
+	}
+	if resolver := s.ptyManagerContainerResolverForLabelContext(runtime.ContainerLabelValue); resolver != nil {
+		if _, resolveErr := resolver(ctx); isContainerUnavailableError(resolveErr) {
 			slog.Warn("SessionHost detected unavailable container, attempting recovery", "workspace", workspaceID, "error", resolveErr)
-			if recoverErr := s.recoverWorkspaceRuntime(context.Background(), runtime); recoverErr != nil {
+			if recoverErr := s.recoverWorkspaceRuntimeLocked(ctx, runtime); recoverErr != nil {
 				slog.Error("SessionHost recovery failed", "workspace", workspaceID, "error", recoverErr)
 			}
 		}

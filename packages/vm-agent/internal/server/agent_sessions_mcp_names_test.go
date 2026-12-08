@@ -93,6 +93,7 @@ func TestMcpServerNameSurvivesFullRoundTrip(t *testing.T) {
 	hostKey := "ws-1:sess-1"
 	delete(s.sessionMcpServers, hostKey)
 
+	registerHostSessionFixture(t, s, "ws-1", "sess-1")
 	host := s.getOrCreateSessionHost(hostKey, "ws-1", "sess-1", agentsessions.Session{
 		ID:          "sess-1",
 		WorkspaceID: "ws-1",

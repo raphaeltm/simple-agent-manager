@@ -1407,7 +1407,7 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Create or retrieve the SessionHost for this session.
-	host := s.getOrCreateSessionHost(hostKey, workspaceID, sessionID, session, runtime, "")
+	host := s.getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionID, session, runtime, "", sessionHostCreationOptions{requestContext: r.Context()})
 	if host == nil {
 		writeError(w, http.StatusConflict, "workspace snapshot restore is in progress")
 		return
