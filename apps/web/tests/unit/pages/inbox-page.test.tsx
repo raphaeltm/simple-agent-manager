@@ -495,6 +495,22 @@ describe('InboxPage — answering', () => {
   });
 });
 
+describe('InboxPage — when an item is from', () => {
+  it('shows how long ago the open item was filed, with the exact time on hover', async () => {
+    const createdAt = new Date(Date.now() - 3 * 3_600_000 - 5 * 60_000).toISOString();
+    server.items = [item({ ref: 'ask:old', createdAt })];
+    installFetch(server);
+    renderInbox(openUrl('ask:old'));
+    await within(itemPane()).findByRole('heading', { name: 'Title ask:old' });
+    const stamp = within(itemPane()).getByTestId('inbox-item-created');
+    expect(stamp.tagName).toBe('TIME');
+    expect(stamp).toHaveTextContent('3h 5m ago');
+    expect(stamp).toHaveAttribute('datetime', createdAt);
+    expect(stamp.getAttribute('title')).toBeTruthy();
+    expect(stamp.getAttribute('title')).not.toBe(createdAt);
+  });
+});
+
 describe('InboxPage — the walk', () => {
   it('answering the last item of a stack lands on the next stack', async () => {
     server.items = [

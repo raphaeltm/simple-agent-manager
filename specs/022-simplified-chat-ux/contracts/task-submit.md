@@ -8,9 +8,9 @@
 
 ### Path Parameters
 
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `projectId` | string | Yes | Project ULID |
+| Parameter   | Type   | Required | Description  |
+| ----------- | ------ | -------- | ------------ |
+| `projectId` | string | Yes      | Project ULID |
 
 ### Headers
 
@@ -27,12 +27,12 @@
 }
 ```
 
-| Field | Type | Required | Default | Description |
-|-------|------|----------|---------|-------------|
-| `message` | string | Yes | — | User's task description. Becomes task title AND first chat message. Min 1 char, max 2000 chars. |
-| `vmSize` | `'small' \| 'medium' \| 'large'` | No | Project default or platform default | VM size override for this task |
-| `vmLocation` | string | No | `'nbg1'` | Hetzner datacenter location |
-| `nodeId` | string | No | — | Force execution on a specific node (must be running and owned by user) |
+| Field        | Type                             | Required | Default                             | Description                                                                                     |
+| ------------ | -------------------------------- | -------- | ----------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `message`    | string                           | Yes      | —                                   | User's task description. Becomes task title AND first chat message. Min 1 char, max 2000 chars. |
+| `vmSize`     | `'small' \| 'medium' \| 'large'` | No       | Project default or platform default | VM size override for this task                                                                  |
+| `vmLocation` | string                           | No       | `'nbg1'`                            | Hetzner datacenter location                                                                     |
+| `nodeId`     | string                           | No       | —                                   | Force execution on a specific node (must be running and owned by user)                          |
 
 ## Response
 
@@ -47,24 +47,25 @@
 }
 ```
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `taskId` | string | ULID of the created task |
-| `sessionId` | string | ID of the created chat session (in ProjectData DO) |
+| Field        | Type   | Description                                              |
+| ------------ | ------ | -------------------------------------------------------- |
+| `taskId`     | string | ULID of the created task                                 |
+| `sessionId`  | string | ID of the created chat session (in ProjectData DO)       |
 | `branchName` | string | Generated branch name (stored as `outputBranch` on task) |
-| `status` | string | Always `'queued'` — execution starts asynchronously |
+| `status`     | string | Always `'queued'` — execution starts asynchronously      |
 
 ### Error Responses
 
-| Status | Code | When |
-|--------|------|------|
-| 400 | `INVALID_MESSAGE` | Message is empty or exceeds 2000 chars |
-| 400 | `INVALID_VM_SIZE` | vmSize not in allowed values |
-| 403 | `NO_CLOUD_CREDENTIALS` | User has no Hetzner credentials configured |
-| 403 | `NO_GITHUB_INSTALLATION` | Project's repo has no GitHub App installation |
-| 404 | `PROJECT_NOT_FOUND` | Project doesn't exist or user doesn't own it |
-| 404 | `NODE_NOT_FOUND` | Specified nodeId doesn't exist or isn't running |
-| 429 | `TASK_LIMIT_EXCEEDED` | User has hit max concurrent tasks |
+| Status | Code                                    | When                                                                                                                   |
+| ------ | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| 400    | `INVALID_MESSAGE`                       | Message is empty or exceeds 2000 chars                                                                                 |
+| 400    | `INVALID_VM_SIZE`                       | vmSize not in allowed values                                                                                           |
+| 403    | `NO_CLOUD_CREDENTIALS`                  | User has no Hetzner credentials configured                                                                             |
+| 403    | `NO_GITHUB_INSTALLATION`                | Project's repo has no GitHub App installation                                                                          |
+| 404    | `PROJECT_NOT_FOUND`                     | Project doesn't exist or user doesn't own it                                                                           |
+| 404    | `NODE_NOT_FOUND`                        | Specified nodeId doesn't exist or isn't running                                                                        |
+| 429    | `TASK_LIMIT_EXCEEDED`                   | User has hit max concurrent tasks                                                                                      |
+| 503    | `TASK_SUBMIT_AUTHORIZATION_UNAVAILABLE` | Read-only project authorization could not recover from a transient D1 error; respect `Retry-After` before trying again |
 
 ## Server-Side Logic
 
@@ -115,14 +116,14 @@ Algorithm:
 
 ### Key Differences from Existing Task Creation
 
-| Aspect | Existing (3-call) | New (submit) |
-|--------|-------------------|--------------|
-| Calls | POST /tasks → POST /tasks/:id/status → POST /tasks/:id/run | POST /tasks/submit |
-| Initial status | draft | queued |
-| Branch name | Set during workspace creation as `task/{taskId}` | Set at creation from message content |
-| Chat session | Created during workspace creation (step 3) | Created immediately at submit time |
-| First message | None recorded | User's message recorded |
-| Credential validation | Checked at /run | Checked at submit |
+| Aspect                | Existing (3-call)                                          | New (submit)                         |
+| --------------------- | ---------------------------------------------------------- | ------------------------------------ |
+| Calls                 | POST /tasks → POST /tasks/:id/status → POST /tasks/:id/run | POST /tasks/submit                   |
+| Initial status        | draft                                                      | queued                               |
+| Branch name           | Set during workspace creation as `task/{taskId}`           | Set at creation from message content |
+| Chat session          | Created during workspace creation (step 3)                 | Created immediately at submit time   |
+| First message         | None recorded                                              | User's message recorded              |
+| Credential validation | Checked at /run                                            | Checked at submit                    |
 
 ## Notes
 
@@ -137,3 +138,26 @@ Algorithm:
 Fork does not restore prior files or attach the source workspace. Prior SHA is historical evidence; the agent is instructed to verify current remote/branch/HEAD/status and disclose missing dirty, untracked or unpushed work. Context disclosure is persisted as a system notice with the source IDs.
 
 Completed keyed requests replay the same task/session response. Concurrent/pending uncertain intents return `409 OUTCOME_UNKNOWN`; retrying never creates another task. Inspect existing chats or the receipt before any new submission. Proven pre-effects admission rejections release the receipt and return `rejectedBeforeEffects: true`, allowing a corrected prompt/profile. The browser saves the exact intent in per-user/project/source session storage for navigation/reload retry and clears it through auth-revocation cleanup. A completed Fork can be opened again or explicitly replaced by another Fork intent.
+
+### Transient authorization failures
+
+Both the route's pre-receipt authorization and the shared submit service's authorization
+retry only their read-only project/membership check, using the existing D1 error classifier.
+Other D1 failures and permission denials fail immediately. Task insertion, receipt handling,
+session creation and runner start are never replayed by this recovery.
+
+Admin settings `operations.taskSubmitAuthorizationAttempts` (default 3, range 1–10,
+including the initial read) and `operations.taskSubmitAuthorizationRetryWindowMs`
+(default 1,000 ms, range 1–5,000 ms) control each guard. Settings are loaded only after
+a transient failure, under the existing 5,000 ms bootstrap configuration deadline.
+An unavailable settings store also returns 503. `Retry-After` is the retry window rounded
+up to whole seconds (default 1).
+
+There is no scheduled backoff. At the outer 10-attempt setting each guard performs at
+most nine extra checks, each reading project and membership in one joined query: at most nine
+additional read statements per guard, 18 across both REST guards. All retries share
+that guard's deadline, so slow reads cannot multiply it. Worst-case added response
+latency is 5 s configuration + 1 s retry window per guard by default (12 s for both),
+or 5 s + 5 s at the outer override (20 s for both). The initial D1 read and other submit
+work retain their existing latency. D1 calls already in flight cannot be cancelled;
+a late read can finish but cannot start another retry or create task/session work.

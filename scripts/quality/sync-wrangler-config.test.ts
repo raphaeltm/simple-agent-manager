@@ -79,7 +79,7 @@ afterEach(() => {
 
 describe('sync wrangler config', () => {
   it.each(['staging', 'prod'] as const)(
-    'emits persisted native traces without changing logs for %s',
+    'samples a tenth of native traces and keeps every log for %s',
     (environment) => {
       vi.stubEnv('RESOURCE_PREFIX', 's123abc');
       const checkedIn = TOML.parse(
@@ -93,7 +93,7 @@ describe('sync wrangler config', () => {
         observability: {
           enabled: true,
           redact_query_string: true,
-          traces: { enabled: true, head_sampling_rate: 1, persist: true },
+          traces: { enabled: true, head_sampling_rate: 0.1, persist: true },
           logs: { invocation_logs: true, head_sampling_rate: 1 },
         },
       });
@@ -121,13 +121,45 @@ describe('sync wrangler config', () => {
         expect(generated.observability?.redact_query_string).toBe(true);
         expect(generated.observability?.traces).toEqual({
           enabled: true,
-          head_sampling_rate: 1,
+          head_sampling_rate: 0.1,
           persist: true,
           ...traces,
         });
         expect(generated.observability?.logs).toEqual({
           invocation_logs: true,
           head_sampling_rate: 1,
+        });
+      }
+    }
+  );
+
+  it.each(['staging', 'prod'] as const)(
+    'preserves explicit log overrides without changing trace sampling for %s',
+    (environment) => {
+      vi.stubEnv('RESOURCE_PREFIX', 's123abc');
+      for (const logs of [
+        { head_sampling_rate: 0.5 },
+        { head_sampling_rate: 0 },
+        { invocation_logs: false },
+        { enabled: false },
+      ]) {
+        const generated = generateApiWorkerEnv(
+          { observability: { enabled: true, logs } },
+          outputs,
+          environment,
+          false,
+          false,
+          null
+        );
+        expect(generated.observability?.logs).toEqual({
+          invocation_logs: true,
+          head_sampling_rate: 1,
+          ...logs,
+        });
+        expect(generated.observability?.traces).toEqual({
+          enabled: true,
+          head_sampling_rate: 0.1,
+          persist: true,
         });
       }
     }
