@@ -179,10 +179,12 @@ func TestPendingEvictionRetryDoesNotClearExistingFinalization(t *testing.T) {
 		t.Fatal("retry cleared the original stop's admission fence")
 	}
 	session := agentsessions.Session{}
+	registerHostSessionFixture(t, s, "workspace-1", "late")
 	if host := s.getOrCreateSessionHost("workspace-1:late", "workspace-1", "late", session, nil, ""); host != nil {
 		t.Fatal("retry reopened host admission")
 	}
 	s.clearEvictionFinalizing("workspace-1")
+	registerHostSessionFixture(t, s, "workspace-1", "late")
 	if host := s.getOrCreateSessionHost("workspace-1:late", "workspace-1", "late", session, nil, ""); host == nil {
 		t.Fatal("original finalization release did not reopen admission")
 	}

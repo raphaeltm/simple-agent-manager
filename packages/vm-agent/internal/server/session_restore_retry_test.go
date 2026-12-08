@@ -122,35 +122,7 @@ func TestSessionRestoreWaitCanCancelWithoutReplaying(t *testing.T) {
 func TestSessionRestoreRejectsRoutingAndAgentMismatch(t *testing.T) {
 	for _, mismatch := range []string{"chat", "project", "agent", "reloaded", "stopped"} {
 		t.Run(mismatch, func(t *testing.T) {
-			s, input := newRestoreRetryTestServer(t)
-			if mismatch == "agent" {
-				if _, err := s.runSessionRestore(context.Background(), input, func(context.Context) map[string]interface{} { return nil }); err != nil {
-					t.Fatal(err)
-				}
-				input.agentType = "codex"
-			} else if mismatch == "chat" {
-				input.chatSessionID = "other"
-			} else if mismatch == "project" {
-				s.workspaces["ws"].ProjectID = "other"
-			} else if mismatch == "stopped" {
-				if _, err := s.agentSessions.Stop("ws", "session"); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				s.agentSessions = agentsessions.NewManager()
-				if _, _, err := s.agentSessions.Create("ws", "session", "Original", ""); err != nil {
-					t.Fatal(err)
-				}
-			}
-			before := s.callbackTokenForWorkspace("ws")
-			input.workspaceCallbackToken = "must-not-apply"
-			_, err := s.runSessionRestore(context.Background(), input, func(context.Context) map[string]interface{} {
-				t.Error("conflicting restore reached effects")
-				return nil
-			})
-			if err == nil || s.callbackTokenForWorkspace("ws") != before {
-				t.Fatalf("conflicting restore was accepted: %v", err)
-			}
+			runSessionRestoreMismatch(t, mismatch)
 		})
 	}
 }
@@ -180,43 +152,7 @@ func TestSessionRestorePersistenceFailurePreventsEffects(t *testing.T) {
 func TestSessionRestoreRefusesAlreadyUsedWorkspace(t *testing.T) {
 	for _, usedBy := range []string{"host", "harness", "prompt", "sibling", "start-intent", "persisted-old-session"} {
 		t.Run(usedBy, func(t *testing.T) {
-			s, input := newRestoreRetryTestServer(t)
-			session, _ := s.agentSessions.Get("ws", "session")
-			switch usedBy {
-			case "host":
-				host := s.getOrCreateSessionHost("ws:session", "ws", "session", session, input.runtime, "")
-				if host == nil {
-					t.Fatal("initial host creation failed")
-				}
-				t.Cleanup(host.Stop)
-			case "harness":
-				if err := s.agentSessions.UpdateAcpSessionID("ws", "session", "already-running", "claude-code"); err != nil {
-					t.Fatal(err)
-				}
-			case "prompt":
-				if err := s.agentSessions.UpdateLastPrompt("ws", "session", "user work"); err != nil {
-					t.Fatal(err)
-				}
-			case "sibling":
-				if _, _, err := s.agentSessions.CreateRouted("ws", "sibling", "Sibling", "", "project", "other-chat"); err != nil {
-					t.Fatal(err)
-				}
-			case "start-intent":
-				s.sessionProfileOvr["ws:session"] = profileOverrides{}
-			case "persisted-old-session":
-				// Restart followed by creating a new routing ID must not hide
-				// preexisting workspace work retained under the old tab ID.
-				if err := s.store.InsertTab(persistence.Tab{ID: "old-session", WorkspaceID: "ws", Type: "chat"}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			_, err := s.runSessionRestore(context.Background(), input, func(context.Context) map[string]interface{} {
-				t.Error("restore reached filesystem effects on a used workspace")
-				return nil
-			})
-			if err == nil || s.callbackTokenForWorkspace("ws") != "original" {
-				t.Fatalf("used workspace accepted restore: %v", err)
-			}
+			runSessionRestoreUsedWorkspace(t, usedBy)
 		})
 	}
 }
@@ -232,7 +168,7 @@ func TestSessionRestoreReservationBlocksOrdinaryHostsAndSurvivesHostCleanup(t *t
 			t.Error("sibling start was admitted while restore owned the files")
 		}
 		// The restore owner alone can hydrate a host under its reservation.
-		host := s.getOrCreateSessionHostForRestore("ws:session", "ws", "session", session, input.runtime, "", true)
+		host := s.getOrCreateSessionHostForRestore(context.Background(), "ws:session", "ws", "session", session, input.runtime, sessionHostCreationOptions{restoreOwner: true})
 		if host == nil {
 			t.Error("restore owner could not create its host")
 		}
@@ -492,5 +428,79 @@ func TestRestoreAttemptEndsAtTheSnapshotOperationDeadline(t *testing.T) {
 	case <-fetchCancelled:
 	default:
 		t.Fatal("the restore's fetch did not observe the snapshot operation deadline")
+	}
+}
+
+func runSessionRestoreMismatch(t *testing.T, mismatch string) {
+	t.Helper()
+	s, input := newRestoreRetryTestServer(t)
+	if mismatch == "agent" {
+		if _, err := s.runSessionRestore(context.Background(), input, func(context.Context) map[string]interface{} { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		input.agentType = "codex"
+	} else if mismatch == "chat" {
+		input.chatSessionID = "other"
+	} else if mismatch == "project" {
+		s.workspaces["ws"].ProjectID = "other"
+	} else if mismatch == "stopped" {
+		if _, err := s.agentSessions.Stop("ws", "session"); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		s.agentSessions = agentsessions.NewManager()
+		if _, _, err := s.agentSessions.Create("ws", "session", "Original", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := s.callbackTokenForWorkspace("ws")
+	input.workspaceCallbackToken = "must-not-apply"
+	_, err := s.runSessionRestore(context.Background(), input, func(context.Context) map[string]interface{} {
+		t.Error("conflicting restore reached effects")
+		return nil
+	})
+	if err == nil || s.callbackTokenForWorkspace("ws") != before {
+		t.Fatalf("conflicting restore was accepted: %v", err)
+	}
+}
+
+func runSessionRestoreUsedWorkspace(t *testing.T, usedBy string) {
+	t.Helper()
+	s, input := newRestoreRetryTestServer(t)
+	session, _ := s.agentSessions.Get("ws", "session")
+	switch usedBy {
+	case "host":
+		host := s.getOrCreateSessionHost("ws:session", "ws", "session", session, input.runtime, "")
+		if host == nil {
+			t.Fatal("initial host creation failed")
+		}
+		t.Cleanup(host.Stop)
+	case "harness":
+		if err := s.agentSessions.UpdateAcpSessionID("ws", "session", "already-running", "claude-code"); err != nil {
+			t.Fatal(err)
+		}
+	case "prompt":
+		if err := s.agentSessions.UpdateLastPrompt("ws", "session", "user work"); err != nil {
+			t.Fatal(err)
+		}
+	case "sibling":
+		if _, _, err := s.agentSessions.CreateRouted("ws", "sibling", "Sibling", "", "project", "other-chat"); err != nil {
+			t.Fatal(err)
+		}
+	case "start-intent":
+		s.sessionProfileOvr["ws:session"] = profileOverrides{}
+	case "persisted-old-session":
+		// Restart followed by creating a new routing ID must not hide
+		// preexisting workspace work retained under the old tab ID.
+		if err := s.store.InsertTab(persistence.Tab{ID: "old-session", WorkspaceID: "ws", Type: "chat"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := s.runSessionRestore(context.Background(), input, func(context.Context) map[string]interface{} {
+		t.Error("restore reached filesystem effects on a used workspace")
+		return nil
+	})
+	if err == nil || s.callbackTokenForWorkspace("ws") != "original" {
+		t.Fatalf("used workspace accepted restore: %v", err)
 	}
 }

@@ -154,6 +154,7 @@ func runProviderWireThroughProductionHost(t *testing.T, name string, wire json.R
 		acpConfig:    acp.GatewayConfig{ControlPlaneURL: control.URL, CallbackToken: "test-token", NodeID: "node-1", ProcessLauncher: providerLimitFixtureLauncher{wire}, ContainerWorkDir: bin, Now: func() time.Time { return now }, SettingsResolved: true, TerminalActivityReportAttempts: 1, ActivityReportTimeout: time.Second},
 		sessionHosts: make(map[string]*acp.SessionHost), sessionTaskCtx: map[string]taskCallbackContext{key: {ProjectID: "project-1", TaskID: "task-1", WorkspaceID: "workspace-1", TaskMode: mode}}, sessionMcpServers: make(map[string][]acp.McpServerEntry), sessionProfileOvr: make(map[string]profileOverrides), agentSessions: agentsessions.NewManager(), workspaces: make(map[string]*WorkspaceRuntime)}
 	// A workspace runtime wires the per-session runtime-assets provider, as on a VM.
+	registerHostSessionFixture(t, s, "workspace-1", "agent-1")
 	host := s.getOrCreateSessionHost(key, "workspace-1", "agent-1", agentsessions.Session{ID: "agent-1", WorkspaceID: "workspace-1"}, &WorkspaceRuntime{ID: "workspace-1"}, "")
 	defer host.Stop()
 	agentType := "claude-code"
