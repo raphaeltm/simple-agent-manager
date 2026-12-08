@@ -153,11 +153,15 @@ afterEach(() => {
 });
 
 describe('deployment teardown with real SQL and strict provider boundary', () => {
-  async function gcpDeletion(mode: 'slow' | 'failed' | 'stalled' | 'interrupted') {
+  async function gcpDeletion(
+    mode: 'slow' | 'failed' | 'stalled' | 'interrupted' | 'refused' | 'foreign',
+    providerless = false
+  ) {
     vi.useFakeTimers({ now: Date.parse('2026-12-08T12:00:00Z'), toFake: ['Date'] });
     onTestFinished(() => vi.useRealTimers());
     await seedNode({
       cloudProvider: 'gcp',
+      providerInstanceId: providerless ? null : '123',
       vmLocation: 'us-central1-a',
       providerInstanceType: 'e2-medium',
     });
@@ -173,6 +177,11 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
       const url = String(input);
       if (init?.method === 'DELETE') {
         deletes++;
+        if (mode === 'refused')
+          return Response.json(
+            { error: { code: 403, message: 'GCP submission refused' } },
+            { status: 403 }
+          );
         // The write-ahead ticket must survive a lost response after GCP accepts DELETE.
         if (mode === 'interrupted') {
           const signal = init.signal!;
@@ -217,7 +226,7 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
             node: 'node',
             role: 'deployment',
             env: 'production',
-            installation: env.SAM_INSTALLATION_ID,
+            installation: mode === 'foreign' ? 'foreign-installation' : env.SAM_INSTALLATION_ID,
             incarnation: 'incarnation',
             'sam-managed': 'true',
           },
@@ -233,6 +242,57 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
     });
     return { began, fetch, deletes: () => deletes };
   }
+
+  it.each(['slow', 'interrupted', 'refused', 'foreign'] as const)(
+    'recovers a missing GCP provider ID before a %s deletion attempt',
+    async (mode) => {
+      const gcp = await gcpDeletion(mode, true);
+      sqlite.prepare("UPDATE deployment_environments SET status = 'stopping'").run();
+      sqlite.prepare("UPDATE nodes SET status = 'destroying'").run();
+      expect(row().provider_instance_id).toBeNull();
+      if (mode === 'foreign') {
+        expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 1 });
+        expect(row()).toMatchObject({
+          provider_instance_id: null,
+          runtime_termination_confirmed_at: null,
+        });
+        expect(environment()).toMatchObject({ status: 'error', node_id: 'node' });
+        expect(gcp.deletes()).toBe(0);
+        return;
+      }
+      if (mode === 'slow') {
+        expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 0 });
+      } else {
+        // Reproduce the sweep's conservative pre-I/O backoff for a lost response.
+        sqlite
+          .prepare('UPDATE nodes SET cleanup_backoff_until = ?')
+          .run(new Date(gcp.began + 60 * 60_000).toISOString());
+        const result = await cleanupDeploymentNode(env, 'node', 'user', {
+          ...options,
+          retryAfterMs: 60 * 60_000,
+          requestTimeoutMs: 100,
+        });
+        if (mode === 'interrupted') expect(result).toMatchObject({ pending: true, warnings: [] });
+        else expect(result.warnings.join('; ')).toContain('GCP submission refused');
+      }
+      expect(row().provider_instance_id).toBe('123');
+      expect(row().runtime_termination_confirmed_at).toBeNull();
+      if (mode === 'refused') {
+        expect(environment()).toMatchObject({ status: 'error', node_id: 'node' });
+        expect((await start()).status).toBe(409);
+        expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 0 });
+        expect(gcp.deletes()).toBe(1);
+        return;
+      }
+      expect(environment()).toMatchObject({ status: 'stopping', node_id: 'node' });
+      expect(Date.parse(String(row().cleanup_backoff_until)) - gcp.began).toBeLessThan(60_000);
+      vi.setSystemTime(gcp.began + 5 * 60_000);
+      expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 1, failed: 0 });
+      expect(gcp.deletes()).toBe(1);
+      expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
+      expect(row().runtime_termination_confirmed_at).toEqual(expect.any(String));
+    }
+  );
 
   it('resumes a GCP delete longer than one request budget, then starts the environment again', async () => {
     const gcp = await gcpDeletion('slow');

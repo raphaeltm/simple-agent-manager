@@ -60,6 +60,9 @@ export async function cleanupDeploymentNode(
       backendDnsRecordId: string | null;
     }>();
   if (!claim) return { nodeDeleted: false, warnings: [] };
+  // Recovery may fill a missing ID during this exact strict attempt. Accept that ID only
+  // from its verified writer, while keeping the original user and incarnation fences.
+  let expectedProviderInstanceId = claim.providerInstanceId;
 
   const confirmMaxMs = Number(
     await resolveAdminSetting(env, 'operations.nodeProviderDeletionConfirmMaxMs')
@@ -80,7 +83,7 @@ export async function cleanupDeploymentNode(
         new Date().toISOString(),
         nodeId,
         userId,
-        claim.providerInstanceId,
+        expectedProviderInstanceId,
         claim.runtimeIncarnationId
       )
       .run();
@@ -103,6 +106,9 @@ export async function cleanupDeploymentNode(
         ? claim
         : await deleteNodeResourcesStrict(nodeId, userId, env, {
             expectedRuntime: { userId, runtime: 'vm', ...claim },
+            onProviderInstanceIdRecovered: (providerInstanceId) => {
+              expectedProviderInstanceId = providerInstanceId;
+            },
             cleanupDns: false,
             providerRequestContext: { signal },
             requestDeadlineMs: deadline,
@@ -147,7 +153,7 @@ export async function cleanupDeploymentNode(
       const receipt = pendingProviderDeletionFor(current);
       if (
         current.status === 'destroying' &&
-        current.providerInstanceId === claim.providerInstanceId &&
+        current.providerInstanceId === expectedProviderInstanceId &&
         current.runtimeIncarnationId === claim.runtimeIncarnationId &&
         receipt &&
         Date.now() - Date.parse(receipt.requestedAt) < confirmMaxMs
@@ -176,7 +182,7 @@ export async function cleanupDeploymentNode(
         cause.slice(0, CLEANUP_BLOCKED_REASON_MAX_LENGTH),
         nodeId,
         userId,
-        claim.providerInstanceId,
+        expectedProviderInstanceId,
         claim.runtimeIncarnationId
       )
       .run();
@@ -203,7 +209,7 @@ export async function cleanupDeploymentNode(
         nodeId,
         nodeId,
         userId,
-        claim.providerInstanceId,
+        expectedProviderInstanceId,
         claim.runtimeIncarnationId
       )
       .run();

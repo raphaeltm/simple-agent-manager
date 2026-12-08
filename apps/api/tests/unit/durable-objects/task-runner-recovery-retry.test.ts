@@ -569,9 +569,13 @@ describe('TaskRunner snapshot restore retry deadline', () => {
     expect(terminalNotice).not.toHaveBeenCalled();
   });
 
-  it.each(['stopped', 'deleted'])(
-    'allocates a fresh workspace after a failed wake leaves a %s replacement',
-    async (replacementStatus) => {
+  it.each([
+    ['stopped', false],
+    ['deleted', false],
+    ['stopped', true],
+  ] as const)(
+    'allocates only for the current attempt after a %s replacement (late runner: %s)',
+    async (replacementStatus, lateRunner) => {
       storedState.config.recoveryAttemptId = 'attempt-1';
       sqlite.exec(`CREATE UNIQUE INDEX wake_workspace_chat_unique ON workspaces(chat_session_id)
         WHERE chat_session_id IS NOT NULL;
@@ -646,6 +650,40 @@ describe('TaskRunner snapshot restore retry deadline', () => {
         chat.workspaceId = workspaceId;
         return true;
       };
+      if (lateRunner) {
+        // Suspend at the actual INSERT after the runner's authority read. A newer
+        // claim keeps the same task queued but revokes this allocation's nonce.
+        const prepare = env.DATABASE.prepare.bind(env.DATABASE);
+        let raced = false;
+        vi.spyOn(env.DATABASE, 'prepare').mockImplementation((query) => {
+          const statement = prepare(query);
+          if (!/INSERT INTO workspaces/.test(query)) return statement;
+          const bind = statement.bind.bind(statement);
+          statement.bind = (...values: unknown[]) => {
+            const bound = bind(...values);
+            const run = bound.run.bind(bound);
+            bound.run = async () => {
+              raced = true;
+              sqlite.exec("UPDATE session_snapshots SET recovery_attempt_id = 'attempt-3'");
+              return run();
+            };
+            return bound;
+          };
+          return statement;
+        });
+        await runAlarm();
+        expect(raced).toBe(true);
+        expect(
+          sqlite.prepare("SELECT id FROM workspaces WHERE chat_session_id = 'chat'").all()
+        ).toEqual([]);
+        expect(
+          sqlite.prepare('SELECT recovery_attempts FROM session_snapshots').pluck().get()
+        ).toBe(1);
+        expect(
+          sqlite.prepare('SELECT recovery_attempt_id FROM session_snapshots').pluck().get()
+        ).toBe('attempt-3');
+        return;
+      }
       await runAlarm();
       expect(storedState.wakeFailureMessage).toBeUndefined();
       expect(storedState.currentStep).toBe('workspace_dispatch');
@@ -919,7 +957,12 @@ describe('TaskRunner snapshot restore retry deadline', () => {
           (error) => error
         );
         expect(error).toBeInstanceOf(Error);
-        expect(isTransientError(new Error(error.message))).toBe(false);
+        if (fixture === 'cancelled' || fixture === 'wrong-project') {
+          expect(error).toBeInstanceOf(SessionRecoveryAuthorityRevokedError);
+          expect(isTransientError(error)).toBe(false);
+        } else {
+          expect(isTransientError(new Error(error.message))).toBe(false);
+        }
         expect(sqlite.prepare('SELECT status FROM chat_sessions').pluck().get()).toBe('failed');
       }
     }

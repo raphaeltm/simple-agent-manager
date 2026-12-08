@@ -50,6 +50,7 @@ describe('inbox replies reach the current turn', () => {
         ...versionedPromptCapabilities('inbox-runtime'),
         steering: {
           supported: true,
+          interruptionSafe: true,
           version: 1,
           lookup: true,
           states: ['injected', 'not_consumed'],
@@ -279,7 +280,13 @@ describe('failed reply delivery', () => {
     const s = await seed();
     const caps = {
       ...versionedPromptCapabilities('failure-runtime'),
-      steering: { supported: true, version: 1, lookup: true, states: ['not_consumed', 'injected'] },
+      steering: {
+        supported: true,
+        interruptionSafe: true,
+        version: 1,
+        lookup: true,
+        states: ['not_consumed', 'injected'],
+      },
     };
     fetchMock.mockReset();
     fetchMock.mockImplementation(async (input, init) => {

@@ -94,5 +94,27 @@ across1218files. Seven failures were DNS tests mocking every admin setting to
 undefined; delegate the two new deletion settings to the real resolver. The
 finalizer scanner misclassified an unqualified status predicate; qualify it
 without changing the query. A5s recovery test timeout passes without raising
-its limit. All three failing suites55/55pass, JSONsuccess=true. Finalrootrerun
-in progress; no known remaining implementation failure.
+its limit. All three failing suites55/55pass, JSONsuccess=true. Final root rerun passed41/41tasks, API18927passed/8skipped.
+
+
+## Final prerequisite integration (2026-12-08)
+
+- Integrated #3037 merge67bfa7a; pending stop handling now lives in its extracted
+  `apps/api/src/routes/deployment-environment-stop.ts`. Its pause/volume tests stay intact.
+- Integrated #3038 merge88062cde5; retained all GCP ownership and missing-ID recovery.
+  Review found the deployment continuation still compared a recovered ID to its original
+  null claim. The strict recovery writer now synchronously passes only its verified,
+  persisted provider ID to this caller. Pending, timeout and failure fences use that ID;
+  the original user and incarnation fences remain unchanged. Other strict callers omit
+  the optional callback and keep existing behavior.
+- Three real-GCP/SQLite regressions failed before the fix: a pending sweep retained its
+  one-hour backoff, an accepted response timeout returned failure, and a genuine refusal
+  did not reach the environment error write. Four cases now cover those paths plus a
+  foreign installation that is never adopted or deleted. Combined six suites173/173PASS,
+  JSONsuccess=true; API typecheck and targeted lint pass. Cloudflare/security and test
+  reviewers re-reviewed this composition and PASS.
+- Rebuilt workspace packages after the merge (root build19/19PASS); stale local dist
+  initially omitted #3038's schema columns/provider methods. No schema/test guard relaxed.
+- Staging fixture remains uncreated. Released own turn (workflow48088095985SUCCESS) for
+  the queued Mermaid task while validating the integration; re-reservation48089101214
+  requested. Real GCP release/apply/stop/absence/cleanup and production observation remain.
