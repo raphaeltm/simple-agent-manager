@@ -310,6 +310,12 @@ func runRuntimeAssetsInterruption(t *testing.T, mode string) {
 		s.config.ControlPlaneURL = ":invalid-private-url"
 	}
 	_, err := s.fetchProjectRuntimeAssetsForWorkspace(t.Context(), "ws-assets", "private-token-secret", "")
+	assertRuntimeAssetsInterruption(t, mode, calls, err)
+}
+
+func assertRuntimeAssetsInterruption(t *testing.T, mode string, calls int, err error) {
+	t.Helper()
+
 	if mode == "body" || mode == "transport" {
 		if err != nil || calls != 2 {
 			t.Fatalf("recovery calls=%d err=%v", calls, err)
