@@ -303,7 +303,7 @@ async function withReplyState<T extends { ref: string }>(
   return {
     ...result,
     withAgent: state.withAgent,
-    ...(state.withAgent
+    ...(state.hasPendingReplies
       ? {
           message:
             'Other replies are still outstanding. Read inbox_read get for this ref, follow conversation cursors, and explicitly handle its pendingReplyIds. Reading does not acknowledge them.',

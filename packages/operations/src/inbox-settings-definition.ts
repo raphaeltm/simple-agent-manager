@@ -3,7 +3,16 @@
  * the admin settings registry and the resolver in `inbox-settings.ts` can both depend on it.
  * Runtime settings rather than Worker vars (policy 9017df94, `.claude/rules/07`).
  */
+export const DEFAULT_INBOX_REPLY_DELIVERY_WAIT_MINUTES = 2;
+
 export const INBOX_SETTINGS = [
+  {
+    name: 'inbox.replyDeliveryWaitMinutes',
+    defaultValue: DEFAULT_INBOX_REPLY_DELIVERY_WAIT_MINUTES,
+    description:
+      'Minutes a pending reply may stay out of the inbox before it returns as not yet delivered. Confirmed delivery remains with the agent until handled.',
+    range: { min: 0, max: 30 },
+  },
   {
     name: 'inbox.listPageSize',
     defaultValue: 25,
