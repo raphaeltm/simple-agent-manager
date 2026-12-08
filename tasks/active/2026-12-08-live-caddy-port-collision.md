@@ -19,11 +19,12 @@ exercise a local test fixture; verify with controlled allocation and real socket
 
 ## Checklist
 
-- [ ] Reproduce reissued HTTP/HTTPS ports through real caddyBoxEnv entry.
-- [ ] Keep all temporary listeners open until every box port is allocated.
-- [ ] Cover uniqueness, listen-address formatting, release, and allocation failure cleanup.
-- [ ] Record before/after repetition and real socket/live evidence.
-- [ ] Run local checks, specialist/completion review, ready CI and CodeRabbit.
+- [x] Reproduce reissued HTTP/HTTPS ports through real caddyBoxEnv entry.
+- [x] Keep all temporary listeners open until every box port is allocated.
+- [x] Cover uniqueness, listen-address formatting, release, and allocation failure cleanup.
+- [x] Record before/after repetition and real socket/live evidence.
+- [x] Run local checks and specialist/completion review.
+- [ ] Ready CI and CodeRabbit request/reconciliation.
 - [ ] Merge and monitor main/deployment separately from #3068.
 
 ## Acceptance
@@ -31,3 +32,23 @@ exercise a local test fixture; verify with controlled allocation and real socket
 Every caddyBoxEnv port is distinct even when the allocator immediately reuses
 released ports. Every reservation is released on success and failure. Regression
 fails before and passes after without changed timeouts or skipped coverage.
+
+## Evidence
+
+- Controlled lowest-free allocator, before: **10/10 isolated runs failed**,
+  uniqueness 1 versus 12. Initial spy setup failure was corrected before counting.
+- After: **50/50 isolated runs, 150/150 tests passed**, including forced reuse,
+  allocation-error cleanup, real socket rebinding and listen-address formatting.
+- Real Caddy mail-collector file: **10/10 tests passed**, 92.18 seconds (first image
+  build/pull included). No tests skipped.
+- Local test-engineer independently passed 3/3 tests, no blockers. Completion
+  validator passed implementation/coverage checks A-F, pending release evidence.
+- PR: https://github.com/raphaeltm/simple-agent-manager/pull/3071 (draft).
+- Real Caddy forced HTTP/HTTPS alias: **1/1 reproduced** identical HTTP-only/no-CA
+  failure after existing 120-second wait (121,159 ms). No timeout changed.
+- Root lint 23/23, typecheck 38/38 and build 19/19 tasks passed; direct ESLint
+  and live TypeScript checks passed.
+- First broad run omitted documented metadata-proxy npm install (gaxios missing),
+  and two unrelated GCP shell tests exceeded 5 seconds during concurrent image
+  build/50-loop load. Installed documented prerequisite; standalone full suite **74/74 files, 1,348 tests passed, 6 existing skips**, 67.53s.
+  No skips or timeout changes introduced.
