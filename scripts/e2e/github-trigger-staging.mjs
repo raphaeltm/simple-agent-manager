@@ -69,9 +69,9 @@ function createAppRequest() {
   ).toString('base64url');
   const unsigned = `${header}.${claims}`;
   const jwt = `${unsigned}.${sign('RSA-SHA256', Buffer.from(unsigned), pem).toString('base64url')}`;
-  return async (path, method = 'GET', body) => {
+  return async (path, method, body) => {
     const response = await fetch(`https://api.github.com${path}`, {
-      method,
+      method: method ?? 'GET',
       ...(body ? { body: JSON.stringify(body) } : {}),
       headers: {
         ...(body ? { 'Content-Type': 'application/json' } : {}),

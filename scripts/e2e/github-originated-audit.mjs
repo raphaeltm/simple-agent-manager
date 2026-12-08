@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 
-export async function runGitHubOriginatedAudit({ fixture, environment, appRequest, timeoutMs }) {
+function validateFixture(fixture, environment) {
   assert(environment === 'staging', 'GitHub-originated audit is staging-only');
   assert(fixture.mode === 'github-originated', 'Invalid GitHub-originated mode');
   assert(
@@ -37,7 +37,10 @@ export async function runGitHubOriginatedAudit({ fixture, environment, appReques
       'Invalid fixture start'
     );
   }
-  const startedAt = inspect ? fixture.startedAt : new Date().toISOString();
+  return { inspect, startedAt: inspect ? fixture.startedAt : new Date().toISOString() };
+}
+
+async function issueClient({ fixture, inspect, appRequest, timeoutMs }) {
   const app = await appRequest('/app');
   assert(
     /^[a-z0-9-]+$/.test(app.slug) && app.events?.includes('issues'),
@@ -68,9 +71,9 @@ export async function runGitHubOriginatedAudit({ fixture, environment, appReques
       ),
     'Installation token scope mismatch'
   );
-  const request = async (path, method = 'GET', body) => {
+  const request = async (path, method, body) => {
     const response = await fetch(`https://api.github.com${path}`, {
-      method,
+      method: method ?? 'GET',
       headers: {
         Accept: 'application/vnd.github+json',
         Authorization: `Bearer ${credentials.token}`,
@@ -101,8 +104,11 @@ export async function runGitHubOriginatedAudit({ fixture, environment, appReques
       repository.archived === false,
     'Repository identity/issues mismatch'
   );
-  const body = `Bounded staging webhook intake verification: ${fixture.marker}`;
-  const owned = (issue) =>
+  return { request, prefix, app };
+}
+
+function ownedIssue(fixture, app, body) {
+  return (issue) =>
     Number.isSafeInteger(issue?.number) &&
     issue.number > 0 &&
     issue.title === fixture.marker &&
@@ -111,6 +117,9 @@ export async function runGitHubOriginatedAudit({ fixture, environment, appReques
     issue.user?.login === `${app.slug}[bot]` &&
     issue.user?.type === 'Bot' &&
     issue.html_url === `https://github.com/${fixture.repository}/issues/${issue.number}`;
+}
+
+async function createOrInspectIssue({ fixture, inspect, request, prefix, owned, startedAt, body }) {
   let issue;
   if (inspect) {
     issue = await request(`${prefix}/issues/${fixture.issueNumber}`);
@@ -143,6 +152,10 @@ export async function runGitHubOriginatedAudit({ fixture, environment, appReques
       [issue] = matches;
     }
   }
+  return issue;
+}
+
+async function closeFixtureIssue({ fixture, inspect, request, prefix, owned, issue, startedAt }) {
   const evidence = {
     githubOriginatedFixture: true,
     marker: fixture.marker,
@@ -165,6 +178,9 @@ export async function runGitHubOriginatedAudit({ fixture, environment, appReques
     }
   }
   console.log(JSON.stringify(evidence));
+}
+
+async function observeDelivery({ fixture, appRequest, issue, startedAt }) {
   // This is a bounded observation, not a delivery retry. GitHub may still be
   // delivering; absence here leaves acceptance pending. Never emit raw delivery
   // request headers, response bodies, or signing material.
@@ -180,30 +196,32 @@ export async function runGitHubOriginatedAudit({ fixture, environment, appReques
     )
     .slice(0, 2);
   let matched = 0;
-  for (const delivery of recent) {
-    assert(Number.isSafeInteger(delivery.id) && delivery.id > 0, 'Invalid GitHub delivery ID');
-    const detail = await appRequest(`/app/hook/deliveries/${delivery.id}`);
-    const payload = detail.request?.payload;
-    if (
-      payload?.repository?.id === fixture.repositoryId &&
-      payload.repository.full_name === fixture.repository &&
-      payload.issue?.number === issue.number &&
-      payload.issue.title === fixture.marker &&
-      typeof detail.guid === 'string'
-    ) {
-      matched++;
-      console.log(
-        JSON.stringify({
-          githubOriginatedDelivery: true,
-          deliveryId: detail.guid,
-          event: detail.event,
-          action: payload.action,
-          issueNumber: issue.number,
-          status: detail.status_code,
-        })
-      );
-    }
-  }
+  await Promise.all(
+    recent.map(async (delivery) => {
+      assert(Number.isSafeInteger(delivery.id) && delivery.id > 0, 'Invalid GitHub delivery ID');
+      const detail = await appRequest(`/app/hook/deliveries/${delivery.id}`);
+      const payload = detail.request?.payload;
+      if (
+        payload?.repository?.id === fixture.repositoryId &&
+        payload.repository.full_name === fixture.repository &&
+        payload.issue?.number === issue.number &&
+        payload.issue.title === fixture.marker &&
+        typeof detail.guid === 'string'
+      ) {
+        matched++;
+        console.log(
+          JSON.stringify({
+            githubOriginatedDelivery: true,
+            deliveryId: detail.guid,
+            event: detail.event,
+            action: payload.action,
+            issueNumber: issue.number,
+            status: detail.status_code,
+          })
+        );
+      }
+    })
+  );
   if (!matched)
     console.log(
       JSON.stringify({
@@ -212,4 +230,22 @@ export async function runGitHubOriginatedAudit({ fixture, environment, appReques
         issueNumber: issue.number,
       })
     );
+}
+
+export async function runGitHubOriginatedAudit({ fixture, environment, appRequest, timeoutMs }) {
+  const { inspect, startedAt } = validateFixture(fixture, environment);
+  const { request, prefix, app } = await issueClient({ fixture, inspect, appRequest, timeoutMs });
+  const body = `Bounded staging webhook intake verification: ${fixture.marker}`;
+  const owned = ownedIssue(fixture, app, body);
+  const issue = await createOrInspectIssue({
+    fixture,
+    inspect,
+    request,
+    prefix,
+    owned,
+    startedAt,
+    body,
+  });
+  await closeFixtureIssue({ fixture, inspect, request, prefix, owned, issue, startedAt });
+  await observeDelivery({ fixture, appRequest, issue, startedAt });
 }
