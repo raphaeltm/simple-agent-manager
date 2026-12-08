@@ -523,8 +523,8 @@ func TestHeartbeatWorkspaceMetricDefaultsAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if cfg.HeartbeatDockerStatsTimeout != 2*time.Second {
-		t.Fatalf("HeartbeatDockerStatsTimeout = %v, want 2s", cfg.HeartbeatDockerStatsTimeout)
+	if cfg.HeartbeatDockerStatsTimeout != 5*time.Second {
+		t.Fatalf("HeartbeatDockerStatsTimeout = %v, want 5s", cfg.HeartbeatDockerStatsTimeout)
 	}
 	if cfg.HeartbeatWorkspaceMetricsMaxContainers != 8 {
 		t.Fatalf("HeartbeatWorkspaceMetricsMaxContainers = %d, want 8", cfg.HeartbeatWorkspaceMetricsMaxContainers)

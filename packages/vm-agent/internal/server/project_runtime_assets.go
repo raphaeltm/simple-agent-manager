@@ -2,10 +2,7 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"strings"
 
@@ -66,29 +63,9 @@ func (s *Server) fetchProjectRuntimeAssetsForWorkspace(
 	if sessionID := strings.TrimSpace(agentSessionID); sessionID != "" {
 		endpointURL += "?agentSessionId=" + url.QueryEscape(sessionID)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpointURL, nil)
+	payload, err := s.fetchRuntimeAssetsResponse(ctx, endpointURL, effectiveToken)
 	if err != nil {
-		return projectRuntimeAssets{}, fmt.Errorf("failed to build runtime-assets request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+effectiveToken)
-
-	res, err := s.controlPlaneHTTPClient(0).Do(req)
-	if err != nil {
-		return projectRuntimeAssets{}, fmt.Errorf("runtime-assets request failed: %w", err)
-	}
-	defer res.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(res.Body, 512*1024))
-	if err != nil {
-		return projectRuntimeAssets{}, fmt.Errorf("runtime-assets: read response body: %w", err)
-	}
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return projectRuntimeAssets{}, fmt.Errorf("runtime-assets endpoint returned HTTP %d (response body %d bytes)", res.StatusCode, len(body))
-	}
-
-	var payload projectRuntimeAssetsPayload
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return projectRuntimeAssets{}, fmt.Errorf("failed to decode runtime-assets response: %w", err)
+		return projectRuntimeAssets{}, err
 	}
 
 	envVars := make([]bootstrap.ProjectRuntimeEnvVar, 0, len(payload.EnvVars))
