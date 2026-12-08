@@ -48,8 +48,8 @@ workspace-deletion authority that #2579 added to normal Instant archive cleanup.
 - [x] Run local quality checks and specialist reviews, request CodeRabbit with ready PR.
 - [x] Actual staging invalid-credential Instant failure, preservation, wake, single delivery and strict cleanup (2026-12-01 evidence below).
 - [x] Required staging Health Check green (canonical48099844412 on84651318d; prior sharedgate fixed#3014).
-- [ ] Archive this file in PR; merge only after gates; monitor production deploy.
-- [ ] Read-only production version check and D1 list of running Instant workspaces with terminal chats.
+- [x] Archive after all release gates: implementation PR #3039 merged; actual production deployment verified below.
+- [x] Read-only production version check and D1 list of running Instant workspaces with terminal chats (2026-12-08 evidence below).
 
 ## Preflight
 
@@ -539,7 +539,7 @@ No new namespace or trust boundary is needed; the image already runs as `USER no
 - [x] Verify the corrected build's actual startup preservation, held wake/delivery and WIP/HOME.
 - [x] Verify the affected shared VM path on one bounded fresh VM after Instant cleanup, as
       required by the current continuation authorization; the earlier preflight note is historical.
-- [ ] Obtain green staging or an actual human waiver covering this PR, then finish release gates.
+- [x] Obtain green staging and finish release gates (supersedes historical pending state: final staging48106237885 and production48124367128 passed).
 
 The original PR was returned to draft after the live failure. Both fixture projects and compute
 have been cleaned; hosted repository deletion is an API best-effort outcome and is not independently
@@ -846,3 +846,51 @@ VMhelper absence, while separate VM control retains helper assertion. All18 inte
 tests, lint/format and independent test/SQL review PASS. Production source unchanged
 from1686, so ongoing48106237885 deployment remains source-equivalent for this test-only
 repair; no costly runtime fixtures repeated. Full newheadCI remains required.
+
+## Completion and production verification — 2026-12-08
+
+Implementation [PR #3039](https://github.com/raphaeltm/simple-agent-manager/pull/3039)
+merged at17:04:39UTC as `dd7755bf7c63cda604d7fdae334516458cdec364`. Full final
+PR CI48109165418 passed; final canonical staging2 workflow48106237885 and the authenticated
+browser smoke passed, and lease release48112896677 succeeded. All binding
+review findings were resolved; CodeRabbit's best-effort request failed/skipped as
+recorded in the PR and did not produce a pending review gate.
+
+Actual [production deployment48124367128](https://github.com/raphaeltm/simple-agent-manager/actions/runs/48124367128)
+passed, including Cloudflare deployment and **Record successful production deployment**.
+The deployed commit `c3f9de843eb76b1672871880eabea753f1f4eae5` is a verified
+descendant of the implementation merge. Its full main CI48119837488 passed. Earlier
+production workflows with skipped deploy jobs were not treated as releases.
+
+At18:22UTC, Cloudflare reported API Worker deployment
+`267d61ba-4ae2-4630-9ee4-511b60fedf0e`, version
+`3d97484e-3ac6-4191-8a0c-5a1300862949` at100%, annotated with that commit.
+Production `/health` returned healthy at18:22:20UTC. Migration
+`0271_session_snapshot_startup_failure_intent.sql` was applied at18:02:01UTC.
+
+At18:22:12UTC the production D1 read below returned **zero rows**, with
+`rows_written=0`. Observed summary statuses were active, failed, sleeping and stopped;
+the query includes the observed terminal statuses and additional explicit terminal
+labels. `session_summaries` is an eventually consistent index of canonical
+ProjectData chats, so this is a point-in-time index observation, not a lifecycle
+reproduction or a guarantee about future failures. No production lifecycle test,
+provisioning, restart, or credential mutation was performed.
+
+```sql
+SELECT w.id AS workspace_id, w.status AS workspace_status,
+       n.runtime, n.status AS node_status,
+       s.id AS chat_session_id, s.status AS chat_status,
+       s.ended_at, s.agent_completed_at
+FROM workspaces w
+JOIN nodes n ON n.id = w.node_id
+JOIN session_summaries s
+  ON s.id = w.chat_session_id AND s.project_id = w.project_id
+WHERE n.runtime = 'cf-container' AND w.status = 'running'
+  AND s.status IN ('stopped', 'failed', 'error', 'completed', 'archived');
+```
+
+Independent final task-completion validation: **PASS** for research/checklist/diff,
+acceptance/test coverage, resource discrimination and vertical slices; UI mapping
+not applicable. The historical green-staging checkbox was closed against actual
+passing evidence. No missing implementation or test work remained. This archival
+change records completed work and changes no application behavior.
