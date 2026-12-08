@@ -337,8 +337,7 @@ describe('deployment workflow safety wiring', () => {
     expect(deployIf).toContain("needs.validate-automatic-dispatch.outputs.deploy_sha != ''");
 
     const autoJob = parsedWorkflow('deploy.yml').jobs?.['validate-automatic-dispatch'] as
-      | { permissions?: unknown }
-      | undefined;
+      { permissions?: unknown } | undefined;
     expect(autoJob?.permissions).toEqual({
       contents: 'read',
       actions: 'read',
@@ -520,21 +519,20 @@ describe('deployment workflow safety wiring', () => {
     expect(combined).not.toContain('abcdefghijklmnopqrstuvwxyz');
   });
 
-  it('release.yml creates CalVer tags from the latest successful production deploy (canonical only)', () => {
+  it('release.yml creates CalVer tags from the newest green main commit (canonical only)', () => {
     const release = workflow('release.yml');
 
     expect(release).toContain("cron: '0 6 * * *'");
     expect(release).toContain('workflow_dispatch');
     expect(release).toContain("github.repository == 'raphaeltm/simple-agent-manager'");
-    expect(release).toContain('deployments: read');
+    // The release commit comes from main's own successful CI runs, never from a production
+    // deploy (release-commit-selection.test.ts runs the selection step).
+    expect(release).toContain('actions: read');
+    expect(release).not.toContain('deployments');
     expect(release).toContain(
-      'gh api --paginate "repos/${GH_REPOSITORY}/deployments?environment=production&per_page=100"'
+      'actions/workflows/ci.yml/runs?branch=main&event=push&status=success'
     );
-    expect(release).toContain(
-      '(.payload | type) == "object" and .payload.workflow == "deploy.yml" and .payload.dry_run == false'
-    );
-    expect(release).toContain('statuses?per_page=1');
-    expect(release).toContain('No successful non-dry-run production deployment marker found');
+    expect(release).toContain('No main commit with a successful CI run found');
     expect(release).toContain('gh release view "$TAG_NAME"');
     expect(release).toContain('git tag -a');
     expect(release).toContain('gh release create');
@@ -653,7 +651,7 @@ describe('deployment workflow safety wiring', () => {
       GITHUB_OUTPUT: join(root, 'github-output'),
       TAG_NAME: 'v2026.09.21',
       TAG_EXISTS: 'false',
-      DEPLOY_SHA: deploySha,
+      RELEASE_SHA: deploySha,
       GH_TOKEN: 'fixture-token',
       GH_REPOSITORY: 'raphaeltm/simple-agent-manager',
       GH_SERVER_URL: 'https://github.com',

@@ -409,7 +409,7 @@ compute credential configured by an administrator.
 | `CF_AIG_TOKEN`                             | Optional narrower Cloudflare AI Gateway Unified Billing token                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `DEVCONTAINER_CACHE_CLOUDFLARE_API_TOKEN`  | Optional narrower Cloudflare token for managed devcontainer registry credentials                                                                                                                                                                                                                                                                                                                                                                                         |
 | `DEVCONTAINER_CACHE_CLOUDFLARE_ACCOUNT_ID` | Optional Cloudflare account override for managed devcontainer registry credentials                                                                                                                                                                                                                                                                                                                                                                                       |
-| `DEPLOY_CHECK_HEADER_VALUE`                | Optional. Lets non-production deploys' health check and staging smoke tests through Cloudflare bot protection. Use a separate random value per environment, and add the matching skip rule: see [Deploy checks behind Cloudflare bot protection](#deploy-checks-behind-cloudflare-bot-protection)                                                                                                                                                                                   |
+| `DEPLOY_CHECK_HEADER_VALUE`                | Optional. Lets non-production deploys' health check and staging smoke tests through Cloudflare bot protection. Use a separate random value per environment, and add the matching skip rule: see [Deploy checks behind Cloudflare bot protection](#deploy-checks-behind-cloudflare-bot-protection)                                                                                                                                                                        |
 
 :::note
 GitHub App secrets use `GH_*` prefix because GitHub Actions secret names cannot start with `GITHUB_*`. When present, the deployment workflow maps those `GH_*` secrets to `GITHUB_*` Worker secrets and SAM uses them as environment fallbacks. Values saved in `/setup`, **Admin → Integrations**, or [**Admin → Settings**](/docs/guides/admin-settings/) take precedence.
@@ -562,6 +562,11 @@ Before you update, read the **For self-hosters & admins** notes in [Recent Produ
 
 The **Update Self-Hosted Instance** workflow (`update-self-hosted.yml`) automates the entire update process. It fetches the upstream release, fast-forwards your fork's `main` branch, and triggers a production deploy automatically.
 
+An upstream release is the newest commit on SAM's `main` branch whose full test run succeeded, tagged
+once a day as `vYYYY.MM.DD` (`.github/workflows/release.yml`, "Find the release commit"). Releases
+only move forward: each one contains the one before it. A release does not mean the commit has
+already been deployed to any installation.
+
 1. Open **Actions → Update Self-Hosted Instance → Run workflow** in your fork.
 2. Leave `release` as `latest` to use the most recent upstream release, or enter a specific CalVer tag (e.g. `v2026.09.20`).
 3. The workflow fast-forwards `main` to the release commit and triggers Deploy Production.
@@ -630,9 +635,10 @@ To let only these checks through:
    skip managed rules or rate limiting: the header is only meant to get past bot detection. If one
    GitHub Environment deploys several installations (each with its own `BASE_DOMAIN`), add the same
    rule, with that environment's value, to every one of their zones.
+
 4. Under **Security → Bots**, turn off the simple **Bot Fight Mode** toggle if it is on. No rule
    can skip it; Super Bot Fight Mode is fine. If **I'm Under Attack** mode is on, also add a
-   Configuration Rule with the same expression that sets Security Level to *Essentially Off*.
+   Configuration Rule with the same expression that sets Security Level to _Essentially Off_.
 
 Without the secret, the workflows send no header and behave exactly as before. If a value leaks,
 replace it in both the GitHub Environment secret and the matching Cloudflare rule.
