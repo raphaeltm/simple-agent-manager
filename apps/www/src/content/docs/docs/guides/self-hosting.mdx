@@ -22,11 +22,11 @@ deployed that way, it keeps working as described here until you
 
 ## Prerequisites
 
-| Requirement              | Purpose                   | Tier                 |
-| ------------------------ | ------------------------- | -------------------- |
-| **Cloudflare account**   | API hosting, DNS, storage | Workers Paid ($5/mo) |
+| Requirement              | Purpose                                                 | Tier                 |
+| ------------------------ | ------------------------------------------------------- | -------------------- |
+| **Cloudflare account**   | API hosting, DNS, storage                               | Workers Paid ($5/mo) |
 | **GitHub account**       | Sign-in, repositories; CI/CD for fork-deployed installs | Free tier            |
-| **Domain on Cloudflare** | Workspace URLs            | Any registrar        |
+| **Domain on Cloudflare** | Workspace URLs                                          | Any registrar        |
 
 **Workers Paid** is required because SAM uses Durable Objects for real-time chat, task execution, and node lifecycle, and Cloudflare Containers for the default instant-session runtime. Go to **Workers & Pages** in the Cloudflare dashboard to upgrade. You also need **R2** enabled for Pulumi state and **Analytics Engine** enabled (free): **Workers & Pages** → **Analytics Engine** → **Enable**.
 
@@ -455,7 +455,7 @@ The workflow:
 4. Builds the VM Agent reproducibly and publishes both architectures under immutable keys containing the deployment commit SHA
 5. On a fresh installation only, bootstraps the API Worker and its Tail Worker binding
 6. Deploys the Web UI, applies API Worker secrets in one bulk revision, and publishes the final API Worker code
-7. Runs health checks
+7. Checks the result: reads the deployed commit from Cloudflare's account API and tries `/health` (see [Final check](#final-check))
 
 On an established installation, the workflow skips the bootstrap Worker revisions. It publishes the immutable VM Agent artifacts before the API Worker can require them, applies secrets in one bulk revision, and then publishes code once. Re-running the same commit reuses an existing artifact only when its digest matches and fails before Worker publication if the bytes differ.
 
@@ -672,6 +672,34 @@ Optional GitHub Environment variables `CONTAINER_ROLLOUT_TIMEOUT_MS` (default
 `1200000`, 20 minutes) and `CONTAINER_ROLLOUT_POLL_INTERVAL_MS` (default `10000`)
 accept positive integer milliseconds. These are deployment runner settings, not
 Worker runtime settings. Timeout errors include the rollout ID and last status.
+
+### Final check
+
+The last step of a production deploy, **Verify deployed commit** (`scripts/deploy/verify-deployment.ts`), has two parts:
+
+1. **Deployed commit.** It asks Cloudflare's account API for the API Worker's newest deployment
+   and requires exactly one version at 100% whose message is `commit:<sha>`, the message the
+   deploy passes to `wrangler deploy`. A different commit, split traffic, a permission error or an
+   unreadable answer fails the deploy. Network errors, `429` and `5xx` answers are retried until
+   the deadline. This call does not go through your domain, so security rules on your zone that
+   block GitHub's runners do not affect it.
+2. **Public health, best effort.** It requests `https://api.<your domain>/health` a few times and
+   prints each HTTP status. A `healthy` answer passes. A `degraded` answer fails the deploy, and so
+   do answers that are all server errors (`5xx`). If the runner never gets a health answer (for
+   example a `403` block or challenge from Cloudflare, or a timeout), the step prints a notice and
+   passes: the deployed commit was already confirmed.
+
+A secret changed between the code upload and this step also creates a new, unlabelled Worker
+deployment, and the check then fails; re-run the deploy.
+
+Optional GitHub Environment variables, all positive integers: `DEPLOY_VERIFY_TIMEOUT_MS` (default
+`120000`, at most `600000`), `DEPLOY_VERIFY_POLL_INTERVAL_MS` (default `5000`, at most `60000`,
+also the pause between health attempts), `DEPLOY_HEALTH_ATTEMPTS` (default `3`, at most `10`) and
+`DEPLOY_HEALTH_REQUEST_TIMEOUT_MS` (default `15000`, at most `100000`, per request). A value
+outside its range fails the step. With the defaults the step takes at most about 3.5 minutes.
+
+Deploys to any other environment, such as staging, run the same step and then a stricter **Health
+Check** that polls `/health` up to 30 times and fails unless one answer is `healthy`.
 
 ### Container image reuse
 

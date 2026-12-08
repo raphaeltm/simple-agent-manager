@@ -408,7 +408,7 @@ graph TD
     P4["Phase 4: VM Agent"] --> P5
     P4 -.- P4D["Build Go (multi-arch) → Upload to R2"]
     P5["Phase 5: Validation"]
-    P5 -.- P5D["Health check polling"]
+    P5 -.- P5D["Deployed commit via Cloudflare API, then best-effort /health. Staging also polls /health"]
 ```
 
 CI runs lint, typecheck, tests, and build on pull requests and on canonical-repository `main` pushes. In the canonical repository, Deploy Production runs after successful `main` CI. After entering the serialized deployment queue it reads the current `main` tip and deploys that tip only when the tip has its own successful `main` push CI run and is not already the latest production deployment (`validateAutomaticProductionDispatch()` in `scripts/deploy/validate-production-dispatch.ts`). Main CI runs overlap and can finish out of order, so the completed CI run only wakes the gate: when the tip's CI has not succeeded yet, the run ends without deploying and the tip's own CI completion deploys it. In self-host forks, `main` push CI is intentionally skipped, so operators update their instance by manually running **Deploy Production** against the exact commit SHA from the fork's synced `main` branch. The production GitHub Environment must separately restrict deployments to the selected `main` branch so other refs cannot access its secrets with modified workflow code.
