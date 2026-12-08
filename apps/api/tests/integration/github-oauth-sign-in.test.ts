@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
+import { requireAuth } from '../../src/middleware/auth';
 import { __resetPlatformConfigCacheForTest } from '../../src/services/platform-config';
 import {
   buildAuthApp,
@@ -126,6 +127,7 @@ describe('GitHub sign-in through better-auth (vertical slice)', () => {
   let github: ReturnType<typeof createFakeGitHub>;
   let jar: CookieJar;
   const app = buildAuthApp();
+  app.get('/session-probe', requireAuth(), (c) => c.json({ userId: c.get('auth').user.id }));
 
   beforeEach(() => {
     sqlite = new Database(':memory:');
@@ -230,6 +232,141 @@ describe('GitHub sign-in through better-auth (vertical slice)', () => {
       expect(githubAccounts()).toHaveLength(1);
     }
   );
+
+  // Model a returning browser whose short-lived session-data cookie has expired.
+  const sessionCookie = () =>
+    jar
+      .header()
+      .split('; ')
+      .filter((cookie) => cookie.includes('session_token='))
+      .join('; ');
+
+  // Inject at the D1 boundary: real routes, BetterAuth, Drizzle and SQL still run.
+  function failSessionQueries(
+    failures: number,
+    message = 'D1_ERROR: Network connection lost.',
+    write = false
+  ) {
+    const prepare = env.DATABASE.prepare.bind(env.DATABASE);
+    let calls = 0;
+    env.DATABASE.prepare = (sql: string) => {
+      const target = write ? /^update "sessions"/i : /^select .*from "sessions"/i;
+      if (target.test(sql)) {
+        calls++;
+        if (calls <= failures) throw new Error(message);
+      }
+      return prepare(sql);
+    };
+    return () => calls;
+  }
+
+  it.each(['/api/auth/get-session', '/session-probe'])(
+    'recovers one transient session lookup through %s',
+    async (path) => {
+      await signInWithGitHub();
+      const calls = failSessionQueries(1);
+      const response = await app.request(
+        `${API_ORIGIN}${path}`,
+        { headers: { cookie: sessionCookie() } },
+        env
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toBeTruthy();
+      expect(calls()).toBe(2);
+    }
+  );
+
+  it.each(['/api/auth/get-session', '/session-probe'])(
+    'bounds persistent transient session lookup failure through %s',
+    async (path) => {
+      await signInWithGitHub();
+      const calls = failSessionQueries(Infinity);
+      const response = await app.request(
+        `${API_ORIGIN}${path}`,
+        { headers: { cookie: sessionCookie() } },
+        env
+      );
+      expect(response.status).toBeGreaterThanOrEqual(500);
+      expect(calls()).toBe(2);
+    }
+  );
+
+  it.each([1, 3])('honors the configured %i-attempt lookup budget', async (attempts) => {
+    sqlite
+      .prepare(
+        "INSERT INTO platform_settings (key,value,updated_at) VALUES ('performance.authReadAttempts',?,'now')"
+      )
+      .run(String(attempts));
+    await signInWithGitHub();
+    const calls = failSessionQueries(Infinity);
+    expect(
+      (
+        await app.request(
+          `${API_ORIGIN}/session-probe`,
+          { headers: { cookie: sessionCookie() } },
+          env
+        )
+      ).status
+    ).toBe(500);
+    expect(calls()).toBe(attempts);
+  });
+
+  it('does not retry a non-transient session read error', async () => {
+    await signInWithGitHub();
+    const calls = failSessionQueries(Infinity, 'D1_ERROR: no such table: sessions');
+    expect(
+      (
+        await app.request(
+          `${API_ORIGIN}/session-probe`,
+          { headers: { cookie: sessionCookie() } },
+          env
+        )
+      ).status
+    ).toBe(500);
+    expect(calls()).toBe(1);
+  });
+
+  it.each([1, 2, 3])(
+    'returns 401 for missing/expired identity with a %i-lookup budget',
+    async (attempts) => {
+      sqlite
+        .prepare(
+          "INSERT INTO platform_settings (key,value,updated_at) VALUES ('performance.authReadAttempts',?,'now')"
+        )
+        .run(String(attempts));
+      expect((await app.request(`${API_ORIGIN}/session-probe`, {}, env)).status).toBe(401);
+      await signInWithGitHub();
+      sqlite.prepare('UPDATE sessions SET expires_at = 0').run();
+      const calls = failSessionQueries(0);
+      expect(
+        (
+          await app.request(
+            `${API_ORIGIN}/session-probe`,
+            { headers: { cookie: sessionCookie() } },
+            env
+          )
+        ).status
+      ).toBe(401);
+      // BetterAuth re-reads the expired row once during its normal deletion path.
+      expect(calls()).toBe(2);
+    }
+  );
+
+  it('does not retry transient session refresh writes', async () => {
+    await signInWithGitHub();
+    sqlite.prepare('UPDATE sessions SET expires_at = ?').run(Date.now() + 60_000);
+    const calls = failSessionQueries(Infinity, 'D1_ERROR: Network connection lost.', true);
+    expect(
+      (
+        await app.request(
+          `${API_ORIGIN}/session-probe`,
+          { headers: { cookie: sessionCookie() } },
+          env
+        )
+      ).status
+    ).toBe(500);
+    expect(calls()).toBe(1);
+  });
 
   it('signs a first-time GitHub user in and starts a session', async () => {
     const callback = await signInWithGitHub();
