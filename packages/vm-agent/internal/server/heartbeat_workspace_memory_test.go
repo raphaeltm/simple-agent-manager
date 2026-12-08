@@ -25,53 +25,7 @@ func TestHeartbeatWorkspaceMemoryWithDockerSamplingDelay(t *testing.T) {
 		{"explicit short timeout remains conservative", "2s", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			docker := filepath.Join(t.TempDir(), "docker")
-			script := `#!/bin/sh
-case "$1" in
- ps) printf '%s\n' '{"id":"abc123","names":"light","labelValue":"/workspace/ws-light"}' '{"id":"def456","names":"full","labelValue":"/workspace/ws-full"}' ;;
- stats) sleep 2.1; printf '%s\n' '{"ID":"abc123","Name":"light","MemUsage":"100MiB / 1GiB","MemPerc":"9.77%"}' '{"ID":"def456","Name":"full","MemUsage":"200MiB / 2GiB","MemPerc":"9.77%"}' ;;
-esac
-`
-			if err := os.WriteFile(docker, []byte(script), 0755); err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("SAM_DOCKER_CLI_PATH", docker)
-			t.Setenv("HEARTBEAT_DOCKER_STATS_TIMEOUT", tc.timeout)
-			t.Setenv("CONTAINER_MODE", "true")
-			t.Setenv("WORKSPACE_DIR", "/workspace")
-			t.Setenv("WORKSPACE_ID", "")
-			t.Setenv("NODE_ID", "node-test")
-			t.Setenv("CALLBACK_TOKEN_FILE", "")
-			var payload struct {
-				Metrics struct {
-					WorkspaceMemory []workspaceMemoryMetric `json:"workspaceMemory"`
-				} `json:"metrics"`
-			}
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-					t.Error(err)
-				}
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"status":"running"}`))
-			}))
-			defer ts.Close()
-			t.Setenv("CONTROL_PLANE_URL", ts.URL)
-			cfg, err := config.Load()
-			if err != nil {
-				t.Fatal(err)
-			}
-			cfg.NodeID = "node-test"
-			s := &Server{config: cfg, sysInfoCollector: stubCollector(1, 30, 20), done: make(chan struct{})}
-			for _, light := range []bool{true, false} {
-				id := "ws-full"
-				if light {
-					id = "ws-light"
-				}
-				runtime := s.upsertWorkspaceRuntime(id, "owner/repo", "main", "running", "", workspaceRuntimeOpts{Lightweight: lightweightOpt(light)})
-				if runtime.Lightweight != light || runtime.ContainerLabelValue != "/workspace/"+id {
-					t.Fatalf("runtime discovery: %+v", runtime)
-				}
-			}
+			s, payload := workspaceMemoryHeartbeatFixture(t, tc.timeout)
 			var logs bytes.Buffer
 			old := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
@@ -87,19 +41,80 @@ esac
 				}
 				return
 			}
-			if len(got) != 2 {
-				t.Fatalf("expected light and full metrics after sampling; got %+v", got)
-			}
-			usage := map[string]uint64{}
-			for _, m := range got {
-				usage[m.WorkspaceID] = m.MemoryUsageBytes
-				if _, err := time.Parse(time.RFC3339Nano, m.CollectedAt); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if usage["ws-light"] != 100*1024*1024 || usage["ws-full"] != 200*1024*1024 {
-				t.Fatalf("wrong workspace attribution: %+v", usage)
-			}
+			assertWorkspaceMemorySamples(t, payload.Metrics.WorkspaceMemory)
 		})
+	}
+}
+
+type workspaceMemoryHeartbeatPayload struct {
+	Metrics struct {
+		WorkspaceMemory []workspaceMemoryMetric `json:"workspaceMemory"`
+	} `json:"metrics"`
+}
+
+func workspaceMemoryHeartbeatFixture(t *testing.T, timeout string) (*Server, *workspaceMemoryHeartbeatPayload) {
+	t.Helper()
+	docker := filepath.Join(t.TempDir(), "docker")
+	script := `#!/bin/sh
+case "$1" in
+ ps) printf '%s\n' '{"id":"abc123","names":"light","labelValue":"/workspace/ws-light"}' '{"id":"def456","names":"full","labelValue":"/workspace/ws-full"}' ;;
+ stats) sleep 2.1; printf '%s\n' '{"ID":"abc123","Name":"light","MemUsage":"100MiB / 1GiB","MemPerc":"9.77%"}' '{"ID":"def456","Name":"full","MemUsage":"200MiB / 2GiB","MemPerc":"9.77%"}' ;;
+esac
+`
+	if err := os.WriteFile(docker, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SAM_DOCKER_CLI_PATH", docker)
+	t.Setenv("HEARTBEAT_DOCKER_STATS_TIMEOUT", timeout)
+	t.Setenv("CONTAINER_MODE", "true")
+	t.Setenv("WORKSPACE_DIR", "/workspace")
+	t.Setenv("WORKSPACE_ID", "")
+	t.Setenv("NODE_ID", "node-test")
+	t.Setenv("CALLBACK_TOKEN_FILE", "")
+	payload := new(workspaceMemoryHeartbeatPayload)
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(payload); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"running"}`))
+	}))
+
+	t.Cleanup(ts.Close)
+	t.Setenv("CONTROL_PLANE_URL", ts.URL)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{config: cfg, sysInfoCollector: stubCollector(1, 30, 20), done: make(chan struct{})}
+	for _, light := range []bool{true, false} {
+		id := "ws-full"
+		if light {
+			id = "ws-light"
+		}
+		runtime := s.upsertWorkspaceRuntime(id, "owner/repo", "main", "running", "", workspaceRuntimeOpts{Lightweight: lightweightOpt(light)})
+		if runtime.Lightweight != light || runtime.ContainerLabelValue != "/workspace/"+id {
+			t.Fatalf("runtime discovery: %+v", runtime)
+		}
+	}
+
+	return s, payload
+}
+
+func assertWorkspaceMemorySamples(t *testing.T, got []workspaceMemoryMetric) {
+	t.Helper()
+	if len(got) != 2 {
+		t.Fatalf("expected light and full metrics after sampling; got %+v", got)
+	}
+	usage := map[string]uint64{}
+	for _, m := range got {
+		usage[m.WorkspaceID] = m.MemoryUsageBytes
+		if _, err := time.Parse(time.RFC3339Nano, m.CollectedAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if usage["ws-light"] != 100*1024*1024 || usage["ws-full"] != 200*1024*1024 {
+		t.Fatalf("wrong workspace attribution: %+v", usage)
 	}
 }

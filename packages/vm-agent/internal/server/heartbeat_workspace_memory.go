@@ -9,9 +9,6 @@ import (
 	"github.com/workspace/vm-agent/internal/sysinfo"
 )
 
-// Docker stats --no-stream waits for two samples, normally just over two seconds.
-// HeartbeatDockerStatsTimeout covers discovery plus sampling; keep the default
-// above that latency while preserving a bounded, optional telemetry path.
 type workspaceMemoryMetric struct {
 	WorkspaceID      string  `json:"workspaceId"`
 	MemoryUsageBytes uint64  `json:"memoryUsageBytes"`
@@ -22,6 +19,9 @@ type workspaceMemoryMetric struct {
 	CollectedAt      string  `json:"collectedAt,omitempty"`
 }
 
+// Docker stats --no-stream waits for two samples, normally just over two seconds.
+// HeartbeatDockerStatsTimeout covers discovery plus sampling; keep the default
+// above that latency while preserving a bounded, optional telemetry path.
 func (s *Server) collectWorkspaceMemoryMetrics() []workspaceMemoryMetric {
 	if s == nil || s.config == nil || !s.config.ContainerMode {
 		return nil
@@ -78,6 +78,10 @@ func (s *Server) collectWorkspaceMemoryMetrics() []workspaceMemoryMetric {
 		slog.Warn("Heartbeat workspace memory stats unavailable", "reason", "no matching running workspace containers", "workspaceCount", len(labelValues))
 	}
 
+	return workspaceMemoryMetricsForStats(stats, labelValueToWorkspace)
+}
+
+func workspaceMemoryMetricsForStats(stats map[string]sysinfo.DockerContainerStats, labelValueToWorkspace map[string]string) []workspaceMemoryMetric {
 	result := make([]workspaceMemoryMetric, 0, len(stats))
 	for _, stat := range stats {
 		workspaceID := labelValueToWorkspace[stat.LabelValue]
