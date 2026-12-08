@@ -281,3 +281,29 @@ The PR Evidence rerun still observes the original event's blocking label because
 the checker intentionally unions event and current labels. This evidence-only
 commit starts a fresh normal CI event after the hold was removed. It changes no
 implementation or deployment artifact; the tested implementation remains bcdc9b43a.
+
+## Binding review correction after evidence commit
+
+Codex finding r4846254397 identified an omitted existing-runtime control: the real
+startup catch writer can mark an agent `error` after uncertain remote completion.
+That row must still reconcile when the scoped physical runtime reports a usable
+host. The authority observation and shared final fence now admit `error`, while
+inactive restoration continues to require `stopped` or `suspended`.
+
+Independent security review required a narrower physical condition for this new
+case. Only errored observations request strict readiness: `ready` and `prompting`
+may heal; `idle` and `starting` return a degraded refusal under the lifecycle mutex,
+without starting recovery or changing any database row. Existing callers retain
+their broader liveness semantics. Ownership, startup-preservation, callback
+generation, incarnation and all-three-write CAS fences remain unchanged.
+
+The new real Workers fixture reaches the canonical bootstrap error writer, then
+the real DO resume trigger. The original filter failed five meaningful cases;
+removing readiness alone failed the two unready-host controls. Security delta
+review now passes. All 54 existing recovery unit tests pass. All six broader Workers suites pass (114/114), as do API typecheck, touched-file
+lint and diff checks. Corrected-head CI and normal staging validation remain pending.
+
+An inherited Go version-check test failed once in docs-only CI. Its 100 focused
+race repetitions and the full ACP race suite (79.884 seconds) pass locally with
+no Go changes; the failure's cause remains unproven. The corrected candidate will
+receive the normal CI suite again before merge.

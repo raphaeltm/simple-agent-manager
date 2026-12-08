@@ -25,7 +25,7 @@ const LIVE_RUNTIME_PREDICATE = `w.id = agent_sessions.workspace_id AND w.id = ? 
     AND w.status IN ('running', 'recovery') AND w.runtime_deletion_confirmed_at IS NULL
     AND w.callback_generation IS ?
     AND n.user_id = ? AND n.runtime = 'cf-container' AND n.status IN ('running', 'recovery')
-    AND (agent_sessions.status IN ('running', 'recovery') OR (w.status = 'running' AND n.status = 'running'))
+    AND (agent_sessions.status IN ('running', 'recovery', 'error') OR (w.status = 'running' AND n.status = 'running'))
     AND n.runtime_incarnation_id IS ? AND n.callback_generation IS ?
     -- Startup capture can own a sibling agent before any runtime mirror changes.
     AND NOT (${startupFailureSleepOwnershipSql('w')})
@@ -58,9 +58,12 @@ export async function loadLiveAgentResumeAuthority(
   target: RuntimeRecoveryTarget,
   context: RuntimeRecoveryContext
 ): Promise<LiveAgentResumeAuthority | null> {
+  // Bootstrap can mark a healthy host error after an uncertain completion.
+  // Only a ready physical observation may heal it; inactive restore separately
+  // requires stopped/suspended in reconcileObservedRuntimeAgent.
   const row = await env.DATABASE.prepare(
     `SELECT status, stopped_at, suspended_at FROM agent_sessions
-    WHERE id = ? AND user_id = ? AND status IN ('running', 'recovery', 'stopped', 'suspended')
+    WHERE id = ? AND user_id = ? AND status IN ('running', 'recovery', 'error', 'stopped', 'suspended')
       AND ${LIVE_RUNTIME_AUTHORITY}`
   )
     .bind(target.agentSessionId, target.userId, ...authorityBindings(target, context))

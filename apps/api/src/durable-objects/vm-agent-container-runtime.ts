@@ -81,15 +81,18 @@ const sessionsProbeResponseSchema = v.object({
   ),
 });
 
-export async function inspectRuntimeAgentSession(input: {
-  env: Env;
-  userId: string;
-  nodeId: string;
-  workspaceId: string;
-  agentSessionId: string;
-  vmAgentPort: number;
-  containerFetch: (request: Request, port: number) => Promise<Response>;
-}): Promise<'live' | 'inactive' | 'missing'> {
+export async function inspectRuntimeAgentSession(
+  input: {
+    env: Env;
+    userId: string;
+    nodeId: string;
+    workspaceId: string;
+    agentSessionId: string;
+    vmAgentPort: number;
+    containerFetch: (request: Request, port: number) => Promise<Response>;
+  },
+  options: { requireReadyHost?: boolean } = {}
+): Promise<'live' | 'inactive' | 'missing' | 'unready'> {
   const { token } = await signNodeManagementToken(
     input.userId,
     input.nodeId,
@@ -130,8 +133,20 @@ export async function inspectRuntimeAgentSession(input: {
   if (!session) return 'missing';
   if (session.workspaceId !== undefined && session.workspaceId !== input.workspaceId)
     return 'missing';
-  if (typeof session.hostStatus === 'string' && LIVE_SESSION_HOST_STATUSES.has(session.hostStatus))
+  if (
+    typeof session.hostStatus === 'string' &&
+    LIVE_SESSION_HOST_STATUSES.has(session.hostStatus)
+  ) {
+    // Error-mirror reconciliation needs proof of a usable host. Existing live
+    // probes also admit idle/starting for their broader liveness contract.
+    if (
+      options.requireReadyHost &&
+      session.hostStatus !== 'ready' &&
+      session.hostStatus !== 'prompting'
+    )
+      return 'unready';
     return 'live';
+  }
   // Intent must come from the still-running runtime's manager, not D1: the stop
   // route can write stopped even when its remote stop failed. Require full identity.
   if (

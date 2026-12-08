@@ -354,7 +354,12 @@ export class VmAgentContainer extends Container<Env> {
       const observed = await loadLiveAgentResumeAuthority(this.env, target, context);
       let state: Awaited<ReturnType<typeof inspectRuntimeAgentSession>>;
       try {
-        state = container.running ? await inspectRuntimeAgentSession(input) : 'missing';
+        state = container.running
+          ? await inspectRuntimeAgentSession(
+              input,
+              observed?.status === 'error' ? { requireReadyHost: true } : undefined
+            )
+          : 'missing';
       } catch (error) {
         probeFailed = true;
         throw error;
@@ -366,6 +371,7 @@ export class VmAgentContainer extends Container<Env> {
           if ((await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus')) !== 'running')
             return stoppedRecoveryResult();
           if (state === 'missing') return null;
+          if (state === 'unready') return inactiveAgentResumeFailure();
           return reconcileObservedRuntimeAgent(input, target, context, observed, state);
         }
       );
