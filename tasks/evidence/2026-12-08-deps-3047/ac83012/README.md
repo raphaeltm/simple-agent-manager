@@ -7,4 +7,4 @@ Fresh real Chromium verification19:55UTC: desktop1280x800 and mobile375x667 auth
 
 Extra Mermaid invalid-source SVG outside modal is a pre-existing12.3 renderer issue independently reproduced earlier and tracked Idea01M9B59XX8RNY9F63WEFBAC6NP; native fallback readable and close cleanup PASS. No regression waiver claimed.
 
-Own fixture01M9BKJR2JXSY13ZAC19N6EP70 DELETE200/GET404; own auth signout200/private session file removed; no VM or project created. Cleanup recorded in cleanup.json. Normal lease release48147897950 dispatched19:56; terminal confirmation must be recorded before claiming lease released. Final independent completion review pending at this checkpoint.
+Own fixture01M9BKJR2JXSY13ZAC19N6EP70 DELETE200/GET404; own auth signout200/private session file removed; no VM or project created. Cleanup recorded in cleanup.json. Normal lease release48147897950 SUCCESS, direct19:57:30 holderNULL verified; next owner notified. Safety wake cancelled. Independent final completion review PASS; see review.md.
