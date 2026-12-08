@@ -14,12 +14,16 @@ Impact: VM ACP handshake, message extraction/normalization, trusted-origin marke
 - [x] Finish local Go/security/test/completion reviews and address all findings (HIGH typed-schema constraint loss and MEDIUM escaping bound fixed with red/green controls).
 - [x] Push original branch; answer and resolve existing review; request CodeRabbit once (45822486025 failed known missing PAT; wait ended).
 - [x] Current-head compile/smoke/integration pass. Sonar duplication in wire-form owner fixtures refactored through shared assertion helper; 28 focused race tests pass.
-- [ ] Full latest-head CI/Sonar and Go vulnerability gate (inherit reviewed #2999 security prerequisite through main after its release).
-- [ ] Once existing Cloudflare/header setup and #3014 runner proof unblock staging, merge main without rewriting history, deploy under lease, verify real VM ACP prompt/tool/form/usage behavior, cleanup.
+- [x] Inherit reviewed #2999 security prerequisite through main after actual release (production48147535293 passed on8c255e04); normal main51ac0ff0e integration45bdb7d2d is clean.
+- [ ] Fresh full latest-head CI/Sonar and Go vulnerability gate after main integration.
+- [ ] Current prerequisite is clear: deploy exact final head under a valid lease, verify real VM ACP prompt/tool/form/usage behavior and cleanup. Header/WAF setup is cleared by normal staging evidence; do not retain the old hold.
 - [ ] Merge only with every applicable gate green and verify actual rollout/basic production smoke.
 
 ## Acceptance
 VM agent builds with SDK0.20, existing tests and added wire regressions pass; unsupported form constraints cannot be erased before validation. Missing/null tool patches preserve existing behavior; existing explicit-empty snapshot limitation is separately tracked in SAM Idea01M8BXT4FEJHGYC7XZR9RT6XEG (both Go and project-data merge must change together). No weakening auth, schema validation or staging gates. Preserve original PR branch/history.
 
 ## Verification and blockers
-Initial compilation reproduced with Go1.26.11. Focused new SDK regressions pass. Full/race results and reviewer outcomes recorded in original PR body before completion. Runtime staging currently requires existing header/WAF setup owned by task01M84XXMBA4P3C39RR9EDKG9NV/#3014; no repeated redeploy into unchanged challenge and no duplicate human ask.
+Initial compilation reproduced with Go1.26.11. Focused new SDK regressions pass. Full/race results and reviewer outcomes recorded in original PR body before completion. Historical Nov26 header/WAF blocker is cleared: #3014 merged and #2999 own normal staging48122939844 passed Health Check and12smokes. SDK0.20 still needs its own normal final-head staging, fresh VM feature proof, cleanup and actual rollout. No duplicate human ask or inherited staging waiver.
+
+## December8 current-main integration
+Original5ba9061a normally merged main51ac0ff0e after actual2999release; source integration45bdb7d2d is clean. Go/test/constitution/completion and independent security integration reviews PASS; original raw-schema fail-closed and HTML-escaping fixes plus wire-entry rejection/valid controls retained. Go1.26.11 moduleverify/build/vet PASS; pinned govulncheckv1.6.0 no vulnerabilities. Fresh uncached full race suite in progress. Counts above are historical for their earlier heads; new full CI, exact-head leased staging/realACP VM proof/cleanup and actual rollout remain pending. No source representation or global configuration changes beyond the reviewed migration.
