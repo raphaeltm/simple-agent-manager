@@ -18,7 +18,7 @@ import type { NavigateFunction } from 'react-router';
 import type { WorkspaceTabItem } from '../../components/WorkspaceTabStrip';
 import { useQueryScope } from '../../hooks/useQueryScope';
 import type { UseTabOrderReturn } from '../../hooks/useTabOrder';
-import { listAgentSessions, renameAgentSession } from '../../lib/api';
+import { listAgentSessions, renameAgentSession, resumeChatSessionAgent } from '../../lib/api';
 import { chatAgentSessionIdQueryOptions, chatQueryKeys } from '../../lib/query-options';
 import { isSessionActive } from '../../lib/session-utils';
 import type { ViewMode, WorkspaceTab } from './types';
@@ -65,11 +65,12 @@ export interface UseWorkspaceTabsParams {
 export interface UseWorkspaceTabsResult {
   workspaceTabs: WorkspaceTab[];
   /**
-   * The linked chat's agent session when it must be resumed before the chat can take a
-   * prompt (stopped, suspended or errored); `null` when it is live or sleeping (a sleeping
-   * session wakes through prompt delivery) or there is no linked chat.
+   * Restarts the linked chat's agent session before the chat sends a prompt. Set only when
+   * that session is stopped, suspended or errored, which prompt delivery refuses; `null` when
+   * it is live or sleeping (a sleeping session wakes through prompt delivery) or there is no
+   * linked chat. Resolves once the agent session is running; rejects when it is not.
    */
-  linkedChatResumeAgentSessionId: string | null;
+  resumeLinkedChatAgent: (() => Promise<void>) | null;
   activeTabId: string | null;
   tabStripItems: WorkspaceTabItem[];
   handleCreateTerminalTab: () => void;
@@ -231,6 +232,27 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
     return RESUME_BEFORE_PROMPT_STATUSES.has(linkedTab.status) ? linkedTab.agentSessionId : null;
   }, [chatSessionId, workspaceTabs]);
 
+  const resumeLinkedChatAgent = useMemo(() => {
+    if (!id || !projectId || !chatSessionId || !linkedChatResumeAgentSessionId) return null;
+    const agentSessionId = linkedChatResumeAgentSessionId;
+    return async () => {
+      try {
+        // The chat-scoped route, as the project chat's resume uses (rule 26).
+        await resumeChatSessionAgent(projectId, chatSessionId, agentSessionId);
+      } catch (err) {
+        // An Instant runtime restarted from a deliberate stop has no checkpoint to restore,
+        // so the resume answers 409 RUNTIME_RECOVERY_DEGRADED although the agent is running
+        // again (seen on staging, 2026-12-08). The agent session's own status is the
+        // authority: continue when it is running, otherwise report the resume error.
+        const sessions = await listAgentSessions(id).catch(() => null);
+        if (sessions) setAgentSessions(sessions);
+        if (sessions?.find((s) => s.id === agentSessionId)?.status === 'running') return;
+        throw err;
+      }
+      setAgentSessions(await listAgentSessions(id));
+    };
+  }, [chatSessionId, id, linkedChatResumeAgentSessionId, projectId, setAgentSessions]);
+
   const handleCreateTerminalTab = () => {
     setViewMode('terminal');
     const params = new URLSearchParams(searchParams);
@@ -361,7 +383,7 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
 
   return {
     workspaceTabs,
-    linkedChatResumeAgentSessionId,
+    resumeLinkedChatAgent,
     activeTabId,
     tabStripItems,
     handleCreateTerminalTab,

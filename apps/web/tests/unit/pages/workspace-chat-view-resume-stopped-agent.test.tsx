@@ -23,7 +23,6 @@ const mocks = vi.hoisted(() => ({
   getChatSessionState: vi.fn(),
   getSessionAccess: vi.fn(),
   listChatMessages: vi.fn(),
-  resumeChatSessionAgent: vi.fn(),
   sendFollowUpPrompt: vi.fn(),
 }));
 
@@ -37,7 +36,6 @@ vi.mock('../../../src/lib/api', async (importOriginal) => ({
   getTtsApiUrl: vi.fn(() => 'https://api.test/api/tts'),
   resetIdleTimer: vi.fn(),
   sendFollowUpPrompt: mocks.sendFollowUpPrompt,
-  resumeChatSessionAgent: mocks.resumeChatSessionAgent,
   uploadSessionFiles: vi.fn(),
   cancelAgentPrompt: vi.fn(),
 }));
@@ -98,7 +96,7 @@ function sessionRead() {
   };
 }
 
-function renderView(resumeAgentSessionId: string | null, onAgentResumed = vi.fn()) {
+function renderView(resumeAgent: (() => Promise<void>) | null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>
@@ -106,15 +104,11 @@ function renderView(resumeAgentSessionId: string | null, onAgentResumed = vi.fn(
     </QueryClientProvider>
   );
   render(
-    <WorkspaceChatView
-      projectId="proj-1"
-      sessionId={SESSION_ID}
-      resumeAgentSessionId={resumeAgentSessionId}
-      onAgentResumed={onAgentResumed}
-    />,
-    { wrapper: Wrapper }
+    <WorkspaceChatView projectId="proj-1" sessionId={SESSION_ID} resumeAgent={resumeAgent} />,
+    {
+      wrapper: Wrapper,
+    }
   );
-  return { onAgentResumed };
 }
 
 /** The composer textarea (the layout renders it once per breakpoint; the first is used). */
@@ -153,32 +147,25 @@ describe('WorkspaceChatView — follow-up after the agent session was stopped', 
 
   it('restarts the stopped agent session, then sends the prompt', async () => {
     const order: string[] = [];
-    mocks.resumeChatSessionAgent.mockImplementation(async () => {
+    const resumeAgent = vi.fn(async () => {
       order.push('resume');
-      return { status: 'running' };
     });
     mocks.sendFollowUpPrompt.mockImplementation(async () => {
       order.push('send');
       return { status: 'queued' };
     });
-    const { onAgentResumed } = renderView(AGENT_SESSION_ID);
+    renderView(resumeAgent);
     expect(await screen.findByText('First prompt')).toBeInTheDocument();
 
     await sendFollowUp('Carry on please');
 
     await waitFor(() => expect(order).toEqual(['resume', 'send']));
-    expect(mocks.resumeChatSessionAgent).toHaveBeenCalledWith(
-      'proj-1',
-      SESSION_ID,
-      AGENT_SESSION_ID
-    );
+    expect(resumeAgent).toHaveBeenCalledTimes(1);
     expect(mocks.sendFollowUpPrompt).toHaveBeenCalledWith('proj-1', SESSION_ID, 'Carry on please');
-    expect(onAgentResumed).toHaveBeenCalledTimes(1);
   });
 
   it('does not send, and says so, when the restart fails', async () => {
-    mocks.resumeChatSessionAgent.mockRejectedValue(new Error('Runtime is stopped'));
-    renderView(AGENT_SESSION_ID);
+    renderView(vi.fn().mockRejectedValue(new Error('Runtime is stopped')));
     expect(await screen.findByText('First prompt')).toBeInTheDocument();
 
     await sendFollowUp('Carry on please');
@@ -203,6 +190,5 @@ describe('WorkspaceChatView — follow-up after the agent session was stopped', 
     await waitFor(() =>
       expect(mocks.sendFollowUpPrompt).toHaveBeenCalledWith('proj-1', SESSION_ID, 'Carry on please')
     );
-    expect(mocks.resumeChatSessionAgent).not.toHaveBeenCalled();
   });
 });

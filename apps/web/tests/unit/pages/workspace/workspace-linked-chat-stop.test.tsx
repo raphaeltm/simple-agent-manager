@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   listAgentSessions: vi.fn(),
   listAgentSessionsLive: vi.fn(),
   stopAgentSession: vi.fn(),
+  resumeChatSessionAgent: vi.fn(),
   getChatSessionState: vi.fn(),
   listAgents: vi.fn(),
   getGitStatus: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('../../../../src/lib/api', async (importOriginal) => ({
   listAgentSessions: mocks.listAgentSessions,
   listAgentSessionsLive: mocks.listAgentSessionsLive,
   stopAgentSession: mocks.stopAgentSession,
+  resumeChatSessionAgent: mocks.resumeChatSessionAgent,
   getChatSessionState: mocks.getChatSessionState,
   listAgents: mocks.listAgents,
   getGitStatus: mocks.getGitStatus,
@@ -73,21 +75,44 @@ vi.mock('@simple-agent-manager/acp-client', () => ({
 }));
 
 // The transcript is not under test; its own suites cover it.
-// The transcript is not under test; its own suites cover it. The stub exposes the resume
-// target the page hands it, which is what a follow-up after Stop depends on.
-vi.mock('../../../../src/pages/workspace/WorkspaceChatView', () => ({
-  WorkspaceChatView: ({
-    sessionId,
-    resumeAgentSessionId,
-  }: {
-    sessionId: string;
-    resumeAgentSessionId?: string | null;
-  }) => (
-    <div data-testid="workspace-chat-view" data-resume-agent-session={resumeAgentSessionId ?? ''}>
-      {sessionId}
-    </div>
-  ),
-}));
+// The transcript is not under test; its own suites cover it. The stub exposes the restart
+// the page hands it (what a follow-up after Stop depends on) and a button that runs it.
+vi.mock('../../../../src/pages/workspace/WorkspaceChatView', async () => {
+  const React = await import('react');
+  return {
+    WorkspaceChatView: ({
+      sessionId,
+      resumeAgent,
+    }: {
+      sessionId: string;
+      resumeAgent?: (() => Promise<void>) | null;
+    }) => {
+      const [outcome, setOutcome] = React.useState('');
+      return (
+        <div
+          data-testid="workspace-chat-view"
+          data-can-resume={resumeAgent ? 'yes' : 'no'}
+          data-resume-outcome={outcome}
+        >
+          {sessionId}
+          {resumeAgent && (
+            <button
+              type="button"
+              onClick={() =>
+                void resumeAgent().then(
+                  () => setOutcome('resumed'),
+                  (err: Error) => setOutcome(`failed: ${err.message}`)
+                )
+              }
+            >
+              Run resume
+            </button>
+          )}
+        </div>
+      );
+    },
+  };
+});
 
 vi.mock('../../../../src/components/UserMenu', () => ({
   UserMenu: () => <div data-testid="user-menu" />,
@@ -235,29 +260,80 @@ describe('Workspace page: Stop on a chat-linked workspace', () => {
     );
   });
 
-  it('after Stop, the chat view restarts the agent before its next prompt', async () => {
+  async function stopTheLinkedChat() {
     linkWorkspaceToChat();
     setAgentSessions([agentSession()]);
     renderWorkspace('/workspaces/ws-123?view=conversation&sessionId=' + CHAT_SESSION_ID);
-
-    const chatView = await screen.findByTestId('workspace-chat-view');
     await screen.findByRole('button', { name: 'Stop session Chat' });
-    // Live agent: nothing to restart.
-    expect(chatView).toHaveAttribute('data-resume-agent-session', '');
+    // Live agent: nothing to restart before a prompt.
+    expect(screen.getByTestId('workspace-chat-view')).toHaveAttribute('data-can-resume', 'no');
 
     // The stop route marks the agent session stopped; the page re-reads the list.
     setAgentSessions([agentSession({ status: 'stopped', stoppedAt: '2026-02-08T00:20:00.000Z' })]);
     fireEvent.click(screen.getByRole('button', { name: 'Stop session Chat' }));
-
     await waitFor(() =>
-      expect(screen.getByTestId('workspace-chat-view')).toHaveAttribute(
-        'data-resume-agent-session',
-        AGENT_SESSION_ID
-      )
+      expect(screen.getByTestId('workspace-chat-view')).toHaveAttribute('data-can-resume', 'yes')
     );
     expect(mocks.stopAgentSession).toHaveBeenCalledWith('ws-123', AGENT_SESSION_ID);
     // The conversation stays open on the chat after Stop.
     expect(screen.getByTestId('workspace-chat-view')).toHaveTextContent(CHAT_SESSION_ID);
+  }
+
+  it("after Stop, the chat's next prompt restarts that agent session", async () => {
+    await stopTheLinkedChat();
+    mocks.resumeChatSessionAgent.mockImplementation(async () => {
+      setAgentSessions([agentSession()]);
+      return { status: 'running' };
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run resume' }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('workspace-chat-view')).toHaveAttribute(
+        'data-resume-outcome',
+        'resumed'
+      )
+    );
+    expect(mocks.resumeChatSessionAgent).toHaveBeenCalledWith(
+      'proj-1',
+      CHAT_SESSION_ID,
+      AGENT_SESSION_ID
+    );
+    // Running again: the row offers Stop and the chat no longer needs a restart.
+    expect(await screen.findByRole('button', { name: 'Stop session Chat' })).toBeInTheDocument();
+    expect(screen.getByTestId('workspace-chat-view')).toHaveAttribute('data-can-resume', 'no');
+  });
+
+  it('a degraded-recovery answer still counts when the agent session is running again', async () => {
+    await stopTheLinkedChat();
+    // Instant restart from a deliberate stop: 409 although the agent came back.
+    mocks.resumeChatSessionAgent.mockImplementation(async () => {
+      setAgentSessions([agentSession()]);
+      throw new Error('The Instant session could not restore its last safe checkpoint.');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run resume' }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('workspace-chat-view')).toHaveAttribute(
+        'data-resume-outcome',
+        'resumed'
+      )
+    );
+  });
+
+  it('control: a failed restart that left the agent stopped is reported', async () => {
+    await stopTheLinkedChat();
+    mocks.resumeChatSessionAgent.mockRejectedValue(new Error('Runtime is stopped'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run resume' }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('workspace-chat-view')).toHaveAttribute(
+        'data-resume-outcome',
+        'failed: Runtime is stopped'
+      )
+    );
   });
 
   it('closing the linked chat tab also stops the agent session', async () => {

@@ -36,7 +36,6 @@ import {
   getChatSession,
   getTranscribeApiUrl,
   resetIdleTimer,
-  resumeChatSessionAgent,
   sendFollowUpPrompt,
   uploadSessionFiles,
 } from '../../lib/api';
@@ -54,12 +53,10 @@ interface WorkspaceChatViewProps {
   sessionId: string;
   /**
    * Set when the chat's agent session was stopped (for example from the Sessions list):
-   * the next follow-up resumes it first, as the project chat does, because prompt
-   * delivery refuses a stopped agent session.
+   * the next follow-up restarts it first, as the project chat does, because prompt
+   * delivery refuses a stopped agent session. Rejects when the agent did not restart.
    */
-  resumeAgentSessionId?: string | null;
-  /** Called after a resume succeeds, so the page refreshes the agent session state. */
-  onAgentResumed?: () => void;
+  resumeAgent?: (() => Promise<void>) | null;
 }
 
 /**
@@ -69,8 +66,7 @@ interface WorkspaceChatViewProps {
 export const WorkspaceChatView: FC<WorkspaceChatViewProps> = memo(function WorkspaceChatView({
   projectId,
   sessionId,
-  resumeAgentSessionId = null,
-  onAgentResumed,
+  resumeAgent = null,
 }) {
   const virtuosoRef = useRef<VirtuosoHandle>(null);
 
@@ -209,11 +205,10 @@ export const WorkspaceChatView: FC<WorkspaceChatViewProps> = memo(function Works
     try {
       // A stopped agent session refuses prompts; restart it first, as the project chat
       // does. On failure the text stays in the composer and no message is shown as sent.
-      if (resumeAgentSessionId) {
+      if (resumeAgent) {
         try {
-          await resumeChatSessionAgent(projectId, sessionId, resumeAgentSessionId);
+          await resumeAgent();
           setError(null);
-          onAgentResumed?.();
         } catch (err) {
           setAgentActivity('idle');
           setError(
@@ -275,8 +270,7 @@ export const WorkspaceChatView: FC<WorkspaceChatViewProps> = memo(function Works
     sessionId,
     clearCancelError,
     setAgentActivity,
-    resumeAgentSessionId,
-    onAgentResumed,
+    resumeAgent,
   ]);
 
   // ── Upload files ──

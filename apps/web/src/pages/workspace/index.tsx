@@ -469,8 +469,7 @@ export function Workspace() {
                     <WorkspaceChatView
                       projectId={core.workspace.projectId}
                       sessionId={core.workspace.chatSessionId}
-                      resumeAgentSessionId={tabState.linkedChatResumeAgentSessionId}
-                      onAgentResumed={core.loadWorkspaceState}
+                      resumeAgent={tabState.resumeLinkedChatAgent}
                     />
                   </div>
                 ) : viewMode === 'conversation' && id && core.workspace?.url ? (
