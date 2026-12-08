@@ -31,12 +31,12 @@ Found on staging on 2026-09-28 while verifying PR #2173 (Instant in-place wake).
 
 ## Acceptance Criteria
 
-- [ ] The Stop control on a chat-linked workspace stops that chat's agent session. Resolve it
+- [x] The Stop control on a chat-linked workspace stops that chat's agent session. Resolve it
       through the canonical chat → agent session mapping (ProjectData `acp_sessions.chat_session_id`,
       `.claude/rules/06-technical-patterns.md` "Canonical Session Routing"), not "latest in workspace".
-- [ ] The row's status reflects the real agent session, not a hardcoded `running`, so a slept or
+- [x] The row's status reflects the real agent session, not a hardcoded `running`, so a slept or
       stopped session does not offer Stop as if it were live.
-- [ ] A rendered behavioral test clicks Stop on a chat-linked workspace and asserts the request
+- [x] A rendered behavioral test clicks Stop on a chat-linked workspace and asserts the request
       targets the agent session id, with a control for a workspace without a linked chat session.
 
 ## Research Findings (2026-12-08)
@@ -62,4 +62,10 @@ Found on staging on 2026-09-28 while verifying PR #2173 (Instant in-place wake).
 - [x] ~~Invalidate the mapping query after a stop~~ Not needed: stopping keeps the same chat → agent session mapping; the row updates from the refreshed `listAgentSessions` result. A 60s backstop refetch (`VITE_WORKSPACE_CHAT_AGENT_SESSION_POLL_MS`) picks up a new agent session after a fresh-start wake.
 - [x] Rendered tests: linked workspace Stop targets agent session id; unlinked control; non-running agent session offers no Stop
 - [x] Playwright visual audit 375px / 1280px
-- [ ] Staging end-to-end Stop on a real Instant chat workspace
+- [x] Staging end-to-end Stop on a real Instant chat workspace
+
+## Verification (2026-12-08)
+
+- Unit: `apps/web/tests/unit/pages/workspace/workspace-linked-chat-stop.test.tsx` (5 tests; the 4 linked-chat tests fail on pre-fix code).
+- Playwright: `apps/web/tests/playwright/workspace-linked-chat-stop-audit.spec.ts` (6/6 at 375x667 and 1280x800).
+- Staging: real Instant chat workspace; Stop sent `POST .../agent-sessions/<agent session id>/stop` → 200, agent session `stopped`, row shows "stopped" with no Stop. Evidence in PR #3065.
