@@ -1,0 +1,38 @@
+{
+  "head": "d1582365987aa6809ee0d1da7ca69f490e6ebaf9",
+  "workspaceId": "01M9BQG2NH3Y3JZM9K1K0Z6Q7M",
+  "checks": [
+    {
+      "differentWorkspaceTokenRefused": 401
+    },
+    {
+      "browserWebSocket": "create",
+      "commandOutput": "SQLITE_WRITE_OK",
+      "pong": true
+    },
+    {
+      "independentSQLiteRead": "own tab present",
+      "http": 200
+    },
+    {
+      "independentSQLiteRead": "own tab present",
+      "http": 200
+    },
+    {
+      "browserWebSocket": "reattach",
+      "commandOutput": "SQLITE_REATTACH_OK",
+      "pong": true
+    },
+    {
+      "independentSQLiteRead": "own tab present",
+      "http": 200
+    },
+    {
+      "independentSQLiteRead": "own tab absent",
+      "http": 200
+    },
+    {
+      "productionCloseAndSQLiteDeletion": "PASS"
+    }
+  ]
+}

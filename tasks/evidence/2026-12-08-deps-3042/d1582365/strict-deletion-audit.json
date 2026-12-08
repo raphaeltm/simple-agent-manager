@@ -1,0 +1,12 @@
+{
+  "rows": [
+    {
+      "node_id": "01M9BQ9GF4HMCFW2WB3273AQ59",
+      "event": "deleted_by_owner",
+      "reason": "owner_requested_node_deletion",
+      "created_at": "2026-12-08T21:06:20.169Z"
+    }
+  ],
+  "readOnly": true,
+  "at": "2026-12-08T21:06:48.648Z"
+}

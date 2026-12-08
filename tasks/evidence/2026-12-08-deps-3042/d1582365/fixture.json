@@ -1,0 +1,17 @@
+{
+  "name": "pr3042-sqlite-1796763597218",
+  "expectedRelease": "d1582365987aa6809ee0d1da7ca69f490e6ebaf9",
+  "startedAt": "2026-12-08T20:59:57.218Z",
+  "offering": {
+    "provider": "gcp",
+    "location": "us-central1-a",
+    "type": "e2-medium",
+    "vcpu": 2,
+    "ramGb": 4,
+    "priceHourly": 0.04035502506849315
+  },
+  "nodeId": "01M9BQ9GF4HMCFW2WB3273AQ59",
+  "projectId": "01M9BQD0ZN32ZC7TW5VT1CE1TZ",
+  "workspaceId": "01M9BQG2NH3Y3JZM9K1K0Z6Q7M",
+  "sessionId": "2040e411-c430-47be-a670-aa2ee401a361"
+}

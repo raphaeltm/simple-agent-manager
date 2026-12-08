@@ -1,0 +1,38 @@
+{
+  "results": [
+    {
+      "kind": "workspaces",
+      "id": "01M9BQG2NH3Y3JZM9K1K0Z6Q7M",
+      "deleteStatus": 200,
+      "absenceStatus": 404,
+      "proof": {
+        "success": true,
+        "deletionStatus": "confirmed"
+      },
+      "at": "2026-12-08T21:05:41.950Z"
+    },
+    {
+      "kind": "nodes",
+      "id": "01M9BQ9GF4HMCFW2WB3273AQ59",
+      "deleteStatus": 200,
+      "absenceStatus": 404,
+      "proof": {
+        "success": true
+      },
+      "at": "2026-12-08T21:06:21.297Z"
+    },
+    {
+      "kind": "projects",
+      "id": "01M9BQD0ZN32ZC7TW5VT1CE1TZ",
+      "deleteStatus": 200,
+      "absenceStatus": 404,
+      "proof": {
+        "success": true
+      },
+      "at": "2026-12-08T21:06:22.829Z"
+    }
+  ],
+  "signedOut": 200,
+  "privateAuthRemoved": true,
+  "at": "2026-12-08T21:06:23.208Z"
+}

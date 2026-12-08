@@ -1,0 +1,8 @@
+{
+  "nodeId": "01M9BQ9GF4HMCFW2WB3273AQ59",
+  "expected": "d1582365987aa6809ee0d1da7ca69f490e6ebaf9",
+  "matchedPaths": [
+    "systemInfo.agent.version"
+  ],
+  "at": "2026-12-08T21:01:43.010Z"
+}

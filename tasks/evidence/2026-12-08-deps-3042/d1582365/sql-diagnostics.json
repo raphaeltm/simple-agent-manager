@@ -1,0 +1,12 @@
+{
+  "nodeId": "01M9BQ9GF4HMCFW2WB3273AQ59",
+  "requestLines": 300,
+  "counts": {
+    "databaseLocked": 0,
+    "corruption": 0,
+    "sqlFailure": 0
+  },
+  "at": "2026-12-08T21:05:25.574Z",
+  "entries": 0,
+  "hasMore": false
+}
