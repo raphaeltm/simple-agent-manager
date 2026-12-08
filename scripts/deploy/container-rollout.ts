@@ -77,6 +77,9 @@ export function readRolloutTiming(env: NodeJS.ProcessEnv) {
     ),
   };
 }
+/** Only transport/HTTP availability failures may be retried by the wait gate. */
+class TransientRolloutReadError extends Error {}
+
 export function createRolloutApi(
   account: string,
   token: string,
@@ -94,9 +97,14 @@ export function createRolloutApi(
         }
       );
     } catch {
-      throw new Error('Container rollout API request failed');
+      throw new TransientRolloutReadError('Container rollout API request failed');
     }
-    if (!response.ok) throw new Error(`Container rollout API HTTP ${response.status}`);
+    if (!response.ok) {
+      const message = `Container rollout API HTTP ${response.status}`;
+      if (response.status === 429 || (response.status >= 500 && response.status < 600))
+        throw new TransientRolloutReadError(message);
+      throw new Error(message);
+    }
     let payload: Record<string, unknown>;
     try {
       payload = record(await response.json());
@@ -238,6 +246,17 @@ export async function waitForContainerRollouts(
   const targets = new Map<string, Target>();
   const statuses = new Map<string, string>();
   const lastStatus = () => [...statuses.values()].join('; ') || 'not read';
+  let lastReadError: string | undefined;
+  function retryRead(error: unknown, status: string): boolean {
+    if (!(error instanceof TransientRolloutReadError)) return false;
+    lastReadError = `(${status}): ${error.message}`;
+    log(`Container rollout read failed; retry at next poll ${lastReadError}`);
+    return true;
+  }
+  async function nextPoll(): Promise<void> {
+    await sleep(Math.min(options.pollIntervalMs, Math.max(0, deadline - now())));
+    return poll();
+  }
 
   async function checkApplication(prior: Snapshot, applications: Application[]): Promise<boolean> {
     let status = statuses.get(prior.name) ?? `application=${prior.applicationId ?? prior.name}`;
@@ -268,16 +287,21 @@ export async function waitForContainerRollouts(
         log(`Container rollout completed with stale application list version (${status})`);
       return complete;
     } catch (error) {
+      if (retryRead(error, status)) return false;
       throw new Error(`Container rollout gate failed (${status}): ${errorMessage(error)}`);
     }
   }
   async function poll(): Promise<void> {
     if (now() >= deadline)
-      throw new Error(`Container rollout timed out after ${options.timeoutMs}ms (${lastStatus()})`);
+      throw new Error(
+        `Container rollout timed out after ${options.timeoutMs}ms (${lastStatus()})` +
+          (lastReadError ? `; last read error ${lastReadError}` : '')
+      );
     let applications: Application[];
     try {
       applications = await api.applications();
     } catch (error) {
+      if (retryRead(error, lastStatus())) return nextPoll();
       throw new Error(`Container rollout gate failed (${lastStatus()}): ${errorMessage(error)}`);
     }
     // Independent application reads can overlap; the next poll always waits for this one.
@@ -285,8 +309,7 @@ export async function waitForContainerRollouts(
       before.map((prior) => checkApplication(prior, applications))
     );
     if (complete.every(Boolean)) return;
-    await sleep(Math.min(options.pollIntervalMs, Math.max(0, deadline - now())));
-    return poll();
+    return nextPoll();
   }
   await poll();
 }

@@ -156,6 +156,7 @@ describe('container rollout deploy gate', () => {
       await expect(waitForContainerRollouts(h.api, before, h.options)).rejects.toThrow(
         /gate failed.*rollout=new status=/
       );
+      expect(h.options.sleep).not.toHaveBeenCalled();
     }
   );
   it('rejects completed34% rollout', async () => {
@@ -222,6 +223,166 @@ describe('container rollout deploy gate', () => {
   });
 });
 describe('Cloudflare response boundary', () => {
+  function pollingApi(
+    h: ReturnType<typeof harness>,
+    endpoint: 'applications' | 'rollouts',
+    failure: () => Promise<Response>,
+    persistent = false
+  ) {
+    const fetcher = vi.fn(async (url: string | URL | Request) => {
+      const isRollout = String(url).endsWith('/rollouts');
+      const targeted = endpoint === 'rollouts' ? isRollout : !isRollout;
+      if (targeted && h.options.now() >= 10 && (persistent || h.options.now() === 10))
+        return failure();
+      return new Response(
+        JSON.stringify({
+          success: true,
+          result: isRollout
+            ? [rollout(h.options.now() >= 20 ? 'completed' : 'progressing')]
+            : [{ id: 'app', name: before[0].name, version: 5 }],
+        })
+      );
+    });
+    return {
+      api: createRolloutApi(
+        'account',
+        'secret-token',
+        new AbortController().signal,
+        fetcher as typeof fetch
+      ),
+      fetcher,
+    };
+  }
+  describe.each(['applications', 'rollouts'] as const)('%s reads', (endpoint) => {
+    it.each([500, 503, 429, 'network'] as const)(
+      'recovers from one mid-rollout %s',
+      async (failure) => {
+        const h = harness();
+        const { api } = pollingApi(h, endpoint, async () => {
+          if (failure === 'network') throw new TypeError('secret-token do-not-log');
+          return new Response('secret-token do-not-log', { status: failure });
+        });
+        await expect(waitForContainerRollouts(api, before, h.options)).resolves.toBeUndefined();
+        expect(h.options.now()).toBe(20);
+        expect(h.options.sleep.mock.calls).toEqual([[10], [10]]);
+        expect(h.options.log.mock.calls.flat().join(' ')).toContain('retry');
+        expect(h.options.log.mock.calls.flat().join(' ')).not.toContain('secret-token');
+        expect(h.options.log).toHaveBeenLastCalledWith(expect.stringContaining('status=completed'));
+      }
+    );
+    it('fails persistent 500s exactly at the deadline with the last error', async () => {
+      const h = harness();
+      h.options.timeoutMs = 95;
+      const { api, fetcher } = pollingApi(
+        h,
+        endpoint,
+        async () => new Response('do-not-log', { status: 500 }),
+        true
+      );
+      await expect(waitForContainerRollouts(api, before, h.options)).rejects.toThrow(
+        /timed out after 95ms.*rollout=new status=progressing.*HTTP 500/
+      );
+      expect(h.options.now()).toBe(95);
+      expect(h.options.sleep).toHaveBeenLastCalledWith(5);
+      expect(fetcher).toHaveBeenCalledTimes(endpoint === 'applications' ? 11 : 20);
+    });
+    it.each([401, 403, 404])('fails HTTP %s immediately', async (status) => {
+      const h = harness();
+      const { api } = pollingApi(
+        h,
+        endpoint,
+        async () => new Response('do-not-log', { status }),
+        true
+      );
+      await expect(waitForContainerRollouts(api, before, h.options)).rejects.toThrow(
+        `HTTP ${status}`
+      );
+      expect(h.options.now()).toBe(10);
+      expect(h.options.sleep).toHaveBeenCalledTimes(1);
+    });
+    it('fails unreadable successful responses immediately', async () => {
+      const h = harness();
+      const { api } = pollingApi(h, endpoint, async () => new Response('not json'), true);
+      await expect(waitForContainerRollouts(api, before, h.options)).rejects.toThrow('Unreadable');
+      expect(h.options.now()).toBe(10);
+    });
+  });
+
+  it('recovers after a 500 followed by a network error in the same rollout', async () => {
+    const h = harness();
+    const fetcher = vi.fn(async (url: string | URL | Request) => {
+      const time = h.options.now();
+      if (String(url).endsWith('/rollouts')) {
+        if (time === 10) return new Response('do-not-log', { status: 500 });
+        if (time === 20) throw new TypeError('secret-token do-not-log');
+      }
+      return new Response(
+        JSON.stringify({
+          success: true,
+          result: String(url).endsWith('/rollouts')
+            ? [rollout(time >= 30 ? 'completed' : 'progressing')]
+            : [{ id: 'app', name: before[0].name, version: 5 }],
+        })
+      );
+    });
+    const api = createRolloutApi(
+      'account',
+      'secret-token',
+      new AbortController().signal,
+      fetcher as typeof fetch
+    );
+    await expect(waitForContainerRollouts(api, before, h.options)).resolves.toBeUndefined();
+    expect(h.options.now()).toBe(30);
+    expect(h.options.sleep).toHaveBeenCalledTimes(3);
+    expect(h.options.log.mock.calls.flat().join(' ')).not.toContain('secret-token');
+  });
+
+  it('does not hide another application failure behind a transient read', async () => {
+    const h = harness();
+    const fetcher = vi.fn(async (url: string | URL | Request) => {
+      const path = String(url);
+      if (path.endsWith('/app/rollouts')) return new Response('do-not-log', { status: 500 });
+      return new Response(
+        JSON.stringify({
+          success: true,
+          result: path.endsWith('/rollouts')
+            ? [rollout('failed')]
+            : [
+                { id: 'app', name: before[0].name, version: 5 },
+                { id: 'other', name: 'other-app', version: 5 },
+              ],
+        })
+      );
+    });
+    const api = createRolloutApi(
+      'account',
+      'secret-token',
+      new AbortController().signal,
+      fetcher as typeof fetch
+    );
+    await expect(
+      waitForContainerRollouts(
+        api,
+        [...before, { ...before[0], name: 'other-app', applicationId: 'other' }],
+        h.options
+      )
+    ).rejects.toThrow('Container rollout failed');
+    expect(h.options.sleep).not.toHaveBeenCalled();
+  });
+
+  it('keeps snapshot failures immediate even when the response is transient', async () => {
+    const h = harness();
+    const { api, fetcher } = pollingApi(
+      h,
+      'applications',
+      async () => new Response('do-not-log', { status: 500 }),
+      true
+    );
+    await h.options.sleep(10);
+    await expect(snapshotApplications(api, [before[0].name])).rejects.toThrow('HTTP 500');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it('accepts completed pinned rollout when list is stale and application GET is current', async () => {
     const application = { id: 'app', name: before[0].name, version: 5 };
     const fetcher = vi.fn(async (url: string | URL | Request) => {
