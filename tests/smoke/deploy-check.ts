@@ -104,7 +104,9 @@ export function mockSmokeWebSocket(ws: Pick<WebSocketRoute, 'onMessage' | 'send'
     if (typeof message !== 'string') return;
     let type: unknown;
     try {
-      type = (JSON.parse(message) as { type?: unknown } | null)?.type;
+      const payload: unknown = JSON.parse(message);
+      if (payload === null || typeof payload !== 'object' || !('type' in payload)) return;
+      type = payload.type;
     } catch {
       return;
     }

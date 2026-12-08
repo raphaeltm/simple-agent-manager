@@ -296,7 +296,7 @@ type Config struct {
 	SysInfoDockerTimeout                    time.Duration // Timeout for Docker CLI commands in system info (default: 10s)
 	SysInfoVersionTimeout                   time.Duration // Timeout for version check commands (default: 5s)
 	SysInfoCacheTTL                         time.Duration // Cache TTL for system info responses (default: 5s)
-	HeartbeatDockerStatsTimeout             time.Duration // Timeout for heartbeat Docker stats (default: 2s)
+	HeartbeatDockerStatsTimeout             time.Duration // Timeout for heartbeat Docker discovery and stats (default: 5s)
 	HeartbeatWorkspaceMetricsMaxContainers  int           // Max workspace containers measured per heartbeat (default: 8)
 	HeartbeatWorkspaceMetricsMaxOutputBytes int64         // Max bytes read from heartbeat Docker metric commands (default: 64 KiB)
 
