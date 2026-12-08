@@ -1,5 +1,50 @@
 # Resuming a deliberately stopped Instant agent session wedges it in `recovery`
 
+## Completion — 2026-12-08
+
+Shipped through original [PR #3065](https://github.com/raphaeltm/simple-agent-manager/pull/3065),
+merged normally at 22:36:58 UTC as `9423f06b80774fd9db0e1d324b24ebd37f0655b8`.
+The original branch remains at reviewed head `0f4fb3eb0b2ed5a787069320a116faabb8537965`.
+
+- Feature CI [48156293352](https://github.com/raphaeltm/simple-agent-manager/actions/runs/48156293352)
+  and merged-main CI [48178274939](https://github.com/raphaeltm/simple-agent-manager/actions/runs/48178274939)
+  passed. Sonar reported zero new open issues, Codex zero findings/unresolved findings;
+  all five binding review threads are resolved. Independent security and final
+  completion A–F audits passed without remaining implementation gaps.
+- Full Go race suite passed across all packages (server 158.447s), plus 114 real
+  Worker tests, 54 recovery tests, API typecheck/lint and Go vet. The authenticated
+  snapshot-cancellation regression passed and failed under its surgical context revert.
+- Exact-head normal staging [48160394178 attempt 2](https://github.com/raphaeltm/simple-agent-manager/actions/runs/48160394178/attempts/2)
+  passed deployment, rollouts, exact-commit check, health and smoke. Attempt 1's
+  transient fake-upstream fetch failure was investigated through Cloudflare state
+  and the same successful Node probe before one normal failed-job retry.
+- Real Instant workspace UI: Stop200 → resume200 → prompt202 → exactly one
+  `RESUMED-997828026144` response, preserving the untracked file and conversation context
+  in the same workspace/node/canonical agent. Physical `agent.load_session_ok` and
+  `agent_session.resumed` confirmed native ACP `01a25799-abd2-7573-9666-434456d1c155`;
+  final activity was idle. No NewSession or automatic initial-prompt replay occurred.
+- A fresh Hetzner cx23 (2 vCPU/4 GB) ran the exact final Go binary, reported heartbeat,
+  returned authenticated system-info200 and browser200 with no page errors, and
+  delivered a frame through the real API-to-Go WebSocket.
+- Strict cleanup: Instant DELETE200/confirmed, workspace404/virtual-node404, chat
+  stopped; VM strict DELETE200 then node404. Normal lease release
+  [48168806347](https://github.com/raphaeltm/simple-agent-manager/actions/runs/48168806347)
+  passed; primary staging was free with an empty queue. Private authentication was removed.
+- Own automatic production [48180516469](https://github.com/raphaeltm/simple-agent-manager/actions/runs/48180516469)
+  passed deployment, container rollout, exact-commit verification and
+  `Record successful production deployment` for the merge SHA. Read-only checks at
+  23:09 UTC confirmed API health200/healthy and app200; no production lifecycle test ran.
+
+Final live [desktop](https://raw.githubusercontent.com/raphaeltm/simple-agent-manager/307ac18e7dc3130a45361ab176324c000e794ce4/screenshots/live-3065-final-instant-resumed-desktop.png)
+and [mobile](https://raw.githubusercontent.com/raphaeltm/simple-agent-manager/307ac18e7dc3130a45361ab176324c000e794ce4/screenshots/live-3065-final-instant-resumed-mobile.png)
+screenshots were inspected for readability, clipping and overflow. One explicit setup
+clarification addressed the existing first-turn MCP discovery refusal in the same fixture;
+the first browser attempt ended before Stop or continuation, then the continuity test
+ran once. The existing [MCP discovery issue](../backlog/2026-11-07-codex-first-turn-misses-deferred-sam-mcp-tools.md) carries the additional reproduction.
+
+Historical progress notes below retain the investigation; this completion evidence
+supersedes their earlier pending-state notes.
+
 ## Problem
 
 After an Instant (cf-container) chat's agent session is stopped on purpose
@@ -125,8 +170,8 @@ Local evidence as of the backend continuation:
 - [x] Preserve an unfenced success control with no initial prompt.
 - [x] Validate real D1 startup ownership, all-three-write CAS and attempt cleanup controls.
 - [x] Complete current-head code/test CI and leased live Instant and fresh VM validation.
-- [ ] Resolve binding review proof, validate completion and archive after live success.
-- [ ] Merge normally, observe automatic production deployment and basic health, and
+- [x] Resolve binding review proof, validate completion and archive after live success.
+- [x] Merge normally, observe automatic production deployment and basic health, and
       confirm cleanup of owned fixtures and staging lease.
 
 The 20 new Workers tests plus the previous 77 pass (97/97). Removing the ownership
