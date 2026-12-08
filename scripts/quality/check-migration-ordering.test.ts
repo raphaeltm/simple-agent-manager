@@ -103,7 +103,9 @@ describe('D1 migration ordering check', () => {
     expect(
       isAllowedDuplicateSet(join(ROOT, 'apps/api/src/db/migrations'), '0271', [
         '0271_inbox_reply_delivery.sql',
+        '0271_node_provider_create_attempt.sql',
         '0271_unapplied_replacement.sql',
+        '0271_session_snapshot_startup_failure_intent.sql',
       ])
     ).toBe(false);
   });
