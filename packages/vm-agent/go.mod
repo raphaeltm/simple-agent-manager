@@ -9,7 +9,7 @@ require (
 	github.com/coder/acp-go-sdk v0.20.0
 	github.com/compose-spec/compose-go/v2 v2.17.0
 	github.com/creack/pty v1.1.24
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/klauspost/compress v1.20.5
