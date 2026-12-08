@@ -157,6 +157,8 @@ describe('AI Model Registry', () => {
       // Post-mortem: DEFAULT_SAM_MODEL pointed at claude-sonnet-4-20250514 for ~6
       // weeks after its 2026-06-15 retirement.
       const retiredAnthropicModels = [
+        'claude-sonnet-4-5-20250929',
+        'claude-sonnet-4-5',
         'claude-sonnet-4-20250514',
         'claude-opus-4-20250514',
         'claude-opus-4-1-20250805',
