@@ -261,6 +261,7 @@ func Load() (*Config, error) {
 		ResourceHistoryMaxSamples:        getBoundedPositiveEnvInt(EnvResourceHistoryMaxSamples, DefaultResourceHistoryMaxSamples, MaxResourceHistoryMaxSamples),
 
 		// Git integration settings - configurable per constitution principle XI
+		RuntimeAssetsRetry:       loadRuntimeAssetsRetryConfig(),
 		GitTokenTimeout:          getEnvDuration("GIT_TOKEN_TIMEOUT", DefaultGitTokenTimeout),
 		GitTokenAttemptTimeout:   getEnvDuration("GIT_TOKEN_ATTEMPT_TIMEOUT", DefaultGitTokenAttemptTimeout),
 		GitTokenMaxAttempts:      getEnvInt("GIT_TOKEN_MAX_ATTEMPTS", DefaultGitTokenMaxAttempts),

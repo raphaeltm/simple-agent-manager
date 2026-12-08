@@ -398,8 +398,21 @@ describe('deploy check configuration', () => {
       'at most 60000'
     );
     expect(() => readDeployCheckSettings({ DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: '100001' })).toThrow(
-      'at most 100000'
+      'DEPLOY_HEALTH_REQUEST_TIMEOUT_MS must be an integer from 1000 to 100000'
     );
+  });
+
+  it('accepts the request deadline range the staging Health Check step accepts, and no wider', () => {
+    // deploy-reusable.yml's Health Check reads the same variable and rejects values below 1000;
+    // a value one step accepts and the other rejects would fail only staging deploys.
+    for (const value of ['1000', '100000'])
+      expect(
+        readDeployCheckSettings({ DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: value }).requestTimeoutMs
+      ).toBe(Number(value));
+    for (const value of ['1', '999', '0', '1e4', '01000', '1000.0', '0x3E8', ' 2000'])
+      expect(() => readDeployCheckSettings({ DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: value })).toThrow(
+        'DEPLOY_HEALTH_REQUEST_TIMEOUT_MS must be an integer from 1000 to 100000'
+      );
   });
 
   it('requires a full commit SHA, a Worker name and an https API URL', () => {

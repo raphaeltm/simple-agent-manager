@@ -21,10 +21,17 @@ export default defineConfig({
   timeout: 30_000,
   use: {
     baseURL: process.env.SMOKE_TEST_URL || 'https://app.sammy.party',
-    trace: 'on-first-retry',
+    // A trace records every request's headers and the options passed to route.fetch() and
+    // request.fetch(), so with the deploy-check header configured it would write the secret into
+    // trace.zip. GitHub log masking does not reach files, so protected runs record no trace.
+    trace: process.env.DEPLOY_CHECK_HEADER_VALUE ? 'off' : 'on-first-retry',
     screenshot: 'only-on-failure',
     browserName: 'chromium',
     viewport: { width: 1280, height: 800 },
+    // The deploy-check header reaches browser traffic only through request interception
+    // (tests/smoke/fixtures.ts), and Playwright cannot intercept requests the app's service worker
+    // handles. With the header configured, block service workers so every request is intercepted.
+    serviceWorkers: process.env.DEPLOY_CHECK_HEADER_VALUE ? 'block' : 'allow',
     // Cookies will be set by the auth helper
   },
   // No webServer — tests run against a live deployment
