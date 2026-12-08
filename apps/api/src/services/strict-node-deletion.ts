@@ -24,6 +24,7 @@ import {
 import { releaseTerminatedNodeIngress } from './node-provisioning-ingress';
 import {
   deleteWithCurrentOwnerCredential,
+  expectedNodeOwnershipLabels,
   NodeTeardownBlockedError,
   resolveStrictNodeTeardownAuthority,
 } from './node-teardown-authority';
@@ -52,8 +53,7 @@ import { destroyVmAgentContainer } from './vm-agent-container';
 
 export type StrictNodeDeletionResult = {
   /**
-   * `deletion_pending`: only in `providerDeletion: 'request'` mode. The provider deletion was
-   * started (or is still running) and no termination proof was written; call again later.
+   * `deletion_pending`: request mode started deletion; no termination proof exists yet. Retry later.
    */
   providerVm: 'no-instance' | 'deleted' | 'already-absent' | 'deletion_pending';
   runtimeTerminationConfirmedAt: string | null;
@@ -139,6 +139,14 @@ async function deleteStrictProviderInstance(
   }
 
   const authority = await resolveStrictNodeTeardownAuthority(db, node, userId, env);
+  const expectedInstance =
+    node.cloudProvider === 'gcp' && hasManagedVmPlacementProof(node)
+      ? {
+          id: providerInstanceId,
+          location: node.vmLocation,
+          labels: expectedNodeOwnershipLabels(node, env),
+        }
+      : undefined;
   await requireSameNodeIncarnation(db, node, 'provider delete');
   await beforeDestroy?.();
   // Black box recorder: bounded and best-effort, never blocks teardown beyond its timeout.
@@ -150,7 +158,8 @@ async function deleteStrictProviderInstance(
       authority.providerResult.provider,
       deletion.mode,
       deletion.sendGraceMs,
-      requestContext
+      requestContext,
+      expectedInstance
     );
   }
   // The placement credential no longer resolves (rotated, re-saved, reconnected). Ownership
@@ -164,7 +173,15 @@ async function deleteStrictProviderInstance(
     },
     requestContext,
     (provider) =>
-      sendProviderDeletion(db, node, provider, deletion.mode, deletion.sendGraceMs, requestContext)
+      sendProviderDeletion(
+        db,
+        node,
+        provider,
+        deletion.mode,
+        deletion.sendGraceMs,
+        requestContext,
+        expectedInstance
+      )
   );
 }
 
@@ -193,39 +210,36 @@ async function claimManagedNodeDeletion(db: NodeDb, node: NodeRow): Promise<Node
   );
 }
 
-/**
- * Strict node teardown for cleanup paths where hiding a failed cloud delete is
- * worse than surfacing a stale D1 row. Unlike deleteNodeResources(), this does
- * not cascade workspace status; callers must update workspace rows only after
- * external resources have actually been removed.
- */
-export async function deleteNodeResourcesStrict(
+interface StrictNodeDeletionOptions {
+  cleanupDns?: boolean;
+  /** Only the explicit permanent operator deletion adapter may discard local workspace data. */
+  explicitPermanentDeletion?: boolean;
+  boundedStrandedRetirement?: import('./bounded-stranded-retirement-authority').BoundedStrandedRetirement;
+  expectedRuntime?: StrictNodeRuntimeIdentity;
+  /** Synchronously carries only an ownership-verified, persisted providerless recovery to the caller. */
+  onProviderInstanceIdRecovered?: (providerInstanceId: string) => void;
+  workspaceDeletion?: ContainerWorkspaceDeletionAuthority;
+  preservedVm?: PreservedVmRetirement;
+  providerRequestContext?: ProviderRequestContext;
+  requestDeadlineMs?: number;
+  /**
+   * `request` returns `deletion_pending`; a later cleanup confirms the provider's record.
+   * Default `wait` deletes synchronously.
+   */
+  providerDeletion?: ProviderDeletionMode;
+  /** How long a started deletion may stay unconfirmed before `teardown_deletion_unconfirmed`. */
+  providerDeletionConfirmMaxMs?: number;
+  /** Per-attempt budget of the sender; a record younger than this may still be in flight. */
+  providerDeletionSendGraceMs?: number;
+}
+
+async function loadStrictDeletionTarget(
+  db: NodeDb,
   nodeId: string,
   userId: string,
   env: Env,
-  options: {
-    cleanupDns?: boolean;
-    /** Only the explicit permanent operator deletion adapter may discard local workspace data. */
-    explicitPermanentDeletion?: boolean;
-    boundedStrandedRetirement?: import('./bounded-stranded-retirement-authority').BoundedStrandedRetirement;
-    expectedRuntime?: StrictNodeRuntimeIdentity;
-    workspaceDeletion?: ContainerWorkspaceDeletionAuthority;
-    preservedVm?: PreservedVmRetirement;
-    providerRequestContext?: ProviderRequestContext;
-    requestDeadlineMs?: number;
-    /**
-     * `request`: start a provider deletion without waiting for it and return `deletion_pending`;
-     * a later call confirms it from the provider's record (deadline-bounded cleanup cron only).
-     * Default `wait`.
-     */
-    providerDeletion?: ProviderDeletionMode;
-    /** How long a started deletion may stay unconfirmed before `teardown_deletion_unconfirmed`. */
-    providerDeletionConfirmMaxMs?: number;
-    /** Per-attempt budget of the sender; a record younger than this may still be in flight. */
-    providerDeletionSendGraceMs?: number;
-  } = {}
-): Promise<StrictNodeDeletionResult> {
-  const db = drizzle(env.DATABASE, { schema });
+  options: StrictNodeDeletionOptions
+): Promise<NodeRow> {
   let initialNode = await requireStrictNode(db, nodeId, userId);
   if (
     matchesExpectedRuntime(initialNode, options.expectedRuntime) &&
@@ -236,6 +250,126 @@ export async function deleteNodeResourcesStrict(
   if (!matchesExpectedRuntime(initialNode, options.expectedRuntime)) {
     throw new Error(`Strict node deletion target was reincarnated before claim: node=${nodeId}`);
   }
+  return initialNode;
+}
+
+async function finishExistingTerminationProof(
+  db: NodeDb,
+  node: NodeRow,
+  initialNode: NodeRow,
+  userId: string,
+  env: Env,
+  options: StrictNodeDeletionOptions,
+  confirmedAt: string
+): Promise<StrictNodeDeletionResult> {
+  // Providerless proof requires exact managed placement, or an insert-time absence marker
+  // untouched by a provider identity claim (`isNeverRequestedVmPlaceholder`).
+  if (
+    initialNode.status === 'destroying' &&
+    node.runtime === 'vm' &&
+    !node.providerInstanceId &&
+    !isNeverRequestedVmPlaceholder(initialNode) &&
+    !hasManagedVmPlacementProof(
+      initialNode,
+      await isNodeCapacitySourceReleased(env.DATABASE, initialNode)
+    )
+  ) {
+    throw new Error(`Providerless VM termination proof lacks managed placement: node=${node.id}`);
+  }
+  await requireSameNodeIncarnation(db, node, 'existing termination proof use');
+  if (options.cleanupDns !== false) {
+    await deleteStrictNodeDnsRecord(
+      node,
+      userId,
+      env,
+      options.requestDeadlineMs,
+      options.providerRequestContext?.signal
+    );
+  }
+  await markWorkspaceRuntimeTerminationConfirmed(db, node, confirmedAt);
+  await releaseTerminatedNodeIngress(env, node);
+  // Last, so a DNS failure holds back only the node's retirement (and the IP it clears).
+  await releaseNodeAppRouteDnsRecords(env, node, options.providerRequestContext?.signal);
+  return {
+    providerVm: node.providerInstanceId ? 'already-absent' : 'no-instance',
+    runtimeTerminationConfirmedAt: confirmedAt,
+    runtimeIncarnationId: node.runtimeIncarnationId,
+    providerInstanceId: node.providerInstanceId,
+  };
+}
+
+async function deleteStrictVm(
+  db: NodeDb,
+  node: NodeRow,
+  initialNode: NodeRow,
+  userId: string,
+  env: Env,
+  options: StrictNodeDeletionOptions,
+  hooks: {
+    beforeDestroy: (() => Promise<void>) | undefined;
+    onRecovered: (node: NodeRow) => void;
+  }
+): Promise<{ node: NodeRow; providerVm: StrictNodeDeletionResult['providerVm'] }> {
+  let providerVm: StrictNodeDeletionResult['providerVm'];
+  try {
+    let resolvedAbsent = false;
+    if (initialNode.status === 'destroying' && node.runtime === 'vm' && !node.providerInstanceId) {
+      const recovered = await reconcileStrictProviderlessVm(
+        db,
+        node,
+        userId,
+        env,
+        options.providerRequestContext
+      );
+      if (recovered) {
+        node = recovered;
+        // The workspace guard's runtime fence must use the identity we just persisted.
+        hooks.onRecovered(recovered);
+        if (recovered.providerInstanceId)
+          options.onProviderInstanceIdRecovered?.(recovered.providerInstanceId);
+      } else resolvedAbsent = true;
+    }
+    providerVm = resolvedAbsent
+      ? 'already-absent'
+      : await deleteStrictProviderInstance(
+          db,
+          node,
+          userId,
+          env,
+          {
+            mode: options.providerDeletion ?? 'wait',
+            confirmMaxMs:
+              options.providerDeletionConfirmMaxMs ?? DEFAULT_NODE_PROVIDER_DELETION_CONFIRM_MAX_MS,
+            sendGraceMs:
+              options.providerDeletionSendGraceMs ??
+              DEFAULT_NODE_PROVIDER_DELETION_REQUEST_TIMEOUT_MS,
+          },
+          options.providerRequestContext,
+          hooks.beforeDestroy
+        );
+  } catch (error) {
+    // Every entry point (owner delete, NodeLifecycle stop, cleanup cron, deployment and
+    // TaskRunner cleanup) funnels through here, so a named refusal is recorded once, visibly.
+    if (error instanceof NodeTeardownBlockedError) {
+      await recordNodeTeardownBlocked(env, node, error);
+    }
+    throw error;
+  }
+  return { node, providerVm };
+}
+
+/**
+ * Strict teardown surfaces cloud deletion failures. Unlike deleteNodeResources(), it leaves
+ * workspace status to callers, who may update it only after external termination is proved.
+ */
+export async function deleteNodeResourcesStrict(
+  nodeId: string,
+  userId: string,
+  env: Env,
+  options: StrictNodeDeletionOptions = {}
+): Promise<StrictNodeDeletionResult> {
+  const db = drizzle(env.DATABASE, { schema });
+  let initialNode = await loadStrictDeletionTarget(db, nodeId, userId, env, options);
   // The confirm phase skipped the ordinary claim guards because a deletion was already sent for
   // this runtime. If the record no longer describes it, nothing was sent for this runtime: clear
   // the record and fail, so the ordinary guarded phases decide (never a new DELETE from here).
@@ -246,11 +380,8 @@ export async function deleteNodeResourcesStrict(
     );
   }
 
-  // User-owned (BYO) machines have no SAM-provisioned cloud VM: strict deletion of the cloud
-  // instance is a no-op ("nothing to delete"), never a hard error, and NEVER a provider.deleteVM
-  // against the user's hardware — even defensively if a providerInstanceId were somehow set.
-  // Enrollment tunnels of user-owned machines are not managed here (node-tunnel-* covers
-  // only SAM-provisioned managed nodes). See architecture-critique #2.
+  // BYO hardware has no SAM-provisioned VM: never call provider.deleteVM, even if an instance
+  // ID is set. Its enrollment tunnel is also outside managed-node teardown.
   if (isUserOwnedNodeClass(initialNode.nodeClass)) {
     return {
       providerVm: 'no-instance',
@@ -275,48 +406,22 @@ export async function deleteNodeResourcesStrict(
           options.preservedVm,
           options.boundedStrandedRetirement
         );
-  // A deletion already started for this exact runtime passed these guards before it was sent.
+  // An existing deletion for this exact runtime already passed these guards.
   if (!initialNode.runtimeTerminationConfirmedAt && !pendingProviderDeletionFor(initialNode)) {
     await beforeDestroy?.();
   }
-  const node = await claimManagedNodeDeletion(db, initialNode);
+  let node = await claimManagedNodeDeletion(db, initialNode);
 
   if (node.runtimeTerminationConfirmedAt) {
-    // A providerless proof is trusted from an exact managed placement, or when the row never
-    // requested a create at all: the insert-time absence proof survives only until the provider
-    // identity claim, so nothing can exist at the provider (`isNeverRequestedVmPlaceholder`).
-    if (
-      initialNode.status === 'destroying' &&
-      node.runtime === 'vm' &&
-      !node.providerInstanceId &&
-      !isNeverRequestedVmPlaceholder(initialNode) &&
-      !hasManagedVmPlacementProof(
-        initialNode,
-        await isNodeCapacitySourceReleased(env.DATABASE, initialNode)
-      )
-    ) {
-      throw new Error(`Providerless VM termination proof lacks managed placement: node=${nodeId}`);
-    }
-    await requireSameNodeIncarnation(db, node, 'existing termination proof use');
-    if (options.cleanupDns !== false) {
-      await deleteStrictNodeDnsRecord(
-        node,
-        userId,
-        env,
-        options.requestDeadlineMs,
-        options.providerRequestContext?.signal
-      );
-    }
-    await markWorkspaceRuntimeTerminationConfirmed(db, node, node.runtimeTerminationConfirmedAt);
-    await releaseTerminatedNodeIngress(env, node);
-    // Last, so a DNS failure holds back only the node's retirement (and the IP it clears).
-    await releaseNodeAppRouteDnsRecords(env, node, options.providerRequestContext?.signal);
-    return {
-      providerVm: node.providerInstanceId ? 'already-absent' : 'no-instance',
-      runtimeTerminationConfirmedAt: node.runtimeTerminationConfirmedAt,
-      runtimeIncarnationId: node.runtimeIncarnationId,
-      providerInstanceId: node.providerInstanceId,
-    };
+    return finishExistingTerminationProof(
+      db,
+      node,
+      initialNode,
+      userId,
+      env,
+      options,
+      node.runtimeTerminationConfirmedAt
+    );
   }
 
   if (node.runtime === 'cf-container') {
@@ -348,43 +453,14 @@ export async function deleteNodeResourcesStrict(
   // the node `destroying`, so they judge as released. A failure throws here, leaving the VM (and
   // its IP) in place and the node retryable; nothing has been deleted at the provider yet.
   await releaseNodeAppRouteDnsRecords(env, node, options.providerRequestContext?.signal);
-  let providerVm: StrictNodeDeletionResult['providerVm'];
-  try {
-    providerVm =
-      initialNode.status === 'destroying' && node.runtime === 'vm' && !node.providerInstanceId
-        ? await reconcileStrictProviderlessVm(
-            db,
-            node,
-            userId,
-            env,
-            options.providerRequestContext,
-            beforeDestroy
-          )
-        : await deleteStrictProviderInstance(
-            db,
-            node,
-            userId,
-            env,
-            {
-              mode: options.providerDeletion ?? 'wait',
-              confirmMaxMs:
-                options.providerDeletionConfirmMaxMs ??
-                DEFAULT_NODE_PROVIDER_DELETION_CONFIRM_MAX_MS,
-              sendGraceMs:
-                options.providerDeletionSendGraceMs ??
-                DEFAULT_NODE_PROVIDER_DELETION_REQUEST_TIMEOUT_MS,
-            },
-            options.providerRequestContext,
-            beforeDestroy
-          );
-  } catch (error) {
-    // Every entry point (owner delete, NodeLifecycle stop, cleanup cron, deployment and
-    // TaskRunner cleanup) funnels through here, so a named refusal is recorded once, visibly.
-    if (error instanceof NodeTeardownBlockedError) {
-      await recordNodeTeardownBlocked(env, node, error);
-    }
-    throw error;
-  }
+  const deletion = await deleteStrictVm(db, node, initialNode, userId, env, options, {
+    beforeDestroy,
+    onRecovered: (recovered) => {
+      initialNode = recovered;
+    },
+  });
+  node = deletion.node;
+  const providerVm = deletion.providerVm;
   if (providerVm === 'deletion_pending') {
     // No proof: the provider has not confirmed the deletion yet.
     return {

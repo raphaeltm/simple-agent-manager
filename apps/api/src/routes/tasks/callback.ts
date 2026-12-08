@@ -11,6 +11,7 @@ import { toTaskResponse } from '../../lib/mappers';
 import { requireRouteParam } from '../../lib/route-helpers';
 import { errors } from '../../middleware/error';
 import { jsonValidator, UpdateTaskStatusSchema } from '../../schemas';
+import { AGENT_START_FAILED } from '../../services/agent-startup-failure';
 import { fileTaskFailure } from '../../services/inbox/system-errors';
 import { verifyCallbackToken } from '../../services/jwt';
 import * as notificationService from '../../services/notification';
@@ -304,6 +305,9 @@ taskCallbackRoute.post(
       await revalidateWorkspace();
       await cleanupTerminalTaskResourcesOrThrow(c.env, taskId, {
         status: callbackTerminalStatus,
+        ...(body.toStatus === 'failed' && body.errorMessage === AGENT_START_FAILED
+          ? { freshInstantStartupFailure: true, startupAgentSessionId: body.startupAgentSessionId }
+          : {}),
         errorMessage: task.errorMessage,
         projectId,
         failureLogEvent: 'task.callback_terminal_cleanup_failed',
@@ -447,60 +451,67 @@ taskCallbackRoute.post(
       body.toStatus === 'failed' ||
       body.toStatus === 'cancelled'
     ) {
+      // Capture and authorize notification context before cleanup retires the
+      // callback identity. The persisted terminal event remains valid after its
+      // workspace is deleted; deferred delivery must not re-read that identity.
+      if (c.env.NOTIFICATION) {
+        try {
+          const [ws] = await db
+            .select({ chatSessionId: schema.workspaces.chatSessionId })
+            .from(schema.workspaces)
+            .where(eq(schema.workspaces.id, workspaceId))
+            .limit(1);
+          const sessionId = ws?.chatSessionId ?? null;
+          const projectName = await notificationService.getProjectName(c.env, projectId);
+          await revalidateWorkspace();
+          c.executionCtx.waitUntil(
+            (async () => {
+              if (body.toStatus === 'completed') {
+                await notificationService.notifyTaskComplete(c.env, task.userId, {
+                  projectId,
+                  projectName,
+                  taskId,
+                  taskTitle: task.title,
+                  sessionId,
+                  outputPrUrl: updatedTask.outputPrUrl,
+                  outputBranch: updatedTask.outputBranch,
+                });
+              } else if (body.toStatus === 'failed') {
+                // File the inbox error item first so the notification opens it (slice E). Filing
+                // never throws; a normal ending files nothing and keeps the chat link.
+                const filed = await fileTaskFailure(c.env, projectId, taskId);
+                // The sweep filed it first and already told the person: one notification per item.
+                if (filed && !filed.created) return;
+                await notificationService.notifyTaskFailed(c.env, task.userId, {
+                  projectId,
+                  projectName,
+                  taskId,
+                  taskTitle: task.title,
+                  errorMessage: body.errorMessage,
+                  sessionId,
+                  inboxRef: filed?.ref ?? null,
+                });
+              }
+            })().catch((e) => {
+              log.warn('task.notification_failed', { taskId, error: String(e) });
+            })
+          );
+        } catch (e) {
+          log.warn('task.notification_failed', { taskId, error: String(e) });
+        }
+      }
+
       await cleanupTerminalTaskResourcesOrThrow(c.env, taskId, {
         status: body.toStatus,
+        ...(body.toStatus === 'failed' && body.errorMessage === AGENT_START_FAILED
+          ? { freshInstantStartupFailure: true, startupAgentSessionId: body.startupAgentSessionId }
+          : {}),
         errorMessage: updatedTask.errorMessage,
         projectId,
         failureLogEvent: 'task.callback_terminal_cleanup_failed',
         logContext: { projectId, source: 'task.callback' },
         beforeSideEffect: revalidateWorkspace,
       });
-
-      // Emit notifications for terminal task states (best-effort)
-      if (c.env.NOTIFICATION) {
-        c.executionCtx.waitUntil(
-          (async () => {
-            const [ws] = await db
-              .select({ chatSessionId: schema.workspaces.chatSessionId })
-              .from(schema.workspaces)
-              .where(eq(schema.workspaces.id, workspaceId))
-              .limit(1);
-            const sessionId = ws?.chatSessionId ?? null;
-
-            await revalidateWorkspace();
-            const projectName = await notificationService.getProjectName(c.env, projectId);
-            await revalidateWorkspace();
-            if (body.toStatus === 'completed') {
-              await notificationService.notifyTaskComplete(c.env, task.userId, {
-                projectId,
-                projectName,
-                taskId,
-                taskTitle: task.title,
-                sessionId,
-                outputPrUrl: updatedTask.outputPrUrl,
-                outputBranch: updatedTask.outputBranch,
-              });
-            } else if (body.toStatus === 'failed') {
-              // File the inbox error item first so the notification opens it (slice E). Filing
-              // never throws; a normal ending files nothing and keeps the chat link.
-              const filed = await fileTaskFailure(c.env, projectId, taskId);
-              // The sweep filed it first and already told the person: one notification per item.
-              if (filed && !filed.created) return;
-              await notificationService.notifyTaskFailed(c.env, task.userId, {
-                projectId,
-                projectName,
-                taskId,
-                taskTitle: task.title,
-                errorMessage: body.errorMessage,
-                sessionId,
-                inboxRef: filed?.ref ?? null,
-              });
-            }
-          })().catch((e) => {
-            log.warn('task.notification_failed', { taskId, error: String(e) });
-          })
-        );
-      }
     }
 
     const blocked = await computeBlockedForTask(db, updatedTask.id);

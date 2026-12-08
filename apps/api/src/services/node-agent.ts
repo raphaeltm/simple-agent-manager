@@ -13,7 +13,7 @@ import type { Env } from '../env';
 import { expectJsonRecord, maybeJsonRecord } from '../lib/runtime-validation';
 import { AppError } from '../middleware/error';
 import { buildAcpInteractionRuntimeConfig } from './acp-interaction-runtime-config';
-import { fetchWithTimeout, getTimeoutMs } from './fetch-timeout';
+import { fetchWithTimeout, getTimeoutMs, IoTimeoutError } from './fetch-timeout';
 import { signNodeManagementToken, signTerminalToken } from './jwt';
 import {
   getNodeAgentReadyPollIntervalMs,
@@ -87,9 +87,10 @@ function runtimeRecoveryStatus(code: RuntimeRecoveryCode): number {
 }
 
 export class NodeAgentRequestError extends AppError {
-  constructor(statusCode: number, code: RuntimeRecoveryCode, message: string) {
+  constructor(statusCode: number, code: RuntimeRecoveryCode, message: string, cause?: unknown) {
     super(statusCode, code, message);
     this.name = 'NodeAgentRequestError';
+    this.cause = cause;
   }
 }
 
@@ -162,6 +163,20 @@ export function getCfContainerWakeTimeoutMs(env: {
 
 export async function waitForNodeAgentReady(nodeId: string, env: Env): Promise<void> {
   return waitForNodeAgentReadyWith(fetchNodeAgent, nodeId, env);
+}
+
+async function readNodeAgentJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch (err) {
+    // A deadline while reading the body is still a transport timeout, not invalid JSON.
+    if (err instanceof IoTimeoutError) throw err;
+    throw new Error(
+      err instanceof Error
+        ? `Node Agent returned invalid JSON: ${err.message}`
+        : 'Node Agent returned invalid JSON'
+    );
+  }
 }
 
 export async function nodeAgentRequest(
@@ -259,15 +274,7 @@ export async function nodeAgentRequest(
     return undefined;
   }
 
-  try {
-    return await response.json();
-  } catch (err) {
-    throw new Error(
-      err instanceof Error
-        ? `Node Agent returned invalid JSON: ${err.message}`
-        : 'Node Agent returned invalid JSON'
-    );
-  }
+  return readNodeAgentJson(response);
 }
 
 /** A node redirect is a failed control response. Discard its Location and body:
@@ -374,7 +381,7 @@ export async function fetchNodeAgent(
           ),
       new Promise<Response>((_resolve, reject) => {
         timeoutHandle = setTimeout(
-          () => reject(new Error(`Request timed out after ${requestTimeoutMs}ms`)),
+          () => reject(new IoTimeoutError(`Request timed out after ${requestTimeoutMs}ms`)),
           requestTimeoutMs
         );
       }),
@@ -397,7 +404,8 @@ export async function fetchNodeAgent(
       throw new NodeAgentRequestError(
         runtimeRecoveryStatus(recovery.code),
         recovery.code,
-        getRuntimeRecoveryMessage(recovery.code)
+        getRuntimeRecoveryMessage(recovery.code),
+        error
       );
     }
     throw error;
@@ -640,6 +648,8 @@ export interface AgentSessionOverrides {
 }
 
 export interface AgentSessionTaskContext {
+  /** Identifies an initial Instant launch for scoped startup-failure preservation. */
+  freshWorkspace?: boolean;
   projectId: string;
   taskId: string;
   taskMode?: string | null;
@@ -695,6 +705,7 @@ export async function startAgentSessionOnNode(
   if (taskContext) {
     body.projectId = taskContext.projectId;
     body.taskId = taskContext.taskId;
+    body.freshWorkspace = taskContext.freshWorkspace === true;
     if (taskContext.taskMode != null) {
       body.taskMode = taskContext.taskMode;
     }
@@ -875,7 +886,8 @@ export async function resumeAgentSessionOnNode(
   workspaceId: string,
   sessionId: string,
   env: Env,
-  userId: string
+  userId: string,
+  options?: { restoreAgent?: boolean; worktreePath?: string }
 ): Promise<unknown> {
   return nodeAgentRequest(
     nodeId,
@@ -883,6 +895,9 @@ export async function resumeAgentSessionOnNode(
     `/workspaces/${workspaceId}/agent-sessions/${sessionId}/resume`,
     {
       method: 'POST',
+      body: options?.restoreAgent
+        ? JSON.stringify({ restoreAgent: true, worktreePath: options.worktreePath })
+        : undefined,
       userId,
       workspaceId,
     }

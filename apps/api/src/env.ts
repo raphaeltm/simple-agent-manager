@@ -1160,7 +1160,7 @@ export interface Env
   SAM_WORKLOAD_SLICE_CPU_WEIGHT?: string; // systemd CPUWeight for the Docker workload slice (1-10000, default 100)
   DOCKER_MEMORY_MIN_MB?: string; // Minimum Docker MemoryMax retained when VM_AGENT_MEMORY_RESERVE_MB is enabled
   HEARTBEAT_WORKSPACE_METRICS_MAX_OUTPUT_BYTES?: string; // Max bytes read from heartbeat Docker metric commands
-  HEARTBEAT_DOCKER_STATS_TIMEOUT?: string; // VM-agent heartbeat Docker stats timeout (default: 2s)
+  HEARTBEAT_DOCKER_STATS_TIMEOUT?: string; // VM-agent heartbeat Docker stats timeout (default: 5s)
   HEARTBEAT_WORKSPACE_METRICS_MAX_CONTAINERS?: string; // Max workspace containers measured per heartbeat (default: 8)
   // Devcontainer image caching
   DEVCONTAINER_CACHE_ENABLED?: string; // "true" to enable managed registry caching (default: disabled)
@@ -1421,6 +1421,12 @@ export interface Env
    * the exact value "true" opens it, and never where ENVIRONMENT is "production". Absent by default.
    */
   AI_TEST_UPSTREAM_ENABLED?: string;
+  /**
+   * AI Gateway path segment of the staging-only fake upstream's custom provider
+   * (`custom-<prefix>-test-upstream`). Set by the deploy pipeline on staging stacks only
+   * (`scripts/deploy/fake-ai-upstream-plan.ts`); with an AI Gateway, faked calls go there.
+   */
+  AI_TEST_UPSTREAM_GATEWAY_PROVIDER?: string;
   // Cloudflare Artifacts (GitHub-optional project creation)
   /** Kill switch — set to 'true' to enable Artifacts as a repo provider. */
   ARTIFACTS_ENABLED?: string;

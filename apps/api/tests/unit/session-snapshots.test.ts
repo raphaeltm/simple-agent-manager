@@ -364,6 +364,8 @@ describe('session snapshot progress persistence', () => {
         schema.agentSessions,
         schema.workspaces,
         schema.nodes,
+
+        schema.tasks,
       ]);
       sqlite
         .prepare(
@@ -439,6 +441,8 @@ describe('session snapshot progress persistence', () => {
         schema.agentSessions,
         schema.workspaces,
         schema.nodes,
+
+        schema.tasks,
       ]);
       sqlite
         .prepare(
@@ -777,6 +781,9 @@ describe('session snapshot recovery lifecycle', () => {
         schema.sessionSnapshots,
         schema.agentSessions,
         schema.projectDataSessionLocations,
+
+        schema.workspaces,
+        schema.nodes,
       ]);
       sqlite
         .prepare(
@@ -829,6 +836,9 @@ describe('session snapshot recovery lifecycle', () => {
         schema.sessionSnapshots,
         schema.tasks,
         schema.projectDataSessionLocations,
+
+        schema.workspaces,
+        schema.nodes,
       ]);
       sqlite
         .prepare(
@@ -890,6 +900,9 @@ describe('session snapshot recovery lifecycle', () => {
         schema.sessionSnapshots,
         schema.tasks,
         schema.projectDataSessionLocations,
+
+        schema.workspaces,
+        schema.nodes,
       ]);
       sqlite.exec(`
         INSERT INTO tasks
@@ -944,6 +957,9 @@ describe('session snapshot recovery lifecycle', () => {
         schema.sessionSnapshots,
         schema.agentSessions,
         schema.projectDataSessionLocations,
+
+        schema.workspaces,
+        schema.nodes,
       ]);
       sqlite
         .prepare(
@@ -994,7 +1010,12 @@ describe('session snapshot recovery lifecycle', () => {
   it('conditionally commits guarded recovery only while the exact source remains live', async () => {
     const sqlite = new Database(':memory:');
     try {
-      createSchemaTables(sqlite, [schema.sessionSnapshots, schema.tasks]);
+      createSchemaTables(sqlite, [
+        schema.sessionSnapshots,
+        schema.tasks,
+        schema.workspaces,
+        schema.nodes,
+      ]);
       sqlite.exec(`
         INSERT INTO tasks
           (id, project_id, user_id, chat_session_id, recovery_source_task_id, title,
@@ -1070,6 +1091,9 @@ describe('session snapshot recovery lifecycle', () => {
         schema.sessionSnapshots,
         schema.agentSessions,
         schema.projectDataSessionLocations,
+
+        schema.workspaces,
+        schema.nodes,
       ]);
       sqlite.exec(`
         INSERT INTO session_snapshots
@@ -1117,6 +1141,9 @@ describe('session snapshot recovery lifecycle', () => {
         schema.sessionSnapshots,
         schema.agentSessions,
         schema.projectDataSessionLocations,
+
+        schema.workspaces,
+        schema.nodes,
       ]);
       sqlite
         .prepare(
@@ -1202,6 +1229,9 @@ describe('session snapshot recovery lifecycle', () => {
         schema.sessionSnapshots,
         schema.agentSessions,
         schema.projectDataSessionLocations,
+        schema.tasks,
+        schema.workspaces,
+        schema.nodes,
       ]);
       sqlite
         .prepare(
@@ -1219,7 +1249,15 @@ describe('session snapshot recovery lifecycle', () => {
         .run();
       const testEnv = env({ DATABASE: createSqliteD1(sqlite) });
 
-      await markSessionSnapshotAwakeInPlace(testEnv, 'chat-inplace', 'wake-task-ip', 'ws-new');
+      expect(
+        await markSessionSnapshotAwakeInPlace(testEnv, 'chat-inplace', 'wake-task-ip', 'ws-new')
+      ).toBe(false);
+      expect(
+        sqlite
+          .prepare("SELECT recovery_attempts FROM session_snapshots WHERE id='snapshot-inplace'")
+          .get()
+      ).toEqual({ recovery_attempts: 2 });
+      await markSessionSnapshotAwakeInPlace(testEnv, 'chat-inplace', 'wake-task-ip', 'workspace-1');
 
       const row = sqlite
         .prepare(
@@ -1254,6 +1292,9 @@ describe('session snapshot recovery lifecycle', () => {
         schema.sessionSnapshots,
         schema.agentSessions,
         schema.projectDataSessionLocations,
+        schema.tasks,
+        schema.workspaces,
+        schema.nodes,
       ]);
       sqlite
         .prepare(
@@ -1303,6 +1344,9 @@ describe('session snapshot recovery lifecycle', () => {
         schema.sessionSnapshots,
         schema.agentSessions,
         schema.projectDataSessionLocations,
+        schema.tasks,
+        schema.workspaces,
+        schema.nodes,
       ]);
       sqlite
         .prepare(
@@ -1375,6 +1419,9 @@ describe('session snapshot recovery lifecycle', () => {
         schema.sessionSnapshots,
         schema.agentSessions,
         schema.projectDataSessionLocations,
+
+        schema.workspaces,
+        schema.nodes,
       ]);
       sqlite
         .prepare(

@@ -63,6 +63,11 @@ vi.mock('drizzle-orm/d1', () => ({
           };
           return {
             run: execute,
+            returning: async () => {
+              await execute();
+              // This provider-identity harness has no linked environment rows.
+              return [];
+            },
             then: <TResult1 = { meta: { changes: number } }, TResult2 = never>(
               onfulfilled?:
                 ((value: { meta: { changes: number } }) => TResult1 | PromiseLike<TResult1>) | null,
@@ -719,6 +724,7 @@ describe('node resource deletion services', () => {
       backendDnsDeleted: false,
       runtimeTerminationConfirmedAt: null,
       runtimeIncarnationId: null,
+      providerInstanceId: null,
       errors: [],
     });
   });

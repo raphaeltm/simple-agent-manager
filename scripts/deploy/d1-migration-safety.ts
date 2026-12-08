@@ -3,11 +3,18 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { D1_MIGRATION_ALIAS_REPAIRS } from './d1-migration-aliases.js';
 import {
   DEFAULT_D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_PERCENT,
+  DEFAULT_D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_ROWS,
   DEFAULT_D1_MIGRATION_CHURNING_TABLES,
+  parseChurningTableMaxDecreasePercent,
+  parseChurningTableMaxDecreaseRows,
+  parseChurningTableSelectors,
+  validateChurningTableMaxDecreasePercent,
+  validateChurningTableMaxDecreaseRows,
+  validateChurningTableSelectors,
 } from './d1-migration-churning-tables.js';
-import { executeD1VerificationRead } from './d1-migration-read-retry.js';
 import {
   MigrationSafetyError,
   parseD1Rows,
@@ -15,13 +22,17 @@ import {
   quoteSqlIdentifier,
   quoteSqlLiteral,
 } from './d1-migration-io.js';
-
-export { MigrationSafetyError, parseWranglerJsonOutput } from './d1-migration-io.js';
+import { executeD1VerificationRead } from './d1-migration-read-retry.js';
 
 export {
   DEFAULT_D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_PERCENT,
+  DEFAULT_D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_ROWS,
   DEFAULT_D1_MIGRATION_CHURNING_TABLES,
+  parseChurningTableMaxDecreasePercent,
+  parseChurningTableMaxDecreaseRows,
+  parseChurningTableSelectors,
 } from './d1-migration-churning-tables.js';
+export { MigrationSafetyError, parseWranglerJsonOutput } from './d1-migration-io.js';
 
 export interface D1DatabaseTarget {
   binding: string;
@@ -58,6 +69,7 @@ export interface SafeRemoteMigrationOptions {
   allowlist?: CountDecreaseAllowlistEntry[];
   churningTableSelectors?: string[];
   maxChurningTableDecreasePercent?: number;
+  maxChurningTableDecreaseRows?: number;
   cwd?: string;
   runner: D1MigrationSafetyRunner;
 }
@@ -66,26 +78,7 @@ const APPS_API_DIR = resolve(import.meta.dirname, '../../apps/api');
 const WRANGLER_COMMAND = 'pnpm';
 const D1_MIGRATIONS_TABLE = 'd1_migrations';
 
-interface D1MigrationAliasRepair {
-  binding: string;
-  table: string;
-  legacyName: string;
-  currentName: string;
-  requiredColumns: readonly string[];
-}
-
-const D1_MIGRATION_ALIAS_REPAIRS: readonly D1MigrationAliasRepair[] = [
-  {
-    binding: 'DATABASE',
-    table: 'workspaces',
-    legacyName: '0157_workspace_eviction_fencing.sql',
-    currentName: '0164_workspace_eviction_fencing.sql',
-    requiredColumns: ['eviction_generation', 'eviction_finalized_at', 'stop_runtime_confirmed_at'],
-  },
-] as const;
 const SYSTEM_TABLES = new Set(['_cf_KV', D1_MIGRATIONS_TABLE, 'sqlite_sequence']);
-
-const REVIEWED_CHURNING_TABLES = new Set<string>(DEFAULT_D1_MIGRATION_CHURNING_TABLES);
 
 export class ExecD1MigrationSafetyRunner implements D1MigrationSafetyRunner {
   executeJson(command: string, args: string[], options: { cwd?: string } = {}): unknown {
@@ -143,53 +136,6 @@ function databaseKey(db: D1DatabaseTarget): string {
 
 function tableSelector(entry: Pick<D1TableCount, 'binding' | 'table'>): string {
   return `${entry.binding}.${entry.table}`;
-}
-
-function validateChurningTableSelectors(selectors: readonly string[]): string[] {
-  const normalized = selectors.map((selector) => selector.trim());
-  const unique = new Set<string>();
-
-  for (const selector of normalized) {
-    if (!selector || !selector.includes('.')) {
-      throw new MigrationSafetyError(
-        `Invalid D1 churning-table selector "${selector}". Expected <binding>.<table>`
-      );
-    }
-    if (unique.has(selector)) {
-      throw new MigrationSafetyError(`Duplicate D1 churning-table selector: ${selector}`);
-    }
-    if (!REVIEWED_CHURNING_TABLES.has(selector)) {
-      throw new MigrationSafetyError(
-        `${selector} is not a reviewed churning table and cannot receive a row-count decrease tolerance`
-      );
-    }
-    unique.add(selector);
-  }
-
-  return normalized;
-}
-
-export function parseChurningTableSelectors(value: string | undefined): string[] {
-  if (!value?.trim()) {
-    return [...DEFAULT_D1_MIGRATION_CHURNING_TABLES];
-  }
-  return validateChurningTableSelectors(value.split(','));
-}
-
-function validateChurningTableMaxDecreasePercent(value: number): number {
-  if (!Number.isFinite(value) || value < 0 || value > 100) {
-    throw new MigrationSafetyError(
-      'D1 churning-table maximum decrease percent must be a number between 0 and 100'
-    );
-  }
-  return value;
-}
-
-export function parseChurningTableMaxDecreasePercent(value: string | undefined): number {
-  if (!value?.trim()) {
-    return DEFAULT_D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_PERCENT;
-  }
-  return validateChurningTableMaxDecreasePercent(Number(value));
 }
 
 export function normalizeDiscoveredTables(rows: Record<string, unknown>[]): string[] {
@@ -535,7 +481,8 @@ export function verifyNoUnexpectedProtectedTableDecrease(
   after: D1TableCount[],
   allowlist: CountDecreaseAllowlistEntry[] = [],
   churningTableSelectors: readonly string[] = DEFAULT_D1_MIGRATION_CHURNING_TABLES,
-  maxChurningTableDecreasePercent = DEFAULT_D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_PERCENT
+  maxChurningTableDecreasePercent = DEFAULT_D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_PERCENT,
+  maxChurningTableDecreaseRows = DEFAULT_D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_ROWS
 ): void {
   const afterByKey = new Map(after.map((entry) => [`${entry.database}:${entry.table}`, entry]));
   const allowed = new Map(
@@ -548,6 +495,7 @@ export function verifyNoUnexpectedProtectedTableDecrease(
   const churningDecreaseLimit = validateChurningTableMaxDecreasePercent(
     maxChurningTableDecreasePercent
   );
+  const churningRowLimit = validateChurningTableMaxDecreaseRows(maxChurningTableDecreaseRows);
   const failures: string[] = [];
 
   for (const pre of before) {
@@ -566,13 +514,16 @@ export function verifyNoUnexpectedProtectedTableDecrease(
 
       const selector = tableSelector(pre);
       const decreasePercent = ((pre.count - post.count) / pre.count) * 100;
-      if (churningTables.has(selector) && decreasePercent <= churningDecreaseLimit) {
+      if (
+        churningTables.has(selector) &&
+        (pre.count - post.count <= churningRowLimit || decreasePercent <= churningDecreaseLimit)
+      ) {
         continue;
       }
 
       if (churningTables.has(selector)) {
         failures.push(
-          `${selector}: ${pre.count} -> ${post.count} (${decreasePercent.toFixed(3)}% decrease exceeds ${churningDecreaseLimit}% churning-table limit)`
+          `${selector}: ${pre.count} -> ${post.count} (${decreasePercent.toFixed(3)}% decrease exceeds ${churningDecreaseLimit}% churning-table limit; decrease also exceeds ${churningRowLimit} row allowance)`
         );
       } else {
         failures.push(`${selector}: ${pre.count} -> ${post.count}`);
@@ -615,6 +566,10 @@ export function runSafeRemoteMigrations(options: SafeRemoteMigrationOptions): st
           process.env.D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_PERCENT
         )
       : validateChurningTableMaxDecreasePercent(options.maxChurningTableDecreasePercent);
+  const maxChurningTableDecreaseRows =
+    options.maxChurningTableDecreaseRows === undefined
+      ? parseChurningTableMaxDecreaseRows(process.env.D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_ROWS)
+      : validateChurningTableMaxDecreaseRows(options.maxChurningTableDecreaseRows);
   const migrationCountsBefore = new Map<string, number>();
   // Databases that held no protected tables before migrating. Nothing existed to
   // lose, so after-counts cannot detect anything; skipping them saves one Wrangler
@@ -724,7 +679,8 @@ export function runSafeRemoteMigrations(options: SafeRemoteMigrationOptions): st
       after,
       allowlist,
       churningTableSelectors,
-      maxChurningTableDecreasePercent
+      maxChurningTableDecreasePercent,
+      maxChurningTableDecreaseRows
     );
     console.log('Post-migration data integrity check PASSED. No unexpected table decreases.');
     return backupTimestamp;

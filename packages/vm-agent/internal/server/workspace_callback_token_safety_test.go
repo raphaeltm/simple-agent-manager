@@ -311,6 +311,7 @@ func TestWorkspaceTokenRenewal_HostCreatedDuringATokenChangeGetsTheNewToken(t *t
 		go func() {
 			defer wg.Done()
 			<-start
+			registerHostSessionFixture(t, h.s, renewalTestWorkspace, "agent-1")
 			host = h.s.getOrCreateSessionHost(renewalTestWorkspace+":agent-1", renewalTestWorkspace, "agent-1",
 				agentsessions.Session{ID: "agent-1", WorkspaceID: renewalTestWorkspace}, nil, "")
 		}()

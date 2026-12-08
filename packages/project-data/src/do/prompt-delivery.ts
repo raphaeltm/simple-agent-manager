@@ -66,7 +66,8 @@ export function acceptPromptDeliveryInTransaction(
   now = Date.now()
 ): AcceptedPromptDelivery {
   const targetSessionId = input.targetSessionId.trim();
-  const displayContent = input.sourceKind === 'inbox_reply' ? input.displayContent : input.displayContent.trim();
+  const displayContent =
+    input.sourceKind === 'inbox_reply' ? input.displayContent : input.displayContent.trim();
   const deliveryContent = (input.deliveryContent ?? input.displayContent).trim();
   if (!targetSessionId) throw new Error('targetSessionId is required');
   if (!displayContent || !deliveryContent) throw new Error('prompt content is required');
@@ -153,39 +154,45 @@ export interface PromptDeliveryClaim {
 export function expireDuePromptDeliveries(
   sql: SqlStorage,
   config: DurableExecutionConfig,
-  now = Date.now()
+  now = Date.now(),
+  onRetired?: (deliveryId: string) => void
 ): {
   expired: number;
   failed: number;
   expiredWakeFailures: ExpiredWakeDelivery[];
 } {
   const expiredWakeFailures = listExpiringWakeDeliveries(sql, now);
-  const expired = sql.exec(
-    `UPDATE session_inbox INDEXED BY idx_inbox_active_expiry
+  const expired = sql
+    .exec(
+      `UPDATE session_inbox INDEXED BY idx_inbox_active_expiry
      SET delivery_state = 'expired',
          terminal_reason = 'ttl_expired',
          last_error = COALESCE(last_error, 'Prompt delivery TTL expired')
      WHERE delivery_state IN ('queued', 'retry_wait', 'delivering')
        AND expires_at IS NOT NULL
-       AND expires_at <= ?`,
-    now
-  ).rowsWritten;
-  const failed = sql.exec(
-    `UPDATE session_inbox INDEXED BY idx_inbox_pending_attempts
+       AND expires_at <= ? RETURNING id`,
+      now
+    )
+    .toArray();
+  const failed = sql
+    .exec(
+      `UPDATE session_inbox INDEXED BY idx_inbox_pending_attempts
      SET delivery_state = 'failed',
          terminal_reason = 'max_attempts_exceeded',
          last_error = COALESCE(last_error, 'Prompt delivery maximum attempts exceeded')
      WHERE delivery_state IN ('queued', 'retry_wait')
-       AND delivery_attempts >= ?`,
-    config.maxAttempts
-  ).rowsWritten;
-  if (expired + failed > 0) {
+       AND delivery_attempts >= ? RETURNING id`,
+      config.maxAttempts
+    )
+    .toArray();
+  if (expired.length + failed.length > 0) {
     sql.exec(`DELETE FROM prompt_delivery_target_backoff
       WHERE NOT EXISTS (SELECT 1 FROM session_inbox INDEXED BY idx_inbox_active_target_head
         WHERE target_session_id = prompt_delivery_target_backoff.target_session_id
           AND delivery_state IN ('queued', 'retry_wait', 'delivering'))`);
   }
-  return { expired, failed, expiredWakeFailures };
+  for (const row of [...expired, ...failed]) onRetired?.(String(row.id));
+  return { expired: expired.length, failed: failed.length, expiredWakeFailures };
 }
 
 export interface ExpiredWakeDelivery {

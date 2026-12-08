@@ -20,7 +20,7 @@ Cleanup backs off for an hour each time. Nothing retires the node.
 - `DELETE /api/nodes/:id` returns 409: "Node runtime termination is not confirmed".
 
 Refusing a second create is correct; the gap is what happens afterwards. The provider inventory
-is empty, so no VM exists to bill. Even so, the safety fence holds the rows forever, with no
+is empty, which alone cannot prove no VM exists to bill. Even so, the safety fence holds the rows forever, with no
 time bound and no escalation beyond an hourly error row. This is the class Raphaël asked to
 eliminate in 2026-10 (InfrastructureLifecycle knowledge): every fence that blocks automatic
 cleanup needs a time bound and an escalation path.
@@ -47,3 +47,14 @@ create.
 ## Reconciliation (2026-11-23, weekly queue reconciliation)
 
 Still open, partly shipped. Operator removal for stranded nodes shipped; the automatic time-bounded retire as runtime_terminated plus alert is not implemented. Evidence: #2900 (6e1c998e5) operator-attested removal path; apps/api/src/services/strict-node-providerless-reconcile.ts:186-189 still throws teardown_allocation_unresolved with no bounded automatic retirement.
+
+## GCP exact-name slice (2026-12-01)
+
+Implemented in `tasks/active/2026-12-01-gcp-providerless-exact-name-recovery.md`:
+GCP exact name/zone lookup can recover a live VM or retire an authoritatively absent
+allocation, after the create recovery window. Stored lifecycle decisions report
+presence and absence. Never retire an allocation from repeated empty filtered lists
+alone: the Nov 25 incident proves a billable VM can be missed that way.
+
+Residual scope remains open for non-GCP absence proofs and the original configurable
+generic escalation policy. This file must not be archived as wholly resolved by the GCP slice.

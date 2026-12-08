@@ -16,10 +16,11 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { requireRouteParam } from '../lib/route-helpers';
 import { getUserId } from '../middleware/auth';
-import { errors } from '../middleware/error';
+import { AppError, errors } from '../middleware/error';
 import { requireProjectCapability } from '../middleware/project-auth';
 import { requireSessionWriter } from '../services/session-access';
 import { isSafeSleepDeferral, sleepWorkspaceSession } from '../services/session-sleep';
+import { SessionSleepError } from '../services/session-sleep-errors';
 import { resolveLiveWorkspaceForSession } from './chat-workspace-resolver';
 import { resumeOwnedAgentSession } from './workspaces/agent-session-suspend-resume';
 
@@ -50,6 +51,34 @@ export function registerChatSessionControlRoutes(chatRoutes: Hono<{ Bindings: En
           ? 'Explicit session sleep by a shared-access member'
           : 'Explicit session sleep API request',
     }).catch((error) => {
+      if (error instanceof SessionSleepError) {
+        switch (error.kind) {
+          case 'claim_unavailable':
+            throw errors.conflict('Sleep is already in progress. Wait a moment and try again.');
+          case 'no_agent_session':
+            throw errors.conflict(
+              'This workspace has no agent session to save. Start an agent before trying to sleep.'
+            );
+          case 'snapshot_size_limit':
+            throw new AppError(
+              422,
+              'SNAPSHOT_SIZE_LIMIT',
+              'Sleep could not save all files because the snapshot size limit was exceeded. Reduce large files and try again.'
+            );
+          case 'snapshot_incomplete':
+            throw errors.conflict(
+              'Sleep could not save a complete snapshot. The required sleep will retry automatically; try again shortly.'
+            );
+          case 'snapshot_pending':
+            throw errors.conflict(
+              'The workspace snapshot is still being saved. Wait a moment and try again.'
+            );
+          case 'hibernate_timeout':
+            throw errors.conflict(
+              'The workspace took too long to acknowledge sleep. It may still be saving; wait a moment and try again.'
+            );
+        }
+      }
       if (isSafeSleepDeferral(error)) {
         throw errors.conflict(error.message);
       }

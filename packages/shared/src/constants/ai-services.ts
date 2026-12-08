@@ -440,17 +440,6 @@ export const PLATFORM_AI_MODELS: PlatformAIModel[] = [
     fallbackGroup: 'anthropic-fast',
   }),
   anthropicModel({
-    id: 'claude-sonnet-4-5-20250929',
-    label: 'Claude Sonnet 4.5',
-    tier: 'standard',
-    costPer1kInputTokens: 0.003,
-    costPer1kOutputTokens: 0.015,
-    contextWindow: 200000,
-    toolCallSupport: 'excellent',
-    intendedRole: 'workspace-agent',
-    fallbackGroup: 'anthropic-standard',
-  }),
-  anthropicModel({
     id: 'claude-sonnet-4-6',
     label: 'Claude Sonnet 4.6',
     tier: 'standard',
@@ -543,7 +532,7 @@ export const PLATFORM_AI_MODELS: PlatformAIModel[] = [
   }),
   anthropicModel({
     id: 'claude-opus-4-5-20251101',
-    label: 'Claude Opus 4.5',
+    label: 'Claude Opus 4.5 (Deprecated; retires 2027-01-22)',
     tier: 'premium',
     costPer1kInputTokens: 0.005,
     costPer1kOutputTokens: 0.025,

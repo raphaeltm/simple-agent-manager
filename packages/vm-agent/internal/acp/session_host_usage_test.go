@@ -131,14 +131,14 @@ func TestUsageReportFromClaudeRateLimitUsesStoredCredentialAttribution(t *testin
 				SessionUpdate: "usage_update",
 				Used:          50,
 				Size:          100,
-				Meta: map[string]any{
+				Meta: sdkFixtureMeta(map[string]any{
 					"_claude/rateLimit": map[string]any{
 						"status":        "allowed_warning",
 						"rateLimitType": "five_hour",
 						"utilization":   0.82,
 						"resetsAt":      "2026-09-07T12:00:00Z",
 					},
-				},
+				}),
 			},
 		},
 	})
@@ -275,7 +275,7 @@ func TestUsageReportSkipsContextUsageWithoutRateLimitMetadata(t *testing.T) {
 				SessionUpdate: "usage_update",
 				Used:          50,
 				Size:          100,
-				Meta: map[string]any{
+				Meta: sdkFixtureMeta(map[string]any{
 					"quota": map[string]any{
 						"_claude/rateLimit": map[string]any{
 							"status":        "allowed_warning",
@@ -283,7 +283,7 @@ func TestUsageReportSkipsContextUsageWithoutRateLimitMetadata(t *testing.T) {
 							"utilization":   0.82,
 						},
 					},
-				},
+				}),
 			},
 		},
 	})
@@ -318,13 +318,13 @@ func TestUsageReportConvertsClaudeNumericResetSecondsToMillis(t *testing.T) {
 				SessionUpdate: "usage_update",
 				Used:          50,
 				Size:          100,
-				Meta: map[string]any{
+				Meta: sdkFixtureMeta(map[string]any{
 					"_claude/rateLimit": map[string]any{
 						"status":        "allowed_warning",
 						"rateLimitType": "seven_day",
 						"resetsAt":      float64(1_700_100_000),
 					},
-				},
+				}),
 			},
 		},
 	})
@@ -486,6 +486,16 @@ func TestSessionUpdateUsageReporterMovesReplacementAfterInterveningTransitionAnd
 		readUsagePayload(t, received).RateLimits[0],
 		readUsagePayload(t, received).RateLimits[0],
 	}
+	assertUsageResetSequence(t, got)
+	select {
+	case extra := <-received:
+		t.Fatalf("unexpected extra report: %#v", extra)
+	default:
+	}
+}
+
+func assertUsageResetSequence(t *testing.T, got []usageLimitPayload) {
+	t.Helper()
 	if got[0].WindowType != "blocker" {
 		t.Fatalf("first window = %q, want blocker", got[0].WindowType)
 	}
@@ -500,11 +510,6 @@ func TestSessionUpdateUsageReporterMovesReplacementAfterInterveningTransitionAnd
 	}
 	if got[4].Status != "allowed" || got[4].ObservedAt != 3 {
 		t.Fatalf("retry report = %#v, want same latest allowed reset at 3", got[4])
-	}
-	select {
-	case extra := <-received:
-		t.Fatalf("unexpected extra report: %#v", extra)
-	default:
 	}
 }
 
@@ -1077,13 +1082,13 @@ func TestSessionUpdateUsesOriginatingACPConnectionCredentialAttribution(t *testi
 				SessionUpdate: "usage_update",
 				Used:          50,
 				Size:          100,
-				Meta: map[string]any{
+				Meta: sdkFixtureMeta(map[string]any{
 					"_claude/rateLimit": map[string]any{
 						"status":        "allowed_warning",
 						"rateLimitType": "five_hour",
 						"utilization":   0.82,
 					},
-				},
+				}),
 			},
 		},
 	}); err != nil {
@@ -1164,13 +1169,13 @@ func claudeRateLimitNotification(status, window string, utilization float64) acp
 				SessionUpdate: "usage_update",
 				Used:          50,
 				Size:          100,
-				Meta: map[string]any{
+				Meta: sdkFixtureMeta(map[string]any{
 					"_claude/rateLimit": map[string]any{
 						"status":        status,
 						"rateLimitType": window,
 						"utilization":   utilization,
 					},
-				},
+				}),
 			},
 		},
 	}

@@ -66,7 +66,7 @@ by DNS-01 through Cloud DNS right after the upgrade.
 
 ## Follow-ups filed
 
-- [x] Idea `01M828EKSVADDDZF7VXA5HPKK5` and backlog `tasks/backlog/2026-11-22-selfhost-gcs-presign-without-hmac.md`: presigned uploads on a GCS box without HMAC keys (blocks build-backed publish).
+- [x] Idea `01M828EKSVADDDZF7VXA5HPKK5` and a backlog task (shipped in #2987, record `tasks/archive/2026-11-23-selfhost-box-object-uploads.md`; the backlog file was deleted 2026-11-30): presigned uploads on a GCS box without HMAC keys (blocks build-backed publish).
 - [x] Backlog `tasks/backlog/2026-11-22-remove-dead-registry-push-credentials.md`: remove the dead push route and vm-agent types.
 - [x] Legacy private-pull decision (keep or remove `REGISTRY_HOST` pull credentials) recorded as an
       acceptance item in the same backlog task.

@@ -27,7 +27,7 @@
     "@expressive-code/plugin-line-numbers": "0.44.4",
     "@simple-agent-manager/ui": "workspace:*",
     "astro": "7.4.12",
-    "mermaid": "12.3.0"
+    "mermaid": "12.4.0"
   },
   "devDependencies": {
     "@astrojs/check": "catalog:",

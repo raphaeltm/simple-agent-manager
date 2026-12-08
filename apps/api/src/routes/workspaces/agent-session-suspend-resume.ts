@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
 
@@ -168,23 +168,19 @@ export async function resumeOwnedAgentSession(
     return toAgentSessionResponse(session);
   }
 
-  // Resume is allowed from suspended, stopped, or error states.
-  // For suspended sessions, also tell the VM agent to resume.
-  if (session.status === 'suspended') {
-    try {
-      await resumeAgentSessionOnNode(workspace.nodeId, workspace.id, session.id, env, userId);
-    } catch (e) {
-      log.warn('agent_session.resume_on_node_failed', {
-        sessionId: session.id,
-        workspaceId: workspace.id,
-        nodeId: workspace.nodeId,
-        error: String(e),
-      });
-    }
+  // An explicit continuation must restore the existing ACP context headlessly,
+  // including on VM nodes: a status rewrite alone cannot make Stop resumable.
+  if (session.status === 'suspended' || session.status === 'stopped') {
+    if (workspace.status !== 'running' || node.status !== 'running')
+      throw errors.conflict('Workspace is not running.');
+    await resumeAgentSessionOnNode(workspace.nodeId, workspace.id, session.id, env, userId, {
+      restoreAgent: true,
+      worktreePath: session.worktreePath ?? undefined,
+    });
   }
 
   const now = new Date().toISOString();
-  await db
+  const resumedRows = await db
     .update(schema.agentSessions)
     .set({
       status: 'running',
@@ -193,8 +189,35 @@ export async function resumeOwnedAgentSession(
       errorMessage: null,
       updatedAt: now,
     })
-    .where(eq(schema.agentSessions.id, session.id));
+    .where(
+      and(
+        eq(schema.agentSessions.id, session.id),
+        eq(schema.agentSessions.workspaceId, workspace.id),
+        eq(schema.agentSessions.userId, userId),
+        eq(schema.agentSessions.status, session.status),
+        // Credential attribution and labels also write updatedAt during startup.
+        sql`${schema.agentSessions.stoppedAt} IS ${session.stoppedAt}`,
+        sql`${schema.agentSessions.suspendedAt} IS ${session.suspendedAt}`,
+        sql`EXISTS (
+          SELECT 1 FROM workspaces w JOIN nodes n ON n.id = w.node_id
+          WHERE w.id = ${workspace.id} AND w.node_id = ${node.id}
+            AND w.user_id = ${userId} AND w.project_id IS ${workspace.projectId}
+            AND w.chat_session_id IS ${workspace.chatSessionId}
+            AND w.status = 'running' AND w.runtime_deletion_confirmed_at IS NULL
+            AND w.callback_generation IS ${workspace.callbackGeneration}
+            AND n.user_id = ${userId} AND n.status = 'running'
+            AND n.runtime IS ${node.runtime}
+            AND n.runtime_incarnation_id IS ${node.runtimeIncarnationId}
+            AND n.callback_generation IS ${node.callbackGeneration}
+        )`
+      )
+    )
+    .returning({ id: schema.agentSessions.id });
 
+  // A losing VM commit retains its canonical idle host and existing compute.
+  // Ordinary Stop still controls it. Compensating here could kill a host a
+  // concurrent VM request already adopted; the Instant DO serializes that case.
+  if (resumedRows.length !== 1) throw errors.conflict('Agent session changed while resuming.');
   return toAgentSessionResponse({
     ...session,
     status: 'running',

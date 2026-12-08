@@ -195,6 +195,28 @@ async function assertProviderResponseOk(
         undefined;
       const googleErrorInfo = parseGoogleErrorInfo(error);
       if (googleErrorInfo) context = googleErrorInfoContext(googleErrorInfo);
+      // Exact-name absence must distinguish a real Compute API not-found response from a
+      // proxy's bare/HTML 404 or a conflicting authorization error. Preserve only the verdict.
+      if (
+        providerName === 'gcp' &&
+        response.status === 404 &&
+        error?.code === 404 &&
+        typeof error.message === 'string' &&
+        (error.status === undefined || error.status === 'NOT_FOUND')
+      ) {
+        const reasons = Array.isArray(error.errors) ? error.errors : [];
+        if (
+          (error.status === 'NOT_FOUND' || reasons.length > 0) &&
+          reasons.every(
+            (entry: unknown) =>
+              entry !== null &&
+              typeof entry === 'object' &&
+              'reason' in entry &&
+              entry.reason === 'notFound'
+          )
+        )
+          context = { ...context, gcpAuthoritativeNotFound: true };
+      }
       errorMessage = boundProviderErrorDetail(
         maxErrorBodyChars,
         (typeof error?.message === 'string' ? error.message : undefined) ||
