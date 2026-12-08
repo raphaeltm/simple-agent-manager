@@ -1428,7 +1428,7 @@ pasting it into Deploy Production — a step that was easy to get wrong and impo
 
 Run **Actions → Update Self-Hosted Instance** instead. Leave `release` as `latest` (or name a
 `vYYYY.MM.DD` tag), and the workflow fast-forwards your fork's `main` to that release and triggers
-the production deploy. Upstream now tags the latest successful production deployment daily, so
+the production deploy. Upstream now tags the newest green `main` commit daily, so
 those release tags exist to point at. If your fork carries local commits the fast-forward fails
 loudly rather than doing something surprising — merge manually and use Deploy Production, whose
 `target_commit_sha` input is now optional and defaults to your current `main` tip.

@@ -562,6 +562,11 @@ Before you update, read the **For self-hosters & admins** notes in [Recent Produ
 
 The **Update Self-Hosted Instance** workflow (`update-self-hosted.yml`) automates the entire update process. It fetches the upstream release, fast-forwards your fork's `main` branch, and triggers a production deploy automatically.
 
+An upstream release is the newest commit on SAM's `main` branch whose full test run succeeded,
+tagged daily as `vYYYY.MM.DD` (`.github/workflows/release.yml`, "Find the release commit").
+Releases only move forward: each one contains the one before it. A release does not mean the
+commit has already been deployed to any installation.
+
 1. Open **Actions → Update Self-Hosted Instance → Run workflow** in your fork.
 2. Leave `release` as `latest` to use the most recent upstream release, or enter a specific CalVer tag (e.g. `v2026.09.20`).
 3. The workflow fast-forwards `main` to the release commit and triggers Deploy Production.
