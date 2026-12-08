@@ -32,12 +32,11 @@ need a temporary log-level change), and check `ContainerMode` and
 
 ## Acceptance Criteria
 
-- [ ] Root cause found for the missing `workspaceMemory` (config, timeout, label discovery or schema)
+- [x] Root cause found for the missing `workspaceMemory` (config, timeout, label discovery or schema)
 - [ ] Production heartbeats of nodes with running workspaces include `workspaceMemory`, verified in D1
-- [ ] Decide whether declared budgets should use observed MemTotal; if so, report it from the
-      vm-agent and use it in `resolveTrustedWorkspaceNodeCapacity`, with provisioning using the same
-      figure (rule 69: one accounting policy)
-- [ ] Tests through the real heartbeat route and the real admission SQL
+- Deferred by explicit scope: decide nominal versus observed MemTotal in
+  `tasks/backlog/2026-12-08-nominal-vs-observed-vm-memory-budgets.md`; no budget change implemented.
+- [x] Tests through the real heartbeat route and the real admission SQL
 
 ## Merged from `2026-11-04-heartbeat-workspace-memory-not-reported.md` (2026-11-09)
 
@@ -48,9 +47,9 @@ with no `ContainerLabelValue` (lightweight workspaces?), the all-or-nothing `len
 return, and Docker stats errors logged only at `slog.Debug`. The Nodes page
 (`node-resource-model.ts`, `liveMemoryByWorkspace`) also depends on it.
 
-- [ ] Both a lightweight and a full VM workspace report `workspaceMemory`, with a test covering the
+- [x] Both a lightweight and a full VM workspace report `workspaceMemory`, with a test covering the
       lightweight case
-- [ ] A failure to collect is logged at a level visible in production, with the reason
+- [x] A failure to collect is logged at a level visible in production, with the reason
 
 
 ## 2026-12-08 implementation (item 1 only)
@@ -93,10 +92,11 @@ cover it through runtime creation and actual heartbeat serialization.
 - [x] Real API heartbeat route → SQLite D1 → atomic admission SQL regression, with absent control.
 - [x] API regression discriminates: disabling SQL credit fails only reported-memory case.
 - [x] Split nominal/real budget item into `tasks/backlog/2026-12-08-nominal-vs-observed-vm-memory-budgets.md`.
-- [ ] Complete local checks and specialist reviews.
-- [ ] Fresh staging VM agent release: no old nodes, deploy, new chat, heartbeat observations, cleanup.
-- [ ] Respect explicit health-check-only hold; otherwise merge and production smoke.
-- [ ] Task-completion review then archive this record in PR.
+- [x] Complete local checks and specialist reviews.
+- [x] Fresh staging VM agent release: no old nodes, deploy, new chat, heartbeat observations, cleanup.
+- [x] Evaluate explicit hold: final staging Health Check passed; proceed through normal release gates.
+- [ ] Merge and verify production new-agent heartbeats (postmerge gate).
+- [x] Task-completion review then archive this record in PR.
 
 ### Rollout compatibility
 
@@ -105,3 +105,32 @@ This Go change rotates that identity naturally, no hardcoded SHA. Existing proto
 missing optional observations conservatively; stale busy nodes keep work and are not reused.
 Production verification must observe compatible agents during normal fleet turnover, without
 restarting busy nodes or provisioning production fixtures.
+
+### Validation results
+
+Root lint, typecheck, build and test passed (41/41 test tasks on retry; 29,545 tests).
+The first attempt encountered an unrelated web teardown error; focused control and complete retry passed.
+Go race server/config/sysinfo passed; cloud-init 291 tests and API placement 107 tests passed.
+Specialist reviews (Go, environment, docs, tests, constitution, Cloudflare) passed. Two Sonar
+complexity findings were fixed and re-reviewed; final analysis has no issues. GitHub Codex
+review found no issues. CodeRabbit skipped automatic review; trusted request failed at startup,
+so the best-effort gate ended without repeated requests.
+
+Staging2 deployment48018501410 passed including Health Check and smoke tests, so the
+health-check-only hold does not apply. Cleared old own nodes before deployment, then started
+a new project conversation. Fresh VM agent19759dc33 was independently verified; its running
+lightweight workspace reported nonempty workspaceMemory in heartbeat lastMetrics and D1.
+Playwright verified dashboard/projects/settings/chat and real agent output with no page errors
+or API5xx. Full and lightweight runtime reporting are covered by the Go heartbeat test.
+This artifacts repository falls back to lightweight even with full requested; no full-runtime
+live verification is claimed. Sequential checks reused the same single VM, with no custom
+resourceRequirements. Fixtures were archived, the VM deleted, and the temporary profile removed.
+
+Task-completion review passed for code and live staging scope, with cleanup/release proof and
+archive required before merge. Production observation remains an explicit postmerge gate;
+older busy nodes must drain normally. Do not mark the production criterion complete before
+ops_list_nodes observes workspaceMemory on new-agent running workspace nodes.
+
+Cleanup: strict VM deletion finished successfully; own nodes API is empty and direct D1 confirms
+no active VM nodes or fixture node row. Staging2 lease release48023803510 succeeded; holder is
+null and queue empty. No staging VMs remain at rest.
