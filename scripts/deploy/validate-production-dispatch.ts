@@ -184,7 +184,7 @@ export function isProductionDeployMarker(deployment: GithubDeployment): boolean 
 
 /**
  * The SHA production is running, read from the newest `deploy.yml` marker whose latest
- * status is `success` (the same rule `release.yml` uses). Returns undefined when no marker
+ * status is `success`. Returns undefined when no marker
  * exists. Throws on any API error so the caller fails closed.
  */
 export async function getLatestProductionDeployedSha(

@@ -337,7 +337,8 @@ describe('deployment workflow safety wiring', () => {
     expect(deployIf).toContain("needs.validate-automatic-dispatch.outputs.deploy_sha != ''");
 
     const autoJob = parsedWorkflow('deploy.yml').jobs?.['validate-automatic-dispatch'] as
-      { permissions?: unknown } | undefined;
+      | { permissions?: unknown }
+      | undefined;
     expect(autoJob?.permissions).toEqual({
       contents: 'read',
       actions: 'read',
@@ -609,8 +610,9 @@ describe('deployment workflow safety wiring', () => {
     git(['config', 'user.useConfigOnly', 'true'], repo);
 
     writeFileSync(notesFromApi, options.generatedNotes);
-    // Answers per subcommand so the script's real control flow runs: an empty
-    // `release list` is the no-previous-release case that broke the first
+    // Answers per subcommand so the script's real control flow runs. The
+    // previous release arrives as PREVIOUS_TAG from the selection step; an
+    // empty value is the no-previous-release case that broke the first
     // release. Any unrecognised call is an error, so the stub cannot silently
     // satisfy a command the workflow was not supposed to make.
     writeFileSync(
@@ -619,10 +621,6 @@ describe('deployment workflow safety wiring', () => {
         '#!/usr/bin/env bash',
         'set -eu',
         `printf '%s\\n' "$*" >> "$STUB_GH_LOG"`,
-        'if [ "${1:-}" = "release" ] && [ "${2:-}" = "list" ]; then',
-        `  printf '%s' "$STUB_PREVIOUS_TAG"`,
-        '  exit 0',
-        'fi',
         'if [ "${1:-}" = "api" ]; then',
         '  cat "$STUB_NOTES_FROM_API"',
         '  exit 0',
@@ -657,7 +655,7 @@ describe('deployment workflow safety wiring', () => {
       GH_SERVER_URL: 'https://github.com',
       RELEASE_NOTES_MAX_BYTES: options.maxBytes ?? '120000',
       STUB_GH_LOG: ghLog,
-      STUB_PREVIOUS_TAG: options.previousTag,
+      PREVIOUS_TAG: options.previousTag,
       STUB_NOTES_FROM_API: notesFromApi,
       STUB_CAPTURED_NOTES: capturedNotes,
     };

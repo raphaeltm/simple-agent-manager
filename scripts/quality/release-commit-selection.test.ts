@@ -21,6 +21,12 @@ import { namedStep, namedStepRun, parsedWorkflow } from './workflow-test-helpers
  * History on main, oldest first: A (old release), B, C, D (tip). `side` is a commit that exists
  * locally but is not on main.
  */
+interface Release {
+  tagName: string;
+  isDraft?: boolean;
+  isPrerelease?: boolean;
+}
+
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'sam-release-source-'));
   const repo = join(root, 'repo');
@@ -71,7 +77,7 @@ function fixture() {
       '  exit 0',
       'fi',
       'if [ "${1:-}" = "release" ] && [ "${2:-}" = "list" ]; then',
-      `  printf '%s' "$STUB_PREVIOUS_TAG"`,
+      `  printf '%s' "$STUB_RELEASES"`,
       '  exit 0',
       'fi',
       'echo "unexpected gh invocation: $*" >&2',
@@ -84,7 +90,7 @@ function fixture() {
   const script = namedStepRun(parsedWorkflow('release.yml'), 'Find the release commit');
   function run(options: {
     green: string[];
-    previousTag?: string;
+    releases?: Release[];
     ref?: string;
     dryRun?: string;
     lookback?: string;
@@ -105,7 +111,13 @@ function fixture() {
         RELEASE_CI_RUN_LOOKBACK: options.lookback ?? '30',
         STUB_GH_LOG: ghLog,
         STUB_HEAD_SHAS: options.green.join('\n'),
-        STUB_PREVIOUS_TAG: options.previousTag ?? '',
+        STUB_RELEASES: JSON.stringify(
+          (options.releases ?? []).map((release) => ({
+            isDraft: false,
+            isPrerelease: false,
+            ...release,
+          }))
+        ),
         STUB_API_FAILS: options.apiFails ? '1' : '',
       },
     });
@@ -117,6 +129,7 @@ function fixture() {
       outputs,
       sha: /^sha=(.*)$/m.exec(outputs)?.[1],
       skip: /^skip=(.*)$/m.exec(outputs)?.[1],
+      previousTag: /^previous_tag=(.*)$/m.exec(outputs)?.[1],
     };
   }
   return {
@@ -176,7 +189,7 @@ describe('release.yml release commit', () => {
     const f = fixture();
     const { b, c } = f.commits;
     f.git(['tag', '-a', 'v2026.12.07', c, '-m', 'release']);
-    const run = f.run({ green: [b, c], previousTag: 'v2026.12.07' });
+    const run = f.run({ green: [b, c], releases: [{ tagName: 'v2026.12.07' }] });
     expect(run.status, run.stderr).toBe(0);
     expect(run.skip).toBe('true');
     expect(run.sha).toBeUndefined();
@@ -187,7 +200,7 @@ describe('release.yml release commit', () => {
     const f = fixture();
     const { a, b, c } = f.commits;
     f.git(['tag', '-a', 'v2026.11.24', a, '-m', 'release']);
-    const run = f.run({ green: [b, c], previousTag: 'v2026.11.24' });
+    const run = f.run({ green: [b, c], releases: [{ tagName: 'v2026.11.24' }] });
     expect(run.status, run.stderr).toBe(0);
     expect(run.sha).toBe(c);
     expect(run.skip).toBe('false');
@@ -198,23 +211,61 @@ describe('release.yml release commit', () => {
     const { b, c, d, side } = f.commits;
     // Last release is ahead of the newest green commit.
     f.git(['tag', '-a', 'v2026.12.07', d, '-m', 'release']);
-    const behind = f.run({ green: [b, c], previousTag: 'v2026.12.07' });
+    const behind = f.run({ green: [b, c], releases: [{ tagName: 'v2026.12.07' }] });
     expect(behind.status, behind.stderr).toBe(0);
     expect(behind.skip).toBe('true');
     expect(behind.sha).toBeUndefined();
     expect(behind.stdout).toContain('::warning::');
     // Last release is on a line main does not contain.
     f.git(['tag', '-a', 'v2026.12.06', side, '-m', 'release']);
-    const diverged = f.run({ green: [b, c], previousTag: 'v2026.12.06' });
+    const diverged = f.run({ green: [b, c], releases: [{ tagName: 'v2026.12.06' }] });
     expect(diverged.skip).toBe('true');
     expect(diverged.sha).toBeUndefined();
   });
 
-  it('releases when the last release tag is not known locally', () => {
+  it('fails when the last release has no tag locally, since forward-only cannot be checked', () => {
     const f = fixture();
-    const run = f.run({ green: [f.commits.c], previousTag: 'v2020.01.01' });
+    const run = f.run({ green: [f.commits.c], releases: [{ tagName: 'v2020.01.01' }] });
+    expect(run.status).toBe(1);
+    expect(run.sha).toBeUndefined();
+    expect(run.stdout).toContain('::error::Release v2020.01.01 has no tag in this checkout');
+  });
+
+  it('measures forward-only against the newest published CalVer release only', () => {
+    const f = fixture();
+    const { a, c, d, side } = f.commits;
+    f.git(['tag', '-a', 'v2026.11.24', a, '-m', 'release']);
+    // Tags of things that are not SAM releases, at commits that would block or mislead.
+    f.git(['tag', '-a', 'installer-toolchain-go1.26.11', side, '-m', 'toolchain']);
+    f.git(['tag', '-a', 'v2026.12.09', d, '-m', 'draft']);
+    f.git(['tag', '-a', 'v2026.12.08-rc1', d, '-m', 'not calver']);
+    const run = f.run({
+      green: [c],
+      releases: [
+        { tagName: 'installer-toolchain-go1.26.11', isPrerelease: true },
+        { tagName: 'installer-toolchain-go1.26.11' },
+        { tagName: 'v2026.12.09', isDraft: true },
+        { tagName: 'v2026.12.08-rc1' },
+        { tagName: 'v2026.11.24' },
+        { tagName: 'v2026.11.23' },
+      ],
+    });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.sha).toBe(c);
+    expect(run.previousTag).toBe('v2026.11.24');
+    // A same-day second release keeps its numeric suffix.
+    f.git(['tag', '-a', 'v2026.12.07.1', c, '-m', 'release']);
+    const covered = f.run({ green: [c], releases: [{ tagName: 'v2026.12.07.1' }] });
+    expect(covered.skip).toBe('true');
+    expect(covered.previousTag).toBe('v2026.12.07.1');
+  });
+
+  it('reports no previous release on a first release', () => {
+    const f = fixture();
+    const run = f.run({ green: [f.commits.c], releases: [] });
     expect(run.status, run.stderr).toBe(0);
     expect(run.sha).toBe(f.commits.c);
+    expect(run.previousTag).toBe('');
   });
 
   it('refuses to create a release from another ref, and allows a dry run there', () => {
@@ -250,6 +301,9 @@ describe('release.yml dry run', () => {
     const create = namedStep(release, 'Create tag and release');
     const report = namedStep(release, 'Report dry run');
     expect(create.if).toContain('inputs.dry_run != true');
+    // The notes are bounded by the same previous release the selection step measured against.
+    expect(create.env?.PREVIOUS_TAG).toBe('${{ steps.source.outputs.previous_tag }}');
+    expect(create.run).not.toContain('gh release list');
     expect(report.if).toContain('inputs.dry_run == true');
     expect(report.run).not.toMatch(/git (tag|push)|gh release/);
     // Downstream jobs run only when the create step reports a created release.

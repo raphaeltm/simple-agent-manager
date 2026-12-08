@@ -76,7 +76,7 @@ jobs:
           # by position on main instead: the green commit closest to the tip.
           RELEASE_SHA=""
           closest=""
-          for sha in $candidates; do
+          while IFS= read -r sha; do
             case "$sha" in *[!0-9a-f]*) continue ;; esac
             [ "${#sha}" -eq 40 ] || continue
             git cat-file -e "${sha}^{commit}" 2>/dev/null || continue
@@ -86,7 +86,7 @@ jobs:
               closest="$behind"
               RELEASE_SHA="$sha"
             fi
-          done
+          done <<< "$candidates"
 
           if [ -z "$RELEASE_SHA" ]; then
             echo "No main commit with a successful CI run found. Skipping release."
@@ -95,10 +95,19 @@ jobs:
           fi
 
           # Installations only update forward, so a release never repeats or precedes the last one.
+          # The last one is the newest published CalVer release: this repository also publishes
+          # toolchain and runtime pre-releases, which are not SAM releases.
           PREVIOUS_TAG=$(
-            gh release list --repo "$GH_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // empty'
+            gh release list --repo "$GH_REPOSITORY" --limit 100 --json tagName,isDraft,isPrerelease |
+              jq -r '[.[] | select((.isDraft | not) and (.isPrerelease | not)) | .tagName
+                | select(test("^v[0-9]{4}\\.[0-9]{2}\\.[0-9]{2}(\\.[0-9]+)?$"))][0] // empty'
           )
-          if [ -n "$PREVIOUS_TAG" ] && git rev-parse -q --verify "refs/tags/${PREVIOUS_TAG}^{commit}" >/dev/null; then
+          echo "previous_tag=$PREVIOUS_TAG" >> "$GITHUB_OUTPUT"
+          if [ -n "$PREVIOUS_TAG" ]; then
+            if ! git rev-parse -q --verify "refs/tags/${PREVIOUS_TAG}^{commit}" >/dev/null; then
+              echo "::error::Release $PREVIOUS_TAG has no tag in this checkout, so a forward-only release cannot be verified."
+              exit 1
+            fi
             PREVIOUS_SHA=$(git rev-list -n 1 "refs/tags/${PREVIOUS_TAG}")
             if [ "$PREVIOUS_SHA" = "$RELEASE_SHA" ]; then
               echo "Release $PREVIOUS_TAG already covers $RELEASE_SHA. Skipping."
@@ -172,6 +181,8 @@ jobs:
           TAG_NAME: ${{ steps.tag.outputs.tag_name }}
           TAG_EXISTS: ${{ steps.tag.outputs.tag_exists }}
           RELEASE_SHA: ${{ steps.source.outputs.sha }}
+          # The newest published CalVer release, chosen by "Find the release commit".
+          PREVIOUS_TAG: ${{ steps.source.outputs.previous_tag }}
           # GitHub rejects a release body over 125,000 characters with HTTP 422.
           # Stay under it with headroom for the fallback text below.
           RELEASE_NOTES_MAX_BYTES: ${{ vars.RELEASE_NOTES_MAX_BYTES || '120000' }}
@@ -197,9 +208,6 @@ jobs:
           fi
 
           NOTES_FILE="${RUNNER_TEMP:-/tmp}/release-notes.md"
-          PREVIOUS_TAG=$(
-            gh release list --repo "$GH_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // empty'
-          )
 
           # Bound the generated notes to the previous release when there is one.
           # Without previous_tag_name GitHub summarises the ENTIRE history, which

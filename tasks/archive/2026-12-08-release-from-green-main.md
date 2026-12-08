@@ -69,6 +69,22 @@ this change as the first thing that answer starts. Decision record: idea `01M98W
 - [x] A dry-run dispatch from the branch names a commit on main with a successful CI run (manual:
       run 48052531165 chose `283e73338`, main's tip, and tag `v2026.12.08`; nothing was created)
 
+## Review outcomes (2026-12-08)
+
+- security-auditor: no CRITICAL/HIGH. Fixed: the "previous release" is now the newest published
+  CalVer release (drafts, pre-releases and other tag names are ignored; this repository publishes
+  toolchain and runtime pre-releases), computed once and passed to the notes step; a previous
+  release whose tag is missing locally fails the step instead of bypassing the forward-only check;
+  the candidate loop reads lines instead of word-splitting. Deferred (MEDIUM, parity with
+  `deploy.yml`, not a regression): a green docs-only commit on top of a red commit can be
+  released because path-filtered suites are skipped. Tracked as idea
+  `01M9AQX2WD0YCGC6MTHQKJZW5S`.
+- doc-sync-validator: no HIGH/MEDIUM. Fixed a stale comment in
+  `scripts/deploy/validate-production-dispatch.ts`, the present-tense sentence in
+  `guides/recent-product-changes.md`, "tagged daily as `vYYYY.MM.DD`", and reverted unrelated
+  formatter changes.
+- task-completion-validator: pass.
+
 ## Post-merge verification (not an acceptance criterion of the PR)
 
 The real path only runs on main. After merge, the task that owns the PR (SAM task
