@@ -191,7 +191,8 @@ export const WORKSPACE_STATE_POLL_MS = resolveIntervalMs(
 
 /**
  * Backstop refresh of which agent session a workspace's linked chat maps to. The mapping
- * changes only when a wake or recovery starts a fresh agent session; Stop invalidates it.
+ * changes only when a wake or recovery starts a fresh agent session; the workspace page also
+ * refetches it whenever its polled agent-session list gains or loses a session.
  */
 const DEFAULT_WORKSPACE_CHAT_AGENT_SESSION_POLL_MS = 60_000;
 export const WORKSPACE_CHAT_AGENT_SESSION_POLL_MS = resolveIntervalMs(

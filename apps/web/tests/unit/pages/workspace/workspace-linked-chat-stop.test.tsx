@@ -240,7 +240,8 @@ describe('Workspace page: Stop on a chat-linked workspace', () => {
 
   it('offers no Stop when the chat agent session is sleeping, and says so', async () => {
     linkWorkspaceToChat();
-    setAgentSessions([agentSession({ status: 'sleeping' })]);
+    // A stale live host status from before the sleep must not override the real state.
+    setAgentSessions([agentSession({ status: 'sleeping', hostStatus: 'ready' })]);
 
     renderWorkspace();
 

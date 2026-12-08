@@ -3,12 +3,13 @@ import type {
   MultiTerminalHandle,
   MultiTerminalSessionSnapshot,
 } from '@simple-agent-manager/terminal';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   type Dispatch,
   type RefObject,
   type SetStateAction,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
 } from 'react';
@@ -18,7 +19,7 @@ import type { WorkspaceTabItem } from '../../components/WorkspaceTabStrip';
 import { useQueryScope } from '../../hooks/useQueryScope';
 import type { UseTabOrderReturn } from '../../hooks/useTabOrder';
 import { listAgentSessions, renameAgentSession } from '../../lib/api';
-import { chatAgentSessionIdQueryOptions } from '../../lib/query-options';
+import { chatAgentSessionIdQueryOptions, chatQueryKeys } from '../../lib/query-options';
 import { isSessionActive } from '../../lib/session-utils';
 import type { ViewMode, WorkspaceTab } from './types';
 import { deriveWorktreeBadge, isLinkedChatTab, workspaceTabStatusColor } from './types';
@@ -115,6 +116,26 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
     ...chatAgentSessionIdQueryOptions(queryScope, projectId ?? '', chatSessionId ?? ''),
     enabled: linkedChatEnabled,
   });
+  // A wake or recovery that starts a fresh agent session shows up first in the polled
+  // agent-session list; re-resolve the mapping then instead of waiting for the backstop.
+  const queryClient = useQueryClient();
+  const agentSessionIdsKey = useMemo(
+    () =>
+      agentSessions
+        .map((s) => s.id)
+        .sort()
+        .join(','),
+    [agentSessions]
+  );
+  const seenAgentSessionIdsKeyRef = useRef(agentSessionIdsKey);
+  useEffect(() => {
+    if (seenAgentSessionIdsKeyRef.current === agentSessionIdsKey) return;
+    seenAgentSessionIdsKeyRef.current = agentSessionIdsKey;
+    if (!linkedChatEnabled || !projectId || !chatSessionId) return;
+    void queryClient.invalidateQueries({
+      queryKey: chatQueryKeys.agentSession(queryScope, projectId, chatSessionId),
+    });
+  }, [agentSessionIdsKey, chatSessionId, linkedChatEnabled, projectId, queryClient, queryScope]);
 
   const workspaceTabs = useMemo<WorkspaceTab[]>(() => {
     const termTabs: WorkspaceTab[] = visibleTerminalTabs.map((s) => ({
@@ -133,6 +154,9 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
         ? agentSessions.find((s) => s.id === linkedAgentSessionId)
         : undefined;
       const stopped = linked ? recentlyStopped.has(linked.id) : false;
+      // A live host status only describes a running agent session; for a sleeping or stopped
+      // one it is stale and would contradict the missing Stop control.
+      const live = linked?.status === 'running' && !stopped;
       chatTabs = [
         {
           id: `chat:${chatSessionId}`,
@@ -141,7 +165,7 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
           agentSessionId: linked?.id ?? null,
           title: 'Chat',
           status: linked ? (stopped ? 'stopped' : linked.status) : null,
-          hostStatus: stopped ? null : (linked?.hostStatus ?? null),
+          hostStatus: live ? (linked?.hostStatus ?? null) : null,
           viewerCount: linked?.viewerCount ?? null,
         },
       ];
