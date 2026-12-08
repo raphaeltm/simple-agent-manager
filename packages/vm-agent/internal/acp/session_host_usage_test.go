@@ -486,6 +486,16 @@ func TestSessionUpdateUsageReporterMovesReplacementAfterInterveningTransitionAnd
 		readUsagePayload(t, received).RateLimits[0],
 		readUsagePayload(t, received).RateLimits[0],
 	}
+	assertUsageResetSequence(t, got)
+	select {
+	case extra := <-received:
+		t.Fatalf("unexpected extra report: %#v", extra)
+	default:
+	}
+}
+
+func assertUsageResetSequence(t *testing.T, got []usageLimitPayload) {
+	t.Helper()
 	if got[0].WindowType != "blocker" {
 		t.Fatalf("first window = %q, want blocker", got[0].WindowType)
 	}
@@ -500,11 +510,6 @@ func TestSessionUpdateUsageReporterMovesReplacementAfterInterveningTransitionAnd
 	}
 	if got[4].Status != "allowed" || got[4].ObservedAt != 3 {
 		t.Fatalf("retry report = %#v, want same latest allowed reset at 3", got[4])
-	}
-	select {
-	case extra := <-received:
-		t.Fatalf("unexpected extra report: %#v", extra)
-	default:
 	}
 }
 

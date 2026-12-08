@@ -291,6 +291,34 @@ func TestACPToolCallResourceHistoryUploadUsesMetadataWithoutTitleOrInput(t *test
 	collector.ReconcileACPToolCalls(now)
 	collector.Stop(context.Background())
 
+	decoded := decodeResourceHistoryUpload(t, uploaded, commandCanary)
+	if bytes.Contains(decoded, []byte(commandCanary)) {
+		t.Fatalf("resource-history payload leaked the Bash title/input: %s", decoded)
+	}
+	if bytes.Contains(decoded, []byte("tool-1")) || bytes.Contains(decoded, []byte("tool-2")) {
+		t.Fatalf("resource-history payload leaked a raw tool-call ID: %s", decoded)
+	}
+	var payload struct {
+		ToolSpans []struct {
+			ID          string `json:"id"`
+			Kind        string `json:"kind"`
+			ToolName    string `json:"toolName"`
+			Approximate bool   `json:"approximate"`
+		} `json:"toolSpans"`
+	}
+	if err := json.Unmarshal(decoded, &payload); err != nil {
+		t.Fatalf("decode resource-history payload: %v", err)
+	}
+	if len(payload.ToolSpans) != 2 || payload.ToolSpans[0].ID == "" || payload.ToolSpans[0].Kind != "execute" || payload.ToolSpans[0].ToolName != "Bash" {
+		t.Fatalf("unexpected resource-history tool span: %#v", payload.ToolSpans)
+	}
+	if payload.ToolSpans[1].ID == "" || payload.ToolSpans[1].Kind != "search" || payload.ToolSpans[1].ToolName != "Grep" || !payload.ToolSpans[1].Approximate {
+		t.Fatalf("unexpected reconciled resource-history tool span: %#v", payload.ToolSpans[1])
+	}
+}
+
+func decodeResourceHistoryUpload(t *testing.T, uploaded []byte, commandCanary string) []byte {
+	t.Helper()
 	if len(uploaded) == 0 {
 		t.Fatal("collector did not upload the ACP tool span")
 	}
@@ -318,29 +346,7 @@ func TestACPToolCallResourceHistoryUploadUsesMetadataWithoutTitleOrInput(t *test
 	if err := reader.Close(); err != nil {
 		t.Fatalf("close compressed payload: %v", err)
 	}
-	if bytes.Contains(decoded, []byte(commandCanary)) {
-		t.Fatalf("resource-history payload leaked the Bash title/input: %s", decoded)
-	}
-	if bytes.Contains(decoded, []byte("tool-1")) || bytes.Contains(decoded, []byte("tool-2")) {
-		t.Fatalf("resource-history payload leaked a raw tool-call ID: %s", decoded)
-	}
-	var payload struct {
-		ToolSpans []struct {
-			ID          string `json:"id"`
-			Kind        string `json:"kind"`
-			ToolName    string `json:"toolName"`
-			Approximate bool   `json:"approximate"`
-		} `json:"toolSpans"`
-	}
-	if err := json.Unmarshal(decoded, &payload); err != nil {
-		t.Fatalf("decode resource-history payload: %v", err)
-	}
-	if len(payload.ToolSpans) != 2 || payload.ToolSpans[0].ID == "" || payload.ToolSpans[0].Kind != "execute" || payload.ToolSpans[0].ToolName != "Bash" {
-		t.Fatalf("unexpected resource-history tool span: %#v", payload.ToolSpans)
-	}
-	if payload.ToolSpans[1].ID == "" || payload.ToolSpans[1].Kind != "search" || payload.ToolSpans[1].ToolName != "Grep" || !payload.ToolSpans[1].Approximate {
-		t.Fatalf("unexpected reconciled resource-history tool span: %#v", payload.ToolSpans[1])
-	}
+	return decoded
 }
 
 func TestACPToolCallCancelledStatusEndsWork(t *testing.T) {
