@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../../src/env';
+import { AdminSettingsUnavailableError } from '../../../src/services/admin-settings-cache';
 import { githubWebhookRecovery } from '../../../src/services/github-webhook-retry';
 
 const setting = vi.hoisted(() => vi.fn());
@@ -23,6 +24,29 @@ describe('request-wide GitHub webhook recovery budget', () => {
     const recover = githubWebhookRecovery(env);
     expect(await recover('first', async () => 'ok')).toBe('ok');
     expect(await recover('second', async () => true)).toBe(true);
+    expect(setting).not.toHaveBeenCalled();
+  });
+
+  it('retries sanitized config failures using category only, without retaining diagnostic causes', async () => {
+    settings();
+    const driver = new Error('D1_ERROR: Network connection lost.');
+    const query = new Error('Failed query: PRIVATE_PARAMETER_CANARY', { cause: driver });
+    const sanitized = new AdminSettingsUnavailableError(new AdminSettingsUnavailableError(query));
+    expect(sanitized.d1Category).toBe('d1_transient');
+    expect(sanitized.cause).toBeUndefined();
+    expect(JSON.stringify(sanitized)).not.toContain('PRIVATE_PARAMETER_CANARY');
+    const operation = vi.fn().mockRejectedValueOnce(sanitized).mockResolvedValue('durable');
+    expect(await githubWebhookRecovery(env)('secret', operation)).toBe('durable');
+    expect(operation).toHaveBeenCalledTimes(2);
+  });
+
+  it('never retries a sanitized non-transient config failure', async () => {
+    const failure = new AdminSettingsUnavailableError(
+      new Error('D1_ERROR: no such table: synthetic_missing')
+    );
+    const operation = vi.fn().mockRejectedValue(failure);
+    await expect(githubWebhookRecovery(env)('secret', operation)).rejects.toBe(failure);
+    expect(operation).toHaveBeenCalledTimes(1);
     expect(setting).not.toHaveBeenCalled();
   });
 

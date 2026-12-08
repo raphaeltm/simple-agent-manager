@@ -2,6 +2,7 @@ import type { Env } from '../env';
 import { d1ErrorCategory } from '../lib/d1-error-code';
 import { log } from '../lib/logger';
 import { resolveAdminSetting } from './admin-settings';
+import { AdminSettingsUnavailableError } from './admin-settings-cache';
 
 /**
  * One budget for the entire request, not one per intake step. Only call this with
@@ -18,7 +19,11 @@ export function githubWebhookRecovery(env: Env) {
       try {
         return await operation();
       } catch (error) {
-        if (d1ErrorCategory(error) !== 'd1_transient') throw error;
+        const category =
+          error instanceof AdminSettingsUnavailableError
+            ? error.d1Category
+            : d1ErrorCategory(error);
+        if (category !== 'd1_transient') throw error;
         failures++;
         firstFailureAt ??= performance.now();
         if (!limits) {

@@ -1,6 +1,6 @@
 import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test';
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../src/env';
 import { d1ErrorCategory } from '../../src/lib/d1-error-code';
@@ -21,6 +21,7 @@ function failingD1(
     remaining: number;
     afterCommit?: boolean;
     error?: () => Error;
+    onFailure?: () => void;
   }
 ) {
   let failures = 0;
@@ -36,6 +37,7 @@ function failingD1(
             if (fail) {
               fault.remaining--;
               failures++;
+              fault.onFailure?.();
             }
             if (fail && !fault.afterCommit) throw (fault.error ?? nativeFailure)();
             const result = await value.apply(target, args);
@@ -98,7 +100,8 @@ async function deliver(
   body: unknown,
   deliveryId = crypto.randomUUID(),
   event = 'pull_request',
-  valid = true
+  valid = true,
+  beforeDrain?: () => Promise<void>
 ) {
   const raw = typeof body === 'string' ? body : JSON.stringify(body);
   const key = await crypto.subtle.importKey(
@@ -134,6 +137,7 @@ async function deliver(
     testEnv,
     context
   );
+  await beforeDrain?.();
   await waitOnExecutionContext(context);
   return { response, caught };
 }
@@ -155,6 +159,8 @@ async function counts(projectId: string, deliveryId: string, testEnv: Env) {
 
 describe('real GitHub webhook D1 recovery', () => {
   it.each([
+    { sql: 'platform_settings', afterCommit: false, remaining: 1 },
+    { sql: 'platform_credentials', afterCommit: false, remaining: 1 },
     { sql: 'from "projects"', afterCommit: false, remaining: 1 },
     { sql: 'INSERT INTO pull_requests', afterCommit: true, remaining: 2 },
     { sql: 'INSERT OR IGNORE INTO github_trigger_inbox', afterCommit: true, remaining: 2 },
@@ -163,7 +169,20 @@ describe('real GitHub webhook D1 recovery', () => {
     const binding = failingD1(env.DATABASE, { ...fault });
     testEnv.DATABASE = binding.database;
     const deliveryId = crypto.randomUUID();
-    const { response } = await deliver(testEnv, payload(repository), deliveryId);
+    const { response } = await deliver(
+      testEnv,
+      payload(repository),
+      deliveryId,
+      'pull_request',
+      true,
+      async () => {
+        expect(await counts(projectId, deliveryId, testEnv)).toEqual({
+          pr: 1,
+          intake: 1,
+          events: 1,
+        });
+      }
+    );
     expect(response.status).toBe(200);
     expect(binding.failures()).toBe(fault.remaining);
     expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 1, intake: 1, events: 1 });
@@ -302,6 +321,38 @@ describe('real GitHub webhook D1 recovery', () => {
     } finally {
       await env.DATABASE.prepare('DELETE FROM platform_settings WHERE key = ?')
         .bind('operations.githubWebhookD1Attempts')
+        .run();
+      invalidateAdminSettings(testEnv);
+    }
+  });
+
+  it('honors a persisted retry-start window through the real route', async () => {
+    const { testEnv, repository } = await fixture();
+    await env.DATABASE.prepare(
+      'INSERT OR REPLACE INTO platform_settings (key, value, updated_at) VALUES (?, ?, ?)'
+    )
+      .bind('operations.githubWebhookD1RetryWindowMs', '5000', new Date().toISOString())
+      .run();
+    invalidateAdminSettings(testEnv);
+    let now = 0;
+    const timer = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const binding = failingD1(env.DATABASE, {
+      sql: 'INSERT OR IGNORE INTO github_trigger_inbox',
+      remaining: 9,
+      onFailure: () => {
+        if (now === 0) now = 100;
+        else now = 5100;
+      },
+    });
+    testEnv.DATABASE = binding.database;
+    try {
+      expect((await deliver(testEnv, payload(repository))).response.status).toBe(500);
+      // Retry at the first failure, stop at elapsed 5000ms on the second.
+      expect(binding.failures()).toBe(2);
+    } finally {
+      timer.mockRestore();
+      await env.DATABASE.prepare('DELETE FROM platform_settings WHERE key = ?')
+        .bind('operations.githubWebhookD1RetryWindowMs')
         .run();
       invalidateAdminSettings(testEnv);
     }

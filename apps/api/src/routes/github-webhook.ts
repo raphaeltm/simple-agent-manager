@@ -1,4 +1,4 @@
-import { eq, or, sql } from 'drizzle-orm';
+import { eq, or } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import type { Context } from 'hono';
 
@@ -158,13 +158,9 @@ async function handleInstallationEvent(
         createdAt: now,
         updatedAt: now,
       })
-      .onConflictDoNothing({
-        target: [
-          schema.githubInstallations.userId,
-          schema.githubInstallations.externalInstallationId,
-        ],
-        where: sql`external_installation_id IS NOT NULL`,
-      });
+      // The database's partial (user_id, external_installation_id) unique index
+      // fences ambiguous commits and duplicate installation deliveries.
+      .onConflictDoNothing();
   } else if (action === 'deleted' && installation?.id != null) {
     const account = optionalJsonRecord(installation.account, 'github.webhook.installation.account');
     await tombstoneCanonicalInstallationAccount(

@@ -233,9 +233,11 @@ non-transient database errors keep their existing responses.
 Healthy deliveries add no configuration reads. There is no sleep between attempts. By default,
 a delivery can repeat failing steps at most twice; at the maximum setting, four times. Retry
 starts stop at the time window, but a database operation already running is allowed to finish.
-The recovery overhead is therefore at most the window plus the last retry's execution time
-(2 seconds by default, 5 seconds at maximum, plus that execution time), rather than a hard
-response timeout. An outage that outlasts the budget still fails visibly; GitHub does not
+Recovery also resolves its settings once on the first failure, using the existing 5-second
+configuration-read timeout. Added latency is bounded by the larger of that lookup time and
+the retry-start window plus the last retry's execution time: `max(5s, 2s + T)` by default,
+`max(5s, 5s + T)` at maximum settings, where `T` is the last repeated step's duration.
+This is not a hard response timeout. An outage that outlasts the budget still fails visibly; GitHub does not
 redeliver failed webhooks automatically.
 
 ## Collaboration
