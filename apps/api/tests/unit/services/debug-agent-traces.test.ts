@@ -180,7 +180,9 @@ describe('debugging-agent run traces (inline driver)', () => {
     const { main, env, r2 } = setup();
     const { seen } = stubModel([
       toolTurn('call-1', JSON.stringify({ note: `look for ${SECRET}` })),
-      finalTurn(`## Summary\nThe provider call failed (key ${SECRET}).`),
+      finalTurn(
+        `## Summary\nThe provider call failed (key ${SECRET}); ops@example.com saw it from 203.0.113.7.`
+      ),
     ]);
 
     const diagnosis = await runDebugDiagnosis(env, 'admin-1', { errorId: 'err-1' });
@@ -224,12 +226,19 @@ describe('debugging-agent run traces (inline driver)', () => {
         resultMessageIndex: 3,
       }),
     ]);
-    expect(document.diagnosis).toBe(diagnosis.diagnosis);
+    // The trace keeps the saved diagnosis, with personal data additionally scrubbed.
+    expect(document.diagnosis).toBe(
+      diagnosis.diagnosis
+        .replace('ops@example.com', '[REDACTED]')
+        .replace('203.0.113.7', '[REDACTED]')
+    );
 
     // Redaction: the secret appears in a tool result, a tool-call argument and the final text.
     expect(raw).not.toContain(SECRET);
     expect(raw).not.toContain('user-private');
     expect(raw).not.toContain('192.0.2.1');
+    expect(raw).not.toContain('ops@example.com');
+    expect(raw).not.toContain('203.0.113.7');
     expect(raw).toContain('[REDACTED]');
     expect(document.toolCalls[0]!.arguments).toContain('[REDACTED]');
 
@@ -313,6 +322,11 @@ describe('debugging-agent run traces (inline driver)', () => {
     const limited = await listDebugAgentTraces(env, { limit: 1 });
     expect(limited).toMatchObject({ truncated: true });
     expect(limited.traces).toHaveLength(1);
+    const succeeded = all.traces.find((trace) => trace.outcome === 'succeeded');
+    const byDiagnosis = await listDebugAgentTraces(env, {
+      diagnosisId: succeeded?.diagnosisId ?? '',
+    });
+    expect(byDiagnosis.traces.map((trace) => trace.id)).toEqual([succeeded?.id]);
     const future = await listDebugAgentTraces(env, { since: '2999-01-01T00:00:00.000Z' });
     expect(future.traces).toHaveLength(0);
   });
@@ -374,16 +388,55 @@ describe('debugging-agent run traces (inline driver)', () => {
     expect(Date.now() - started).toBeLessThan(3_000);
   });
 
-  it('removes the R2 object when the index row cannot be written', async () => {
+  it('writes no object when the index row cannot be written, so nothing is left unswept', async () => {
     const { main, env, r2 } = setup();
     main.exec('DROP TABLE debug_agent_traces');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    stubModel([finalTurn('## Summary\nfine')]);
+
+    const diagnosis = await runDebugDiagnosis(env, 'admin-1', { errorId: 'err-1' });
+
+    expect(diagnosis.diagnosis).toContain('fine');
+    expect(r2.bucket.put).not.toHaveBeenCalled();
+    expect(r2.objects.size).toBe(0);
+  });
+
+  it('removes the index row when the object write fails', async () => {
+    const r2 = createR2({
+      put: async () => {
+        throw new Error('R2 unavailable');
+      },
+    });
+    const { main, env } = setup({ r2 });
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     stubModel([finalTurn('## Summary\nfine')]);
 
     await runDebugDiagnosis(env, 'admin-1', { errorId: 'err-1' });
 
     expect(r2.bucket.put).toHaveBeenCalledTimes(1);
-    expect(r2.objects.size).toBe(0);
+    expect(main.prepare('SELECT COUNT(*) AS count FROM debug_agent_traces').get()).toEqual({
+      count: 0,
+    });
+  });
+
+  it('withholds a document whose key is outside the trace prefix or is not JSON', async () => {
+    const { main, env, r2 } = setup();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const insert = main.prepare(
+      `INSERT INTO debug_agent_traces (id, r2_key, schema_version, driver, feature_key, model, outcome, created_at)
+       VALUES (?, ?, 1, 'inline', 'f', 'm', 'succeeded', '2026-12-09T00:00:00.000Z')`
+    );
+    r2.objects.set('node-log-captures/x.json.gz', '{"private":true}');
+    insert.run('foreign', 'node-log-captures/x.json.gz');
+    r2.objects.set(`${DEBUG_AGENT_TRACE_PREFIX}2026/12/corrupt.json`, '{not json');
+    insert.run('corrupt', `${DEBUG_AGENT_TRACE_PREFIX}2026/12/corrupt.json`);
+    r2.objects.set(`${DEBUG_AGENT_TRACE_PREFIX}2026/12/good.json`, '{"traceId":"good"}');
+    insert.run('good', `${DEBUG_AGENT_TRACE_PREFIX}2026/12/good.json`);
+
+    expect((await getDebugAgentTrace(env, 'foreign'))?.document).toBeNull();
+    expect(r2.bucket.get).not.toHaveBeenCalledWith('node-log-captures/x.json.gz');
+    expect((await getDebugAgentTrace(env, 'corrupt'))?.document).toBeNull();
+    expect((await getDebugAgentTrace(env, 'good'))?.document).toEqual({ traceId: 'good' });
   });
 });
 

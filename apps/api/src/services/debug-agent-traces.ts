@@ -28,6 +28,7 @@ import { classifyDiagnosisFailure, safeDiagnosisMessage } from './diagnosis-runn
 import { redactSensitiveData } from './observability';
 import { OPERATIONS_TELEMETRY_DEFAULTS } from './operations-telemetry-defaults';
 import { resolveOperationsTelemetrySetting } from './operations-telemetry-settings';
+import { REDACTED } from './secret-redaction';
 
 export const DEBUG_AGENT_TRACE_SCHEMA_VERSION = 1;
 export const DEBUG_AGENT_TRACE_PREFIX = 'debug-agent-traces/';
@@ -113,7 +114,6 @@ export interface DebugAgentTraceDocument {
 
 export interface DebugAgentTraceSummary {
   id: string;
-  r2Key: string;
   schemaVersion: number;
   driver: string;
   featureKey: string;
@@ -155,7 +155,6 @@ const TRACE_COLUMNS =
 function toSummary(row: TraceRow): DebugAgentTraceSummary {
   return {
     id: row.id,
-    r2Key: row.r2_key,
     schemaVersion: row.schema_version,
     driver: row.driver,
     featureKey: row.feature_key,
@@ -191,35 +190,65 @@ export function debugAgentTraceFailureCode(error: unknown, fallback?: string): s
   return fallback ?? classifyDiagnosisFailure(error).code;
 }
 
+/**
+ * Traces are kept for months, so on top of the shared secret redaction they also drop personal
+ * data that the key-based pass cannot see inside free text and JSON-in-string tool results:
+ * email addresses and IPv4 addresses. Where this changes a tool result, the stored text differs
+ * from what the model saw only by the `[REDACTED]` marker.
+ */
+const TRACE_PERSONAL_DATA_PATTERNS = [
+  /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
+  /\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b/g,
+] as const;
+
+function redactTracePersonalData<T>(value: T): T {
+  if (typeof value === 'string') {
+    return TRACE_PERSONAL_DATA_PATTERNS.reduce(
+      (text, pattern) => text.replace(pattern, REDACTED),
+      value as string
+    ) as T;
+  }
+  if (Array.isArray(value)) return value.map((item) => redactTracePersonalData(item)) as T;
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([key, nested]) => [
+      key,
+      redactTracePersonalData(nested),
+    ])
+  ) as T;
+}
+
 export function buildDebugAgentTraceDocument(
   traceId: string,
   input: DebugAgentTraceInput,
   finishedAt: string
 ): DebugAgentTraceDocument {
-  return redactSensitiveData({
-    schemaVersion: DEBUG_AGENT_TRACE_SCHEMA_VERSION,
-    traceId,
-    driver: input.driver,
-    featureKey: input.featureKey,
-    model: input.config.model,
-    config: { ...input.config },
-    input: {
-      errorId: input.window.errorId,
-      startTime: new Date(input.window.startMs).toISOString(),
-      endTime: new Date(input.window.endMs).toISOString(),
-    },
-    runId: input.runId,
-    diagnosisId: input.diagnosisId,
-    startedAt: input.startedAt,
-    finishedAt,
-    outcome: input.outcome,
-    failure: input.failure,
-    diagnosis: input.diagnosis,
-    usage: { ...input.usage },
-    turns: input.traceLog.turns,
-    toolCalls: input.traceLog.toolCalls,
-    messages: input.messages,
-  });
+  return redactTracePersonalData(
+    redactSensitiveData({
+      schemaVersion: DEBUG_AGENT_TRACE_SCHEMA_VERSION,
+      traceId,
+      driver: input.driver,
+      featureKey: input.featureKey,
+      model: input.config.model,
+      config: { ...input.config },
+      input: {
+        errorId: input.window.errorId,
+        startTime: new Date(input.window.startMs).toISOString(),
+        endTime: new Date(input.window.endMs).toISOString(),
+      },
+      runId: input.runId,
+      diagnosisId: input.diagnosisId,
+      startedAt: input.startedAt,
+      finishedAt,
+      outcome: input.outcome,
+      failure: input.failure,
+      diagnosis: input.diagnosis,
+      usage: { ...input.usage },
+      turns: input.traceLog.turns,
+      toolCalls: input.traceLog.toolCalls,
+      messages: input.messages,
+    })
+  );
 }
 
 async function writeTrace(
@@ -232,36 +261,41 @@ async function writeTrace(
   const r2Key = debugAgentTraceKey(traceId, now);
   const body = JSON.stringify(buildDebugAgentTraceDocument(traceId, input, createdAt));
   const sizeBytes = new TextEncoder().encode(body).byteLength;
-  await env.R2.put(r2Key, body, {
-    httpMetadata: { contentType: 'application/json' },
-    customMetadata: { traceId, driver: input.driver, outcome: input.outcome },
-  });
-  try {
-    await env.DATABASE.prepare(
-      `INSERT INTO debug_agent_traces (${TRACE_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+  // Index row first, object second. If the object write fails, or the isolate stops before it
+  // lands, the row is the worst that is left: reads return `document: null` and the retention
+  // sweep deletes it on schedule. The reverse order could leave an object no sweep ever finds.
+  await env.DATABASE.prepare(
+    `INSERT INTO debug_agent_traces (${TRACE_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+  )
+    .bind(
+      traceId,
+      r2Key,
+      DEBUG_AGENT_TRACE_SCHEMA_VERSION,
+      input.driver,
+      input.featureKey,
+      input.config.model,
+      input.outcome,
+      input.failure?.code ?? null,
+      input.runId,
+      input.diagnosisId,
+      input.window.errorId,
+      input.usage.turns,
+      input.usage.inputTokens,
+      input.usage.outputTokens,
+      sizeBytes,
+      createdAt
     )
-      .bind(
-        traceId,
-        r2Key,
-        DEBUG_AGENT_TRACE_SCHEMA_VERSION,
-        input.driver,
-        input.featureKey,
-        input.config.model,
-        input.outcome,
-        input.failure?.code ?? null,
-        input.runId,
-        input.diagnosisId,
-        input.window.errorId,
-        input.usage.turns,
-        input.usage.inputTokens,
-        input.usage.outputTokens,
-        sizeBytes,
-        createdAt
-      )
-      .run();
+    .run();
+  try {
+    await env.R2.put(r2Key, body, {
+      httpMetadata: { contentType: 'application/json' },
+      customMetadata: { traceId, driver: input.driver, outcome: input.outcome },
+    });
   } catch (error) {
-    // Without an index row the sweep could never find the object, so remove it now.
-    await env.R2.delete(r2Key).catch(() => undefined);
+    await env.DATABASE.prepare('DELETE FROM debug_agent_traces WHERE id = ?')
+      .bind(traceId)
+      .run()
+      .catch(() => undefined);
     throw error;
   }
   return traceId;
@@ -309,6 +343,8 @@ export interface ListDebugAgentTracesFilter {
   since?: string;
   until?: string;
   outcome?: DebugAgentTraceOutcome;
+  runId?: string;
+  diagnosisId?: string;
   limit?: number;
 }
 
@@ -335,6 +371,14 @@ export async function listDebugAgentTraces(
     conditions.push('outcome = ?');
     binds.push(filter.outcome);
   }
+  if (filter.runId) {
+    conditions.push('run_id = ?');
+    binds.push(filter.runId);
+  }
+  if (filter.diagnosisId) {
+    conditions.push('diagnosis_id = ?');
+    binds.push(filter.diagnosisId);
+  }
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const rows = await env.DATABASE.prepare(
     `SELECT ${TRACE_COLUMNS} FROM debug_agent_traces ${where} ORDER BY created_at DESC, id DESC LIMIT ?`
@@ -358,12 +402,26 @@ export async function getDebugAgentTrace(
     .bind(traceId)
     .first<TraceRow>();
   if (!row) return null;
+  // Keys are written only by `writeTrace`; refuse anything outside this feature's prefix anyway,
+  // because the bucket also holds other diagnostic objects.
+  if (!row.r2_key.startsWith(DEBUG_AGENT_TRACE_PREFIX)) {
+    log.warn('debug_agent_trace.unexpected_key', { traceId, action: 'document_withheld' });
+    return { trace: toSummary(row), document: null };
+  }
   const object = await env.R2.get(row.r2_key);
   if (!object) return { trace: toSummary(row), document: null };
-  return { trace: toSummary(row), document: JSON.parse(await object.text()) as unknown };
+  try {
+    return { trace: toSummary(row), document: JSON.parse(await object.text()) as unknown };
+  } catch (error) {
+    log.warn('debug_agent_trace.unreadable', { traceId, error: safeDiagnosisMessage(error) });
+    return { trace: toSummary(row), document: null };
+  }
 }
 
-/** Delete one bounded batch of traces older than the retention: R2 objects first, then rows. */
+/**
+ * Delete one bounded batch of traces older than the retention: R2 objects first, then rows, so a
+ * failure part-way leaves rows that the next run retries.
+ */
 export async function purgeExpiredDebugAgentTraces(
   env: Env,
   retentionDays: number,
@@ -377,7 +435,10 @@ export async function purgeExpiredDebugAgentTraces(
     .bind(cutoff, batchLimit)
     .all<{ id: string; r2_key: string }>();
   if (rows.results.length === 0) return 0;
-  await env.R2.delete(rows.results.map((row) => row.r2_key));
+  const keys = rows.results
+    .map((row) => row.r2_key)
+    .filter((key) => key.startsWith(DEBUG_AGENT_TRACE_PREFIX));
+  if (keys.length) await env.R2.delete(keys);
   await env.DATABASE.prepare(
     'DELETE FROM debug_agent_traces WHERE id IN (SELECT value FROM json_each(?))'
   )

@@ -37,15 +37,15 @@ exports them. No run can be replayed or compared across models.
 - Routes: `GET /api/admin/observability/debug-agent-traces` and `/:traceId` (superadmin, read-only).
 
 ## Checklist
-- [ ] Migration + drizzle schema for `debug_agent_traces`
-- [ ] Trace module (build, redact, write, list, get, purge)
-- [ ] Wire inline driver: success + every failure path (turn limit, token ceiling, model error, budget)
-- [ ] Wire DO driver: completed, failed, cancelled, deadline exceeded, ambiguous; reconciler deadline path
-- [ ] Settings registry entries
-- [ ] Daily purge in operations telemetry retention
-- [ ] Superadmin read routes
-- [ ] Tests: success trace, turn-limit failed trace, R2 write failure does not break diagnosis, redaction, index lists both outcomes, TTL sweep deletes only expired, DO driver success + cancel
-- [ ] Docs: admin/observability docs mention traces
+- [x] Migration + drizzle schema for `debug_agent_traces`
+- [x] Trace module (build, redact, write, list, get, purge)
+- [x] Wire inline driver: success + every failure path (turn limit, token ceiling, model error, budget)
+- [x] Wire DO driver: completed, failed, cancelled, deadline exceeded, ambiguous; reconciler deadline path
+- [x] Settings registry entries
+- [x] Daily purge in operations telemetry retention
+- [x] Superadmin read routes
+- [x] Tests: success trace, turn-limit failed trace, R2 write failure does not break diagnosis, redaction, index lists both outcomes, TTL sweep deletes only expired, DO driver success + cancel
+- [x] Docs: admin/observability docs mention traces
 - [ ] Staging: real diagnosis → R2 object, index row, redaction; cleanup
 
 ## Acceptance criteria
@@ -58,3 +58,8 @@ exports them. No run can be replayed or compared across models.
 Per-run size bounded by the run token ceiling (messages ≈ 4 chars/token). Under ~300 KB/run, ≤120 triage runs/day → ≤36 MB/day;
 180-day default retention → ≤6.5 GB worst case (~$0.10/month R2 storage). Sweep: 100 rows/batch × 20 batches/day = 2,000/day
 capacity vs ≤~150 new/day.
+
+## Review outcomes (Phase 5)
+- security-auditor: no CRITICAL/HIGH. Fixed: email + IPv4 scrubbing for traces; DO failure message sanitized/capped; prefix guard + JSON-parse guard on read; prefix guard on purge; `r2Key` removed from API.
+- cloudflare-specialist: no CRITICAL/HIGH. Fixed: index row written before the R2 object (no unsweepable orphans); reconciler trace captures run concurrently (one timeout per pass); `runId`/`diagnosisId` list filters use the new indexes; DO captureTerminalTrace documents its checkpoint semantics. Not done: UNIQUE(run_id) (the winning-transition guard already gives one trace per run).
+- task-completion-validator: WARN (checklist unticked, staging pending) — checklist updated; staging below.

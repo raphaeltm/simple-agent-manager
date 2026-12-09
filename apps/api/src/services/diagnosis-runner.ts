@@ -106,6 +106,7 @@ export async function reconcileDiagnosisRuns(
     .all<{ id: string; deadline_at: string | null; created_at: string }>();
   let restarted = 0;
   let terminalized = 0;
+  const traceCaptures: Array<{ runId: string; capture: Promise<void> }> = [];
   for (const row of rows.results) {
     if (
       (row.deadline_at
@@ -124,20 +125,26 @@ export async function reconcileDiagnosisRuns(
       if (finished) {
         terminalized++;
         // This transition happened outside the runner, so ask it to save the run's trace.
-        // Trace capture is best-effort and must not stop the rest of the reconcile pass.
-        try {
-          await stub(env, row.id).captureTerminalTrace('failed', 'DEADLINE_EXCEEDED', message);
-        } catch (error) {
-          log.warn('debug_agent_trace.reconciler_capture_failed', {
-            runId: row.id,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
+        // Captures run together after the loop, so the pass waits at most one trace write
+        // timeout however many runs it terminalized.
+        traceCaptures.push({
+          runId: row.id,
+          capture: stub(env, row.id).captureTerminalTrace('failed', 'DEADLINE_EXCEEDED', message),
+        });
       }
     } else {
       await startDiagnosisRunner(env, row.id);
       restarted++;
     }
   }
+  const captured = await Promise.allSettled(traceCaptures.map((entry) => entry.capture));
+  captured.forEach((outcome, index) => {
+    if (outcome.status === 'rejected') {
+      log.warn('debug_agent_trace.reconciler_capture_failed', {
+        runId: traceCaptures[index]?.runId,
+        error: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason),
+      });
+    }
+  });
   return { restarted, terminalized };
 }

@@ -21,6 +21,7 @@ import {
   type DebugAgentTraceOutcome,
   recordDebugAgentTrace,
 } from '../services/debug-agent-traces';
+import { safeDiagnosisMessage } from '../services/diagnosis-runner-policy';
 
 export interface RunnerState {
   runId: string;
@@ -114,7 +115,7 @@ export async function recordRunnerTrace(
         ? null
         : {
             code: debugAgentTraceFailureCode(result.message ?? '', result.code),
-            message: result.message ?? '',
+            message: safeDiagnosisMessage(result.message ?? ''),
           },
   });
 }

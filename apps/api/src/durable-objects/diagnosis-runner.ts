@@ -436,7 +436,8 @@ export class DiagnosisRunner extends DurableObject<Env> {
   /**
    * The stale-run reconciler (`reconcileDiagnosisRuns`) terminalizes deadline-exceeded runs from
    * the cron, outside this object. It calls this after winning that transition so the run still
-   * leaves a trace of what its checkpoint holds. Never throws.
+   * leaves a trace of what its checkpoint holds. If the runner is mid-step, the trace stops at the
+   * last checkpoint and omits the in-flight model turn or tool call. Never throws.
    */
   async captureTerminalTrace(
     status: 'failed' | 'cancelled',

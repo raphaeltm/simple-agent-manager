@@ -128,6 +128,8 @@ export function registerAdminDiagnosisRoutes(adminObservabilityRoutes: Hono<{ Bi
         since: since ? new Date(since).toISOString() : undefined,
         until: until ? new Date(until).toISOString() : undefined,
         outcome: outcome as 'succeeded' | 'failed' | 'cancelled' | undefined,
+        runId: c.req.query('runId') || undefined,
+        diagnosisId: c.req.query('diagnosisId') || undefined,
         limit,
       })
     );
