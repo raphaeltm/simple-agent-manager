@@ -1,0 +1,164 @@
+/**
+ * Scratch audit for Dependabot PR #3083 (react-router 8.5.1 -> 8.5.3). Not committed.
+ * Exercises authenticated deep links, in-app navigation, back/forward, index/legacy
+ * redirects, the catch-all route and a missing-session error path on the production build.
+ */
+import { expect, type Page, type Route, test } from '@playwright/test';
+
+import { assertNoOverflow, screenshot, setupProjectChatMocks } from './audit-helpers';
+
+const PROJECT_ID = 'proj-router-audit';
+const SESSION_A = 'session-router-a';
+const SESSION_B = 'session-router-b';
+const MISSING = 'session-router-missing';
+const LONG = 'Long route title that keeps going to stress wrapping on narrow phones '.repeat(3);
+
+const PROJECT = {
+  id: PROJECT_ID,
+  name: 'Router upgrade audit project with a deliberately long name ✅ 漢字',
+  repository: 'sam/router-audit',
+  repoProvider: 'github',
+  defaultBranch: 'main',
+  createdAt: '2026-12-01T00:00:00Z',
+  updatedAt: '2026-12-01T00:00:00Z',
+};
+
+function session(id: string, topic: string, offset: number) {
+  return {
+    id,
+    workspaceId: null,
+    taskId: null,
+    topic,
+    status: 'stopped',
+    messageCount: 32,
+    createdByUserId: 'test-user',
+    isMine: true,
+    createdAt: Date.now() - offset,
+    startedAt: Date.now() - offset,
+    endedAt: Date.now() - offset + 60_000,
+    cleanupAt: null,
+    isIdle: false,
+    agentCompletedAt: Date.now() - offset + 60_000,
+    agentSessionId: null,
+    agentType: 'claude-code',
+  };
+}
+
+const A = session(SESSION_A, `Alpha session — ${LONG}`, 3_600_000);
+const B = session(SESSION_B, 'Beta session <script>alert(1)</script> & emoji 🚀', 1_800_000);
+const EXTRA = Array.from({ length: 30 }, (_, i) =>
+  session(`session-router-extra-${i}`, `Extra session ${i + 1}`, 7_200_000 + i * 60_000)
+);
+
+function messages(sessionId: string, label: string) {
+  return Array.from({ length: 32 }, (_, i) => ({
+    id: `${sessionId}-m${i}`,
+    sessionId,
+    role: i % 2 === 0 ? 'user' : 'assistant',
+    content:
+      i === 31
+        ? `${label} final message https://example.com/${'segment-'.repeat(20)}`
+        : `${label} message ${i + 1} — unicode ✅ 漢字 & <b>not bold</b>`,
+    toolMetadata: null,
+    createdAt: Date.now() - (100 - i) * 1_000,
+    sequence: i + 1,
+  }));
+}
+
+async function setup(page: Page) {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await setupProjectChatMocks(page, {
+    projectId: PROJECT_ID,
+    project: PROJECT,
+    session: A,
+    messages: [],
+  });
+  await page.route(`**/api/projects/${PROJECT_ID}/sessions*`, (route: Route) =>
+    route.fulfill({ status: 200, json: { sessions: [B, A, ...EXTRA], total: 32 } })
+  );
+  await page.route(
+    new RegExp(`/api/projects/${PROJECT_ID}/sessions/([^/?]+)(?:\\?.*)?$`),
+    (route: Route) => {
+      const id = new URL(route.request().url()).pathname.split('/').pop();
+      if (id === SESSION_A)
+        return route.fulfill({
+          status: 200,
+          json: { session: A, messages: messages(SESSION_A, 'Alpha'), hasMore: false },
+        });
+      if (id === SESSION_B)
+        return route.fulfill({
+          status: 200,
+          json: { session: B, messages: messages(SESSION_B, 'Beta'), hasMore: false },
+        });
+      return route.fulfill({ status: 404, json: { error: 'NOT_FOUND', message: 'Session not found' } });
+    }
+  );
+  return errors;
+}
+
+test('deep link, in-app navigation, back/forward', async ({ page }) => {
+  const errors = await setup(page);
+  await page.goto(`/projects/${PROJECT_ID}/chat/${SESSION_A}`);
+  await expect(page.getByText('Alpha final message').first()).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(500);
+  await assertNoOverflow(page);
+  await screenshot(page, 'router-deeplink-chat-a');
+
+  // In-app navigation through the real chat list.
+  const openList = page.getByRole('button', { name: 'Open chat list' });
+  if (await openList.isVisible()) await openList.click();
+  const target = page.getByRole('button', { name: /Beta session/ }).first();
+  if (!(await target.isVisible())) {
+    await page.getByRole('button', { name: /^History/ }).first().click();
+  }
+  await target.click();
+  await expect(page).toHaveURL(new RegExp(`/chat/${SESSION_B}$`));
+  await expect(page.getByText('Beta final message').first()).toBeVisible();
+  await page.waitForTimeout(500);
+  await assertNoOverflow(page);
+  await screenshot(page, 'router-inapp-chat-b');
+
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/chat/${SESSION_A}$`));
+  await expect(page.getByText('Alpha final message').first()).toBeVisible();
+  await page.goForward();
+  await expect(page).toHaveURL(new RegExp(`/chat/${SESSION_B}$`));
+  await expect(page.getByText('Beta final message').first()).toBeVisible();
+  await page.waitForTimeout(500);
+  await screenshot(page, 'router-forward-chat-b');
+
+  // Sidebar <Link> navigation (drawer on mobile), then back to the chat.
+  const menu = page.getByRole('button', { name: 'Open navigation menu' });
+  if (await menu.isVisible()) {
+    await menu.click();
+    await page.getByRole('dialog', { name: 'Navigation menu' }).getByRole('button', { name: 'Ideas', exact: true }).click();
+  } else {
+    await page.getByRole('link', { name: 'Ideas', exact: true }).first().click();
+  }
+  await expect(page).toHaveURL(new RegExp(`/projects/${PROJECT_ID}/ideas$`));
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/chat/${SESSION_B}$`));
+  await expect(page.getByText('Beta final message').first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('index and legacy redirects, catch-all, missing session', async ({ page }) => {
+  const errors = await setup(page);
+  await page.goto(`/projects/${PROJECT_ID}`);
+  await expect(page).toHaveURL(new RegExp(`/projects/${PROJECT_ID}/overview$`));
+  await page.goto(`/projects/${PROJECT_ID}/tasks`);
+  await expect(page).toHaveURL(new RegExp(`/projects/${PROJECT_ID}/ideas$`));
+  await page.goto(`/projects/${PROJECT_ID}/notifications`);
+  await expect(page).toHaveURL(new RegExp(`/projects/${PROJECT_ID}/inbox\\?filter=updates$`));
+  await page.goto('/definitely-not-a-route/deeper?x=1#h');
+  await expect(page).toHaveURL(/\/dashboard$/);
+
+  await page.goto(`/projects/${PROJECT_ID}/chat/${MISSING}`);
+  await page.waitForTimeout(1500);
+  await assertNoOverflow(page);
+  await screenshot(page, 'router-missing-session');
+  // The shell stays mounted (no global crash screen).
+  await expect(page.getByText(/something went wrong/i)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

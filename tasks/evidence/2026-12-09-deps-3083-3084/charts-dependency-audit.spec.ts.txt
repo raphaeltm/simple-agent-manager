@@ -1,0 +1,244 @@
+/**
+ * Scratch audit for Dependabot PR #3084 (recharts 3.10.1 -> 3.11.3). Not committed.
+ * Renders every Recharts surface (admin analytics: DAU, AI usage, feature adoption,
+ * website traffic; admin costs: daily area + by-model bar) with heavy data, then drives
+ * hover and tap tooltips on the production build.
+ */
+import { expect, type Locator, type Page, type Route, test } from '@playwright/test';
+
+import { assertNoOverflow, makeMockUser, screenshot } from './audit-helpers';
+
+const MOCK_USER = makeMockUser({
+  email: 'admin@example.com',
+  name: 'Admin User',
+  role: 'superadmin',
+  sessionId: 'session-charts-1',
+  userId: 'user-charts-1',
+});
+
+function day(offset: number): string {
+  const d = new Date('2026-06-01T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + offset);
+  return d.toISOString().slice(0, 10);
+}
+
+const DAYS = 365;
+const MODELS = Array.from(
+  { length: 18 },
+  (_, i) => `@cf/provider-${i}/model-with-a-really-long-identifier-${'x'.repeat(i)}-instruct`
+);
+
+const DAU = Array.from({ length: DAYS }, (_, i) => ({
+  date: day(i),
+  unique_users: Math.round(5_000 + 4_000 * Math.sin(i / 9) + i * 12),
+}));
+
+const EVENTS = Array.from({ length: 24 }, (_, i) => `event_name_that_is_long_${i}_${'y'.repeat(i)}`);
+const FEATURE_ADOPTION = {
+  totals: EVENTS.map((event_name, i) => ({
+    event_name,
+    count: (25 - i) * 98_765,
+    unique_users: (25 - i) * 4_321,
+  })),
+  trend: EVENTS.slice(0, 5).flatMap((event_name, e) =>
+    Array.from({ length: 90 }, (_, d) => ({ event_name, date: day(d), count: 100 + e * 40 + d }))
+  ),
+  period: '90d',
+};
+
+const AI_USAGE = {
+  totalRequests: 98_765_432,
+  totalInputTokens: 9_876_543_210,
+  totalOutputTokens: 1_234_567_890,
+  totalCostUsd: 123_456.789,
+  cachedRequests: 4_321_000,
+  errorRequests: 42_000,
+  byModel: MODELS.map((model, i) => ({
+    model,
+    provider: i % 2 ? 'workers-ai' : 'anthropic',
+    requests: (19 - i) * 1_000_003,
+    inputTokens: (19 - i) * 50_000_000,
+    outputTokens: (19 - i) * 9_000_000,
+    costUsd: (19 - i) * 777.77,
+  })),
+  byDay: Array.from({ length: DAYS }, (_, i) => ({
+    date: day(i),
+    requests: 200_000 + (i % 30) * 9_000,
+    costUsd: 300 + (i % 17) * 11.11,
+  })),
+  period: '365d',
+};
+
+const TRAFFIC = {
+  hosts: ['simple-agent-manager.org', 'docs.example-with-a-very-long-hostname.dev'].map((host, h) => ({
+    host,
+    totalViews: 1_240_000 - h * 100_000,
+    uniqueVisitors: 320_000,
+    uniqueSessions: 410_000,
+    sections: Array.from({ length: 10 }, (_, s) => ({
+      name: `section-${s}-${'z'.repeat(s * 3)}`,
+      views: (11 - s) * 52_000,
+      unique_visitors: (11 - s) * 21_000,
+      topPages: [{ page: `/docs/${'deep/'.repeat(s)}page`, views: 4_000, unique_visitors: 1_800 }],
+    })),
+  })),
+  trend: Array.from({ length: 90 }, (_, i) => ({ host: 'simple-agent-manager.org', date: day(i), views: 9_000 + i * 50 })),
+  period: '90d',
+};
+
+const COSTS = {
+  llm: {
+    totalCostUsd: 98_765.4321,
+    totalRequests: 12_345_678,
+    totalInputTokens: 9_876_543_210,
+    totalOutputTokens: 1_234_567_890,
+    cachedRequests: 123_456,
+    errorRequests: 789,
+    byModel: AI_USAGE.byModel,
+    byDay: Array.from({ length: 31 }, (_, i) => ({
+      date: day(i),
+      costUsd: i === 15 ? 25_000 : 900 + i * 13.37,
+      requests: 300_000 + i * 1_000,
+    })),
+    byUser: Array.from({ length: 40 }, (_, i) => ({
+      userId: `user-${i}-${'long-identifier-'.repeat(3)}`,
+      requests: (41 - i) * 10_000,
+      inputTokens: (41 - i) * 2_000_000,
+      outputTokens: (41 - i) * 300_000,
+      costUsd: (41 - i) * 123.45,
+    })),
+  },
+  projection: {
+    projectedMonthlyCostUsd: 1_234_567.89,
+    dailyAverageCostUsd: 39_824.77,
+    daysElapsed: 31,
+    daysInMonth: 31,
+  },
+  period: 'current-month',
+  periodLabel: 'December 2026',
+};
+
+async function setup(page: Page) {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    if (m.type() === 'error' && /recharts|width\(0\)|height\(0\)/i.test(m.text())) errors.push(m.text());
+  });
+  await page.addInitScript(
+    (id) => localStorage.setItem(`sam-onboarding-wizard-dismissed-${id}`, 'true'),
+    MOCK_USER.user.id
+  );
+  await page.routeWebSocket('**/api/notifications/ws', () => undefined);
+  await page.route('**/api/**', async (route: Route) => {
+    const path = new URL(route.request().url()).pathname;
+    const respond = (body: unknown, status = 200) =>
+      route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    if (path.includes('/api/auth/')) return respond(MOCK_USER);
+    if (path === '/api/credentials' || path === '/api/github/installations') return respond([]);
+    if (path.startsWith('/api/notifications')) return respond({ notifications: [], unreadCount: 0 });
+    if (path.startsWith('/api/projects')) return respond({ projects: [], nextCursor: null });
+    if (path.includes('/admin/analytics/dau')) return respond({ dau: DAU, periodDays: DAYS });
+    if (path.includes('/admin/analytics/feature-adoption')) return respond(FEATURE_ADOPTION);
+    if (path.includes('/admin/analytics/website-traffic')) return respond(TRAFFIC);
+    if (path.includes('/admin/analytics/ai-usage')) return respond(AI_USAGE);
+    if (path.includes('/admin/analytics/forward-status'))
+      return respond({ enabled: false, lastForwardedAt: null, destinations: {}, events: [] });
+    if (path.includes('/admin/analytics/events')) return respond({ events: [], period: '90d' });
+    if (path.includes('/admin/costs')) return respond(COSTS);
+    return respond({});
+  });
+  return errors;
+}
+
+/** Hover (desktop) or tap (touch) the middle of a chart and require a populated tooltip. */
+async function expectTooltip(page: Page, chart: Locator, name: string, isMobile: boolean) {
+  await chart.scrollIntoViewIfNeeded();
+  const surface = chart.locator('.recharts-surface').first();
+  const box = await surface.boundingBox();
+  expect(box, `${name} has a drawn surface`).not.toBeNull();
+  if (!box) return;
+  expect(box.width, `${name} width`).toBeGreaterThan(100);
+  expect(box.height, `${name} height`).toBeGreaterThan(80);
+  const x = box.x + box.width * 0.55;
+  const y = box.y + box.height * 0.5;
+  if (isMobile) await page.touchscreen.tap(x, y);
+  else await page.mouse.move(x, y);
+  const tip = chart.locator('.recharts-tooltip-wrapper').first();
+  await expect(tip, `${name} tooltip visible`).toBeVisible();
+  await expect(tip).toContainText(/\d/);
+  // 3.11.3: the tooltip must stay inside the chart's viewBox.
+  const tipBox = await tip.boundingBox();
+  const vw = page.viewportSize()?.width ?? 0;
+  if (tipBox) expect(tipBox.x + tipBox.width, `${name} tooltip inside viewport`).toBeLessThanOrEqual(vw + 1);
+  await screenshot(page, `charts-${name}-tooltip`);
+}
+
+test('admin analytics charts with heavy data and tooltips', async ({ page, isMobile }) => {
+  const errors = await setup(page);
+  await page.goto('/admin/analytics');
+  const wrappers = page.locator('.recharts-wrapper');
+  await expect(wrappers.first()).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(1200);
+  const count = await wrappers.count();
+  expect(count).toBeGreaterThanOrEqual(3);
+  await assertNoOverflow(page);
+  await screenshot(page, 'charts-analytics-heavy');
+  for (let i = 0; i < count; i++) {
+    await expectTooltip(page, wrappers.nth(i), `analytics-${i}`, isMobile);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('admin costs charts with heavy data, tooltips and resize', async ({ page, isMobile }) => {
+  const errors = await setup(page);
+  await page.goto('/admin/costs');
+  const wrappers = page.locator('.recharts-wrapper');
+  await expect(wrappers.first()).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(1200);
+  expect(await wrappers.count()).toBe(2);
+  await assertNoOverflow(page);
+  await screenshot(page, 'charts-costs-heavy');
+  for (let i = 0; i < 2; i++) {
+    await expectTooltip(page, wrappers.nth(i), `costs-${i}`, isMobile);
+  }
+  // ResponsiveContainer re-measures after the viewport shrinks (3.11.3 sizing fixes).
+  if (!isMobile) {
+    await page.setViewportSize({ width: 820, height: 800 });
+    await page.waitForTimeout(800);
+    const box = await wrappers.first().boundingBox();
+    expect(box?.width ?? 0).toBeLessThanOrEqual(820);
+    await assertNoOverflow(page);
+    await screenshot(page, 'charts-costs-resized');
+  }
+  expect(errors).toEqual([]);
+});
+
+test('keyboard focus and arrow navigation still drive the tooltip', async ({ page }) => {
+  const errors = await setup(page);
+  await page.goto('/admin/costs');
+  const chart = page.locator('.recharts-wrapper').first();
+  await expect(chart).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(800);
+  const focusable = chart.locator('[tabindex="0"]').first();
+  await expect(focusable).toHaveCount(1);
+  // Reach it with the keyboard: Tab until focus is inside the chart.
+  let inside = false;
+  for (let i = 0; i < 60 && !inside; i++) {
+    await page.keyboard.press('Tab');
+    inside = await chart.evaluate((el) => el.contains(document.activeElement));
+  }
+  expect(inside, 'chart reachable by Tab').toBe(true);
+  const outline = await page.evaluate(() => {
+    const el = document.activeElement as Element;
+    const s = getComputedStyle(el);
+    return { matches: el.matches(':focus-visible'), outline: `${s.outlineStyle} ${s.outlineWidth}` };
+  });
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  const tip = chart.locator('.recharts-tooltip-wrapper').first();
+  await expect(tip).toBeVisible();
+  await expect(tip).toContainText(/\d/);
+  console.log('KEYBOARD_FOCUS', JSON.stringify(outline), await tip.innerText());
+  await screenshot(page, 'charts-costs-keyboard');
+  expect(errors).toEqual([]);
+});
