@@ -1,4 +1,4 @@
-import { HetznerProvider } from '@simple-agent-manager/providers';
+import { GcpProvider, HetznerProvider } from '@simple-agent-manager/providers';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
@@ -8,12 +8,14 @@ import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import { AppError } from '../../../src/middleware/error';
 import { registerDeploymentEnvironmentLifecycleRoutes } from '../../../src/routes/deployment-environment-lifecycle';
+import { nodesRoutes } from '../../../src/routes/nodes';
 import { runDeploymentNodeCleanup } from '../../../src/scheduled/deployment-node-cleanup';
 import { cleanupDeploymentNode } from '../../../src/services/deployment-node-cleanup';
 import { provisionDeploymentNode } from '../../../src/services/deployment-provisioning';
 import { deleteDNSRecord } from '../../../src/services/dns';
 import { teardownDeploymentEnvironmentOnNode } from '../../../src/services/node-agent';
 import { stopNodeResources } from '../../../src/services/node-resource-lifecycle';
+import { recordDeploymentEnvironmentLifecycleEventBestEffort } from '../../../src/services/project-lifecycle-events';
 import { exactProviderCredentialBindingFromPlacementSnapshot } from '../../../src/services/provider-credential-exact';
 import { createProviderForUser } from '../../../src/services/provider-credentials';
 import { createAllSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
@@ -39,7 +41,10 @@ vi.mock('../../../src/services/provider-credentials', () => ({
   ) => exactProviderCredentialBindingFromPlacementSnapshot(snapshot),
 }));
 vi.mock('../../../src/lib/secrets', () => ({ getCredentialEncryptionKey: () => 'test-key' }));
-vi.mock('../../../src/services/dns', () => ({ deleteDNSRecord: vi.fn() }));
+vi.mock('../../../src/services/dns', () => ({
+  deleteDNSRecord: vi.fn(),
+  cleanupAppRouteDNSRecords: vi.fn(async () => 0),
+}));
 vi.mock('../../../src/services/workspace-lifecycle-finalizer', () => ({
   finalizeWorkspaceLifecycleClosure: vi.fn(),
 }));
@@ -149,6 +154,472 @@ afterEach(() => {
 });
 
 describe('deployment teardown with real SQL and strict provider boundary', () => {
+  async function gcpDeletion(
+    mode: 'slow' | 'failed' | 'stalled' | 'interrupted' | 'refused' | 'foreign',
+    providerless = false
+  ) {
+    vi.useFakeTimers({ now: Date.parse('2026-12-08T12:00:00Z'), toFake: ['Date'] });
+    onTestFinished(() => vi.useRealTimers());
+    await seedNode({
+      cloudProvider: 'gcp',
+      providerInstanceId: providerless ? null : '123',
+      vmLocation: 'us-central1-a',
+      providerInstanceType: 'e2-medium',
+    });
+    await seedEnvironment();
+    sqlite
+      .prepare(
+        "INSERT INTO deployment_releases (id,environment_id,version) VALUES ('release','environment',1)"
+      )
+      .run();
+    const began = Date.now();
+    let deletes = 0;
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'DELETE') {
+        deletes++;
+        if (mode === 'refused')
+          return Response.json(
+            { error: { code: 403, message: 'GCP submission refused' } },
+            { status: 403 }
+          );
+        // The write-ahead ticket must survive a lost response after GCP accepts DELETE.
+        if (mode === 'interrupted') {
+          const signal = init.signal!;
+          return await new Promise<Response>((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          });
+        }
+        return Response.json({ name: 'delete-op', status: 'PENDING' });
+      }
+      if (url.includes('/operations/delete-op'))
+        return Response.json({
+          name: 'delete-op',
+          status: Date.now() - began < 90_000 ? 'PENDING' : 'DONE',
+        });
+      if (url.includes('/operations?')) {
+        expect(init?.signal).toBeInstanceOf(AbortSignal);
+        return Response.json({
+          items: [
+            {
+              name: 'delete-op',
+              operationType: 'delete',
+              targetId: '123',
+              status: mode === 'stalled' || Date.now() - began < 90_000 ? 'PENDING' : 'DONE',
+              ...(mode === 'failed' && Date.now() - began >= 90_000
+                ? { error: { errors: [{ code: 'RESOURCE_IN_USE', message: 'delete refused' }] } }
+                : {}),
+            },
+          ],
+        });
+      }
+      if (url.includes('/instances/'))
+        return Response.json({
+          id: '123',
+          name: 'node-node',
+          status: 'RUNNING',
+          zone: 'zones/us-central1-a',
+          machineType: 'zones/us-central1-a/machineTypes/e2-medium',
+          creationTimestamp: '2026-10-22T08:53:44Z',
+          networkInterfaces: [],
+          labels: {
+            managed: 'simple-agent-manager',
+            node: 'node',
+            role: 'deployment',
+            env: 'production',
+            installation: mode === 'foreign' ? 'foreign-installation' : env.SAM_INSTALLATION_ID,
+            incarnation: 'incarnation',
+            'sam-managed': 'true',
+          },
+        });
+      throw new Error(`Unexpected GCP request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetch);
+    const original = vi.mocked(createProviderForUser).getMockImplementation()!;
+    onTestFinished(() => vi.mocked(createProviderForUser).mockImplementation(original));
+    vi.mocked(createProviderForUser).mockResolvedValue({
+      provider: new GcpProvider('test-project', async () => 'fixture-token'),
+      providerName: 'gcp',
+    });
+    return { began, fetch, deletes: () => deletes };
+  }
+
+  it.each(['slow', 'interrupted', 'refused', 'foreign'] as const)(
+    'recovers a missing GCP provider ID before a %s deletion attempt',
+    async (mode) => {
+      const gcp = await gcpDeletion(mode, true);
+      sqlite.prepare("UPDATE deployment_environments SET status = 'stopping'").run();
+      sqlite.prepare("UPDATE nodes SET status = 'destroying'").run();
+      expect(row().provider_instance_id).toBeNull();
+      if (mode === 'foreign') {
+        expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 1 });
+        expect(row()).toMatchObject({
+          provider_instance_id: null,
+          runtime_termination_confirmed_at: null,
+        });
+        expect(environment()).toMatchObject({ status: 'error', node_id: 'node' });
+        expect(gcp.deletes()).toBe(0);
+        return;
+      }
+      if (mode === 'slow') {
+        expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 0 });
+      } else {
+        // Reproduce the sweep's conservative pre-I/O backoff for a lost response.
+        sqlite
+          .prepare('UPDATE nodes SET cleanup_backoff_until = ?')
+          .run(new Date(gcp.began + 60 * 60_000).toISOString());
+        const result = await cleanupDeploymentNode(env, 'node', 'user', {
+          ...options,
+          retryAfterMs: 60 * 60_000,
+          requestTimeoutMs: 100,
+        });
+        if (mode === 'interrupted') expect(result).toMatchObject({ pending: true, warnings: [] });
+        else expect(result.warnings.join('; ')).toContain('GCP submission refused');
+      }
+      expect(row().provider_instance_id).toBe('123');
+      expect(row().runtime_termination_confirmed_at).toBeNull();
+      if (mode === 'refused') {
+        expect(environment()).toMatchObject({ status: 'error', node_id: 'node' });
+        expect((await start()).status).toBe(409);
+        expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 0 });
+        expect(gcp.deletes()).toBe(1);
+        return;
+      }
+      expect(environment()).toMatchObject({ status: 'stopping', node_id: 'node' });
+      expect(Date.parse(String(row().cleanup_backoff_until)) - gcp.began).toBeLessThan(60_000);
+      vi.setSystemTime(gcp.began + 5 * 60_000);
+      expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 1, failed: 0 });
+      expect(gcp.deletes()).toBe(1);
+      expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
+      expect(row().runtime_termination_confirmed_at).toEqual(expect.any(String));
+    }
+  );
+
+  it('resumes a GCP delete longer than one request budget, then starts the environment again', async () => {
+    const gcp = await gcpDeletion('slow');
+    const response = await stop();
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(await response.json()).toMatchObject({
+      lifecycle: { stopped: false, nodeDeleted: false },
+    });
+    expect(row().provider_deletion_requested_at).toEqual(expect.any(String));
+    expect(environment()).toMatchObject({ status: 'stopping', node_id: 'node' });
+    expect(row()).toMatchObject({ status: 'destroying', runtime_termination_confirmed_at: null });
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).not.toHaveBeenCalled();
+    expect((await start()).status).toBe(409);
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 0 });
+    vi.setSystemTime(gcp.began + 60_000);
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 0 });
+    expect(environment().status).toBe('stopping');
+    vi.setSystemTime(gcp.began + 5 * 60_000);
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 1, failed: 0 });
+    expect(gcp.deletes()).toBe(1);
+    expect(row()).toMatchObject({
+      status: 'deleted',
+      runtime_termination_confirmed_at: expect.any(String),
+    });
+    expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).toHaveBeenCalledExactlyOnceWith(
+      env,
+      expect.objectContaining({
+        projectId: 'project',
+        environmentId: 'environment',
+        lifecycle: 'stopped',
+        status: 'stopped',
+        nodeId: 'node',
+        userId: 'user',
+        occurredAt: new Date(gcp.began + 5 * 60_000).toISOString(),
+      })
+    );
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 0 });
+    expect((await stop()).status).toBe(200);
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).toHaveBeenCalledTimes(1);
+    vi.mocked(provisionDeploymentNode).mockImplementationOnce(async () => {
+      await seedNode({ id: 'replacement', providerInstanceId: '456' });
+      sqlite.prepare("UPDATE deployment_environments SET node_id = 'replacement'").run();
+      return {
+        nodeId: 'replacement',
+        provisioningStarted: false,
+        provisioningPromise: Promise.resolve(),
+      };
+    });
+    const restarted = await start();
+    expect(restarted.status, await restarted.clone().text()).toBe(200);
+  }, 25_000);
+
+  it.each(['failed', 'stalled'] as const)(
+    'surfaces a genuinely %s GCP delete and preserves proof fences',
+    async (mode) => {
+      const gcp = await gcpDeletion(mode);
+      expect((await stop()).status).toBe(200);
+      vi.setSystemTime(gcp.began + (mode === 'failed' ? 5 : 35) * 60_000);
+      expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 1 });
+      expect(environment()).toMatchObject({
+        status: 'error',
+        node_id: 'node',
+        observed_status: 'failed',
+      });
+      expect(environment().observed_error_message).toContain(
+        mode === 'failed' ? 'RESOURCE_IN_USE' : 'teardown_deletion_unconfirmed'
+      );
+      expect(row().runtime_termination_confirmed_at).toBeNull();
+      expect((await start()).status).toBe(409);
+      expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 0 });
+      expect(gcp.deletes()).toBe(1);
+      expect(recordDeploymentEnvironmentLifecycleEventBestEffort).not.toHaveBeenCalled();
+    }
+  );
+
+  it('resumes an accepted GCP DELETE after its HTTP response exceeds the attempt deadline', async () => {
+    const gcp = await gcpDeletion('interrupted');
+    sqlite.prepare("UPDATE deployment_environments SET status = 'stopping'").run();
+    expect(
+      await cleanupDeploymentNode(env, 'node', 'user', { ...options, requestTimeoutMs: 100 })
+    ).toMatchObject({
+      pending: true,
+      nodeDeleted: false,
+      warnings: [],
+    });
+    expect(environment().status).toBe('stopping');
+    expect(row().runtime_termination_confirmed_at).toBeNull();
+    vi.setSystemTime(gcp.began + 5 * 60_000);
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 1, failed: 0 });
+    expect(gcp.deletes()).toBe(1);
+    expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
+  });
+
+  it.each(['before_receipt', 'foreign_receipt', 'replacement', 'expired'] as const)(
+    'does not excuse a timed-out GCP request with %s evidence',
+    async (kind) => {
+      const gcp = await gcpDeletion('interrupted');
+      sqlite.prepare("UPDATE deployment_environments SET status = 'stopping'").run();
+      const originalFetch = gcp.fetch.getMockImplementation()!;
+      gcp.fetch.mockImplementation(async (input, init) => {
+        if (kind === 'before_receipt' || init?.method === 'DELETE') {
+          if (kind === 'foreign_receipt') {
+            const receipt = JSON.parse(String(row().provider_deletion_json));
+            sqlite
+              .prepare('UPDATE nodes SET provider_deletion_json = ?')
+              .run(JSON.stringify({ ...receipt, runtimeIncarnationId: 'foreign' }));
+          }
+          if (kind === 'replacement')
+            sqlite
+              .prepare(
+                "UPDATE nodes SET runtime_incarnation_id = 'replacement', error_message = 'replacement diagnostic'"
+              )
+              .run();
+          if (kind === 'expired') vi.setSystemTime(gcp.began + 31 * 60_000);
+          const signal = init!.signal!;
+          return await new Promise<Response>((_resolve, reject) =>
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+          );
+        }
+        return originalFetch(input, init);
+      });
+      const result = await cleanupDeploymentNode(env, 'node', 'user', {
+        ...options,
+        requestTimeoutMs: 100,
+      });
+      expect(result.pending).not.toBe(true);
+      expect(result.warnings).toHaveLength(1);
+      expect(row().runtime_termination_confirmed_at).toBeNull();
+      if (kind === 'replacement') {
+        expect(row()).toMatchObject({
+          runtime_incarnation_id: 'replacement',
+          error_message: 'replacement diagnostic',
+        });
+        expect(environment().status).toBe('stopping');
+      } else
+        expect(environment()).toMatchObject({
+          status: 'error',
+          observed_status: 'failed',
+          node_id: 'node',
+        });
+    }
+  );
+
+  it('uses the node limit as a page size and reaches healthy work behind a full failing page', async () => {
+    env.NODE_CLEANUP_SWEEP_LIMIT = '2';
+    provider.deleteVM.mockImplementation(async (id) => {
+      if (id !== 'last') throw new Error('provider refused');
+    });
+    for (let i = 0; i < 5; i++) {
+      await seedNode({
+        id: `page-${i}`,
+        providerInstanceId: i === 4 ? 'last' : `vm-${i}`,
+        status: 'destroying',
+      });
+    }
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 1, failed: 4 });
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 0 });
+    expect(provider.deleteVM).toHaveBeenCalledTimes(5);
+  });
+
+  it('backs off a proved-deleted linked node whose DNS cleanup fails, across pages and sweeps', async () => {
+    await seedNode({
+      status: 'deleted',
+      runtimeTerminationConfirmedAt: '2026-12-08T11:00:00Z',
+      backendDnsRecordId: 'dns',
+    });
+    await seedEnvironment('stopping');
+    vi.mocked(deleteDNSRecord).mockRejectedValue(new Error('DNS unavailable'));
+    onTestFinished(() => vi.mocked(deleteDNSRecord).mockResolvedValue(undefined));
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 1 });
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 0 });
+    expect(deleteDNSRecord).toHaveBeenCalledTimes(1);
+    expect(row()).toMatchObject({
+      status: 'deleted',
+      runtime_termination_confirmed_at: '2026-12-08T11:00:00Z',
+      backend_dns_record_id: 'dns',
+    });
+    expect(environment()).toMatchObject({ status: 'error', node_id: 'node' });
+    expect(provider.deleteVM).not.toHaveBeenCalled();
+  });
+
+  it('stops at the sweep deadline and reaches the next page on a later tick', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-08T12:00:00Z'), toFake: ['Date'] });
+    onTestFinished(() => vi.useRealTimers());
+    env.NODE_CLEANUP_SWEEP_LIMIT = '2';
+    provider.deleteVM.mockImplementation(async (id) => {
+      vi.setSystemTime(Date.now() + 10_000);
+      if (id !== 'last') throw new Error('provider refused');
+    });
+    for (let i = 0; i < 5; i++)
+      await seedNode({
+        id: `page-${i}`,
+        providerInstanceId: i === 4 ? 'last' : `vm-${i}`,
+        status: 'destroying',
+      });
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 2 });
+    expect(provider.deleteVM).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 0, failed: 2 });
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    expect(await runDeploymentNodeCleanup(env)).toEqual({ deleted: 1, failed: 0 });
+    expect(provider.deleteVM).toHaveBeenCalledTimes(5);
+  });
+
+  function seedAttachedVolume(id = 'volume', serverId = '123', envId = 'environment') {
+    sqlite
+      .prepare(
+        `INSERT INTO deployment_volumes
+      (id,environment_id,name,provider_volume_id,provider_name,location,attached_server_id,linux_device,status)
+      VALUES (?,?,?,?,'hetzner','fsn1',?,'/dev/data','attached')`
+      )
+      .run(id, envId, id, 'physical-' + id, serverId);
+    sqlite
+      .prepare('UPDATE deployment_environments SET requires_volumes = 1 WHERE id = ?')
+      .run(envId);
+  }
+
+  it('pauses a failed first apply when the agent confirms the compose project is absent', async () => {
+    await seedNode();
+    await seedEnvironment('error');
+    seedAttachedVolume();
+    vi.mocked(teardownDeploymentEnvironmentOnNode).mockResolvedValueOnce({
+      environmentId: 'environment',
+      status: 'torn_down',
+    });
+    const response = await stop();
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
+    expect(
+      sqlite.prepare('SELECT status,attached_server_id FROM deployment_volumes').get()
+    ).toEqual({ status: 'available', attached_server_id: null });
+    expect(provider.detachVolume).toHaveBeenCalledOnce();
+    expect(provider.deleteVM).toHaveBeenCalledOnce();
+  });
+
+  it.each(['previous-agent', null])(
+    'preserves existing torn_down Pause success for agent %s',
+    async (agentVersion) => {
+      await seedNode({ agentVersion });
+      await seedEnvironment('active');
+      seedAttachedVolume();
+      env.VM_AGENT_REQUIRED_VERSION = 'current-agent';
+      vi.mocked(teardownDeploymentEnvironmentOnNode).mockResolvedValueOnce({
+        environmentId: 'environment',
+        status: 'torn_down',
+      });
+      expect((await stop()).status).toBe(200);
+      expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
+      expect(
+        sqlite.prepare('SELECT status,attached_server_id FROM deployment_volumes').get()
+      ).toEqual({ status: 'available', attached_server_id: null });
+      expect(teardownDeploymentEnvironmentOnNode).toHaveBeenCalledOnce();
+      expect(provider.detachVolume).toHaveBeenCalledOnce();
+      expect(provider.deleteVM).toHaveBeenCalledOnce();
+    }
+  );
+
+  it.each([
+    'Node Agent request failed: 409 {"error":"deployment compose project still has containers"}',
+    'Node Agent request failed: 404 {"error":"deployment environment is not active on this node"}',
+  ])('refuses to detach on a still-running or legacy unknown answer: %s', async (message) => {
+    await seedNode();
+    await seedEnvironment('error');
+    seedAttachedVolume();
+    vi.mocked(teardownDeploymentEnvironmentOnNode).mockRejectedValueOnce(new Error(message));
+    expect((await stop()).status).toBe(409);
+    expect(environment()).toMatchObject({ status: 'error', node_id: 'node' });
+    expect(
+      sqlite.prepare('SELECT status,attached_server_id FROM deployment_volumes').get()
+    ).toEqual({ status: 'attached', attached_server_id: '123' });
+    expect(provider.detachVolume).not.toHaveBeenCalled();
+    expect(provider.deleteVM).not.toHaveBeenCalled();
+  });
+
+  it('DELETE releases only volumes on the proven deleted server through the real deletion adapter', async () => {
+    await seedNode();
+    await seedEnvironment('error');
+    await drizzle(env.DATABASE)
+      .insert(schema.deploymentEnvironments)
+      .values({ id: 'other-environment', projectId: 'project', name: 'other', status: 'active' });
+    seedAttachedVolume();
+    seedAttachedVolume('other-server-volume', '999');
+    seedAttachedVolume('other-environment-volume', '123', 'other-environment');
+    // Production's owner-removal audit conflict target is declared in migration 0172.
+    sqlite.exec(
+      'CREATE UNIQUE INDEX IF NOT EXISTS deletion_audit_identity ON node_health_events (node_id,episode_started_at,event,reason)'
+    );
+    env.NODE_LIFECYCLE = {
+      idFromName: (id: string) => id,
+      get: () => ({ finalizeDeletion: vi.fn(async () => undefined) }),
+    } as unknown as Env['NODE_LIFECYCLE'];
+    const deleteApp = new Hono<{ Bindings: Env }>();
+    deleteApp.onError((e, c) =>
+      c.json({ message: e.message }, e instanceof AppError ? e.statusCode : 500)
+    );
+    deleteApp.route('/api/nodes', nodesRoutes);
+    const response = await deleteApp.request('/api/nodes/node', { method: 'DELETE' }, env);
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(provider.deleteVM).toHaveBeenCalledOnce();
+    expect(provider.deleteVM.mock.calls[0][0]).toBe('123');
+    expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
+    expect(row()).toMatchObject({ status: 'deleted', provider_instance_id: null });
+    expect(
+      sqlite
+        .prepare(
+          'SELECT id,status,attached_server_id,linux_device FROM deployment_volumes ORDER BY id'
+        )
+        .all()
+    ).toEqual([
+      {
+        id: 'other-environment-volume',
+        status: 'attached',
+        attached_server_id: '123',
+        linux_device: '/dev/data',
+      },
+      {
+        id: 'other-server-volume',
+        status: 'attached',
+        attached_server_id: '999',
+        linux_device: '/dev/data',
+      },
+      { id: 'volume', status: 'available', attached_server_id: null, linux_device: null },
+    ]);
+  });
+
   it('retains placement and visible failure, then retries the real stop to strict termination', async () => {
     await seedNode();
     await seedEnvironment();
@@ -268,10 +739,32 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
     expect(row()).toMatchObject({ status: 'destroying', provider_instance_id: '123' });
     expect(row().runtime_termination_confirmed_at).toEqual(expect.any(String));
     expect(environment()).toMatchObject({ status: 'error', node_id: 'node' });
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).not.toHaveBeenCalled();
     sqlite.exec('DROP TRIGGER fail_environment_retirement');
     expect((await stop()).status).toBe(200);
     expect(provider.deleteVM).toHaveBeenCalledTimes(1);
     expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).toHaveBeenCalledTimes(1);
+  });
+
+  it('publishes the synchronous stopped transition once across node retirement and the route', async () => {
+    await seedNode();
+    await seedEnvironment();
+    expect((await stop()).status).toBe(200);
+    expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).toHaveBeenCalledExactlyOnceWith(
+      env,
+      expect.objectContaining({
+        projectId: 'project',
+        environmentId: 'environment',
+        nodeId: 'node',
+        userId: 'user',
+        lifecycle: 'stopped',
+        status: 'stopped',
+      })
+    );
+    expect((await stop()).status).toBe(200);
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).toHaveBeenCalledTimes(1);
   });
 
   it('recovers old partial terminalization from exact persisted proof without provider I/O', async () => {
@@ -658,6 +1151,16 @@ describe('deployment teardown with real SQL and strict provider boundary', () =>
     expect(environment()).toMatchObject({ status: 'stopped', node_id: null });
     expect(row().status).toBe('running');
     expect(provider.deleteVM).not.toHaveBeenCalled();
+    expect(teardownDeploymentEnvironmentOnNode).toHaveBeenCalledOnce();
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).toHaveBeenCalledExactlyOnceWith(
+      env,
+      expect.objectContaining({
+        environmentId: 'environment',
+        nodeId: 'node',
+        lifecycle: 'stopped',
+        source: 'deployment_environment.stop',
+      })
+    );
   });
 
   it('does not mutate another owner or user-owned hardware', async () => {

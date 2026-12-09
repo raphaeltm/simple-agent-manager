@@ -48,6 +48,8 @@ The URL, the token and every header value are encrypted at rest and are never re
 
 Use **Edit** to rename a server, switch its authentication, or add, replace and remove headers. Saved secrets are never shown, so the URL, the token and each saved header value start blank: leave them blank to keep what is saved, or type a new value to replace it. To rename a header, remove it and add it again under the new name.
 
+Changing the URL’s scheme, host or port requires you to re-enter the bearer token and every header value you want to keep, or remove that authentication. SAM rejects the entire edit with a clear error if it would send a saved secret to a different destination. Changing only the path or query on the same origin keeps saved secrets; an explicit default HTTPS port (`:443`) counts as the same origin.
+
 ## Scopes
 
 | Scope        | Where                      | Who it applies to                               |

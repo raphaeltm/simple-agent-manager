@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID, sign } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { runGitHubOriginatedAudit } from './github-originated-audit.mjs';
 
 import {
   auditPrompt,
@@ -54,7 +55,7 @@ const requestTimeoutMs = Number(process.env.GITHUB_TRIGGER_AUDIT_REQUEST_TIMEOUT
 assert(Number.isFinite(requestTimeoutMs) && requestTimeoutMs > 0, 'Invalid request timeout');
 const readFixture = async () =>
   JSON.parse(process.env.GITHUB_TRIGGER_AUDIT_FIXTURE || (await readFile(fixturePath, 'utf8')));
-async function readAppMetadata(fixture) {
+function createAppRequest() {
   const appId = required('GH_APP_ID');
   const privateKey = required('GH_APP_PRIVATE_KEY');
   const pem = privateKey.includes('-----BEGIN')
@@ -68,9 +69,12 @@ async function readAppMetadata(fixture) {
   ).toString('base64url');
   const unsigned = `${header}.${claims}`;
   const jwt = `${unsigned}.${sign('RSA-SHA256', Buffer.from(unsigned), pem).toString('base64url')}`;
-  const get = async (path) => {
+  return async (path, method, body) => {
     const response = await fetch(`https://api.github.com${path}`, {
+      method: method ?? 'GET',
+      ...(body ? { body: JSON.stringify(body) } : {}),
       headers: {
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
         Accept: 'application/vnd.github+json',
         Authorization: `Bearer ${jwt}`,
         'X-GitHub-Api-Version': '2026-03-10',
@@ -81,6 +85,9 @@ async function readAppMetadata(fixture) {
     assert(response.ok, `GitHub metadata HTTP ${response.status}`);
     return response.json();
   };
+}
+async function readAppMetadata(fixture) {
+  const get = createAppRequest();
   const app = await get('/app');
   const installation = await get(`/app/installations/${fixture.installationId}`);
   const hook = await get('/app/hook/config');
@@ -128,51 +135,77 @@ async function readAppMetadata(fixture) {
 }
 if (phase === 'send') {
   const fixture = await readFixture();
-  validateAuditFixture(fixture);
-  try {
-    await readAppMetadata(fixture);
-  } catch {
-    console.error('GitHub App metadata audit failed; key/token/request details suppressed');
-    process.exitCode = 1;
+  if (fixture.mode !== undefined) {
+    try {
+      // Lazy authentication: production/malformed fixtures fail before key access.
+      let appRequest;
+      await runGitHubOriginatedAudit({
+        fixture,
+        environment: targetEnvironment,
+        timeoutMs: requestTimeoutMs,
+        appRequest: (...args) => {
+          appRequest ??= createAppRequest();
+          return appRequest(...args);
+        },
+      });
+    } catch {
+      console.error(
+        'staging-only GitHub-originated audit failed; cleanupRequired if issue creation was attempted; credential/request details suppressed'
+      );
+      process.exitCode = 1;
+    }
+  } else {
+    validateAuditFixture(fixture);
+    try {
+      await readAppMetadata(fixture);
+    } catch {
+      console.error('GitHub App metadata audit failed; key/token/request details suppressed');
+      process.exitCode = 1;
+    }
+    const intents = auditSignedDeliveryIntents(fixture, targetEnvironment);
+    let passed = !process.exitCode;
+    for (let attempt = 0; passed && attempt < 2; attempt++) {
+      const results = await Promise.all(
+        intents.map(async (intent) => {
+          try {
+            const signature = `sha256=${createHmac('sha256', required('GH_WEBHOOK_SECRET')).update(intent.payload).digest('hex')}`;
+            const response = await fetch(`${apiUrl}/api/github/webhook`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Hub-Signature-256': signature,
+                'X-GitHub-Event': intent.eventType,
+                'X-GitHub-Delivery': intent.deliveryId,
+                // Matched by the deploy-check Cloudflare skip rule; read straight from the step's env
+                // and never printed. `redirect: 'error'` keeps it from following a redirect.
+                ...(process.env.DEPLOY_CHECK_HEADER_VALUE
+                  ? { 'x-sam-deploy-check': process.env.DEPLOY_CHECK_HEADER_VALUE }
+                  : {}),
+              },
+              body: intent.payload,
+              signal: AbortSignal.timeout(requestTimeoutMs),
+              redirect: 'error',
+            });
+            console.log(
+              JSON.stringify({
+                syntheticSignedDelivery: true,
+                deliveryId: intent.deliveryId,
+                attempt,
+                status: response.status,
+              })
+            );
+            return response.status === 200;
+          } catch {
+            console.error('Signed staging send failed; request details suppressed');
+            return false;
+          }
+        })
+      );
+      passed = results.every(Boolean);
+    }
+    // A 200 only proves ingress accepted; local verify must inspect actual admission.
+    if (!passed) process.exitCode = 1;
   }
-  const intents = auditSignedDeliveryIntents(fixture, targetEnvironment);
-  let passed = !process.exitCode;
-  for (let attempt = 0; passed && attempt < 2; attempt++) {
-    const results = await Promise.all(
-      intents.map(async (intent) => {
-        try {
-          const signature = `sha256=${createHmac('sha256', required('GH_WEBHOOK_SECRET')).update(intent.payload).digest('hex')}`;
-          const response = await fetch(`${apiUrl}/api/github/webhook`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Hub-Signature-256': signature,
-              'X-GitHub-Event': intent.eventType,
-              'X-GitHub-Delivery': intent.deliveryId,
-            },
-            body: intent.payload,
-            signal: AbortSignal.timeout(requestTimeoutMs),
-            redirect: 'error',
-          });
-          console.log(
-            JSON.stringify({
-              syntheticSignedDelivery: true,
-              deliveryId: intent.deliveryId,
-              attempt,
-              status: response.status,
-            })
-          );
-          return response.status === 200;
-        } catch {
-          console.error('Signed staging send failed; request details suppressed');
-          return false;
-        }
-      })
-    );
-    passed = results.every(Boolean);
-  }
-  // A 200 only proves ingress accepted; local verify must inspect actual admission.
-  if (!passed) process.exitCode = 1;
 } else {
   const { chromium } = await import('playwright');
   const browser = await chromium.launch();

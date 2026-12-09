@@ -196,6 +196,7 @@ describe('runtime contract survives real bootstrap and snapshot persistence', ()
       );
       expect(startAgentSessionOnNodeMock.mock.calls[0]?.[8]).toMatchObject(contract);
       expect(startAgentSessionOnNodeMock.mock.calls[0]?.[9]).toEqual({
+        freshWorkspace: false,
         projectId: 'proj-1',
         taskId: 'original-task',
         taskMode,

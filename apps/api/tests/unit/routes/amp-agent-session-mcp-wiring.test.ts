@@ -176,12 +176,34 @@ vi.mock('drizzle-orm/d1', () => ({
           }),
         };
       },
-      insert: () => ({
-        values: (value: Record<string, unknown>) => {
-          insertedAgentSession = value;
-          return insertAgentSessionMock(value);
-        },
-      }),
+      run: async (statement: Parameters<SQLiteSyncDialect['sqlToQuery']>[0]) => {
+        const { params } = new SQLiteSyncDialect().sqlToQuery(statement);
+        const [
+          id,
+          workspaceId,
+          userId,
+          label,
+          agentType,
+          agentProfileId,
+          worktreePath,
+          createdAt,
+          updatedAt,
+        ] = params;
+        insertedAgentSession = {
+          id,
+          workspaceId,
+          userId,
+          status: 'running',
+          label,
+          agentType,
+          agentProfileId,
+          worktreePath,
+          createdAt,
+          updatedAt,
+        };
+        await insertAgentSessionMock(insertedAgentSession);
+        return { meta: { changes: 1 } };
+      },
       update: () => ({
         set: () => ({
           where: () => Promise.resolve(),

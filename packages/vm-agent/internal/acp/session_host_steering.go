@@ -14,7 +14,7 @@ import (
 )
 
 // Live steering adds input to the agent's running prompt turn through the ACP
-// extension `_session/steering` (Claude ACP, Codex ACP and SAM's OpenCode
+// extension `_session/steering` (Codex ACP and SAM's OpenCode
 // build). A steer never creates a prompt epoch: it attaches to the in-flight
 // attempt and leaves its timeouts, idleness and terminal arbiter untouched.
 
@@ -92,7 +92,27 @@ var promptRequiredAdapters = map[string]func(version string) bool{
 
 // Supported reports whether SAM will send steers to this adapter.
 func (s steeringSupport) Supported() bool {
-	return s.Advertised && s.PromptRequired
+	return s.unsupportedReason() == ""
+}
+
+// Claude ACP's priority=now input can abort queued tools with a synthetic
+// "The user doesn't want ... STOP ... wait" result (ACP0.102.0/CLI2.1.321).
+// Advertising steering and an idle fallback does not establish interruption
+// safety. Keep Claude on SAM's durable next-turn queue until a safe build is
+// verified. This gate covers VM and Instant hosts and direct steer admission.
+func (s steeringSupport) unsupportedReason() string {
+	if !s.Advertised {
+		return "adapter_does_not_advertise_steering"
+	}
+	if s.Adapter == "@agentclientprotocol/claude-agent-acp" {
+		// Temporary: human inbox replies also wait for turn end. Restore safe
+		// mid-turn Claude delivery in follow-up idea 01M9AW9NEQ7Z1BDM171AQM3BC5.
+		return "adapter_steering_interrupts_queued_tools"
+	}
+	if !s.PromptRequired {
+		return "adapter_idle_behavior_unverified"
+	}
+	return ""
 }
 
 func steeringSupportFromInitialize(resp acpsdk.InitializeResponse) steeringSupport {
@@ -101,7 +121,10 @@ func steeringSupportFromInitialize(resp acpsdk.InitializeResponse) steeringSuppo
 		support.Adapter = resp.AgentInfo.Name
 		support.Version = resp.AgentInfo.Version
 	}
-	steering, _ := resp.Meta["steering"].(map[string]any)
+	var steering map[string]any
+	if resp.Meta.Get("steering", &steering) != nil {
+		return support
+	}
 	if supported, _ := steering["supported"].(bool); !supported {
 		return support
 	}
@@ -171,11 +194,8 @@ func (h *SessionHost) admitSteer() (steerTarget, SteerResult, bool) {
 	defer h.mu.RUnlock()
 	conn, sessionID, status := h.acpConn, h.sessionID, h.status
 	support, rollover := h.steering, h.checkpointRollover
-	if !support.Advertised {
-		return steerTarget{}, SteerResult{Outcome: SteerUnsupported, Reason: "adapter_does_not_advertise_steering"}, false
-	}
-	if !support.PromptRequired {
-		return steerTarget{}, SteerResult{Outcome: SteerUnsupported, Reason: "adapter_idle_behavior_unverified"}, false
+	if reason := support.unsupportedReason(); reason != "" {
+		return steerTarget{}, SteerResult{Outcome: SteerUnsupported, Reason: reason}, false
 	}
 	h.promptMu.Lock()
 	attempt := h.promptAttempt

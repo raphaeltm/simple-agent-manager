@@ -54,8 +54,11 @@ func decodePromptRequestBody(w http.ResponseWriter, r *http.Request, v any) bool
 func steeringCapability() map[string]interface{} {
 	return map[string]interface{}{
 		"supported": true,
-		"version":   steeringCapabilityVersion,
-		"lookup":    true,
+		// SessionHost checks the currently selected adapter at admission, including
+		// browser switches that have not updated the control-plane session row.
+		"interruptionSafe": true,
+		"version":          steeringCapabilityVersion,
+		"lookup":           true,
 		"states": []string{persistence.SteerReceiptAccepted, persistence.SteerReceiptInFlight,
 			persistence.SteerReceiptInjected, persistence.SteerReceiptNotConsumed, persistence.SteerReceiptAmbiguous},
 	}

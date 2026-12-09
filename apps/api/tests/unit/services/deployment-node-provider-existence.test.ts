@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import { runDeploymentNodeProviderExistenceSweep } from '../../../src/services/deployment-node-provider-existence';
+import { recordDeploymentEnvironmentLifecycleEventBestEffort } from '../../../src/services/project-lifecycle-events';
 import { createFakeCloudflareDns } from '../../helpers/fake-cloudflare-dns';
 import { createAllSchemaTables, createMemoryKv, createSqliteD1 } from '../../helpers/sqlite-d1';
 
@@ -224,7 +225,8 @@ function createFakeGcp(project: string, defaultZone: string) {
     if (zonal) {
       const candidate = instances.get(zonal[2]!);
       const instance = candidate && zoneOf(candidate) === zonal[1] ? candidate : undefined;
-      if (!instance) return json({ error: { code: 404, message: 'not found' } }, 404);
+      if (!instance)
+        return json({ error: { code: 404, status: 'NOT_FOUND', message: 'not found' } }, 404);
       if (method === 'DELETE') {
         instances.delete(zonal[2]!);
         return json({ name: 'op-1', status: 'DONE', zone: zonal[1] });
@@ -340,6 +342,7 @@ const NODE = '4242';
 const OTHER_NODE = '4343';
 
 beforeEach(async () => {
+  vi.mocked(recordDeploymentEnvironmentLifecycleEventBestEffort).mockClear();
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(T0);
   settings.values.clear();
@@ -426,6 +429,7 @@ describe('a deployment VM deleted at the provider outside SAM', () => {
       provider_absence_instance_id: NODE,
     });
     expect(zone.byName(routeHost(ENV_ID))).toHaveLength(1);
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).not.toHaveBeenCalled();
 
     // Within the confirmation interval the node is not even probed again.
     const early = await sweepAt(5);
@@ -437,6 +441,21 @@ describe('a deployment VM deleted at the provider outside SAM', () => {
     expect(nodeRow(NODE)).toMatchObject({ status: 'deleted', ip_address: null });
     expect(nodeRow(NODE).runtime_termination_confirmed_at).not.toBeNull();
     expect(envRow()).toMatchObject({ status: 'stopped', node_id: null });
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).toHaveBeenCalledExactlyOnceWith(
+      env,
+      expect.objectContaining({
+        projectId: 'project',
+        environmentId: ENV_ID,
+        lifecycle: 'stopped',
+        status: 'stopped',
+        nodeId: NODE,
+        userId: 'user',
+        source: 'deployment_node.retire',
+        occurredAt: new Date(T0.getTime() + 10 * MINUTE).toISOString(),
+      })
+    );
+    await sweepAt(20);
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).toHaveBeenCalledTimes(1);
     expect(zone.byName(routeHost(ENV_ID))).toEqual([]);
     // The live environment's route and non-app records on the same IP survive.
     expect(zone.records.has('other-route')).toBe(true);
@@ -461,6 +480,14 @@ describe('a deployment VM deleted at the provider outside SAM', () => {
     expect((await sweepAt(10)).released).toBe(1);
     expect(envRow()).toMatchObject({ status: 'stopped', node_id: null });
     expect(envRow(THIRD_ENV_ID)).toMatchObject({ status: 'stopped', node_id: null });
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).toHaveBeenCalledTimes(2);
+    expect(
+      vi.mocked(recordDeploymentEnvironmentLifecycleEventBestEffort).mock.calls.map(
+        ([, event]) => event.environmentId
+      )
+    ).toEqual(expect.arrayContaining([ENV_ID, THIRD_ENV_ID]));
+    await sweepAt(20);
+    expect(recordDeploymentEnvironmentLifecycleEventBestEffort).toHaveBeenCalledTimes(2);
   });
 
   it('keeps a node after a single not-found', async () => {

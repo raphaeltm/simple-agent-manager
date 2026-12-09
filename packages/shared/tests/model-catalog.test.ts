@@ -71,6 +71,8 @@ describe('model-catalog', () => {
       expect(namesById.get('gpt-5.5')).toBe('GPT-5.5 (API key only)');
       expect(namesById.get('gpt-5.2')).toContain('Deprecated for ChatGPT sign-in');
       expect(namesById.get('gpt-5.4-mini')).toContain('API key only');
+      expect(namesById.get('gpt-5.6-sol')).toContain('Retiring from Codex 2026-12-23');
+      expect(namesById.get('gpt-5.6-terra')).toContain('Retiring from Codex 2026-12-23');
       // GPT-6.2 requires a newer runtime than SAM's pinned patched Codex CLI.
       expect(namesById.has('gpt-6.2-astra')).toBe(false);
       expect(namesById.has('gpt-6.2-sol')).toBe(false);
@@ -91,6 +93,7 @@ describe('model-catalog', () => {
         expect.arrayContaining([
           'deepseek-v4-1-flash-1017',
           'mistral-medium-latest',
+          'zai-glm-5-4',
           'zai-glm-5-3',
           'zai-glm-5-3-flash',
           'mistral-large-4-0',
@@ -109,9 +112,13 @@ describe('model-catalog', () => {
         name: 'DeepSeek V4.1 Flash 1017 (Preview)',
         group: 'Frontier (Latest)',
       });
+      expect(allModels.find((model) => model.id === 'codestral-latest')).toMatchObject({
+        name: 'Codestral (Deprecated; retires 2026-12-31)',
+        group: 'Legacy (Deprecated)',
+      });
       expect(isKnownModel('mistral-vibe', 'zai-glm-5-2')).toBe(false);
       expect(allModels.find((model) => model.id === 'mistral-medium-latest')).toMatchObject({
-        name: 'Mistral Medium 3.5 (Deprecated)',
+        name: 'Mistral Medium 3.5 (Deprecated; retires 2027-04-30)',
         group: 'Legacy (Deprecated)',
       });
       expect(allModels.some((model) => model.id === 'mistral-medium-3-5')).toBe(false);
@@ -133,7 +140,7 @@ describe('model-catalog', () => {
         { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', group: 'Gemini 4 (Latest)' },
         {
           id: 'gemini-4-argon',
-          name: 'Gemini 4 Argon',
+          name: 'Gemini 4 Argon (Deprecated; routes to Carbon 2026-12-15)',
           group: 'Gemini 4 (Latest)',
         },
       ]);
@@ -159,8 +166,8 @@ describe('model-catalog', () => {
         (group) => group.label === 'Gemini 2.5 (Legacy; existing users)'
       );
       expect(currentGroup?.models.map((model) => model.name)).toEqual([
-        'Gemini 2.5 Pro (Deprecated; routes to 3.8 on 2026-12-01)',
-        'Gemini 2.5 Flash (Deprecated; routes to 3.5 Flash-Lite on 2026-12-01)',
+        'Gemini 2.5 Pro (Deprecated; routes to 3.8)',
+        'Gemini 2.5 Flash (Deprecated; routes to 3.5 Flash-Lite)',
         'Gemini 2.5 Flash-Lite',
       ]);
       expect(allModels.find((model) => model.id === 'gemini-3.1-flash-lite')?.name).toBe(
@@ -178,10 +185,11 @@ describe('model-catalog', () => {
       ]);
     });
 
-    it('labels Sonnet 4.5 with its announced retirement date', () => {
+    it('removes retired Sonnet 4.5 and labels the upcoming Opus 4.5 retirement', () => {
+      expect(isKnownModel('claude-code', 'claude-sonnet-4-5-20250929')).toBe(false);
       expect(
-        getModelsForAgent('claude-code').find((m) => m.id === 'claude-sonnet-4-5-20250929')?.name
-      ).toBe('Claude Sonnet 4.5 (Deprecated; retires 2026-11-30)');
+        getModelsForAgent('claude-code').find((m) => m.id === 'claude-opus-4-5-20251101')?.name
+      ).toBe('Claude Opus 4.5 (Deprecated; retires 2027-01-22)');
     });
 
     it('returns empty array for unknown agent type', () => {
@@ -192,18 +200,40 @@ describe('model-catalog', () => {
       const groups = getModelGroupsForAgent('opencode');
       expect(groups.length).toBeGreaterThanOrEqual(2);
       const allModels = groups.flatMap((g) => g.models);
-      expect(allModels).toHaveLength(117);
+      expect(allModels).toHaveLength(114);
       for (const [id, name] of [
         ['opencode/gemini-4-neon', 'Gemini 4 Neon'],
         ['opencode/gpt-6.2-astra', 'GPT-6.2 Astra'],
         ['opencode/gpt-6.2-sol', 'GPT-6.2 Sol'],
         ['opencode/tidepool-alpha-free', 'Tidepool Alpha Free'],
-        ['opencode/qwen4-max-free', 'Qwen4 Max Free'],
+        ['opencode/tinsel-alpha-free', 'Tinsel Alpha Free'],
+        ['opencode/subq-savant-1.4-free', 'SubQ Savant 1.4 Free'],
+        ['opencode/seaglass-alpha-free', 'Seaglass Alpha Free'],
+        ['opencode/kimi-k3.1-pro', 'Kimi K3.1 Pro'],
+        ['opencode-go/step-5', 'Step 5'],
+        ['opencode-go/hy4-flash', 'Hy4 flash'],
+        ['opencode-go/subq-savant-1.4-free', 'SubQ Savant 1.4 Free'],
+        ['opencode-go/glm-5.4', 'GLM-5.4'],
+        ['opencode-go/beam-contributor', 'Beam Contributor'],
+        ['opencode-go/minimax-m4', 'MiniMax M4'],
         ['opencode-go/longcat-2.5', 'LongCat-2.5'],
       ]) {
         expect(allModels.find((model) => model.id === id)?.name, id).toBe(name);
       }
       for (const id of [
+        'opencode/qwen4-max-free',
+        'opencode/beam-free',
+        'opencode/kimi-k2.6',
+        'opencode/kimi-k2.5',
+        'opencode/kimi-k2.7-code',
+        'opencode-go/hy4-flash-free',
+        'opencode-go/mimo-v2.5',
+        'opencode-go/beam-free',
+        'opencode-go/step-5-preview',
+        'opencode-go/mimo-v2.5-pro',
+        'opencode-go/hy3',
+        'opencode-go/hy4-preview',
+        'opencode-go/kimi-k2.7-code',
         'opencode/longcat-2.5-free',
         'opencode/minimax-m3.1-flash-free',
         'opencode/glm-5',
@@ -233,7 +263,7 @@ describe('model-catalog', () => {
       expect(allModels.some((m) => m.id === 'opencode/gemini-4-argon')).toBe(true);
       expect(allModels.some((m) => m.id === 'opencode/deepseek-v4.1-flash-free')).toBe(true);
       expect(allModels.some((m) => m.id === 'opencode/fledge-alpha-free')).toBe(false);
-      expect(allModels.some((m) => m.id === 'opencode/beam-free')).toBe(true);
+      expect(allModels.some((m) => m.id === 'opencode/beam-free')).toBe(false);
       expect(allModels.some((m) => m.id === 'opencode/claude-haiku-5-5')).toBe(true);
       expect(allModels.some((m) => m.id === 'opencode-go/claude-haiku-5-5')).toBe(true);
       expect(allModels.some((m) => m.id === 'opencode-go/kimi-k3.1-pro')).toBe(true);

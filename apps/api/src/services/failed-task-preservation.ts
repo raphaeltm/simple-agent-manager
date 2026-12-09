@@ -35,6 +35,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
+import { loadInstantStartupFailureAgent } from './instant-startup-preservation';
 import * as projectDataService from './project-data';
 import { queueWorkspaceSessionSleep } from './session-sleep';
 import { chatSessionTaskOwnerJoins } from './session-sleep-task-owner';
@@ -149,6 +150,17 @@ export async function failedTaskRuntimeGap(
   projectId: string,
   workspaceId: string
 ): Promise<FailedTaskPreservationGap | null> {
+  const startupSnapshot = await drizzle(env.DATABASE, { schema })
+    .select()
+    .from(schema.sessionSnapshots)
+    .where(eq(schema.sessionSnapshots.workspaceId, workspaceId))
+    .get();
+  if (
+    startupSnapshot?.projectId === projectId &&
+    startupSnapshot.startupFailureIntentJson &&
+    (await loadInstantStartupFailureAgent(env, startupSnapshot, { allowSibling: true }))
+  )
+    return null;
   return liveRuntimeGap(await loadPreservationWorkspace(env, projectId, workspaceId));
 }
 

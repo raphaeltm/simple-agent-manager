@@ -16,10 +16,11 @@ re-export at the old path.
 
 ## Key Files
 
-| File                            | Purpose                                                  |
-| ------------------------------- | -------------------------------------------------------- |
-| `src/cron-utils.ts`             | Parser, matcher, next-fire search and human descriptions |
-| `tests/unit/cron-utils.test.ts` | Validation, next-fire and description coverage           |
+| File                            | Purpose                                               |
+| ------------------------------- | ----------------------------------------------------- |
+| `src/cron-parser.ts`            | Five-field parsing and impossible calendar validation |
+| `src/cron-utils.ts`             | Matcher, next-fire search and human descriptions      |
+| `tests/unit/cron-utils.test.ts` | Validation, next-fire and description coverage        |
 
 ## Commands
 

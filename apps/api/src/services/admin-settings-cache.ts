@@ -1,6 +1,7 @@
 import * as v from 'valibot';
 
 import type { Env } from '../env';
+import { type D1ErrorCategory, d1ErrorCategory } from '../lib/d1-error-code';
 import { resolveD1BindingIdentity } from '../lib/d1-session';
 import { joinSharedFlight, SharedFlightAbandonedError } from '../lib/shared-flight';
 import type { AdminSettingName } from './admin-settings-registry';
@@ -18,10 +19,15 @@ export interface AdminSettingOverrideRow {
 }
 
 export class AdminSettingsUnavailableError extends Error {
-  constructor() {
+  readonly d1Category: D1ErrorCategory | undefined;
+
+  constructor(error?: unknown) {
     // D1 errors can contain SQL parameters. Never propagate them to admin responses or logs.
     super('Admin settings are unavailable; retry after the database recovers.');
     this.name = 'AdminSettingsUnavailableError';
+    // Preserve only fixed classification vocabulary, never raw causes or query parameters.
+    this.d1Category =
+      error instanceof AdminSettingsUnavailableError ? error.d1Category : d1ErrorCategory(error);
   }
 }
 
@@ -201,7 +207,7 @@ export class AdminSettingsCache {
         throw new AdminSettingsUnavailableError();
       }
       if (useCache && state.inFlight === flight) delete state.snapshot;
-      throw new AdminSettingsUnavailableError();
+      throw new AdminSettingsUnavailableError(error);
     } finally {
       if (state.inFlight === flight) delete state.inFlight;
     }

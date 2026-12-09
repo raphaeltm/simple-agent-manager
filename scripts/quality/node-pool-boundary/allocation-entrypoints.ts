@@ -27,6 +27,7 @@ export const ALLOCATION_ENTRYPOINT_CALLS = [
   'createWorkspaceOnNode',
   'startComputeTracking',
   'createVM',
+  'createNodeProviderVm',
 ] as const;
 
 export type AllocationEntrypointCall = (typeof ALLOCATION_ENTRYPOINT_CALLS)[number];

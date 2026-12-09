@@ -118,3 +118,10 @@ the provider accepts the bundled SDK version.
 ## Durable Deletion Records
 
 Treat pre-lock queue reads as identifiers only; reload the intent under the workspace lifecycle lock before acting. Never save an old intent merely because an attempt failed. Metadata absence is not deletion proof: recovery must verify directory, containers and volume absence while retaining identity and preservation guards. Exercise the inline/background interleaving with barriers in regression tests.
+
+## Steering Must Preserve Human-Stop Semantics
+
+An advertised steering extension and safe idle fallback do not prove safe live delivery.
+Exercise queued tools through the shipped adapter and inspect model requests plus native
+transcripts for synthetic human-stop instructions; pair every steer regression with a
+real cancel control. Queue notices for adapters that cannot preserve this distinction.

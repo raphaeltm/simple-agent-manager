@@ -11,7 +11,7 @@ import {
 } from '@dnd-kit/core';
 import { horizontalListSortingStrategy, SortableContext, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { type ReactNode,useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 export interface WorkspaceTabItem {
   id: string;
@@ -22,6 +22,8 @@ export interface WorkspaceTabItem {
   badge?: string;
   /** When true, the tab is rendered with reduced opacity (e.g., suspended sessions). */
   dimmed?: boolean;
+  /** When false, no close button is shown (a linked chat with no live agent to stop). */
+  closable?: boolean;
 }
 
 interface WorkspaceTabStripProps {
@@ -211,7 +213,7 @@ export function WorkspaceTabStrip({
                 active={activeTabId === tab.id}
                 hovered={hoveredTabId === tab.id}
                 isEditing={editingTabId === tab.id}
-                canClose
+                canClose={tab.closable !== false}
                 isMobile={isMobile}
                 editValue={editValue}
                 editInputRef={editingTabId === tab.id ? editInputRef : undefined}
@@ -242,7 +244,6 @@ export function WorkspaceTabStrip({
       </DndContext>
 
       {createMenuSlot}
-
     </div>
   );
 }
@@ -322,7 +323,7 @@ function SortableTabWrapper({
         position: 'relative',
         flexShrink: 0,
         whiteSpace: 'nowrap',
-        backgroundColor: active ? 'var(--sam-workspace-tab-active-bg)' : hovered ? 'var(--sam-workspace-tab-hover-bg)' : 'transparent',
+        backgroundColor: tabBackground(active, hovered),
         color: active || hovered ? 'var(--sam-workspace-tab-fg)' : 'var(--sam-workspace-tab-muted)',
       }}
       onClick={() => {
@@ -520,4 +521,10 @@ function DragOverlayTab({ tab, isMobile }: { tab: WorkspaceTabItem; isMobile: bo
       </span>
     </div>
   );
+}
+
+function tabBackground(active: boolean, hovered: boolean): string {
+  if (active) return 'var(--sam-workspace-tab-active-bg)';
+  if (hovered) return 'var(--sam-workspace-tab-hover-bg)';
+  return 'transparent';
 }

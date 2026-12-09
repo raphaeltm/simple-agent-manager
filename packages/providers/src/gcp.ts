@@ -10,6 +10,7 @@ import {
   gcpMachineTypeNamedVcpus,
 } from './gcp-boot-disk';
 import { fetchGcpMachineTypes, gcpOfferingsFromMachineTypes } from './gcp-catalog';
+import { createGcpVm } from './gcp-create';
 import {
   deleteGcpInstance,
   type GcpDeletionScope,
@@ -17,7 +18,6 @@ import {
   getGcpInstanceDeletionStatus,
   requestGcpInstanceDeletion,
 } from './gcp-deletion';
-import { ensureGcpFirewallRules } from './gcp-firewall';
 import {
   findGcpInstanceByIdOrName,
   findGcpInstanceInZoneByIdOrName,
@@ -34,15 +34,10 @@ import {
   GCP_VOLUME_CAPABILITIES,
   type GcpTokenProvider,
   LOCATION_METADATA,
-  SAM_APP_INGRESS_LABEL_KEY,
-  SAM_APP_INGRESS_TUNNEL,
-  SAM_DEPLOYMENT_APP_ROUTE_NETWORK_TAG,
-  SAM_NETWORK_TAG,
   SIZE_MAP,
   withGcpErrorCategory,
 } from './gcp-metadata';
 import {
-  gcpBootDisk,
   gcpInstanceToObservedVM,
   gcpInstanceToVM,
   resolveGcpSourceImage,
@@ -182,7 +177,36 @@ export class GcpProvider implements Provider {
   async createVM(config: VMConfig, context?: ProviderRequestContext): Promise<VMInstance> {
     const dispatch = { sent: false };
     try {
-      return await this.createVMUnclassified(config, context, dispatch);
+      throwIfProviderRequestAborted(context);
+      const nativeConfig = resolveVMConfigWithLegacySizeAdapter(config, {
+        providerName: this.name,
+        defaultLocation: this.defaultLocation,
+        legacySizes: this.sizes,
+        defaultImage: this.imageFamily,
+        defaultBootDiskSizeGb: (resolved, source) => this.defaultBootDiskSizeGb(resolved, source),
+        minBootDiskSizeGb: 10,
+        legacyBootDiskSizeAuthority: 'provider-default',
+      });
+      return await createGcpVm(
+        this.api,
+        config,
+        nativeConfig,
+        dispatch,
+        {
+          agentSourceRanges: this.firewallSourceRanges,
+          agentPorts: this.agentPorts,
+          appRouteSourceRanges: this.appRouteSourceRanges,
+          appRoutePorts: this.appRoutePorts,
+        },
+        {
+          sourceImage: resolveGcpSourceImage(
+            nativeConfig.image ?? this.imageFamily,
+            this.imageProject
+          ),
+          sizeGb: nativeConfig.bootDiskSizeGb ?? this.defaultBootDiskSizeGb(nativeConfig, 'native'),
+        },
+        context
+      );
     } catch (err) {
       rethrowIfProviderRequestAborted(err, context);
       // Assign the category at construction (rule 72) so a zone stockout reaches the TaskRunner
@@ -194,124 +218,12 @@ export class GcpProvider implements Provider {
     }
   }
 
-  private async createVMUnclassified(
-    config: VMConfig,
-    context: ProviderRequestContext | undefined,
-    dispatch: { sent: boolean }
-  ): Promise<VMInstance> {
-    throwIfProviderRequestAborted(context);
-    const nativeConfig = resolveVMConfigWithLegacySizeAdapter(config, {
-      providerName: this.name,
-      defaultLocation: this.defaultLocation,
-      legacySizes: this.sizes,
-      defaultImage: this.imageFamily,
-      defaultBootDiskSizeGb: (resolved, source) => this.defaultBootDiskSizeGb(resolved, source),
-      minBootDiskSizeGb: 10,
-      legacyBootDiskSizeAuthority: 'provider-default',
-    });
-    const zone = nativeConfig.location;
-    const headers = await this.authHeaders(context);
-
-    // Ensure firewall rules exist before creating VM
-    await ensureGcpFirewallRules(
-      this.api,
-      {
-        agentSourceRanges: this.firewallSourceRanges,
-        agentPorts: this.agentPorts,
-        appRouteSourceRanges: this.appRouteSourceRanges,
-        appRoutePorts: this.appRoutePorts,
-      },
-      context
-    );
-    throwIfProviderRequestAborted(context);
-
-    const networkTags = [SAM_NETWORK_TAG];
-    if (
-      nativeConfig.labels.role === 'deployment' &&
-      nativeConfig.labels[SAM_APP_INGRESS_LABEL_KEY] !== SAM_APP_INGRESS_TUNNEL
-    ) {
-      networkTags.push(SAM_DEPLOYMENT_APP_ROUTE_NETWORK_TAG);
-    }
-
-    const body = {
-      name: config.name,
-      machineType: `zones/${zone}/machineTypes/${nativeConfig.instanceType}`,
-      labels: {
-        'sam-managed': 'true',
-        ...nativeConfig.labels,
-      },
-      tags: {
-        items: networkTags,
-      },
-      disks: [
-        gcpBootDisk(
-          zone,
-          nativeConfig.instanceType,
-          resolveGcpSourceImage(nativeConfig.image ?? this.imageFamily, this.imageProject),
-          // Resolution always sets bootDiskSizeGb (the default above is a function that returns
-          // a number); the fallback only narrows the optional type.
-          nativeConfig.bootDiskSizeGb ?? this.defaultBootDiskSizeGb(nativeConfig, 'native')
-        ),
-      ],
-      networkInterfaces: [
-        {
-          network: 'global/networks/default',
-          accessConfigs: [
-            {
-              type: 'ONE_TO_ONE_NAT',
-              name: 'External NAT',
-            },
-          ],
-        },
-      ],
-      serviceAccounts: [],
-      metadata: {
-        items: [
-          {
-            key: 'user-data',
-            value: nativeConfig.userData,
-          },
-        ],
-      },
-    };
-
-    const url = `${this.projectUrl()}/zones/${zone}/instances`;
-    dispatch.sent = true;
-    const res = await providerFetch(
-      'gcp',
-      url,
-      {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-      },
-      this.timeoutMs,
-      undefined,
-      context
-    );
-    throwIfProviderRequestAborted(context);
-
-    const op = validateGcpOperation(await parseProviderJson(res, 'gcp', 'createVM'), 'createVM', {
-      requireName: true,
-    });
-    throwIfProviderRequestAborted(context);
-    await this.pollOperation(zone, op.name, context);
-
-    // Read the created instance from the zone it was created in, never by name project-wide.
-    const created = await getGcpInstanceInZone(this.api, zone, config.name, context);
-    const instance = created ? await gcpInstanceToObservedVM(this.api, created, context) : null;
-    if (!instance) {
-      throw new ProviderError(
-        'gcp',
-        undefined,
-        `VM ${config.name} created but not found after polling`
-      );
-    }
-    return instance;
-  }
-
-  async deleteVM(id: string, context?: ProviderRequestContext): Promise<void> {
-    await deleteGcpInstance(this.api, id, context);
+  async deleteVM(
+    id: string,
+    context?: ProviderRequestContext,
+    options?: VmDeletionRequestOptions
+  ): Promise<void> {
+    await deleteGcpInstance(this.api, id, context, options);
   }
 
   async requestVMDeletion(
@@ -350,6 +262,19 @@ export class GcpProvider implements Provider {
     if (got) return gcpInstanceToVM(got);
     const listed = await findGcpInstanceInZoneByIdOrName(this.api, location, id, context);
     return listed ? gcpInstanceToVM(listed) : null;
+  }
+
+  async getVMByNameInLocation(
+    name: string,
+    location: string,
+    context?: ProviderRequestContext
+  ): Promise<VMInstance | null> {
+    const instance = await getGcpInstanceInZone(this.api, location, name, context, true);
+    if (!instance) return null;
+    if (instance.name !== name || instance.zone?.split('/').pop() !== location || !instance.id) {
+      throw new ProviderError('gcp', undefined, 'Exact name lookup returned inconsistent identity');
+    }
+    return gcpInstanceToVM(instance);
   }
 
   async getObservedVM(id: string, context?: ProviderRequestContext): Promise<VMInstance | null> {

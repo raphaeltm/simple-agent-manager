@@ -123,9 +123,9 @@ export async function credentialRows(
       throw new AdminSettingsUnavailableError();
     entry.pending = false;
     return rows;
-  } catch {
+  } catch (error) {
     if (credentialCache.get(db) === entry) credentialCache.delete(db);
-    throw new AdminSettingsUnavailableError();
+    throw new AdminSettingsUnavailableError(error);
   }
 }
 let kvCache = new WeakMap<
@@ -393,9 +393,9 @@ export async function resolveAdminSettingDetailsMany(
       );
       if (adminSettingsGeneration(primary) !== generation) continue;
       return values;
-    } catch {
+    } catch (error) {
       if (adminSettingsGeneration(primary) !== generation) continue;
-      throw new AdminSettingsUnavailableError();
+      throw new AdminSettingsUnavailableError(error);
     }
   }
   throw new AdminSettingsUnavailableError();

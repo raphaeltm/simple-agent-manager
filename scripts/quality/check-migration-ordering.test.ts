@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { isAllowedDuplicateSet } from './check-migration-ordering';
@@ -90,6 +91,23 @@ describe('D1 migration ordering check', () => {
       '0263_inbox_replies.sql',
       '0263_platform_feedback_triage_idea_ownership.sql',
     ]);
+  });
+
+  it('preserves only the exact staging-applied project-index, startup, provider-create and inbox files', () => {
+    expectOnlyTheseDuplicateFiles('0271', [
+      '0271_inbox_reply_delivery.sql',
+      '0271_node_provider_create_attempt.sql',
+      '0271_project_deletion_foreign_key_indexes.sql',
+      '0271_session_snapshot_startup_failure_intent.sql',
+    ]);
+    expect(
+      isAllowedDuplicateSet(join(ROOT, 'apps/api/src/db/migrations'), '0271', [
+        '0271_inbox_reply_delivery.sql',
+        '0271_node_provider_create_attempt.sql',
+        '0271_unapplied_replacement.sql',
+        '0271_session_snapshot_startup_failure_intent.sql',
+      ])
+    ).toBe(false);
   });
 
   it('fails on migration filenames without a sortable numeric prefix', () => {

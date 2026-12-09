@@ -10,7 +10,6 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/workspace/vm-agent/internal/acp"
 	"github.com/workspace/vm-agent/internal/agentsessions"
-	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/gitrepo"
 )
 
@@ -152,7 +151,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 	// The SessionHost persists independently of any WebSocket connection.
 	hostKey := workspaceID + ":" + requestedSessionID
 	requestedWorktree := strings.TrimSpace(r.URL.Query().Get("worktree"))
-	host := s.getOrCreateSessionHost(hostKey, workspaceID, requestedSessionID, session, runtime, requestedWorktree)
+	host := s.getOrCreateSessionHostForRestore(r.Context(), hostKey, workspaceID, requestedSessionID, session, runtime, sessionHostCreationOptions{requestedWorktree: requestedWorktree})
 	if host == nil {
 		writeSessionError(w, http.StatusConflict, "session_initializing", "Workspace session bootstrap is in progress")
 		return
@@ -222,207 +221,67 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 
 // getOrCreateSessionHost returns an existing SessionHost or creates a new one.
 func (s *Server) getOrCreateSessionHost(hostKey, workspaceID, sessionID string, session agentsessions.Session, runtime *WorkspaceRuntime, requestedWorktree string) *acp.SessionHost {
-	return s.getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionID, session, runtime, requestedWorktree, false)
+	return s.getOrCreateSessionHostForRestore(context.Background(), hostKey, workspaceID, sessionID, session, runtime, sessionHostCreationOptions{requestedWorktree: requestedWorktree})
 }
 
-func (s *Server) getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionID string, session agentsessions.Session, runtime *WorkspaceRuntime, requestedWorktree string, restoreOwner bool) *acp.SessionHost {
-	// Fast path: check if host already exists.
-	s.sessionHostMu.Lock()
-	if s.isEvictionFinalizing(workspaceID) || (!restoreOwner && (s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID))) {
-		s.sessionHostMu.Unlock()
-		return nil
-	}
-	if host, ok := s.sessionHosts[hostKey]; ok {
-		s.sessionHostMu.Unlock()
+type sessionHostCreationOptions struct {
+	// Empty keeps the existing default worktree; this configures creation only.
+	requestedWorktree string
+	restoreOwner      bool
+	// Non-nil only after headless resume validated the live container and cwd
+	// under the workspace lifecycle lock. That path must never re-enter recovery.
+	resumeWorkDir *string
+}
+
+func (s *Server) getOrCreateSessionHostForRestore(ctx context.Context, hostKey, workspaceID, sessionID string, session agentsessions.Session, runtime *WorkspaceRuntime, options sessionHostCreationOptions) *acp.SessionHost {
+	// Admission/recovery uses the caller context, never the host lifetime.
+	// Cached hosts require no container work. Never wait for lifecycle while
+	// holding sessionHostMu: Stop, restore and eviction take those locks in that order.
+	if host, resolved := s.lookupSessionHost(hostKey, workspaceID, options); resolved {
 		return host
 	}
-	s.sessionHostMu.Unlock()
-
-	// Pre-fetch MCP servers from SQLite outside the lock to avoid holding
-	// sessionHostMu during I/O (Go specialist review finding).
-	var prefetchedMcpServers []acp.McpServerEntry
-	if s.store != nil {
-		if persisted, err := s.store.GetSessionMcpServers(workspaceID, sessionID); err == nil && len(persisted) > 0 {
-			prefetchedMcpServers = fromPersistedMcpServers(persisted)
-		} else if err != nil {
-			slog.Warn("Failed to read MCP servers from SQLite",
-				"workspace", workspaceID, "sessionId", sessionID, "error", err)
+	if !options.restoreOwner && options.resumeWorkDir == nil {
+		lifecycle := s.workspaceLifecycleLock(workspaceID)
+		if err := lifecycle.Lock(ctx); err != nil {
+			return nil
+		}
+		defer lifecycle.Unlock()
+		// Another attach or teardown may have won while this factory waited.
+		if host, resolved := s.lookupSessionHost(hostKey, workspaceID, options); resolved {
+			return host
 		}
 	}
 
+	var available bool
+	session, available = s.currentSessionForHostCreation(workspaceID, sessionID, session, options)
+	if !available {
+		return nil
+	}
+	prefetchedMcpServers := s.loadSessionHostMcpServers(workspaceID, sessionID)
+	// The ordinary factory owns lifecycle here; restore and headless resume
+	// already hold it and prohibit recovery through their explicit options.
+	if runtime != nil {
+		s.recoverSessionHostContainer(ctx, runtime, workspaceID, options)
+	}
 	s.sessionHostMu.Lock()
 	defer s.sessionHostMu.Unlock()
-	if s.isEvictionFinalizing(workspaceID) || (!restoreOwner && (s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID))) {
+	if ctx.Err() != nil || s.sessionHostCreationBlockedLocked(workspaceID, options) {
 		return nil
 	}
-
-	// Re-check after re-acquiring lock (double-checked locking).
 	if host, ok := s.sessionHosts[hostKey]; ok {
 		return host
 	}
-
-	cfg := s.acpConfig
-	cfg.WorkspaceID = workspaceID
-	cfg.SessionID = sessionID
-	// Activity is project-scoped. Never inherit the boot workspace's project on
-	// a shared node; bind every SessionHost to its owning workspace runtime.
-	cfg.ProjectID = ""
-	if runtime != nil {
-		cfg.ProjectID = strings.TrimSpace(runtime.ProjectID)
-	}
-	cfg.OnPromptComplete = nil
-	cfg.OnPromptCompleteWithContext = nil
-
-	cfg.GitTokenFetcher = s.gitHubTokenFetcherForWorkspace(workspaceID)
-	var runtimeAssetsProvider acp.RuntimeAssetsProvider
-
-	// Use per-workspace message reporter to prevent cross-workspace contamination.
-	// Lock ordering: sessionHostMu → messageReportersMu → Reporter.mu
-	// and: callbackTokenMu → messageReportersMu → Reporter.mu
-	// Never acquire sessionHostMu while holding messageReportersMu.
-	if !s.controlPlaneCallbacksStopped() {
-		s.messageReportersMu.Lock()
-		if r, ok := s.messageReporters[workspaceID]; ok {
-			cfg.MessageReporter = &messageReporterAdapter{r: r}
-		}
-		s.messageReportersMu.Unlock()
-	} else {
-		s.messageReportersMu.RLock()
-		r, ok := s.messageReporters[workspaceID]
-		s.messageReportersMu.RUnlock()
-		if ok {
-			r.MarkTerminal(terminalControlPlaneCallbackReason)
-		}
-	}
-	cfg.SessionManager = s.agentSessions
-	cfg.TabStore = s.store
-	cfg.TabLastPromptStore = s.store
-	cfg.SessionLastPromptManager = s.agentSessions
-	cfg.EventAppender = &serverEventAppender{server: s}
-	cfg.CredentialSyncer = s
-	cfg.ToolLifecycleObserver = s.resourceHistoryObserverForWorkspace(workspaceID)
-	// Disable auto-suspend for both conversation and task mode. Viewer presence
-	// is not the right lifecycle signal — the correct shutdown mechanisms are:
-	// 1. 15-min DO alarm after last agent activity (control-plane side)
-	// 2. Control-plane stall classification and task absolute ceiling
-	// 3. 2-hour workspace idle timeout
-	// 4. Orphan workspace cron sweep
-	// 5. 4-hour max node lifetime
-	cfg.IdleSuspendTimeout = 0
-	// OnSuspend registered defensively — unreachable while IdleSuspendTimeout is 0
-	// (DetachViewer guards timer creation with IdleSuspendTimeout > 0).
-	cfg.OnSuspend = func(wsID, sessID string) {
-		s.handleAutoSuspend(wsID, sessID)
+	// Reload again after recovery: process error callbacks also update the manager.
+	session, available = s.currentSessionForHostCreation(workspaceID, sessionID, session, options)
+	if !available {
+		return nil
 	}
 
-	if session.AcpSessionID != "" {
-		cfg.PreviousAcpSessionID = session.AcpSessionID
-		cfg.PreviousAgentType = session.AgentType
-		slog.Info("SessionHost created with previous ACP session ID",
-			"workspace", workspaceID, "acpSessionId", session.AcpSessionID, "agentType", session.AgentType)
-	}
-	if callbackToken := s.callbackTokenForWorkspace(workspaceID); callbackToken != "" {
-		cfg.CallbackToken = callbackToken
-	}
-	taskCtx, hasTaskCtx := s.sessionTaskCtx[hostKey]
-	if !hasTaskCtx && s.config != nil && s.config.TaskID != "" && s.config.ProjectID != "" && workspaceID == strings.TrimSpace(s.config.WorkspaceID) {
-		taskMode := strings.TrimSpace(s.config.TaskMode)
-		if taskMode == "" {
-			taskMode = config.TaskModeTask
-		}
-		taskCtx = taskCallbackContext{
-			ProjectID:   strings.TrimSpace(s.config.ProjectID),
-			TaskID:      strings.TrimSpace(s.config.TaskID),
-			WorkspaceID: workspaceID,
-			TaskMode:    taskMode,
-		}
-		hasTaskCtx = true
-	}
-	cfg.TaskManaged = hasTaskCtx && strings.TrimSpace(taskCtx.TaskID) != ""
-	if cfg.ProjectID == "" && hasTaskCtx {
-		cfg.ProjectID = strings.TrimSpace(taskCtx.ProjectID)
-	}
-	if cfg.ProjectID == "" && s.config != nil && workspaceID == strings.TrimSpace(s.config.WorkspaceID) {
-		cfg.ProjectID = strings.TrimSpace(s.config.ProjectID)
-	}
-	var sessionTask *taskCallbackContext
-	if hasTaskCtx {
-		sessionTask = &taskCtx
-	}
-	cfg.SAMEnvFallback = s.sessionSAMEnvFallback(workspaceID, runtime, sessionTask, session.RoutedChatSessionID())
-	if hasTaskCtx && s.config != nil && taskCtx.ProjectID != "" && taskCtx.TaskID != "" && taskCtx.WorkspaceID != "" {
-		cfg.OnPromptComplete = s.makeTaskCompletionCallback(s.config.ControlPlaneURL, taskCtx.ProjectID, taskCtx.TaskID, taskCtx.WorkspaceID, taskCtx.TaskMode)
-		cfg.OnPromptCompleteWithContext = func(reason string, err error, completion acp.PromptCompletionContext) {
-			s.makeTaskCompletionCallback(
-				s.config.ControlPlaneURL,
-				taskCtx.ProjectID,
-				taskCtx.TaskID,
-				taskCtx.WorkspaceID,
-				taskCtx.TaskMode, completion,
-			)(reason, err)
-		}
-		slog.Info("Task completion callback bound to session",
-			"workspace", workspaceID,
-			"sessionId", sessionID,
-			"taskId", taskCtx.TaskID,
-			"taskMode", taskCtx.TaskMode,
-		)
-	}
-	if runtime != nil {
-		if resolver := s.ptyManagerContainerResolverForLabel(runtime.ContainerLabelValue); resolver != nil {
-			if _, resolveErr := resolver(); !restoreOwner && isContainerUnavailableError(resolveErr) {
-				slog.Warn("SessionHost detected unavailable container, attempting recovery", "workspace", workspaceID, "error", resolveErr)
-				if recoverErr := s.recoverWorkspaceRuntime(context.Background(), runtime); recoverErr != nil {
-					slog.Error("SessionHost recovery failed", "workspace", workspaceID, "error", recoverErr)
-				}
-			}
-		}
-		if workDir := strings.TrimSpace(runtime.ContainerWorkDir); workDir != "" {
-			cfg.ContainerWorkDir = workDir
-		}
-		if user := strings.TrimSpace(runtime.ContainerUser); user != "" {
-			cfg.ContainerUser = user
-		}
-		if requestedWorktree != "" {
-			containerID, defaultWorkDir, user, resolveErr := s.resolveContainerForWorkspace(workspaceID)
-			if resolveErr == nil {
-				if effectiveWorkDir, err := s.resolveExplicitWorktreeWorkDir(context.Background(), workspaceID, containerID, user, defaultWorkDir, requestedWorktree); err == nil {
-					cfg.ContainerWorkDir = effectiveWorkDir
-				}
-			}
-		}
-		if resolver := s.ptyManagerContainerResolverForLabel(runtime.ContainerLabelValue); resolver != nil {
-			cfg.ContainerResolver = resolver
-		}
-		// Standalone sessions apply all runtime assets. VM devcontainers still get
-		// their normal assets at bootstrap; they fetch only the per-session Codex
-		// candidate selector from this provider, bound to sessionID above.
-		if s.config != nil {
-			runtimeAssetsProvider = s.runtimeAssetsProviderForWorkspaceSession(workspaceID, sessionID)
-		}
-	}
+	cfg := s.sessionHostGatewayConfig(workspaceID, sessionID, session, runtime)
+	s.configureSessionHostTask(&cfg, hostKey, workspaceID, sessionID, session, runtime)
+	runtimeAssetsProvider := s.configureSessionHostRuntime(&cfg, workspaceID, sessionID, runtime, options.requestedWorktree, options)
 
-	// Inject per-session MCP servers. Check in-memory map first (fast path),
-	// then use pre-fetched SQLite data (survives VM agent restart / race conditions).
-	if mcpServers, ok := s.sessionMcpServers[hostKey]; ok && len(mcpServers) > 0 {
-		cfg.McpServers = mcpServers
-	} else if len(prefetchedMcpServers) > 0 {
-		cfg.McpServers = prefetchedMcpServers
-		// Backfill in-memory map so subsequent lookups are fast
-		s.sessionMcpServers[hostKey] = prefetchedMcpServers
-		slog.Info("MCP servers recovered from SQLite",
-			"workspace", workspaceID, "sessionId", sessionID, "count", len(prefetchedMcpServers))
-	}
-
-	// Inject per-session profile overrides (model/permissionMode/opencode from agent profiles).
-	if ovr, ok := s.sessionProfileOvr[hostKey]; ok {
-		cfg.SettingsResolved = ovr.SettingsResolved
-		cfg.ModelOverride = ovr.Model
-		cfg.PermissionModeOverride = ovr.PermissionMode
-		cfg.EffortOverride = ovr.Effort
-		cfg.OpencodeProviderOverride = ovr.OpencodeProvider
-		cfg.OpencodeBaseURLOverride = ovr.OpencodeBaseURL
-	}
+	s.configureSessionHostOverrides(&cfg, hostKey, workspaceID, sessionID, prefetchedMcpServers)
 
 	hostCfg := acp.SessionHostConfig{
 		GatewayConfig:         cfg,
@@ -442,4 +301,32 @@ func (s *Server) getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionI
 		"mcpServers", len(cfg.McpServers),
 		"modelOverride", cfg.ModelOverride, "permissionModeOverride", cfg.PermissionModeOverride, "effortOverride", cfg.EffortOverride)
 	return host
+}
+
+// sessionHostMu protects admission and publication; this helper never takes lifecycle.
+func (s *Server) lookupSessionHost(hostKey, workspaceID string, options sessionHostCreationOptions) (*acp.SessionHost, bool) {
+	s.sessionHostMu.Lock()
+	defer s.sessionHostMu.Unlock()
+	if s.sessionHostCreationBlockedLocked(workspaceID, options) {
+		return nil, true
+	}
+	host, exists := s.sessionHosts[hostKey]
+	return host, exists
+}
+
+func (s *Server) sessionHostCreationBlockedLocked(workspaceID string, options sessionHostCreationOptions) bool {
+	// Startup preservation can begin while a factory waits on lifecycle or recovery.
+	s.startupPreservation.mu.Lock()
+	preserved := s.startupPreservation.held
+	s.startupPreservation.mu.Unlock()
+	return preserved || s.isEvictionFinalizing(workspaceID) || (!options.restoreOwner && (s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID)))
+}
+
+func (s *Server) currentSessionForHostCreation(workspaceID, sessionID string, fallback agentsessions.Session, options sessionHostCreationOptions) (agentsessions.Session, bool) {
+	if s.agentSessions == nil {
+		return fallback, true
+	}
+	current, exists := s.agentSessions.Get(workspaceID, sessionID)
+	// Snapshot restore owns separate claimed authority, including inactive rows.
+	return current, exists && (options.restoreOwner || current.Status == agentsessions.StatusRunning)
 }

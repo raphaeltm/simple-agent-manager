@@ -62,19 +62,21 @@ type snapshotRestoreResponse struct {
 }
 
 type snapshotManifest struct {
-	Version        int                         `json:"version"`
-	ChatSessionID  string                      `json:"chatSessionId"`
-	WorkspaceID    string                      `json:"workspaceId"`
-	AgentSessionID string                      `json:"agentSessionId,omitempty"`
-	AcpSessionID   string                      `json:"acpSessionId,omitempty"`
-	AgentType      string                      `json:"agentType,omitempty"`
-	BaseCommit     string                      `json:"baseCommit,omitempty"`
-	Git            *snapshotGitMetadata        `json:"git,omitempty"`
-	Status         string                      `json:"status"`
-	Degradation    string                      `json:"degradation"`
-	Skipped        []snapshotSkippedEntry      `json:"skipped"`
-	Artifacts      map[string]snapshotArtifact `json:"artifacts"`
-	CreatedAt      string                      `json:"createdAt"`
+	Version                  int                         `json:"version"`
+	ChatSessionID            string                      `json:"chatSessionId"`
+	WorkspaceID              string                      `json:"workspaceId"`
+	AgentSessionID           string                      `json:"agentSessionId,omitempty"`
+	AcpSessionID             string                      `json:"acpSessionId,omitempty"`
+	AgentType                string                      `json:"agentType,omitempty"`
+	WorkspaceMutationFenceID string                      `json:"workspaceMutationFenceId,omitempty"`
+	HarnessResumeMode        string                      `json:"harnessResumeMode,omitempty"`
+	BaseCommit               string                      `json:"baseCommit,omitempty"`
+	Git                      *snapshotGitMetadata        `json:"git,omitempty"`
+	Status                   string                      `json:"status"`
+	Degradation              string                      `json:"degradation"`
+	Skipped                  []snapshotSkippedEntry      `json:"skipped"`
+	Artifacts                map[string]snapshotArtifact `json:"artifacts"`
+	CreatedAt                string                      `json:"createdAt"`
 }
 
 type snapshotSkippedEntry struct {
@@ -100,6 +102,7 @@ type sessionSnapshotHandlerInput struct {
 	background             bool
 	workspaceCallbackToken string
 	acpSessionID           string
+	freshHarnessExpected   bool
 	containerTarget        *containerSnapshotTarget
 	// quiescence, when set, is re-checked immediately before completion. The capture is
 	// reported quiesced only if it passes: the source never ran and nothing else wrote.
@@ -127,6 +130,7 @@ func (s *Server) sessionSnapshotHandlerInput(w http.ResponseWriter, r *http.Requ
 		AgentType              string                  `json:"agentType"`
 		WorkspaceCallbackToken string                  `json:"workspaceCallbackToken"`
 		Background             bool                    `json:"background"`
+		FreshHarnessExpected   bool                    `json:"freshHarnessExpected,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -191,6 +195,7 @@ func (s *Server) sessionSnapshotHandlerInput(w http.ResponseWriter, r *http.Requ
 		background:             body.Background,
 		workspaceCallbackToken: strings.TrimSpace(body.WorkspaceCallbackToken),
 		acpSessionID:           acpSessionID,
+		freshHarnessExpected:   body.FreshHarnessExpected,
 	}, true
 }
 
@@ -250,7 +255,10 @@ func (s *Server) hibernateSessionSnapshot(ctx context.Context, input *sessionSna
 	}
 	s.populateSnapshotHarnessIdentity(&manifest, runtime.ID, sessionID, input.acpSessionID, input.agentType)
 	agentContextSkipped := false
-	if manifest.AcpSessionID == "" || manifest.AgentType == "" {
+	// An explicitly expected new harness does not skip user data. Its mode is
+	// granted only after the ordinary complete HOME/WIP capture below succeeds.
+	freshHarnessCapture := manifest.AcpSessionID == "" && manifest.AgentType != "" && input.freshHarnessExpected
+	if !freshHarnessCapture && (manifest.AcpSessionID == "" || manifest.AgentType == "") {
 		manifest.AcpSessionID = ""
 		manifest.AgentType = ""
 		agentContextSkipped = true
@@ -298,6 +306,13 @@ func (s *Server) hibernateSessionSnapshot(ctx context.Context, input *sessionSna
 	if len(manifest.Skipped) > 0 && manifest.Status == "available" {
 		manifest.Status = "degraded"
 	}
+	finalizeFreshHarnessCapture(&manifest, freshHarnessCapture)
+	if input.freshHarnessExpected && manifest.Status == "available" && manifest.Degradation == "none" {
+		manifest.WorkspaceMutationFenceID = s.bindStartupPreservationCapture(input.workspaceID, input.sessionID, prepare.Generation)
+		if manifest.WorkspaceMutationFenceID == "" {
+			return nil, fmt.Errorf("startup workspace mutation fence is unavailable")
+		}
+	}
 	manifest.Skipped = boundSnapshotSkippedEntries(manifest.Skipped, snapshotSkippedEntriesBudget(prepare))
 	nextLifecyclePhase(ctx, "complete")
 	if input.finalEvictionCapture && manifest.Status != "available" {
@@ -316,6 +331,24 @@ func (s *Server) hibernateSessionSnapshot(ctx context.Context, input *sessionSna
 		return nil, &sessionSnapshotCaptureError{generation: prepare.Generation, err: err}
 	}
 	return map[string]interface{}{"status": manifest.Status, "degradation": manifest.Degradation, "skipped": manifest.Skipped, "quiesced": quiesced}, nil
+}
+
+func finalizeFreshHarnessCapture(manifest *snapshotManifest, expected bool) {
+	if !expected {
+		return
+	}
+	if completeFreshHarnessSnapshot(manifest) {
+		manifest.HarnessResumeMode = "fresh"
+		return
+	}
+	// Retain successfully captured partial artifacts through the ordinary
+	// degraded contract; incomplete data never carries fresh-harness authority.
+	manifest.AcpSessionID, manifest.AgentType = "", ""
+	manifest.Status = "degraded"
+	if manifest.Degradation == "none" {
+		manifest.Degradation = "agent-context-skipped"
+	}
+	manifest.Skipped = append(manifest.Skipped, snapshotSkippedEntry{Path: "agent-context", Reason: "resumable agent session identity unavailable"})
 }
 
 func (s *Server) downloadAndExtractTar(ctx context.Context, downloadPath, token string, idleTimeout time.Duration) error {

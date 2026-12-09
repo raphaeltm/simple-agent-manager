@@ -16,6 +16,11 @@ const SESSION_RECOVERY_REFUSALS: Record<string, SessionRecoveryRefusalClassifica
     description:
       'SAM could not start the replacement runtime. The saved conversation is retained and SAM will retry within its wake budget.',
   },
+  workspace_session_binding_unreleased: {
+    action: 'retry',
+    description:
+      'A previous workspace still owns this conversation. SAM will retry when its runtime cleanup is confirmed.',
+  },
   workspace_deletion_unconfirmed: {
     action: 'retry',
     description: 'The previous workspace is still being deleted. SAM will retry the wake shortly.',

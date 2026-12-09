@@ -1,19 +1,10 @@
 package deploy
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
-	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +27,10 @@ type Engine struct {
 
 	// Apply mutex: only one apply at a time. Use TryLock() to reject concurrent applies.
 	applyMu sync.Mutex
+
+	// Concurrent stop owners share one result; applies still reject promptly.
+	teardownMu     sync.Mutex
+	teardownFlight *deploymentTeardownFlight
 
 	// Observed state (thread-safe reads)
 	observedMu sync.RWMutex
@@ -74,114 +69,6 @@ type ApplyProgressEvent struct {
 	Detail        map[string]any
 }
 
-// Teardown stops the current compose project and removes only this
-// environment's active Caddy snippet from the node-level import directory.
-func (e *Engine) Teardown(ctx context.Context) error {
-	e.applyMu.Lock()
-	defer e.applyMu.Unlock()
-
-	var errs []string
-	var mountRoots []string
-	interpolationEnv, envErr := e.fetchCurrentInterpolationEnv(ctx)
-	if envErr != nil {
-		slog.Warn("deploy.teardown: failed to fetch current interpolation env; falling back to label cleanup if compose down fails", "error", envErr)
-	}
-	if currentSeq, err := e.disk.CurrentSeq(); err == nil && currentSeq > 0 {
-		var rootsErr error
-		mountRoots, rootsErr = e.releaseVolumeMountRoots(currentSeq)
-		if rootsErr != nil {
-			errs = append(errs, fmt.Sprintf("read volume mount roots: %v", rootsErr))
-		}
-		composeFile := e.disk.ComposeFilePath(currentSeq)
-		if err := e.composeDown(ctx, composeFile, interpolationEnv); err != nil {
-			errs = append(errs, fmt.Sprintf("compose down: %v", err))
-			if envErr != nil {
-				if fallbackErr := e.cleanupComposeProjectByLabel(ctx); fallbackErr != nil {
-					errs = append(errs, fmt.Sprintf("compose label cleanup: %v", fallbackErr))
-				}
-			}
-		}
-	} else if err != nil {
-		errs = append(errs, fmt.Sprintf("read current release: %v", err))
-	}
-
-	if err := e.teardownVolumeMountRoots(ctx, mountRoots); err != nil {
-		errs = append(errs, fmt.Sprintf("teardown volume mounts: %v", err))
-	}
-
-	snippetPath := e.activeSnippetPath()
-	if err := os.Remove(snippetPath); err != nil && !os.IsNotExist(err) {
-		errs = append(errs, fmt.Sprintf("remove Caddy snippet: %v", err))
-	}
-
-	root := GenerateRootCaddyfile(e.rootCaddyfileOptions())
-	if err := writeFileAtomic(e.cfg.CaddyfilePath, root, 0644); err != nil {
-		errs = append(errs, fmt.Sprintf("write root Caddyfile: %v", err))
-	} else if err := e.reloadActiveCaddyConfig(ctx); err != nil {
-		errs = append(errs, fmt.Sprintf("reload Caddy: %v", err))
-	}
-
-	if len(errs) > 0 {
-		return fmt.Errorf("teardown environment %s: %s", e.cfg.EnvironmentID, strings.Join(errs, "; "))
-	}
-	if err := e.disk.ClearCurrent(); err != nil {
-		return fmt.Errorf("teardown environment %s: %w", e.cfg.EnvironmentID, err)
-	}
-	e.setObserved(ObservedState{})
-	return nil
-}
-
-// ReconcileOnStart reads disk state and verifies running containers match.
-// It never recreates containers — it only updates the observed state.
-func (e *Engine) ReconcileOnStart(ctx context.Context) error {
-	state, err := e.disk.CurrentState()
-	if err != nil {
-		slog.Warn("deploy.reconcile: failed to read current state", "error", err)
-		e.setObserved(ObservedState{})
-		return nil // No state is a valid initial condition
-	}
-	if state == nil {
-		slog.Info("deploy.reconcile: no previous release on disk")
-		e.setObserved(ObservedState{})
-		return nil
-	}
-
-	slog.Info("deploy.reconcile: found release on disk",
-		"seq", state.Seq, "status", state.Status)
-
-	// Check container state without modifying anything
-	interpolationEnv, envErr := e.fetchCurrentInterpolationEnv(ctx)
-	if envErr != nil {
-		slog.Warn("deploy.reconcile: failed to fetch current interpolation env; skipping service details",
-			"seq", state.Seq, "error", envErr)
-		e.setObserved(ObservedState{
-			AppliedSeq:      state.Seq,
-			Status:          state.Status,
-			RoutingRevision: state.RoutingRevision,
-			RoutingStatus:   state.RoutingStatus,
-			RoutingError:    state.RoutingError,
-		})
-		return nil
-	}
-
-	services, err := e.inspectServices(ctx, state.Seq, interpolationEnv)
-	if err != nil {
-		slog.Warn("deploy.reconcile: failed to inspect services",
-			"seq", state.Seq, "error", err)
-	}
-
-	e.setObserved(ObservedState{
-		AppliedSeq:      state.Seq,
-		Status:          state.Status,
-		RoutingRevision: state.RoutingRevision,
-		RoutingStatus:   state.RoutingStatus,
-		RoutingError:    state.RoutingError,
-		Services:        services,
-	})
-
-	return nil
-}
-
 // Apply executes an apply payload: verify, write to disk, pull, up, health check.
 // Returns an error if the apply is rejected (signature, mutex, etc.) or fails.
 func (e *Engine) Apply(ctx context.Context, payload *ApplyPayload) error {
@@ -190,7 +77,10 @@ func (e *Engine) Apply(ctx context.Context, payload *ApplyPayload) error {
 		return fmt.Errorf("apply in progress")
 	}
 	defer e.applyMu.Unlock()
+	return e.applyLocked(ctx, payload)
+}
 
+func (e *Engine) applyLocked(ctx context.Context, payload *ApplyPayload) error {
 	// Address liveness signals from child processes (compose) to this release's
 	// watchdog for the duration of the apply, including the revert path.
 	if payload != nil {
@@ -276,48 +166,9 @@ func (e *Engine) Apply(ctx context.Context, payload *ApplyPayload) error {
 		}
 	}
 
-	// Authenticate to private registry if credentials are provided
-	if payload.RegistryCredentials != nil {
-		slog.Info("deploy.apply: authenticating to container registry",
-			"server", payload.RegistryCredentials.Server)
-		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.registry_login_started", "registry_login", "authenticating to container registry", map[string]any{"server": payload.RegistryCredentials.Server})
-		loginFn := e.cfg.DockerLogin
-		if loginFn == nil {
-			loginFn = cache.DockerLogin
-		}
-		if err := loginFn(ctx,
-			payload.RegistryCredentials.Server,
-			payload.RegistryCredentials.Username,
-			payload.RegistryCredentials.Password,
-		); err != nil {
-			return e.handleApplyFailure(ctx, newState, currentSeq, redactor.redactError(fmt.Errorf("docker login: %w", err)), applyEnv)
-		}
-		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.registry_login_completed", "registry_login", "container registry authentication completed", map[string]any{"server": payload.RegistryCredentials.Server})
-	}
-
-	if len(payload.VolumeMounts) > 0 {
-		volumeMounter := e.cfg.VolumeMounter
-		if volumeMounter == nil {
-			volumeMounter = NewRealVolumeMounter()
-		}
-		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.volume_mount_started", "volume_mounts", "mounting deployment volumes", map[string]any{"volumeMountCount": len(payload.VolumeMounts)})
-		if err := volumeMounter.MountVolumes(ctx, payload.VolumeMounts); err != nil {
-			return e.handleApplyFailure(ctx, newState, currentSeq, redactor.redactError(fmt.Errorf("mount volumes: %w", err)), applyEnv)
-		}
-		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.volume_mount_completed", "volume_mounts", "deployment volumes mounted", map[string]any{"volumeMountCount": len(payload.VolumeMounts)})
-	}
-
-	// Volume mount guard: refuse to apply if required SAM volumes are not mounted.
-	// This prevents starting containers against a fell-through empty directory
-	// when the provider volume has not been attached to this node.
-	mountChecker := e.cfg.MountChecker
-	if mountChecker == nil {
-		mountChecker = RealMountChecker{}
-	}
-	if err := verifyVolumeMounts(payload.ComposeYAML, mountChecker); err != nil {
+	if err := e.prepareApplyRuntime(ctx, payload); err != nil {
 		return e.handleApplyFailure(ctx, newState, currentSeq, redactor.redactError(err), applyEnv)
 	}
-	e.reportApplyEvent(ctx, payload, "info", "deployment.apply.volume_mounts_verified", "volume_mounts", "volume mounts verified", nil)
 
 	// Execute docker compose
 	composeFile := e.disk.ComposeFilePath(payload.Seq)
@@ -393,6 +244,55 @@ func (e *Engine) Apply(ctx context.Context, payload *ApplyPayload) error {
 
 	slog.Info("deploy.apply: success", "seq", payload.Seq)
 	e.reportApplyEvent(ctx, payload, "info", "deployment.apply.succeeded", "succeeded", "deployment apply succeeded", nil)
+	return nil
+}
+
+// prepareApplyRuntime authenticates image pulls and verifies provider volumes
+// before any artifact or Compose operation can start containers.
+func (e *Engine) prepareApplyRuntime(ctx context.Context, payload *ApplyPayload) error {
+	// Authenticate to private registry if credentials are provided
+	if payload.RegistryCredentials != nil {
+		slog.Info("deploy.apply: authenticating to container registry",
+			"server", payload.RegistryCredentials.Server)
+		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.registry_login_started", "registry_login", "authenticating to container registry", map[string]any{"server": payload.RegistryCredentials.Server})
+		loginFn := e.cfg.DockerLogin
+		if loginFn == nil {
+			loginFn = cache.DockerLogin
+		}
+		if err := loginFn(ctx,
+			payload.RegistryCredentials.Server,
+			payload.RegistryCredentials.Username,
+			payload.RegistryCredentials.Password,
+		); err != nil {
+			return fmt.Errorf("docker login: %w", err)
+		}
+		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.registry_login_completed", "registry_login", "container registry authentication completed", map[string]any{"server": payload.RegistryCredentials.Server})
+	}
+
+	if len(payload.VolumeMounts) > 0 {
+		volumeMounter := e.cfg.VolumeMounter
+		if volumeMounter == nil {
+			volumeMounter = NewRealVolumeMounter()
+		}
+		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.volume_mount_started", "volume_mounts", "mounting deployment volumes", map[string]any{"volumeMountCount": len(payload.VolumeMounts)})
+		if err := volumeMounter.MountVolumes(ctx, payload.VolumeMounts); err != nil {
+			return fmt.Errorf("mount volumes: %w", err)
+		}
+		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.volume_mount_completed", "volume_mounts", "deployment volumes mounted", map[string]any{"volumeMountCount": len(payload.VolumeMounts)})
+	}
+
+	// Volume mount guard: refuse to apply if required SAM volumes are not mounted.
+	// This prevents starting containers against a fell-through empty directory
+	// when the provider volume has not been attached to this node.
+	mountChecker := e.cfg.MountChecker
+	if mountChecker == nil {
+		mountChecker = RealMountChecker{}
+	}
+	if err := verifyVolumeMounts(payload.ComposeYAML, mountChecker); err != nil {
+		return err
+	}
+	e.reportApplyEvent(ctx, payload, "info", "deployment.apply.volume_mounts_verified", "volume_mounts", "volume mounts verified", nil)
+
 	return nil
 }
 
@@ -550,194 +450,4 @@ func (e *Engine) setObserved(state ObservedState) {
 	e.observedMu.Lock()
 	e.observed = state
 	e.observedMu.Unlock()
-}
-
-// FetchAndApply fetches the apply payload from the control plane and applies it.
-func (e *Engine) FetchAndApply(ctx context.Context, pendingSeq int64) error {
-	e.reportApplyEvent(ctx, &ApplyPayload{EnvironmentID: e.cfg.EnvironmentID, NodeID: e.cfg.NodeID, Seq: pendingSeq}, "info", "deployment.apply.fetch_started", "fetch_release", "fetching pending deployment release", nil)
-	payload, err := e.fetchRelease(ctx, pendingSeq)
-	if err != nil {
-		return fmt.Errorf("fetch release seq=%d: %w", pendingSeq, err)
-	}
-	e.reportApplyEvent(ctx, payload, "info", "deployment.apply.fetch_completed", "fetch_release", "pending deployment release fetched", map[string]any{"artifactCount": len(payload.Artifacts)})
-	return e.Apply(ctx, payload)
-}
-
-func (e *Engine) fetchRelease(ctx context.Context, seq int64) (*ApplyPayload, error) {
-	requestURL, err := url.Parse(fmt.Sprintf("%s/api/nodes/%s/deploy-release",
-		strings.TrimRight(e.cfg.ControlPlaneURL, "/"),
-		url.PathEscape(e.cfg.NodeID),
-	))
-	if err != nil {
-		return nil, fmt.Errorf("build release URL: %w", err)
-	}
-	query := requestURL.Query()
-	query.Set("seq", fmt.Sprintf("%d", seq))
-	query.Set("environmentId", e.cfg.EnvironmentID)
-	requestURL.RawQuery = query.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+e.getCallbackToken())
-
-	resp, err := e.cfg.HTTPClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("http request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("unexpected status %d: %s", resp.StatusCode, string(body))
-	}
-
-	var payload ApplyPayload
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return nil, fmt.Errorf("decode payload: %w", err)
-	}
-	return &payload, nil
-}
-
-func (e *Engine) fetchCurrentInterpolationEnv(ctx context.Context) (map[string]string, error) {
-	if strings.TrimSpace(e.cfg.ControlPlaneURL) == "" || strings.TrimSpace(e.getCallbackToken()) == "" {
-		return nil, nil
-	}
-	requestURL, err := url.Parse(fmt.Sprintf("%s/api/nodes/%s/deployment-env",
-		strings.TrimRight(e.cfg.ControlPlaneURL, "/"),
-		url.PathEscape(e.cfg.NodeID),
-	))
-	if err != nil {
-		return nil, fmt.Errorf("build deployment env URL: %w", err)
-	}
-	query := requestURL.Query()
-	query.Set("environmentId", e.cfg.EnvironmentID)
-	requestURL.RawQuery = query.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+e.getCallbackToken())
-
-	resp, err := e.cfg.HTTPClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("http request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("unexpected status %d: %s", resp.StatusCode, string(body))
-	}
-
-	var payload DeploymentEnvResponse
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return nil, fmt.Errorf("decode deployment env: %w", err)
-	}
-	return payload.InterpolationEnv, nil
-}
-
-func (e *Engine) reloadCaddy(ctx context.Context, releaseCaddyfile string) error {
-	content, err := os.ReadFile(releaseCaddyfile)
-	if err != nil {
-		return fmt.Errorf("read release Caddy snippet: %w", err)
-	}
-	sitesDir := filepath.Join(filepath.Dir(e.cfg.CaddyfilePath), "sites")
-	if err := os.MkdirAll(sitesDir, 0755); err != nil {
-		return fmt.Errorf("create caddy sites dir: %w", err)
-	}
-	root := GenerateRootCaddyfile(e.rootCaddyfileOptions())
-	if err := writeFileAtomic(e.cfg.CaddyfilePath, root, 0644); err != nil {
-		return fmt.Errorf("write root Caddyfile: %w", err)
-	}
-	snippetPath := filepath.Join(sitesDir, SafeEnvironmentFilePart(e.cfg.EnvironmentID)+".caddy")
-	if err := writeFileAtomic(snippetPath, string(content), 0644); err != nil {
-		return fmt.Errorf("write active Caddy snippet: %w", err)
-	}
-
-	return e.reloadActiveCaddyConfig(ctx)
-}
-
-func (e *Engine) clearActiveCaddySnippet(ctx context.Context) error {
-	snippetPath := e.activeSnippetPath()
-	if err := os.Remove(snippetPath); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("remove active Caddy snippet: %w", err)
-	}
-
-	root := GenerateRootCaddyfile(e.rootCaddyfileOptions())
-	if err := writeFileAtomic(e.cfg.CaddyfilePath, root, 0644); err != nil {
-		return fmt.Errorf("write root Caddyfile: %w", err)
-	}
-	return e.reloadActiveCaddyConfig(ctx)
-}
-
-func (e *Engine) reloadActiveCaddyConfig(ctx context.Context) error {
-	parts := strings.Fields(e.cfg.CaddyReloadCmd)
-	if len(parts) == 0 {
-		return fmt.Errorf("empty caddy reload command")
-	}
-	for i, part := range parts {
-		parts[i] = strings.ReplaceAll(part, "{config}", e.cfg.CaddyfilePath)
-	}
-	if err := e.waitForReloadCommand(ctx, parts[0]); err != nil {
-		return err
-	}
-
-	cmd := exec.CommandContext(ctx, parts[0], parts[1:]...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		if isCaddyAdminUnavailable(stderr.String()) {
-			if restartErr := e.restartCaddy(ctx); restartErr != nil {
-				return fmt.Errorf("%s: %w (stderr: %s; restart failed: %v)", e.cfg.CaddyReloadCmd, err, stderr.String(), restartErr)
-			}
-			return nil
-		}
-		return fmt.Errorf("%s: %w (stderr: %s)", e.cfg.CaddyReloadCmd, err, stderr.String())
-	}
-	return nil
-}
-
-func (e *Engine) restartCaddy(ctx context.Context) error {
-	parts := strings.Fields(e.cfg.CaddyRestartCmd)
-	if len(parts) == 0 {
-		return fmt.Errorf("empty caddy restart command")
-	}
-	cmd := exec.CommandContext(ctx, parts[0], parts[1:]...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%s: %w (stderr: %s)", e.cfg.CaddyRestartCmd, err, stderr.String())
-	}
-	return nil
-}
-
-func isCaddyAdminUnavailable(stderr string) bool {
-	return strings.Contains(stderr, "localhost:2019/load") && strings.Contains(stderr, "connection refused")
-}
-
-func (e *Engine) waitForReloadCommand(ctx context.Context, command string) error {
-	if _, err := exec.LookPath(command); err == nil {
-		return nil
-	}
-
-	deadline := time.NewTimer(e.cfg.CaddyReadyTimeout)
-	defer deadline.Stop()
-	ticker := time.NewTicker(e.cfg.CaddyReadyInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("caddy reload command %q not available before context deadline: %w", command, ctx.Err())
-		case <-deadline.C:
-			return fmt.Errorf("caddy reload command %q not available after %s", command, e.cfg.CaddyReadyTimeout)
-		case <-ticker.C:
-			if _, err := exec.LookPath(command); err == nil {
-				return nil
-			}
-		}
-	}
 }

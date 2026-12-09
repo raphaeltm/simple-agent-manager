@@ -5,16 +5,24 @@
  * thing in TypeScript (the exhaustion release) and SQL (the reapers).
  */
 import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/d1';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
+import { selectSweepCandidates } from '../../../src/scheduled/session-sleep-candidates';
+import { startupFailureSleepSnapshotOwnershipSql } from '../../../src/services/instant-startup-sleep-ownership';
+import { rearmPreservationBlockedSleep } from '../../../src/services/session-sleep-fallback-state';
+import {
+  restorableOrInFlightSleepSnapshotPredicateSql,
+  sleepLifecyclePredicateBindings,
+} from '../../../src/services/session-snapshot-sleep-predicate';
 import {
   exhaustedSessionSleepSql,
   isSessionSleepExhausted,
   type SessionSleepAttemptState,
   sleepLifecycleOwnsTerminalTaskWorkspaceSql,
 } from '../../../src/services/sleep-preserved-task-status';
-import { createSchemaTables } from '../../helpers/sqlite-d1';
+import { createSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
 
 const NOW = '2026-09-25T11:00:00.000Z';
 const MAX_SLEEP_ATTEMPTS = 9;
@@ -222,6 +230,8 @@ describe('sleep-preserved task status authority', () => {
       node?: { role: string; runtime: string } | null;
       agentStatus?: string | null;
       snapshot?: Partial<SessionSleepAttemptState> | null;
+      startupIntent?: string;
+      snapshotGeneration?: string | null;
       captureClaim?: {
         at: string;
         workspace?: string;
@@ -268,6 +278,18 @@ describe('sleep-preserved task status authority', () => {
           .run(fixture.agentStatus ?? 'running', NOW);
       }
       if (fixture.snapshot) seedSnapshot(fixture.snapshot);
+      if (fixture.startupIntent !== undefined) {
+        sqlite.exec(
+          "UPDATE nodes SET runtime_incarnation_id='incarnation'; UPDATE tasks SET chat_session_id='chat-1'; UPDATE agent_sessions SET user_id='user-1'"
+        );
+        sqlite
+          .prepare(
+            `UPDATE session_snapshots SET workspace_id='ws-1', node_id='node-1',
+          project_id='project-1', user_id='user-1', agent_session_id='agent-1', runtime='cf-container',
+          startup_failure_intent_json=?`
+          )
+          .run(fixture.startupIntent);
+      }
       if (fixture.captureClaim) {
         const claim = fixture.captureClaim;
         sqlite
@@ -283,6 +305,11 @@ describe('sleep-preserved task status authority', () => {
             claim.stoppingSince ?? null
           );
       }
+      if (fixture.snapshotGeneration !== undefined) {
+        sqlite
+          .prepare('UPDATE session_snapshots SET snapshot_generation = ?')
+          .run(fixture.snapshotGeneration);
+      }
       const row = sqlite
         .prepare(
           `SELECT ${sleepLifecycleOwnsTerminalTaskWorkspaceSql('t', 'w', MAX_SLEEP_ATTEMPTS)} AS owned
@@ -291,6 +318,266 @@ describe('sleep-preserved task status authority', () => {
         .get(new Date(Date.parse(NOW) - 30 * 60 * 1000).toISOString()) as { owned: number };
       return row.owned === 1;
     }
+
+    const startupIntent = {
+      version: 1,
+      taskId: 'task-1',
+      workspaceId: 'ws-1',
+      nodeId: 'node-1',
+      userId: 'user-1',
+      projectId: 'project-1',
+      chatSessionId: 'chat-1',
+      agentSessionId: 'agent-1',
+      nodeRuntimeIncarnationId: 'incarnation',
+      workspaceGeneration: '',
+    };
+    it('retains the exact unpreserved startup source after budget quarantine without hot rearming', async () => {
+      const record = blockedRecord('retry_ceiling');
+      expect(
+        owned({
+          node: { role: 'workspace', runtime: 'cf-container' },
+          agentStatus: 'error',
+          snapshot: {
+            sleepStatus: 'terminal_failed',
+            sleepFallbackJson: record,
+            sleepAttempts: 99,
+          },
+          startupIntent: JSON.stringify(startupIntent),
+        })
+      ).toBe(true);
+      const query = sqlite.prepare(
+        `SELECT ${restorableOrInFlightSleepSnapshotPredicateSql('s')} AS owned FROM session_snapshots s`
+      );
+      expect(query.get(...sleepLifecyclePredicateBindings({} as never, new Date(NOW)))).toEqual({
+        owned: 1,
+      });
+      const db = drizzle(createSqliteD1(sqlite), { schema });
+      expect(
+        await selectSweepCandidates({} as never, db, new Date(NOW), 25, MAX_SLEEP_ATTEMPTS)
+      ).toEqual([]);
+      expect(
+        await rearmPreservationBlockedSleep(db, {
+          snapshotId: 'snapshot-1',
+          recordJson: record,
+          now: new Date(NOW),
+        })
+      ).toBe(false);
+      sqlite.exec("UPDATE nodes SET runtime_incarnation_id='replacement'");
+      expect(query.get(...sleepLifecyclePredicateBindings({} as never, new Date(NOW)))).toEqual({
+        owned: 0,
+      });
+    });
+    it.each(['claim-1', ''])(
+      'recognizes a claimed startup capture without a due time only with a held claim (%s)',
+      (claimId) => {
+        expect(
+          owned({
+            node: { role: 'workspace', runtime: 'cf-container' },
+            agentStatus: 'error',
+            snapshot: { sleepStatus: 'preparing' },
+            captureClaim: { at: NOW, claimId },
+            startupIntent: JSON.stringify(startupIntent),
+          })
+        ).toBe(true);
+        expect(
+          sqlite
+            .prepare(
+              `SELECT ${startupFailureSleepSnapshotOwnershipSql('s')} AS owned FROM session_snapshots s`
+            )
+            .get()
+        ).toEqual({ owned: claimId.length > 0 ? 1 : 0 });
+      }
+    );
+    it.each([
+      ['completed initial stop', 'claim-1', 'generation-1', undefined, true],
+      ['initial stop with empty claim', '', 'generation-1', undefined, false],
+      ['initial stop with no claim', null, 'generation-1', undefined, false],
+      ['initial stop with empty generation', 'claim-1', '', undefined, false],
+      ['initial stop with no generation', 'claim-1', null, undefined, false],
+      ['null retry', 'claim-1', 'generation-1', null, false],
+      ['empty retry', 'claim-1', 'generation-1', {}, false],
+      ['string retry', 'claim-1', 'generation-1', 'invalid', false],
+      ['array retry', 'claim-1', 'generation-1', [], false],
+      [
+        'retry missing generation',
+        'claim-1',
+        'generation-1',
+        {
+          owner: 'node_lifecycle',
+          sleepClaimId: 'claim-1',
+        },
+        false,
+      ],
+      [
+        'retry with wrong claim',
+        'claim-1',
+        'generation-1',
+        {
+          owner: 'node_lifecycle',
+          sleepClaimId: 'wrong',
+          snapshotGeneration: 'generation-1',
+        },
+        false,
+      ],
+      [
+        'retry with wrong generation',
+        'claim-1',
+        'generation-1',
+        {
+          owner: 'node_lifecycle',
+          sleepClaimId: 'claim-1',
+          snapshotGeneration: 'wrong',
+        },
+        false,
+      ],
+      [
+        'retry with unknown owner',
+        'claim-1',
+        'generation-1',
+        {
+          owner: 'unknown',
+          sleepClaimId: 'claim-1',
+          snapshotGeneration: 'generation-1',
+        },
+        false,
+      ],
+      [
+        'exact queued retry',
+        'claim-1',
+        'generation-1',
+        {
+          owner: 'node_lifecycle',
+          sleepClaimId: 'claim-1',
+          snapshotGeneration: 'generation-1',
+        },
+        true,
+      ],
+    ] as const)(
+      'checks stopping authority without a due time: %s',
+      (_name, claimId, generation, retry, expected) => {
+        owned({
+          node: { role: 'workspace', runtime: 'cf-container' },
+          agentStatus: 'error',
+          snapshot: { sleepStatus: 'stopping' },
+          snapshotGeneration: generation,
+          captureClaim: { at: '2026-09-24T00:00:00.000Z', claimId },
+          startupIntent: JSON.stringify({
+            ...startupIntent,
+            ...(retry === undefined ? {} : { sleepRetry: retry }),
+          }),
+        });
+        // Query the shared production predicate directly: another reaper's
+        // independent in-flight age branch must not mask this ownership check.
+        expect(
+          sqlite
+            .prepare(
+              `SELECT ${startupFailureSleepSnapshotOwnershipSql('s')} AS owned FROM session_snapshots s`
+            )
+            .get()
+        ).toEqual({ owned: expected ? 1 : 0 });
+      }
+    );
+    it.each(['scheduled', 'failed'])(
+      'leaves exact startup preservation in %s to sleep despite an error agent',
+      (sleepStatus) => {
+        expect(
+          owned({
+            node: { role: 'workspace', runtime: 'cf-container' },
+            agentStatus: 'error',
+            snapshot: { sleepStatus, sleepAfter: NOW },
+            startupIntent: JSON.stringify(startupIntent),
+          })
+        ).toBe(true);
+      }
+    );
+    it.each(['handoff_pending', 'node_lifecycle', 'handoff_quarantined'])(
+      'retains exact %s ownership beyond the ordinary age ceiling with no cron due time',
+      (owner) => {
+        expect(
+          owned({
+            node: { role: 'workspace', runtime: 'cf-container' },
+            agentStatus: 'sleeping',
+            snapshot: { sleepStatus: 'stopping' },
+            captureClaim: { at: '2026-09-24T00:00:00.000Z' },
+            startupIntent: JSON.stringify({
+              ...startupIntent,
+              sleepRetry: {
+                owner,
+                sleepClaimId: 'claim-1',
+                snapshotGeneration: null,
+              },
+            }),
+          })
+        ).toBe(true);
+        const predicate = restorableOrInFlightSleepSnapshotPredicateSql('s');
+        const query = sqlite.prepare(`SELECT ${predicate} AS owned FROM session_snapshots s`);
+        expect(query.get(...sleepLifecyclePredicateBindings({} as never, new Date(NOW)))).toEqual({
+          owned: 1,
+        });
+        sqlite.exec("UPDATE nodes SET runtime_incarnation_id='replacement'");
+        expect(query.get(...sleepLifecyclePredicateBindings({} as never, new Date(NOW)))).toEqual({
+          owned: 0,
+        });
+      }
+    );
+    it('does not trust half-written queued ownership missing its generation field', () => {
+      expect(
+        owned({
+          node: { role: 'workspace', runtime: 'cf-container' },
+          agentStatus: 'error',
+          snapshot: { sleepStatus: 'stopping' },
+          captureClaim: { at: '2026-09-24T00:00:00.000Z' },
+          startupIntent: JSON.stringify({
+            ...startupIntent,
+            sleepRetry: {
+              owner: 'node_lifecycle',
+              sleepClaimId: 'claim-1',
+            },
+          }),
+        })
+      ).toBe(false);
+    });
+    it('does not trust queued ownership with a mismatched sleep claim', () => {
+      expect(
+        owned({
+          node: { role: 'workspace', runtime: 'cf-container' },
+          agentStatus: 'error',
+          snapshot: { sleepStatus: 'stopping' },
+          captureClaim: { at: '2026-09-24T00:00:00.000Z' },
+          startupIntent: JSON.stringify({
+            ...startupIntent,
+            sleepRetry: {
+              owner: 'node_lifecycle',
+              sleepClaimId: 'another-claim',
+              snapshotGeneration: null,
+            },
+          }),
+        })
+      ).toBe(false);
+    });
+    it.each(Object.keys(startupIntent))(
+      'refuses startup preservation whose %s no longer matches',
+      (key) => {
+        expect(
+          owned({
+            node: { role: 'workspace', runtime: 'cf-container' },
+            agentStatus: 'error',
+            snapshot: { sleepStatus: 'scheduled', sleepAfter: NOW },
+            startupIntent: JSON.stringify({ ...startupIntent, [key]: 'different' }),
+          })
+        ).toBe(false);
+      }
+    );
+    it('does not let malformed JSON manufacture startup ownership', () => {
+      expect(
+        owned({
+          node: { role: 'workspace', runtime: 'cf-container' },
+          agentStatus: 'error',
+          snapshot: { sleepStatus: 'scheduled', sleepAfter: NOW },
+          startupIntent: '{broken',
+        })
+      ).toBe(false);
+    });
 
     it.each<[string, Fixture]>([
       ['a claimable running VM', {}],

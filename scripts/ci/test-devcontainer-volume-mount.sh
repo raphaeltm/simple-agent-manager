@@ -260,6 +260,11 @@ node -e "
     }
   }
 
+  // Keep this CI fixture reproducible when upstream 'latest' changes. The
+  // DinD installer supports exact versions and still verifies the release SHA256.
+  // Pin only the merged test config; preserve the repository's devcontainer options.
+  merged.features['ghcr.io/devcontainers/features/docker-in-docker:4'].dockerDashComposeVersion = '5.8.0';
+
   merged.workspaceMount = 'source=' + process.argv[3] + ',target=/workspaces,type=volume';
   merged.workspaceFolder = '/workspaces/' + process.argv[4];
   fs.writeFileSync(process.argv[2], JSON.stringify(merged, null, 2) + '\n');

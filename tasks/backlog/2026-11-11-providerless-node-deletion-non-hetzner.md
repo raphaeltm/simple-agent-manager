@@ -27,3 +27,12 @@ tunnel and `{nodeId}.vm` CNAME stay journaled as live.
 - [ ] Other providers either gain an equivalent proof or surface a user-visible
       "attest removal" action in the node UI, instead of a bare 409.
 - [ ] A test per provider for: absent, present, and inventory-incomplete (stays refused).
+
+## GCP exact-name slice (2026-12-01)
+
+GCP exact unique name/zone recovery is implemented in
+`tasks/active/2026-12-01-gcp-providerless-exact-name-recovery.md`, with pinned-credential
+ownership checks and real-SQL cleanup tests. Other adapters use IDs/UUIDs to GET a VM;
+their display name/hostname is not a unique zonal resource key that an exact GET can
+address. They retain fail-closed inventory/attestation behavior. Residual non-GCP
+attest UX and per-provider matrix remain open, so this broader task is not archived.

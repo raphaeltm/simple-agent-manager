@@ -22,7 +22,8 @@ import (
 //	        docker-compose.yml
 //	    current             — symlink to releases/{seq}
 type DiskState struct {
-	baseDir string
+	baseDir          string
+	writeReleaseFile func(string, string, os.FileMode) error
 }
 
 // NewDiskState creates a DiskState rooted at baseDir.
@@ -32,7 +33,7 @@ func NewDiskState(baseDir string) (*DiskState, error) {
 	if err := os.MkdirAll(releasesDir, 0755); err != nil {
 		return nil, fmt.Errorf("create releases directory: %w", err)
 	}
-	return &DiskState{baseDir: baseDir}, nil
+	return &DiskState{baseDir: baseDir, writeReleaseFile: writeFileAtomic}, nil
 }
 
 // CurrentSeq returns the sequence number of the currently applied release,
@@ -84,22 +85,34 @@ func (d *DiskState) ReadState(seq int64) (*ReleaseState, error) {
 }
 
 // WriteRelease atomically writes a release's compose file, Caddyfile, and metadata to disk.
-func (d *DiskState) WriteRelease(state *ReleaseState, composeYAML string, caddyfile string) error {
+func (d *DiskState) WriteRelease(state *ReleaseState, composeYAML, caddyfile string) (writeErr error) {
 	dir := d.releaseDir(state.Seq)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("create release directory: %w", err)
+	mkdirErr := os.Mkdir(dir, 0755)
+	if mkdirErr != nil && !os.IsExist(mkdirErr) {
+		return fmt.Errorf("create release directory: %w", mkdirErr)
+	}
+	// Apply mounts only after this method succeeds. Remove only a directory
+	// created by this call, never unknown state from an earlier mountable release.
+	if mkdirErr == nil {
+		defer func() {
+			if writeErr != nil {
+				if err := os.RemoveAll(dir); err != nil {
+					writeErr = fmt.Errorf("%w; remove incomplete release: %v", writeErr, err)
+				}
+			}
+		}()
 	}
 
 	// Write compose file with 0600. Secret values are supplied through transient
 	// process env at apply time, but the compose template can still expose
 	// topology, variable names, and non-secret configuration.
 	composePath := filepath.Join(dir, "docker-compose.yml")
-	if err := writeFileAtomic(composePath, composeYAML, 0600); err != nil {
+	if err := d.writeReleaseFile(composePath, composeYAML, 0600); err != nil {
 		return fmt.Errorf("write compose file: %w", err)
 	}
 
 	caddyPath := d.CaddyfilePath(state.Seq)
-	if err := writeFileAtomic(caddyPath, caddyfile, 0644); err != nil {
+	if err := d.writeReleaseFile(caddyPath, caddyfile, 0644); err != nil {
 		return fmt.Errorf("write Caddyfile: %w", err)
 	}
 
@@ -113,7 +126,7 @@ func (d *DiskState) WriteRelease(state *ReleaseState, composeYAML string, caddyf
 	if err != nil {
 		return fmt.Errorf("marshal metadata: %w", err)
 	}
-	if err := writeFileAtomic(metadataPath, string(metaBytes), 0644); err != nil {
+	if err := d.writeReleaseFile(metadataPath, string(metaBytes), 0644); err != nil {
 		return fmt.Errorf("write metadata: %w", err)
 	}
 
@@ -199,10 +212,15 @@ func (d *DiskState) ReadComposeFile(seq int64) (string, error) {
 
 // ListReleaseSeqs returns all release sequence numbers on disk, unsorted.
 func (d *DiskState) ListReleaseSeqs() []int64 {
+	seqs, _ := d.listReleaseSeqs()
+	return seqs
+}
+
+func (d *DiskState) listReleaseSeqs() ([]int64, error) {
 	releasesDir := filepath.Join(d.baseDir, "desired", "releases")
 	entries, err := os.ReadDir(releasesDir)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("list deployment releases: %w", err)
 	}
 	var seqs []int64
 	for _, e := range entries {
@@ -215,7 +233,7 @@ func (d *DiskState) ListReleaseSeqs() []int64 {
 		}
 		seqs = append(seqs, seq)
 	}
-	return seqs
+	return seqs, nil
 }
 
 func (d *DiskState) releaseDir(seq int64) string {

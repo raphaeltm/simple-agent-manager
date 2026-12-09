@@ -13,6 +13,14 @@ import { log } from '../lib/logger';
 import * as projectDataService from './project-data';
 import { markSessionSnapshotAwakeInPlace } from './session-snapshots';
 
+export interface ContainerWakeDeferred {
+  kind: 'retry';
+  reason: 'not_ready';
+  error: string;
+  runtimeIdentity: null;
+  capabilities: null;
+}
+
 export interface ContainerWakeTarget {
   projectId: string;
   chatSessionId: string;
@@ -29,7 +37,7 @@ export async function commitContainerWake<Denial>(
   env: Env,
   target: ContainerWakeTarget,
   beforeCommit?: () => Promise<Denial | null>
-): Promise<Denial | null> {
+): Promise<Denial | ContainerWakeDeferred | null> {
   const task = await env.DATABASE.prepare(
     `SELECT id FROM tasks WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 1`
   )
@@ -38,16 +46,27 @@ export async function commitContainerWake<Denial>(
   if (!task) return null;
   const denied = beforeCommit ? await beforeCommit() : null;
   if (denied) return denied;
-  await Promise.all([
-    projectDataService.wakeSession(
-      env,
-      target.projectId,
-      target.chatSessionId,
-      target.workspaceId,
-      task.id
-    ),
-    markSessionSnapshotAwakeInPlace(env, target.chatSessionId, task.id, target.workspaceId),
-  ]);
+  const committed = await markSessionSnapshotAwakeInPlace(
+    env,
+    target.chatSessionId,
+    task.id,
+    target.workspaceId
+  );
+  if (committed === false)
+    return {
+      kind: 'retry',
+      reason: 'not_ready',
+      error: 'Target wake binding changed or its startup checkpoint is still being preserved',
+      runtimeIdentity: null,
+      capabilities: null,
+    };
+  await projectDataService.wakeSession(
+    env,
+    target.projectId,
+    target.chatSessionId,
+    target.workspaceId,
+    task.id
+  );
   return null;
 }
 

@@ -2,10 +2,16 @@
  * Providerless strict teardown: a `destroying` VM row whose provider create response was lost.
  * Split out of `strict-node-deletion.ts` (rule 18); behavior unchanged.
  */
-import { type ProviderRequestContext, type VMInstance } from '@simple-agent-manager/providers';
+import {
+  type Provider,
+  type ProviderRequestContext,
+  type VMInstance,
+} from '@simple-agent-manager/providers';
 
+import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { getCredentialEncryptionKey } from '../lib/secrets';
+import { recordNodeLifecycleDecision } from './node-lifecycle-decisions';
 import {
   buildNodeProviderLabels,
   nodeProviderLabelsMatch,
@@ -18,6 +24,7 @@ import { diagnoseExactCredentialUnresolved } from './provider-credential-exact-d
 import { createProviderForUser } from './provider-credentials';
 import {
   describeMissingExactBinding,
+  exactNodeIncarnationPredicate,
   getStrictNodeCredentialContext,
   hasManagedVmPlacementProof,
   type NodeDb,
@@ -94,26 +101,104 @@ async function requirePinnedProviderlessCredential(
   );
 }
 
+async function discoverProviderlessVm(
+  provider: Provider,
+  node: NodeRow,
+  labels: Record<string, string>,
+  requestContext?: ProviderRequestContext
+): Promise<VMInstance | undefined> {
+  const exactName = `node-${node.id.toLowerCase()}`;
+  if (node.cloudProvider === 'gcp' && !provider.getVMByNameInLocation) {
+    throw new NodeTeardownBlockedError(
+      'teardown_allocation_unresolved',
+      `node=${node.id}: provider cannot prove exact name absence`
+    );
+  }
+  const lookupByName = provider.getVMByNameInLocation?.bind(provider);
+  const named =
+    node.cloudProvider === 'gcp' && lookupByName
+      ? await lookupByName(exactName, node.vmLocation, requestContext)
+      : undefined;
+  const servers =
+    named === undefined
+      ? await provider.listVMs(labels, requestContext)
+      : [named].filter((vm): vm is VMInstance => vm !== null);
+
+  if (servers.some((server) => !nodeProviderLabelsMatch(server.labels, labels))) {
+    throw new Error(
+      `Cannot reconcile providerless VM ${node.id}: provider inventory returned foreign or ambiguous ownership`
+    );
+  }
+  if (servers.length > 1) {
+    throw new Error(
+      `Cannot reconcile providerless VM ${node.id}: provider inventory returned duplicate exact ownership`
+    );
+  }
+
+  return servers[0];
+}
+
+function assertCreateSettledBeforeAbsence(node: NodeRow, env: Env): void {
+  const started = node.providerCreateStartedAt ?? null;
+  const settled = node.providerCreateSettledAt ?? null;
+  if (
+    (started !== null || settled !== null) &&
+    (!settled ||
+      !Number.isFinite(Date.parse(started ?? '')) ||
+      !Number.isFinite(Date.parse(settled)) ||
+      Date.parse(settled) < Date.parse(started ?? '') ||
+      Date.now() - Math.max(Date.parse(started ?? ''), Date.parse(settled)) <
+        getProvisioningTimeoutMs(env))
+  ) {
+    throw new NodeTeardownBlockedError(
+      'teardown_allocation_unresolved',
+      `node=${node.id}: provider create is unsettled or still within its recovery window`
+    );
+  }
+}
+
+function assertProviderlessInventoryIdentity(
+  discovered: VMInstance,
+  node: NodeRow,
+  exactName: string
+): void {
+  const createdAt = Date.parse(discovered.createdAt);
+  const nodeCreatedAt = Date.parse(node.createdAt);
+  if (
+    !Number.isFinite(createdAt) ||
+    !Number.isFinite(nodeCreatedAt) ||
+    createdAt < Math.floor(nodeCreatedAt / 1000) * 1000 ||
+    createdAt > Date.now() ||
+    !discovered.id ||
+    (node.cloudProvider === 'gcp' && discovered.name !== exactName) ||
+    discovered.location !== node.vmLocation ||
+    discovered.serverType !== node.providerInstanceType
+  ) {
+    throw new Error(
+      `Cannot reconcile providerless VM ${node.id}: provider inventory identity is inconsistent`
+    );
+  }
+}
+
 /**
- * Resolve a stale providerless destroy claim against the exact provider inventory.
+ * Resolve a stale providerless destroy claim against the exact provider identity.
  *
  * This path is deliberately narrower than ordinary strict deletion: the row must
  * already be destroying, carry a complete server-authored placement snapshot, and
  * resolve the exact credential generation used for allocation. Provider filtering is
  * never trusted by itself; every returned server must repeat the node, incarnation,
  * environment, installation, role, and managed labels locally. A discovered server is
- * re-read immediately before deletion. Only Hetzner's fail-closed, fully paginated
- * inventory is accepted here. Empty inventory cannot prove allocation finality;
- * retain the unresolved record so a late resource remains discoverable.
+ * re-read before adoption, then persisted for normal guarded teardown (including deletion
+ * receipts). GCP's unique name in the recorded zone proves absence after the provisioning
+ * window; an empty Hetzner label inventory still cannot establish allocation finality.
  */
 export async function reconcileStrictProviderlessVm(
   db: NodeDb,
   node: NodeRow,
   userId: string,
   env: Env,
-  requestContext?: ProviderRequestContext,
-  beforeDestroy?: () => Promise<void>
-): Promise<'deleted'> {
+  requestContext?: ProviderRequestContext
+): Promise<NodeRow | null> {
   // A node whose capacity source was released is not admitted here: the release means its
   // pinned credential was deleted, and this path resolves only that exact credential
   // (`requirePinnedProviderlessCredential`). Such a node stays `destroying` and surfaces through
@@ -138,7 +223,7 @@ export async function reconcileStrictProviderlessVm(
   // No later attempt can change that, so this is a named refusal for an operator to resolve
   // (attest, or remove the VM by hand), recorded once and retried on the full failure backoff,
   // not a transient error retried within minutes (idea 01M7GVRC956Q8JMGCRP1PQ4R5B).
-  if (node.cloudProvider !== 'hetzner') {
+  if (node.cloudProvider !== 'hetzner' && node.cloudProvider !== 'gcp') {
     throw new NodeTeardownBlockedError(
       'teardown_allocation_unresolved',
       `node=${node.id} provider=${node.cloudProvider ?? 'unknown'}: provider inventory ` +
@@ -166,46 +251,34 @@ export async function reconcileStrictProviderlessVm(
       `Cannot reconcile providerless VM ${node.id}: persisted provider binding did not resolve exactly`
     );
   }
-  const servers = requestContext
-    ? await providerResult.provider.listVMs(labels, requestContext)
-    : await providerResult.provider.listVMs(labels);
-
-  if (servers.some((server) => !nodeProviderLabelsMatch(server.labels, labels))) {
-    throw new Error(
-      `Cannot reconcile providerless VM ${node.id}: provider inventory returned foreign or ambiguous ownership`
-    );
-  }
-  if (servers.length > 1) {
-    throw new Error(
-      `Cannot reconcile providerless VM ${node.id}: provider inventory returned duplicate exact ownership`
-    );
-  }
-
-  const discovered = servers[0];
+  const provider = providerResult.provider;
+  const exactName = `node-${node.id.toLowerCase()}`;
+  const discovered = await discoverProviderlessVm(provider, node, labels, requestContext);
   if (!discovered) {
+    if (node.cloudProvider === 'gcp') {
+      assertCreateSettledBeforeAbsence(node, env);
+      await requireSameNodeIncarnation(db, node, 'exact name absence');
+      await recordNodeLifecycleDecision(env.DATABASE, {
+        nodeId: node.id,
+        source: 'cleanup_sweep',
+        decision: 'provider_instance_absent_observed',
+        reason: 'exact_name_not_found',
+        detail: { provider: node.cloudProvider, location: node.vmLocation, name: exactName },
+      });
+      return null;
+    }
     throw new NodeTeardownBlockedError(
       'teardown_allocation_unresolved',
       `node=${node.id}: allocation remains unresolved despite empty inventory`
     );
   }
-  const createdAt = Date.parse(discovered.createdAt);
-  const nodeCreatedAt = Date.parse(node.createdAt);
-  if (
-    !Number.isFinite(createdAt) ||
-    !Number.isFinite(nodeCreatedAt) ||
-    createdAt < Math.floor(nodeCreatedAt / 1000) * 1000 ||
-    createdAt > Date.now() ||
-    discovered.location !== node.vmLocation ||
-    discovered.serverType !== node.providerInstanceType
-  ) {
-    throw new Error(
-      `Cannot reconcile providerless VM ${node.id}: provider inventory identity is inconsistent`
-    );
-  }
+  assertProviderlessInventoryIdentity(discovered, node, exactName);
 
-  const current = requestContext
-    ? await providerResult.provider.getVM(discovered.id, requestContext)
-    : await providerResult.provider.getVM(discovered.id);
+  const lookupByName = provider.getVMByNameInLocation?.bind(provider);
+  const current =
+    node.cloudProvider === 'gcp' && lookupByName
+      ? await lookupByName(exactName, node.vmLocation, requestContext)
+      : await provider.getVM(discovered.id, requestContext);
   if (
     !current ||
     !sameProviderInventoryIdentity(current, discovered) ||
@@ -215,9 +288,33 @@ export async function reconcileStrictProviderlessVm(
       `Cannot reconcile providerless VM ${node.id}: exact ownership changed before deletion`
     );
   }
-  await requireSameNodeIncarnation(db, node, 'providerless inventory delete');
-  await beforeDestroy?.();
-  if (requestContext) await providerResult.provider.deleteVM(current.id, requestContext);
-  else await providerResult.provider.deleteVM(current.id);
-  return 'deleted';
+  const recorded = await db
+    .update(schema.nodes)
+    .set({ providerInstanceId: current.id })
+    .where(exactNodeIncarnationPredicate(node))
+    .run();
+  if (recorded.meta.changes !== 1) {
+    throw new Error(`Providerless identity recovery lost its incarnation fence: node=${node.id}`);
+  }
+  const recovered = await requireSameNodeIncarnation(
+    db,
+    { ...node, providerInstanceId: current.id },
+    'providerless identity recovery'
+  );
+  await recordNodeLifecycleDecision(env.DATABASE, {
+    nodeId: node.id,
+    source: 'cleanup_sweep',
+    decision: 'provider_instance_present',
+    reason:
+      current.status === 'running'
+        ? 'destroying_vm_found_running'
+        : 'providerless_identity_recovered',
+    detail: {
+      provider: node.cloudProvider,
+      providerInstanceId: current.id,
+      location: current.location,
+      providerStatus: current.status,
+    },
+  });
+  return recovered;
 }
