@@ -7,8 +7,12 @@ BINARY_NAME := vm-agent
 GO := go
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
-GO_VERSION ?= $(shell $(GO) version 2>/dev/null | awk '{print $$3}' || echo "unknown")
-LDFLAGS_VERSION := -X github.com/workspace/vm-agent/internal/sysinfo.Version=$(VERSION) -X github.com/workspace/vm-agent/internal/sysinfo.BuildDate=$(BUILD_DATE) -X github.com/workspace/vm-agent/internal/sysinfo.GoVersionBuild=$(GO_VERSION)
+# The toolchain that actually compiles the binary, never an inherited variable: this
+# used to be `GO_VERSION ?=`, and every GitHub workflow exports GO_VERSION='1.26.11'
+# for actions/setup-go, so Actions binaries embedded "1.26.11" while the installer
+# embedded "go1.26.11" for the same release and the bytes differed.
+GO_BUILD_VERSION := $(shell $(GO) env GOVERSION 2>/dev/null)
+LDFLAGS_VERSION := -X github.com/workspace/vm-agent/internal/sysinfo.Version=$(VERSION) -X github.com/workspace/vm-agent/internal/sysinfo.BuildDate=$(BUILD_DATE) -X github.com/workspace/vm-agent/internal/sysinfo.GoVersionBuild=$(or $(GO_BUILD_VERSION),unknown)
 # -trimpath is load-bearing, not hygiene. The deploy publishes binaries under an
 # immutable release key and refuses to overwrite it when the bytes differ
 # (scripts/deploy/publish-vm-agent-artifacts.sh). Since the release key now tracks
@@ -39,9 +43,15 @@ LDFLAGS_VERSION := -X github.com/workspace/vm-agent/internal/sysinfo.Version=$(V
 # pure-Go paths read /etc/resolv.conf, /etc/hosts, /etc/passwd and /etc/group.
 # It is set per build recipe, not exported, because `go test -race` needs cgo,
 # and on the recipe line so a caller's CGO_ENABLED=1 cannot override it.
+# GOAMD64/GOARM64 are pinned to Go's defaults for the same reason: an inherited
+# value would change the instruction set, and the bytes, for one release key.
 # scripts/ci/verify-vm-agent-reproducible-build.sh proves static, host-independent bytes.
-GO_BUILD_ENV := CGO_ENABLED=0
+GO_BUILD_ENV := CGO_ENABLED=0 GOAMD64=v1 GOARM64=v8.0
 GOFLAGS := -trimpath -buildvcs=false -ldflags="-s -w $(LDFLAGS_VERSION)"
+# GOFLAGS is a make variable here, not go's environment variable. Make re-exports a
+# variable that also exists in the environment, so an inherited GOFLAGS would hand
+# go this value (and break the build) or, if unset here, inject the caller's flags.
+unexport GOFLAGS
 CONTAINER_ARTIFACT_DIR ?= ../../apps/api/container-artifacts
 
 # Platforms

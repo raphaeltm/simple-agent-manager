@@ -10,12 +10,15 @@
 # This builds the agent through the real Makefile targets in three environments that
 # differ the way build hosts do, each from a different checkout path with its own empty
 # build cache:
-#   deploy:    build-linux-amd64 build-linux-arm64 prepare-builder, ambient environment (Actions deploy path)
-#   installer: build-all with CGO_ENABLED=1 exported (installer path, caller asks for cgo)
+#   deploy:    build-linux-amd64 build-linux-arm64 prepare-builder with GO_VERSION=<x.y.z>
+#              exported, as every GitHub workflow does for actions/setup-go (Actions deploy path)
+#   installer: build-all with no GO_VERSION, CGO_ENABLED=1 and a foreign GOFLAGS exported
+#              (installer path; a caller asking for cgo or passing its own go flags)
 #   no-cc:     build-linux-amd64 build-linux-arm64 prepare-builder with no usable C compiler
+#              and GOAMD64=v3 exported
 # and requires identical sha256 per architecture, no ELF interpreter (static), and a
-# CGO_ENABLED=0 build setting. Before the fix the deploy binary was dynamic and the no-cc
-# build failed outright.
+# CGO_ENABLED=0 build setting. Before the fix the deploy binary was dynamic, embedded
+# "1.26.11" where the installer embedded "go1.26.11", and the no-cc build failed outright.
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
@@ -47,17 +50,18 @@ done
 run_build() {
   local env_name=$1; shift
   echo "== $env_name: $*"
-  # GOFLAGS is unset because the Makefile defines a make variable of that name; one
-  # inherited from the environment would be re-exported to go and break the build.
-  env -u GOFLAGS GOCACHE="$work/gocache-$env_name" "$@"
+  # Start from a neutral environment for the variables each case sets on purpose.
+  env -u GO_VERSION -u GOFLAGS -u GOAMD64 -u GOARM64 -u CGO_ENABLED -u CC -u CXX \
+    GOCACHE="$work/gocache-$env_name" "$@"
 }
 
-(cd "${src[deploy]}" && run_build deploy \
+go_version_number=$(go env GOVERSION | sed 's/^go//')
+(cd "${src[deploy]}" && run_build deploy GO_VERSION="$go_version_number" \
   make build-linux-amd64 build-linux-arm64 prepare-builder CONTAINER_ARTIFACT_DIR=bin \
   VERSION="$version" BUILD_DATE="$build_date")
-(cd "${src[installer]}" && run_build installer CGO_ENABLED=1 \
+(cd "${src[installer]}" && run_build installer CGO_ENABLED=1 GOFLAGS=-tags=sam_ambient_probe \
   make build-all VERSION="$version" BUILD_DATE="$build_date")
-(cd "${src[no-cc]}" && run_build no-cc CC=/nonexistent/sam-no-c-compiler CXX=/nonexistent/sam-no-cxx-compiler \
+(cd "${src[no-cc]}" && run_build no-cc CC=/nonexistent/sam-no-c-compiler CXX=/nonexistent/sam-no-cxx-compiler GOAMD64=v3 \
   make build-linux-amd64 build-linux-arm64 prepare-builder CONTAINER_ARTIFACT_DIR=bin \
   VERSION="$version" BUILD_DATE="$build_date")
 
