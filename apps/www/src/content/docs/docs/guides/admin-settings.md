@@ -1118,6 +1118,8 @@ again once one has expired.
 | `operations.snapshotTraceRetentionDays`         | 30        | 1–365           | Days step traces are kept                                                  |
 | `operations.actionApprovalTtlMs`                | 3,600,000 | 1 minute–7 days | How long a request waits for a decision, and an approval then stays usable |
 | `operations.actionApprovalRetentionDays`        | 90        | 1–365           | Days decided, expired and executed approval records are kept               |
+| `operations.debugAgentTraceRetentionDays`       | 180       | 1–365           | Days full debugging-agent run traces are kept                              |
+| `operations.debugAgentTraceWriteTimeoutMs`      | 5,000     | 500–30,000      | Longest saving a debugging-agent trace may add to a diagnosis              |
 
 ## If the database can't be read
 
