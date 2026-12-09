@@ -533,7 +533,48 @@ describe('Cloudflare response boundary', () => {
           { id: 'app', name: 'name', version: 7 },
         ],
       }).applications(['name'])
-    ).rejects.toThrow('Unreadable');
+    ).rejects.toThrow('Unreadable container API identifier/status');
+  });
+  it('refuses to be asked about no application at all', async () => {
+    await expect(api({ success: true, result: [foreignBuilder] }).applications([])).rejects.toThrow(
+      'No container application named'
+    );
+  });
+  it('rejects two records with a requested name', async () => {
+    await expect(
+      api({
+        success: true,
+        result: [
+          { id: 'one', name: 'name', version: 7 },
+          { id: 'two', name: 'name', version: 8 },
+        ],
+      }).applications(['name'])
+    ).rejects.toThrow('Duplicate container application name');
+  });
+  it('waits for its own rollout beside a foreign application with no version', async () => {
+    const h = harness();
+    const fetcher = vi.fn(async (url: string | URL | Request) =>
+      String(url).endsWith('/rollouts')
+        ? new Response(
+            JSON.stringify({ success: true, result: [rollout(), rollout('completed', 'old', 4)] })
+          )
+        : new Response(
+            JSON.stringify({
+              success: true,
+              result: [foreignBuilder, { id: 'app', name: before[0].name, version: 5 }],
+            })
+          )
+    );
+    const real = createRolloutApi(
+      'account',
+      'secret-token',
+      new AbortController().signal,
+      fetcher as typeof fetch
+    );
+    await expect(waitForContainerRollouts(real, before, h.options)).resolves.toBeUndefined();
+    expect(h.options.log).toHaveBeenLastCalledWith(
+      expect.stringContaining('rollout=new status=completed version=5 target=5')
+    );
   });
   it('takes a snapshot of its own applications beside a foreign one with no version', async () => {
     const fetcher = vi.fn(async (url: string | URL | Request) =>

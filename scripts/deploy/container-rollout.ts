@@ -138,13 +138,18 @@ export function createRolloutApi(
   }
   return {
     async applications(names) {
+      // Asking about nothing would return nothing and read as "not created yet".
+      if (!names.length) throw new Error('No container application named');
       const wanted = new Set(names);
       // Every record must be readable enough to tell whose it is. Beyond that, a record this
       // deployment did not ask about is not its to judge; a named one still fails closed.
-      return (await request(''))
+      const found = (await request(''))
         .map((value) => record(value))
         .filter((a) => wanted.has(text(a.name)))
         .map((a) => ({ id: text(a.id), name: text(a.name), version: version(a.version) }));
+      if (new Set(found.map((a) => a.name)).size !== found.length)
+        throw new Error('Duplicate container application name');
+      return found;
     },
     async rollouts(id) {
       return (await request(`/${encodeURIComponent(id)}/rollouts`)).map((value) => {
