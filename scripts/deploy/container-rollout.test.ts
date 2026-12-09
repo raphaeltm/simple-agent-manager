@@ -499,11 +499,66 @@ describe('Cloudflare response boundary', () => {
         result: [
           { id: 'app', name: 'name', version: 1, configuration: { env: { SECRET: 'do-not-log' } } },
         ],
-      }).applications()
+      }).applications(['name'])
     ).toEqual([{ id: 'app', name: 'name', version: 1 }]);
   });
+  // 2026-12-09: an installer service's builder application has "version": null. Validating every
+  // record in the account failed every GitHub Actions deploy to it with "Unreadable container
+  // API version", although none of them deploys that application.
+  const foreignBuilder = {
+    id: 'builder',
+    name: 'sam-maintenance-0123456789abcdef-builder',
+    version: null,
+    scheduling_policy: 'durable_object',
+  };
+  it('ignores an application it was not asked about, even one with no version', async () => {
+    expect(
+      await api({
+        success: true,
+        result: [foreignBuilder, { id: 'app', name: 'name', version: 7 }],
+      }).applications(['name'])
+    ).toEqual([{ id: 'app', name: 'name', version: 7 }]);
+  });
+  it('still rejects a named application with no version', async () => {
+    await expect(
+      api({ success: true, result: [foreignBuilder] }).applications([foreignBuilder.name])
+    ).rejects.toThrow('Unreadable container API version');
+  });
+  it('rejects a record whose name cannot be read, whoever owns it', async () => {
+    await expect(
+      api({
+        success: true,
+        result: [
+          { id: 'x', version: 1 },
+          { id: 'app', name: 'name', version: 7 },
+        ],
+      }).applications(['name'])
+    ).rejects.toThrow('Unreadable');
+  });
+  it('takes a snapshot of its own applications beside a foreign one with no version', async () => {
+    const fetcher = vi.fn(async (url: string | URL | Request) =>
+      String(url).endsWith('/rollouts')
+        ? new Response(JSON.stringify({ success: true, result: [] }))
+        : new Response(
+            JSON.stringify({
+              success: true,
+              result: [foreignBuilder, { id: 'app', name: 'name', version: 7 }],
+            })
+          )
+    );
+    const real = createRolloutApi(
+      'account',
+      'secret-token',
+      new AbortController().signal,
+      fetcher as typeof fetch
+    );
+    expect(await snapshotApplications(real, ['name', 'not-created-yet'])).toEqual([
+      { name: 'name', applicationId: 'app', version: 7, rollouts: [] },
+      { name: 'not-created-yet', applicationId: null, version: null, rollouts: [] },
+    ]);
+  });
   it.each([403, 500])('fails HTTP%s without response body', async (status) => {
-    await expect(api({ secret: 'do-not-log' }, status).applications()).rejects.toThrow(
+    await expect(api({ secret: 'do-not-log' }, status).applications(['name'])).rejects.toThrow(
       `HTTP ${status}`
     );
   });
@@ -512,11 +567,11 @@ describe('Cloudflare response boundary', () => {
     { success: true, result: {} },
     { success: true, result: [{ id: 'id', name: 'name' }] },
   ])('rejects malformed/API-failure response', async (body) => {
-    await expect(api(body).applications()).rejects.toThrow('Unreadable');
+    await expect(api(body).applications(['name'])).rejects.toThrow('Unreadable');
   });
   it('rejects incomplete result pages', async () => {
     await expect(
-      api({ success: true, result: [], result_info: { total_count: 2 } }).applications()
+      api({ success: true, result: [], result_info: { total_count: 2 } }).applications(['name'])
     ).rejects.toThrow('Incomplete');
   });
   it('rejects unreadable rollout steps', async () => {

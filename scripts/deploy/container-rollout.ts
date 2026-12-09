@@ -20,7 +20,12 @@ export interface Snapshot {
   rollouts: { id: string; target_version: number }[];
 }
 export interface RolloutApi {
-  applications(): Promise<Application[]>;
+  /**
+   * The account's container applications with one of these names. The account can hold
+   * applications this deployment does not own (another installation's, or an installer service's
+   * builder, whose record has no version), so only the named ones are validated and returned.
+   */
+  applications(names: readonly string[]): Promise<Application[]>;
   rollouts(id: string): Promise<Rollout[]>;
 }
 function record(value: unknown): Record<string, unknown> {
@@ -132,11 +137,14 @@ export function createRolloutApi(
     return payload.result;
   }
   return {
-    async applications() {
-      return (await request('')).map((value) => {
-        const a = record(value);
-        return { id: text(a.id), name: text(a.name), version: version(a.version) };
-      });
+    async applications(names) {
+      const wanted = new Set(names);
+      // Every record must be readable enough to tell whose it is. Beyond that, a record this
+      // deployment did not ask about is not its to judge; a named one still fails closed.
+      return (await request(''))
+        .map((value) => record(value))
+        .filter((a) => wanted.has(text(a.name)))
+        .map((a) => ({ id: text(a.id), name: text(a.name), version: version(a.version) }));
     },
     async rollouts(id) {
       return (await request(`/${encodeURIComponent(id)}/rollouts`)).map((value) => {
@@ -162,7 +170,7 @@ function latest(rollouts: Rollout[]): Rollout | undefined {
   return [...rollouts].sort((a, b) => b.target_version - a.target_version)[0];
 }
 export async function snapshotApplications(api: RolloutApi, names: string[]): Promise<Snapshot[]> {
-  const applications = await api.applications();
+  const applications = await api.applications(names);
   return Promise.all(
     names.map(async (name) => {
       const app = applications.find((a) => a.name === name);
@@ -305,7 +313,7 @@ export async function waitForContainerRollouts(
       );
     let applications: Application[];
     try {
-      applications = await api.applications();
+      applications = await api.applications(before.map((prior) => prior.name));
     } catch (error) {
       if (retryRead(error, lastStatus())) return nextPoll();
       throw new Error(`Container rollout gate failed (${lastStatus()}): ${errorMessage(error)}`);
