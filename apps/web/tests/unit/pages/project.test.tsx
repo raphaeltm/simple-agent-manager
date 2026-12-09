@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   removeTaskDependency: vi.fn(),
   delegateTask: vi.fn(),
   deleteProject: vi.fn(),
+  listProjects: vi.fn(),
   listActivityEvents: vi.fn(),
   listChatSessions: vi.fn(),
   getProviderCatalog: vi.fn(),
@@ -59,6 +60,7 @@ vi.mock('../../../src/lib/api', async (importOriginal) => ({
   removeTaskDependency: mocks.removeTaskDependency,
   delegateTask: mocks.delegateTask,
   deleteProject: mocks.deleteProject,
+  listProjects: mocks.listProjects,
   listActivityEvents: mocks.listActivityEvents,
   listChatSessions: mocks.listChatSessions,
   getProviderCatalog: mocks.getProviderCatalog,
@@ -84,6 +86,8 @@ vi.mock('../../../src/components/AppShell', () => ({
   useAppShell: () => ({ setProjectName: mockSetProjectName }),
 }));
 
+import { useProjectList } from '../../../src/hooks/useProjectData';
+import { PROJECT_LIST_LIMIT } from '../../../src/lib/project-query-config';
 import { Project } from '../../../src/pages/Project';
 import { ProjectActivity } from '../../../src/pages/ProjectActivity';
 import {
@@ -99,11 +103,33 @@ import {
 } from '../../../src/pages/ProjectSettings';
 import { ProjectTasks } from '../../../src/pages/ProjectTasks';
 
-function renderProjectPage(path = '/projects/proj-1/tasks') {
+/**
+ * Stand-in for the app-shell sidebar: the same hook, query key and limit that
+ * `AppShell` passes to `SidebarProjectList`, with polling off so only the delete
+ * flow can change what it shows.
+ */
+function SidebarProjects() {
+  const { projects } = useProjectList({
+    queryScope: 'user-1',
+    limit: PROJECT_LIST_LIMIT,
+    pollInterval: 0,
+  });
+  return (
+    <ul aria-label="Sidebar projects">
+      {projects.map((project) => (
+        <li key={project.id}>{project.name}</li>
+      ))}
+    </ul>
+  );
+}
+
+function renderProjectPage(path = '/projects/proj-1/tasks', withSidebar = false) {
   return renderWithQuery(
     <ToastProvider>
       <MemoryRouter initialEntries={[path]}>
+        {withSidebar && <SidebarProjects />}
         <Routes>
+          <Route path="/" element={<div>Dashboard</div>} />
           <Route path="/projects/:id" element={<Project />}>
             <Route index element={<Navigate to="tasks" replace />} />
             <Route path="tasks" element={<ProjectTasks />} />
@@ -350,6 +376,54 @@ describe('Project page', () => {
         isSecret: true,
       });
     });
+  });
+
+  it('removes a project deleted from settings from the cached sidebar list at once', async () => {
+    const summary = (id: string, name: string) => ({
+      id,
+      name,
+      repository: `acme/${id}`,
+      defaultBranch: 'main',
+      status: 'active',
+      createdAt: '2026-02-18T00:00:00.000Z',
+      updatedAt: '2026-02-18T00:00:00.000Z',
+    });
+    mocks.listProjects.mockResolvedValueOnce({
+      projects: [summary('proj-1', 'Project One'), summary('proj-2', 'Project Two')],
+      nextCursor: null,
+    });
+    // The server refetch after the delete stays in flight, so the sidebar can only
+    // change if the delete itself updated the cached list.
+    let resolveRefetch: (value: unknown) => void = () => {};
+    mocks.listProjects.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveRefetch = resolve;
+      })
+    );
+
+    renderProjectPage('/projects/proj-1/settings/general', true);
+    const sidebar = await screen.findByRole('list', { name: 'Sidebar projects' });
+    await waitFor(() => expect(sidebar).toHaveTextContent('Project One'));
+    expect(sidebar).toHaveTextContent('Project Two');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Project' }));
+    fireEvent.change(screen.getByLabelText('Confirm project name'), {
+      target: { value: 'Project One' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Permanently Delete' }));
+
+    // Navigation does not wait for the list refetch, which is still pending here.
+    expect(await screen.findByText('Dashboard')).toBeInTheDocument();
+    expect(mocks.deleteProject).toHaveBeenCalledWith('proj-1');
+    await waitFor(() => expect(sidebar).not.toHaveTextContent('Project One'));
+    // Liveness: the other project is still listed, so the list was filtered, not emptied.
+    expect(sidebar).toHaveTextContent('Project Two');
+    // And the shared list is refetched from the server rather than trusted forever.
+    expect(mocks.listProjects).toHaveBeenCalledTimes(2);
+
+    resolveRefetch({ projects: [summary('proj-2', 'Project Two')], nextCursor: null });
+    await waitFor(() => expect(sidebar).toHaveTextContent('Project Two'));
+    expect(sidebar).not.toHaveTextContent('Project One');
   });
 
   it('does not render a desktop header bar (project name is in the sidebar)', async () => {
