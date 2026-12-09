@@ -5,16 +5,14 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
-import { readD1Migrations } from '@cloudflare/vitest-pool-workers';
+import { readD1Migrations } from '@cloudflare/vitest-plugin';
+import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 
 // Resolve the versions already pinned by the toolchain; no generated bundle is committed.
 const require = createRequire(import.meta.url);
 const wranglerPackage = require.resolve('wrangler/package.json');
 const wranglerBin = resolve(dirname(wranglerPackage), require(wranglerPackage).bin.wrangler);
 const execute = promisify(execFile);
-const { Miniflare } = createRequire(import.meta.resolve('@cloudflare/vitest-pool-workers'))(
-  'miniflare'
-);
 
 export type SamRuntimeStub = DurableObjectStub & {
   testSql(query: string, values?: SqlStorageValue[]): Promise<Record<string, SqlStorageValue>[]>;
@@ -51,30 +49,32 @@ export async function startSamRuntime(outbound: (request: Request) => Promise<Re
     }
   );
   const files = await readdir(bundleDirectory);
-  const runtime = new Miniflare({
-    modulesRoot: bundleDirectory,
-    modules: [
-      { type: 'ESModule', path: resolve(bundleDirectory, 'sam-native-entry.js') },
-      ...files
-        .filter((name) => name.endsWith('.wasm'))
-        .map((name) => ({
-          type: 'CompiledWasm',
-          path: resolve(bundleDirectory, name),
-        })),
-    ],
-    compatibilityDate: '2026-01-01',
-    compatibilityFlags: ['nodejs_compat'],
-    durableObjects: { SAM_SESSION: { className: 'SamSessionRuntime', useSQLite: true } },
-    d1Databases: ['DATABASE'],
-    kvNamespaces: ['KV'],
-    bindings: {
-      BASE_DOMAIN: 'test.example.com',
-      CF_API_TOKEN: 'test-only-fake-token',
-      CF_ACCOUNT_ID: 'sam-test-account',
-      AI_GATEWAY_ID: 'sam-test-gateway',
-    },
-    outboundService: outbound,
-  });
+  const runtime = new Miniflare(
+    convertV4MiniflareOptions({
+      modulesRoot: bundleDirectory,
+      modules: [
+        { type: 'ESModule', path: resolve(bundleDirectory, 'sam-native-entry.js') },
+        ...files
+          .filter((name) => name.endsWith('.wasm'))
+          .map((name) => ({
+            type: 'CompiledWasm',
+            path: resolve(bundleDirectory, name),
+          })),
+      ],
+      compatibilityDate: '2026-01-01',
+      compatibilityFlags: ['nodejs_compat'],
+      durableObjects: { SAM_SESSION: { className: 'SamSessionRuntime', useSQLite: true } },
+      d1Databases: ['DATABASE'],
+      kvNamespaces: ['KV'],
+      bindings: {
+        BASE_DOMAIN: 'test.example.com',
+        CF_API_TOKEN: 'test-only-fake-token',
+        CF_ACCOUNT_ID: 'sam-test-account',
+        AI_GATEWAY_ID: 'sam-test-gateway',
+      },
+      outboundService: outbound,
+    })
+  );
   try {
     await runtime.ready;
     const database = (await runtime.getD1Database('DATABASE')) as D1Database;

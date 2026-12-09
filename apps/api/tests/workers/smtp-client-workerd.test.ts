@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
+import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import {
@@ -30,9 +31,6 @@ const require = createRequire(import.meta.url);
 const wranglerPackage = require.resolve('wrangler/package.json');
 const wranglerBin = resolve(dirname(wranglerPackage), require(wranglerPackage).bin.wrangler);
 const execute = promisify(execFile);
-const { Miniflare } = createRequire(import.meta.resolve('@cloudflare/vitest-pool-workers'))(
-  'miniflare'
-);
 
 interface Outcome {
   ok: boolean;
@@ -69,12 +67,14 @@ beforeAll(async () => {
   );
   const files = await readdir(bundle);
   const entry = files.find((name) => name.endsWith('.js'));
-  runtime = new Miniflare({
-    modulesRoot: bundle,
-    modules: [{ type: 'ESModule', path: resolve(bundle, entry ?? 'smtp-native-entry.js') }],
-    compatibilityDate: '2026-01-01',
-    compatibilityFlags: ['nodejs_compat'],
-  });
+  runtime = new Miniflare(
+    convertV4MiniflareOptions({
+      modulesRoot: bundle,
+      modules: [{ type: 'ESModule', path: resolve(bundle, entry ?? 'smtp-native-entry.js') }],
+      compatibilityDate: '2026-01-01',
+      compatibilityFlags: ['nodejs_compat'],
+    })
+  );
 }, 120_000);
 
 afterAll(async () => {

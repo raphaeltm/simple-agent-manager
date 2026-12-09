@@ -180,6 +180,14 @@ describe('message ingest row cost in real workerd', () => {
               ).totals.get('persistMessageBatch')!;
               return { ...totals };
             });
+          // Make a skipped refresh observable for each real ingest trigger.
+          await runInDurableObject(stub, (_instance, state) => {
+            state.storage.sql.exec(
+              'UPDATE session_state SET work_at = ? WHERE session_id = ?',
+              now - 1_000,
+              'cost-acp'
+            );
+          });
           const before = await meterTotals();
           await stub.persistMessageBatch(session, [...batch], source);
           const after = await meterTotals();
@@ -194,6 +202,14 @@ describe('message ingest row cost in real workerd', () => {
           expect(after.rowsRead - before.rowsRead).toBe(read);
           expect(after.rowsWritten - before.rowsWritten).toBe(written);
           if (count === 10000) reports.push({ enabled, label, read, written, statements });
+          const workingStates = await runInDurableObject(stub, (_instance, state) =>
+            state.storage.sql
+              .exec('SELECT activity, work_at FROM session_state WHERE session_id = ?', 'cost-acp')
+              .toArray()
+          );
+          expect(workingStates).toHaveLength(1);
+          expect(workingStates[0].activity).toBe('prompting');
+          expect(workingStates[0].work_at).toBeGreaterThanOrEqual(now);
           pending.length = 0;
         }
         await runInDurableObject(stub, async (_instance, state) => {

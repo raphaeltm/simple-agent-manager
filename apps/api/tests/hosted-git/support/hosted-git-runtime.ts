@@ -9,6 +9,8 @@ import { mkdirSync } from 'node:fs';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve as scratchResolve } from 'node:path';
+
+import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 const tmpdir = () => {
   const dir = scratchResolve(import.meta.dirname, '../../../../../.tmp');
   mkdirSync(dir, { recursive: true });
@@ -17,15 +19,12 @@ const tmpdir = () => {
 import { dirname, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
-import { readD1Migrations } from '@cloudflare/vitest-pool-workers';
+import { readD1Migrations } from '@cloudflare/vitest-plugin';
 
 const require = createRequire(import.meta.url);
 const wranglerPackage = require.resolve('wrangler/package.json');
 const wranglerBin = resolve(dirname(wranglerPackage), require(wranglerPackage).bin.wrangler);
 const execute = promisify(execFile);
-const { Miniflare } = createRequire(import.meta.resolve('@cloudflare/vitest-pool-workers'))(
-  'miniflare'
-);
 
 export const HOSTED_GIT_TEST_BASE_DOMAIN = 'sam.test.example';
 export const HOSTED_GIT_TEST_TOKEN_TTL_SECONDS = 900;
@@ -70,34 +69,36 @@ export async function startHostedGitRuntime(
   );
   const files = await readdir(bundleDirectory);
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const runtime = new Miniflare({
-    modulesRoot: bundleDirectory,
-    modules: [
-      { type: 'ESModule', path: resolve(bundleDirectory, 'hosted-git-entry.js') },
-      ...files
-        .filter((name) => name.endsWith('.wasm'))
-        .map((name) => ({ type: 'CompiledWasm', path: resolve(bundleDirectory, name) })),
-    ],
-    compatibilityDate: '2026-01-01',
-    compatibilityFlags: ['nodejs_compat'],
-    host: '127.0.0.1',
-    port: 0,
-    durableObjects: { HOSTED_GIT: { className: 'HostedGitRepoTest', useSQLite: true } },
-    d1Databases: ['DATABASE', 'OBSERVABILITY_DATABASE'],
-    kvNamespaces: ['KV'],
-    outboundService: (request: Request) => outbound(request),
-    bindings: {
-      BASE_DOMAIN: HOSTED_GIT_TEST_BASE_DOMAIN,
-      // Generated per runtime so no key material is checked in.
-      ENCRYPTION_KEY: randomBytes(32).toString('base64'),
-      ARTIFACTS_ENABLED: 'true',
-      HOSTED_GIT_BACKEND: 'durable-object',
-      // Non-default, so tests can see every credential route honor the operator's lifetime.
-      ARTIFACTS_TOKEN_TTL_SECONDS: String(HOSTED_GIT_TEST_TOKEN_TTL_SECONDS),
-      JWT_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
-      JWT_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
-    },
-  });
+  const runtime = new Miniflare(
+    convertV4MiniflareOptions({
+      modulesRoot: bundleDirectory,
+      modules: [
+        { type: 'ESModule', path: resolve(bundleDirectory, 'hosted-git-entry.js') },
+        ...files
+          .filter((name) => name.endsWith('.wasm'))
+          .map((name) => ({ type: 'CompiledWasm', path: resolve(bundleDirectory, name) })),
+      ],
+      compatibilityDate: '2026-01-01',
+      compatibilityFlags: ['nodejs_compat'],
+      host: '127.0.0.1',
+      port: 0,
+      durableObjects: { HOSTED_GIT: { className: 'HostedGitRepoTest', useSQLite: true } },
+      d1Databases: ['DATABASE', 'OBSERVABILITY_DATABASE'],
+      kvNamespaces: ['KV'],
+      outboundService: (request: Request) => outbound(request),
+      bindings: {
+        BASE_DOMAIN: HOSTED_GIT_TEST_BASE_DOMAIN,
+        // Generated per runtime so no key material is checked in.
+        ENCRYPTION_KEY: randomBytes(32).toString('base64'),
+        ARTIFACTS_ENABLED: 'true',
+        HOSTED_GIT_BACKEND: 'durable-object',
+        // Non-default, so tests can see every credential route honor the operator's lifetime.
+        ARTIFACTS_TOKEN_TTL_SECONDS: String(HOSTED_GIT_TEST_TOKEN_TTL_SECONDS),
+        JWT_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+        JWT_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+      },
+    })
+  );
   const cleanup = async () => {
     await runtime.dispose().catch(() => undefined);
     await rm(directory, { recursive: true, force: true });
