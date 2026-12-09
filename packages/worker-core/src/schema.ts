@@ -2266,7 +2266,7 @@ export const workspaces = sqliteTable(
     id: text('id').primaryKey(),
     /** Null when node is destroyed; workspace record preserved for history. set null on node delete. */
     nodeId: text('node_id').references(() => nodes.id, { onDelete: 'set null' }),
-    /** Null for legacy workspaces created before project-first architecture. set null on project delete. */
+    /** Null only after the project is deleted: DELETE /api/projects/:id detaches its workspaces to keep their history. Nothing re-adopts them. */
     projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
     userId: text('user_id')
       .notNull()
