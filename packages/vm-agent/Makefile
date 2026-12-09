@@ -27,6 +27,20 @@ LDFLAGS_VERSION := -X github.com/workspace/vm-agent/internal/sysinfo.Version=$(V
 # actively misleading under content-keyed releases, since it names whichever
 # deploy happened to compile the binary rather than the release it belongs to;
 # sysinfo.Version carries the identity we actually want.
+# CGO_ENABLED=0 (GO_BUILD_ENV) is the third reproducibility fix. With cgo on, a
+# native linux/amd64 build links dynamically against the build host's glibc via
+# its C toolchain, so the bytes follow the host: the GitHub Actions amd64 binary
+# (ubuntu-24.04, gcc present) was "dynamically linked, interpreter
+# /lib64/ld-linux-x86-64.so.2", and the installer builder, on a different base
+# image, produced different bytes for the same release 7adca9aa... and was
+# refused on 2026-12-09. Cross builds (arm64) were already cgo-off. Nothing in
+# the agent needs cgo: there is no `import "C"`, SQLite is modernc.org/sqlite,
+# and the only cgo-capable packages linked are stdlib net and os/user, whose
+# pure-Go paths read /etc/resolv.conf, /etc/hosts, /etc/passwd and /etc/group.
+# It is set per build recipe, not exported, because `go test -race` needs cgo,
+# and on the recipe line so a caller's CGO_ENABLED=1 cannot override it.
+# scripts/ci/verify-vm-agent-reproducible-build.sh proves static, host-independent bytes.
+GO_BUILD_ENV := CGO_ENABLED=0
 GOFLAGS := -trimpath -buildvcs=false -ldflags="-s -w $(LDFLAGS_VERSION)"
 CONTAINER_ARTIFACT_DIR ?= ../../apps/api/container-artifacts
 
@@ -38,7 +52,7 @@ all: build
 
 # Build Go binary
 build:
-	$(GO) build $(GOFLAGS) -o bin/$(BINARY_NAME) .
+	$(GO_BUILD_ENV) $(GO) build $(GOFLAGS) -o bin/$(BINARY_NAME) .
 
 # Build for all platforms
 build-all:
@@ -46,13 +60,13 @@ build-all:
 		GOOS=$$(echo $$platform | cut -d/ -f1); \
 		GOARCH=$$(echo $$platform | cut -d/ -f2); \
 		echo "Building: bin/$(BINARY_NAME)-$$GOOS-$$GOARCH"; \
-		GOOS=$$GOOS GOARCH=$$GOARCH $(GO) build $(GOFLAGS) -o bin/$(BINARY_NAME)-$$GOOS-$$GOARCH . || exit 1; \
+		$(GO_BUILD_ENV) GOOS=$$GOOS GOARCH=$$GOARCH $(GO) build $(GOFLAGS) -o bin/$(BINARY_NAME)-$$GOOS-$$GOARCH . || exit 1; \
 		echo "Built: bin/$(BINARY_NAME)-$$GOOS-$$GOARCH"; \
 	done
 
 # Build for Linux AMD64 (most common for VMs)
 build-linux-amd64:
-	GOOS=linux GOARCH=amd64 $(GO) build $(GOFLAGS) -o bin/$(BINARY_NAME)-linux-amd64 .
+	$(GO_BUILD_ENV) GOOS=linux GOARCH=amd64 $(GO) build $(GOFLAGS) -o bin/$(BINARY_NAME)-linux-amd64 .
 
 # Build the exact binary Wrangler bakes into the raw Cloudflare Container image.
 # VERSION/BUILD_DATE default locally and are pinned by deploy-reusable.yml.
@@ -61,7 +75,7 @@ prepare-codex-runtime:
 
 prepare-builder:
 	@mkdir -p $(CONTAINER_ARTIFACT_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build $(GOFLAGS) -o $(CONTAINER_ARTIFACT_DIR)/sam-builder-linux-amd64 ./cmd/sam-builder
+	$(GO_BUILD_ENV) GOOS=linux GOARCH=amd64 $(GO) build $(GOFLAGS) -o $(CONTAINER_ARTIFACT_DIR)/sam-builder-linux-amd64 ./cmd/sam-builder
 
 prepare-container: prepare-codex-runtime build-linux-amd64 prepare-builder
 	@mkdir -p $(CONTAINER_ARTIFACT_DIR)
@@ -80,7 +94,7 @@ prepare-container: prepare-codex-runtime build-linux-amd64 prepare-builder
 
 # Build for Linux ARM64
 build-linux-arm64:
-	GOOS=linux GOARCH=arm64 $(GO) build $(GOFLAGS) -o bin/$(BINARY_NAME)-linux-arm64 .
+	$(GO_BUILD_ENV) GOOS=linux GOARCH=arm64 $(GO) build $(GOFLAGS) -o bin/$(BINARY_NAME)-linux-arm64 .
 
 # Run tests
 test:
