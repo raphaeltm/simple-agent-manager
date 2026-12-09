@@ -18,7 +18,7 @@ import { log } from '../../lib/logger';
 import { releaseArrayBuffer } from '../../lib/release-array-buffer';
 import { deleteFiles, uploadFile } from '../file-library';
 import { getUploadMaxBytes } from '../file-library-config';
-import { acquireLibraryMemory } from '../library-memory';
+import { acquireLibraryMemory, declaredBodyBytes } from '../library-memory';
 import { openNodeDiagnosticDownload } from '../node-agent-diagnostics';
 import { type NodeAccess, runNodeDiagnostic } from '../node-diagnostics-access';
 import { configuredFeedbackProjectId } from '../platform-feedback-incident-config';
@@ -89,17 +89,10 @@ export async function captureDebugPackage(
 
   const response = outcome.value;
   const declared = Number(response.headers.get('Content-Length'));
-  // A valid declared length within the cap bounds what the read may hold (enforced below), so a
-  // small package reserves its own size; an absent, encoded or invalid one takes the whole budget.
-  const encoding = response.headers.get('Content-Encoding')?.trim().toLowerCase();
-  const reservedBytes =
-    response.headers.get('Content-Length') !== null &&
-    Number.isSafeInteger(declared) &&
-    declared >= 0 &&
-    declared <= capBytes &&
-    (!encoding || encoding === 'identity')
-      ? declared
-      : undefined;
+  // A proven length within the cap bounds what the read may hold (enforced below), so a small
+  // package reserves its own size; an absent, encoded or invalid one takes the whole budget.
+  const proven = declaredBodyBytes(response.headers);
+  const reservedBytes = proven !== undefined && proven <= capBytes ? proven : undefined;
   let release: () => void;
   try {
     release = acquireLibraryMemory(reservedBytes, { holder: 'debug package' });
@@ -119,6 +112,10 @@ export async function captureDebugPackage(
       data = await readStreamCapped(response.body, reservedBytes ?? capBytes);
     } catch (error) {
       if (error instanceof DebugPackageTooLargeError) {
+        if (reservedBytes !== undefined) {
+          // The archive is within the cap but its body overran the length it declared.
+          throw new Error(`Debug package body exceeded its declared ${reservedBytes} bytes`);
+        }
         return {
           status: 'too_large' as const,
           capBytes,

@@ -84,6 +84,20 @@ export function libraryMemoryReservation(size?: number): number {
   return Math.min(LIBRARY_MEMORY_BUDGET_BYTES, size + LIBRARY_MEMORY_TRANSFER_OVERHEAD_BYTES);
 }
 
+/**
+ * The byte length a response body will decode to, when its headers prove it: a decimal
+ * `Content-Length` on an unencoded body. An encoded body's length counts encoded bytes, not
+ * what a reader receives, so it proves nothing. Callers reserve this and must cap the read at it.
+ */
+export function declaredBodyBytes(headers: Headers): number | undefined {
+  const header = headers.get('Content-Length');
+  if (header === null || !/^\d+$/.test(header)) return undefined;
+  const encoding = headers.get('Content-Encoding')?.trim().toLowerCase();
+  if (encoding && encoding !== 'identity') return undefined;
+  const bytes = Number(header);
+  return Number.isSafeInteger(bytes) ? bytes : undefined;
+}
+
 /** Drop reservations older than their hold budget. Runs lazily on every acquire. */
 function expireStrandedReservations(now: number): void {
   for (const [id, reservation] of reservations) {

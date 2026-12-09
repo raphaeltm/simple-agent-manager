@@ -15,6 +15,7 @@ import { parsePositiveInt } from '../lib/route-helpers';
 import { signTerminalToken } from './jwt';
 import {
   acquireLibraryMemory,
+  declaredBodyBytes,
   libraryMemoryHoldBudget,
   type LibraryMemoryHolder,
 } from './library-memory';
@@ -153,7 +154,8 @@ async function openWorkspaceDownload(
     env,
     url,
     {
-      headers: { Authorization: `Bearer ${token}` },
+      // Ask for the bytes as stored, so Content-Length describes what the reader receives.
+      headers: { Authorization: `Bearer ${token}`, 'Accept-Encoding': 'identity' },
     },
     getTransferTimeout(env)
   );
@@ -167,16 +169,7 @@ async function openWorkspaceDownload(
   }
 
   // Guard against oversized responses to avoid OOM in Workers (128 MB heap)
-  const header = res.headers.get('Content-Length');
-  const declared = header !== null && /^\d+$/.test(header) ? Number(header) : undefined;
-  // An encoded body's length counts encoded bytes, not the decoded bytes `arrayBuffer()` returns.
-  const encoding = res.headers.get('Content-Encoding')?.trim().toLowerCase();
-  const declaredBytes =
-    declared !== undefined &&
-    Number.isSafeInteger(declared) &&
-    (!encoding || encoding === 'identity')
-      ? declared
-      : undefined;
+  const declaredBytes = declaredBodyBytes(res.headers);
   if (declaredBytes !== undefined && declaredBytes > maxBytes) {
     void res.body?.cancel().catch(() => {});
     throw new Error(`File too large: ${declaredBytes} bytes exceeds maximum ${maxBytes}`);
@@ -189,15 +182,32 @@ async function readWorkspaceDownload(
   res: Response,
   maxBytes: number
 ): Promise<{ data: ArrayBuffer; contentType: string }> {
-  const data = await res.arrayBuffer();
-  // Content-Length may be absent or understated; never return more than the caller allowed.
-  if (data.byteLength > maxBytes) {
-    const received = data.byteLength;
-    releaseArrayBuffer(data);
-    throw new Error(`File too large: ${received} bytes exceeds maximum ${maxBytes}`);
+  // Content-Length may be absent or understated; stop reading as soon as the body passes
+  // `maxBytes`, so memory never exceeds what the caller reserved.
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  if (res.body) {
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        chunks.length = 0;
+        await reader.cancel('workspace file exceeds its byte limit').catch(() => undefined);
+        throw new Error(`File too large: ${total} bytes exceeds maximum ${maxBytes}`);
+      }
+      chunks.push(value);
+    }
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
   }
   const contentType = res.headers.get('Content-Type') || 'application/octet-stream';
-  return { data, contentType };
+  return { data: bytes.buffer, contentType };
 }
 
 /**

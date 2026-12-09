@@ -34,26 +34,48 @@ that chat was transferring. At 21:40Z the same call succeeded with no change on 
 
 ## Plan / checklist
 
-- [ ] Reservation registry, replacing the bare counter: holder, bytes, acquiredAt and maxHoldMs per
+- [x] Reservation registry, replacing the bare counter: holder, bytes, acquiredAt and maxHoldMs per
       reservation. Expired reservations are pruned lazily at acquire time, with a structured warning log.
       Release is idempotent, and a late release after expiry is a no-op.
-- [ ] Each caller states its hold budget from its own configured timeouts (`libraryMemoryHoldBudget`).
+- [x] Each caller states its hold budget from its own configured timeouts (`libraryMemoryHoldBudget`).
       Debug-package capture uses `DEFAULT_LIBRARY_MEMORY_MAX_HOLD_MS`.
-- [ ] Refusal: a structured `library_memory.refused` log (requested, reserved, holders with bytes and age),
+- [x] Refusal: a structured `library_memory.refused` log (requested, reserved, holders with bytes and age),
       and a 429 message that says what holds the capacity.
-- [ ] MCP `upload_to_library` and `replace_library_file`: reserve the workspace file's declared
+- [x] MCP `upload_to_library` and `replace_library_file`: reserve the workspace file's declared
       Content-Length once headers arrive (`withWorkspaceFileDownload`). Enforce the actual bytes against
       that reservation. A missing Content-Length still reserves the whole budget.
-- [ ] Debug-package capture: reserve the declared Content-Length when it is valid and within the cap, and
+- [x] Debug-package capture: reserve the declared Content-Length when it is valid and within the cap, and
       read at most the declared bytes.
-- [ ] Tests through the real MCP entry point:
+- [x] Tests through the real MCP entry point:
   - a stranded small preview/download reservation does not block a small MCP upload (fails pre-fix)
   - a stranded reservation older than its hold budget no longer blocks a whole-budget caller (fails pre-fix)
   - control: genuine 50 MiB contention still refuses
   - control: an unexpired large holder still refuses
   - a late release after expiry does not double-count
   - a body larger than its declared length is refused
-- [ ] Docs: update the memory/transfer behaviour notes, if any public docs mention the 429.
+- [x] Docs: update the memory/transfer behaviour notes, if any public docs mention the 429.
+      `reference/configuration.md` (Library memory budget) and `guides/admin-settings.md`.
+
+### Review follow-ups (Phase 5)
+
+- [x] Workspace read is streamed with a cap at the reservation, so a body longer than its declared
+      length is never fully buffered (task validator and Cloudflare reviewer). Test: "stops reading a
+      workspace body as soon as it passes its declared length" (counts pulls).
+- [x] Workspace downloads send `Accept-Encoding: identity`. A shared `declaredBodyBytes()` parses
+      Content-Length strictly and ignores encoded bodies (Cloudflare reviewer). Tests: gzip and empty or
+      non-decimal lengths fall back to the whole budget.
+- [x] A debug package that overruns its declared length raises an error instead of reporting
+      `too_large` against the cap (Cloudflare reviewer).
+- [x] Added tests for the MCP download hold budget (expiry at 2 × (download + transfer)), for a missing
+      file refused before reserving, and for the exact "File too large" reason.
+
+### Test map
+
+- Stranded small download does not block a small MCP upload or replace: `library-memory-stranded-reservation.test.ts`.
+- Expiry after the hold budget, logged: the same file, for MCP upload, MCP download and the default backstop.
+- 50 MiB contention still refused: "still refuses genuine contention".
+- Late release after expiry is a no-op: `library-memory.test.ts`.
+- Body larger than declared: the workspace "liar" and "stops reading" tests, and the debug "longer than declared" test.
 
 ## Throughput and worst case (rule 81)
 

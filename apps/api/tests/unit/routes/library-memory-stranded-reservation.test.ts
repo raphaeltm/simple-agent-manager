@@ -20,10 +20,11 @@ const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
   diagnostic: vi.fn(),
   logWarn: vi.fn(),
+  logError: vi.fn(),
 }));
 vi.mock('../../../src/lib/logger', async (original) => {
   const actual = await original<typeof import('../../../src/lib/logger')>();
-  return { ...actual, log: { ...actual.log, warn: mocks.logWarn, error: vi.fn() } };
+  return { ...actual, log: { ...actual.log, warn: mocks.logWarn, error: mocks.logError } };
 });
 vi.mock('drizzle-orm/d1', () => ({ drizzle: () => ({}) }));
 vi.mock('../../../src/services/file-library', () => ({
@@ -112,6 +113,11 @@ function workspaceFile(
 /** Let the handler reach its pending storage/load call. */
 async function settle() {
   for (let i = 0; i < 20; i++) await Promise.resolve();
+}
+
+function uploadFailure(): string {
+  const call = mocks.logError.mock.calls.find(([name]) => name === 'mcp.upload_to_library.error');
+  return String((call?.[1] as { error?: unknown } | undefined)?.error);
 }
 
 function eventLogged(event: string) {
@@ -242,8 +248,88 @@ describe('a stranded Library reservation', () => {
     mocks.workspaceRead.mockImplementationOnce(async () => workspaceFile(4096, { declared: 16 }));
     const result = await handleUploadToLibrary(1, { filePath: 'liar.md' }, token, env);
     expect(result.error?.message).toBe('Failed to upload to library');
+    expect(uploadFailure()).toBe('Error: File too large: 4096 bytes exceeds maximum 16');
     expect(mocks.upload).not.toHaveBeenCalled();
     // The reservation was returned with the failure.
+    acquireLibraryMemory()();
+  });
+
+  it('stops reading a workspace body as soon as it passes its declared length', async () => {
+    let pulls = 0;
+    const cancel = vi.fn();
+    const endless = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulls += 1;
+          controller.enqueue(new Uint8Array(1024));
+        },
+        cancel,
+      },
+      { highWaterMark: 0 }
+    );
+    mocks.workspaceRead.mockImplementationOnce(
+      async () => new Response(endless, { headers: { 'Content-Length': '1536' } })
+    );
+    const result = await handleUploadToLibrary(1, { filePath: 'liar.md' }, token, env);
+    expect(result.error?.message).toBe('Failed to upload to library');
+    expect(uploadFailure()).toBe('Error: File too large: 2048 bytes exceeds maximum 1536');
+    // Two 1 KiB chunks pass 1.5 KiB: the read stops there instead of buffering forever.
+    expect(pulls).toBeLessThanOrEqual(3);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(mocks.upload).not.toHaveBeenCalled();
+    acquireLibraryMemory()();
+  });
+
+  it('reserves the whole budget for a content-encoded workspace body', async () => {
+    const stranded = acquireLibraryMemory(4 * 1024, { holder: 'library preview' });
+    const cancel = vi.fn();
+    mocks.workspaceRead.mockImplementationOnce(async () => {
+      const response = workspaceFile(8, { cancel });
+      response.headers.set('Content-Encoding', 'gzip');
+      return response;
+    });
+    const result = await handleUploadToLibrary(1, { filePath: 'packed.md' }, token, env);
+    expect(result.error?.message).toMatch(/oldest: library preview.*needs 50\.0 MiB/);
+    expect(cancel).toHaveBeenCalledOnce();
+    stranded();
+  });
+
+  it('asks the VM agent for unencoded bytes', async () => {
+    await handleUploadToLibrary(1, { filePath: 'notes.md' }, token, env);
+    const [, , , init] = mocks.workspaceRead.mock.calls[0] as [
+      unknown,
+      unknown,
+      unknown,
+      RequestInit,
+    ];
+    expect(new Headers(init.headers).get('Accept-Encoding')).toBe('identity');
+  });
+
+  it('expires a stranded MCP download after its download-plus-transfer budget', async () => {
+    mocks.getFile.mockResolvedValueOnce({
+      file: { sizeBytes: LIBRARY_MEMORY_BUDGET_BYTES },
+      tags: [],
+    });
+    mocks.download.mockImplementationOnce(never);
+    void handleDownloadLibraryFile(1, { fileId: 'big' }, token, env);
+    await settle();
+    // 2 × (60 s download timeout + 60 s transfer timeout)
+    vi.setSystemTime(Date.now() + MCP_WRITE_HOLD_MS - 1);
+    expect(() => acquireLibraryMemory(1)).toThrow(/oldest: MCP download/);
+    vi.setSystemTime(Date.now() + 1);
+    acquireLibraryMemory(1)();
+    expect(eventLogged('library_memory.reservation_expired')).toEqual([
+      expect.objectContaining({ holder: 'MCP download', maxHoldMs: MCP_WRITE_HOLD_MS }),
+    ]);
+  });
+
+  it('answers not found for a missing file before reserving anything', async () => {
+    mocks.getFile.mockRejectedValueOnce(
+      Object.assign(new Error('File not found'), { statusCode: 404 })
+    );
+    const result = await handleDownloadLibraryFile(1, { fileId: 'gone' }, token, env);
+    expect(result.error).toMatchObject({ message: 'File not found in library' });
+    expect(mocks.download).not.toHaveBeenCalled();
     acquireLibraryMemory()();
   });
 
@@ -279,9 +365,29 @@ describe('debug package capture', () => {
     stranded();
   });
 
-  it('still reserves the whole budget when the size is undeclared', async () => {
+  it.each([
+    ['undeclared', null],
+    ['an empty Content-Length', ''],
+    ['a non-decimal Content-Length', '4e0'],
+  ])('still reserves the whole budget when the size is %s', async (_label, header) => {
     const stranded = acquireLibraryMemory(4 * 1024, { holder: 'library preview' });
-    mocks.diagnostic.mockResolvedValueOnce({ status: 'ok', value: archive(4, null) });
+    const headers: Record<string, string> = header === null ? {} : { 'Content-Length': header };
+    mocks.diagnostic.mockResolvedValueOnce({
+      status: 'ok',
+      value: new Response(new Uint8Array(4), { headers }),
+    });
+    await expect(capture()).rejects.toThrow(/oldest: library preview/);
+    stranded();
+  });
+
+  it('still reserves the whole budget when the archive is content-encoded', async () => {
+    const stranded = acquireLibraryMemory(4 * 1024, { holder: 'library preview' });
+    mocks.diagnostic.mockResolvedValueOnce({
+      status: 'ok',
+      value: new Response(new Uint8Array(4), {
+        headers: { 'Content-Length': '4', 'Content-Encoding': 'gzip' },
+      }),
+    });
     await expect(capture()).rejects.toThrow(/oldest: library preview/);
     stranded();
   });
@@ -297,7 +403,7 @@ describe('debug package capture', () => {
       { headers: { 'Content-Length': '4' } }
     );
     mocks.diagnostic.mockResolvedValueOnce({ status: 'ok', value: response });
-    expect(await capture()).toMatchObject({ status: 'too_large' });
+    await expect(capture()).rejects.toThrow('Debug package body exceeded its declared 4 bytes');
     expect(mocks.upload).not.toHaveBeenCalled();
     acquireLibraryMemory()();
   });
