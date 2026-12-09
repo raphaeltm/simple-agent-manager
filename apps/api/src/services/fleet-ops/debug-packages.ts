@@ -88,9 +88,21 @@ export async function captureDebugPackage(
   if (outcome.status !== 'ok') return outcome;
 
   const response = outcome.value;
+  const declared = Number(response.headers.get('Content-Length'));
+  // A valid declared length within the cap bounds what the read may hold (enforced below), so a
+  // small package reserves its own size; an absent, encoded or invalid one takes the whole budget.
+  const encoding = response.headers.get('Content-Encoding')?.trim().toLowerCase();
+  const reservedBytes =
+    response.headers.get('Content-Length') !== null &&
+    Number.isSafeInteger(declared) &&
+    declared >= 0 &&
+    declared <= capBytes &&
+    (!encoding || encoding === 'identity')
+      ? declared
+      : undefined;
   let release: () => void;
   try {
-    release = acquireLibraryMemory();
+    release = acquireLibraryMemory(reservedBytes, { holder: 'debug package' });
   } catch (error) {
     // The diagnostic response is already open, but no archive has been buffered.
     void response.body?.cancel().catch(() => {});
@@ -98,13 +110,13 @@ export async function captureDebugPackage(
   }
   let data: ArrayBuffer | undefined;
   try {
-    const declared = Number(response.headers.get('Content-Length'));
     try {
       if (Number.isFinite(declared) && declared > capBytes) {
         await response.body?.cancel('debug package byte cap exceeded').catch(() => undefined);
         throw new DebugPackageTooLargeError(capBytes);
       }
-      data = await readStreamCapped(response.body, capBytes);
+      // Never read past what was reserved: a body longer than its declared length is refused.
+      data = await readStreamCapped(response.body, reservedBytes ?? capBytes);
     } catch (error) {
       if (error instanceof DebugPackageTooLargeError) {
         return {

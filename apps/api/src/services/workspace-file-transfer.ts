@@ -10,8 +10,14 @@ import type { DrizzleD1Database } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
+import { releaseArrayBuffer } from '../lib/release-array-buffer';
 import { parsePositiveInt } from '../lib/route-helpers';
 import { signTerminalToken } from './jwt';
+import {
+  acquireLibraryMemory,
+  libraryMemoryHoldBudget,
+  type LibraryMemoryHolder,
+} from './library-memory';
 import { fetchNodeAgent } from './node-agent';
 import { getNodeBackendBaseUrl } from './node-agent-readiness';
 import { sendWorkspaceMultipart } from './workspace-upload-body';
@@ -31,7 +37,7 @@ export interface WorkspaceUploadInput {
 
 /** Timeout for VM agent file transfer calls. Override via LIBRARY_MCP_TRANSFER_TIMEOUT_MS. */
 const DEFAULT_LIBRARY_MCP_TRANSFER_TIMEOUT_MS = 60_000;
-function getTransferTimeout(env: Env): number {
+export function getTransferTimeout(env: Env): number {
   return parsePositiveInt(
     env.LIBRARY_MCP_TRANSFER_TIMEOUT_MS,
     DEFAULT_LIBRARY_MCP_TRANSFER_TIMEOUT_MS
@@ -127,19 +133,16 @@ export async function uploadToWorkspace(input: WorkspaceUploadInput): Promise<vo
   );
 }
 
-/**
- * Download a file from the workspace via VM agent.
- * Returns the file data as ArrayBuffer and the content type.
- */
-export async function downloadFromWorkspace(
+/** Open a workspace file download and validate its status and declared size. */
+async function openWorkspaceDownload(
   env: Env,
   vmBaseUrl: string,
   nodeId: string,
   workspaceId: string,
   userId: string,
   filePath: string,
-  maxBytesOverride?: number
-): Promise<{ data: ArrayBuffer; contentType: string }> {
+  maxBytes: number
+): Promise<{ res: Response; declaredBytes: number | undefined }> {
   const { token } = await signTerminalToken(userId, workspaceId, env);
   const params = new URLSearchParams({ path: filePath });
   const url = `${vmBaseUrl}/workspaces/${encodeURIComponent(workspaceId)}/files/download?${params.toString()}`;
@@ -164,19 +167,123 @@ export async function downloadFromWorkspace(
   }
 
   // Guard against oversized responses to avoid OOM in Workers (128 MB heap)
-  const contentLength = Number.parseInt(res.headers.get('Content-Length') ?? '0', 10);
-  const maxBytes =
-    maxBytesOverride ??
-    parsePositiveInt(env.LIBRARY_UPLOAD_MAX_BYTES, DEFAULT_LIBRARY_UPLOAD_MAX_BYTES);
-  if (contentLength > maxBytes) {
-    throw new Error(`File too large: ${contentLength} bytes exceeds maximum ${maxBytes}`);
+  const header = res.headers.get('Content-Length');
+  const declared = header !== null && /^\d+$/.test(header) ? Number(header) : undefined;
+  // An encoded body's length counts encoded bytes, not the decoded bytes `arrayBuffer()` returns.
+  const encoding = res.headers.get('Content-Encoding')?.trim().toLowerCase();
+  const declaredBytes =
+    declared !== undefined &&
+    Number.isSafeInteger(declared) &&
+    (!encoding || encoding === 'identity')
+      ? declared
+      : undefined;
+  if (declaredBytes !== undefined && declaredBytes > maxBytes) {
+    void res.body?.cancel().catch(() => {});
+    throw new Error(`File too large: ${declaredBytes} bytes exceeds maximum ${maxBytes}`);
   }
+  return { res, declaredBytes };
+}
 
+/** Read the body, never returning more than `maxBytes`. */
+async function readWorkspaceDownload(
+  res: Response,
+  maxBytes: number
+): Promise<{ data: ArrayBuffer; contentType: string }> {
   const data = await res.arrayBuffer();
-  // Content-Length may be absent; never return more than the caller allowed.
+  // Content-Length may be absent or understated; never return more than the caller allowed.
   if (data.byteLength > maxBytes) {
-    throw new Error(`File too large: ${data.byteLength} bytes exceeds maximum ${maxBytes}`);
+    const received = data.byteLength;
+    releaseArrayBuffer(data);
+    throw new Error(`File too large: ${received} bytes exceeds maximum ${maxBytes}`);
   }
   const contentType = res.headers.get('Content-Type') || 'application/octet-stream';
   return { data, contentType };
+}
+
+/**
+ * Download a file from the workspace via VM agent.
+ * Returns the file data as ArrayBuffer and the content type.
+ */
+export async function downloadFromWorkspace(
+  env: Env,
+  vmBaseUrl: string,
+  nodeId: string,
+  workspaceId: string,
+  userId: string,
+  filePath: string,
+  maxBytesOverride?: number
+): Promise<{ data: ArrayBuffer; contentType: string }> {
+  const maxBytes =
+    maxBytesOverride ??
+    parsePositiveInt(env.LIBRARY_UPLOAD_MAX_BYTES, DEFAULT_LIBRARY_UPLOAD_MAX_BYTES);
+  const { res } = await openWorkspaceDownload(
+    env,
+    vmBaseUrl,
+    nodeId,
+    workspaceId,
+    userId,
+    filePath,
+    maxBytes
+  );
+  return readWorkspaceDownload(res, maxBytes);
+}
+
+/**
+ * Download a workspace file into Library memory sized by the VM agent's declared length, run
+ * `operation` on it, then release both the buffer and the reservation.
+ *
+ * The reservation is taken once response headers arrive and before the body is buffered, so a
+ * small file reserves its own size instead of the whole budget; a response without a valid
+ * Content-Length still reserves the whole budget. The body may never exceed what was reserved.
+ */
+export async function withWorkspaceFileDownload<T>(
+  input: {
+    env: Env;
+    vmBaseUrl: string;
+    nodeId: string;
+    workspaceId: string;
+    userId: string;
+    filePath: string;
+    holder: LibraryMemoryHolder;
+  },
+  operation: (file: { data: ArrayBuffer; contentType: string }) => Promise<T>
+): Promise<T> {
+  const { env } = input;
+  const uploadMax = parsePositiveInt(
+    env.LIBRARY_UPLOAD_MAX_BYTES,
+    DEFAULT_LIBRARY_UPLOAD_MAX_BYTES
+  );
+  const transferTimeoutMs = getTransferTimeout(env);
+  const { res, declaredBytes } = await openWorkspaceDownload(
+    env,
+    input.vmBaseUrl,
+    input.nodeId,
+    input.workspaceId,
+    input.userId,
+    input.filePath,
+    uploadMax
+  );
+  let release: () => void;
+  try {
+    // Phases: the body read and the storage write that follows, each bounded by the transfer
+    // timeout (`fetchNodeAgent`, R2/VM transfer).
+    release = acquireLibraryMemory(declaredBytes, {
+      holder: input.holder,
+      maxHoldMs: libraryMemoryHoldBudget(transferTimeoutMs, transferTimeoutMs),
+    });
+  } catch (error) {
+    // Headers only so far; nothing buffered.
+    void res.body?.cancel().catch(() => {});
+    throw error;
+  }
+  try {
+    const file = await readWorkspaceDownload(res, declaredBytes ?? uploadMax);
+    try {
+      return await operation(file);
+    } finally {
+      releaseArrayBuffer(file.data);
+    }
+  } finally {
+    release();
+  }
 }

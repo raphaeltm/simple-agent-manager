@@ -8,12 +8,10 @@ import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
-import { releaseArrayBuffer } from '../../lib/release-array-buffer';
 import { getFile, getMaxTagsPerFile, replaceFile, updateTags } from '../../services/file-library';
-import { withLibraryMemory } from '../../services/library-memory';
 import {
-  downloadFromWorkspace,
   resolveWorkspaceVmUrl,
+  withWorkspaceFileDownload,
 } from '../../services/workspace-file-transfer';
 import {
   INTERNAL_ERROR,
@@ -89,17 +87,18 @@ export async function handleReplaceLibraryFile(
       return jsonRpcError(requestId, INTERNAL_ERROR, vmResult.error);
     }
 
-    const updated = await withLibraryMemory(async () => {
-      // Download new file from workspace
-      const { data, contentType } = await downloadFromWorkspace(
+    // Reserves the file's declared size, so a small replacement never needs the whole budget.
+    const updated = await withWorkspaceFileDownload(
+      {
         env,
-        vmResult.vmBaseUrl,
-        vmResult.nodeId,
-        tokenData.workspaceId,
-        tokenData.userId,
-        filePath.trim()
-      );
-      try {
+        vmBaseUrl: vmResult.vmBaseUrl,
+        nodeId: vmResult.nodeId,
+        workspaceId: tokenData.workspaceId,
+        userId: tokenData.userId,
+        filePath: filePath.trim(),
+        holder: 'MCP replace',
+      },
+      async ({ data, contentType }) => {
         // Extract filename from path
         const filename = filePath.trim().split('/').pop() || existingFile.file.filename;
         const mimeType = contentType;
@@ -118,10 +117,8 @@ export async function handleReplaceLibraryFile(
           data,
           { description }
         );
-      } finally {
-        releaseArrayBuffer(data);
       }
-    });
+    );
 
     // Merge new tags with existing (additive)
     if (tags && tags.length > 0) {

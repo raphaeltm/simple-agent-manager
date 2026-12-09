@@ -8,8 +8,9 @@ import type { Env } from '../env';
 import { releaseArrayBuffer } from '../lib/release-array-buffer';
 import { errors } from '../middleware/error';
 import { resolveAdminSettingDetailsMany } from '../services/admin-settings';
+import { LIBRARY_MULTIPART_READ_TIMEOUT_MAX_MS } from '../services/admin-settings-library-definitions';
 import { getUploadMaxBytes } from '../services/file-library-config';
-import { acquireLibraryMemory } from '../services/library-memory';
+import { acquireLibraryMemory, libraryMemoryHoldBudget } from '../services/library-memory';
 
 const TEXT_FIELDS = new Set(['filename', 'mimeType', 'description', 'tags', 'directory']);
 
@@ -31,8 +32,12 @@ export async function withLibraryUpload<T>(
   let release: (() => void) | undefined;
   try {
     // A valid declared length is enforced while streaming (parseUpload), so it bounds what
-    // this request can hold; a missing or invalid one reserves the whole budget.
-    release = acquireLibraryMemory(declaredContentLength(request));
+    // this request can hold; a missing or invalid one reserves the whole budget. Refused before
+    // any settings I/O, so the hold budget uses the highest ingress timeout an operator can set.
+    release = acquireLibraryMemory(declaredContentLength(request), {
+      holder: 'browser upload',
+      maxHoldMs: libraryMemoryHoldBudget(LIBRARY_MULTIPART_READ_TIMEOUT_MAX_MS),
+    });
     // Resolve together: one cached settings snapshot, not a query per limit or part.
     const settings = await resolveAdminSettingDetailsMany(env, [
       'library.multipartFileMaxBytes',

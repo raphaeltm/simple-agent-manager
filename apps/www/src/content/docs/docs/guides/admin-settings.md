@@ -1351,8 +1351,9 @@ Search for **library.multipart** in **Admin → Settings** to lower the browser 
 ceiling or adjust multipart overhead, part/header limits and ingress time. The default
 file ceiling is 50 MiB and cannot be raised above that memory-safe ceiling. Existing
 `LIBRARY_UPLOAD_MAX_BYTES` overrides may lower it further. Library writes, downloads/previews and agent transfers share a 50 MiB memory budget
-per Worker isolate. Small uploads and previews run together; a transfer that does not fit
-receives `429` (or an MCP retry error); retry after the active transfer finishes. HTTP reads hold their reservation through response
+per Worker isolate. Small uploads, previews and agent transfers reserve their own size and run together; a transfer that does not fit
+receives `429` (or an MCP retry error) naming what holds the budget; retry after the active transfer finishes. A reservation whose request never
+finished expires after its hold budget (a few minutes), so it cannot block the isolate indefinitely. HTTP reads hold their reservation through response
 consumption/cancellation and use the existing download timeout for their egress deadline. See [Browser Library upload limits](/docs/reference/configuration/#browser-library-upload-limits)
 for defaults and throughput.
 
