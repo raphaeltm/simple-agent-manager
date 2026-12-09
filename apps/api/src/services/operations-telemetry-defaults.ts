@@ -14,6 +14,8 @@ export const OPERATIONS_TELEMETRY_DEFAULTS = {
   snapshotTraceRetentionDays: 30,
   actionApprovalTtlMs: 60 * 60 * 1000,
   actionApprovalRetentionDays: 90,
+  debugAgentTraceRetentionDays: 180,
+  debugAgentTraceWriteTimeoutMs: 5_000,
 } as const;
 
 export type OperationsTelemetrySettingKey = keyof typeof OPERATIONS_TELEMETRY_DEFAULTS;
@@ -34,6 +36,8 @@ export const OPERATIONS_TELEMETRY_RANGES: Record<
   snapshotTraceRetentionDays: { min: 1, max: 365 },
   actionApprovalTtlMs: { min: 60_000, max: 7 * 24 * 60 * 60 * 1000 },
   actionApprovalRetentionDays: { min: 1, max: 365 },
+  debugAgentTraceRetentionDays: { min: 1, max: 365 },
+  debugAgentTraceWriteTimeoutMs: { min: 500, max: 30_000 },
 };
 
 export const OPERATIONS_TELEMETRY_DESCRIPTIONS: Record<OperationsTelemetrySettingKey, string> = {
@@ -55,4 +59,8 @@ export const OPERATIONS_TELEMETRY_DESCRIPTIONS: Record<OperationsTelemetrySettin
     'Milliseconds an Operations action request waits for a decision, and an approval then stays executable.',
   actionApprovalRetentionDays:
     'Days to keep decided, expired and executed Operations action approval records.',
+  debugAgentTraceRetentionDays:
+    'Days to keep full debugging-agent run traces (redacted prompts, tool calls and results) in R2.',
+  debugAgentTraceWriteTimeoutMs:
+    'Maximum milliseconds saving a debugging-agent run trace may add to a diagnosis before it is abandoned.',
 };

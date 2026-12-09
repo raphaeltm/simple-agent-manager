@@ -5291,6 +5291,38 @@ export const debugDiagnosisRuns = sqliteTable(
   })
 );
 
+/**
+ * Index of full, redacted debugging-agent run traces stored in R2 (migration 0272). One row per
+ * run of either driver (inline triage or the DiagnosisRunner DO), including failed runs that never
+ * produced a diagnosis. Purged by the daily operations-telemetry retention sweep.
+ */
+export const debugAgentTraces = sqliteTable(
+  'debug_agent_traces',
+  {
+    id: text('id').primaryKey(),
+    r2Key: text('r2_key').notNull(),
+    schemaVersion: integer('schema_version').notNull(),
+    driver: text('driver', { enum: ['inline', 'diagnosis-runner'] }).notNull(),
+    featureKey: text('feature_key').notNull(),
+    model: text('model').notNull(),
+    outcome: text('outcome', { enum: ['succeeded', 'failed', 'cancelled'] }).notNull(),
+    failureCode: text('failure_code'),
+    runId: text('run_id'),
+    diagnosisId: text('diagnosis_id'),
+    errorId: text('error_id'),
+    turns: integer('turns').notNull().default(0),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    sizeBytes: integer('size_bytes').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => ({
+    createdIdx: index('idx_debug_agent_traces_created').on(table.createdAt, table.id),
+    runIdx: index('idx_debug_agent_traces_run').on(table.runId),
+    diagnosisIdx: index('idx_debug_agent_traces_diagnosis').on(table.diagnosisId),
+  })
+);
+
 export const debugDiagnosisRunEvents = sqliteTable(
   'debug_diagnosis_run_events',
   {

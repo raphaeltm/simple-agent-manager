@@ -112,15 +112,28 @@ export async function reconcileDiagnosisRuns(
         ? Date.parse(row.deadline_at)
         : Date.parse(row.created_at) + config.hardDeadlineMs) <= now.getTime()
     ) {
+      const message = 'Diagnosis exceeded its configured hard deadline';
       const finished = await finishDiagnosisRunTransition(env.DATABASE, {
         runId: row.id,
         eventId: ulid(),
         status: 'failed',
-        message: 'Diagnosis exceeded its configured hard deadline',
+        message,
         code: 'DEADLINE_EXCEEDED',
         now: now.toISOString(),
       });
-      if (finished) terminalized++;
+      if (finished) {
+        terminalized++;
+        // This transition happened outside the runner, so ask it to save the run's trace.
+        // Trace capture is best-effort and must not stop the rest of the reconcile pass.
+        try {
+          await stub(env, row.id).captureTerminalTrace('failed', 'DEADLINE_EXCEEDED', message);
+        } catch (error) {
+          log.warn('debug_agent_trace.reconciler_capture_failed', {
+            runId: row.id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
     } else {
       await startDiagnosisRunner(env, row.id);
       restarted++;
