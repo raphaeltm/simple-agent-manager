@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       environment:
-        description: 'Target environment'
+        description: 'Target environment (ignored by change-passphrase, which only ever runs on staging)'
         required: true
         type: choice
         options:
@@ -21,7 +21,16 @@ on:
           - refresh-and-preview
           - full-repair
           - import-and-up
+          - change-passphrase
         default: list-resources
+      installation:
+        description: 'change-passphrase only: the staging installation whose stack to change'
+        required: false
+        type: choice
+        options:
+          - staging
+          - staging2
+        default: staging2
       dry_run:
         description: 'Show what would happen without making changes'
         required: false
@@ -36,8 +45,103 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # ONE-TIME, BRANCH-ONLY (not for main). Moves a staging stack's deploy state to a passphrase the
+  # owner chose and saved, because the current one exists only as a GitHub secret and the installer
+  # takeover asks for it. Nothing secret, and nothing derived from a secret, leaves the runner:
+  # see scripts/deploy/pulumi-change-passphrase.sh. The job names the staging Environment
+  # outright, so no input can point it at production.
+  change-passphrase:
+    name: Change state passphrase (${{ inputs.installation }}${{ inputs.dry_run && ', dry run' || '' }})
+    if: inputs.action == 'change-passphrase'
+    runs-on: ubuntu-latest
+    environment: staging
+    # Shares the deploy workflow's apply group, so it never overlaps a deploy of this installation.
+    concurrency:
+      group: staging-apply-${{ inputs.installation }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Pulumi CLI
+        uses: pulumi/actions@0ce33695f880624d4f27bd6db25e680c7df4d551 # v7.2.0
+        with:
+          # The version the passphrase change was rehearsed with. How Pulumi reads the new
+          # passphrase without a prompt is not a documented contract, so it is not left to float.
+          pulumi-version: 3.270.0
+
+      # Resolves the installation's state bucket and stack the way deploys do, before any credential.
+      - name: Validate Deployment Resource Names
+        id: deploy_resources
+        env:
+          DEPLOY_ENVIRONMENT: staging
+          INSTALLATION: ${{ inputs.installation }}
+          RESOURCE_PREFIX: ${{ vars.RESOURCE_PREFIX }}
+          BASE_DOMAIN: ${{ vars.BASE_DOMAIN }}
+          PULUMI_STATE_BUCKET: ${{ vars.PULUMI_STATE_BUCKET }}
+        run: node scripts/deploy/workflow-resource-names.mjs deploy
+
+      - name: Login to Pulumi R2 Backend
+        run: |
+          BUCKET_NAME="$PULUMI_STATE_BUCKET"
+          R2_ENDPOINT="${CF_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          # Pulumi echoes the backend address, which carries the account id: discard its output.
+          if ! pulumi login "s3://${BUCKET_NAME}?endpoint=https://${R2_ENDPOINT}&region=auto" >/dev/null 2>&1; then
+            echo "::error::Could not log in to the state bucket."
+            exit 1
+          fi
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          PULUMI_STATE_BUCKET: ${{ steps.deploy_resources.outputs.pulumi_state_bucket }}
+
+      # A copy made inside the bucket, by the storage service: the state never reaches the runner.
+      - name: Back up the stored state
+        if: inputs.dry_run == false
+        working-directory: infra
+        run: |
+          set -euo pipefail
+          export AWS_ENDPOINT_URL="https://${CF_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          PROJECT="$(sed -n 's/^name:[[:space:]]*//p' Pulumi.yaml | sed -n 1p)"
+          SOURCE=".pulumi/stacks/${PROJECT}/${STACK_NAME}.json"
+          BACKUP="passphrase-change-backups/${STACK_NAME}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+          # The storage tool's messages can carry the endpoint address, so they are discarded.
+          if ! aws s3api copy-object --bucket "$PULUMI_STATE_BUCKET" \
+            --copy-source "${PULUMI_STATE_BUCKET}/${SOURCE}" --key "$BACKUP" >/dev/null 2>&1; then
+            echo "::error::The state backup could not be written. Nothing was changed."
+            exit 1
+          fi
+          SOURCE_SIZE="$(aws s3api head-object --bucket "$PULUMI_STATE_BUCKET" --key "$SOURCE" --query ContentLength --output text 2>/dev/null || true)"
+          BACKUP_SIZE="$(aws s3api head-object --bucket "$PULUMI_STATE_BUCKET" --key "$BACKUP" --query ContentLength --output text 2>/dev/null || true)"
+          if [ -z "$SOURCE_SIZE" ] || [ "$SOURCE_SIZE" != "$BACKUP_SIZE" ]; then
+            echo "::error::The state backup does not match the stored state. Nothing was changed."
+            exit 1
+          fi
+          echo "Backed up ${SOURCE} (${SOURCE_SIZE} bytes) to ${BACKUP}."
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          PULUMI_STATE_BUCKET: ${{ steps.deploy_resources.outputs.pulumi_state_bucket }}
+          STACK_NAME: ${{ steps.deploy_resources.outputs.stack }}
+
+      - name: Change the state passphrase
+        working-directory: infra
+        run: bash ../scripts/deploy/pulumi-change-passphrase.sh
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          PULUMI_CONFIG_PASSPHRASE_NEW: ${{ secrets.PULUMI_CONFIG_PASSPHRASE_NEW }}
+          STACK_NAME: ${{ steps.deploy_resources.outputs.stack }}
+          DRY_RUN: ${{ inputs.dry_run }}
+
   repair:
     name: Repair Pulumi State (${{ inputs.environment }})
+    if: inputs.action != 'change-passphrase'
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     steps:
