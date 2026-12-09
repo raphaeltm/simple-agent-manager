@@ -24,7 +24,6 @@ Normal merge of current main retains already shipped work. Effective diff agains
 
 Local action execution exercised the actual immutable dist artifact with Node22 selection/download and warm tool-cache behavior, without a GitHub token or secret. It does not certify GitHub-hosted cache access or deploy workflow execution. Current full CI and specialist reviews remain required. No runtime, resource, profile, concurrency or scheduling override was introduced. Existing production workflows remain canonical until the separately owned migration is adopted; no deployment policy transition is inferred here.
 
-
 ## Completed hosted and staging verification
 
 - Source candidate 2b73fecd34644d4bf694075aa3f200f6c9ed4f10: independent local security/workflow and task-completion reviews PASS, including completion follow-up after actual staging. No findings. Original commit/history retained.
