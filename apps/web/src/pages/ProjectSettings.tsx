@@ -25,9 +25,10 @@ import {
   validateResourceState,
 } from '../components/resource-requirements';
 import { ScalingSettings } from '../components/ScalingSettings';
+import { useDeleteProject } from '../hooks/useProjectData';
 import { useQueryScope } from '../hooks/useQueryScope';
 import { useToast } from '../hooks/useToast';
-import { deleteProject, updateProject } from '../lib/api';
+import { updateProject } from '../lib/api';
 import { useProjectContext } from './ProjectContext';
 
 /**
@@ -81,6 +82,7 @@ export function ProjectSettingsGeneral() {
   const toast = useToast();
   const navigate = useNavigate();
   const { projectId, project, reload } = useProjectContext();
+  const { deleteProject } = useDeleteProject(useQueryScope());
   const [projectName, setProjectName] = useState(project?.name ?? '');
   const [savingName, setSavingName] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);

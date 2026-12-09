@@ -192,6 +192,7 @@ export function Workspace() {
     activeTerminalSessionId,
     setActiveTerminalSessionId,
     worktrees: nav.worktrees,
+    projectId: core.workspace?.projectId,
     chatSessionId: core.workspace?.chatSessionId,
     agentSessions: core.agentSessions,
     setAgentSessions: core.setAgentSessions,
@@ -468,6 +469,7 @@ export function Workspace() {
                     <WorkspaceChatView
                       projectId={core.workspace.projectId}
                       sessionId={core.workspace.chatSessionId}
+                      resumeAgent={tabState.resumeLinkedChatAgent}
                     />
                   </div>
                 ) : viewMode === 'conversation' && id && core.workspace?.url ? (

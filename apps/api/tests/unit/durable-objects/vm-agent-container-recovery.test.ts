@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const recoveryMocks = vi.hoisted(() => ({
   loadContext: vi.fn(),
+  loadLiveAuthority: vi.fn(),
+  persistLiveResumed: vi.fn(),
   transcriptStart: vi.fn(),
   persistRecovering: vi.fn(),
   persistRecovered: vi.fn(),
@@ -30,6 +32,12 @@ vi.mock('../../../src/durable-objects/vm-agent-container-recovery', async (impor
     persistRuntimeRecovered: recoveryMocks.persistRecovered,
   };
 });
+
+vi.mock('../../../src/durable-objects/vm-agent-container-agent-resume', () => ({
+  liveAgentResumeCommitFence: () => ({ sql: 'observed_runtime_guard', bindings: [] }),
+  loadLiveAgentResumeAuthority: recoveryMocks.loadLiveAuthority,
+  persistLiveAgentResumed: recoveryMocks.persistLiveResumed,
+}));
 
 vi.mock('../../../src/durable-objects/vm-agent-container-recovery-failure', () => ({
   persistRuntimeRecoveryFailed: recoveryMocks.persistFailed,
@@ -178,7 +186,16 @@ function makeRecoveryFake(input?: {
         get: vi.fn(() => ({ signalSessionWakeReady })),
       },
     },
-    ctx: { storage, waitUntil: vi.fn() },
+    ctx: {
+      storage,
+      waitUntil: vi.fn(),
+      container: {
+        running: true,
+        getTcpPort: (_port: number) => ({
+          fetch: (_url: string, request: Request) => fake.containerFetch(request, _port),
+        }),
+      },
+    },
     wakeChain: Promise.resolve(),
     lifecycleChain: Promise.resolve(),
     defaultPort: 8080,
@@ -257,8 +274,14 @@ beforeEach(() => {
   vi.clearAllMocks();
   recoveryMocks.transcriptStart.mockResolvedValue(null);
   recoveryMocks.loadContext.mockResolvedValue(runtimeContext);
+  recoveryMocks.loadLiveAuthority.mockResolvedValue({
+    status: 'stopped',
+    stopped_at: '2026-12-08T00:00:00Z',
+    suspended_at: null,
+  });
+  recoveryMocks.persistLiveResumed.mockResolvedValue(true);
   recoveryMocks.persistRecovering.mockResolvedValue(undefined);
-  recoveryMocks.persistRecovered.mockResolvedValue(undefined);
+  recoveryMocks.persistRecovered.mockResolvedValue(true);
   recoveryMocks.persistFailed.mockResolvedValue(undefined);
   recoveryMocks.persistSleepingAfterRevoked.mockResolvedValue(undefined);
   recoveryMocks.signNodeCallbackToken.mockResolvedValue('fresh-node-token');
@@ -437,6 +460,39 @@ describe('VmAgentContainer snapshot recovery state machine', () => {
     expect(fake.stop).not.toHaveBeenCalled();
   });
 
+  it('resumes a deliberately stopped host in the same live container without checkpoint recovery', async () => {
+    const { fake, values } = makeRecoveryFake({ lifecycle: 'running' });
+    fake.containerFetch.mockImplementation(async (request: Request) => {
+      if (request.method === 'GET')
+        return Response.json({
+          sessions: [
+            {
+              id: 'agent-session-1',
+              workspaceId: 'workspace-1',
+              status: 'stopped',
+            },
+          ],
+        });
+      expect(new URL(request.url).pathname).toBe(
+        '/workspaces/workspace-1/agent-sessions/agent-session-1/resume'
+      );
+      expect(await request.json()).toEqual({
+        restoreAgent: true,
+        resumeAttemptId: expect.any(String),
+      });
+      return Response.json({
+        id: 'agent-session-1',
+        workspaceId: 'workspace-1',
+        status: 'running',
+      });
+    });
+    const result = await callResumeRuntime(fake);
+    expect(result).toEqual({ ok: true, status: 'running' });
+    expect(fake.startRuntime).not.toHaveBeenCalled();
+    expect(recoveryMocks.persistRecovering).not.toHaveBeenCalled();
+    expect(values.get('runtimeRecovery')).toBeUndefined();
+  });
+
   it('reconciles stale D1 state only after proving the target SessionHost is live', async () => {
     const { fake } = makeRecoveryFake({ lifecycle: 'running' });
     fake.containerFetch.mockResolvedValueOnce(
@@ -465,7 +521,8 @@ describe('VmAgentContainer snapshot recovery state machine', () => {
     expect(recoveryMocks.persistRecovered).toHaveBeenCalledWith(
       fake.env,
       expect.objectContaining({ agentSessionId: 'agent-session-1' }),
-      'none'
+      'none',
+      { sql: 'observed_runtime_guard', bindings: [] }
     );
   });
 

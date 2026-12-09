@@ -132,14 +132,8 @@ func (s *Server) provisionWorkspaceRuntimeWithLifecycleLockHeld(ctx context.Cont
 	if err := s.requireNoWorkspaceDeletion(runtime.ID); err != nil {
 		return false, err
 	}
-	if s.store != nil {
-		meta, err := s.store.GetWorkspaceMetadata(runtime.ID)
-		if err != nil {
-			return false, err
-		}
-		if meta != nil && meta.EvictionGeneration != runtime.EvictionGeneration {
-			return false, fmt.Errorf("workspace generation changed before provisioning")
-		}
+	if err := s.requireCurrentWorkspaceGeneration(runtime); err != nil {
+		return false, err
 	}
 
 	if err := s.createOwnedWorkspaceRoot(runtime, runtime.WorkspaceDir); err != nil {
@@ -206,6 +200,21 @@ func (s *Server) provisionWorkspaceRuntimeWithLifecycleLockHeld(ctx context.Cont
 	return recoveryMode, nil
 }
 
+// Caller holds the workspace lifecycle lock while validating persisted ownership.
+func (s *Server) requireCurrentWorkspaceGeneration(runtime *WorkspaceRuntime) error {
+	if s.store == nil {
+		return nil
+	}
+	meta, err := s.store.GetWorkspaceMetadata(runtime.ID)
+	if err != nil {
+		return err
+	}
+	if meta != nil && meta.EvictionGeneration != runtime.EvictionGeneration {
+		return fmt.Errorf("workspace generation changed before provisioning")
+	}
+	return nil
+}
+
 // isContainerUnavailableError reports whether err means the devcontainer could not be
 // resolved and a workspace recovery attempt is therefore worth making.
 //
@@ -233,6 +242,12 @@ func (s *Server) recoverWorkspaceRuntime(ctx context.Context, runtime *Workspace
 		return err
 	}
 	defer lock.Unlock()
+	return s.recoverWorkspaceRuntimeLocked(ctx, runtime)
+}
+
+// Caller holds workspace lifecycle. Factory callers enter here before taking
+// sessionHostMu; terminal recovery uses the locking wrapper above.
+func (s *Server) recoverWorkspaceRuntimeLocked(ctx context.Context, runtime *WorkspaceRuntime) error {
 	snapshot, stateErr := s.refreshWorkspaceEvictionState(runtime)
 	if stateErr != nil {
 		return stateErr
