@@ -104,7 +104,7 @@ The comment about not awaiting is there because a test caught an early version t
 
 ## How it was checked
 
-On staging, two projects were deleted through the Settings page. They stayed gone after the next cron run, which on the old code would have recreated both. Then one more delete at desktop size and one at phone size: right after each delete, the project no longer appeared anywhere on the page, and it stayed gone after reloading the dashboard and the Projects page. After the production deploy, a read-only check of production data found no new copies. The copies created before the fix are still there as ordinary projects, so deleting them once more should keep them gone, as it did on staging.
+On staging, two projects were deleted through the Settings page. They stayed gone after the next cron run, which on the old code would have recreated both. Then one more delete at desktop size and one at phone size: right after each delete, the project no longer appeared anywhere on the page, and it stayed gone after reloading the dashboard and the Projects page. After the production deploy, a read-only check of production data found no new copies. The copies created before the fix were still there as ordinary projects, so deleting them once more should keep them gone, as it did on staging.
 
 ## What I'm taking from this
 
