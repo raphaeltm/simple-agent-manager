@@ -10,9 +10,9 @@
 # This builds the agent through the real Makefile targets in three environments that
 # differ the way build hosts do, each from a different checkout path with its own empty
 # build cache:
-#   deploy:    build-linux-amd64 build-linux-arm64, ambient environment (Actions deploy path)
+#   deploy:    build-linux-amd64 build-linux-arm64 prepare-builder, ambient environment (Actions deploy path)
 #   installer: build-all with CGO_ENABLED=1 exported (installer path, caller asks for cgo)
-#   no-cc:     build-linux-amd64 build-linux-arm64 with no usable C compiler
+#   no-cc:     build-linux-amd64 build-linux-arm64 prepare-builder with no usable C compiler
 # and requires identical sha256 per architecture, no ELF interpreter (static), and a
 # CGO_ENABLED=0 build setting. Before the fix the deploy binary was dynamic and the no-cc
 # build failed outright.
@@ -38,8 +38,10 @@ for env_name in "${!src[@]}"; do
   mkdir -p "${src[$env_name]}"
   # Working-tree files git would commit: uncommitted edits are tested, ignored output
   # (a stale local bin/) is not copied.
-  (cd "$repo_root/packages/vm-agent" && git ls-files -z --cached --others --exclude-standard \
-    | xargs -0 cp --parents -t "${src[$env_name]}")
+  # (A tracked file deleted locally is skipped rather than failing the copy.)
+  (cd "$repo_root/packages/vm-agent" && git ls-files -z --cached --others --exclude-standard --deduplicate \
+    | while IFS= read -r -d '' f; do [ -e "$f" ] && printf '%s\0' "$f"; done \
+    | xargs -0 -r cp --parents -t "${src[$env_name]}")
 done
 
 run_build() {
@@ -51,35 +53,50 @@ run_build() {
 }
 
 (cd "${src[deploy]}" && run_build deploy \
-  make build-linux-amd64 build-linux-arm64 VERSION="$version" BUILD_DATE="$build_date")
+  make build-linux-amd64 build-linux-arm64 prepare-builder CONTAINER_ARTIFACT_DIR=bin \
+  VERSION="$version" BUILD_DATE="$build_date")
 (cd "${src[installer]}" && run_build installer CGO_ENABLED=1 \
   make build-all VERSION="$version" BUILD_DATE="$build_date")
 (cd "${src[no-cc]}" && run_build no-cc CC=/nonexistent/sam-no-c-compiler CXX=/nonexistent/sam-no-cxx-compiler \
-  make build-linux-amd64 build-linux-arm64 VERSION="$version" BUILD_DATE="$build_date")
+  make build-linux-amd64 build-linux-arm64 prepare-builder CONTAINER_ARTIFACT_DIR=bin \
+  VERSION="$version" BUILD_DATE="$build_date")
 
 status=0
-for arch in amd64 arm64; do
-  first=""
-  for env_name in deploy installer no-cc; do
-    bin="${src[$env_name]}/bin/vm-agent-linux-$arch"
+check_binary() {
+  local label=$1 bin=$2 headers settings
+  # Captured first: `cmd | grep -q` under pipefail can report the producer's SIGPIPE.
+  headers=$(readelf -lW "$bin")
+  settings=$(go version -m "$bin")
+  if grep -q 'INTERP' <<<"$headers"; then
+    echo "::error::$label has an ELF interpreter (dynamically linked)" >&2
+    status=1
+  fi
+  if ! grep -Eq '^[[:space:]]+build[[:space:]]+CGO_ENABLED=0$' <<<"$settings"; then
+    echo "::error::$label was not built with CGO_ENABLED=0" >&2
+    status=1
+  fi
+}
+
+# compare <artifact name> <env>...: same bytes in every listed environment, each static.
+compare() {
+  local name=$1 first="" env_name bin sum; shift
+  for env_name in "$@"; do
+    bin="${src[$env_name]}/bin/$name"
     sum=$(sha256sum "$bin" | cut -d' ' -f1)
-    echo "linux/$arch $env_name sha256=$sum"
-    if readelf -lW "$bin" | grep -q 'INTERP'; then
-      echo "::error::$env_name linux/$arch binary has an ELF interpreter (dynamically linked): $(readelf -lW "$bin" | grep -A1 INTERP | tail -1)" >&2
-      status=1
-    fi
-    if ! go version -m "$bin" | grep -Eq '^[[:space:]]+build[[:space:]]+CGO_ENABLED=0$'; then
-      echo "::error::$env_name linux/$arch binary was not built with CGO_ENABLED=0" >&2
-      status=1
-    fi
+    echo "$name $env_name sha256=$sum"
+    check_binary "$env_name $name" "$bin"
     if [ -z "$first" ]; then
       first=$sum
     elif [ "$sum" != "$first" ]; then
-      echo "::error::linux/$arch bytes differ between build environments ($env_name sha256=$sum, deploy sha256=$first)" >&2
+      echo "::error::$name bytes differ between build environments ($env_name sha256=$sum, first sha256=$first)" >&2
       status=1
     fi
   done
-done
+}
 
-[ "$status" -eq 0 ] && echo "VM-agent linux/amd64 and linux/arm64 builds are static and byte-identical across environments"
+compare vm-agent-linux-amd64 deploy installer no-cc
+compare vm-agent-linux-arm64 deploy installer no-cc
+compare sam-builder-linux-amd64 deploy no-cc
+
+[ "$status" -eq 0 ] && echo "VM-agent linux/amd64, linux/arm64 and sam-builder builds are static and byte-identical across environments"
 exit "$status"
