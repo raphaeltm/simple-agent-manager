@@ -18,13 +18,29 @@ export type WorkspaceTab =
   | {
       id: string;
       kind: 'chat';
+      /** Identifies the conversation shown: the linked project chat, or the agent session. */
       sessionId: string;
+      /**
+       * The agent session that Stop and rename act on (`agent_sessions.id`). For a linked
+       * project chat this is the chat's canonical agent session, and `null` until it is known
+       * or when the chat has none, in which case there is nothing to stop.
+       */
+      agentSessionId: string | null;
       title: string;
-      status: AgentSession['status'];
+      /** The agent session's status; `null` when no agent session is known. */
+      status: AgentSession['status'] | null;
       hostStatus?: AgentHostStatus | null;
       viewerCount?: number | null;
       badge?: string;
     };
+
+/**
+ * A chat tab for a workspace's linked project chat: it shows the chat transcript, while
+ * Stop acts on the chat's agent session. Per-agent-session tabs use one id for both.
+ */
+export function isLinkedChatTab(tab: WorkspaceTab): boolean {
+  return tab.kind === 'chat' && tab.agentSessionId !== tab.sessionId;
+}
 
 export const GIT_STATUS_POLL_INTERVAL_MS = 30_000;
 export const GIT_STATUS_RETRY_DELAYS_MS = [750, 1500];

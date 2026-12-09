@@ -224,7 +224,7 @@ func sessionHostForRole(t *testing.T, role string, workspaceID, sessionID string
 	hostKey := workspaceID + ":" + sessionID
 	var host *acp.SessionHost
 	if restore {
-		host = s.getOrCreateSessionHostForRestore(hostKey, workspaceID, sessionID, session, runtime, "", true)
+		host = s.getOrCreateSessionHostForRestore(context.Background(), hostKey, workspaceID, sessionID, session, runtime, sessionHostCreationOptions{restoreOwner: true})
 	} else {
 		host = s.getOrCreateSessionHost(hostKey, workspaceID, sessionID, session, runtime, "")
 	}

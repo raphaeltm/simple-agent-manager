@@ -4,8 +4,7 @@ import { useNavigate } from 'react-router';
 
 import { useAuth } from '../components/AuthProvider';
 import { ProjectSummaryCard } from '../components/ProjectSummaryCard';
-import { useProjectList } from '../hooks/useProjectData';
-import { deleteProject } from '../lib/api';
+import { useDeleteProject, useProjectList } from '../hooks/useProjectData';
 import { PROJECT_LIST_LIMIT } from '../lib/project-query-config';
 
 export function Projects() {
@@ -15,13 +14,13 @@ export function Projects() {
     queryScope: user?.id ?? '',
     limit: PROJECT_LIST_LIMIT,
   });
+  const { deleteProject } = useDeleteProject(user?.id ?? '');
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const handleDelete = async (id: string) => {
     try {
       setDeleteError(null);
       await deleteProject(id);
-      refresh();
     } catch (err) {
       setDeleteError(err instanceof Error ? err.message : 'Failed to delete project');
     }

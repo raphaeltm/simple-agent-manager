@@ -51,6 +51,7 @@ func TestMcpServerHeadersSurviveFullRoundTrip(t *testing.T) {
 	// A vm-agent restart empties the in-memory map; the SessionHost is then built from SQLite.
 	hostKey := "ws-1:sess-1"
 	delete(s.sessionMcpServers, hostKey)
+	registerHostSessionFixture(t, s, "ws-1", "sess-1")
 	host := s.getOrCreateSessionHost(hostKey, "ws-1", "sess-1", agentsessions.Session{
 		ID:          "sess-1",
 		WorkspaceID: "ws-1",

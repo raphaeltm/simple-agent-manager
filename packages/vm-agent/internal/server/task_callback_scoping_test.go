@@ -185,6 +185,7 @@ func TestTaskSessionHostBindsFatalCompletionToControlPlaneCallback(t *testing.T)
 		agentSessions:     agentsessions.NewManager(),
 		workspaces:        make(map[string]*WorkspaceRuntime),
 	}
+	registerHostSessionFixture(t, s, "workspace-a", "session-a")
 	host := s.getOrCreateSessionHost(
 		hostKey,
 		"workspace-a",

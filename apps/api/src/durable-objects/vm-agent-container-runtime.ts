@@ -3,6 +3,7 @@ import * as v from 'valibot';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { readResponseJson } from '../lib/runtime-validation';
+import { getCfContainerCreateWorkspaceTimeoutMs } from '../services/cf-container-timeouts';
 import { signNodeManagementToken } from '../services/jwt';
 import { finalizeWorkspaceLifecycleClosure } from '../services/workspace-lifecycle-finalizer';
 import {
@@ -73,20 +74,25 @@ const sessionsProbeResponseSchema = v.object({
       v.object({
         id: v.optional(v.unknown()),
         hostStatus: v.optional(v.unknown()),
+        status: v.optional(v.string()),
+        workspaceId: v.optional(v.string()),
       })
     )
   ),
 });
 
-export async function probeLiveRuntimeSession(input: {
-  env: Env;
-  userId: string;
-  nodeId: string;
-  workspaceId: string;
-  agentSessionId: string;
-  vmAgentPort: number;
-  containerFetch: (request: Request, port: number) => Promise<Response>;
-}): Promise<boolean> {
+export async function inspectRuntimeAgentSession(
+  input: {
+    env: Env;
+    userId: string;
+    nodeId: string;
+    workspaceId: string;
+    agentSessionId: string;
+    vmAgentPort: number;
+    containerFetch: (request: Request, port: number) => Promise<Response>;
+  },
+  options: { requireReadyHost?: boolean } = {}
+): Promise<'live' | 'inactive' | 'missing' | 'unready'> {
   const { token } = await signNodeManagementToken(
     input.userId,
     input.nodeId,
@@ -121,14 +127,102 @@ export async function probeLiveRuntimeSession(input: {
     sessionsProbeResponseSchema,
     'vm_agent_container_runtime.session_probe'
   );
-  return Boolean(
-    body.sessions?.some(
-      (session) =>
-        session.id === input.agentSessionId &&
-        typeof session.hostStatus === 'string' &&
-        LIVE_SESSION_HOST_STATUSES.has(session.hostStatus)
+  const matches = body.sessions?.filter((session) => session.id === input.agentSessionId) ?? [];
+  if (matches.length !== 1) return 'missing';
+  const session = matches[0];
+  if (!session) return 'missing';
+  if (session.workspaceId !== undefined && session.workspaceId !== input.workspaceId)
+    return 'missing';
+  if (
+    typeof session.hostStatus === 'string' &&
+    LIVE_SESSION_HOST_STATUSES.has(session.hostStatus)
+  ) {
+    // Error-mirror reconciliation needs proof of a usable host. Existing live
+    // probes also admit idle/starting for their broader liveness contract.
+    if (
+      options.requireReadyHost &&
+      session.hostStatus !== 'ready' &&
+      session.hostStatus !== 'prompting'
     )
+      return 'unready';
+    return 'live';
+  }
+  // Intent must come from the still-running runtime's manager, not D1: the stop
+  // route can write stopped even when its remote stop failed. Require full identity.
+  if (
+    session.workspaceId === input.workspaceId &&
+    (session.status === 'stopped' || session.status === 'suspended')
+  )
+    return 'inactive';
+  return 'missing';
+}
+
+export async function probeLiveRuntimeSession(
+  input: Parameters<typeof inspectRuntimeAgentSession>[0]
+): Promise<boolean> {
+  return (await inspectRuntimeAgentSession(input)) === 'live';
+}
+
+type RuntimeAgentInput = Parameters<typeof inspectRuntimeAgentSession>[0];
+
+async function requestRuntimeAgentLifecycle(
+  input: RuntimeAgentInput,
+  operation: 'resume' | 'stop',
+  body: { restoreAgent?: boolean; resumeAttemptId?: string; worktreePath?: string }
+): Promise<Response> {
+  const { token } = await signNodeManagementToken(
+    input.userId,
+    input.nodeId,
+    input.workspaceId,
+    input.env
   );
+  return input.containerFetch(
+    new Request(
+      `http://localhost:${input.vmAgentPort}/workspaces/${input.workspaceId}/agent-sessions/${input.agentSessionId}/${operation}`,
+      {
+        method: 'POST',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(getCfContainerCreateWorkspaceTimeoutMs(input.env)),
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          'X-SAM-Node-Id': input.nodeId,
+          'X-SAM-Workspace-Id': input.workspaceId,
+        },
+        body: JSON.stringify(body),
+      }
+    ),
+    input.vmAgentPort
+  );
+}
+
+/** Resume a known inactive manager record, never replay a prompt or restore HOME/WIP. */
+export async function resumeInactiveRuntimeAgent(
+  input: RuntimeAgentInput,
+  resumeAttemptId?: string,
+  worktreePath?: string
+): Promise<boolean> {
+  const response = await requestRuntimeAgentLifecycle(input, 'resume', {
+    restoreAgent: true,
+    resumeAttemptId,
+    worktreePath,
+  });
+  if (!response.ok) return false;
+  const session = await readResponseJson(
+    response,
+    v.object({ id: v.string(), workspaceId: v.string(), status: v.literal('running') }),
+    'vm_agent_container_runtime.agent_resume'
+  );
+  return session.id === input.agentSessionId && session.workspaceId === input.workspaceId;
+}
+
+/** Compensate only this acknowledged process, never stop a successor host/runtime. */
+export async function stopResumedRuntimeAgent(
+  input: RuntimeAgentInput,
+  resumeAttemptId: string
+): Promise<void> {
+  const response = await requestRuntimeAgentLifecycle(input, 'stop', { resumeAttemptId });
+  if (!response.ok) throw new Error('agent_resume_cleanup_failed');
 }
 
 export function parsePositiveRuntimeSetting(raw: string | undefined, fallback: number): number {
