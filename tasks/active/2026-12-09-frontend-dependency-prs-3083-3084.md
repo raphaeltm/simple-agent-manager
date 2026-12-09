@@ -51,17 +51,17 @@ desktop/mobile screenshots are still owed before either can merge.
 - [x] Local review: ui-ux-specialist PASS + task-completion-validator WARN (owed evidence/staging only)
 - [x] Bring branch up to date with main by normal merge (d79e9b33a, no force push)
 - [x] CodeRabbit requested once: label run 48200848435 startup_failure, dispatch 48200952449 HTTP 401 -> best-effort ended
-- [ ] Staging: deep links, navigation, back/forward, 404 path; lease released
-- [ ] Full CI green on final head; evidence posted to PR; merge in release order; observe automatic release
+- [x] Staging: primary 48203758965 on d79e9b33, live desktop+mobile (unauth redirect, deep link, chat-list nav with content, back/forward, drawer/sidebar, redirects, unknown/encoded/double-slash URLs); lease released 48207605019
+- [x] Full CI green on final head; evidence posted to PR; merged 01:49Z as 16d89f0c; SHIPPED by automatic production 48211047415 (verify deployed commit 02:23:28Z), prod smoke 200
 
 ### #3084
 - [x] Frozen install, web build + typecheck, full web unit suite (442 files / 5644 tests PASS)
 - [x] Chart Playwright audit with heavy data, desktop + mobile, tooltip/tap/keyboard/resize, screenshots reviewed; identical audit on main 3.10.1 baseline
 - [x] Immer consumer smoke: workflow-runs-audit (xyflow graph) 36/36 PASS
 - [x] Local review: ui-ux-specialist PASS + task-completion-validator WARN (owed evidence/staging only)
-- [ ] Bring branch up to date with main by normal merge if needed
-- [ ] CodeRabbit requested once; outcome recorded
-- [ ] Staging: admin analytics + costs charts render and tooltips work; lease released
+- [x] Bring branch up to date with main by normal merge (Dependabot rebased itself to 54cbe064; task merge 14ec6ba4 after #3083 shipped)
+- [x] CodeRabbit requested once: label 48203391428 startup_failure, dispatch 48203473231 HTTP 401 -> best-effort ended
+- [x] Staging: staging2 48207626983 on 54cbe064, live real-data desktop+mobile, 6 charts with tooltips; lease released 48211311917
 - [ ] Full CI green on final head; evidence posted; merge in release order; observe automatic release
 
 ## Acceptance Criteria
@@ -75,9 +75,13 @@ desktop/mobile screenshots are still owed before either can merge.
 - Evidence images and the scratch audit specs (`.ts.txt`) are in `tasks/evidence/2026-12-09-deps-3083-3084/`.
 - #3084 fixes a SAM-visible bug: on recharts 3.10.1 the Admin Costs "Cost by Model" tooltip showed the
   first row's cost when `shortModel()` labels repeat; 3.11.3 shows the hovered row (upstream #8318).
-- #3084: after a touch tap 3.10.1 drew a focus ring round the chart; 3.11.3 does not. Keyboard
-  `:focus-visible` (2px solid) and arrow-key tooltip navigation are unchanged on both versions.
+- #3084 focus: keyboard `:focus-visible` (2px solid) and arrow-key tooltip navigation are unchanged on
+  both versions. A tap focus outline appeared on 3.10.1 locally and on 3.11.3 on staging2; one local
+  3.11.3 run without it was not reproducible, so no focus behaviour change is claimed.
 - Pre-existing on main, not caused by either bump: grey Recharts default hover band on the cost-by-model
   bar chart, clipped mobile Y-axis labels on cost/usage charts, bare "Session not found" with no recovery
   action on a missing chat session.
 - Playwright's output folder is wiped on every run; copy screenshots out before running another spec.
+- The workspace's `SAM_PLAYWRIGHT_PRIMARY_USER` is not a SAM token (`Invalid token format`); staging sign-in
+  used workload identity instead.
+- Pre-existing bug filed: `tasks/backlog/2026-12-09-malformed-session-id-comments-500.md`, Idea `01M9C8F4407EHQJTBEFVQ1JQKT`.
