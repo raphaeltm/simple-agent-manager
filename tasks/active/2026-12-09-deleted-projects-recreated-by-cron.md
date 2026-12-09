@@ -56,7 +56,7 @@ the persistence allowlist), and the Settings delete flow never updated it.
       from the cached sidebar list at once"): real Settings delete UI, a sidebar on the same hook and
       key, the refetch held pending. Red with the cache update disabled, green with it. It also caught
       that awaiting the invalidate blocked navigation on the list refetch; fixed.
-- [ ] Staging: delete from Settings and confirm the sidebar/dashboard drop it immediately and after reload.
+- [x] Staging (`2de59da9`, run 48207695855): deleted from Settings at 1280×800 and 375×667; the name went from 3 and 2 mentions to 0 right after the delete and 0 after full reloads. No 5xx, console errors or overflow. Screenshots on PR #3093.
 
 ## Follow-up for the user
 
@@ -68,4 +68,4 @@ deleting them is permanent. Deleting before deploy just re-triggers the loop.
 - [x] A deleted project is not recreated by any cron tick (worker test, verified discriminating)
 - [x] Deleted project's workspace history is still kept (detached), not destroyed
 - [x] Staging verification of the cron flow
-- [ ] Staging verification of the sidebar/dashboard after delete
+- [x] Staging verification of the sidebar/dashboard after delete
