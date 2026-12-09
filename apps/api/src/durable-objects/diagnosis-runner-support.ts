@@ -53,6 +53,9 @@ export function initialRunnerState(row: {
   start_time: string;
   end_time: string;
 }): RunnerState {
+  const diagnosisTarget = row.error_id
+    ? `platform error ${row.error_id}`
+    : 'the selected error window';
   return {
     runId: row.id,
     createdBy: row.created_by,
@@ -65,7 +68,7 @@ export function initialRunnerState(row: {
       { role: 'system', content: SYSTEM_PROMPT },
       {
         role: 'user',
-        content: `Diagnose ${row.error_id ? `platform error ${row.error_id}` : 'the selected error window'} from ${row.start_time} to ${row.end_time}.`,
+        content: `Diagnose ${diagnosisTarget} from ${row.start_time} to ${row.end_time}.`,
       },
     ],
     pendingTools: [],
