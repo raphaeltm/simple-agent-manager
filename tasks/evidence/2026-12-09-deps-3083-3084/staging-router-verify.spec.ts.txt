@@ -1,0 +1,162 @@
+/**
+ * Live staging verification for Dependabot PR #3083 (react-router 8.5.3). Not committed.
+ * Read-only: signs in with the staging smoke token and navigates existing data only.
+ */
+import { readFileSync } from 'node:fs';
+
+import { expect, type Page, test } from '@playwright/test';
+
+const APP = 'https://app.sammy.party';
+const API = 'https://api.sammy.party';
+const SHOTS = '../../.tmp/staging-shots';
+
+function watch(page: Page) {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => {
+    if (m.type() === 'error') problems.push(`console: ${m.text().slice(0, 200)}`);
+  });
+  page.on('response', (r) => {
+    if (r.status() >= 400) problems.push(`http ${r.status()} ${r.request().method()} ${r.url().slice(0, 180)} @ ${new URL(page.url()).pathname}`);
+  });
+  return problems;
+}
+
+async function shot(page: Page, name: string, info: { project: { name: string } }) {
+  const vp = page.viewportSize();
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: `${SHOTS}/${name}-${vp?.width}x${vp?.height}.png` });
+  void info;
+}
+
+async function noOverflow(page: Page) {
+  const o = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  expect(o, 'no horizontal overflow').toBe(false);
+}
+
+test('unauthenticated deep link redirects to sign-in without errors', async ({ page }, info) => {
+  const problems = watch(page);
+  await page.goto(`${APP}/projects/some-project/chat/some-session?x=1`);
+  await page.waitForLoadState('networkidle');
+  expect(new URL(page.url()).pathname).not.toContain('/projects/');
+  await expect(page.locator('body')).toContainText(/sign in|log in|github|continue/i);
+  await shot(page, 'staging-unauth-redirect', info);
+  expect(problems.filter((p) => !/401|get-session/i.test(p))).toEqual([]);
+});
+
+test('authenticated routing: deep link, navigation, back/forward, redirects, odd URLs', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const problems = watch(page);
+  // Workload-identity sign-in (the stored smoke token in this workspace is not a SAM token).
+  const wif = JSON.parse(readFileSync(process.env.SAM_STAGING_WIF_FILE ?? '', 'utf8')) as {
+    sessionCookie: string;
+  };
+  const [cookieName, ...rest] = wif.sessionCookie.split(';')[0].split('=');
+  await page.context().addCookies([
+    { name: cookieName, value: rest.join('='), domain: '.sammy.party', path: '/', httpOnly: true, secure: true, sameSite: 'Lax' },
+  ]);
+  const session = await page.request.get(`${API}/api/auth/get-session`);
+  expect(session.status()).toBe(200);
+
+  const projects = (await (await page.request.get(`${API}/api/projects`)).json()) as {
+    projects: Array<{ id: string; name: string }>;
+  };
+  let projectId = '';
+  let sessions: Array<{ id: string; topic: string | null }> = [];
+  for (const p of projects.projects) {
+    const r = await page.request.get(`${API}/api/projects/${p.id}/sessions?limit=20`);
+    if (!r.ok()) continue;
+    const body = (await r.json()) as { sessions: Array<{ id: string; topic: string | null }> };
+    if (body.sessions.length >= 2) {
+      projectId = p.id;
+      sessions = body.sessions;
+      break;
+    }
+  }
+  expect(projectId, 'a staging project with at least two chat sessions').not.toBe('');
+  const a = sessions[0];
+  const b = sessions.find(
+    (x) => x.id !== a.id && x.topic && x.topic.slice(0, 20) !== (a.topic ?? '').slice(0, 20)
+  );
+  expect(b, 'a second session with a distinct title').toBeTruthy();
+  if (!b) return;
+  console.log('STAGING_PROJECT', projectId, 'sessions', sessions.length);
+
+  // 1. Deep link straight into session A.
+  await page.goto(`${APP}/projects/${projectId}/chat/${a.id}`);
+  await expect(page).toHaveURL(new RegExp(`/chat/${a.id}$`));
+  await page.waitForLoadState('networkidle');
+  await noOverflow(page);
+  await shot(page, 'staging-deeplink-chat', info);
+
+  // 2. In-app navigation to session B via a client-side navigate (pushState through the app's router).
+  const openList = page.getByRole('button', { name: /^Open chat list/ });
+  if (await openList.isVisible()) await openList.click();
+  const bTopic = (b.topic ?? '').slice(0, 20);
+  let item = page.getByRole('button', { name: new RegExp(bTopic.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).first();
+  if (bTopic && !(await item.isVisible().catch(() => false))) {
+    const history = page.getByRole('button', { name: /^History/ }).first();
+    if (await history.isVisible().catch(() => false)) await history.click();
+    item = page.getByRole('button', { name: new RegExp(bTopic.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).first();
+  }
+  await item.click();
+  await expect(page).not.toHaveURL(new RegExp(`/chat/${a.id}$`));
+  await expect(page).toHaveURL(/\/chat\/[^/]+$/);
+  const bId = new URL(page.url()).pathname.split('/').pop() as string;
+  expect(sessions.some((x) => x.id === bId), 'landed on a real session of this project').toBe(true);
+  await page.waitForLoadState('networkidle');
+  await shot(page, 'staging-inapp-chat-b', info);
+
+  // 3. Back and forward.
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/chat/${a.id}$`));
+  await page.goForward();
+  await expect(page).toHaveURL(new RegExp(`/chat/${bId}$`));
+
+  // 4. Sidebar link / mobile drawer to Ideas, then back.
+  const menu = page.getByRole('button', { name: 'Open navigation menu' });
+  if (await menu.isVisible()) {
+    await menu.click();
+    await page.getByRole('dialog', { name: 'Navigation menu' }).getByRole('button', { name: 'Ideas', exact: true }).click();
+  } else {
+    await page.getByRole('link', { name: 'Ideas', exact: true }).first().click();
+  }
+  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/ideas$`));
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/chat/${bId}$`));
+
+  // 5. Index and legacy redirects, query string preserved.
+  await page.goto(`${APP}/projects/${projectId}`);
+  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/overview$`));
+  await page.goto(`${APP}/projects/${projectId}/notifications`);
+  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/inbox\\?filter=updates$`));
+  await page.goto(`${APP}/settings`);
+  const tSettings = Date.now();
+  await expect(page).toHaveURL(/\/settings\/agents$/, { timeout: 15_000 });
+  console.log("SETTINGS_REDIRECT_MS", Date.now() - tSettings);
+
+  // 6. Unknown, encoded and double-slash URLs land safely.
+  await page.goto(`${APP}/definitely-not-a-route/%E2%9C%85?x=%3Cscript%3E#h`);
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.goto(`${APP}/projects/${projectId}/chat/not%20a%2Fsession`);
+  await page.waitForLoadState('networkidle');
+  await expect(page.locator('body')).not.toContainText(/something went wrong/i);
+  await shot(page, 'staging-odd-session-url', info);
+  await page.goto(`${APP}//projects`);
+  await page.waitForLoadState('networkidle');
+  await expect(page.locator('body')).not.toContainText(/something went wrong/i);
+  console.log('DOUBLE_SLASH_LANDED', new URL(page.url()).pathname);
+
+  // 7. Dashboard renders after all of that.
+  await page.goto(`${APP}/dashboard`);
+  await page.waitForLoadState('networkidle');
+  await noOverflow(page);
+  await shot(page, 'staging-dashboard', info);
+
+  const out = await page.request.post(`${API}/api/auth/sign-out`, { headers: { origin: APP }, data: {} });
+  console.log('SIGN_OUT', out.status());
+  console.log('PROBLEMS', JSON.stringify(problems));
+  expect(problems.filter((p) => !/404/.test(p))).toEqual([]);
+});
