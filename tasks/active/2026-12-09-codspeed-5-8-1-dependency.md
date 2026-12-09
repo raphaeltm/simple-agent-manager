@@ -18,10 +18,10 @@ Upstream adds bounded installer download retries, retains release installer hash
 - [x] Frozen dependency installation succeeds.
 - [x] Existing exact benchmark command succeeds locally (five benchmarks, Vitest 4.1.5/plugin 6.1.0). Local timings are not hosted simulation measurements.
 - [x] No-secret-readback scan, whitespace and workflow formatting pass.
-- [ ] Independent security/workflow specialist and task-completion review complete; every actual finding addressed.
-- [ ] Request CodeRabbit once at materially ready state and record outcome.
+- [x] Independent security/workflow specialist and task-completion review complete; every actual finding addressed.
+- [x] Request CodeRabbit once at materially ready state and record outcome.
 - [ ] Current full CI and actual hosted CodSpeed simulation workflow pass on reviewed head.
-- [ ] Confirm applicable runtime/staging/visual gates with local reviewers; no application behavior changed.
+- [x] Confirm applicable runtime/staging/visual gates with local reviewers; no application behavior changed.
 - [ ] Fresh ownership/reviews/checks/release sequencing reconciled before normal merge; production decisions remain with migration owner.
 - [ ] Observe actual post-merge outcomes and clean up worktree.
 
@@ -32,3 +32,11 @@ Upstream adds bounded installer download retries, retains release installer hash
 ## Coordination
 
 PR3078 is merged at main `d4ce01d556783acb17c8b02d4d27b3ff25b907d8`, but automatic production 48294751516 failed on an Ubuntu package-index size mismatch. Manual production retry/release decision is routed through existing migration owner. This task may perform bounded non-runtime engineering; no concurrent runtime merge/deploy or new unattended authority.
+
+## Completed candidate verification
+
+Independent local security review PASS at02897467 (action source unchanged in25c); task-completion review PASS at25c23fccf98a08f296750189aab9544a6a21aad3. No findings. Both confirm application staging/VM/UI checks inapplicable to this benchmark-only pin; actual hosted integration is required.
+
+Actual hosted CodSpeed48299607863 SUCCESS on25c: actionca909, installer hash verification for5.8.1, five nonempty simulation benchmarks, performance-data upload and action/post completion. FullCI48299596495 attempt2 SUCCESS/all29checks PASS or applicable SKIP. Attempt1 failed only initial PR-body evidence (missing preflight markers/reviewer pending), corrected and both validators locally PASS before exactly one failed-only rerun. Codex25c zero findings, SonarPASS. One CodeRabbit label request12:14 triggered48299610143 startup_failure; later actual Botuser skip. Best effort ended immediately, no retrigger/waiver.
+
+This final task-record-only commit does not change benchmark inputs; fresh final-head CI remains required before merge. The separate migration owner has taken responsibility for3078 automatic deployment recovery and says the remaining batch can proceed under normal gates. This task will make no manual production deployment or retry; a newer main automatic run, if triggered, supersedes the older failed tip. Coordinate one release actor and observe exact deployed-commit evidence. No deployment-policy change or new authority.
