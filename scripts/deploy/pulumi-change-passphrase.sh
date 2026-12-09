@@ -51,7 +51,6 @@ dry_run="${DRY_RUN:-true}"
   fail "The new passphrase starts or ends with a space. Store it without surrounding spaces."
 ((${#replacement} >= min_length)) ||
   fail "The new passphrase is shorter than $min_length characters."
-[[ "$replacement" != "$current" ]] || fail "The new passphrase is the same as the current one."
 
 stack_file="Pulumi.$stack.yaml"
 probe_key='passphrase-change-probe'
@@ -88,6 +87,17 @@ describe() {
     *) echo "could not be checked" ;;
   esac
 }
+
+# After the change the owner replaces the old secret with the new value. From then on both secrets
+# are the same string, and a run only confirms that this string opens the stack.
+if [[ "$replacement" == "$current" ]]; then
+  [[ "$(check "$(openssl rand -base64 32)")" == 1 ]] ||
+    fail "The passphrase check accepted a random value for stack $stack, so it cannot be trusted. Nothing was changed."
+  [[ "$(check "$current")" == 0 ]] ||
+    fail "Both passphrase secrets hold the same value, and it does not open stack $stack. Nothing was changed."
+  echo "Both passphrase secrets hold the same value, and it opens stack $stack. Nothing was changed."
+  exit 0
+fi
 
 new_before="$(check "$replacement")"
 if [[ "$new_before" == 0 ]]; then
