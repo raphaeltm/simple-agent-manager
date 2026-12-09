@@ -472,7 +472,18 @@ List active agent sessions for a workspace.
 
 ### `POST /api/workspaces/:id/agent-sessions/:sessionId/stop`
 
-Stop a running agent session.
+Stop a running agent session while keeping its work and conversation history.
+
+### `POST /api/workspaces/:id/agent-sessions/:sessionId/resume`
+
+Resume a stopped or suspended agent in its existing conversation. A successful response
+returns the agent session with `status: "running"` and retains its conversation and working
+directory; it does not send a prompt. If the saved agent context or worktree cannot be
+restored, the request fails and the follow-up stays unsent.
+
+From a project chat, use
+`POST /api/projects/:projectId/sessions/:sessionId/agent-sessions/:agentSessionId/resume`.
+This authorizes a session writer and resolves the workspace as the conversation's owner.
 
 ## Linked work
 
