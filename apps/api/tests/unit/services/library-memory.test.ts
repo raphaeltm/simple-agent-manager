@@ -112,8 +112,10 @@ describe('Library memory stranded-reservation backstop', () => {
   });
 
   it('derives hold budgets from phase timeouts and falls back on invalid input', () => {
-    expect(libraryMemoryHoldBudget(60_000, 60_000)).toBe(240_000);
-    expect(libraryMemoryHoldBudget(120_000)).toBe(240_000);
+    // Twice the phases, floored at the default backstop.
+    expect(libraryMemoryHoldBudget(60_000, 60_000)).toBe(DEFAULT_LIBRARY_MEMORY_MAX_HOLD_MS);
+    expect(libraryMemoryHoldBudget(600_000)).toBe(1_200_000);
+    expect(libraryMemoryHoldBudget(200_000, 150_000)).toBe(700_000);
     for (const invalid of [[], [0], [-1], [1.5], [Number.MAX_SAFE_INTEGER, 1]]) {
       expect(libraryMemoryHoldBudget(...invalid)).toBe(DEFAULT_LIBRARY_MEMORY_MAX_HOLD_MS);
     }

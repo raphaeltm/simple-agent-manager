@@ -10,6 +10,7 @@ import type { DrizzleD1Database } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
+import { readBodyCapped } from '../lib/read-body-capped';
 import { releaseArrayBuffer } from '../lib/release-array-buffer';
 import { parsePositiveInt } from '../lib/route-helpers';
 import { signTerminalToken } from './jwt';
@@ -184,30 +185,13 @@ async function readWorkspaceDownload(
 ): Promise<{ data: ArrayBuffer; contentType: string }> {
   // Content-Length may be absent or understated; stop reading as soon as the body passes
   // `maxBytes`, so memory never exceeds what the caller reserved.
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  if (res.body) {
-    const reader = res.body.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        chunks.length = 0;
-        await reader.cancel('workspace file exceeds its byte limit').catch(() => undefined);
-        throw new Error(`File too large: ${total} bytes exceeds maximum ${maxBytes}`);
-      }
-      chunks.push(value);
-    }
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
+  const data = await readBodyCapped(
+    res.body,
+    maxBytes,
+    (received) => new Error(`File too large: ${received} bytes exceeds maximum ${maxBytes}`)
+  );
   const contentType = res.headers.get('Content-Type') || 'application/octet-stream';
-  return { data: bytes.buffer, contentType };
+  return { data, contentType };
 }
 
 /**

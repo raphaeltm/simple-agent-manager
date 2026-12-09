@@ -21,7 +21,7 @@ import {
   jsonRpcSuccess,
   type McpTokenData,
 } from './_helpers';
-import { getEncryptionKey, requireWorkspaceId } from './library-tool-helpers';
+import { getEncryptionKey, requireWorkspaceId, workspaceFileSource } from './library-tool-helpers';
 
 /**
  * replace_library_file — download new content from workspace and replace existing library file.
@@ -89,15 +89,7 @@ export async function handleReplaceLibraryFile(
 
     // Reserves the file's declared size, so a small replacement never needs the whole budget.
     const updated = await withWorkspaceFileDownload(
-      {
-        env,
-        vmBaseUrl: vmResult.vmBaseUrl,
-        nodeId: vmResult.nodeId,
-        workspaceId: tokenData.workspaceId,
-        userId: tokenData.userId,
-        filePath: filePath.trim(),
-        holder: 'MCP replace',
-      },
+      workspaceFileSource(env, vmResult, tokenData, filePath, 'MCP replace'),
       async ({ data, contentType }) => {
         // Extract filename from path
         const filename = filePath.trim().split('/').pop() || existingFile.file.filename;

@@ -85,8 +85,11 @@ const token = {
   workspaceId: 'workspace',
   createdAt: '',
 };
-/** `libraryMemoryHoldBudget(transfer, transfer)` with the default 60 s transfer timeout. */
-const MCP_WRITE_HOLD_MS = 2 * (60_000 + 60_000);
+/**
+ * `libraryMemoryHoldBudget(transfer, transfer)` with the default 60 s transfer timeout: twice
+ * the phases is 4 minutes, raised to the 10-minute floor.
+ */
+const MCP_WRITE_HOLD_MS = DEFAULT_LIBRARY_MEMORY_MAX_HOLD_MS;
 const never = () => new Promise<never>(() => {});
 
 /** A VM agent file download response; `declared` overrides the Content-Length header. */
@@ -186,7 +189,7 @@ describe('a stranded Library reservation', () => {
       code: -32603,
       message:
         'Library transfer capacity on this API server is in use by 1 other transfer(s) in ' +
-        'progress (50.0 MiB of 50.0 MiB reserved; oldest: MCP upload, 240s). This transfer ' +
+        'progress (50.0 MiB of 50.0 MiB reserved; oldest: MCP upload, 600s). This transfer ' +
         'needs 0.26 MiB. Please retry shortly.', // 8 KiB file + 256 KiB transfer overhead
       data: { httpStatus: 429, retryable: true },
     });
@@ -313,7 +316,7 @@ describe('a stranded Library reservation', () => {
     mocks.download.mockImplementationOnce(never);
     void handleDownloadLibraryFile(1, { fileId: 'big' }, token, env);
     await settle();
-    // 2 × (60 s download timeout + 60 s transfer timeout)
+    // max(10 min floor, 2 × (60 s download timeout + 60 s transfer timeout))
     vi.setSystemTime(Date.now() + MCP_WRITE_HOLD_MS - 1);
     expect(() => acquireLibraryMemory(1)).toThrow(/oldest: MCP download/);
     vi.setSystemTime(Date.now() + 1);

@@ -15,6 +15,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
+import { readBodyCapped } from '../../lib/read-body-capped';
 import { releaseArrayBuffer } from '../../lib/release-array-buffer';
 import { deleteFiles, uploadFile } from '../file-library';
 import { getUploadMaxBytes } from '../file-library-config';
@@ -35,31 +36,11 @@ export class DebugPackageTooLargeError extends Error {
 }
 
 /** Reads a stream into one buffer, cancelling it as soon as more than `capBytes` arrive. */
-export async function readStreamCapped(
+export function readStreamCapped(
   body: ReadableStream<Uint8Array> | null,
   capBytes: number
 ): Promise<ArrayBuffer> {
-  if (!body) return new ArrayBuffer(0);
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > capBytes) {
-      await reader.cancel('debug package byte cap exceeded').catch(() => undefined);
-      throw new DebugPackageTooLargeError(capBytes);
-    }
-    chunks.push(value);
-  }
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out.buffer;
+  return readBodyCapped(body, capBytes, () => new DebugPackageTooLargeError(capBytes));
 }
 
 export function debugPackageDirectory(nodeId: string): string {

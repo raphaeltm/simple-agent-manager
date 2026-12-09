@@ -375,9 +375,10 @@ fit receives `429` (or the MCP retry error) without queuing file buffers. The me
 the `library_memory.refused` warning log name the holders, their reserved bytes and ages.
 
 Each reservation also carries a hold budget: twice the sum of its holder's own phase
-timeouts (`libraryMemoryHoldBudget()`), for example 4 minutes for a download or preview
-at the default 60-second download timeout, or 10 minutes for diagnostic capture
-(`DEFAULT_LIBRARY_MEMORY_MAX_HOLD_MS`). A reservation older than its budget is presumed
+timeouts (`libraryMemoryHoldBudget()`), never less than 10 minutes
+(`DEFAULT_LIBRARY_MEMORY_MAX_HOLD_MS`). At default timeouts every holder gets 10 minutes;
+a browser upload at the highest ingress setting gets 20. A legitimate 50 MiB transfer would
+have to run below about 85 KiB/s to outlive its budget. A reservation older than its budget is presumed
 stranded (its request was canceled or never settled, so its release can no longer run),
 stops counting against the budget, and is logged as `library_memory.reservation_expired`.
 Without this backstop a stranded reservation stayed until the isolate was recycled. The reservation

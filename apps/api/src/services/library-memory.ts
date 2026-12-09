@@ -23,7 +23,9 @@ export const LIBRARY_MEMORY_TRANSFER_OVERHEAD_BYTES = 256 * 1024;
  * released by code running inside the request that took it (a `finally`, a stream `cancel`, a
  * timer); a request that is canceled or never settles cannot run that code, and without a
  * backstop the bytes stay reserved until the isolate is recycled (2026-12-09: ~45 minutes of
- * refused MCP uploads). Ten minutes is above every default phase budget in this module's callers.
+ * refused MCP uploads). It is also the floor of every hold budget (`libraryMemoryHoldBudget`):
+ * expiry trades a bounded outage for a possible over-admission if the holder was in fact still
+ * live, and a legitimate transfer outliving ten minutes is far outside every phase deadline.
  */
 export const DEFAULT_LIBRARY_MEMORY_MAX_HOLD_MS = 10 * 60_000;
 
@@ -60,9 +62,12 @@ const reservations = new Map<number, Reservation>();
 let nextReservationId = 1;
 
 /**
- * Hold budget for a holder bounded by the given phase timeouts: twice their sum, which leaves
- * room for the unbounded-but-short work between phases (decrypt, encrypt, D1). Invalid input
- * falls back to the default backstop.
+ * Hold budget for a holder bounded by the given phase timeouts: twice their sum, and never less
+ * than the default backstop. The factor leaves room for the unbounded-but-short work between
+ * phases (decrypt, encrypt, an R2 put); the floor keeps expiry for presumed-stranded holders
+ * well beyond any legitimate transfer (50 MiB in 10 minutes needs only ~85 KiB/s), because
+ * expiring a holder that is in fact still live over-admits its memory. Invalid input falls back
+ * to the default.
  */
 export function libraryMemoryHoldBudget(...phaseTimeoutsMs: number[]): number {
   const total = phaseTimeoutsMs.reduce((sum, ms) => sum + ms, 0);
@@ -73,7 +78,7 @@ export function libraryMemoryHoldBudget(...phaseTimeoutsMs: number[]): number {
   ) {
     return DEFAULT_LIBRARY_MEMORY_MAX_HOLD_MS;
   }
-  return total * 2;
+  return Math.max(DEFAULT_LIBRARY_MEMORY_MAX_HOLD_MS, total * 2);
 }
 
 /** Bytes to reserve for a transfer of `size` bytes; unknown or invalid sizes take the whole budget. */

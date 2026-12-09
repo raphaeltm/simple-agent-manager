@@ -45,7 +45,7 @@ import {
   type McpTokenData,
   resolveSessionId,
 } from './_helpers';
-import { getEncryptionKey, requireWorkspaceId } from './library-tool-helpers';
+import { getEncryptionKey, requireWorkspaceId, workspaceFileSource } from './library-tool-helpers';
 
 export { handleReplaceLibraryFile } from './library-replace-tool';
 
@@ -327,15 +327,7 @@ export async function handleUploadToLibrary(
     const uploadSessionId = await resolveSessionId(env, tokenData.workspaceId);
     // Reserves the file's declared size, so a small upload never needs the whole budget.
     return await withWorkspaceFileDownload(
-      {
-        env,
-        vmBaseUrl: vmResult.vmBaseUrl,
-        nodeId: vmResult.nodeId,
-        workspaceId: tokenData.workspaceId,
-        userId: tokenData.userId,
-        filePath: filePath.trim(),
-        holder: 'MCP upload',
-      },
+      workspaceFileSource(env, vmResult, tokenData, filePath, 'MCP upload'),
       async ({ data, contentType }) => {
         // Extract filename from path
         const filename = filePath.trim().split('/').pop() || 'unknown';
