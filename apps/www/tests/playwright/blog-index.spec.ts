@@ -1,46 +1,19 @@
-import { ADVISORY, advisoryPinnedNow, nearPinBoundary } from './advisory-pin';
 import { expect, expectNoOverflowOrSeriousAxeViolations, test } from './fixtures';
 
 /**
- * Blog index (src/pages/blog/index.astro): a post with `pinned: true` in its frontmatter leads the
- * page, ahead of newer posts, until its `pinnedUntil` date; the rest stay in date order. The
- * security advisory is pinned until 2026-12-09, so these tests branch on today's expected state.
+ * Blog index (src/pages/blog/index.astro): posts are listed newest first. Pinning (`pinned` /
+ * `pinnedUntil` frontmatter) is covered by tests/blog-pin.test.ts.
  */
 
 test.describe('blog index', () => {
-  test('shows the pinned security advisory first, ahead of newer posts, while it is pinned', async ({ page }) => {
-    test.skip(nearPinBoundary, 'the build and this test may straddle the advisory pin end date');
-    test.skip(!advisoryPinnedNow, 'the advisory pin has ended; covered by the next test');
-    await page.goto('/blog/');
-    const main = page.locator('main');
-    const firstPost = main.locator('a[href^="/blog/"]').first();
-    await expect(firstPost).toHaveAttribute('href', ADVISORY);
-    await expect(firstPost).toContainText('Pinned · Security advisory');
-    await expect(firstPost).toContainText('Check That Your SAM Setup Is Closed');
-
-    // Pinning, not the date, put it there: the grid below starts with a newer post.
-    const pinnedDate = await firstPost.locator('time').getAttribute('datetime');
-    const gridDates = await main
-      .locator('.post-grid time')
-      .evaluateAll((els) => els.map((el) => el.getAttribute('datetime') ?? ''));
-    expect(gridDates.length).toBeGreaterThan(0);
-    expect(gridDates[0] > (pinnedDate ?? '')).toBe(true);
-    expect([...gridDates].sort().reverse()).toEqual(gridDates);
-    // Shown once: the pinned post is not repeated in the grid.
-    await expect(main.locator(`.post-grid a[href="${ADVISORY}"]`)).toHaveCount(0);
-  });
-
-  test('lists the advisory in date order once its pin has ended', async ({ page }) => {
-    test.skip(nearPinBoundary, 'the build and this test may straddle the advisory pin end date');
-    test.skip(advisoryPinnedNow, 'the advisory is still pinned; covered by the previous test');
+  test('lists posts newest first', async ({ page }) => {
     await page.goto('/blog/');
     const main = page.locator('main');
     await expect(main.locator('.post-grid a').first()).toBeVisible();
-    await expect(main.locator('.pinned-card')).toHaveCount(0);
-    await expect(main.locator(`.post-grid a[href="${ADVISORY}"]`)).toHaveCount(1);
     const gridDates = await main
       .locator('.post-grid time')
       .evaluateAll((els) => els.map((el) => el.getAttribute('datetime') ?? ''));
+    expect(gridDates.length).toBeGreaterThan(1);
     expect([...gridDates].sort().reverse()).toEqual(gridDates);
   });
 
