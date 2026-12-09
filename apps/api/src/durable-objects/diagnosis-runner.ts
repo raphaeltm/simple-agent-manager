@@ -206,6 +206,7 @@ export class DiagnosisRunner extends DurableObject<Env> {
       maxTokens,
       promptTokens: completion.usage?.prompt_tokens ?? null,
       completionTokens: completion.usage?.completion_tokens ?? null,
+      model: completion.resolvedModel ?? config.model,
     });
     const usedOutput = completion.usage?.completion_tokens ?? 0;
     const usedInput = completion.usage?.prompt_tokens ?? estimate;

@@ -48,6 +48,8 @@ export interface DebugAgentTraceTurn {
   maxTokens: number;
   promptTokens: number | null;
   completionTokens: number | null;
+  /** The model this turn was actually sent to (see `Completion.resolvedModel`). */
+  model: string;
 }
 
 /**
@@ -218,6 +220,15 @@ function redactTracePersonalData<T>(value: T): T {
   ) as T;
 }
 
+/**
+ * The model a trace is attributed to: the one the last model turn was actually sent to, or the
+ * configured model when the run failed before any model call. `config.model` stays in the
+ * document as the configured value, and every turn records its own model.
+ */
+function traceModel(input: DebugAgentTraceInput): string {
+  return input.traceLog.turns.at(-1)?.model ?? input.config.model;
+}
+
 export function buildDebugAgentTraceDocument(
   traceId: string,
   input: DebugAgentTraceInput,
@@ -229,7 +240,7 @@ export function buildDebugAgentTraceDocument(
       traceId,
       driver: input.driver,
       featureKey: input.featureKey,
-      model: input.config.model,
+      model: traceModel(input),
       config: { ...input.config },
       input: {
         errorId: input.window.errorId,
@@ -273,7 +284,7 @@ async function writeTrace(
       DEBUG_AGENT_TRACE_SCHEMA_VERSION,
       input.driver,
       input.featureKey,
-      input.config.model,
+      traceModel(input),
       input.outcome,
       input.failure?.code ?? null,
       input.runId,

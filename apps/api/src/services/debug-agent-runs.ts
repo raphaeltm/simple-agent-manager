@@ -219,6 +219,7 @@ export async function runDebugDiagnosis(
         maxTokens,
         promptTokens: completion.usage?.prompt_tokens ?? null,
         completionTokens: completion.usage?.completion_tokens ?? null,
+        model: completion.resolvedModel ?? config.model,
       });
       const usedInput = completion.usage?.prompt_tokens ?? requestEstimate;
       const usedOutput = completion.usage?.completion_tokens ?? 0;
