@@ -27,6 +27,7 @@ func TestPromptTimeoutUsesSessionOwnershipNotNodeBootTask(t *testing.T) {
 		{"boot-workspace", "legacy-task", 0},
 		{"other", "unmanaged", time.Hour},
 	} {
+		registerHostSessionFixture(t, s, tc.workspace, tc.session)
 		host := s.getOrCreateSessionHost(tc.workspace+":"+tc.session, tc.workspace, tc.session,
 			agentsessions.Session{ID: tc.session, WorkspaceID: tc.workspace}, nil, "")
 		if host == nil {

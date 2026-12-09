@@ -63,11 +63,7 @@ func TestMcpServerNameSurvivesFullRoundTrip(t *testing.T) {
 		t.Fatalf("expected 3 normalized entries, got %d", len(entries))
 	}
 	wantNames := []string{acp.SamMcpServerName, "zapier", "composio"}
-	for i, want := range wantNames {
-		if entries[i].Name != want {
-			t.Errorf("normalizeMcpServers dropped name at %d: got %q, want %q", i, entries[i].Name, want)
-		}
-	}
+	assertNormalizedMcpNames(t, entries, wantNames)
 
 	s.registerSessionMcpServers("ws-1", "sess-1", entries)
 
@@ -93,6 +89,7 @@ func TestMcpServerNameSurvivesFullRoundTrip(t *testing.T) {
 	hostKey := "ws-1:sess-1"
 	delete(s.sessionMcpServers, hostKey)
 
+	registerHostSessionFixture(t, s, "ws-1", "sess-1")
 	host := s.getOrCreateSessionHost(hostKey, "ws-1", "sess-1", agentsessions.Session{
 		ID:          "sess-1",
 		WorkspaceID: "ws-1",
@@ -175,5 +172,14 @@ func TestNormalizeMcpServersValidatesEveryEntry(t *testing.T) {
 				t.Error("expected normalizeMcpServers to reject the entry list")
 			}
 		})
+	}
+}
+
+func assertNormalizedMcpNames(t *testing.T, entries []acp.McpServerEntry, wantNames []string) {
+	t.Helper()
+	for i, want := range wantNames {
+		if entries[i].Name != want {
+			t.Errorf("normalizeMcpServers dropped name at %d: got %q, want %q", i, entries[i].Name, want)
+		}
 	}
 }

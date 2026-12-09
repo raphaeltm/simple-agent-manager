@@ -41,7 +41,7 @@
     "react-markdown": "catalog:",
     "react-router": "catalog:",
     "react-virtuoso": "catalog:",
-    "recharts": "3.10.1",
+    "recharts": "3.11.3",
     "remark-gfm": "catalog:",
     "tailwindcss": "4.3.3",
     "uplot": "1.6.32",

@@ -6,10 +6,10 @@ godebug multipathtcp=0
 
 require (
 	github.com/MicahParks/keyfunc/v3 v3.9.2
-	github.com/coder/acp-go-sdk v0.19.0
+	github.com/coder/acp-go-sdk v0.20.0
 	github.com/compose-spec/compose-go/v2 v2.17.0
 	github.com/creack/pty v1.1.24
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/klauspost/compress v1.20.5
@@ -17,7 +17,7 @@ require (
 	github.com/pelletier/go-toml/v2 v2.4.3
 	golang.org/x/sys v0.50.0
 	gopkg.in/yaml.v3 v3.0.1
-	modernc.org/sqlite v1.62.0
+	modernc.org/sqlite v1.63.0
 )
 
 require (
