@@ -19,8 +19,8 @@ type normalizedToolOutput struct {
 // bounded content, while arbitrary raw fields and every rawInput remain outside
 // the durable generic-tool path.
 func normalizeRawToolOutput(value any) normalizedToolOutput {
-	output, ok := value.(map[string]any)
-	if !ok || len(output) == 0 {
+	output := rawToolOutputMap(value)
+	if len(output) == 0 {
 		return normalizedToolOutput{}
 	}
 	if formatted, ok := output["formatted_output"].(string); ok && formatted != "" {
@@ -48,6 +48,18 @@ func normalizeRawToolOutput(value any) normalizedToolOutput {
 		return normalizedContentItem(text, textContentItem(text))
 	}
 	return normalizedToolOutput{}
+}
+
+func rawToolOutputMap(value any) map[string]any {
+	if raw, ok := value.(json.RawMessage); ok {
+		var decoded map[string]any
+		if json.Unmarshal(raw, &decoded) != nil {
+			return nil
+		}
+		return decoded
+	}
+	output, _ := value.(map[string]any)
+	return output
 }
 
 func textContentItem(text string) map[string]any {
