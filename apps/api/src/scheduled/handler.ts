@@ -1,7 +1,4 @@
-import { drizzle } from 'drizzle-orm/d1';
-
 import { createDeploymentPublishJobPorts } from '../app-deployment-ports/publish-jobs';
-import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { runAgentEmailRecovery } from '../services/agent-email/recovery';
@@ -18,7 +15,6 @@ import { runLifecycleLatencyWatchdog } from '../services/lifecycle-latency';
 import { isOperationalLoopEnabled } from '../services/operational-kill-switch';
 import { runRuntimeSecretRequestSweep } from '../services/runtime-secret-request-maintenance';
 import { checkProvisioningTimeouts } from '../services/timeout';
-import { migrateOrphanedWorkspaces } from '../services/workspace-migration';
 import { runWorkspaceResourceHistoryCleanup } from '../services/workspace-resource-history';
 import { runCapacityPoolContinuationCron } from './capacity-pool-continuation-cron';
 import { runScheduledCapacityPoolReconciliation } from './capacity-pool-reconciliation';
@@ -108,10 +104,6 @@ export async function scheduled(
     checkProvisioningTimeouts(env.DATABASE, env, env.OBSERVABILITY_DATABASE)
   );
 
-  const db = drizzle(env.DATABASE, { schema });
-  const migrated = await sweeps.isolate('orphaned_workspace_migration', () =>
-    migrateOrphanedWorkspaces(db)
-  );
   const sessionSleepLifecycleRepair = await sweeps.isolate('session_sleep_lifecycle_repair', () =>
     runSessionSleepLifecycleRepair(env, new Date())
   );
@@ -266,7 +258,6 @@ export async function scheduled(
     provisioningTimedOut: timedOut,
     lifecycleLatencyAlerted: lifecycleLatency?.alerted,
     lifecycleLatencyDeferred: lifecycleLatency?.deferred,
-    workspacesMigrated: migrated,
     sleepLifecycleRepairSelected: sessionSleepLifecycleRepair?.selected,
     sleepLifecycleRepairRepaired: sessionSleepLifecycleRepair?.repaired,
     sleepLifecycleRepairSkipped: sessionSleepLifecycleRepair?.skipped,
