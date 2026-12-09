@@ -62,7 +62,7 @@ desktop/mobile screenshots are still owed before either can merge.
 - [x] Bring branch up to date with main by normal merge (Dependabot rebased itself to 54cbe064; task merge 14ec6ba4 after #3083 shipped)
 - [x] CodeRabbit requested once: label 48203391428 startup_failure, dispatch 48203473231 HTTP 401 -> best-effort ended
 - [x] Staging: staging2 48207626983 on 54cbe064, live real-data desktop+mobile, 6 charts with tooltips; lease released 48211311917
-- [ ] Full CI green on final head; evidence posted; merge in release order; observe automatic release
+- [x] Full CI green on final head 14ec6ba4 (29 pass/11 skip); evidence posted; merged 02:59:44Z as 27056f23 after #3083 and #3093 releases; SHIPPED by automatic production 48219196944 (verify deployed commit 03:29:22Z), prod smoke 200
 
 ## Acceptance Criteria
 
@@ -85,3 +85,9 @@ desktop/mobile screenshots are still owed before either can merge.
 - The workspace's `SAM_PLAYWRIGHT_PRIMARY_USER` is not a SAM token (`Invalid token format`); staging sign-in
   used workload identity instead.
 - Pre-existing bug filed: `tasks/backlog/2026-12-09-malformed-session-id-comments-500.md`, Idea `01M9C8F4407EHQJTBEFVQ1JQKT`.
+
+## Outcome (2026-12-09 03:30Z)
+
+Both original Dependabot PRs merged and shipped; branches kept at their reviewed heads
+(react-router restored to d79e9b33 after Dependabot auto-deleted it; recharts at 14ec6ba4).
+Left in `tasks/active/` pending archival confirmation (rule 09).
