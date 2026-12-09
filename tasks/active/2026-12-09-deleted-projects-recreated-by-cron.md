@@ -37,7 +37,26 @@ Raphaël deleted a batch of projects and they kept showing up again in the proje
       code (project `01M9C2QB…` recreated) and green after.
 - [x] Docs: no public doc describes the sweep. `specs/018-project-first-architecture/tasks.md`
       is a historical spec record and is left untouched (rule 01 spec scope).
-- [ ] Staging: delete a project with workspaces, wait for cron ticks, confirm it stays deleted.
+- [x] Staging (`sammy.party`, deploy run 48196059037 of `afd809b5`): deleted two recreated test
+      projects that held workspaces with an installation id (one through the Settings UI with
+      Playwright, one more through the same UI) at 00:56Z and 01:01Z. At 01:06Z both were still gone,
+      their workspaces still project-less (count 0 → 2), and the cron chain had run at 01:05:44Z
+      (`project_data_archive_global_sweep_cadence.last_started_at`, run 7,660, succeeded).
+
+## Second cause found during staging: stale client cache
+
+Right after a delete, `GET /api/projects` already omitted the project, but after a full reload the
+sidebar "Recent Projects" and the dashboard cards still listed it. The shared project-list query
+(`projectQueryKeys.list`) polls every 30–60 s and is persisted to IndexedDB (`projects/list` is on
+the persistence allowlist), and the Settings delete flow never updated it.
+
+- [x] `useDeleteProject` (`apps/web/src/hooks/useProjectData.ts`): filters the project out of every
+      cached list on success and starts a non-blocking refetch. Used by Settings and the Projects page.
+- [x] Test `apps/web/tests/unit/pages/project.test.tsx` ("removes a project deleted from settings
+      from the cached sidebar list at once"): real Settings delete UI, a sidebar on the same hook and
+      key, the refetch held pending. Red with the cache update disabled, green with it. It also caught
+      that awaiting the invalidate blocked navigation on the list refetch; fixed.
+- [ ] Staging: delete from Settings and confirm the sidebar/dashboard drop it immediately and after reload.
 
 ## Follow-up for the user
 
@@ -48,4 +67,5 @@ deleting them is permanent. Deleting before deploy just re-triggers the loop.
 
 - [x] A deleted project is not recreated by any cron tick (worker test, verified discriminating)
 - [x] Deleted project's workspace history is still kept (detached), not destroyed
-- [ ] Staging verification of the same flow
+- [x] Staging verification of the cron flow
+- [ ] Staging verification of the sidebar/dashboard after delete
