@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   acquireLibraryMemory,
+  DEFAULT_LIBRARY_MEMORY_MAX_HOLD_MS,
   LIBRARY_MEMORY_BUDGET_BYTES,
   LIBRARY_MEMORY_TRANSFER_OVERHEAD_BYTES,
+  libraryMemoryHoldBudget,
   libraryMemoryReservation,
   loadLibraryDownload,
   withLibraryMemory,
@@ -94,6 +96,29 @@ describe('Library memory budget', () => {
       /* drain */
     }
     available();
+  });
+});
+
+describe('Library memory stranded-reservation backstop', () => {
+  it('a release arriving after expiry cannot free the next owner', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const stranded = acquireLibraryMemory(undefined, { maxHoldMs: 1000 });
+    vi.setSystemTime(Date.now() + 1000);
+    const next = acquireLibraryMemory(); // the stranded reservation expired
+    stranded(); // its request finally ran its release
+    expect(() => acquireLibraryMemory(1)).toThrow(/in use by 1 other transfer/);
+    next();
+    available();
+  });
+
+  it('derives hold budgets from phase timeouts and falls back on invalid input', () => {
+    // Twice the phases, floored at the default backstop.
+    expect(libraryMemoryHoldBudget(60_000, 60_000)).toBe(DEFAULT_LIBRARY_MEMORY_MAX_HOLD_MS);
+    expect(libraryMemoryHoldBudget(600_000)).toBe(1_200_000);
+    expect(libraryMemoryHoldBudget(200_000, 150_000)).toBe(700_000);
+    for (const invalid of [[], [0], [-1], [1.5], [Number.MAX_SAFE_INTEGER, 1]]) {
+      expect(libraryMemoryHoldBudget(...invalid)).toBe(DEFAULT_LIBRARY_MEMORY_MAX_HOLD_MS);
+    }
   });
 });
 
@@ -229,7 +254,11 @@ describe('Library memory ownership', () => {
     async (fail) => {
       vi.useFakeTimers();
       const data = new Uint8Array(100_000).buffer;
-      const owner = await loadLibraryDownload(async () => ({ data }), 100);
+      // The consumer's own phase (a VM transfer) outlasts the egress timeout; its hold budget
+      // covers it, as the MCP download's does (`libraryMemoryHoldBudget(download, transfer)`).
+      const owner = await loadLibraryDownload(async () => ({ data }), 100, undefined, {
+        maxHoldMs: 60_000,
+      });
       const pending = deferred<void>();
       const consumer = owner.consume(async (value) => {
         expect(value.data.byteLength).toBe(100_000);

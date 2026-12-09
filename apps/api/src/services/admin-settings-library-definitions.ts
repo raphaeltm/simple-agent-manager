@@ -8,6 +8,8 @@ export const LIBRARY_MULTIPART_DEFAULTS = {
   maxHeaderBytes: 8192,
   readTimeoutMs: 120_000,
 } as const;
+/** Upper bound an operator may set `library.multipartReadTimeoutMs` to. */
+export const LIBRARY_MULTIPART_READ_TIMEOUT_MAX_MS = 600_000;
 export type LibraryMultipartSettingName = `library.multipart${
   'FileMaxBytes' | 'OverheadMaxBytes' | 'MaxParts' | 'MaxHeaderBytes' | 'ReadTimeoutMs'}`;
 
@@ -45,6 +47,6 @@ export const LIBRARY_MULTIPART_SETTINGS: AdminSettingDefinition[] = [
     LIBRARY_MULTIPART_DEFAULTS.readTimeoutMs,
     'Operations',
     'Total time to receive and parse a browser Library upload. At 50 MiB the default permits about 427 KiB/s; concurrent materializing writes in an isolate receive 429 and may retry.',
-    { min: 1000, max: 600_000 }
+    { min: 1000, max: LIBRARY_MULTIPART_READ_TIMEOUT_MAX_MS }
   ),
 ];
