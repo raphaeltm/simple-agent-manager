@@ -25,6 +25,7 @@ import { log } from '../lib/logger';
 import { ulid } from '../lib/ulid';
 import type { ChatMessage, DebugConfig, DebugWindow } from './debug-agent-common';
 import { classifyDiagnosisFailure, safeDiagnosisMessage } from './diagnosis-runner-policy';
+import { withDeadline } from './fetch-timeout';
 import { redactSensitiveData } from './observability';
 import { OPERATIONS_TELEMETRY_DEFAULTS } from './operations-telemetry-defaults';
 import { resolveOperationsTelemetrySetting } from './operations-telemetry-settings';
@@ -313,9 +314,11 @@ async function writeTrace(
 }
 
 /**
- * Store one run's trace. Never throws and never waits longer than the configured write timeout:
- * a trace is evidence about a diagnosis, not part of it. Returns the trace id, or null when the
- * trace could not be saved.
+ * Store one run's trace. Never throws, and never holds the diagnosis longer than the configured
+ * write timeout: a trace is evidence about a diagnosis, not part of it. The deadline starts
+ * before the timeout setting is read, so a slow settings read spends the same budget (the read
+ * itself is capped at the default) instead of adding to it. Returns the trace id, or null when
+ * the trace could not be saved.
  */
 export async function recordDebugAgentTrace(
   env: Env,
@@ -323,14 +326,17 @@ export async function recordDebugAgentTrace(
   now: Date = new Date()
 ): Promise<string | null> {
   const traceId = ulid();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let timeoutMs: number = OPERATIONS_TELEMETRY_DEFAULTS.debugAgentTraceWriteTimeoutMs;
+  const startedMs = Date.now();
+  const defaultTimeoutMs = OPERATIONS_TELEMETRY_DEFAULTS.debugAgentTraceWriteTimeoutMs;
+  let timeoutMs: number = defaultTimeoutMs;
   try {
-    timeoutMs = await resolveOperationsTelemetrySetting(env, 'debugAgentTraceWriteTimeoutMs');
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`trace write exceeded ${timeoutMs}ms`)), timeoutMs);
-    });
-    return await Promise.race([writeTrace(env, traceId, input, now), timeout]);
+    timeoutMs = await withDeadline(
+      () => resolveOperationsTelemetrySetting(env, 'debugAgentTraceWriteTimeoutMs'),
+      defaultTimeoutMs
+    ).catch(() => defaultTimeoutMs);
+    const remainingMs = timeoutMs - (Date.now() - startedMs);
+    if (remainingMs <= 0) throw new Error(`trace write budget of ${timeoutMs}ms already spent`);
+    return await withDeadline(() => writeTrace(env, traceId, input, now), remainingMs);
   } catch (error) {
     log.warn('debug_agent_trace.write_failed', {
       traceId,
@@ -341,12 +347,11 @@ export async function recordDebugAgentTrace(
       errorId: input.window.errorId,
       outcome: input.outcome,
       timeoutMs,
+      elapsedMs: Date.now() - startedMs,
       error: safeDiagnosisMessage(error),
       action: 'diagnosis_continues_without_trace',
     });
     return null;
-  } finally {
-    if (timer) clearTimeout(timer);
   }
 }
 
