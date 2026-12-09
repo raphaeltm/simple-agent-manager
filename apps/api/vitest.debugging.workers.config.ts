@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-pool-workers';
+import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -18,7 +18,7 @@ export default defineConfig({
       main: './tests/workers/support/debugging-test-worker-entry.ts',
       miniflare: {
         compatibilityDate: '2024-04-03',
-        compatibilityFlags: ['nodejs_compat'],
+        compatibilityFlags: ['nodejs_compat', 'enable_nodejs_inspector_module'],
         d1Databases: ['DATABASE', 'OBSERVABILITY_DATABASE'],
         kvNamespaces: ['KV'],
         r2Buckets: ['R2'],
@@ -56,6 +56,8 @@ export default defineConfig({
     }),
   ],
   test: {
+    // Cached module prewarming hit the Workers transport size limit on this suite.
+    fsModuleCache: false,
     globals: true,
     include: [
       'tests/workers/diagnosis-runner-do.test.ts',
