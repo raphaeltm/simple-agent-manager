@@ -30,7 +30,7 @@ function refreshRetryAt(headers: Headers): number | undefined {
   const now = Date.now();
   const hint = headers.get('retry-after');
   if (hint !== null) {
-    const seconds = /^\d+$/.test(hint.trim()) ? Number(hint) : NaN;
+    const seconds = /^\d+$/.test(hint.trim()) ? Number(hint) : Number.NaN;
     const at = Number.isFinite(seconds) ? now + seconds * 1000 : Date.parse(hint);
     if (Number.isSafeInteger(at) && at > now) return at;
   }
