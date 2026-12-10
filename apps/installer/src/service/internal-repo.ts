@@ -214,7 +214,8 @@ export type CommitState = 'present' | 'missing' | 'no-repo' | 'unusable';
 /** Whether a full commit hash exists in the internal repo. Never throws. */
 export async function commitInInternalRepo(
   access: RepoAccess,
-  commit: string
+  commit: string,
+  branch = UPSTREAM_BRANCH
 ): Promise<CommitState> {
   if (!/^[a-f0-9]{40}$/.test(commit)) return 'unusable';
   try {
@@ -223,7 +224,7 @@ export async function commitInInternalRepo(
     if (reply.status !== 404 && reply.status !== 422) return 'unusable';
     // Code 10200 is Cloudflare's generic not-found, for a commit as much as a repo: only
     // the repo probe tells them apart, and only a finished import can lack a commit.
-    const repo = await probeInternalRepo(access);
+    const repo = await probeInternalRepo(access, branch);
     if (repo.state === 'missing') return 'no-repo';
     return repo.state === 'ready' ? 'missing' : 'unusable';
   } catch {

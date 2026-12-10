@@ -51,9 +51,9 @@ export async function artifactsSmoke(token: string, accountId: string, service: 
     }
     if (state.state !== 'ready')
       throw new Error(`Artifacts import did not finish (${state.state})`);
-    if ((await commitInInternalRepo(access, FIXTURE_COMMIT)) !== 'present')
+    if ((await commitInInternalRepo(access, FIXTURE_COMMIT, FIXTURE.branch)) !== 'present')
       throw new Error('The imported commit is not readable');
-    if ((await commitInInternalRepo(access, 'f'.repeat(40))) !== 'missing')
+    if ((await commitInInternalRepo(access, 'f'.repeat(40), FIXTURE.branch)) !== 'missing')
       throw new Error('A commit outside the repo was not reported missing');
     const read = await mintRepoToken(access, 'read', 300);
     if (!read) throw new Error('No read token was issued');
