@@ -508,6 +508,11 @@ it('captures a completed job’s service bundle before stopping it, and refuses 
     await h.call('/start', h.job);
     const [options] = h.container.start.mock.calls.at(-1) as [{ env: Record<string, string> }];
     expect(options.env.SAM_SERVICE_BUNDLE_TIMEOUT_SECONDS).toBe('300');
+    // The bundle step must end before the job deadline, so a finished deploy is never timed out.
+    const job = h.values.get('job') as { deadline: number; pollSeconds: number };
+    expect(Number(options.env.SAM_SERVICE_BUNDLE_DEADLINE)).toBe(
+      job.deadline - (job.pollSeconds * 2 + 30) * 1000
+    );
     const fetch = vi.fn(async (url: string) =>
       url.endsWith('/service-bundle')
         ? new Response(bytes)

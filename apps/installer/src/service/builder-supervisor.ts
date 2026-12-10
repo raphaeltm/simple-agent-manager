@@ -36,12 +36,16 @@ async function begin(){
 // After a successful deploy, build the deployed commit's own installation service
 // bundle for the service's self-update. The deploy has already succeeded, so this
 // step never fails the job: it only reports whether a bundle is available. It runs
-// the deployed source's script with no credentials in its environment.
+// the deployed source's script with no credentials in its environment. It must also
+// finish before the job deadline the builder passes, or a successful deploy would be
+// recorded as timed out: with too little time left it is skipped and reported failed.
 let serviceBundle;
 const BUNDLE='/sam/job/service-bundle.js', BUNDLE_SCRIPT='/sam/source/apps/installer/scripts/service-artifact.mjs';
 function bundleService(){
  if(!fs.existsSync(BUNDLE_SCRIPT)){serviceBundle={status:'unavailable'};state='completed';return;}
- const seconds=Number(process.env.SAM_SERVICE_BUNDLE_TIMEOUT_SECONDS)||300;
+ const deadline=Number(process.env.SAM_SERVICE_BUNDLE_DEADLINE)||Infinity;
+ const seconds=Math.min(Number(process.env.SAM_SERVICE_BUNDLE_TIMEOUT_SECONDS)||300,(deadline-Date.now())/1000);
+ if(!(seconds>=30)){serviceBundle={status:'failed'};state='completed';return;}
  let settled=false;
  const finish=ok=>{
   if(settled)return;settled=true;clearTimeout(timer);
