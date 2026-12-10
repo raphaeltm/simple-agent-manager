@@ -40,6 +40,20 @@ export interface ServiceEnv {
   SERVICE_BUNDLE_MAX_BYTES?: string;
   /** Upload attempts a self-update makes before recording a failure (default 3). */
   SERVICE_UPDATE_MAX_ATTEMPTS?: string;
+  /** Lifetime of a build's internal repo read token, in seconds (default 1800). */
+  SOURCE_READ_TOKEN_SECONDS?: string;
+  /** Hours between scheduled syncs of the internal repo from GitHub main (default 24). */
+  SOURCE_SYNC_INTERVAL_HOURS?: string;
+  /** Deadline of one sync job, in seconds (default 900). */
+  SOURCE_SYNC_MAX_SECONDS?: string;
+  /** Container instance type for sync jobs (default standard-1). */
+  SOURCE_SYNC_INSTANCE?: string;
+  /** Largest pack one sync push may send, in bytes (default 48 MiB; Artifacts caps a push at 64 MiB). */
+  SOURCE_SYNC_MAX_PUSH_BYTES?: string;
+  /** Most objects one sync push may send (default 40,000; Artifacts caps a push at 50,000). */
+  SOURCE_SYNC_MAX_PUSH_OBJECTS?: string;
+  /** Minutes an import may stay unfinished before the page reports it failed (default 120). */
+  INTERNAL_REPO_IMPORT_TIMEOUT_MINUTES?: string;
 }
 
 /** The subset of Durable Object storage the coordinator uses. */
@@ -48,6 +62,9 @@ export interface ServiceStorage {
   put(key: string, value: unknown): Promise<void>;
   delete(key: string): Promise<boolean>;
   transaction<T>(work: (storage: ServiceStorage) => Promise<T>): Promise<T>;
+  /** Durable Object alarms; optional so storage fakes without alarms still type-check. */
+  getAlarm?(): Promise<number | null>;
+  setAlarm?(time: number): Promise<void>;
 }
 export interface ServiceState {
   storage: ServiceStorage;
@@ -126,4 +143,5 @@ export interface BuilderJobView {
   checkpoint?: BuildCheckpoint;
   failure?: BuildFailure;
   serviceBundle?: ServiceBundleRecord;
+  sourceOrigin?: 'internal' | 'github';
 }

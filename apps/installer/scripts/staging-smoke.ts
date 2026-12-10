@@ -5,6 +5,7 @@ import {
 } from '../src/maintenance-service.generated';
 import { provision } from '../src/provision';
 import { digest, randomSecret } from '../src/security';
+import { artifactsSmoke } from './staging-smoke-artifacts';
 import { serviceScriptForm, serviceUpdateMetadata } from '../src/service/script-upload';
 import { SERVICE_VERSION_PLACEHOLDER, stampServiceVersion } from './build-service.mjs';
 
@@ -180,6 +181,8 @@ try {
     throw new Error(
       `Authenticated bootstrap landing failed; landing=${landing.status}; cf-ray=${landing.headers.get('cf-ray')}`
     );
+  // The internal repo's Artifacts calls (service/internal-repo.ts) against the real API.
+  console.log(await artifactsSmoke(token, accountId, name));
   console.log(
     'Staging bootstrap upload, health version, self-update upload with kept vars and secrets, unauthenticated rejection and owner handoff verified. OAuth consent is a separate browser check.'
   );
