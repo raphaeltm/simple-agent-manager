@@ -21,12 +21,16 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.settings.mockResolvedValue([{ value: 100 }, { value: 2 }]);
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 const env = { DATABASE: {} } as Env;
 const request = () => new Request('https://api.example.com/api/auth/get-session');
 
 describe('bounded session reads', () => {
   it('retries a stalled handler and returns the subsequent real session response', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     mocks.createAuth
       .mockResolvedValueOnce({ handler: () => new Promise(() => undefined) })
       .mockResolvedValueOnce({ handler: () => Response.json({ user: { id: 'current' } }) });
@@ -34,8 +38,10 @@ describe('bounded session reads', () => {
     await vi.advanceTimersByTimeAsync(101);
     expect(await (await result).json()).toEqual({ user: { id: 'current' } });
     expect(mocks.createAuth).toHaveBeenCalledTimes(2);
+    expect(warn).not.toHaveBeenCalled();
   });
   it('bounds all attempts, returning an unavailable error rather than null session', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     mocks.createAuth.mockImplementation(() => new Promise(() => undefined));
     const result = readAuthSession(env, request());
     await vi.advanceTimersByTimeAsync(201);
@@ -44,6 +50,13 @@ describe('bounded session reads', () => {
     expect(response.headers.get('Cache-Control')).toBe('no-store');
     expect(await response.json()).toMatchObject({ error: 'AUTH_UNAVAILABLE' });
     expect(mocks.createAuth).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(warn.mock.calls[0]?.[0]))).toMatchObject({
+      event: 'auth_read.unavailable',
+      failureKind: 'deadline',
+      attemptsUsed: 2,
+      sessionLookups: 0,
+    });
   });
   it('bounds settings bootstrap and still permits recovery through the default budget', async () => {
     mocks.settings.mockImplementation(() => new Promise(() => undefined));
@@ -55,11 +68,13 @@ describe('bounded session reads', () => {
     expect(await (await result).json()).toEqual({ user: { id: 'recovered' } });
   });
   it.each([401, 403])('returns denial HTTP%s unchanged without retrying', async (status) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     mocks.createAuth.mockResolvedValue({ handler: () => new Response('denied', { status }) });
     const response = await readAuthSession(env, request());
     expect(response.status).toBe(status);
     expect(await response.text()).toBe('denied');
     expect(mocks.createAuth).toHaveBeenCalledOnce();
+    expect(warn).not.toHaveBeenCalled();
   });
   it('does not swallow caller cancellation or start a retry', async () => {
     const controller = new AbortController();

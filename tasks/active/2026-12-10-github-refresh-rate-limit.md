@@ -54,3 +54,20 @@ Process fix: production-entry regression pins the real trigger and negative cont
 ## Ready checkpoint 06:53Z
 
 Repair PR https://github.com/raphaeltm/simple-agent-manager/pull/3101 at eadb5878b721252833307abe29e18c505455316b, ready. Independent domain/security implementation reviews PASS with findings ADDRESSED. CodeRabbit requested once via trusted label; startup_failure / skipped bot reply ends wait, no further trigger. Full CI running; lint found one added Prettier debt, fixing formatting. PR evidence wording/reviewer status corrected. Full API local JSON suite still running. Exact unchanged canonical threshold ages below10 at 2026-12-11T05:15:42.155Z, full30 age out05:17:42.177Z absent new errors; actual gate rerun still required.
+
+## Staging checkpoint 07:49Z — release remains blocked
+
+Head492d5603 fullCI48493331770/E2E48493331598/SonarPASS; leased primary deploy48494330373 ALLSUCCESS/12smokes. CF Worker492bb72b-1b86-49bd-b9d8-e8d5cf930596100% exactcommit verified. Canonical actualprimaryD1 default24h/10 rerun07:29:49 exit1 still30historical OAuth-wrapper errors. No records removed; original threshold/full-aging cutoffs above remain unchanged.
+
+Authenticated browser login, direct installations, app dashboard/projects/settings/navigation and health succeeded, but baseline is NOTPASS: page requests produced four new pre-OAuth AUTH_UNAVAILABLE503s (installations1, credentials1, credentials/agent2)07:28:10–07:29:42. One correlated CF invocation wall189ms excludes attributing it to a five-second timeout without further evidence. Underlying cause remains unknown; this is not evidence of an OAuth cooldown regression, expired credentials or GitHub outage. All58 persisted settings row shapes valid, no auth deadline/attempt overrides, and neighboring lease owner confirms no UI/auth/VM writes during the burst. Own logout200/sessionnull/contextclosed; no VM fixtures; primary released early07:36:52 via48497044669 and next owner notified. No further live fixture bursts.
+
+Minimal same-scope diagnostic needed because withAuthReadDeadline erased the only cause classification. New once-per-terminal-exhaustion warning contains only fixed failureKind, existing sanitized d1Category and numeric attempts/session-lookups. Auth response, retries, defaults and real error persistence remain unchanged. A real authenticated installations route with actual BetterAuth/settings cache and an injected eager native D1 failure reproduces the identical503 before OAuth; this is a local reproduction, not attribution of the live cause. The actual live diagnostic must be observed before any new repair is justified.
+
+Diagnostic tests RED2 missing-log assertions/37 controlsPASS, then GREEN39PASS. Secret-bearing cause absent from diagnostic/response, no OAuth calls, nonempty installations retained. Deadline and recovered-success/401/403 controls covered. Changed lintPASS; typecheck pending at checkpoint. Current-head CI/staging/browser verification must be repeated after this diagnostic change; deployment alone is not a fix.
+
+| Independent diagnostic review     | Result    | Evidence                                                                                                                     |
+| --------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Security                          | PASS      | Fixed categories/counts only; no raw causes/identifiers; auth and retry behavior unchanged.                                  |
+| Domain                            | PASS      | Real auth/cache failure reached before OAuth; diagnostic distinguishes eager configuration failure from deadline exhaustion. |
+| Previous domain/security findings | ADDRESSED | Long provider delays, storage failure and settings outage controls retained.                                                 |
+| Task completion                   | PENDING   | New diagnostic revision and eventual live/root/gate evidence need final review.                                              |

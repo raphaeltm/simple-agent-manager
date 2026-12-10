@@ -196,6 +196,46 @@ describe('GitHub refresh rate limit at the authenticated installations entry', (
     sqlite.close();
   });
 
+  it('diagnoses eager configuration failure before OAuth without exposing its cause', async () => {
+    __resetPlatformConfigCacheForTest();
+    const prepare = env.DATABASE.prepare.bind(env.DATABASE);
+    env.DATABASE = {
+      ...env.DATABASE,
+      prepare: (sql) => {
+        const statement = prepare(sql);
+        if (sql.includes('FROM platform_settings')) {
+          statement.all = async () => {
+            throw new Error('D1_ERROR: Network connection lost.', {
+              cause: new Error('secret-fixture-token-and-query-parameters'),
+            });
+          };
+        }
+        return statement;
+      },
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const response = await request();
+    expect(response.status).toBe(503);
+    const body = await response.text();
+    expect(JSON.parse(body)).toMatchObject({ error: 'AUTH_UNAVAILABLE' });
+    const diagnostics = warn.mock.calls
+      .map(([entry]) => JSON.parse(String(entry)))
+      .filter((entry) => entry.event === 'auth_read.unavailable');
+    expect(diagnostics).toEqual([
+      expect.objectContaining({
+        failureKind: 'admin_settings_unavailable',
+        d1Category: 'd1_transient',
+        attemptsUsed: 2,
+        sessionLookups: 0,
+      }),
+    ]);
+    expect(JSON.stringify(diagnostics) + body).not.toMatch(
+      /secret-fixture|Network connection|D1_ERROR/
+    );
+    expect(refreshCalls).toBe(0);
+    expect(sqlite.prepare('SELECT count(*) n FROM github_installations').get()).toEqual({ n: 1 });
+  });
+
   it('coalesces concurrent429s, preserves cooldown after restart, then refreshes once and rotates', async () => {
     const rowsBefore = sqlite.prepare('SELECT access_token,refresh_token FROM accounts').all();
     const installationsBefore = sqlite.prepare('SELECT * FROM github_installations').all();
