@@ -6,7 +6,10 @@ import { verifyServiceBundle } from '../src/service/version';
 const mocks = vi.hoisted(() => ({
   provision: vi.fn(async () => 'https://smoke.example.workers.dev'),
   cloudflare: vi.fn(async () => ({})),
+  artifactsSmoke: vi.fn(async () => 'Artifacts: checked'),
 }));
+// The Artifacts round trip has its own module; here only its place in the smoke is checked.
+vi.mock('../scripts/staging-smoke-artifacts', () => ({ artifactsSmoke: mocks.artifactsSmoke }));
 vi.mock('../src/provision', () => ({ provision: mocks.provision }));
 vi.mock('../src/cloudflare', () => ({ cloudflare: mocks.cloudflare }));
 afterEach(() => {
@@ -59,6 +62,12 @@ describe('bounded staging bootstrap verification', () => {
     const count = setup([404, 503, 401]);
     await import('../scripts/staging-smoke');
     expect(count()).toBe(3);
+    // The internal repo's Artifacts calls run against the throwaway service's name.
+    expect(mocks.artifactsSmoke).toHaveBeenCalledWith(
+      'synthetic-deploy-token',
+      'a'.repeat(32),
+      expect.stringMatching(/^sam-installer-smoke-/)
+    );
     // One self-update upload, keeping every var and secret, before the claim.
     const upload = mocks.cloudflare.mock.calls.find(([, , init]) => init?.method === 'PUT');
     const metadata = JSON.parse(

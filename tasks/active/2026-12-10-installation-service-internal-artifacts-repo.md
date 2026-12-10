@@ -38,36 +38,41 @@ product never fails an install or update.
 
 ## Implementation checklist
 
-- [ ] `service/internal-repo.ts`: Artifacts REST client (probe, get, import, commit exists, file read,
+- [x] `service/internal-repo.ts`: Artifacts REST client (probe, get, import, commit exists, file read,
       token mint/revoke), unavailable-reason classification, repo name `<INSTALLATION_ID>-source`.
-- [ ] Coordinator state `internalRepo` (`service/repo-sync.ts`): ensure repo once (idempotent; 404 →
+- [x] Coordinator state `internalRepo` (`service/repo-sync.ts`): ensure repo once (idempotent; 404 →
       import, 409 → importing), resumable importing state, probe throttling, record last sync
       (time, commit, error), daily alarm + "Sync now" (`POST /sync`).
-- [ ] Builder `/sync/start|status|cancel` (`service/builder-sync.ts`) on DO instance `source-sync`:
+- [x] Builder `/sync/start|status|cancel` (`service/builder-sync.ts`) on DO instance `source-sync`:
       mint write token, run sync container, poll, revoke token, record result.
-- [ ] Sync container script (`service/sync-supervisor.ts`): fetch internal + GitHub main, refuse
+- [x] Sync container script (`service/sync-supervisor.ts`): fetch internal + GitHub main, refuse
       non-fast-forward, split a gap larger than one push into first-parent chunks, fail clearly when
       a single commit exceeds the push limits. Token only via `GIT_CONFIG_*` env scoped to the
       internal remote.
-- [ ] Builds: builder decides the source at `/start` (internal when the repo is ready; GitHub when
+- [x] Builds: builder decides the source at `/start` (internal when the repo is ready; GitHub when
       absent/unavailable/importing); commit missing from a ready internal repo → refused with
       `not-in-internal-repo`, coordinator kicks a sync. Read token minted per launch, revoked on stop.
-- [ ] `source-policy.ts`: protocol + entrypoint checks against the internal repo when it is the source.
-- [ ] `installer-source-cache.mjs`: clone from `SAM_SOURCE_REMOTE` with the header via env; supervisor
+- [x] `source-policy.ts`: protocol + entrypoint checks against the internal repo when it is the source.
+- [x] `installer-source-cache.mjs`: clone from `SAM_SOURCE_REMOTE` with the header via env; supervisor
       removes the token from the environment before the engine runs.
-- [ ] Service page: internal repo section (present: name, last sync, commit, Sync now; absent:
+- [x] Service page: internal repo section (present: name, last sync, commit, Sync now; absent:
       "internal repo unavailable: <reason>"), builds-from line.
-- [ ] Tests (idempotent create, permission fallback, FF sync, non-FF refusal, oversized gap split,
+- [x] Tests (idempotent create, permission fallback, FF sync, non-FF refusal, oversized gap split,
       build source selection, no token in logs/argv).
-- [ ] Staging smoke: real Artifacts create/import (tiny public repo) + token + ls-remote + delete.
-- [ ] Docs: installer docs / self-hosting mention of the internal repo.
-- [ ] Backlog task for 1 GB repo-size growth headroom.
+- [x] Staging smoke: real Artifacts create/import (tiny public repo) + token + ls-remote + delete.
+- [x] Docs: installer docs / self-hosting mention of the internal repo.
+- [x] Backlog task for 1 GB repo-size growth headroom.
 
 ## Acceptance criteria
 
-- [ ] Service with Artifacts permission creates `<name>-source` once; repeat calls do not re-import.
-- [ ] Missing permission/product → page shows "internal repo unavailable: <reason>", builds use GitHub.
-- [ ] Sync fast-forwards internal `main`, refuses non-FF, splits oversized gaps; page shows time/commit/error.
-- [ ] Builds clone the approved commit from the internal repo with a short-lived read token; GitHub otherwise.
-- [ ] No token in logs or the builder's command lines.
+- [x] Service with Artifacts permission creates `<name>-source` once; repeat calls do not re-import.
+- [x] Missing permission/product → page shows "internal repo unavailable: <reason>", builds use GitHub.
+- [x] Sync fast-forwards internal `main`, refuses non-FF, splits oversized gaps; page shows time/commit/error.
+- [x] Builds clone the approved commit from the internal repo with a short-lived read token; GitHub otherwise.
+- [x] No token in logs or the builder's command lines.
 - [ ] Installer typecheck/lint/test/build pass; installer staging deploy + smoke pass.
+
+## Notes
+
+- Validator HIGH 1 (staging-smoke unit test call count) fixed: the Artifacts step is mocked there and its call asserted.
+- The oversized-gap fallback is split pushes; a single commit over the per-push budget fails `commit-too-large` and needs the owner to delete the repo (re-import). Documented in README and installer guide.
