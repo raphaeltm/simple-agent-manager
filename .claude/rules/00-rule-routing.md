@@ -126,7 +126,7 @@ work, or planning in one of these areas, open the rule yourself.
 - `73-optional-struct-fields-must-not-overwrite-on-absence.md`: A Zero-Valued Optional Field Must Not Overwrite Existing State. Loads for: `**/*.go`; `**/*.ts`; `**/*.tsx`; `**/*.sql`
 - `75-external-api-check-then-act.md`: A Conflict From a Remote Uniqueness Constraint Is a Signal, Not a Failure. Loads for: apps/api; packages/repo-hosting; packages/app-deployment; packages/vm-agent (internal/server/vm_jobs.go)
 - `77-library-extension-points-typed-and-exercised.md`: Implement a Library Extension Point Against the Library's Types, and Test It Through the Library. Loads for: apps/api
-- `78-snapshot-capture-must-scale-with-the-session.md`: Snapshot Capture Cost Must Scale With the Session, Not the Repository. Loads for: packages/vm-agent; apps/api (src/services/session-snapshot-capture-cleanup.ts)
+- `78-snapshot-capture-must-scale-with-the-session.md`: Snapshot Capture Cost Must Scale With the Session, Not the Repository. Loads for: packages/vm-agent; apps/api (src/services/session-snapshot-*.ts)
 - `79-new-enum-values-audit-every-denylist.md`: A New Value in a Shared Status Enum Must Audit Every Denylist Over That Enum. Loads for: apps/web; packages/shared
 - `80-sam-glass.md`: SAM Glass. Loads for: apps/web; packages/ui
 - `82-typed-cards-every-harness.md`: A Typed Chat Card Must Render for Every Agent Harness. Loads for: apps/web; packages/shared (src/typed-chat-cards.ts)

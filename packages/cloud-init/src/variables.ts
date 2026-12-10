@@ -132,6 +132,8 @@ export interface CloudInitVariables {
   sessionSnapshotProgressReportInterval?: string;
   /** Timeout for each VM-agent snapshot progress callback (default: 5s). */
   sessionSnapshotProgressReportTimeout?: string;
+  /** Wait for response headers after a snapshot artifact upload body (default: 2m). */
+  sessionSnapshotUploadResponseHeaderTimeout?: string;
   /** VM Agent durable error reporter tunables. */
   errorReportFlushInterval?: string;
   errorReportMaxBatchSize?: string;

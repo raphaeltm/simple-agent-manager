@@ -438,7 +438,7 @@ completion or permission to replay. The response includes `recovery.outcome` and
 
 `POST /api/nodes/:id/boot-failure` accepts `{ "reason": "origin_ca_bootstrap" }` (also `vm_agent_download`) with an explicit node-scoped callback JWT. Only managed VMs before their first heartbeat/ready signal can record a failure. Returns `{ "accepted": true }` when recorded, `{ "accepted": false }` for a delayed report after startup, 401 for invalid/mismatched identity, 403 for wrong scope or unmanaged runtime, and 410 for terminal/missing nodes. Arbitrary diagnostics are not accepted. TaskRunner polls this signal and confirms failed-node deletion before a bounded fresh-VM replacement (default one).
 
-- `POST /api/workspaces/:id/lifecycle-timings` — Workspace callback JWT; fixed bounded numeric lifecycle phase summary emitted to structured logs only. See `docs/notes/session-lifecycle-timings.md`.
+- `POST /api/workspaces/:id/lifecycle-timings` — Workspace callback JWT; fixed bounded numeric lifecycle phase summary. `operation` is `workspace`, `sleep`, `checkpoint` or `wake`; `outcome` is `success`, `degraded` (capture finished, snapshot incomplete) or `error`. Stores `lifecycle_phase_timings` rows (degraded counted as `error`) and, for sleep/checkpoint/wake, a `session_snapshot_traces` row with the failed phase and a sanitized error tail.
 
 ## SAM Connector
 

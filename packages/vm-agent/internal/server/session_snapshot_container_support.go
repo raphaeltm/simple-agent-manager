@@ -88,10 +88,15 @@ type cappedFileWriter struct {
 }
 
 type containerSnapshotArchiveEntry struct {
-	kind string
-	size int64
-	rel  string
+	kind       string
+	size       int64
+	rel        string
+	linkTarget string
 }
+
+// containerSnapshotInventoryFields is the number of NUL-separated fields find prints per entry
+// (containerSnapshotInventoryArgs): type, size, mode, link target (empty unless a link), path.
+const containerSnapshotInventoryFields = 5
 
 func (w *cappedFileWriter) Write(p []byte) (int, error) {
 	if w.remaining <= 0 {
@@ -214,46 +219,51 @@ func (s *Server) copyContainerSnapshotArtifact(ctx context.Context, target *cont
 	return localPath, nil
 }
 
-func buildContainerHomeArchiveList(inventory []byte, entryThreshold, totalBudget int64) ([]byte, []snapshotSkippedEntry, int64, error) {
-	return buildContainerSnapshotArchiveList(inventory, "", entryThreshold, totalBudget)
+func buildContainerHomeArchiveList(inventory []byte, home string, entryThreshold, totalBudget int64) ([]byte, []snapshotSkippedEntry, int64, error) {
+	return buildContainerSnapshotArchiveList(inventory, home, "", entryThreshold, totalBudget)
 }
 
-func buildContainerSnapshotArchiveList(inventory []byte, logicalName string, entryThreshold, totalBudget int64) ([]byte, []snapshotSkippedEntry, int64, error) {
+// root is the container path the inventory was taken under; it decides whether a link points
+// inside the snapshot (nonRegularSnapshotEntry).
+func buildContainerSnapshotArchiveList(inventory []byte, root, logicalName string, entryThreshold, totalBudget int64) ([]byte, []snapshotSkippedEntry, int64, error) {
 	fields := bytes.Split(inventory, []byte{0})
 	if len(fields) > 0 && len(fields[len(fields)-1]) == 0 {
 		fields = fields[:len(fields)-1]
 	}
-	if len(fields)%4 != 0 {
+	if len(fields)%containerSnapshotInventoryFields != 0 {
 		return nil, nil, 0, fmt.Errorf("invalid container HOME inventory")
 	}
-	if len(fields)/4 > defaultSnapshotMaxArchiveEntries {
+	if len(fields)/containerSnapshotInventoryFields > defaultSnapshotMaxArchiveEntries {
 		return nil, nil, 0, fmt.Errorf("container HOME inventory exceeds entry limit")
 	}
-	entries := make([]containerSnapshotArchiveEntry, 0, len(fields)/4)
+	entries := make([]containerSnapshotArchiveEntry, 0, len(fields)/containerSnapshotInventoryFields)
 	var skipped []snapshotSkippedEntry
 	var selectedBytes int64
-	for index := 0; index < len(fields); index += 4 {
+	for index := 0; index < len(fields); index += containerSnapshotInventoryFields {
 		kind := string(fields[index])
 		size, err := strconv.ParseInt(string(fields[index+1]), 10, 64)
 		if err != nil || size < 0 {
 			return nil, skipped, selectedBytes, fmt.Errorf("invalid container HOME entry size")
 		}
-		rel := filepath.ToSlash(filepath.Clean(string(fields[index+3])))
+		rel := filepath.ToSlash(filepath.Clean(string(fields[index+4])))
 		if rel == "." || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, "../") {
 			return nil, skipped, selectedBytes, fmt.Errorf("invalid container HOME entry path")
 		}
 		if shouldSkipSnapshotCapturePath(logicalName, rel) {
 			continue
 		}
-		entries = append(entries, containerSnapshotArchiveEntry{kind: kind, size: size, rel: rel})
+		entries = append(entries, containerSnapshotArchiveEntry{kind: kind, size: size, rel: rel, linkTarget: string(fields[index+3])})
 	}
 
 	var selected bytes.Buffer
 	selectedPaths := make(map[string]bool, len(entries))
 	selectEntry := func(entry containerSnapshotArchiveEntry) error {
+		// Harness paths are visited twice (priority pass, then the full pass). Record every
+		// visit, not only selections, so a skipped or omitted harness entry is reported once.
 		if selectedPaths[entry.rel] {
 			return nil
 		}
+		selectedPaths[entry.rel] = true
 		switch entry.kind {
 		case "d":
 			// Directory entries preserve modes and empty harness directories.
@@ -268,12 +278,11 @@ func buildContainerSnapshotArchiveList(inventory []byte, logicalName string, ent
 			}
 			selectedBytes += entry.size
 		default:
-			skipped = append(skipped, snapshotSkippedEntry{Path: snapshotDisplayPath(logicalName, entry.rel), Reason: "unsupported home entry type", SizeBytes: entry.size})
+			skipped = append(skipped, nonRegularSnapshotEntry(snapshotDisplayPath(logicalName, entry.rel), snapshotOmittedKindForFindType(entry.kind), root, entry.rel, entry.linkTarget))
 			return nil
 		}
 		selected.WriteString(entry.rel)
 		selected.WriteByte(0)
-		selectedPaths[entry.rel] = true
 		return nil
 	}
 	for _, entry := range entries {
@@ -323,7 +332,7 @@ func containerSnapshotInventoryArgs(root, logicalName string) []string {
 		}
 		args = append(args, "-path", filepath.ToSlash(filepath.Join(root, rel)))
 	}
-	args = append(args, ")", "-prune", "-o", "-printf", "%y\\0%s\\0%m\\0%P\\0")
+	args = append(args, ")", "-prune", "-o", "-printf", "%y\\0%s\\0%m\\0%l\\0%P\\0")
 	return args
 }
 

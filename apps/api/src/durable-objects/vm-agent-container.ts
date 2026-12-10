@@ -1358,6 +1358,12 @@ export class VmAgentContainer extends Container<Env> {
                   this.env.SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL,
               }
             : {}),
+          ...(this.env.SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT
+            ? {
+                SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT:
+                  this.env.SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT,
+              }
+            : {}),
           ...(this.env.SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT
             ? {
                 SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT:

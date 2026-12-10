@@ -127,6 +127,8 @@ describe('waitForFinalSessionSnapshot', () => {
       expect(calls[0][6]).toEqual(expect.any(Object));
       for (const call of calls) {
         expect(call[6]).toBe(calls[0][6]);
+        // The capture a sleep waits on is traced by the VM agent as a sleep, not a checkpoint.
+        expect(call[5]).toMatchObject({ background: true, purpose: 'sleep' });
       }
     } finally {
       sqlite.close();

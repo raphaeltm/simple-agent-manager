@@ -69,7 +69,7 @@ func (s *Server) createContainerHomeTar(ctx context.Context, target *containerSn
 		if inventoryErr != nil {
 			return "", skipped, fmt.Errorf("inventory container snapshot root %q: %w", root.logicalName, inventoryErr)
 		}
-		fileList, rootSkipped, rootBytes, listErr := buildContainerSnapshotArchiveList(inventory, root.logicalName, entryThreshold, totalBudget-selectedBytes)
+		fileList, rootSkipped, rootBytes, listErr := buildContainerSnapshotArchiveList(inventory, root.path, root.logicalName, entryThreshold, totalBudget-selectedBytes)
 		skipped = append(skipped, rootSkipped...)
 		if listErr != nil {
 			return "", skipped, listErr

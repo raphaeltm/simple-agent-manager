@@ -18,7 +18,8 @@ Shared reads: `phaseDurationStats` and `listPhaseTimings` in
 `packages/operations/src/insights-phase-timings.ts`.
 
 - `session_lifecycle.timings`: VM node provisioning (`operation=provision`), workspace
-  setup, snapshot capture (`sleep`), or snapshot restore (`wake`). `phases` contains
+  setup, the snapshot capture a sleep waits on (`sleep`), an idle or operator checkpoint
+  (`checkpoint`; agents before 2026-12-10 reported these as `sleep`), or snapshot restore (`wake`). `phases` contains
   only fixed names and integer milliseconds. Workspace identity comes from the
   authenticated callback route; provisioning is attached to the node-ready callback.
   The wire phase `sam_env` is logged as `platform_environment` so credential
@@ -31,7 +32,11 @@ Shared reads: `phaseDurationStats` and `listPhaseTimings` in
   by workspace/node/container identity for Instant starts.
 
 `POST /api/workspaces/:id/lifecycle-timings` accepts a workspace callback JWT and one
-summary (`operation`, `outcome`, `phases`). Its fixed 8 KiB wire envelope bounds the
+summary (`operation`, `outcome`, `phases`). `outcome` is `success`, `error`, or `degraded`
+(the capture finished but the snapshot is incomplete; stored as `error` in
+`lifecycle_phase_timings`). For `sleep`, `checkpoint` and `wake` the route also writes a
+`session_snapshot_traces` row with the failed phase and an error tail stripped of secrets and
+URL query strings (`recordSessionSnapshotTrace`). Its fixed 8 KiB wire envelope bounds the
 fixed phase vocabulary; unknown labels/fields and invalid durations are discarded.
 It never persists the submitted payload, only the bounded phases. Agents deliver one best-effort callback
 per operation, without a retry queue; telemetry delivery does not gate startup.

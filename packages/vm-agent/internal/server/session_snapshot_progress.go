@@ -64,6 +64,48 @@ func (r *snapshotProgressReporter) Report(ctx context.Context, step string) {
 	reportCtx, cancel := context.WithTimeout(ctx, r.server.sessionSnapshotProgressReportTimeout())
 	defer cancel()
 	if err := r.server.reportSnapshotProgress(reportCtx, r.workspaceID, r.chatSessionID, r.generation, step, r.token); err != nil {
+		if ctx.Err() != nil {
+			// The caller stopped reporting (a finished upload's heartbeat); not a failure.
+			return
+		}
 		slog.Warn("Session snapshot progress report failed", "chatSessionId", r.chatSessionID, "workspaceId", r.workspaceID, "step", step, "error", err)
+	}
+}
+
+// heartbeat reports step until the returned stop function is called. It ticks at half the
+// progress interval so Report's own throttle (one callback per interval, stamped when it runs)
+// never skips a whole period. stop cancels any in-flight report and waits for the goroutine to
+// exit, so stop is prompt and no report is sent after it returns.
+func (r *snapshotProgressReporter) heartbeat(ctx context.Context, step string) (stop func()) {
+	if r == nil || r.server == nil {
+		return func() {
+			// No reporter: nothing was started, so there is nothing to stop.
+		}
+	}
+	interval := r.minInterval
+	if interval <= 0 {
+		interval = config.DefaultSessionSnapshotProgressReportInterval
+	}
+	heartbeatCtx, cancel := context.WithCancel(ctx)
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		ticker := time.NewTicker(max(interval/2, time.Millisecond))
+		defer ticker.Stop()
+		for {
+			select {
+			case <-heartbeatCtx.Done():
+				return
+			case <-ticker.C:
+				r.Report(heartbeatCtx, step)
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			cancel()
+			<-exited
+		})
 	}
 }
