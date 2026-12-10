@@ -17,7 +17,7 @@ const name = `sam-installer-smoke-${randomSecret().slice(0, 12)}`;
 const key = randomSecret();
 const origin = `https://install.${process.env.BASE_DOMAIN}`;
 try {
-  const url = await provision(token, accountId, name, key, origin, Date.now() + 300000);
+  const url = await provision(token, accountId, name, key, origin, Date.now() + 600000);
   if (!url) throw new Error('Staging workers.dev subdomain unavailable');
   const readinessDeadline = Date.now() + 60000;
   let ready = false;
@@ -59,28 +59,56 @@ try {
     maintenanceServiceSource.replace(maintenanceServiceVersion, SERVICE_VERSION_PLACEHOLDER) +
       '\n// staging self-update check\n'
   );
-  await cloudflare(token, `/accounts/${accountId}/workers/scripts/${name}`, {
-    method: 'PUT',
-    body: serviceScriptForm(
-      serviceUpdateMetadata({
-        version: next.version,
-        sourceCommit: process.env.GITHUB_SHA || '0'.repeat(40),
-      }),
-      next.source
-    ),
-  });
+  const uploaded = await cloudflare<{ id?: string; etag?: string; deployment_id?: string }>(
+    token,
+    `/accounts/${accountId}/workers/scripts/${name}`,
+    {
+      method: 'PUT',
+      body: serviceScriptForm(
+        serviceUpdateMetadata({
+          version: next.version,
+          sourceCommit: process.env.GITHUB_SHA || '0'.repeat(40),
+        }),
+        next.source
+      ),
+    }
+  );
+  // Diagnostics name only public bundle hashes and Cloudflare version IDs, never values.
+  const started = Date.now();
+  const seen: string[] = [];
   let updatedVersion = '';
-  for (let attempt = 0; attempt < 30 && updatedVersion !== next.version; attempt++) {
+  for (let attempt = 0; attempt < 60 && updatedVersion !== next.version; attempt++) {
+    let observed = 'no response';
     try {
       const health = await fetch(`${url}/health`, { signal: AbortSignal.timeout(5000) });
       if (health.ok) updatedVersion = ((await health.json()) as { version?: string }).version ?? '';
+      observed = `${health.status}:${updatedVersion.slice(0, 12) || 'none'}`;
     } catch {
       /* retried below */
     }
-    if (updatedVersion !== next.version) await new Promise((resolve) => setTimeout(resolve, 2000));
+    const entry = `${Math.round((Date.now() - started) / 1000)}s ${observed}`;
+    if (seen.at(-1)?.split(' ')[1] !== observed) seen.push(entry);
+    if (updatedVersion !== next.version) await new Promise((resolve) => setTimeout(resolve, 3000));
   }
-  if (updatedVersion !== next.version)
+  if (updatedVersion !== next.version) {
+    const deployments = await cloudflare<{
+      deployments?: { versions?: { version_id?: string; percentage?: number }[] }[];
+    }>(token, `/accounts/${accountId}/workers/scripts/${name}/deployments`).catch(() => ({}));
+    console.log(
+      JSON.stringify({
+        selfUpdateCheck: 'not observed',
+        expected: next.version.slice(0, 12),
+        original: maintenanceServiceVersion.slice(0, 12),
+        upload: { id: uploaded?.id, deployment: uploaded?.deployment_id },
+        health: seen,
+        deployments: (deployments.deployments ?? [])
+          .slice(0, 2)
+          .map((deployment) => deployment.versions),
+      })
+    );
     throw new Error('Self-update upload did not reach the running service');
+  }
+  console.log(`Self-update observed after ${Math.round((Date.now() - started) / 1000)}s`);
   const claim = await fetch(`${url}/claim`, {
     signal: AbortSignal.timeout(10000),
     method: 'POST',
