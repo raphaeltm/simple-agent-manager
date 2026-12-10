@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { maintenanceServiceSource } from '../src/maintenance-service.generated';
 import { provision } from '../src/provision';
 import { digest } from '../src/security';
 import wrangler from '../wrangler.json';
@@ -129,7 +130,9 @@ describe('owner-account service provisioning', () => {
     expect(value('CF_API_TOKEN')).toMatchObject({ type: 'secret_text', text: 'deploy-private' });
     expect(value('CF_RUNTIME_API_TOKEN').text).toBe('runtime-private');
     expect(JSON.stringify(metadata)).not.toContain('bootstrap-private');
-    expect(await (upload.get('worker.js') as Blob).text()).toContain('class InstallationBuilder');
+    // The upload is exactly the bundled service module (tests/service-bundle.test.ts).
+    expect(await (upload.get('worker.js') as Blob).text()).toBe(maintenanceServiceSource);
+    expect(metadata.main_module).toBe('worker.js');
     const app = fetch.mock.calls.find(
       ([url, init]) => url.endsWith('/containers/applications') && init?.method === 'POST'
     );

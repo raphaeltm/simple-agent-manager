@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { builderSource } from '../src/builder';
+import { BUILDER_SUPERVISOR } from '../src/service/builder-supervisor';
+import { service } from './service-under-test';
 import { supportedProtocol, supportedSourceFetch } from './source-policy-fixture';
 afterEach(() => vi.unstubAllGlobals());
 function harness() {
@@ -42,9 +43,10 @@ function harness() {
     SAM_ARTIFACTS_BUCKET: 'sam-build-test',
     BUILDER_ARTIFACTS: { put: vi.fn(async () => {}) },
   };
-  const Constructor = new Function(
-    builderSource.replace('export class InstallationBuilder', 'return class InstallationBuilder')
-  )();
+  const Constructor = service.InstallationBuilder as unknown as new (
+    ctx: unknown,
+    env: unknown
+  ) => InstanceType<typeof service.InstallationBuilder>;
   const ctx = { storage, container };
   const builder = new Constructor(ctx, env);
   const job = {
@@ -389,9 +391,7 @@ it('records which setup step failed and drops unsafe failure text', async () => 
   expect(sanitized).toEqual({ step: 'source', code: 63 });
 });
 it('supervisor reports only fixed-string errors or an exit code', () => {
-  const supervisor = JSON.parse(
-    /const BUILDER_SUPERVISOR=(".*?");\n/s.exec(builderSource)![1]!
-  ) as string;
+  const supervisor = BUILDER_SUPERVISOR;
   const line = /const reason = (.*?);\n/.exec(supervisor)![1]!;
   const reason = new Function(`return ${line}`)() as (error: unknown) => string;
   expect(reason(new Error('Source storage request failed (HTTP 403)'))).toBe(
@@ -407,9 +407,7 @@ it('supervisor reports only fixed-string errors or an exit code', () => {
   expect(reason({})).toBe('unexpected error');
 });
 it('scrubs secret environment values from the engine output tail', () => {
-  const supervisor = JSON.parse(
-    /const BUILDER_SUPERVISOR=(".*?");\n/s.exec(builderSource)![1]!
-  ) as string;
+  const supervisor = BUILDER_SUPERVISOR;
   const pick = (name: string) => new RegExp(`(const ${name} = .*?;)\\n`).exec(supervisor)![1]!;
   const make = new Function(
     'process',

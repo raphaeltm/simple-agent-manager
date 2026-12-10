@@ -102,6 +102,22 @@ maintenance Worker do not fetch brand components from the marketing site or SAM;
 the installer remains independently deployable from this monorepo. There are no
 manual asset-copy refresh steps.
 
+## Installation service source
+
+The user-owned installation ("maintenance") service is ordinary TypeScript in
+`src/service/`: the owner coordinator (`coordinator.ts`), its job actions and
+status panel (`jobs.ts`, `panel.ts`), the builder Durable Object (`builder.ts`)
+and the upstream source policy they share. It is typechecked, linted and
+unit-tested with the rest of the installer. `scripts/build-service.mjs` (run by
+`build-scene.mjs`) bundles `src/service/index.ts` with esbuild into one
+self-contained ES module, written to the generated
+`src/maintenance-service.generated.ts`; `provision.ts` uploads that module as
+`worker.js`. The bundle is deterministic and exports `default`,
+`MaintenanceCoordinator` and `InstallationBuilder`
+(`tests/service-bundle.test.ts`). The builder container's Node supervisor
+(`builder-supervisor.ts`) stays source text, because the container runs it with
+`node -e`.
+
 ## In-account build policy
 
 The account-owned builder only produces installation artifacts. Tests, lint and
