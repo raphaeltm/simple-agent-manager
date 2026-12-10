@@ -15,6 +15,11 @@ export const ARTIFACTS_NAMESPACE = 'default';
 /** The public upstream every installation mirrors. Fixed in reviewed source. */
 export const UPSTREAM_REMOTE = 'https://github.com/raphaeltm/simple-agent-manager.git';
 export const UPSTREAM_BRANCH = 'main';
+export interface ImportSource {
+  url: string;
+  branch: string;
+}
+const UPSTREAM_SOURCE: ImportSource = { url: UPSTREAM_REMOTE, branch: UPSTREAM_BRANCH };
 const REQUEST_TIMEOUT_MS = 10000;
 const RESPONSE_LIMIT = 65536;
 const NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/;
@@ -171,7 +176,7 @@ export async function probeInternalRepo(access: RepoAccess): Promise<RepoState> 
 export async function importInternalRepo(
   access: RepoAccess,
   // The service always imports SAM; the staging smoke imports a tiny public repo instead.
-  source: { url: string; branch: string } = { url: UPSTREAM_REMOTE, branch: UPSTREAM_BRANCH }
+  source: ImportSource = UPSTREAM_SOURCE
 ): Promise<RepoState> {
   try {
     const reply = await request(access, `/repos/${access.name}/import`, {

@@ -177,12 +177,11 @@ function detailsBlock(
   adopted: boolean,
   job: BuilderJobView
 ): string {
-  const origin =
-    job.sourceOrigin === 'internal'
-      ? '<p>The last build cloned it from the internal repo.</p>'
-      : job.sourceOrigin === 'github'
-        ? '<p>The last build cloned it from GitHub.</p>'
-        : '';
+  const origins: Record<string, string> = {
+    internal: '<p>The last build cloned it from the internal repo.</p>',
+    github: '<p>The last build cloned it from GitHub.</p>',
+  };
+  const origin = job.sourceOrigin ? origins[job.sourceOrigin] : '';
   return (
     '<details><summary>Installation details</summary><p>' +
     (adopted ? 'Service owner: ' : 'Administrator: ') +

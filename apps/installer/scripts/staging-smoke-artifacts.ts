@@ -67,8 +67,10 @@ export async function artifactsSmoke(token: string, accountId: string, service: 
         cwd: work,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
+        // Fixed system directories only: no inherited, writable PATH entry can stand in for git.
         env: {
-          ...process.env,
+          PATH: '/usr/local/bin:/usr/bin:/bin',
+          HOME: work,
           GIT_TERMINAL_PROMPT: '0',
           GIT_CONFIG_COUNT: '1',
           GIT_CONFIG_KEY_0: `http.${remote}.extraHeader`,

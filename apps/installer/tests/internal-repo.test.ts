@@ -350,7 +350,7 @@ describe('the internal repo', () => {
     const preview = await w.request('/update-preview', { go: '1' });
     expect(preview.status).toBe(200);
     expect(flat(await preview.text())).toContain('Review your update');
-    expect(w.sync.starts.length).toBe(syncsBefore + 1);
+    expect(w.sync.starts).toHaveLength(syncsBefore + 1);
     // The builder takes the same commit from GitHub rather than refusing it.
     const started = await w.deploy.builder.fetch(
       new Request('https://builder/start', {
