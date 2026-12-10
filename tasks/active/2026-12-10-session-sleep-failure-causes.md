@@ -64,39 +64,39 @@ causes remain, and Raphaël asked for all of them to ship to production with two
 ## Implementation Checklist
 
 ### VM agent (Go)
-- [ ] G1 Capture omits non-regular HOME/external-root entries (symlink/socket/fifo/device)
+- [x] G1 Capture omits non-regular HOME/external-root entries (symlink/socket/fifo/device)
       into `manifest.Omitted` (bounded count + `OmittedCount`) instead of `Skipped`; both the
       standalone walk and the container `find` path (rule 61)
-- [ ] G2 Sanitize every diagnostic sent to the control plane: strip URL query strings and
+- [x] G2 Sanitize every diagnostic sent to the control plane: strip URL query strings and
       apply `diagredact` to skipped reasons, capture-failure errors, and trace error tails
-- [ ] G3 Dedicated artifact-upload HTTP client with configurable response-header timeout
+- [x] G3 Dedicated artifact-upload HTTP client with configurable response-header timeout
       (`SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT`, default 2m), plus a progress heartbeat
       while an upload is in flight
-- [ ] G4 Hibernate body `purpose` ("sleep" | "checkpoint"); trace operation `checkpoint` for
+- [x] G4 Hibernate body `purpose` ("sleep" | "checkpoint"); trace operation `checkpoint` for
       checkpoints; absent purpose stays `sleep` (old control planes)
-- [ ] G5 Trace outcome `degraded` (with failedPhase + sanitized errorTail) when the capture
+- [x] G5 Trace outcome `degraded` (with failedPhase + sanitized errorTail) when the capture
       completed but the snapshot is not available/none
-- [ ] G6 Go tests: link/socket/fifo omitted and snapshot available/none (both runtimes);
+- [x] G6 Go tests: link/socket/fifo omitted and snapshot available/none (both runtimes);
       URL redaction from a real `*url.Error`; slow-header upload succeeds under the new
       transport and fails under 10s; degraded trace payload; checkpoint purpose
 
 ### API (TypeScript)
-- [ ] A1 Move manifest schema to `routes/workspaces/session-snapshot-manifest.ts`; accept
+- [x] A1 Move manifest schema to `routes/workspaces/session-snapshot-manifest.ts`; accept
       optional `omitted`/`omittedCount`; sanitize skipped reasons (strip URL queries +
       redactSecretPatterns) before storing in D1/R2; sanitize `/failure` error
-- [ ] A2 `redactSecretPatterns`: redact `X-Amz-Signature`/`X-Amz-Credential`/
+- [x] A2 `redactSecretPatterns`: redact `X-Amz-Signature`/`X-Amz-Credential`/
       `X-Amz-Security-Token`/`signature`/`sig` query values
-- [ ] A3 Persist a platform_error for every degraded snapshot completion (level error for
+- [x] A3 Persist a platform_error for every degraded snapshot completion (level error for
       artifact failures, warn for entry skips) and for every sleep fallback
-- [ ] A4 Send `purpose` from the three hibernate callers
-- [ ] A5 lifecycle-timings route: accept `checkpoint` operation and `degraded` outcome;
+- [x] A4 Send `purpose` from the three hibernate callers
+- [x] A5 lifecycle-timings route: accept `checkpoint` operation and `degraded` outcome;
       traces keep the errorTail for degraded; phase timings record degraded as `error`;
       shared `LIFECYCLE_PHASE_OPERATIONS` gains `checkpoint` (rule 79 audit)
-- [ ] A6 Hourly bounded scrub: rows whose manifest_json still contains a signed-URL marker
+- [x] A6 Hourly bounded scrub: rows whose manifest_json still contains a signed-URL marker
       are rewritten in R2 (manifest object) and D1 (CAS on old value)
-- [ ] A7 API tests: complete route sanitizes and records omitted; platform_error persisted;
+- [x] A7 API tests: complete route sanitizes and records omitted; platform_error persisted;
       trace degraded/checkpoint; scrub rewrites D1+R2 and leaves the candidate set
-- [ ] A8 Docs: session snapshot/sleep docs mention omitted runtime entries, trace outcomes,
+- [x] A8 Docs: session snapshot/sleep docs mention omitted runtime entries, trace outcomes,
       upload timeout env var
 
 ## Acceptance Criteria
@@ -115,3 +115,24 @@ causes remain, and Raphaël asked for all of them to ship to production with two
 ## References
 - `.claude/rules/78-snapshot-capture-must-scale-with-the-session.md`, rules 54, 61, 62, 47, 81
 - Ideas 01M9EM2GWR5XQH282XGVA495Q4, 01M9EM2RN6D79S1203DQ8AH701, 01M9EM31MNA0RD7B9G2KXAV9V7
+
+## Implementation Notes
+
+- Commits: 1e6b4fc1d (VM agent), 8415684dc (API), b87cfd2ef (timeout plumbing, docs, rule 78), c725e98a3 (format).
+- Decision: links are omitted, not archived. Restore rejects links as a security boundary
+  (`validateSnapshotHomeTar`). Archiving them would loosen that boundary and break wakes on any
+  rolled-back agent.
+- Signed URL storage: forward-fixed in the agent (`sanitizeSnapshotDiagnostic`) and the API
+  (`sanitizeSnapshotDiagnosticText`, manifest/failure/restore-result/trace). The 2 existing prod
+  manifests (D1 + R2 copy) are rewritten by the hourly `scrubStoredSessionSnapshotManifests`
+  (batch 25; one bounded read per hour once empty).
+- Throughput (rule 81): the scrub handles 25 rows/hour. Outer limit today is 2 rows, so one run.
+  The forward fix means new rows never match.
+- New knob `SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT` (default 2m) is plumbed through
+  cloud-init and the Instant container launch, like the other snapshot timings.
+- `session-snapshots.ts` route (734 lines) split: complete handler, manifest schema, helpers.
+- Discrimination: 7 Go guards and 7 API guards each reverted once; the intended test went red.
+  (zsh does not word-split `$VAR`, so run the revert harness under bash.)
+- Rollout (rule 54): old agents send `sleep`/no outcome and are stored as before; a new agent
+  against an old API gets `degraded` read as `success` and `checkpoint` rejected (best-effort
+  telemetry only). The API deploys before new nodes boot.
