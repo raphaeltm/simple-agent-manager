@@ -67,7 +67,7 @@ function memoryStorage() {
   return { values, storage };
 }
 
-async function world(options: { upload?: () => Response } = {}) {
+async function world(options: { upload?: () => Response | Promise<Response> } = {}) {
   const coordinatorStorage = memoryStorage(),
     builderStorage = memoryStorage();
   // The private bucket the builder writes and the coordinator reads.
@@ -79,6 +79,9 @@ async function world(options: { upload?: () => Response } = {}) {
     get: vi.fn(async (key: string) => {
       const value = objects.get(key);
       return value ? { arrayBuffer: async () => value.slice().buffer } : null;
+    }),
+    delete: vi.fn(async (key: string) => {
+      objects.delete(key);
     }),
   };
   // The container: its supervisor reports status and serves the bundle it built.
@@ -161,6 +164,7 @@ async function world(options: { upload?: () => Response } = {}) {
   return {
     request,
     artifacts,
+    objects,
     uploads,
     containerFetch,
     manifest: () =>
@@ -240,6 +244,8 @@ describe('the installation service updating itself', () => {
       attempts: 1,
     });
     expect(await page.text()).toContain('This service updated itself');
+    // The stored bundle is removed once the outcome is final.
+    expect([...w.objects.keys()]).toEqual([]);
     // Later page views and a Durable Object restart do not upload again.
     await w.request('/');
     w.restart();
@@ -256,10 +262,28 @@ describe('the installation service updating itself', () => {
     expect(w.manifest().lastSuccessfulCommit).toBe(commit);
     expect(html).toContain('SAM is live');
     expect(html).toContain('This service could not update itself');
-    expect(html).toContain('Cloudflare refused the upload (400)');
+    expect(html).toContain('Cloudflare refused the upload (400, code 10021)');
     expect(w.manifest().serviceUpdate).toMatchObject({ status: 'failed', attempts: 1 });
     await w.request('/');
     expect(w.uploads).toHaveLength(1);
+  });
+
+  it('treats a lost connection after sending as unconfirmed, not failed', async () => {
+    let calls = 0;
+    const w = await world({
+      upload: async () => {
+        if (calls++ === 0) throw new TypeError('network connection lost');
+        return Response.json({ success: true, result: {} });
+      },
+    });
+    const next = deployedBundle();
+    const html = await (await deployToCompletion(w, next.bytes, next.report)).text();
+    expect(w.manifest().serviceUpdate).toMatchObject({ status: 'uploading', attempts: 1 });
+    expect(html).not.toContain('could not update itself');
+    // The next reconcile retries, since this version is not the one running.
+    await w.request('/');
+    expect(w.uploads).toHaveLength(2);
+    expect(w.manifest().serviceUpdate).toMatchObject({ status: 'updated', attempts: 2 });
   });
 
   it('never updates itself from a failed deploy', async () => {
@@ -326,28 +350,23 @@ describe('the installation service updating itself', () => {
     });
   });
 
-  it('retries an unconfirmed upload a bounded number of times', async () => {
-    const w = await world();
+  it('retries an unconfirmed upload a bounded number of times, then reports it', async () => {
+    const w = await world({
+      upload: async () => {
+        throw new TypeError('network connection lost');
+      },
+    });
     const next = deployedBundle();
     await deployToCompletion(w, next.bytes, next.report);
-    const manifest = w.manifest();
-    w.setManifest({
-      ...manifest,
-      serviceUpdate: { ...manifest.serviceUpdate, status: 'uploading' },
-    });
-    w.restart();
     await w.request('/');
-    expect(w.uploads).toHaveLength(2);
-    expect(w.manifest().serviceUpdate).toMatchObject({ status: 'updated', attempts: 2 });
-    w.setManifest({
-      ...w.manifest(),
-      serviceUpdate: { ...w.manifest().serviceUpdate, status: 'uploading', attempts: 3 },
-    });
-    w.restart();
+    await w.request('/');
+    expect(w.uploads).toHaveLength(3);
+    expect(w.manifest().serviceUpdate).toMatchObject({ status: 'uploading', attempts: 3 });
     const html = await (await w.request('/')).text();
-    expect(w.uploads).toHaveLength(2);
-    expect(w.manifest().serviceUpdate).toMatchObject({ status: 'failed' });
+    expect(w.uploads).toHaveLength(3);
+    expect(w.manifest().serviceUpdate).toMatchObject({ status: 'failed', attempts: 3 });
     expect(html).toContain('The upload was not confirmed');
+    expect(html).toContain('SAM is live');
   });
 
   it.runIf(underTest === 'bundle')(

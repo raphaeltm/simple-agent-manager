@@ -283,7 +283,7 @@ export class InstallationBuilder {
       SAM_JOB_DIRECTORY: '/sam/job',
       CF_ACCOUNT_ID: config.accountId,
       SAM_ENGINE_CHECKPOINT: checkpoint ? JSON.stringify(checkpoint) : '',
-      SAM_SERVICE_BUNDLE_TIMEOUT_SECONDS: this.env.SERVICE_BUNDLE_BUILD_SECONDS || '600',
+      SAM_SERVICE_BUNDLE_TIMEOUT_SECONDS: this.env.SERVICE_BUNDLE_BUILD_SECONDS || '300',
     };
     if (sourceIdentity) env.SAM_SOURCE_IDENTITY = JSON.stringify(sourceIdentity);
     // Optional prebuilt-artifact publisher; the engine verifies every byte and builds without it.

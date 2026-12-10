@@ -95,8 +95,11 @@ export async function maintenanceReconcile(
   }
   await recordSuccess(service, manifest, job);
   // A matched completed job is one the owner approved and the builder ran to success.
+  // The deploy has already succeeded: a self-update problem must never fail this request.
   if (job.status === 'completed' && maintenanceMatches(manifest, job))
-    await maintenanceSelfUpdate(service, manifest, job);
+    await maintenanceSelfUpdate(service, manifest, job).catch(() =>
+      console.error('Service self-update could not record its outcome', { jobId: job.jobId })
+    );
   return job;
 }
 /** Records a completed approved job as the installation's last successful source. */

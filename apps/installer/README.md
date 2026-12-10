@@ -129,7 +129,8 @@ placeholder in place replaces that placeholder. `GET /health` reports it as
 
 1. When the deploy engine succeeds, the builder container's supervisor runs the
    deployed commit's `scripts/service-artifact.mjs` with no credentials in its
-   environment. A source without that script reports `unavailable`.
+   environment, within `SERVICE_BUNDLE_BUILD_SECONDS` (default 300). A source
+   without that script reports `unavailable`.
 2. Before stopping the completed container, the builder fetches the bundle over
    the private container port, checks its size (`SERVICE_BUNDLE_MAX_BYTES`, default
    and ceiling 10 MiB), SHA-256 and self-hash, and stores it in the service's

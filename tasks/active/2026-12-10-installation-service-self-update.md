@@ -31,17 +31,18 @@ hold Cloudflare Artifacts edit access.
 
 ## Checklist
 
-- [ ] Self-hashing bundle version (`service/version.ts`, build-service.mjs stamps it); `/health` reports it
-- [ ] `scripts/service-artifact.mjs` builds the deployed commit's bundle + sidecar
-- [ ] Supervisor builds the bundle after a successful engine run (no secrets in its env), serves it on `/service-bundle`
-- [ ] Builder captures, verifies and stores the bundle in R2 before stopping a completed job
-- [ ] Coordinator self-update module: once per successful approved job, verify, upload with keep_bindings, record result
-- [ ] Shared script-upload constants used by provision.ts and self-update
-- [ ] Panel shows self-update failure visibly; split panel/coordinator complex functions
-- [ ] Artifacts Write (= dashboard "Artifacts Edit") documented; explicit test
-- [ ] Rollback documentation
-- [ ] Tests: success path one upload w/ bindings; upload error non-fatal + reported; failed deploy no update; /health version; token plan
-- [ ] typecheck lint test build; staging installer deploy (preserve)
+- [x] Self-hashing bundle version (`service/version.ts`, build-service.mjs stamps it); `/health` reports it
+- [x] `scripts/service-artifact.mjs` builds the deployed commit's bundle + sidecar
+- [x] Supervisor builds the bundle after a successful engine run (no secrets in its env), serves it on `/service-bundle`
+- [x] Builder captures, verifies and stores the bundle in R2 before stopping a completed job
+- [x] Coordinator self-update module: once per successful approved job, verify, upload with keep_bindings, record result
+- [x] Shared script-upload constants used by provision.ts and self-update
+- [x] Panel shows self-update failure visibly; split panel/coordinator complex functions
+- [x] Artifacts Write (= dashboard "Artifacts Edit") documented; explicit test
+- [x] Rollback documentation
+- [x] Tests: success path one upload w/ bindings; upload error non-fatal + reported; failed deploy no update; /health version; token plan
+- [x] typecheck lint test build
+- [ ] staging installer deploy (preserve) from branch; re-pin staging to main after merge
 
 ## Acceptance criteria
 
@@ -50,3 +51,15 @@ hold Cloudflare Artifacts edit access.
 - A failed upload leaves the job completed and shows a visible notice on the service page.
 - A failed/cancelled job never uploads.
 - `/health` includes `version`, the running bundle's content hash.
+
+## Review notes
+
+- security-auditor: no CRITICAL/HIGH. Fixed: capped bundle read + Content-Length, process-group kill,
+  300 s default, self-update can never throw out of reconcile, stored bundle deleted after a final outcome,
+  security.md states the trust model (same source and build as the deployed SAM, persistent).
+  Not changed: concurrent reconciles are already serialised by the coordinator's request queue;
+  sources only move forward (verifySource), so no downgrade path.
+- cloudflare-specialist: no blocker. Fixed: a network error after sending stays `uploading`
+  (confirm or bounded retry), Cloudflare error codes shown. Open uncertainty (documented in PR): whether
+  dashboard-set observability/tail settings survive a script PUT; provision sets none.
+- task-completion-validator: WARN only for staging pending and unticked checklist.

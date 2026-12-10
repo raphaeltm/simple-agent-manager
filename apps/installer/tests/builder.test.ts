@@ -507,7 +507,7 @@ it('captures a completed job’s service bundle before stopping it, and refuses 
     if (limit) (h.env as Record<string, unknown>).SERVICE_BUNDLE_MAX_BYTES = limit;
     await h.call('/start', h.job);
     const [options] = h.container.start.mock.calls.at(-1) as [{ env: Record<string, string> }];
-    expect(options.env.SAM_SERVICE_BUNDLE_TIMEOUT_SECONDS).toBe('600');
+    expect(options.env.SAM_SERVICE_BUNDLE_TIMEOUT_SECONDS).toBe('300');
     const fetch = vi.fn(async (url: string) =>
       url.endsWith('/service-bundle')
         ? new Response(bytes)
@@ -547,4 +547,37 @@ it('builds the service bundle with no credentials in its environment', () => {
     "env:{PATH:process.env.PATH||'/usr/local/bin:/usr/bin:/bin',HOME:process.env.HOME||'/root'}"
   );
   expect(step.slice(0, step.indexOf('// Initial OS tooling'))).not.toMatch(/env:process\.env/);
+});
+it('stops reading a service bundle longer than the container reported', async () => {
+  const h = harness();
+  await h.call('/start', h.job);
+  let pulled = 0;
+  const endless = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulled++;
+      controller.enqueue(new Uint8Array(1024));
+    },
+  });
+  h.container.getTcpPort.mockReturnValue({
+    fetch: vi.fn(async (url: string) =>
+      url.endsWith('/service-bundle')
+        ? new Response(endless)
+        : Response.json({
+            state: 'completed',
+            serviceBundle: {
+              status: 'ready',
+              version: 'a'.repeat(64),
+              sha256: 'b'.repeat(64),
+              bytes: 4096,
+            },
+          })
+    ),
+  });
+  const status = (await (await h.call('/status')).json()) as {
+    status: string;
+    serviceBundle: { status: string };
+  };
+  expect(status.status).toBe('completed');
+  expect(status.serviceBundle.status).toBe('failed');
+  expect(pulled).toBeLessThan(10);
 });

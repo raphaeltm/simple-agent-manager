@@ -34,7 +34,7 @@ export interface ServiceEnv {
   R2_ACCESS_KEY_ID?: string;
   R2_SECRET_ACCESS_KEY?: string;
   PULUMI_CONFIG_PASSPHRASE?: string;
-  /** Seconds the builder allows for building the deployed commit's service bundle (default 600). */
+  /** Seconds the builder allows for building the deployed commit's service bundle (default 300). */
   SERVICE_BUNDLE_BUILD_SECONDS?: string;
   /** Largest service bundle the builder accepts, in bytes (default and ceiling 10 MiB). */
   SERVICE_BUNDLE_MAX_BYTES?: string;

@@ -41,7 +41,7 @@ let serviceBundle;
 const BUNDLE='/sam/job/service-bundle.js', BUNDLE_SCRIPT='/sam/source/apps/installer/scripts/service-artifact.mjs';
 function bundleService(){
  if(!fs.existsSync(BUNDLE_SCRIPT)){serviceBundle={status:'unavailable'};state='completed';return;}
- const seconds=Number(process.env.SAM_SERVICE_BUNDLE_TIMEOUT_SECONDS)||600;
+ const seconds=Number(process.env.SAM_SERVICE_BUNDLE_TIMEOUT_SECONDS)||300;
  let settled=false;
  const finish=ok=>{
   if(settled)return;settled=true;clearTimeout(timer);
@@ -49,8 +49,8 @@ function bundleService(){
   serviceBundle=ok&&meta&&/^[a-f0-9]{64}$/.test(meta.version)&&/^[a-f0-9]{64}$/.test(meta.sha256)&&Number.isSafeInteger(meta.bytes)?{status:'ready',version:meta.version,sha256:meta.sha256,bytes:meta.bytes}:{status:'failed'};
   state='completed';
  };
- const build=spawn(process.execPath,[BUNDLE_SCRIPT,BUNDLE],{cwd:'/sam/source',stdio:'ignore',env:{PATH:process.env.PATH||'/usr/local/bin:/usr/bin:/bin',HOME:process.env.HOME||'/root'}});
- const timer=setTimeout(()=>{build.kill('SIGKILL');finish(false);},seconds*1000);
+ const build=spawn(process.execPath,[BUNDLE_SCRIPT,BUNDLE],{cwd:'/sam/source',stdio:'ignore',detached:true,env:{PATH:process.env.PATH||'/usr/local/bin:/usr/bin:/bin',HOME:process.env.HOME||'/root'}});
+ const timer=setTimeout(()=>{try{process.kill(-build.pid,'SIGKILL');}catch{}finish(false);},seconds*1000);
  build.once('error',()=>finish(false));
  build.once('close',code=>finish(code===0));
 }
@@ -62,7 +62,7 @@ http.createServer((req,res) => {
  if(req.method!=='GET'||(req.url!=='/status'&&req.url!=='/service-bundle')||req.headers.authorization!=='Bearer '+process.env.SAM_JOB_NONCE){res.writeHead(403);res.end();return;}
  if(req.url==='/service-bundle'){
   if(!serviceBundle||serviceBundle.status!=='ready'){res.writeHead(404);res.end();return;}
-  res.writeHead(200,{'Content-Type':'application/javascript'});fs.createReadStream(BUNDLE).on('error',()=>res.destroy()).pipe(res);return;
+  res.writeHead(200,{'Content-Type':'application/javascript','Content-Length':String(serviceBundle.bytes)});fs.createReadStream(BUNDLE).on('error',()=>res.destroy()).pipe(res);return;
  }
  let checkpoint;
  try { const s=fs.statSync('/sam/job/checkpoint.json');if(s.size<=16384)checkpoint=JSON.parse(fs.readFileSync('/sam/job/checkpoint.json','utf8')); }catch{}

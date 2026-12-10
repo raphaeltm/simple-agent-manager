@@ -60,6 +60,9 @@ export async function maintenanceSelfUpdate(
   const save = async (outcome: Outcome, attempts: number) => {
     manifest.serviceUpdate = { jobId, sourceCommit, ...outcome, attempts, at: Date.now() };
     await service.state.storage.put('installation', manifest);
+    // A final outcome no longer needs the stored bundle (about 1 MB per job).
+    if (outcome.status !== 'uploading')
+      await service.env.BUILDER_ARTIFACTS?.delete(serviceBundleKey(jobId)).catch(() => undefined);
   };
   if (previous && previous.status !== 'uploading') return;
   if (previous?.version === SERVICE_BUNDLE_VERSION)
@@ -100,6 +103,7 @@ async function updateOwnScript(
     !env.BUILDER_ARTIFACTS
   )
     return { status: 'failed', version, reason: 'This service is missing its Cloudflare access' };
+  let sent = false;
   try {
     const stored = await env.BUILDER_ARTIFACTS.get(serviceBundleKey(jobId));
     if (!stored)
@@ -128,6 +132,7 @@ async function updateOwnScript(
       },
       bytes
     );
+    sent = true;
     await cloudflare(
       env.CF_API_TOKEN,
       `/accounts/${env.CF_ACCOUNT_ID}/workers/scripts/${env.INSTALLATION_ID}`,
@@ -135,14 +140,18 @@ async function updateOwnScript(
     );
     return { status: 'updated', version };
   } catch (error) {
-    return {
-      status: 'failed',
-      version,
-      reason:
-        error instanceof CloudflareError
-          ? `Cloudflare refused the upload (${error.status})`
-          : 'The upload could not be completed',
-    };
+    if (error instanceof CloudflareError) {
+      const codes = error.detail.codes?.length ? ', code ' + error.detail.codes.join(', ') : '';
+      return {
+        status: 'failed',
+        version,
+        reason: `Cloudflare refused the upload (${error.status}${codes})`,
+      };
+    }
+    // A timeout or lost connection after sending may still have applied the upload: stay
+    // `uploading`, so the running version confirms it or a bounded retry follows.
+    if (sent) return { status: 'uploading', version };
+    return { status: 'failed', version, reason: 'The service bundle could not be read' };
   }
 }
 

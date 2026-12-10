@@ -71,8 +71,11 @@ export async function captureServiceBundle(input: {
       headers: { Authorization: 'Bearer ' + input.nonce },
       signal: AbortSignal.timeout(30000),
     });
-    if (!response.ok) return { status: 'failed', reason: 'The service bundle was not available' };
-    const bytes = await response.arrayBuffer();
+    if (!response.ok || !response.body)
+      return { status: 'failed', reason: 'The service bundle was not available' };
+    // Never buffer more than the size the container reported (itself capped above).
+    const bytes = await readCapped(response.body, reported.bytes);
+    if (!bytes) return { status: 'failed', reason: 'The service bundle did not verify' };
     const text = new TextDecoder().decode(bytes);
     if (
       bytes.byteLength !== reported.bytes ||
@@ -91,5 +94,25 @@ export async function captureServiceBundle(input: {
     };
   } catch {
     return { status: 'failed', reason: 'The service bundle could not be transferred' };
+  }
+}
+
+/** Reads a body of at most `limit` bytes; null when it is longer. */
+async function readCapped(
+  body: ReadableStream<Uint8Array>,
+  limit: number
+): Promise<ArrayBuffer | null> {
+  const reader = body.getReader();
+  const bytes = new Uint8Array(limit);
+  let length = 0;
+  for (;;) {
+    const part = await reader.read();
+    if (part.done) return bytes.slice(0, length).buffer;
+    if (length + part.value.byteLength > limit) {
+      await reader.cancel();
+      return null;
+    }
+    bytes.set(part.value, length);
+    length += part.value.byteLength;
   }
 }
