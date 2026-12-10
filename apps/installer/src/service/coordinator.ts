@@ -78,7 +78,6 @@ export class MaintenanceCoordinator {
     const url = new URL(request.url),
       path = url.pathname,
       now = Date.now();
-    await ensureInternalRepoAlarm(this).catch(() => undefined);
     if (path === '/health' && request.method === 'GET') return this.health();
     const refused = refuseRequest(request, url, this.env.INSTALLER_ORIGIN);
     if (refused) return refused;
@@ -94,6 +93,8 @@ export class MaintenanceCoordinator {
       );
     if (path === '/recover') return this.recover(body, owner, now);
     if (!(await hasOwnerSession(request, owner, now))) return page(recoveryForm(), 401);
+    // Only an owner's visit arms the daily sync; later alarms re-arm themselves.
+    await ensureInternalRepoAlarm(this).catch(() => undefined);
     return this.ownerAction(path, body, owner, now);
   }
   health(): Response {

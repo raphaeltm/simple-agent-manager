@@ -160,8 +160,9 @@ in your account: an Artifacts repo named `<service name>-source` (`apps/installe
   says so. A gap too large for one push is sent as several smaller pushes. The page shows the last
   sync time, the commit and any error. A sync never runs while SAM is being deployed.
 - **Builds use it.** Installs and updates clone the approved commit from this copy with a
-  short-lived, read-only token, revoked once the source is ready. An update whose release is not in
-  the copy yet starts a sync and asks you to check again in a few minutes.
+  short-lived, read-only token, revoked once the source is ready. A commit the copy does not hold
+  yet, such as a release newer than the last sync, is built from GitHub as before, and the
+  service starts a sync. The page's installation details say where the last build came from.
 
 Without Artifacts, or if the service's token lacks the Artifacts permission, the page shows
 **Internal repo unavailable** with the reason, and builds take SAM's code from GitHub as before.

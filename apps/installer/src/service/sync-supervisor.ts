@@ -30,11 +30,13 @@ const gitEnv = {
   GIT_CONFIG_VALUE_0: 'Authorization: Bearer ' + (env.SAM_SYNC_TOKEN || ''),
 };
 delete env.SAM_SYNC_TOKEN;
+// Package installation never needs the internal repo header.
+const toolEnv = { PATH: gitEnv.PATH, HOME: gitEnv.HOME };
 class Step extends Error { constructor(reason) { super(reason); this.reason = reason; } }
 function run(command, args, options) {
   const o = options || {};
   return new Promise(resolve => {
-    const child = spawn(command, args, { env: gitEnv, stdio: [o.input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'] });
+    const child = spawn(command, args, { env: o.env || gitEnv, stdio: [o.input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'] });
     let out = '', lines = 0, size = 0;
     child.stdout.on('data', chunk => {
       size += chunk.length;
@@ -71,7 +73,7 @@ async function fits(base, commit) {
 async function main() {
   if (!remote || !upstream || !(maxBytes > 0) || !(maxObjects > 0) || !/^[A-Za-z0-9._-]{1,100}$/.test(branch)) throw new Step('invalid-config');
   if (env.SAM_SYNC_TOOLS_READY !== '1') {
-    const tools = await run('sh', ['-c', 'apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates']);
+    const tools = await run('sh', ['-c', 'apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates'], { env: toolEnv });
     if (tools.code !== 0) throw new Step('tools');
   }
   const before = await head(remote, 'fetch-internal');

@@ -23,10 +23,7 @@ export interface SourceProof {
 }
 export type SourceVerification =
   | { ok: true; proof: SourceProof }
-  | {
-      ok: false;
-      reason: 'unsupported-source' | 'not-forward' | 'source-unavailable' | 'not-in-internal-repo';
-    };
+  | { ok: false; reason: 'unsupported-source' | 'not-forward' | 'source-unavailable' };
 
 interface Comparison {
   status: unknown;
@@ -104,7 +101,19 @@ export async function verifySource(
       )
         return { ok: false, reason: 'not-forward' };
     }
+    // An internal repo is a mirror of GitHub for now: a commit GitHub does not know is refused
+    // there too, so only commits the forward check above did not already confirm are asked
+    // about. Piece 4 (staging mode) replaces this for staging installations.
     const protocolPath = 'scripts/deploy/installer-protocol.json';
+    if (internal && previousSourceCommit === undefined) {
+      const known = await fetch(raw + sourceCommit + '/' + protocolPath, {
+        method: 'HEAD',
+        headers,
+        signal: AbortSignal.timeout(10000),
+      });
+      if (known.status === 404) throw new Error('Source missing');
+      if (!known.ok) throw new Error('Source unavailable');
+    }
     const protocol: Protocol = internal
       ? JSON.parse(await internalRepoFile(internal, sourceCommit, protocolPath, 65536))
       : await json<Protocol>(raw + sourceCommit + '/' + protocolPath);

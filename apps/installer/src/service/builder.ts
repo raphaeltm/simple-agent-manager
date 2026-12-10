@@ -191,9 +191,7 @@ export class InstallationBuilder {
         previous.checkpoint,
         previous.sourceValidation,
         previous.sourceIdentity,
-        source.kind === 'not-in-internal-repo'
-          ? { kind: 'github', reason: 'not in internal repo' }
-          : source
+        source
       );
       return builderJson(this.publicJob(await this.ctx.storage.get<BuilderJob>('job')), 202);
     }
@@ -202,8 +200,6 @@ export class InstallationBuilder {
     const config = validJob(input, this.env.CF_ACCOUNT_ID);
     if (!config) return builderJson({ error: 'INVALID_JOB' }, 400);
     const source = await selectBuildSource(this.env, config.sourceCommit);
-    if (source.kind === 'not-in-internal-repo')
-      return builderJson({ error: 'SOURCE_NOT_SUPPORTED', reason: 'not-in-internal-repo' }, 409);
     const verified = await verifySource(
       config.sourceCommit,
       config.previousSourceCommit,
@@ -356,8 +352,8 @@ export class InstallationBuilder {
     const id = job.sourceTokenId;
     const access = internalRepoAccess(this.env);
     if (!id || !access) return;
-    await revokeRepoToken(access, id);
-    delete job.sourceTokenId;
+    // Kept on failure: the next reconcile tries again (a finished job included).
+    if (await revokeRepoToken(access, id)) delete job.sourceTokenId;
   }
   async reconcile(): Promise<void> {
     const job = await this.ctx.storage.get<BuilderJob>('job');
@@ -366,7 +362,13 @@ export class InstallationBuilder {
       await this.stop(job, job.status);
       return;
     }
-    if (!ACTIVE.includes(job.status)) return;
+    if (!ACTIVE.includes(job.status)) {
+      if (job.sourceTokenId) {
+        await this.releaseSourceToken(job);
+        await this.ctx.storage.put('job', job);
+      }
+      return;
+    }
     if (Date.now() >= job.deadline) {
       await this.stop(job, 'timed_out');
       return;
@@ -376,6 +378,7 @@ export class InstallationBuilder {
     const info = await this.ctx.container.inspect();
     if (!info) {
       job.status = 'interrupted';
+      await this.releaseSourceToken(job);
       await this.persist(job);
       await this.ctx.storage.deleteAlarm();
       return;

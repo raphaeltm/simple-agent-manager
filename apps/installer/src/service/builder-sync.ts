@@ -56,6 +56,8 @@ interface SyncJob {
   finishedAt?: number;
   result?: SyncResult;
   failure?: SyncFailure;
+  /** Set until the container is destroyed: a stop that failed is retried by the alarm. */
+  stopping?: boolean;
 }
 /** What the coordinator sees of the last sync job. */
 export interface SyncView {
@@ -142,6 +144,7 @@ async function start(ctx: BuilderContext, env: ServiceEnv, request: Request): Pr
   const access = internalRepoAccess(env);
   if (!access) return reply({ error: 'NO_INTERNAL_REPO' }, 409);
   const limits = syncLimits(env);
+  await ctx.container.destroy('SAM sync job boundary');
   const token = await mintRepoToken(access, 'write', limits.seconds + 120);
   if (!token) return reply({ error: 'TOKEN_UNAVAILABLE' }, 503);
   const nonce = [...crypto.getRandomValues(new Uint8Array(32))]
@@ -155,9 +158,13 @@ async function start(ctx: BuilderContext, env: ServiceEnv, request: Request): Pr
     nonce,
     tokenId: token.id,
   };
-  await ctx.container.destroy('SAM sync job boundary');
-  await ctx.storage.put('sync', job);
-  await ctx.storage.setAlarm(Date.now() + POLL_SECONDS * 1000);
+  try {
+    await ctx.storage.put('sync', job);
+    await ctx.storage.setAlarm(Date.now() + POLL_SECONDS * 1000);
+  } catch (error) {
+    await revokeRepoToken(access, token.id);
+    throw error;
+  }
   ctx.container.start({
     image: 'cloudflare/debian-trixie',
     instance: limits.instance,
@@ -186,13 +193,25 @@ async function stop(
   status: string,
   failure?: SyncFailure
 ): Promise<void> {
+  // Terminal intent first, with the alarm kept, so a failed destroy is retried.
   job.status = status;
-  job.finishedAt = Date.now();
+  job.finishedAt ??= Date.now();
   if (failure) job.failure = failure;
+  job.stopping = true;
   await ctx.storage.put('sync', job);
+  await ctx.storage.setAlarm(Date.now() + POLL_SECONDS * 1000);
   await ctx.container.destroy('SAM sync ' + status);
+  delete job.stopping;
+  await releaseToken(ctx, env, job);
+}
+
+/** Revokes the job's write token; on failure keeps its ID and re-arms the alarm to retry. */
+async function releaseToken(ctx: BuilderContext, env: ServiceEnv, job: SyncJob): Promise<void> {
   const access = internalRepoAccess(env);
-  if (job.tokenId && access) await revokeRepoToken(access, job.tokenId);
+  if (job.tokenId && access && !(await revokeRepoToken(access, job.tokenId))) {
+    await ctx.storage.setAlarm(Date.now() + POLL_SECONDS * 6000);
+    return;
+  }
   delete job.tokenId;
   await ctx.storage.put('sync', job);
   await ctx.storage.deleteAlarm();
@@ -201,6 +220,8 @@ async function stop(
 /** Advances an active sync job from its container's report; called on status and alarm. */
 export async function reconcileSync(ctx: BuilderContext, env: ServiceEnv): Promise<void> {
   const job = await ctx.storage.get<SyncJob>('sync');
+  if (job?.stopping) return stop(ctx, env, job, job.status);
+  if (job && !ACTIVE.includes(job.status) && job.tokenId) return releaseToken(ctx, env, job);
   if (!job || !ACTIVE.includes(job.status)) return;
   if (Date.now() >= job.deadline) return stop(ctx, env, job, 'failed', 'timed-out');
   await ctx.storage.setAlarm(Math.min(job.deadline, Date.now() + POLL_SECONDS * 1000));

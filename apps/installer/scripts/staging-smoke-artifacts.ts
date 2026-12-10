@@ -57,6 +57,8 @@ export async function artifactsSmoke(token: string, accountId: string, service: 
       throw new Error('A commit outside the repo was not reported missing');
     const read = await mintRepoToken(access, 'read', 300);
     if (!read) throw new Error('No read token was issued');
+    // GitHub masks only secrets it knows; this one came from Cloudflare (rule 83).
+    if (process.env.GITHUB_ACTIONS === 'true') console.log('::add-mask::' + read.token);
     const work = mkdtempSync(join(tmpdir(), 'sam-artifacts-smoke-'));
     try {
       const remote = internalRemote(access);

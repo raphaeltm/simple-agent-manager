@@ -105,7 +105,7 @@ async function world(options: { permission?: 'ok' | 'forbidden' | 'no-product' }
       if (artifacts.handles(url)) return artifacts.handle(url, init);
       if (url.includes('/releases/latest')) return Response.json({ tag_name: 'v2026.12.11' });
       if (url.includes('/commits/v2026.12.11')) return Response.json({ sha: later });
-      githubReads.push(url);
+      githubReads.push((init?.method ?? 'GET') + ' ' + url);
       return supportedSourceFetch(input, init);
     })
   );
@@ -286,7 +286,10 @@ describe('the internal repo', () => {
     expect(start.env.SAM_SOURCE_TOKEN).toBe(token.plaintext);
     // The source policy read the protocol at that commit in the internal repo, not GitHub.
     expect(w.artifacts.state.fileReads).toContain('scripts/deploy/installer-protocol.json');
-    expect(w.githubReads.some((url) => url.includes('raw.githubusercontent.com'))).toBe(false);
+    // GitHub is asked only whether it knows the commit (a first build has no forward check).
+    expect(w.githubReads.filter((read) => read.includes('raw.githubusercontent.com'))).toEqual([
+      `HEAD https://raw.githubusercontent.com/raphaeltm/simple-agent-manager/${commit}/scripts/deploy/installer-protocol.json`,
+    ]);
     // The token is only in the container's environment: not its command line, labels,
     // stored job records, public status, the private bucket's job state or any log.
     const status = await (
@@ -328,7 +331,7 @@ describe('the internal repo', () => {
     expect(flat(await w.page())).toContain('The last build cloned it from the internal repo.');
   });
 
-  it('refuses a release the ready internal repo does not hold yet, and starts a sync', async () => {
+  it('builds a commit the internal repo does not hold yet from GitHub, and starts a sync', async () => {
     const w = await world();
     w.makeReady();
     expect((await w.request('/deploy', { confirmed: 'yes' })).status).toBe(303);
@@ -342,13 +345,14 @@ describe('the internal repo', () => {
     });
     await w.sync.builder.alarm();
     const syncsBefore = w.sync.starts.length;
-    // The latest release (`later`) is not in the internal repo.
+    // The latest release (`later`) is not in the internal repo: it verifies from GitHub,
+    // and the lagging repo gets a sync.
     const preview = await w.request('/update-preview', { go: '1' });
-    expect(preview.status).toBe(409);
-    expect(flat(await preview.text())).toContain('This release is not in your internal repo yet.');
+    expect(preview.status).toBe(200);
+    expect(flat(await preview.text())).toContain('Review your update');
     expect(w.sync.starts.length).toBe(syncsBefore + 1);
-    // The builder refuses it the same way, without starting compute.
-    const refused = await w.deploy.builder.fetch(
+    // The builder takes the same commit from GitHub rather than refusing it.
+    const started = await w.deploy.builder.fetch(
       new Request('https://builder/start', {
         method: 'POST',
         headers: { Authorization: 'Bearer builder-control' },
@@ -367,17 +371,11 @@ describe('the internal repo', () => {
         }),
       })
     );
-    expect(refused.status).toBe(409);
-    expect(await refused.json()).toEqual({
-      error: 'SOURCE_NOT_SUPPORTED',
-      reason: 'not-in-internal-repo',
-    });
-    expect(w.deploy.starts).toHaveLength(1);
-    // Once synced, the same release verifies from the internal repo.
-    w.artifacts.state.repos.get(repoName)!.commits.add(later);
-    const ready = await w.request('/update-preview', { go: '1' });
-    expect(ready.status).toBe(200);
-    expect(flat(await ready.text())).toContain('Review your update');
+    expect(started.status).toBe(202);
+    const env = w.deploy.starts.at(-1)!.env;
+    expect(env.SAM_SOURCE_COMMIT).toBe(later);
+    expect(env).not.toHaveProperty('SAM_SOURCE_TOKEN');
+    expect(w.deploy.memory.values.get('job')).toMatchObject({ sourceOrigin: 'github' });
   });
 });
 
@@ -477,8 +475,12 @@ describe('syncing the internal repo', () => {
     expect(flat(await w.page())).toContain('the sync was stopped for a deployment');
   });
 
-  it('schedules itself: the first request arms the alarm, and a due alarm starts a sync', async () => {
+  it('schedules itself: the owner’s first visit arms the alarm, and a due alarm starts a sync', async () => {
     const w = await world();
+    // Anonymous and unauthenticated requests never arm it.
+    await w.coordinator.fetch(new Request(target + '/'));
+    expect(w.coordinatorMemory.alarm()).toBeNull();
+    await w.request('/');
     expect(w.coordinatorMemory.alarm()).toBeTypeOf('number');
     w.makeReady();
     await w.coordinator.alarm();
@@ -495,4 +497,99 @@ describe('syncing the internal repo', () => {
     expect(w.sync.starts).toHaveLength(1);
     expect(w.coordinatorMemory.alarm()).toBeGreaterThan(Date.now());
   });
+
+  it('keeps a token it could not revoke and revokes it on a later check', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const w = await readyWorld();
+    const token = w.artifacts.state.tokens.find((t) => t.scope === 'write')!;
+    w.artifacts.state.failRevokes = 1;
+    w.sync.report({ state: 'completed', result: { before: commit, after: commit, pushes: 0 } });
+    await w.sync.builder.alarm();
+    expect(token.revoked).toBe(false);
+    expect(w.sync.memory.values.get('sync')).toMatchObject({
+      status: 'completed',
+      tokenId: token.id,
+    });
+    expect(w.sync.memory.alarm()).toBeTypeOf('number');
+    // The failure is logged by token ID only.
+    expect(JSON.stringify(errors.mock.calls)).toContain(token.id);
+    expect(JSON.stringify(errors.mock.calls)).not.toContain(token.plaintext);
+    await w.sync.builder.alarm();
+    expect(token.revoked).toBe(true);
+    expect(w.sync.memory.values.get('sync')).not.toHaveProperty('tokenId');
+    expect(w.sync.memory.alarm()).toBeNull();
+  });
+
+  it('retries stopping a sync container whose destroy failed', async () => {
+    const w = await readyWorld();
+    w.sync.container.destroy.mockRejectedValueOnce(new Error('transient'));
+    w.sync.report({ state: 'completed', result: { before: commit, after: commit, pushes: 0 } });
+    await w.sync.builder.alarm();
+    expect(w.sync.memory.values.get('sync')).toMatchObject({ status: 'completed', stopping: true });
+    expect(w.sync.memory.alarm()).toBeTypeOf('number');
+    await w.sync.builder.alarm();
+    expect(w.sync.memory.values.get('sync')).not.toHaveProperty('stopping');
+    expect(w.artifacts.state.tokens.every((t) => t.revoked)).toBe(true);
+    expect(await w.sync.container.inspect()).toBeNull();
+  });
+
+  it('backs off for an hour when a scheduled sync cannot reach the builder', async () => {
+    const w = await world();
+    w.makeReady();
+    await w.request('/');
+    const builder = w.env.BUILDER as {
+      get: (id: string) => { fetch: (r: Request) => Promise<Response> };
+    };
+    const real = builder.get;
+    builder.get = () => ({
+      fetch: async () => {
+        throw new Error('unreachable');
+      },
+    });
+    await w.coordinator.alarm();
+    builder.get = real;
+    const record = w.repo() as { nextSyncAt: number };
+    expect(record.nextSyncAt).toBeGreaterThan(Date.now() + 50 * 60000);
+    expect(record.nextSyncAt).toBeLessThan(Date.now() + 70 * 60000);
+    expect(w.coordinatorMemory.alarm()).toBeGreaterThan(Date.now() + 50 * 60000);
+    expect(w.sync.starts).toHaveLength(0);
+  });
+});
+
+it('refuses an internal-repo commit GitHub does not know, while the internal repo mirrors GitHub', async () => {
+  const w = await world();
+  w.makeReady([commit]);
+  const fetchStub = globalThis.fetch;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL | Request, init?: RequestInit) =>
+      String(input).startsWith('https://raw.githubusercontent.com/') && init?.method === 'HEAD'
+        ? new Response(null, { status: 404 })
+        : fetchStub(input, init)
+    )
+  );
+  const response = await w.deploy.builder.fetch(
+    new Request('https://builder/start', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer builder-control' },
+      body: JSON.stringify({
+        jobId: 'f'.repeat(32),
+        sourceCommit: commit,
+        environment: 'production',
+        accountId: account,
+        zoneId: 'd'.repeat(32),
+        zoneName: 'example.com',
+        baseDomain: 'sam.example.com',
+        prefix: 's123abc',
+        ownerEmail: 'owner@example.com',
+        workersDev: { action: 'preserve', subdomain: 'account' },
+      }),
+    })
+  );
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({
+    error: 'SOURCE_NOT_SUPPORTED',
+    reason: 'unsupported-source',
+  });
+  expect(w.deploy.starts).toHaveLength(0);
 });

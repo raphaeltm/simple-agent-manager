@@ -1,6 +1,6 @@
 // The installation's internal Cloudflare Artifacts repo: `<service-name>-source` in the
 // `default` namespace, imported from GitHub `main` and kept in sync with it (repo-sync.ts).
-// Builds clone from it when it holds the approved commit (builder.ts, selectBuildSource).
+// Builds clone from it when it holds the approved commit, else from GitHub (selectBuildSource).
 //
 // Authority: the service's deployment token (CF_API_TOKEN). The installer's token plan asks
 // for Artifacts Read/Write only when the account offers them (credentials.ts), so every call
@@ -287,33 +287,41 @@ export async function mintRepoToken(
     return null;
   }
 }
-/** Revokes a repo token by ID. Best effort: tokens also expire on their own. */
-export async function revokeRepoToken(access: RepoAccess, id: string): Promise<void> {
-  if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return;
+/**
+ * Revokes a repo token by ID. Returns false when Cloudflare did not confirm it, so the
+ * caller keeps the ID and tries again; the token's TTL bounds it meanwhile.
+ */
+export async function revokeRepoToken(access: RepoAccess, id: string): Promise<boolean> {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return true;
   try {
-    await request(access, `/tokens/${id}`, { method: 'DELETE' });
+    const reply = await request(access, `/tokens/${id}`, { method: 'DELETE' });
+    if (reply.status === 200 || reply.status === 404) return true;
+    console.error('Internal repo token revocation refused', { tokenId: id, status: reply.status });
   } catch {
-    /* The token's TTL bounds it anyway. */
+    console.error('Internal repo token revocation failed', { tokenId: id });
   }
+  return false;
 }
 
 /** Where a build of one commit takes its source from. */
 export type BuildSource =
   | { kind: 'internal'; access: RepoAccess }
-  | { kind: 'github'; reason: string }
-  | { kind: 'not-in-internal-repo' };
+  /** `lagging`: the internal repo is ready but does not hold this commit yet. */
+  | { kind: 'github'; reason: string; lagging?: boolean };
 
 /**
- * Builds use the internal repo when it holds the commit, GitHub when there is no usable
- * internal repo. A ready internal repo that lacks the commit refuses the build: the owner
- * syncs first. A missing permission or product never refuses one.
+ * Builds use the internal repo when it holds the commit, and GitHub otherwise: no usable
+ * internal repo, or one that lags (a release newer than the last sync, or a commit off
+ * GitHub main, such as a staging installer's pinned branch commit). Nothing is refused:
+ * the commit is pinned either way, and the coordinator starts a sync for a lagging repo.
  */
 export async function selectBuildSource(env: ServiceEnv, commit: string): Promise<BuildSource> {
   const access = internalRepoAccess(env);
   if (!access) return { kind: 'github', reason: UNAVAILABLE.noAccess };
   const state = await commitInInternalRepo(access, commit);
   if (state === 'present') return { kind: 'internal', access };
-  if (state === 'missing') return { kind: 'not-in-internal-repo' };
+  if (state === 'missing')
+    return { kind: 'github', reason: 'commit not in the internal repo yet', lagging: true };
   return {
     kind: 'github',
     reason: state === 'no-repo' ? 'no internal repo' : 'internal repo not usable',

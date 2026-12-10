@@ -198,10 +198,14 @@ Write only where the account offers them, `src/credentials.ts`).
   (`scripts/deploy/installer-source-cache.mjs`) sends the token only as a git
   `http.<remote>.extraHeader` set through `GIT_CONFIG_*` environment variables;
   the supervisor deletes it before the engine runs, and the builder revokes it once
-  the container reports prepared source. A ready repo without the commit refuses
-  the build (`not-in-internal-repo`) and the coordinator starts a sync. No usable
-  repo means GitHub, as before. The forward-only and latest-release checks still
-  use GitHub.
+  the container reports prepared source; a revocation Cloudflare does not confirm
+  keeps the token ID and is retried. A repo that lacks the commit (it lags GitHub,
+  or the commit is not on `main`, such as a staging installer's branch commit), or
+  no usable repo, means GitHub, as before, and the coordinator starts a sync for a
+  lagging repo. While the internal repo only mirrors GitHub, a first build from it
+  also asks GitHub whether it knows the commit (a HEAD of the protocol file), so an
+  internal-only commit is refused; piece 4 (staging mode) changes this for staging
+  installations. The forward-only and latest-release checks still use GitHub.
 
 ## In-account build policy
 

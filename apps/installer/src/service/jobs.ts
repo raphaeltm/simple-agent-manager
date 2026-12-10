@@ -215,8 +215,7 @@ async function setup(
 
 /**
  * Checks a commit the way the builder will build it: from the internal repo when that holds
- * the commit, from GitHub when there is no usable internal repo. A ready internal repo that
- * lacks the commit starts a sync and refuses for now (the builder would refuse too).
+ * the commit, from GitHub otherwise. A ready internal repo that lacks it starts a sync.
  */
 async function checkSource(
   service: ServiceContext,
@@ -224,10 +223,9 @@ async function checkSource(
   commit: string
 ): Promise<SourceVerification> {
   const source = await selectBuildSource(service.env, commit);
-  if (source.kind === 'not-in-internal-repo') {
+  if (source.kind === 'github' && source.lagging) {
     const record = await refreshInternalRepo(service);
     await startSync(service, record, 'release').catch(() => null);
-    return { ok: false, reason: 'not-in-internal-repo' };
   }
   return verifySource(
     commit,
@@ -236,8 +234,6 @@ async function checkSource(
     source.kind === 'internal' ? source.access : undefined
   );
 }
-const NOT_IN_INTERNAL_REPO =
-  'This release is not in your internal repo yet. A sync from GitHub has started; check again in a few minutes. Your installation is unchanged.';
 
 const githubHeaders = {
   'User-Agent': 'SAM-owner-maintenance',
@@ -284,13 +280,11 @@ async function updatePreview(
   if (!verified.ok)
     return page(
       '<h1>Update unavailable</h1><p>' +
-        (verified.reason === 'not-in-internal-repo'
-          ? NOT_IN_INTERNAL_REPO
-          : verified.reason === 'not-forward'
-            ? 'This release is older than or diverges from your installed source. Your installation is unchanged.'
-            : verified.reason === 'unsupported-source'
-              ? 'This release does not support this installer protocol. Your installation is unchanged.'
-              : 'Source compatibility could not be checked. Retry later; your installation is unchanged.') +
+        (verified.reason === 'not-forward'
+          ? 'This release is older than or diverges from your installed source. Your installation is unchanged.'
+          : verified.reason === 'unsupported-source'
+            ? 'This release does not support this installer protocol. Your installation is unchanged.'
+            : 'Source compatibility could not be checked. Retry later; your installation is unchanged.') +
         '</p><p><a href="/">Return to maintenance</a></p>',
       verified.reason === 'source-unavailable' ? 502 : 409
     );
@@ -338,9 +332,7 @@ async function startJob(
     if (!verified.ok)
       return page(
         '<h1>Update validation failed</h1><p>' +
-          (verified.reason === 'not-in-internal-repo'
-            ? NOT_IN_INTERNAL_REPO
-            : 'The release must be newer than your installation and support this installer protocol. Retry when source verification is available. Your approval and installation are unchanged.') +
+          'The release must be newer than your installation and support this installer protocol. Retry when source verification is available. Your approval and installation are unchanged.' +
           '</p>',
         verified.reason === 'source-unavailable' ? 502 : 409
       );

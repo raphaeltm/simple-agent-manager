@@ -37,6 +37,8 @@ const RECHECK_MS: Record<string, number> = {
 const IMPORT_POLL_MS = 5 * MINUTE;
 const SYNC_POLL_MS = 2 * MINUTE;
 const DEPLOY_DEFER_MS = 30 * MINUTE;
+// A sync that could not start is retried after this, never on every alarm.
+const FAILED_START_RETRY_MS = HOUR;
 const UNAVAILABLE_RECHECK_MS = 6 * HOUR;
 
 export interface SyncRecord {
@@ -216,7 +218,14 @@ export async function startSync(
   const now = Date.now();
   if (record.status !== 'ready') return 'the internal repo is not ready yet';
   if (record.sync && ACTIVE.includes(record.sync.status)) return null;
-  const build = await maintenanceBuilder(service, '/status');
+  let build: { status: string };
+  try {
+    build = await maintenanceBuilder(service, '/status');
+  } catch {
+    record.nextSyncAt = now + FAILED_START_RETRY_MS;
+    await save(service, record);
+    return 'the builder could not be reached; the sync is retried later';
+  }
   if (ACTIVE.includes(build.status)) {
     record.nextSyncAt = now + DEPLOY_DEFER_MS;
     await save(service, record);
@@ -231,7 +240,8 @@ export async function startSync(
     record.sync.finishedAt = now;
     record.sync.error = 'the sync job could not start';
   }
-  record.nextSyncAt = now + syncInterval(service);
+  record.nextSyncAt =
+    now + (record.sync.status === 'failed' ? FAILED_START_RETRY_MS : syncInterval(service));
   await save(service, record);
   return record.sync.status === 'failed' ? (record.sync.error ?? null) : null;
 }

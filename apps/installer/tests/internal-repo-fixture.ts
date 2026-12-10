@@ -22,6 +22,8 @@ export function fakeArtifacts(account: string) {
     deletes: [] as string[],
     tokens: [] as FakeToken[],
     fileReads: [] as string[],
+    /** Token revocations Cloudflare answers with a 500 before it accepts them. */
+    failRevokes: 0,
   };
   const prefix = `https://api.cloudflare.com/client/v4/accounts/${account}/artifacts/namespaces/default`;
   const error = (status: number, code: number) =>
@@ -50,6 +52,10 @@ export function fakeArtifacts(account: string) {
       };
       state.tokens.push(token);
       return ok({ id: token.id, plaintext: token.plaintext, scope: token.scope, expires_at: 'x' });
+    }
+    if (parts[0] === 'tokens' && method === 'DELETE' && state.failRevokes > 0) {
+      state.failRevokes--;
+      return error(500, 10001);
     }
     if (parts[0] === 'tokens' && method === 'DELETE') {
       const token = state.tokens.find((t) => t.id === parts[1]);
