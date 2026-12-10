@@ -42,8 +42,27 @@ const statusLabels: Record<string, string> = {
   cancelled: 'Build cancelled',
 };
 // One ordered list of stages, so the owner always sees done, current and next.
+// Engine phases that run only for some installations: labelled, but not counted as stages, and
+// shown at the position of the stage they follow.
+const conditionalPhases: Record<string, { label: string; after: string }> = {
+  // Staging stacks only (scripts/deploy/installer-engine-fake-ai.ts).
+  'fake-ai-upstream': {
+    label: 'Deploying the staging test AI upstream',
+    after: 'publish-application',
+  },
+};
 const order = ['source', ...Object.keys(phases)];
-const labels: Record<string, string> = { source: 'Preparing the approved source', ...phases };
+const labels: Record<string, string> = {
+  source: 'Preparing the approved source',
+  ...phases,
+  ...Object.fromEntries(
+    Object.entries(conditionalPhases).map(([key, value]) => [key, value.label])
+  ),
+};
+/** The label of an engine phase, or null for a phase the page does not name. */
+export function phaseLabel(phase: string): string | null {
+  return phase === 'source' ? null : (labels[phase] ?? null);
+}
 
 export async function maintenanceDeploymentPanel(service: ServiceContext): Promise<string> {
   const manifest = await maintenanceManifest(service);
@@ -62,12 +81,12 @@ export async function maintenanceDeploymentPanel(service: ServiceContext): Promi
   const detail =
     failure ||
     (job.checkpoint?.activePhase
-      ? phases[job.checkpoint.activePhase] || 'Working on your installation'
+      ? phaseLabel(job.checkpoint.activePhase) || 'Working on your installation'
       : '');
   const idleStatus = adopted ? 'Ready to take over' : 'Ready to install';
   const status = job.status === 'idle' ? idleStatus : statusLabels[job.status] || 'Checking status';
   const current = job.checkpoint?.activePhase || (active || retry ? 'source' : '');
-  const position = Math.max(0, order.indexOf(current));
+  const position = Math.max(0, order.indexOf(conditionalPhases[current]?.after ?? current));
   const attention = job.status === 'failed';
   const bodyText = active ? '' : idleText(retry, adopted);
   return (

@@ -2,18 +2,24 @@
 //
 //   POST /api/agent/push-token      a write token for the internal repo, with its git remote
 //   POST /api/agent/deploy {commit} build and deploy a commit present in the internal repo
+//                                   (agent-deploy.ts); the caller must hold the queue's turn
 //   GET  /api/agent/jobs/{id}       a job's status, phase, times, failure and last log lines
 //   POST /api/agent/sync            sync the internal repo from GitHub main now
+//   POST /api/agent/queue/reserve   take or renew a place in the deploy queue (agent-queue.ts)
+//   GET  /api/agent/queue           the holder, the queue and the caller's place
+//   POST /api/agent/queue/release   give up the hold or the place
+//
+// Every answer to a verified, trusted caller carries `mode`: "staging" or "production"
+// (staging-mode.ts). Only the owner's page changes it; no route here does.
 //
 // Every call carries `Authorization: Bearer <workload identity token>` whose audience is this
 // service's origin. Trust comes only from the owner's setting (agent-trust.ts); while it is off
 // every route answers 404, as if it did not exist. No route here reads or writes that setting,
 // and the owner's session cookie is never accepted as authority.
 //
-// The service stays thin: it adds no deployment checks. A deploy keeps today's source policy
-// (forward-only from the last deploy, installer protocol at that commit; source-policy.ts) and
-// starts through the owner's deploy path (jobs.ts, requestJob). Agents never start a first
-// install or a takeover.
+// The service stays thin: it adds no deployment checks. A deploy follows the mode's source policy
+// (agent-deploy.ts) and starts through the owner's deploy path (jobs.ts, requestJob). Agents never
+// start a first install or a takeover.
 import {
   type AgentAction,
   type AuditEntry,
@@ -21,24 +27,23 @@ import {
   recordAudit,
   spendRateLimit,
 } from './agent-audit';
+import { agentDeploy } from './agent-deploy';
 import {
   type AgentClaims,
   IssuerKeysUnavailable,
   TokenRejected,
   verifyAgentToken,
 } from './agent-identity';
+import { bounded, invalidBody, type Outcome, readJson, refused } from './agent-outcome';
+import type { QueueIdentity } from './agent-queue';
+import { agentQueue, type QueueAction } from './agent-queue-routes';
 import { activeAgentTrust, isAllowedSource } from './agent-trust';
 import { hash } from './html';
-import {
-  commitInInternalRepo,
-  internalRemote,
-  internalRepoAccess,
-  mintRepoToken,
-} from './internal-repo';
-import { checkSource, maintenanceManifest, maintenanceReconcile, requestJob } from './jobs';
-import { checkInternalMain, onUpstreamMain } from './main-integrity';
-import { phases } from './panel';
+import { internalRemote, internalRepoAccess, mintRepoToken } from './internal-repo';
+import { maintenanceManifest, maintenanceReconcile } from './jobs';
+import { phaseLabel } from './panel';
 import { agentSync, refreshInternalRepo } from './repo-sync';
+import { serviceMode } from './staging-mode';
 import type { ServiceContext } from './types';
 
 export const AGENT_API_PREFIX = '/api/agent/';
@@ -46,21 +51,8 @@ export const AGENT_API_PREFIX = '/api/agent/';
 export const AGENT_BRANCH_PREFIX = 'agent/';
 export const DEFAULT_AGENT_PUSH_TOKEN_SECONDS = 1800;
 export const DEFAULT_AGENT_JOB_LOG_LINES = 40;
-const BODY_LIMIT = 4096;
 const ACTIVE = ['starting', 'running'];
-const COMMIT = /^[a-f0-9]{40}$/;
 const JOB_ID = /^[a-f0-9]{32}$/;
-
-interface Outcome {
-  status: number;
-  body: Record<string, unknown>;
-  /** A fixed reason code for the audit log, when the call was refused or failed. */
-  reason?: string;
-  commit?: string;
-  jobId?: string;
-  tokenId?: string;
-  headers?: Record<string, string>;
-}
 
 function reply(outcome: Pick<Outcome, 'status' | 'body' | 'headers'>): Response {
   return Response.json(outcome.body, {
@@ -68,12 +60,6 @@ function reply(outcome: Pick<Outcome, 'status' | 'body' | 'headers'>): Response 
     headers: { 'Cache-Control': 'no-store', ...(outcome.headers ?? {}) },
   });
 }
-const refused = (status: number, error: string, message: string, extra = {}): Outcome => ({
-  status,
-  body: { error, message, ...extra },
-  reason: error,
-});
-
 const LIMIT_UNAVAILABLE = {
   status: 503,
   body: { error: 'RATE_LIMIT_UNAVAILABLE', message: 'Retry shortly' },
@@ -93,49 +79,17 @@ async function limit(
   }
 }
 
-function bounded(value: string | undefined, fallback: number, low: number, high: number): number {
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed >= low && parsed <= high ? parsed : fallback;
-}
-
 function route(method: string, path: string): { action: AgentAction; jobId?: string } | null {
   const rest = path.slice(AGENT_API_PREFIX.length);
   if (method === 'POST' && rest === 'push-token') return { action: 'push-token' };
   if (method === 'POST' && rest === 'deploy') return { action: 'deploy' };
   if (method === 'POST' && rest === 'sync') return { action: 'sync' };
+  if (method === 'POST' && rest === 'queue/reserve') return { action: 'queue-reserve' };
+  if (method === 'POST' && rest === 'queue/release') return { action: 'queue-release' };
+  if (method === 'GET' && rest === 'queue') return { action: 'queue-status' };
   const job = /^jobs\/([^/]+)$/.exec(rest);
   if (method === 'GET' && job) return { action: 'job-status', jobId: job[1] };
   return null;
-}
-
-/** Reads a bounded JSON object body; an empty body is `{}`. */
-async function readJson(request: Request): Promise<Record<string, unknown> | null> {
-  if (Number(request.headers.get('Content-Length') || 0) > BODY_LIMIT) return null;
-  const reader = request.body?.getReader();
-  if (!reader) return {};
-  const decoder = new TextDecoder();
-  let text = '',
-    size = 0;
-  for (;;) {
-    const part = await reader.read();
-    if (part.done) break;
-    size += part.value.byteLength;
-    if (size > BODY_LIMIT) {
-      await reader.cancel();
-      return null;
-    }
-    text += decoder.decode(part.value, { stream: true });
-  }
-  text += decoder.decode();
-  if (!text.trim()) return {};
-  try {
-    const value: unknown = JSON.parse(text);
-    return value && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
 }
 
 export async function agentApi(
@@ -231,11 +185,32 @@ export async function agentApi(
       headers: { 'Retry-After': String(wait) },
     };
   else {
+    // The queue's identity: the verified principal only. The token's task (or, without one, its
+    // workspace) separates two agents of the same user; nothing the caller sends is part of it.
+    const identity: QueueIdentity = {
+      key: await hash(
+        [
+          claims.iss,
+          claims.projectId,
+          claims.userId,
+          claims.taskId ?? '',
+          claims.taskId ? '' : (claims.workspaceId ?? ''),
+        ].join('\n')
+      ),
+      projectId: claims.projectId,
+      userId: claims.userId,
+      ...(claims.taskId ? { taskId: claims.taskId } : {}),
+    };
     try {
-      outcome = await perform(service, request, target);
+      outcome = await perform(service, request, target, identity);
     } catch {
       outcome = refused(500, 'INTERNAL', 'The service could not complete this call');
     }
+  }
+  try {
+    outcome.body = { mode: await serviceMode(service), ...outcome.body };
+  } catch {
+    // The answer stands without the mode rather than failing an action that has happened.
   }
   const entry: AuditEntry = {
     at: Date.now(),
@@ -270,17 +245,23 @@ export async function agentApi(
 async function perform(
   service: ServiceContext,
   request: Request,
-  target: { action: AgentAction; jobId?: string }
+  target: { action: AgentAction; jobId?: string },
+  identity: QueueIdentity
 ): Promise<Outcome> {
+  // The queue needs no installation: a bootstrap service can already order its agents.
+  if (target.action.startsWith('queue-')) {
+    const body = request.method === 'POST' ? await readJson(request) : {};
+    if (!body) return invalidBody();
+    return agentQueue(service, target.action as QueueAction, body, identity);
+  }
   if (!service.env.INSTALLATION_CONFIG)
     return refused(409, 'NOT_CONFIGURED', 'This service has no installation to deploy');
   if (target.action === 'push-token') return pushToken(service);
   if (target.action === 'sync') return sync(service);
   if (target.action === 'job-status') return jobStatus(service, target.jobId ?? '');
   const body = await readJson(request);
-  if (!body)
-    return refused(400, 'INVALID_BODY', `Send a JSON object of at most ${BODY_LIMIT} bytes`);
-  return deploy(service, body);
+  if (!body) return invalidBody();
+  return agentDeploy(service, body, identity);
 }
 
 async function pushToken(service: ServiceContext): Promise<Outcome> {
@@ -322,115 +303,6 @@ async function sync(service: ServiceContext): Promise<Outcome> {
   };
 }
 
-async function deploy(service: ServiceContext, body: Record<string, unknown>): Promise<Outcome> {
-  const commit = body.commit;
-  if (
-    Object.keys(body).some((key) => key !== 'commit') ||
-    typeof commit !== 'string' ||
-    !COMMIT.test(commit)
-  )
-    return refused(
-      400,
-      'INVALID_COMMIT',
-      'Send {"commit": "<full 40-character SHA>"} and nothing else'
-    );
-  const manifest = await maintenanceManifest(service);
-  if (!manifest)
-    return refused(409, 'NOT_CONFIGURED', 'This service has no installation to deploy', { commit });
-  // An agent may update a running installation; the first install or takeover is the owner's.
-  if (!manifest.lastSuccessfulCommit)
-    return {
-      ...refused(409, 'NOT_INSTALLED', 'The owner has not completed the first deployment'),
-      commit,
-    };
-  if (manifest.sourceMode !== 'upstream' || manifest.customSource)
-    return {
-      ...refused(409, 'CUSTOM_SOURCE', 'This installation keeps custom source changes'),
-      commit,
-    };
-  const job = await maintenanceReconcile(service, manifest);
-  if (ACTIVE.includes(job.status))
-    return {
-      ...refused(409, 'JOB_RUNNING', 'A deployment is already running', { jobId: job.jobId }),
-      commit,
-      jobId: job.jobId,
-    };
-  if (commit === manifest.lastSuccessfulCommit)
-    return { ...refused(409, 'ALREADY_DEPLOYED', 'This commit is the one deployed'), commit };
-  const access = internalRepoAccess(service.env);
-  const present = access ? await commitInInternalRepo(access, commit) : 'unusable';
-  if (present === 'missing')
-    return {
-      ...refused(422, 'COMMIT_NOT_IN_INTERNAL_REPO', 'Push the commit to the internal repo first'),
-      commit,
-    };
-  if (present !== 'present')
-    return {
-      ...refused(409, 'INTERNAL_REPO_UNAVAILABLE', 'The internal repo cannot be read'),
-      commit,
-    };
-  const integrity = await checkInternalMain(service);
-  if (integrity.state === 'rewritten')
-    return {
-      ...refused(
-        409,
-        'MAIN_REWRITTEN',
-        'The internal main does not follow GitHub main; a sync is repairing it. Push to agent/... branches only.'
-      ),
-      commit,
-    };
-  if (integrity.state !== 'intact')
-    return {
-      ...refused(503, 'MAIN_UNVERIFIED', 'The internal main could not be checked; retry'),
-      commit,
-    };
-  // Until staging mode (piece 4), agents deploy upstream code only: the commit must be on
-  // GitHub main's line. "Forward of the deployed commit" alone would accept a commit from a fork
-  // or an unmerged pull request, which GitHub also knows (main-integrity.ts, onUpstreamMain).
-  const upstream = await onUpstreamMain(commit);
-  if (upstream !== 'yes')
-    return {
-      ...(upstream === 'no'
-        ? refused(409, 'NOT_ON_MAIN', 'The commit must be on GitHub main')
-        : refused(503, 'SOURCE_UNAVAILABLE', 'GitHub could not be asked about the commit; retry')),
-      commit,
-    };
-  const verified = await checkSource(service, manifest, commit);
-  if (!verified.ok) {
-    const refusal =
-      verified.reason === 'not-forward'
-        ? refused(409, 'SOURCE_NOT_FORWARD', 'The commit must be ahead of the deployed commit')
-        : verified.reason === 'unsupported-source'
-          ? refused(
-              409,
-              'SOURCE_UNSUPPORTED',
-              'The commit does not support this installer protocol'
-            )
-          : refused(503, 'SOURCE_UNAVAILABLE', 'The source could not be checked; retry');
-    return { ...refusal, commit };
-  }
-  let jobId: string;
-  try {
-    jobId = await requestJob(service, manifest, commit);
-  } catch {
-    // The job is recorded; the next reconcile (any page view or status call) retries the start.
-    const recorded = (await maintenanceManifest(service))?.requestedJob?.id;
-    return {
-      ...refused(
-        502,
-        'BUILDER_UNAVAILABLE',
-        'The job is recorded but the builder did not accept it yet',
-        {
-          ...(recorded ? { jobId: recorded } : {}),
-        }
-      ),
-      commit,
-      ...(recorded ? { jobId: recorded } : {}),
-    };
-  }
-  return { status: 202, body: { jobId, commit, status: 'starting' }, commit, jobId };
-}
-
 async function jobStatus(service: ServiceContext, id: string): Promise<Outcome> {
   const manifest = await maintenanceManifest(service);
   const requested = manifest?.requestedJob;
@@ -462,7 +334,7 @@ async function jobStatus(service: ServiceContext, id: string): Promise<Outcome> 
       commit,
       status: job.status,
       phase: phase ?? null,
-      phaseLabel: phase ? (phases[phase] ?? null) : null,
+      phaseLabel: phase ? phaseLabel(phase) : null,
       completedPhases: job.checkpoint?.completed ?? [],
       startedAt: iso(job.startedAt),
       finishedAt: ACTIVE.includes(job.status) ? null : iso(job.finishedAt),

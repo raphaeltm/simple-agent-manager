@@ -149,6 +149,9 @@ placeholder in place replaces that placeholder. `GET /health` reports it as
    successful deploy tries again.
 
 No request names the code, commit or storage key a self-update uses.
+A staging-mode agent deploy (`src/service/staging-mode.ts`) never updates the service: it
+may build an older or agent-written commit, and that code must not become the service that
+holds the owner's credentials and agent trust. Its update record says `skipped`.
 
 To roll back a self-update, use the versions Cloudflare keeps for every Worker:
 in the dashboard open Workers & Pages, select the `sam-maintenance-…` service,
@@ -203,8 +206,10 @@ Write only where the account offers them, `src/credentials.ts`).
   no usable repo, means GitHub, as before, and the coordinator starts a sync for a
   lagging repo. While the internal repo only mirrors GitHub, a first build from it
   also asks GitHub whether it knows the commit (a HEAD of the protocol file), so an
-  internal-only commit is refused; piece 4 (staging mode) changes this for staging
-  installations. The forward-only and latest-release checks still use GitHub.
+  internal-only commit is refused. In staging mode (`src/service/staging-mode.ts`) an
+  agent deploy skips that question and the forward-only comparison, so any commit in
+  the internal repo builds; the protocol file is still read at the commit. The
+  latest-release update for the owner is unchanged.
 
 ## In-account build policy
 

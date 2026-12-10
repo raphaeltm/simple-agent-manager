@@ -23,7 +23,14 @@ const RATE_WINDOW_MS = 3600000;
 /** Most rate-limit counters kept; the oldest windows are dropped first. */
 const MAX_COUNTERS = 500;
 
-export type AgentAction = 'push-token' | 'deploy' | 'job-status' | 'sync';
+export type AgentAction =
+  | 'push-token'
+  | 'deploy'
+  | 'job-status'
+  | 'sync'
+  | 'queue-reserve'
+  | 'queue-status'
+  | 'queue-release';
 
 export interface AuditEntry {
   at: number;

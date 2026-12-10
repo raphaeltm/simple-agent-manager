@@ -215,15 +215,59 @@ does. A token can be used for several calls until it expires (at most 10 minutes
 
 **What agents can do.** Every call sends `Authorization: Bearer <token>` and gets JSON back.
 
-| Call                         | What it does                                                                                                                                                                                                                                                                                                                                                              |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /api/agent/push-token` | Returns `{ remote, token, expiresAt, branchPrefix }`: a token that can write to the internal repo, for 30 minutes by default (`AGENT_PUSH_TOKEN_SECONDS`, 60–7200).                                                                                                                                                                                                       |
-| `POST /api/agent/deploy`     | Body `{ "commit": "<40-character SHA>" }`. Builds and deploys a commit the internal repo holds, through the same path as your updates. The commit must be on GitHub `main` (a commit from a fork or an unmerged pull request is refused), newer than the deployed commit, and support the installer. Answers `202` with `jobId`, or `409` with the running job's `jobId`. |
-| `GET /api/agent/jobs/{id}`   | Status, current phase, start and end times, the failure reason, and the last log lines of a stopped job (the same lines as the page's **Technical details**). Only the most recent job is kept.                                                                                                                                                                           |
-| `POST /api/agent/sync`       | Starts a sync of the internal repo from GitHub `main`.                                                                                                                                                                                                                                                                                                                    |
+| Call                            | What it does                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /api/agent/push-token`    | Returns `{ remote, token, expiresAt, branchPrefix }`: a token that can write to the internal repo, for 30 minutes by default (`AGENT_PUSH_TOKEN_SECONDS`, 60–7200).                                                                                                                                                                                                                                                |
+| `POST /api/agent/deploy`        | Body `{ "commit": "<40-character SHA>" }`, optionally `"holdMinutes"`. Builds and deploys a commit the internal repo holds, through the same path as your updates. The caller must hold the deploy queue's turn (below). Which commits are allowed depends on staging mode (below). Answers `202` with `jobId` and `holdExpiresAt`, `409` `NOT_YOUR_TURN` with the queue, or `409` with the running job's `jobId`. |
+| `GET /api/agent/jobs/{id}`      | Status, current phase, start and end times, the failure reason, and the last log lines of a stopped job (the same lines as the page's **Technical details**). Only the most recent job is kept.                                                                                                                                                                                                                    |
+| `POST /api/agent/sync`          | Starts a sync of the internal repo from GitHub `main`.                                                                                                                                                                                                                                                                                                                                                             |
+| `POST /api/agent/queue/reserve` | Body `{ "taskId"?, "label"? }`, for display only. Takes or renews a place in the deploy queue. Answers `reservation` (`reserved`, `renewed` or `holds`) and the queue.                                                                                                                                                                                                                                             |
+| `GET /api/agent/queue`          | The holder, the queue with each entry's estimated turn, and `you`: `holds`, `mayDeploy`, `position`, `turnStarts`, `turnEnds`.                                                                                                                                                                                                                                                                                     |
+| `POST /api/agent/queue/release` | Gives up the hold or the place. Answers `released` (`holder`, `queue` or `nothing`) and the queue.                                                                                                                                                                                                                                                                                                                 |
+
+Every answer to a trusted agent carries `mode`: `staging` or `production`.
 
 Agents never start a first install or a takeover: a deploy needs a finished first deployment.
-The service adds no other checks to a deploy. Agents run tests and other checks themselves.
+The service adds no other checks to a deploy: no smoke tests, Durable Object migration guards or
+audits. Agents run tests and other checks themselves.
+
+**Staging mode.** A setting on the service page, under **Staging mode**, that only you can change
+(`apps/installer/src/service/staging-mode.ts`). No agent route reads or writes it. Turning it on
+asks you to confirm: trusted agents can then deploy code they wrote, and that code runs with this
+installation's Cloudflare credentials. Use it for test installations only. While it is on, a
+banner at the top of the page says so, and the section lists the last 20 changes. A job keeps the
+mode it was requested under, including when you resume it.
+
+|                                             | Off (default)                                                                               | On                                                                                                       |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Commits an agent may deploy                 | On GitHub `main`, newer than the deployed commit, with the internal `main` following GitHub | Any commit the internal repo holds: `agent/...` branches, older commits and the deployed commit included |
+| Always required                             | A full 40-character SHA, in the internal repo, supporting the installer                     | The same                                                                                                 |
+| A database ahead of the code                | A takeover refuses it                                                                       | Accepted (a takeover still needs an administrator)                                                       |
+| Migration safety checks for destructive SQL | Run                                                                                         | Run                                                                                                      |
+| This service's own code                     | Updates itself from the deployed commit                                                     | An agent deploy never replaces it; your updates still do                                                 |
+| Your updates                                | Latest release, forward only, with your approval                                            | The same                                                                                                 |
+
+**Deploy queue.** One agent at a time may deploy, in reservation order
+(`apps/installer/src/service/agent-queue.ts`). It follows the same rules the staging GitHub
+workflow used:
+
+- The **holder** may deploy again until its hold expires. A deploy holds the slot for the expected
+  deploy time (`AGENT_QUEUE_EXPECTED_DEPLOY_MINUTES`, default 30) plus `holdMinutes` of live checks
+  (`AGENT_QUEUE_DEFAULT_HOLD_MINUTES`, default 30, at most `AGENT_QUEUE_MAX_HOLD_MINUTES`, default 120).
+- When the slot is free, the first in the queue has a **turn** of `AGENT_QUEUE_GRACE_MINUTES`
+  (default 10) to deploy. After an early release the turn lasts until the holder's announced expiry
+  plus that grace. A missed turn drops the entry and the next one gets its own. A turn end already
+  reported is never moved earlier.
+- A deploy into a free slot that nobody waits for goes straight through.
+- A reservation expires after `AGENT_QUEUE_RESERVATION_MINUTES` (default 480) unless renewed by
+  reserving again, which keeps the place. The queue holds at most `AGENT_QUEUE_MAX_ENTRIES`
+  entries (default 50, at most 60), and one user at most `AGENT_QUEUE_MAX_ENTRIES_PER_USER`
+  places, the hold included (default 3).
+- A place belongs to the verified token's issuer, project, user and task (or workspace, for a
+  token without a task). The `taskId` and `label` an agent sends are shown, never trusted.
+
+The page's **Agent access** section shows the holder and the queue, with **Clear the deploy
+queue** to drop the holder and every reservation.
 
 **Push to `agent/...` branches.** Artifacts tokens cannot be limited to some branches, so a push
 token could also move `main`. Agents push to `refs/heads/agent/<name>` by convention, and the
@@ -243,20 +287,28 @@ so the command receives `SAM_OIDC_TOKEN`:
 ```bash
 SERVICE=https://sam-maintenance-0123456789abcdef.example.workers.dev
 auth=(-H "Authorization: Bearer $SAM_OIDC_TOKEN")
+json=(-H 'content-type: application/json')
+# 1. Reserve; repeat (with a fresh token) until .queue.you.mayDeploy is true.
+curl -sS --fail-with-body -X POST "${auth[@]}" "${json[@]}" -d '{"label":"my-change"}' \
+  "$SERVICE/api/agent/queue/reserve" | jq .queue.you
+# 2. Push.
 push=$(curl -sS --fail-with-body -X POST "${auth[@]}" "$SERVICE/api/agent/push-token")
 remote=$(jq -r .remote <<<"$push"); token=$(jq -r .token <<<"$push")
 # The push token reaches git through its environment, never a URL or the command line.
 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$remote.extraHeader" \
   GIT_CONFIG_VALUE_0="Authorization: Bearer $token" \
   git push "$remote" "HEAD:refs/heads/agent/my-change"
-job=$(curl -sS --fail-with-body -X POST "${auth[@]}" -H 'content-type: application/json' \
-  -d "{\"commit\":\"$(git rev-parse HEAD)\"}" "$SERVICE/api/agent/deploy" | jq -r .jobId)
+# 3. Deploy, holding the slot for 30 minutes of checks after the build.
+job=$(curl -sS --fail-with-body -X POST "${auth[@]}" "${json[@]}" \
+  -d "{\"commit\":\"$(git rev-parse HEAD)\",\"holdMinutes\":30}" "$SERVICE/api/agent/deploy" | jq -r .jobId)
+# 4. Follow the build until .status is completed (or failed).
 curl -sS "${auth[@]}" "$SERVICE/api/agent/jobs/$job"
+# 5. After your checks, release.
+curl -sS -X POST "${auth[@]}" "${json[@]}" -d '{}' "$SERVICE/api/agent/queue/release"
 ```
 
 Workload identity tokens live a few minutes, so follow a long build with a fresh token on each
-status call. Until staging mode exists, agents can deploy only commits already on GitHub `main`;
-the push token is for staging work that later pieces build on.
+status call. Without staging mode, agents can deploy only commits already on GitHub `main`.
 
 ## Move an existing SAM to the installer
 

@@ -206,7 +206,8 @@ export class InstallationBuilder {
       config.sourceCommit,
       config.previousSourceCommit,
       config.adoption ? ['adoption'] : [],
-      source.kind === 'internal' ? source.access : undefined
+      source.kind === 'internal' ? source.access : undefined,
+      config.stagingMode === true
     );
     if (!verified.ok)
       return builderJson(

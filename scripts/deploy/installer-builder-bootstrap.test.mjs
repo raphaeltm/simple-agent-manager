@@ -30,6 +30,12 @@ test('approved source chooses only fixed runtime commands and owner config', () 
   assert.equal(config.cloudflareApiUrl, undefined);
   assert.equal(config.secrets, undefined);
   assert.throws(() => builderEngineConfig({ sourceCommit: 'main' }, approved), /approval mismatch/);
+  // Staging mode reaches the engine only when the service set it.
+  assert.equal('stagingMode' in config, false);
+  assert.equal(
+    builderEngineConfig({ sourceCommit: approved, stagingMode: true }, approved).stagingMode,
+    true
+  );
 });
 
 // Exercise Wrangler's installed command constructor, not a reimplementation of it.

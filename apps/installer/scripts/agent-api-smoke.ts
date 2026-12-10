@@ -10,7 +10,8 @@
 //   }
 //
 // The token's own claims (issuer, project, user) become the trust setting, so it checks that
-// SAM's real issuer, keys and claims verify in the service. The Worker is always deleted.
+// SAM's real issuer, keys and claims verify in the service, then that the deploy queue reserves,
+// reports and releases (agent-queue.ts; it needs no installation). The Worker is always deleted.
 // Output names claim IDs and status codes only, never a token.
 import * as v from 'valibot';
 
@@ -39,6 +40,7 @@ const expect = (label: string, ok: boolean, detail: string) => {
   results.push(`${ok ? 'PASS' : 'FAIL'} ${label}: ${detail}`);
   if (!ok) process.exitCode = 1;
 };
+let retried = 0;
 try {
   const url = await provision(token, accountId, name, key, origin, Date.now() + 600000);
   if (!url) throw new Error('No workers.dev subdomain');
@@ -51,19 +53,23 @@ try {
   }
   if (!ready) throw new Error('Service did not come up');
   // While a new workers.dev route propagates, some requests get Cloudflare's own edge page
-  // ("error code: 1042") instead of the Worker. Those are retried; the Worker's answers are JSON.
-  const call = async (path: string, bearer?: string): Promise<Response> => {
+  // ("error code: 1042") instead of the Worker, and a new service has answered single non-JSON
+  // 5xx pages. Those are retried and counted; the Worker's agent answers are always JSON.
+  const call = async (path: string, bearer?: string, body: unknown = {}): Promise<Response> => {
     for (let attempt = 0; ; attempt++) {
       const response = await fetch(url + '/api/agent/' + path, {
-        method: 'POST',
+        method: body === null ? 'GET' : 'POST',
         headers: {
           ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}),
           'Content-Type': 'application/json',
         },
-        body: '{}',
+        ...(body === null ? {} : { body: JSON.stringify(body) }),
       });
-      const edge = (response.headers.get('Content-Type') ?? '').startsWith('text/plain');
+      const type = response.headers.get('Content-Type') ?? '';
+      const edge =
+        type.startsWith('text/plain') || (response.status >= 500 && !type.includes('json'));
       if (!edge || attempt >= 10) return response;
+      retried++;
       await response.body?.cancel();
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
@@ -108,6 +114,54 @@ try {
     accepted.status === 409 && body.error === 'NOT_CONFIGURED',
     `${accepted.status} ${body.error}`
   );
+  // The deploy queue answers on a service with no installation: reserve, status, release.
+  type QueueAnswer = {
+    error?: string;
+    mode?: string;
+    reservation?: string;
+    released?: string;
+    queue?: { you?: { position?: number | null; mayDeploy?: boolean }; queue?: unknown[] };
+  };
+  // A non-JSON answer is reported by status and type, never parsed blindly.
+  const answer = async (response: Response): Promise<QueueAnswer> => {
+    const text = await response.text();
+    try {
+      return JSON.parse(text) as QueueAnswer;
+    } catch {
+      return {
+        error: `non-JSON ${response.status} ${response.headers.get('Content-Type')} ${text
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .slice(0, 200)}`,
+      };
+    }
+  };
+  const reserve = await call('queue/reserve', oidc, { label: 'agent-api-smoke' });
+  const reserved = await answer(reserve);
+  expect(
+    'queue reserve gives the first place and the turn',
+    reserve.status === 200 &&
+      reserved.reservation === 'reserved' &&
+      reserved.mode === 'production' &&
+      reserved.queue?.you?.position === 1 &&
+      reserved.queue?.you?.mayDeploy === true,
+    `${reserve.status} ${reserved.error ?? ''} ${reserved.reservation} ${reserved.mode} position ${reserved.queue?.you?.position}`
+  );
+  const status = await call('queue', oidc, null);
+  const viewed = await answer(status);
+  expect(
+    'queue status shows the reservation',
+    status.status === 200 && viewed.queue?.queue?.length === 1,
+    `${status.status} ${viewed.error ?? ''} entries ${viewed.queue?.queue?.length}`
+  );
+  const release = await call('queue/release', oidc);
+  const released = await answer(release);
+  const after = await answer(await call('queue', oidc, null));
+  expect(
+    'queue release empties the queue',
+    release.status === 200 && released.released === 'queue' && after.queue?.queue?.length === 0,
+    `${release.status} ${released.error ?? ''} ${released.released} entries ${after.queue?.queue?.length}`
+  );
   const [h, p, s] = oidc.split('.');
   const tampered = await call('push-token', `${h}.${p}.${(s ?? '').slice(0, -6)}AAAAAA`);
   expect('tampered signature refused', tampered.status === 401, String(tampered.status));
@@ -117,6 +171,7 @@ try {
   await cloudflare(token, `/accounts/${accountId}/workers/scripts/${name}?force=true`, {
     method: 'DELETE',
   });
+  if (retried) results.push(`Retried ${retried} non-JSON edge answer(s) during propagation.`);
   results.push('Temporary service deleted.');
   console.log(results.join('\n'));
   if (process.exitCode) console.log('Agent API smoke FAILED');
