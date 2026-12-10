@@ -33,9 +33,11 @@ patched_manifest=cce228a7208ef72d38bd32f4417805395f6fe501a81554aaf53d5cd8768e1a3
 
 sum() { sha256sum "$1" | cut -d ' ' -f 1; }
 require() {
-  found="$(sum "$1")"
-  if [ "$found" != "$2" ]; then
-    echo "Claude ACP patch: $1 has sha256 '$found', expected stock or patched 0.102.0" >&2
+  file="$1"
+  want="$2"
+  found="$(sum "$file")"
+  if [ "$found" != "$want" ]; then
+    echo "Claude ACP patch: $file has sha256 '$found', expected stock or patched 0.102.0" >&2
     exit 1
   fi
 }
