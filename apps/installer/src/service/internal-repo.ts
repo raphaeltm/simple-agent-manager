@@ -168,11 +168,15 @@ export async function probeInternalRepo(access: RepoAccess): Promise<RepoState> 
  * The import is asynchronous: a repo that is still importing answers 409, which callers
  * record as `importing` and check again later. The token in the response is discarded.
  */
-export async function importInternalRepo(access: RepoAccess): Promise<RepoState> {
+export async function importInternalRepo(
+  access: RepoAccess,
+  // The service always imports SAM; the staging smoke imports a tiny public repo instead.
+  source: { url: string; branch: string } = { url: UPSTREAM_REMOTE, branch: UPSTREAM_BRANCH }
+): Promise<RepoState> {
   try {
     const reply = await request(access, `/repos/${access.name}/import`, {
       method: 'POST',
-      body: JSON.stringify({ url: UPSTREAM_REMOTE, branch: UPSTREAM_BRANCH }),
+      body: JSON.stringify({ url: source.url, branch: source.branch }),
     });
     if (
       reply.status === 200 ||

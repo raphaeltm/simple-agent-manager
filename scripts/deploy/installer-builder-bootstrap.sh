@@ -66,7 +66,8 @@ for attempt in $(seq 1 120); do docker info >/dev/null 2>&1 && break; sleep 1; d
 docker info >/dev/null 2>&1
 docker buildx version >/dev/null
 # Full history is required by immutable VM-agent release resolution.
-# This remote is fixed in reviewed source; no browser-provided source URL is used.
+# The clone remote is fixed in reviewed source (GitHub, or this installation's internal
+# Artifacts repo chosen by the builder); no browser-provided source URL is used.
 [[ $(git -C /sam/source rev-parse HEAD) == "$SAM_SOURCE_COMMIT" ]]
 [[ $(git -C /sam/source rev-parse --is-shallow-repository) == false ]]
 cd /sam/source
