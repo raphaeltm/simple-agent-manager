@@ -87,6 +87,11 @@ func installACPAdapterFixtureShims(t *testing.T, bin string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	patch, err := os.ReadFile(filepath.Join("..", "acp", "claude_acp_patch.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source = append(source, patch...)
 	constant := func(name string) string {
 		found := regexp.MustCompile(`const ` + name + ` = "([^"]+)"`).FindSubmatch(source)
 		if len(found) != 2 {
@@ -98,7 +103,7 @@ func installACPAdapterFixtureShims(t *testing.T, bin string) {
 		}
 		return value
 	}
-	for command, version := range map[string]string{"claude-agent-acp": constant("claudeACPInstallPackage"), "claude": constant("claudeCodeMinVersion") + " (Claude Code)", "codex-acp": "@agentclientprotocol/codex-acp " + constant("codexACPInstallPackage"), "codex": "codex-cli " + constant("codexCLIInstallPackage")} {
+	for command, version := range map[string]string{"claude-agent-acp": constant("claudeACPSteerSafeVersion"), "claude": constant("claudeCodeMinVersion") + " (Claude Code)", "codex-acp": "@agentclientprotocol/codex-acp " + constant("codexACPInstallPackage"), "codex": "codex-cli " + constant("codexCLIInstallPackage")} {
 		if err := os.WriteFile(filepath.Join(bin, command), []byte("#!/bin/sh\nprintf '%s\\n' '"+version+"'\n"), 0700); err != nil {
 			t.Fatal(err)
 		}

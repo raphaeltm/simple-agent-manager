@@ -959,14 +959,17 @@ func agentInstallScript(info agentCommandInfo) string {
 
 // The ACP adapter bundles its own Claude SDK. Checking only the companion CLI
 // accepts obsolete SDKs even after `claude update`; validate both install surfaces.
+// Stock and SAM-patched adapters both run; patchAgentBinary upgrades a stock one
+// in place without a reinstall, so this check decides only "runnable".
 func claudeCodeVersionCheckCommand() string {
 	minParts := strings.Split(claudeCodeMinVersion, ".")
 	if len(minParts) != 3 {
 		panic("claudeCodeMinVersion must use major.minor.patch")
 	}
 	return fmt.Sprintf(
-		`[ "$(claude-agent-acp --version 2>/dev/null)" = "%s" ] && command -v claude >/dev/null 2>&1 && version="$(claude --version 2>/dev/null | sed -n 's/.*\([0-9][0-9]*\)\.\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2 \3/p' | head -n 1)" && set -- $version && [ "$#" -eq 3 ] && { [ "$1" -gt %s ] || { [ "$1" -eq %s ] && { [ "$2" -gt %s ] || { [ "$2" -eq %s ] && [ "$3" -ge %s ]; }; }; }; }`,
+		`{ adapter="$(claude-agent-acp --version 2>/dev/null)"; [ "$adapter" = "%s" ] || [ "$adapter" = "%s" ]; } && command -v claude >/dev/null 2>&1 && version="$(claude --version 2>/dev/null | sed -n 's/.*\([0-9][0-9]*\)\.\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2 \3/p' | head -n 1)" && set -- $version && [ "$#" -eq 3 ] && { [ "$1" -gt %s ] || { [ "$1" -eq %s ] && { [ "$2" -gt %s ] || { [ "$2" -eq %s ] && [ "$3" -ge %s ]; }; }; }; }`,
 		strings.TrimPrefix(claudeACPInstallPackage, "@agentclientprotocol/claude-agent-acp@"),
+		claudeACPSteerSafeVersion,
 		minParts[0],
 		minParts[0],
 		minParts[1],
@@ -1009,6 +1012,7 @@ type agentCommandInfo struct {
 	installCmd    string // shell command to run if binary is missing (npm, pip, etc.)
 	isNpmBased    bool   // true for agents installed via npm; controls prerequisite injection and cleanup
 	validationCmd string // optional shell check for underlying companion CLI/version requirements
+	patchCmd      string // optional best-effort in-place patch run once the adapter is runnable (patchAgentBinary)
 	verifyOnly    bool   // explicit staged release: fail closed instead of installing stock packages
 	injectionMode string // "env" (default) or "auth-file" — how the credential is injected
 	authFilePath  string // relative to home dir, e.g. ".codex/auth.json" (only when injectionMode == "auth-file")
@@ -1027,6 +1031,7 @@ func getAgentCommandInfo(agentType string, credentialKind string) agentCommandIn
 				installCmd:    claudeCodeInstallCommand,
 				isNpmBased:    true,
 				validationCmd: claudeCodeVersionCheckCommand(),
+				patchCmd:      claudeACPPatchScript,
 			}
 		}
 		return agentCommandInfo{
@@ -1035,6 +1040,7 @@ func getAgentCommandInfo(agentType string, credentialKind string) agentCommandIn
 			installCmd:    claudeCodeInstallCommand,
 			isNpmBased:    true,
 			validationCmd: claudeCodeVersionCheckCommand(),
+			patchCmd:      claudeACPPatchScript,
 		}
 	case "openai-codex":
 		// Sandbox and approval overrides are injected through CODEX_CONFIG by

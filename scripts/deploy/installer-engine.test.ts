@@ -114,6 +114,7 @@ const BUILT_FILES: Record<string, string[]> = {
     'apps/api/container-artifacts/vm-agent-linux-amd64',
     'apps/api/container-artifacts/sam-builder-linux-amd64',
     'apps/api/container-artifacts/install-opencode.sh',
+    'apps/api/container-artifacts/patch-claude-acp.sh',
   ],
   'vm-agent build-all': [
     'packages/vm-agent/bin/vm-agent-linux-amd64',

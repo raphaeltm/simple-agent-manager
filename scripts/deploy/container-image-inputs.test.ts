@@ -41,6 +41,7 @@ describe('analyzeDockerfile on the real images', () => {
       'container-artifacts/codex-runtime-linux-amd64.tar.gz',
       'container-artifacts/install-codex-runtime.sh',
       'container-artifacts/install-opencode.sh',
+      'container-artifacts/patch-claude-acp.sh',
       'container-artifacts/vm-agent-linux-amd64',
       'container-artifacts/vm-agent-version.json',
       'container-entrypoints/patch-acp-amp.py',
@@ -74,6 +75,7 @@ describe('analyzeDockerfile on the real images', () => {
     expect(inputs.scripts).toEqual([
       'container-artifacts/install-codex-runtime.sh',
       'container-artifacts/install-opencode.sh',
+      'container-artifacts/patch-claude-acp.sh',
       'container-entrypoints/patch-acp-amp.py',
     ]);
   });
@@ -107,6 +109,8 @@ describe('analyzeDockerfile on the real images', () => {
         'packages/vm-agent/internal/acp/opencode_install.sh',
       'container-artifacts/install-codex-runtime.sh':
         'packages/vm-agent/internal/acp/codex_runtime_installer.sh',
+      'container-artifacts/patch-claude-acp.sh':
+        'packages/vm-agent/internal/acp/claude_acp_patch.sh',
       'container-entrypoints/patch-acp-amp.py': 'apps/api/container-entrypoints/patch-acp-amp.py',
     };
     expect(Object.keys(REVIEWED_BUILD_SCRIPTS).sort()).toEqual(Object.keys(sources).sort());
