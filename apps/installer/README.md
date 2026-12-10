@@ -157,6 +157,55 @@ open Deployments and roll back to the previous version, or run
 Rolling back changes code only; vars, secrets, bindings and the service's stored
 state stay as they are.
 
+### Internal repo
+
+A configured service keeps its own Cloudflare Artifacts repo,
+`<INSTALLATION_ID>-source` in the `default` namespace (`internal-repo.ts`), using
+its deployment token (`CF_API_TOKEN`; the token plan requests Artifacts Read and
+Write only where the account offers them, `src/credentials.ts`).
+
+- **Creation** (`repo-sync.ts`, `refreshInternalRepo`): a page view or the
+  coordinator alarm probes the repo; only a repo Cloudflare reports missing (404,
+  code 10200) is imported from GitHub `main`. The import has **no depth**: builds
+  refuse a shallow clone (rule 54), and `main` alone packs to about 500 MB (5,530
+  commits, 116k objects on 2026-12-10), inside the 1 GB limit of repos created
+  after 2026-09-29. The import is asynchronous: the record stays `importing` and is
+  re-checked; one unfinished after `INTERNAL_REPO_IMPORT_TIMEOUT_MINUTES` (default 120) is reported failed, and **Retry import** deletes and re-imports it.
+- **Fallback:** a missing token, a 401/403 (no permission) or an unknown route (no
+  Artifacts) records `unavailable` with the reason. The page shows "Internal repo
+  unavailable: <reason>" and builds use GitHub. Nothing fails because Artifacts is
+  missing.
+- **Sync** (`builder-sync.ts`, `sync-supervisor.ts`): daily
+  (`SOURCE_SYNC_INTERVAL_HOURS`, default 24, from the coordinator's alarm) and on
+  **Sync now**, a container job on the builder's separate `source-sync` instance
+  fetches both `main` branches and fast-forwards the internal one; anything else is
+  refused (`not-fast-forward`). Artifacts caps a push at 64 MiB and 50,000 objects,
+  so a larger gap is **split** into first-parent pushes within
+  `SOURCE_SYNC_MAX_PUSH_BYTES` (default 48 MiB) and `SOURCE_SYNC_MAX_PUSH_OBJECTS`
+  (default 40,000); a single commit over that budget fails `commit-too-large`
+  (delete the repo in the dashboard and the service re-imports it). Each push is
+  kept, so a sync stopped by its deadline (`SOURCE_SYNC_MAX_SECONDS`, default 900)
+  resumes next time. Throughput: one push carries up to 48 MiB, far above SAM's
+  daily change; a year-long gap of about 500 MB needs about 11 pushes, a few
+  minutes. A write token (job deadline + 2 min) is minted per job and revoked when
+  it ends. The coordinator never runs a sync during a deployment and cancels one
+  before starting a deployment, so at most one container runs.
+- **Builds** (`selectBuildSource`): when the internal repo holds the approved
+  commit, the builder verifies `installer-protocol.json` and the entrypoints there,
+  mints a read token (`SOURCE_READ_TOKEN_SECONDS`, default 1800) and passes
+  `SAM_SOURCE_REMOTE` and `SAM_SOURCE_TOKEN` to the container. The clone
+  (`scripts/deploy/installer-source-cache.mjs`) sends the token only as a git
+  `http.<remote>.extraHeader` set through `GIT_CONFIG_*` environment variables;
+  the supervisor deletes it before the engine runs, and the builder revokes it once
+  the container reports prepared source; a revocation Cloudflare does not confirm
+  keeps the token ID and is retried. If the internal clone itself fails, the same pinned commit is cloned from GitHub without the header. A repo that lacks the commit (it lags GitHub,
+  or the commit is not on `main`, such as a staging installer's branch commit), or
+  no usable repo, means GitHub, as before, and the coordinator starts a sync for a
+  lagging repo. While the internal repo only mirrors GitHub, a first build from it
+  also asks GitHub whether it knows the commit (a HEAD of the protocol file), so an
+  internal-only commit is refused; piece 4 (staging mode) changes this for staging
+  installations. The forward-only and latest-release checks still use GitHub.
+
 ## In-account build policy
 
 The account-owned builder only produces installation artifacts. Tests, lint and

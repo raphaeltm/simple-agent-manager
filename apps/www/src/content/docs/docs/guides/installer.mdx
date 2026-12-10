@@ -145,6 +145,30 @@ version, and tries again after the next successful deployment. The service's `/h
 reports its running version. To undo a service update, roll the `sam-maintenance-…` Worker back to
 its previous version under **Workers & Pages → Deployments** in the Cloudflare dashboard.
 
+### The installation's own copy of SAM's code
+
+Where your Cloudflare account has [Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/)
+and the service's token was granted it, the installation service keeps its own copy of SAM's code
+in your account: an Artifacts repo named `<service name>-source` (`apps/installer/src/service/internal-repo.ts`).
+
+- **Created once.** The service imports SAM's `main` branch from GitHub, with its full history:
+  builds need the history, and it fits Artifacts' 1 GB repo limit. The import runs in the
+  background; the service page says when it is still importing.
+- **Kept current.** Once a day, and whenever you select **Sync now** on the service page, a short
+  job in your account fast-forwards the copy to GitHub's `main` (`apps/installer/src/service/sync-supervisor.ts`).
+  It never rewrites the copy: if the copy's `main` is not an earlier point of GitHub's, it stops and
+  says so. A gap too large for one push is sent as several smaller pushes. The page shows the last
+  sync time, the commit and any error. A sync never runs while SAM is being deployed.
+- **Builds use it.** Installs and updates clone the approved commit from this copy with a
+  short-lived, read-only token, revoked once the source is ready. A commit the copy does not hold
+  yet, such as a release newer than the last sync, is built from GitHub as before, and the
+  service starts a sync. The page's installation details say where the last build came from.
+
+Without Artifacts, or if the service's token lacks the Artifacts permission, the page shows
+**Internal repo unavailable** with the reason, and builds take SAM's code from GitHub as before.
+Nothing fails because Artifacts is missing. Updates still move forward only, to the latest
+release.
+
 ## Move an existing SAM to the installer
 
 If your SAM was deployed some other way, for example from a GitHub fork by its **Deploy Production**

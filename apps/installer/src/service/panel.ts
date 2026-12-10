@@ -1,6 +1,7 @@
 // The owner's installation controls: build status, stages, and the next action.
 import { escape } from './html';
 import { maintenanceManifest, maintenanceReconcile } from './jobs';
+import { internalRepoSection, refreshInternalRepo } from './repo-sync';
 import { serviceUpdateNotice } from './self-update';
 import type {
   BuilderJobView,
@@ -54,8 +55,9 @@ export async function maintenanceDeploymentPanel(service: ServiceContext): Promi
   const config = manifest.config;
   const adopted = !!config.adoption;
   const notice = serviceUpdateNotice(manifest.serviceUpdate);
+  const repo = internalRepoSection(await refreshInternalRepo(service));
   if (!active && !retry && manifest.lastSuccessfulCommit)
-    return readyPanel(config, adopted, notice + detailsBlock(config, adopted));
+    return readyPanel(config, adopted, notice + repo + detailsBlock(config, adopted, job));
   const failure = retry ? failureText(job.failure) : '';
   const detail =
     failure ||
@@ -89,7 +91,8 @@ export async function maintenanceDeploymentPanel(service: ServiceContext): Promi
         escape(job.failure.tail.join('\n')) +
         '</pre></details>'
       : '') +
-    detailsBlock(config, adopted) +
+    repo +
+    detailsBlock(config, adopted, job) +
     '</section>'
   );
 }
@@ -169,14 +172,25 @@ function progressBlock(
   );
 }
 
-function detailsBlock(config: ServiceInstallationConfig, adopted: boolean): string {
+function detailsBlock(
+  config: ServiceInstallationConfig,
+  adopted: boolean,
+  job: BuilderJobView
+): string {
+  const origins: Record<string, string> = {
+    internal: '<p>The last build cloned it from the internal repo.</p>',
+    github: '<p>The last build cloned it from GitHub.</p>',
+  };
+  const origin = job.sourceOrigin ? origins[job.sourceOrigin] : '';
   return (
     '<details><summary>Installation details</summary><p>' +
     (adopted ? 'Service owner: ' : 'Administrator: ') +
     escape(config.ownerEmail) +
     '</p><p>Approved source</p><code>' +
     escape(config.sourceCommit) +
-    '</code><p>Account: ' +
+    '</code>' +
+    origin +
+    '<p>Account: ' +
     escape(config.accountId) +
     '<br>Zone: ' +
     escape(config.zoneName) +

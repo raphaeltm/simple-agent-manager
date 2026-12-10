@@ -1,8 +1,10 @@
 // Installation job actions. Every entrypoint is reached only after
 // MaintenanceCoordinator's owner/session and origin checks.
 import { escape, hash, page, random, seeHome } from './html';
+import { selectBuildSource } from './internal-repo';
+import { cancelActiveSync, refreshInternalRepo, startSync } from './repo-sync';
 import { maintenanceSelfUpdate } from './self-update';
-import { verifySource } from './source-policy';
+import { type SourceVerification, verifySource } from './source-policy';
 import type {
   BuilderJobConfig,
   BuilderJobView,
@@ -15,9 +17,11 @@ import type {
 export async function maintenanceBuilder<T = BuilderJobView>(
   service: ServiceContext,
   path: string,
-  body?: unknown
+  body?: unknown,
+  // The deployment builder by default; repo-sync.ts names the sync instance.
+  instance = 'installation'
 ): Promise<T> {
-  const stub = service.env.BUILDER.get(service.env.BUILDER.idFromName('installation'));
+  const stub = service.env.BUILDER.get(service.env.BUILDER.idFromName(instance));
   const response = await stub.fetch(
     new Request('https://builder' + path, {
       method: body ? 'POST' : 'GET',
@@ -86,6 +90,7 @@ export async function maintenanceReconcile(
     if (!maintenanceMatches(manifest, job)) {
       if (['starting', 'running'].includes(job.status))
         throw new Error('Unrelated active builder job');
+      await cancelActiveSync(service);
       await maintenanceBuilder(service, '/start', request.config);
       job = await maintenanceBuilder(service, '/status');
     }
@@ -143,6 +148,7 @@ export async function maintenanceJobAction(
   if (path === '/resume') {
     if (!maintenanceMatches(manifest, job))
       return page('<h1>Job does not match this installation approval</h1>', 409);
+    await cancelActiveSync(service);
     await maintenanceBuilder(service, '/resume', { jobId: job.jobId });
     return seeHome();
   }
@@ -207,6 +213,28 @@ async function setup(
   );
 }
 
+/**
+ * Checks a commit the way the builder will build it: from the internal repo when that holds
+ * the commit, from GitHub otherwise. A ready internal repo that lacks it starts a sync.
+ */
+async function checkSource(
+  service: ServiceContext,
+  manifest: InstallationManifest,
+  commit: string
+): Promise<SourceVerification> {
+  const source = await selectBuildSource(service.env, commit);
+  if (source.kind === 'github' && source.lagging) {
+    const record = await refreshInternalRepo(service);
+    await startSync(service, record, 'release').catch(() => null);
+  }
+  return verifySource(
+    commit,
+    manifest.lastSuccessfulCommit,
+    maintenanceRequiredCapabilities(manifest),
+    source.kind === 'internal' ? source.access : undefined
+  );
+}
+
 const githubHeaders = {
   'User-Agent': 'SAM-owner-maintenance',
   Accept: 'application/vnd.github+json',
@@ -248,11 +276,7 @@ async function updatePreview(
   if (!/^[a-f0-9]{40}$/.test(commit.sha)) throw new Error('Invalid release source');
   if (commit.sha === manifest.lastSuccessfulCommit)
     return page('<h1>You are up to date</h1><p><a href="/">Return to maintenance</a></p>');
-  const verified = await verifySource(
-    commit.sha,
-    manifest.lastSuccessfulCommit,
-    maintenanceRequiredCapabilities(manifest)
-  );
+  const verified = await checkSource(service, manifest, commit.sha);
   if (!verified.ok)
     return page(
       '<h1>Update unavailable</h1><p>' +
@@ -304,14 +328,12 @@ async function startJob(
       manifest.customSource
     )
       return page('<h1>Review the update again</h1>', 409);
-    const verified = await verifySource(
-      pending.sourceCommit,
-      manifest.lastSuccessfulCommit,
-      maintenanceRequiredCapabilities(manifest)
-    );
+    const verified = await checkSource(service, manifest, pending.sourceCommit);
     if (!verified.ok)
       return page(
-        '<h1>Update validation failed</h1><p>The release must be newer than your installation and support this installer protocol. Retry when source verification is available. Your approval and installation are unchanged.</p>',
+        '<h1>Update validation failed</h1><p>' +
+          'The release must be newer than your installation and support this installer protocol. Retry when source verification is available. Your approval and installation are unchanged.' +
+          '</p>',
         verified.reason === 'source-unavailable' ? 502 : 409
       );
     source = pending.sourceCommit;

@@ -1,6 +1,12 @@
 // Upstream source compatibility checks shared by the coordinator (update preview)
 // and the builder (job start/resume). No browser-supplied origins, executable
 // paths or credentials enter these public-source reads.
+//
+// When a build takes its source from the installation's internal repo (internal-repo.ts),
+// the protocol file and entrypoints are read at that commit in the internal repo. The
+// forward-only comparison still asks GitHub: the internal repo mirrors GitHub `main`, and
+// piece 4 of the staging-deploys design replaces this check for staging installations.
+import { internalRepoFile, type RepoAccess } from './internal-repo';
 const repository = 'https://api.github.com/repos/raphaeltm/simple-agent-manager';
 const raw = 'https://raw.githubusercontent.com/raphaeltm/simple-agent-manager/';
 const headers = { 'User-Agent': 'SAM-owner-maintenance', Accept: 'application/vnd.github+json' };
@@ -69,7 +75,22 @@ function messageOf(error: unknown): unknown {
 export async function verifySource(
   sourceCommit: string,
   previousSourceCommit: string | undefined,
-  required: string[] = []
+  required: string[] = [],
+  internal?: RepoAccess
+): Promise<SourceVerification> {
+  const verified = await verifyAt(sourceCommit, previousSourceCommit, required, internal);
+  // The internal repo is optional: when it cannot be read, GitHub verifies the same pinned
+  // commit (the build's clone falls back the same way, installer-source-cache.mjs).
+  if (internal && !verified.ok && verified.reason === 'source-unavailable')
+    return verifyAt(sourceCommit, previousSourceCommit, required, undefined);
+  return verified;
+}
+
+async function verifyAt(
+  sourceCommit: string,
+  previousSourceCommit: string | undefined,
+  required: string[],
+  internal: RepoAccess | undefined
 ): Promise<SourceVerification> {
   if (
     !/^[a-f0-9]{40}$/.test(sourceCommit) ||
@@ -94,9 +115,22 @@ export async function verifySource(
       )
         return { ok: false, reason: 'not-forward' };
     }
-    const protocol = await json<Protocol>(
-      raw + sourceCommit + '/scripts/deploy/installer-protocol.json'
-    );
+    // An internal repo is a mirror of GitHub for now: a commit GitHub does not know is refused
+    // there too, so only commits the forward check above did not already confirm are asked
+    // about. Piece 4 (staging mode) replaces this for staging installations.
+    const protocolPath = 'scripts/deploy/installer-protocol.json';
+    if (internal && previousSourceCommit === undefined) {
+      const known = await fetch(raw + sourceCommit + '/' + protocolPath, {
+        method: 'HEAD',
+        headers,
+        signal: AbortSignal.timeout(10000),
+      });
+      if (known.status === 404) throw new Error('Source missing');
+      if (!known.ok) throw new Error('Source unavailable');
+    }
+    const protocol: Protocol = internal
+      ? JSON.parse(await internalRepoFile(internal, sourceCommit, protocolPath, 65536))
+      : await json<Protocol>(raw + sourceCommit + '/' + protocolPath);
     const entrypoints = protocol.entrypoints;
     if (
       protocol.schemaVersion !== 1 ||
@@ -110,6 +144,10 @@ export async function verifySource(
     )
       return { ok: false, reason: 'unsupported-source' };
     for (const path of Object.values(paths)) {
+      if (internal) {
+        await internalRepoFile(internal, sourceCommit, path, 0);
+        continue;
+      }
       const response = await fetch(raw + sourceCommit + '/' + path, {
         method: 'HEAD',
         headers,
