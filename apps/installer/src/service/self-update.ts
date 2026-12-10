@@ -17,15 +17,7 @@
 import { cloudflare, CloudflareError } from '../cloudflare';
 import { serviceBundleKey } from './builder-bundle';
 import { escape, positive } from './html';
-import {
-  SERVICE_COMPATIBILITY_DATE,
-  SERVICE_CONTAINERS,
-  SERVICE_DURABLE_OBJECT_BINDINGS,
-  SERVICE_KEPT_BINDING_TYPES,
-  SERVICE_MAIN_MODULE,
-  serviceArtifactsBinding,
-  serviceScriptForm,
-} from './script-upload';
+import { serviceScriptForm, serviceUpdateMetadata } from './script-upload';
 import type { BuilderJobView, InstallationManifest, ServiceContext } from './types';
 import { SERVICE_BUNDLE_VERSION, sha256Hex, verifyServiceBundle } from './version';
 
@@ -117,19 +109,7 @@ async function updateOwnScript(
     // Recorded before the upload: a successful upload restarts this object before it returns.
     await save({ status: 'uploading', version }, attempts);
     const body = serviceScriptForm(
-      {
-        main_module: SERVICE_MAIN_MODULE,
-        compatibility_date: SERVICE_COMPATIBILITY_DATE,
-        containers: SERVICE_CONTAINERS,
-        bindings: [
-          ...SERVICE_DURABLE_OBJECT_BINDINGS,
-          serviceArtifactsBinding(env.SAM_ARTIFACTS_BUCKET),
-        ],
-        keep_bindings: SERVICE_KEPT_BINDING_TYPES,
-        annotations: {
-          'workers/message': `SAM service ${version.slice(0, 12)} from ${sourceCommit.slice(0, 12)}`,
-        },
-      },
+      serviceUpdateMetadata({ version, sourceCommit, artifactsBucket: env.SAM_ARTIFACTS_BUCKET }),
       bytes
     );
     sent = true;

@@ -40,3 +40,29 @@ export function serviceScriptForm(
   );
   return body;
 }
+
+/**
+ * Metadata for replacing the running service's code (self-update.ts): keeps every var and
+ * secret, re-declares the Durable Object bindings (plus the builder's bucket and container
+ * for a full installation) and sends no migrations.
+ */
+export function serviceUpdateMetadata(options: {
+  version: string;
+  sourceCommit: string;
+  artifactsBucket?: string;
+}): Record<string, unknown> {
+  const full = options.artifactsBucket !== undefined;
+  return {
+    main_module: SERVICE_MAIN_MODULE,
+    compatibility_date: SERVICE_COMPATIBILITY_DATE,
+    ...(full ? { containers: SERVICE_CONTAINERS } : {}),
+    bindings: [
+      ...SERVICE_DURABLE_OBJECT_BINDINGS,
+      ...(full ? [serviceArtifactsBinding(options.artifactsBucket as string)] : []),
+    ],
+    keep_bindings: SERVICE_KEPT_BINDING_TYPES,
+    annotations: {
+      'workers/message': `SAM service ${options.version.slice(0, 12)} from ${options.sourceCommit.slice(0, 12)}`,
+    },
+  };
+}
