@@ -14,7 +14,11 @@ import * as adminSettings from '../../src/services/admin-settings';
 import { invalidateAdminSettings } from '../../src/services/admin-settings-resolution';
 import { __resetPlatformConfigCacheForTest } from '../../src/services/platform-config';
 import { createSessionCookieForUser } from '../../src/services/session-factory';
-import { createAllSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
+import {
+  createAllSchemaTables,
+  createSqliteD1,
+  withNumberedD1Bindings,
+} from '../helpers/sqlite-d1';
 
 const API = 'https://api.example.com';
 const NOW = Date.UTC(2026, 11, 10, 5, 14);
@@ -120,20 +124,7 @@ describe('GitHub refresh rate limit at the authenticated installations entry', (
     const database = createSqliteD1(sqlite);
     env = {
       // D1 supports numbered/repeated bindings; better-sqlite3 needs the expanded order.
-      DATABASE: new Proxy(database, {
-        get(target, key) {
-          if (key !== 'prepare') return Reflect.get(target, key);
-          return (sql: string) => {
-            const order = [...sql.matchAll(/\?(\d+)/g)].map((match) => Number(match[1]));
-            if (!order.length) return database.prepare(sql);
-            const statement = database.prepare(sql.replace(/\?\d+/g, '?'));
-            return {
-              ...statement,
-              bind: (...params: unknown[]) => statement.bind(...order.map((n) => params[n - 1])),
-            };
-          };
-        },
-      }),
+      DATABASE: withNumberedD1Bindings(database),
       BASE_DOMAIN: 'example.com',
       ENCRYPTION_KEY: 'test-encryption-key',
       GITHUB_CLIENT_ID: 'Iv1.refresh-test',
