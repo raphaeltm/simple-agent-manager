@@ -50,15 +50,24 @@ try {
     if (!ready) await new Promise((resolve) => setTimeout(resolve, 2000));
   }
   if (!ready) throw new Error('Service did not come up');
-  const call = (path: string, bearer?: string) =>
-    fetch(url + '/api/agent/' + path, {
-      method: 'POST',
-      headers: {
-        ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}),
-        'Content-Type': 'application/json',
-      },
-      body: '{}',
-    });
+  // While a new workers.dev route propagates, some requests get Cloudflare's own edge page
+  // ("error code: 1042") instead of the Worker. Those are retried; the Worker's answers are JSON.
+  const call = async (path: string, bearer?: string): Promise<Response> => {
+    for (let attempt = 0; ; attempt++) {
+      const response = await fetch(url + '/api/agent/' + path, {
+        method: 'POST',
+        headers: {
+          ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}),
+          'Content-Type': 'application/json',
+        },
+        body: '{}',
+      });
+      const edge = (response.headers.get('Content-Type') ?? '').startsWith('text/plain');
+      if (!edge || attempt >= 10) return response;
+      await response.body?.cancel();
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+  };
   const off = await call('push-token', oidc);
   expect('agent API absent before the owner trusts anyone', off.status === 404, String(off.status));
   const claim = await fetch(url + '/claim', {
@@ -110,4 +119,5 @@ try {
   });
   results.push('Temporary service deleted.');
   console.log(results.join('\n'));
+  if (process.exitCode) console.log('Agent API smoke FAILED');
 }
