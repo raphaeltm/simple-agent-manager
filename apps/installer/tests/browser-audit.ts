@@ -677,6 +677,28 @@ async function auditMaintenance(browser: Browser) {
     await page.evaluate(() => document.fonts.ready);
     screenshots += await captureState(page, 'maintenance-' + state);
   }
+  // The deploy finished but the service could not update itself: SAM still reads as
+  // live, with the failure shown prominently (self-update.ts serviceUpdateNotice).
+  const manifest = values.get('installation') as { serviceUpdate?: Record<string, unknown> };
+  values.set('installation', {
+    ...manifest,
+    serviceUpdate: {
+      ...manifest.serviceUpdate,
+      status: 'failed',
+      reason: 'Cloudflare refused the upload (400)',
+    },
+  });
+  await page.goto(target);
+  await expect(page.getByRole('heading', { name: 'SAM is live' })).toBeVisible();
+  await expect(page.getByText('This service could not update itself')).toBeVisible();
+  screenshots += await captureState(page, 'maintenance-self-update-failed');
+  values.set('installation', {
+    ...manifest,
+    serviceUpdate: { ...manifest.serviceUpdate, status: 'updated' },
+  });
+  await page.goto(target);
+  await expect(page.getByText('This service updated itself')).toBeVisible();
+  screenshots += await captureState(page, 'maintenance-self-updated');
   // Completed: one primary action; "Check for an update" is a quiet text
   // link, not a second competing button.
   await expect(page.getByRole('heading', { name: 'SAM is live' })).toBeVisible();

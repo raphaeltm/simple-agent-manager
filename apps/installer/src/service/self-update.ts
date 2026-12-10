@@ -156,9 +156,9 @@ export function serviceUpdateNotice(record: ServiceUpdateRecord | undefined): st
     );
   if (record?.status === 'updated')
     return (
-      '<p class="muted">This service updated itself to the version built from <code>' +
+      '<p class="muted">This service updated itself to match this deployment (source ' +
       escape(record.sourceCommit.slice(0, 12)) +
-      '</code>.</p>'
+      ').</p>'
     );
   return '';
 }
