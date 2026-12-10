@@ -284,17 +284,25 @@ export async function mintRepoToken(
       }),
     });
     const result = reply.body?.result as { id?: unknown; plaintext?: unknown } | undefined;
-    if (
-      reply.status !== 200 ||
-      typeof result?.id !== 'string' ||
-      !/^[A-Za-z0-9_-]{1,128}$/.test(result.id) ||
-      typeof result.plaintext !== 'string' ||
-      result.plaintext.length > 512 ||
-      /[\s"'\\]/.test(result.plaintext)
-    )
+    // Token IDs are documented as strings; a numeric ID is accepted in its decimal form.
+    const id = typeof result?.id === 'number' ? String(result.id) : result?.id;
+    const plaintext = result?.plaintext;
+    // Which check refused, by name only: never the token or the response body.
+    const refused =
+      reply.status < 200 || reply.status > 299
+        ? `HTTP ${reply.status}`
+        : typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)
+          ? 'unexpected token id'
+          : typeof plaintext !== 'string' || plaintext.length > 512 || /[\s"'\\]/.test(plaintext)
+            ? 'unexpected token value'
+            : '';
+    if (refused || typeof id !== 'string' || typeof plaintext !== 'string') {
+      console.error('Internal repo token was not issued', { scope, refused });
       return null;
-    return { id: result.id, token: result.plaintext };
+    }
+    return { id, token: plaintext };
   } catch {
+    console.error('Internal repo token was not issued', { scope, refused: 'request failed' });
     return null;
   }
 }
