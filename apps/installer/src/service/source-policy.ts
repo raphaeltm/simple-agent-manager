@@ -78,6 +78,20 @@ export async function verifySource(
   required: string[] = [],
   internal?: RepoAccess
 ): Promise<SourceVerification> {
+  const verified = await verifyAt(sourceCommit, previousSourceCommit, required, internal);
+  // The internal repo is optional: when it cannot be read, GitHub verifies the same pinned
+  // commit (the build's clone falls back the same way, installer-source-cache.mjs).
+  if (internal && !verified.ok && verified.reason === 'source-unavailable')
+    return verifyAt(sourceCommit, previousSourceCommit, required, undefined);
+  return verified;
+}
+
+async function verifyAt(
+  sourceCommit: string,
+  previousSourceCommit: string | undefined,
+  required: string[],
+  internal: RepoAccess | undefined
+): Promise<SourceVerification> {
   if (
     !/^[a-f0-9]{40}$/.test(sourceCommit) ||
     (previousSourceCommit !== undefined && !/^[a-f0-9]{40}$/.test(previousSourceCommit))

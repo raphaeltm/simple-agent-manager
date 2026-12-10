@@ -593,3 +593,24 @@ it('refuses an internal-repo commit GitHub does not know, while the internal rep
   });
   expect(w.deploy.starts).toHaveLength(0);
 });
+
+it('verifies from GitHub when the internal repo cannot be read during verification', async () => {
+  const w = await world();
+  w.makeReady([commit]);
+  const fetchStub = globalThis.fetch;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL | Request, init?: RequestInit) =>
+      String(input).includes('/artifacts/') && String(input).includes('/file?')
+        ? new Response('unavailable', { status: 503 })
+        : fetchStub(input, init)
+    )
+  );
+  expect((await w.request('/deploy', { confirmed: 'yes' })).status).toBe(303);
+  expect(w.deploy.starts).toHaveLength(1);
+  // The protocol was read from GitHub instead; the clone still prefers the internal repo.
+  expect(
+    w.githubReads.some((read) => read.startsWith('GET https://raw.githubusercontent.com/'))
+  ).toBe(true);
+  expect(w.deploy.starts[0]!.env.SAM_SOURCE_COMMIT).toBe(commit);
+});
