@@ -3,10 +3,10 @@ import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { digest } from '../src/security';
-import { MaintenanceCoordinator } from '../src/service/coordinator';
+import { service } from './service-under-test';
 
 // The coordinator bundled into the module uploaded to the owner's account.
-const Coordinator = MaintenanceCoordinator as unknown as new (
+const Coordinator = service.MaintenanceCoordinator as unknown as new (
   state: unknown,
   env: Record<string, string>
 ) => { fetch(request: Request): Promise<Response> };

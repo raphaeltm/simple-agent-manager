@@ -1,9 +1,11 @@
 import { expect, it, vi } from 'vitest';
 
-import service from '../src/service/index';
+import { service } from './service-under-test';
 
 it('routes the uploaded Worker through one durable owner coordinator', async () => {
-  const worker = service as unknown as { fetch(request: Request, env: unknown): Promise<Response> };
+  const worker = service.default as unknown as {
+    fetch(request: Request, env: unknown): Promise<Response>;
+  };
   const request = new Request('https://maintenance.example.com/health');
   const response = new Response('durable coordinator');
   const fetch = vi.fn(async () => response);

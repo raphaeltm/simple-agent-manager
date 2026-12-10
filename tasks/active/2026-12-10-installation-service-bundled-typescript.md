@@ -43,7 +43,8 @@ it is typechecked, linted or unit-testable as code. Later pieces roughly triple 
 - [x] Local differential check old strings vs new bundle (responses byte-identical)
 - [x] Docs: README/AGENTS mention of the service layout
 - [x] typecheck, lint, test, build; file sizes < 500 lines
-- [ ] Staging: deploy-installer.yml on branch (smoke provisions from the bundle); re-pin to main after merge
+- [x] Staging: deploy-installer.yml on branch (smoke provisions from the bundle), run 48554525332
+- [ ] Re-pin staging installer to main after merge
 
 ## Acceptance criteria
 
@@ -63,3 +64,9 @@ it is typechecked, linted or unit-testable as code. Later pieces roughly triple 
   every storage write, alarm, container start (env + entrypoint) and R2 write is byte-identical.
   A one-word mutation of the bundle is detected.
 - Builder supervisor stays a string (`node -e` in the container); it is identical text.
+- Review follow-up: the coordinator, jobs, builder and worker suites now also run against the
+  exact bundled module (Vitest project `service-bundle`, `tests/service-under-test.ts`); a
+  corruption of only the generated bundle is caught there and not by the source project.
+- Staging: push run 48554328423 failed once at "Authenticated bootstrap landing failed" after
+  health, 401 and claim had passed; the same bundle passes the full claim + landing flow in local
+  workerd (`wrangler dev`), and the `mode=preserve` dispatch run 48554525332 passed every step.

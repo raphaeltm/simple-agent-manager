@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { InstallationBuilder } from '../src/service/builder';
 import { BUILDER_SUPERVISOR } from '../src/service/builder-supervisor';
+import { service } from './service-under-test';
 import { supportedProtocol, supportedSourceFetch } from './source-policy-fixture';
 afterEach(() => vi.unstubAllGlobals());
 function harness() {
@@ -43,10 +43,10 @@ function harness() {
     SAM_ARTIFACTS_BUCKET: 'sam-build-test',
     BUILDER_ARTIFACTS: { put: vi.fn(async () => {}) },
   };
-  const Constructor = InstallationBuilder as unknown as new (
+  const Constructor = service.InstallationBuilder as unknown as new (
     ctx: unknown,
     env: unknown
-  ) => InstallationBuilder;
+  ) => InstanceType<typeof service.InstallationBuilder>;
   const ctx = { storage, container };
   const builder = new Constructor(ctx, env);
   const job = {

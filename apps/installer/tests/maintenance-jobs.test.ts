@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { digest } from '../src/security';
-import { MaintenanceCoordinator } from '../src/service/coordinator';
+import { service } from './service-under-test';
 import { supportedProtocol, supportedSourceFetch } from './source-policy-fixture';
 
-const Coordinator = MaintenanceCoordinator as unknown as new (
+const Coordinator = service.MaintenanceCoordinator as unknown as new (
   state: unknown,
   env: Record<string, unknown>
 ) => { fetch(request: Request): Promise<Response> };
