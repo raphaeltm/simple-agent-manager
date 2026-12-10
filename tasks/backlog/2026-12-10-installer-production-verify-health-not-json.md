@@ -12,11 +12,14 @@ live. The step records only the error name, so what the runner actually received
 
 ## Context
 
-- 2026-12-10 14:27 UTC: main push run 48567970385 failed this way (before PR #3104); a manual
-  dispatch (48568013130) then passed.
-- 2026-12-10 17:0x UTC: main push run 48600108389 for #3104 (f90ffc44) failed on both attempts;
-  manual production dispatch 48602781145 followed.
-- Staging dispatches of the same step pass.
+- Persistent, not intermittent, and production-only: every production installer deploy from a
+  `main` push since at least 2026-11-27 (runs 46006049678, 48567970385, 48600108389 twice, and
+  production dispatch 48602781145) passed "Deploy isolated installer and configure OAuth" and failed
+  only this step. The last passing production push was 2026-11-20 (44653991994).
+- Staging (`sammy.party`) runs of the same step pass, including the re-pin dispatch 48600130830.
+- From outside GitHub Actions the endpoint returns `200 application/json` with the deployed commit,
+  so a likely cause is the production zone answering GitHub runner IPs with a non-JSON page
+  (a security challenge) — unverified until the step logs what it received.
 
 ## Acceptance Criteria
 
