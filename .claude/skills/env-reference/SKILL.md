@@ -160,6 +160,7 @@ or set a GitHub Environment variable when the name is forwarded. See `.claude/ru
 - `SESSION_SNAPSHOT_OPERATION_TIMEOUT` — VM-agent checkpoint/restore deadline, passed to new VM nodes and Instant containers as a Go duration (default: `15m`). Snapshot TaskRunner restore retries pin this duration plus `SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS` at the first restore RPC; retries/restarts cannot renew it. Other steps retain the retry-count limit.
 - `SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL` — VM-agent snapshot progress callback throttle, passed to new VM nodes and Instant containers as a Go duration (default: `15s`)
 - `SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT` — VM-agent snapshot progress callback timeout, passed to new VM nodes and Instant containers as a Go duration (default: `5s`)
+- `SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT` — VM-agent wait for the object store's response headers after a snapshot artifact upload body is sent, passed to new VM nodes and Instant containers as a Go duration (default: `2m`; the control-plane transport's 10s was too short for R2 checksumming large HOME artifacts)
 - `SESSION_SNAPSHOT_JSON_BODY_MAX_BYTES` — Maximum snapshot coordination JSON body (default: `262144`)
 - `SESSION_SNAPSHOT_R2_PREFIX` — Private R2 object prefix for session snapshots (default: `session-snapshots`)
 - `SESSION_SNAPSHOT_RECOVERY_MAX_ATTEMPTS` — Maximum replacement-VM wake attempts before the sleeping session becomes unavailable (default: `3`)
@@ -201,6 +202,7 @@ Activity coalescing and binding caches are per Worker isolate. Delayed flushes c
 - `SESSION_LIFECYCLE_ERROR_MAX_LENGTH` — Maximum stored session lifecycle and agent activity failure diagnostic length (default: `2048`)
 - `SESSION_SNAPSHOT_PURGE_ENABLED` — Kill switch for expired snapshot cleanup in D1 and R2 (default: enabled)
 - `SESSION_SNAPSHOT_PURGE_BATCH_SIZE` — Maximum expired snapshot rows deleted per run (default: `250`)
+- `SESSION_SNAPSHOT_MANIFEST_SCRUB_BATCH_SIZE` — Maximum stored snapshot manifests scrubbed of signed URLs (D1 and the R2 copy) per hourly run (default: `25`)
 
 ### Deployment Storage Retention
 
@@ -817,6 +819,7 @@ Generated deployments validate and pass these values through cloud-init to newly
 - `SESSION_SNAPSHOT_OPERATION_TIMEOUT` — Deadline for one asynchronous checkpoint operation (default: `15m`)
 - `SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL` — Minimum interval between progress callbacks while a checkpoint continues making progress (default: `15s`)
 - `SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT` — Timeout for each best-effort progress callback to the control plane (default: `5s`)
+- `SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT` — Wait for response headers after a snapshot artifact upload body; progress is reported while waiting (default: `2m`)
 
 ### Workspace Callback Token Renewal
 

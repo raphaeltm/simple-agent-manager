@@ -1189,9 +1189,9 @@
           "literal": 18
         },
         {
-          "pattern": "apps/api/src/services/session-snapshot-capture-cleanup.ts",
-          "regex": "^apps\\/api\\/src\\/services\\/session-snapshot-capture-cleanup\\.ts(?:\\/.*)?$",
-          "literal": 57
+          "pattern": "apps/api/src/services/session-snapshot-*.ts",
+          "regex": "^apps\\/api\\/src\\/services\\/session-snapshot-[^/]*\\.ts$",
+          "literal": 42
         }
       ]
     },

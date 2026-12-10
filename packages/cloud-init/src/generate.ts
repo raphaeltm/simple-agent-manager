@@ -101,6 +101,8 @@ export function generateCloudInit(
       variables.sessionSnapshotProgressReportInterval ?? '15s',
     '{{ session_snapshot_progress_report_timeout }}':
       variables.sessionSnapshotProgressReportTimeout ?? '5s',
+    '{{ session_snapshot_upload_response_header_timeout }}':
+      variables.sessionSnapshotUploadResponseHeaderTimeout ?? '2m',
     '{{ error_report_flush_interval }}': variables.errorReportFlushInterval ?? '30s',
     '{{ error_report_max_batch_size }}': variables.errorReportMaxBatchSize ?? '10',
     '{{ error_report_max_batch_bytes }}': variables.errorReportMaxBatchBytes ?? '32768',
