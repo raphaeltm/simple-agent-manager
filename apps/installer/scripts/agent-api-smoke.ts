@@ -1,0 +1,112 @@
+// Live check of the installation service's agent API (src/service/agent-api.ts) with a REAL
+// SAM workload identity token, against a throwaway bootstrap service on the staging account.
+// Not part of CI (GitHub runners cannot get a SAM token). An agent runs it from a SAM chat:
+//
+//   exec_with_secrets {
+//     secretNames: ["CF_TOKEN", "CF_ACCOUNT_ID"],
+//     oidc: { audience: "https://<AGENT_SMOKE_NAME>.<workers.dev subdomain>.workers.dev" },
+//     env: { AGENT_SMOKE_NAME: "sam-agent-smoke-<random>" },
+//     command: "pnpm --filter @simple-agent-manager/installer exec tsx scripts/agent-api-smoke.ts"
+//   }
+//
+// The token's own claims (issuer, project, user) become the trust setting, so it checks that
+// SAM's real issuer, keys and claims verify in the service. The Worker is always deleted.
+// Output names claim IDs and status codes only, never a token.
+import { cloudflare } from '../src/cloudflare';
+import { provision } from '../src/provision';
+import { digest, randomSecret } from '../src/security';
+
+const token = process.env.CF_TOKEN ?? process.env.CLOUDFLARE_API_TOKEN;
+const accountId = process.env.CF_ACCOUNT_ID ?? process.env.CLOUDFLARE_ACCOUNT_ID;
+const oidc = process.env.SAM_OIDC_TOKEN;
+const name = process.env.AGENT_SMOKE_NAME ?? '';
+if (!token || !accountId || !oidc)
+  throw new Error('Needs CF_TOKEN, CF_ACCOUNT_ID and SAM_OIDC_TOKEN');
+if (!/^sam-agent-smoke-[a-z0-9]{6,20}$/.test(name))
+  throw new Error('AGENT_SMOKE_NAME must be sam-agent-smoke-<random>');
+
+const claims = JSON.parse(Buffer.from(oidc.split('.')[1] ?? '', 'base64url').toString()) as {
+  iss: string;
+  aud: string;
+  project_id: string;
+  user_id: string;
+};
+const origin = 'https://install.example.invalid';
+const key = randomSecret();
+const results: string[] = [];
+const expect = (label: string, ok: boolean, detail: string) => {
+  results.push(`${ok ? 'PASS' : 'FAIL'} ${label}: ${detail}`);
+  if (!ok) process.exitCode = 1;
+};
+try {
+  const url = await provision(token, accountId, name, key, origin, Date.now() + 600000);
+  if (!url) throw new Error('No workers.dev subdomain');
+  if (url !== claims.aud) throw new Error(`Token audience does not match the service URL ${url}`);
+  let ready = false;
+  for (let attempt = 0; attempt < 30 && !ready; attempt++) {
+    const health = await fetch(url + '/health').catch(() => null);
+    ready = !!health?.ok && ((await health.json()) as { kind?: string }).kind === 'sam-maintenance';
+    if (!ready) await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  if (!ready) throw new Error('Service did not come up');
+  const call = (path: string, bearer?: string) =>
+    fetch(url + '/api/agent/' + path, {
+      method: 'POST',
+      headers: {
+        ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}),
+        'Content-Type': 'application/json',
+      },
+      body: '{}',
+    });
+  const off = await call('push-token', oidc);
+  expect('agent API absent before the owner trusts anyone', off.status === 404, String(off.status));
+  const claim = await fetch(url + '/claim', {
+    method: 'POST',
+    headers: { Origin: origin },
+    body: new URLSearchParams({ key, recovery: await digest(randomSecret()) }),
+    redirect: 'manual',
+  });
+  const cookie = claim.headers.get('set-cookie')?.split(';')[0];
+  if (claim.status !== 200 || !cookie) throw new Error('Owner claim failed: ' + claim.status);
+  const save = (trust: unknown) =>
+    fetch(url + '/agent-trust', {
+      method: 'POST',
+      headers: { Origin: url, Cookie: cookie },
+      body: new URLSearchParams({ trust: JSON.stringify(trust) }),
+      redirect: 'manual',
+    });
+  const otherProject = await save({
+    issuer: claims.iss,
+    allowedSources: [{ projectId: 'not-this-project' }],
+  });
+  expect('owner saves a trust setting', otherProject.status === 303, String(otherProject.status));
+  const refused = await call('push-token', oidc);
+  expect(
+    'real token from an untrusted project refused',
+    refused.status === 403,
+    String(refused.status)
+  );
+  await save({
+    issuer: claims.iss,
+    allowedSources: [{ projectId: claims.project_id, userId: claims.user_id }],
+  });
+  const accepted = await call('push-token', oidc);
+  const body = (await accepted.json()) as { error?: string };
+  // A bootstrap service has no installation: verification passed when it says NOT_CONFIGURED.
+  expect(
+    'real token verified and trusted',
+    accepted.status === 409 && body.error === 'NOT_CONFIGURED',
+    `${accepted.status} ${body.error}`
+  );
+  const [h, p, s] = oidc.split('.');
+  const tampered = await call('push-token', `${h}.${p}.${(s ?? '').slice(0, -6)}AAAAAA`);
+  expect('tampered signature refused', tampered.status === 401, String(tampered.status));
+  const none = await call('push-token');
+  expect('missing token refused', none.status === 401, String(none.status));
+} finally {
+  await cloudflare(token, `/accounts/${accountId}/workers/scripts/${name}?force=true`, {
+    method: 'DELETE',
+  });
+  results.push('Temporary service deleted.');
+  console.log(results.join('\n'));
+}

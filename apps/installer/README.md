@@ -215,3 +215,7 @@ in the user's Cloudflare build. Local installer `lint`, `typecheck`, `test` and
 failed in Codex adapter tests before reaching later build stages; a successful
 cold build is still unproven. Another paid cold build requires explicit cost
 approval; a static installer staging deploy does not establish full-install proof.
+
+### Agent API live check
+
+`scripts/agent-api-smoke.ts` checks the installation service's agent API with a real SAM workload identity token against a throwaway bootstrap service on the staging account, and always deletes it. GitHub runners cannot get a SAM token, so an agent runs it from a SAM chat with `exec_with_secrets` (staging `CF_TOKEN` and `CF_ACCOUNT_ID`, `oidc.audience` set to the throwaway service's `workers.dev` URL, and `AGENT_SMOKE_NAME`); the script's header has the exact call. The agent API itself is described in the [installer guide](https://www.simple-agent-manager.org/docs/guides/installer/).

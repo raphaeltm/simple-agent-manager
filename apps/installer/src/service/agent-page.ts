@@ -27,32 +27,31 @@ export async function agentAccessSection(service: ServiceContext, origin: string
       ? '<p class="deployment-status--attention"><strong>Off: the saved setting is not valid.</strong> Fix it below or clear it.</p>'
       : '<p><strong>Off.</strong> No agent can use this service.</p>';
   const calls = entries.length
-    ? '<table class="agent-calls"><thead><tr><th>Time</th><th>Call</th><th>Result</th><th>Agent</th><th>Commit or job</th></tr></thead><tbody>' +
+    ? '<ul class="agent-calls">' +
       entries
         .map(
           (entry) =>
-            '<tr><td>' +
-            escape(when(entry.at)) +
-            '</td><td>' +
+            '<li><strong>' +
             escape(entry.action) +
-            '</td><td>' +
+            '</strong> ' +
             escape(entry.result) +
             ' (' +
             escape(entry.status) +
             (entry.reason ? ', ' + escape(entry.reason) : '') +
-            ')</td><td>project ' +
-            escape(entry.projectId) +
-            '<br>user ' +
-            escape(entry.userId) +
-            (entry.taskId ? '<br>task ' + escape(entry.taskId) : '') +
-            '</td><td><code>' +
-            short(entry.commit) +
-            '</code>' +
+            ')' +
+            (entry.commit ? ' <code>' + short(entry.commit) + '</code>' : '') +
             (entry.jobId ? ' job <code>' + short(entry.jobId) + '</code>' : '') +
-            '</td></tr>'
+            '<br><span class="muted">' +
+            escape(when(entry.at)) +
+            ' · project ' +
+            escape(entry.projectId) +
+            ' · user ' +
+            escape(entry.userId) +
+            (entry.taskId ? ' · task ' + escape(entry.taskId) : '') +
+            '</span></li>'
         )
         .join('') +
-      '</tbody></table>'
+      '</ul>'
     : '<p class="muted">No agent calls yet.</p>';
   const refusedCount = unverified
     ? '<p class="muted">' +

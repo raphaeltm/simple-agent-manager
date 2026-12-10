@@ -371,7 +371,7 @@ describe('the trust setting', () => {
     const html = flat(await w.page());
     expect(html).toContain('Agent access');
     expect(html).toContain(`must name the audience ${target}`);
-    expect(html).toMatch(/push-tokenok \(200\)project P1user U1task T1/);
+    expect(html).toMatch(/push-token ok \(200\).{0,40}project P1 · user U1 · task T1/);
   });
 });
 
@@ -482,6 +482,24 @@ describe('agent API calls', () => {
     expect(response.status).toBe(409);
     expect(await json(response)).toMatchObject({ error: 'NOT_INSTALLED' });
     expect(w.deploy.starts).toHaveLength(0);
+  });
+
+  it('answers NOT_CONFIGURED to a trusted agent on a service with no installation yet', async () => {
+    const idp = await issuerFixture();
+    const w = await world({ fetch: (url) => idp.fetch(url) });
+    delete w.env.INSTALLATION_CONFIG;
+    const saved = await w.request('/agent-trust', {
+      trust: JSON.stringify({ issuer: idp.issuer, allowedSources: [{ projectId: 'P1' }] }),
+    });
+    expect(saved.status).toBe(303);
+    const response = await w.coordinator.fetch(
+      new Request(target + '/api/agent/push-token', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + (await idp.sign()) },
+      })
+    );
+    expect(response.status).toBe(409);
+    expect(await json(response)).toMatchObject({ error: 'NOT_CONFIGURED' });
   });
 
   it('job status: phase, times, failure and the redacted last log lines', async () => {

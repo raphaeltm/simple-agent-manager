@@ -156,8 +156,9 @@ in your account: an Artifacts repo named `<service name>-source` (`apps/installe
   background; the service page says when it is still importing.
 - **Kept current.** Once a day, and whenever you select **Sync now** on the service page, a short
   job in your account fast-forwards the copy to GitHub's `main` (`apps/installer/src/service/sync-supervisor.ts`).
-  It never rewrites the copy: if the copy's `main` is not an earlier point of GitHub's, it stops and
-  says so. A gap too large for one push is sent as several smaller pushes. The page shows the last
+  If the copy's `main` was rewritten (it is not an earlier point of GitHub's, for example because
+  an agent pushed to it), the sync moves it back onto GitHub's `main`; a copy that shares no history
+  with GitHub's is left alone and the page says so. A gap too large for one push is sent as several smaller pushes. The page shows the last
   sync time, the commit and any error. A sync never runs while SAM is being deployed.
 - **Builds use it.** Installs and updates clone the approved commit from this copy with a
   short-lived, read-only token, revoked once the source is ready. A commit the copy does not hold
@@ -168,6 +169,91 @@ Without Artifacts, or if the service's token lacks the Artifacts permission, the
 **Internal repo unavailable** with the reason, and builds take SAM's code from GitHub as before.
 Nothing fails because Artifacts is missing. Updates still move forward only, to the latest
 release.
+
+### Let SAM agents use the installation service
+
+SAM agents can push to the internal repo, deploy a commit, follow the build and sync the repo,
+using the [workload identity token](/docs/guides/workload-identity/) their own SAM installation
+issues (`apps/installer/src/service/agent-api.ts`). Nothing is allowed until you trust them, and
+only you can do that, on the service page: no agent and no API can change the setting.
+
+**Turn it on.** On the service page, open **Agent access → Trust setting** and save JSON naming the
+SAM installation that issues the tokens and the projects whose agents you trust. Find the issuer,
+project ID and user ID in a chat's **Details → Workload identity (OIDC)** on that installation.
+
+```json
+{
+  "issuer": "https://api.example.com/oidc",
+  "allowedSources": [{ "projectId": "TRUSTED_PROJECT_ID", "userId": "TRUSTED_USER_ID" }]
+}
+```
+
+| Field                     | Required | Meaning                                                                                                                      |
+| ------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `issuer`                  | yes      | The issuing installation's issuer, exactly as shown. `https`, a public host, no trailing slash.                              |
+| `allowedSources`          | yes      | Up to 50 entries. Each names a `projectId`; add `userId` to trust only that user's agents, `agentProfileId` for one profile. |
+| `maxCallsPerHour`         | no       | Calls per issuer, project and user in each hour, `1`–`10000`. Default `240`.                                                 |
+| `maxAttemptsPerIpPerHour` | no       | Calls per client IP in each hour, counted before the token is checked, `1`–`100000`. Default `600`.                          |
+| `jwksCacheSeconds`        | no       | How long the issuer's public keys are cached, `30`–`3600`. Default `600`.                                                    |
+| `jwksTimeoutSeconds`      | no       | Timeout for fetching those keys, `1`–`30`. Default `5`.                                                                      |
+| `clockToleranceSeconds`   | no       | Allowed clock difference, `0`–`300`. Default `30`.                                                                           |
+
+An unknown field, a missing field or an invalid value is refused and the previous setting stays.
+Save an empty box to turn agent access off; while it is off, the agent API does not exist. The
+section also lists the last 20 agent calls, and how many calls were refused before their token
+was checked.
+
+**The audience** is the service's own address, for example
+`https://sam-maintenance-0123456789abcdef.example.workers.dev`, shown in the section. A token
+requested for any other audience is refused, and so is one that is expired, signed by another key,
+from another issuer, or from a project or user you did not list. The service checks the token
+itself (`apps/installer/src/service/agent-identity.ts`): RS256 signature against the issuer's
+published keys, issuer, audience, expiry and issue time, as SAM's [agent sign-in](/docs/guides/agent-sign-in/)
+does. A token can be used for several calls until it expires (at most 10 minutes).
+
+**What agents can do.** Every call sends `Authorization: Bearer <token>` and gets JSON back.
+
+| Call                         | What it does                                                                                                                                                                                                                                                                                             |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/agent/push-token` | Returns `{ remote, token, expiresAt, branchPrefix }`: a token that can write to the internal repo, for 30 minutes by default (`AGENT_PUSH_TOKEN_SECONDS`, 60–7200).                                                                                                                                      |
+| `POST /api/agent/deploy`     | Body `{ "commit": "<40-character SHA>" }`. Builds and deploys a commit the internal repo holds, through the same path as your updates: it must be newer than the deployed commit on GitHub `main`'s line and support the installer. Answers `202` with `jobId`, or `409` with the running job's `jobId`. |
+| `GET /api/agent/jobs/{id}`   | Status, current phase, start and end times, the failure reason, and the last log lines of a stopped job (the same lines as the page's **Technical details**). Only the most recent job is kept.                                                                                                          |
+| `POST /api/agent/sync`       | Starts a sync of the internal repo from GitHub `main`.                                                                                                                                                                                                                                                   |
+
+Agents never start a first install or a takeover: a deploy needs a finished first deployment.
+The service adds no other checks to a deploy. Agents run tests and other checks themselves.
+
+**Push to `agent/...` branches.** Artifacts tokens cannot be limited to some branches, so a push
+token could also move `main`. Agents push to `refs/heads/agent/<name>` by convention, and the
+service does not rely on that: before every agent deploy it checks that the internal `main` is
+GitHub's `main` or an earlier point of it (`apps/installer/src/service/main-integrity.ts`). If it is
+not, the deploy is refused, the page shows **The internal main was rewritten**, and a sync moves
+it back onto GitHub's `main`.
+
+**Audit log.** Each call from a verified agent is recorded in the service: issuer, project, user
+and task, the call, the commit or job, the result and the time. The log keeps the last 200 calls
+(`AGENT_AUDIT_MAX_ENTRIES`, at most 1000) from the last 30 days (`AGENT_AUDIT_RETENTION_DAYS`).
+Tokens are never recorded or logged.
+
+An agent run from a SAM chat, with `exec_with_secrets` and `oidc: { audience: "<service address>" }`
+so the command receives `SAM_OIDC_TOKEN`:
+
+```bash
+SERVICE=https://sam-maintenance-0123456789abcdef.example.workers.dev
+auth=(-H "Authorization: Bearer $SAM_OIDC_TOKEN")
+push=$(curl -sS --fail-with-body -X POST "${auth[@]}" "$SERVICE/api/agent/push-token")
+remote=$(jq -r .remote <<<"$push"); token=$(jq -r .token <<<"$push")
+# The push token reaches git through its environment, never a URL or the command line.
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$remote.extraHeader" \
+  GIT_CONFIG_VALUE_0="Authorization: Bearer $token" \
+  git push "$remote" "HEAD:refs/heads/agent/my-change"
+job=$(curl -sS --fail-with-body -X POST "${auth[@]}" -H 'content-type: application/json' \
+  -d "{\"commit\":\"$(git rev-parse HEAD)\"}" "$SERVICE/api/agent/deploy" | jq -r .jobId)
+curl -sS "${auth[@]}" "$SERVICE/api/agent/jobs/$job"
+```
+
+Workload identity tokens live a few minutes, so follow a long build with a fresh token on each
+status call. A deploy still needs the commit on GitHub `main`'s line until staging mode exists.
 
 ## Move an existing SAM to the installer
 

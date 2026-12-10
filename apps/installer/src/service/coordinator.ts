@@ -154,7 +154,7 @@ export class MaintenanceCoordinator {
   }
   /** The owner's trust setting for SAM agents; the only writer of it (agent-trust.ts). */
   async saveTrust(body: URLSearchParams, origin: string): Promise<Response> {
-    if (!this.env.INSTALLATION_CONFIG) return page('<h1>Deployment is not configured</h1>', 409);
+    // Allowed before an installation is configured: agent calls then answer NOT_CONFIGURED.
     const problems = await saveAgentTrust(this, body.get('trust') ?? '', origin);
     if (!problems.length) return seeHome();
     return page(
