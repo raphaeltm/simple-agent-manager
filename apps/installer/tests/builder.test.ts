@@ -497,3 +497,54 @@ it('rejects malformed takeover settings and adopted names on an ordinary install
     expect((await h.call('/start', body)).status).toBe(400);
   expect(h.container.start).not.toHaveBeenCalled();
 });
+it('captures a completed job’s service bundle before stopping it, and refuses an oversized one', async () => {
+  const bytes = new TextEncoder().encode('bundle');
+  for (const [limit, expected] of [
+    [undefined, 'failed'],
+    ['3', 'failed'],
+  ] as const) {
+    const h = harness();
+    if (limit) (h.env as Record<string, unknown>).SERVICE_BUNDLE_MAX_BYTES = limit;
+    await h.call('/start', h.job);
+    const [options] = h.container.start.mock.calls.at(-1) as [{ env: Record<string, string> }];
+    expect(options.env.SAM_SERVICE_BUNDLE_TIMEOUT_SECONDS).toBe('600');
+    const fetch = vi.fn(async (url: string) =>
+      url.endsWith('/service-bundle')
+        ? new Response(bytes)
+        : Response.json({
+            state: 'completed',
+            serviceBundle: {
+              status: 'ready',
+              version: 'a'.repeat(64),
+              sha256: 'b'.repeat(64),
+              bytes: bytes.length,
+            },
+          })
+    );
+    h.container.getTcpPort.mockReturnValue({ fetch });
+    const status = (await (await h.call('/status')).json()) as {
+      status: string;
+      serviceBundle: { status: string; reason: string };
+    };
+    expect(status.status).toBe('completed');
+    expect(status.serviceBundle.status).toBe(expected);
+    // Oversized: refused before transfer. Within the limit: transferred, then refused by hash.
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/service-bundle'))).toBe(!limit);
+    expect(status.serviceBundle.reason).toBe(
+      limit ? 'The service bundle could not be built' : 'The service bundle did not verify'
+    );
+    expect(h.env.BUILDER_ARTIFACTS.put).not.toHaveBeenCalledWith(
+      expect.stringContaining('service-bundle'),
+      expect.anything(),
+      expect.anything()
+    );
+    expect(h.container.destroy).toHaveBeenLastCalledWith('SAM builder completed');
+  }
+});
+it('builds the service bundle with no credentials in its environment', () => {
+  const step = BUILDER_SUPERVISOR.slice(BUILDER_SUPERVISOR.indexOf('function bundleService('));
+  expect(step).toContain(
+    "env:{PATH:process.env.PATH||'/usr/local/bin:/usr/bin:/bin',HOME:process.env.HOME||'/root'}"
+  );
+  expect(step.slice(0, step.indexOf('// Initial OS tooling'))).not.toMatch(/env:process\.env/);
+});

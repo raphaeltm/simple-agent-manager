@@ -2,13 +2,22 @@ import { createHash } from 'node:crypto';
 
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { bundleService } from '../scripts/build-service.mjs';
+import { bundleService, SERVICE_VERSION_PLACEHOLDER } from '../scripts/build-service.mjs';
 import { maintenanceBrand } from '../src/maintenance-brand.generated';
-import { maintenanceServiceSource } from '../src/maintenance-service.generated';
+import {
+  maintenanceServiceSource,
+  maintenanceServiceVersion,
+} from '../src/maintenance-service.generated';
 import { provision } from '../src/provision';
 import { digest } from '../src/security';
 import { BUILDER_SUPERVISOR } from '../src/service/builder-supervisor';
 import { maintenanceClientScript } from '../src/service/client-script';
+import { SERVICE_DURABLE_OBJECT_CLASSES } from '../src/service/script-upload';
+import {
+  SERVICE_BUNDLE_VERSION,
+  serviceVersionPlaceholder,
+  verifyServiceBundle,
+} from '../src/service/version';
 import { supportedSourceFetch } from './source-policy-fixture';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -60,8 +69,31 @@ async function uploaded() {
 
 it('is deterministic and matches the generated module provision.ts uploads', async () => {
   const first = await bundleService();
-  expect(await bundleService()).toBe(first);
-  expect(maintenanceServiceSource).toBe(first);
+  expect(await bundleService()).toEqual(first);
+  expect(maintenanceServiceSource).toBe(first.source);
+  expect(maintenanceServiceVersion).toBe(first.version);
+});
+
+it('carries its own content hash as its version, and only that', async () => {
+  // The build script and the service agree on the placeholder they swap for the hash.
+  expect(SERVICE_VERSION_PLACEHOLDER).toBe(serviceVersionPlaceholder());
+  expect(SERVICE_BUNDLE_VERSION).toBe(SERVICE_VERSION_PLACEHOLDER);
+  expect(maintenanceServiceVersion).toMatch(/^[a-f0-9]{64}$/);
+  expect(maintenanceServiceSource).not.toContain(SERVICE_VERSION_PLACEHOLDER);
+  expect(
+    createHash('sha256')
+      .update(
+        maintenanceServiceSource.replace(maintenanceServiceVersion, SERVICE_VERSION_PLACEHOLDER)
+      )
+      .digest('hex')
+  ).toBe(maintenanceServiceVersion);
+  expect(await verifyServiceBundle(maintenanceServiceSource, maintenanceServiceVersion)).toBe(true);
+  expect(
+    await verifyServiceBundle(
+      maintenanceServiceSource.replace('MaintenanceCoordinator', 'X'),
+      maintenanceServiceVersion
+    )
+  ).toBe(false);
 });
 
 it('uploads a self-contained module exporting every Durable Object class it binds', async () => {
@@ -83,6 +115,8 @@ it('uploads a self-contained module exporting every Durable Object class it bind
     ),
   ]);
   expect([...classes].sort()).toEqual(['InstallationBuilder', 'MaintenanceCoordinator']);
+  // Self-update uploads no migrations: a new class must add one (script-upload.ts).
+  expect([...SERVICE_DURABLE_OBJECT_CLASSES].sort()).toEqual([...classes].sort());
   for (const name of classes) {
     const exported = service[name as 'InstallationBuilder' | 'MaintenanceCoordinator'];
     expect(typeof exported.prototype.fetch).toBe('function');
@@ -110,6 +144,7 @@ it('serves the branded pages with the CSP hash of every inline script', async ()
     ok: true,
     kind: 'sam-maintenance',
     deploymentConfigured: false,
+    version: maintenanceServiceVersion,
   });
   const home = await service.default.fetch(new Request('https://svc.example/'), env);
   expect(home.status).toBe(401);
@@ -172,3 +207,30 @@ it('starts the builder container with the supervisor source unchanged', async ()
   expect(start.mock.calls[0]?.[0].entrypoint).toEqual(['node', '-e', BUILDER_SUPERVISOR]);
   expect(BUILDER_SUPERVISOR).toContain('async function restoreCanonicalSource(');
 });
+
+it('service-artifact.mjs writes the bundle a deployed commit’s service updates itself to', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtemp, readFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const directory = await mkdtemp(join(tmpdir(), 'sam-service-artifact-'));
+  try {
+    const output = join(directory, 'service-bundle.js');
+    // The builder runs it from the source root with no credentials (builder-supervisor.ts).
+    execFileSync(process.execPath, ['apps/installer/scripts/service-artifact.mjs', output], {
+      cwd: new URL('../../..', import.meta.url),
+      env: { PATH: process.env.PATH },
+      stdio: 'ignore',
+    });
+    const bytes = await readFile(output);
+    const meta = JSON.parse(await readFile(output + '.json', 'utf8'));
+    expect(meta).toEqual({
+      version: maintenanceServiceVersion,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      bytes: bytes.length,
+    });
+    expect(bytes.toString('utf8')).toBe(maintenanceServiceSource);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 120_000);

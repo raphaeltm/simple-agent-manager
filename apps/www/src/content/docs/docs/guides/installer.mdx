@@ -137,6 +137,14 @@ a database rollback, so rolling back to an older version isn't offered. A releas
 commit on SAM's `main` branch whose full test run succeeded, tagged daily as `vYYYY.MM.DD`
 (`.github/workflows/release.yml`).
 
+After every successful install, update or takeover, the installation service also updates itself
+to the version that ships with the SAM it just deployed (`apps/installer/src/service/self-update.ts`).
+Its vars, secrets and stored state stay as they are. If that step fails, your SAM is still
+deployed: the service page says the service could not update itself, keeps running its current
+version, and tries again after the next successful deployment. The service's `/health` page
+reports its running version. To undo a service update, roll the `sam-maintenance-…` Worker back to
+its previous version under **Workers & Pages → Deployments** in the Cloudflare dashboard.
+
 ## Move an existing SAM to the installer
 
 If your SAM was deployed some other way, for example from a GitHub fork by its **Deploy Production**

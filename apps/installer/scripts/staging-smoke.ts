@@ -1,4 +1,5 @@
 import { cloudflare } from '../src/cloudflare';
+import { maintenanceServiceVersion } from '../src/maintenance-service.generated';
 import { provision } from '../src/provision';
 import { digest, randomSecret } from '../src/security';
 
@@ -35,8 +36,11 @@ try {
     if (![401, 404, 503].includes(anonymous.status))
       throw new Error(`Unauthenticated bootstrap expected401; ${lastStatus}`);
     if (health.ok && anonymous.status === 401) {
-      const data = (await health.json()) as { kind?: string };
+      const data = (await health.json()) as { kind?: string; version?: string };
       if (data.kind !== 'sam-maintenance') throw new Error('Unexpected bootstrap health payload');
+      // The running bundle reports its own content hash: the one this installer uploaded.
+      if (data.version !== maintenanceServiceVersion)
+        throw new Error('Bootstrap service reports a different version than it was given');
       ready = true;
       break;
     }
@@ -59,7 +63,7 @@ try {
   if (!landing.ok || !(await landing.text()).includes('Ownership handoff verified.'))
     throw new Error('Authenticated bootstrap landing failed');
   console.log(
-    'Staging bootstrap upload, health, unauthenticated rejection and owner handoff verified. OAuth consent is a separate browser check.'
+    'Staging bootstrap upload, health version, unauthenticated rejection and owner handoff verified. OAuth consent is a separate browser check.'
   );
 } finally {
   await cloudflare(token, `/accounts/${accountId}/workers/scripts/${name}?force=true`, {

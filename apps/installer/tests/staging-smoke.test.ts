@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { maintenanceServiceVersion } from '../src/maintenance-service.generated';
+
 const mocks = vi.hoisted(() => ({
   provision: vi.fn(async () => 'https://smoke.example.workers.dev'),
   cloudflare: vi.fn(async () => ({})),
@@ -13,7 +15,7 @@ afterEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
 });
-function setup(statuses: number[]) {
+function setup(statuses: number[], healthVersion: string = maintenanceServiceVersion) {
   vi.stubEnv('INSTALLER_ENVIRONMENT', 'staging');
   vi.stubEnv('CLOUDFLARE_API_TOKEN', 'synthetic-deploy-token');
   vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'a'.repeat(32));
@@ -27,7 +29,8 @@ function setup(statuses: number[]) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string, init?: RequestInit) => {
-      if (input.endsWith('/health')) return Response.json({ ok: true, kind: 'sam-maintenance' });
+      if (input.endsWith('/health'))
+        return Response.json({ ok: true, kind: 'sam-maintenance', version: healthVersion });
       if (input.endsWith('/claim'))
         return new Response(null, {
           status: 200,
@@ -55,6 +58,11 @@ describe('bounded staging bootstrap verification', () => {
     const count = setup([200, 401]);
     await expect(import('../scripts/staging-smoke')).rejects.toThrow('anonymous=200');
     expect(count()).toBe(1);
+    expect(mocks.cloudflare).toHaveBeenCalledOnce();
+  });
+  it('fails when the deployed service reports a version other than the bundle it was given', async () => {
+    setup([401], 'f'.repeat(64));
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow('different version');
     expect(mocks.cloudflare).toHaveBeenCalledOnce();
   });
   it('bounds propagation retries and cleans up on exhaustion', async () => {

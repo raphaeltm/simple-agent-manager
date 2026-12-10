@@ -1,6 +1,7 @@
 // Installation job actions. Every entrypoint is reached only after
 // MaintenanceCoordinator's owner/session and origin checks.
 import { escape, hash, page, random, seeHome } from './html';
+import { maintenanceSelfUpdate } from './self-update';
 import { verifySource } from './source-policy';
 import type {
   BuilderJobConfig,
@@ -93,6 +94,9 @@ export async function maintenanceReconcile(
     await service.state.storage.put('installation', manifest);
   }
   await recordSuccess(service, manifest, job);
+  // A matched completed job is one the owner approved and the builder ran to success.
+  if (job.status === 'completed' && maintenanceMatches(manifest, job))
+    await maintenanceSelfUpdate(service, manifest, job);
   return job;
 }
 /** Records a completed approved job as the installation's last successful source. */
