@@ -337,7 +337,8 @@ export class InstallationBuilder {
   }
   async observe(job: BuilderJob): Promise<void> {
     const port = this.ctx.container.getTcpPort(8080);
-    const response = await port.fetch('http://builder/status', {
+    const statusUrl = 'http://builder/status'; // NOSONAR S5332: private workerd getTcpPort transport to this DO's container, never public HTTP.
+    const response = await port.fetch(statusUrl, {
       headers: { Authorization: 'Bearer ' + job.nonce },
       signal: AbortSignal.timeout(5000),
     });
