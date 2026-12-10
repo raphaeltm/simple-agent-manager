@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/config"
 )
 
 type countingReader struct {
@@ -147,9 +150,11 @@ func (s *Server) uploadPreparedSnapshotFile(ctx context.Context, uploadPath, fil
 		req.Header.Set("x-amz-checksum-sha256", checksumHeader)
 	}
 	req.ContentLength = size
-	res, err := s.controlPlaneHTTPClient(s.sessionSnapshotOperationTimeout()).Do(req)
+	res, err := s.snapshotArtifactUploadClient().Do(req)
 	if err != nil {
-		return 0, "", err
+		// A transport error embeds the request URL, and a direct upload URL is presigned:
+		// its query string is the signature. Keep only scheme, host and path.
+		return 0, "", errors.New(sanitizeSnapshotDiagnostic(err.Error()))
 	}
 	defer res.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 64*1024))
@@ -161,6 +166,22 @@ func (s *Server) uploadPreparedSnapshotFile(ctx context.Context, uploadPath, fil
 		return 0, "", fmt.Errorf("snapshot artifact changed during upload")
 	}
 	return reader.n, checksum, nil
+}
+
+// snapshotArtifactUploadClient is the artifact PUT client: the snapshot operation deadline as
+// its overall timeout, and SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT for the wait after
+// the body is sent (see config.NewSnapshotArtifactUploadClient). An injected test client with
+// the same overall timeout is reused, as controlPlaneHTTPClient does.
+func (s *Server) snapshotArtifactUploadClient() *http.Client {
+	timeout := s.sessionSnapshotOperationTimeout()
+	if s.httpClient != nil && s.httpClient.Timeout == timeout {
+		return s.httpClient
+	}
+	var headerTimeout time.Duration
+	if s.config != nil {
+		headerTimeout = s.config.SessionSnapshotUploadResponseHeaderTimeout
+	}
+	return config.NewSnapshotArtifactUploadClient(timeout, headerTimeout)
 }
 
 func validateSnapshotRelayAuthorizationPath(raw string) (string, error) {

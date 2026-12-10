@@ -268,7 +268,7 @@ func buildContainerSnapshotArchiveList(inventory []byte, logicalName string, ent
 			}
 			selectedBytes += entry.size
 		default:
-			skipped = append(skipped, snapshotSkippedEntry{Path: snapshotDisplayPath(logicalName, entry.rel), Reason: "unsupported home entry type", SizeBytes: entry.size})
+			skipped = append(skipped, omittedSnapshotEntry(snapshotDisplayPath(logicalName, entry.rel), snapshotOmittedKindForFindType(entry.kind)))
 			return nil
 		}
 		selected.WriteString(entry.rel)

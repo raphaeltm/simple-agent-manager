@@ -117,7 +117,7 @@ func createSessionStateTarWithContext(
 				return nil
 			}
 			if !entryInfo.Mode().IsRegular() && !entryInfo.IsDir() {
-				skipped = append(skipped, snapshotSkippedEntry{Path: displayPath, Reason: "unsupported home entry type"})
+				skipped = append(skipped, omittedSnapshotEntry(displayPath, snapshotOmittedKindForMode(entryInfo.Mode())))
 				return nil
 			}
 			if !entryInfo.IsDir() && written+entryInfo.Size() > totalBudget {
