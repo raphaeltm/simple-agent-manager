@@ -5,6 +5,7 @@ import type { GithubProfile, SocialProviders } from 'better-auth/social-provider
 import { drizzle } from 'drizzle-orm/d1';
 import * as v from 'valibot';
 
+import type { CreateAuthOptions } from './auth-options';
 import * as schema from './db/schema';
 import type { Env } from './env';
 import { betterAuthSecretOptions } from './lib/better-auth-secrets';
@@ -32,7 +33,6 @@ import {
 import { scheduleAccountLinkedAlert } from './services/security-alerts';
 import { withSessionLookupRecovery } from './services/session-lookup-recovery';
 import { isSignupApprovalRequired } from './services/signup-approval';
-import type { CreateAuthOptions } from './auth-options';
 
 export { refreshGitHubAccessToken };
 export type { CreateAuthOptions } from './auth-options';

@@ -10,9 +10,9 @@ import type { Env } from '../../src/env';
 import { getBetterAuthSecret } from '../../src/lib/secrets';
 import { handleAppError } from '../../src/middleware/app-error-handler';
 import { githubRoutes } from '../../src/routes/github';
-import { __resetPlatformConfigCacheForTest } from '../../src/services/platform-config';
-import { invalidateAdminSettings } from '../../src/services/admin-settings-resolution';
 import * as adminSettings from '../../src/services/admin-settings';
+import { invalidateAdminSettings } from '../../src/services/admin-settings-resolution';
+import { __resetPlatformConfigCacheForTest } from '../../src/services/platform-config';
 import { createSessionCookieForUser } from '../../src/services/session-factory';
 import { createAllSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
 

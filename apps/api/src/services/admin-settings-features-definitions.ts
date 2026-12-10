@@ -8,8 +8,8 @@ import {
 import { DEFAULT_COMMENT_NOTIFICATION_WINDOW_MS } from '@simple-agent-manager/shared';
 
 import {
-  DEFAULT_USER_ACCESS_TOKEN_LOCK_TIMEOUT_MS,
   DEFAULT_GITHUB_REFRESH_RATE_LIMIT_COOLDOWN_MS,
+  DEFAULT_USER_ACCESS_TOKEN_LOCK_TIMEOUT_MS,
 } from '../durable-objects/user-access-token-lock-config';
 import {
   type AdminSettingDefinition,
