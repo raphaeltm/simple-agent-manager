@@ -16,6 +16,8 @@ const LIMITS_KEY = 'agentRateLimits';
 export const DEFAULT_AGENT_AUDIT_MAX_ENTRIES = 200;
 // One stored value holds the log; this keeps it well under the 128 KiB Durable Object value limit.
 const AUDIT_ENTRIES_CEILING = 250;
+/** Largest serialized audit log kept, well under the 128 KiB Durable Object value limit. */
+const AUDIT_MAX_BYTES = 96 * 1024;
 export const DEFAULT_AGENT_AUDIT_RETENTION_DAYS = 30;
 const RATE_WINDOW_MS = 3600000;
 /** Most rate-limit counters kept; the oldest windows are dropped first. */
@@ -63,8 +65,17 @@ export function auditLimits(service: ServiceContext): { entries: number; retenti
 export async function recordAudit(service: ServiceContext, entry: AuditEntry): Promise<void> {
   const { entries, retentionMs } = auditLimits(service);
   const log = (await service.state.storage.get<AuditEntry[]>(AUDIT_KEY)) ?? [];
-  const kept = [entry, ...log].filter((item) => entry.at - item.at <= retentionMs);
-  await service.state.storage.put(AUDIT_KEY, kept.slice(0, entries));
+  const kept = [entry, ...log]
+    .filter((item) => entry.at - item.at <= retentionMs)
+    .slice(0, entries);
+  // Also bounded by size: verified IDs may each be 256 characters, so the entry count alone
+  // could pass Durable Object storage's 128 KiB value limit.
+  let size = new TextEncoder().encode(JSON.stringify(kept)).byteLength;
+  while (size > AUDIT_MAX_BYTES && kept.length > 1) {
+    const dropped = kept.pop();
+    size -= new TextEncoder().encode(JSON.stringify(dropped)).byteLength + 1;
+  }
+  await service.state.storage.put(AUDIT_KEY, kept);
 }
 
 /** The newest audit entries first. */

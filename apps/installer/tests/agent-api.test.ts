@@ -799,6 +799,26 @@ describe('review follow-ups', () => {
     expect(w.audit().map((entry) => entry.taskId)).toEqual(['T4', 'T3', 'T2']);
   });
 
+  it('keeps the audit log under the storage value limit even with the longest IDs', async () => {
+    const w = await installed();
+    w.env.AGENT_AUDIT_MAX_ENTRIES = '250';
+    const long = (c: string) => c.repeat(256);
+    await w.request('/agent-trust', {
+      trust: JSON.stringify({ issuer: w.idp.issuer, allowedSources: [{ projectId: long('p') }] }),
+    });
+    const token = await w.idp.sign({
+      project_id: long('p'),
+      user_id: long('u'),
+      task_id: long('t'),
+      workspace_id: long('w'),
+    });
+    for (let i = 0; i < 120; i++) await w.call('jobs/' + 'f'.repeat(32), { token });
+    const stored = JSON.stringify(w.audit());
+    expect(new TextEncoder().encode(stored).byteLength).toBeLessThanOrEqual(96 * 1024);
+    expect(w.audit().length).toBeGreaterThan(50);
+    expect(w.audit()[0]).toMatchObject({ action: 'job-status', taskId: long('t') });
+  });
+
   it('keeps every installation secret out of answers, logs, storage and the page, with liveness checks', async () => {
     const logged: unknown[] = [];
     vi.spyOn(console, 'warn').mockImplementation((...args) => void logged.push(args));
