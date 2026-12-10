@@ -97,6 +97,9 @@ describe('CI webhook storage optimization preserves subscriber wakes', () => {
           const doEnv = (instance as unknown as { env: { PROJECT_EVENT_WAKE_ENABLED?: string } })
             .env;
           const previous = doEnv.PROJECT_EVENT_WAKE_ENABLED;
+          // Establish a future baseline: a disabled admission can already leave
+          // an immediately due maintenance alarm on current workerd.
+          await state.storage.setAlarm(Date.now() + 60_000);
           doEnv.PROJECT_EVENT_WAKE_ENABLED = 'true';
           const alarm = vi.spyOn(state.storage, 'setAlarm');
           try {

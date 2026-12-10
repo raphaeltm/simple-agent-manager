@@ -191,6 +191,16 @@ The redacted preview is stored in D1. Compressed bytes remain in the deployment'
 
 The diagnosis agent gets only the bounded redacted preview through its read-only incident tool. Downloading the private archive is a separate human action. **Collect debug package** remains a separate, explicit, broader live-node action and is never run automatically or exposed to the diagnosis model.
 
+### Full run traces
+
+Every diagnosis run, from hourly triage or the **Diagnose** button, successful or failed, leaves a full trace: the system prompt, every model turn including its tool calls, each tool result exactly as the model saw it, per-turn token usage and timing, the agent settings in force, the model each turn was actually sent to (an admin OpenAI-compatible endpoint can route diagnosis away from `DEBUG_AGENT_MODEL`), and the final diagnosis or the failure code and message (`TURN_LIMIT`, `RUN_TOKEN_CEILING`, `DAILY_BUDGET_EXHAUSTED`, `CANCELLED`, `DEADLINE_EXCEEDED`, or the runner's transient/permanent classification). Traces exist so past runs can later be replayed against other models.
+
+- **Where:** a JSON document in the deployment's private R2 bucket under `debug-agent-traces/<yyyy>/<mm>/<id>.json`, indexed by the `debug_agent_traces` D1 table (`apps/api/src/services/debug-agent-traces.ts`).
+- **Redaction:** tool results are already redacted before the model sees them; the whole trace then goes through the same redactor again before it is stored, which also covers the model's own text and tool-call arguments. Because traces are kept for months, email addresses and IPv4 addresses anywhere in the trace are replaced with `[REDACTED]` as well.
+- **Never in the way:** saving a trace cannot fail a diagnosis. The index row is written before the object, so a write that is cut off leaves at most an index row with no document, which the retention job still removes. A write error logs `debug_agent_trace.write_failed` and the diagnosis carries on; a write that takes longer than `operations.debugAgentTraceWriteTimeoutMs` is abandoned.
+- **Retention:** the daily 03:00 UTC retention job deletes traces older than `operations.debugAgentTraceRetentionDays` (default 180), object and index row together. Both settings are under **Admin → Settings → Operations**.
+- **Access:** superadmin only, through `GET /api/admin/observability/debug-agent-traces` (filters `since`, `until`, `outcome`, `runId`, `diagnosisId`, `limit`; newest first, with `truncated` when more matched) and `GET /api/admin/observability/debug-agent-traces/:traceId`. There is no screen for them yet.
+
 ### Diagnosis limits
 
 | Variable                          | Default               | Description                                                                                      |

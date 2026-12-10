@@ -2,6 +2,7 @@
  * Helpers shared by the library MCP tool handlers (`library-tools.ts`, `library-replace-tool.ts`).
  */
 import type { Env } from '../../env';
+import type { LibraryMemoryHolder } from '../../services/library-memory';
 import { INVALID_PARAMS, jsonRpcError, type JsonRpcResponse, type McpTokenData } from './_helpers';
 
 export function getEncryptionKey(env: Env): string {
@@ -24,4 +25,23 @@ export function requireWorkspaceId(
     );
   }
   return null;
+}
+
+/** The workspace file a library MCP write reads, as `withWorkspaceFileDownload` takes it. */
+export function workspaceFileSource(
+  env: Env,
+  vm: { vmBaseUrl: string; nodeId: string },
+  tokenData: McpTokenData,
+  filePath: string,
+  holder: LibraryMemoryHolder
+) {
+  return {
+    env,
+    vmBaseUrl: vm.vmBaseUrl,
+    nodeId: vm.nodeId,
+    workspaceId: tokenData.workspaceId,
+    userId: tokenData.userId,
+    filePath: filePath.trim(),
+    holder,
+  };
 }

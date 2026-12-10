@@ -41,6 +41,8 @@ export type AdminSettingValue = boolean | number | string | readonly string[] | 
 export type AdminSettingType = 'boolean' | 'integer' | 'string' | 'string-list' | 'enum';
 
 export type AdminSettingName =
+  | 'operations.githubWebhookD1Attempts'
+  | 'operations.githubWebhookD1RetryWindowMs'
   | LibraryMultipartSettingName
   | 'security.accountLinkProofTtlSeconds'
   | LlmEndpointSettingName

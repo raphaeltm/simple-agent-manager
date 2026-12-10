@@ -189,6 +189,17 @@ export const WORKSPACE_STATE_POLL_MS = resolveIntervalMs(
   DEFAULT_WORKSPACE_STATE_POLL_MS
 );
 
+/**
+ * Backstop refresh of which agent session a workspace's linked chat maps to. The mapping
+ * changes only when a wake or recovery starts a fresh agent session; the workspace page also
+ * refetches it whenever its polled agent-session list gains or loses a session.
+ */
+const DEFAULT_WORKSPACE_CHAT_AGENT_SESSION_POLL_MS = 60_000;
+export const WORKSPACE_CHAT_AGENT_SESSION_POLL_MS = resolveIntervalMs(
+  import.meta.env.VITE_WORKSPACE_CHAT_AGENT_SESSION_POLL_MS,
+  DEFAULT_WORKSPACE_CHAT_AGENT_SESSION_POLL_MS
+);
+
 /** Workspace event-log refresh, read directly from the VM agent. */
 const DEFAULT_WORKSPACE_EVENTS_POLL_MS = 10_000;
 export const WORKSPACE_EVENTS_POLL_MS = resolveIntervalMs(

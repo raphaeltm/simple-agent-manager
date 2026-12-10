@@ -12,6 +12,7 @@ coverage/
 packages/cli/coverage.out
 # Vitest blob reports written by sharded CI test runs (`--reporter=blob`)
 .vitest-reports/
+.vitest/
 **/test-results/
 **/storybook-static/
 

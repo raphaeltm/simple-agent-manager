@@ -1,32 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
+// `resultCount` lives in the runner's plain support module, so no `cloudflare:workers` stub is needed.
+import { resultCount } from '../../../src/durable-objects/diagnosis-runner-support';
 import {
   classifyDiagnosisFailure,
   diagnosisRetryDelay,
   resolveDiagnosisCompletedStepDelayMs,
 } from '../../../src/services/diagnosis-runner-policy';
-
-// The DiagnosisRunner DO module imports `DurableObject` from the
-// Workers-runtime-only 'cloudflare:workers' specifier at module scope, so
-// loading it (even just to import the plain `resultCount` helper) under the
-// plain Node test runner requires stubbing that specifier — mirrors the
-// established pattern in tests/unit/durable-objects/codex-refresh-lock.test.ts
-// and tests/unit/durable-objects/credential-setup-session.test.ts.
-vi.mock('cloudflare:workers', () => ({
-  DurableObject: class {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    ctx: any;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    env: any;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    constructor(ctx: any, env: any) {
-      this.ctx = ctx;
-      this.env = env;
-    }
-  },
-}));
-
-const { resultCount } = await import('../../../src/durable-objects/diagnosis-runner');
 
 describe('DiagnosisRunner retry policy', () => {
   it.each([

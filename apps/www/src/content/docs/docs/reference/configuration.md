@@ -364,10 +364,24 @@ capture share a 50 MiB memory budget per Worker isolate (`acquireLibraryMemory()
 `Content-Length`, which is then enforced while streaming; a download or preview reserves
 the stored file size and refuses (`409`) a stored object larger than that reservation.
 Every reservation adds 256 KiB for fixed buffers, so at most about 200 transfers fit.
-Agent transfers, diagnostic capture and uploads without a declared length reserve the
-whole budget. So several small uploads or previews run together, while a maximum-size
-file runs alone. A transfer that does not fit
-receives `429` (or the MCP retry error) without queuing file buffers. The reservation
+Agent uploads and replacements reserve the workspace file's declared `Content-Length`
+once the VM agent's response headers arrive (`withWorkspaceFileDownload()` in
+`apps/api/src/services/workspace-file-transfer.ts`), agent downloads reserve the stored
+file size, and diagnostic capture reserves the package's declared length; each refuses a
+body longer than what it reserved. Only a transfer without a usable declared length
+(missing, invalid or content-encoded) reserves the whole budget. So several small uploads
+or previews run together, while a maximum-size file runs alone. A transfer that does not
+fit receives `429` (or the MCP retry error) without queuing file buffers. The message and
+the `library_memory.refused` warning log name the holders, their reserved bytes and ages.
+
+Each reservation also carries a hold budget: twice the sum of its holder's own phase
+timeouts (`libraryMemoryHoldBudget()`), never less than 10 minutes
+(`DEFAULT_LIBRARY_MEMORY_MAX_HOLD_MS`). At default timeouts every holder gets 10 minutes;
+a browser upload at the highest ingress setting gets 20. A legitimate 50 MiB transfer would
+have to run below about 85 KiB/s to outlive its budget. A reservation older than its budget is presumed
+stranded (its request was canceled or never settled, so its release can no longer run),
+stops counting against the budget, and is logged as `library_memory.reservation_expired`.
+Without this backstop a stranded reservation stayed until the isolate was recycled. The reservation
 follows the file through encryption/storage or its actual consumer. HTTP reads copy at
 most 64 KiB per response pull and keep their reservation until consumption,
 cancellation or the egress deadline. Decrypted plaintext and ciphertext are released

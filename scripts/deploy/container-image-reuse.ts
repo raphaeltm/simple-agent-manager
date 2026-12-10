@@ -246,7 +246,9 @@ async function main() {
     latestRolloutFailed: async (applicationName) => {
       // A fresh deadline per read: an earlier image's build can take minutes.
       const rollouts = createRolloutApi(accountId, token, AbortSignal.timeout(timeoutMs));
-      const application = (await rollouts.applications()).find((a) => a.name === applicationName);
+      const application = (await rollouts.applications([applicationName])).find(
+        (a) => a.name === applicationName
+      );
       if (!application) return false; // First install: nothing to roll out again.
       return latestRolloutFailedIn(await rollouts.rollouts(application.id));
     },

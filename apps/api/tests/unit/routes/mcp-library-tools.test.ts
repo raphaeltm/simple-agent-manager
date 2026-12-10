@@ -233,6 +233,11 @@ describe('MCP Library Tools', () => {
   // ─── download_library_file ──────────────────────────────────────────────
 
   describe('handleDownloadLibraryFile', () => {
+    beforeEach(() => {
+      // The stored size sizes the memory reservation before the R2 load.
+      mockGetFile.mockResolvedValue({ file: { sizeBytes: 100 }, tags: [] });
+    });
+
     it('requires workspace context', async () => {
       const result = await handleDownloadLibraryFile(
         1,

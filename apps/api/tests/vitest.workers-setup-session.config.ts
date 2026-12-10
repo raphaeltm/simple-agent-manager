@@ -22,7 +22,7 @@
  *
  * Run: cd apps/api && npx vitest run --config tests/vitest.workers-setup-session.config.ts
  */
-import { cloudflareTest } from '@cloudflare/vitest-pool-workers';
+import { cloudflareTest } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
@@ -31,7 +31,7 @@ export default defineConfig({
       main: './src/index.ts',
       miniflare: {
         compatibilityDate: '2024-04-03',
-        compatibilityFlags: ['nodejs_compat'],
+        compatibilityFlags: ['nodejs_compat', 'enable_nodejs_inspector_module'],
         d1Databases: ['DATABASE', 'OBSERVABILITY_DATABASE'],
         kvNamespaces: ['KV'],
         r2Buckets: ['R2', 'PROJECT_DATA_ARCHIVE_R2'],
@@ -103,6 +103,8 @@ export default defineConfig({
     }),
   ],
   test: {
+    // Cached module prewarming hit the Workers transport size limit on this suite.
+    fsModuleCache: false,
     globals: true,
     // NOTE: `.spec.ts`, not `.test.ts` — deliberate. `../vitest.config.ts`'s
     // `include: ['tests/**/*.test.ts']` only excludes `tests/workers/**`, so a

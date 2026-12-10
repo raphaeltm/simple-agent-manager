@@ -32,6 +32,31 @@ async function seedRun(runId: string, userId: string): Promise<void> {
     .run();
 }
 
+interface TraceRow {
+  id: string;
+  r2_key: string;
+  driver: string;
+  outcome: string;
+  failure_code: string | null;
+  diagnosis_id: string | null;
+  turns: number;
+}
+
+async function tracesFor(runId: string): Promise<TraceRow[]> {
+  const rows = await env.DATABASE.prepare(
+    'SELECT id,r2_key,driver,outcome,failure_code,diagnosis_id,turns FROM debug_agent_traces WHERE run_id=?'
+  )
+    .bind(runId)
+    .all<TraceRow>();
+  return rows.results;
+}
+
+async function traceDocument(row: TraceRow): Promise<Record<string, unknown>> {
+  const object = await env.R2.get(row.r2_key);
+  expect(object).not.toBeNull();
+  return JSON.parse(await object!.text()) as Record<string, unknown>;
+}
+
 async function duringModelAwait(
   runner: DurableObjectStub<DiagnosisRunner>,
   runId: string,
@@ -180,6 +205,18 @@ describe('DiagnosisRunner DO durability and fault injection', () => {
       .bind(runId)
       .first<{ count: number }>();
     expect(terminalEvents?.count).toBe(1);
+    // The run that won the cancelled transition leaves exactly one trace.
+    const traces = await tracesFor(runId);
+    expect(traces).toEqual([
+      expect.objectContaining({
+        driver: 'diagnosis-runner',
+        outcome: 'cancelled',
+        failure_code: 'CANCELLED',
+        diagnosis_id: null,
+      }),
+    ]);
+    const document = await traceDocument(traces[0]!);
+    expect(document).toMatchObject({ runId, outcome: 'cancelled', failure: { code: 'CANCELLED' } });
   });
 
   it('keeps cancellation terminal when it commits during the real model await', async () => {
@@ -258,6 +295,111 @@ describe('DiagnosisRunner DO durability and fault injection', () => {
         .bind('diagnosis-user-deadline-race')
         .first<{ count: number }>()
     ).toEqual({ count: 0 });
+    // The reconciler won the transition outside the runner and asked it for the trace; the late
+    // model completion lost and recorded nothing, so there is exactly one.
+    expect(await tracesFor(runId)).toEqual([
+      expect.objectContaining({ outcome: 'failed', failure_code: 'DEADLINE_EXCEEDED' }),
+    ]);
+  });
+
+  it('stores a complete trace for a successful run through model, tool and model steps', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 });
+    const runId = 'diagnosis-do-trace-success-001';
+    await seedRun(runId, 'diagnosis-user-trace-success');
+    const runner = stub(runId);
+    await runInDurableObject(runner, async (instance) => {
+      instance.env = {
+        ...instance.env,
+        CF_ACCOUNT_ID: 'test-account',
+        CF_API_TOKEN: 'test-token',
+        AI_GATEWAY_ID: 'test-gateway',
+      };
+    });
+    const secret = 'sk-ant-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const responses = [
+      {
+        choices: [
+          {
+            message: {
+              content: null,
+              tool_calls: [
+                {
+                  id: 'call-1',
+                  type: 'function',
+                  function: {
+                    name: 'get_vm_incident',
+                    arguments: JSON.stringify({ note: secret }),
+                  },
+                },
+              ],
+            },
+          },
+        ],
+        usage: { prompt_tokens: 40, completion_tokens: 5, total_tokens: 45 },
+      },
+      {
+        choices: [{ message: { content: `Summary\nNo incident evidence (${secret}).` } }],
+        usage: { prompt_tokens: 60, completion_tokens: 10, total_tokens: 70 },
+      },
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json(responses.shift()))
+    );
+    await runInDurableObject(runner, async (instance) => {
+      await instance.ctx.blockConcurrencyWhile(async () => {
+        await instance.start(runId);
+        await instance.ctx.storage.setAlarm(Date.now() + 60_000);
+      });
+    });
+    // model turn 1 → tool step → model turn 2 (final diagnosis)
+    for (let step = 0; step < 3; step++) expect(await runDurableObjectAlarm(runner)).toBe(true);
+
+    const run = await env.DATABASE.prepare(
+      'SELECT run_status,diagnosis_id FROM debug_diagnosis_runs WHERE id=?'
+    )
+      .bind(runId)
+      .first<{ run_status: string; diagnosis_id: string }>();
+    expect(run?.run_status).toBe('succeeded');
+    const traces = await tracesFor(runId);
+    expect(traces).toEqual([
+      expect.objectContaining({
+        driver: 'diagnosis-runner',
+        outcome: 'succeeded',
+        failure_code: null,
+        diagnosis_id: run?.diagnosis_id,
+        turns: 2,
+      }),
+    ]);
+    expect(traces[0]!.r2_key).toMatch(/^debug-agent-traces\/\d{4}\/\d{2}\/.+\.json$/);
+    const raw = await (await env.R2.get(traces[0]!.r2_key))!.text();
+    expect(raw).not.toContain(secret);
+    const document = JSON.parse(raw) as {
+      messages: Array<{ role: string; content: string | null; tool_call_id?: string }>;
+      turns: Array<{ turn: number; promptTokens: number | null }>;
+      toolCalls: Array<{ name: string; resultMessageIndex: number; arguments: string }>;
+      outcome: string;
+      featureKey: string;
+      diagnosis: string;
+    };
+    expect(document).toMatchObject({ outcome: 'succeeded', featureKey: 'deployment-debug-agent' });
+    expect(document.messages.map((message) => message.role)).toEqual([
+      'system',
+      'user',
+      'assistant',
+      'tool',
+      'assistant',
+    ]);
+    expect(document.turns.map((turn) => [turn.turn, turn.promptTokens])).toEqual([
+      [1, 40],
+      [2, 60],
+    ]);
+    expect(document.toolCalls).toEqual([
+      expect.objectContaining({ name: 'get_vm_incident', resultMessageIndex: 3 }),
+    ]);
+    expect(document.toolCalls[0]!.arguments).toContain('[REDACTED]');
+    expect(document.messages[3]!.content).toContain('unavailable');
+    expect(document.diagnosis).toContain('No incident evidence');
   });
 
   it('returns a cursor only when another event page exists and preserves all events', async () => {

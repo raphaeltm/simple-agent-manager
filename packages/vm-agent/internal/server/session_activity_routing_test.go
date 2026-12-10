@@ -64,6 +64,7 @@ func TestSessionHostActivityUsesOwningWorkspaceProject(t *testing.T) {
 		{workspaceID: "workspace-b", sessionID: "session-b"},
 	} {
 		runtime := s.workspaces[tc.workspaceID]
+		registerHostSessionFixture(t, s, tc.workspaceID, tc.sessionID)
 		host := s.getOrCreateSessionHost(
 			tc.workspaceID+":"+tc.sessionID,
 			tc.workspaceID,
