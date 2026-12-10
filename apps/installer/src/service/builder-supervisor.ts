@@ -19,7 +19,8 @@ const boot = 'set -eu; umask 077; export DEBIAN_FRONTEND=noninteractive; apt-get
 async function begin(){
  try {
   if(process.env.SAM_BUILD_FIT_ONLY==='1'){const {execFileSync}=require('node:child_process');execFileSync('git',['clone','https://github.com/raphaeltm/simple-agent-manager.git','/sam/source'],{stdio:'ignore'});execFileSync('git',['-C','/sam/source','checkout','--detach',process.env.SAM_SOURCE_COMMIT],{stdio:'ignore'});}
-  else await (${canonicalSourceBootstrap})();
+  // The internal repo read token is needed only for the clone: the engine never sees it.
+  else { try { await (${canonicalSourceBootstrap})(); } finally { delete process.env.SAM_SOURCE_TOKEN; } }
   const child = spawn('sh', ['-c', boot], {stdio:['ignore','pipe','pipe'],env:process.env});
   // Keep a short tail of the engine output for a failure report. The engine is
   // built for public CI logs; exact secret values are scrubbed again here.

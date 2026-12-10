@@ -20,7 +20,17 @@ import {
   type ReportedTrust,
   type SourceIdentity,
 } from './builder-validate';
+import { handleSync, reconcileSync } from './builder-sync';
+import {
+  type BuildSource,
+  internalRemote,
+  internalRepoAccess,
+  mintRepoToken,
+  revokeRepoToken,
+  selectBuildSource,
+} from './internal-repo';
 import { proofMatches, type SourceProof, verifySource } from './source-policy';
+import { type JobInput, validJob } from './builder-job-input';
 import type { BuildCheckpoint, BuilderJobConfig, BuildFailure, ServiceEnv } from './types';
 
 // standard-4 (4 vCPU / 12 GiB / 20 GB) costs ~1.8x standard-3 per second, but the
@@ -54,7 +64,14 @@ export interface BuilderJob {
   result?: { setupToken: string; appUrl: string };
   /** The deployed commit's own service bundle, captured on completion (builder-bundle.ts). */
   serviceBundle?: ServiceBundleRecord;
+  /** Where the container clones the source: the internal repo (internal-repo.ts) or GitHub. */
+  sourceOrigin?: 'internal' | 'github';
+  /** ID of the internal repo read token this job holds, until its source is prepared. */
+  sourceTokenId?: string;
 }
+// Default lifetime of a build's internal repo read token. The clone runs within the first
+// minutes (after OS tools); the token is revoked as soon as the source step reports done.
+const DEFAULT_SOURCE_READ_TOKEN_SECONDS = 1800;
 /** The container and storage surface the builder uses. */
 export interface BuilderContext {
   storage: {
@@ -77,21 +94,6 @@ export interface BuilderContext {
     getTcpPort(port: number): { fetch(url: string, init?: RequestInit): Promise<Response> };
   };
 }
-/** The start/resume request body; every field is validated before use. */
-interface JobInput {
-  jobId: string;
-  sourceCommit: string;
-  environment: string;
-  accountId: string;
-  zoneId: string;
-  zoneName: unknown;
-  baseDomain: string;
-  prefix: string;
-  previousSourceCommit?: string;
-  ownerEmail: string;
-  workersDev?: { action: string; subdomain: string };
-  adoption?: { stateBucket: string; takeover: boolean } | null;
-}
 interface ContainerStatus {
   state?: unknown;
   sourceIdentity?: ReportedSourceIdentity;
@@ -105,12 +107,6 @@ interface ContainerStatus {
 function builderJson(value: unknown, status = 200): Response {
   return Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
 }
-const domain = (x: unknown): x is string =>
-  typeof x === 'string' &&
-  x.length <= 253 &&
-  x.includes('.') &&
-  x.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
-
 export class InstallationBuilder {
   ctx: BuilderContext;
   env: ServiceEnv;
@@ -141,6 +137,9 @@ export class InstallationBuilder {
     )
       return builderJson({ error: 'FORBIDDEN' }, 403);
     const path = new URL(request.url).pathname;
+    // Source sync runs on its own Durable Object instance (repo-sync.ts names it), so it
+    // never shares a container slot or job record with a deployment.
+    if (path.startsWith('/sync/')) return handleSync(this.ctx, this.env, path, request);
     if (path === '/status' && request.method === 'GET') {
       await this.reconcile();
       return builderJson(this.publicJob(await this.ctx.storage.get<BuilderJob>('job')));
@@ -181,13 +180,18 @@ export class InstallationBuilder {
         return builderJson({ error: 'SOURCE_NOT_VALIDATED' }, 409);
       // Destroy first, including on uncertain startup/monitor results. Never attach
       // a second deployment process to a container whose status is unknown.
+      // The commit was verified at start. If the internal repo lost it since (a re-import),
+      // GitHub supplies the same pinned commit; the source cache verifies its identity.
+      const source = await selectBuildSource(this.env, previous.config.sourceCommit);
+      await this.releaseSourceToken(previous);
       await this.ctx.container.destroy('SAM explicit resume');
       await this.launch(
         previous.config,
         previous.id,
         previous.checkpoint,
         previous.sourceValidation,
-        previous.sourceIdentity
+        previous.sourceIdentity,
+        source.kind === 'not-in-internal-repo' ? { kind: 'github', reason: 'not in internal repo' } : source
       );
       return builderJson(this.publicJob(await this.ctx.storage.get<BuilderJob>('job')), 202);
     }
@@ -195,10 +199,14 @@ export class InstallationBuilder {
       return builderJson({ error: 'JOB_ACTIVE' }, 409);
     const config = validJob(input, this.env.CF_ACCOUNT_ID);
     if (!config) return builderJson({ error: 'INVALID_JOB' }, 400);
+    const source = await selectBuildSource(this.env, config.sourceCommit);
+    if (source.kind === 'not-in-internal-repo')
+      return builderJson({ error: 'SOURCE_NOT_SUPPORTED', reason: 'not-in-internal-repo' }, 409);
     const verified = await verifySource(
       config.sourceCommit,
       config.previousSourceCommit,
-      config.adoption ? ['adoption'] : []
+      config.adoption ? ['adoption'] : [],
+      source.kind === 'internal' ? source.access : undefined
     );
     if (!verified.ok)
       return builderJson(
@@ -206,7 +214,7 @@ export class InstallationBuilder {
         verified.reason === 'source-unavailable' ? 503 : 409
       );
     await this.ctx.container.destroy('SAM clean job boundary');
-    await this.launch(config, String(input?.jobId), undefined, verified.proof);
+    await this.launch(config, String(input?.jobId), undefined, verified.proof, undefined, source);
     return builderJson(this.publicJob(await this.ctx.storage.get<BuilderJob>('job')), 202);
   }
   publicJob(job: BuilderJob | undefined) {
@@ -220,6 +228,7 @@ export class InstallationBuilder {
           checkpoint: job.checkpoint,
           ...(job.failure ? { failure: job.failure } : {}),
           ...(job.serviceBundle ? { serviceBundle: job.serviceBundle } : {}),
+          ...(job.sourceOrigin ? { sourceOrigin: job.sourceOrigin } : {}),
         }
       : { status: 'idle' };
   }
@@ -241,7 +250,8 @@ export class InstallationBuilder {
     id: string,
     checkpoint: BuildCheckpoint | undefined,
     sourceValidation: SourceProof | undefined,
-    sourceIdentity?: SourceIdentity
+    sourceIdentity?: SourceIdentity,
+    source?: BuildSource
   ): Promise<void> {
     const seconds = Number(this.env.BUILDER_MAX_SECONDS || 3600),
       poll = Number(this.env.BUILDER_POLL_SECONDS || 15),
@@ -273,6 +283,22 @@ export class InstallationBuilder {
       nonce,
       pollSeconds: poll,
     };
+    // A short-lived, read-only, repo-scoped token. It reaches git only through an
+    // environment header (installer-source-cache.mjs), never a URL or a command line.
+    let sourceToken: string | undefined;
+    if (source?.kind === 'internal') {
+      const minted = await mintRepoToken(
+        source.access,
+        'read',
+        Number(this.env.SOURCE_READ_TOKEN_SECONDS) || DEFAULT_SOURCE_READ_TOKEN_SECONDS
+      );
+      if (minted) {
+        sourceToken = minted.token;
+        job.sourceTokenId = minted.id;
+        job.sourceOrigin = 'internal';
+      }
+    }
+    job.sourceOrigin ??= 'github';
     await this.persist(job);
     await this.ctx.storage.setAlarm(Math.min(job.deadline, Date.now() + poll * 1000));
     const env: Record<string, string> = {
@@ -289,6 +315,10 @@ export class InstallationBuilder {
       SAM_SERVICE_BUNDLE_DEADLINE: String(job.deadline - (poll * 2 + 30) * 1000),
     };
     if (sourceIdentity) env.SAM_SOURCE_IDENTITY = JSON.stringify(sourceIdentity);
+    if (source?.kind === 'internal' && sourceToken) {
+      env.SAM_SOURCE_REMOTE = internalRemote(source.access);
+      env.SAM_SOURCE_TOKEN = sourceToken;
+    }
     // Optional prebuilt-artifact publisher; the engine verifies every byte and builds without it.
     if (
       typeof this.env.ARTIFACT_BASE_URL === 'string' &&
@@ -313,10 +343,19 @@ export class InstallationBuilder {
     job.stopping = true;
     await this.ctx.storage.put('job', job);
     await this.ctx.container.destroy('SAM builder ' + status);
+    await this.releaseSourceToken(job);
     delete job.stopping;
     await this.ctx.storage.put('job', job);
     await this.ctx.storage.deleteAlarm();
     await this.persist(job);
+  }
+  /** Revokes the job's internal repo read token, once its source no longer needs it. */
+  async releaseSourceToken(job: BuilderJob): Promise<void> {
+    const id = job.sourceTokenId;
+    const access = internalRepoAccess(this.env);
+    if (!id || !access) return;
+    await revokeRepoToken(access, id);
+    delete job.sourceTokenId;
   }
   async reconcile(): Promise<void> {
     const job = await this.ctx.storage.get<BuilderJob>('job');
@@ -376,6 +415,8 @@ export class InstallationBuilder {
     }
     const checkpoint = builderSafeCheckpoint(value.checkpoint);
     if (checkpoint) job.checkpoint = checkpoint;
+    // A checkpoint means the engine is running on prepared source: the clone is done.
+    if (checkpoint || value.sourceIdentity) await this.releaseSourceToken(job);
     const result = builderSafeResult(value.result, job.config.baseDomain);
     if (result) job.result = result;
     if (value.runtimeTrust && this.env.BUILDER_ARTIFACTS) {
@@ -408,6 +449,7 @@ export class InstallationBuilder {
     return this.serialized(async () => {
       try {
         await this.reconcile();
+        await reconcileSync(this.ctx, this.env);
       } catch {
         const job = await this.ctx.storage.get<BuilderJob>('job');
         if (job && (ACTIVE.includes(job.status) || job.stopping))
@@ -415,75 +457,4 @@ export class InstallationBuilder {
       }
     });
   }
-}
-
-/** Validates a /start body into the exact job config the engine receives, or null. */
-function validJob(input: JobInput | null, accountId: string | undefined): BuilderJobConfig | null {
-  if (
-    !input ||
-    typeof input !== 'object' ||
-    !/^[a-f0-9]{32}$/.test(input.jobId) ||
-    !/^[a-f0-9]{40}$/.test(input.sourceCommit) ||
-    !(input.adoption === undefined
-      ? ['production', 'staging'].includes(input.environment)
-      : typeof input.environment === 'string' &&
-        /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(input.environment)) ||
-    !/^[a-f0-9]{32}$/.test(input.accountId) ||
-    !/^[a-f0-9]{32}$/.test(input.zoneId) ||
-    input.accountId !== accountId
-  )
-    return null;
-  if (
-    !domain(input.zoneName) ||
-    !domain(input.baseDomain) ||
-    (input.baseDomain !== input.zoneName && !input.baseDomain.endsWith('.' + input.zoneName)) ||
-    !(input.adoption === undefined
-      ? /^s[a-f0-9]{6}$/.test(input.prefix)
-      : typeof input.prefix === 'string' &&
-        /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(input.prefix)) ||
-    (input.previousSourceCommit !== undefined &&
-      !/^[a-f0-9]{40}$/.test(input.previousSourceCommit)) ||
-    typeof input.ownerEmail !== 'string' ||
-    input.ownerEmail.length > 254 ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.ownerEmail)
-  )
-    return null;
-  const workersDev = input.workersDev;
-  if (
-    !workersDev ||
-    !['create', 'preserve'].includes(workersDev.action) ||
-    typeof workersDev.subdomain !== 'string' ||
-    !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(workersDev.subdomain)
-  )
-    return null;
-  // A takeover of an existing deployment keeps that deployment's own names (installer-engine-adoption.ts).
-  const adoption = input.adoption;
-  if (
-    adoption !== undefined &&
-    (!adoption ||
-      typeof adoption !== 'object' ||
-      Object.keys(adoption).some((key) => key !== 'stateBucket' && key !== 'takeover') ||
-      typeof adoption.stateBucket !== 'string' ||
-      !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(adoption.stateBucket) ||
-      typeof adoption.takeover !== 'boolean')
-  )
-    return null;
-  return {
-    workersDev: {
-      action: workersDev.action === 'create' ? 'create' : 'preserve',
-      subdomain: workersDev.subdomain,
-    },
-    ownerEmail: input.ownerEmail,
-    sourceCommit: input.sourceCommit,
-    accountId: input.accountId,
-    zoneId: input.zoneId,
-    zoneName: input.zoneName,
-    baseDomain: input.baseDomain,
-    environment: input.environment,
-    prefix: input.prefix,
-    ...(input.previousSourceCommit ? { previousSourceCommit: input.previousSourceCommit } : {}),
-    ...(adoption
-      ? { adoption: { stateBucket: adoption.stateBucket, takeover: adoption.takeover } }
-      : {}),
-  };
 }

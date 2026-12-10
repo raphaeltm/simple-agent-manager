@@ -1,6 +1,12 @@
 // Upstream source compatibility checks shared by the coordinator (update preview)
 // and the builder (job start/resume). No browser-supplied origins, executable
 // paths or credentials enter these public-source reads.
+//
+// When a build takes its source from the installation's internal repo (internal-repo.ts),
+// the protocol file and entrypoints are read at that commit in the internal repo. The
+// forward-only comparison still asks GitHub: the internal repo mirrors GitHub `main`, and
+// piece 4 of the staging-deploys design replaces this check for staging installations.
+import { internalRepoFile, type RepoAccess } from './internal-repo';
 const repository = 'https://api.github.com/repos/raphaeltm/simple-agent-manager';
 const raw = 'https://raw.githubusercontent.com/raphaeltm/simple-agent-manager/';
 const headers = { 'User-Agent': 'SAM-owner-maintenance', Accept: 'application/vnd.github+json' };
@@ -17,7 +23,10 @@ export interface SourceProof {
 }
 export type SourceVerification =
   | { ok: true; proof: SourceProof }
-  | { ok: false; reason: 'unsupported-source' | 'not-forward' | 'source-unavailable' };
+  | {
+      ok: false;
+      reason: 'unsupported-source' | 'not-forward' | 'source-unavailable' | 'not-in-internal-repo';
+    };
 
 interface Comparison {
   status: unknown;
@@ -69,7 +78,8 @@ function messageOf(error: unknown): unknown {
 export async function verifySource(
   sourceCommit: string,
   previousSourceCommit: string | undefined,
-  required: string[] = []
+  required: string[] = [],
+  internal?: RepoAccess
 ): Promise<SourceVerification> {
   if (
     !/^[a-f0-9]{40}$/.test(sourceCommit) ||
@@ -94,9 +104,10 @@ export async function verifySource(
       )
         return { ok: false, reason: 'not-forward' };
     }
-    const protocol = await json<Protocol>(
-      raw + sourceCommit + '/scripts/deploy/installer-protocol.json'
-    );
+    const protocolPath = 'scripts/deploy/installer-protocol.json';
+    const protocol: Protocol = internal
+      ? JSON.parse(await internalRepoFile(internal, sourceCommit, protocolPath, 65536))
+      : await json<Protocol>(raw + sourceCommit + '/' + protocolPath);
     const entrypoints = protocol.entrypoints;
     if (
       protocol.schemaVersion !== 1 ||
@@ -110,6 +121,10 @@ export async function verifySource(
     )
       return { ok: false, reason: 'unsupported-source' };
     for (const path of Object.values(paths)) {
+      if (internal) {
+        await internalRepoFile(internal, sourceCommit, path, 0);
+        continue;
+      }
       const response = await fetch(raw + sourceCommit + '/' + path, {
         method: 'HEAD',
         headers,

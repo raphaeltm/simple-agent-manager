@@ -114,6 +114,9 @@ async function world(options: { upload?: () => Response | Promise<Response> } = 
     vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       if (!url.startsWith('https://api.cloudflare.com/')) return supportedSourceFetch(input, init);
+      // This deployment token holds no Artifacts permission: builds use GitHub (internal-repo.ts).
+      if (url.includes('/artifacts/'))
+        return Response.json({ success: false, errors: [{ code: 10000 }] }, { status: 403 });
       uploads.push({ url, init: init ?? {} });
       return options.upload?.() ?? Response.json({ success: true, result: { id: scriptName } });
     })

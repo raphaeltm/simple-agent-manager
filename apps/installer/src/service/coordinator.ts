@@ -15,10 +15,12 @@ import {
   positive,
   random,
   recoveryForm,
+  seeHome,
   sessionTtl,
 } from './html';
 import { maintenanceJobAction } from './jobs';
 import { maintenanceDeploymentPanel } from './panel';
+import { ensureInternalRepoAlarm, internalRepoAlarm, ownerSync } from './repo-sync';
 import type { OwnerRecord, ServiceEnv, ServiceState } from './types';
 import { SERVICE_BUNDLE_VERSION } from './version';
 
@@ -35,6 +37,7 @@ const ROUTES = [
   '/setup',
   '/update-preview',
   '/update',
+  '/sync',
 ];
 const JOB_ROUTES = ['/deploy', '/resume', '/cancel', '/setup', '/update-preview', '/update'];
 const FORM_LIMIT = 4096;
@@ -60,10 +63,22 @@ export class MaintenanceCoordinator {
       );
     }
   }
+  /** Daily internal repo sync and import follow-up (repo-sync.ts). */
+  async alarm(): Promise<void> {
+    const run = this.queue.then(() => internalRepoAlarm(this));
+    this.queue = run.catch(() => undefined);
+    try {
+      await run;
+    } catch {
+      // Never leave the schedule unarmed after a failed check.
+      await this.state.storage.setAlarm?.(Date.now() + 3600000);
+    }
+  }
   async handle(request: Request): Promise<Response> {
     const url = new URL(request.url),
       path = url.pathname,
       now = Date.now();
+    await ensureInternalRepoAlarm(this).catch(() => undefined);
     if (path === '/health' && request.method === 'GET') return this.health();
     const refused = refuseRequest(request, url, this.env.INSTALLER_ORIGIN);
     if (refused) return refused;
@@ -109,6 +124,11 @@ export class MaintenanceCoordinator {
     }
     if (path === '/rotate') return this.rotate(owner, now);
     if (path === '/confirm-rotate') return this.confirmRotate(body, owner, now);
+    if (path === '/sync') {
+      if (!this.env.INSTALLATION_CONFIG) return page('<h1>Deployment is not configured</h1>', 409);
+      await ownerSync(this);
+      return seeHome();
+    }
     if (this.env.INSTALLATION_CONFIG)
       return page((await maintenanceDeploymentPanel(this)) + accessRecovery());
     return page(ownerPage('', bootstrapNext(this.env.INSTALLER_ORIGIN)));
