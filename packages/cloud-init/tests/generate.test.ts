@@ -2550,8 +2550,6 @@ describe('VM session snapshot environment', () => {
     expect(overridden).toContain('Environment=SESSION_SNAPSHOT_OPERATION_TIMEOUT=12m30s');
     expect(overridden).toContain('Environment=SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL=3s');
     expect(overridden).toContain('Environment=SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT=750ms');
-    expect(overridden).toContain(
-      'Environment=SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT=90s'
-    );
+    expect(overridden).toContain('Environment=SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT=90s');
   });
 });
