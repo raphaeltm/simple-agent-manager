@@ -1,5 +1,5 @@
 // Static, dependency-free script embedded only in owner-account maintenance
-// pages (maintenance.ts's `page()`), never in the hosted installer's
+// pages (service/html.ts's `page()`), never in the hosted installer's
 // self-only-CSP pages (session.ts's `installerShell`, e.g. /handoff). It:
 //  - copies the credential referenced by a button's `data-copy="<id>"` to the
 //    clipboard, matching the hosted handoff page's Copy button behavior;

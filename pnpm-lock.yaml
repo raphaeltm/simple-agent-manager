@@ -412,6 +412,9 @@ importers:
       astro:
         specifier: 7.4.12
         version: 7.4.12(@types/node@26.5.0)(aws4fetch@1.0.20)(esbuild@0.28.2)(idb-keyval@6.3.0)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.1)(yaml@2.9.1)
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       tsx:
         specifier: 'catalog:'
         version: 4.23.1
@@ -1325,6 +1328,7 @@ importers:
         version: 5.9.3
 
 packages:
+
   '@a2a-js/sdk@0.3.14':
     resolution: {integrity: sha512-F6Ew1AtPzCLhTn8h9yiqTe7DiDf6XVrSnq9V1YqSl9eWqPm6anMveTiKdCSb/76cW0YiJc24rNaUrVezFFHbqQ==}
     engines: {node: '>=18'}
@@ -10130,6 +10134,7 @@ packages:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
 snapshots:
+
   '@a2a-js/sdk@0.3.14(@grpc/grpc-js@1.14.6)(express@5.3.0)':
     dependencies:
       uuid: 11.1.1

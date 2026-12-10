@@ -2,15 +2,11 @@ import { createHash } from 'node:crypto';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { maintenanceSource } from '../src/maintenance';
 import { digest } from '../src/security';
+import { MaintenanceCoordinator } from '../src/service/coordinator';
 
-// Execute the precise dependency-free module uploaded to the owner's account.
-const Coordinator = new Function(
-  maintenanceSource
-    .replace('export class MaintenanceCoordinator', 'class MaintenanceCoordinator')
-    .replace('export default', 'const worker =') + '\nreturn MaintenanceCoordinator;'
-)() as new (
+// The coordinator bundled into the module uploaded to the owner's account.
+const Coordinator = MaintenanceCoordinator as unknown as new (
   state: unknown,
   env: Record<string, string>
 ) => { fetch(request: Request): Promise<Response> };

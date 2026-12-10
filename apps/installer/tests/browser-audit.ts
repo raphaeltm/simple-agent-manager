@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { type Browser, chromium, expect, type Page } from '@playwright/test';
 
-import { maintenanceSource } from '../src/maintenance';
+import { maintenanceServiceSource } from '../src/maintenance-service.generated';
 import { digest } from '../src/security';
 import { InstallerSession } from '../src/session';
 import type { Env, Session } from '../src/types';
@@ -467,7 +467,7 @@ async function auditMaintenance(browser: Browser) {
   const key = 'synthetic-owner-key';
   // Execute the exact repository-owned ESM module, retaining its exports unchanged.
   const { MaintenanceCoordinator: Coordinator } = await import(
-    'data:text/javascript;base64,' + Buffer.from(maintenanceSource).toString('base64')
+    'data:text/javascript;base64,' + Buffer.from(maintenanceServiceSource).toString('base64')
   );
   const values = new Map();
   const storage = {

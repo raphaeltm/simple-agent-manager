@@ -1,8 +1,7 @@
-import { builderSource } from './builder';
 import { cloudflare as cloudflareRequest, CloudflareError } from './cloudflare';
 import type { InstallationCredentials } from './credentials';
 import type { InstallationConfig, WorkersDevPlan } from './installation-plan';
-import { maintenanceSource } from './maintenance';
+import { maintenanceServiceSource } from './maintenance-service.generated';
 import { digest } from './security';
 
 export interface ProvisionInstallation {
@@ -227,7 +226,7 @@ async function uploadMaintenance(
   );
   body.set(
     'worker.js',
-    new Blob([maintenanceSource + '\n' + builderSource], {
+    new Blob([maintenanceServiceSource], {
       type: 'application/javascript+module',
     }),
     'worker.js'

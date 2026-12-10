@@ -1,0 +1,341 @@
+// Installation job actions. Every entrypoint is reached only after
+// MaintenanceCoordinator's owner/session and origin checks.
+import { escape, hash, page, random, seeHome } from './html';
+import { verifySource } from './source-policy';
+import type {
+  BuilderJobConfig,
+  BuilderJobView,
+  InstallationManifest,
+  ServiceAdoption,
+  ServiceContext,
+  ServiceInstallationConfig,
+} from './types';
+
+export async function maintenanceBuilder<T = BuilderJobView>(
+  service: ServiceContext,
+  path: string,
+  body?: unknown
+): Promise<T> {
+  const stub = service.env.BUILDER.get(service.env.BUILDER.idFromName('installation'));
+  const response = await stub.fetch(
+    new Request('https://builder' + path, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        Authorization: 'Bearer ' + String(service.env.BUILDER_CONTROL_SECRET),
+        'Content-Type': 'application/json',
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+  );
+  const value = await response.json<T>();
+  if (!response.ok) throw new Error('Builder request failed');
+  return value;
+}
+export async function maintenanceManifest(
+  service: ServiceContext
+): Promise<InstallationManifest | null> {
+  let manifest = await service.state.storage.get<InstallationManifest>('installation');
+  if (manifest) return manifest;
+  const config: ServiceInstallationConfig | null = JSON.parse(
+    service.env.INSTALLATION_CONFIG || 'null'
+  );
+  if (!config) return null;
+  if (config.accountId !== service.env.CF_ACCOUNT_ID || !/^[a-f0-9]{40}$/.test(config.sourceCommit))
+    throw new Error('Invalid installation manifest');
+  if (config.adoption !== undefined && !maintenanceValidAdoption(config.adoption))
+    throw new Error('Invalid installation manifest');
+  manifest = { config, sourceMode: 'upstream', createdAt: Date.now() };
+  await service.state.storage.put('installation', manifest);
+  return manifest;
+}
+
+// An adopted installation took over a deployment it did not create and keeps that deployment's
+// names. Its first job is the takeover; later ones are ordinary updates (installer-engine-adoption.ts).
+export function maintenanceValidAdoption(value: ServiceAdoption | null | undefined): boolean {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    typeof value.prefix === 'string' &&
+    /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(value.prefix) &&
+    typeof value.environment === 'string' &&
+    /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(value.environment) &&
+    typeof value.stateBucket === 'string' &&
+    /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(value.stateBucket)
+  );
+}
+function maintenanceRequiredCapabilities(manifest: InstallationManifest): string[] {
+  return manifest.config.adoption ? ['adoption'] : [];
+}
+export function maintenanceMatches(manifest: InstallationManifest, job: BuilderJobView): boolean {
+  return (
+    !!manifest.requestedJob &&
+    job.jobId === manifest.requestedJob.id &&
+    job.sourceCommit === manifest.requestedJob.config.sourceCommit
+  );
+}
+export async function maintenanceReconcile(
+  service: ServiceContext,
+  manifest: InstallationManifest
+): Promise<BuilderJobView> {
+  let job = await maintenanceBuilder(service, '/status');
+  const request = manifest.requestedJob;
+  if (request?.cancelledBeforeStart && !request.accepted)
+    return { jobId: request.id, sourceCommit: request.config.sourceCommit, status: 'cancelled' };
+  if (request && !request.accepted) {
+    if (!maintenanceMatches(manifest, job)) {
+      if (['starting', 'running'].includes(job.status))
+        throw new Error('Unrelated active builder job');
+      await maintenanceBuilder(service, '/start', request.config);
+      job = await maintenanceBuilder(service, '/status');
+    }
+    if (!maintenanceMatches(manifest, job)) throw new Error('Builder did not accept approved job');
+    request.accepted = true;
+    await service.state.storage.put('installation', manifest);
+  }
+  await recordSuccess(service, manifest, job);
+  return job;
+}
+/** Records a completed approved job as the installation's last successful source. */
+export async function recordSuccess(
+  service: ServiceContext,
+  manifest: InstallationManifest,
+  job: BuilderJobView
+): Promise<void> {
+  if (
+    job.status === 'completed' &&
+    maintenanceMatches(manifest, job) &&
+    manifest.lastSuccessfulCommit !== job.sourceCommit
+  ) {
+    manifest.lastSuccessfulCommit = job.sourceCommit;
+    manifest.updatedAt = Date.now();
+    await service.state.storage.put('installation', manifest);
+  }
+}
+
+export async function maintenanceJobAction(
+  service: ServiceContext,
+  path: string,
+  body: URLSearchParams
+): Promise<Response> {
+  const manifest = await maintenanceManifest(service);
+  if (!manifest) return page('<h1>Deployment is not configured</h1>', 409);
+  // Cancellation must never reconcile a queued request by starting paid compute.
+  if (path === '/cancel') return cancel(service, manifest);
+  if (
+    path === '/resume' &&
+    manifest.requestedJob?.cancelledBeforeStart &&
+    !manifest.requestedJob.accepted
+  ) {
+    delete manifest.requestedJob.cancelledBeforeStart;
+    await service.state.storage.put('installation', manifest);
+    await maintenanceReconcile(service, manifest);
+    return seeHome();
+  }
+  const job = await maintenanceReconcile(service, manifest);
+  if (path === '/setup') return setup(service, manifest, job);
+  if (path === '/resume') {
+    if (!maintenanceMatches(manifest, job))
+      return page('<h1>Job does not match this installation approval</h1>', 409);
+    await maintenanceBuilder(service, '/resume', { jobId: job.jobId });
+    return seeHome();
+  }
+  if (path === '/update-preview') return updatePreview(service, manifest, job);
+  if (path === '/deploy' || path === '/update') return startJob(service, manifest, job, path, body);
+  return page('<h1>Not found</h1>', 404);
+}
+
+async function cancel(service: ServiceContext, manifest: InstallationManifest): Promise<Response> {
+  const observed = await maintenanceBuilder(service, '/status'),
+    request = manifest.requestedJob;
+  if (request && !request.accepted && !maintenanceMatches(manifest, observed)) {
+    request.cancelledBeforeStart = true;
+    await service.state.storage.put('installation', manifest);
+    return seeHome();
+  }
+  if (!maintenanceMatches(manifest, observed) || !request)
+    return page('<h1>Job does not match this installation approval</h1>', 409);
+  if (!['starting', 'running'].includes(observed.status))
+    return page('<h1>No active deployment to cancel</h1>', 409);
+  if (!request.accepted) {
+    request.accepted = true;
+    await service.state.storage.put('installation', manifest);
+  }
+  await maintenanceBuilder(service, '/cancel', {});
+  return seeHome();
+}
+
+async function setup(
+  service: ServiceContext,
+  manifest: InstallationManifest,
+  job: BuilderJobView
+): Promise<Response> {
+  if (manifest.config.adoption)
+    return page(
+      '<h1>Nothing to set up</h1><p>This installation already had its administrators when this service took it over. Sign in to SAM as usual.</p><p><a href="/">Return to maintenance</a></p>',
+      409
+    );
+  if (job.status !== 'completed' || !maintenanceMatches(manifest, job))
+    return page('<h1>Finish the approved deployment first</h1>', 409);
+  const result = await maintenanceBuilder<{ setupToken?: unknown; appUrl?: unknown }>(
+    service,
+    '/result'
+  );
+  if (
+    typeof result.setupToken !== 'string' ||
+    result.appUrl !== 'https://app.' + manifest.config.baseDomain
+  )
+    return page('<h1>Setup handoff unavailable</h1>', 409);
+  // The link carries the token in its fragment, which never reaches a server; the setup page
+  // fills it in and strips it from the address bar. The token stays visible to copy by hand.
+  return page(
+    '<span class="badge">Last step</span><h1>Finish setting up SAM</h1><div class="handoff"><p class="handoff-instruction">Open your instance and enter this setup token.</p><div class="recovery-row"><span id="setup-token-value"><code>' +
+      escape(result.setupToken) +
+      '</code></span><button type="button" class="secondary" data-copy="setup-token-value" aria-live="polite">Copy</button></div><a class="primary-link" href="' +
+      escape(result.appUrl) +
+      '/setup#token=' +
+      encodeURIComponent(result.setupToken) +
+      '" rel="noreferrer">Open SAM setup →</a><p class="handoff-note">The button fills the token in for you. Then sign in as <strong>' +
+      escape(manifest.config.ownerEmail) +
+      '</strong>; only that email can become the administrator.</p></div><p class="handoff-back"><a href="/">Return to maintenance</a></p>'
+  );
+}
+
+const githubHeaders = {
+  'User-Agent': 'SAM-owner-maintenance',
+  Accept: 'application/vnd.github+json',
+};
+async function updatePreview(
+  service: ServiceContext,
+  manifest: InstallationManifest,
+  job: BuilderJobView
+): Promise<Response> {
+  if (
+    job.status !== 'completed' ||
+    !maintenanceMatches(manifest, job) ||
+    manifest.sourceMode !== 'upstream' ||
+    manifest.customSource
+  )
+    return page(
+      '<h1>Update unavailable</h1><p>Finish the existing deployment or preserve custom source changes before updating.</p>',
+      409
+    );
+  const releaseResponse = await fetch(
+    'https://api.github.com/repos/raphaeltm/simple-agent-manager/releases/latest',
+    { headers: githubHeaders, signal: AbortSignal.timeout(10000) }
+  );
+  if (!releaseResponse.ok)
+    return page(
+      '<h1>Could not check releases</h1><p>Your current installation has not changed. Retry later.</p>',
+      502
+    );
+  const release = await releaseResponse.json<{ tag_name: string }>();
+  if (typeof release.tag_name !== 'string' || release.tag_name.length > 128)
+    throw new Error('Invalid upstream release');
+  const response = await fetch(
+    'https://api.github.com/repos/raphaeltm/simple-agent-manager/commits/' +
+      encodeURIComponent(release.tag_name),
+    { headers: githubHeaders, signal: AbortSignal.timeout(10000) }
+  );
+  if (!response.ok) throw new Error('Release source unavailable');
+  const commit = await response.json<{ sha: string }>();
+  if (!/^[a-f0-9]{40}$/.test(commit.sha)) throw new Error('Invalid release source');
+  if (commit.sha === manifest.lastSuccessfulCommit)
+    return page('<h1>You are up to date</h1><p><a href="/">Return to maintenance</a></p>');
+  const verified = await verifySource(
+    commit.sha,
+    manifest.lastSuccessfulCommit,
+    maintenanceRequiredCapabilities(manifest)
+  );
+  if (!verified.ok)
+    return page(
+      '<h1>Update unavailable</h1><p>' +
+        (verified.reason === 'not-forward'
+          ? 'This release is older than or diverges from your installed source. Your installation is unchanged.'
+          : verified.reason === 'unsupported-source'
+            ? 'This release does not support this installer protocol. Your installation is unchanged.'
+            : 'Source compatibility could not be checked. Retry later; your installation is unchanged.') +
+        '</p><p><a href="/">Return to maintenance</a></p>',
+      verified.reason === 'source-unavailable' ? 502 : 409
+    );
+  const approval = random();
+  manifest.pendingUpdate = {
+    sourceCommit: commit.sha,
+    approvalHash: await hash(approval),
+    expires: Date.now() + 900000,
+  };
+  await service.state.storage.put('installation', manifest);
+  return page(
+    '<h1>Review your update</h1><p>Release ' +
+      escape(release.tag_name) +
+      '<code>' +
+      escape(commit.sha) +
+      '</code> will be built in your account. Databases pass the same migration safety checks. This is a code update, not a database rollback.</p><form method="post" action="/update"><input type="hidden" name="approval" value="' +
+      approval +
+      '"><button>Approve and deploy this version</button></form><p><a href="/">Keep current version</a></p>'
+  );
+}
+
+async function startJob(
+  service: ServiceContext,
+  manifest: InstallationManifest,
+  job: BuilderJobView,
+  path: string,
+  body: URLSearchParams
+): Promise<Response> {
+  if (['starting', 'running'].includes(job.status))
+    return page('<h1>A deployment is already running</h1>', 409);
+  let source = manifest.config.sourceCommit;
+  if (path === '/deploy' && (body.get('confirmed') !== 'yes' || manifest.lastSuccessfulCommit))
+    return page('<h1>Confirm the first installation</h1>', 409);
+  if (path === '/update') {
+    const pending = manifest.pendingUpdate;
+    if (
+      !pending ||
+      pending.expires <= Date.now() ||
+      (await hash(body.get('approval') || '')) !== pending.approvalHash ||
+      manifest.sourceMode !== 'upstream' ||
+      manifest.customSource
+    )
+      return page('<h1>Review the update again</h1>', 409);
+    const verified = await verifySource(
+      pending.sourceCommit,
+      manifest.lastSuccessfulCommit,
+      maintenanceRequiredCapabilities(manifest)
+    );
+    if (!verified.ok)
+      return page(
+        '<h1>Update validation failed</h1><p>The release must be newer than your installation and support this installer protocol. Retry when source verification is available. Your approval and installation are unchanged.</p>',
+        verified.reason === 'source-unavailable' ? 502 : 409
+      );
+    source = pending.sourceCommit;
+    delete manifest.pendingUpdate;
+  }
+  const adopted = manifest.config.adoption,
+    jobId = random().slice(0, 32);
+  const prefix = adopted
+    ? adopted.prefix
+    : 's' + (await hash(manifest.config.baseDomain)).slice(0, 6);
+  const base: Omit<ServiceInstallationConfig, 'adoption'> = { ...manifest.config };
+  delete (base as { adoption?: unknown }).adoption;
+  // The first job of an adopted installation is the takeover, which refuses any change to the
+  // deployment's resources or a rollback of its database; later updates may add resources.
+  const config: BuilderJobConfig = {
+    ...base,
+    sourceCommit: source,
+    prefix,
+    environment: adopted ? adopted.environment : 'production',
+    jobId,
+    ...(manifest.lastSuccessfulCommit
+      ? { previousSourceCommit: manifest.lastSuccessfulCommit }
+      : {}),
+    ...(adopted
+      ? { adoption: { stateBucket: adopted.stateBucket, takeover: !manifest.lastSuccessfulCommit } }
+      : {}),
+  };
+  manifest.config.sourceCommit = source;
+  manifest.requestedJobId = jobId;
+  manifest.requestedJob = { id: jobId, config, accepted: false };
+  await service.state.storage.put('installation', manifest);
+  await maintenanceReconcile(service, manifest);
+  return seeHome();
+}

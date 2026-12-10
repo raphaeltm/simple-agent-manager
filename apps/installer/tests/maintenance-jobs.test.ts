@@ -1,14 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { maintenanceSource } from '../src/maintenance';
 import { digest } from '../src/security';
+import { MaintenanceCoordinator } from '../src/service/coordinator';
 import { supportedProtocol, supportedSourceFetch } from './source-policy-fixture';
 
-const Coordinator = new Function(
-  maintenanceSource
-    .replace('export class MaintenanceCoordinator', 'class MaintenanceCoordinator')
-    .replace('export default', 'const worker =') + '\nreturn MaintenanceCoordinator;'
-)() as new (
+const Coordinator = MaintenanceCoordinator as unknown as new (
   state: unknown,
   env: Record<string, unknown>
 ) => { fetch(request: Request): Promise<Response> };
