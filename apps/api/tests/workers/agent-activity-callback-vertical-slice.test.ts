@@ -217,6 +217,8 @@ describe('ACP activity callback vertical slice', () => {
       );
       expect(JSON.parse(options.body as string)).toMatchObject({
         background: true,
+        // An idle checkpoint, traced by the VM agent as `checkpoint`, never as a sleep.
+        purpose: 'checkpoint',
         chatSessionId: session.chatSessionId,
       });
     }

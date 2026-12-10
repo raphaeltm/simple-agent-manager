@@ -93,6 +93,13 @@ export interface SessionSnapshotManifest {
     reason: string;
     sizeBytes?: number;
   }>;
+  /**
+   * Non-regular entries (links, sockets, FIFOs, devices) the snapshot did not contain because
+   * restore cannot recreate them. They do not degrade the snapshot. Older agents omit this.
+   */
+  omitted?: Array<{ path: string; kind: string }>;
+  /** Total omitted entries; `omitted` is bounded. */
+  omittedCount?: number;
   artifacts: {
     home?: { sizeBytes: number; sha256?: string };
     wip?: { sizeBytes: number; sha256?: string };

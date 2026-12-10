@@ -15,6 +15,9 @@ const SECRET_PATTERNS = [
   /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/gi,
   /https?:\/\/[^\s/:@]+:[^\s/@]+@/gi,
   /([?&](?:access_token|api[_-]?key|token|secret|password|authorization)=)[^&#\s]+/gi,
+  // Presigned object-store URLs (R2/S3 SigV4, GCS, Azure SAS): the signature and credential
+  // scope are query parameters. Mirrors the VM agent's diagredact pattern.
+  /([?&](?:x-amz-signature|x-amz-credential|x-amz-security-token|signature|sig)=)[^&#\s]+/gi,
   /\b[a-fA-F0-9]{64,}\b/g,
   /\b[A-Za-z0-9+/]{80,}={0,2}\b/g,
 ] as const;
@@ -26,4 +29,21 @@ export function redactSecretPatterns(value: string): string {
     (redacted, pattern) => redacted.replace(pattern, REDACTED),
     redactCredentialTokens(value, REDACTED)
   );
+}
+
+const URL_QUERY_STRING = /(https?:\/\/[^\s"'<>?#]+)\?[^\s"'<>#]*/gi;
+
+/**
+ * Drop every URL query string, keeping scheme, host and path. Session snapshot diagnostics
+ * quote transport errors that embed presigned R2 URLs; their whole query is the signature, and
+ * signed URLs must never be stored. The VM agent strips them too
+ * (`sanitizeSnapshotDiagnostic`); this is the control plane's own guard.
+ */
+export function redactUrlQueryStrings(value: string): string {
+  return value.replace(URL_QUERY_STRING, '$1?[REDACTED]');
+}
+
+/** Snapshot diagnostic text: URL queries removed, then credential shapes redacted. */
+export function sanitizeSnapshotDiagnosticText(value: string): string {
+  return redactSecretPatterns(redactUrlQueryStrings(value));
 }
