@@ -24,20 +24,20 @@ PR3088's unchanged primary staging 24h/10 observability gate sees 30 GET /api/gi
 - [x] Propagate explicit safe retry timing through token-lock and installations response; all real errors remain logged.
 - [x] Production-entry regression: real authenticated route, BetterAuth, token-lock, SQL and fake GitHub network; concurrent429, cooldown rollover/restart, fresh token, different user, invalid hints, persistent429,401/403, live denial controls.
 - [x] Prove regression red before repair, then relevant library/caller tests and lint/typecheck/build.
-- [ ] Update affected public docs/contracts and record any deliberate scope exclusions.
-- [ ] Independent local security/domain/completion review; durable PASS/ADDRESSED table.
+- [x] Update affected public docs/contracts and record any deliberate scope exclusions.
+- [x] Independent local security/domain/completion implementation review; durable PASS/ADDRESSED table.
 - [ ] DraftPR, ready/fullCI and one trusted CodeRabbit request; bind exacthead subscriptions + bounded fallback.
 - [ ] Leased staging exactcandidate + realauthenticated browser/path, cleanup/release.
 - [ ] Normalmerge/automaticproductiondeploy/basichealth only; unchangedcanonicalgate actualresult/cutoff and owner notification.
 
 ## Reviews
 
-| Reviewer | Status | Outcome |
-| --- | --- | --- |
-| domain research | PASS | Recommends existingDO cooldown, no blind inline retry; originalheaders unknown. |
-| security | ADDRESSED | Settings outage after429 now retains default cooldown;21entrycasesPASS. |
-| final domain | ADDRESSED | Longproviderdelay retained;localcooldown surviveswritefailure;rowscontrolnonempty. |
-| task completion | Not started | |
+| Reviewer        | Status    | Outcome                                                                                                         |
+| --------------- | --------- | --------------------------------------------------------------------------------------------------------------- |
+| domain research | PASS      | Recommends existingDO cooldown, no blind inline retry; originalheaders unknown.                                 |
+| security        | ADDRESSED | Settings outage after429 now retains default cooldown;21entrycasesPASS.                                         |
+| final domain    | ADDRESSED | Longproviderdelay retained;localcooldown surviveswritefailure;rowscontrolnonempty.                              |
+| task completion | ADDRESSED | Independent implementation PASS; published API reference documents typed503/Retry-After; release gates pending. |
 
 ## Post-mortem
 
@@ -50,3 +50,7 @@ Process fix: production-entry regression pins the real trigger and negative cont
 ## Validation checkpoint 06:44Z
 
 21production-entry casesPASS;15libraryfiles148testsPASS;7existingAPIcallerfiles75testsPASS. Temporarily bypassing only beforeGitHubRefresh hook makes10casesFAIL/11negativecontrolsPASS, then restored. APItypecheckPASS;APIlint inprogress. FullAPIJSONsuite running. Validprovidertimestamps are never shortened; no timer stays alive until them. Solefallbacksetting60sdefault. Security/domainMEDIUMfindingsaddressed; completionreviewpending. Owninitialreadlease released48488322049SUCCESS; bothprimaryholder/queueempty06:34.
+
+## Ready checkpoint 06:53Z
+
+Repair PR https://github.com/raphaeltm/simple-agent-manager/pull/3101 at eadb5878b721252833307abe29e18c505455316b, ready. Independent domain/security implementation reviews PASS with findings ADDRESSED. CodeRabbit requested once via trusted label; startup_failure / skipped bot reply ends wait, no further trigger. Full CI running; lint found one added Prettier debt, fixing formatting. PR evidence wording/reviewer status corrected. Full API local JSON suite still running. Exact unchanged canonical threshold ages below10 at 2026-12-11T05:15:42.155Z, full30 age out05:17:42.177Z absent new errors; actual gate rerun still required.

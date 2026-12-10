@@ -2,7 +2,7 @@ import { GitHubOAuthRateLimitError } from '@simple-agent-manager/repo-hosting';
 
 import { resolveAdminSettingDetailsMany } from '../services/admin-settings';
 import { getBetterAuthAccessTokenForProvider } from '../services/better-auth-access-token';
-import { type TokenLockPayload,UserAccessTokenLock } from './user-access-token-lock';
+import { type TokenLockPayload, UserAccessTokenLock } from './user-access-token-lock';
 import { DEFAULT_GITHUB_REFRESH_RATE_LIMIT_COOLDOWN_MS } from './user-access-token-lock-config';
 
 const RETRY_AT_KEY = 'github-refresh-retry-at';

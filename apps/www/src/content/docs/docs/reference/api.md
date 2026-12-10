@@ -1053,6 +1053,12 @@ Superadmin only.
 
 List GitHub App installations for the authenticated user.
 
+If GitHub rate limits an OAuth token refresh, returns `503 GITHUB_RATE_LIMITED` with a
+`Retry-After` header (seconds). Wait before retrying. The per-user refresh cooldown survives
+token-lock restarts; stored installation rows never authorize access while refresh is unavailable.
+A fresh valid token still undergoes live GitHub access checks. The fallback wait is configurable
+in [admin settings](../../guides/admin-settings/).
+
 ### `GET /api/github/repositories?installation_id=:id`
 
 List repositories accessible through a GitHub App installation.
