@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
+import { startupFailureSleepSnapshotOwnershipSql } from './instant-startup-sleep-ownership';
 import { blockedSleepEpisodeSql } from './session-sleep-episode';
 import { SLEEP_PRESERVED_TERMINAL_TASK_STATUS_SQL } from './sleep-preserved-task-status';
 
@@ -17,7 +18,8 @@ export async function cancelScheduledSessionSleep(
   // from ledger cleanup, and a failed task's intent is its work-preservation
   // snapshot (`failed-task-preservation.ts`). Erasing either would let the
   // terminal reconcilers archive the session before it sleeps.
-  // Explicit user wake keeps the unconditional cancellation behavior.
+  // Exact startup preservation retains its claim even for a human follow-up:
+  // the accepted delivery waits for sleep and cold wake instead of revoking it.
   const completing = sql`EXISTS (
     SELECT 1 FROM tasks completed_task
     WHERE completed_task.project_id = ${schema.sessionSnapshots.projectId}
@@ -60,6 +62,9 @@ export async function cancelScheduledSessionSleep(
       sleepEpisodeFailures: preserve
         ? sql`CASE WHEN ${completing} THEN ${snapshots.sleepEpisodeFailures} ELSE 0 END`
         : 0,
+      startupFailureIntentJson: preserve
+        ? sql`CASE WHEN ${completing} THEN ${snapshots.startupFailureIntentJson} ELSE NULL END`
+        : null,
       sleepFallbackJson: preserve ? sql`${snapshots.sleepFallbackJson}` : null,
       sleepError: null,
       sleepClaimId: null,
@@ -71,6 +76,12 @@ export async function cancelScheduledSessionSleep(
       and(
         eq(snapshots.chatSessionId, chatSessionId),
         isNull(snapshots.sleepingAt),
+        // A startup capture can already hold the runtime's lifetime mutation
+        // fence. Its exact claim must finish; durable follow-up delivery waits
+        // for the completed sleep and wakes it instead of revoking the capture.
+        sql`CASE WHEN ${snapshots.startupFailureIntentJson} IS NOT NULL
+          THEN NOT (${sql.raw(startupFailureSleepSnapshotOwnershipSql('session_snapshots'))})
+          ELSE 1 END`,
         or(
           isNull(snapshots.sleepStatus),
           inArray(snapshots.sleepStatus, ['scheduled', 'failed', 'preparing']),

@@ -160,12 +160,22 @@ export async function recoverNodeAllocation(
     throw new NodeAllocationUncertainError('Allocation ownership scope is unavailable');
   const labels = buildNodeProviderLabels({
     nodeId: node.id,
-    isDeploymentNode: false,
+    isDeploymentNode: node.nodeRole === 'deployment',
     installationId,
     environmentLabel,
     runtimeIncarnationId: allocation.incarnationId,
   });
-  const servers = await provider.listVMs(labels, context);
+  const named = provider.getVMByNameInLocation
+    ? await provider.getVMByNameInLocation(
+        `node-${node.id.toLowerCase()}`,
+        node.vmLocation,
+        context
+      )
+    : undefined;
+  const servers =
+    named === undefined
+      ? await provider.listVMs(labels, context)
+      : [named].filter((vm): vm is NonNullable<typeof vm> => vm !== null);
   // Do not trust provider filtering. Every result must prove exact ownership locally.
   const exact = servers.filter((server) =>
     Object.entries(labels).every(

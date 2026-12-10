@@ -20,7 +20,12 @@ export interface Snapshot {
   rollouts: { id: string; target_version: number }[];
 }
 export interface RolloutApi {
-  applications(): Promise<Application[]>;
+  /**
+   * The account's container applications with one of these names. The account can hold
+   * applications this deployment does not own (another installation's, or an installer service's
+   * builder, whose record has no version), so only the named ones are validated and returned.
+   */
+  applications(names: readonly string[]): Promise<Application[]>;
   rollouts(id: string): Promise<Rollout[]>;
 }
 function record(value: unknown): Record<string, unknown> {
@@ -77,6 +82,9 @@ export function readRolloutTiming(env: NodeJS.ProcessEnv) {
     ),
   };
 }
+/** Only transport/HTTP availability failures may be retried by the wait gate. */
+class TransientRolloutReadError extends Error {}
+
 export function createRolloutApi(
   account: string,
   token: string,
@@ -94,12 +102,23 @@ export function createRolloutApi(
         }
       );
     } catch {
-      throw new Error('Container rollout API request failed');
+      throw new TransientRolloutReadError('Container rollout API request failed');
     }
-    if (!response.ok) throw new Error(`Container rollout API HTTP ${response.status}`);
+    if (!response.ok) {
+      const message = `Container rollout API HTTP ${response.status}`;
+      if (response.status === 429 || (response.status >= 500 && response.status < 600))
+        throw new TransientRolloutReadError(message);
+      throw new Error(message);
+    }
+    let body: string;
+    try {
+      body = await response.text();
+    } catch {
+      throw new TransientRolloutReadError('Container rollout API response read failed');
+    }
     let payload: Record<string, unknown>;
     try {
-      payload = record(await response.json());
+      payload = record(JSON.parse(body) as unknown);
     } catch {
       throw new Error('Unreadable container rollout API response');
     }
@@ -118,11 +137,19 @@ export function createRolloutApi(
     return payload.result;
   }
   return {
-    async applications() {
-      return (await request('')).map((value) => {
-        const a = record(value);
-        return { id: text(a.id), name: text(a.name), version: version(a.version) };
-      });
+    async applications(names) {
+      // Asking about nothing would return nothing and read as "not created yet".
+      if (!names.length) throw new Error('No container application named');
+      const wanted = new Set(names);
+      // Every record must be readable enough to tell whose it is. Beyond that, a record this
+      // deployment did not ask about is not its to judge; a named one still fails closed.
+      const found = (await request(''))
+        .map((value) => record(value))
+        .filter((a) => wanted.has(text(a.name)))
+        .map((a) => ({ id: text(a.id), name: text(a.name), version: version(a.version) }));
+      if (new Set(found.map((a) => a.name)).size !== found.length)
+        throw new Error('Duplicate container application name');
+      return found;
     },
     async rollouts(id) {
       return (await request(`/${encodeURIComponent(id)}/rollouts`)).map((value) => {
@@ -148,7 +175,7 @@ function latest(rollouts: Rollout[]): Rollout | undefined {
   return [...rollouts].sort((a, b) => b.target_version - a.target_version)[0];
 }
 export async function snapshotApplications(api: RolloutApi, names: string[]): Promise<Snapshot[]> {
-  const applications = await api.applications();
+  const applications = await api.applications(names);
   return Promise.all(
     names.map(async (name) => {
       const app = applications.find((a) => a.name === name);
@@ -238,6 +265,17 @@ export async function waitForContainerRollouts(
   const targets = new Map<string, Target>();
   const statuses = new Map<string, string>();
   const lastStatus = () => [...statuses.values()].join('; ') || 'not read';
+  let lastReadError: string | undefined;
+  function retryRead(error: unknown, status: string): boolean {
+    if (!(error instanceof TransientRolloutReadError)) return false;
+    lastReadError = `(${status}): ${error.message}`;
+    log(`Container rollout read failed; retry at next poll ${lastReadError}`);
+    return true;
+  }
+  async function nextPoll(): Promise<void> {
+    await sleep(Math.min(options.pollIntervalMs, Math.max(0, deadline - now())));
+    return poll();
+  }
 
   async function checkApplication(prior: Snapshot, applications: Application[]): Promise<boolean> {
     let status = statuses.get(prior.name) ?? `application=${prior.applicationId ?? prior.name}`;
@@ -268,16 +306,21 @@ export async function waitForContainerRollouts(
         log(`Container rollout completed with stale application list version (${status})`);
       return complete;
     } catch (error) {
+      if (retryRead(error, status)) return false;
       throw new Error(`Container rollout gate failed (${status}): ${errorMessage(error)}`);
     }
   }
   async function poll(): Promise<void> {
     if (now() >= deadline)
-      throw new Error(`Container rollout timed out after ${options.timeoutMs}ms (${lastStatus()})`);
+      throw new Error(
+        `Container rollout timed out after ${options.timeoutMs}ms (${lastStatus()})` +
+          (lastReadError ? `; last read error ${lastReadError}` : '')
+      );
     let applications: Application[];
     try {
-      applications = await api.applications();
+      applications = await api.applications(before.map((prior) => prior.name));
     } catch (error) {
+      if (retryRead(error, lastStatus())) return nextPoll();
       throw new Error(`Container rollout gate failed (${lastStatus()}): ${errorMessage(error)}`);
     }
     // Independent application reads can overlap; the next poll always waits for this one.
@@ -285,8 +328,7 @@ export async function waitForContainerRollouts(
       before.map((prior) => checkApplication(prior, applications))
     );
     if (complete.every(Boolean)) return;
-    await sleep(Math.min(options.pollIntervalMs, Math.max(0, deadline - now())));
-    return poll();
+    return nextPoll();
   }
   await poll();
 }

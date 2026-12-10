@@ -1,7 +1,6 @@
 package server
 
 import (
-	"archive/tar"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,8 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -62,25 +59,38 @@ type snapshotRestoreResponse struct {
 }
 
 type snapshotManifest struct {
-	Version        int                         `json:"version"`
-	ChatSessionID  string                      `json:"chatSessionId"`
-	WorkspaceID    string                      `json:"workspaceId"`
-	AgentSessionID string                      `json:"agentSessionId,omitempty"`
-	AcpSessionID   string                      `json:"acpSessionId,omitempty"`
-	AgentType      string                      `json:"agentType,omitempty"`
-	BaseCommit     string                      `json:"baseCommit,omitempty"`
-	Git            *snapshotGitMetadata        `json:"git,omitempty"`
-	Status         string                      `json:"status"`
-	Degradation    string                      `json:"degradation"`
-	Skipped        []snapshotSkippedEntry      `json:"skipped"`
-	Artifacts      map[string]snapshotArtifact `json:"artifacts"`
-	CreatedAt      string                      `json:"createdAt"`
+	Version                  int                    `json:"version"`
+	ChatSessionID            string                 `json:"chatSessionId"`
+	WorkspaceID              string                 `json:"workspaceId"`
+	AgentSessionID           string                 `json:"agentSessionId,omitempty"`
+	AcpSessionID             string                 `json:"acpSessionId,omitempty"`
+	AgentType                string                 `json:"agentType,omitempty"`
+	WorkspaceMutationFenceID string                 `json:"workspaceMutationFenceId,omitempty"`
+	HarnessResumeMode        string                 `json:"harnessResumeMode,omitempty"`
+	BaseCommit               string                 `json:"baseCommit,omitempty"`
+	Git                      *snapshotGitMetadata   `json:"git,omitempty"`
+	Status                   string                 `json:"status"`
+	Degradation              string                 `json:"degradation"`
+	Skipped                  []snapshotSkippedEntry `json:"skipped"`
+	// Omitted lists non-regular entries (links, sockets, FIFOs, devices) the snapshot did not
+	// contain because restore cannot recreate them. They do not degrade the snapshot.
+	Omitted      []snapshotOmittedEntry      `json:"omitted,omitempty"`
+	OmittedCount int                         `json:"omittedCount,omitempty"`
+	Artifacts    map[string]snapshotArtifact `json:"artifacts"`
+	CreatedAt    string                      `json:"createdAt"`
 }
 
 type snapshotSkippedEntry struct {
 	Path      string `json:"path"`
 	Reason    string `json:"reason"`
 	SizeBytes int64  `json:"sizeBytes,omitempty"`
+	// omittedKind marks an entry applySnapshotOmittedEntries moves to manifest.Omitted.
+	omittedKind string
+}
+
+type snapshotOmittedEntry struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"`
 }
 
 type snapshotArtifact struct {
@@ -100,6 +110,7 @@ type sessionSnapshotHandlerInput struct {
 	background             bool
 	workspaceCallbackToken string
 	acpSessionID           string
+	freshHarnessExpected   bool
 	containerTarget        *containerSnapshotTarget
 	// quiescence, when set, is re-checked immediately before completion. The capture is
 	// reported quiesced only if it passes: the source never ran and nothing else wrote.
@@ -108,6 +119,10 @@ type sessionSnapshotHandlerInput struct {
 	// The eviction's pre-stop generation always exists by then, a degraded capture is never
 	// quiesced, and completing it would delete that generation's artifacts.
 	finalEvictionCapture bool
+	// purpose is what the control plane asked for: "sleep" (the capture a sleep waits on) or
+	// "checkpoint" (an idle or operator checkpoint). It only labels the step trace. An older
+	// control plane sends none, which keeps the previous "sleep" label.
+	purpose string
 }
 
 func (s *Server) sessionSnapshotHandlerInput(w http.ResponseWriter, r *http.Request, restoring bool) (*sessionSnapshotHandlerInput, bool) {
@@ -127,6 +142,8 @@ func (s *Server) sessionSnapshotHandlerInput(w http.ResponseWriter, r *http.Requ
 		AgentType              string                  `json:"agentType"`
 		WorkspaceCallbackToken string                  `json:"workspaceCallbackToken"`
 		Background             bool                    `json:"background"`
+		FreshHarnessExpected   bool                    `json:"freshHarnessExpected,omitempty"`
+		Purpose                string                  `json:"purpose,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -191,6 +208,8 @@ func (s *Server) sessionSnapshotHandlerInput(w http.ResponseWriter, r *http.Requ
 		background:             body.Background,
 		workspaceCallbackToken: strings.TrimSpace(body.WorkspaceCallbackToken),
 		acpSessionID:           acpSessionID,
+		freshHarnessExpected:   body.FreshHarnessExpected,
+		purpose:                strings.TrimSpace(body.Purpose),
 	}, true
 }
 
@@ -221,8 +240,9 @@ func (s *Server) handleHibernateAgentSession(w http.ResponseWriter, r *http.Requ
 
 func (s *Server) hibernateSessionSnapshot(ctx context.Context, input *sessionSnapshotHandlerInput) (result map[string]interface{}, resultErr error) {
 	ctx, timings := startLifecycleTimings(ctx, "prepare")
+	var traceDegradation *snapshotTraceDegradation
 	defer func() {
-		s.finishLifecycleTimings(timings, "sleep", input.runtime.ID, input.chatSessionID, input.callbackToken, resultErr)
+		s.finishSnapshotLifecycleTimings(timings, snapshotTraceOperation(input.purpose), input.runtime.ID, input.chatSessionID, input.callbackToken, resultErr, traceDegradation)
 	}()
 	runtime := input.runtime
 	sessionID, chatSessionID := input.sessionID, input.chatSessionID
@@ -250,7 +270,10 @@ func (s *Server) hibernateSessionSnapshot(ctx context.Context, input *sessionSna
 	}
 	s.populateSnapshotHarnessIdentity(&manifest, runtime.ID, sessionID, input.acpSessionID, input.agentType)
 	agentContextSkipped := false
-	if manifest.AcpSessionID == "" || manifest.AgentType == "" {
+	// An explicitly expected new harness does not skip user data. Its mode is
+	// granted only after the ordinary complete HOME/WIP capture below succeeds.
+	freshHarnessCapture := manifest.AcpSessionID == "" && manifest.AgentType != "" && input.freshHarnessExpected
+	if !freshHarnessCapture && (manifest.AcpSessionID == "" || manifest.AgentType == "") {
 		manifest.AcpSessionID = ""
 		manifest.AgentType = ""
 		agentContextSkipped = true
@@ -275,6 +298,7 @@ func (s *Server) hibernateSessionSnapshot(ctx context.Context, input *sessionSna
 	capture := snapshotArtifactCapture{server: s, target: snapshotTarget, workDir: workDir, token: callbackToken, prepare: prepare, threshold: entryThreshold, budget: totalBudget, idleTimeout: idleTimeout, progress: progress, manifest: &manifest}
 	wipCaptureFailed := capture.captureWIP(ctx)
 	homeCaptureFailed := capture.captureHome(ctx)
+	applySnapshotOmittedEntries(&manifest)
 	if homeCaptureFailed && wipCaptureFailed {
 		manifest.Degradation = "transcript-only"
 		manifest.Status = "degraded"
@@ -298,7 +322,18 @@ func (s *Server) hibernateSessionSnapshot(ctx context.Context, input *sessionSna
 	if len(manifest.Skipped) > 0 && manifest.Status == "available" {
 		manifest.Status = "degraded"
 	}
+	finalizeFreshHarnessCapture(&manifest, freshHarnessCapture)
+	if input.freshHarnessExpected && manifest.Status == "available" && manifest.Degradation == "none" {
+		manifest.WorkspaceMutationFenceID = s.bindStartupPreservationCapture(input.workspaceID, input.sessionID, prepare.Generation)
+		if manifest.WorkspaceMutationFenceID == "" {
+			return nil, fmt.Errorf("startup workspace mutation fence is unavailable")
+		}
+	}
+	// Sanitize before bounding, so truncation can never cut a URL in half and hide its query
+	// string from the sanitizer.
+	sanitizeSnapshotManifestDiagnostics(&manifest)
 	manifest.Skipped = boundSnapshotSkippedEntries(manifest.Skipped, snapshotSkippedEntriesBudget(prepare))
+	traceDegradation = snapshotDegradationForTrace(manifest, capture.failedPhase)
 	nextLifecyclePhase(ctx, "complete")
 	if input.finalEvictionCapture && manifest.Status != "available" {
 		return nil, &sessionSnapshotCaptureError{generation: prepare.Generation, err: fmt.Errorf("final eviction capture is %s (%s); keeping the pre-stop capture", manifest.Status, manifest.Degradation)}
@@ -318,110 +353,22 @@ func (s *Server) hibernateSessionSnapshot(ctx context.Context, input *sessionSna
 	return map[string]interface{}{"status": manifest.Status, "degradation": manifest.Degradation, "skipped": manifest.Skipped, "quiesced": quiesced}, nil
 }
 
-func (s *Server) downloadAndExtractTar(ctx context.Context, downloadPath, token string, idleTimeout time.Duration) error {
-	return s.downloadAndExtractSessionStateTar(ctx, downloadPath, token, idleTimeout, defaultSnapshotEntryThresholdBytes, defaultSnapshotTotalBudgetBytes)
-}
-
-func (s *Server) downloadAndExtractSessionStateTar(ctx context.Context, downloadPath, token string, idleTimeout time.Duration, entryThreshold, totalBudget int64) error {
-	path, err := s.downloadSnapshotArtifactToTemp(ctx, downloadPath, token, idleTimeout, "sam-session-restore-home-*.tar", totalBudget)
-	if err != nil {
-		return err
+func finalizeFreshHarnessCapture(manifest *snapshotManifest, expected bool) {
+	if !expected {
+		return
 	}
-	defer os.Remove(path)
-	// Security boundary: validate the complete immutable temp archive before the
-	// first filesystem mutation. The validator rejects absolute/traversing and
-	// duplicate paths, links, special entries, file/child conflicts, excluded
-	// credential paths, and entries outside the configured size budgets.
-	if _, err := validateSnapshotHomeTar(path, entryThreshold, totalBudget); err != nil {
-		return err
+	if completeFreshHarnessSnapshot(manifest) {
+		manifest.HarnessResumeMode = "fresh"
+		return
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
+	// Retain successfully captured partial artifacts through the ordinary
+	// degraded contract; incomplete data never carries fresh-harness authority.
+	manifest.AcpSessionID, manifest.AgentType = "", ""
+	manifest.Status = "degraded"
+	if manifest.Degradation == "none" {
+		manifest.Degradation = "agent-context-skipped"
 	}
-	home = filepath.Clean(home)
-	candidates, err := externalSnapshotRootCandidates(home, os.Getenv)
-	if err != nil {
-		return err
-	}
-	destinations := map[string]string{"": home}
-	for _, candidate := range candidates {
-		if candidate.path != "" {
-			destinations[candidate.logicalName] = candidate.path
-		}
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	tr := tar.NewReader(file)
-	for {
-		header, err := tr.Next()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		cleanName := filepath.ToSlash(filepath.Clean(header.Name))
-		logicalName, relativeName, external, locationErr := snapshotArchiveLocation(cleanName)
-		if locationErr != nil {
-			return locationErr
-		}
-		destination, exists := destinations[logicalName]
-		if !external {
-			relativeName = cleanName
-		}
-		if !exists {
-			return fmt.Errorf("restored runtime does not define %s state destination", logicalName)
-		}
-		if relativeName == "." {
-			continue
-		}
-		if err := ensureSafeLocalSnapshotDestination(destination); err != nil {
-			return err
-		}
-		target := filepath.Join(destination, filepath.FromSlash(relativeName))
-		if err := rejectSymlinkPath(destination, target); err != nil {
-			return err
-		}
-		if header.FileInfo().IsDir() {
-			if err := os.MkdirAll(target, header.FileInfo().Mode().Perm()); err != nil { // NOSONAR gosecurity:S6096 -- the full archive and this root-confined, non-symlink target are validated above
-				return err
-			}
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { // NOSONAR gosecurity:S6096 -- target passed archive validation, root confinement, and symlink rejection above
-			return err
-		}
-		f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, header.FileInfo().Mode().Perm()) // NOSONAR gosecurity:S6096 -- target passed archive validation, root confinement, and symlink rejection above
-		if err != nil {
-			return err
-		}
-		_, copyErr := io.Copy(f, tr)
-		closeErr := f.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-	}
-}
-
-func ensureSafeLocalSnapshotDestination(destination string) error {
-	destination = filepath.Clean(destination)
-	if !filepath.IsAbs(destination) || destination == string(filepath.Separator) {
-		return fmt.Errorf("unsafe local snapshot destination %q", destination)
-	}
-	if err := rejectSymlinkPath(string(filepath.Separator), destination); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(destination, 0o700); err != nil {
-		return err
-	}
-	return rejectSymlinkPath(string(filepath.Separator), destination)
+	manifest.Skipped = append(manifest.Skipped, snapshotSkippedEntry{Path: "agent-context", Reason: "resumable agent session identity unavailable"})
 }
 
 func (s *Server) snapshotDownload(ctx context.Context, downloadPath, token string) (*http.Response, error) {

@@ -13,9 +13,15 @@ import type { drizzle } from 'drizzle-orm/d1';
 import { createDeploymentProviderPort } from '../app-deployment-ports/providers';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
+import { log } from '../lib/logger';
 import { errors } from '../middleware/error';
-import { detachEnvironmentVolumes } from '../services/deployment-volumes';
+import { resolveCleanupConfig } from '../scheduled/node-cleanup/config';
+import { resolveAdminSetting } from '../services/admin-settings';
+import { buildDeploymentEnvironmentResponse } from '../services/deployment-environment-summary';
+import { cleanupDeploymentNode } from '../services/deployment-node-cleanup';
+import { detachEnvironmentVolumes, listEnvironmentVolumes } from '../services/deployment-volumes';
 import { teardownDeploymentEnvironmentOnNode } from '../services/node-agent';
+import { recordDeploymentEnvironmentLifecycleEventBestEffort } from '../services/project-lifecycle-events';
 
 export type DeploymentDb = ReturnType<typeof drizzle<typeof schema>>;
 
@@ -214,4 +220,164 @@ export async function markEnvironmentStopped(
         )
       )
     );
+}
+
+export async function requireDeploymentEnvironment(
+  db: DeploymentDb,
+  projectId: string,
+  envId: string
+): Promise<schema.DeploymentEnvironmentRow> {
+  const rows = await db
+    .select()
+    .from(schema.deploymentEnvironments)
+    .where(
+      and(
+        eq(schema.deploymentEnvironments.id, envId),
+        eq(schema.deploymentEnvironments.projectId, projectId)
+      )
+    )
+    .limit(1);
+
+  const environment = rows[0];
+  if (!environment) {
+    throw errors.notFound('Deployment environment');
+  }
+  return environment;
+}
+
+export async function cleanupDeploymentNodeIfUnassigned(
+  _db: DeploymentDb,
+  env: Env,
+  userId: string,
+  nodeId: string | null
+) {
+  if (!nodeId) return { nodeDeleted: false, warnings: [] };
+  const config = resolveCleanupConfig(env);
+  return cleanupDeploymentNode(env, nodeId, userId, {
+    retryAfterMs: config.failureBackoffMs,
+    requestTimeoutMs: Number(
+      await resolveAdminSetting(env, 'operations.nodeProviderDeletionRequestTimeoutMs')
+    ),
+  });
+}
+
+export async function stopDeploymentEnvironment(params: {
+  db: DeploymentDb;
+  env: Env;
+  userId: string;
+  projectId: string;
+  envId: string;
+  executionCtx: Pick<ExecutionContext, 'waitUntil'>;
+}) {
+  const { db, env, userId, projectId, envId } = params;
+  const environment = await requireDeploymentEnvironment(db, projectId, envId);
+  if (environment.status === 'stopped' && !environment.nodeId) {
+    return {
+      environment: await buildDeploymentEnvironmentResponse(db, env, environment),
+      lifecycle: {
+        stopped: true,
+        alreadyStopped: true,
+        nodeId: environment.nodeId,
+        nodeDeleted: false,
+        volumesDetached: 0,
+        warnings: [],
+      },
+    };
+  }
+  const config = resolveCleanupConfig(env);
+  if (
+    environment.status === 'starting' ||
+    (environment.status === 'stopping' &&
+      (!environment.updatedAt ||
+        Date.parse(environment.updatedAt) > Date.now() - config.orphanGracePeriodMs))
+  ) {
+    throw errors.conflict(
+      `Deployment environment is already ${environment.status}; wait for that lifecycle operation to finish.`
+    );
+  }
+
+  const volumes = await listEnvironmentVolumes(db, envId);
+  const attachedVolumes = hasAttachedVolumes(volumes);
+  const previousStatus = environment.status;
+  const previousNodeId = environment.nodeId;
+
+  const stopClaim = await db
+    .update(schema.deploymentEnvironments)
+    .set({ status: 'stopping', updatedAt: new Date().toISOString() })
+    .where(
+      and(
+        eq(schema.deploymentEnvironments.id, envId),
+        eq(schema.deploymentEnvironments.status, previousStatus),
+        previousNodeId
+          ? eq(schema.deploymentEnvironments.nodeId, previousNodeId)
+          : isNull(schema.deploymentEnvironments.nodeId),
+        environment.updatedAt
+          ? eq(schema.deploymentEnvironments.updatedAt, environment.updatedAt)
+          : isNull(schema.deploymentEnvironments.updatedAt)
+      )
+    )
+    .run();
+  if (stopClaim.meta.changes !== 1)
+    throw errors.conflict('Deployment environment changed before stop could be claimed');
+
+  const teardown = await teardownLinkedDeploymentNode(db, env, userId, envId, previousNodeId, {
+    requireLiveTeardownBeforeDetach: attachedVolumes,
+  });
+  const volumesDetached = await detachVolumesForEnvironmentStop(
+    db,
+    env,
+    userId,
+    envId,
+    collectAttachedServerIds(volumes, teardown.providerInstanceId),
+    previousNodeId
+  );
+
+  const nodeCleanup = await cleanupDeploymentNodeIfUnassigned(db, env, userId, previousNodeId);
+  if (nodeCleanup.warnings.length > 0) {
+    throw errors.conflict(nodeCleanup.warnings.join('; '));
+  }
+  if (!nodeCleanup.pending) await markEnvironmentStopped(db, envId, previousNodeId);
+  const warnings = teardown.warnings;
+  const updated = await requireDeploymentEnvironment(db, projectId, envId);
+  log.info(
+    nodeCleanup.pending ? 'deployment_environment.stopping' : 'deployment_environment.stopped',
+    {
+      projectId,
+      envId,
+      nodeId: previousNodeId,
+      nodeStatus: teardown.nodeStatus,
+      nodeDeleted: nodeCleanup.nodeDeleted,
+      volumesDetached,
+      warningCount: warnings.length,
+    }
+  );
+
+  // Node retirement publishes for every environment whose placement it clears.
+  // Shared-node and unplaced stops remain owned by this route.
+  if (!nodeCleanup.pending && !nodeCleanup.nodeDeleted)
+    params.executionCtx.waitUntil(
+      recordDeploymentEnvironmentLifecycleEventBestEffort(env, {
+        projectId,
+        environmentId: envId,
+        lifecycle: 'stopped',
+        status: 'stopped',
+        fromStatus: previousStatus,
+        nodeId: previousNodeId,
+        userId,
+        source: 'deployment_environment.stop',
+        occurredAt: Date.now(),
+      })
+    );
+
+  return {
+    environment: await buildDeploymentEnvironmentResponse(db, env, updated),
+    lifecycle: {
+      stopped: !nodeCleanup.pending,
+      alreadyStopped: false,
+      nodeId: previousNodeId,
+      nodeDeleted: nodeCleanup.nodeDeleted,
+      volumesDetached,
+      warnings,
+    },
+  };
 }

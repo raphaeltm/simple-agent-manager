@@ -38,12 +38,14 @@ function makeFake(env: Record<string, string | undefined>) {
   const startAndWaitForPorts = vi.fn().mockResolvedValue(undefined);
   const fake = {
     env,
-    startAndWaitForPorts,
+    withLifecycleLock: async <T>(run: () => Promise<T>) => run(),
+    startConfiguredContainer: startAndWaitForPorts,
     startRuntime: (VmAgentContainer.prototype as unknown as { startRuntime: unknown }).startRuntime,
     clearKeepaliveSchedule: vi.fn().mockResolvedValue(undefined),
     getRuntimeSettings: () => ({ portReadyTimeoutMs: 30_000 }),
     ctx: {
       storage: {
+        get: vi.fn().mockResolvedValue(undefined),
         put: vi.fn().mockResolvedValue(undefined),
         delete: vi.fn().mockResolvedValue(undefined),
       },
@@ -99,6 +101,7 @@ describe('VmAgentContainer.launch env passthrough', () => {
       SESSION_SNAPSHOT_OPERATION_TIMEOUT: '12m30s',
       SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL: '3s',
       SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT: '750ms',
+      SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT: '90s',
     });
 
     await callLaunch(fake);
@@ -107,6 +110,7 @@ describe('VmAgentContainer.launch env passthrough', () => {
     expect(envVars.SESSION_SNAPSHOT_OPERATION_TIMEOUT).toBe('12m30s');
     expect(envVars.SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL).toBe('3s');
     expect(envVars.SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT).toBe('750ms');
+    expect(envVars.SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT).toBe('90s');
   });
 
   it('omits session snapshot timing vars when unset so the vm-agent defaults apply', async () => {
@@ -118,6 +122,7 @@ describe('VmAgentContainer.launch env passthrough', () => {
     expect(envVars).not.toHaveProperty('SESSION_SNAPSHOT_OPERATION_TIMEOUT');
     expect(envVars).not.toHaveProperty('SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL');
     expect(envVars).not.toHaveProperty('SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT');
+    expect(envVars).not.toHaveProperty('SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT');
   });
 });
 

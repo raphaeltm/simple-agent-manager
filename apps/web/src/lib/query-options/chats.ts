@@ -6,6 +6,7 @@ import {
   type ChatSessionDetailResponse,
   type ChatSessionListItem,
   getAllChats,
+  getChatSessionState,
   getRecentChats,
   listActivityEvents,
   listChatMessages,
@@ -14,6 +15,7 @@ import {
 } from '../api';
 import { mergeMessages } from '../merge-messages';
 import { fetchNewestPage, oldestPersistedCursor, refreshCachedTranscript } from '../message-paging';
+import { WORKSPACE_CHAT_AGENT_SESSION_POLL_MS } from '../poll-intervals';
 import {
   CHAT_TRANSCRIPT_CACHE_MAX_SESSIONS,
   CHAT_TRANSCRIPT_CACHE_TTL_MS,
@@ -46,6 +48,9 @@ export const chatQueryKeys = {
     ] as const,
   /** Every chat transcript cached for this scope, across projects. */
   transcripts: (queryScope: string) => ['auth', queryScope, 'sessions', 'messages'] as const,
+  /** The agent session a chat session maps to (ProjectData `acp_sessions.chat_session_id`). */
+  agentSession: (queryScope: string, projectId: string, sessionId: string) =>
+    [...chatQueryKeys.all(queryScope), 'agent-session', projectId, sessionId] as const,
   sessionMessages: (queryScope: string, projectId: string, sessionId: string) =>
     [...chatQueryKeys.transcripts(queryScope), projectId, sessionId] as const,
   timelineMessages: (queryScope: string, projectId: string, sessionId: string, maxPages: number) =>
@@ -85,6 +90,25 @@ export function recentChatsQueryOptions(queryScope: string, limit: number, stale
         activeCount: response.totalActive,
       };
     },
+  });
+}
+
+/**
+ * The canonical agent session id for a chat session, read from the existing lightweight
+ * state route, which resolves it chat-scoped (`resolveChatAgentState`, newest ACP session
+ * for that chat), never "latest agent session in the workspace". `null` when the chat has
+ * no agent session yet.
+ */
+export function chatAgentSessionIdQueryOptions(
+  queryScope: string,
+  projectId: string,
+  sessionId: string
+) {
+  return queryOptions({
+    queryKey: chatQueryKeys.agentSession(queryScope, projectId, sessionId),
+    queryFn: async ({ signal }) =>
+      (await getChatSessionState(projectId, sessionId, { signal })).agentSessionId,
+    refetchInterval: WORKSPACE_CHAT_AGENT_SESSION_POLL_MS,
   });
 }
 

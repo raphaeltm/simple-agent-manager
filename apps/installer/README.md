@@ -23,12 +23,12 @@ pnpm --filter @simple-agent-manager/installer run deploy
 
 The script (`scripts/deploy.mjs`) deploys `sam-installer-self-hosted`, creates a private OAuth client if none exists, uploads its client ID/secret directly as Worker secrets, and prints the installer's address. What it decides:
 
-| Decision                  | Rule                                                                                                                                                                                                                                                                                                                                                                                                           |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Address                   | `BASE_DOMAIN` set: `https://install.<domain>` (custom domain plus a hostname route). Unset: an existing installer keeps its address, a new one uses `https://<worker>.<account subdomain>.workers.dev`.                                                                                                                                                                                                        |
-| Mode                      | `INSTALLER_MODE=preserve` (default): an existing installer keeps its mode and exact consent scopes; a fresh one is `full`. `full` and `bootstrap` set the mode explicitly; a scope change on an existing installer must pass OAuth configuration preflight.                                                                                                                                                    |
-| Source commit (full mode) | `GITHUB_SHA` when set, else the checked-out commit (`scripts/git-head.mjs`, read from Git's files without running `git`). It must be 40 hex characters and exist in `raphaeltm/simple-agent-manager`, where installations build from (`src/source-policy.ts`); otherwise the script stops before publishing. Every full deployment, including `preserve` on an existing full installer, repins to this commit. |
-| Prebuilt artifacts        | Off unless asked for. `ARTIFACT_BASE_URL=https://…` sets the location; unset keeps the deployed installer's value, and a new installer has none, so its installations build everything from the pinned source. `none` removes it. The manifest is not yet signed or attested (SAM idea `01M85020CSFDKQ7MP0XZRZJ515`), and installs must not pull what they cannot verify.                                      |
+| Decision                  | Rule                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Address                   | `BASE_DOMAIN` set: `https://install.<domain>` (custom domain plus a hostname route). Unset: an existing installer keeps its address, a new one uses `https://<worker>.<account subdomain>.workers.dev`.                                                                                                                                                                                                                |
+| Mode                      | `INSTALLER_MODE=preserve` (default): an existing installer keeps its mode and exact consent scopes; a fresh one is `full`. `full` and `bootstrap` set the mode explicitly; a scope change on an existing installer must pass OAuth configuration preflight.                                                                                                                                                            |
+| Source commit (full mode) | `GITHUB_SHA` when set, else the checked-out commit (`scripts/git-head.mjs`, read from Git's files without running `git`). It must be 40 hex characters and exist in `raphaeltm/simple-agent-manager`, where installations build from (`src/service/source-policy.ts`); otherwise the script stops before publishing. Every full deployment, including `preserve` on an existing full installer, repins to this commit. |
+| Prebuilt artifacts        | Off unless asked for. `ARTIFACT_BASE_URL=https://…` sets the location; unset keeps the deployed installer's value, and a new installer has none, so its installations build everything from the pinned source. `none` removes it. The manifest is not yet signed or attested (SAM idea `01M85020CSFDKQ7MP0XZRZJ515`), and installs must not pull what they cannot verify.                                              |
 
 A refused Cloudflare call names the missing permission (`ApiFailure` in `scripts/installer-target.mjs`); messages carry status and Cloudflare's numeric error codes only, never response text.
 
@@ -132,6 +132,61 @@ All sharing happens at build time. The deployed installer and user-owned
 maintenance Worker do not fetch brand components from the marketing site or SAM;
 the installer remains independently deployable from this monorepo. There are no
 manual asset-copy refresh steps.
+
+## Installation service source
+
+The user-owned installation ("maintenance") service is ordinary TypeScript in
+`src/service/`: the owner coordinator (`coordinator.ts`), its job actions and
+status panel (`jobs.ts`, `panel.ts`), the builder Durable Object (`builder.ts`)
+and the upstream source policy they share. It is typechecked, linted and
+unit-tested with the rest of the installer. `scripts/build-service.mjs` (run by
+`build-scene.mjs`) bundles `src/service/index.ts` with esbuild into one
+self-contained ES module, written to the generated
+`src/maintenance-service.generated.ts`; `provision.ts` uploads that module as
+`worker.js`. The bundle is deterministic and exports `default`,
+`MaintenanceCoordinator` and `InstallationBuilder`
+(`tests/service-bundle.test.ts`). The builder container's Node supervisor
+(`builder-supervisor.ts`) stays source text, because the container runs it with
+`node -e`.
+
+### Self-update and version
+
+`build-service.mjs` stamps each bundle with its own content hash
+(`src/service/version.ts`): the SHA-256 of the bundle text with the version
+placeholder in place replaces that placeholder. `GET /health` reports it as
+`version`, and anyone holding the bytes can check it (`verifyServiceBundle`).
+
+`provision.ts` uploads the service once. After that the service updates itself:
+
+1. When the deploy engine succeeds, the builder container's supervisor runs the
+   deployed commit's `scripts/service-artifact.mjs` with no credentials in its
+   environment, within `SERVICE_BUNDLE_BUILD_SECONDS` (default 300). A source
+   without that script reports `unavailable`.
+2. Before stopping the completed container, the builder fetches the bundle over
+   the private container port, checks its size (`SERVICE_BUNDLE_MAX_BYTES`, default
+   and ceiling 10 MiB), SHA-256 and self-hash, and stores it in the service's
+   private `BUILDER_ARTIFACTS` bucket (`builder-bundle.ts`).
+3. When the coordinator next reconciles that job (a page view or a job action)
+   and it is the owner-approved job and completed, it reads the stored bundle,
+   checks it against the builder's record, and uploads it over its own Worker
+   with the service's deployment token (`self-update.ts`). The upload keeps every
+   var and secret (`keep_bindings`), re-declares the same Durable Object and R2
+   bindings, and sends no migrations. A change to the Durable Object classes must
+   add a migration to both uploads (`script-upload.ts`).
+4. It updates at most once per job. Uploading restarts the service, so it records
+   the attempt first and confirms it from its own running version, retrying an
+   unconfirmed upload up to `SERVICE_UPDATE_MAX_ATTEMPTS` times (default 3). A
+   failure never fails the deploy; the service page shows it, and the next
+   successful deploy tries again.
+
+No request names the code, commit or storage key a self-update uses.
+
+To roll back a self-update, use the versions Cloudflare keeps for every Worker:
+in the dashboard open Workers & Pages, select the `sam-maintenance-…` service,
+open Deployments and roll back to the previous version, or run
+`wrangler rollback --name sam-maintenance-…` with that account's credentials.
+Rolling back changes code only; vars, secrets, bindings and the service's stored
+state stay as they are.
 
 ## In-account build policy
 

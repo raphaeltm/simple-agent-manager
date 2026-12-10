@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { type Browser, chromium, expect, type Page } from '@playwright/test';
 
-import { maintenanceSource } from '../src/maintenance';
+import { maintenanceServiceSource } from '../src/maintenance-service.generated';
 import { digest } from '../src/security';
 import { InstallerSession } from '../src/session';
 import type { Env, Session } from '../src/types';
@@ -467,7 +467,7 @@ async function auditMaintenance(browser: Browser) {
   const key = 'synthetic-owner-key';
   // Execute the exact repository-owned ESM module, retaining its exports unchanged.
   const { MaintenanceCoordinator: Coordinator } = await import(
-    'data:text/javascript;base64,' + Buffer.from(maintenanceSource).toString('base64')
+    'data:text/javascript;base64,' + Buffer.from(maintenanceServiceSource).toString('base64')
   );
   const values = new Map();
   const storage = {
@@ -677,6 +677,28 @@ async function auditMaintenance(browser: Browser) {
     await page.evaluate(() => document.fonts.ready);
     screenshots += await captureState(page, 'maintenance-' + state);
   }
+  // The deploy finished but the service could not update itself: SAM still reads as
+  // live, with the failure shown prominently (self-update.ts serviceUpdateNotice).
+  const manifest = values.get('installation') as { serviceUpdate?: Record<string, unknown> };
+  values.set('installation', {
+    ...manifest,
+    serviceUpdate: {
+      ...manifest.serviceUpdate,
+      status: 'failed',
+      reason: 'Cloudflare refused the upload (400)',
+    },
+  });
+  await page.goto(target);
+  await expect(page.getByRole('heading', { name: 'SAM is live' })).toBeVisible();
+  await expect(page.getByText('This service could not update itself')).toBeVisible();
+  screenshots += await captureState(page, 'maintenance-self-update-failed');
+  values.set('installation', {
+    ...manifest,
+    serviceUpdate: { ...manifest.serviceUpdate, status: 'updated' },
+  });
+  await page.goto(target);
+  await expect(page.getByText('This service updated itself')).toBeVisible();
+  screenshots += await captureState(page, 'maintenance-self-updated');
   // Completed: one primary action; "Check for an update" is a quiet text
   // link, not a second competing button.
   await expect(page.getByRole('heading', { name: 'SAM is live' })).toBeVisible();

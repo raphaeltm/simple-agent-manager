@@ -97,9 +97,9 @@ function expectShardWiring(source?: string): void {
     const upload = job.steps?.find((candidate) =>
       candidate.uses?.startsWith('actions/upload-artifact@')
     );
-    expect(upload?.with?.path).toBe(`${suite.dir}/.vitest-reports/`);
+    expect(upload?.with?.path).toBe(`${suite.dir}/.vitest/blob/`);
     expect(upload?.with?.['if-no-files-found']).toBe('error');
-    // `.vitest-reports` is hidden; without this the upload finds nothing (seen on run 43747089896).
+    // `.vitest/blob` is hidden; without this the upload finds nothing (seen on run 43747089896).
     expect(upload?.with?.['include-hidden-files']).toBe(true);
     // Each shard uploads under its own name, and the Test job downloads exactly that set.
     const suiteName = suite.job.replace('test-', '');
@@ -107,7 +107,7 @@ function expectShardWiring(source?: string): void {
     const download = test.steps?.find(
       (candidate) =>
         candidate.uses?.startsWith('actions/download-artifact@') &&
-        candidate.with?.path === `${suite.dir}/.vitest-reports/`
+        candidate.with?.path === `${suite.dir}/.vitest/blob/`
     );
     expect(download?.with?.pattern).toBe(`test-blob-${suiteName}-*`);
     expect(download?.with?.['merge-multiple']).toBe(true);
@@ -115,7 +115,7 @@ function expectShardWiring(source?: string): void {
     const merge = step(test, suite.merge);
     expect(merge['working-directory']).toBe(suite.dir);
     expect(merge.run).toContain(
-      `test "$(find .vitest-reports -name 'blob-*.json' | wc -l)" -eq ${suite.shards}`
+      `test "$(find .vitest/blob -name 'blob-*.json' | wc -l)" -eq ${suite.shards}`
     );
     expect(merge.run).toContain('pnpm exec vitest run --merge-reports --coverage');
     expect(merge.run, 'the merge must enforce the configured thresholds').not.toContain(
@@ -212,7 +212,7 @@ describe('sharded unit test wiring', () => {
  */
 describe('shard and merge commands against a real package', () => {
   const packageDir = join(REPO_ROOT, 'packages/shared');
-  const reports = join(packageDir, '.vitest-reports');
+  const reports = join(packageDir, '.vitest/blob');
   const all = jobs();
   const shardCommand = step(all['test-api']!, 'Run API unit test shard with coverage').run!;
   const mergeCommand = step(all.test!, 'Merge API shards and enforce API coverage thresholds').run!;

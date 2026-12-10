@@ -11,10 +11,13 @@ import {
   type VmAgentContainerRequestGuard,
 } from '../durable-objects/vm-agent-container';
 import type { VmAgentContainerLifecycleInspection } from '../durable-objects/vm-agent-container-lifecycle';
+import type { VmAgentContainerStartupSleepScope } from '../durable-objects/vm-agent-container-startup-sleep';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { errors } from '../middleware/error';
 import { runCloudflareRuntimePhase } from './cloudflare-runtime-phase';
+import { getNodeAgentBackgroundRequestTimeoutMs } from './node-agent';
+import { withTimeout } from './sandbox';
 import { resolveVmAgentContainerPort } from './vm-agent-container-port';
 
 /**
@@ -145,9 +148,23 @@ export async function stopVmAgentContainer(env: Env, nodeId: string): Promise<vo
   await container.stopForUser();
 }
 
-export async function sleepVmAgentContainer(env: Env, nodeId: string): Promise<void> {
+export async function sleepVmAgentContainer(
+  env: Env,
+  nodeId: string,
+  options?: { startupScope?: VmAgentContainerStartupSleepScope; requestTimeoutMs?: number }
+): Promise<void> {
   const container = getVmAgentContainer(env, nodeId);
-  await container.sleepForUser();
+  if (!options?.startupScope) {
+    await container.sleepForUser();
+    return;
+  }
+  const timeoutMs = options.requestTimeoutMs ?? getNodeAgentBackgroundRequestTimeoutMs(env);
+  // A deadline ends this caller's wait; the DO retains its stop fence until release is known.
+  await withTimeout(
+    container.sleepForUser({ scope: options.startupScope, deadlineAt: Date.now() + timeoutMs }),
+    timeoutMs,
+    'Startup container sleep stop timed out; release is unconfirmed'
+  );
 }
 
 async function isCfContainerNode(env: Env, nodeId: string): Promise<boolean> {

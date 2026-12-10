@@ -234,7 +234,12 @@ export async function complete(
     if (!response.ok) {
       throw new Error(`Debugging model request failed with HTTP ${response.status}`);
     }
-    return await readResponseJson(response, completionSchema, 'debug-agent.completion');
+    const completion: Completion = await readResponseJson(
+      response,
+      completionSchema,
+      'debug-agent.completion'
+    );
+    return { ...completion, resolvedModel: target.model };
   } finally {
     clearTimeout(timer);
   }

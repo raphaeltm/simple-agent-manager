@@ -83,8 +83,8 @@ function fixture() {
     INSERT INTO tasks (id, project_id, user_id, status, recovery_source_task_id,
                        triggered_by, chat_session_id)
       VALUES ('T2', 'project', 'user', 'queued', 'root', 'session-recovery', 'chat');
-    INSERT INTO session_snapshots (id, project_id, chat_session_id, recovery_task_id, recovery_status)
-      VALUES ('snapshot', 'project', 'chat', 'T2', 'waking');
+    INSERT INTO session_snapshots (id, project_id, user_id, chat_session_id, recovery_task_id, recovery_status)
+      VALUES ('snapshot', 'project', 'user', 'chat', 'T2', 'waking');
   `);
   const database = createSqliteD1(sqlite);
   const validateEvent = vi.fn(async (_input: unknown) => true);
@@ -506,9 +506,15 @@ describe('stable-task wake authority', () => {
   it('commits the stable guarded wake and fences delayed workspace/restore writes', async () => {
     const f = stableFixture();
     const db = drizzle(f.database, { schema });
-    await recordSessionSnapshotRecoveryWorkspace(db, 'chat', 'T2', 'workspace-new', 'wake-1');
+    // Session linking writes the task binding before recording the snapshot workspace.
+    f.sqlite.exec("UPDATE tasks SET workspace_id = 'workspace-new' WHERE id = 'T2'");
+    await expect(
+      recordSessionSnapshotRecoveryWorkspace(db, 'chat', 'T2', 'workspace-new', 'wake-1')
+    ).resolves.toBe(true);
     f.sqlite.exec("UPDATE session_snapshots SET recovery_attempt_id = 'wake-2'");
-    await recordSessionSnapshotRecoveryWorkspace(db, 'chat', 'T2', 'workspace-stale', 'wake-1');
+    await expect(
+      recordSessionSnapshotRecoveryWorkspace(db, 'chat', 'T2', 'workspace-stale', 'wake-1')
+    ).resolves.toBe(false);
     await expect(
       completeSessionSnapshotRecovery(db, 'chat', 'T2', 'workspace-stale', 'T2', 'wake-1')
     ).resolves.toBe(false);

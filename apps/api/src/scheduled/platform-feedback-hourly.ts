@@ -5,6 +5,7 @@ import {
   reconcileIncidentIdeas,
   runPlatformFeedbackTriage,
 } from '../services/platform-feedback-triage';
+import { scrubStoredSessionSnapshotManifests } from '../services/session-snapshot-manifest-hygiene';
 
 export const PLATFORM_FEEDBACK_HOURLY_CRON = '30 * * * *';
 
@@ -12,19 +13,21 @@ export interface HourlyMaintenanceDeps {
   monthlyCost?: typeof runMonthlyCostAggregation;
   feedbackTriage?: typeof runPlatformFeedbackTriage;
   incidentIdeas?: typeof reconcileIncidentIdeas;
+  snapshotManifestScrub?: typeof scrubStoredSessionSnapshotManifests;
 }
 
 /** Runs independent hourly jobs without allowing one failure to suppress another. */
 export async function runHourlyPlatformMaintenance(env: Env, deps: HourlyMaintenanceDeps = {}) {
-  const [monthlyCost, feedbackTriage] = await Promise.allSettled([
+  const [monthlyCost, feedbackTriage, snapshotManifestScrub] = await Promise.allSettled([
     (deps.monthlyCost ?? runMonthlyCostAggregation)(env),
     (deps.feedbackTriage ?? runPlatformFeedbackTriage)(env, 'cron'),
+    (deps.snapshotManifestScrub ?? scrubStoredSessionSnapshotManifests)(env),
   ]);
   // After triage, so ideas created or reopened this hour are reconciled in the same run.
   const [incidentIdeas] = await Promise.allSettled([
     (deps.incidentIdeas ?? reconcileIncidentIdeas)(env),
   ]);
-  return { monthlyCost, feedbackTriage, incidentIdeas };
+  return { monthlyCost, feedbackTriage, incidentIdeas, snapshotManifestScrub };
 }
 
 export function isHourlyPlatformMaintenanceCron(cron: string): boolean {
@@ -73,6 +76,11 @@ export function scheduleHourlyPlatformMaintenance(
         monthlyCostUsersUpdated: result?.usersUpdated ?? 0,
         monthlyCostTotalEntries: result?.totalEntries ?? 0,
         monthlyCostErrors: result?.errors ?? 0,
+        snapshotManifestScrubFailed: hourly.snapshotManifestScrub.status === 'rejected',
+        snapshotManifestScrub:
+          hourly.snapshotManifestScrub.status === 'fulfilled'
+            ? hourly.snapshotManifestScrub.value
+            : null,
       });
     })
   );

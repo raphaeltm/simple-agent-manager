@@ -157,6 +157,8 @@ export interface VmPromptDeliveryCapabilities {
   /** Absent on VM agents that predate live steering. */
   steering?: {
     supported: boolean;
+    /** Host checks interruption safety against the current harness at steer admission. */
+    interruptionSafe?: boolean;
     version: number;
     lookup: boolean;
     states: readonly VmSteerReceiptState[];

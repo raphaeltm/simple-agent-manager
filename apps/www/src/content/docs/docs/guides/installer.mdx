@@ -54,7 +54,7 @@ keep your projects' code itself; otherwise you connect GitHub after setup.
    The checkout line names a full commit ID: the commit on `main` that this page was built from
    (`pinnedCheckout`, `apps/www/src/lib/installer-source.ts`), so it contains the installer
    described here. Your SAM is built from exactly that commit, fetched from the SAM repository
-   (`apps/installer/src/source-policy.ts`), and the deploy command stops if the commit is not
+   (`apps/installer/src/service/source-policy.ts`), and the deploy command stops if the commit is not
    there, as with a commit you made yourself (`resolveSourceCommit`,
    `apps/installer/scripts/deploy.mjs`). It does not look for uncommitted edits: the installer
    itself is built from the files in your checkout, so deploy from an unmodified clone. To install
@@ -192,7 +192,17 @@ confirm; the old one keeps working until then) and **Sign out**. A session lasts
 In the installation service, select **Check for an update**. If a newer SAM release exists, **Review
 your update** shows which version it would install; select **Approve and deploy this version**.
 Updates only move forward to newer releases. An update changes SAM's code, not its data: it is not
-a database rollback, so rolling back to an older version isn't offered.
+a database rollback, so rolling back to an older version isn't offered. A release is the newest
+commit on SAM's `main` branch whose full test run succeeded, tagged daily as `vYYYY.MM.DD`
+(`.github/workflows/release.yml`).
+
+After every successful install, update or takeover, the installation service also updates itself
+to the version that ships with the SAM it just deployed (`apps/installer/src/service/self-update.ts`).
+Its vars, secrets and stored state stay as they are. If that step fails, your SAM is still
+deployed: the service page says the service could not update itself, keeps running its current
+version, and tries again after the next successful deployment. The service's `/health` page
+reports its running version. To undo a service update, roll the `sam-maintenance-…` Worker back to
+its previous version under **Workers & Pages → Deployments** in the Cloudflare dashboard.
 
 ## Move an existing SAM to the installer
 

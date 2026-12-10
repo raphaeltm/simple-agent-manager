@@ -107,14 +107,15 @@ func Load() (*Config, error) {
 
 		StandaloneCloneFilter: ResolveStandaloneCloneFilter(getEnv("STANDALONE_CLONE_FILTER", DefaultStandaloneCloneFilter)),
 
-		SessionTTL:                            getEnvDuration("SESSION_TTL", 24*time.Hour),
-		SessionCleanupInterval:                getEnvDuration("SESSION_CLEANUP_INTERVAL", 1*time.Minute),
-		SessionMaxCount:                       getEnvInt("SESSION_MAX_COUNT", 100),
-		SessionSnapshotOperationTimeout:       getEnvDuration("SESSION_SNAPSHOT_OPERATION_TIMEOUT", DefaultSessionSnapshotOperationTimeout),
-		SessionSnapshotProgressReportInterval: getEnvDuration("SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL", DefaultSessionSnapshotProgressReportInterval),
-		SessionSnapshotProgressReportTimeout:  getEnvDuration("SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT", DefaultSessionSnapshotProgressReportTimeout),
-		CookieName:                            getEnv("COOKIE_NAME", "vm_session"),
-		CookieSecure:                          getEnvBool("COOKIE_SECURE", true),
+		SessionTTL:                                 getEnvDuration("SESSION_TTL", 24*time.Hour),
+		SessionCleanupInterval:                     getEnvDuration("SESSION_CLEANUP_INTERVAL", 1*time.Minute),
+		SessionMaxCount:                            getEnvInt("SESSION_MAX_COUNT", 100),
+		SessionSnapshotOperationTimeout:            getEnvDuration("SESSION_SNAPSHOT_OPERATION_TIMEOUT", DefaultSessionSnapshotOperationTimeout),
+		SessionSnapshotProgressReportInterval:      getEnvDuration("SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL", DefaultSessionSnapshotProgressReportInterval),
+		SessionSnapshotProgressReportTimeout:       getEnvDuration("SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT", DefaultSessionSnapshotProgressReportTimeout),
+		SessionSnapshotUploadResponseHeaderTimeout: getEnvDuration("SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT", DefaultSessionSnapshotUploadResponseHeaderTimeout),
+		CookieName:                                 getEnv("COOKIE_NAME", "vm_session"),
+		CookieSecure:                               getEnvBool("COOKIE_SECURE", true),
 
 		HeartbeatInterval: getEnvDuration("HEARTBEAT_INTERVAL", 60*time.Second),
 
@@ -261,6 +262,7 @@ func Load() (*Config, error) {
 		ResourceHistoryMaxSamples:        getBoundedPositiveEnvInt(EnvResourceHistoryMaxSamples, DefaultResourceHistoryMaxSamples, MaxResourceHistoryMaxSamples),
 
 		// Git integration settings - configurable per constitution principle XI
+		RuntimeAssetsRetry:       loadRuntimeAssetsRetryConfig(),
 		GitTokenTimeout:          getEnvDuration("GIT_TOKEN_TIMEOUT", DefaultGitTokenTimeout),
 		GitTokenAttemptTimeout:   getEnvDuration("GIT_TOKEN_ATTEMPT_TIMEOUT", DefaultGitTokenAttemptTimeout),
 		GitTokenMaxAttempts:      getEnvInt("GIT_TOKEN_MAX_ATTEMPTS", DefaultGitTokenMaxAttempts),
@@ -334,7 +336,7 @@ func Load() (*Config, error) {
 		SysInfoDockerTimeout:                    getEnvDuration("SYSINFO_DOCKER_TIMEOUT", 10*time.Second),
 		SysInfoVersionTimeout:                   getEnvDuration("SYSINFO_VERSION_TIMEOUT", 5*time.Second),
 		SysInfoCacheTTL:                         getEnvDuration("SYSINFO_CACHE_TTL", 5*time.Second),
-		HeartbeatDockerStatsTimeout:             getEnvDuration("HEARTBEAT_DOCKER_STATS_TIMEOUT", 2*time.Second),
+		HeartbeatDockerStatsTimeout:             getEnvDuration("HEARTBEAT_DOCKER_STATS_TIMEOUT", 5*time.Second),
 		HeartbeatWorkspaceMetricsMaxContainers:  getEnvInt("HEARTBEAT_WORKSPACE_METRICS_MAX_CONTAINERS", 8),
 		HeartbeatWorkspaceMetricsMaxOutputBytes: getEnvInt64("HEARTBEAT_WORKSPACE_METRICS_MAX_OUTPUT_BYTES", 64*1024),
 

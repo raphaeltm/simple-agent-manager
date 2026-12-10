@@ -8,12 +8,10 @@ import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
-import { releaseArrayBuffer } from '../../lib/release-array-buffer';
 import { getFile, getMaxTagsPerFile, replaceFile, updateTags } from '../../services/file-library';
-import { withLibraryMemory } from '../../services/library-memory';
 import {
-  downloadFromWorkspace,
   resolveWorkspaceVmUrl,
+  withWorkspaceFileDownload,
 } from '../../services/workspace-file-transfer';
 import {
   INTERNAL_ERROR,
@@ -23,7 +21,7 @@ import {
   jsonRpcSuccess,
   type McpTokenData,
 } from './_helpers';
-import { getEncryptionKey, requireWorkspaceId } from './library-tool-helpers';
+import { getEncryptionKey, requireWorkspaceId, workspaceFileSource } from './library-tool-helpers';
 
 /**
  * replace_library_file — download new content from workspace and replace existing library file.
@@ -89,17 +87,10 @@ export async function handleReplaceLibraryFile(
       return jsonRpcError(requestId, INTERNAL_ERROR, vmResult.error);
     }
 
-    const updated = await withLibraryMemory(async () => {
-      // Download new file from workspace
-      const { data, contentType } = await downloadFromWorkspace(
-        env,
-        vmResult.vmBaseUrl,
-        vmResult.nodeId,
-        tokenData.workspaceId,
-        tokenData.userId,
-        filePath.trim()
-      );
-      try {
+    // Reserves the file's declared size, so a small replacement never needs the whole budget.
+    const updated = await withWorkspaceFileDownload(
+      workspaceFileSource(env, vmResult, tokenData, filePath, 'MCP replace'),
+      async ({ data, contentType }) => {
         // Extract filename from path
         const filename = filePath.trim().split('/').pop() || existingFile.file.filename;
         const mimeType = contentType;
@@ -118,10 +109,8 @@ export async function handleReplaceLibraryFile(
           data,
           { description }
         );
-      } finally {
-        releaseArrayBuffer(data);
       }
-    });
+    );
 
     // Merge new tags with existing (additive)
     if (tags && tags.length > 0) {

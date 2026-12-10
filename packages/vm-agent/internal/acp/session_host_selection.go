@@ -11,21 +11,34 @@ import (
 // It fetches credentials, installs the binary, starts the process,
 // and initializes the ACP session.
 func (h *SessionHost) SelectAgent(ctx context.Context, agentType string) {
-	_ = h.selectAgent(ctx, agentType, false)
+	_ = h.selectAgent(ctx, agentType, false, "", "")
 }
 
 // RestoreAgent restores an exact prior ACP session. Unlike normal interactive
 // selection, it never falls back to NewSession when LoadSession is unavailable
 // or fails, because that would silently present a fork as a true resume.
-func (h *SessionHost) RestoreAgent(ctx context.Context, agentType string) error {
-	return h.selectAgent(ctx, agentType, true)
+func (h *SessionHost) RestoreAgent(ctx context.Context, agentType string, expectedSessionIDs ...string) error {
+	h.mu.Lock()
+	expected := h.capturePreviousAgentSelection().acpSessionID
+	h.mu.Unlock()
+	if len(expectedSessionIDs) > 0 {
+		expected = expectedSessionIDs[0]
+	}
+	if expected == "" {
+		return fmt.Errorf("restore requires a previous ACP session for the same agent type")
+	}
+	return h.selectAgent(ctx, agentType, true, expected, "")
 }
 
-func (h *SessionHost) selectAgent(ctx context.Context, agentType string, requireLoadSession bool) error {
-	previous, started := h.beginAgentSelection(agentType)
-	if !started {
-		return nil
+func (h *SessionHost) selectAgent(ctx context.Context, agentType string, requireLoadSession bool, expectedSessionID, resumeAttemptID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
+	previous, started := h.beginAgentSelection(agentType, resumeAttemptID)
+	if !started {
+		return h.validateExistingAgentSelection(requireLoadSession, expectedSessionID)
+	}
+
 	// Release the in-progress guard once the selection resolves (success or
 	// failure), so a later legitimate selection is not blocked as a duplicate.
 	defer h.finishAgentSelection()
@@ -42,7 +55,7 @@ func (h *SessionHost) selectAgent(ctx context.Context, agentType string, require
 		"sessionId":            h.config.SessionID,
 	})
 	loadSessionID := h.resolveLoadSessionID(agentType, previous)
-	if requireLoadSession && loadSessionID == "" {
+	if requireLoadSession && (loadSessionID == "" || loadSessionID != expectedSessionID) {
 		err := fmt.Errorf("restore requires a previous ACP session for the same agent type")
 		h.failAgentSelection(agentType, "agent_restore", "Saved agent context is unavailable", err)
 		return err
@@ -107,15 +120,32 @@ func (h *SessionHost) selectAgent(ctx context.Context, agentType string, require
 	return nil
 }
 
+// A duplicate selection succeeds only when strict restoration already reached its exact context.
+func (h *SessionHost) validateExistingAgentSelection(requireLoadSession bool, expectedSessionID string) error {
+	if !requireLoadSession {
+		return nil
+	}
+	h.mu.Lock()
+	ready := h.status == HostReady && string(h.sessionID) == expectedSessionID && h.lifecycleContext().Err() == nil
+	h.mu.Unlock()
+	if !ready {
+		return fmt.Errorf("exact agent session restore is still in progress")
+	}
+	return nil
+}
+
 type previousAgentSelection struct {
 	acpSessionID string
 	agentType    string
 }
 
-func (h *SessionHost) beginAgentSelection(agentType string) (previousAgentSelection, bool) {
+func (h *SessionHost) beginAgentSelection(agentType, resumeAttemptID string) (previousAgentSelection, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
+	if h.preservationFenced || h.status == HostStopped || h.lifecycleContext().Err() != nil {
+		return previousAgentSelection{}, false
+	}
 	slog.Info("SessionHost: agent selection requested", "sessionID", h.config.SessionID, "agentType", agentType)
 	if h.agentType == agentType && h.process != nil && (h.status == HostReady || h.status == HostStarting) {
 		slog.Info("SessionHost: agent already running/starting with requested type, skipping restart",
@@ -140,6 +170,7 @@ func (h *SessionHost) beginAgentSelection(agentType string) (previousAgentSelect
 	h.setStatusLocked(HostStarting)
 	h.statusErr = ""
 	h.selectionInProgress = true
+	h.resumeAttemptID = resumeAttemptID
 	h.resetStderrBuffer()
 	return previous, true
 }
@@ -189,8 +220,15 @@ func (h *SessionHost) resetStderrBuffer() {
 }
 
 func (h *SessionHost) failAgentSelection(agentType, source, message string, err error) {
+	h.mu.Lock()
+	if h.status == HostStopped || h.lifecycleContext().Err() != nil {
+		h.mu.Unlock()
+		return
+	}
+	h.setStatusLocked(HostError)
+	h.statusErr = message
+	h.mu.Unlock()
 	slog.Error("Agent selection failed", "source", source, "error", err)
-	h.setStatus(HostError, message)
 	h.broadcastAgentStatus(StatusError, agentType, message)
 	detail := ""
 	if err != nil {
@@ -296,6 +334,12 @@ func (h *SessionHost) resolveLoadSessionID(agentType string, previous previousAg
 
 func (h *SessionHost) startSelectedAgent(ctx context.Context, agentType string, cred *agentCredential, settings *agentSettingsPayload, loadSessionID string, requireLoadSession bool) error {
 	h.mu.Lock()
+	// Selection performs credential/install I/O without h.mu. Stop can finish
+	// in that gap; never attach a new process to its detached host afterwards.
+	if h.status == HostStopped || h.lifecycleContext().Err() != nil {
+		h.mu.Unlock()
+		return context.Canceled
+	}
 	var err error
 	if requireLoadSession {
 		err = h.startAgentForCrashRecovery(ctx, agentType, cred, settings, loadSessionID)
@@ -324,5 +368,19 @@ func (h *SessionHost) startSelectedAgent(ctx context.Context, agentType string, 
 	h.setStatusLocked(HostReady)
 	h.statusErr = ""
 	h.mu.Unlock()
+	return nil
+}
+
+// FenceFailedStartupForPreservation prevents an already queued viewer selection
+// from launching after the server drains its connection. Active work is refused.
+func (h *SessionHost) FenceFailedStartupForPreservation() error {
+	if !h.mu.TryLock() {
+		return errors.New("agent lifecycle is busy; startup preservation cannot quiesce")
+	}
+	defer h.mu.Unlock()
+	if h.selectionInProgress || h.process != nil || (h.status != HostError && h.status != HostIdle && h.status != HostStopped) {
+		return errors.New("agent work is still active; startup preservation cannot quiesce")
+	}
+	h.preservationFenced = true
 	return nil
 }

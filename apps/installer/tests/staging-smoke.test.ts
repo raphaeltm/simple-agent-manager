@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { maintenanceServiceVersion } from '../src/maintenance-service.generated';
+import { verifyServiceBundle } from '../src/service/version';
+
 const mocks = vi.hoisted(() => ({
   provision: vi.fn(async () => 'https://smoke.example.workers.dev'),
   cloudflare: vi.fn(async () => ({})),
@@ -15,7 +18,21 @@ afterEach(() => {
 });
 /** Every sleep the script asked for, in milliseconds. */
 const sleeps: number[] = [];
-function setup(statuses: number[], later: { claim?: number[]; landing?: number[] } = {}) {
+function setup(
+  statuses: number[],
+  later: { claim?: number[]; landing?: number[] } = {},
+  healthVersion: string = maintenanceServiceVersion
+) {
+  let running = healthVersion;
+  // A script PUT replaces the running code: /health then reports the uploaded bundle's version.
+  mocks.cloudflare.mockImplementation(async (_token: string, _path: string, init?: RequestInit) => {
+    if (init?.method === 'PUT') {
+      const text = await ((init.body as FormData).get('worker.js') as Blob).text();
+      for (const [candidate] of text.matchAll(/[a-f0-9]{64}/g))
+        if (await verifyServiceBundle(text, candidate)) running = candidate;
+    }
+    return {};
+  });
   vi.stubEnv('INSTALLER_ENVIRONMENT', 'staging');
   vi.stubEnv('CLOUDFLARE_API_TOKEN', 'synthetic-deploy-token');
   vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'a'.repeat(32));
@@ -37,7 +54,8 @@ function setup(statuses: number[], later: { claim?: number[]; landing?: number[]
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string, init?: RequestInit) => {
-      if (input.endsWith('/health')) return Response.json({ ok: true, kind: 'sam-maintenance' });
+      if (input.endsWith('/health'))
+        return Response.json({ ok: true, kind: 'sam-maintenance', version: running });
       if (input.endsWith('/claim')) {
         const status = claims.shift() ?? 200;
         return new Response(null, {
@@ -54,11 +72,27 @@ function setup(statuses: number[], later: { claim?: number[]; landing?: number[]
   );
   return () => rootRequests;
 }
+/** Past readiness the script makes two Cloudflare calls: the self-update upload, then cleanup. */
+function expectUploadThenCleanup() {
+  expect(mocks.cloudflare.mock.calls.map(([, , init]) => (init as RequestInit).method)).toEqual([
+    'PUT',
+    'DELETE',
+  ]);
+}
 describe('bounded staging bootstrap verification', () => {
   it('waits for the workers.dev root to propagate after health becomes available, then verifies handoff and cleans up', async () => {
     const count = setup([404, 503, 401]);
     await import('../scripts/staging-smoke');
     expect(count()).toBe(3);
+    // One self-update upload, keeping every var and secret, before the claim.
+    const upload = mocks.cloudflare.mock.calls.find(([, , init]) => init?.method === 'PUT');
+    const metadata = JSON.parse(
+      await (((upload?.[2] as RequestInit).body as FormData).get('metadata') as Blob).text()
+    );
+    expect(metadata.keep_bindings).toEqual(['plain_text', 'json', 'secret_text', 'secret_key']);
+    expect(metadata).not.toHaveProperty('migrations');
+    expect(metadata).not.toHaveProperty('containers');
+    expect(metadata.code_update_strategy).toEqual({ mode: 'immediate' });
     expect(mocks.cloudflare).toHaveBeenLastCalledWith(
       'synthetic-deploy-token',
       expect.stringContaining('/workers/scripts/sam-installer-smoke-'),
@@ -70,6 +104,16 @@ describe('bounded staging bootstrap verification', () => {
     await expect(import('../scripts/staging-smoke')).rejects.toThrow('anonymous=200');
     expect(count()).toBe(1);
     expect(mocks.cloudflare).toHaveBeenCalledOnce();
+  });
+  it('fails when the deployed service reports a version other than the bundle it was given', async () => {
+    setup([401], {}, 'f'.repeat(64));
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow('different version');
+    expect(mocks.cloudflare).toHaveBeenCalledOnce();
+  });
+  it('fails when the self-update upload never reaches the running service', async () => {
+    setup([401]);
+    mocks.cloudflare.mockImplementation(async () => ({}));
+    await expect(import('../scripts/staging-smoke')).rejects.toThrow('did not reach');
   });
   it('bounds propagation by its time window and cleans up on exhaustion', async () => {
     const count = setup([404]);
@@ -98,7 +142,7 @@ describe('bounded staging bootstrap verification', () => {
     const count = setup([...Array<number>(19).fill(404), 401]);
     await import('../scripts/staging-smoke');
     expect(count()).toBe(20);
-    expect(mocks.cloudflare).toHaveBeenCalledOnce();
+    expectUploadThenCleanup();
   });
   it('gives each readiness request and wait no more than the time left in the window', async () => {
     const timeouts = vi.spyOn(AbortSignal, 'timeout');
@@ -115,8 +159,9 @@ describe('bounded staging bootstrap verification', () => {
     vi.stubEnv('INSTALLER_SMOKE_SETTLE_TIMEOUT_MS', '3000');
     const timeouts = vi.spyOn(AbortSignal, 'timeout');
     await expect(import('../scripts/staging-smoke')).rejects.toThrow('claim=404');
-    // After the readiness pair (5 seconds each): claims at 0 and 2 seconds of a 3-second window.
-    expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([5000, 5000, 3000, 1000]);
+    // After the readiness pair and the self-update health check (5 seconds each): claims at
+    // 0 and 2 seconds of a 3-second window.
+    expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([5000, 5000, 5000, 3000, 1000]);
   });
   it('takes its window from INSTALLER_SMOKE_READY_TIMEOUT_MS', async () => {
     const count = setup([404]);
@@ -129,7 +174,7 @@ describe('bounded staging bootstrap verification', () => {
     await import('../scripts/staging-smoke');
     const requested = vi.mocked(fetch).mock.calls.map(([input]) => String(input));
     expect(requested.filter((input) => input.endsWith('/claim'))).toHaveLength(3);
-    expect(mocks.cloudflare).toHaveBeenCalledOnce();
+    expectUploadThenCleanup();
   });
   it.each([401, 403, 500])(
     'fails at once on a refused claim (%s) and reports the status',
@@ -140,7 +185,7 @@ describe('bounded staging bootstrap verification', () => {
       );
       const requested = vi.mocked(fetch).mock.calls.map(([input]) => String(input));
       expect(requested.filter((input) => input.endsWith('/claim'))).toHaveLength(1);
-      expect(mocks.cloudflare).toHaveBeenCalledOnce();
+      expectUploadThenCleanup();
     }
   );
   it('gives the claim and the landing their own time when the Worker became ready late', async () => {
@@ -151,7 +196,7 @@ describe('bounded staging bootstrap verification', () => {
       landing: [404, 404, 503],
     });
     await import('../scripts/staging-smoke');
-    expect(mocks.cloudflare).toHaveBeenCalledOnce();
+    expectUploadThenCleanup();
   });
   it('bounds each of them by its own window', async () => {
     setup([401], { claim: Array<number>(99).fill(404) });
@@ -188,6 +233,6 @@ describe('bounded staging bootstrap verification', () => {
     await expect(import('../scripts/staging-smoke')).rejects.toThrow(
       'Authenticated bootstrap landing failed; landing=401'
     );
-    expect(mocks.cloudflare).toHaveBeenCalledOnce();
+    expectUploadThenCleanup();
   });
 });

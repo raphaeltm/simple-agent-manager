@@ -1,153 +1,7 @@
 import type { CronValidationResult } from '@simple-agent-manager/shared';
 import { DEFAULT_CRON_MIN_INTERVAL_MINUTES } from '@simple-agent-manager/shared';
 
-// =============================================================================
-// Lightweight 5-field Cron Parser (no external dependencies)
-// Format: minute hour dayOfMonth month dayOfWeek
-// Supports: numbers, ranges (1-5), steps (*/15), lists (1,3,5), wildcards (*)
-// =============================================================================
-
-interface CronField {
-  /** Sorted set of valid values for this field. */
-  values: number[];
-}
-
-interface ParsedCron {
-  minute: CronField;
-  hour: CronField;
-  dayOfMonth: CronField;
-  month: CronField;
-  dayOfWeek: CronField;
-}
-
-const FIELD_RANGES: Record<string, { min: number; max: number }> = {
-  minute: { min: 0, max: 59 },
-  hour: { min: 0, max: 23 },
-  dayOfMonth: { min: 1, max: 31 },
-  month: { min: 1, max: 12 },
-  dayOfWeek: { min: 0, max: 6 }, // 0 = Sunday
-};
-
-const MONTH_NAMES: Record<string, number> = {
-  jan: 1,
-  feb: 2,
-  mar: 3,
-  apr: 4,
-  may: 5,
-  jun: 6,
-  jul: 7,
-  aug: 8,
-  sep: 9,
-  oct: 10,
-  nov: 11,
-  dec: 12,
-};
-
-const DOW_NAMES: Record<string, number> = {
-  sun: 0,
-  mon: 1,
-  tue: 2,
-  wed: 3,
-  thu: 4,
-  fri: 5,
-  sat: 6,
-};
-
-const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
-/**
- * Read `values[index]`, throwing a descriptive error if it is absent.
- * Call sites in this file only reach `valueAt` after a length check, a
- * successful regex match, or another invariant guarantees the index is
- * populated — this converts that invariant into a diagnosable failure
- * instead of a silent `undefined` (`noUncheckedIndexedAccess` cannot see
- * those guarantees statically).
- */
-function valueAt<T>(values: readonly T[], index: number, context: string): T {
-  const value = values[index];
-  if (value === undefined) {
-    throw new Error(`Expected a value at index ${index} (${context})`);
-  }
-  return value;
-}
-
-function replaceNames(field: string, fieldName: string): string {
-  let result = field.toLowerCase();
-  const names = fieldName === 'month' ? MONTH_NAMES : fieldName === 'dayOfWeek' ? DOW_NAMES : null;
-  if (names) {
-    for (const [name, value] of Object.entries(names)) {
-      result = result.replaceAll(name, String(value));
-    }
-  }
-  return result;
-}
-
-function parseField(field: string, fieldName: string): CronField {
-  const range = FIELD_RANGES[fieldName];
-  if (!range) {
-    throw new Error(`Unknown cron field: ${fieldName}`);
-  }
-  const { min, max } = range;
-  const resolved = replaceNames(field, fieldName);
-  const values = new Set<number>();
-
-  for (const part of resolved.split(',')) {
-    const trimmed = part.trim();
-    if (!trimmed) {
-      throw new Error(`Empty value in ${fieldName} field`);
-    }
-
-    // Handle step: */2, 1-10/3, or just a range/value
-    const stepMatch = trimmed.match(/^(.+)\/(\d+)$/);
-    const step = stepMatch ? parseInt(valueAt(stepMatch, 2, `step in ${fieldName} field`), 10) : 1;
-    const base = stepMatch ? valueAt(stepMatch, 1, `base in ${fieldName} field`) : trimmed;
-
-    if (step < 1) {
-      throw new Error(`Invalid step value in ${fieldName}: ${trimmed}`);
-    }
-
-    if (base === '*') {
-      for (let i = min; i <= max; i += step) {
-        values.add(i);
-      }
-    } else if (base.includes('-')) {
-      const rangeParts = base.split('-');
-      const start = parseInt(valueAt(rangeParts, 0, `range start in ${fieldName} field`), 10);
-      const end = parseInt(valueAt(rangeParts, 1, `range end in ${fieldName} field`), 10);
-      if (isNaN(start) || isNaN(end) || start < min || end > max || start > end) {
-        throw new Error(`Invalid range in ${fieldName}: ${base} (valid: ${min}-${max})`);
-      }
-      for (let i = start; i <= end; i += step) {
-        values.add(i);
-      }
-    } else {
-      const num = parseInt(base, 10);
-      if (isNaN(num) || num < min || num > max) {
-        throw new Error(`Invalid value in ${fieldName}: ${base} (valid: ${min}-${max})`);
-      }
-      values.add(num);
-    }
-  }
-
-  return { values: [...values].sort((a, b) => a - b) };
-}
-
-function parseCron(expression: string): ParsedCron {
-  const parts = expression.trim().split(/\s+/);
-  if (parts.length !== 5) {
-    throw new Error(
-      `Expected 5 fields (minute hour dayOfMonth month dayOfWeek), got ${parts.length}`
-    );
-  }
-
-  return {
-    minute: parseField(valueAt(parts, 0, 'minute field'), 'minute'),
-    hour: parseField(valueAt(parts, 1, 'hour field'), 'hour'),
-    dayOfMonth: parseField(valueAt(parts, 2, 'dayOfMonth field'), 'dayOfMonth'),
-    month: parseField(valueAt(parts, 3, 'month field'), 'month'),
-    dayOfWeek: parseField(valueAt(parts, 4, 'dayOfWeek field'), 'dayOfWeek'),
-  };
-}
+import { DAY_NAMES, DOW_NAMES, parseCron, type ParsedCron, valueAt } from './cron-parser';
 
 /**
  * Estimate the minimum interval in minutes between consecutive fires.
@@ -215,18 +69,8 @@ function getMinGap(values: number[], wrap: number): number {
  */
 function getDatePartsInTimezone(
   date: Date,
-  timezone: string
+  formatter: Intl.DateTimeFormat
 ): { year: number; month: number; day: number; hour: number; minute: number; weekday: number } {
-  const formatter = new Intl.DateTimeFormat('en-US', {
-    timeZone: timezone,
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-    weekday: 'short',
-    hour12: false,
-  });
   const parts = formatter.formatToParts(date);
   const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
 
@@ -247,12 +91,47 @@ function getDatePartsInTimezone(
   };
 }
 
+type DateParts = ReturnType<typeof getDatePartsInTimezone>;
+
+function localTimestamp(parts: DateParts): number {
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
+}
+
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+// Separate from the calendar horizon: a bad jump must never consume a million
+// Intl calls. The default covers two years of daily jumps plus transition scans.
+export const DEFAULT_CRON_MAX_SEARCH_STEPS = 4096;
+
 /** Find the next value >= target in sorted values, or the first value (wrapping). */
 function nextValue(values: number[], target: number): { value: number; wrapped: boolean } {
   for (const v of values) {
     if (v >= target) return { value: v, wrapped: false };
   }
   return { value: valueAt(values, 0, 'cron field values'), wrapped: true };
+}
+
+/** Standard cron: restricted month-day and weekday fields match with OR. */
+function matchesDay(parsed: ParsedCron, parts: DateParts): boolean {
+  const domMatch = parsed.dayOfMonth.values.includes(parts.day);
+  const dowMatch = parsed.dayOfWeek.values.includes(parts.weekday);
+  if (parsed.dayOfMonth.values.length === 31) return dowMatch;
+  if (parsed.dayOfWeek.values.length === 7) return domMatch;
+  return domMatch || dowMatch;
+}
+
+/** Next matching local time once the current hour/minute pair failed to match. */
+function nextTimeOfDay(parsed: ParsedCron, parts: DateParts) {
+  if (parsed.hour.values.includes(parts.hour)) {
+    const minute = nextValue(parsed.minute.values, parts.minute + 1);
+    if (!minute.wrapped) return { day: parts.day, hour: parts.hour, minute: minute.value };
+  }
+  const hour = nextValue(parsed.hour.values, parts.hour + 1);
+  return {
+    day: parts.day + Number(hour.wrapped),
+    hour: hour.value,
+    minute: valueAt(parsed.minute.values, 0, 'minute field values'),
+  };
 }
 
 /**
@@ -262,98 +141,84 @@ function nextValue(values: number[], target: number): { value: number; wrapped: 
  * @param expression - Standard 5-field cron expression
  * @param timezone - IANA timezone string (e.g., "America/New_York")
  * @param after - Start searching after this date (default: now)
+ * @param options - Independent work cap; maxSearchSteps defaults to 4096
  */
-export function cronToNextFire(expression: string, timezone: string, after?: Date): string {
+export function cronToNextFire(
+  expression: string,
+  timezone: string,
+  after?: Date,
+  options: { maxSearchSteps?: number } = {}
+): string {
   const parsed = parseCron(expression);
+  const maxSteps = options.maxSearchSteps ?? DEFAULT_CRON_MAX_SEARCH_STEPS;
+  if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) {
+    throw new Error('maxSearchSteps must be a positive safe integer');
+  }
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    weekday: 'short',
+    hour12: false,
+  });
   // Start 1 minute after `after` to avoid matching the current minute
   const start = after ?? new Date();
-  let candidate = new Date(start.getTime() + 60_000);
+  if (!Number.isFinite(start.getTime())) throw new Error('Invalid cron search start date');
+  let candidate = new Date(start.getTime() + MINUTE_MS);
   // Zero out seconds/ms
   candidate.setUTCSeconds(0, 0);
 
-  // Safety limit to prevent infinite loops (scan up to ~2 years of minutes)
-  const maxIterations = 525600 * 2;
+  const end = new Date(start);
+  end.setUTCFullYear(end.getUTCFullYear() + 2);
 
-  for (let i = 0; i < maxIterations; i++) {
-    const p = getDatePartsInTimezone(candidate, timezone);
+  // A step pays for at most six formatToParts calls (match, transition check,
+  // and a conversion's four probes), independent of how far a jump travels.
+  const buildDate = (year: number, month: number, day: number, hour: number, minute: number) => {
+    const next = buildDateInTimezone(year, month, day, hour, minute, formatter);
+    return new Date(Math.max(candidate.getTime() + MINUTE_MS, next.getTime()));
+  };
+
+  for (let i = 0; i < maxSteps; i++) {
+    if (candidate > end) throw new Error('Could not find next fire time within 2 years');
+    const p = getDatePartsInTimezone(candidate, formatter);
 
     // Check month
     if (!parsed.month.values.includes(p.month)) {
       // Advance to next valid month
       const nm = nextValue(parsed.month.values, p.month + 1);
-      if (nm.wrapped) {
-        candidate = buildDateInTimezone(p.year + 1, nm.value, 1, 0, 0, timezone);
-      } else {
-        candidate = buildDateInTimezone(p.year, nm.value, 1, 0, 0, timezone);
-      }
+      candidate = buildDate(p.year + Number(nm.wrapped), nm.value, 1, 0, 0);
       continue;
     }
 
-    // Check day (dayOfMonth AND dayOfWeek)
-    const domMatch = parsed.dayOfMonth.values.includes(p.day);
-    const dowMatch = parsed.dayOfWeek.values.includes(p.weekday);
-    // Standard cron behavior: if both dom and dow are restricted (not *), match either
-    const domIsWild = parsed.dayOfMonth.values.length === 31;
-    const dowIsWild = parsed.dayOfWeek.values.length === 7;
-    let dayMatch: boolean;
-    if (domIsWild && dowIsWild) {
-      dayMatch = true;
-    } else if (domIsWild) {
-      dayMatch = dowMatch;
-    } else if (dowIsWild) {
-      dayMatch = domMatch;
-    } else {
-      // Both restricted: OR logic (standard cron behavior)
-      dayMatch = domMatch || dowMatch;
+    if (!matchesDay(parsed, p)) {
+      candidate = buildDate(p.year, p.month, p.day + 1, 0, 0);
+      continue;
+    }
+    if (parsed.hour.values.includes(p.hour) && parsed.minute.values.includes(p.minute)) {
+      return candidate.toISOString();
     }
 
-    if (!dayMatch) {
-      // Advance to next day
-      candidate = buildDateInTimezone(p.year, p.month, p.day + 1, 0, 0, timezone);
+    // Local hour/minute jumps can skip the second occurrence of a folded hour
+    // or cycle on a nonexistent spring time. Traverse UTC minutes whenever the
+    // next day has a different offset; calendar exclusions can still jump.
+    const tomorrow = new Date(candidate.getTime() + DAY_MS);
+    const tomorrowParts = getDatePartsInTimezone(tomorrow, formatter);
+    const transitionAhead =
+      localTimestamp(tomorrowParts) - tomorrow.getTime() !==
+      localTimestamp(p) - candidate.getTime();
+    if (transitionAhead) {
+      candidate = new Date(candidate.getTime() + MINUTE_MS);
       continue;
     }
 
-    // Check hour
-    if (!parsed.hour.values.includes(p.hour)) {
-      const nh = nextValue(parsed.hour.values, p.hour + 1);
-      const firstMinute = valueAt(parsed.minute.values, 0, 'minute field values');
-      if (nh.wrapped) {
-        candidate = buildDateInTimezone(
-          p.year,
-          p.month,
-          p.day + 1,
-          nh.value,
-          firstMinute,
-          timezone
-        );
-      } else {
-        candidate = buildDateInTimezone(p.year, p.month, p.day, nh.value, firstMinute, timezone);
-      }
-      continue;
-    }
-
-    // Check minute
-    if (!parsed.minute.values.includes(p.minute)) {
-      const nm = nextValue(parsed.minute.values, p.minute + 1);
-      if (nm.wrapped) {
-        // Advance to next valid hour
-        const nh = nextValue(parsed.hour.values, p.hour + 1);
-        if (nh.wrapped) {
-          candidate = buildDateInTimezone(p.year, p.month, p.day + 1, nh.value, nm.value, timezone);
-        } else {
-          candidate = buildDateInTimezone(p.year, p.month, p.day, nh.value, nm.value, timezone);
-        }
-      } else {
-        candidate = buildDateInTimezone(p.year, p.month, p.day, p.hour, nm.value, timezone);
-      }
-      continue;
-    }
-
-    // All fields match
-    return candidate.toISOString();
+    const next = nextTimeOfDay(parsed, p);
+    candidate = buildDate(p.year, p.month, next.day, next.hour, next.minute);
   }
 
-  throw new Error('Could not find next fire time within 2 years');
+  throw new Error(`Cron search exceeded work limit of ${maxSteps} steps`);
 }
 
 /**
@@ -366,38 +231,21 @@ function buildDateInTimezone(
   day: number,
   hour: number,
   minute: number,
-  timezone: string
+  formatter: Intl.DateTimeFormat
 ): Date {
-  // Handle day overflow by using a temporary date
-  const tempDate = new Date(Date.UTC(year, month - 1, day, hour, minute, 0, 0));
-  const tempYear = tempDate.getUTCFullYear();
-  const tempMonth = tempDate.getUTCMonth() + 1;
-  const tempDay = tempDate.getUTCDate();
-  const tempHour = tempDate.getUTCHours();
-  const tempMinute = tempDate.getUTCMinutes();
-
-  // Create a date string in ISO format and use the timezone to find the offset
-  const isoStr = `${tempYear}-${String(tempMonth).padStart(2, '0')}-${String(tempDay).padStart(2, '0')}T${String(tempHour).padStart(2, '0')}:${String(tempMinute).padStart(2, '0')}:00`;
-
-  // Estimate: create as UTC, then adjust based on timezone offset
-  const utcEstimate = new Date(isoStr + 'Z');
-  const parts = getDatePartsInTimezone(utcEstimate, timezone);
-
-  // Calculate the difference between what we want and what we got
-  const wantMinutes = tempHour * 60 + tempMinute;
-  const gotMinutes = parts.hour * 60 + parts.minute;
-  let diffMinutes = wantMinutes - gotMinutes;
-
-  // Handle day boundary
-  if (parts.day !== tempDay) {
-    if (parts.day < tempDay || parts.month < tempMonth) {
-      diffMinutes += 24 * 60;
-    } else {
-      diffMinutes -= 24 * 60;
-    }
-  }
-
-  return new Date(utcEstimate.getTime() + diffMinutes * 60_000);
+  // Full timestamps handle month/year rollover and day overflow. Probe offsets
+  // on both sides so a midnight transition cannot send a calendar jump backwards.
+  const wanted = Date.UTC(year, month - 1, day, hour, minute);
+  const candidates = [-DAY_MS, 0, DAY_MS].map((delta) => {
+    const probe = new Date(wanted + delta);
+    const offset = localTimestamp(getDatePartsInTimezone(probe, formatter)) - probe.getTime();
+    return wanted - offset;
+  });
+  // Prefer the earlier instant in a fold; in a gap choose the instant after it.
+  const earliest = new Date(Math.min(...candidates));
+  return localTimestamp(getDatePartsInTimezone(earliest, formatter)) === wanted
+    ? earliest
+    : new Date(Math.max(...candidates));
 }
 
 // =============================================================================

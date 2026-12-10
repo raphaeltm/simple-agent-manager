@@ -11,7 +11,11 @@ import {
   recordLifecycleTimings,
 } from '../../services/lifecycle-timings';
 import { nodeStatusTerminatesCallbacks } from '../../services/node-callback-auth';
-import { recordSessionSnapshotTrace } from '../../services/session-snapshot-traces';
+import {
+  recordSessionSnapshotTrace,
+  type SessionSnapshotTraceOperation,
+  type SessionSnapshotTraceOutcome,
+} from '../../services/session-snapshot-traces';
 import { loadWorkspaceCallbackIdentity, verifyWorkspaceCallbackAuth } from './_helpers';
 
 type CallbackWorkspace = NonNullable<Awaited<ReturnType<typeof loadWorkspaceCallbackIdentity>>>;
@@ -25,8 +29,8 @@ async function recordSnapshotTraceForCallback(
   env: Env,
   workspace: CallbackWorkspace,
   input: {
-    operation: 'sleep' | 'wake';
-    outcome: 'success' | 'error';
+    operation: SessionSnapshotTraceOperation;
+    outcome: SessionSnapshotTraceOutcome;
     body: Record<string, unknown>;
   }
 ): Promise<void> {
@@ -55,6 +59,14 @@ async function recordSnapshotTraceForCallback(
     failedPhase: input.body.failedPhase,
     errorTail: input.body.errorTail,
   });
+}
+
+/**
+ * `degraded` (VM agents from 2026-12-10): the snapshot capture ran to completion but the
+ * snapshot is not complete. Anything unrecognized is `success`, as before.
+ */
+function traceOutcome(value: unknown): SessionSnapshotTraceOutcome {
+  return value === 'error' || value === 'degraded' ? value : 'success';
 }
 
 export const lifecycleTimingsRoutes = new Hono<{ Bindings: Env }>();
@@ -88,10 +100,15 @@ lifecycleTimingsRoutes.post(
       throw errors.badRequest('Invalid lifecycle timing summary');
     }
     const operation = body.operation;
-    if (operation !== 'workspace' && operation !== 'sleep' && operation !== 'wake') {
+    if (
+      operation !== 'workspace' &&
+      operation !== 'sleep' &&
+      operation !== 'checkpoint' &&
+      operation !== 'wake'
+    ) {
       throw errors.badRequest('Invalid lifecycle operation');
     }
-    const outcome = 'outcome' in body && body.outcome === 'error' ? 'error' : 'success';
+    const outcome = traceOutcome('outcome' in body ? body.outcome : undefined);
     await recordLifecycleTimings(
       c.env.DATABASE,
       operation,
@@ -102,7 +119,9 @@ lifecycleTimingsRoutes.post(
         nodeId: workspace.nodeId,
         chatSessionId: workspace.chatSessionId,
       },
-      outcome
+      // Phase-duration statistics count only operations that achieved their goal; a capture
+      // that produced an incomplete snapshot did not.
+      outcome === 'success' ? 'success' : 'error'
     );
     if (operation !== 'workspace') {
       await recordSnapshotTraceForCallback(c.env, workspace, {

@@ -6,13 +6,15 @@
  * workspace through the same idempotent lifecycle. Split out of
  * `session-sleep-execution.ts` (`.claude/rules/18-file-size-limits.md`).
  */
-import { and, desc, eq, exists, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, exists, inArray, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
+import { expectJsonRecord } from '../lib/runtime-validation';
 import { ulid } from '../lib/ulid';
+import { loadInstantStartupFailureAgent } from './instant-startup-preservation';
 import { NodeAgentHttpError, stopWorkspaceOnNode } from './node-agent';
 import { handOffEmptyWorkspaceNode } from './node-warm-handoff';
 import * as projectDataService from './project-data';
@@ -20,10 +22,14 @@ import { finishConfirmedSleepAttention } from './session-sleep-attention';
 import { finishSleepingWorkspaceComputeCleanup } from './session-sleep-cleanup';
 import { sessionSleepDeferralReason, sleepTeardownSafetyGate } from './session-sleep-eligibility';
 import { sleptFallbackRecord } from './session-sleep-episode';
+import { SessionSleepError } from './session-sleep-errors';
 import type { SleepRequirement } from './session-sleep-requirement';
 import {
+  assertSleepRuntimeIdentity,
   sessionSleepRuntimeChanged,
   SessionSleepRuntimeChangedError,
+  sleepFinalizationClaim,
+  sleepRuntimeIdentity,
 } from './session-sleep-runtime-identity';
 import type { SleepWorkspace } from './session-sleep-workspace';
 import {
@@ -41,33 +47,6 @@ export interface SleepWorkspaceSessionResult {
 }
 
 export { loadSleepWorkspace, type SleepWorkspace } from './session-sleep-workspace';
-
-function sleepRuntimeIdentity(workspace: SleepWorkspace) {
-  return and(
-    eq(schema.workspaces.id, workspace.id),
-    eq(schema.workspaces.userId, workspace.userId),
-    eq(schema.workspaces.projectId, workspace.projectId),
-    eq(schema.workspaces.nodeId, workspace.nodeId),
-    eq(schema.workspaces.chatSessionId, workspace.chatSessionId),
-    workspace.evictionGeneration == null
-      ? isNull(schema.workspaces.evictionGeneration)
-      : eq(schema.workspaces.evictionGeneration, workspace.evictionGeneration)
-  );
-}
-
-async function assertSleepRuntimeIdentity(env: Env, workspace: SleepWorkspace): Promise<void> {
-  const current = await drizzle(env.DATABASE, { schema })
-    .select({ id: schema.workspaces.id })
-    .from(schema.workspaces)
-    .where(
-      and(
-        sleepRuntimeIdentity(workspace),
-        inArray(schema.workspaces.status, ['running', 'recovery', 'sleeping', 'stopped'])
-      )
-    )
-    .get();
-  if (!current) throw new SessionSleepRuntimeChangedError();
-}
 
 // handleStopWorkspace in packages/vm-agent/internal/server/workspaces.go emits
 // this response; TestWorkspaceStopAlreadyStoppedResponseContract pins its JSON.
@@ -103,7 +82,7 @@ export async function loadResumableAgentSession(
     .orderBy(desc(schema.agentSessions.createdAt))
     .limit(1);
   if (!agentSession) {
-    throw new Error('Workspace has no resumable agent session');
+    throw new SessionSleepError('no_agent_session', 'Workspace has no resumable agent session');
   }
   return agentSession;
 }
@@ -136,6 +115,9 @@ export async function finishSleepComputeCleanup(
   env: Env,
   workspace: SleepWorkspace
 ): Promise<void> {
+  // Instant is released by completeSleepTeardown's exact-owned transaction.
+  // Generic task cleanup re-reads the same IDs and could act on an in-place wake.
+  if (workspace.nodeRuntime === 'cf-container') return;
   await finishSleepingWorkspaceComputeCleanup(db, env, {
     workspaceId: workspace.id,
     taskId: workspace.taskId ?? null,
@@ -152,7 +134,8 @@ export async function finishSleepComputeCleanup(
 export async function ensureProjectDataSleeping(
   env: Env,
   workspace: SleepWorkspace,
-  claimId?: string
+  claimId?: string,
+  allowFailedStartup = false
 ): Promise<void> {
   const chatSession = await projectDataService.getSession(
     env,
@@ -169,7 +152,9 @@ export async function ensureProjectDataSleeping(
     ...(claimId
       ? ([
           {
+            ...(allowFailedStartup && chatSession.status === 'failed' ? { failedOnly: true } : {}),
             runtimeGuard: {
+              ...(allowFailedStartup ? { allowFailedStartup: true } : {}),
               projectId: workspace.projectId,
               userId: workspace.userId,
               workspaceId: workspace.id,
@@ -202,6 +187,10 @@ export async function completeSleepTeardown(
   options: { fallback?: boolean; requestTimeoutMs?: number; requirement?: SleepRequirement } = {}
 ) {
   const db = drizzle(env.DATABASE, { schema });
+  if (verified?.startupFailureIntentJson && options.fallback)
+    throw new Error(
+      'Startup preservation requires a complete held-fence checkpoint; lossy fallback is forbidden'
+    );
   await assertSleepRuntimeIdentity(env, workspace);
   const activity = await projectDataService.getSessionState(
     env,
@@ -210,12 +199,50 @@ export async function completeSleepTeardown(
   );
   const safe = await sleepTeardownSafetyGate(env, workspace, options.requirement)(activity);
   if (!safe.idle) throw new Error(sessionSleepDeferralReason(safe, activity));
-  await ensureProjectDataSleeping(env, workspace, claimId);
+  if (verified?.startupFailureIntentJson && !(await loadInstantStartupFailureAgent(env, verified)))
+    throw new Error('Startup preservation runtime changed or sibling agent is retained');
+  await ensureProjectDataSleeping(
+    env,
+    workspace,
+    claimId,
+    Boolean(verified?.startupFailureIntentJson)
+  );
 
   // `stopping` is durable before this I/O. An interrupted or ambiguous stop
   // is retried forward; it is never rolled back to a deliverable active chat.
   if (workspace.nodeRuntime === 'cf-container') {
-    await sleepVmAgentContainer(env, workspace.nodeId);
+    if (verified?.startupFailureIntentJson) {
+      const startupIntent = expectJsonRecord(
+        JSON.parse(verified.startupFailureIntentJson),
+        'startup sleep intent'
+      );
+      if (typeof startupIntent.nodeRuntimeIncarnationId !== 'string')
+        throw new Error('Startup sleep runtime incarnation is unavailable');
+      const manifest = expectJsonRecord(
+        JSON.parse(verified.manifestJson ?? '{}'),
+        'startup snapshot manifest'
+      );
+      if (
+        typeof manifest.workspaceMutationFenceId !== 'string' ||
+        !manifest.workspaceMutationFenceId ||
+        !verified.agentSessionId
+      )
+        throw new Error('Startup snapshot has no held workspace mutation fence');
+      await sleepVmAgentContainer(env, workspace.nodeId, {
+        requestTimeoutMs: options.requestTimeoutMs,
+        startupScope: {
+          workspaceId: workspace.id,
+          agentSessionId: verified.agentSessionId,
+          workspaceMutationFenceId: manifest.workspaceMutationFenceId,
+          userId: workspace.userId,
+          nodeRuntimeIncarnationId: startupIntent.nodeRuntimeIncarnationId,
+          workspaceGeneration: workspace.evictionGeneration ?? null,
+          snapshotGeneration: verified.snapshotGeneration,
+          sleepClaimId: claimId,
+          startupFailureIntentJson: verified.startupFailureIntentJson,
+        },
+      });
+    } else await sleepVmAgentContainer(env, workspace.nodeId);
   } else {
     try {
       await stopWorkspaceOnNode(workspace.nodeId, workspace.id, env, workspace.userId, {
@@ -232,11 +259,15 @@ export async function completeSleepTeardown(
   }
 
   const now = new Date().toISOString();
-  const confirmedRuntime = exists(
-    db
-      .select({ id: schema.workspaces.id })
-      .from(schema.workspaces)
-      .where(and(sleepRuntimeIdentity(workspace), eq(schema.workspaces.status, 'sleeping')))
+  const finalizationClaim = sleepFinalizationClaim(workspace, claimId, verified);
+  const confirmedRuntime = and(
+    finalizationClaim,
+    exists(
+      db
+        .select({ id: schema.workspaces.id })
+        .from(schema.workspaces)
+        .where(and(sleepRuntimeIdentity(workspace), eq(schema.workspaces.status, 'sleeping')))
+    )
   );
   const workspaceSleeping = db
     .update(schema.workspaces)
@@ -244,6 +275,7 @@ export async function completeSleepTeardown(
     .where(
       and(
         sleepRuntimeIdentity(workspace),
+        finalizationClaim,
         inArray(schema.workspaces.status, ['running', 'recovery', 'sleeping', 'stopped'])
       )
     );
@@ -312,7 +344,17 @@ export async function completeSleepTeardown(
         cleanupBlockedAlertedAt: null,
       })
       .where(and(eq(schema.nodes.id, workspace.nodeId), confirmedRuntime));
-    const result = await db.batch([workspaceSleeping, agentSleeping, nodeSleeping]);
+    const usageEnded = db
+      .update(schema.computeUsage)
+      .set({ endedAt: now })
+      .where(
+        and(
+          eq(schema.computeUsage.workspaceId, workspace.id),
+          sql`${schema.computeUsage.endedAt} IS NULL`,
+          confirmedRuntime
+        )
+      );
+    const result = await db.batch([workspaceSleeping, agentSleeping, nodeSleeping, usageEnded]);
     workspaceChanges = result[0].meta.changes ?? 0;
   } else if (taskSleeping && taskSleepEvent) {
     const result = await db.batch([workspaceSleeping, agentSleeping, taskSleepEvent, taskSleeping]);
@@ -373,7 +415,10 @@ export async function finishAlreadySleeping(
     snapshot.sleepStatus === 'sleeping' &&
     snapshot.sleepingAt
   ) {
-    await projectDataService.sleepSession(env, workspace.projectId, workspace.chatSessionId);
+    // Instant can already be awake again by this retry. Its original owner
+    // committed ProjectData before physical stop; do not replay a new sleep.
+    if (workspace.nodeRuntime !== 'cf-container')
+      await projectDataService.sleepSession(env, workspace.projectId, workspace.chatSessionId);
     await finishConfirmedSleepAttention(
       env,
       workspace.projectId,
@@ -407,7 +452,9 @@ export async function finishSleepCleanup(
   const acpSession = await projectDataService
     .getAcpSession(env, workspace.projectId, agentSession.id)
     .catch(() => null);
-  if (acpSession?.status === 'running') {
+  // Instant wakes this ACP ID in place. Like the DO's idle-sleep path, leave
+  // its retained ACP mirror alone; a delayed interruption could hit the successor.
+  if (workspace.nodeRuntime !== 'cf-container' && acpSession?.status === 'running') {
     await projectDataService
       .transitionAcpSession(env, workspace.projectId, agentSession.id, 'interrupted', {
         actorType: 'system',

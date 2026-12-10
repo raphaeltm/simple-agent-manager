@@ -145,6 +145,55 @@ for (const viewport of [
       await check(page, `inbox-replies-permission-settled-${viewport.label}`);
     });
 
+    test('undelivered replies have truthful status instead of an agent-response hint', async ({
+      page,
+    }) => {
+      await seedTheme(page, 'dark');
+      const base = REPLY_ITEMS[0]!;
+      const latestReply = base.latestReply as Record<string, unknown>;
+      const mock: InboxMockState = {
+        items: [
+          {
+            ...base,
+            ref: 'ask:overdue',
+            stackKey: 'stack-overdue',
+            title: 'Overdue reply ' + 'long title '.repeat(22),
+            withAgent: false,
+            latestReply: { ...latestReply, deliveryState: 'pending' },
+          },
+          {
+            ...base,
+            ref: 'ask:failed',
+            stackKey: 'stack-failed',
+            title: 'Failed reply <script> & Unicode ✓',
+            withAgent: false,
+            latestReply: { ...latestReply, deliveryState: 'failed' },
+          },
+        ],
+        answered: [],
+        archived: [],
+        replied: [],
+      };
+      await setupInboxMocks(page, mock);
+      await page.goto('/inbox');
+      const hints = page.getByTestId('inbox-reply-hint');
+      await expect(hints).toHaveCount(2);
+      await expect(hints.filter({ hasText: 'Reply not yet delivered' })).toBeVisible();
+      await expect(hints.filter({ hasText: 'Reply delivery not confirmed' })).toBeVisible();
+      await expect(hints.filter({ hasText: 'The agent responded' })).toHaveCount(0);
+      await expect(hints.filter({ hasText: 'With the agent' })).toHaveCount(0);
+      await check(page, `inbox-replies-undelivered-${viewport.label}`);
+      await page
+        .getByTestId('inbox-row')
+        .filter({ hasText: 'Overdue reply' })
+        .getByRole('button')
+        .click();
+      await expect(page.getByRole('region', { name: 'Inbox item' })).toContainText(
+        'Reply not yet delivered'
+      );
+      await check(page, `inbox-replies-undelivered-detail-${viewport.label}`);
+    });
+
     test('Archived lists items with the agent', async ({ page }) => {
       await setupInboxMocks(page, state());
       await page.goto('/inbox?filter=archived');

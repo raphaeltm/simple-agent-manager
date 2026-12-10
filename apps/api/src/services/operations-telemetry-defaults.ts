@@ -12,8 +12,11 @@ export const OPERATIONS_TELEMETRY_DEFAULTS = {
   nodeLogCaptureHeartbeatFreshnessMs: 10 * 60 * 1000,
   snapshotTracesPerSession: 10,
   snapshotTraceRetentionDays: 30,
+  snapshotManifestScrubBatchSize: 25,
   actionApprovalTtlMs: 60 * 60 * 1000,
   actionApprovalRetentionDays: 90,
+  debugAgentTraceRetentionDays: 180,
+  debugAgentTraceWriteTimeoutMs: 5_000,
 } as const;
 
 export type OperationsTelemetrySettingKey = keyof typeof OPERATIONS_TELEMETRY_DEFAULTS;
@@ -32,8 +35,11 @@ export const OPERATIONS_TELEMETRY_RANGES: Record<
   nodeLogCaptureHeartbeatFreshnessMs: { min: 60_000, max: 24 * 60 * 60 * 1000 },
   snapshotTracesPerSession: { min: 1, max: 100 },
   snapshotTraceRetentionDays: { min: 1, max: 365 },
+  snapshotManifestScrubBatchSize: { min: 1, max: 500 },
   actionApprovalTtlMs: { min: 60_000, max: 7 * 24 * 60 * 60 * 1000 },
   actionApprovalRetentionDays: { min: 1, max: 365 },
+  debugAgentTraceRetentionDays: { min: 1, max: 365 },
+  debugAgentTraceWriteTimeoutMs: { min: 500, max: 30_000 },
 };
 
 export const OPERATIONS_TELEMETRY_DESCRIPTIONS: Record<OperationsTelemetrySettingKey, string> = {
@@ -49,10 +55,16 @@ export const OPERATIONS_TELEMETRY_DESCRIPTIONS: Record<OperationsTelemetrySettin
   nodeLogCaptureMaxBytes: 'Maximum uncompressed bytes stored per black box node log capture.',
   nodeLogCaptureHeartbeatFreshnessMs:
     'A node must have sent a heartbeat this recently for teardown to attempt a log capture.',
-  snapshotTracesPerSession: 'Sleep/wake step traces kept per chat session.',
-  snapshotTraceRetentionDays: 'Days to keep sleep/wake step traces.',
+  snapshotTracesPerSession: 'Sleep/checkpoint/wake step traces kept per chat session.',
+  snapshotTraceRetentionDays: 'Days to keep sleep/checkpoint/wake step traces.',
+  snapshotManifestScrubBatchSize:
+    'Stored session snapshot manifests rewritten per hourly run to remove signed URLs left by older VM agents.',
   actionApprovalTtlMs:
     'Milliseconds an Operations action request waits for a decision, and an approval then stays executable.',
   actionApprovalRetentionDays:
     'Days to keep decided, expired and executed Operations action approval records.',
+  debugAgentTraceRetentionDays:
+    'Days to keep full debugging-agent run traces (redacted prompts, tool calls and results) in R2.',
+  debugAgentTraceWriteTimeoutMs:
+    'Maximum milliseconds saving a debugging-agent run trace may add to a diagnosis before it is abandoned.',
 };

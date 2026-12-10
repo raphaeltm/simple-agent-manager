@@ -1,4 +1,4 @@
-import { bench, describe } from 'vitest';
+import { test } from 'vitest';
 
 import {
   getModelGroupsForAgent,
@@ -66,14 +66,13 @@ x-sam-routes:
     path: /
 `;
 
-describe('compose-parser', () => {
-  bench('parseCompose - multi-service stack', () => {
+test('compose-parser', async ({ bench }) => {
+  await bench('parseCompose - multi-service stack', () => {
     parseCompose(COMPOSE_YAML);
-  });
-
-  bench('parseCompose - minimal single service', () => {
+  }).run();
+  await bench('parseCompose - minimal single service', () => {
     parseCompose(SMALL_COMPOSE_YAML);
-  });
+  }).run();
 });
 
 // ---------------------------------------------------------------------------
@@ -81,23 +80,21 @@ describe('compose-parser', () => {
 // ---------------------------------------------------------------------------
 const AGENT_TYPES = ['claude-code', 'openai-codex', 'mistral-vibe', 'google-gemini', 'opencode'];
 
-describe('model-catalog', () => {
-  bench('getModelsForAgent - flatten all agent catalogs', () => {
+test('model-catalog', async ({ bench }) => {
+  await bench('getModelsForAgent - flatten all agent catalogs', () => {
     for (const agent of AGENT_TYPES) {
       getModelsForAgent(agent);
     }
-  });
-
-  bench('getModelGroupsForAgent - all agents', () => {
+  }).run();
+  await bench('getModelGroupsForAgent - all agents', () => {
     for (const agent of AGENT_TYPES) {
       getModelGroupsForAgent(agent);
     }
-  });
-
-  bench('isKnownModel - hit and miss lookups', () => {
+  }).run();
+  await bench('isKnownModel - hit and miss lookups', () => {
     isKnownModel('claude-code', 'claude-opus-4-8');
     isKnownModel('openai-codex', 'gpt-6-astra');
     isKnownModel('claude-code', 'nonexistent-model');
     isKnownModel('unknown-agent', 'whatever');
-  });
+  }).run();
 });

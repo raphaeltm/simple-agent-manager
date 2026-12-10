@@ -61,6 +61,11 @@ export interface ToolCall {
 export interface Completion {
   choices?: Array<{ message?: { content?: string | null; tool_calls?: ToolCall[] } }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+  /**
+   * The model the request was actually sent to. An admin OpenAI-compatible endpoint can route
+   * diagnosis to a different model than `DebugConfig.model`; traces record this one.
+   */
+  resolvedModel?: string;
 }
 
 export const TOOLS = [

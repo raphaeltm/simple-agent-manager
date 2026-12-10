@@ -87,6 +87,11 @@ func installACPAdapterFixtureShims(t *testing.T, bin string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	patch, err := os.ReadFile(filepath.Join("..", "acp", "claude_acp_patch.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source = append(source, patch...)
 	constant := func(name string) string {
 		found := regexp.MustCompile(`const ` + name + ` = "([^"]+)"`).FindSubmatch(source)
 		if len(found) != 2 {
@@ -98,7 +103,7 @@ func installACPAdapterFixtureShims(t *testing.T, bin string) {
 		}
 		return value
 	}
-	for command, version := range map[string]string{"claude-agent-acp": constant("claudeACPInstallPackage"), "claude": constant("claudeCodeMinVersion") + " (Claude Code)", "codex-acp": "@agentclientprotocol/codex-acp " + constant("codexACPInstallPackage"), "codex": "codex-cli " + constant("codexCLIInstallPackage")} {
+	for command, version := range map[string]string{"claude-agent-acp": constant("claudeACPSteerSafeVersion"), "claude": constant("claudeCodeMinVersion") + " (Claude Code)", "codex-acp": "@agentclientprotocol/codex-acp " + constant("codexACPInstallPackage"), "codex": "codex-cli " + constant("codexCLIInstallPackage")} {
 		if err := os.WriteFile(filepath.Join(bin, command), []byte("#!/bin/sh\nprintf '%s\\n' '"+version+"'\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -154,6 +159,7 @@ func runProviderWireThroughProductionHost(t *testing.T, name string, wire json.R
 		acpConfig:    acp.GatewayConfig{ControlPlaneURL: control.URL, CallbackToken: "test-token", NodeID: "node-1", ProcessLauncher: providerLimitFixtureLauncher{wire}, ContainerWorkDir: bin, Now: func() time.Time { return now }, SettingsResolved: true, TerminalActivityReportAttempts: 1, ActivityReportTimeout: time.Second},
 		sessionHosts: make(map[string]*acp.SessionHost), sessionTaskCtx: map[string]taskCallbackContext{key: {ProjectID: "project-1", TaskID: "task-1", WorkspaceID: "workspace-1", TaskMode: mode}}, sessionMcpServers: make(map[string][]acp.McpServerEntry), sessionProfileOvr: make(map[string]profileOverrides), agentSessions: agentsessions.NewManager(), workspaces: make(map[string]*WorkspaceRuntime)}
 	// A workspace runtime wires the per-session runtime-assets provider, as on a VM.
+	registerHostSessionFixture(t, s, "workspace-1", "agent-1")
 	host := s.getOrCreateSessionHost(key, "workspace-1", "agent-1", agentsessions.Session{ID: "agent-1", WorkspaceID: "workspace-1"}, &WorkspaceRuntime{ID: "workspace-1"}, "")
 	defer host.Stop()
 	agentType := "claude-code"

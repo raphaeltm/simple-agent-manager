@@ -218,6 +218,28 @@ client lasts) are set only by GitHub Environment variables, and the GitHub App i
 their existing pages; see [SAM Connector](/docs/reference/configuration/#sam-connector) and
 [Platform integrations after deploy](/docs/guides/self-hosting/#platform-integrations-after-deploy).
 
+## GitHub webhook recovery
+
+Under **Operations**, these settings let a verified GitHub webhook recover from a brief database
+failure before SAM acknowledges it. Project events, pull-request state and trigger intake must
+finish saving before the response is successful. Invalid signatures, invalid payloads and
+non-transient database errors keep their existing responses.
+
+| Setting                                   | Default | Range   | Purpose                                                                                                    |
+| ----------------------------------------- | ------- | ------- | ---------------------------------------------------------------------------------------------------------- |
+| `operations.githubWebhookD1Attempts`      | 3       | 1–5     | One initial attempt plus a shared allowance for retries across all intake steps. Set 1 to disable retries. |
+| `operations.githubWebhookD1RetryWindowMs` | 2,000   | 1–5,000 | Time after the first transient failure in which another retry may start.                                   |
+
+Healthy deliveries add no configuration reads. There is no sleep between attempts. By default,
+a delivery can repeat failing steps at most twice; at the maximum setting, four times. Retry
+starts stop at the time window, but a database operation already running is allowed to finish.
+Recovery also resolves its settings once on the first failure, using the existing 5-second
+configuration-read timeout. Added latency is bounded by the larger of that lookup time and
+the retry-start window plus the last retry's execution time: `max(5s, 2s + T)` by default,
+`max(5s, 5s + T)` at maximum settings, where `T` is the last repeated step's duration.
+This is not a hard response timeout. An outage that outlasts the budget still fails visibly; GitHub does not
+redeliver failed webhooks automatically.
+
 ## Collaboration
 
 These limit [shared chats and comments](/docs/guides/collaboration/#work-together-in-a-chat), and how much of a chat [a comment opens in](/docs/guides/collaboration/#read-a-comment-in-its-conversation).
@@ -609,7 +631,7 @@ trigger are configured, files them as incidents for that project's agents to inv
   than `lifecycleLatency.regressionPercent` of its p95 over the previous 7 days. Every run logs a
   `lifecycle_latency.daily_summary` line with those numbers for every watched state.
 - **Phase timings are stored.** The phase durations the VM agent reports for provisioning,
-  workspace setup, sleep and wake, and the TaskRunner's step durations, are written to
+  workspace setup, sleep, checkpoint and wake, and the TaskRunner's step durations, are written to
   `lifecycle_phase_timings` (migration `0250_lifecycle_phase_timings.sql`) by
   `recordLifecycleTimings` and `recordRunnerPhase`, one row per phase, as well as being logged.
   The daily check purges them with the same `lifecycleLatency.retentionDays`.
@@ -1041,9 +1063,13 @@ SAM keeps three records that outlive the node or session they describe:
   run only when the node sent a recent heartbeat, and a capture never delays teardown past its
   timeout. `ops_get_node` lists a node's captures and `ops_get_node_log_capture` reads one.
   Captures are raw logs, like debug packages.
-- **Sleep and wake step traces.** For each sleep or wake, the VM agent reports which steps ran, how
-  long each took, which one failed and the end of its error output (secrets are redacted). They
-  appear in `ops_get_session_story` and `ops_timeline`. Older VM agents report timings only.
+- **Sleep, checkpoint and wake step traces.** For each sleep, checkpoint (an idle or operator
+  snapshot that does not sleep the chat) or wake, the VM agent reports which steps ran, how long
+  each took, the outcome, which step failed and the end of its error output. The outcome is
+  `success`, `error`, or `degraded` when the capture finished but its snapshot is incomplete.
+  Secrets and URL query strings are removed from the error output. They appear in
+  `ops_get_session_story` and `ops_timeline`. Older VM agents report timings only, and label
+  checkpoints as sleeps.
 
 All three appear in `ops_timeline`. A daily 03:00 UTC cleanup deletes them after their retention
 period.
@@ -1083,19 +1109,22 @@ again once one has expired.
 
 ### Telemetry and approval settings
 
-| Setting                                         | Default   | Range           | What it controls                                                           |
-| ----------------------------------------------- | --------- | --------------- | -------------------------------------------------------------------------- |
-| `operations.nodeDecisionLogRetentionDays`       | 14        | 1–365           | Days node keep/kill decisions are kept                                     |
-| `operations.nodeDecisionDedupeWindowMs`         | 1,800,000 | 1 minute–1 day  | How long before the same repeated cleanup-sweep decision is recorded again |
-| `operations.nodeLogCaptureRetentionDays`        | 7         | 1–90            | Days black box log captures are kept                                       |
-| `operations.nodeLogCaptureTimeoutMs`            | 5,000     | 500–30,000      | Longest a capture may add before node teardown goes ahead                  |
-| `operations.nodeLogCaptureLinesPerSource`       | 300       | 10–1,000        | Log lines captured from each of the VM agent, systemd and cloud-init       |
-| `operations.nodeLogCaptureMaxBytes`             | 1,000,000 | 10 KB–10 MB     | Largest uncompressed capture stored                                        |
-| `operations.nodeLogCaptureHeartbeatFreshnessMs` | 600,000   | 1 minute–1 day  | How recent a node's heartbeat must be for teardown to try a capture        |
-| `operations.snapshotTracesPerSession`           | 10        | 1–100           | Sleep/wake step traces kept per chat session                               |
-| `operations.snapshotTraceRetentionDays`         | 30        | 1–365           | Days step traces are kept                                                  |
-| `operations.actionApprovalTtlMs`                | 3,600,000 | 1 minute–7 days | How long a request waits for a decision, and an approval then stays usable |
-| `operations.actionApprovalRetentionDays`        | 90        | 1–365           | Days decided, expired and executed approval records are kept               |
+| Setting                                         | Default   | Range           | What it controls                                                                                                                                                     |
+| ----------------------------------------------- | --------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `operations.nodeDecisionLogRetentionDays`       | 14        | 1–365           | Days node keep/kill decisions are kept                                                                                                                               |
+| `operations.nodeDecisionDedupeWindowMs`         | 1,800,000 | 1 minute–1 day  | How long before the same repeated cleanup-sweep decision is recorded again                                                                                           |
+| `operations.nodeLogCaptureRetentionDays`        | 7         | 1–90            | Days black box log captures are kept                                                                                                                                 |
+| `operations.nodeLogCaptureTimeoutMs`            | 5,000     | 500–30,000      | Longest a capture may add before node teardown goes ahead                                                                                                            |
+| `operations.nodeLogCaptureLinesPerSource`       | 300       | 10–1,000        | Log lines captured from each of the VM agent, systemd and cloud-init                                                                                                 |
+| `operations.nodeLogCaptureMaxBytes`             | 1,000,000 | 10 KB–10 MB     | Largest uncompressed capture stored                                                                                                                                  |
+| `operations.nodeLogCaptureHeartbeatFreshnessMs` | 600,000   | 1 minute–1 day  | How recent a node's heartbeat must be for teardown to try a capture                                                                                                  |
+| `operations.snapshotTracesPerSession`           | 10        | 1–100           | Sleep, checkpoint and wake traces kept per chat                                                                                                                      |
+| `operations.snapshotTraceRetentionDays`         | 30        | 1–365           | Days step traces are kept                                                                                                                                            |
+| `operations.snapshotManifestScrubBatchSize`     | 25        | 1–500           | Stored snapshot manifests rewritten per hourly run to remove signed URLs left by older VM agents (D1 and the R2 copy); the job stops scanning after a run finds none |
+| `operations.actionApprovalTtlMs`                | 3,600,000 | 1 minute–7 days | How long a request waits for a decision, and an approval then stays usable                                                                                           |
+| `operations.actionApprovalRetentionDays`        | 90        | 1–365           | Days decided, expired and executed approval records are kept                                                                                                         |
+| `operations.debugAgentTraceRetentionDays`       | 180       | 1–365           | Days full debugging-agent run traces are kept                                                                                                                        |
+| `operations.debugAgentTraceWriteTimeoutMs`      | 5,000     | 500–30,000      | Longest saving a debugging-agent trace may add to a diagnosis                                                                                                        |
 
 ## If the database can't be read
 
@@ -1216,9 +1245,19 @@ the whole start: it is a total limit, not evidence that the workspace actually w
 
 `performance.configReadTimeoutMs` defaults to 5,000 ms (range 100–30,000) for shared platform
 configuration and each session-read attempt. `performance.authReadAttempts` defaults to 2
-(range 1–3), and applies only to read-only session verification after a timeout or configuration
-outage. A denial is returned unchanged; exhausting attempts returns an unavailable error, never
-a fabricated signed-out session.
+(range 1–3). Session verification retries after a timeout or configuration outage. A transient
+D1 error can retry the read-only session/user lookup. All recovery attempts share one lookup
+budget per request (`services/session-lookup-recovery.ts`), including attempts started after a
+timeout. Session creation, refresh and deletion are never retried for D1 errors. A denial is
+returned unchanged; exhausted recovery remains a verification error, never a fabricated
+signed-out session. The browser retains manual Retry for persistent failures.
+
+The healthy path adds no database reads. With defaults, recovery uses at most two lookups
+(up to four SELECTs), including combined transient failures and timeouts. At the maximum
+setting it uses three lookups (up to six SELECTs). The existing response-time ceiling is
+10 seconds by default and 90 seconds at maximum timeout/attempt settings. D1 cannot cancel an
+already-issued query; an expired attempt cannot start another lookup retry
+(`services/read-auth-session.ts`).
 
 Before D1 can supply these settings, shared configuration storage reads use the 5,000 ms
 bootstrap default. Bootstrap cannot depend on reading its own D1 override. Once settings are
@@ -1319,7 +1358,25 @@ Search for **library.multipart** in **Admin → Settings** to lower the browser 
 ceiling or adjust multipart overhead, part/header limits and ingress time. The default
 file ceiling is 50 MiB and cannot be raised above that memory-safe ceiling. Existing
 `LIBRARY_UPLOAD_MAX_BYTES` overrides may lower it further. Library writes, downloads/previews and agent transfers share a 50 MiB memory budget
-per Worker isolate. Small uploads and previews run together; a transfer that does not fit
-receives `429` (or an MCP retry error); retry after the active transfer finishes. HTTP reads hold their reservation through response
+per Worker isolate. Small uploads, previews and agent transfers reserve their own size and run together; a transfer that does not fit
+receives `429` (or an MCP retry error) naming what holds the budget; retry after the active transfer finishes. A reservation whose request never
+finished expires after its hold budget (10 minutes at default timeouts), so it cannot block the isolate indefinitely. HTTP reads hold their reservation through response
 consumption/cancellation and use the existing download timeout for their egress deadline. See [Browser Library upload limits](/docs/reference/configuration/#browser-library-upload-limits)
 for defaults and throughput.
+
+### Task submission during a database interruption
+
+If project authorization hits a temporary database error, SAM retries that read before
+creating task work. If it cannot recover, submission returns `503` with `Retry-After`;
+wait that many seconds before trying again. Permission denials and other database
+errors fail immediately.
+
+Under **Operations**, `operations.taskSubmitAuthorizationAttempts` sets the total
+attempts per authorization check (default 3, allowed 1–10; 1 disables retries).
+`operations.taskSubmitAuthorizationRetryWindowMs` bounds the retries (default 1,000 ms,
+allowed 1–5,000 ms). These controls apply to both authorization checks on a web submit
+and the shared check used by connector callers. SAM reads these settings only after
+a transient failure; an unavailable settings store also produces a retryable response.
+The settings lookup has a separate 5-second deadline. Across both web checks the
+maximum extra wait is 12 seconds with defaults or 20 seconds at the largest override.
+Task insertion, session creation, and runner start are never replayed by this retry.

@@ -3,7 +3,7 @@ import type { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
-import { redactSecretPatterns } from './secret-redaction';
+import { sanitizeSnapshotDiagnosticText } from './secret-redaction';
 import { sleptFallbackRecord } from './session-sleep-episode';
 import { abandonSessionSnapshotCapture } from './session-sleep-fallback-state';
 import {
@@ -205,7 +205,10 @@ export async function completeSessionSnapshot(
     .where(
       and(
         eq(schema.sessionSnapshots.chatSessionId, input.chatSessionId),
-        eq(schema.sessionSnapshots.captureGeneration, captureGeneration)
+        eq(schema.sessionSnapshots.captureGeneration, captureGeneration),
+        input.expectedStartupFailureIntentJson !== undefined
+          ? sql`${schema.sessionSnapshots.startupFailureIntentJson} IS ${input.expectedStartupFailureIntentJson}`
+          : undefined
       )
     );
   if (!(completed.meta.changes ?? 0)) {
@@ -478,5 +481,5 @@ export function sanitizeSessionLifecycleMessage(env: Env, message: string | null
     const code = character.codePointAt(0) ?? 0;
     return code < 0x20 || code === 0x7f ? ' ' : character;
   }).join('');
-  return sessionLifecycleError(env, redactSecretPatterns(withoutControls));
+  return sessionLifecycleError(env, sanitizeSnapshotDiagnosticText(withoutControls));
 }

@@ -103,7 +103,7 @@ work, or planning in one of these areas, open the rule yourself.
 - `51-vm-agent-no-host-mime-dependency.md`: VM Agent Behavior Must Not Depend on Host-Provided MIME/OS Databases. Loads for: packages/vm-agent; packages/shared (src/mime.ts)
 - `52-model-catalog-lifecycle.md`: Model Catalog Lifecycle (Adding and Retiring Provider Models). Loads for: apps/api; packages/shared; packages/ai-proxy
 - `53-scheduled-handler-isolation-and-liveness-signals.md`: Scheduled Handlers: Isolate Every Step, and Never Use a Liveness Timestamp as an Idleness Signal. Loads for: apps/api; packages/project-data; packages/vm-agent (internal/deploy/artifact_client.go, internal/deploy/compose.go, internal/server/health.go); packages/ai-proxy (src/ai-monthly-cost-cron.ts); packages/app-deployment (src/scheduled/**); packages/repo-hosting (src/github-installation-leak-sweep.ts); packages/agent-email (src/recovery.ts)
-- `54-vm-agent-rollout-compatibility.md`: VM Agent Rollout Compatibility. Loads for: packages/vm-agent; scripts (deploy/resolve-vm-agent-release.sh, quality/deploy-reusable-workflow.test.ts)
+- `54-vm-agent-rollout-compatibility.md`: VM Agent Rollout Compatibility. Loads for: packages/vm-agent; scripts (deploy/resolve-vm-agent-release.sh, quality/deploy-reusable-workflow.test.ts, ci/verify-vm-agent-reproducible-build.sh)
 - `55-runaway-cost-emergency-ops.md`: Runaway-Cost Emergency Operations. Loads for: apps/api
 - `56-clipped-overflow-is-invisible-to-document-checks.md`: Horizontal Overflow Inside `overflow-x-hidden` Is Invisible to Document-Level Checks. Loads for: apps/web; packages/acp-client; packages/terminal; packages/ui
 - `56-destructive-provider-ownership-proof.md`: Destructive Provider Ownership Proof. Loads for: packages/providers
@@ -126,7 +126,7 @@ work, or planning in one of these areas, open the rule yourself.
 - `73-optional-struct-fields-must-not-overwrite-on-absence.md`: A Zero-Valued Optional Field Must Not Overwrite Existing State. Loads for: `**/*.go`; `**/*.ts`; `**/*.tsx`; `**/*.sql`
 - `75-external-api-check-then-act.md`: A Conflict From a Remote Uniqueness Constraint Is a Signal, Not a Failure. Loads for: apps/api; packages/repo-hosting; packages/app-deployment; packages/vm-agent (internal/server/vm_jobs.go)
 - `77-library-extension-points-typed-and-exercised.md`: Implement a Library Extension Point Against the Library's Types, and Test It Through the Library. Loads for: apps/api
-- `78-snapshot-capture-must-scale-with-the-session.md`: Snapshot Capture Cost Must Scale With the Session, Not the Repository. Loads for: packages/vm-agent; apps/api (src/services/session-snapshot-capture-cleanup.ts)
+- `78-snapshot-capture-must-scale-with-the-session.md`: Snapshot Capture Cost Must Scale With the Session, Not the Repository. Loads for: packages/vm-agent; apps/api (src/services/session-snapshot-*.ts)
 - `79-new-enum-values-audit-every-denylist.md`: A New Value in a Shared Status Enum Must Audit Every Denylist Over That Enum. Loads for: apps/web; packages/shared
 - `80-sam-glass.md`: SAM Glass. Loads for: apps/web; packages/ui
 - `82-typed-cards-every-harness.md`: A Typed Chat Card Must Render for Every Agent Harness. Loads for: apps/web; packages/shared (src/typed-chat-cards.ts)

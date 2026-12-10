@@ -448,6 +448,9 @@ func TestSessionSnapshotOperationTimeoutDefault(t *testing.T) {
 	if cfg.SessionSnapshotProgressReportTimeout != DefaultSessionSnapshotProgressReportTimeout {
 		t.Fatalf("SessionSnapshotProgressReportTimeout=%v, want %v", cfg.SessionSnapshotProgressReportTimeout, DefaultSessionSnapshotProgressReportTimeout)
 	}
+	if cfg.SessionSnapshotUploadResponseHeaderTimeout != DefaultSessionSnapshotUploadResponseHeaderTimeout || DefaultSessionSnapshotUploadResponseHeaderTimeout != 2*time.Minute {
+		t.Fatalf("SessionSnapshotUploadResponseHeaderTimeout=%v, want the 2m default", cfg.SessionSnapshotUploadResponseHeaderTimeout)
+	}
 }
 
 func TestSessionSnapshotOperationTimeoutOverride(t *testing.T) {
@@ -456,6 +459,7 @@ func TestSessionSnapshotOperationTimeoutOverride(t *testing.T) {
 	t.Setenv("SESSION_SNAPSHOT_OPERATION_TIMEOUT", "7m")
 	t.Setenv("SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL", "3s")
 	t.Setenv("SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT", "750ms")
+	t.Setenv("SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT", "90s")
 
 	cfg, err := Load()
 	if err != nil {
@@ -469,6 +473,9 @@ func TestSessionSnapshotOperationTimeoutOverride(t *testing.T) {
 	}
 	if cfg.SessionSnapshotProgressReportTimeout != 750*time.Millisecond {
 		t.Fatalf("SessionSnapshotProgressReportTimeout=%v, want %v", cfg.SessionSnapshotProgressReportTimeout, 750*time.Millisecond)
+	}
+	if cfg.SessionSnapshotUploadResponseHeaderTimeout != 90*time.Second {
+		t.Fatalf("SessionSnapshotUploadResponseHeaderTimeout=%v, want %v", cfg.SessionSnapshotUploadResponseHeaderTimeout, 90*time.Second)
 	}
 }
 
@@ -523,8 +530,8 @@ func TestHeartbeatWorkspaceMetricDefaultsAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if cfg.HeartbeatDockerStatsTimeout != 2*time.Second {
-		t.Fatalf("HeartbeatDockerStatsTimeout = %v, want 2s", cfg.HeartbeatDockerStatsTimeout)
+	if cfg.HeartbeatDockerStatsTimeout != 5*time.Second {
+		t.Fatalf("HeartbeatDockerStatsTimeout = %v, want 5s", cfg.HeartbeatDockerStatsTimeout)
 	}
 	if cfg.HeartbeatWorkspaceMetricsMaxContainers != 8 {
 		t.Fatalf("HeartbeatWorkspaceMetricsMaxContainers = %d, want 8", cfg.HeartbeatWorkspaceMetricsMaxContainers)

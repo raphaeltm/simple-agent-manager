@@ -13,12 +13,10 @@ import {
   type NodeLifecycleDecisionDetail,
   recordNodeLifecycleDecision,
 } from './node-lifecycle-decisions';
-import { recordDeploymentEnvironmentLifecycleEventBestEffort } from './project-lifecycle-events';
 import type { NodeRow } from './strict-node-deletion-shared';
 
 /** Prefix of the node error message a release writes; operators and tests key on it. */
 export const PROVIDER_INSTANCE_ABSENT_MESSAGE_PREFIX = 'Provider instance not found';
-export const PROVIDER_EXISTENCE_RELEASE_SOURCE = 'deployment_node.provider_instance_absent';
 
 /** The node is still this running managed deployment VM incarnation (`.claude/rules/51`). */
 export function sameIncarnationSql(): string {
@@ -168,18 +166,6 @@ export async function releaseConfirmedAbsentNode(
     provider: node.cloudProvider,
     providerInstanceId: node.providerInstanceId,
   });
-  for (const environment of environments.results) {
-    await recordDeploymentEnvironmentLifecycleEventBestEffort(env, {
-      projectId: environment.projectId,
-      environmentId: environment.id,
-      lifecycle: 'stopped',
-      status: 'stopped',
-      fromStatus: environment.status,
-      nodeId: node.id,
-      userId: node.userId,
-      source: PROVIDER_EXISTENCE_RELEASE_SOURCE,
-      occurredAt: Date.now(),
-    });
-  }
+  // Canonical retirement publishes stopped for exactly the environments it unlinked.
   return 'released';
 }

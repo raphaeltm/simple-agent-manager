@@ -33,7 +33,7 @@ func TestSnapshotClaudeInstallDoesNotConsumeStateBudget(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					list, skipped, _, err := buildContainerHomeArchiveList(inventory, limit, limit)
+					list, skipped, _, err := buildContainerHomeArchiveList(inventory, home, limit, limit)
 					if err != nil {
 						t.Fatal(err)
 					}

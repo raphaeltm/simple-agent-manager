@@ -84,7 +84,7 @@ export function generateCloudInit(
       '100'
     ),
     '{{ docker_memory_min_mb }}': variables.dockerMemoryMinMb ?? '512',
-    '{{ heartbeat_docker_stats_timeout }}': variables.heartbeatDockerStatsTimeout ?? '2s',
+    '{{ heartbeat_docker_stats_timeout }}': variables.heartbeatDockerStatsTimeout ?? '5s',
     '{{ heartbeat_workspace_metrics_max_containers }}':
       variables.heartbeatWorkspaceMetricsMaxContainers ?? '8',
     '{{ heartbeat_workspace_metrics_max_output_bytes }}':
@@ -101,6 +101,8 @@ export function generateCloudInit(
       variables.sessionSnapshotProgressReportInterval ?? '15s',
     '{{ session_snapshot_progress_report_timeout }}':
       variables.sessionSnapshotProgressReportTimeout ?? '5s',
+    '{{ session_snapshot_upload_response_header_timeout }}':
+      variables.sessionSnapshotUploadResponseHeaderTimeout ?? '2m',
     '{{ error_report_flush_interval }}': variables.errorReportFlushInterval ?? '30s',
     '{{ error_report_max_batch_size }}': variables.errorReportMaxBatchSize ?? '10',
     '{{ error_report_max_batch_bytes }}': variables.errorReportMaxBatchBytes ?? '32768',

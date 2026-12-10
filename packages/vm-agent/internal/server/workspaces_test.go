@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -296,23 +295,17 @@ func TestCreateWorkspaceDuplicateProvisioningReturnsIdempotentAccepted(t *testin
 	s := newWorkspaceCreateServer(t, controlPlane.URL, validator)
 	token := signWorkspaceCreateNodeToken(t, privateKey, "node-1", "ws-race")
 
-	var wg sync.WaitGroup
-	responses := make(chan int, 2)
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			rec := postCreateWorkspace(t, s, token, "ws-race")
-			responses <- rec.Code
-		}()
-	}
-	wg.Wait()
-	close(responses)
-
-	for code := range responses {
-		if code != http.StatusAccepted {
-			t.Fatalf("expected duplicate create response status 202, got %d", code)
-		}
+	// This test covers a replay of an admitted, still-provisioning create. Two
+	// unadmitted requests can both miss the early active check; one then waits
+	// behind the lifecycle lock held by our blocked bootstrap. Waiting for that
+	// response before releasing bootstrap creates a test-side circular wait.
+	defer func() {
+		close(release)
+		waitForProvisioningInactive(t, s, "ws-race")
+	}()
+	first := postCreateWorkspace(t, s, token, "ws-race")
+	if first.Code != http.StatusAccepted {
+		t.Fatalf("expected first create status 202, got %d", first.Code)
 	}
 
 	select {
@@ -320,12 +313,13 @@ func TestCreateWorkspaceDuplicateProvisioningReturnsIdempotentAccepted(t *testin
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for provisioning to start")
 	}
+	duplicate := postCreateWorkspace(t, s, token, "ws-race")
+	if duplicate.Code != http.StatusAccepted {
+		t.Fatalf("expected duplicate create status 202, got %d", duplicate.Code)
+	}
 	if got := atomic.LoadInt32(&prepareCalls); got != 1 {
 		t.Fatalf("expected one provisioning call, got %d", got)
 	}
-
-	close(release)
-	waitForProvisioningInactive(t, s, "ws-race")
 }
 
 func TestCreateWorkspaceReplayAfterCompletionDoesNotProvisionAgain(t *testing.T) {

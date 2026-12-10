@@ -52,7 +52,8 @@ const json = (body: unknown, status = 200) =>
     status,
     headers: { 'content-type': 'application/json' },
   });
-const notFound = () => json({ error: { code: 404, message: 'not found' } }, 404);
+const notFound = () =>
+  json({ error: { code: 404, status: 'NOT_FOUND', message: 'not found' } }, 404);
 
 interface FakeInstance {
   id: string;

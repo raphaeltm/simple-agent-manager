@@ -5,15 +5,11 @@ import { maybeJsonRecord } from '../lib/runtime-validation';
 import { ulid } from '../lib/ulid';
 import { consumeFeatureTokenBudget, releaseFeatureTokenBudget } from '../services/ai-token-budget';
 import {
-  type ChatMessage,
   complete,
-  type DebugWindow,
   estimatedTokens,
   executeTool,
   INTERACTIVE_DEBUG_FEATURE_KEY,
   resolveDebugAgentConfig,
-  SYSTEM_PROMPT,
-  type ToolCall,
 } from '../services/debug-agent';
 import {
   completeDiagnosisRunTransition,
@@ -27,42 +23,19 @@ import {
 } from '../services/diagnosis-runner-policy';
 import { redactSensitiveData } from '../services/observability';
 import { deferAlarmWhenDisabled } from '../services/operational-kill-switch';
+import {
+  appendRunEvent,
+  initialRunnerState,
+  recordRunnerTrace,
+  resultCount,
+  type RunnerState,
+  runnerTraceLog,
+} from './diagnosis-runner-support';
 
 const EXECUTOR_VERSION = 'diagnosis-runner-v1';
 
-interface RunnerState {
-  runId: string;
-  createdBy: string;
-  window: DebugWindow;
-  messages: ChatMessage[];
-  pendingTools: ToolCall[];
-  currentStep: 'model' | 'tool';
-  turns: number;
-  inputTokens: number;
-  outputTokens: number;
-  dailyTokensUsed: number;
-  sequence: number;
-  attempt: number;
-  completedStepKeys: string[];
-  inFlightStepKey: string | null;
-}
-
 function safeMessage(error: unknown): string {
   return safeDiagnosisMessage(error);
-}
-
-/** Exported for direct unit testing — see tests/unit/durable-objects/diagnosis-runner.test.ts. */
-export function resultCount(result: string): number | null {
-  try {
-    const parsedRaw = JSON.parse(result) as unknown;
-    const value = maybeJsonRecord(parsedRaw);
-    if (!value) return null;
-    if (typeof value.total === 'number') return value.total;
-    const arrays = Object.values(value).filter(Array.isArray);
-    return arrays.length ? arrays.reduce((count, items) => count + items.length, 0) : null;
-  } catch {
-    return null;
-  }
 }
 
 export class DiagnosisRunner extends DurableObject<Env> {
@@ -84,33 +57,7 @@ export class DiagnosisRunner extends DurableObject<Env> {
         end_time: string;
       }>();
     if (!row) throw new Error('Diagnosis run not found');
-    const window = {
-      errorId: row.error_id,
-      startMs: Date.parse(row.start_time),
-      endMs: Date.parse(row.end_time),
-    };
-    const state: RunnerState = {
-      runId,
-      createdBy: row.created_by,
-      window,
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        {
-          role: 'user',
-          content: `Diagnose ${row.error_id ? `platform error ${row.error_id}` : 'the selected error window'} from ${row.start_time} to ${row.end_time}.`,
-        },
-      ],
-      pendingTools: [],
-      currentStep: 'model',
-      turns: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      dailyTokensUsed: 0,
-      sequence: 0,
-      attempt: 0,
-      completedStepKeys: [],
-      inFlightStepKey: null,
-    };
+    const state = initialRunnerState(row);
     await this.ctx.storage.transaction(async (tx) => {
       await tx.put('state', state);
       await tx.setAlarm(Date.now());
@@ -229,13 +176,15 @@ export class DiagnosisRunner extends DurableObject<Env> {
     );
     if (!reservation.allowed) throw new Error('Daily deployment debugging budget exhausted');
     let completion;
+    const maxTokens = Math.min(config.modelOutputTokens, remaining - estimate);
+    const turnStartedMs = Date.now();
     try {
       completion = await complete(
         this.env,
         config,
         INTERACTIVE_DEBUG_FEATURE_KEY,
         state.messages,
-        Math.min(config.modelOutputTokens, remaining - estimate)
+        maxTokens
       );
     } catch (error) {
       await releaseFeatureTokenBudget(
@@ -250,6 +199,15 @@ export class DiagnosisRunner extends DurableObject<Env> {
     const message = completion.choices?.[0]?.message;
     if (!message) throw new Error('Debugging model returned no message');
     state.turns++;
+    runnerTraceLog(state).turns.push({
+      turn: state.turns,
+      startedAt: new Date(turnStartedMs).toISOString(),
+      durationMs: Date.now() - turnStartedMs,
+      maxTokens,
+      promptTokens: completion.usage?.prompt_tokens ?? null,
+      completionTokens: completion.usage?.completion_tokens ?? null,
+      model: completion.resolvedModel ?? config.model,
+    });
     const usedOutput = completion.usage?.completion_tokens ?? 0;
     const usedInput = completion.usage?.prompt_tokens ?? estimate;
     state.inputTokens += usedInput;
@@ -292,8 +250,18 @@ export class DiagnosisRunner extends DurableObject<Env> {
     const call = state.pendingTools[0];
     if (!call) throw new Error('Diagnosis tool checkpoint is missing its tool call');
     const config = resolveDebugAgentConfig(this.env);
+    const toolStartedMs = Date.now();
     const result = await executeTool(this.env, state.window, config, call);
     state.messages.push({ role: 'tool', content: result, tool_call_id: call.id });
+    runnerTraceLog(state).toolCalls.push({
+      turn: state.turns,
+      toolCallId: call.id,
+      name: call.function.name,
+      arguments: call.function.arguments,
+      resultMessageIndex: state.messages.length - 1,
+      startedAt: new Date(toolStartedMs).toISOString(),
+      durationMs: Date.now() - toolStartedMs,
+    });
     state.pendingTools.shift();
     state.currentStep = state.pendingTools.length ? 'tool' : 'model';
     state.attempt = 0;
@@ -368,44 +336,18 @@ export class DiagnosisRunner extends DurableObject<Env> {
     message: string | null = null,
     count: number | null = null
   ): Promise<void> {
-    const now = new Date().toISOString();
-    await this.env.DATABASE.prepare(
-      `INSERT OR IGNORE INTO debug_diagnosis_run_events
-        (id,run_id,sequence,step_key,event_type,status,source_name,arguments_preview,evidence_preview,result_count,duration_ms,retry_attempt,error_code,error_message,created_at)
-       SELECT ?,?,COALESCE((SELECT MAX(sequence) FROM debug_diagnosis_run_events WHERE run_id=?),0)+1,?,?,?,?,?,?,?,?,?,?,?,?
-       WHERE EXISTS (
-         SELECT 1 FROM debug_diagnosis_runs
-         WHERE id=? AND run_status IN ('queued','running')
-           AND cancel_requested_at IS NULL
-           AND (deadline_at IS NULL OR deadline_at>?)
-       )`
-    )
-      .bind(
-        ulid(),
-        state.runId,
-        state.runId,
-        stepKey,
-        type,
-        status,
-        source,
-        args,
-        evidence,
-        count,
-        duration,
-        state.attempt,
-        code,
-        message,
-        now,
-        state.runId,
-        now
-      )
-      .run();
-    const persisted = await this.env.DATABASE.prepare(
-      'SELECT sequence FROM debug_diagnosis_run_events WHERE run_id=? AND step_key=?'
-    )
-      .bind(state.runId, stepKey)
-      .first<{ sequence: number }>();
-    if (persisted) state.sequence = Math.max(state.sequence, persisted.sequence);
+    await appendRunEvent(this.env.DATABASE, state, {
+      stepKey,
+      type,
+      status,
+      source,
+      args,
+      evidence,
+      duration,
+      code,
+      message,
+      count,
+    });
   }
 
   private async handleFailure(
@@ -464,7 +406,11 @@ export class DiagnosisRunner extends DurableObject<Env> {
       createdBy: state.createdBy,
       now,
     });
-    if (!completed) await this.settleBlockedCompletion(state);
+    if (completed) {
+      await recordRunnerTrace(this.env, state, config, 'succeeded', { diagnosisId: id, diagnosis });
+    } else {
+      await this.settleBlockedCompletion(state);
+    }
     await this.ctx.storage.put('state', state);
   }
 
@@ -475,7 +421,7 @@ export class DiagnosisRunner extends DurableObject<Env> {
     code: string
   ): Promise<void> {
     const now = new Date().toISOString();
-    await finishDiagnosisRunTransition(this.env.DATABASE, {
+    const won = await finishDiagnosisRunTransition(this.env.DATABASE, {
       runId: state.runId,
       eventId: ulid(),
       status,
@@ -483,7 +429,39 @@ export class DiagnosisRunner extends DurableObject<Env> {
       code,
       now,
     });
+    // Only the writer that won the terminal transition records the trace, so a run has one.
+    if (won) await this.captureTrace(state, status, code, message);
     await this.ctx.storage.put('state', state);
+  }
+
+  /**
+   * The stale-run reconciler (`reconcileDiagnosisRuns`) terminalizes deadline-exceeded runs from
+   * the cron, outside this object. It calls this after winning that transition so the run still
+   * leaves a trace of what its checkpoint holds. If the runner is mid-step, the trace stops at the
+   * last checkpoint and omits the in-flight model turn or tool call. Never throws.
+   */
+  async captureTerminalTrace(
+    status: 'failed' | 'cancelled',
+    code: string,
+    message: string
+  ): Promise<void> {
+    const state = await this.ctx.storage.get<RunnerState>('state');
+    if (state) await this.captureTrace(state, status, code, message);
+  }
+
+  private async captureTrace(
+    state: RunnerState,
+    status: 'failed' | 'cancelled',
+    code: string,
+    message: string
+  ): Promise<void> {
+    let config;
+    try {
+      config = resolveDebugAgentConfig(this.env);
+    } catch {
+      return; // A misconfigured model already failed the run; there is no config to record.
+    }
+    await recordRunnerTrace(this.env, state, config, status, { code, message });
   }
 
   private async settleBlockedCompletion(state: RunnerState): Promise<void> {

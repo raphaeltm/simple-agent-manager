@@ -48,6 +48,7 @@ export const VM_AGENT_OUTPUTS = [
   'apps/api/container-artifacts/vm-agent-linux-amd64',
   'apps/api/container-artifacts/sam-builder-linux-amd64',
   'apps/api/container-artifacts/install-opencode.sh',
+  'apps/api/container-artifacts/patch-claude-acp.sh',
   'apps/api/container-artifacts/vm-agent-version.json',
 ];
 /** Outputs of the `publish-cli` phase (`make -C packages/cli build-all version`). */

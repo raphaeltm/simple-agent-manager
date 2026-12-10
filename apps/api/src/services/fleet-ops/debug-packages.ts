@@ -15,10 +15,11 @@ import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
+import { readBodyCapped } from '../../lib/read-body-capped';
 import { releaseArrayBuffer } from '../../lib/release-array-buffer';
 import { deleteFiles, uploadFile } from '../file-library';
 import { getUploadMaxBytes } from '../file-library-config';
-import { acquireLibraryMemory } from '../library-memory';
+import { acquireLibraryMemory, declaredBodyBytes } from '../library-memory';
 import { openNodeDiagnosticDownload } from '../node-agent-diagnostics';
 import { type NodeAccess, runNodeDiagnostic } from '../node-diagnostics-access';
 import { configuredFeedbackProjectId } from '../platform-feedback-incident-config';
@@ -35,31 +36,11 @@ export class DebugPackageTooLargeError extends Error {
 }
 
 /** Reads a stream into one buffer, cancelling it as soon as more than `capBytes` arrive. */
-export async function readStreamCapped(
+export function readStreamCapped(
   body: ReadableStream<Uint8Array> | null,
   capBytes: number
 ): Promise<ArrayBuffer> {
-  if (!body) return new ArrayBuffer(0);
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > capBytes) {
-      await reader.cancel('debug package byte cap exceeded').catch(() => undefined);
-      throw new DebugPackageTooLargeError(capBytes);
-    }
-    chunks.push(value);
-  }
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out.buffer;
+  return readBodyCapped(body, capBytes, () => new DebugPackageTooLargeError(capBytes));
 }
 
 export function debugPackageDirectory(nodeId: string): string {
@@ -88,9 +69,14 @@ export async function captureDebugPackage(
   if (outcome.status !== 'ok') return outcome;
 
   const response = outcome.value;
+  const declared = Number(response.headers.get('Content-Length'));
+  // A proven length within the cap bounds what the read may hold (enforced below), so a small
+  // package reserves its own size; an absent, encoded or invalid one takes the whole budget.
+  const proven = declaredBodyBytes(response.headers);
+  const reservedBytes = proven !== undefined && proven <= capBytes ? proven : undefined;
   let release: () => void;
   try {
-    release = acquireLibraryMemory();
+    release = acquireLibraryMemory(reservedBytes, { holder: 'debug package' });
   } catch (error) {
     // The diagnostic response is already open, but no archive has been buffered.
     void response.body?.cancel().catch(() => {});
@@ -98,15 +84,19 @@ export async function captureDebugPackage(
   }
   let data: ArrayBuffer | undefined;
   try {
-    const declared = Number(response.headers.get('Content-Length'));
     try {
       if (Number.isFinite(declared) && declared > capBytes) {
         await response.body?.cancel('debug package byte cap exceeded').catch(() => undefined);
         throw new DebugPackageTooLargeError(capBytes);
       }
-      data = await readStreamCapped(response.body, capBytes);
+      // Never read past what was reserved: a body longer than its declared length is refused.
+      data = await readStreamCapped(response.body, reservedBytes ?? capBytes);
     } catch (error) {
       if (error instanceof DebugPackageTooLargeError) {
+        if (reservedBytes !== undefined) {
+          // The archive is within the cap but its body overran the length it declared.
+          throw new Error(`Debug package body exceeded its declared ${reservedBytes} bytes`);
+        }
         return {
           status: 'too_large' as const,
           capBytes,

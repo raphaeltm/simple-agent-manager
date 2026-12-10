@@ -20,9 +20,14 @@ const mocks = vi.hoisted(() => ({
   sessionSnapshotDirectUploadAvailable: vi.fn(),
   verifyCallbackToken: vi.fn(),
   verifySessionSnapshotRelayAuthorization: vi.fn(),
+  persistError: vi.fn(),
 }));
 
 vi.mock('drizzle-orm/d1');
+vi.mock('../../../src/services/observability-errors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/services/observability-errors')>()),
+  persistError: mocks.persistError,
+}));
 vi.mock('../../../src/middleware/auth', () => ({
   requireAuth: () => vi.fn((c: any, next: any) => next()),
   requireApproved: () => vi.fn((c: any, next: any) => next()),
@@ -860,6 +865,26 @@ describe('workspaces session snapshot callback routes', () => {
     );
     expect(incompleteHarness.status).toBe(400);
 
+    const completedBeforeFreshAttempt = mocks.completeSessionSnapshot.mock.calls.length;
+    const ungrantedFreshHarness = await app.request(
+      '/api/workspaces/WS_1/session-snapshot/complete',
+      {
+        method: 'POST',
+        headers: { Authorization: 'Bearer callback-token', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...body,
+          runtime: 'cf-container',
+          manifest: { ...body.manifest, acpSessionId: undefined, harnessResumeMode: 'fresh' },
+        }),
+      },
+      runtimeBindings
+    );
+    expect(ungrantedFreshHarness.status).toBe(400);
+    await expect(ungrantedFreshHarness.json()).resolves.toMatchObject({
+      message: 'Fresh harness snapshot requires current startup preservation authority',
+    });
+    expect(mocks.completeSessionSnapshot).toHaveBeenCalledTimes(completedBeforeFreshAttempt);
+
     const checksumMismatch = await app.request(
       '/api/workspaces/WS_1/session-snapshot/complete',
       {
@@ -1252,5 +1277,168 @@ describe('workspaces session snapshot callback routes', () => {
     expect(res.status).toBe(400);
     expect(r2.head).not.toHaveBeenCalled();
     expect(mocks.completeSessionSnapshot).not.toHaveBeenCalled();
+  });
+
+  describe('signed URLs and degraded completions (2026-12-10)', () => {
+    const SECRET = 'deadbeefcafef00dsignature';
+    const SIGNED_URL =
+      'https://acct.r2.cloudflarestorage.com/test-snapshots/chat-1/generation-1/home.tar' +
+      `?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=abbbaadf%2F20261209&X-Amz-Signature=${SECRET}`;
+    const post = (path: string, body: unknown) =>
+      app.request(
+        `/api/workspaces/WS_1/session-snapshot/${path}`,
+        {
+          method: 'POST',
+          headers: { Authorization: 'Bearer callback-token', 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        runtimeBindings
+      );
+
+    function degradedCompletion(manifestExtras: Record<string, unknown> = {}) {
+      return {
+        chatSessionId: 'chat-1',
+        agentSessionId: 'agent-session-1',
+        generation: 'generation-1',
+        runtime: 'vm',
+        status: 'degraded',
+        degradation: 'home-skipped',
+        baseCommit: BASE_COMMIT,
+        manifest: {
+          version: 1,
+          chatSessionId: 'chat-1',
+          workspaceId: 'WS_1',
+          agentSessionId: 'agent-session-1',
+          acpSessionId: 'acp-session-1',
+          agentType: 'claude-code',
+          baseCommit: BASE_COMMIT,
+          status: 'degraded',
+          degradation: 'home-skipped',
+          skipped: [
+            {
+              path: '$HOME',
+              reason: `Put "${SIGNED_URL}": net/http: timeout awaiting response headers`,
+            },
+          ],
+          artifacts: { wip: { sizeBytes: 3, sha256: WIP_SHA256 } },
+          createdAt: '2026-12-09T20:05:34Z',
+          ...manifestExtras,
+        },
+      };
+    }
+
+    beforeEach(() => {
+      r2.head.mockImplementation(async (key: string) =>
+        key.endsWith('wip.bundle')
+          ? { size: 3, checksums: { sha256: checksumBytes(WIP_SHA256) } }
+          : null
+      );
+    });
+
+    it('stores a degraded manifest without the signed URL and records a platform error', async () => {
+      const res = await post('complete', degradedCompletion());
+      expect(res.status).toBe(200);
+
+      const stored = mocks.completeSessionSnapshot.mock.calls[0]?.[2] as {
+        manifest: { skipped: Array<{ reason: string }> };
+      };
+      const reason = stored.manifest.skipped[0]?.reason ?? '';
+      expect(reason).not.toContain(SECRET);
+      expect(reason).not.toMatch(/X-Amz-/i);
+      expect(reason).toContain('/generation-1/home.tar?[REDACTED]');
+      expect(reason).toContain('timeout awaiting response headers');
+
+      expect(mocks.persistError).toHaveBeenCalledTimes(1);
+      const [, row] = mocks.persistError.mock.calls[0] as [unknown, Record<string, any>];
+      expect(row).toMatchObject({
+        source: 'api',
+        level: 'error',
+        message: 'Session snapshot degraded (home-skipped)',
+        workspaceId: 'WS_1',
+        nodeId: 'node-1',
+        sessionId: 'chat-1',
+        userId: 'user-1',
+      });
+      expect(row.context).toMatchObject({ event: 'session_snapshot.degraded', skippedCount: 1 });
+      expect(JSON.stringify(row)).not.toContain(SECRET);
+    });
+
+    it('keeps omitted runtime entries and records no error for a complete snapshot', async () => {
+      r2.head.mockImplementation(async (key: string) =>
+        key.endsWith('home.tar')
+          ? { size: 4, checksums: { sha256: checksumBytes(HOME_SHA256) } }
+          : { size: 3, checksums: { sha256: checksumBytes(WIP_SHA256) } }
+      );
+      const omitted = [
+        { path: '~/.config/pulse/ce960fee8a1f471facc0c2387d33d865-runtime', kind: 'symlink' },
+        { path: '~/agent.sock', kind: 'socket' },
+      ];
+      const complete = degradedCompletion({
+        status: 'available',
+        degradation: 'none',
+        skipped: [],
+        omitted,
+        omittedCount: 2,
+        artifacts: {
+          home: { sizeBytes: 4, sha256: HOME_SHA256 },
+          wip: { sizeBytes: 3, sha256: WIP_SHA256 },
+        },
+      });
+      const res = await post('complete', { ...complete, status: 'available', degradation: 'none' });
+      expect(res.status).toBe(200);
+      await expect(res.json()).resolves.toEqual({ status: 'available', degradation: 'none' });
+      expect(mocks.completeSessionSnapshot).toHaveBeenCalledWith(
+        expect.anything(),
+        runtimeBindings,
+        expect.objectContaining({
+          status: 'available',
+          degradation: 'none',
+          manifest: expect.objectContaining({ omitted, omittedCount: 2 }),
+        })
+      );
+      expect(mocks.persistError).not.toHaveBeenCalled();
+    });
+
+    it('strips signed URLs from capture failures and restore results before storing them', async () => {
+      expect(
+        (
+          await post('failure', {
+            chatSessionId: 'chat-1',
+            generation: 'generation-1',
+            error: `Put "${SIGNED_URL}": EOF`,
+          })
+        ).status
+      ).toBe(204);
+      const failure = mocks.recordSessionSnapshotCaptureFailure.mock.calls[0]?.[2] as {
+        error: string;
+      };
+      expect(failure.error).not.toContain(SECRET);
+      expect(failure.error).toContain('home.tar?[REDACTED]');
+      // An outright capture failure is visible to ops_search_errors too.
+      expect(mocks.persistError).toHaveBeenCalledTimes(1);
+      const [, failureRow] = mocks.persistError.mock.calls[0] as [unknown, Record<string, any>];
+      expect(failureRow).toMatchObject({
+        level: 'error',
+        message: 'Session snapshot capture failed',
+        workspaceId: 'WS_1',
+        sessionId: 'chat-1',
+      });
+      expect(JSON.stringify(failureRow)).not.toContain(SECRET);
+
+      expect(
+        (
+          await post('restore-result', {
+            chatSessionId: 'chat-1',
+            status: 'failed',
+            message: `Get "${SIGNED_URL}": EOF`,
+          })
+        ).status
+      ).toBe(204);
+      const restore = mocks.recordSessionSnapshotRestoreResult.mock.calls[0]?.[2] as {
+        message: string;
+      };
+      expect(restore.message).not.toContain(SECRET);
+      expect(restore.message).toContain('home.tar?[REDACTED]');
+    });
   });
 });

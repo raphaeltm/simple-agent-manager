@@ -14,6 +14,7 @@ import {
   type ContainerWorkspaceDeletionAuthority,
   requireNodeWorkspaceArtifactsDeleted,
 } from './node-workspace-retirement-guard';
+import { recordDeploymentEnvironmentLifecycleEventBestEffort } from './project-lifecycle-events';
 import { deleteNodeResourcesStrict, type StrictNodeRuntimeIdentity } from './strict-node-deletion';
 import { WORKSPACE_DELETION_DIAGNOSTIC_PREFIX } from './workspace-deletion';
 import { finalizeWorkspaceLifecycleClosure } from './workspace-lifecycle-finalizer';
@@ -297,7 +298,7 @@ export async function retireDeletedDeploymentNodeRecord(
   // D1 batches are atomic: a failure cannot commit the node tombstone while
   // leaving its environments permanently stopping. Every dependent statement
   // checks the same proof, so a lost CAS cannot mutate a new incarnation.
-  const [terminalNode] = await db.batch([
+  const [terminalNode, , stoppedEnvironments] = await db.batch([
     db
       .update(schema.nodes)
       .set({
@@ -345,7 +346,13 @@ export async function retireDeletedDeploymentNodeRecord(
         observedAt: now,
         updatedAt: now,
       })
-      .where(and(eq(schema.deploymentEnvironments.nodeId, nodeId), terminalFence)),
+      .where(and(eq(schema.deploymentEnvironments.nodeId, nodeId), terminalFence))
+      // Capture the affected identities in the same mutation that clears their node link.
+      // A retry or competing finalizer returns no environments and publishes no duplicate.
+      .returning({
+        environmentId: schema.deploymentEnvironments.id,
+        projectId: schema.deploymentEnvironments.projectId,
+      }),
     db
       .update(schema.workspaces)
       .set({ status: 'deleted', updatedAt: now })
@@ -363,6 +370,20 @@ export async function retireDeletedDeploymentNodeRecord(
   if ((terminalNode.meta.changes ?? 0) !== 1) {
     throw new Error('Deployment node terminal proof no longer matches the current incarnation');
   }
+
+  await Promise.all(
+    stoppedEnvironments.map((environment) =>
+      recordDeploymentEnvironmentLifecycleEventBestEffort(env, {
+        ...environment,
+        lifecycle: 'stopped',
+        status: 'stopped',
+        nodeId,
+        userId,
+        source: 'deployment_node.retire',
+        occurredAt: now,
+      })
+    )
+  );
 
   await finalizeWorkspaceLifecycleClosure(env, {
     nodeId,

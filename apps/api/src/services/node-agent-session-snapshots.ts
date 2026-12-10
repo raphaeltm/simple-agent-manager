@@ -20,6 +20,14 @@ interface SessionSnapshotRequest {
   agentType?: string;
   background?: boolean;
   /**
+   * What the capture is for. It labels the VM agent's step trace ("checkpoint" vs "sleep") so
+   * operators can tell a failed sleep from a failed idle checkpoint. Agents older than
+   * 2026-12-10 ignore it and label every capture "sleep".
+   */
+  purpose?: 'sleep' | 'checkpoint';
+  /** Trusted startup-failure sleep intent: a missing ACP context is expected. */
+  freshHarnessExpected?: boolean;
+  /**
    * Fresh workspace-scoped callback token the agent stores before capturing (VM agents
    * accept it on hibernate since 2026-07-11). Without it, a workspace awake longer than
    * CALLBACK_TOKEN_EXPIRY_MS fails every snapshot callback with 401.

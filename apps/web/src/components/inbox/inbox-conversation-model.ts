@@ -126,6 +126,18 @@ export function rowReplyHint(
 ): InboxRowReplyHint | null {
   const latest = item.latestReply;
   if (!latest) return null;
+  if (latest.deliveryState === 'failed')
+    return {
+      fresh: false,
+      text: 'Reply delivery not confirmed · Open the chat to check before resending',
+    };
+  if (latest.deliveryState === 'pending')
+    return {
+      fresh: false,
+      text: item.withAgent
+        ? 'Delivering your reply…'
+        : 'Reply not yet delivered · Open the chat to check',
+    };
   const who = replierName(latest, viewerId);
   const age = formatAge(latest.repliedAt, now);
   // Back from the agent: it responded or changed the ask after the reply. A closed item (the

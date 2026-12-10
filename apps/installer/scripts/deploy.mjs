@@ -49,7 +49,7 @@ const FULL_SCOPES = [
   'artifacts.write',
   TUNNEL_SCOPE,
 ];
-// Installations build SAM from this repository (src/source-policy.ts), so the pinned
+// Installations build SAM from this repository (src/service/source-policy.ts), so the pinned
 // commit must exist there.
 const UPSTREAM_REPOSITORY = 'raphaeltm/simple-agent-manager';
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
@@ -164,7 +164,7 @@ const zone = host.slice('install.'.length);
 const revision = process.env.GITHUB_SHA || checkedOutCommit();
 // The installation service builds exactly this commit from the upstream repository. The
 // check below catches a local-only commit early; it is not a security boundary (GitHub also
-// serves fork commits under the parent repository), and src/source-policy.ts decides at
+// serves fork commits under the parent repository), and src/service/source-policy.ts decides at
 // install time.
 async function resolveSourceCommit() {
   if (!revision)

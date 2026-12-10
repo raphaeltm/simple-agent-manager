@@ -1,19 +1,16 @@
-import { and, eq } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/d1';
-import type { Context } from 'hono';
+import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
-import * as v from 'valibot';
 
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
-import { expectJsonRecord, parseWithSchema } from '../../lib/runtime-validation';
 import { errors } from '../../middleware/error';
-import { isValidGitRefName } from '../../services/branch-name';
+import { sanitizeSnapshotDiagnosticText } from '../../services/secret-redaction';
 import {
   generateSessionSnapshotDirectUploadUrl,
   sessionSnapshotDirectUploadAvailable,
 } from '../../services/session-snapshot-direct-upload';
+import { reportSessionSnapshotCaptureFailure } from '../../services/session-snapshot-failure-report';
 import { sessionSnapshotRestoreResponse } from '../../services/session-snapshot-restore-response';
 import {
   ensureSessionSnapshotUploadRelay,
@@ -24,7 +21,6 @@ import {
 } from '../../services/session-snapshot-upload-relay';
 import {
   buildSessionSnapshotR2Key,
-  completeSessionSnapshot,
   getRestorableSessionSnapshot,
   getSessionSnapshotConfig,
   prepareSessionSnapshot,
@@ -32,177 +28,20 @@ import {
   recordSessionSnapshotCaptureFailure,
   recordSessionSnapshotProgress,
   recordSessionSnapshotRestoreResult,
-  type SessionSnapshotArtifact,
-  type SessionSnapshotDegradation,
-  type SessionSnapshotManifest,
-  type SessionSnapshotStatus,
 } from '../../services/session-snapshots';
-import { markVmAgentContainerActiveWorkEndedBestEffort } from '../../services/vm-agent-container';
-import type { WorkspaceDeletionCallbackKind } from '../../services/workspace-deletion-callback-signal';
-import { assertWorkspaceCallbackResourceById, verifyWorkspaceCallbackAuth } from './_helpers';
+import { verifyWorkspaceCallbackAuth } from './_helpers';
+import { registerSessionSnapshotCompleteRoute } from './session-snapshot-complete';
+import {
+  artifactFromParam,
+  readJsonBody,
+  requiredStringField,
+  requireSnapshotArtifactTarget,
+  requireWorkspace,
+  SHA256_HEX,
+  stringField,
+} from './session-snapshot-route-helpers';
 
 const sessionSnapshotRoutes = new Hono<{ Bindings: Env }>();
-type SnapshotRouteContext = Context<{ Bindings: Env }>;
-
-const ARTIFACTS = new Set<SessionSnapshotArtifact>(['home', 'wip', 'manifest']);
-const COMPLETE_STATUSES = new Set<SessionSnapshotStatus>(['available', 'degraded', 'failed']);
-const DEGRADATIONS = new Set<SessionSnapshotDegradation>([
-  'none',
-  'home-skipped',
-  'wip-skipped',
-  'entries-skipped',
-  'agent-context-skipped',
-  'wip-only',
-  'transcript-only',
-]);
-const SHA256_HEX = /^[a-f0-9]{64}$/;
-const LEGACY_OPENCODE_GENERATED_PATH_PREFIX = '~/.config/opencode/node_modules/';
-
-// Full structural contract for a VM-agent-submitted snapshot manifest — mirrors
-// SessionSnapshotManifest in services/session-snapshots.ts field-for-field.
-// This replaces a blind `as unknown as SessionSnapshotManifest` cast; identity
-// (chatSessionId/workspaceId/agentSessionId match) and business-rule checks
-// (artifact size vs. R2 object size) remain as separate checks below.
-const SessionSnapshotArtifactEntrySchema = v.object({
-  sizeBytes: v.number(),
-  sha256: v.optional(v.string()),
-});
-
-const SessionSnapshotManifestSchema = v.object({
-  version: v.literal(1),
-  chatSessionId: v.string(),
-  workspaceId: v.string(),
-  agentSessionId: v.optional(v.string()),
-  acpSessionId: v.optional(v.string()),
-  agentType: v.optional(v.string()),
-  baseCommit: v.optional(v.string()),
-  git: v.optional(
-    v.object({
-      branch: v.optional(v.string()),
-      upstream: v.optional(v.string()),
-      remote: v.optional(v.string()),
-      detached: v.boolean(),
-    })
-  ),
-  status: v.picklist(['pending', 'available', 'degraded', 'failed', 'expired']),
-  degradation: v.picklist([
-    'none',
-    'home-skipped',
-    'wip-skipped',
-    'entries-skipped',
-    'agent-context-skipped',
-    'wip-only',
-    'transcript-only',
-  ]),
-  skipped: v.array(
-    v.object({
-      path: v.string(),
-      reason: v.string(),
-      sizeBytes: v.optional(v.number()),
-    })
-  ),
-  artifacts: v.object({
-    home: v.optional(SessionSnapshotArtifactEntrySchema),
-    wip: v.optional(SessionSnapshotArtifactEntrySchema),
-  }),
-  createdAt: v.string(),
-});
-
-const FULL_GIT_OBJECT_ID = /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/;
-
-async function readJsonBody(c: SnapshotRouteContext) {
-  const raw = await c.req.raw.text();
-  if (new TextEncoder().encode(raw).byteLength > getSessionSnapshotConfig(c.env).jsonBodyMaxBytes) {
-    throw errors.badRequest('Snapshot request body is too large');
-  }
-  try {
-    return expectJsonRecord(JSON.parse(raw), 'session snapshot request');
-  } catch {
-    throw errors.badRequest('Invalid JSON request body');
-  }
-}
-
-function stringField(body: Record<string, unknown>, key: string, required = true): string | null {
-  const value = body[key];
-  if (typeof value !== 'string' || value.trim() === '') {
-    if (required) throw errors.badRequest(`${key} is required`);
-    return null;
-  }
-  return value.trim();
-}
-
-function optionalStringField(body: Record<string, unknown>, key: string): string | null {
-  if (!(key in body) || body[key] === null || body[key] === undefined) return null;
-  return requiredStringField(body, key);
-}
-
-function requiredStringField(body: Record<string, unknown>, key: string): string {
-  const value = stringField(body, key, true);
-  if (value === null) throw errors.badRequest(`${key} is required`);
-  return value;
-}
-
-function artifactFromParam(value: string | undefined): SessionSnapshotArtifact {
-  if (!ARTIFACTS.has(value as SessionSnapshotArtifact)) {
-    throw errors.badRequest('Unknown snapshot artifact');
-  }
-  return value as SessionSnapshotArtifact;
-}
-
-function checksumHex(value: ArrayBuffer | undefined): string | null {
-  if (!value) return null;
-  return Array.from(new Uint8Array(value), (byte) => byte.toString(16).padStart(2, '0')).join('');
-}
-
-function containsOnlyRegenerableOpenCodeSkips(manifest: SessionSnapshotManifest): boolean {
-  return (
-    manifest.skipped.length > 0 &&
-    manifest.skipped.every(
-      (entry) =>
-        entry.reason === 'unsupported home entry type' &&
-        entry.path.startsWith(LEGACY_OPENCODE_GENERATED_PATH_PREFIX)
-    )
-  );
-}
-
-async function requireWorkspace(
-  c: SnapshotRouteContext,
-  workspaceId: string,
-  callback: WorkspaceDeletionCallbackKind = 'session_snapshot'
-) {
-  const db = drizzle(c.env.DATABASE, { schema });
-  const rows = await db
-    .select()
-    .from(schema.workspaces)
-    .where(eq(schema.workspaces.id, workspaceId))
-    .limit(1);
-  const workspace = rows[0];
-  if (!workspace) {
-    await assertWorkspaceCallbackResourceById(c.env, workspaceId, callback);
-    throw errors.gone('Workspace is missing; callback resource is gone');
-  }
-  await assertWorkspaceCallbackResourceById(c.env, workspaceId, callback);
-  return { db, workspace };
-}
-
-async function requireSnapshotArtifactTarget(c: SnapshotRouteContext) {
-  const workspaceId = c.req.param('id');
-  if (!workspaceId) throw errors.badRequest('workspace id is required');
-  await verifyWorkspaceCallbackAuth(c, workspaceId);
-  const artifact = artifactFromParam(c.req.param('artifact'));
-  if (artifact === 'manifest') {
-    throw errors.badRequest('Manifest is written by the complete endpoint');
-  }
-  const chatSessionId = c.req.query('chatSessionId')?.trim();
-  if (!chatSessionId) throw errors.badRequest('chatSessionId is required');
-  const generation = c.req.query('generation')?.trim();
-  if (!generation) throw errors.badRequest('generation is required');
-  const { db, workspace } = await requireWorkspace(c, workspaceId, 'session_snapshot_artifact');
-  if (!workspace.chatSessionId || workspace.chatSessionId !== chatSessionId) {
-    throw errors.forbidden('Snapshot chat session does not match workspace');
-  }
-  return { artifact, chatSessionId, generation, db, workspace };
-}
 
 sessionSnapshotRoutes.post('/:id/session-snapshot/prepare', async (c) => {
   const workspaceId = c.req.param('id');
@@ -288,7 +127,8 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/failure', async (c) => {
   const body = await readJsonBody(c);
   const chatSessionId = requiredStringField(body, 'chatSessionId');
   const generation = requiredStringField(body, 'generation');
-  const error = requiredStringField(body, 'error');
+  // Capture errors quote transport errors, which can embed presigned R2 URLs.
+  const error = sanitizeSnapshotDiagnosticText(requiredStringField(body, 'error'));
   if (!workspace.chatSessionId || workspace.chatSessionId !== chatSessionId) {
     throw errors.forbidden('Snapshot chat session does not match workspace');
   }
@@ -300,6 +140,14 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/failure', async (c) => {
   if (!recorded) {
     throw errors.conflict('Snapshot capture generation is no longer current');
   }
+  await reportSessionSnapshotCaptureFailure(c.env, {
+    chatSessionId,
+    workspaceId,
+    nodeId: workspace.nodeId,
+    userId: workspace.userId,
+    generation,
+    error,
+  });
   return c.body(null, 204);
 });
 
@@ -398,226 +246,7 @@ sessionSnapshotRoutes.put('/:id/session-snapshot/artifacts/:artifact', async (c)
   return c.json({ key, artifact });
 });
 
-sessionSnapshotRoutes.post('/:id/session-snapshot/complete', async (c) => {
-  const workspaceId = c.req.param('id');
-  await verifyWorkspaceCallbackAuth(c, workspaceId);
-  const { db, workspace } = await requireWorkspace(c, workspaceId, 'session_snapshot_complete');
-  const body = await readJsonBody(c);
-  const chatSessionId = stringField(body, 'chatSessionId');
-  if (!workspace.chatSessionId || workspace.chatSessionId !== chatSessionId) {
-    throw errors.forbidden('Snapshot chat session does not match workspace');
-  }
-
-  let status = requiredStringField(body, 'status') as SessionSnapshotStatus;
-  let degradation = requiredStringField(body, 'degradation') as SessionSnapshotDegradation;
-  const generation = requiredStringField(body, 'generation');
-  if (!COMPLETE_STATUSES.has(status)) throw errors.badRequest('Invalid snapshot status');
-  if (!DEGRADATIONS.has(degradation)) throw errors.badRequest('Invalid snapshot degradation');
-  const manifestRecord = expectJsonRecord(body.manifest, 'snapshot manifest');
-  let manifest: SessionSnapshotManifest;
-  try {
-    manifest = parseWithSchema(
-      SessionSnapshotManifestSchema,
-      manifestRecord,
-      'session snapshot manifest'
-    );
-  } catch {
-    throw errors.badRequest('Snapshot manifest is invalid');
-  }
-  if (
-    manifest.version !== 1 ||
-    manifest.chatSessionId !== chatSessionId ||
-    manifest.workspaceId !== workspaceId
-  ) {
-    throw errors.badRequest('Snapshot manifest identity does not match request');
-  }
-  if (manifest.status !== status || manifest.degradation !== degradation) {
-    throw errors.badRequest('Snapshot manifest lifecycle does not match request');
-  }
-  const requestedBaseCommit = stringField(body, 'baseCommit', false);
-  if (
-    requestedBaseCommit !== null &&
-    manifest.baseCommit &&
-    requestedBaseCommit !== manifest.baseCommit
-  ) {
-    throw errors.badRequest('Snapshot base commit does not match manifest');
-  }
-  const baseCommit = requestedBaseCommit ?? manifest.baseCommit ?? null;
-  if (manifest.git) {
-    if (!baseCommit) throw errors.badRequest('Snapshot Git metadata requires a base commit');
-    if (!FULL_GIT_OBJECT_ID.test(baseCommit)) {
-      throw errors.badRequest('Snapshot Git metadata requires a full Git object ID');
-    }
-    if (manifest.git.detached === Boolean(manifest.git.branch)) {
-      throw errors.badRequest('Snapshot Git branch and detached state are inconsistent');
-    }
-    if (manifest.git.branch && !isValidGitRefName(manifest.git.branch)) {
-      throw errors.badRequest('Snapshot Git branch is invalid');
-    }
-    if (manifest.git.detached && (manifest.git.upstream || manifest.git.remote)) {
-      throw errors.badRequest('Detached snapshot Git state cannot include upstream metadata');
-    }
-    if (manifest.git.upstream && !manifest.git.remote) {
-      throw errors.badRequest('Snapshot Git upstream requires remote metadata');
-    }
-    if (manifest.git.remote && !manifest.git.upstream) {
-      throw errors.badRequest('Snapshot Git remote requires upstream metadata');
-    }
-    if (
-      manifest.git.upstream &&
-      (manifest.git.remote !== 'origin' || !manifest.git.upstream.startsWith('origin/'))
-    ) {
-      throw errors.badRequest('Snapshot Git upstream must use the canonical origin remote');
-    }
-    if (
-      manifest.git.upstream &&
-      !isValidGitRefName(manifest.git.upstream.slice('origin/'.length))
-    ) {
-      throw errors.badRequest('Snapshot Git upstream branch is invalid');
-    }
-  }
-  if (
-    (status === 'available' && degradation !== 'none') ||
-    (status !== 'available' && degradation === 'none')
-  ) {
-    throw errors.badRequest('Snapshot lifecycle status and degradation are inconsistent');
-  }
-  const agentSessionId = optionalStringField(body, 'agentSessionId');
-  const manifestAgentSessionId = optionalStringField(manifestRecord, 'agentSessionId');
-  if (manifestAgentSessionId !== agentSessionId) {
-    throw errors.badRequest('Snapshot agent session does not match request');
-  }
-  const acpSessionId = optionalStringField(manifestRecord, 'acpSessionId');
-  const agentType = optionalStringField(manifestRecord, 'agentType');
-  if ((acpSessionId === null) !== (agentType === null)) {
-    throw errors.badRequest('Snapshot agent context identity is incomplete');
-  }
-  const manifestArtifacts = expectJsonRecord(
-    manifestRecord.artifacts ?? {},
-    'snapshot manifest artifacts'
-  );
-  if (
-    status === 'available' &&
-    (acpSessionId === null || agentType === null || manifest.skipped.length > 0)
-  ) {
-    throw errors.badRequest('Complete snapshots require harness identity and no skipped state');
-  }
-  if (status === 'available' && !('home' in manifestArtifacts)) {
-    throw errors.badRequest('Complete snapshots require the state archive');
-  }
-  const authorization = await db
-    .select({
-      authorizedHomeBytes: schema.sessionSnapshots.authorizedHomeBytes,
-      authorizedHomeSha256: schema.sessionSnapshots.authorizedHomeSha256,
-      authorizedWipBytes: schema.sessionSnapshots.authorizedWipBytes,
-      authorizedWipSha256: schema.sessionSnapshots.authorizedWipSha256,
-    })
-    .from(schema.sessionSnapshots)
-    .where(
-      and(
-        eq(schema.sessionSnapshots.chatSessionId, chatSessionId),
-        eq(schema.sessionSnapshots.captureGeneration, generation)
-      )
-    )
-    .get();
-  if (!authorization) {
-    throw errors.conflict('Snapshot capture generation is no longer current');
-  }
-  const artifactSizes: { homeBytes?: number; wipBytes?: number } = {};
-  const artifactSha256: { homeSha256?: string; wipSha256?: string } = {};
-  for (const [artifact, sizeKey] of [
-    ['home', 'homeBytes'],
-    ['wip', 'wipBytes'],
-  ] as const) {
-    if (!(artifact in manifestArtifacts)) continue;
-    const artifactRecord = expectJsonRecord(
-      manifestArtifacts[artifact],
-      'snapshot ' + artifact + ' artifact'
-    );
-    const claimedSize = artifactRecord.sizeBytes;
-    if (typeof claimedSize !== 'number' || !Number.isSafeInteger(claimedSize) || claimedSize < 0) {
-      throw errors.badRequest('Snapshot ' + artifact + ' size is invalid');
-    }
-    const claimedSha256 =
-      typeof artifactRecord.sha256 === 'string' ? artifactRecord.sha256.toLowerCase() : '';
-    if (!SHA256_HEX.test(claimedSha256)) {
-      throw errors.badRequest('Snapshot ' + artifact + ' SHA-256 is invalid');
-    }
-    const object = await c.env.R2.head(
-      buildSessionSnapshotR2Key(c.env, chatSessionId, generation, artifact)
-    );
-    if (!object) throw errors.badRequest('Snapshot ' + artifact + ' artifact is missing');
-    if (object.size !== claimedSize)
-      throw errors.badRequest('Snapshot ' + artifact + ' size does not match upload');
-    const uploadedSha256 = checksumHex(object.checksums.sha256);
-    if (uploadedSha256 !== null) {
-      if (uploadedSha256 !== claimedSha256) {
-        throw errors.badRequest('Snapshot ' + artifact + ' SHA-256 does not match upload');
-      }
-    } else {
-      const authorizedSize =
-        artifact === 'home' ? authorization.authorizedHomeBytes : authorization.authorizedWipBytes;
-      const authorizedSha256 =
-        artifact === 'home'
-          ? authorization.authorizedHomeSha256
-          : authorization.authorizedWipSha256;
-      if (authorizedSize == null || authorizedSha256 == null) {
-        throw errors.badRequest(
-          'Snapshot ' +
-            artifact +
-            ' SHA-256 is absent from upload and no authorized checksum was recorded'
-        );
-      }
-      if (authorizedSize !== claimedSize) {
-        throw errors.badRequest('Snapshot ' + artifact + ' size does not match authorized upload');
-      }
-      if (authorizedSha256.toLowerCase() !== claimedSha256) {
-        throw errors.badRequest(
-          'Snapshot ' + artifact + ' SHA-256 does not match authorized upload'
-        );
-      }
-    }
-    artifactSizes[sizeKey] = object.size;
-    artifactSha256[artifact === 'home' ? 'homeSha256' : 'wipSha256'] = claimedSha256;
-  }
-  const totalArtifactBytes = (artifactSizes.homeBytes ?? 0) + (artifactSizes.wipBytes ?? 0);
-  if (totalArtifactBytes > getSessionSnapshotConfig(c.env).totalBudgetBytes) {
-    throw errors.badRequest('Snapshot artifacts exceed configured total budget');
-  }
-  if (
-    status === 'degraded' &&
-    degradation === 'entries-skipped' &&
-    'home' in manifestArtifacts &&
-    containsOnlyRegenerableOpenCodeSkips(manifest)
-  ) {
-    status = 'available';
-    degradation = 'none';
-    manifest = { ...manifest, status, degradation, skipped: [] };
-  }
-
-  await completeSessionSnapshot(db, c.env, {
-    workspaceId,
-    chatSessionId,
-    agentSessionId,
-    runtime: stringField(body, 'runtime', false) || 'runtime-neutral',
-    baseCommit,
-    captureGeneration: generation,
-    status,
-    degradation,
-    manifest,
-    artifactSizes,
-    artifactSha256,
-    quiesced: body.quiesced === true,
-  });
-
-  await markVmAgentContainerActiveWorkEndedBestEffort(
-    c.env,
-    workspace.nodeId,
-    'session_snapshot_complete'
-  );
-
-  return c.json({ status, degradation });
-});
+registerSessionSnapshotCompleteRoute(sessionSnapshotRoutes);
 
 sessionSnapshotRoutes.get('/:id/session-snapshot/restore', async (c) => {
   const workspaceId = c.req.param('id');
@@ -682,7 +311,11 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/restore-result', async (c) => 
   await recordSessionSnapshotRestoreResult(db, c.env, {
     chatSessionId,
     status: requiredStringField(body, 'status'),
-    message: stringField(body, 'message', false),
+    // Restore errors can quote the presigned download URL.
+    message: (() => {
+      const message = stringField(body, 'message', false);
+      return message === null ? null : sanitizeSnapshotDiagnosticText(message);
+    })(),
   });
   return c.body(null, 204);
 });

@@ -119,11 +119,13 @@ jobs:
 
   deploy:
     name: Deploy to Cloudflare
-    # Pinned, not ubuntu-latest: the VM-agent amd64 binary is published under an immutable,
-    # content-keyed release path (scripts/deploy/publish-vm-agent-artifacts.sh) and must rebuild
-    # byte-identically. The native amd64 build is cgo-enabled, so its bytes follow the runner's
-    # toolchain; when ubuntu-latest moved to ubuntu-26.04 (2026-11-14) every deploy was refused.
-    # Move this only together with a new VM-agent release key (or a CGO_ENABLED=0 build).
+    # Pinned, not ubuntu-latest. VM-agent binaries are published under an immutable, content-keyed
+    # release path (scripts/deploy/publish-vm-agent-artifacts.sh) and must rebuild byte-identically.
+    # The Makefile now builds them with CGO_ENABLED=0, so they are static and no longer follow the
+    # runner's C toolchain (scripts/ci/verify-vm-agent-reproducible-build.sh proves this in CI).
+    # The pin is kept because other inputs still come from the image (the Go toolchain is pinned
+    # separately; codex runtime and CLI artifacts are not covered by that check): moving it is
+    # now a routine change, not a forced release rotation.
     runs-on: ubuntu-24.04
     needs: validate
     environment: ${{ inputs.environment }}
@@ -191,7 +193,7 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'pnpm'
@@ -1277,6 +1279,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           DEPLOY_ENV: ${{ steps.deploy_resources.outputs.environment }}
           D1_MIGRATION_CHURNING_TABLES: ${{ vars.D1_MIGRATION_CHURNING_TABLES }}
+          D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_ROWS: ${{ vars.D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_ROWS }}
           D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_PERCENT: ${{ vars.D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_PERCENT }}
           D1_MIGRATION_READ_ATTEMPTS: ${{ vars.D1_MIGRATION_READ_ATTEMPTS }}
           D1_MIGRATION_READ_RETRY_DELAY_MS: ${{ vars.D1_MIGRATION_READ_RETRY_DELAY_MS }}
@@ -2120,19 +2123,92 @@ jobs:
       # ========================================
       # Phase 5: Validation
       # ========================================
-      - name: Health Check
+      # Runs after every deploy, and is production's final check. The deployed commit is read from
+      # Cloudflare's account API, which a runner can reach even when the installation's own
+      # protections block it. The public /health request is best effort here: only SAM answering
+      # degraded, or answers that are all server errors, fail the deploy
+      # (scripts/deploy/verify-deployment.ts). Other environments then run Health Check as well.
+      - name: Verify deployed commit
         if: ${{ !inputs.use_shared_engine && (inputs.dry_run != true) }}
+        run: pnpm tsx scripts/deploy/verify-deployment.ts
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          API_WORKER_NAME: ${{ steps.deploy_resources.outputs.api_worker }}
+          DEPLOY_COMMIT_SHA: ${{ steps.deploy-sha.outputs.value }}
+          API_URL: ${{ steps.deploy_resources.outputs.api_url }}
+          DEPLOY_VERIFY_TIMEOUT_MS: ${{ vars.DEPLOY_VERIFY_TIMEOUT_MS }}
+          DEPLOY_VERIFY_POLL_INTERVAL_MS: ${{ vars.DEPLOY_VERIFY_POLL_INTERVAL_MS }}
+          DEPLOY_HEALTH_ATTEMPTS: ${{ vars.DEPLOY_HEALTH_ATTEMPTS }}
+          DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: ${{ vars.DEPLOY_HEALTH_REQUEST_TIMEOUT_MS }}
+
+      # Production ends with "Verify deployed commit" above instead.
+      - name: Health Check
+        if: ${{ !inputs.use_shared_engine && (inputs.dry_run != true) && inputs.environment != 'production' }}
         run: |
           echo "Waiting for API to be ready at $API_URL..."
 
+          # Per-request deadline (optional GitHub Environment variable, default 15 s). Validated here,
+          # before the first attempt, so a bad value fails once with its name instead of turning every
+          # attempt into an error. Worst case: 30 attempts x (deadline + 10 s sleep), 12.5 min at the
+          # default and 55 min at the 100 s ceiling
+          # (Cloudflare's edge ends a request at about 100 s anyway).
+          DEPLOY_HEALTH_REQUEST_TIMEOUT_MS="${DEPLOY_HEALTH_REQUEST_TIMEOUT_MS:-15000}"
+          if ! [[ "$DEPLOY_HEALTH_REQUEST_TIMEOUT_MS" =~ ^[1-9][0-9]{0,5}$ ]] ||
+            (( DEPLOY_HEALTH_REQUEST_TIMEOUT_MS < 1000 || DEPLOY_HEALTH_REQUEST_TIMEOUT_MS > 100000 )); then
+            echo "::error::DEPLOY_HEALTH_REQUEST_TIMEOUT_MS must be whole milliseconds from 1000 to 100000"
+            exit 1
+          fi
+          export DEPLOY_HEALTH_REQUEST_TIMEOUT_MS
+
+          # When the zone's "SAM deploy checks" Cloudflare skip rule is configured, send its header so
+          # stricter zone protections do not block this runner. Node reads the secret directly from
+          # its own environment and prints only the /health body: the value is never formatted,
+          # passed as an argument or printed (rule 83).
+          # On failure it prints one reason line to stderr, built only from the response status,
+          # Cloudflare's cf-mitigated response header and the error's name/code, so a challenge,
+          # a non-2xx status and a network error can be told apart in the log.
+          health_body() {
+            node -e '
+              const value = process.env.DEPLOY_CHECK_HEADER_VALUE;
+              const fail = (reason) => {
+                process.stderr.write(reason);
+                process.exit(1);
+              };
+              fetch(`${process.env.API_URL}/health`, {
+                headers: value ? { "x-sam-deploy-check": value } : {},
+                // Never follow a redirect: it would carry the header to another origin.
+                redirect: "error",
+                signal: AbortSignal.timeout(Number(process.env.DEPLOY_HEALTH_REQUEST_TIMEOUT_MS)),
+              })
+                .then(async (res) => {
+                  if (!res.ok) {
+                    // Log text only: keep the value to a short token so it cannot shape the log.
+                    const mitigated = (res.headers.get("cf-mitigated") || "")
+                      .replace(/[^A-Za-z0-9_-]/g, "")
+                      .slice(0, 32);
+                    fail(`HTTP ${res.status}${mitigated ? ` (cf-mitigated: ${mitigated})` : ""}`);
+                  }
+                  process.stdout.write(await res.text());
+                })
+                .catch((error) => {
+                  const cause = error && error.cause;
+                  const code = cause && typeof cause.code === "string" ? cause.code : "";
+                  const redirect = cause && cause.message === "unexpected redirect";
+                  fail(redirect ? "redirect refused" : `${error && error.name}${code ? ` ${code}` : ""}`);
+                });
+            '
+          }
+
+          reason_file=$(mktemp)
           for i in {1..30}; do
-            RESPONSE=$(curl -sf "$API_URL/health" 2>/dev/null) || {
-              echo "Waiting for API... ($i/30)"
+            RESPONSE=$(health_body 2>"$reason_file") || {
+              echo "Waiting for API... ($i/30): $(head -c 200 "$reason_file")"
               sleep 10
               continue
             }
 
-            STATUS=$(echo "$RESPONSE" | jq -r '.status // empty')
+            STATUS=$(echo "$RESPONSE" | jq -r '.status // empty' 2>/dev/null)
             if [ "$STATUS" = "healthy" ]; then
               echo "API is healthy"
               echo "$RESPONSE" | jq .
@@ -2143,7 +2219,9 @@ jobs:
               exit 1
             fi
 
-            echo "Waiting for API... ($i/30)"
+            # Displayed value only: an untrusted body must not add lines (workflow commands) to the log.
+            SHOWN_STATUS=$(printf '%s' "$STATUS" | tr -cd 'A-Za-z0-9_-' | head -c 32)
+            echo "Waiting for API... ($i/30): HTTP 2xx, status '${SHOWN_STATUS:-not JSON or missing}'"
             sleep 10
           done
 
@@ -2151,6 +2229,8 @@ jobs:
           exit 1
         env:
           API_URL: ${{ steps.deploy_resources.outputs.api_url }}
+          DEPLOY_CHECK_HEADER_VALUE: ${{ secrets.DEPLOY_CHECK_HEADER_VALUE }}
+          DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: ${{ vars.DEPLOY_HEALTH_REQUEST_TIMEOUT_MS }}
 
       # Secondary installations only (never production; the script re-checks the allowlist):
       # seed the two agent test users. No secret value is read, decrypted or copied here; an admin

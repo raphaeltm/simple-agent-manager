@@ -831,6 +831,11 @@ describe('generateCloudInit', () => {
       expect(runcmdSection).toContain('systemctl start vm-agent');
     });
 
+    it('allows the Docker stats sampling window in the default heartbeat timeout', () => {
+      const unitFile = getWriteFile('/etc/systemd/system/vm-agent.service');
+      expect(unitFile.content).toContain('Environment=HEARTBEAT_DOCKER_STATS_TIMEOUT=5s');
+    });
+
     it('renders VM-agent and Docker headroom primitives as write_files entries', () => {
       const config = generateCloudInit(
         baseVariables({
@@ -1956,6 +1961,7 @@ describe('validateCloudInitVariables', () => {
     it.each([
       ['sessionSnapshotProgressReportInterval', 'fifteen seconds'],
       ['sessionSnapshotProgressReportTimeout', 'five seconds'],
+      ['sessionSnapshotUploadResponseHeaderTimeout', 'two minutes'],
     ] satisfies Array<[keyof CloudInitVariables, string]>)('rejects invalid %s', (field, value) => {
       expectInvalidVariables({ [field]: value }, field);
     });
@@ -2530,17 +2536,20 @@ describe('VM session snapshot environment', () => {
     expect(defaults).toContain('Environment=SESSION_SNAPSHOT_OPERATION_TIMEOUT=15m');
     expect(defaults).toContain('Environment=SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL=15s');
     expect(defaults).toContain('Environment=SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT=5s');
+    expect(defaults).toContain('Environment=SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT=2m');
 
     const overridden = generateCloudInit(
       baseVariables({
         sessionSnapshotOperationTimeout: '12m30s',
         sessionSnapshotProgressReportInterval: '3s',
         sessionSnapshotProgressReportTimeout: '750ms',
+        sessionSnapshotUploadResponseHeaderTimeout: '90s',
       }),
       { validateSize: false }
     );
     expect(overridden).toContain('Environment=SESSION_SNAPSHOT_OPERATION_TIMEOUT=12m30s');
     expect(overridden).toContain('Environment=SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL=3s');
     expect(overridden).toContain('Environment=SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT=750ms');
+    expect(overridden).toContain('Environment=SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT=90s');
   });
 });

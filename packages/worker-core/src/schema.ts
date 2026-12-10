@@ -334,6 +334,7 @@ export const credentials = sqliteTable(
       .default(sql`CURRENT_TIMESTAMP`),
   },
   (table) => ({
+    deleteProjectIdIdx: index('idx_delete_credentials_project_id').on(table.projectId),
     userAgentKindUserScope: uniqueIndex('idx_credentials_user_agent_kind_user_scope')
       .on(table.userId, table.agentType, table.credentialKind)
       .where(sql`credential_type = 'agent-api-key' AND project_id IS NULL`),
@@ -390,6 +391,9 @@ export const agentCredentialSetupSessions = sqliteTable(
     completedAt: text('completed_at'),
   },
   (table) => ({
+    deleteProjectIdIdx: index('idx_delete_agent_credential_setup_sessions_project_id').on(
+      table.projectId
+    ),
     oneActive: uniqueIndex('idx_acss_one_active')
       .on(table.userId, table.agentType)
       .where(
@@ -714,6 +718,9 @@ export const projectAccessRequests = sqliteTable(
       .default(sql`CURRENT_TIMESTAMP`),
   },
   (table) => ({
+    deleteInviteLinkIdIdx: index('idx_delete_project_access_requests_invite_link_id').on(
+      table.inviteLinkId
+    ),
     projectRequesterUnique: uniqueIndex('idx_project_access_requests_project_requester').on(
       table.projectId,
       table.requesterUserId
@@ -764,6 +771,7 @@ export const runtimeSecretRequests = sqliteTable(
     updatedAt: integer('updated_at').notNull(),
   },
   (table) => ({
+    deleteProjectIdIdx: index('idx_delete_runtime_secret_requests_project_id').on(table.projectId),
     statusExpiresIdx: index('idx_runtime_secret_requests_status_expires').on(
       table.status,
       table.expiresAt
@@ -1404,6 +1412,8 @@ export const tasks = sqliteTable(
       .default(sql`CURRENT_TIMESTAMP`),
   },
   (table) => ({
+    deleteTriggerIdIdx: index('idx_delete_tasks_trigger_id').on(table.triggerId),
+    deleteSkillIdIdx: index('idx_delete_tasks_skill_id').on(table.skillId),
     autoProvisionedNodeIdx: index('idx_tasks_auto_provisioned_node')
       .on(table.autoProvisionedNodeId)
       .where(sql`auto_provisioned_node_id is not null`),
@@ -2058,6 +2068,10 @@ export const nodes = sqliteTable(
     vmLocation: text('vm_location').notNull().default('nbg1'),
     cloudProvider: text('cloud_provider'),
     providerInstanceId: text('provider_instance_id'),
+    /** One create attempt's own clock; a heartbeat/retry never advances it. */
+    providerCreateStartedAt: text('provider_create_started_at'),
+    /** NULL after a start means the create may still be in flight (including a crashed owner). */
+    providerCreateSettledAt: text('provider_create_settled_at'),
     observedProviderInstanceType: text('observed_provider_instance_type'),
     observedProviderInstanceVcpuCount: integer('observed_provider_instance_vcpu_count'),
     observedProviderInstanceMemoryMb: integer('observed_provider_instance_memory_mb'),
@@ -2252,7 +2266,7 @@ export const workspaces = sqliteTable(
     id: text('id').primaryKey(),
     /** Null when node is destroyed; workspace record preserved for history. set null on node delete. */
     nodeId: text('node_id').references(() => nodes.id, { onDelete: 'set null' }),
-    /** Null for legacy workspaces created before project-first architecture. set null on project delete. */
+    /** Null only after the project is deleted: DELETE /api/projects/:id detaches its workspaces to keep their history. Nothing re-adopts them. */
     projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
     userId: text('user_id')
       .notNull()
@@ -2432,6 +2446,10 @@ export const workspaceResourceSummaries = sqliteTable(
     updatedAt: integer('updated_at').notNull(),
   },
   (table) => ({
+    deleteSkillIdIdx: index('idx_delete_workspace_resource_summaries_skill_id').on(table.skillId),
+    deleteAgentProfileIdIdx: index('idx_delete_workspace_resource_summaries_agent_profile_id').on(
+      table.agentProfileId
+    ),
     taskIdx: index('idx_workspace_resource_summaries_task').on(table.taskId),
     projectSessionIdx: index('idx_workspace_resource_summaries_project_session').on(
       table.projectId,
@@ -2490,6 +2508,9 @@ export const workspaceResourceChunks = sqliteTable(
     uploadedByNodeId: text('uploaded_by_node_id'),
   },
   (table) => ({
+    deleteSummaryIdIdx: index('idx_delete_workspace_resource_chunks_summary_id').on(
+      table.summaryId
+    ),
     taskIdx: index('idx_workspace_resource_chunks_task').on(table.taskId),
     identityIdx: index('idx_workspace_resource_chunks_identity').on(
       table.projectId,
@@ -2740,6 +2761,8 @@ export const sessionSnapshots = sqliteTable(
     sleepRequiredEpisodeStartedAt: text('sleep_required_episode_started_at'),
     /** The bounded-failure decision record (`SessionSleepFallbackRecord`), or NULL. */
     sleepFallbackJson: text('sleep_fallback_json'),
+    /** Exact startup-failure runtime/agent scope retained across queued sleep retries. */
+    startupFailureIntentJson: text('startup_failure_intent_json'),
     cleanupIdentityJson: text('cleanup_identity_json'),
     snapshotGeneration: text('snapshot_generation'),
     captureGeneration: text('capture_generation'),
@@ -2758,6 +2781,7 @@ export const sessionSnapshots = sqliteTable(
       .default(sql`CURRENT_TIMESTAMP`),
   },
   (table) => ({
+    deleteProjectIdIdx: index('idx_delete_session_snapshots_project_id').on(table.projectId),
     failedEvictionRetryIdx: index('idx_session_snapshots_failed_eviction_retry')
       .on(table.updatedAt)
       .where(sql`recovery_status = 'failed' AND eviction_recovery_workspace_id IS NOT NULL`),
@@ -2917,6 +2941,9 @@ export const agentProfilePickerHidden = sqliteTable(
       .default(sql`(datetime('now'))`),
   },
   (table) => ({
+    deleteProjectIdIdx: index('idx_delete_agent_profile_picker_hidden_project_id').on(
+      table.projectId
+    ),
     pk: primaryKey({ columns: [table.userId, table.projectId, table.profileId] }),
     profileIdx: index('idx_agent_profile_picker_hidden_profile').on(table.profileId),
   })
@@ -3608,6 +3635,8 @@ export const triggers = sqliteTable(
       .default(sql`CURRENT_TIMESTAMP`),
   },
   (table) => ({
+    deleteSkillIdIdx: index('idx_delete_triggers_skill_id').on(table.skillId),
+    deleteAgentProfileIdIdx: index('idx_delete_triggers_agent_profile_id').on(table.agentProfileId),
     projectNameUnique: uniqueIndex('idx_triggers_project_name').on(table.projectId, table.name),
     cronSweepIdx: index('idx_triggers_cron_sweep')
       .on(table.sourceType, table.status, table.nextFireAt)
@@ -3936,6 +3965,8 @@ export const triggerEmailMessages = sqliteTable(
       .default(sql`CURRENT_TIMESTAMP`),
   },
   (table) => ({
+    deleteTriggerIdIdx: index('idx_delete_trigger_email_messages_trigger_id').on(table.triggerId),
+    deleteProjectIdIdx: index('idx_delete_trigger_email_messages_project_id').on(table.projectId),
     inboundUnique: uniqueIndex('idx_trigger_email_messages_inbound')
       .on(table.triggerId, table.messageId)
       .where(sql`direction = 'inbound'`),
@@ -4231,6 +4262,9 @@ export const capacityPools = sqliteTable(
       .default(sql`CURRENT_TIMESTAMP`),
   },
   (table) => ({
+    deleteOwnerProjectIdIdx: index('idx_delete_capacity_pools_owner_project_id').on(
+      table.ownerProjectId
+    ),
     defaultInstallationUnique: uniqueIndex('idx_capacity_pools_default_installation')
       .on(table.scope)
       .where(sql`scope = 'installation' AND is_default = 1`),
@@ -4376,6 +4410,9 @@ export const capacityPoolCandidateStaging = sqliteTable(
       .default(sql`CURRENT_TIMESTAMP`),
   },
   (table) => ({
+    deleteCapacitySourceIdIdx: index(
+      'idx_delete_capacity_pool_candidate_staging_capacity_source_id'
+    ).on(table.capacitySourceId),
     publicationIdx: index('idx_capacity_candidate_staging_publication').on(
       table.poolId,
       table.capacitySourceId,
@@ -4403,6 +4440,9 @@ export const capacityPoolRefreshes = sqliteTable(
     lastError: text('last_error'),
   },
   (table) => ({
+    deleteOwnerProjectIdIdx: index('idx_delete_capacity_pool_refreshes_owner_project_id').on(
+      table.ownerProjectId
+    ),
     dueIdx: index('idx_capacity_pool_refreshes_due').on(table.state, table.nextAttemptAt),
   })
 );
@@ -4424,6 +4464,9 @@ export const capacityPoolFallbacks = sqliteTable(
       .default(sql`CURRENT_TIMESTAMP`),
   },
   (table) => ({
+    deleteFallbackPoolIdIdx: index('idx_delete_capacity_pool_fallbacks_fallback_pool_id').on(
+      table.fallbackPoolId
+    ),
     pk: primaryKey({ columns: [table.poolId, table.fallbackPoolId] }),
     orderUnique: uniqueIndex('idx_capacity_pool_fallbacks_order').on(
       table.poolId,
@@ -4928,6 +4971,9 @@ export const projectDataSessionLocations = sqliteTable(
     updatedAt: integer('updated_at').notNull(),
   },
   (table) => ({
+    deleteMigrationIdIdx: index('idx_delete_project_data_session_locations_migration_id').on(
+      table.migrationId
+    ),
     pk: primaryKey({ columns: [table.projectId, table.sessionId] }),
     ownerIdx: index('idx_project_data_session_locations_owner').on(
       table.ownerKind,
@@ -5245,6 +5291,38 @@ export const debugDiagnosisRuns = sqliteTable(
   })
 );
 
+/**
+ * Index of full, redacted debugging-agent run traces stored in R2 (migration 0272). One row per
+ * run of either driver (inline triage or the DiagnosisRunner DO), including failed runs that never
+ * produced a diagnosis. Purged by the daily operations-telemetry retention sweep.
+ */
+export const debugAgentTraces = sqliteTable(
+  'debug_agent_traces',
+  {
+    id: text('id').primaryKey(),
+    r2Key: text('r2_key').notNull(),
+    schemaVersion: integer('schema_version').notNull(),
+    driver: text('driver', { enum: ['inline', 'diagnosis-runner'] }).notNull(),
+    featureKey: text('feature_key').notNull(),
+    model: text('model').notNull(),
+    outcome: text('outcome', { enum: ['succeeded', 'failed', 'cancelled'] }).notNull(),
+    failureCode: text('failure_code'),
+    runId: text('run_id'),
+    diagnosisId: text('diagnosis_id'),
+    errorId: text('error_id'),
+    turns: integer('turns').notNull().default(0),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    sizeBytes: integer('size_bytes').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => ({
+    createdIdx: index('idx_debug_agent_traces_created').on(table.createdAt, table.id),
+    runIdx: index('idx_debug_agent_traces_run').on(table.runId),
+    diagnosisIdx: index('idx_debug_agent_traces_diagnosis').on(table.diagnosisId),
+  })
+);
+
 export const debugDiagnosisRunEvents = sqliteTable(
   'debug_diagnosis_run_events',
   {
@@ -5354,6 +5432,12 @@ export const platformFeedbackTriages = sqliteTable(
       .default(sql`CURRENT_TIMESTAMP`),
   },
   (table) => ({
+    deleteDispatchedTriggerIdIdx: index(
+      'idx_delete_platform_feedback_triages_dispatched_trigger_id'
+    ).on(table.dispatchedTriggerId),
+    deleteDispatchedExecutionIdIdx: index(
+      'idx_delete_platform_feedback_triages_dispatched_execution_id'
+    ).on(table.dispatchedExecutionId),
     dispatchedTaskIdx: index('idx_platform_feedback_triages_dispatched_task').on(
       table.dispatchedTaskId
     ),
@@ -5770,6 +5854,9 @@ export const deploymentReleaseEvents = sqliteTable(
       .default(sql`(datetime('now'))`),
   },
   (table) => ({
+    deleteProjectIdIdx: index('idx_delete_deployment_release_events_project_id').on(
+      table.projectId
+    ),
     releaseSeqIdx: index('idx_deployment_release_events_release_seq').on(
       table.releaseId,
       table.seq
@@ -5917,6 +6004,9 @@ export const deploymentCustomDomainEvents = sqliteTable(
       .default(sql`(datetime('now'))`),
   },
   (table) => ({
+    deleteProjectIdIdx: index('idx_delete_deployment_custom_domain_events_project_id').on(
+      table.projectId
+    ),
     environmentCreatedAtIdx: index('idx_deployment_custom_domain_events_environment_created_at').on(
       table.environmentId,
       table.createdAt
@@ -6321,6 +6411,9 @@ export const inboxReplies = sqliteTable(
     repliedAt: integer('replied_at').notNull(),
     agentActedAt: integer('agent_acted_at'),
     permissionRejected: integer('permission_rejected').notNull().default(0),
+    deliveryState: text('delivery_state', { enum: ['pending', 'delivered', 'failed'] })
+      .notNull()
+      .default('pending'),
   },
   (table) => ({
     messageIdx: uniqueIndex('idx_inbox_replies_message').on(

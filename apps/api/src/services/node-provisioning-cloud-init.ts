@@ -87,6 +87,7 @@ export function buildNodeCloudInit(input: NodeCloudInitInput): string {
     sessionSnapshotOperationTimeout: env.SESSION_SNAPSHOT_OPERATION_TIMEOUT,
     sessionSnapshotProgressReportInterval: env.SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL,
     sessionSnapshotProgressReportTimeout: env.SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT,
+    sessionSnapshotUploadResponseHeaderTimeout: env.SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT,
     ...errorReportCloudInitVariables(env),
   };
   if (tunnel) {

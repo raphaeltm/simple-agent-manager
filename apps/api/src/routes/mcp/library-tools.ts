@@ -12,10 +12,10 @@ import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
-import { releaseArrayBuffer } from '../../lib/release-array-buffer';
 import {
   downloadFile,
   getDownloadTimeoutMs,
+  getFile,
   getListMaxPageSize,
   getMaxTagsPerFile,
   listFiles,
@@ -27,13 +27,14 @@ import {
   mcpDebugPackageFileAccess,
   mcpDebugPackageGrant,
 } from '../../services/fleet-ops/debug-package-access';
-import { loadLibraryDownload, withLibraryMemory } from '../../services/library-memory';
+import { libraryMemoryHoldBudget, loadLibraryDownload } from '../../services/library-memory';
 import { recordOperationsAudit } from '../../services/operations-access';
 import {
-  downloadFromWorkspace,
+  getTransferTimeout,
   resolveWorkspaceVmUrl,
   uploadToWorkspace,
   validateRelativePath,
+  withWorkspaceFileDownload,
 } from '../../services/workspace-file-transfer';
 import {
   INTERNAL_ERROR,
@@ -44,7 +45,7 @@ import {
   type McpTokenData,
   resolveSessionId,
 } from './_helpers';
-import { getEncryptionKey, requireWorkspaceId } from './library-tool-helpers';
+import { getEncryptionKey, requireWorkspaceId, workspaceFileSource } from './library-tool-helpers';
 
 export { handleReplaceLibraryFile } from './library-replace-tool';
 
@@ -185,9 +186,19 @@ export async function handleDownloadLibraryFile(
     }
 
     // Download and decrypt from R2
+    // Stored size bounds the plaintext (`downloadFile` refuses a larger object), so a small
+    // download reserves its own size instead of the whole Library memory budget.
+    const { file: stored } = await getFile(db, tokenData.projectId, fileId);
+    const downloadTimeoutMs = getDownloadTimeoutMs(env);
+    // Held through the load and the transfer into the workspace (`consume`).
     const download = await loadLibraryDownload(
-      () => downloadFile(db, env.R2, encryptionKey, tokenData.projectId, fileId),
-      getDownloadTimeoutMs(env)
+      () => downloadFile(db, env.R2, encryptionKey, tokenData.projectId, fileId, stored.sizeBytes),
+      downloadTimeoutMs,
+      stored.sizeBytes,
+      {
+        holder: 'MCP download',
+        maxHoldMs: libraryMemoryHoldBudget(downloadTimeoutMs, getTransferTimeout(env)),
+      }
     );
     return await download.consume(async ({ data, file }) => {
       // Raw debug packages: Operations read gate on every download, and every download audited.
@@ -314,17 +325,10 @@ export async function handleUploadToLibrary(
     }
 
     const uploadSessionId = await resolveSessionId(env, tokenData.workspaceId);
-    return await withLibraryMemory(async () => {
-      // Download file from workspace
-      const { data, contentType } = await downloadFromWorkspace(
-        env,
-        vmResult.vmBaseUrl,
-        vmResult.nodeId,
-        tokenData.workspaceId,
-        tokenData.userId,
-        filePath.trim()
-      );
-      try {
+    // Reserves the file's declared size, so a small upload never needs the whole budget.
+    return await withWorkspaceFileDownload(
+      workspaceFileSource(env, vmResult, tokenData, filePath, 'MCP upload'),
+      async ({ data, contentType }) => {
         // Extract filename from path
         const filename = filePath.trim().split('/').pop() || 'unknown';
 
@@ -369,10 +373,8 @@ export async function handleUploadToLibrary(
             },
           ],
         });
-      } finally {
-        releaseArrayBuffer(data);
       }
-    });
+    );
   } catch (err) {
     if (err instanceof AppError && err.statusCode === 429) {
       return jsonRpcError(requestId, INTERNAL_ERROR, err.message, {

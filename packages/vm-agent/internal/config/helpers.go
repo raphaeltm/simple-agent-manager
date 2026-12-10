@@ -13,6 +13,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/workspace/vm-agent/internal/auth"
@@ -221,6 +222,33 @@ func NewControlPlaneClient(timeout time.Duration) *http.Client {
 	}
 }
 
+// snapshotArtifactTransports holds one control-plane transport clone per
+// response-header timeout, so snapshot artifact uploads keep connection reuse.
+var snapshotArtifactTransports sync.Map // time.Duration -> *http.Transport
+
+// NewSnapshotArtifactUploadClient returns a client for session snapshot
+// artifact uploads (presigned R2 PUTs and the Worker-proxied fallback). It
+// differs from NewControlPlaneClient only in the response-header timeout: the
+// shared control-plane transport allows 10s, which is right for small JSON
+// callbacks and wrong for an object store that checksums the whole artifact
+// before it answers. A non-positive responseHeaderTimeout uses
+// DefaultSessionSnapshotUploadResponseHeaderTimeout.
+func NewSnapshotArtifactUploadClient(timeout, responseHeaderTimeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	if responseHeaderTimeout <= 0 {
+		responseHeaderTimeout = DefaultSessionSnapshotUploadResponseHeaderTimeout
+	}
+	transport, ok := snapshotArtifactTransports.Load(responseHeaderTimeout)
+	if !ok {
+		clone := controlPlaneTransport.Clone()
+		clone.ResponseHeaderTimeout = responseHeaderTimeout
+		transport, _ = snapshotArtifactTransports.LoadOrStore(responseHeaderTimeout, clone)
+	}
+	return &http.Client{Timeout: timeout, Transport: transport.(*http.Transport)}
+}
+
 // CloseIdleControlPlaneConnections purges idle sockets from the shared
 // control-plane transport pool. Call this after steps that may invalidate
 // conntrack or veth state (Docker install/restart, firewall install) so
@@ -228,6 +256,10 @@ func NewControlPlaneClient(timeout time.Duration) *http.Client {
 // on broken pooled sockets.
 func CloseIdleControlPlaneConnections() {
 	controlPlaneTransport.CloseIdleConnections()
+	snapshotArtifactTransports.Range(func(_, transport any) bool {
+		transport.(*http.Transport).CloseIdleConnections()
+		return true
+	})
 }
 
 // Validate checks the loaded configuration for semantic correctness.

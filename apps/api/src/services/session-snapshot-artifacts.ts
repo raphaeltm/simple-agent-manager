@@ -5,6 +5,7 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { parsePositiveInt } from '../lib/route-helpers';
 import { maybeJsonRecord, parseJsonRecord } from '../lib/runtime-validation';
+import { stripSignedUrlMaterial } from './secret-redaction';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
 
@@ -54,7 +55,9 @@ export function sessionLifecycleError(env: Env, error: unknown): string {
     DEFAULT_SESSION_LIFECYCLE_ERROR_MAX_LENGTH
   );
   const message = error instanceof Error ? error.message : String(error);
-  return message.slice(0, maxLength);
+  // Lifecycle errors are stored (sleep_error, recovery_error, capture_error) and can quote a
+  // transport error that embeds a presigned storage URL. Strip URL queries before storing.
+  return stripSignedUrlMaterial(message).slice(0, maxLength);
 }
 
 export type SessionSnapshotArtifact = 'home' | 'wip' | 'manifest';
@@ -75,6 +78,10 @@ export interface SessionSnapshotManifest {
   agentSessionId?: string;
   acpSessionId?: string;
   agentType?: string;
+  /** Files are complete; the initial harness never started, so wake creates one. */
+  harnessResumeMode?: 'fresh';
+  /** Held by the standalone runtime from final capture until container exit. */
+  workspaceMutationFenceId?: string;
   baseCommit?: string;
   git?: {
     branch?: string;
@@ -89,6 +96,13 @@ export interface SessionSnapshotManifest {
     reason: string;
     sizeBytes?: number;
   }>;
+  /**
+   * Non-regular entries (links, sockets, FIFOs, devices) the snapshot did not contain because
+   * restore cannot recreate them. They do not degrade the snapshot. Older agents omit this.
+   */
+  omitted?: Array<{ path: string; kind: string }>;
+  /** Total omitted entries; `omitted` is bounded. */
+  omittedCount?: number;
   artifacts: {
     home?: { sizeBytes: number; sha256?: string };
     wip?: { sizeBytes: number; sha256?: string };
@@ -125,6 +139,7 @@ export interface PrepareSessionSnapshotInput {
 }
 
 export interface CompleteSessionSnapshotInput {
+  expectedStartupFailureIntentJson?: string | null;
   workspaceId: string;
   chatSessionId: string;
   agentSessionId: string | null;

@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { builderSource } from '../src/builder';
+import { BUILDER_SUPERVISOR } from '../src/service/builder-supervisor';
+import { service } from './service-under-test';
 import { supportedProtocol, supportedSourceFetch } from './source-policy-fixture';
 afterEach(() => vi.unstubAllGlobals());
 function harness() {
@@ -42,9 +43,10 @@ function harness() {
     SAM_ARTIFACTS_BUCKET: 'sam-build-test',
     BUILDER_ARTIFACTS: { put: vi.fn(async () => {}) },
   };
-  const Constructor = new Function(
-    builderSource.replace('export class InstallationBuilder', 'return class InstallationBuilder')
-  )();
+  const Constructor = service.InstallationBuilder as unknown as new (
+    ctx: unknown,
+    env: unknown
+  ) => InstanceType<typeof service.InstallationBuilder>;
   const ctx = { storage, container };
   const builder = new Constructor(ctx, env);
   const job = {
@@ -389,9 +391,7 @@ it('records which setup step failed and drops unsafe failure text', async () => 
   expect(sanitized).toEqual({ step: 'source', code: 63 });
 });
 it('supervisor reports only fixed-string errors or an exit code', () => {
-  const supervisor = JSON.parse(
-    /const BUILDER_SUPERVISOR=(".*?");\n/s.exec(builderSource)![1]!
-  ) as string;
+  const supervisor = BUILDER_SUPERVISOR;
   const line = /const reason = (.*?);\n/.exec(supervisor)![1]!;
   const reason = new Function(`return ${line}`)() as (error: unknown) => string;
   expect(reason(new Error('Source storage request failed (HTTP 403)'))).toBe(
@@ -407,9 +407,7 @@ it('supervisor reports only fixed-string errors or an exit code', () => {
   expect(reason({})).toBe('unexpected error');
 });
 it('scrubs secret environment values from the engine output tail', () => {
-  const supervisor = JSON.parse(
-    /const BUILDER_SUPERVISOR=(".*?");\n/s.exec(builderSource)![1]!
-  ) as string;
+  const supervisor = BUILDER_SUPERVISOR;
   const pick = (name: string) => new RegExp(`(const ${name} = .*?;)\\n`).exec(supervisor)![1]!;
   const make = new Function(
     'process',
@@ -498,4 +496,93 @@ it('rejects malformed takeover settings and adopted names on an ordinary install
   ])
     expect((await h.call('/start', body)).status).toBe(400);
   expect(h.container.start).not.toHaveBeenCalled();
+});
+it('captures a completed job’s service bundle before stopping it, and refuses an oversized one', async () => {
+  const bytes = new TextEncoder().encode('bundle');
+  for (const [limit, expected] of [
+    [undefined, 'failed'],
+    ['3', 'failed'],
+  ] as const) {
+    const h = harness();
+    if (limit) (h.env as Record<string, unknown>).SERVICE_BUNDLE_MAX_BYTES = limit;
+    await h.call('/start', h.job);
+    const [options] = h.container.start.mock.calls.at(-1) as [{ env: Record<string, string> }];
+    expect(options.env.SAM_SERVICE_BUNDLE_TIMEOUT_SECONDS).toBe('300');
+    // The bundle step must end before the job deadline, so a finished deploy is never timed out.
+    const job = h.values.get('job') as { deadline: number; pollSeconds: number };
+    expect(Number(options.env.SAM_SERVICE_BUNDLE_DEADLINE)).toBe(
+      job.deadline - (job.pollSeconds * 2 + 30) * 1000
+    );
+    const fetch = vi.fn(async (url: string) =>
+      url.endsWith('/service-bundle')
+        ? new Response(bytes)
+        : Response.json({
+            state: 'completed',
+            serviceBundle: {
+              status: 'ready',
+              version: 'a'.repeat(64),
+              sha256: 'b'.repeat(64),
+              bytes: bytes.length,
+            },
+          })
+    );
+    h.container.getTcpPort.mockReturnValue({ fetch });
+    const status = (await (await h.call('/status')).json()) as {
+      status: string;
+      serviceBundle: { status: string; reason: string };
+    };
+    expect(status.status).toBe('completed');
+    expect(status.serviceBundle.status).toBe(expected);
+    // Oversized: refused before transfer. Within the limit: transferred, then refused by hash.
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/service-bundle'))).toBe(!limit);
+    expect(status.serviceBundle.reason).toBe(
+      limit ? 'The service bundle could not be built' : 'The service bundle did not verify'
+    );
+    expect(h.env.BUILDER_ARTIFACTS.put).not.toHaveBeenCalledWith(
+      expect.stringContaining('service-bundle'),
+      expect.anything(),
+      expect.anything()
+    );
+    expect(h.container.destroy).toHaveBeenLastCalledWith('SAM builder completed');
+  }
+});
+it('builds the service bundle with no credentials in its environment', () => {
+  const step = BUILDER_SUPERVISOR.slice(BUILDER_SUPERVISOR.indexOf('function bundleService('));
+  expect(step).toContain(
+    "env:{PATH:process.env.PATH||'/usr/local/bin:/usr/bin:/bin',HOME:process.env.HOME||'/root'}"
+  );
+  expect(step.slice(0, step.indexOf('// Initial OS tooling'))).not.toMatch(/env:process\.env/);
+});
+it('stops reading a service bundle longer than the container reported', async () => {
+  const h = harness();
+  await h.call('/start', h.job);
+  let pulled = 0;
+  const endless = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulled++;
+      controller.enqueue(new Uint8Array(1024));
+    },
+  });
+  h.container.getTcpPort.mockReturnValue({
+    fetch: vi.fn(async (url: string) =>
+      url.endsWith('/service-bundle')
+        ? new Response(endless)
+        : Response.json({
+            state: 'completed',
+            serviceBundle: {
+              status: 'ready',
+              version: 'a'.repeat(64),
+              sha256: 'b'.repeat(64),
+              bytes: 4096,
+            },
+          })
+    ),
+  });
+  const status = (await (await h.call('/status')).json()) as {
+    status: string;
+    serviceBundle: { status: string };
+  };
+  expect(status.status).toBe('completed');
+  expect(status.serviceBundle.status).toBe('failed');
+  expect(pulled).toBeLessThan(10);
 });

@@ -415,7 +415,7 @@ describe('handleAgentSession', () => {
         effort: 'high',
         permissionMode: 'acceptEdits',
       }),
-      { projectId: 'project-1', taskId: 'task-1', taskMode: 'task' },
+      { projectId: 'project-1', taskId: 'task-1', taskMode: 'task', freshWorkspace: false },
       // Injected system instructions (get_instructions reminder) sent as a
       // separate origin="system" prompt block.
       expect.stringContaining('get_instructions'),
@@ -765,7 +765,7 @@ describe('handleAgentSession', () => {
         effort: 'high',
         permissionMode: 'default',
       }),
-      { projectId: 'project-1', taskId: 'task-1', taskMode: 'task' },
+      { projectId: 'project-1', taskId: 'task-1', taskMode: 'task', freshWorkspace: false },
       expect.stringContaining('get_instructions'),
       expect.objectContaining({
         beforeExternalMutation: expect.any(Function),

@@ -115,6 +115,22 @@ describe('startSamAwareAgentSession reports whether the first prompt was sent', 
     expect(vm.start.mock.calls[0]?.[4]).toBe(WAKE_PROMPT);
   });
 
+  it('passes fresh-workspace authority only for the initial Instant launch', async () => {
+    await startSamAwareAgentSession(
+      db,
+      env(),
+      input({
+        taskContext: { taskId: 'task-1', taskMode: 'task', freshWorkspace: true },
+      })
+    );
+    expect(vm.start.mock.calls[0]?.[9]).toMatchObject({ freshWorkspace: true });
+  });
+
+  it('does not grant fresh-workspace authority to an ordinary new agent', async () => {
+    await startSamAwareAgentSession(db, env(), input());
+    expect(vm.start.mock.calls[0]?.[9]).toMatchObject({ freshWorkspace: false });
+  });
+
   it('keeps historical context in the system-origin instruction block, separate from the visible prompt', async () => {
     await startSamAwareAgentSession(
       db,
@@ -149,5 +165,6 @@ describe('startSamAwareAgentSession reports whether the first prompt was sent', 
     expect(vm.start).toHaveBeenCalledOnce();
     expect(vm.start.mock.calls[0]?.[4]).toBe(WAKE_PROMPT);
     expect(result.initialPromptSent).toBe(true);
+    expect(vm.start.mock.calls[0]?.[9]).toMatchObject({ freshWorkspace: false });
   });
 });

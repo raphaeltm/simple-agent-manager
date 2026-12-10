@@ -4,7 +4,13 @@ import type * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
-import { hibernateAgentSessionOnNode, type HibernateCallbackTokenDelivery } from './node-agent';
+import { IoTimeoutError } from './fetch-timeout';
+import {
+  hibernateAgentSessionOnNode,
+  type HibernateCallbackTokenDelivery,
+  NodeAgentRequestError,
+} from './node-agent';
+import { SessionSleepError } from './session-sleep-errors';
 import {
   completeActiveSessionSnapshotAsDegraded,
   getSessionSnapshotCaptureState,
@@ -47,6 +53,7 @@ export async function waitForFinalSessionSnapshot(
     agentType?: string;
     acpSessionId?: string;
     userId: string;
+    freshHarnessExpected?: boolean;
   }
 ): Promise<string> {
   const requestTimeoutMs = parsePositiveInt(
@@ -92,9 +99,19 @@ export async function waitForFinalSessionSnapshot(
         runtime: input.runtime,
         agentType: input.agentType,
         background: true,
+        purpose: 'sleep',
+        ...(input.freshHarnessExpected ? { freshHarnessExpected: true } : {}),
       },
       tokenDelivery
-    )) as SnapshotResult & { accepted?: unknown };
+    ).catch((error: unknown) => {
+      if (
+        error instanceof IoTimeoutError ||
+        (error instanceof NodeAgentRequestError && error.cause instanceof IoTimeoutError)
+      ) {
+        throw new SessionSleepError('hibernate_timeout', error.message);
+      }
+      throw error;
+    })) as SnapshotResult & { accepted?: unknown };
     if (result.status !== 'pending') {
       throw new Error(`Workspace snapshot request was not accepted (${String(result.status)})`);
     }
@@ -107,7 +124,10 @@ export async function waitForFinalSessionSnapshot(
     await sleep(pollIntervalMs);
   }
   if (!acceptedFinalCapture) {
-    throw new Error(`Workspace snapshot request was not accepted within ${requestTimeoutMs}ms`);
+    throw new SessionSleepError(
+      'snapshot_pending',
+      `Workspace snapshot request was not accepted within ${requestTimeoutMs}ms`
+    );
   }
 
   for (;;) {
@@ -131,7 +151,8 @@ export async function waitForFinalSessionSnapshot(
         reason: current.captureError,
       });
       if (outcome === 'abandoned') {
-        throw new Error(
+        throw new SessionSleepError(
+          'snapshot_incomplete',
           `Workspace snapshot capture failed; the previous snapshot generation was kept (${current.captureError})`
         );
       }
@@ -175,7 +196,10 @@ export async function waitForFinalSessionSnapshot(
           reason,
         });
         if (outcome === 'abandoned') {
-          throw new Error(`${reason}; the previous snapshot generation was kept`);
+          throw new SessionSleepError(
+            'snapshot_pending',
+            `${reason}; the previous snapshot generation was kept`
+          );
         }
         if (outcome === 'degraded') {
           const terminal = await getSessionSnapshotCaptureState(db, input.chatSessionId);
@@ -208,7 +232,7 @@ export async function waitForFinalSessionSnapshot(
           continue;
         }
       }
-      throw new Error(reason);
+      throw new SessionSleepError('snapshot_pending', reason);
     }
 
     await sleep(pollIntervalMs);

@@ -124,6 +124,7 @@ A snapshot deliberately **excludes**:
 
 - **Credential files** — `.ssh`, `.aws`, `.netrc`, `.npmrc`, `.config/gh`, `.claude/.credentials.json`, and `.codex/auth.json` are never uploaded. Snapshots live in object storage, so plaintext secrets must never enter them. Credentials are re-provisioned fresh from the control plane on restore, so nothing is lost by excluding them (`homeExcludePrefixes` and `homeExcludeFiles` in `packages/vm-agent/internal/server/session_snapshot_archive.go`).
 - **Re-fetchable caches and tool installs** — `.cache`, `.npm`, `.npm-global`, `.cargo`, `.rustup`, `.local/bin`, `.local/lib`, `.local/share/uv`, `.docker`, `node_modules` (including OpenCode's generated dependency tree), Codex's download cache (`.codex/cache`, or `cache` under an external `CODEX_HOME`), editor servers, and temporary agent debug data. Agent CLIs that lived under `.npm-global` are installed again when a woken session finds them missing. `.npm-global`, `.local/share/uv` and the Codex cache are skipped only when a new snapshot is taken (`homeCaptureExcludePrefixes`), so snapshots taken before that change still restore. Harness state under `.local/share`, `.claude`, and `.codex` remains eligible; generated agent configuration and credential files are recreated from the control plane on restore.
+- **Symbolic links, sockets, FIFOs and devices in your home directory.** Restore never recreates them. A socket, FIFO, device, or a link that points inside your home directory or into a runtime or system directory such as `/tmp`, `/run` or `/usr`, is listed under `omitted` in the snapshot manifest and does not make the snapshot incomplete. A link to data outside your home directory still does, because that data is not saved (`nonRegularSnapshotEntry` in `packages/vm-agent/internal/server/session_snapshot_diagnostics.go`).
 - **Ordinary files git ignores.** Work-in-progress capture is driven by git, so a local `.env`, virtualenv, or build output is not captured. The exception is an agent harness data root such as `CODEX_HOME` when it sits outside your home directory: SAM captures its non-credential session state in a reserved snapshot namespace so the conversation can resume.
 
 :::caution
@@ -146,6 +147,37 @@ what each one means for your work and what to do next.
 ## Starting a chat is durable
 
 Launching an Instant session takes several steps. SAM does the bookkeeping up front — the node, workspace, and chat session records, and your first message — then **accepts** the request and finishes the slow parts in the background: starting the container, cloning the repository, starting the agent, and delivering your prompt, so closing the tab or losing your connection partway through no longer strands the chat in a queued state. Come back to the session list and the session will either be running or have a visible failure — not stuck.
+
+If the agent rejects its first start in a new Instant workspace—for example, because its
+credential has expired—SAM fails the task and schedules the workspace for snapshot and sleep.
+This preserves files you may have changed through a terminal while the agent was starting.
+SAM closes terminal connections and blocks further workspace changes before the final capture.
+After verifying the saved workspace, SAM releases the container. When you fix the credential
+and wake the saved chat, SAM restores its files and starts a fresh agent. If SAM cannot safely
+stop writers or complete capture within the sleep-episode budget, it retains the workspace
+and alerts the operator. This startup path never discards unsaved files through the
+transcript-only fallback. While preservation is fenced, terminal and file access stay closed.
+After the capture problem is resolved, use **Sleep** to retry preservation; this explicit action
+starts a fresh retry budget. Follow-ups use the normal delivery queue while startup
+preservation finishes, then wake the saved chat. Fix an expired credential before sending
+the follow-up. See
+[Session Troubleshooting](/docs/guides/session-troubleshooting/#when-a-task-fails).
+
+Initial Instant uploads keep their staged source until the installation’s temporary-upload
+retention expires (one day by default, configurable with `tempUploadTtlDays`). This also keeps
+the upload source available while startup preservation runs. **Retry** does not automatically
+restore these uploads; attach them again when starting a new task.
+
+If container sleep cannot be confirmed after the checkpoint, the workspace can show
+**Stopping** while durable cleanup retries: one minute initially, then
+exponential backoff capped at one hour. After 24 hours, the next due retry quarantines the
+attempt for operator attention (within 25 hours, plus scheduling delay). Quarantine bounds
+retries; it does not confirm that an unavailable container service released compute.
+If SAM cannot hand the stop to durable cleanup, it uses the existing sleep-episode budget
+(three failed attempts or 15 minutes by default), then retains the checkpoint for operator
+attention. The five-minute sweep normally records elapsed exhaustion on the next selected
+pass; queue backlog and scheduler or storage delays add to that time. Quarantine stops automatic
+retries and can retain billed compute until the operator resolves the failure.
 
 ## Limits worth knowing
 

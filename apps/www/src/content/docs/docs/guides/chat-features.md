@@ -74,12 +74,17 @@ A message you send with **Steer** shows what happened to it underneath:
 | **Delivery unconfirmed**  | SAM couldn't confirm whether the agent got it (for example, the agent restarted at that moment). SAM won't send it again, because a duplicate could repeat work; resend it if the agent didn't respond to it. |
 | **Not delivered**         | It never reached the agent.                                                                                                                                                                                   |
 
-Steering works with Claude Code, OpenCode, and Codex. Codex steers through SAM's Codex runtime,
+Steering works with Claude Code, SAM OpenCode and verified Codex builds. Claude Code steers through
+SAM's build of its ACP adapter, which hands your message to the agent between tool calls rather than
+cancelling the tools it had queued (the stock adapter cancelled them, and Claude Code then told the
+agent you had asked it to stop). A steer that arrives while a long command runs joins the turn when
+that command finishes. To actually stop the agent, use the stop button. Codex steers through SAM's Codex runtime,
 which every Codex chat and task uses unless its agent profile sets `SAM_CODEX_C2_CANDIDATE=0` (use
 that only for a devcontainer the runtime can't run in: it needs x86_64 and Node 22 or newer). When
 the agent can't steer, the chip shows **Queue** while it works and can't be switched; hover it to
-read why ("this agent can't take messages mid-turn"). On a VM started before 6 November 2026, a
-steered message may still be sent as the next message instead, and its label says so. A sleeping chat is never woken just to steer it: the message queues and wakes the
+read why ("this agent can't take messages mid-turn"). Hosts without the current steering safety
+support also queue messages until refreshed, including Codex and OpenCode sessions. The message's
+label says when it was sent as the next message. A sleeping chat is never woken just to steer it: the message queues and wakes the
 chat as usual.
 
 ## When the Agent Needs You

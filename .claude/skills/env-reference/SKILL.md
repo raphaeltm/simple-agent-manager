@@ -41,6 +41,7 @@ Uses `GH_*` prefix because GitHub Actions secret names cannot start with `GITHUB
 | Secret   | `GH_APP_SLUG`                                      | Yes                                                                |
 | Secret   | `GH_WEBHOOK_SECRET`                                | Yes when GitHub App webhooks are active                            |
 | Secret   | `AGENT_SIGN_IN_TRUST`                              | No (test instances only: JSON trust config for agent sign-in through workload identity; unset => off and the Worker secret is deleted on deploy; see `apps/www/src/content/docs/docs/guides/agent-sign-in.md`) |
+| Secret   | `DEPLOY_CHECK_HEADER_VALUE`                        | No (environment secret, workflow-only, never a Worker secret: non-production deploy health check, staging smoke tests and audits send it as `X-SAM-Deploy-Check` for an owner-configured Cloudflare skip rule; unset => no header; see `apps/www/src/content/docs/docs/guides/self-hosting.mdx`, "Deploy checks behind Cloudflare bot protection") |
 | Secret   | `ENCRYPTION_KEY`                                   | No (installation key: API Worker only)                                                |
 | Secret   | `JWT_PRIVATE_KEY`                                  | No (installation key: API Worker only)                                                |
 | Secret   | `JWT_PUBLIC_KEY`                                   | No (installation key: API Worker only)                                                |
@@ -50,6 +51,8 @@ Uses `GH_*` prefix because GitHub Actions secret names cannot start with `GITHUB
 | Secret   | `VAPID_PUBLIC_KEY`                                 | No (installation key: API Worker only)                          |
 | Secret   | `VAPID_SUBJECT`                                    | No (generated contact URI; override only)                          |
 | Variable | `ORIGIN_CA_CERT_VALIDITY_DAYS`                     | No (default: 7)                                                    |
+| Variable | `DEPLOY_HEALTH_REQUEST_TIMEOUT_MS`                 | No (default: 15000; 1000-100000 ms per deploy `/health` request, read by both Health Check and Verify deployed commit; invalid fails the step) |
+| Variable | `SMOKE_TOKEN_CHECK_TIMEOUT_MS`                     | No (default: 30000; 1000-90000 ms for the smoke-token check on a secondary staging installation; invalid fails the step) |
 
 `D1_MIGRATION_CHURNING_TABLES` is a comma-separated `<binding>.<table>` subset of the reviewed defaults: `DATABASE.deployment_releases`, `DATABASE.diagnostic_reconciliation_state`, `DATABASE.github_trigger_inbox`, `DATABASE.github_webhook_deliveries`, `DATABASE.project_files`, `DATABASE.registry_credential_rate_limits`, `DATABASE.session_snapshots`, `DATABASE.sessions`, `DATABASE.trigger_executions`, `DATABASE.verifications`, `DATABASE.vm_provisioning_leases`, `DATABASE.webhook_deliveries`, and `OBSERVABILITY_DATABASE.platform_errors`. It may narrow but cannot expand this list; unset uses all reviewed defaults. `D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_PERCENT` accepts `0`–`100`; a decrease exactly at the configured limit is accepted and a larger decrease blocks.
 
@@ -157,6 +160,7 @@ or set a GitHub Environment variable when the name is forwarded. See `.claude/ru
 - `SESSION_SNAPSHOT_OPERATION_TIMEOUT` — VM-agent checkpoint/restore deadline, passed to new VM nodes and Instant containers as a Go duration (default: `15m`). Snapshot TaskRunner restore retries pin this duration plus `SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS` at the first restore RPC; retries/restarts cannot renew it. Other steps retain the retry-count limit.
 - `SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL` — VM-agent snapshot progress callback throttle, passed to new VM nodes and Instant containers as a Go duration (default: `15s`)
 - `SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT` — VM-agent snapshot progress callback timeout, passed to new VM nodes and Instant containers as a Go duration (default: `5s`)
+- `SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT` — VM-agent wait for the object store's response headers after a snapshot artifact upload body is sent, passed to new VM nodes and Instant containers as a Go duration (default: `2m`; the control-plane transport's 10s was too short for R2 checksumming large HOME artifacts)
 - `SESSION_SNAPSHOT_JSON_BODY_MAX_BYTES` — Maximum snapshot coordination JSON body (default: `262144`)
 - `SESSION_SNAPSHOT_R2_PREFIX` — Private R2 object prefix for session snapshots (default: `session-snapshots`)
 - `SESSION_SNAPSHOT_RECOVERY_MAX_ATTEMPTS` — Maximum replacement-VM wake attempts before the sleeping session becomes unavailable (default: `3`)
@@ -814,6 +818,7 @@ Generated deployments validate and pass these values through cloud-init to newly
 - `SESSION_SNAPSHOT_OPERATION_TIMEOUT` — Deadline for one asynchronous checkpoint operation (default: `15m`)
 - `SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL` — Minimum interval between progress callbacks while a checkpoint continues making progress (default: `15s`)
 - `SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT` — Timeout for each best-effort progress callback to the control plane (default: `5s`)
+- `SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT` — Wait for response headers after a snapshot artifact upload body; progress is reported while waiting (default: `2m`)
 
 ### Workspace Callback Token Renewal
 
@@ -900,6 +905,7 @@ Generated deployments validate and pass these values through cloud-init to newly
 
 ### System Info
 
+- `HEARTBEAT_DOCKER_STATS_TIMEOUT` — Shared deadline for heartbeat container discovery and Docker stats sampling (default: 5s, `packages/vm-agent/internal/server/health.go`); cloud-init forwards an optional Worker override.
 - `SYSINFO_DOCKER_TIMEOUT` — Timeout for Docker CLI commands during system info collection (default: 10s)
 - `SYSINFO_VERSION_TIMEOUT` — Timeout for version-check commands (default: 5s)
 - `SYSINFO_CACHE_TTL` — Cache duration for system info results (default: 5s)
