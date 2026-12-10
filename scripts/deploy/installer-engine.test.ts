@@ -18,6 +18,8 @@ import {
   runInstallerEngine,
   validateEngineConfig,
 } from './installer-engine.js';
+// @ts-expect-error The builder's JavaScript adapter has no declaration file.
+import { builderEngineConfig } from './installer-builder-bootstrap-engine.mjs';
 import { LEGACY_SETTING_SECRETS } from './installer-engine-adoption.js';
 import { VM_AGENT_OUTPUTS } from './installer-engine-cache.js';
 import {
@@ -1765,7 +1767,20 @@ describe('installation engine: adopting an existing deployment', () => {
 
   it('staging mode: takes over a deployment whose database is ahead of the source, still running the destructive-SQL gate', async () => {
     const f = adoptionFixture({ applied: ['0001_init.sql', '0002_next.sql', '0003_newer.sql'] });
-    const { error } = await run({ ...adopted, stagingMode: true }, f);
+    // Through the builder's adapter, as the container runs it: the job config the installation
+    // service sends (SAM_ENGINE_CONFIG) becomes the engine's config there.
+    const input = {
+      ...(builderEngineConfig(
+        { ...adopted, stagingMode: true },
+        adopted.sourceCommit
+      ) as InstallerEngineConfig),
+      // The fixture's stand-ins for the runtime commands the adapter pins.
+      codexBuild: adopted.codexBuild,
+      codexPublish: adopted.codexPublish,
+      healthAttempts: 1,
+    };
+    expect(input.stagingMode).toBe(true);
+    const { error } = await run(input, f);
     expect(error).toBeUndefined();
     const calls = f.lines();
     // The owner check still ran, and the deploy-time migration safety gate still ran.
