@@ -134,6 +134,11 @@
       "registryUrl": "https://www.npmjs.com/package/drizzle-orm",
       "necessity": "Defines the D1 schema in worker-core; already the API worker ORM at the same pinned version."
     },
+    "esbuild": {
+      "registryUrl": "https://www.npmjs.com/package/esbuild",
+      "homepageUrl": "https://esbuild.github.io/",
+      "necessity": "Bundles the installer's typed owner-account service (apps/installer/src/service) into the single Worker module provision.ts uploads. Same pinned 0.28.2 already resolved for apps/www and Astro; no new resolved version."
+    },
     "eslint": {
       "registryUrl": "https://www.npmjs.com/package/eslint",
       "necessity": "Runs authoritative lint and local rule fixtures."
