@@ -2075,7 +2075,9 @@ jobs:
 
       # Staging only: the test-only fake AI upstream on workers.dev plus its AI Gateway custom
       # provider (scripts/deploy/fake-ai-upstream.ts; the script refuses any other stack). It fails
-      # the deploy like every other step: a half-configured fake must not pass silently.
+      # the deploy like every other step: a half-configured fake must not pass silently. With the
+      # shared engine, the engine's own fake-ai-upstream phase runs it instead
+      # (scripts/deploy/installer-engine-fake-ai.ts).
       - name: Deploy staging fake AI upstream
         if: ${{ !inputs.use_shared_engine && (inputs.dry_run != true) && inputs.environment == 'staging' }}
         run: pnpm tsx scripts/deploy/fake-ai-upstream.ts

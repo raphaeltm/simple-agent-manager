@@ -5,6 +5,7 @@ import { selectBuildSource } from './internal-repo';
 import { cancelActiveSync, refreshInternalRepo, startSync } from './repo-sync';
 import { maintenanceSelfUpdate } from './self-update';
 import { type SourceVerification, verifySource } from './source-policy';
+import { stagingModeOn } from './staging-mode';
 import type {
   BuilderJobConfig,
   BuilderJobView,
@@ -216,11 +217,13 @@ async function setup(
 /**
  * Checks a commit the way the builder will build it: from the internal repo when that holds
  * the commit, from GitHub otherwise. A ready internal repo that lacks it starts a sync.
+ * `stagingMode` (agent deploys while staging mode is on) drops the forward-only order.
  */
 export async function checkSource(
   service: ServiceContext,
   manifest: InstallationManifest,
-  commit: string
+  commit: string,
+  stagingMode = false
 ): Promise<SourceVerification> {
   const source = await selectBuildSource(service.env, commit);
   if (source.kind === 'github' && source.lagging) {
@@ -231,7 +234,8 @@ export async function checkSource(
     commit,
     manifest.lastSuccessfulCommit,
     maintenanceRequiredCapabilities(manifest),
-    source.kind === 'internal' ? source.access : undefined
+    source.kind === 'internal' ? source.access : undefined,
+    stagingMode
   );
 }
 
@@ -373,6 +377,8 @@ export async function requestJob(
     ...(adopted
       ? { adoption: { stateBucket: adopted.stateBucket, takeover: !manifest.lastSuccessfulCommit } }
       : {}),
+    // Every job requested while staging mode is on, the owner's included (staging-mode.ts).
+    ...((await stagingModeOn(service)) ? { stagingMode: true as const } : {}),
   };
   manifest.config.sourceCommit = source;
   manifest.requestedJobId = jobId;

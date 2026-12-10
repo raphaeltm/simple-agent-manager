@@ -62,6 +62,18 @@ export interface ServiceEnv {
   AGENT_AUDIT_RETENTION_DAYS?: string;
   /** Log lines a job status answer carries (default 40, at most 40: the builder keeps 40). */
   AGENT_JOB_LOG_LINES?: string;
+  /** Minutes the queue's head has to deploy once the slot is free (default 10). */
+  AGENT_QUEUE_GRACE_MINUTES?: string;
+  /** Minutes a queue reservation lives unless renewed by reserving again (default 480). */
+  AGENT_QUEUE_RESERVATION_MINUTES?: string;
+  /** Live-check minutes a deploy holds the slot for after the expected deploy time (default 30). */
+  AGENT_QUEUE_DEFAULT_HOLD_MINUTES?: string;
+  /** Largest `holdMinutes` a deploy may ask for (default 120). */
+  AGENT_QUEUE_MAX_HOLD_MINUTES?: string;
+  /** Minutes a deploy is expected to take, added to every hold (default 30; 0 allowed). */
+  AGENT_QUEUE_EXPECTED_DEPLOY_MINUTES?: string;
+  /** Most entries the queue keeps (default 50, at most 100). */
+  AGENT_QUEUE_MAX_ENTRIES?: string;
 }
 
 /** The subset of Durable Object storage the coordinator uses. */
@@ -101,6 +113,12 @@ export interface BuilderJobConfig extends Omit<InstallationConfig, 'adoption'> {
   jobId?: string;
   previousSourceCommit?: string;
   adoption?: { stateBucket: string; takeover: boolean };
+  /**
+   * Present (always true) on a job requested while staging mode was on (staging-mode.ts): the
+   * builder verifies the source without order, and the engine accepts a database ahead of the
+   * code on a takeover. Absent means production behaviour.
+   */
+  stagingMode?: true;
 }
 
 export interface RequestedJob {

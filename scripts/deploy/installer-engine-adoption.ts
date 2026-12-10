@@ -425,10 +425,16 @@ async function refuseWithoutOwner(
 /**
  * Takeover step 1, before anything changes: the deployment must have an owner, and no deployed
  * database may be newer than the approved source, or this deploy would run older code on a newer
- * schema.
+ * schema. In staging mode (`allowNewerDatabase`) a database ahead of the code is accepted, as
+ * staging deploys of older branches always were; the owner check still runs, and the migration
+ * phase's destructive-SQL gates are not affected.
  */
 export async function refuseRollback(
-  access: CloudflareAccess & { root: string; stackOutputs(): Promise<string> }
+  access: CloudflareAccess & {
+    root: string;
+    stackOutputs(): Promise<string>;
+    allowNewerDatabase?: boolean;
+  }
 ): Promise<void> {
   const parsed: unknown = JSON.parse(await access.stackOutputs());
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
@@ -442,6 +448,7 @@ export async function refuseRollback(
       throw new Error('Adopted stack has no database');
     // The primary database holds the users.
     if (ledger.required) await refuseWithoutOwner({ ...access, databaseId });
+    if (access.allowNewerDatabase) continue;
     const names = await migrationsNewerThanSource({ ...access, ...ledger, databaseId });
     newer.push(...names.map((name) => ledger.label + name));
   }

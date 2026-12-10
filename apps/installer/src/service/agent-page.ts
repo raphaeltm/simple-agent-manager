@@ -1,6 +1,8 @@
 // The owner's "Agent access" section: the workload identity trust setting (agent-trust.ts),
-// edited here and nowhere else, and the most recent agent calls (agent-audit.ts).
+// edited here and nowhere else, the deploy queue (agent-queue.ts) and the most recent agent
+// calls (agent-audit.ts).
 import { readAudit, readUnverified } from './agent-audit';
+import { readQueue } from './agent-queue';
 import { activeAgentTrust, storedAgentTrust, TRUST_MAX_LENGTH } from './agent-trust';
 import { escape } from './html';
 import type { ServiceContext } from './types';
@@ -16,6 +18,32 @@ export async function agentAccessSection(service: ServiceContext, origin: string
   const active = await activeAgentTrust(service);
   const entries = await readAudit(service, PAGE_ENTRIES);
   const unverified = await readUnverified(service);
+  const queue = await readQueue(service);
+  const named = (item: { taskId?: string; label?: string; projectId: string; userId: string }) =>
+    escape(item.label ?? (item.taskId ? 'task ' + item.taskId : 'user ' + item.userId));
+  const queueHtml =
+    '<h3>Deploy queue</h3>' +
+    (queue.holder
+      ? '<p>Held by <strong>' +
+        named(queue.holder) +
+        '</strong> until ' +
+        escape(when(queue.holder.expiresAt)) +
+        '.</p>'
+      : '<p class="muted">Free.</p>') +
+    (queue.queue.length
+      ? '<ol class="agent-calls">' +
+        queue.queue
+          .map(
+            (entry) =>
+              '<li>' +
+              named(entry) +
+              ' <span class="muted">reserved ' +
+              escape(when(entry.reservedAt)) +
+              '</span></li>'
+          )
+          .join('') +
+        '</ol>'
+      : '');
   const state = active
     ? '<p><strong>On.</strong> Agents from the sources below may push to the internal repo, deploy, read job status and sync. Their tokens must name the audience <code>' +
       escape(active.audience) +
@@ -72,6 +100,7 @@ export async function agentAccessSection(service: ServiceContext, origin: string
     '" spellcheck="false" placeholder="{&quot;issuer&quot;: &quot;https://api.example.com/oidc&quot;, &quot;allowedSources&quot;: [{&quot;projectId&quot;: &quot;…&quot;}]}">' +
     escape(stored?.raw ?? '') +
     '</textarea><button class="quiet">Save trust setting</button></form></details>' +
+    queueHtml +
     '<h3>Recent agent calls</h3>' +
     calls +
     refusedCount +

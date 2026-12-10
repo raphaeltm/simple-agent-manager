@@ -4,8 +4,11 @@
 //
 // When a build takes its source from the installation's internal repo (internal-repo.ts),
 // the protocol file and entrypoints are read at that commit in the internal repo. The
-// forward-only comparison still asks GitHub: the internal repo mirrors GitHub `main`, and
-// piece 4 of the staging-deploys design replaces this check for staging installations.
+// forward-only comparison asks GitHub: the internal repo mirrors GitHub `main`.
+//
+// Staging mode (staging-mode.ts) drops the order: any commit the internal repo holds may be
+// built, backwards and from `agent/*` branches included, so neither the comparison nor GitHub's
+// knowledge of the commit is asked. The installer protocol at the commit is still required.
 import { internalRepoFile, type RepoAccess } from './internal-repo';
 export const repository = 'https://api.github.com/repos/raphaeltm/simple-agent-manager';
 const raw = 'https://raw.githubusercontent.com/raphaeltm/simple-agent-manager/';
@@ -72,17 +75,25 @@ function messageOf(error: unknown): unknown {
 // required: capabilities this job needs beyond the base set ('adoption' for a takeover and every
 // update of an adopted installation: an older engine would ignore adoption settings and install a
 // second SAM over the existing one).
+// stagingMode: skip the forward-only comparison and the GitHub-knows-it check (see above).
 export async function verifySource(
   sourceCommit: string,
   previousSourceCommit: string | undefined,
   required: string[] = [],
-  internal?: RepoAccess
+  internal?: RepoAccess,
+  stagingMode = false
 ): Promise<SourceVerification> {
-  const verified = await verifyAt(sourceCommit, previousSourceCommit, required, internal);
+  const verified = await verifyAt(
+    sourceCommit,
+    previousSourceCommit,
+    required,
+    internal,
+    stagingMode
+  );
   // The internal repo is optional: when it cannot be read, GitHub verifies the same pinned
   // commit (the build's clone falls back the same way, installer-source-cache.mjs).
   if (internal && !verified.ok && verified.reason === 'source-unavailable')
-    return verifyAt(sourceCommit, previousSourceCommit, required, undefined);
+    return verifyAt(sourceCommit, previousSourceCommit, required, undefined, stagingMode);
   return verified;
 }
 
@@ -90,7 +101,8 @@ async function verifyAt(
   sourceCommit: string,
   previousSourceCommit: string | undefined,
   required: string[],
-  internal: RepoAccess | undefined
+  internal: RepoAccess | undefined,
+  stagingMode: boolean
 ): Promise<SourceVerification> {
   if (
     !/^[a-f0-9]{40}$/.test(sourceCommit) ||
@@ -98,7 +110,7 @@ async function verifyAt(
   )
     return { ok: false, reason: 'unsupported-source' };
   try {
-    if (previousSourceCommit !== undefined) {
+    if (previousSourceCommit !== undefined && !stagingMode) {
       const compared = await json<Comparison>(
         repository +
           '/compare/' +
@@ -115,11 +127,11 @@ async function verifyAt(
       )
         return { ok: false, reason: 'not-forward' };
     }
-    // An internal repo is a mirror of GitHub for now: a commit GitHub does not know is refused
-    // there too, so only commits the forward check above did not already confirm are asked
-    // about. Piece 4 (staging mode) replaces this for staging installations.
+    // Outside staging mode the internal repo is a mirror of GitHub: a commit GitHub does not
+    // know is refused there too, so only commits the forward check above did not already
+    // confirm are asked about. In staging mode the internal repo is the source of record.
     const protocolPath = 'scripts/deploy/installer-protocol.json';
-    if (internal && previousSourceCommit === undefined) {
+    if (internal && previousSourceCommit === undefined && !stagingMode) {
       const known = await fetch(raw + sourceCommit + '/' + protocolPath, {
         method: 'HEAD',
         headers,

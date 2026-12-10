@@ -10,7 +10,8 @@
 //   }
 //
 // The token's own claims (issuer, project, user) become the trust setting, so it checks that
-// SAM's real issuer, keys and claims verify in the service. The Worker is always deleted.
+// SAM's real issuer, keys and claims verify in the service, then that the deploy queue reserves,
+// reports and releases (agent-queue.ts; it needs no installation). The Worker is always deleted.
 // Output names claim IDs and status codes only, never a token.
 import * as v from 'valibot';
 
@@ -52,15 +53,15 @@ try {
   if (!ready) throw new Error('Service did not come up');
   // While a new workers.dev route propagates, some requests get Cloudflare's own edge page
   // ("error code: 1042") instead of the Worker. Those are retried; the Worker's answers are JSON.
-  const call = async (path: string, bearer?: string): Promise<Response> => {
+  const call = async (path: string, bearer?: string, body: unknown = {}): Promise<Response> => {
     for (let attempt = 0; ; attempt++) {
       const response = await fetch(url + '/api/agent/' + path, {
-        method: 'POST',
+        method: body === null ? 'GET' : 'POST',
         headers: {
           ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}),
           'Content-Type': 'application/json',
         },
-        body: '{}',
+        ...(body === null ? {} : { body: JSON.stringify(body) }),
       });
       const edge = (response.headers.get('Content-Type') ?? '').startsWith('text/plain');
       if (!edge || attempt >= 10) return response;
@@ -107,6 +108,40 @@ try {
     'real token verified and trusted',
     accepted.status === 409 && body.error === 'NOT_CONFIGURED',
     `${accepted.status} ${body.error}`
+  );
+  // The deploy queue answers on a service with no installation: reserve, status, release.
+  type QueueAnswer = {
+    error?: string;
+    mode?: string;
+    reservation?: string;
+    released?: string;
+    queue?: { you?: { position?: number | null; mayDeploy?: boolean }; queue?: unknown[] };
+  };
+  const reserve = await call('queue/reserve', oidc, { label: 'agent-api-smoke' });
+  const reserved = (await reserve.json()) as QueueAnswer;
+  expect(
+    'queue reserve gives the first place and the turn',
+    reserve.status === 200 &&
+      reserved.reservation === 'reserved' &&
+      reserved.mode === 'production' &&
+      reserved.queue?.you?.position === 1 &&
+      reserved.queue?.you?.mayDeploy === true,
+    `${reserve.status} ${reserved.reservation} ${reserved.mode} position ${reserved.queue?.you?.position}`
+  );
+  const status = await call('queue', oidc, null);
+  const viewed = (await status.json()) as QueueAnswer;
+  expect(
+    'queue status shows the reservation',
+    status.status === 200 && viewed.queue?.queue?.length === 1,
+    `${status.status} entries ${viewed.queue?.queue?.length}`
+  );
+  const release = await call('queue/release', oidc);
+  const released = (await release.json()) as QueueAnswer;
+  const after = (await (await call('queue', oidc, null)).json()) as QueueAnswer;
+  expect(
+    'queue release empties the queue',
+    release.status === 200 && released.released === 'queue' && after.queue?.queue?.length === 0,
+    `${release.status} ${released.released} entries ${after.queue?.queue?.length}`
   );
   const [h, p, s] = oidc.split('.');
   const tampered = await call('push-token', `${h}.${p}.${(s ?? '').slice(0, -6)}AAAAAA`);

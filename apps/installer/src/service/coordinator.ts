@@ -24,6 +24,7 @@ import {
 import { maintenanceJobAction } from './jobs';
 import { maintenanceDeploymentPanel } from './panel';
 import { ensureInternalRepoAlarm, internalRepoAlarm, ownerSync } from './repo-sync';
+import { saveStagingMode, stagingModeBanner, stagingModeSection } from './staging-mode';
 import type { OwnerRecord, ServiceEnv, ServiceState } from './types';
 import { SERVICE_BUNDLE_VERSION } from './version';
 
@@ -42,6 +43,7 @@ const ROUTES = [
   '/update',
   '/sync',
   '/agent-trust',
+  '/staging-mode',
 ];
 const JOB_ROUTES = ['/deploy', '/resume', '/cancel', '/setup', '/update-preview', '/update'];
 const FORM_LIMIT = 4096;
@@ -144,10 +146,19 @@ export class MaintenanceCoordinator {
       return seeHome();
     }
     if (path === '/agent-trust') return this.saveTrust(body, origin);
+    if (path === '/staging-mode') {
+      // The only writer of staging mode (staging-mode.ts); agent routes never reach here.
+      const mode = body.get('mode');
+      if (mode !== 'on' && mode !== 'off') return page('<h1>Unknown staging mode</h1>', 400);
+      await saveStagingMode(this, mode === 'on');
+      return seeHome();
+    }
     if (this.env.INSTALLATION_CONFIG)
       return page(
-        (await maintenanceDeploymentPanel(this)) +
+        (await stagingModeBanner(this)) +
+          (await maintenanceDeploymentPanel(this)) +
           (await agentAccessSection(this, origin)) +
+          (await stagingModeSection(this)) +
           accessRecovery()
       );
     return page(ownerPage('', bootstrapNext(this.env.INSTALLER_ORIGIN)));

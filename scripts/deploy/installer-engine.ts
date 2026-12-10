@@ -30,6 +30,7 @@ import {
   validateEngineConfig,
 } from './installer-engine-contract.js';
 import { deployEngineApi } from './installer-engine-deploy.js';
+import { fakeAiUpstreamStep } from './installer-engine-fake-ai.js';
 import { applyInfrastructure, ensureInstallationKeys } from './installer-engine-keys.js';
 import { vmAgentPrebuiltKey } from './installer-engine-prebuilt.js';
 import { prebuiltSteps } from './installer-engine-prebuilt-steps.js';
@@ -358,6 +359,7 @@ export async function runInstallerEngine(
         ...cloudflareAccess,
         root,
         stackOutputs: () => pulumi('stack', 'output', '--json'),
+        allowNewerDatabase: c.stagingMode === true,
       });
     });
   // Installation outputs outlive the container through the state bucket, which exists
@@ -592,6 +594,13 @@ export async function runInstallerEngine(
     );
     await deployApi();
   });
+  // Staging stacks only: the test-only fake AI upstream the API Worker's vars already name.
+  const fakeAi = fakeAiUpstreamStep(stack, prefix);
+  if (fakeAi)
+    await phase('fake-ai-upstream', async () => {
+      Object.assign(env, fakeAi.env);
+      await pnpm(...fakeAi.args);
+    });
   await phase('publish-cli', async () => {
     await cliBuild;
     for (const file of [
