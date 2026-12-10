@@ -20,8 +20,9 @@ func TestClaudeInstalledCheckRejectsStaleRuntime(t *testing.T) {
 			{"supported", adapter, "2.1.321 (Claude Code)", true},
 			{"minimum", adapter, "2.1.321 (Claude Code)", true},
 			{"stale embedded SDK with new CLI", "0.88.0", "2.1.321 (Claude Code)", false},
-			// The unpatched pin steers at priority "now"; it must be reinstalled and patched.
-			{"stock unpatched adapter", stock, "2.1.321 (Claude Code)", false},
+			// The unpatched pin still runs; patchAgentBinary upgrades it in place.
+			{"stock unpatched adapter", stock, "2.1.321 (Claude Code)", true},
+			{"other adapter build", stock + "-other", "2.1.321 (Claude Code)", false},
 			{"stale companion", adapter, "2.1.319 (Claude Code)", false},
 			{"reported failure", "0.73.0", "2.1.257 (Claude Code)", false},
 			{"missing adapter", "", "2.1.321 (Claude Code)", false},

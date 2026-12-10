@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,119 +10,139 @@ import (
 )
 
 type claudePatchFixture struct {
-	bin, root, pkg string
+	bin, pkg, npmLog string
 }
 
-// newClaudePatchFixture stubs npm only: `npm root -g` prints a temp global root
-// and `npm install -g` copies stockDir there, as a real global install would.
-func newClaudePatchFixture(t *testing.T, stockDir string) claudePatchFixture {
+// newClaudePatchFixture lays out a global npm install the way npm does: the
+// package under lib/node_modules and bin/claude-agent-acp a symlink to its
+// dist/index.js. npm itself is a stub that records any call and fails, so a test
+// fails if the patch path ever reinstalls. The companion CLI reports the pin.
+func newClaudePatchFixture(t *testing.T) claudePatchFixture {
 	t.Helper()
 	dir := t.TempDir()
-	f := claudePatchFixture{bin: filepath.Join(dir, "bin"), root: filepath.Join(dir, "lib", "node_modules")}
-	f.pkg = filepath.Join(f.root, "@agentclientprotocol", "claude-agent-acp")
+	f := claudePatchFixture{bin: filepath.Join(dir, "bin"), npmLog: filepath.Join(dir, "npm.log")}
+	f.pkg = filepath.Join(dir, "lib", "node_modules", "@agentclientprotocol", "claude-agent-acp")
 	for _, d := range []string{f.bin, filepath.Join(f.pkg, "dist")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	npm := "#!/bin/sh\nif [ \"$1\" = root ]; then printf '%s\\n' '" + f.root + "'; exit 0; fi\n"
-	if stockDir != "" {
-		npm += "rm -rf '" + f.pkg + "' && cp -R '" + stockDir + "' '" + f.pkg + "'\n"
-	}
-	if err := os.WriteFile(filepath.Join(f.bin, "npm"), []byte(npm), 0o755); err != nil {
+	if err := os.Symlink(filepath.Join(f.pkg, "dist", "index.js"), filepath.Join(f.bin, "claude-agent-acp")); err != nil {
 		t.Fatal(err)
 	}
-	adapter := "#!/bin/sh\nnode '" + filepath.Join(f.pkg, "dist", "index.js") + "' \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(f.bin, "claude-agent-acp"), []byte(adapter), 0o755); err != nil {
-		t.Fatal(err)
+	scripts := map[string]string{
+		"npm":    "echo \"$@\" >> '" + f.npmLog + "'\nexit 97",
+		"claude": "printf '%s\\n' '" + claudeCodeMinVersion + " (Claude Code)'",
 	}
+	for name, body := range scripts {
+		if err := os.WriteFile(filepath.Join(f.bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", f.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return f
 }
 
-func (f claudePatchFixture) run(t *testing.T, script string) ([]byte, error) {
+// installStock copies a real stock package into the fixture and links the
+// dependencies installed beside it so the adapter can run.
+func (f claudePatchFixture) installStock(t *testing.T, stock string) {
 	t.Helper()
-	cmd := exec.Command(localShellPath, "-c", script)
-	cmd.Env = append(os.Environ(), "PATH="+f.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return cmd.CombinedOutput()
+	if err := os.RemoveAll(f.pkg); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("cp", "-R", stock, f.pkg).CombinedOutput(); err != nil {
+		t.Fatalf("copy stock package: %v %s", err, out)
+	}
+	if err := os.Symlink(filepath.Join(stock, "..", ".."), filepath.Join(f.pkg, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
 }
 
-// Anything other than stock 0.102.0 or the patched result is refused and left
-// untouched: a different upstream build must never be steered as if patched.
-func TestClaudeACPPatchRefusesUnknownAdapter(t *testing.T) {
-	f := newClaudePatchFixture(t, "")
-	agent := filepath.Join(f.pkg, "dist", "acp-agent.js")
-	manifest := filepath.Join(f.pkg, "package.json")
+func (f claudePatchFixture) version(t *testing.T) string {
+	t.Helper()
+	out, err := exec.Command("claude-agent-acp", "--version").CombinedOutput()
+	if err != nil {
+		t.Fatalf("version: %v %s", err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (f claudePatchFixture) assertNoNpm(t *testing.T) {
+	t.Helper()
+	if calls, err := os.ReadFile(f.npmLog); err == nil {
+		t.Fatalf("patch path ran npm: %s", calls)
+	}
+}
+
+func ensureClaudeInstalled(t *testing.T) error {
+	t.Helper()
+	host := NewSessionHost(SessionHostConfig{GatewayConfig: GatewayConfig{ProcessLauncher: LocalLauncher{}}})
+	t.Cleanup(host.Stop)
+	return host.ensureAgentInstalled(context.Background(), getAgentCommandInfo("claude-code", "api-key"))
+}
+
+// An adapter that is runnable but cannot be patched (another build here) still
+// starts: no reinstall, no error, files untouched. Its version stays stock, so
+// the steering gate keeps it on the next-turn queue.
+func TestClaudeStartSurvivesUnpatchableAdapter(t *testing.T) {
+	f := newClaudePatchFixture(t)
 	agentSrc := "const STEER_PRIORITY_NOW = \"now\";\n// another build\n"
-	manifestSrc := "{\n  \"version\": \"0.102.0\",\n}\n"
-	if err := os.WriteFile(agent, []byte(agentSrc), 0o644); err != nil {
-		t.Fatal(err)
+	index := "#!/bin/sh\nprintf '%s\\n' '" + strings.TrimPrefix(claudeACPInstallPackage, "@agentclientprotocol/claude-agent-acp@") + "'\n"
+	for path, body := range map[string]string{
+		filepath.Join(f.pkg, "dist", "acp-agent.js"): agentSrc,
+		filepath.Join(f.pkg, "dist", "index.js"):     index,
+		filepath.Join(f.pkg, "package.json"):         "{\n  \"version\": \"0.102.0\",\n}\n",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(manifest, []byte(manifestSrc), 0o644); err != nil {
-		t.Fatal(err)
+	if err := ensureClaudeInstalled(t); err != nil {
+		t.Fatalf("unpatchable adapter blocked agent start: %v", err)
 	}
-	out, err := f.run(t, claudeACPPatchScript)
-	if err == nil || !strings.Contains(string(out), "not stock 0.102.0") {
-		t.Fatalf("unknown adapter accepted: err=%v %s", err, out)
-	}
-	if got, _ := os.ReadFile(agent); string(got) != agentSrc {
+	f.assertNoNpm(t)
+	if got, _ := os.ReadFile(filepath.Join(f.pkg, "dist", "acp-agent.js")); string(got) != agentSrc {
 		t.Fatalf("unknown adapter modified: %s", got)
 	}
-	if got, _ := os.ReadFile(manifest); string(got) != manifestSrc {
-		t.Fatalf("unknown manifest modified: %s", got)
-	}
-	// On a VM the install still succeeds, so Claude Code starts on the unpatched
-	// adapter; it keeps its own version, so the steering gate keeps it queued.
-	out, err = f.run(t, claudeCodeInstallCommand)
-	if err != nil || !strings.Contains(string(out), "steering stays off") {
-		t.Fatalf("failed patch broke the install: err=%v %s", err, out)
-	}
-	if got, _ := os.ReadFile(manifest); string(got) != manifestSrc {
-		t.Fatalf("unknown manifest modified by install: %s", got)
+	out, err := exec.Command(localShellPath, "-c", claudeACPPatchScript).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "acp-agent.js has sha256") {
+		t.Fatalf("patch accepted an unknown adapter: err=%v %s", err, out)
 	}
 }
 
-// Drives the real Claude install command (npm stubbed to copy the real stock
-// 0.102.0 package) and the real installed check. Set SAM_CLAUDE_ACP_STOCK_PACKAGE
-// to an unmodified `npm install @agentclientprotocol/claude-agent-acp@0.102.0`
-// package directory.
-func TestClaudeACPInstallPatchesStockAdapter(t *testing.T) {
+// Drives the real start path against the real stock 0.102.0 package: an
+// existing stock install is upgraded in place on start, without npm. Set
+// SAM_CLAUDE_ACP_STOCK_PACKAGE to an unmodified
+// `npm install @agentclientprotocol/claude-agent-acp@0.102.0` package directory.
+func TestClaudeStartPatchesStockAdapterInPlace(t *testing.T) {
 	stock := os.Getenv("SAM_CLAUDE_ACP_STOCK_PACKAGE")
 	if stock == "" {
 		t.Skip("set SAM_CLAUDE_ACP_STOCK_PACKAGE to the stock claude-agent-acp 0.102.0 package directory")
 	}
-	f := newClaudePatchFixture(t, stock)
-	install := func() {
-		t.Helper()
-		if out, err := f.run(t, claudeCodeInstallCommand); err != nil {
-			t.Fatalf("install: %v %s", err, out)
+	f := newClaudePatchFixture(t)
+	f.installStock(t, stock)
+	if got := f.version(t); got != "0.102.0" {
+		t.Fatalf("fixture is not stock: %q", got)
+	}
+	for round := 0; round < 2; round++ { // the second start is a no-op on patched files
+		if err := ensureClaudeInstalled(t); err != nil {
+			t.Fatalf("start %d: %v", round, err)
 		}
-		// The node_modules beside the stock package resolve the adapter's imports.
-		if err := os.Symlink(filepath.Join(stock, "..", ".."), filepath.Join(f.pkg, "node_modules")); err != nil {
-			t.Fatal(err)
+		if got := f.version(t); got != claudeACPSteerSafeVersion {
+			t.Fatalf("start %d: version = %q, want %q", round, got, claudeACPSteerSafeVersion)
 		}
 	}
-	version := func() string {
-		out, err := f.run(t, "claude-agent-acp --version")
-		if err != nil {
-			t.Fatalf("version: %v %s", err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	install()
-	if got := version(); got != claudeACPSteerSafeVersion {
-		t.Fatalf("installed version = %q, want %q", got, claudeACPSteerSafeVersion)
-	}
+	f.assertNoNpm(t)
 	agent, _ := os.ReadFile(filepath.Join(f.pkg, "dist", "acp-agent.js"))
 	if !strings.Contains(string(agent), "const STEER_PRIORITY_NOW = \"next\";\n") {
-		t.Fatal("installed adapter still steers at priority now")
+		t.Fatal("patched adapter still steers at priority now")
 	}
-	// Patching an already-patched install is a no-op, and a reinstall over it
-	// (what a failed companion-CLI check triggers) is patched again.
-	if out, err := f.run(t, claudeACPPatchScript); err != nil {
-		t.Fatalf("re-patch: %v %s", err, out)
+	// A reinstall over the patched copy (stock files again) is patched on next start.
+	f.installStock(t, stock)
+	if err := ensureClaudeInstalled(t); err != nil {
+		t.Fatal(err)
 	}
-	install()
-	if got := version(); got != claudeACPSteerSafeVersion {
-		t.Fatalf("reinstalled version = %q", got)
+	if got := f.version(t); got != claudeACPSteerSafeVersion {
+		t.Fatalf("after reinstall: version = %q", got)
 	}
 }
