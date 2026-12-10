@@ -210,6 +210,29 @@ export async function deleteInternalRepo(access: RepoAccess): Promise<boolean> {
   }
 }
 
+/**
+ * The commit a branch of the internal repo points at, or null when it cannot be read. Never
+ * throws. Reads the newest entry of the branch's log; Artifacts names a commit `hash`.
+ */
+export async function internalBranchHead(
+  access: RepoAccess,
+  branch = UPSTREAM_BRANCH
+): Promise<string | null> {
+  try {
+    const reply = await request(
+      access,
+      `/repos/${access.name}/log?ref=${encodeURIComponent(branch)}&limit=1`
+    );
+    if (reply.status !== 200 || !Array.isArray(reply.body?.result)) return null;
+    const first = (reply.body.result as unknown[])[0];
+    const hash =
+      first && typeof first === 'object' ? (first as Record<string, unknown>).hash : undefined;
+    return typeof hash === 'string' && /^[a-f0-9]{40}$/.test(hash) ? hash : null;
+  } catch {
+    return null;
+  }
+}
+
 export type CommitState = 'present' | 'missing' | 'no-repo' | 'unusable';
 /** Whether a full commit hash exists in the internal repo. Never throws. */
 export async function commitInInternalRepo(

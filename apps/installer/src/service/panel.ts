@@ -10,7 +10,7 @@ import type {
   ServiceInstallationConfig,
 } from './types';
 
-const phases: Record<string, string> = {
+export const phases: Record<string, string> = {
   preflight: 'Checking source and account',
   'codex-source-build': 'Building the agent runtime',
   state: 'Preparing persistent state',

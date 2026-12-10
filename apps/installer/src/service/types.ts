@@ -54,6 +54,14 @@ export interface ServiceEnv {
   SOURCE_SYNC_MAX_PUSH_OBJECTS?: string;
   /** Minutes an import may stay unfinished before the page reports it failed (default 120). */
   INTERNAL_REPO_IMPORT_TIMEOUT_MINUTES?: string;
+  /** Lifetime of an agent's internal repo push token, in seconds (default 1800, 60-7200). */
+  AGENT_PUSH_TOKEN_SECONDS?: string;
+  /** Agent calls the audit log keeps (default 200, at most 250). */
+  AGENT_AUDIT_MAX_ENTRIES?: string;
+  /** Days an agent call stays in the audit log (default 30). */
+  AGENT_AUDIT_RETENTION_DAYS?: string;
+  /** Log lines a job status answer carries (default 40, at most 40: the builder keeps 40). */
+  AGENT_JOB_LOG_LINES?: string;
 }
 
 /** The subset of Durable Object storage the coordinator uses. */
@@ -140,6 +148,7 @@ export interface BuilderJobView {
   sourceCommit?: string;
   deadline?: number;
   startedAt?: number;
+  finishedAt?: number;
   checkpoint?: BuildCheckpoint;
   failure?: BuildFailure;
   serviceBundle?: ServiceBundleRecord;

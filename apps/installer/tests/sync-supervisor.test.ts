@@ -88,6 +88,7 @@ interface Report {
     after?: string;
     pushes?: number;
     upToDate?: boolean;
+    repaired?: boolean;
   };
 }
 async function runSync(
@@ -171,23 +172,80 @@ describe('the sync job', () => {
     expect(r.argv()).not.toMatch(/^-C .* fetch /m);
   });
 
-  it('refuses to move an internal main that is not an ancestor of GitHub main', async () => {
-    const r = repos({ commits: 2 });
-    // The internal repo gained a commit GitHub does not have.
-    const work = join(r.root, 'diverged');
+  /** Rewrites the internal main the way an agent's push token could: `extra` commits on `from`. */
+  function rewriteInternal(r: ReturnType<typeof repos>, from: string, orphan = false): string {
+    const work = join(r.root, 'rewrite');
     git('clone', '--quiet', r.internal, work);
     git('-C', work, 'config', 'user.email', 'test@example.com');
     git('-C', work, 'config', 'user.name', 'Test');
+    if (orphan) git('-C', work, 'checkout', '--quiet', '--orphan', 'unrelated');
+    else git('-C', work, 'checkout', '--quiet', from);
     writeFileSync(join(work, 'local-only'), 'x');
     git('-C', work, 'add', '.');
     git('-C', work, 'commit', '--quiet', '-m', 'internal only');
-    git('-C', work, 'push', '--quiet', 'origin', 'HEAD:main');
-    const diverged = git('-C', work, 'rev-parse', 'HEAD');
+    git('-C', work, 'push', '--quiet', '--force', 'origin', 'HEAD:main');
+    return git('-C', work, 'rev-parse', 'HEAD');
+  }
+
+  it('repairs an internal main rewritten off GitHub main, moving it back onto GitHub main', async () => {
+    const r = repos({ commits: 2 });
+    // The internal main gained a commit GitHub does not have, on top of an older GitHub commit.
+    const rewritten = rewriteInternal(r, r.commits[0]!);
+    const report = await runSync(r);
+    expect(report.state).toBe('completed');
+    expect(report.result).toMatchObject({ before: rewritten, after: r.commits[2], repaired: true });
+    expect(r.internalHead()).toBe(r.commits[2]);
+    // The repair overwrites the branch with a forced push of a GitHub commit, nothing else.
+    expect(r.argv()).toMatch(
+      new RegExp(` push --quiet \\S+ \\+${r.commits[2]}:refs/heads/main$`, 'm')
+    );
+  });
+
+  it('repairs an internal main that runs ahead of GitHub main', async () => {
+    const r = repos({ commits: 2 });
+    git('-C', r.internal, 'update-ref', 'refs/heads/main', r.commits[2]!);
+    rewriteInternal(r, r.commits[2]!);
+    const report = await runSync(r);
+    expect(report.state).toBe('completed');
+    expect(report.result).toMatchObject({ after: r.commits[2], repaired: true, pushes: 1 });
+    expect(r.internalHead()).toBe(r.commits[2]);
+  });
+
+  it('does not repair an ordinary fast-forward (control)', async () => {
+    const r = repos({ commits: 2 });
+    const report = await runSync(r);
+    expect(report.state).toBe('completed');
+    expect(report.result?.repaired).toBeUndefined();
+    expect(r.argv()).not.toMatch(/ push --quiet \S+ \+/);
+  });
+
+  it('replaces an internal main with no history in common with GitHub main', async () => {
+    const r = repos({ commits: 2 });
+    rewriteInternal(r, '', true);
+    const report = await runSync(r);
+    expect(report.state).toBe('completed');
+    expect(report.result).toMatchObject({ after: r.commits[2], repaired: true, pushes: 1 });
+    expect(r.internalHead()).toBe(r.commits[2]);
+  });
+
+  it('leaves an unrelated internal main unchanged when the replacement push is refused', async () => {
+    const r = repos({ commits: 2 });
+    const unrelated = rewriteInternal(r, '', true);
+    // The internal repo refuses forced updates of main, as a too-large push would be refused.
+    git('-C', r.internal, 'config', 'receive.denyNonFastForwards', 'true');
     const report = await runSync(r);
     expect(report.state).toBe('failed');
     expect(report.failure).toEqual({ reason: 'not-fast-forward' });
-    expect(r.internalHead()).toBe(diverged);
-    expect(r.argv()).not.toMatch(/^-C .* push /m);
+    expect(r.internalHead()).toBe(unrelated);
+  });
+
+  it('leaves agent branches alone when it repairs main', async () => {
+    const r = repos({ commits: 2 });
+    rewriteInternal(r, r.commits[0]!);
+    git('-C', r.internal, 'update-ref', 'refs/heads/agent/work', r.commits[1]!);
+    expect((await runSync(r)).state).toBe('completed');
+    expect(git('-C', r.internal, 'rev-parse', 'refs/heads/agent/work')).toBe(r.commits[1]);
+    expect(r.internalHead()).toBe(r.commits[2]);
   });
 
   it('splits a gap larger than one push into several fast-forward pushes', async () => {

@@ -7,7 +7,7 @@
 // forward-only comparison still asks GitHub: the internal repo mirrors GitHub `main`, and
 // piece 4 of the staging-deploys design replaces this check for staging installations.
 import { internalRepoFile, type RepoAccess } from './internal-repo';
-const repository = 'https://api.github.com/repos/raphaeltm/simple-agent-manager';
+export const repository = 'https://api.github.com/repos/raphaeltm/simple-agent-manager';
 const raw = 'https://raw.githubusercontent.com/raphaeltm/simple-agent-manager/';
 const headers = { 'User-Agent': 'SAM-owner-maintenance', Accept: 'application/vnd.github+json' };
 const paths: Record<string, string> = {
@@ -38,7 +38,7 @@ interface Protocol {
 }
 
 /** Reads bounded JSON metadata. The caller's type describes the expected shape only. */
-async function json<T>(url: string, limit = 65536): Promise<T> {
+export async function json<T>(url: string, limit = 65536): Promise<T> {
   const response = await fetch(url, { headers, signal: AbortSignal.timeout(10000) });
   if (response.status === 404) throw new Error('Source missing');
   if (!response.ok) throw new Error('Source unavailable');

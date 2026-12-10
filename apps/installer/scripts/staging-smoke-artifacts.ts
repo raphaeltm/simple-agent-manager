@@ -12,6 +12,7 @@ import {
   commitInInternalRepo,
   deleteInternalRepo,
   importInternalRepo,
+  internalBranchHead,
   internalRemote,
   mintRepoToken,
   probeInternalRepo,
@@ -55,6 +56,9 @@ export async function artifactsSmoke(token: string, accountId: string, service: 
       throw new Error(`Artifacts import did not finish (${state.state})`);
     if ((await commitInInternalRepo(access, FIXTURE_COMMIT, FIXTURE.branch)) !== 'present')
       throw new Error('The imported commit is not readable');
+    // The internal main check (main-integrity.ts) reads a branch head from the log API.
+    if ((await internalBranchHead(access, FIXTURE.branch)) !== FIXTURE_COMMIT)
+      throw new Error('The branch head could not be read from the log');
     if ((await commitInInternalRepo(access, 'f'.repeat(40), FIXTURE.branch)) !== 'missing')
       throw new Error('A commit outside the repo was not reported missing');
     const read = await mintRepoToken(access, 'read', 300);
@@ -83,7 +87,7 @@ export async function artifactsSmoke(token: string, accountId: string, service: 
       rmSync(work, { recursive: true, force: true });
       await revokeRepoToken(access, read.id);
     }
-    return 'Artifacts: created a throwaway internal repo by import, saw the repeat import as in progress, read a commit, refused an unknown commit, and cloned refs with a scoped read token.';
+    return 'Artifacts: created a throwaway internal repo by import, saw the repeat import as in progress, read a commit and a branch head, refused an unknown commit, and cloned refs with a scoped read token.';
   } finally {
     if (!(await deleteInternalRepo(access)))
       console.log('Artifacts: the throwaway repo could not be deleted');

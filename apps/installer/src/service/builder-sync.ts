@@ -45,6 +45,8 @@ export interface SyncResult {
   after?: string;
   pushes?: number;
   upToDate?: boolean;
+  /** The internal branch had been rewritten and was moved back onto GitHub's line. */
+  repaired?: boolean;
 }
 interface SyncJob {
   id: string;
@@ -272,5 +274,6 @@ function safeResult(value: unknown): SyncResult | undefined {
   if (Number.isSafeInteger(input.pushes) && (input.pushes as number) >= 0)
     out.pushes = Math.min(input.pushes as number, 100000);
   if (input.upToDate === true) out.upToDate = true;
+  if (input.repaired === true) out.repaired = true;
   return out;
 }

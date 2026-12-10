@@ -44,7 +44,8 @@ const UNAVAILABLE_RECHECK_MS = 6 * HOUR;
 export interface SyncRecord {
   jobId: string;
   status: string;
-  trigger: 'scheduled' | 'owner' | 'release';
+  /** `agent`: the agent API; `repair`: a rewritten main was detected (main-integrity.ts). */
+  trigger: 'scheduled' | 'owner' | 'release' | 'agent' | 'repair';
   requestedAt: number;
   finishedAt?: number;
   error?: string;
@@ -61,6 +62,10 @@ export interface InternalRepoRecord {
   lastSyncedAt?: number;
   lastSyncedCommit?: string;
   nextSyncAt?: number;
+  /** Set while the internal main does not follow GitHub main (main-integrity.ts). */
+  mainRewritten?: { detectedAt: number; head: string };
+  /** When a sync last moved a rewritten main back onto GitHub's line. */
+  mainRepairedAt?: number;
 }
 
 const SYNC_ERRORS: Record<SyncFailure, string> = {
@@ -68,7 +73,7 @@ const SYNC_ERRORS: Record<SyncFailure, string> = {
   'fetch-internal': 'the internal repo could not be read',
   'fetch-upstream': 'GitHub could not be read',
   'not-fast-forward':
-    "the internal repo's main is not an ancestor of GitHub main, so it was left unchanged",
+    "the internal repo's main shares no history with GitHub main and could not be replaced in one push; delete the repo in the Cloudflare dashboard and this service imports it again",
   'commit-too-large':
     'one commit is larger than a single push allows (64 MiB or 50,000 objects); delete the repo in the Cloudflare dashboard and this service imports it again',
   'push-rejected': 'the internal repo refused the push',
@@ -84,7 +89,10 @@ function syncInterval(service: ServiceContext): number {
   );
 }
 
-async function save(service: ServiceContext, record: InternalRepoRecord): Promise<void> {
+export async function saveInternalRepo(
+  service: ServiceContext,
+  record: InternalRepoRecord
+): Promise<void> {
   await service.state.storage.put(KEY, record);
 }
 
@@ -147,7 +155,7 @@ export async function refreshInternalRepo(
       reason: UNAVAILABLE.noAccess,
       checkedAt: now,
     };
-    await save(service, record);
+    await saveInternalRepo(service, record);
     return record;
   }
   const record: InternalRepoRecord =
@@ -168,7 +176,7 @@ export async function refreshInternalRepo(
   } catch {
     /* Recorded state stands; the page and builds carry on. */
   }
-  await save(service, record);
+  await saveInternalRepo(service, record);
   return record;
 }
 
@@ -195,6 +203,9 @@ async function reconcileSync(service: ServiceContext, record: InternalRepoRecord
   if (view.status === 'completed') {
     delete sync.error;
     record.lastSyncedAt = sync.finishedAt;
+    // A finished sync leaves the internal main on GitHub's line, repaired or fast-forwarded.
+    delete record.mainRewritten;
+    if (view.result?.repaired) record.mainRepairedAt = sync.finishedAt;
     const commit = view.result?.after ?? view.result?.before;
     if (commit) record.lastSyncedCommit = commit;
   } else if (view.status === 'cancelled') {
@@ -223,12 +234,12 @@ export async function startSync(
     build = await maintenanceBuilder(service, '/status');
   } catch {
     record.nextSyncAt = now + FAILED_START_RETRY_MS;
-    await save(service, record);
+    await saveInternalRepo(service, record);
     return 'the builder could not be reached; the sync is retried later';
   }
   if (ACTIVE.includes(build.status)) {
     record.nextSyncAt = now + DEPLOY_DEFER_MS;
-    await save(service, record);
+    await saveInternalRepo(service, record);
     return 'a deployment is running; the sync starts after it';
   }
   const jobId = random().slice(0, 32);
@@ -242,7 +253,7 @@ export async function startSync(
   }
   record.nextSyncAt =
     now + (record.sync.status === 'failed' ? FAILED_START_RETRY_MS : syncInterval(service));
-  await save(service, record);
+  await saveInternalRepo(service, record);
   return record.sync.status === 'failed' ? (record.sync.error ?? null) : null;
 }
 
@@ -255,7 +266,7 @@ export async function cancelActiveSync(service: ServiceContext): Promise<void> {
     record.sync.status = 'cancelled';
     record.sync.finishedAt = Date.now();
     record.sync.error = 'the sync was stopped for a deployment';
-    await save(service, record);
+    await saveInternalRepo(service, record);
   } catch {
     /* The deployment goes ahead; the sync job's deadline still stops its container. */
   }
@@ -270,9 +281,21 @@ export async function ownerSync(service: ServiceContext): Promise<void> {
     const now = Date.now();
     record.importStartedAt = now;
     applyState(service, record, await importInternalRepo(access), now);
-    await save(service, record);
+    await saveInternalRepo(service, record);
   }
   if (record.status === 'ready') await startSync(service, record, 'owner');
+}
+
+/** The agent API's sync: starts one when the repo is ready. Returns why it did not start. */
+export async function agentSync(
+  service: ServiceContext
+): Promise<{ started: boolean; reason?: string; sync?: SyncRecord }> {
+  const record = await refreshInternalRepo(service, true);
+  const refused = await startSync(service, record, 'agent');
+  const sync = record.sync;
+  if (refused || !sync || !ACTIVE.includes(sync.status))
+    return { started: false, reason: refused ?? 'the sync did not start' };
+  return { started: true, sync };
 }
 
 /** The coordinator alarm: follows imports, runs the scheduled sync, re-arms itself. */
@@ -326,6 +349,18 @@ export function internalRepoSection(record: InternalRepoRecord): string {
     const sync = record.sync;
     const running = sync && ACTIVE.includes(sync.status);
     body =
+      (record.mainRewritten
+        ? '<p class="deployment-status--attention"><strong>The internal main was rewritten.</strong> Since ' +
+          escape(when(record.mainRewritten.detectedAt)) +
+          ' it points at <code>' +
+          escape(record.mainRewritten.head.slice(0, 12)) +
+          '</code>, which GitHub main does not contain. Agent deploys are refused until the next sync moves it back onto GitHub main.</p>'
+        : '') +
+      (record.mainRepairedAt && !record.mainRewritten
+        ? '<p>A sync on ' +
+          escape(when(record.mainRepairedAt)) +
+          ' moved a rewritten main back onto GitHub main.</p>'
+        : '') +
       '<p>Builds use <code>' +
       escape(record.name) +
       '</code>, this installation’s own copy of GitHub main.</p><p>' +
