@@ -1,0 +1,52 @@
+# Respect GitHub OAuth refresh rate limits
+
+## Problem and scope
+
+Repair task 01M9F93JPAT2GMT8APKBBQFMFF, canonical Idea 01M0SHQD30WXD6AF924R67KCJK.
+PR3088's unchanged primary staging 24h/10 observability gate sees 30 GET /api/github/installations503s. PR3088–3091 remain with dependency owner01M9C2ACY0M7JQ6ZD1JEM33M6W. This repair does not implement the historical idea wishlist.
+
+## Verified research / preflight
+
+- Classification: external-api-change, cross-component-change, business-logic-change, security-sensitive-change, docs-sync-change.
+- Modern CF Workers telemetry returns200: all24Dec10 failures05:14:32–05:17:42 and all6Dec9 failures20:53:56–20:54:13 paired with auth.github_oauth_refresh_failed upstream429. The exact GitHub rate-limit bucket and original headers are unknown. No outage or credential expiry inference.
+- Actual primary observability D1 confirms30errors, same staging smoke user; last1796879862176, full aging cutoff2026-12-11T05:17:42.177Z. Never delete records, change threshold/window or claim aging is a fix.
+- Live Worker100%f59f2f1f at80128a674b9698992b3e1e453e466b5bf747c2f2. NormalNode token-login200 then GETinstallations200/count2 at06:27 under own acquire-onlylease48487154311. No production lifecycle test.
+- Data flow: routes/github-installations.ts requireAuth/requireApproved -> repo-hosting/github-user-access-token.ts -> requestLockedUserAccessToken -> GitHubUserAccessTokenLock -> better-auth-access-token.ts -> real BetterAuth getAccessToken -> auth.ts provider refresh hook -> repo-hosting/github-oauth-refresh.ts -> GitHub. Live identity/installations checks and sync occur only after a valid token.
+- Existing mutex serializes refresh but immediately retries on each queued lookup after429. Actualrefresh hook is the narrowest place to honor cooldown: fresh valid tokens still work, and normal library authorization precedes the hook.
+- Independent local cloudflare-specialist critique: typed safe timing + durable per-user cooldown, no blind short retry. Installations deadline15s; lock60s. No inline sleep/retry or timeout changes.
+- GitHub primary docs: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api and https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens . Honor Retry-After/reset; absent hints wait at least1minute. No provider response bodies persisted.
+- Active26agents/exacttasksearch/openPRsearch reconciled; no competing repair. Assigned feature branch already exists; preserve environment-modified .codex/config.toml.
+
+## Plan / acceptance
+
+- [x] Typed sanitized429 failure with validated provider timing, safe fallback configurable through admin settings; no retries of401/403/other failures.
+- [x] Durable per-user GitHub-only cooldown inside existing mutex at actualrefresh; queued callers/restarts honor it. Never cache or issue a stale token. Fresh/reconnected tokens bypass refresh naturally.
+- [x] Propagate explicit safe retry timing through token-lock and installations response; all real errors remain logged.
+- [x] Production-entry regression: real authenticated route, BetterAuth, token-lock, SQL and fake GitHub network; concurrent429, cooldown rollover/restart, fresh token, different user, invalid hints, persistent429,401/403, live denial controls.
+- [x] Prove regression red before repair, then relevant library/caller tests and lint/typecheck/build.
+- [ ] Update affected public docs/contracts and record any deliberate scope exclusions.
+- [ ] Independent local security/domain/completion review; durable PASS/ADDRESSED table.
+- [ ] DraftPR, ready/fullCI and one trusted CodeRabbit request; bind exacthead subscriptions + bounded fallback.
+- [ ] Leased staging exactcandidate + realauthenticated browser/path, cleanup/release.
+- [ ] Normalmerge/automaticproductiondeploy/basichealth only; unchangedcanonicalgate actualresult/cutoff and owner notification.
+
+## Reviews
+
+| Reviewer | Status | Outcome |
+| --- | --- | --- |
+| domain research | PASS | Recommends existingDO cooldown, no blind inline retry; originalheaders unknown. |
+| security | ADDRESSED | Settings outage after429 now retains default cooldown;21entrycasesPASS. |
+| final domain | ADDRESSED | Longproviderdelay retained;localcooldown surviveswritefailure;rowscontrolnonempty. |
+| task completion | Not started | |
+
+## Post-mortem
+
+What broke: repeated unavailable installation discovery during upstream OAuth429.
+Root: upstream rate-limit response is safely classified503 but no shared retry timing stops every queued lookup repeating the refresh.
+Class: serialized failure amplification without backpressure.
+Why missed: existing tests mock BetterAuth/isolated refresh and do not drive concurrent route requests through real refresh and rotation.
+Process fix: production-entry regression pins the real trigger and negative controls; no new standing guidance needed because rules28/35/62/77 already require it.
+
+## Validation checkpoint 06:44Z
+
+21production-entry casesPASS;15libraryfiles148testsPASS;7existingAPIcallerfiles75testsPASS. Temporarily bypassing only beforeGitHubRefresh hook makes10casesFAIL/11negativecontrolsPASS, then restored. APItypecheckPASS;APIlint inprogress. FullAPIJSONsuite running. Validprovidertimestamps are never shortened; no timer stays alive until them. Solefallbacksetting60sdefault. Security/domainMEDIUMfindingsaddressed; completionreviewpending. Owninitialreadlease released48488322049SUCCESS; bothprimaryholder/queueempty06:34.
