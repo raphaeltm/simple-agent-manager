@@ -7,7 +7,9 @@ import {
   serviceBundleMaxBytes,
   type ServiceBundleRecord,
 } from './builder-bundle';
+import { type JobInput, validJob } from './builder-job-input';
 import { BUILDER_SUPERVISOR } from './builder-supervisor';
+import { handleSync, reconcileSync } from './builder-sync';
 import {
   builderSafeCheckpoint,
   builderSafeFailure,
@@ -20,7 +22,6 @@ import {
   type ReportedTrust,
   type SourceIdentity,
 } from './builder-validate';
-import { handleSync, reconcileSync } from './builder-sync';
 import {
   type BuildSource,
   internalRemote,
@@ -30,7 +31,6 @@ import {
   selectBuildSource,
 } from './internal-repo';
 import { proofMatches, type SourceProof, verifySource } from './source-policy';
-import { type JobInput, validJob } from './builder-job-input';
 import type { BuildCheckpoint, BuilderJobConfig, BuildFailure, ServiceEnv } from './types';
 
 // standard-4 (4 vCPU / 12 GiB / 20 GB) costs ~1.8x standard-3 per second, but the
@@ -191,7 +191,9 @@ export class InstallationBuilder {
         previous.checkpoint,
         previous.sourceValidation,
         previous.sourceIdentity,
-        source.kind === 'not-in-internal-repo' ? { kind: 'github', reason: 'not in internal repo' } : source
+        source.kind === 'not-in-internal-repo'
+          ? { kind: 'github', reason: 'not in internal repo' }
+          : source
       );
       return builderJson(this.publicJob(await this.ctx.storage.get<BuilderJob>('job')), 202);
     }

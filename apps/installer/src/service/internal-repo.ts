@@ -77,13 +77,31 @@ async function request(access: RepoAccess, path: string, init: RequestInit = {})
     }
   );
   const text = await boundedText(response, RESPONSE_LIMIT);
-  let body: Envelope | null = null;
+  let parsed: unknown = null;
   try {
-    body = text ? (JSON.parse(text) as Envelope) : null;
+    parsed = text ? (JSON.parse(text) as unknown) : null;
   } catch {
-    body = null;
+    parsed = null;
   }
-  return { status: response.status, body };
+  return { status: response.status, body: envelope(parsed) };
+}
+
+/** The parts of Cloudflare's v4 envelope this module reads, checked at runtime. */
+function envelope(value: unknown): Envelope | null {
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Record<string, unknown>;
+  return {
+    success: record.success === true,
+    errors: Array.isArray(record.errors)
+      ? record.errors.map((error: unknown) => ({
+          code:
+            error && typeof error === 'object'
+              ? (error as Record<string, unknown>).code
+              : undefined,
+        }))
+      : [],
+    result: record.result,
+  };
 }
 
 async function boundedText(response: Response, limit: number): Promise<string> {
@@ -156,7 +174,12 @@ export async function importInternalRepo(access: RepoAccess): Promise<RepoState>
       method: 'POST',
       body: JSON.stringify({ url: UPSTREAM_REMOTE, branch: UPSTREAM_BRANCH }),
     });
-    if (reply.status === 200 || reply.status === 201 || reply.status === 202 || reply.status === 409)
+    if (
+      reply.status === 200 ||
+      reply.status === 201 ||
+      reply.status === 202 ||
+      reply.status === 409
+    )
       return { state: 'importing' };
     return refusal(reply);
   } catch {
@@ -292,4 +315,3 @@ export async function selectBuildSource(env: ServiceEnv, commit: string): Promis
     reason: state === 'no-repo' ? 'no internal repo' : 'internal repo not usable',
   };
 }
-

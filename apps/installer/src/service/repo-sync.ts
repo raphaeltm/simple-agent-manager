@@ -5,7 +5,7 @@
 // recorded state, and builds then take their source from GitHub (selectBuildSource).
 // State is resumable: an import in progress is `importing` until a later check sees it
 // ready; a sync job runs in the builder's sync instance and is reconciled on later visits.
-import { type SyncFailure, type SyncView, SOURCE_SYNC_INSTANCE_NAME } from './builder-sync';
+import { SOURCE_SYNC_INSTANCE_NAME, type SyncFailure, type SyncView } from './builder-sync';
 import { escape, positive, random } from './html';
 import {
   deleteInternalRepo,
@@ -148,9 +148,10 @@ export async function refreshInternalRepo(
     await save(service, record);
     return record;
   }
-  const record: InternalRepoRecord = stored?.name === access.name
-    ? stored
-    : { name: access.name, status: 'unavailable', checkedAt: 0 };
+  const record: InternalRepoRecord =
+    stored?.name === access.name
+      ? stored
+      : { name: access.name, status: 'unavailable', checkedAt: 0 };
   try {
     if (force || now - record.checkedAt >= (RECHECK_MS[record.status] ?? MINUTE)) {
       let state = await probeInternalRepo(access);
@@ -232,7 +233,7 @@ export async function startSync(
   }
   record.nextSyncAt = now + syncInterval(service);
   await save(service, record);
-  return record.sync.status === 'failed' ? record.sync.error ?? null : null;
+  return record.sync.status === 'failed' ? (record.sync.error ?? null) : null;
 }
 
 /** Stops a running sync before a deployment starts, so only one container ever runs. */

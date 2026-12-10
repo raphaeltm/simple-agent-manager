@@ -287,10 +287,10 @@ async function updatePreview(
         (verified.reason === 'not-in-internal-repo'
           ? NOT_IN_INTERNAL_REPO
           : verified.reason === 'not-forward'
-          ? 'This release is older than or diverges from your installed source. Your installation is unchanged.'
-          : verified.reason === 'unsupported-source'
-            ? 'This release does not support this installer protocol. Your installation is unchanged.'
-            : 'Source compatibility could not be checked. Retry later; your installation is unchanged.') +
+            ? 'This release is older than or diverges from your installed source. Your installation is unchanged.'
+            : verified.reason === 'unsupported-source'
+              ? 'This release does not support this installer protocol. Your installation is unchanged.'
+              : 'Source compatibility could not be checked. Retry later; your installation is unchanged.') +
         '</p><p><a href="/">Return to maintenance</a></p>',
       verified.reason === 'source-unavailable' ? 502 : 409
     );

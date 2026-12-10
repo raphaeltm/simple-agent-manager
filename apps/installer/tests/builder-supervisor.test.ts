@@ -64,6 +64,7 @@ function supervisor(env: Record<string, string>, files: Record<string, string>) 
     console,
   });
   runInContext(BUILDER_SUPERVISOR, context);
+  const processEnv = (context as { process: { env: Record<string, string> } }).process.env;
   const status = () =>
     new Promise<Record<string, unknown>>((resolve) => {
       handler!(
@@ -74,6 +75,7 @@ function supervisor(env: Record<string, string>, files: Record<string, string>) 
   return {
     spawned,
     status,
+    processEnv,
     /** The engine run finishing: the bundle step runs only after a successful deploy. */
     bundle: () => (context as { bundleService: () => void }).bundleService(),
   };
@@ -138,5 +140,29 @@ describe('the builder supervisor’s service-bundle step', () => {
       state: 'completed',
       serviceBundle: { status: 'failed' },
     });
+  });
+});
+
+describe('the builder supervisor’s source step', () => {
+  it('drops the internal repo read token from its environment once the source step ends', async () => {
+    const s = supervisor(
+      {
+        SAM_SOURCE_COMMIT: 'a'.repeat(40),
+        SAM_SOURCE_REMOTE: `https://${'c'.repeat(32)}.artifacts.cloudflare.net/git/default/x-source.git`,
+        SAM_SOURCE_TOKEN: 'art_v2_x_private-read-token',
+      },
+      {}
+    );
+    expect(s.processEnv.SAM_SOURCE_TOKEN).toBe('art_v2_x_private-read-token');
+    // OS tools installed: the source step runs (and, in this sandbox, cannot load its modules).
+    s.spawned[0]!.child.emit('close', 0);
+    for (let attempt = 0; attempt < 50 && (await s.status()).state === 'running'; attempt++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(await s.status()).toMatchObject({ state: 'failed', failure: { step: 'source' } });
+    expect(s.processEnv).not.toHaveProperty('SAM_SOURCE_TOKEN');
+    // No later process is started with it: the engine is never spawned on a failed source step.
+    expect(JSON.stringify(s.spawned.map((entry) => entry.options))).not.toContain(
+      'private-read-token'
+    );
   });
 });

@@ -129,7 +129,9 @@ async function start(ctx: BuilderContext, env: ServiceEnv, request: Request): Pr
   const text = await request.text();
   let id: unknown;
   try {
-    id = text.length <= 256 ? (JSON.parse(text) as { jobId?: unknown })?.jobId : undefined;
+    const parsed: unknown = text.length <= 256 ? JSON.parse(text) : undefined;
+    id =
+      parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>).jobId : undefined;
   } catch {
     id = undefined;
   }

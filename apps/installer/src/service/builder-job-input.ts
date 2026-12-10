@@ -23,7 +23,10 @@ const domain = (x: unknown): x is string =>
   x.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
 
 /** Validates a /start body into the exact job config the engine receives, or null. */
-export function validJob(input: JobInput | null, accountId: string | undefined): BuilderJobConfig | null {
+export function validJob(
+  input: JobInput | null,
+  accountId: string | undefined
+): BuilderJobConfig | null {
   if (
     !input ||
     typeof input !== 'object' ||
