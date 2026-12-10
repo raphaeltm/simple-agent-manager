@@ -12,6 +12,8 @@
 // The token's own claims (issuer, project, user) become the trust setting, so it checks that
 // SAM's real issuer, keys and claims verify in the service. The Worker is always deleted.
 // Output names claim IDs and status codes only, never a token.
+import * as v from 'valibot';
+
 import { cloudflare } from '../src/cloudflare';
 import { provision } from '../src/provision';
 import { digest, randomSecret } from '../src/security';
@@ -25,12 +27,11 @@ if (!token || !accountId || !oidc)
 if (!/^sam-agent-smoke-[a-z0-9]{6,20}$/.test(name))
   throw new Error('AGENT_SMOKE_NAME must be sam-agent-smoke-<random>');
 
-const claims = JSON.parse(Buffer.from(oidc.split('.')[1] ?? '', 'base64url').toString()) as {
-  iss: string;
-  aud: string;
-  project_id: string;
-  user_id: string;
-};
+// Only the token's own claims are read here (never logged); the service verifies the token.
+const claims = v.parse(
+  v.object({ iss: v.string(), aud: v.string(), project_id: v.string(), user_id: v.string() }),
+  JSON.parse(Buffer.from(oidc.split('.')[1] ?? '', 'base64url').toString()) as unknown
+);
 const origin = 'https://install.example.invalid';
 const key = randomSecret();
 const results: string[] = [];
