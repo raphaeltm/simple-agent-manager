@@ -631,7 +631,7 @@ trigger are configured, files them as incidents for that project's agents to inv
   than `lifecycleLatency.regressionPercent` of its p95 over the previous 7 days. Every run logs a
   `lifecycle_latency.daily_summary` line with those numbers for every watched state.
 - **Phase timings are stored.** The phase durations the VM agent reports for provisioning,
-  workspace setup, sleep and wake, and the TaskRunner's step durations, are written to
+  workspace setup, sleep, checkpoint and wake, and the TaskRunner's step durations, are written to
   `lifecycle_phase_timings` (migration `0250_lifecycle_phase_timings.sql`) by
   `recordLifecycleTimings` and `recordRunnerPhase`, one row per phase, as well as being logged.
   The daily check purges them with the same `lifecycleLatency.retentionDays`.
@@ -1063,9 +1063,13 @@ SAM keeps three records that outlive the node or session they describe:
   run only when the node sent a recent heartbeat, and a capture never delays teardown past its
   timeout. `ops_get_node` lists a node's captures and `ops_get_node_log_capture` reads one.
   Captures are raw logs, like debug packages.
-- **Sleep and wake step traces.** For each sleep or wake, the VM agent reports which steps ran, how
-  long each took, which one failed and the end of its error output (secrets are redacted). They
-  appear in `ops_get_session_story` and `ops_timeline`. Older VM agents report timings only.
+- **Sleep, checkpoint and wake step traces.** For each sleep, checkpoint (an idle or operator
+  snapshot that does not sleep the chat) or wake, the VM agent reports which steps ran, how long
+  each took, the outcome, which step failed and the end of its error output. The outcome is
+  `success`, `error`, or `degraded` when the capture finished but its snapshot is incomplete.
+  Secrets and URL query strings are removed from the error output. They appear in
+  `ops_get_session_story` and `ops_timeline`. Older VM agents report timings only, and label
+  checkpoints as sleeps.
 
 All three appear in `ops_timeline`. A daily 03:00 UTC cleanup deletes them after their retention
 period.
@@ -1105,21 +1109,22 @@ again once one has expired.
 
 ### Telemetry and approval settings
 
-| Setting                                         | Default   | Range           | What it controls                                                           |
-| ----------------------------------------------- | --------- | --------------- | -------------------------------------------------------------------------- |
-| `operations.nodeDecisionLogRetentionDays`       | 14        | 1–365           | Days node keep/kill decisions are kept                                     |
-| `operations.nodeDecisionDedupeWindowMs`         | 1,800,000 | 1 minute–1 day  | How long before the same repeated cleanup-sweep decision is recorded again |
-| `operations.nodeLogCaptureRetentionDays`        | 7         | 1–90            | Days black box log captures are kept                                       |
-| `operations.nodeLogCaptureTimeoutMs`            | 5,000     | 500–30,000      | Longest a capture may add before node teardown goes ahead                  |
-| `operations.nodeLogCaptureLinesPerSource`       | 300       | 10–1,000        | Log lines captured from each of the VM agent, systemd and cloud-init       |
-| `operations.nodeLogCaptureMaxBytes`             | 1,000,000 | 10 KB–10 MB     | Largest uncompressed capture stored                                        |
-| `operations.nodeLogCaptureHeartbeatFreshnessMs` | 600,000   | 1 minute–1 day  | How recent a node's heartbeat must be for teardown to try a capture        |
-| `operations.snapshotTracesPerSession`           | 10        | 1–100           | Sleep/wake step traces kept per chat session                               |
-| `operations.snapshotTraceRetentionDays`         | 30        | 1–365           | Days step traces are kept                                                  |
-| `operations.actionApprovalTtlMs`                | 3,600,000 | 1 minute–7 days | How long a request waits for a decision, and an approval then stays usable |
-| `operations.actionApprovalRetentionDays`        | 90        | 1–365           | Days decided, expired and executed approval records are kept               |
-| `operations.debugAgentTraceRetentionDays`       | 180       | 1–365           | Days full debugging-agent run traces are kept                              |
-| `operations.debugAgentTraceWriteTimeoutMs`      | 5,000     | 500–30,000      | Longest saving a debugging-agent trace may add to a diagnosis              |
+| Setting                                         | Default   | Range           | What it controls                                                                                                                                                     |
+| ----------------------------------------------- | --------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `operations.nodeDecisionLogRetentionDays`       | 14        | 1–365           | Days node keep/kill decisions are kept                                                                                                                               |
+| `operations.nodeDecisionDedupeWindowMs`         | 1,800,000 | 1 minute–1 day  | How long before the same repeated cleanup-sweep decision is recorded again                                                                                           |
+| `operations.nodeLogCaptureRetentionDays`        | 7         | 1–90            | Days black box log captures are kept                                                                                                                                 |
+| `operations.nodeLogCaptureTimeoutMs`            | 5,000     | 500–30,000      | Longest a capture may add before node teardown goes ahead                                                                                                            |
+| `operations.nodeLogCaptureLinesPerSource`       | 300       | 10–1,000        | Log lines captured from each of the VM agent, systemd and cloud-init                                                                                                 |
+| `operations.nodeLogCaptureMaxBytes`             | 1,000,000 | 10 KB–10 MB     | Largest uncompressed capture stored                                                                                                                                  |
+| `operations.nodeLogCaptureHeartbeatFreshnessMs` | 600,000   | 1 minute–1 day  | How recent a node's heartbeat must be for teardown to try a capture                                                                                                  |
+| `operations.snapshotTracesPerSession`           | 10        | 1–100           | Sleep, checkpoint and wake traces kept per chat                                                                                                                      |
+| `operations.snapshotTraceRetentionDays`         | 30        | 1–365           | Days step traces are kept                                                                                                                                            |
+| `operations.snapshotManifestScrubBatchSize`     | 25        | 1–500           | Stored snapshot manifests rewritten per hourly run to remove signed URLs left by older VM agents (D1 and the R2 copy); the job stops scanning after a run finds none |
+| `operations.actionApprovalTtlMs`                | 3,600,000 | 1 minute–7 days | How long a request waits for a decision, and an approval then stays usable                                                                                           |
+| `operations.actionApprovalRetentionDays`        | 90        | 1–365           | Days decided, expired and executed approval records are kept                                                                                                         |
+| `operations.debugAgentTraceRetentionDays`       | 180       | 1–365           | Days full debugging-agent run traces are kept                                                                                                                        |
+| `operations.debugAgentTraceWriteTimeoutMs`      | 5,000     | 500–30,000      | Longest saving a debugging-agent trace may add to a diagnosis                                                                                                        |
 
 ## If the database can't be read
 

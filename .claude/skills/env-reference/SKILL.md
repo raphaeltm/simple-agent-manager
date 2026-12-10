@@ -202,7 +202,6 @@ Activity coalescing and binding caches are per Worker isolate. Delayed flushes c
 - `SESSION_LIFECYCLE_ERROR_MAX_LENGTH` — Maximum stored session lifecycle and agent activity failure diagnostic length (default: `2048`)
 - `SESSION_SNAPSHOT_PURGE_ENABLED` — Kill switch for expired snapshot cleanup in D1 and R2 (default: enabled)
 - `SESSION_SNAPSHOT_PURGE_BATCH_SIZE` — Maximum expired snapshot rows deleted per run (default: `250`)
-- `SESSION_SNAPSHOT_MANIFEST_SCRUB_BATCH_SIZE` — Maximum stored snapshot manifests scrubbed of signed URLs (D1 and the R2 copy) per hourly run (default: `25`)
 
 ### Deployment Storage Retention
 

@@ -488,16 +488,19 @@ also use this fresh continuation after repeated snapshot failures.
 
 **What counts as a failed snapshot.** A snapshot fails when it cannot save a whole artifact (the
 repository or the HOME archive) or has to leave out a real file, for example one over the size
-limit. Symbolic links, sockets, FIFOs and device files in HOME are different. Restore never
-recreates them, so the snapshot lists them under `omitted` in its manifest and they do not fail it
-(`applySnapshotOmittedEntries` in `packages/vm-agent/internal/server/session_snapshot_diagnostics.go`).
-One example is the PulseAudio runtime link that Chromium and Playwright leave in
-`~/.config/pulse/`. Artifact uploads wait up to `SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT`
+limit. Sockets, FIFOs and device files in HOME are different, and so are symbolic links that point
+inside HOME or into a runtime directory such as `/tmp` or `/run`. Restore never recreates them and
+no data is lost without them, so the snapshot lists them under `omitted` in its manifest and they
+do not fail it (`nonRegularSnapshotEntry` in
+`packages/vm-agent/internal/server/session_snapshot_diagnostics.go`). One example is the
+PulseAudio runtime link that Chromium and Playwright leave in `~/.config/pulse/`. A link to data
+outside HOME still fails the snapshot, because that data is not saved. Artifact uploads wait up to `SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT`
 (default `2m`) for the object store to answer, and report progress while they wait.
 
-**Finding out why (operators).** Every incomplete snapshot and every fallback sleep writes a
-`platform_errors` row: message `Session snapshot degraded (…)` or `Session slept without a complete
-snapshot (bounded sleep fallback)`, with the skipped entries in its context
+**Finding out why (operators).** Every incomplete snapshot, failed capture and fallback sleep
+writes a `platform_errors` row: message `Session snapshot degraded (…)`, `Session snapshot capture
+failed` or `Session slept without a complete snapshot (bounded sleep fallback)`, with the reason in
+its context
 (`apps/api/src/services/session-snapshot-failure-report.ts`). `ops_search_errors` finds them. The
 chat's step trace (`ops_get_session_story`, `snapshotTraces`) records each capture's `operation`
 (`sleep`, or `checkpoint` for an idle or operator checkpoint) and `outcome` (`success`, `degraded`

@@ -1,8 +1,11 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -16,13 +19,44 @@ import (
 // that leaves the agent drops URL query strings before anything else sees it.
 var snapshotDiagnosticURLQuery = regexp.MustCompile(`(?i)(https?://[^\s"'<>?#]+)\?[^\s"'<>#]*`)
 
+// snapshotDiagnosticSignedParameter catches SigV4 parameters with no URL scheme around them,
+// however they are joined (?, &, &amp; or a JSON \u0026 escape): an object store's XML error
+// body can echo the request path and query.
+var snapshotDiagnosticSignedParameter = regexp.MustCompile(`(?i)x-amz-(?:signature|credential|security-token)=[^&\s"'<>#\\]*`)
+
 // sanitizeSnapshotDiagnostic removes URL query strings and redacts credential shapes. The
 // URL's scheme, host and path stay, so the diagnostic still says which object failed.
 func sanitizeSnapshotDiagnostic(text string) string {
 	if text == "" {
 		return text
 	}
-	return diagredact.Text(snapshotDiagnosticURLQuery.ReplaceAllString(text, "${1}?[REDACTED]"))
+	text = snapshotDiagnosticURLQuery.ReplaceAllString(text, "${1}?[REDACTED]")
+	text = snapshotDiagnosticSignedParameter.ReplaceAllString(text, "[REDACTED]")
+	return diagredact.Text(text)
+}
+
+// snapshotDiagnosticError carries a sanitized message while keeping the error chain, so
+// errors.Is(err, context.DeadlineExceeded) still works for callers.
+type snapshotDiagnosticError struct {
+	message string
+	err     error
+}
+
+func (e *snapshotDiagnosticError) Error() string { return e.message }
+func (e *snapshotDiagnosticError) Unwrap() error { return e.err }
+
+// sanitizedSnapshotError keeps the cause but not a *url.Error wrapper, whose URL field would
+// still hold the presigned URL for anything that unwraps and formats it.
+func sanitizedSnapshotError(err error) error {
+	if err == nil {
+		return nil
+	}
+	cause := err
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		cause = urlErr.Err
+	}
+	return &snapshotDiagnosticError{message: sanitizeSnapshotDiagnostic(err.Error()), err: cause}
 }
 
 // sanitizeSnapshotManifestDiagnostics applies sanitizeSnapshotDiagnostic to every free-text
@@ -37,13 +71,21 @@ func sanitizeSnapshotManifestDiagnostics(manifest *snapshotManifest) {
 	}
 }
 
-// Non-regular HOME entries (symbolic links, sockets, FIFOs, devices) cannot be snapshotted:
-// restore rejects links and special entries as a security boundary (validateSnapshotHomeTar),
-// and sockets and FIFOs belong to a running process. Recording them as skipped files marked
-// the snapshot "entries-skipped", which sleep refuses, so one 23-byte PulseAudio runtime link
-// left by Chromium kept a chat awake until the bounded fallback slept it without its files
-// (2026-12-09). They are now listed as omitted: recorded in the manifest, so the snapshot
-// still says exactly what it did not contain, without degrading it.
+// Non-regular HOME entries cannot be snapshotted: restore rejects links and special entries as
+// a security boundary (validateSnapshotHomeTar), and sockets and FIFOs belong to a running
+// process. Recording every one of them as a skipped file marked the snapshot
+// "entries-skipped", which sleep refuses, so one 23-byte PulseAudio runtime link left by
+// Chromium kept a chat awake until the bounded fallback slept it without its files
+// (2026-12-09).
+//
+// Only entries whose loss loses no data are omitted (recorded in manifest.omitted, so the
+// snapshot still says exactly what it does not contain, without degrading it):
+//   - sockets, FIFOs and devices: process state, never restorable;
+//   - symbolic links into the snapshot root itself (their target is captured) or into
+//     per-boot runtime directories (snapshotRuntimeLinkPrefixes).
+//
+// A link to anything else, for example ~/.claude -> /persist/claude, still degrades the
+// snapshot: the walk does not follow links, so that target's data really would be lost.
 const (
 	snapshotOmittedKindSymlink = "symlink"
 	snapshotOmittedKindSocket  = "socket"
@@ -51,10 +93,12 @@ const (
 	snapshotOmittedKindDevice  = "device"
 	snapshotOmittedKindOther   = "other"
 
-	// defaultSnapshotOmittedEntriesMax bounds the omitted list sent with /complete; the full
-	// count is kept in omittedCount.
-	defaultSnapshotOmittedEntriesMax = 50
-	snapshotOmittedPathMaxBytes      = 512
+	// snapshotOmittedEntriesMax bounds the omitted list sent with /complete; the full count is
+	// kept in omittedCount. It is a wire-format bound, not a tunable, and must stay at or below
+	// the control plane's SESSION_SNAPSHOT_OMITTED_ENTRIES_MAX (200,
+	// apps/api/src/routes/workspaces/session-snapshot-manifest.ts), which rejects a longer list.
+	snapshotOmittedEntriesMax   = 50
+	snapshotOmittedPathMaxBytes = 512
 )
 
 func snapshotOmittedKindForMode(mode fs.FileMode) string {
@@ -88,6 +132,36 @@ func snapshotOmittedKindForFindType(letter string) string {
 	}
 }
 
+// snapshotRuntimeLinkPrefixes are per-boot runtime locations; a link into them carries no data
+// a wake could restore.
+var snapshotRuntimeLinkPrefixes = []string{"/tmp", "/run", "/var/run", "/dev/shm", "/proc"}
+
+// nonRegularSnapshotEntry decides how a non-regular, non-directory entry is recorded. root is
+// the absolute snapshot root, rel the entry's path under it, linkTarget the raw symlink target
+// (ignored for other kinds).
+func nonRegularSnapshotEntry(displayPath, kind, root, rel, linkTarget string) snapshotSkippedEntry {
+	if kind != snapshotOmittedKindSymlink || symlinkTargetIsRuntimeOrInside(root, rel, linkTarget) {
+		return omittedSnapshotEntry(displayPath, kind)
+	}
+	return snapshotSkippedEntry{Path: displayPath, Reason: "symbolic link to data outside the snapshot"}
+}
+
+func symlinkTargetIsRuntimeOrInside(root, rel, linkTarget string) bool {
+	if linkTarget == "" {
+		return false
+	}
+	target := linkTarget
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(root, filepath.Dir(rel), target)
+	}
+	target = filepath.Clean(target)
+	root = filepath.Clean(root)
+	if target == root || strings.HasPrefix(target, root+string(filepath.Separator)) {
+		return true
+	}
+	return snapshotPathHasPrefix(target, snapshotRuntimeLinkPrefixes)
+}
+
 func omittedSnapshotEntry(path, kind string) snapshotSkippedEntry {
 	return snapshotSkippedEntry{Path: path, Reason: "omitted " + kind, omittedKind: kind}
 }
@@ -102,7 +176,7 @@ func applySnapshotOmittedEntries(manifest *snapshotManifest) {
 			continue
 		}
 		manifest.OmittedCount++
-		if len(manifest.Omitted) < defaultSnapshotOmittedEntriesMax {
+		if len(manifest.Omitted) < snapshotOmittedEntriesMax {
 			manifest.Omitted = append(manifest.Omitted, snapshotOmittedEntry{
 				Path: truncateSnapshotText(entry.Path, snapshotOmittedPathMaxBytes),
 				Kind: entry.omittedKind,

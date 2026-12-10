@@ -18,6 +18,9 @@ const SECRET_PATTERNS = [
   // Presigned object-store URLs (R2/S3 SigV4, GCS, Azure SAS): the signature and credential
   // scope are query parameters. Mirrors the VM agent's diagredact pattern.
   /([?&](?:x-amz-signature|x-amz-credential|x-amz-security-token|signature|sig)=)[^&#\s]+/gi,
+  // The same SigV4 parameters joined by `&amp;` or a JSON `\u0026` escape, or with no URL around
+  // them (an object store's XML error body echoing the request).
+  /x-amz-(?:signature|credential|security-token)=[^&#\s"'<>\\]+/gi,
   /\b[a-fA-F0-9]{64,}\b/g,
   /\b[A-Za-z0-9+/]{80,}={0,2}\b/g,
 ] as const;

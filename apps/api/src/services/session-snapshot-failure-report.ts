@@ -4,7 +4,7 @@
  * A failed artifact upload used to live only inside the snapshot row's manifest, which the
  * next capture overwrites, and the sleep/wake trace recorded it as a success. During the
  * 2026-12-02..07 R2 credential outage every VM sleep lost its files and `ops_search_errors`
- * found nothing. Every degraded completion and every fallback sleep now writes one row.
+ * found nothing. Every degraded completion, failed capture and fallback sleep now writes one row.
  * Writes are best-effort and never throw (`persistError` is fail-silent).
  */
 import type { Env } from '../env';
@@ -69,6 +69,32 @@ export async function reportDegradedSessionSnapshot(
             reason: sanitizeSnapshotDiagnosticText(entry.reason),
           })),
         omittedCount: input.manifest.omittedCount ?? input.manifest.omitted?.length ?? 0,
+      },
+      userId: input.userId,
+      nodeId: input.nodeId,
+      workspaceId: input.workspaceId,
+      sessionId: input.chatSessionId,
+    },
+    env
+  );
+}
+
+/** A capture that failed outright (`POST /session-snapshot/failure`). */
+export async function reportSessionSnapshotCaptureFailure(
+  env: Env,
+  input: SnapshotFailureIdentity & { generation: string; error: string }
+): Promise<void> {
+  await persistError(
+    env.OBSERVABILITY_DATABASE,
+    {
+      source: 'api',
+      level: 'error',
+      message: 'Session snapshot capture failed',
+      context: {
+        event: 'session_snapshot.capture_failed',
+        chatSessionId: input.chatSessionId,
+        generation: input.generation,
+        error: sanitizeSnapshotDiagnosticText(input.error),
       },
       userId: input.userId,
       nodeId: input.nodeId,

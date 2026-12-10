@@ -100,17 +100,17 @@ causes remain, and Raphaël asked for all of them to ship to production with two
       upload timeout env var
 
 ## Acceptance Criteria
-- [ ] A HOME with a symlink, socket and FIFO produces an `available/none` snapshot whose
+- [x] A HOME with a symlink, socket and FIFO produces an `available/none` snapshot whose
       manifest lists them under `omitted`; restore is unchanged (still rejects links)
-- [ ] Artifact upload error text sent to or stored by the control plane never contains a URL
+- [x] Artifact upload error text sent to or stored by the control plane never contains a URL
       query string or signature (Go producer + API defense-in-depth)
-- [ ] Existing stored manifests with signed URLs are scrubbed in D1 and R2 after deploy
-- [ ] A degraded capture reports trace outcome `degraded` with failed phase and reason; a
+- [ ] Existing stored manifests with signed URLs are scrubbed in D1 and R2 after deploy (tested; prod effect verified post-deploy)
+- [x] A degraded capture reports trace outcome `degraded` with failed phase and reason; a
       checkpoint reports operation `checkpoint`
-- [ ] Degraded completions and fallback sleeps appear in platform_errors
-- [ ] Snapshot uploads tolerate R2 response delays beyond 10s (configurable) without tripping
+- [x] Degraded completions, failed captures and fallback sleeps appear in platform_errors
+- [x] Snapshot uploads tolerate R2 response delays beyond 10s (configurable) without tripping
       the 2-minute no-progress watchdog
-- [ ] Staging: a VM chat that ran Chromium sleeps cleanly; trace and platform_errors verified
+- [ ] Staging: a VM chat that ran Chromium sleeps cleanly; trace and platform_errors verified (pending Phase 6)
 
 ## References
 - `.claude/rules/78-snapshot-capture-must-scale-with-the-session.md`, rules 54, 61, 62, 47, 81
@@ -136,3 +136,17 @@ causes remain, and Raphaël asked for all of them to ship to production with two
 - Rollout (rule 54): old agents send `sleep`/no outcome and are stored as before; a new agent
   against an old API gets `degraded` read as `success` and `checkpoint` rejected (best-effort
   telemetry only). The API deploys before new nodes boot.
+
+### Review round 1 (Phase 5) fixes
+- Symlink policy narrowed: only links inside the root or into /tmp,/run,/var/run,/dev/shm,/proc are
+  omitted; a link to data elsewhere (e.g. ~/.claude -> /persist) still degrades. Container inventory
+  gains `%l` (5 fields) so both runtimes decide from the link target.
+- Fixed pre-existing duplicate skipped entries for harness paths in the container list builder.
+- Heartbeat: cancellable report context, half-interval ticks, no warn on self-cancel.
+- Errors keep their cause (not the *url.Error) after sanitizing.
+- API: scrub batch size moved to `operations.snapshotManifestScrubBatchSize`; scrub stops scanning
+  after a run finds nothing (KV latch); removes SigV4/box-object params whole so every candidate
+  leaves the set; checks the CAS. Upload header timeout gets a runtime-tunables bootstrap exception.
+- `/failure` writes a platform_errors row; lifecycle error helpers strip URL queries; unanchored
+  SigV4 redaction; omitted schema bounds.
+- Shared contract fixture `tests/fixtures/session-snapshot-agent-contract-v1.json` checked by Go and API.

@@ -353,7 +353,6 @@ export interface Env
   SESSION_LIFECYCLE_ERROR_MAX_LENGTH?: string; // Stored session lifecycle and agent activity failure diagnostic cap (default: 2048)
   SESSION_SNAPSHOT_PURGE_ENABLED?: string; // Kill switch: "false" disables expired snapshot row purge (default: enabled)
   SESSION_SNAPSHOT_PURGE_BATCH_SIZE?: string; // Max expired snapshot rows deleted per run (default: 250)
-  SESSION_SNAPSHOT_MANIFEST_SCRUB_BATCH_SIZE?: string; // Max stored snapshot manifests scrubbed of signed URLs per hourly run (default: 25)
   LIBRARY_PROJECT_DELETE_CLEANUP_BATCH_SIZE?: string; // R2 objects listed/deleted per project cleanup page (default: 1000)
   DEPLOY_ACME_EMAIL?: string; // Contact email for deployment-node ACME certificates
   DEPLOY_ACME_CA?: string; // ACME CA directory override for deployment nodes

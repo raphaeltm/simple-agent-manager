@@ -6,8 +6,14 @@ import * as v from 'valibot';
 
 import type { SessionSnapshotManifest } from '../../services/session-snapshots';
 
-/** Upper bound on manifest.omitted entries accepted from an agent (agents send at most 50). */
+/**
+ * Wire-format bounds on manifest.omitted accepted from an agent. The VM agent sends at most 50
+ * entries (`snapshotOmittedEntriesMax`) with paths truncated to 512 bytes
+ * (`snapshotOmittedPathMaxBytes`, session_snapshot_diagnostics.go); keep these at or above them.
+ */
 export const SESSION_SNAPSHOT_OMITTED_ENTRIES_MAX = 200;
+export const SESSION_SNAPSHOT_OMITTED_PATH_MAX_CHARS = 1024;
+export const SESSION_SNAPSHOT_OMITTED_KIND_MAX_CHARS = 32;
 
 const LEGACY_OPENCODE_GENERATED_PATH_PREFIX = '~/.config/opencode/node_modules/';
 
@@ -60,11 +66,18 @@ export const SessionSnapshotManifestSchema = v.object({
   // recreate them. Bounded by the agent (50 entries); omittedCount is the full total.
   omitted: v.optional(
     v.pipe(
-      v.array(v.object({ path: v.string(), kind: v.string() })),
+      v.array(
+        v.object({
+          path: v.pipe(v.string(), v.maxLength(SESSION_SNAPSHOT_OMITTED_PATH_MAX_CHARS)),
+          kind: v.pipe(v.string(), v.maxLength(SESSION_SNAPSHOT_OMITTED_KIND_MAX_CHARS)),
+        })
+      ),
       v.maxLength(SESSION_SNAPSHOT_OMITTED_ENTRIES_MAX)
     )
   ),
-  omittedCount: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
+  omittedCount: v.optional(
+    v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(Number.MAX_SAFE_INTEGER))
+  ),
   artifacts: v.object({
     home: v.optional(SessionSnapshotArtifactEntrySchema),
     wip: v.optional(SessionSnapshotArtifactEntrySchema),

@@ -1414,6 +1414,16 @@ describe('workspaces session snapshot callback routes', () => {
       };
       expect(failure.error).not.toContain(SECRET);
       expect(failure.error).toContain('home.tar?[REDACTED]');
+      // An outright capture failure is visible to ops_search_errors too.
+      expect(mocks.persistError).toHaveBeenCalledTimes(1);
+      const [, failureRow] = mocks.persistError.mock.calls[0] as [unknown, Record<string, any>];
+      expect(failureRow).toMatchObject({
+        level: 'error',
+        message: 'Session snapshot capture failed',
+        workspaceId: 'WS_1',
+        sessionId: 'chat-1',
+      });
+      expect(JSON.stringify(failureRow)).not.toContain(SECRET);
 
       expect(
         (

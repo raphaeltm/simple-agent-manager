@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -457,5 +458,188 @@ func TestSanitizeSnapshotManifestDiagnosticsCoversEveryFreeTextField(t *testing.
 	}
 	if !strings.Contains(manifest.Skipped[0].Reason, "https://acct.r2.cloudflarestorage.com/s/wip.bundle?[REDACTED]") {
 		t.Fatalf("reason lost its object path: %s", manifest.Skipped[0].Reason)
+	}
+}
+
+// A link whose target holds data outside the snapshot is real data loss: the walk does not
+// follow links, so the snapshot must still degrade. A link inside HOME loses nothing.
+func TestHibernateDegradesForLinksToOutsideDataInBothRuntimes(t *testing.T) {
+	for _, container := range []bool{false, true} {
+		name := "standalone"
+		if container {
+			name = "container"
+		}
+		t.Run(name, func(t *testing.T) {
+			repo, _, _ := initSnapshotRemoteRepoWithHistory(t, 4096)
+			writeLocalTaskWork(t, repo, "sam/outside-link")
+			home := writeHomeWithRuntimeEntries(t)
+			// Not under /tmp: /tmp is a runtime location whose links are omitted.
+			outside, err := os.MkdirTemp(".", "outside-data-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(outside) })
+			if outside, err = filepath.Abs(outside); err != nil {
+				t.Fatal(err)
+			}
+			writeNestedHomeFile(t, outside, "session.jsonl", "harness state kept elsewhere")
+			if err := os.Symlink(outside, filepath.Join(home, ".claude")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(".codex/sessions/rollout.jsonl", filepath.Join(home, "latest-rollout")); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			controlPlane, recorder := serveSleepCauseControlPlane(t, nil)
+			s := &Server{config: &config.Config{Role: config.RoleStandalone, ControlPlaneURL: controlPlane.URL}}
+			input := &sessionSnapshotHandlerInput{
+				workspaceID: "ws-1", sessionID: "agent-1", chatSessionID: "chat-1", runtimeName: "vm",
+				runtime: &WorkspaceRuntime{ID: "ws-1", WorkspaceDir: repo}, callbackToken: "token",
+				agentType: "claude-code", acpSessionID: "acp-1",
+			}
+			if container {
+				input.runtime.WorkspaceDir = t.TempDir()
+				input.containerTarget = &containerSnapshotTarget{workDir: repo}
+			}
+			if _, err := s.hibernateSessionSnapshot(context.Background(), input); err != nil {
+				t.Fatal(err)
+			}
+			manifest := recorder.onlyCompletion(t)
+			if manifest.Status != "degraded" || manifest.Degradation != "entries-skipped" {
+				t.Fatalf("manifest = %s/%s, want degraded entries-skipped for a link to outside data", manifest.Status, manifest.Degradation)
+			}
+			if len(manifest.Skipped) != 1 || manifest.Skipped[0].Path != "~/.claude" || manifest.Skipped[0].Reason != "symbolic link to data outside the snapshot" {
+				t.Fatalf("skipped = %#v, want only ~/.claude", manifest.Skipped)
+			}
+			omitted := map[string]string{}
+			for _, entry := range manifest.Omitted {
+				omitted[entry.Path] = entry.Kind
+			}
+			if omitted["~/latest-rollout"] != snapshotOmittedKindSymlink || omitted["~/.config/pulse/ce960fee8a1f471facc0c2387d33d865-runtime"] != snapshotOmittedKindSymlink || manifest.OmittedCount != 4 {
+				t.Fatalf("omitted = %#v (count %d), want the in-HOME link, the runtime link, the FIFO and the socket", manifest.Omitted, manifest.OmittedCount)
+			}
+		})
+	}
+}
+
+func TestNonRegularSnapshotEntryPolicy(t *testing.T) {
+	for _, testCase := range []struct {
+		name, kind, rel, target string
+		omitted                 bool
+	}{
+		{"socket", snapshotOmittedKindSocket, "agent.sock", "", true},
+		{"fifo", snapshotOmittedKindFIFO, "agent.fifo", "", true},
+		{"device", snapshotOmittedKindDevice, "null", "", true},
+		{"pulse runtime link", snapshotOmittedKindSymlink, ".config/pulse/x-runtime", "/tmp/pulse-abc", true},
+		{"run link", snapshotOmittedKindSymlink, "x", "/run/user/1000/bus", true},
+		{"relative link inside home", snapshotOmittedKindSymlink, "a/b", "../c", true},
+		{"absolute link inside home", snapshotOmittedKindSymlink, "a", "/home/node/.codex", true},
+		{"link escaping home", snapshotOmittedKindSymlink, "a", "../../etc/data", false},
+		{"link to persistent data", snapshotOmittedKindSymlink, ".claude", "/persist/claude", false},
+		{"link with a tmp-like prefix", snapshotOmittedKindSymlink, "a", "/tmpdata/x", false},
+		{"unreadable link", snapshotOmittedKindSymlink, "a", "", false},
+	} {
+		entry := nonRegularSnapshotEntry("~/"+testCase.rel, testCase.kind, "/home/node", testCase.rel, testCase.target)
+		if (entry.omittedKind != "") != testCase.omitted {
+			t.Fatalf("%s: omitted=%v, want %v (%#v)", testCase.name, entry.omittedKind != "", testCase.omitted, entry)
+		}
+	}
+}
+
+func TestApplySnapshotOmittedEntriesBoundsTheListAndKeepsTheCount(t *testing.T) {
+	manifest := snapshotManifest{Skipped: []snapshotSkippedEntry{{Path: "~/big.bin", Reason: "entry exceeds size threshold", SizeBytes: 10}}}
+	for index := 0; index < snapshotOmittedEntriesMax+7; index++ {
+		manifest.Skipped = append(manifest.Skipped, omittedSnapshotEntry(fmt.Sprintf("~/sock-%d", index), snapshotOmittedKindSocket))
+	}
+	applySnapshotOmittedEntries(&manifest)
+	if len(manifest.Omitted) != snapshotOmittedEntriesMax || manifest.OmittedCount != snapshotOmittedEntriesMax+7 {
+		t.Fatalf("omitted %d / count %d, want %d / %d", len(manifest.Omitted), manifest.OmittedCount, snapshotOmittedEntriesMax, snapshotOmittedEntriesMax+7)
+	}
+	if len(manifest.Skipped) != 1 || manifest.Skipped[0].Path != "~/big.bin" {
+		t.Fatalf("real data loss must stay in skipped: %#v", manifest.Skipped)
+	}
+}
+
+// stop must not wait for a progress report the control plane is slow to answer.
+func TestUploadHeartbeatStopsPromptlyAndReportsNothingAfterwards(t *testing.T) {
+	var mu sync.Mutex
+	reports := 0
+	release := make(chan struct{})
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		reports++
+		mu.Unlock()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(func() { close(release); controlPlane.Close() })
+	s := &Server{config: &config.Config{
+		ControlPlaneURL: controlPlane.URL, SessionSnapshotProgressReportInterval: 20 * time.Millisecond,
+		SessionSnapshotProgressReportTimeout: 10 * time.Second,
+	}}
+	reporter := newSnapshotProgressReporter(s, "ws-1", "chat-1", "01GENERATION", "token")
+	stop := reporter.heartbeat(context.Background(), "home-uploading")
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		mu.Lock()
+		started := reports
+		mu.Unlock()
+		if started > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("heartbeat never reported")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	began := time.Now()
+	stop()
+	if waited := time.Since(began); waited > time.Second {
+		t.Fatalf("stop waited %v for an in-flight report", waited)
+	}
+	stop() // idempotent
+	mu.Lock()
+	after := reports
+	mu.Unlock()
+	time.Sleep(100 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if reports != after {
+		t.Fatalf("heartbeat reported %d more times after stop", reports-after)
+	}
+}
+
+func TestSanitizeSnapshotDiagnosticCatchesSignedParametersWithoutAScheme(t *testing.T) {
+	for _, text := range []string{
+		`<Error><Resource>/bucket/home.tar?X-Amz-Algorithm=AWS4&amp;X-Amz-Signature=` + signedQuerySecret + `</Resource></Error>`,
+		`{"url":"/bucket/home.tar?a=1&X-Amz-Credential=` + signedQuerySecret + `"}`,
+		`PUT /bucket/home.tar?X-Amz-Security-Token=` + signedQuerySecret,
+	} {
+		if got := sanitizeSnapshotDiagnostic(text); strings.Contains(got, signedQuerySecret) {
+			t.Fatalf("signed parameter survived: %s", got)
+		}
+	}
+	manifest := snapshotManifest{Omitted: []snapshotOmittedEntry{{Path: "~/link-to-https://h/x?X-Amz-Signature=" + signedQuerySecret, Kind: snapshotOmittedKindSymlink}}}
+	sanitizeSnapshotManifestDiagnostics(&manifest)
+	if strings.Contains(manifest.Omitted[0].Path, signedQuerySecret) {
+		t.Fatalf("omitted path keeps the signed URL: %s", manifest.Omitted[0].Path)
+	}
+}
+
+func TestSanitizedSnapshotErrorKeepsTheCauseButNotTheURL(t *testing.T) {
+	signed := "https://acct.r2.cloudflarestorage.com/h.tar?X-Amz-Signature=" + signedQuerySecret
+	err := sanitizedSnapshotError(&url.Error{Op: "Put", URL: signed, Err: context.DeadlineExceeded})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("cause lost: %v", err)
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		t.Fatalf("the chain still exposes the signed URL: %v", urlErr.URL)
+	}
+	if strings.Contains(err.Error(), signedQuerySecret) {
+		t.Fatalf("message leaks the signed URL: %v", err)
 	}
 }

@@ -7,12 +7,16 @@
 import Database from 'better-sqlite3';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import contract from '../../../../tests/fixtures/session-snapshot-agent-contract-v1.json';
 import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
+import { parseWithSchema } from '../../src/lib/runtime-validation';
 import { workspacesRoutes } from '../../src/routes/workspaces';
+import { SessionSnapshotManifestSchema } from '../../src/routes/workspaces/session-snapshot-manifest';
 import {
   scrubStoredManifestJson,
   scrubStoredSessionSnapshotManifests,
+  SESSION_SNAPSHOT_MANIFEST_SCRUB_DONE_KV_KEY,
 } from '../../src/services/session-snapshot-manifest-hygiene';
 import { applySqliteMigration, createSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
 import { createRouteTestApp } from '../unit/routes/route-test-app';
@@ -37,6 +41,17 @@ function insert(table: string, row: Record<string, unknown>) {
   main
     .prepare(`INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`)
     .run(...Object.values(row));
+}
+
+function fakeKv() {
+  const values = new Map<string, string>();
+  return {
+    values,
+    get: vi.fn(async (key: string) => values.get(key) ?? null),
+    put: vi.fn(async (key: string, value: string) => {
+      values.set(key, value);
+    }),
+  };
 }
 
 function fakeR2() {
@@ -76,7 +91,7 @@ beforeEach(() => {
     name: 'w',
     repository: 'r',
   });
-  env = { DATABASE: createSqliteD1(main) } as unknown as Env;
+  env = { DATABASE: createSqliteD1(main), KV: fakeKv() } as unknown as Env;
   mocks.verifyCallbackToken.mockResolvedValue({
     workspace: 'ws-1',
     type: 'callback',
@@ -96,6 +111,25 @@ async function postTimings(body: Record<string, unknown>) {
     env
   );
 }
+
+describe('VM agent contract fixture (tests/fixtures/session-snapshot-agent-contract-v1.json)', () => {
+  it('the agent manifest with omitted entries parses through the real schema unchanged', () => {
+    const parsed = parseWithSchema(
+      SessionSnapshotManifestSchema,
+      contract.completeManifestWithOmittedEntries,
+      'contract manifest'
+    );
+    expect(parsed).toEqual(contract.completeManifestWithOmittedEntries);
+  });
+
+  it('the agent degraded checkpoint trace is stored as a degraded checkpoint', async () => {
+    const res = await postTimings(contract.degradedCheckpointTrace);
+    expect(res.status).toBe(200);
+    expect(
+      main.prepare('SELECT operation, outcome, failed_phase FROM session_snapshot_traces').all()
+    ).toEqual([{ operation: 'checkpoint', outcome: 'degraded', failed_phase: 'home_upload' }]);
+  });
+});
 
 describe('VM agent lifecycle-timings callback', () => {
   it('stores a degraded checkpoint as degraded, with its failed phase and no signed URL', async () => {
@@ -190,7 +224,7 @@ describe('stored manifest scrub', () => {
     insertSnapshot('chat-2', clean);
 
     const first = await scrubStoredSessionSnapshotManifests(env);
-    expect(first).toEqual({ candidates: 1, scrubbed: 1, failed: 0 });
+    expect(first).toMatchObject({ candidates: 1, scrubbed: 1, raced: 0, failed: 0 });
 
     const stored = main
       .prepare('SELECT chat_session_id, manifest_json FROM session_snapshots ORDER BY 1')
@@ -206,17 +240,79 @@ describe('stored manifest scrub', () => {
     expect(r2.objects.get('prefix/chat-1/gen/manifest.json')).toBe(scrubbed);
     expect(r2.put).toHaveBeenCalledTimes(1);
 
-    // The scrubbed row no longer matches: the next run reads nothing and writes nothing.
+    // The scrubbed row no longer matches: the next run finds nothing and records that, and
+    // every run after it is a single KV read (no table scan).
     const second = await scrubStoredSessionSnapshotManifests(env);
-    expect(second).toEqual({ candidates: 0, scrubbed: 0, failed: 0 });
+    expect(second).toMatchObject({ done: true, candidates: 0, scrubbed: 0, failed: 0 });
     expect(r2.put).toHaveBeenCalledTimes(1);
+    const kv = (env as unknown as { KV: ReturnType<typeof fakeKv> }).KV;
+    expect(kv.values.has(SESSION_SNAPSHOT_MANIFEST_SCRUB_DONE_KV_KEY)).toBe(true);
+    const prepare = vi.spyOn(env.DATABASE, 'prepare');
+    await expect(scrubStoredSessionSnapshotManifests(env)).resolves.toMatchObject({ done: true });
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it('always makes progress on rows whose signed parameters have no URL scheme', async () => {
+    const r2 = fakeR2();
+    env = { ...env, R2: r2 } as unknown as Env;
+    // 30 scheme-less rows (more than one batch) ahead of nothing else: each run must shrink
+    // the set, never re-select an unchanged row.
+    for (let index = 0; index < 30; index++) {
+      insertSnapshot(
+        `chat-${String(index).padStart(2, '0')}`,
+        manifestWith(`PUT /bucket/k?X-Amz-Credential=AKID&amp;X-Amz-Signature=${SECRET} 403`)
+      );
+    }
+    insertSnapshot(
+      'chat-zz',
+      manifestWith(`GET https://box.example/api/box-objects?token=${SECRET}`)
+    );
+    const first = await scrubStoredSessionSnapshotManifests(env);
+    expect(first).toMatchObject({ candidates: 25, scrubbed: 25, failed: 0 });
+    const second = await scrubStoredSessionSnapshotManifests(env);
+    expect(second).toMatchObject({ candidates: 6, scrubbed: 6, failed: 0 });
+    const third = await scrubStoredSessionSnapshotManifests(env);
+    expect(third).toMatchObject({ done: true, candidates: 0 });
+    for (const row of main.prepare('SELECT manifest_json FROM session_snapshots').all() as Array<{
+      manifest_json: string;
+    }>) {
+      expect(row.manifest_json).not.toContain(SECRET);
+      expect(() => JSON.parse(row.manifest_json)).not.toThrow();
+    }
+  });
+
+  it('counts a lost compare-and-set as raced and leaves the newer manifest alone', async () => {
+    const r2 = fakeR2();
+    env = { ...env, R2: r2 } as unknown as Env;
+    insertSnapshot('chat-1', manifestWith(`Put "${SIGNED_URL}": EOF`));
+    const newer = manifestWith('entry exceeds size threshold');
+    // A concurrent completion replaces the manifest between the scrub's read and its write.
+    const realPrepare = env.DATABASE.prepare.bind(env.DATABASE);
+    vi.spyOn(env.DATABASE, 'prepare').mockImplementation((sql: string) => {
+      if (sql.trimStart().startsWith('UPDATE session_snapshots')) {
+        main.prepare('UPDATE session_snapshots SET manifest_json = ?').run(newer);
+      }
+      return realPrepare(sql);
+    });
+    await expect(scrubStoredSessionSnapshotManifests(env)).resolves.toMatchObject({
+      candidates: 1,
+      scrubbed: 0,
+      raced: 1,
+    });
+    expect(
+      (
+        main.prepare('SELECT manifest_json FROM session_snapshots').get() as {
+          manifest_json: string;
+        }
+      ).manifest_json
+    ).toBe(newer);
   });
 
   it('does not recreate an R2 manifest that no longer exists', async () => {
     const r2 = fakeR2();
     env = { ...env, R2: r2 } as unknown as Env;
     insertSnapshot('chat-1', manifestWith(`Put "${SIGNED_URL}": EOF`));
-    await expect(scrubStoredSessionSnapshotManifests(env)).resolves.toEqual({
+    await expect(scrubStoredSessionSnapshotManifests(env)).resolves.toMatchObject({
       candidates: 1,
       scrubbed: 1,
       failed: 0,

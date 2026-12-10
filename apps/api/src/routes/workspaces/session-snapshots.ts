@@ -10,6 +10,7 @@ import {
   generateSessionSnapshotDirectUploadUrl,
   sessionSnapshotDirectUploadAvailable,
 } from '../../services/session-snapshot-direct-upload';
+import { reportSessionSnapshotCaptureFailure } from '../../services/session-snapshot-failure-report';
 import { sessionSnapshotRestoreResponse } from '../../services/session-snapshot-restore-response';
 import {
   ensureSessionSnapshotUploadRelay,
@@ -139,6 +140,14 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/failure', async (c) => {
   if (!recorded) {
     throw errors.conflict('Snapshot capture generation is no longer current');
   }
+  await reportSessionSnapshotCaptureFailure(c.env, {
+    chatSessionId,
+    workspaceId,
+    nodeId: workspace.nodeId,
+    userId: workspace.userId,
+    generation,
+    error,
+  });
   return c.body(null, 204);
 });
 

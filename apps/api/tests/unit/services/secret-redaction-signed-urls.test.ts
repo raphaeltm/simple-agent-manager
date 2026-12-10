@@ -36,4 +36,13 @@ describe('signed URL redaction', () => {
     expect(text).not.toContain(SECRET);
     expect(text).not.toContain('abcdefghijklmnopqrstuvwxyz');
   });
+
+  it('catches SigV4 parameters joined by &amp; or a JSON escape, with no URL scheme', () => {
+    for (const text of [
+      `<Resource>/bucket/home.tar?X-Amz-Algorithm=AWS4&amp;X-Amz-Signature=${SECRET}</Resource>`,
+      `{"url":"/bucket/home.tar?a=1\\u0026X-Amz-Credential=${SECRET}"}`,
+    ]) {
+      expect(sanitizeSnapshotDiagnosticText(text)).not.toContain(SECRET);
+    }
+  });
 });
