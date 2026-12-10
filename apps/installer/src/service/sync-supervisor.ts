@@ -2,7 +2,10 @@
 // builder image (builder-sync.ts starts it), so it stays self-contained CommonJS text.
 //
 // It fast-forwards the internal repo's branch to GitHub's, and nothing else:
-// - a branch that is not an ancestor of GitHub's is refused (`not-fast-forward`);
+// - a branch that is not an ancestor of GitHub's was rewritten (agents' push tokens can write
+//   any branch, main-integrity.ts). It is repaired: moved back onto GitHub's line from the
+//   last commit both share, with forced pushes (`result.repaired`). A branch that shares no
+//   history with GitHub's is refused (`not-fast-forward`) and left as it is;
 // - Artifacts caps one push at 64 MiB and 50,000 objects, so a gap larger than the
 //   configured per-push budget is split into several pushes along GitHub's first-parent
 //   chain, each a fast-forward of the last. Every push is progress: a sync stopped by its
@@ -88,10 +91,21 @@ async function main() {
   // GitHub may have moved since ls-remote; sync to what was fetched.
   target = (await must(['rev-parse', 'refs/sync/upstream'], 'unexpected')).out;
   result.upstream = target;
-  if ((await git(['merge-base', '--is-ancestor', before, target])).code !== 0) throw new Step('not-fast-forward');
-  const chain = (await must(['rev-list', '--first-parent', '--reverse', before + '..' + target], 'unexpected', { limit: 67108864 })).out.split('\n').filter(Boolean);
+  let base = before, force = '';
+  if ((await git(['merge-base', '--is-ancestor', before, target])).code !== 0) {
+    // Rewritten: start from the newest commit both lines share. The internal repo already has
+    // its objects, so the gap is measured from it, and the pushes overwrite the branch.
+    const shared = await git(['merge-base', before, target]);
+    if (shared.code !== 0 || !/^[a-f0-9]{40}$/.test(shared.out)) throw new Step('not-fast-forward');
+    base = shared.out; force = '+'; result.repaired = true;
+    if (base === target) {
+      if ((await git(['push', '--quiet', remote, '+' + target + ':refs/heads/' + branch])).code !== 0) throw new Step('push-rejected');
+      result.after = target; result.pushes++; state = 'completed'; return;
+    }
+  }
+  const chain = (await must(['rev-list', '--first-parent', '--reverse', base + '..' + target], 'unexpected', { limit: 67108864 })).out.split('\n').filter(Boolean);
   if (chain[chain.length - 1] !== target) throw new Step('unexpected');
-  let base = before, start = 0;
+  let start = 0;
   while (base !== target) {
     let next = chain.length - 1;
     if (!(await fits(base, target))) {
@@ -105,7 +119,7 @@ async function main() {
       next = found;
     }
     const commit = chain[next];
-    if ((await git(['push', '--quiet', remote, commit + ':refs/heads/' + branch])).code !== 0) throw new Step('push-rejected');
+    if ((await git(['push', '--quiet', remote, force + commit + ':refs/heads/' + branch])).code !== 0) throw new Step('push-rejected');
     base = commit; start = next + 1; result.after = commit; result.pushes++;
   }
   state = 'completed';

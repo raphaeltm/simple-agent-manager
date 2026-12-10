@@ -24,5 +24,8 @@
     "astro": "7.4.12",
     "@astrojs/check": "catalog:",
     "esbuild": "0.28.2"
+  },
+  "dependencies": {
+    "valibot": "catalog:"
   }
 }

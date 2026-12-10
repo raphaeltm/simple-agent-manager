@@ -217,7 +217,7 @@ async function setup(
  * Checks a commit the way the builder will build it: from the internal repo when that holds
  * the commit, from GitHub otherwise. A ready internal repo that lacks it starts a sync.
  */
-async function checkSource(
+export async function checkSource(
   service: ServiceContext,
   manifest: InstallationManifest,
   commit: string
@@ -339,6 +339,19 @@ async function startJob(
     source = pending.sourceCommit;
     delete manifest.pendingUpdate;
   }
+  await requestJob(service, manifest, source);
+  return seeHome();
+}
+
+/**
+ * Records a job for `source` (already verified by the caller) and hands it to the builder.
+ * Shared by the owner's install and update and by the agent API's deploy. Returns the job ID.
+ */
+export async function requestJob(
+  service: ServiceContext,
+  manifest: InstallationManifest,
+  source: string
+): Promise<string> {
   const adopted = manifest.config.adoption,
     jobId = random().slice(0, 32);
   const prefix = adopted
@@ -366,5 +379,5 @@ async function startJob(
   manifest.requestedJob = { id: jobId, config, accepted: false };
   await service.state.storage.put('installation', manifest);
   await maintenanceReconcile(service, manifest);
-  return seeHome();
+  return jobId;
 }

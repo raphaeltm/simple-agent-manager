@@ -396,6 +396,10 @@ importers:
         version: 4.163.0(@cloudflare/workers-types@5.20260707.1)(@types/node@26.5.0)
 
   apps/installer:
+    dependencies:
+      valibot:
+        specifier: 'catalog:'
+        version: 1.5.0(typescript@5.9.3)
     devDependencies:
       '@astrojs/check':
         specifier: 'catalog:'
