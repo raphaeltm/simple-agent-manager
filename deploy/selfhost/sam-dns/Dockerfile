@@ -8,10 +8,10 @@ RUN go mod download
 COPY *.go ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/sam-dns .
 
-# Alpine 3.24. The digest pins the exact runtime image.
+# Alpine 3.25. The digest pins the exact runtime image.
 FROM alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 # Pinned: setcap is only used at build time, to let the unprivileged process bind port 53.
-RUN apk add --no-cache libcap-utils=2.78-r0
+RUN apk add --no-cache libcap-utils=2.78-r1
 COPY --from=build /out/sam-dns /usr/local/bin/sam-dns
 # The file capability is the only privilege: compose runs it as an unprivileged uid with every
 # other capability dropped (docker-compose.yml, service sam-dns).
