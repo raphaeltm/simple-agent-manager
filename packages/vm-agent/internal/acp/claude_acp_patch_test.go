@@ -146,3 +146,48 @@ func TestClaudeStartPatchesStockAdapterInPlace(t *testing.T) {
 		t.Fatalf("after reinstall: version = %q", got)
 	}
 }
+
+// The devcontainer path (production VMs): once the installed check passes
+// inside the container, the patch runs there as root through docker exec, and
+// Claude still starts when the patch cannot apply. docker is a stub that logs
+// its arguments and runs the command locally against the fixture.
+func TestClaudeDevcontainerStartPatchesAsRoot(t *testing.T) {
+	f := newClaudePatchFixture(t)
+	index := "#!/bin/sh\nprintf '%s\\n' '" + strings.TrimPrefix(claudeACPInstallPackage, "@agentclientprotocol/claude-agent-acp@") + "'\n"
+	for path, body := range map[string]string{
+		filepath.Join(f.pkg, "dist", "acp-agent.js"): "// another build\n",
+		filepath.Join(f.pkg, "dist", "index.js"):     index,
+		filepath.Join(f.pkg, "package.json"):         "{}\n",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dockerLog := filepath.Join(t.TempDir(), "docker.log")
+	docker := "#!/bin/sh\n" +
+		"[ \"$1\" = exec ] || exit 1\nshift\n" +
+		"user=default\n" +
+		"while [ \"$#\" -gt 0 ]; do case \"$1\" in -u) user=$2; shift 2 ;; -*) shift ;; *) break ;; esac; done\n" +
+		"container=$1\nshift\n" +
+		"case \"$*\" in *'Claude ACP patch'*) kind=patch ;; *'claude-agent-acp --version'*) kind=check ;; *) kind=other ;; esac\n" +
+		"echo \"$container $user $kind\" >> '" + dockerLog + "'\n" +
+		"exec \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(f.bin, "docker"), []byte(docker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	host := NewSessionHost(SessionHostConfig{GatewayConfig: GatewayConfig{
+		ContainerResolver: func() (string, error) { return "devcontainer-1", nil },
+	}})
+	t.Cleanup(host.Stop)
+	if err := host.ensureAgentInstalled(context.Background(), getAgentCommandInfo("claude-code", "oauth-token")); err != nil {
+		t.Fatalf("unpatchable adapter blocked devcontainer start: %v", err)
+	}
+	f.assertNoNpm(t)
+	calls, err := os.ReadFile(dockerLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(calls); got != "devcontainer-1 default check\ndevcontainer-1 root patch\n" {
+		t.Fatalf("docker exec calls = %q, want the installed check then the patch as root", got)
+	}
+}
