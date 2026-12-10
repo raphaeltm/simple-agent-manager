@@ -61,6 +61,10 @@ export function serviceUpdateMetadata(options: {
       ...(full ? [serviceArtifactsBinding(options.artifactsBucket as string)] : []),
     ],
     keep_bindings: SERVICE_KEPT_BINDING_TYPES,
+    // Durable Objects otherwise keep their old code until idle, for up to five minutes
+    // (wrangler's DEFAULT_DURABLE_OBJECTS_CODE_UPDATE_STRATEGY; observed on staging: the
+    // uploaded version was live at 100% while the coordinator still ran the old code).
+    code_update_strategy: { mode: 'immediate' },
     annotations: {
       'workers/message': `SAM service ${options.version.slice(0, 12)} from ${options.sourceCommit.slice(0, 12)}`,
     },

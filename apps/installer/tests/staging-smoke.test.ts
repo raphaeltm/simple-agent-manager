@@ -67,6 +67,7 @@ describe('bounded staging bootstrap verification', () => {
     expect(metadata.keep_bindings).toEqual(['plain_text', 'json', 'secret_text', 'secret_key']);
     expect(metadata).not.toHaveProperty('migrations');
     expect(metadata).not.toHaveProperty('containers');
+    expect(metadata.code_update_strategy).toEqual({ mode: 'immediate' });
     expect(mocks.cloudflare).toHaveBeenLastCalledWith(
       'synthetic-deploy-token',
       expect.stringContaining('/workers/scripts/sam-installer-smoke-'),

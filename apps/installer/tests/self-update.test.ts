@@ -235,6 +235,7 @@ describe('the installation service updating itself', () => {
     ]);
     expect(metadata.containers).toEqual([{ class_name: 'InstallationBuilder' }]);
     expect(metadata).not.toHaveProperty('migrations');
+    expect(metadata.code_update_strategy).toEqual({ mode: 'immediate' });
     expect(metadata.main_module).toBe('worker.js');
     expect(JSON.stringify(metadata)).not.toContain('private-');
     expect(w.manifest().serviceUpdate).toMatchObject({
