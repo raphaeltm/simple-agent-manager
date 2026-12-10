@@ -27,8 +27,14 @@ export const DEFAULT_QUEUE_HOLD_MINUTES = 30;
 export const DEFAULT_QUEUE_MAX_HOLD_MINUTES = 120;
 export const DEFAULT_QUEUE_EXPECTED_DEPLOY_MINUTES = 30;
 export const DEFAULT_QUEUE_MAX_ENTRIES = 50;
-/** Ceiling for the configurable length: 100 entries of ~1 KiB stay far below the 128 KiB value limit. */
-const QUEUE_ENTRIES_CEILING = 100;
+/**
+ * Ceiling for the configurable length. An entry is at most ~1.6 KiB (64-character key, project
+ * and user IDs of up to 256 characters each, a 256-character task ID, a 120-character label of up
+ * to 4 bytes per character, times), so 60 stay under 100 KiB, below the 128 KiB value limit.
+ */
+const QUEUE_ENTRIES_CEILING = 60;
+/** Places one user (project and user) may hold at once, so one user cannot fill the queue. */
+export const DEFAULT_QUEUE_MAX_ENTRIES_PER_USER = 3;
 const TASK_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const LABEL_MAX = 120;
 
@@ -69,6 +75,7 @@ export interface QueueTiming {
   maxHoldMinutes: number;
   expectedDeployMs: number;
   maxEntries: number;
+  maxEntriesPerUser: number;
 }
 
 export function queueTiming(env: ServiceEnv): QueueTiming {
@@ -77,7 +84,10 @@ export function queueTiming(env: ServiceEnv): QueueTiming {
     DEFAULT_QUEUE_MAX_HOLD_MINUTES,
     1440
   );
-  const expected = Number(env.AGENT_QUEUE_EXPECTED_DEPLOY_MINUTES);
+  // Digits only: Number() would also accept ' ', '0x10' or '1e1'.
+  const expected = /^\d{1,4}$/.test(env.AGENT_QUEUE_EXPECTED_DEPLOY_MINUTES ?? '')
+    ? Number(env.AGENT_QUEUE_EXPECTED_DEPLOY_MINUTES)
+    : -1;
   return {
     graceMs: positive(env.AGENT_QUEUE_GRACE_MINUTES, DEFAULT_QUEUE_GRACE_MINUTES, 1440) * MINUTE,
     reservationMs:
@@ -90,16 +100,16 @@ export function queueTiming(env: ServiceEnv): QueueTiming {
     maxHoldMinutes,
     // Zero is allowed: the hold then covers live checks only.
     expectedDeployMs:
-      (env.AGENT_QUEUE_EXPECTED_DEPLOY_MINUTES !== undefined &&
-      env.AGENT_QUEUE_EXPECTED_DEPLOY_MINUTES !== '' &&
-      Number.isSafeInteger(expected) &&
-      expected >= 0 &&
-      expected <= 1440
-        ? expected
-        : DEFAULT_QUEUE_EXPECTED_DEPLOY_MINUTES) * MINUTE,
+      (expected >= 0 && expected <= 1440 ? expected : DEFAULT_QUEUE_EXPECTED_DEPLOY_MINUTES) *
+      MINUTE,
     maxEntries: positive(
       env.AGENT_QUEUE_MAX_ENTRIES,
       DEFAULT_QUEUE_MAX_ENTRIES,
+      QUEUE_ENTRIES_CEILING
+    ),
+    maxEntriesPerUser: positive(
+      env.AGENT_QUEUE_MAX_ENTRIES_PER_USER,
+      DEFAULT_QUEUE_MAX_ENTRIES_PER_USER,
       QUEUE_ENTRIES_CEILING
     ),
   };
@@ -172,8 +182,9 @@ export function displayFields(
     (typeof label !== 'string' ||
       !label.trim() ||
       label.length > LABEL_MAX ||
-      // Printable text only: the label is shown to other agents and on the owner page.
-      [...label].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
+      // Printable text only: the label is shown to other agents and on the owner page. Control
+      // and format characters (C0, C1, bidirectional overrides) could disguise it.
+      /[\p{Cc}\p{Cf}]/u.test(label))
   )
     return `label must be 1-${LABEL_MAX} printable characters`;
   return {
@@ -242,7 +253,7 @@ export function queueView(state: QueueState, key: string, now: number, timing: Q
   };
 }
 
-export type ReserveResult = 'holds' | 'renewed' | 'reserved' | 'full';
+export type ReserveResult = 'holds' | 'renewed' | 'reserved' | 'full' | 'user-full';
 /** Reserves (or renews) a place for `identity`; the holder keeps its hold instead. */
 export function reserve(
   state: QueueState,
@@ -260,6 +271,13 @@ export function reserve(
     return 'renewed';
   }
   if (state.queue.length >= timing.maxEntries) return 'full';
+  const sameUser = (item: QueueIdentity) =>
+    item.projectId === identity.projectId && item.userId === identity.userId;
+  if (
+    state.queue.filter(sameUser).length + (state.holder && sameUser(state.holder) ? 1 : 0) >=
+    timing.maxEntriesPerUser
+  )
+    return 'user-full';
   state.queue.push({ ...identity, reservedAt: now, expiresAt });
   advance(state, now, timing);
   return 'reserved';
@@ -288,6 +306,11 @@ export function take(
     expiresAt: now + holdMs,
   };
   state.queue = state.queue.filter((item) => item.key !== identity.key);
+}
+
+/** The owner's reset (coordinator.ts, `/agent-queue-clear`): no holder, an empty queue. */
+export async function clearQueue(service: ServiceContext): Promise<void> {
+  await writeQueue(service, { ...empty(), freeSince: Date.now() });
 }
 
 export type ReleaseResult = 'holder' | 'queue' | 'nothing';

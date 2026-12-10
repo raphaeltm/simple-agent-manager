@@ -3,6 +3,7 @@
 // origin, size, form and session checks before reaching the job module.
 import { AGENT_API_PREFIX, agentApi } from './agent-api';
 import { agentAccessSection } from './agent-page';
+import { clearQueue } from './agent-queue';
 import { saveAgentTrust, TRUST_MAX_LENGTH } from './agent-trust';
 import {
   accessRecovery,
@@ -44,6 +45,7 @@ const ROUTES = [
   '/sync',
   '/agent-trust',
   '/staging-mode',
+  '/agent-queue-clear',
 ];
 const JOB_ROUTES = ['/deploy', '/resume', '/cancel', '/setup', '/update-preview', '/update'];
 const FORM_LIMIT = 4096;
@@ -150,7 +152,17 @@ export class MaintenanceCoordinator {
       // The only writer of staging mode (staging-mode.ts); agent routes never reach here.
       const mode = body.get('mode');
       if (mode !== 'on' && mode !== 'off') return page('<h1>Unknown staging mode</h1>', 400);
+      if (mode === 'on' && body.get('understood') !== 'yes')
+        return page(
+          '<h1>Staging mode not turned on</h1><p>Confirm that trusted agents may deploy their own code with this installation&#39;s Cloudflare credentials.</p><p><a href="/">Back to your installation service</a></p>',
+          400
+        );
       await saveStagingMode(this, mode === 'on');
+      return seeHome();
+    }
+    if (path === '/agent-queue-clear') {
+      // The owner's reset of the deploy queue (agent-queue.ts): no holder, nobody waiting.
+      await clearQueue(this);
       return seeHome();
     }
     if (this.env.INSTALLATION_CONFIG)

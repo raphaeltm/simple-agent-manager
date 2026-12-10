@@ -32,7 +32,8 @@ async function staging(on: boolean) {
     return realFetch(input, init);
   }) as typeof fetch;
   w.setMainComparison((sha) => (sha === agentCommit ? 404 : sha === older ? 'behind' : 'ahead'));
-  if (on) expect((await w.request('/staging-mode', { mode: 'on' })).status).toBe(303);
+  if (on)
+    expect((await w.request('/staging-mode', { mode: 'on', understood: 'yes' })).status).toBe(303);
   return { ...w, githubAsked };
 }
 
@@ -146,7 +147,7 @@ describe('staging mode: the setting', () => {
     const off = flat(await w.page());
     expect(off).not.toContain('Staging mode is on.');
     expect(off).toContain('Turn staging mode on');
-    await w.request('/staging-mode', { mode: 'on' });
+    await w.request('/staging-mode', { mode: 'on', understood: 'yes' });
     const on = flat(await w.page());
     // The banner leads the page.
     expect(on.indexOf('Staging mode is on.')).toBeLessThan(on.indexOf('Agent access'));
@@ -157,6 +158,34 @@ describe('staging mode: the setting', () => {
       { at: expect.any(Number), enabled: true },
     ]);
     expect(flat(await w.page())).toMatch(/Turned off.*Turned on/);
+  });
+
+  it('turns on only with the owner confirming what it allows', async () => {
+    const w = await staging(false);
+    const unconfirmed = await w.request('/staging-mode', { mode: 'on' });
+    expect(unconfirmed.status).toBe(400);
+    expect(w.coordinatorMemory.values.get('stagingMode')).toBeUndefined();
+    expect(flat(await w.page())).toContain("this installation's Cloudflare credentials");
+    // Control: confirmed, it turns on; turning off needs no confirmation.
+    expect((await w.request('/staging-mode', { mode: 'on', understood: 'yes' })).status).toBe(303);
+    expect(w.coordinatorMemory.values.get('stagingMode')).toMatchObject({ enabled: true });
+    expect((await w.request('/staging-mode', { mode: 'off' })).status).toBe(303);
+    expect(w.coordinatorMemory.values.get('stagingMode')).toMatchObject({ enabled: false });
+  });
+
+  it.each([
+    ['deploy', { commit: later, mode: 'on' }],
+    ['deploy', { commit: later, stagingMode: true }],
+    ['queue/reserve', { mode: 'on' }],
+    ['queue/reserve', { stagingMode: true }],
+    ['queue/release', { stagingMode: true }],
+  ])('refuses a mode in the body of %s %j', async (path, body) => {
+    const w = await staging(false);
+    const response = await w.call(path, { token: await w.idp.sign(), body });
+    expect(response.status).toBe(400);
+    expect(await json(response)).toMatchObject({ mode: 'production' });
+    expect(w.coordinatorMemory.values.get('stagingMode')).toBeUndefined();
+    expect(w.deploy.starts).toHaveLength(1);
   });
 
   it('refuses an unknown value without changing the mode', async () => {

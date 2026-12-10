@@ -56,7 +56,7 @@ const when = (time: number) => new Date(time).toISOString().slice(0, 16).replace
 /** A banner for the top of the owner page while staging mode is on, else empty. */
 export async function stagingModeBanner(service: ServiceContext): Promise<string> {
   return (await stagingModeOn(service))
-    ? '<p class="deployment-status--attention staging-mode-banner"><strong>Staging mode is on.</strong> Trusted agents may deploy any commit in the internal repo, including older ones, without your approval.</p>'
+    ? '<p class="deployment-status--attention staging-mode-banner"><strong>Staging mode is on.</strong> Trusted agents may deploy any commit in the internal repo, including their own branches and older commits, without your approval. That code runs with this installation&#39;s Cloudflare credentials.</p>'
     : '';
 }
 
@@ -85,7 +85,11 @@ export async function stagingModeSection(service: ServiceContext): Promise<strin
       : '<p><strong>Off.</strong> Agent deploys need a commit on GitHub main that is newer than the deployed one.</p>') +
     '<form method="post" action="/staging-mode"><input type="hidden" name="mode" value="' +
     (on ? 'off' : 'on') +
-    '"><button class="quiet">' +
+    '">' +
+    (on
+      ? ''
+      : '<label><input type="checkbox" name="understood" value="yes" required> Trusted agents may then deploy code they wrote with this installation&#39;s Cloudflare credentials. Use it for test installations only.</label>') +
+    '<button class="quiet">' +
     (on ? 'Turn staging mode off' : 'Turn staging mode on') +
     '</button></form>' +
     changes +

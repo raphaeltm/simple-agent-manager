@@ -72,8 +72,10 @@ export interface ServiceEnv {
   AGENT_QUEUE_MAX_HOLD_MINUTES?: string;
   /** Minutes a deploy is expected to take, added to every hold (default 30; 0 allowed). */
   AGENT_QUEUE_EXPECTED_DEPLOY_MINUTES?: string;
-  /** Most entries the queue keeps (default 50, at most 100). */
+  /** Most entries the queue keeps (default 50, at most 60). */
   AGENT_QUEUE_MAX_ENTRIES?: string;
+  /** Places one user (project and user) may hold in the queue, the hold included (default 3). */
+  AGENT_QUEUE_MAX_ENTRIES_PER_USER?: string;
 }
 
 /** The subset of Durable Object storage the coordinator uses. */

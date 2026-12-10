@@ -1,7 +1,8 @@
 // The agent API's queue routes (agent-api.ts): reserve, status and release (agent-queue.ts).
 //
 //   POST /api/agent/queue/reserve {taskId?, label?}  200, with `reservation`:
-//        "reserved" | "renewed" | "holds"; 409 QUEUE_FULL when the queue is at its length limit
+//        "reserved" | "renewed" | "holds"; 409 QUEUE_FULL when the queue is at its length limit,
+//        409 QUEUE_USER_LIMIT when the caller's user already holds its share of places
 //   GET  /api/agent/queue                            200
 //   POST /api/agent/queue/release {}                 200, with `released`: "holder" | "queue" | "nothing"
 //
@@ -52,6 +53,12 @@ export async function agentQueue(
         409,
         'QUEUE_FULL',
         `The queue holds ${timing.maxEntries} entries; retry later`
+      );
+    else if (result === 'user-full')
+      failure = refused(
+        409,
+        'QUEUE_USER_LIMIT',
+        `This user already holds ${timing.maxEntriesPerUser} places in the queue; release one first`
       );
     else extra = { reservation: result };
   } else if (action === 'queue-release')

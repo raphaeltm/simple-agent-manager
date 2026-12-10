@@ -43,6 +43,9 @@ export async function agentAccessSection(service: ServiceContext, origin: string
           )
           .join('') +
         '</ol>'
+      : '') +
+    (queue.holder || queue.queue.length
+      ? '<form method="post" action="/agent-queue-clear"><button class="quiet">Clear the deploy queue</button></form>'
       : '');
   const state = active
     ? '<p><strong>On.</strong> Agents from the sources below may push to the internal repo, deploy, read job status and sync. Their tokens must name the audience <code>' +

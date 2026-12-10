@@ -48,33 +48,45 @@ guards or audits go into it.
 
 ## Implementation checklist
 
-- [ ] Staging mode setting (`staging-mode.ts`): owner-only `/staging-mode` route, stored in the
+- [x] Staging mode setting (`staging-mode.ts`): owner-only `/staging-mode` route, stored in the
       coordinator, bounded change log, banner + section on the page, never written by agent routes
-- [ ] Agent responses carry `mode` (`staging` | `production`)
-- [ ] Agent deploy in staging mode: any internal-repo commit (agent/*, backwards, same commit),
+- [x] Agent responses carry `mode` (`staging` | `production`)
+- [x] Agent deploy in staging mode: any internal-repo commit (agent/*, backwards, same commit),
       no GitHub main/integrity/forward checks, protocol still checked at the commit
-- [ ] `verifySource` staging policy (no compare, no GitHub-known HEAD) and job config
+- [x] `verifySource` staging policy (no compare, no GitHub-known HEAD) and job config
       `stagingMode` passed to the builder (validated in `validJob`) and engine
-- [ ] Engine: `stagingMode` validated; takeover preflight keeps the owner check and skips only the
+- [x] Engine: `stagingMode` validated; takeover preflight keeps the owner check and skips only the
       "database newer than source" refusal in staging mode; destructive-SQL migration gates unchanged
-- [ ] Queue (`agent-queue.ts`): reserve/status/release routes, turn/grace/hold/expiry, bounded
+- [x] Queue (`agent-queue.ts`): reserve/status/release routes, turn/grace/hold/expiry, bounded
       entries, env-configurable timings, deploy refused without the turn (with position),
       a successful deploy makes the caller the holder
-- [ ] Split agent-api.ts (deploy into its own module) to stay under 500 lines
-- [ ] Engine phase `fake-ai-upstream` for staging stacks only (new module), panel label
-- [ ] Tests: mode off/on for agent/* commit, backwards commit, same commit; database ahead refused
+- [x] Split agent-api.ts (deploy into its own module) to stay under 500 lines
+- [x] Engine phase `fake-ai-upstream` for staging stacks only (new module), panel label
+- [x] Tests: mode off/on for agent/* commit, backwards commit, same commit; database ahead refused
       vs allowed with destructive-SQL gate still running; mode not changeable via agent API;
       queue turn order, grace expiry, hold expiry, early release, deploy without turn refused;
       fake AI step runs only for staging stacks
-- [ ] Live smoke covers queue reserve, status, release
-- [ ] Docs: installer README / service docs, env reference for new vars
+- [x] Live smoke covers queue reserve, status, release
+- [x] Docs: installer README / service docs, env reference for new vars
 
 ## Acceptance criteria
 
-- [ ] With staging mode off, agent deploys behave exactly as before (on main, forward only)
-- [ ] With staging mode on, a trusted agent deploys an `agent/*` commit and an older commit
-- [ ] Staging mode cannot be read-changed through `/api/agent/*`
-- [ ] A deploy by a caller who does not hold the turn is refused with its queue position
-- [ ] Queue entries and the holder always expire
-- [ ] Engine builds of staging stacks deploy the fake AI upstream; production stacks never do
-- [ ] `pnpm --filter @simple-agent-manager/installer typecheck lint test build` pass
+- [x] With staging mode off, agent deploys behave exactly as before (on main, forward only)
+- [x] With staging mode on, a trusted agent deploys an `agent/*` commit and an older commit
+- [x] Staging mode cannot be read-changed through `/api/agent/*`
+- [x] A deploy by a caller who does not hold the turn is refused with its queue position
+- [x] Queue entries and the holder always expire
+- [x] Engine builds of staging stacks deploy the fake AI upstream; production stacks never do
+- [x] `pnpm --filter @simple-agent-manager/installer typecheck lint test build` pass
+
+## Notes
+
+- Main push of the task file was refused by the repository ruleset; the task file lives on the branch.
+- Panel: the fake-AI phase is labelled but not counted as a stage (`panel.ts` conditionalPhases), so
+  production installs do not show a step they never run.
+- Review follow-ups: per-user queue cap (`AGENT_QUEUE_MAX_ENTRIES_PER_USER`, default 3), owner
+  "Clear the deploy queue", confirmation to turn staging mode on with credential warning, queue
+  ceiling lowered to 60 entries (value-size bound), labels reject Unicode control/format chars,
+  strict parsing of `AGENT_QUEUE_EXPECTED_DEPLOY_MINUTES`.
+- First installer staging run failed with a transient 500 on the freshly provisioned throwaway
+  service; the re-run of the same commit passed, and the bundle serves 200/401 under local workerd.

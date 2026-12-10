@@ -3,6 +3,8 @@
 // bounds, and deploys refused without the turn.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { queueTiming } from '../src/service/agent-queue';
+import { phaseLabel } from '../src/service/panel';
 import { installed, issuerFixture, json } from './agent-world';
 import { commit, flat, later, target, world } from './service-world';
 
@@ -38,7 +40,7 @@ type View = {
 async function queued(env: Record<string, string> = {}) {
   const w = await installed();
   Object.assign(w.env, env);
-  await w.request('/staging-mode', { mode: 'on' });
+  await w.request('/staging-mode', { mode: 'on', understood: 'yes' });
   const as = (task: string) => ({
     token: () => w.idp.sign({ task_id: task }),
     async reserve(body: Record<string, unknown> = {}) {
@@ -187,6 +189,106 @@ describe('deploy queue: turns', () => {
   });
 });
 
+describe('deploy queue: answers and edges', () => {
+  it('tells a holder that reserves it holds, and a caller with nothing that nothing was released', async () => {
+    const w = await queued();
+    await w.a.deploy(later);
+    expect((await w.a.reserve()).body).toMatchObject({
+      reservation: 'holds',
+      queue: { you: { holds: true, position: null } },
+    });
+    expect(await w.b.release()).toMatchObject({ released: 'nothing' });
+    // Liveness: the holder is unchanged by either call.
+    expect((await w.b.view()).holder).toMatchObject({ taskId: 'TA' });
+  });
+
+  it('puts an agent that missed its turn at the back when it reserves again', async () => {
+    const t = clock();
+    const w = await queued();
+    await w.a.reserve();
+    await w.b.reserve();
+    t.at(11);
+    await w.c.reserve();
+    const again = await w.a.reserve();
+    expect(again.body).toMatchObject({ reservation: 'reserved', queue: { you: { position: 3 } } });
+    expect((again.body.queue as View).queue.map((entry) => entry.taskId)).toEqual([
+      'TB',
+      'TC',
+      'TA',
+    ]);
+  });
+
+  it('moves a waiter’s turn later when the holder deploys again', async () => {
+    const t = clock();
+    const w = await queued();
+    await w.a.deploy(later);
+    await w.finishJob();
+    await w.b.reserve();
+    expect((await w.b.view()).queue[0]).toMatchObject({ turnStarts: t.iso(60) });
+    t.at(40);
+    await w.a.deploy(commit, { holdMinutes: 5 });
+    expect((await w.b.view()).queue[0]).toMatchObject({ turnStarts: t.iso(75) });
+    t.at(70);
+    expect((await w.b.deploy()).body).toMatchObject({ error: 'NOT_YOUR_TURN' });
+  });
+
+  it('drops a head whose whole turn passed while nobody called', async () => {
+    const t = clock();
+    const w = await queued();
+    await w.a.deploy(later);
+    await w.finishJob();
+    await w.b.reserve();
+    await w.c.reserve();
+    // No call between A's expiry (60) and the end of B's turn (70).
+    t.at(71);
+    expect(await w.c.view()).toMatchObject({
+      queue: [{ taskId: 'TC', status: 'turn', turnEnds: t.iso(80) }],
+      you: { mayDeploy: true },
+    });
+    expect((await w.b.deploy()).body).toMatchObject({ error: 'NOT_YOUR_TURN' });
+  });
+
+  it('limits the places one user may hold, the hold included', async () => {
+    const w = await queued({ AGENT_QUEUE_MAX_ENTRIES_PER_USER: '2' });
+    await w.a.deploy(later);
+    await w.b.reserve();
+    const third = await w.c.reserve();
+    expect(third.status).toBe(409);
+    expect(third.body).toMatchObject({ error: 'QUEUE_USER_LIMIT' });
+    // Another user of the same project is not affected.
+    const other = await w.call('queue/reserve', {
+      token: await w.idp.sign({ user_id: 'U2', task_id: 'TZ' }),
+      body: {},
+    });
+    expect(await json(other)).toMatchObject({ reservation: 'reserved' });
+  });
+
+  it('lets the owner clear the queue from the page', async () => {
+    const w = await queued();
+    await w.a.deploy(later);
+    await w.b.reserve();
+    expect(flat(await w.page())).toContain('Clear the deploy queue');
+    expect((await w.request('/agent-queue-clear', {})).status).toBe(303);
+    expect(await w.b.view()).toMatchObject({ holder: null, queue: [], free: true });
+    expect(flat(await w.page())).not.toContain('Clear the deploy queue');
+  });
+
+  it('reads the expected deploy time strictly, allowing zero', () => {
+    const minutes = (value: string | undefined) =>
+      queueTiming({ AGENT_QUEUE_EXPECTED_DEPLOY_MINUTES: value } as never).expectedDeployMs / 60000;
+    expect(minutes(undefined)).toBe(30);
+    expect(minutes('0')).toBe(0);
+    expect(minutes('45')).toBe(45);
+    for (const bad of ['', ' ', '0x10', '1e1', '-5', '99999']) expect(minutes(bad)).toBe(30);
+  });
+
+  it('labels the staging-only engine phase without counting it as a stage', () => {
+    expect(phaseLabel('fake-ai-upstream')).toBe('Deploying the staging test AI upstream');
+    expect(phaseLabel('publish-application')).toBe('Publishing SAM');
+    expect(phaseLabel('unknown-phase')).toBeNull();
+  });
+});
+
 describe('deploy queue: bounds and identity', () => {
   it('expires a reservation that is not renewed, and keeps the place of one that is', async () => {
     const t = clock();
@@ -239,6 +341,7 @@ describe('deploy queue: bounds and identity', () => {
     [{ taskId: 'has space' }],
     [{ label: 'x'.repeat(121) }],
     [{ label: 'line\nbreak' }],
+    [{ label: 'flip \u202e text' }],
     [{ other: 1 }],
   ])('refuses a reservation body %j', async (body) => {
     const w = await queued();

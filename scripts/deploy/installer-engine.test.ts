@@ -943,9 +943,10 @@ describe('installation engine', () => {
         CLOUDFLARE_ACCOUNT_ID: config.accountId,
       });
       const at = f.commands.indexOf(step!);
-      const lastApiDeploy = f.commands.findLastIndex((entry) =>
-        entry.args.join(' ').includes('wrangler deploy')
+      const lastApiDeploy = f.commands.findLastIndex(
+        (entry) => entry.args.includes('@simple-agent-manager/api') && entry.args.includes('deploy')
       );
+      expect(lastApiDeploy).toBeGreaterThanOrEqual(0);
       expect(at).toBeGreaterThan(lastApiDeploy);
     }
   });

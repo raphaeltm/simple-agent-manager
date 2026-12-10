@@ -41,7 +41,7 @@ import { activeAgentTrust, isAllowedSource } from './agent-trust';
 import { hash } from './html';
 import { internalRemote, internalRepoAccess, mintRepoToken } from './internal-repo';
 import { maintenanceManifest, maintenanceReconcile } from './jobs';
-import { phases } from './panel';
+import { phaseLabel } from './panel';
 import { agentSync, refreshInternalRepo } from './repo-sync';
 import { serviceMode } from './staging-mode';
 import type { ServiceContext } from './types';
@@ -334,7 +334,7 @@ async function jobStatus(service: ServiceContext, id: string): Promise<Outcome> 
       commit,
       status: job.status,
       phase: phase ?? null,
-      phaseLabel: phase ? (phases[phase] ?? null) : null,
+      phaseLabel: phase ? phaseLabel(phase) : null,
       completedPhases: job.checkpoint?.completed ?? [],
       startedAt: iso(job.startedAt),
       finishedAt: ACTIVE.includes(job.status) ? null : iso(job.finishedAt),

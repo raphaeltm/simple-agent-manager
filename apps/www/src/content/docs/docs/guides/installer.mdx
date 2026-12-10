@@ -232,8 +232,11 @@ The service adds no other checks to a deploy: no smoke tests, Durable Object mig
 audits. Agents run tests and other checks themselves.
 
 **Staging mode.** A setting on the service page, under **Staging mode**, that only you can change
-(`apps/installer/src/service/staging-mode.ts`). No agent route reads or writes it. While it is on,
-a banner at the top of the page says so, and the section lists the last 20 changes.
+(`apps/installer/src/service/staging-mode.ts`). No agent route reads or writes it. Turning it on
+asks you to confirm: trusted agents can then deploy code they wrote, and that code runs with this
+installation's Cloudflare credentials. Use it for test installations only. While it is on, a
+banner at the top of the page says so, and the section lists the last 20 changes. A job keeps the
+mode it was requested under, including when you resume it.
 
 |                                             | Off (default)                                                                               | On                                                                                                       |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -257,11 +260,13 @@ workflow used:
 - A deploy into a free slot that nobody waits for goes straight through.
 - A reservation expires after `AGENT_QUEUE_RESERVATION_MINUTES` (default 480) unless renewed by
   reserving again, which keeps the place. The queue holds at most `AGENT_QUEUE_MAX_ENTRIES`
-  entries (default 50, at most 100).
+  entries (default 50, at most 60), and one user at most `AGENT_QUEUE_MAX_ENTRIES_PER_USER`
+  places, the hold included (default 3).
 - A place belongs to the verified token's issuer, project, user and task (or workspace, for a
   token without a task). The `taskId` and `label` an agent sends are shown, never trusted.
 
-The page's **Agent access** section shows the holder and the queue.
+The page's **Agent access** section shows the holder and the queue, with **Clear the deploy
+queue** to drop the holder and every reservation.
 
 **Push to `agent/...` branches.** Artifacts tokens cannot be limited to some branches, so a push
 token could also move `main`. Agents push to `refs/heads/agent/<name>` by convention, and the
