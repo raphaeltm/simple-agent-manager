@@ -42,7 +42,8 @@ hold Cloudflare Artifacts edit access.
 - [x] Rollback documentation
 - [x] Tests: success path one upload w/ bindings; upload error non-fatal + reported; failed deploy no update; /health version; token plan
 - [x] typecheck lint test build
-- [ ] staging installer deploy (preserve) from branch; re-pin staging to main after merge
+- [x] staging installer deploy (preserve) from branch: run 48596695987 green, real self-update upload observed
+- [x] re-pin staging installer to main after merge: run 48600130830 (main f90ffc44, mode preserve) green
 
 ## Acceptance criteria
 
@@ -63,3 +64,13 @@ hold Cloudflare Artifacts edit access.
   (confirm or bounded retry), Cloudflare error codes shown. Open uncertainty (documented in PR): whether
   dashboard-set observability/tail settings survive a script PUT; provision sets none.
 - task-completion-validator: WARN only for staging pending and unticked checklist.
+
+## Staging findings
+
+- Real Cloudflare showed the uploaded version live at 100% while the coordinator Durable Object kept
+  the old code for minutes: the default DO code-update strategy is deferred (until idle, up to 5 min).
+  Fixed by `code_update_strategy: { mode: 'immediate' }` in `serviceUpdateMetadata`; verified in run
+  48596695987 (switch observed after 10 s, claim proved kept vars and secret).
+- Merged as PR #3104 (f90ffc44). The production installer deploy's readiness check timed out on edge
+  propagation (same signature as the 14:27 main run) while `install.simple-agent-manager.org/health`
+  already served f90ffc44 with OAuth configured; re-run once.
