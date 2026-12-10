@@ -62,12 +62,8 @@ export async function maintenanceDeploymentPanel(service: ServiceContext): Promi
     (job.checkpoint?.activePhase
       ? phases[job.checkpoint.activePhase] || 'Working on your installation'
       : '');
-  const status =
-    job.status === 'idle'
-      ? adopted
-        ? 'Ready to take over'
-        : 'Ready to install'
-      : statusLabels[job.status] || 'Checking status';
+  const idleStatus = adopted ? 'Ready to take over' : 'Ready to install';
+  const status = job.status === 'idle' ? idleStatus : statusLabels[job.status] || 'Checking status';
   const current = job.checkpoint?.activePhase || (active || retry ? 'source' : '');
   const position = Math.max(0, order.indexOf(current));
   const attention = job.status === 'failed';

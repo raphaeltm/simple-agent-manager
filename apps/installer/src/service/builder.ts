@@ -11,6 +11,7 @@ import { BUILDER_SUPERVISOR } from './builder-supervisor';
 import {
   builderSafeCheckpoint,
   builderSafeFailure,
+  builderSafeResult,
   builderSafeSourceIdentity,
   builderSafeTrust,
   type ReportedCheckpoint,
@@ -375,15 +376,8 @@ export class InstallationBuilder {
     }
     const checkpoint = builderSafeCheckpoint(value.checkpoint);
     if (checkpoint) job.checkpoint = checkpoint;
-    const result = value.result;
-    if (
-      result &&
-      typeof result.setupToken === 'string' &&
-      result.setupToken.length >= 16 &&
-      result.setupToken.length <= 4096 &&
-      result.appUrl === 'https://app.' + job.config.baseDomain
-    )
-      job.result = { setupToken: result.setupToken, appUrl: result.appUrl };
+    const result = builderSafeResult(value.result, job.config.baseDomain);
+    if (result) job.result = result;
     if (value.runtimeTrust && this.env.BUILDER_ARTIFACTS) {
       const selected = builderSafeTrust(value.runtimeTrust);
       if (selected)

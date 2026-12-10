@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { bundleService } from './build-service.mjs';
 
 const output = process.argv[2];
-if (!output || !output.endsWith('.js')) throw new Error('Usage: service-artifact.mjs <output.js>');
+if (!output?.endsWith('.js')) throw new Error('Usage: service-artifact.mjs <output.js>');
 // The bundle imports the generated brand module, which build-scene.mjs writes.
 execFileSync(process.execPath, [fileURLToPath(new URL('./build-scene.mjs', import.meta.url))], {
   stdio: 'ignore',
