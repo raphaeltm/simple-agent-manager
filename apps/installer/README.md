@@ -170,8 +170,7 @@ Write only where the account offers them, `src/credentials.ts`).
   refuse a shallow clone (rule 54), and `main` alone packs to about 500 MB (5,530
   commits, 116k objects on 2026-12-10), inside the 1 GB limit of repos created
   after 2026-09-29. The import is asynchronous: the record stays `importing` and is
-  re-checked; one unfinished after `INTERNAL_REPO_IMPORT_TIMEOUT_MINUTES` (default
-  120) is reported failed, and **Retry import** deletes and re-imports it.
+  re-checked; one unfinished after `INTERNAL_REPO_IMPORT_TIMEOUT_MINUTES` (default 120) is reported failed, and **Retry import** deletes and re-imports it.
 - **Fallback:** a missing token, a 401/403 (no permission) or an unknown route (no
   Artifacts) records `unavailable` with the reason. The page shows "Internal repo
   unavailable: <reason>" and builds use GitHub. Nothing fails because Artifacts is
