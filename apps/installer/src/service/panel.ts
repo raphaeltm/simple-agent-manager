@@ -1,7 +1,13 @@
 // The owner's installation controls: build status, stages, and the next action.
 import { escape } from './html';
-import { maintenanceManifest, maintenanceReconcile, recordSuccess } from './jobs';
-import type { ServiceContext } from './types';
+import { maintenanceManifest, maintenanceReconcile } from './jobs';
+import { serviceUpdateNotice } from './self-update';
+import type {
+  BuilderJobView,
+  BuildFailure,
+  ServiceContext,
+  ServiceInstallationConfig,
+} from './types';
 
 const phases: Record<string, string> = {
   preflight: 'Checking source and account',
@@ -25,145 +31,43 @@ const steps: Record<string, string> = {
 const ACTIVE = ['starting', 'running'];
 const RETRYABLE = ['failed', 'interrupted', 'timed_out', 'cancelled'];
 
+const statusLabels: Record<string, string> = {
+  starting: 'Starting your build',
+  running: 'Installation in progress',
+  completed: 'SAM is ready',
+  failed: 'Installation needs attention',
+  interrupted: 'Build interrupted',
+  timed_out: 'Build reached its time limit',
+  cancelled: 'Build cancelled',
+};
+// One ordered list of stages, so the owner always sees done, current and next.
+const order = ['source', ...Object.keys(phases)];
+const labels: Record<string, string> = { source: 'Preparing the approved source', ...phases };
+
 export async function maintenanceDeploymentPanel(service: ServiceContext): Promise<string> {
   const manifest = await maintenanceManifest(service);
   if (!manifest) return '';
+  // Reconciling also records a success and runs the service's own update (jobs.ts).
   const job = await maintenanceReconcile(service, manifest);
-  await recordSuccess(service, manifest, job);
   const active = ACTIVE.includes(job.status),
     retry = RETRYABLE.includes(job.status);
   const config = manifest.config;
-  const failure = job.failure;
-  const failed =
-    failure && retry
-      ? 'Stopped while ' +
-        (steps[failure.step] || 'building') +
-        (failure.reason
-          ? ': ' + failure.reason
-          : failure.code !== undefined
-            ? ' (exit ' + String(failure.code) + ')'
-            : '') +
-        '.'
-      : '';
+  const adopted = !!config.adoption;
+  const notice = serviceUpdateNotice(manifest.serviceUpdate);
+  if (!active && !retry && manifest.lastSuccessfulCommit)
+    return readyPanel(config, adopted, notice + detailsBlock(config, adopted));
+  const failure = retry ? failureText(job.failure) : '';
   const detail =
-    failed ||
+    failure ||
     (job.checkpoint?.activePhase
       ? phases[job.checkpoint.activePhase] || 'Working on your installation'
       : '');
-  const adopted = !!manifest.config.adoption;
-  const statuses: Record<string, string> = {
-    idle: adopted ? 'Ready to take over' : 'Ready to install',
-    starting: 'Starting your build',
-    running: 'Installation in progress',
-    completed: 'SAM is ready',
-    failed: 'Installation needs attention',
-    interrupted: 'Build interrupted',
-    timed_out: 'Build reached its time limit',
-    cancelled: 'Build cancelled',
-  };
-  const status = statuses[job.status] || 'Checking status';
-  // One ordered list of stages, so the owner always sees done, current and next.
-  const order = ['source', ...Object.keys(phases)],
-    labels: Record<string, string> = { source: 'Preparing the approved source', ...phases };
-  const completed = new Set(job.checkpoint?.completed || []);
-  if (job.checkpoint) completed.add('source');
+  const idleStatus = adopted ? 'Ready to take over' : 'Ready to install';
+  const status = job.status === 'idle' ? idleStatus : statusLabels[job.status] || 'Checking status';
   const current = job.checkpoint?.activePhase || (active || retry ? 'source' : '');
   const position = Math.max(0, order.indexOf(current));
-  const stepList =
-    active || retry
-      ? '<details class="stage-list"><summary>Show all stages</summary><ol class="build-steps">' +
-        order
-          .map((key, index) => {
-            const state =
-              completed.has(key) || (current && index < position)
-                ? 'done'
-                : key === current
-                  ? retry
-                    ? 'stopped'
-                    : 'current'
-                  : 'next';
-            return (
-              '<li class="build-step build-step--' +
-              state +
-              '"><span aria-hidden="true">' +
-              (state === 'done'
-                ? '✓'
-                : state === 'current'
-                  ? '●'
-                  : state === 'stopped'
-                    ? '!'
-                    : '○') +
-              '</span> ' +
-              escape(labels[key]) +
-              (state === 'current' ? ' <em>in progress</em>' : '') +
-              '</li>'
-            );
-          })
-          .join('') +
-        '</ol></details>'
-      : '';
-  const refresh = Math.min(300, Math.max(5, Number(service.env.PROGRESS_REFRESH_SECONDS) || 15)),
-    estimate = Number(service.env.BUILD_ESTIMATE_MINUTES) || 30,
-    started = job.startedAt ? new Date(job.startedAt).toISOString().slice(11, 16) + ' UTC' : '';
-  const lastChecked = new Date().toISOString().slice(11, 19) + ' UTC';
-  const progress = active
-    ? '<p data-auto-refresh="' +
-      String(refresh) +
-      '">Step ' +
-      String(position + 1) +
-      ' of ' +
-      String(order.length) +
-      ': <strong>' +
-      escape(labels[current] || 'Starting') +
-      '</strong></p><progress class="build-progress" value="' +
-      String(position + 1) +
-      '" max="' +
-      String(order.length) +
-      '"></progress><p class="muted">' +
-      (started ? 'Started ' + started + '. ' : '') +
-      'Usually takes about ' +
-      String(estimate) +
-      ' minutes. Last checked ' +
-      lastChecked +
-      ' &middot; updates every ' +
-      String(refresh) +
-      's.</p>'
-    : '';
   const attention = job.status === 'failed';
-  const details =
-    '<details><summary>Installation details</summary><p>' +
-    (adopted ? 'Service owner: ' : 'Administrator: ') +
-    escape(config.ownerEmail) +
-    '</p><p>Approved source</p><code>' +
-    escape(config.sourceCommit) +
-    '</code><p>Account: ' +
-    escape(config.accountId) +
-    '<br>Zone: ' +
-    escape(config.zoneName) +
-    '</p></details>';
-  // The finished install gets its own celebratory panel: one action, details tucked away.
-  if (!active && !retry && manifest.lastSuccessfulCommit && adopted)
-    return (
-      '<section class="deployment ready"><p class="ready-kicker">' +
-      escape(config.baseDomain) +
-      '</p><h1 class="ready-title">Takeover complete</h1><p class="ready-lede">This service now builds and updates the SAM that was already running here. Its data, keys and users are as they were. The settings it ran with were kept, except container limits and web app build settings that your old deployment set in GitHub: those are now SAM defaults.</p><p><a class="primary-link" href="https://app.' +
-      escape(config.baseDomain) +
-      '" rel="noreferrer">Open SAM →</a></p><div class="quiet-actions"><form method="post" action="/update-preview"><button class="quiet">Check for an update</button></form></div>' +
-      details +
-      '</section>'
-    );
-  if (!active && !retry && manifest.lastSuccessfulCommit)
-    return (
-      '<section class="deployment ready"><div class="ready-orb" aria-hidden="true"><span class="ready-ring"></span><span class="ready-ring ready-ring--late"></span>' +
-      '<i class="spark"></i>'.repeat(8) +
-      '<span class="ready-check">✓</span></div><p class="ready-kicker">' +
-      escape(config.baseDomain) +
-      '</p><h1 class="ready-title">SAM is live</h1><p class="ready-lede">Built and running in your own Cloudflare account. One last step and it’s yours.</p><form method="post" action="/setup"><button>Finish setting up SAM →</button></form><div class="quiet-actions"><form method="post" action="/update-preview"><button class="quiet">Check for an update</button></form></div>' +
-      details +
-      '</section>'
-    );
   const bodyText = active ? '' : idleText(retry, adopted);
-  const actionsHtml = actions(active, retry, adopted);
   return (
     '<section class="deployment"><span class="badge">Your installation</span><h1>' +
     escape(config.baseDomain) +
@@ -174,17 +78,135 @@ export async function maintenanceDeploymentPanel(service: ServiceContext): Promi
     escape(status) +
     '</strong>' +
     (detail && !active && job.status !== 'completed' ? '<p>' + escape(detail) + '</p>' : '') +
-    progress +
+    (active ? progressBlock(service, job, current, position) : '') +
     (bodyText ? '<p>' + escape(bodyText) + '</p>' : '') +
     '</div>' +
-    stepList +
-    actionsHtml +
-    (retry && failure?.tail?.length
+    notice +
+    (active || retry ? stageList(job, current, position, retry) : '') +
+    actions(active, retry, adopted) +
+    (retry && job.failure?.tail?.length
       ? '<details><summary>Technical details</summary><pre class="build-log">' +
-        escape(failure.tail.join('\n')) +
+        escape(job.failure.tail.join('\n')) +
         '</pre></details>'
       : '') +
-    details +
+    detailsBlock(config, adopted) +
+    '</section>'
+  );
+}
+
+function failureText(failure: BuildFailure | undefined): string {
+  if (!failure) return '';
+  const suffix = failure.reason
+    ? ': ' + failure.reason
+    : failure.code !== undefined
+      ? ' (exit ' + String(failure.code) + ')'
+      : '';
+  return 'Stopped while ' + (steps[failure.step] || 'building') + suffix + '.';
+}
+
+function stageList(job: BuilderJobView, current: string, position: number, retry: boolean): string {
+  const completed = new Set(job.checkpoint?.completed || []);
+  if (job.checkpoint) completed.add('source');
+  const icons: Record<string, string> = { done: '✓', current: '●', stopped: '!', next: '○' };
+  const stateOf = (key: string, index: number) => {
+    if (completed.has(key) || (current && index < position)) return 'done';
+    if (key !== current) return 'next';
+    return retry ? 'stopped' : 'current';
+  };
+  return (
+    '<details class="stage-list"><summary>Show all stages</summary><ol class="build-steps">' +
+    order
+      .map((key, index) => {
+        const state = stateOf(key, index);
+        return (
+          '<li class="build-step build-step--' +
+          state +
+          '"><span aria-hidden="true">' +
+          icons[state] +
+          '</span> ' +
+          escape(labels[key]) +
+          (state === 'current' ? ' <em>in progress</em>' : '') +
+          '</li>'
+        );
+      })
+      .join('') +
+    '</ol></details>'
+  );
+}
+
+function progressBlock(
+  service: ServiceContext,
+  job: BuilderJobView,
+  current: string,
+  position: number
+): string {
+  const refresh = Math.min(300, Math.max(5, Number(service.env.PROGRESS_REFRESH_SECONDS) || 15)),
+    estimate = Number(service.env.BUILD_ESTIMATE_MINUTES) || 30,
+    started = job.startedAt ? new Date(job.startedAt).toISOString().slice(11, 16) + ' UTC' : '';
+  const lastChecked = new Date().toISOString().slice(11, 19) + ' UTC';
+  return (
+    '<p data-auto-refresh="' +
+    String(refresh) +
+    '">Step ' +
+    String(position + 1) +
+    ' of ' +
+    String(order.length) +
+    ': <strong>' +
+    escape(labels[current] || 'Starting') +
+    '</strong></p><progress class="build-progress" value="' +
+    String(position + 1) +
+    '" max="' +
+    String(order.length) +
+    '"></progress><p class="muted">' +
+    (started ? 'Started ' + started + '. ' : '') +
+    'Usually takes about ' +
+    String(estimate) +
+    ' minutes. Last checked ' +
+    lastChecked +
+    ' &middot; updates every ' +
+    String(refresh) +
+    's.</p>'
+  );
+}
+
+function detailsBlock(config: ServiceInstallationConfig, adopted: boolean): string {
+  return (
+    '<details><summary>Installation details</summary><p>' +
+    (adopted ? 'Service owner: ' : 'Administrator: ') +
+    escape(config.ownerEmail) +
+    '</p><p>Approved source</p><code>' +
+    escape(config.sourceCommit) +
+    '</code><p>Account: ' +
+    escape(config.accountId) +
+    '<br>Zone: ' +
+    escape(config.zoneName) +
+    '</p></details>'
+  );
+}
+
+// The finished install gets its own celebratory panel: one action, details tucked away.
+function readyPanel(config: ServiceInstallationConfig, adopted: boolean, footer: string): string {
+  const update =
+    '<div class="quiet-actions"><form method="post" action="/update-preview"><button class="quiet">Check for an update</button></form></div>';
+  if (adopted)
+    return (
+      '<section class="deployment ready"><p class="ready-kicker">' +
+      escape(config.baseDomain) +
+      '</p><h1 class="ready-title">Takeover complete</h1><p class="ready-lede">This service now builds and updates the SAM that was already running here. Its data, keys and users are as they were. The settings it ran with were kept, except container limits and web app build settings that your old deployment set in GitHub: those are now SAM defaults.</p><p><a class="primary-link" href="https://app.' +
+      escape(config.baseDomain) +
+      '" rel="noreferrer">Open SAM →</a></p>' +
+      update +
+      footer +
+      '</section>'
+    );
+  return (
+    '<section class="deployment ready"><div class="ready-orb" aria-hidden="true"><span class="ready-ring"></span><span class="ready-ring ready-ring--late"></span>' +
+    '<i class="spark"></i>'.repeat(8) +
+    '<span class="ready-check">✓</span></div><p class="ready-kicker">' +
+    escape(config.baseDomain) +
+    '</p><h1 class="ready-title">SAM is live</h1><p class="ready-lede">Built and running in your own Cloudflare account. One last step and it’s yours.</p><form method="post" action="/setup"><button>Finish setting up SAM →</button></form>' +
+    update +
+    footer +
     '</section>'
   );
 }

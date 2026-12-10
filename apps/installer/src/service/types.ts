@@ -1,6 +1,8 @@
 // Types for the owner-account installation service. The service is bundled into
 // one Worker module (scripts/build-service.mjs) and uploaded by provision.ts.
 import type { AdoptionTarget, InstallationConfig } from '../installation-plan';
+import type { ServiceBundleRecord } from './builder-bundle';
+import type { ServiceUpdateRecord } from './self-update';
 
 /** Bindings and vars provision.ts uploads with the service (all vars are strings). */
 export interface ServiceEnv {
@@ -32,6 +34,12 @@ export interface ServiceEnv {
   R2_ACCESS_KEY_ID?: string;
   R2_SECRET_ACCESS_KEY?: string;
   PULUMI_CONFIG_PASSPHRASE?: string;
+  /** Seconds the builder allows for building the deployed commit's service bundle (default 300). */
+  SERVICE_BUNDLE_BUILD_SECONDS?: string;
+  /** Largest service bundle the builder accepts, in bytes (default and ceiling 10 MiB). */
+  SERVICE_BUNDLE_MAX_BYTES?: string;
+  /** Upload attempts a self-update makes before recording a failure (default 3). */
+  SERVICE_UPDATE_MAX_ATTEMPTS?: string;
 }
 
 /** The subset of Durable Object storage the coordinator uses. */
@@ -86,6 +94,8 @@ export interface InstallationManifest {
   requestedJobId?: string;
   requestedJob?: RequestedJob;
   pendingUpdate?: { sourceCommit: string; approvalHash: string; expires: number };
+  /** The service's update of its own Worker after the last successful job (self-update.ts). */
+  serviceUpdate?: ServiceUpdateRecord;
 }
 
 export interface BuildCheckpoint {
@@ -115,4 +125,5 @@ export interface BuilderJobView {
   startedAt?: number;
   checkpoint?: BuildCheckpoint;
   failure?: BuildFailure;
+  serviceBundle?: ServiceBundleRecord;
 }

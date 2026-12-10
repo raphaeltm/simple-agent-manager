@@ -118,6 +118,45 @@ self-contained ES module, written to the generated
 (`builder-supervisor.ts`) stays source text, because the container runs it with
 `node -e`.
 
+### Self-update and version
+
+`build-service.mjs` stamps each bundle with its own content hash
+(`src/service/version.ts`): the SHA-256 of the bundle text with the version
+placeholder in place replaces that placeholder. `GET /health` reports it as
+`version`, and anyone holding the bytes can check it (`verifyServiceBundle`).
+
+`provision.ts` uploads the service once. After that the service updates itself:
+
+1. When the deploy engine succeeds, the builder container's supervisor runs the
+   deployed commit's `scripts/service-artifact.mjs` with no credentials in its
+   environment, within `SERVICE_BUNDLE_BUILD_SECONDS` (default 300). A source
+   without that script reports `unavailable`.
+2. Before stopping the completed container, the builder fetches the bundle over
+   the private container port, checks its size (`SERVICE_BUNDLE_MAX_BYTES`, default
+   and ceiling 10 MiB), SHA-256 and self-hash, and stores it in the service's
+   private `BUILDER_ARTIFACTS` bucket (`builder-bundle.ts`).
+3. When the coordinator next reconciles that job (a page view or a job action)
+   and it is the owner-approved job and completed, it reads the stored bundle,
+   checks it against the builder's record, and uploads it over its own Worker
+   with the service's deployment token (`self-update.ts`). The upload keeps every
+   var and secret (`keep_bindings`), re-declares the same Durable Object and R2
+   bindings, and sends no migrations. A change to the Durable Object classes must
+   add a migration to both uploads (`script-upload.ts`).
+4. It updates at most once per job. Uploading restarts the service, so it records
+   the attempt first and confirms it from its own running version, retrying an
+   unconfirmed upload up to `SERVICE_UPDATE_MAX_ATTEMPTS` times (default 3). A
+   failure never fails the deploy; the service page shows it, and the next
+   successful deploy tries again.
+
+No request names the code, commit or storage key a self-update uses.
+
+To roll back a self-update, use the versions Cloudflare keeps for every Worker:
+in the dashboard open Workers & Pages, select the `sam-maintenance-…` service,
+open Deployments and roll back to the previous version, or run
+`wrangler rollback --name sam-maintenance-…` with that account's credentials.
+Rolling back changes code only; vars, secrets, bindings and the service's stored
+state stay as they are.
+
 ## In-account build policy
 
 The account-owned builder only produces installation artifacts. Tests, lint and

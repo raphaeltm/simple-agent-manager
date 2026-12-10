@@ -6,6 +6,7 @@ const serviceSuites = [
   'tests/maintenance.test.ts',
   'tests/maintenance-jobs.test.ts',
   'tests/maintenance-worker.test.ts',
+  'tests/self-update.test.ts',
 ];
 export default defineConfig({
   test: {

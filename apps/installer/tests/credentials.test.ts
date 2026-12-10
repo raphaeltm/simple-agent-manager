@@ -332,6 +332,26 @@ describe('optional Artifacts access for SAM-hosted repositories', () => {
     for (const id of artifacts()) expect(runtime).not.toContain(`"${id}"`);
   });
 
+  // The dashboard calls the account group "Artifacts Edit"; the token catalog names it Write.
+  it('grants a takeover’s deployment token Artifacts edit access too', async () => {
+    const f = fixture();
+    await createInstallationCredentials(
+      'bootstrap-secret',
+      {
+        ...config,
+        adoption: {
+          prefix: 'sam',
+          environment: 'staging2',
+          stateBucket: 'sam-pulumi-state-staging2',
+        },
+      },
+      installation
+    );
+    const [deployment] = deploymentPlans(f);
+    expect(deployment).toContain(`"${group('Artifacts Write').id}"`);
+    expect(group('Artifacts Write').scopes).toEqual(['com.cloudflare.api.account']);
+  });
+
   it('installs without Artifacts on an account whose catalog lacks them', async () => {
     const f = fixture(
       undefined,

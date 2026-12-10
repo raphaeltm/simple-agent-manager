@@ -1,10 +1,17 @@
 // The installation builder Durable Object. It owns one container job at a time.
 // No public Worker route forwards to it: only the coordinator reaches it, with
 // BUILDER_CONTROL_SECRET. Native API: /containers/api/durable-object-container/.
+import {
+  captureServiceBundle,
+  type ReportedServiceBundle,
+  serviceBundleMaxBytes,
+  type ServiceBundleRecord,
+} from './builder-bundle';
 import { BUILDER_SUPERVISOR } from './builder-supervisor';
 import {
   builderSafeCheckpoint,
   builderSafeFailure,
+  builderSafeResult,
   builderSafeSourceIdentity,
   builderSafeTrust,
   type ReportedCheckpoint,
@@ -45,6 +52,8 @@ export interface BuilderJob {
   stopping?: boolean;
   failure?: BuildFailure;
   result?: { setupToken: string; appUrl: string };
+  /** The deployed commit's own service bundle, captured on completion (builder-bundle.ts). */
+  serviceBundle?: ServiceBundleRecord;
 }
 /** The container and storage surface the builder uses. */
 export interface BuilderContext {
@@ -90,6 +99,7 @@ interface ContainerStatus {
   result?: { setupToken?: unknown; appUrl?: unknown };
   runtimeTrust?: ReportedTrust;
   failure?: ReportedFailure;
+  serviceBundle?: ReportedServiceBundle;
 }
 
 function builderJson(value: unknown, status = 200): Response {
@@ -209,6 +219,7 @@ export class InstallationBuilder {
           ...(job.startedAt ? { startedAt: job.startedAt } : {}),
           checkpoint: job.checkpoint,
           ...(job.failure ? { failure: job.failure } : {}),
+          ...(job.serviceBundle ? { serviceBundle: job.serviceBundle } : {}),
         }
       : { status: 'idle' };
   }
@@ -273,6 +284,9 @@ export class InstallationBuilder {
       SAM_JOB_DIRECTORY: '/sam/job',
       CF_ACCOUNT_ID: config.accountId,
       SAM_ENGINE_CHECKPOINT: checkpoint ? JSON.stringify(checkpoint) : '',
+      SAM_SERVICE_BUNDLE_TIMEOUT_SECONDS: this.env.SERVICE_BUNDLE_BUILD_SECONDS || '300',
+      // The optional bundle step ends early enough for two polls to see the deploy completed.
+      SAM_SERVICE_BUNDLE_DEADLINE: String(job.deadline - (poll * 2 + 30) * 1000),
     };
     if (sourceIdentity) env.SAM_SOURCE_IDENTITY = JSON.stringify(sourceIdentity);
     // Optional prebuilt-artifact publisher; the engine verifies every byte and builds without it.
@@ -362,15 +376,8 @@ export class InstallationBuilder {
     }
     const checkpoint = builderSafeCheckpoint(value.checkpoint);
     if (checkpoint) job.checkpoint = checkpoint;
-    const result = value.result;
-    if (
-      result &&
-      typeof result.setupToken === 'string' &&
-      result.setupToken.length >= 16 &&
-      result.setupToken.length <= 4096 &&
-      result.appUrl === 'https://app.' + job.config.baseDomain
-    )
-      job.result = { setupToken: result.setupToken, appUrl: result.appUrl };
+    const result = builderSafeResult(value.result, job.config.baseDomain);
+    if (result) job.result = result;
     if (value.runtimeTrust && this.env.BUILDER_ARTIFACTS) {
       const selected = builderSafeTrust(value.runtimeTrust);
       if (selected)
@@ -381,6 +388,16 @@ export class InstallationBuilder {
     }
     const failure = builderSafeFailure(value.failure);
     if (failure) job.failure = failure;
+    if (value.state === 'completed')
+      // Before stop destroys the container that holds the bundle.
+      job.serviceBundle = await captureServiceBundle({
+        port,
+        nonce: job.nonce,
+        jobId: job.id,
+        reported: value.serviceBundle,
+        artifacts: this.env.BUILDER_ARTIFACTS,
+        maxBytes: serviceBundleMaxBytes(this.env.SERVICE_BUNDLE_MAX_BYTES),
+      });
     if (value.state === 'completed' || value.state === 'failed') {
       await this.stop(job, value.state);
       return;

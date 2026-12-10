@@ -20,6 +20,7 @@ import {
 import { maintenanceJobAction } from './jobs';
 import { maintenanceDeploymentPanel } from './panel';
 import type { OwnerRecord, ServiceEnv, ServiceState } from './types';
+import { SERVICE_BUNDLE_VERSION } from './version';
 
 const ROUTES = [
   '/',
@@ -63,26 +64,12 @@ export class MaintenanceCoordinator {
     const url = new URL(request.url),
       path = url.pathname,
       now = Date.now();
-    if (path === '/health' && request.method === 'GET')
-      return Response.json(
-        { ok: true, kind: 'sam-maintenance', deploymentConfigured: !!this.env.INSTALLATION_CONFIG },
-        { headers: { 'Cache-Control': 'no-store' } }
-      );
-    if (!ROUTES.includes(path)) return page('<h1>Not found</h1>', 404);
-    if (request.method !== 'GET' && request.method !== 'POST')
-      return page('<h1>Method not allowed</h1>', 405);
-    if (request.method === 'POST') {
-      const expected = path === '/claim' ? this.env.INSTALLER_ORIGIN : url.origin;
-      if (request.headers.get('Origin') !== expected) return page('<h1>Forbidden</h1>', 403);
-    }
-    if (path !== '/' && request.method !== 'POST') return page('<h1>Method not allowed</h1>', 405);
+    if (path === '/health' && request.method === 'GET') return this.health();
+    const refused = refuseRequest(request, url, this.env.INSTALLER_ORIGIN);
+    if (refused) return refused;
     // Only POST routes read the form; GET / never does.
-    let body = new URLSearchParams();
-    if (request.method === 'POST') {
-      const form = await readForm(request);
-      if (form instanceof Response) return form;
-      body = form;
-    }
+    const body = request.method === 'POST' ? await readForm(request) : new URLSearchParams();
+    if (body instanceof Response) return body;
     const owner = await this.state.storage.get<OwnerRecord>('owner');
     if (path === '/claim') return this.claim(body, owner, now);
     if (!owner)
@@ -91,19 +78,28 @@ export class MaintenanceCoordinator {
         401
       );
     if (path === '/recover') return this.recover(body, owner, now);
-    const token = request.headers
-      .get('Cookie')
-      ?.split(';')
-      .map((x) => x.trim())
-      .find((x) => x.startsWith(COOKIE + '='))
-      ?.slice(COOKIE.length + 1);
-    if (
-      !token ||
-      token.length > 128 ||
-      now >= owner.sessionExpires ||
-      !equal(await hash(token), owner.sessionHash)
-    )
-      return page(recoveryForm(), 401);
+    if (!(await hasOwnerSession(request, owner, now))) return page(recoveryForm(), 401);
+    return this.ownerAction(path, body, owner, now);
+  }
+  health(): Response {
+    return Response.json(
+      {
+        ok: true,
+        kind: 'sam-maintenance',
+        deploymentConfigured: !!this.env.INSTALLATION_CONFIG,
+        // The running bundle's content hash (version.ts); it changes when the service updates itself.
+        version: SERVICE_BUNDLE_VERSION,
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+  /** Routes reached only with a valid owner session. */
+  async ownerAction(
+    path: string,
+    body: URLSearchParams,
+    owner: OwnerRecord,
+    now: number
+  ): Promise<Response> {
     if (JOB_ROUTES.includes(path)) return maintenanceJobAction(this, path, body);
     if (path === '/logout') {
       owner.sessionHash = '';
@@ -266,6 +262,44 @@ export class MaintenanceCoordinator {
       cookie(session, ttl)
     );
   }
+}
+
+/** The rejection page for an unknown route, method or cross-origin mutation, else null. */
+function refuseRequest(
+  request: Request,
+  url: URL,
+  installerOrigin: string | undefined
+): Response | null {
+  const path = url.pathname;
+  if (!ROUTES.includes(path)) return page('<h1>Not found</h1>', 404);
+  if (request.method !== 'GET' && request.method !== 'POST')
+    return page('<h1>Method not allowed</h1>', 405);
+  if (request.method === 'POST') {
+    const expected = path === '/claim' ? installerOrigin : url.origin;
+    if (request.headers.get('Origin') !== expected) return page('<h1>Forbidden</h1>', 403);
+  }
+  if (path !== '/' && request.method !== 'POST') return page('<h1>Method not allowed</h1>', 405);
+  return null;
+}
+
+/** True when the request carries this owner's current session cookie. */
+async function hasOwnerSession(
+  request: Request,
+  owner: OwnerRecord,
+  now: number
+): Promise<boolean> {
+  const token = request.headers
+    .get('Cookie')
+    ?.split(';')
+    .map((x) => x.trim())
+    .find((x) => x.startsWith(COOKIE + '='))
+    ?.slice(COOKIE.length + 1);
+  return (
+    !!token &&
+    token.length <= 128 &&
+    now < owner.sessionExpires &&
+    equal(await hash(token), owner.sessionHash)
+  );
 }
 
 /** Reads a bounded urlencoded form, or returns the rejection page. */

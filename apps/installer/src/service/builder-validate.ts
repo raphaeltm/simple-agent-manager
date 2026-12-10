@@ -174,3 +174,19 @@ export function builderSafeTimings(value: Maybe<ReportedTimings>): BuildTimings 
     })),
   };
 }
+
+/** The setup handoff the container reported, when it is well-formed for this domain. */
+export function builderSafeResult(
+  result: { setupToken?: unknown; appUrl?: unknown } | undefined,
+  baseDomain: string
+): { setupToken: string; appUrl: string } | null {
+  if (
+    !result ||
+    typeof result.setupToken !== 'string' ||
+    result.setupToken.length < 16 ||
+    result.setupToken.length > 4096 ||
+    result.appUrl !== 'https://app.' + baseDomain
+  )
+    return null;
+  return { setupToken: result.setupToken, appUrl: result.appUrl };
+}
