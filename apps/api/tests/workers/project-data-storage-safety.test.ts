@@ -346,7 +346,9 @@ describe('ProjectData storage safety firebreak', () => {
         sql.exec(
           'INSERT INTO storage_write_error_probe (id, payload) VALUES (?, ?)',
           'oversized-row',
-          'x'.repeat(3 * 1024 * 1024)
+          // Exceed the current 8 MB row limit; keep the real SQL error/recovery probe.
+          // https://developers.cloudflare.com/durable-objects/platform/limits/
+          'x'.repeat(9 * 1024 * 1024)
         );
       } catch (error) {
         caught = true;

@@ -10,7 +10,8 @@ import (
 
 func TestClaudeInstalledCheckRejectsStaleRuntime(t *testing.T) {
 	t.Parallel()
-	adapter := strings.TrimPrefix(claudeACPInstallPackage, "@agentclientprotocol/claude-agent-acp@")
+	adapter := claudeACPSteerSafeVersion
+	stock := strings.TrimPrefix(claudeACPInstallPackage, "@agentclientprotocol/claude-agent-acp@")
 	for _, credential := range []string{"api-key", "oauth-token"} {
 		for _, tt := range []struct {
 			name, adapter, cli string
@@ -19,6 +20,9 @@ func TestClaudeInstalledCheckRejectsStaleRuntime(t *testing.T) {
 			{"supported", adapter, "2.1.321 (Claude Code)", true},
 			{"minimum", adapter, "2.1.321 (Claude Code)", true},
 			{"stale embedded SDK with new CLI", "0.88.0", "2.1.321 (Claude Code)", false},
+			// The unpatched pin still runs; patchAgentBinary upgrades it in place.
+			{"stock unpatched adapter", stock, "2.1.321 (Claude Code)", true},
+			{"other adapter build", stock + "-other", "2.1.321 (Claude Code)", false},
 			{"stale companion", adapter, "2.1.319 (Claude Code)", false},
 			{"reported failure", "0.73.0", "2.1.257 (Claude Code)", false},
 			{"missing adapter", "", "2.1.321 (Claude Code)", false},

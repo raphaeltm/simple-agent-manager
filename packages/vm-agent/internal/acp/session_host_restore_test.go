@@ -119,7 +119,7 @@ func installFakeAgentBinary(t *testing.T, command string) {
 		t.Fatal(err)
 	}
 	if command == "claude-agent-acp" {
-		adapterScript := "#!/bin/sh\nprintf '%s\\n' '" + strings.TrimPrefix(claudeACPInstallPackage, "@agentclientprotocol/claude-agent-acp@") + "'\n"
+		adapterScript := "#!/bin/sh\nprintf '%s\\n' '" + claudeACPSteerSafeVersion + "'\n"
 		if err := os.WriteFile(filepath.Join(dir, command), []byte(adapterScript), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -389,5 +389,75 @@ func TestSessionHost_RestoreAgent_StopsProcessWhenLoadSessionFails(t *testing.T)
 	}
 	if got := proc.stopCount.Load(); got != 1 {
 		t.Fatalf("spawned process Stop count = %d, want 1 (orphan must be stopped on selection failure)", got)
+	}
+}
+
+// A viewer can select while the explicit HTTP resume is waiting. A duplicate
+// selection is not evidence that the original ACP conversation is ready.
+func TestSessionHost_RestoreAgentRefusesPendingOrDifferentContext(t *testing.T) {
+	installFakeAgentBinary(t, "claude-agent-acp")
+	entered, release := make(chan struct{}), make(chan struct{})
+	keyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Path, "/agent-key") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		close(entered)
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"apiKey":"test-api-key","credentialKind":"api-key"}`))
+	}))
+	defer keyServer.Close()
+	fake := newFakeACPServer(true, false)
+	host := newRestoreTestHost(t, keyServer.URL, fake, nil)
+	defer host.Stop()
+	selected := make(chan struct{})
+	go func() { defer close(selected); host.SelectAgent(context.Background(), "claude-code") }()
+	<-entered
+	err := host.RestoreAgent(context.Background(), "claude-code", "acp-session-1")
+	if err == nil {
+		t.Error("resume reported ready while viewer selection was pending")
+	}
+	close(release)
+	<-selected
+	if host.Status() != HostReady {
+		t.Fatalf("viewer control failed to start: %s", host.Status())
+	}
+	if err := host.RestoreAgent(context.Background(), "claude-code", "wrong-acp-session"); err == nil {
+		t.Error("resume accepted a different ACP conversation")
+	}
+	if err := host.RestoreAgent(context.Background(), "claude-code", "acp-session-1"); err != nil {
+		t.Fatalf("ready exact-session retry failed: %v", err)
+	}
+	if fake.loadSessionCalls.Load() != 1 || fake.newSessionCalls.Load() != 0 {
+		t.Fatalf("resume changed the conversation or duplicated startup: load=%d new=%d", fake.loadSessionCalls.Load(), fake.newSessionCalls.Load())
+	}
+}
+
+func TestSessionHost_StoppedSelectionCannotStartDetachedProcess(t *testing.T) {
+	installFakeAgentBinary(t, "claude-agent-acp")
+	entered, release := make(chan struct{}), make(chan struct{})
+	keyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Path, "/agent-key") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		close(entered)
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"apiKey":"test-api-key","credentialKind":"api-key"}`))
+	}))
+	defer keyServer.Close()
+	var spawned atomic.Int32
+	host := newRestoreTestHost(t, keyServer.URL, newFakeACPServer(true, false), func(*fakeAgentProcess) { spawned.Add(1) })
+	defer host.Stop()
+	finished := make(chan struct{})
+	go func() { defer close(finished); host.SelectAgent(context.Background(), "claude-code") }()
+	<-entered
+	host.Stop()
+	close(release)
+	<-finished
+	if spawned.Load() != 0 || host.Status() != HostStopped {
+		t.Fatalf("selection resurrected a stopped host: spawns=%d status=%s", spawned.Load(), host.Status())
 	}
 }

@@ -23,6 +23,12 @@ import {
   SYSTEM_PROMPT,
 } from './debug-agent-common';
 import { complete, estimatedTokens, executeTool, resolveWindow } from './debug-agent-tools';
+import {
+  createDebugAgentTraceLog,
+  debugAgentTraceFailureCode,
+  recordDebugAgentTrace,
+} from './debug-agent-traces';
+import { safeDiagnosisMessage } from './diagnosis-runner-policy';
 import { getDiagnosticIncidentByErrorId } from './diagnostic-incidents';
 import { redactSensitiveData } from './observability';
 
@@ -138,9 +144,8 @@ export async function runDebugDiagnosis(
   const featureKey = options.featureKey ?? INTERACTIVE_DEBUG_FEATURE_KEY;
   const config = resolveDebugAgentConfig(env);
   const window = await resolveWindow(env, input, config);
-  const daily = await getFeatureTokenBudget(env.KV, featureKey, config.dailyTokenLimit, env);
-  if (!daily.allowed) throw new Error('Daily deployment debugging budget exhausted');
-
+  const startedAt = new Date().toISOString();
+  const traceLog = createDebugAgentTraceLog();
   const messages: ChatMessage[] = [
     { role: 'system', content: SYSTEM_PROMPT },
     {
@@ -152,91 +157,147 @@ export async function runDebugDiagnosis(
   let inputTokens = 0;
   let outputTokens = 0;
   let diagnosis = '';
-  let dailyTokensUsed = daily.usedTokens;
-
-  while (turns < config.maxTurns) {
-    const remaining = config.runTokenLimit - inputTokens - outputTokens;
-    const requestEstimate = estimatedTokens(messages);
-    if (remaining <= requestEstimate) throw new Error('Per-run debugging token ceiling reached');
-    const maxTokens = Math.min(config.modelOutputTokens, remaining - requestEstimate);
-    const reservation = await consumeFeatureTokenBudget(
-      env.KV,
+  // Every run, successful or failed, leaves a trace (debug-agent-traces.ts). Capture never throws.
+  const trace = (
+    outcome: 'succeeded' | 'failed',
+    result: { diagnosisId: string | null; diagnosis: string | null; error?: unknown }
+  ) =>
+    recordDebugAgentTrace(env, {
+      driver: 'inline',
       featureKey,
-      remaining,
-      config.dailyTokenLimit,
-      env
-    );
-    if (!reservation.allowed) throw new Error('Daily deployment debugging budget exhausted');
-    let completion: Completion;
-    try {
-      completion = await complete(env, config, featureKey, messages, maxTokens);
-    } catch (cause) {
-      await releaseFeatureTokenBudget(env.KV, featureKey, remaining, config.dailyTokenLimit, env);
-      throw cause;
-    }
-    turns++;
-    const usedInput = completion.usage?.prompt_tokens ?? requestEstimate;
-    const usedOutput = completion.usage?.completion_tokens ?? 0;
-    const actualTokens = usedInput + usedOutput;
-    inputTokens += usedInput;
-    outputTokens += usedOutput;
-    const released = await releaseFeatureTokenBudget(
-      env.KV,
-      featureKey,
-      Math.max(0, remaining - actualTokens),
-      config.dailyTokenLimit,
-      env
-    );
-    dailyTokensUsed = released.usedTokens;
-    if (inputTokens + outputTokens > config.runTokenLimit) {
-      throw new Error('Per-run debugging token ceiling reached');
-    }
-
-    const message = completion.choices?.[0]?.message;
-    if (!message) throw new Error('Debugging model returned no message');
-    const toolCalls = message.tool_calls ?? [];
-    messages.push({
-      role: 'assistant',
-      content: message.content ?? null,
-      tool_calls: toolCalls,
+      config,
+      window,
+      runId: null,
+      diagnosisId: result.diagnosisId,
+      startedAt,
+      messages,
+      traceLog,
+      usage: { turns, inputTokens, outputTokens },
+      outcome,
+      diagnosis: result.diagnosis,
+      failure:
+        result.error === undefined
+          ? null
+          : {
+              code: debugAgentTraceFailureCode(result.error),
+              message: safeDiagnosisMessage(result.error),
+            },
     });
-    if (toolCalls.length === 0) {
-      diagnosis = message.content?.trim() ?? '';
-      break;
-    }
-    for (const call of toolCalls) {
-      messages.push({
-        role: 'tool',
-        content: await executeTool(env, window, config, call),
-        tool_call_id: call.id,
-      });
-    }
-  }
-  if (!diagnosis) throw new Error('Debugging agent reached its turn limit without a diagnosis');
-  diagnosis = redactSensitiveData(diagnosis);
 
-  const db = drizzle(env.DATABASE, { schema });
-  const id = ulid();
-  await db.insert(schema.debugDiagnoses).values({
-    id,
-    errorId: window.errorId,
-    startTime: new Date(window.startMs).toISOString(),
-    endTime: new Date(window.endMs).toISOString(),
-    diagnosis,
-    model: config.model,
-    turns,
-    inputTokens,
-    outputTokens,
-    dailyTokensUsed,
-    dailyTokenLimit: config.dailyTokenLimit,
-    createdBy,
-  });
-  const row = await db
-    .select()
-    .from(schema.debugDiagnoses)
-    .where(eq(schema.debugDiagnoses.id, id))
-    .get();
-  if (!row) throw new Error('Failed to persist debugging diagnosis');
+  let row: typeof schema.debugDiagnoses.$inferSelect | undefined;
+  try {
+    const daily = await getFeatureTokenBudget(env.KV, featureKey, config.dailyTokenLimit, env);
+    if (!daily.allowed) throw new Error('Daily deployment debugging budget exhausted');
+    let dailyTokensUsed = daily.usedTokens;
+
+    while (turns < config.maxTurns) {
+      const remaining = config.runTokenLimit - inputTokens - outputTokens;
+      const requestEstimate = estimatedTokens(messages);
+      if (remaining <= requestEstimate) throw new Error('Per-run debugging token ceiling reached');
+      const maxTokens = Math.min(config.modelOutputTokens, remaining - requestEstimate);
+      const reservation = await consumeFeatureTokenBudget(
+        env.KV,
+        featureKey,
+        remaining,
+        config.dailyTokenLimit,
+        env
+      );
+      if (!reservation.allowed) throw new Error('Daily deployment debugging budget exhausted');
+      let completion: Completion;
+      const turnStartedMs = Date.now();
+      try {
+        completion = await complete(env, config, featureKey, messages, maxTokens);
+      } catch (cause) {
+        await releaseFeatureTokenBudget(env.KV, featureKey, remaining, config.dailyTokenLimit, env);
+        throw cause;
+      }
+      turns++;
+      traceLog.turns.push({
+        turn: turns,
+        startedAt: new Date(turnStartedMs).toISOString(),
+        durationMs: Date.now() - turnStartedMs,
+        maxTokens,
+        promptTokens: completion.usage?.prompt_tokens ?? null,
+        completionTokens: completion.usage?.completion_tokens ?? null,
+        model: completion.resolvedModel ?? config.model,
+      });
+      const usedInput = completion.usage?.prompt_tokens ?? requestEstimate;
+      const usedOutput = completion.usage?.completion_tokens ?? 0;
+      const actualTokens = usedInput + usedOutput;
+      inputTokens += usedInput;
+      outputTokens += usedOutput;
+      const released = await releaseFeatureTokenBudget(
+        env.KV,
+        featureKey,
+        Math.max(0, remaining - actualTokens),
+        config.dailyTokenLimit,
+        env
+      );
+      dailyTokensUsed = released.usedTokens;
+      if (inputTokens + outputTokens > config.runTokenLimit) {
+        throw new Error('Per-run debugging token ceiling reached');
+      }
+
+      const message = completion.choices?.[0]?.message;
+      if (!message) throw new Error('Debugging model returned no message');
+      const toolCalls = message.tool_calls ?? [];
+      messages.push({
+        role: 'assistant',
+        content: message.content ?? null,
+        tool_calls: toolCalls,
+      });
+      if (toolCalls.length === 0) {
+        diagnosis = message.content?.trim() ?? '';
+        break;
+      }
+      for (const call of toolCalls) {
+        const toolStartedMs = Date.now();
+        messages.push({
+          role: 'tool',
+          content: await executeTool(env, window, config, call),
+          tool_call_id: call.id,
+        });
+        traceLog.toolCalls.push({
+          turn: turns,
+          toolCallId: call.id,
+          name: call.function.name,
+          arguments: call.function.arguments,
+          resultMessageIndex: messages.length - 1,
+          startedAt: new Date(toolStartedMs).toISOString(),
+          durationMs: Date.now() - toolStartedMs,
+        });
+      }
+    }
+    if (!diagnosis) throw new Error('Debugging agent reached its turn limit without a diagnosis');
+    diagnosis = redactSensitiveData(diagnosis);
+
+    const db = drizzle(env.DATABASE, { schema });
+    const id = ulid();
+    await db.insert(schema.debugDiagnoses).values({
+      id,
+      errorId: window.errorId,
+      startTime: new Date(window.startMs).toISOString(),
+      endTime: new Date(window.endMs).toISOString(),
+      diagnosis,
+      model: config.model,
+      turns,
+      inputTokens,
+      outputTokens,
+      dailyTokensUsed,
+      dailyTokenLimit: config.dailyTokenLimit,
+      createdBy,
+    });
+    row = await db
+      .select()
+      .from(schema.debugDiagnoses)
+      .where(eq(schema.debugDiagnoses.id, id))
+      .get();
+    if (!row) throw new Error('Failed to persist debugging diagnosis');
+  } catch (error) {
+    await trace('failed', { diagnosisId: null, diagnosis: diagnosis || null, error });
+    throw error;
+  }
+  await trace('succeeded', { diagnosisId: row.id, diagnosis: row.diagnosis });
   return toDiagnosis(row);
 }
 

@@ -200,7 +200,9 @@ describe('ops_capture_debug_package', () => {
 
       expect(response.error).toEqual({
         code: -32603,
-        message: 'Another Library transfer is in progress. Please retry shortly.',
+        message: expect.stringMatching(
+          /^Library transfer capacity on this API server is in use by 1 other transfer\(s\) in progress \(50\.0 MiB of 50\.0 MiB reserved; oldest: unspecified, \d+s\)\. This transfer needs 50\.0 MiB\. Please retry shortly\.$/
+        ),
         data: { httpStatus: 429, retryable: true },
       });
       expect(cancel).toHaveBeenCalledOnce();

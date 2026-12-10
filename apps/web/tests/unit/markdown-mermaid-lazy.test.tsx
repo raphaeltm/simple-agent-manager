@@ -1,6 +1,10 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+// This file asserts initialization once across its shared mocked module, including prior tests.
+// Vitest 5 clears call history by default; retain that history for this lifecycle assertion.
+vi.setConfig({ clearMocks: false });
+
 /**
  * `mermaid` used to be a static `import` at the top of MarkdownRenderer, so the whole
  * diagram engine (~2.7 MB parsed) shipped in the initial bundle for every user on the

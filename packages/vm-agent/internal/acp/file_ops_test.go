@@ -8,7 +8,7 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 )
 
-func intPtr(n int) *int {
+func intPtr(n int64) *int64 {
 	return &n
 }
 
@@ -18,8 +18,8 @@ func TestApplyLineLimit(t *testing.T) {
 	tests := []struct {
 		name     string
 		content  string
-		line     *int
-		limit    *int
+		line     *int64
+		limit    *int64
 		expected string
 	}{
 		{
@@ -160,12 +160,7 @@ func TestWriteTextFileValidation(t *testing.T) {
 			Path:    "",
 			Content: "hello",
 		})
-		if err == nil {
-			t.Fatal("expected error for empty path")
-		}
-		if !strings.Contains(err.Error(), "file path is required") {
-			t.Errorf("expected 'file path is required' error, got: %v", err)
-		}
+		assertWriteValidationError(t, err, "file path is required")
 	})
 
 	t.Run("null byte in path returns error", func(t *testing.T) {
@@ -173,12 +168,7 @@ func TestWriteTextFileValidation(t *testing.T) {
 			Path:    "/tmp/test\x00.txt",
 			Content: "hello",
 		})
-		if err == nil {
-			t.Fatal("expected error for null byte in path")
-		}
-		if !strings.Contains(err.Error(), "null byte") {
-			t.Errorf("expected 'null byte' error, got: %v", err)
-		}
+		assertWriteValidationError(t, err, "null byte")
 	})
 
 	t.Run("content exceeding max size returns error", func(t *testing.T) {
@@ -198,12 +188,7 @@ func TestWriteTextFileValidation(t *testing.T) {
 			Path:    "/tmp/test.txt",
 			Content: "this content is definitely longer than 10 bytes",
 		})
-		if err == nil {
-			t.Fatal("expected error for oversized content")
-		}
-		if !strings.Contains(err.Error(), "exceeds maximum size") {
-			t.Errorf("expected 'exceeds maximum size' error, got: %v", err)
-		}
+		assertWriteValidationError(t, err, "exceeds maximum size")
 	})
 
 	t.Run("content within max size passes validation", func(t *testing.T) {
@@ -291,4 +276,14 @@ func TestContainerResolverFailure(t *testing.T) {
 			t.Errorf("expected container resolve error, got: %v", err)
 		}
 	})
+}
+
+func assertWriteValidationError(t *testing.T, err error, want string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected write validation error containing %q", want)
+	}
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("expected write validation error containing %q, got: %v", want, err)
+	}
 }

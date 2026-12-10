@@ -27,7 +27,6 @@ func TestAgentSessionsSourceContract(t *testing.T) {
 		"handleCreateAgentSession",
 		"handleStartAgentSession",
 		"handleCancelAgentSession",
-		"handleStopAgentSession",
 		"Idempotency-Key",
 		// Session visibility enrichment
 		"enrichedSession",
@@ -145,6 +144,7 @@ func TestCreateAgentSessionMcpServersPersistAndBackfillBeforeSessionHost(t *test
 	}
 
 	delete(s.sessionMcpServers, hostKey)
+	registerHostSessionFixture(t, s, "ws-1", "sess-1")
 	host := s.getOrCreateSessionHost(hostKey, "ws-1", "sess-1", agentsessions.Session{
 		ID:          "sess-1",
 		WorkspaceID: "ws-1",

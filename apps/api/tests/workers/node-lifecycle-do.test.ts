@@ -2493,7 +2493,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         failAgentSessionUpdate: boolean
       ): D1PreparedStatement =>
         new Proxy(statement, {
-          get(target, property, receiver) {
+          get(target, property) {
             if (property === 'bind') {
               return (...values: unknown[]) =>
                 wrapStatement(target.bind(...values), failAgentSessionUpdate);
@@ -2507,56 +2507,61 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
                 return (target.run as (...runArgs: unknown[]) => Promise<D1Result>)(...args);
               };
             }
-            return Reflect.get(target, property, receiver);
+            const value = Reflect.get(target, property, target) as unknown;
+            return typeof value === 'function' ? value.bind(target) : value;
           },
         });
       mutableEnv.DATABASE = new Proxy(originalDatabase, {
-        get(target, property, receiver) {
+        get(target, property) {
           if (property === 'prepare') {
             return (query: string) =>
               wrapStatement(target.prepare(query), /UPDATE\s+agent_sessions/i.test(query));
           }
-          return Reflect.get(target, property, receiver);
+          const value = Reflect.get(target, property, target) as unknown;
+          return typeof value === 'function' ? value.bind(target) : value;
         },
       });
 
-      await instance.alarm();
-      await vi.waitFor(async () => {
-        const workspace = await originalDatabase
-          .prepare(
-            `SELECT status,
+      try {
+        await instance.alarm();
+        await vi.waitFor(async () => {
+          const workspace = await originalDatabase
+            .prepare(
+              `SELECT status,
                     runtime_deletion_confirmed_at AS confirmedAt,
                     runtime_deletion_proof AS proof
                FROM workspaces WHERE id = ?`
-          )
-          .bind(wsId)
-          .first<{ status: string; confirmedAt: string | null; proof: string | null }>();
-        expect(workspace).toMatchObject({
-          status: 'deleted',
-          confirmedAt: expect.any(String),
-          proof: 'vm_agent_confirmed',
+            )
+            .bind(wsId)
+            .first<{ status: string; confirmedAt: string | null; proof: string | null }>();
+          expect(workspace).toMatchObject({
+            status: 'deleted',
+            confirmedAt: expect.any(String),
+            proof: 'vm_agent_confirmed',
+          });
+          expect(await getAgentSessionStatus(agentSessionId)).toMatchObject({
+            status: 'running',
+            stopped_at: null,
+          });
+          expect(await instance.ctx.storage.get<{ lastError: string | null }>(key)).toMatchObject({
+            lastError: 'workspace deletion attempt failed before classification',
+          });
         });
-        expect(await getAgentSessionStatus(agentSessionId)).toMatchObject({
-          status: 'running',
-          stopped_at: null,
-        });
-        expect(await instance.ctx.storage.get<{ lastError: string | null }>(key)).toMatchObject({
-          lastError: 'workspace deletion attempt failed before classification',
-        });
-      });
 
-      const retained = await instance.ctx.storage.get<Record<string, unknown>>(key);
-      await instance.ctx.storage.put(key, { ...retained, deleteAt: Date.now() - 1 });
-      await instance.alarm();
+        const retained = await instance.ctx.storage.get<Record<string, unknown>>(key);
+        await instance.ctx.storage.put(key, { ...retained, deleteAt: Date.now() - 1 });
+        await instance.alarm();
 
-      await vi.waitFor(async () => {
-        expect(await getAgentSessionStatus(agentSessionId)).toMatchObject({
-          status: 'completed',
-          stopped_at: expect.any(String),
+        await vi.waitFor(async () => {
+          expect(await getAgentSessionStatus(agentSessionId)).toMatchObject({
+            status: 'completed',
+            stopped_at: expect.any(String),
+          });
+          expect(await instance.ctx.storage.get(key)).toBeUndefined();
         });
-        expect(await instance.ctx.storage.get(key)).toBeUndefined();
-      });
-      mutableEnv.DATABASE = originalDatabase;
+      } finally {
+        mutableEnv.DATABASE = originalDatabase;
+      }
     });
 
     expect(fetchMock).toHaveBeenCalledOnce();

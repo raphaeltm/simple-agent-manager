@@ -327,7 +327,7 @@ func parsePromptBlocks(params json.RawMessage) ([]acpsdk.ContentBlock, string, s
 		Prompt    []struct {
 			Type        string              `json:"type"`
 			Text        string              `json:"text"`
-			Meta        map[string]any      `json:"_meta,omitempty"`
+			Meta        acpsdk.Meta         `json:"_meta,omitempty"`
 			Annotations *acpsdk.Annotations `json:"annotations,omitempty"`
 		} `json:"prompt"`
 	}
@@ -379,24 +379,29 @@ func (h *SessionHost) injectUserMessageNotifications(sessionID acpsdk.SessionId,
 		}
 		h.broadcastMessage(data)
 
-		// Enqueue to message reporter for Durable Object persistence.
-		if h.config.MessageReporter != nil {
-			for _, m := range ExtractMessages(notif) {
-				if userMessageID != "" && m.Role == "user" {
-					m.MessageID = userMessageID
-					userMessageID = ""
-				}
-				if err := h.config.MessageReporter.Enqueue(MessageReportEntry{
-					MessageID:    m.MessageID,
-					Role:         m.Role,
-					Content:      m.Content,
-					ToolMetadata: m.ToolMetadata,
-					Origin:       m.Origin,
-				}); err != nil {
-					slog.Warn("messagereport: enqueue synthetic user message failed (non-blocking)",
-						"messageId", m.MessageID, "error", err)
-				}
-			}
+		h.enqueueSyntheticUserMessages(notif, &userMessageID)
+	}
+}
+
+// Keep the first user message's caller-issued identity when persisting chunks.
+func (h *SessionHost) enqueueSyntheticUserMessages(notif acpsdk.SessionNotification, userMessageID *string) {
+	if h.config.MessageReporter == nil {
+		return
+	}
+	for _, m := range ExtractMessages(notif) {
+		if *userMessageID != "" && m.Role == "user" {
+			m.MessageID = *userMessageID
+			*userMessageID = ""
+		}
+		if err := h.config.MessageReporter.Enqueue(MessageReportEntry{
+			MessageID:    m.MessageID,
+			Role:         m.Role,
+			Content:      m.Content,
+			ToolMetadata: m.ToolMetadata,
+			Origin:       m.Origin,
+		}); err != nil {
+			slog.Warn("messagereport: enqueue synthetic user message failed (non-blocking)",
+				"messageId", m.MessageID, "error", err)
 		}
 	}
 }

@@ -93,6 +93,7 @@ export {
 export { capacityPoolQueryKeys, projectDefaultCapacityPoolsQueryOptions } from './capacity-pools';
 export {
   allChatsQueryOptions,
+  chatAgentSessionIdQueryOptions,
   chatQueryKeys,
   chatSessionMessagesQueryOptions,
   type ChatSessionSummary,

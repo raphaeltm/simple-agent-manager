@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../../src/hooks/useProjectData', () => ({
   useProjectList: mocks.useProjectList,
+  useDeleteProject: () => ({ deleteProject: mocks.deleteProject, isDeleting: false }),
 }));
 
 vi.mock('../../../src/components/AuthProvider', () => ({
@@ -54,7 +55,10 @@ function renderPage() {
         <MemoryRouter initialEntries={['/projects']}>
           <Routes>
             <Route path="/projects" element={<Projects />} />
-            <Route path="/projects/new" element={<div data-testid="project-create-page">create</div>} />
+            <Route
+              path="/projects/new"
+              element={<div data-testid="project-create-page">create</div>}
+            />
           </Routes>
         </MemoryRouter>
       </ToastProvider>
