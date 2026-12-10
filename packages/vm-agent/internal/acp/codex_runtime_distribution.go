@@ -78,7 +78,7 @@ func (h *SessionHost) verifyCodexRuntime(ctx context.Context, info agentCommandI
 }
 
 func (h *SessionHost) ensureCodexRuntimeInContainer(ctx context.Context, containerID string, info agentCommandInfo) error {
-	dockerPath, err := trustedCodexRuntimeDocker()
+	dockerPath, err := trustedDockerClient()
 	if err != nil {
 		return err
 	}
@@ -143,7 +143,7 @@ func (h *SessionHost) ensureCodexRuntimeInContainer(ctx context.Context, contain
 // Resolve once before execution, then reject a PATH shadow whose bytes or parent
 // directories another user can replace. Execute the resolved absolute path so
 // subsequent PATH changes cannot select a different privileged Docker client.
-func trustedCodexRuntimeDocker() (string, error) {
+func trustedDockerClient() (string, error) {
 	path, err := exec.LookPath("docker")
 	if err != nil {
 		return "", fmt.Errorf("resolve runtime Docker client: %w", err)

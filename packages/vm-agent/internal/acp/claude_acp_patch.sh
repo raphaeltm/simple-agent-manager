@@ -31,7 +31,10 @@ stock_manifest=f9a10e056ff8efc5382562b5184aa5f205d634f34dbf834385cad256af7ed117
 patched_agent=af5a2d66049c46392f3afa14d413ea0825f95f4fe60893e6e2eb637b83a7cb44
 patched_manifest=cce228a7208ef72d38bd32f4417805395f6fe501a81554aaf53d5cd8768e1a36
 
-sum() { sha256sum "$1" | cut -d ' ' -f 1; }
+sum() {
+  target="$1"
+  sha256sum "$target" | cut -d ' ' -f 1
+}
 require() {
   file="$1"
   want="$2"

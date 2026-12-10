@@ -18,7 +18,13 @@ func localAgentScriptRunner(ctx context.Context, script string) ([]byte, error) 
 
 func containerAgentScriptRunner(containerID string) agentScriptRunner {
 	return func(ctx context.Context, script string) ([]byte, error) {
-		return exec.CommandContext(ctx, "docker", "exec", "-u", "root", containerID, "sh", "-c", script).CombinedOutput()
+		// Runs as root in the devcontainer, so execute only a Docker client no
+		// other user can replace.
+		dockerPath, err := trustedDockerClient()
+		if err != nil {
+			return nil, err
+		}
+		return exec.CommandContext(ctx, dockerPath, "exec", "-u", "root", containerID, "sh", "-c", script).CombinedOutput()
 	}
 }
 

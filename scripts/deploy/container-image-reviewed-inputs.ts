@@ -61,7 +61,7 @@ export const REVIEWED_BUILD_SCRIPTS: Readonly<Record<string, { sha256: string; r
     },
     'container-artifacts/patch-claude-acp.sh': {
       // packages/vm-agent/internal/acp/claude_acp_patch.sh, copied by `make prepare-container`.
-      sha256: 'e6bb8e207a710d416b4a9979790cfa9d451c65d065a957ca0db3acda613a6eeb',
+      sha256: 'a43e35437e1e826cb939311ecc550583969256ed6086f1ea513c7b45fe2f4b9b',
       reason:
         'edits two files of the already-installed, exact-pinned claude-agent-acp found on PATH and checks both by sha256; no network access',
     },
