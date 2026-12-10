@@ -3,16 +3,7 @@
 // clone from the internal repo. Only Cloudflare's API and the containers are stand-ins.
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  account,
-  commit,
-  flat,
-  later,
-  remote,
-  repoName,
-  target,
-  world,
-} from './service-world';
+import { account, commit, flat, later, remote, repoName, target, world } from './service-world';
 
 describe('the internal repo', () => {
   it('is created once, by importing GitHub main with its full history, and followed while it imports', async () => {

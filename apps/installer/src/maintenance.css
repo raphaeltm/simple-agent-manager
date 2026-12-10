@@ -313,7 +313,11 @@
   border-radius: 10px;
   background: var(--color-bg-inset);
   color: inherit;
-  font: 0.8125rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font:
+    0.8125rem/1.45 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
   resize: vertical;
 }
 .agent-calls {
