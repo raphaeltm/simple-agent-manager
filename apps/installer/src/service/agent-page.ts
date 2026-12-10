@@ -56,7 +56,7 @@ export async function agentAccessSection(service: ServiceContext, origin: string
   const refusedCount = unverified
     ? '<p class="muted">' +
       escape(unverified.count) +
-      ' call(s) were refused before a token verified; the last at ' +
+      ' call(s) were refused before trust was established (an invalid token, or one from a source not listed); the last at ' +
       escape(when(unverified.lastAt)) +
       ' (' +
       escape(unverified.lastReason) +
@@ -65,9 +65,9 @@ export async function agentAccessSection(service: ServiceContext, origin: string
   return (
     '<section class="agent-access"><h2>Agent access</h2>' +
     state +
-    '<details' +
-    (active ? '' : ' open') +
-    '><summary>Trust setting</summary><p>JSON naming the SAM installation that issues agent tokens and the projects (and optionally users) whose agents you trust. Leave empty to turn agent access off. Only you can change this, here.</p><form method="post" action="/agent-trust"><textarea name="trust" rows="8" maxlength="' +
+    // Always closed: the page's auto-refresh pauses while an open <details> holds a form
+    // (client-script.ts), so an open one would freeze build progress.
+    '<details><summary>Trust setting</summary><p>JSON naming the SAM installation that issues agent tokens and the projects (and optionally users) whose agents you trust. Trusted agents can deploy to this installation with its Cloudflare credentials. Leave empty to turn agent access off. Only you can change this, here.</p><form method="post" action="/agent-trust"><textarea name="trust" rows="8" maxlength="' +
     String(TRUST_MAX_LENGTH) +
     '" spellcheck="false" placeholder="{&quot;issuer&quot;: &quot;https://api.example.com/oidc&quot;, &quot;allowedSources&quot;: [{&quot;projectId&quot;: &quot;…&quot;}]}">' +
     escape(stored?.raw ?? '') +

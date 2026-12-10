@@ -35,7 +35,7 @@ import {
   mintRepoToken,
 } from './internal-repo';
 import { checkSource, maintenanceManifest, maintenanceReconcile, requestJob } from './jobs';
-import { checkInternalMain } from './main-integrity';
+import { checkInternalMain, onUpstreamMain } from './main-integrity';
 import { phases } from './panel';
 import { agentSync, refreshInternalRepo } from './repo-sync';
 import type { ServiceContext } from './types';
@@ -72,6 +72,25 @@ const refused = (status: number, error: string, message: string, extra = {}): Ou
   body: { error, message, ...extra },
   reason: error,
 });
+
+const LIMIT_UNAVAILABLE = {
+  status: 503,
+  body: { error: 'RATE_LIMIT_UNAVAILABLE', message: 'Retry shortly' },
+};
+/** spendRateLimit, failing closed (-1) when its storage cannot be read or written. */
+async function limit(
+  service: ServiceContext,
+  kind: 'ip' | 'principal',
+  key: string,
+  max: number
+): Promise<number> {
+  try {
+    return await spendRateLimit(service, kind, key, max);
+  } catch {
+    console.error('Agent API rate limit unavailable', { kind });
+    return -1;
+  }
+}
 
 function bounded(value: string | undefined, fallback: number, low: number, high: number): number {
   const parsed = Number(value);
@@ -132,7 +151,8 @@ export async function agentApi(
 
   // Per client IP, before any token work, as agent sign-in does.
   const ip = (request.headers.get('CF-Connecting-IP') || 'unknown').slice(0, 64);
-  const ipWait = await spendRateLimit(service, 'ip', ip, trust.maxAttemptsPerIpPerHour);
+  const ipWait = await limit(service, 'ip', ip, trust.maxAttemptsPerIpPerHour);
+  if (ipWait < 0) return reply(LIMIT_UNAVAILABLE);
   if (ipWait)
     return reply({
       status: 429,
@@ -169,7 +189,6 @@ export async function agentApi(
     ...(claims.taskId ? { taskId: claims.taskId } : {}),
     ...(claims.workspaceId ? { workspaceId: claims.workspaceId } : {}),
   };
-  let outcome: Outcome;
   if (
     !isAllowedSource(trust, {
       projectId: claims.projectId,
@@ -177,27 +196,42 @@ export async function agentApi(
       agentProfileId: claims.agentProfileId,
     })
   ) {
-    outcome = refused(403, 'SOURCE_NOT_ALLOWED', 'This workload is not trusted by this service');
-  } else {
-    const wait = await spendRateLimit(
-      service,
-      'principal',
-      [claims.iss, claims.projectId, claims.userId].join('\n'),
-      trust.maxCallsPerHour
-    );
-    if (wait)
-      outcome = {
-        ...refused(429, 'RATE_LIMITED', 'Too many calls from this workload', {
-          retryAfterSeconds: wait,
-        }),
-        headers: { 'Retry-After': String(wait) },
-      };
-    else {
-      try {
-        outcome = await perform(service, request, target);
-      } catch {
-        outcome = refused(500, 'INTERNAL', 'The service could not complete this call');
-      }
+    // Counted, not audited: any workload of the trusted issuer can mint a token for this
+    // audience, and audited refusals would let it push real entries out of the bounded log.
+    await countUnverified(service, 'source_not_allowed');
+    console.warn('Agent API call refused', {
+      action: target.action,
+      reason: 'SOURCE_NOT_ALLOWED',
+      ...principal,
+    });
+    return reply({
+      status: 403,
+      body: {
+        error: 'SOURCE_NOT_ALLOWED',
+        message: 'This workload is not trusted by this service',
+      },
+    });
+  }
+  const wait = await limit(
+    service,
+    'principal',
+    [claims.iss, claims.projectId, claims.userId].join('\n'),
+    trust.maxCallsPerHour
+  );
+  let outcome: Outcome;
+  if (wait < 0) outcome = { ...LIMIT_UNAVAILABLE, reason: 'RATE_LIMIT_UNAVAILABLE' };
+  else if (wait)
+    outcome = {
+      ...refused(429, 'RATE_LIMITED', 'Too many calls from this workload', {
+        retryAfterSeconds: wait,
+      }),
+      headers: { 'Retry-After': String(wait) },
+    };
+  else {
+    try {
+      outcome = await perform(service, request, target);
+    } catch {
+      outcome = refused(500, 'INTERNAL', 'The service could not complete this call');
     }
   }
   const entry: AuditEntry = {
@@ -211,7 +245,16 @@ export async function agentApi(
     ...(outcome.jobId ? { jobId: outcome.jobId } : {}),
     ...(outcome.tokenId ? { tokenId: outcome.tokenId } : {}),
   };
-  await recordAudit(service, entry);
+  try {
+    await recordAudit(service, entry);
+  } catch {
+    // The action has happened; its answer must not be lost because the log could not be written.
+    console.error('Agent API audit entry not recorded', {
+      action: entry.action,
+      status: entry.status,
+      ...principal,
+    });
+  }
   if (outcome.status >= 400)
     console.warn('Agent API call refused', {
       action: target.action,
@@ -232,7 +275,8 @@ async function perform(
   if (target.action === 'sync') return sync(service);
   if (target.action === 'job-status') return jobStatus(service, target.jobId ?? '');
   const body = await readJson(request);
-  if (!body) return refused(400, 'INVALID_BODY', 'Send a JSON object of at most 4096 bytes');
+  if (!body)
+    return refused(400, 'INVALID_BODY', `Send a JSON object of at most ${BODY_LIMIT} bytes`);
   return deploy(service, body);
 }
 
@@ -337,21 +381,30 @@ async function deploy(service: ServiceContext, body: Record<string, unknown>): P
       ...refused(503, 'MAIN_UNVERIFIED', 'The internal main could not be checked; retry'),
       commit,
     };
-  const verified = await checkSource(service, manifest, commit);
-  if (!verified.ok) {
-    const messages: Record<string, string> = {
-      'not-forward': 'The commit must be ahead of the deployed commit on GitHub',
-      'unsupported-source': 'The commit does not support this installer protocol',
-      'source-unavailable': 'The source could not be checked; retry',
-    };
+  // Until staging mode (piece 4), agents deploy upstream code only: the commit must be on
+  // GitHub main's line. "Forward of the deployed commit" alone would accept a commit from a fork
+  // or an unmerged pull request, which GitHub also knows (main-integrity.ts, onUpstreamMain).
+  const upstream = await onUpstreamMain(commit);
+  if (upstream !== 'yes')
     return {
-      ...refused(
-        verified.reason === 'source-unavailable' ? 503 : 409,
-        'SOURCE_' + verified.reason.toUpperCase().replace(/-/g, '_'),
-        messages[verified.reason] ?? 'The source was refused'
-      ),
+      ...(upstream === 'no'
+        ? refused(409, 'NOT_ON_MAIN', 'The commit must be on GitHub main')
+        : refused(503, 'SOURCE_UNAVAILABLE', 'GitHub could not be asked about the commit; retry')),
       commit,
     };
+  const verified = await checkSource(service, manifest, commit);
+  if (!verified.ok) {
+    const refusal =
+      verified.reason === 'not-forward'
+        ? refused(409, 'SOURCE_NOT_FORWARD', 'The commit must be ahead of the deployed commit')
+        : verified.reason === 'unsupported-source'
+          ? refused(
+              409,
+              'SOURCE_UNSUPPORTED',
+              'The commit does not support this installer protocol'
+            )
+          : refused(503, 'SOURCE_UNAVAILABLE', 'The source could not be checked; retry');
+    return { ...refusal, commit };
   }
   let jobId: string;
   try {

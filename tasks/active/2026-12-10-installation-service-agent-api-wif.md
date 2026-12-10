@@ -32,34 +32,50 @@ The service stays thin (knowledge DeploymentArchitecture): no deployment checks 
 
 ## Implementation checklist
 
-- [ ] Trust setting: Valibot strict schema (issuer, allowedSources[{projectId, userId?, agentProfileId?}], limits),
+- [x] Trust setting: Valibot strict schema (issuer, allowedSources[{projectId, userId?, agentProfileId?}], limits),
       stored in coordinator storage, edited only by the owner on the service page (`/agent-trust`), audience =
       the service origin; absent/empty/malformed = off; agent routes 404 when off
-- [ ] WebCrypto WIF verifier with bounded JWKS cache, timeout, cooldown, no redirects; same claim checks as API
-- [ ] Rate limits per IP (pre-verification) and per verified principal, stored in DO storage, bounded
-- [ ] `POST /api/agent/push-token` (TTL env `AGENT_PUSH_TOKEN_SECONDS`, default 1800)
-- [ ] `POST /api/agent/deploy {commit}`: 40-hex, present in internal repo, main integrity, forward-only + protocol,
+- [x] WebCrypto WIF verifier with bounded JWKS cache, timeout, cooldown, no redirects; same claim checks as API
+- [x] Rate limits per IP (pre-verification) and per verified principal, stored in DO storage, bounded
+- [x] `POST /api/agent/push-token` (TTL env `AGENT_PUSH_TOKEN_SECONDS`, default 1800)
+- [x] `POST /api/agent/deploy {commit}`: 40-hex, present in internal repo, main integrity, forward-only + protocol,
       installed installation only (never a takeover/first install), 409 with running job id
-- [ ] `GET /api/agent/jobs/{id}`: status, phase, start/end, failure, last N redacted log lines; builder records finishedAt
-- [ ] `POST /api/agent/sync`
-- [ ] Internal main integrity check before agent deploys; record + show rewritten main; sync repairs it
-- [ ] Sync supervisor: repair a rewritten main (force back to GitHub's line from the merge base)
-- [ ] Audit log in coordinator storage (bounded), unverified refusals as a counter; shown on page
-- [ ] Page: trust setting form, audience, last N agent calls
-- [ ] Tests: forged/expired/wrong-aud/wrong-iss refused; disallowed project refused + allowed control; trust not
+- [x] `GET /api/agent/jobs/{id}`: status, phase, start/end, failure, last N redacted log lines; builder records finishedAt
+- [x] `POST /api/agent/sync`
+- [x] Internal main integrity check before agent deploys; record + show rewritten main; sync repairs it
+- [x] Sync supervisor: repair a rewritten main (force back to GitHub's line from the merge base)
+- [x] Audit log in coordinator storage (bounded), unverified refusals as a counter; shown on page
+- [x] Page: trust setting form, audience, last N agent calls
+- [x] Tests: forged/expired/wrong-aud/wrong-iss refused; disallowed project refused + allowed control; trust not
       changeable via agent API; no token/secret in responses/logs/audit; rewritten main refuses build; rate limits
-- [ ] Docs: installer guide section (trust JSON, curl example, `refs/heads/agent/...` convention), env vars
-- [ ] Staging smoke: Artifacts head read; agent API smoke with real production WIF token against throwaway service
+- [x] Docs: installer guide section (trust JSON, curl example, `refs/heads/agent/...` convention), env vars
+- [x] Staging smoke: Artifacts head read; agent API smoke with real production WIF token against throwaway service
 
 ## Acceptance criteria
 
-- [ ] Owner can set/clear the trust on the page; no agent route can change it
-- [ ] Only tokens from the configured issuer, for this audience, from an allowed project/user, are accepted
-- [ ] An agent can get a push token, deploy a commit present in the internal repo, follow its status, and sync
-- [ ] Every verified agent call is in the bounded audit log, without tokens
-- [ ] A rewritten internal main refuses agent deploys, shows on the page and is repaired by the next sync
-- [ ] `pnpm --filter @simple-agent-manager/installer typecheck lint test build` pass; installer staging deploy + smoke pass
+- [x] Owner can set/clear the trust on the page; no agent route can change it
+- [x] Only tokens from the configured issuer, for this audience, from an allowed project/user, are accepted
+- [x] An agent can get a push token, deploy a commit present in the internal repo, follow its status, and sync
+- [x] Every verified agent call is in the bounded audit log, without tokens
+- [x] A rewritten internal main refuses agent deploys, shows on the page and is repaired by the next sync
+- [ ] `pnpm --filter @simple-agent-manager/installer typecheck lint test build` pass (done); installer staging deploy + smoke pass (pending)
 
 ## References
 
 - apps/installer/src/service/, apps/api/src/services/agent-sign-in/, apps/www/src/content/docs/docs/guides/installer.mdx
+
+## Implementation notes
+
+- Main is push-protected, so this task file lives on the feature branch (PR #3108).
+- Live smoke with a real production WIF token (`apps/installer/scripts/agent-api-smoke.ts`, throwaway
+  `sam-agent-smoke-62b80a0f` on the staging account, deleted afterwards): 404 before trust, 403 untrusted
+  project, verified+trusted reaches 409 NOT_CONFIGURED, tampered signature 401, missing token 401. Real
+  token claims: iss `https://api.simple-agent-manager.org/oidc`, 300 s lifetime, no nbf/agent_profile_id.
+- Installer staging browser audit caught a bug: the "Trust setting" disclosure opened by default froze
+  the page's auto-refresh (client-script pauses on an open details with a form). Fixed: always closed.
+- Security review HIGH: GitHub compare accepts fork-network commits, so agent deploys now also require
+  the commit to be on GitHub main (`onUpstreamMain`). MEDIUMs fixed: JWKS failure backoff, smaller
+  rate-limit/audit values and fail-closed storage errors, untrusted-source calls counted not audited,
+  unrelated-history main replaced by one forced push.
+- Known limits (by design for this piece): job log lines exist only for a stopped job (builder keeps the
+  failure tail); agent deploys need commits on GitHub main until staging mode (piece 4).

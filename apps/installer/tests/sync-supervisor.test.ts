@@ -196,7 +196,9 @@ describe('the sync job', () => {
     expect(report.result).toMatchObject({ before: rewritten, after: r.commits[2], repaired: true });
     expect(r.internalHead()).toBe(r.commits[2]);
     // The repair overwrites the branch with a forced push of a GitHub commit, nothing else.
-    expect(r.argv()).toMatch(new RegExp(` push --quiet \\S+ \\+${r.commits[2]}:refs/heads/main$`, 'm'));
+    expect(r.argv()).toMatch(
+      new RegExp(` push --quiet \\S+ \\+${r.commits[2]}:refs/heads/main$`, 'm')
+    );
   });
 
   it('repairs an internal main that runs ahead of GitHub main', async () => {
@@ -217,14 +219,33 @@ describe('the sync job', () => {
     expect(r.argv()).not.toMatch(/ push --quiet \S+ \+/);
   });
 
-  it('refuses, leaving it unchanged, an internal main with no history in common with GitHub main', async () => {
+  it('replaces an internal main with no history in common with GitHub main', async () => {
+    const r = repos({ commits: 2 });
+    rewriteInternal(r, '', true);
+    const report = await runSync(r);
+    expect(report.state).toBe('completed');
+    expect(report.result).toMatchObject({ after: r.commits[2], repaired: true, pushes: 1 });
+    expect(r.internalHead()).toBe(r.commits[2]);
+  });
+
+  it('leaves an unrelated internal main unchanged when the replacement push is refused', async () => {
     const r = repos({ commits: 2 });
     const unrelated = rewriteInternal(r, '', true);
+    // The internal repo refuses forced updates of main, as a too-large push would be refused.
+    git('-C', r.internal, 'config', 'receive.denyNonFastForwards', 'true');
     const report = await runSync(r);
     expect(report.state).toBe('failed');
     expect(report.failure).toEqual({ reason: 'not-fast-forward' });
     expect(r.internalHead()).toBe(unrelated);
-    expect(r.argv()).not.toMatch(/^-C .* push /m);
+  });
+
+  it('leaves agent branches alone when it repairs main', async () => {
+    const r = repos({ commits: 2 });
+    rewriteInternal(r, r.commits[0]!);
+    git('-C', r.internal, 'update-ref', 'refs/heads/agent/work', r.commits[1]!);
+    expect((await runSync(r)).state).toBe('completed');
+    expect(git('-C', r.internal, 'rev-parse', 'refs/heads/agent/work')).toBe(r.commits[1]);
+    expect(r.internalHead()).toBe(r.commits[2]);
   });
 
   it('splits a gap larger than one push into several fast-forward pushes', async () => {

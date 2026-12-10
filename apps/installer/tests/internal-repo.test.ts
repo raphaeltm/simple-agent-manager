@@ -237,7 +237,7 @@ describe('syncing the internal repo', () => {
   for (const [failure, sentence] of [
     [
       'not-fast-forward',
-      "the internal repo's main shares no history with GitHub main, so it was left unchanged",
+      "the internal repo's main shares no history with GitHub main and could not be replaced in one push",
     ],
     [
       'commit-too-large',

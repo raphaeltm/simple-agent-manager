@@ -20,28 +20,40 @@ interface Comparison {
   status?: unknown;
 }
 
+/**
+ * Whether `sha` is GitHub `main` or an earlier point of it. Never throws.
+ *
+ * An ancestry question, not "does GitHub know this commit": GitHub answers for any commit in
+ * the repository's fork network, so a commit from a fork or an unmerged pull request is known
+ * to GitHub without being upstream code. Only `main...sha` being `identical` or `ahead` (main
+ * is ahead of it) proves `sha` is on main's line.
+ */
+export async function onUpstreamMain(sha: string): Promise<'yes' | 'no' | 'unknown'> {
+  if (!/^[a-f0-9]{40}$/.test(sha)) return 'no';
+  try {
+    const compared = await json<Comparison>(
+      repository + '/compare/' + sha + '...' + UPSTREAM_BRANCH + '?per_page=1&page=2'
+    );
+    if (compared.status === 'identical' || compared.status === 'ahead') return 'yes';
+    if (compared.status === 'behind' || compared.status === 'diverged') return 'no';
+    return 'unknown';
+  } catch (error) {
+    // GitHub does not know the commit at all.
+    if (error instanceof Error && error.message === 'Source missing') return 'no';
+    return 'unknown';
+  }
+}
+
 /** Compares the internal `main` with GitHub's. Never throws. */
 export async function compareInternalMain(service: ServiceContext): Promise<MainIntegrity> {
   const access = internalRepoAccess(service.env);
   if (!access) return { state: 'unknown' };
   const head = await internalBranchHead(access, UPSTREAM_BRANCH);
   if (!head) return { state: 'unknown' };
-  try {
-    const compared = await json<Comparison>(
-      repository + '/compare/' + head + '...' + UPSTREAM_BRANCH + '?per_page=1&page=2'
-    );
-    // `ahead`: GitHub main is ahead of the internal head, so the head is its ancestor.
-    if (compared.status === 'identical' || compared.status === 'ahead')
-      return { state: 'intact', head };
-    if (compared.status === 'behind' || compared.status === 'diverged')
-      return { state: 'rewritten', head };
-    return { state: 'unknown' };
-  } catch (error) {
-    // GitHub does not know the commit at all: the internal main holds history GitHub lacks.
-    if (error instanceof Error && error.message === 'Source missing')
-      return { state: 'rewritten', head };
-    return { state: 'unknown' };
-  }
+  const upstream = await onUpstreamMain(head);
+  if (upstream === 'yes') return { state: 'intact', head };
+  if (upstream === 'no') return { state: 'rewritten', head };
+  return { state: 'unknown' };
 }
 
 /**

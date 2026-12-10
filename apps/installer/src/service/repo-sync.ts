@@ -73,7 +73,7 @@ const SYNC_ERRORS: Record<SyncFailure, string> = {
   'fetch-internal': 'the internal repo could not be read',
   'fetch-upstream': 'GitHub could not be read',
   'not-fast-forward':
-    "the internal repo's main shares no history with GitHub main, so it was left unchanged; delete the repo in the Cloudflare dashboard and this service imports it again",
+    "the internal repo's main shares no history with GitHub main and could not be replaced in one push; delete the repo in the Cloudflare dashboard and this service imports it again",
   'commit-too-large':
     'one commit is larger than a single push allows (64 MiB or 50,000 objects); delete the repo in the Cloudflare dashboard and this service imports it again',
   'push-rejected': 'the internal repo refused the push',

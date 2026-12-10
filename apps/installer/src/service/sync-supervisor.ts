@@ -5,7 +5,8 @@
 // - a branch that is not an ancestor of GitHub's was rewritten (agents' push tokens can write
 //   any branch, main-integrity.ts). It is repaired: moved back onto GitHub's line from the
 //   last commit both share, with forced pushes (`result.repaired`). A branch that shares no
-//   history with GitHub's is refused (`not-fast-forward`) and left as it is;
+//   history with GitHub's is replaced by GitHub's in one forced push; when that push is
+//   refused (too large for one push) the sync fails with `not-fast-forward`;
 // - Artifacts caps one push at 64 MiB and 50,000 objects, so a gap larger than the
 //   configured per-push budget is split into several pushes along GitHub's first-parent
 //   chain, each a fast-forward of the last. Every push is progress: a sync stopped by its
@@ -96,7 +97,12 @@ async function main() {
     // Rewritten: start from the newest commit both lines share. The internal repo already has
     // its objects, so the gap is measured from it, and the pushes overwrite the branch.
     const shared = await git(['merge-base', before, target]);
-    if (shared.code !== 0 || !/^[a-f0-9]{40}$/.test(shared.out)) throw new Step('not-fast-forward');
+    if (shared.code !== 0 || !/^[a-f0-9]{40}$/.test(shared.out)) {
+      // No history in common: try to put GitHub's branch back whole. The internal repo may
+      // still hold it under other refs; when one push cannot carry it, the owner re-imports.
+      if ((await git(['push', '--quiet', remote, '+' + target + ':refs/heads/' + branch])).code !== 0) throw new Step('not-fast-forward');
+      result.repaired = true; result.after = target; result.pushes++; state = 'completed'; return;
+    }
     base = shared.out; force = '+'; result.repaired = true;
     if (base === target) {
       if ((await git(['push', '--quiet', remote, '+' + target + ':refs/heads/' + branch])).code !== 0) throw new Step('push-rejected');

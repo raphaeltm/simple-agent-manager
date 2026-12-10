@@ -1,7 +1,7 @@
 // The agent API (src/service/agent-api.ts) end to end through the real coordinator and builder
 // code, with real RS256 workload identity tokens signed in the test. Only Cloudflare's API,
 // GitHub, the token issuer's key document and the containers are stand-ins.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { commit, flat, later, remote, repoName, target, world } from './service-world';
 
@@ -28,7 +28,9 @@ async function issuerFixture() {
   const issuer = `https://sam-${++issuerCount}.example.org/oidc`;
   const key = await rsaKey();
   const jwk = { ...(await crypto.subtle.exportKey('jwk', key.publicKey)), kid: 'k1', use: 'sig' };
+  const published: Record<string, unknown>[] = [jwk];
   let keyFetches = 0;
+  let down = false;
   const now = () => Math.floor(Date.now() / 1000);
   const claims = (overrides: Record<string, unknown> = {}) => ({
     iss: issuer,
@@ -61,30 +63,56 @@ async function issuerFixture() {
     issuer,
     sign,
     keyFetches: () => keyFetches,
+    /** The issuer's key document answers 503 while down. */
+    setDown(value: boolean) {
+      down = value;
+    },
+    /** Publishes another key, as a key rotation does; returns its private key. */
+    async rotate(kid: string) {
+      const next = await rsaKey();
+      published.push({
+        ...(await crypto.subtle.exportKey('jwk', next.publicKey)),
+        kid,
+        use: 'sig',
+      });
+      return next.privateKey;
+    },
     fetch(url: string) {
       if (url !== issuer + '/.well-known/jwks.json') return undefined;
       keyFetches++;
-      return Response.json({ keys: [jwk] });
+      if (down) return new Response('unavailable', { status: 503 });
+      return Response.json({ keys: published });
     },
   };
 }
 
 interface Options {
   trust?: Record<string, unknown>;
-  /** GitHub's answer when asked whether the internal main is an ancestor of GitHub main. */
+  /** GitHub's answer when asked whether a commit is on GitHub main (`compare/<sha>...main`). */
   mainComparison?: string;
+  /** Commits the internal repo holds besides the deployed one; the last is its main head. */
+  commits?: string[];
 }
 
 /** An installed SAM (first deploy completed by the owner) with a ready internal repo. */
 async function installed(options: Options = {}) {
   const idp = await issuerFixture();
-  let mainComparison = options.mainComparison ?? 'ahead';
+  let mainComparison: (sha: string) => string | number = () => options.mainComparison ?? 'ahead';
+  const mainAsked: string[] = [];
   const w = await world({
-    fetch: (url) =>
-      idp.fetch(url) ??
-      (url.includes('...main?') ? Response.json({ status: mainComparison }) : undefined),
+    fetch: (url) => {
+      const issuerAnswer = idp.fetch(url);
+      if (issuerAnswer) return issuerAnswer;
+      const asked = /\/compare\/([a-f0-9]{40})\.\.\.main\?/.exec(url)?.[1];
+      if (!asked) return undefined;
+      mainAsked.push(asked);
+      const answer = mainComparison(asked);
+      return typeof answer === 'number'
+        ? new Response('', { status: answer })
+        : Response.json({ status: answer });
+    },
   });
-  w.makeReady([commit, later]);
+  w.makeReady([commit, ...(options.commits ?? [later])]);
   await w.page('/sync', { go: '1' });
   w.sync.report({ state: 'completed', result: { before: later, after: later, upToDate: true } });
   await w.sync.builder.alarm();
@@ -118,9 +146,10 @@ async function installed(options: Options = {}) {
     ...w,
     idp,
     call,
-    setMainComparison(value: string) {
-      mainComparison = value;
+    setMainComparison(value: string | ((sha: string) => string | number)) {
+      mainComparison = typeof value === 'string' ? () => value : value;
     },
+    mainAsked,
     /** Write tokens issued since setup (the setup's own sync holds one). */
     newWriteTokens: () =>
       w.artifacts.state.tokens.filter((t) => t.scope === 'write').length - writeTokensAtSetup,
@@ -248,23 +277,24 @@ describe('agent API authentication', () => {
     expect(withCookie.status).toBe(401);
   });
 
-  it('refuses a verified token from a project the owner did not trust, and audits it', async () => {
+  it('refuses a verified token from a project the owner did not trust, counting it', async () => {
     const w = await installed();
+    await w.call('push-token', { token: await w.idp.sign(), body: {} });
     const response = await w.call('push-token', {
       token: await w.idp.sign({ project_id: 'P2' }),
       body: {},
     });
     expect(response.status).toBe(403);
     expect(await json(response)).toMatchObject({ error: 'SOURCE_NOT_ALLOWED' });
-    expect(w.audit()[0]).toMatchObject({
-      action: 'push-token',
-      result: 'refused',
-      reason: 'SOURCE_NOT_ALLOWED',
-      projectId: 'P2',
-      userId: 'U1',
-      taskId: 'T1',
+    expect(w.newWriteTokens()).toBe(1);
+    // Any workload of the trusted issuer can mint such a token: it is counted, so it cannot
+    // push real entries out of the bounded audit log.
+    expect(w.audit()).toHaveLength(1);
+    expect(w.audit()[0]).toMatchObject({ projectId: 'P1', result: 'ok' });
+    expect(w.coordinatorMemory.values.get('agentUnverified')).toMatchObject({
+      count: 1,
+      lastReason: 'source_not_allowed',
     });
-    expect(w.newWriteTokens()).toBe(0);
   });
 
   it('restricts to listed users when the trust names them', async () => {
@@ -363,6 +393,16 @@ describe('the trust setting', () => {
     });
     expect((await w.call('push-token', { token, body: {} })).status).toBe(404);
     expect(flat(await w.page())).toContain('Off: the saved setting is not valid.');
+  });
+
+  it('keeps its form collapsed, so the page keeps refreshing during a build', async () => {
+    const w = await world();
+    // Agent access off and on: the client script pauses auto-refresh while an open
+    // <details> contains a form (client-script.ts).
+    const off = await w.page();
+    expect(off).toContain('Agent access');
+    expect(off).not.toMatch(/<details[^>]* open[^>]*><summary>Trust setting/);
+    expect(off).toContain('<details><summary>Trust setting</summary>');
   });
 
   it('shows the setting, its audience and recent agent calls on the owner page', async () => {
@@ -614,5 +654,179 @@ describe('rate limits and secrets', () => {
     } finally {
       Object.assign(console, original);
     }
+  });
+});
+
+describe('review follow-ups', () => {
+  const fork = '9'.repeat(40);
+  const shift = (ms: number) => {
+    const real = Date.now;
+    const base = real();
+    vi.spyOn(Date, 'now').mockImplementation(() => base + ms);
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it('deploy: refuses a commit GitHub knows but that is not on GitHub main (a fork), with an on-main control', async () => {
+    const w = await installed({ commits: [fork, later] });
+    w.setMainComparison((sha) => (sha === fork ? 'diverged' : 'ahead'));
+    const token = await w.idp.sign();
+    const refusedFork = await w.call('deploy', { token, body: { commit: fork } });
+    expect(refusedFork.status).toBe(409);
+    expect(await json(refusedFork)).toMatchObject({ error: 'NOT_ON_MAIN' });
+    expect(w.mainAsked).toContain(fork);
+    expect(w.deploy.starts).toHaveLength(1);
+    expect((await w.call('deploy', { token, body: { commit: later } })).status).toBe(202);
+  });
+
+  it('deploy: answers 503 when GitHub cannot say whether the internal main follows it', async () => {
+    const w = await installed();
+    w.setMainComparison(() => 500);
+    const response = await w.call('deploy', { token: await w.idp.sign(), body: { commit: later } });
+    expect(response.status).toBe(503);
+    expect(await json(response)).toMatchObject({ error: 'MAIN_UNVERIFIED' });
+    expect(w.deploy.starts).toHaveLength(1);
+    expect(w.repo()?.mainRewritten).toBeUndefined();
+  });
+
+  it('deploy: two calls at once start one job', async () => {
+    const w = await installed();
+    const token = await w.idp.sign();
+    const answers = await Promise.all([
+      w.call('deploy', { token, body: { commit: later } }),
+      w.call('deploy', { token, body: { commit: later } }),
+    ]);
+    expect(answers.map((r) => r.status).sort()).toEqual([202, 409]);
+    expect(w.deploy.starts).toHaveLength(2);
+  });
+
+  it('push token: refused while the internal repo is not ready', async () => {
+    const idp = await issuerFixture();
+    const w = await world({ fetch: (url) => idp.fetch(url) });
+    await w.request('/agent-trust', {
+      trust: JSON.stringify({ issuer: idp.issuer, allowedSources: [{ projectId: 'P1' }] }),
+    });
+    const response = await w.coordinator.fetch(
+      new Request(target + '/api/agent/push-token', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + (await idp.sign()) },
+      })
+    );
+    expect(response.status).toBe(409);
+    expect(await json(response)).toMatchObject({ error: 'INTERNAL_REPO_NOT_READY' });
+    expect(w.artifacts.state.tokens.filter((t) => t.scope === 'write')).toHaveLength(0);
+  });
+
+  it('accepts an audience list that names this service, and refuses one that does not', async () => {
+    const w = await installed();
+    const ok = await w.call('push-token', {
+      token: await w.idp.sign({ aud: ['https://other.example', target] }),
+      body: {},
+    });
+    expect(ok.status).toBe(200);
+    const refused = await w.call('push-token', {
+      token: await w.idp.sign({ aud: ['https://other.example'] }),
+      body: {},
+    });
+    expect(await json(refused)).toEqual({ error: 'UNAUTHORIZED', reason: 'audience' });
+  });
+
+  it('restricts to one agent profile when the trust names it', async () => {
+    const w = await installed();
+    await w.request('/agent-trust', {
+      trust: JSON.stringify({
+        issuer: w.idp.issuer,
+        allowedSources: [{ projectId: 'P1', agentProfileId: 'A' }],
+      }),
+    });
+    const call = async (claims: Record<string, unknown>) =>
+      (await w.call('push-token', { token: await w.idp.sign(claims), body: {} })).status;
+    expect(await call({ agent_profile_id: 'B' })).toBe(403);
+    expect(await call({})).toBe(403);
+    expect(await call({ agent_profile_id: 'A' })).toBe(200);
+  });
+
+  it('answers 503 while the issuer’s keys are unavailable, without refetching on every call, then recovers', async () => {
+    const w = await installed();
+    w.idp.setDown(true);
+    const first = await w.call('push-token', { token: await w.idp.sign(), body: {} });
+    expect(first.status).toBe(503);
+    expect(await json(first)).toMatchObject({ error: 'ISSUER_KEYS_UNAVAILABLE' });
+    expect((await w.call('push-token', { token: await w.idp.sign(), body: {} })).status).toBe(503);
+    expect(w.idp.keyFetches()).toBe(1);
+    expect(w.audit()).toHaveLength(0);
+    expect(w.coordinatorMemory.values.has('agentUnverified')).toBe(false);
+    w.idp.setDown(false);
+    shift(31000);
+    expect((await w.call('push-token', { token: await w.idp.sign(), body: {} })).status).toBe(200);
+    expect(w.idp.keyFetches()).toBe(2);
+  });
+
+  it('accepts a rotated key once the cooldown has passed', async () => {
+    const w = await installed();
+    expect((await w.call('push-token', { token: await w.idp.sign(), body: {} })).status).toBe(200);
+    const privateKey = await w.idp.rotate('k2');
+    const rotated = () => w.idp.sign({}, { privateKey, header: { kid: 'k2' } });
+    const early = await w.call('push-token', { token: await rotated(), body: {} });
+    expect(await json(early)).toEqual({ error: 'UNAUTHORIZED', reason: 'unknown_key' });
+    shift(31000);
+    expect((await w.call('push-token', { token: await rotated(), body: {} })).status).toBe(200);
+    expect(w.idp.keyFetches()).toBe(2);
+  });
+
+  it('allows a principal again when its hour has passed', async () => {
+    const w = await installed();
+    await w.request('/agent-trust', {
+      trust: JSON.stringify({
+        issuer: w.idp.issuer,
+        allowedSources: [{ projectId: 'P1' }],
+        maxCallsPerHour: 1,
+      }),
+    });
+    const token = await w.idp.sign();
+    expect((await w.call('push-token', { token, body: {} })).status).toBe(200);
+    const limited = await w.call('push-token', { token, body: {} });
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get('Retry-After'))).toBeLessThanOrEqual(3600);
+    shift(3601000);
+    expect((await w.call('push-token', { token: await w.idp.sign(), body: {} })).status).toBe(200);
+  });
+
+  it('keeps the audit log within its configured size, newest first', async () => {
+    const w = await installed();
+    w.env.AGENT_AUDIT_MAX_ENTRIES = '3';
+    for (let i = 0; i < 5; i++)
+      await w.call('push-token', { token: await w.idp.sign({ task_id: 'T' + i }), body: {} });
+    expect(w.audit().map((entry) => entry.taskId)).toEqual(['T4', 'T3', 'T2']);
+  });
+
+  it('keeps every installation secret out of answers, logs, storage and the page, with liveness checks', async () => {
+    const logged: unknown[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((...args) => void logged.push(args));
+    vi.spyOn(console, 'error').mockImplementation((...args) => void logged.push(args));
+    vi.spyOn(console, 'log').mockImplementation((...args) => void logged.push(args));
+    const w = await installed();
+    const token = await w.idp.sign();
+    const push = await json(await w.call('push-token', { token, body: {} }));
+    const { jobId } = await json(await w.call('deploy', { token, body: { commit: later } }));
+    const status = await (await w.call(`jobs/${String(jobId)}`, { token })).text();
+    const tampered = await w.call('push-token', { token: token.slice(0, -4) + 'AAAA', body: {} });
+    expect(tampered.status).toBe(401);
+    await w.call('push-token', { token: await w.idp.sign({ project_id: 'P2' }), body: {} });
+    const page = await w.page();
+    const everything =
+      JSON.stringify([...w.coordinatorMemory.values]) + JSON.stringify(logged) + status + page;
+    expect(everything).toContain(String(jobId));
+    expect(logged.length).toBeGreaterThan(0);
+    expect(page).toContain('Recent agent calls');
+    for (const secret of [
+      token,
+      String(push.token),
+      'private-deployment-token',
+      'private-runtime-token',
+      'private-r2-secret',
+      'private-passphrase',
+      'builder-control',
+    ])
+      expect(everything).not.toContain(secret);
   });
 });

@@ -14,11 +14,12 @@ const AUDIT_KEY = 'agentAudit';
 const UNVERIFIED_KEY = 'agentUnverified';
 const LIMITS_KEY = 'agentRateLimits';
 export const DEFAULT_AGENT_AUDIT_MAX_ENTRIES = 200;
-const AUDIT_ENTRIES_CEILING = 1000;
+// One stored value holds the log; this keeps it well under the 128 KiB Durable Object value limit.
+const AUDIT_ENTRIES_CEILING = 250;
 export const DEFAULT_AGENT_AUDIT_RETENTION_DAYS = 30;
 const RATE_WINDOW_MS = 3600000;
 /** Most rate-limit counters kept; the oldest windows are dropped first. */
-const MAX_COUNTERS = 2000;
+const MAX_COUNTERS = 500;
 
 export type AgentAction = 'push-token' | 'deploy' | 'job-status' | 'sync';
 

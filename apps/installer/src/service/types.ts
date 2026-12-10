@@ -56,7 +56,7 @@ export interface ServiceEnv {
   INTERNAL_REPO_IMPORT_TIMEOUT_MINUTES?: string;
   /** Lifetime of an agent's internal repo push token, in seconds (default 1800, 60-7200). */
   AGENT_PUSH_TOKEN_SECONDS?: string;
-  /** Agent calls the audit log keeps (default 200, at most 1000). */
+  /** Agent calls the audit log keeps (default 200, at most 250). */
   AGENT_AUDIT_MAX_ENTRIES?: string;
   /** Days an agent call stays in the audit log (default 30). */
   AGENT_AUDIT_RETENTION_DAYS?: string;

@@ -62,6 +62,10 @@ interface CachedKeys {
   settings: string;
   keys: Map<string, CryptoKey>;
   fetchedAt: number;
+  /** When the last fetch was attempted, successful or not: bounds refetches. */
+  attemptedAt: number;
+  /** Set when the last attempt failed. */
+  failed?: boolean;
 }
 const keysByIssuer = new Map<string, CachedKeys>();
 
@@ -165,18 +169,38 @@ async function fetchKeys(trust: AgentTrust): Promise<Map<string, CryptoKey>> {
   return keys;
 }
 
-/** The key for `kid`, from the cache when fresh, refetching an unknown one after the cooldown. */
+/**
+ * The key for `kid`. Served from the cache while it is fresh (`jwksCacheSeconds`). A fetch is
+ * attempted at most once per JWKS_COOLDOWN_MS per issuer, successful or not: unknown key IDs
+ * and an unreachable issuer cannot make each request wait on the issuer's key document, which
+ * would hold up the coordinator's request queue.
+ */
 async function issuerKey(trust: AgentTrust, kid: string, now: number): Promise<CryptoKey> {
   const settings = `${trust.jwksCacheSeconds}:${trust.jwksTimeoutSeconds}`;
   let cached = keysByIssuer.get(trust.issuer);
   if (cached && cached.settings !== settings) cached = undefined;
-  const fresh = cached && now - cached.fetchedAt < trust.jwksCacheSeconds * 1000;
-  const known = cached?.keys.get(kid);
-  if (fresh && known) return known;
-  if (cached && fresh && now - cached.fetchedAt < JWKS_COOLDOWN_MS)
+  const fresh = !!cached && now - cached.fetchedAt < trust.jwksCacheSeconds * 1000;
+  const known = fresh ? cached?.keys.get(kid) : undefined;
+  if (known) return known;
+  if (cached && now - cached.attemptedAt < JWKS_COOLDOWN_MS) {
+    if (cached.failed) throw new IssuerKeysUnavailable();
     throw new TokenRejected('unknown_key');
-  const keys = await fetchKeys(trust);
-  keysByIssuer.set(trust.issuer, { settings, keys, fetchedAt: now });
+  }
+  let keys: Map<string, CryptoKey>;
+  try {
+    keys = await fetchKeys(trust);
+  } catch (error) {
+    // Keys stay as they were (expired keys are never served); only the attempt is recorded.
+    keysByIssuer.set(trust.issuer, {
+      settings,
+      keys: cached?.keys ?? new Map(),
+      fetchedAt: cached?.fetchedAt ?? 0,
+      attemptedAt: now,
+      failed: true,
+    });
+    throw error;
+  }
+  keysByIssuer.set(trust.issuer, { settings, keys, fetchedAt: now, attemptedAt: now });
   const key = keys.get(kid);
   if (!key) throw new TokenRejected('unknown_key');
   return key;

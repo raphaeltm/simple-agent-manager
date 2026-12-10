@@ -3,7 +3,7 @@
 // origin, size, form and session checks before reaching the job module.
 import { AGENT_API_PREFIX, agentApi } from './agent-api';
 import { agentAccessSection } from './agent-page';
-import { saveAgentTrust } from './agent-trust';
+import { saveAgentTrust, TRUST_MAX_LENGTH } from './agent-trust';
 import {
   accessRecovery,
   bootstrapNext,
@@ -46,7 +46,7 @@ const ROUTES = [
 const JOB_ROUTES = ['/deploy', '/resume', '/cancel', '/setup', '/update-preview', '/update'];
 const FORM_LIMIT = 4096;
 // The trust setting is up to 8192 characters of JSON, which URL encoding can triple.
-const TRUST_FORM_LIMIT = 32768;
+const TRUST_FORM_LIMIT = TRUST_MAX_LENGTH * 4;
 
 export class MaintenanceCoordinator {
   state: ServiceState;

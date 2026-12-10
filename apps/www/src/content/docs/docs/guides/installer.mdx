@@ -175,7 +175,9 @@ release.
 SAM agents can push to the internal repo, deploy a commit, follow the build and sync the repo,
 using the [workload identity token](/docs/guides/workload-identity/) their own SAM installation
 issues (`apps/installer/src/service/agent-api.ts`). Nothing is allowed until you trust them, and
-only you can do that, on the service page: no agent and no API can change the setting.
+only you can do that, on the service page: no agent and no API can change the setting. Trusting a
+project lets its agents deploy to this installation with its Cloudflare credentials, so trust only
+projects whose agents you would let deploy.
 
 **Turn it on.** On the service page, open **Agent access → Trust setting** and save JSON naming the
 SAM installation that issues the tokens and the projects whose agents you trust. Find the issuer,
@@ -200,8 +202,8 @@ project ID and user ID in a chat's **Details → Workload identity (OIDC)** on t
 
 An unknown field, a missing field or an invalid value is refused and the previous setting stays.
 Save an empty box to turn agent access off; while it is off, the agent API does not exist. The
-section also lists the last 20 agent calls, and how many calls were refused before their token
-was checked.
+section also lists the last 20 agent calls, and counts calls refused before trust was
+established: an invalid token, or a valid one from a project or user you did not list.
 
 **The audience** is the service's own address, for example
 `https://sam-maintenance-0123456789abcdef.example.workers.dev`, shown in the section. A token
@@ -213,12 +215,12 @@ does. A token can be used for several calls until it expires (at most 10 minutes
 
 **What agents can do.** Every call sends `Authorization: Bearer <token>` and gets JSON back.
 
-| Call                         | What it does                                                                                                                                                                                                                                                                                             |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /api/agent/push-token` | Returns `{ remote, token, expiresAt, branchPrefix }`: a token that can write to the internal repo, for 30 minutes by default (`AGENT_PUSH_TOKEN_SECONDS`, 60–7200).                                                                                                                                      |
-| `POST /api/agent/deploy`     | Body `{ "commit": "<40-character SHA>" }`. Builds and deploys a commit the internal repo holds, through the same path as your updates: it must be newer than the deployed commit on GitHub `main`'s line and support the installer. Answers `202` with `jobId`, or `409` with the running job's `jobId`. |
-| `GET /api/agent/jobs/{id}`   | Status, current phase, start and end times, the failure reason, and the last log lines of a stopped job (the same lines as the page's **Technical details**). Only the most recent job is kept.                                                                                                          |
-| `POST /api/agent/sync`       | Starts a sync of the internal repo from GitHub `main`.                                                                                                                                                                                                                                                   |
+| Call                         | What it does                                                                                                                                                                                                                                                                                                                                                              |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/agent/push-token` | Returns `{ remote, token, expiresAt, branchPrefix }`: a token that can write to the internal repo, for 30 minutes by default (`AGENT_PUSH_TOKEN_SECONDS`, 60–7200).                                                                                                                                                                                                       |
+| `POST /api/agent/deploy`     | Body `{ "commit": "<40-character SHA>" }`. Builds and deploys a commit the internal repo holds, through the same path as your updates. The commit must be on GitHub `main` (a commit from a fork or an unmerged pull request is refused), newer than the deployed commit, and support the installer. Answers `202` with `jobId`, or `409` with the running job's `jobId`. |
+| `GET /api/agent/jobs/{id}`   | Status, current phase, start and end times, the failure reason, and the last log lines of a stopped job (the same lines as the page's **Technical details**). Only the most recent job is kept.                                                                                                                                                                           |
+| `POST /api/agent/sync`       | Starts a sync of the internal repo from GitHub `main`.                                                                                                                                                                                                                                                                                                                    |
 
 Agents never start a first install or a takeover: a deploy needs a finished first deployment.
 The service adds no other checks to a deploy. Agents run tests and other checks themselves.
@@ -232,7 +234,7 @@ it back onto GitHub's `main`.
 
 **Audit log.** Each call from a verified agent is recorded in the service: issuer, project, user
 and task, the call, the commit or job, the result and the time. The log keeps the last 200 calls
-(`AGENT_AUDIT_MAX_ENTRIES`, at most 1000) from the last 30 days (`AGENT_AUDIT_RETENTION_DAYS`).
+(`AGENT_AUDIT_MAX_ENTRIES`, at most 250) from the last 30 days (`AGENT_AUDIT_RETENTION_DAYS`).
 Tokens are never recorded or logged.
 
 An agent run from a SAM chat, with `exec_with_secrets` and `oidc: { audience: "<service address>" }`
@@ -253,7 +255,8 @@ curl -sS "${auth[@]}" "$SERVICE/api/agent/jobs/$job"
 ```
 
 Workload identity tokens live a few minutes, so follow a long build with a fresh token on each
-status call. A deploy still needs the commit on GitHub `main`'s line until staging mode exists.
+status call. Until staging mode exists, agents can deploy only commits already on GitHub `main`;
+the push token is for staging work that later pieces build on.
 
 ## Move an existing SAM to the installer
 
