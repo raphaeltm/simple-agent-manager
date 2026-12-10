@@ -216,6 +216,7 @@ jobs:
               - 'apps/api/Dockerfile.vm-agent-container'
               - 'scripts/ci/verify-codex-runtime-image.sh'
               - 'scripts/deploy/prepare-codex-runtime-artifact.sh'
+              - 'scripts/ci/verify-vm-agent-reproducible-build.sh'
             cli:
               - 'packages/cli/**'
               - 'packages/vm-agent/internal/config/**'
@@ -1238,7 +1239,7 @@ jobs:
     name: VM Agent Test
     needs: [changes]
     if: needs.changes.outputs.vm-agent == 'true' && !github.event.pull_request.draft
-    timeout-minutes: 15
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1259,6 +1260,11 @@ jobs:
       - name: Run VM Agent tests
         working-directory: packages/vm-agent
         run: go test -race ./...
+
+      # Static, host-independent release bytes: the deploy refuses to overwrite an immutable
+      # release key with different bytes, so Actions and the installer must agree.
+      - name: Verify reproducible static VM Agent build
+        run: bash scripts/ci/verify-vm-agent-reproducible-build.sh
 
   selfhost-email:
     name: Self-host Email

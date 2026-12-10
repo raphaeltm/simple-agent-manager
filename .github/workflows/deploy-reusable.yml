@@ -119,11 +119,13 @@ jobs:
 
   deploy:
     name: Deploy to Cloudflare
-    # Pinned, not ubuntu-latest: the VM-agent amd64 binary is published under an immutable,
-    # content-keyed release path (scripts/deploy/publish-vm-agent-artifacts.sh) and must rebuild
-    # byte-identically. The native amd64 build is cgo-enabled, so its bytes follow the runner's
-    # toolchain; when ubuntu-latest moved to ubuntu-26.04 (2026-11-14) every deploy was refused.
-    # Move this only together with a new VM-agent release key (or a CGO_ENABLED=0 build).
+    # Pinned, not ubuntu-latest. VM-agent binaries are published under an immutable, content-keyed
+    # release path (scripts/deploy/publish-vm-agent-artifacts.sh) and must rebuild byte-identically.
+    # The Makefile now builds them with CGO_ENABLED=0, so they are static and no longer follow the
+    # runner's C toolchain (scripts/ci/verify-vm-agent-reproducible-build.sh proves this in CI).
+    # The pin is kept because other inputs still come from the image (the Go toolchain is pinned
+    # separately; codex runtime and CLI artifacts are not covered by that check): moving it is
+    # now a routine change, not a forced release rotation.
     runs-on: ubuntu-24.04
     needs: validate
     environment: ${{ inputs.environment }}
