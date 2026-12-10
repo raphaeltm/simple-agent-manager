@@ -30,7 +30,7 @@ exports[`message ingest row cost in real workerd > profiles long-session batches
   {
     "enabled": false,
     "label": "steady",
-    "read": 14,
+    "read": 13,
     "statements": [
       {
         "read": 0,
@@ -78,7 +78,7 @@ exports[`message ingest row cost in real workerd > profiles long-session batches
         "written": 0,
       },
       {
-        "read": 8,
+        "read": 7,
         "statement": "UPDATE session_state SET activity_at = ?, work_at = MAX(COALESCE(work_at, 0), ?) WHERE activity IN ('prompting', 'recovering') AND session_id IN (SELECT id FROM acp_sessions WHERE chat_session_id = ? UNION SELECT ?)",
         "written": 2,
       },
@@ -93,7 +93,7 @@ exports[`message ingest row cost in real workerd > profiles long-session batches
   {
     "enabled": false,
     "label": "user",
-    "read": 14,
+    "read": 13,
     "statements": [
       {
         "read": 0,
@@ -146,7 +146,7 @@ exports[`message ingest row cost in real workerd > profiles long-session batches
         "written": 0,
       },
       {
-        "read": 8,
+        "read": 7,
         "statement": "UPDATE session_state SET activity_at = ?, work_at = MAX(COALESCE(work_at, 0), ?) WHERE activity IN ('prompting', 'recovering') AND session_id IN (SELECT id FROM acp_sessions WHERE chat_session_id = ? UNION SELECT ?)",
         "written": 2,
       },
@@ -166,7 +166,7 @@ exports[`message ingest row cost in real workerd > profiles long-session batches
   {
     "enabled": true,
     "label": "steady",
-    "read": 20,
+    "read": 19,
     "statements": [
       {
         "read": 0,
@@ -224,7 +224,7 @@ exports[`message ingest row cost in real workerd > profiles long-session batches
         "written": 0,
       },
       {
-        "read": 8,
+        "read": 7,
         "statement": "UPDATE session_state SET activity_at = ?, work_at = MAX(COALESCE(work_at, 0), ?) WHERE activity IN ('prompting', 'recovering') AND session_id IN (SELECT id FROM acp_sessions WHERE chat_session_id = ? UNION SELECT ?)",
         "written": 2,
       },
@@ -239,7 +239,7 @@ exports[`message ingest row cost in real workerd > profiles long-session batches
   {
     "enabled": true,
     "label": "user",
-    "read": 18,
+    "read": 17,
     "statements": [
       {
         "read": 0,
@@ -302,7 +302,7 @@ exports[`message ingest row cost in real workerd > profiles long-session batches
         "written": 0,
       },
       {
-        "read": 8,
+        "read": 7,
         "statement": "UPDATE session_state SET activity_at = ?, work_at = MAX(COALESCE(work_at, 0), ?) WHERE activity IN ('prompting', 'recovering') AND session_id IN (SELECT id FROM acp_sessions WHERE chat_session_id = ? UNION SELECT ?)",
         "written": 2,
       },

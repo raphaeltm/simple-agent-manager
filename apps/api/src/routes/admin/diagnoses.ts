@@ -17,6 +17,7 @@ import {
   retryDebugDiagnosisRun,
   saveDebugDiagnosisAsIdea,
 } from '../../services/debug-agent';
+import { getDebugAgentTrace, listDebugAgentTraces } from '../../services/debug-agent-traces';
 import {
   cancelDiagnosisRunner,
   listDiagnosisEvents,
@@ -98,6 +99,46 @@ export function registerAdminDiagnosisRoutes(adminObservabilityRoutes: Hono<{ Bi
     const run = await retryDebugDiagnosisRun(c.env, c.req.param('runId'), getUserId(c));
     await startDiagnosisRunner(c.env, run.id);
     return c.json({ run }, 202);
+  });
+
+  // Full redacted debugging-agent run traces (debug-agent-traces.ts). Read-only; the parent admin
+  // router enforces requireSuperadmin(). Consumed by the planned replay harness, not the UI.
+  adminObservabilityRoutes.get('/debug-agent-traces', async (c) => {
+    const since = c.req.query('since');
+    const until = c.req.query('until');
+    for (const [name, value] of [
+      ['since', since],
+      ['until', until],
+    ] as const) {
+      if (value !== undefined && !Number.isFinite(Date.parse(value))) {
+        throw errors.badRequest(`${name} must be an ISO timestamp`);
+      }
+    }
+    const outcome = c.req.query('outcome');
+    if (outcome !== undefined && !['succeeded', 'failed', 'cancelled'].includes(outcome)) {
+      throw errors.badRequest('outcome must be succeeded, failed or cancelled');
+    }
+    const rawLimit = c.req.query('limit');
+    const limit = rawLimit === undefined ? undefined : Number.parseInt(rawLimit, 10);
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
+      throw errors.badRequest('limit must be a positive integer');
+    }
+    return c.json(
+      await listDebugAgentTraces(c.env, {
+        since: since ? new Date(since).toISOString() : undefined,
+        until: until ? new Date(until).toISOString() : undefined,
+        outcome: outcome as 'succeeded' | 'failed' | 'cancelled' | undefined,
+        runId: c.req.query('runId') || undefined,
+        diagnosisId: c.req.query('diagnosisId') || undefined,
+        limit,
+      })
+    );
+  });
+
+  adminObservabilityRoutes.get('/debug-agent-traces/:traceId', async (c) => {
+    const result = await getDebugAgentTrace(c.env, c.req.param('traceId'));
+    if (!result) throw errors.notFound('Debugging agent trace not found');
+    return c.json(result);
   });
 
   adminObservabilityRoutes.post(

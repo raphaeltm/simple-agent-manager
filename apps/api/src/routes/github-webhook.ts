@@ -22,6 +22,7 @@ import {
   persistGitHubTriggerIntake,
   recoverGitHubTriggerDelivery,
 } from '../services/github-trigger-recovery';
+import { githubWebhookRecovery } from '../services/github-webhook-retry';
 import { getGitHubWebhookSecret } from '../services/platform-config';
 
 type GitHubContext = Context<{ Bindings: Env }>;
@@ -36,7 +37,8 @@ export async function handleGitHubWebhook(c: GitHubContext): Promise<Response> {
     throw errors.unauthorized('Missing webhook signature');
   }
 
-  const webhookSecret = await getGitHubWebhookSecret(c.env);
+  const recover = githubWebhookRecovery(c.env);
+  const webhookSecret = await recover('secret', () => getGitHubWebhookSecret(c.env));
   if (!webhookSecret) {
     throw errors.internal('GitHub webhook secret is not configured');
   }
@@ -59,26 +61,30 @@ export async function handleGitHubWebhook(c: GitHubContext): Promise<Response> {
   const now = new Date().toISOString();
 
   if (event === 'installation') {
-    await handleInstallationEvent(db, data, now);
+    await recover('installation', () => handleInstallationEvent(db, data, now));
   }
 
   if (event === 'repository') {
-    await handleRepositoryEvent(db, data, now);
+    await recover('repository', () => handleRepositoryEvent(db, data, now));
   }
 
   // Complete independent event and PR persistence before acknowledging acceptance.
   // Delivery-ID deduplication and PR timestamp fences make partial-failure redelivery safe.
-  await admitGitHubWebhookProjectEvents(c.env, {
-    deliveryId,
-    eventType: event,
-    payload: data,
-  });
-  await ingestPullRequestWebhook(c.env, event, data);
-  const triggerIntake = await persistGitHubTriggerIntake(c.env, {
-    deliveryId,
-    eventType: event,
-    payload: data,
-  });
+  await recover('project_events', () =>
+    admitGitHubWebhookProjectEvents(c.env, {
+      deliveryId,
+      eventType: event,
+      payload: data,
+    })
+  );
+  await recover('pull_request', () => ingestPullRequestWebhook(c.env, event, data));
+  const triggerIntake = await recover('trigger_intake', () =>
+    persistGitHubTriggerIntake(c.env, {
+      deliveryId,
+      eventType: event,
+      payload: data,
+    })
+  );
   if (triggerIntake) c.executionCtx.waitUntil(recoverGitHubTriggerDelivery(c.env, deliveryId));
 
   return c.json({ received: true });
@@ -140,16 +146,21 @@ async function handleInstallationEvent(
       }
     }
 
-    await db.insert(schema.githubInstallations).values({
-      id: ulid(),
-      userId: foundUser.id,
-      installationId: getStoredInstallationId(foundUser.id, String(installation.id)),
-      externalInstallationId: String(installation.id),
-      accountType: canonicalAccount.accountType,
-      accountName: canonicalAccount.accountName,
-      createdAt: now,
-      updatedAt: now,
-    });
+    await db
+      .insert(schema.githubInstallations)
+      .values({
+        id: ulid(),
+        userId: foundUser.id,
+        installationId: getStoredInstallationId(foundUser.id, String(installation.id)),
+        externalInstallationId: String(installation.id),
+        accountType: canonicalAccount.accountType,
+        accountName: canonicalAccount.accountName,
+        createdAt: now,
+        updatedAt: now,
+      })
+      // The database's partial (user_id, external_installation_id) unique index
+      // fences ambiguous commits and duplicate installation deliveries.
+      .onConflictDoNothing();
   } else if (action === 'deleted' && installation?.id != null) {
     const account = optionalJsonRecord(installation.account, 'github.webhook.installation.account');
     await tombstoneCanonicalInstallationAccount(

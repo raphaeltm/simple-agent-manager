@@ -12,6 +12,7 @@ FROM docker.io/library/node:22-bookworm-slim@sha256:d649c27dae7ba0137b3cef5dd75b
 
 COPY container-entrypoints/patch-acp-amp.py /tmp/patch-acp-amp.py
 COPY container-artifacts/install-opencode.sh /tmp/install-opencode.sh
+COPY container-artifacts/patch-claude-acp.sh /tmp/patch-claude-acp.sh
 
 LABEL org.opencontainers.image.title="SAM vm-agent instant runtime" \
       org.opencontainers.image.description="Secret-free runtime image; user assets are applied at ACP session start"
@@ -35,6 +36,8 @@ RUN set -eux; \
       @agentclientprotocol/claude-agent-acp@0.102.0 @anthropic-ai/claude-code@2.1.321 \
       @agentclientprotocol/codex-acp@2.1.1 @openai/codex@0.160.0 \
       @google/gemini-cli@0.61.0 @ampcode/cli@0.0.1790261352-g2ab14a; \
+    sh /tmp/patch-claude-acp.sh; \
+    rm /tmp/patch-claude-acp.sh; \
     sh /tmp/install-opencode.sh; \
     rm /tmp/install-opencode.sh; \
     curl -LsSf --proto =https --proto-redir =https -o /tmp/uv-install.sh https://astral.sh/uv/0.13.8/install.sh; \

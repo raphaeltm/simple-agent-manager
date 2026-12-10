@@ -93,6 +93,26 @@ export async function listDiagnosisEvents(env: Env, runId: string, cursor = 0, l
   return { events, nextCursor: hasMore ? (events.at(-1)?.sequence ?? null) : null };
 }
 
+const DEADLINE_EXCEEDED_MESSAGE = 'Diagnosis exceeded its configured hard deadline';
+
+/**
+ * Wait for the reconciler's trace captures together, so a pass waits at most one trace write
+ * timeout however many runs it terminalized. Capture is best-effort: failures are only logged.
+ */
+async function settleTraceCaptures(
+  captures: Array<{ runId: string; capture: Promise<void> }>
+): Promise<void> {
+  const settled = await Promise.allSettled(captures.map((entry) => entry.capture));
+  settled.forEach((outcome, index) => {
+    if (outcome.status === 'rejected') {
+      log.warn('debug_agent_trace.reconciler_capture_failed', {
+        runId: captures[index]?.runId,
+        error: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason),
+      });
+    }
+  });
+}
+
 export async function reconcileDiagnosisRuns(
   env: Env
 ): Promise<{ restarted: number; terminalized: number }> {
@@ -106,25 +126,36 @@ export async function reconcileDiagnosisRuns(
     .all<{ id: string; deadline_at: string | null; created_at: string }>();
   let restarted = 0;
   let terminalized = 0;
+  const traceCaptures: Array<{ runId: string; capture: Promise<void> }> = [];
   for (const row of rows.results) {
-    if (
-      (row.deadline_at
-        ? Date.parse(row.deadline_at)
-        : Date.parse(row.created_at) + config.hardDeadlineMs) <= now.getTime()
-    ) {
-      const finished = await finishDiagnosisRunTransition(env.DATABASE, {
-        runId: row.id,
-        eventId: ulid(),
-        status: 'failed',
-        message: 'Diagnosis exceeded its configured hard deadline',
-        code: 'DEADLINE_EXCEEDED',
-        now: now.toISOString(),
-      });
-      if (finished) terminalized++;
-    } else {
+    const deadlineMs = row.deadline_at
+      ? Date.parse(row.deadline_at)
+      : Date.parse(row.created_at) + config.hardDeadlineMs;
+    if (deadlineMs > now.getTime()) {
       await startDiagnosisRunner(env, row.id);
       restarted++;
+      continue;
     }
+    const finished = await finishDiagnosisRunTransition(env.DATABASE, {
+      runId: row.id,
+      eventId: ulid(),
+      status: 'failed',
+      message: DEADLINE_EXCEEDED_MESSAGE,
+      code: 'DEADLINE_EXCEEDED',
+      now: now.toISOString(),
+    });
+    if (!finished) continue;
+    terminalized++;
+    // This transition happened outside the runner, so ask it to save the run's trace.
+    traceCaptures.push({
+      runId: row.id,
+      capture: stub(env, row.id).captureTerminalTrace(
+        'failed',
+        'DEADLINE_EXCEEDED',
+        DEADLINE_EXCEEDED_MESSAGE
+      ),
+    });
   }
+  await settleTraceCaptures(traceCaptures);
   return { restarted, terminalized };
 }

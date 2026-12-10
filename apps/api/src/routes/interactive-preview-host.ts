@@ -53,7 +53,8 @@ export async function handleInteractivePreviewRequest(
       () =>
         downloadFile(db, env.R2, encryptionKey(env), scope.projectId, scope.fileId, file.sizeBytes),
       timeoutMs,
-      file.sizeBytes
+      file.sizeBytes,
+      { holder: 'interactive preview' }
     );
     try {
       const headers = getInteractivePreviewHeaders(env);

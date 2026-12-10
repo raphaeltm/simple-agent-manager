@@ -5,7 +5,7 @@ import {
   runScopedProjectDataArchiveCanary,
 } from '@simple-agent-manager/project-data/internal/scheduled/project-data-archive-sharding';
 import { env, runInDurableObject } from 'cloudflare:test';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../src/env';
 import * as service from '../../src/services/project-data';
@@ -22,7 +22,10 @@ import {
   sumWrites,
   type WriteSample,
 } from './helpers/archive-write-profile';
+import { pauseAlarms } from './helpers/durable-alarm-control';
 import { seedInstallation, seedProject, seedUser } from './helpers/seed-d1';
+
+afterEach(() => vi.restoreAllMocks());
 
 async function runProfile(reset: boolean, merged = false) {
   if (merged)
@@ -36,6 +39,12 @@ async function runProfile(reset: boolean, merged = false) {
   await seedInstallation('write-profile-install', 'write-profile-owner');
   await seedProject(projectId, 'write-profile-owner', 'write-profile-install');
   const source = projectDataStub(projectId);
+  // The coordinator owns this profile; background cleanup must not mutate
+  // its source metadata while the real archive guard verifies publication.
+  await runInDurableObject(source, async (_instance, state) => {
+    pauseAlarms(state.storage);
+    await state.storage.deleteAlarm();
+  });
   await source.ensureProjectId(projectId);
   const sessionId = await source.createSession(
     merged ? 'archive-merge-workspace' : null,
@@ -148,6 +157,10 @@ async function runProfile(reset: boolean, merged = false) {
       const configured = env as unknown as Env;
       const owner = archiveShardProjectDataOwner(configured, projectId, sessionId, 1);
       const target = projectDataStub(owner.ownerName);
+      await runInDurableObject(target, async (_instance, state) => {
+        pauseAlarms(state.storage);
+        await state.storage.deleteAlarm();
+      });
       await target.ensureProjectId(projectId);
       const collectTarget = await profileObject(target, 'target', samples);
       const measured = { ...configured, DATABASE: profileD1(env.DATABASE, samples) };

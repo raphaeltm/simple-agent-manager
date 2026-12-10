@@ -218,6 +218,28 @@ client lasts) are set only by GitHub Environment variables, and the GitHub App i
 their existing pages; see [SAM Connector](/docs/reference/configuration/#sam-connector) and
 [Platform integrations after deploy](/docs/guides/self-hosting/#platform-integrations-after-deploy).
 
+## GitHub webhook recovery
+
+Under **Operations**, these settings let a verified GitHub webhook recover from a brief database
+failure before SAM acknowledges it. Project events, pull-request state and trigger intake must
+finish saving before the response is successful. Invalid signatures, invalid payloads and
+non-transient database errors keep their existing responses.
+
+| Setting                                   | Default | Range   | Purpose                                                                                                    |
+| ----------------------------------------- | ------- | ------- | ---------------------------------------------------------------------------------------------------------- |
+| `operations.githubWebhookD1Attempts`      | 3       | 1–5     | One initial attempt plus a shared allowance for retries across all intake steps. Set 1 to disable retries. |
+| `operations.githubWebhookD1RetryWindowMs` | 2,000   | 1–5,000 | Time after the first transient failure in which another retry may start.                                   |
+
+Healthy deliveries add no configuration reads. There is no sleep between attempts. By default,
+a delivery can repeat failing steps at most twice; at the maximum setting, four times. Retry
+starts stop at the time window, but a database operation already running is allowed to finish.
+Recovery also resolves its settings once on the first failure, using the existing 5-second
+configuration-read timeout. Added latency is bounded by the larger of that lookup time and
+the retry-start window plus the last retry's execution time: `max(5s, 2s + T)` by default,
+`max(5s, 5s + T)` at maximum settings, where `T` is the last repeated step's duration.
+This is not a hard response timeout. An outage that outlasts the budget still fails visibly; GitHub does not
+redeliver failed webhooks automatically.
+
 ## Collaboration
 
 These limit [shared chats and comments](/docs/guides/collaboration/#work-together-in-a-chat), and how much of a chat [a comment opens in](/docs/guides/collaboration/#read-a-comment-in-its-conversation).
@@ -1096,6 +1118,8 @@ again once one has expired.
 | `operations.snapshotTraceRetentionDays`         | 30        | 1–365           | Days step traces are kept                                                  |
 | `operations.actionApprovalTtlMs`                | 3,600,000 | 1 minute–7 days | How long a request waits for a decision, and an approval then stays usable |
 | `operations.actionApprovalRetentionDays`        | 90        | 1–365           | Days decided, expired and executed approval records are kept               |
+| `operations.debugAgentTraceRetentionDays`       | 180       | 1–365           | Days full debugging-agent run traces are kept                              |
+| `operations.debugAgentTraceWriteTimeoutMs`      | 5,000     | 500–30,000      | Longest saving a debugging-agent trace may add to a diagnosis              |
 
 ## If the database can't be read
 
@@ -1329,8 +1353,9 @@ Search for **library.multipart** in **Admin → Settings** to lower the browser 
 ceiling or adjust multipart overhead, part/header limits and ingress time. The default
 file ceiling is 50 MiB and cannot be raised above that memory-safe ceiling. Existing
 `LIBRARY_UPLOAD_MAX_BYTES` overrides may lower it further. Library writes, downloads/previews and agent transfers share a 50 MiB memory budget
-per Worker isolate. Small uploads and previews run together; a transfer that does not fit
-receives `429` (or an MCP retry error); retry after the active transfer finishes. HTTP reads hold their reservation through response
+per Worker isolate. Small uploads, previews and agent transfers reserve their own size and run together; a transfer that does not fit
+receives `429` (or an MCP retry error) naming what holds the budget; retry after the active transfer finishes. A reservation whose request never
+finished expires after its hold budget (10 minutes at default timeouts), so it cannot block the isolate indefinitely. HTTP reads hold their reservation through response
 consumption/cancellation and use the existing download timeout for their egress deadline. See [Browser Library upload limits](/docs/reference/configuration/#browser-library-upload-limits)
 for defaults and throughput.
 

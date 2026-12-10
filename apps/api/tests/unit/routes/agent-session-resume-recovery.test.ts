@@ -88,7 +88,7 @@ vi.mock('drizzle-orm/d1', () => ({
     update: () => ({
       set: (values: unknown) => {
         mocks.updateSet(values);
-        return { where: () => Promise.resolve() };
+        return { where: () => ({ returning: () => Promise.resolve([{ id: mocks.session.id }]) }) };
       },
     }),
   }),
@@ -124,7 +124,7 @@ describe('agent session Instant recovery route', () => {
     mocks.session.stoppedAt = null;
     // The pre-recovery read; the route re-fetches the row after a successful recovery.
     mocks.getOwnedNodeAgentSession.mockImplementation(async () => ({
-      workspace: { id: 'workspace-1', userId: 'user-1', nodeId: 'node-1' },
+      workspace: { id: 'workspace-1', userId: 'user-1', nodeId: 'node-1', status: 'running' },
       session: { ...mocks.session },
     }));
     mocks.getOwnedNode.mockResolvedValue({
@@ -258,7 +258,8 @@ describe('agent session Instant recovery route', () => {
       'workspace-1',
       'agent-session-1',
       expect.anything(),
-      'user-1'
+      'user-1',
+      { restoreAgent: true }
     );
     // VM path DOES rewrite the row to running (legacy lifecycle).
     expect(mocks.updateSet).toHaveBeenCalledWith(

@@ -134,6 +134,32 @@ for (const spec of specs) {
     if (!containsPin(goSource, companion) || !containsPin(dockerfile, companion))
       throw new Error(`Runtime outputs are missing ${companion}`);
   }
+  if (spec.agentType === 'claude-code') {
+    // Both runtimes patch the stock adapter to steer at priority "next" with one script.
+    const patch = readFileSync(
+      join(root, 'packages/vm-agent/internal/acp/claude_acp_patch.sh'),
+      'utf8'
+    );
+    const goPatch = readFileSync(
+      join(root, 'packages/vm-agent/internal/acp/claude_acp_patch.go'),
+      'utf8'
+    );
+    const makefile = readFileSync(join(root, 'packages/vm-agent/Makefile'), 'utf8');
+    if (
+      !patch.includes(`"version": "${spec.version}",`) ||
+      !goPatch.includes(`const claudeACPSteerSafeVersion = "${spec.version}-sam-`) ||
+      !goPatch.includes('//go:embed claude_acp_patch.sh') ||
+      !goSource.includes('claudeACPPatchScript') ||
+      !/claude-agent-acp@[^;]*;\s*\\\n\s*sh \/tmp\/patch-claude-acp\.sh;/.test(dockerfile) ||
+      !dockerfile.includes(
+        'COPY container-artifacts/patch-claude-acp.sh /tmp/patch-claude-acp.sh'
+      ) ||
+      !makefile.includes(
+        'cp internal/acp/claude_acp_patch.sh $(CONTAINER_ARTIFACT_DIR)/patch-claude-acp.sh'
+      )
+    )
+      throw new Error('Claude ACP steering patch is not synchronized across VM and Instant');
+  }
 }
 const catalogIds = [...catalog.matchAll(/\bid: '([^']+)'/g)].map((m) => m[1]);
 if (catalogIds.some((id) => !ids.has(id)))
