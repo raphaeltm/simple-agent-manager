@@ -22,6 +22,8 @@ import {
 // github.com/octocat/Hello-World: a long-lived public fixture repository with one branch.
 const FIXTURE = { url: 'https://github.com/octocat/Hello-World.git', branch: 'master' };
 const FIXTURE_COMMIT = '7fd1a60b01f91b314f59955a4e4d4e80d8edf11d';
+// An absolute git, not a PATH lookup (Sonar S4036); the runner's git lives here.
+const GIT = process.env.ARTIFACTS_SMOKE_GIT || '/usr/bin/git';
 const IMPORT_WAIT_MS = Number(process.env.ARTIFACTS_SMOKE_IMPORT_WAIT_MS || 120000);
 
 export async function artifactsSmoke(token: string, accountId: string, service: string) {
@@ -63,13 +65,11 @@ export async function artifactsSmoke(token: string, accountId: string, service: 
     try {
       const remote = internalRemote(access);
       // The token reaches git only as an environment header; output is discarded.
-      const listed = execFileSync('git', ['ls-remote', remote, 'refs/heads/' + FIXTURE.branch], {
+      const listed = execFileSync(GIT, ['ls-remote', remote, 'refs/heads/' + FIXTURE.branch], {
         cwd: work,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
-        // Fixed system directories only: no inherited, writable PATH entry can stand in for git.
         env: {
-          PATH: '/usr/local/bin:/usr/bin:/bin',
           HOME: work,
           GIT_TERMINAL_PROMPT: '0',
           GIT_CONFIG_COUNT: '1',
