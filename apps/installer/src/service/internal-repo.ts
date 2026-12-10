@@ -145,13 +145,17 @@ function refusal(reply: Reply): RepoState {
 }
 
 /** Reads whether the repo exists and has finished importing. Never throws. */
-export async function probeInternalRepo(access: RepoAccess): Promise<RepoState> {
+export async function probeInternalRepo(
+  access: RepoAccess,
+  // The branch whose presence marks a finished import (the smoke's fixture uses another).
+  branch = UPSTREAM_BRANCH
+): Promise<RepoState> {
   try {
     const repo = await request(access, `/repos/${access.name}`);
     if (repo.status === 404 && hasCode(repo, REPO_NOT_FOUND)) return { state: 'missing' };
     if (repo.status !== 200) return refusal(repo);
     // The repo record exists as soon as an import starts; its branch answers when it is done.
-    const log = await request(access, `/repos/${access.name}/log?ref=${UPSTREAM_BRANCH}&limit=1`);
+    const log = await request(access, `/repos/${access.name}/log?ref=${branch}&limit=1`);
     if (log.status === 200) return { state: 'ready' };
     if (log.status === 409 || log.status === 404) return { state: 'importing' };
     return refusal(log);
@@ -216,11 +220,12 @@ export async function commitInInternalRepo(
   try {
     const reply = await request(access, `/repos/${access.name}/commit/${commit}`);
     if (reply.status === 200) return 'present';
-    if (reply.status === 404 && hasCode(reply, REPO_NOT_FOUND)) return 'no-repo';
-    // Only a repo that has finished importing can say a commit is missing.
-    if (reply.status === 404 || reply.status === 422)
-      return (await probeInternalRepo(access)).state === 'ready' ? 'missing' : 'unusable';
-    return 'unusable';
+    if (reply.status !== 404 && reply.status !== 422) return 'unusable';
+    // Code 10200 is Cloudflare's generic not-found, for a commit as much as a repo: only
+    // the repo probe tells them apart, and only a finished import can lack a commit.
+    const repo = await probeInternalRepo(access);
+    if (repo.state === 'missing') return 'no-repo';
+    return repo.state === 'ready' ? 'missing' : 'unusable';
   } catch {
     return 'unusable';
   }

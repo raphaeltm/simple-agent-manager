@@ -44,10 +44,10 @@ export async function artifactsSmoke(token: string, accountId: string, service: 
     if ((await importInternalRepo(access, FIXTURE)).state !== 'importing')
       throw new Error('A repeated import was not treated as in progress');
     const deadline = Date.now() + IMPORT_WAIT_MS;
-    let state = await probeInternalRepo(access);
+    let state = await probeInternalRepo(access, FIXTURE.branch);
     while (state.state === 'importing' && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 5000));
-      state = await probeInternalRepo(access);
+      state = await probeInternalRepo(access, FIXTURE.branch);
     }
     if (state.state !== 'ready')
       throw new Error(`Artifacts import did not finish (${state.state})`);

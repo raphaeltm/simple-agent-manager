@@ -81,7 +81,8 @@ export function fakeArtifacts(account: string) {
     if (repo.importing) return error(409, 10409);
     if (parts[2] === 'log') return ok([{ hash: [...repo.commits].at(-1) }]);
     if (parts[2] === 'commit')
-      return repo.commits.has(parts[3] ?? '') ? ok({ hash: parts[3] }) : error(404, 10201);
+      // Cloudflare answers a missing commit with its generic not-found code, as for a repo.
+      return repo.commits.has(parts[3] ?? '') ? ok({ hash: parts[3] }) : error(404, 10200);
     if (parts[2] === 'file') {
       const ref = parsed.searchParams.get('ref') ?? '';
       const path = parsed.searchParams.get('path') ?? '';
