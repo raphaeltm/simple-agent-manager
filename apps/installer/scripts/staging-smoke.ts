@@ -77,18 +77,20 @@ try {
   const started = Date.now();
   const seen: string[] = [];
   let updatedVersion = '';
-  for (let attempt = 0; attempt < 60 && updatedVersion !== next.version; attempt++) {
+  // Sparse polling over up to ~5 minutes: frequent requests could keep an old instance busy.
+  for (let attempt = 0; attempt < 30 && updatedVersion !== next.version; attempt++) {
     let observed = 'no response';
     try {
       const health = await fetch(`${url}/health`, { signal: AbortSignal.timeout(5000) });
       if (health.ok) updatedVersion = ((await health.json()) as { version?: string }).version ?? '';
-      observed = `${health.status}:${updatedVersion.slice(0, 12) || 'none'}`;
+      const worker = health.headers.get('X-SAM-Service-Worker-Version') ?? '';
+      observed = `${health.status}:do=${updatedVersion.slice(0, 12) || 'none'}:worker=${worker.slice(0, 12) || 'none'}`;
     } catch {
       /* retried below */
     }
     const entry = `${Math.round((Date.now() - started) / 1000)}s ${observed}`;
     if (seen.at(-1)?.split(' ')[1] !== observed) seen.push(entry);
-    if (updatedVersion !== next.version) await new Promise((resolve) => setTimeout(resolve, 3000));
+    if (updatedVersion !== next.version) await new Promise((resolve) => setTimeout(resolve, 10000));
   }
   if (updatedVersion !== next.version) {
     const deployments = await cloudflare<{
