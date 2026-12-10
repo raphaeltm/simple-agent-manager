@@ -819,6 +819,26 @@ describe('review follow-ups', () => {
     expect(w.audit()[0]).toMatchObject({ action: 'job-status', taskId: long('t') });
   });
 
+  it('keeps rate limiting available for many principals with the longest IDs', async () => {
+    const w = await installed();
+    const project = 'p'.repeat(256);
+    await w.request('/agent-trust', {
+      trust: JSON.stringify({ issuer: w.idp.issuer, allowedSources: [{ projectId: project }] }),
+    });
+    const statuses = new Set<number>();
+    for (let i = 0; i < 300; i++) {
+      const token = await w.idp.sign({
+        project_id: project,
+        user_id: String(i).padStart(256, 'u'),
+      });
+      statuses.add((await w.call('jobs/' + 'f'.repeat(32), { token })).status);
+    }
+    // Every principal reached the route (unknown job); none was refused by the limiter.
+    expect([...statuses]).toEqual([404]);
+    const stored = JSON.stringify(w.coordinatorMemory.values.get('agentRateLimits:principal'));
+    expect(new TextEncoder().encode(stored).byteLength).toBeLessThan(128 * 1024);
+  });
+
   it('keeps every installation secret out of answers, logs, storage and the page, with liveness checks', async () => {
     const logged: unknown[] = [];
     vi.spyOn(console, 'warn').mockImplementation((...args) => void logged.push(args));

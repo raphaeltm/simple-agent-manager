@@ -28,6 +28,7 @@ import {
   verifyAgentToken,
 } from './agent-identity';
 import { activeAgentTrust, isAllowedSource } from './agent-trust';
+import { hash } from './html';
 import {
   commitInInternalRepo,
   internalRemote,
@@ -215,7 +216,9 @@ export async function agentApi(
   const wait = await limit(
     service,
     'principal',
-    [claims.iss, claims.projectId, claims.userId].join('\n'),
+    // A fixed-length key: IDs may each be 256 characters, and the whole table is one stored
+    // value under Durable Object storage's 128 KiB limit (agent-audit.ts, MAX_COUNTERS).
+    await hash([claims.iss, claims.projectId, claims.userId].join('\n')),
     trust.maxCallsPerHour
   );
   let outcome: Outcome;
