@@ -122,6 +122,10 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
       join(root, 'packages/vm-agent/internal/acp/codex_runtime_installer.sh'),
       join(context, 'container-artifacts/install-codex-runtime.sh')
     );
+    cpSync(
+      join(root, 'packages/vm-agent/internal/acp/claude_acp_patch.sh'),
+      join(context, 'container-artifacts/patch-claude-acp.sh')
+    );
     for (const name of ['patch-acp-amp.py', 'vm-agent-bootstrap.sh'])
       cpSync(
         join(root, 'apps/api/container-entrypoints', name),

@@ -529,9 +529,11 @@ Agents read the same data with the `sessions_read` MCP tool and `{"method": "res
 A message can carry a delivery intent: `queue` (the default) waits for the target's next turn,
 and `steer` adds it to the turn the target is running, without stopping it (see
 [Sending a message while the agent works](/docs/guides/chat-features/#sending-a-message-while-the-agent-works)).
-Steering needs durable prompt delivery. Claude Code uses the next-turn queue because its current
-ACP adapter can label interrupted queued tools as a human stop. Verified Codex and SAM OpenCode
-builds keep live steering. Genuine user stops and explicitly urgent agent messages still interrupt.
+Steering needs durable prompt delivery. Claude Code steers only through SAM's patched ACP adapter
+(`0.102.0-sam-s1`, `claude_acp_patch.sh`), which delivers at SDK priority `next` so queued tools are
+not cancelled into a false human stop; a stock Claude ACP uses the next-turn queue. Verified Codex
+and SAM OpenCode builds also steer. Genuine user stops and explicitly urgent agent messages still
+interrupt.
 
 - `POST /api/projects/:id/sessions/:sessionId/prompt` accepts `"deliveryIntent": "steer"`. It
   returns `409` when durable delivery is off and `400` with attachments, which travel only with a
@@ -568,7 +570,7 @@ On the VM, `GET /workspaces/:workspaceId/agent-capabilities` advertises `steerin
 receipt `states`, `interruptionSafe`) when the VM agent can steer. Live delivery requires
 `interruptionSafe: true`; hosts without that safety capability use the queue until refreshed.
 The session host checks the current harness again at admission, so switching agents cannot
-bypass Claude Code's queued fallback. The control plane calls
+bypass the queued fallback for a stock Claude ACP. The control plane calls
 `POST /workspaces/:workspaceId/agent-sessions/:sessionId/steer` with
 `{ protocolVersion, deliveryId, messageId, prompt }` and recovers a lost response from
 `GET .../steer-receipts/:deliveryId` instead of steering again. Each receipt is `accepted`,

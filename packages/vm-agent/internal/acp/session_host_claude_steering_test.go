@@ -190,3 +190,91 @@ func anthropicQueuedBash(w http.ResponseWriter, t *testing.T, command string) {
 	events = append(events, map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": "tool_use", "stop_sequence": nil}, "usage": map[string]any{"output_tokens": 1}}, map[string]any{"type": "message_stop"})
 	sseEvents(w, events...)
 }
+
+// SAM's patched Claude ACP (claude_acp_patch.sh) steers at priority "next".
+// Through the real SessionHost, steer while the first of two queued Bash tools
+// runs: both tools must complete, the steer must reach the model inside the
+// same turn, and no human-stop text may appear anywhere. Run with the pinned
+// CLI and an adapter install that claude_acp_patch.sh has patched.
+func TestPatchedClaudeSteerJoinsTurnWithoutFalseStop(t *testing.T) {
+	adapter, cli := os.Getenv("SAM_STEER_CLAUDE_ACP_PATCHED"), os.Getenv("SAM_STEER_CLAUDE_CODE")
+	if adapter == "" || cli == "" {
+		t.Skip("set SAM_STEER_CLAUDE_ACP_PATCHED (patched claude-agent-acp bin) and SAM_STEER_CLAUDE_CODE")
+	}
+	home := t.TempDir()
+	ready, release := filepath.Join(home, "ready"), filepath.Join(home, "release")
+	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0600) })
+	model, modelURL := newClaudeQueuedToolModel(t, ready, release)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	completions := make(chan promptCompletion, 4)
+	host := NewSessionHost(SessionHostConfig{GatewayConfig: GatewayConfig{
+		SessionID: "claude-steer", WorkspaceID: "claude-steer", ErrorReporter: &lifecycleRecorder{}, MessageReporter: &mockMessageReporter{},
+		OnPromptComplete: func(reason string, err error) { completions <- promptCompletion{stopReason: reason, err: err} },
+	}, MessageBufferSize: 200, ViewerSendBuffer: 64})
+	defer host.Stop()
+	stdin, stdout, stop := startACPAdapterProcess(ctx, t, home, []string{"HOME=" + home, "CLAUDE_CODE_EXECUTABLE=" + cli, "ANTHROPIC_BASE_URL=" + modelURL, "ANTHROPIC_API_KEY=probe-only", "DISABLE_TELEMETRY=1", "DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_ERROR_REPORTING=1"}, adapter)
+	defer stop()
+	client := acpsdk.NewClientSideConnection(&sessionHostClient{host: host}, stdin, stdout)
+	host.mu.Lock()
+	host.acpConn = client
+	host.agentType = "claude-code"
+	_, err := host.initializeACP(ctx, "claude-code", 30*time.Second)
+	support := host.steering
+	host.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if support.Version != claudeACPSteerSafeVersion || !host.SteeringSupported() {
+		t.Fatalf("patched adapter not recognised as steerable: %+v", support)
+	}
+	session, err := client.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: home, McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{SessionId: session.SessionId, ModeId: "bypassPermissions"}); err != nil {
+		t.Fatal(err)
+	}
+	host.mu.Lock()
+	host.setSessionIDLocked(session.SessionId)
+	host.setStatusLocked(HostReady)
+	host.mu.Unlock()
+
+	params, _ := json.Marshal(map[string]any{"prompt": []map[string]string{{"type": "text", "text": "Run the two bounded Bash diagnostics."}}})
+	go host.HandlePrompt(context.Background(), json.RawMessage(`"initial"`), params, "control-plane", false)
+	waitForClaudeBash(t, ctx, ready)
+	claimed := false
+	steer := host.Steer(steerProbeText, "msg-steer", func(int64) error { claimed = true; return nil })
+	if steer.Outcome != SteerInjected || !claimed {
+		t.Fatalf("steer during queued tools = %+v claimed=%v, want injected", steer, claimed)
+	}
+	// Keep the first tool executing through the window where a priority "now"
+	// steer aborts the queued second tool.
+	time.Sleep(time.Second)
+	if err := os.WriteFile(release, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := waitForClaudeCompletion(t, ctx, completions, "turn never finished")
+	if c.err != nil {
+		t.Fatalf("steered turn failed: %+v", c)
+	}
+	all := strings.Join(model.calls(), "\n")
+	if strings.Contains(all, "The user doesn't want") || strings.Contains(all, "STOP what you are doing") ||
+		strings.Contains(all, "[Request interrupted by user") || claudeTranscriptInterrupted(home) {
+		t.Fatal("steer manufactured a human-stop signal")
+	}
+	if !strings.Contains(all, "TOOL_DONE") || !strings.Contains(all, "QUEUED_DONE") {
+		t.Fatal("queued tools did not both complete")
+	}
+	if !strings.Contains(all, "STEER-PROBE") {
+		t.Fatal("steer never reached the model during the turn")
+	}
+	if !strings.Contains(all, "The user sent a new message while you were working") {
+		t.Fatal("steer did not arrive as a mid-turn user message")
+	}
+	select {
+	case c := <-completions:
+		t.Fatalf("second completion for one turn: %+v", c)
+	case <-time.After(500 * time.Millisecond):
+	}
+}

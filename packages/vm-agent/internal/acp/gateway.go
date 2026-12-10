@@ -26,7 +26,12 @@ const ampCLIInstallPackage = "@ampcode/cli@0.0.1790261352-g2ab14a"
 const claudeACPInstallPackage = "@agentclientprotocol/claude-agent-acp@0.102.0"
 const claudeCodeMinVersion = "2.1.321"
 const claudeCodeInstallPackage = "@anthropic-ai/claude-code@2.1.321"
-const claudeCodeInstallCommand = "npm install -g " + claudeACPInstallPackage + " " + claudeCodeInstallPackage
+
+// The stock adapter is patched in place right after install (claude_acp_patch.go).
+// A failed patch must not stop Claude Code from starting: the stock adapter
+// reports the stock version, so the steering gate keeps it on the queue.
+var claudeCodeInstallCommand = "npm install -g " + claudeACPInstallPackage + " " + claudeCodeInstallPackage +
+	" && { (\n" + claudeACPPatchScript + "\n) || echo 'Claude ACP steering patch failed; steering stays off' >&2; }"
 
 // Bumping either Codex pin: rerun TestCodexRunsRepositoryHooksWithSAMConfig with the new
 // packages. Repository hooks rely on the adapter trusting the session roots as projects and
@@ -959,6 +964,8 @@ func agentInstallScript(info agentCommandInfo) string {
 
 // The ACP adapter bundles its own Claude SDK. Checking only the companion CLI
 // accepts obsolete SDKs even after `claude update`; validate both install surfaces.
+// The adapter must be SAM's patched build, so a host still holding the stock
+// install (an older node or image) reinstalls and patches it.
 func claudeCodeVersionCheckCommand() string {
 	minParts := strings.Split(claudeCodeMinVersion, ".")
 	if len(minParts) != 3 {
@@ -966,7 +973,7 @@ func claudeCodeVersionCheckCommand() string {
 	}
 	return fmt.Sprintf(
 		`[ "$(claude-agent-acp --version 2>/dev/null)" = "%s" ] && command -v claude >/dev/null 2>&1 && version="$(claude --version 2>/dev/null | sed -n 's/.*\([0-9][0-9]*\)\.\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2 \3/p' | head -n 1)" && set -- $version && [ "$#" -eq 3 ] && { [ "$1" -gt %s ] || { [ "$1" -eq %s ] && { [ "$2" -gt %s ] || { [ "$2" -eq %s ] && [ "$3" -ge %s ]; }; }; }; }`,
-		strings.TrimPrefix(claudeACPInstallPackage, "@agentclientprotocol/claude-agent-acp@"),
+		claudeACPSteerSafeVersion,
 		minParts[0],
 		minParts[0],
 		minParts[1],

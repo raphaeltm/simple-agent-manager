@@ -9,6 +9,11 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
 
 ### For everyone
 
+- **Steer Claude Code again.** While Claude Code works, your message joins its turn by default,
+  arriving between tool calls. It no longer cancels the commands Claude Code had queued, so the
+  agent is no longer told you asked it to stop. Inbox replies reach a working Claude Code agent the
+  same way. Use the stop button when you want it to stop.
+  → [Sending a message while the agent works](/docs/guides/chat-features/#sending-a-message-while-the-agent-works)
 - **Clear out your Inbox in a few taps.** The Inbox page has a search box and filters for
   project, type, what the agent is doing, and age, each showing how many items it would leave.
   You can group the list by project, type or chat. Select items (click their icons on a desktop,
@@ -370,8 +375,8 @@ Nothing needs doing when you update: every new permission and setting above is o
   → [Usage limits](/docs/guides/agents/#usage-limits)
 - **Change the model or effort for one chat** under **Chat options** (the sliders button by **To**),
   without editing the profile. → [Choosing a profile for a new chat](/docs/guides/agents/#choosing-a-profile-for-a-new-chat)
-- **Steer a busy agent.** While supported Codex or SAM OpenCode builds work on an updated host, your message tries to join their
-  current turn by default; Claude Code uses the next-turn queue to preserve stop semantics. Tap the **Steer** chip to **Queue** it for after the turn instead. A
+- **Steer a busy agent.** While Claude Code, supported Codex or SAM OpenCode builds work on an updated host, your message tries to join their
+  current turn by default; Claude Code receives it between tool calls without cancelling any. Tap the **Steer** chip to **Queue** it for after the turn instead. A
   message with files always queues, and if the agent can't take it mid-turn it is sent next; the
   label under the message says which happened.
   → [Sending a message while the agent works](/docs/guides/chat-features/#sending-a-message-while-the-agent-works)
