@@ -46,6 +46,16 @@ export function redactUrlQueryStrings(value: string): string {
   return value.replace(URL_QUERY_STRING, '$1?[REDACTED]');
 }
 
+const SIGV4_PARAMETER = /x-amz-(?:signature|credential|security-token)=[^&#\s"'<>\\]+/gi;
+
+/**
+ * Only signed-URL material: URL query strings and SigV4 parameters wherever they appear. For
+ * stored lifecycle errors that must stay readable (no generic secret-shape redaction).
+ */
+export function stripSignedUrlMaterial(value: string): string {
+  return redactUrlQueryStrings(value).replace(SIGV4_PARAMETER, REDACTED);
+}
+
 /** Snapshot diagnostic text: URL queries removed, then credential shapes redacted. */
 export function sanitizeSnapshotDiagnosticText(value: string): string {
   return redactSecretPatterns(redactUrlQueryStrings(value));

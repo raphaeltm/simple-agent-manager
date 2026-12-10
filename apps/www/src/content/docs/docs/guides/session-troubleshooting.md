@@ -489,7 +489,7 @@ also use this fresh continuation after repeated snapshot failures.
 **What counts as a failed snapshot.** A snapshot fails when it cannot save a whole artifact (the
 repository or the HOME archive) or has to leave out a real file, for example one over the size
 limit. Sockets, FIFOs and device files in HOME are different, and so are symbolic links that point
-inside HOME or into a runtime directory such as `/tmp` or `/run`. Restore never recreates them and
+inside HOME or into a runtime or system directory such as `/tmp`, `/run` or `/usr`. Restore never recreates them and
 no data is lost without them, so the snapshot lists them under `omitted` in its manifest and they
 do not fail it (`nonRegularSnapshotEntry` in
 `packages/vm-agent/internal/server/session_snapshot_diagnostics.go`). One example is the

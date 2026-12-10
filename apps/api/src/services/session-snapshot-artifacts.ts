@@ -5,7 +5,7 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { parsePositiveInt } from '../lib/route-helpers';
 import { maybeJsonRecord, parseJsonRecord } from '../lib/runtime-validation';
-import { redactUrlQueryStrings } from './secret-redaction';
+import { stripSignedUrlMaterial } from './secret-redaction';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
 
@@ -57,7 +57,7 @@ export function sessionLifecycleError(env: Env, error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   // Lifecycle errors are stored (sleep_error, recovery_error, capture_error) and can quote a
   // transport error that embeds a presigned storage URL. Strip URL queries before storing.
-  return redactUrlQueryStrings(message).slice(0, maxLength);
+  return stripSignedUrlMaterial(message).slice(0, maxLength);
 }
 
 export type SessionSnapshotArtifact = 'home' | 'wip' | 'manifest';

@@ -81,8 +81,10 @@ func sanitizeSnapshotManifestDiagnostics(manifest *snapshotManifest) {
 // Only entries whose loss loses no data are omitted (recorded in manifest.omitted, so the
 // snapshot still says exactly what it does not contain, without degrading it):
 //   - sockets, FIFOs and devices: process state, never restorable;
-//   - symbolic links into the snapshot root itself (their target is captured) or into
-//     per-boot runtime directories (snapshotRuntimeLinkPrefixes).
+//   - symbolic links into the snapshot root itself (their target is captured), into per-boot
+//     runtime directories, or into the image's system directories, which hold no user data
+//     and come back with the image (snapshotNoDataLinkPrefixes; a HOME virtualenv's
+//     bin/python -> /usr/bin/python3 is the common case).
 //
 // A link to anything else, for example ~/.claude -> /persist/claude, still degrades the
 // snapshot: the walk does not follow links, so that target's data really would be lost.
@@ -132,9 +134,12 @@ func snapshotOmittedKindForFindType(letter string) string {
 	}
 }
 
-// snapshotRuntimeLinkPrefixes are per-boot runtime locations; a link into them carries no data
-// a wake could restore.
-var snapshotRuntimeLinkPrefixes = []string{"/tmp", "/run", "/var/run", "/dev/shm", "/proc"}
+// snapshotNoDataLinkPrefixes are per-boot runtime locations and image system directories. A
+// link into them carries no user data a snapshot could hold.
+var snapshotNoDataLinkPrefixes = []string{
+	"/tmp", "/run", "/var/run", "/dev", "/proc", "/sys",
+	"/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix", "/snap",
+}
 
 // nonRegularSnapshotEntry decides how a non-regular, non-directory entry is recorded. root is
 // the absolute snapshot root, rel the entry's path under it, linkTarget the raw symlink target
@@ -159,7 +164,7 @@ func symlinkTargetIsRuntimeOrInside(root, rel, linkTarget string) bool {
 	if target == root || strings.HasPrefix(target, root+string(filepath.Separator)) {
 		return true
 	}
-	return snapshotPathHasPrefix(target, snapshotRuntimeLinkPrefixes)
+	return snapshotPathHasPrefix(target, snapshotNoDataLinkPrefixes)
 }
 
 func omittedSnapshotEntry(path, kind string) snapshotSkippedEntry {

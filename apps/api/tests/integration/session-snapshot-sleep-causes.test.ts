@@ -247,6 +247,14 @@ describe('stored manifest scrub', () => {
     expect(r2.put).toHaveBeenCalledTimes(1);
     const kv = (env as unknown as { KV: ReturnType<typeof fakeKv> }).KV;
     expect(kv.values.has(SESSION_SNAPSHOT_MANIFEST_SCRUB_DONE_KV_KEY)).toBe(true);
+    // The record expires, so a future regression that stores a signed URL is found again.
+    expect(kv.put).toHaveBeenCalledWith(
+      SESSION_SNAPSHOT_MANIFEST_SCRUB_DONE_KV_KEY,
+      expect.any(String),
+      {
+        expirationTtl: 30 * 24 * 60 * 60,
+      }
+    );
     const prepare = vi.spyOn(env.DATABASE, 'prepare');
     await expect(scrubStoredSessionSnapshotManifests(env)).resolves.toMatchObject({ done: true });
     expect(prepare).not.toHaveBeenCalled();

@@ -49,6 +49,8 @@ export function sanitizeSessionSnapshotManifest(
  */
 export const SESSION_SNAPSHOT_MANIFEST_SCRUB_DONE_KV_KEY =
   'session-snapshot-manifest-scrub:v1:done';
+/** How long the "nothing left" record suppresses the scan (30 days). */
+export const SESSION_SNAPSHOT_MANIFEST_SCRUB_DONE_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 /**
  * Rows still holding a SigV4 presigned-URL parameter. Matching the parameter WITH its `=` means
@@ -134,7 +136,10 @@ export async function scrubStoredSessionSnapshotManifests(
     .all<ScrubCandidateRow>();
   result.candidates = results.length;
   if (results.length === 0) {
-    await env.KV.put(SESSION_SNAPSHOT_MANIFEST_SCRUB_DONE_KV_KEY, new Date().toISOString());
+    // Expires so the check re-runs now and then, in case a future regression stores one again.
+    await env.KV.put(SESSION_SNAPSHOT_MANIFEST_SCRUB_DONE_KV_KEY, new Date().toISOString(), {
+      expirationTtl: SESSION_SNAPSHOT_MANIFEST_SCRUB_DONE_TTL_SECONDS,
+    });
     log.info('session_snapshot.manifest_scrub_complete', {});
     return { ...result, done: true };
   }
@@ -164,6 +169,11 @@ export async function scrubStoredSessionSnapshotManifests(
       });
     }
   }
-  log.info('session_snapshot.manifest_scrub', { ...result });
+  if (result.failed > 0 && result.failed === result.candidates) {
+    // Every selected row failed: they hold the whole batch, and rows behind them wait.
+    log.error('session_snapshot.manifest_scrub_batch_blocked', { ...result });
+  } else {
+    log.info('session_snapshot.manifest_scrub', { ...result });
+  }
   return result;
 }
