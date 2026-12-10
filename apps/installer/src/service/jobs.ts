@@ -354,7 +354,8 @@ async function startJob(
 export async function requestJob(
   service: ServiceContext,
   manifest: InstallationManifest,
-  source: string
+  source: string,
+  options: { stagingSource?: boolean } = {}
 ): Promise<string> {
   const adopted = manifest.config.adoption,
     jobId = random().slice(0, 32);
@@ -382,7 +383,12 @@ export async function requestJob(
   };
   manifest.config.sourceCommit = source;
   manifest.requestedJobId = jobId;
-  manifest.requestedJob = { id: jobId, config, accepted: false };
+  manifest.requestedJob = {
+    id: jobId,
+    config,
+    accepted: false,
+    ...(options.stagingSource ? { stagingSource: true as const } : {}),
+  };
   await service.state.storage.put('installation', manifest);
   await maintenanceReconcile(service, manifest);
   return jobId;

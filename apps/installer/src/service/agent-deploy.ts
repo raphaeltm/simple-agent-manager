@@ -131,7 +131,8 @@ export async function agentDeploy(
   const holdMs = timing.expectedDeployMs + holdMinutes * 60000;
   let jobId: string;
   try {
-    jobId = await requestJob(service, manifest, commit);
+    // A staging-policy job never replaces this service's own code (self-update.ts).
+    jobId = await requestJob(service, manifest, commit, { stagingSource: staging });
   } catch {
     // The job is recorded; the next reconcile (any page view or status call) retries the start.
     const recorded = (await maintenanceManifest(service))?.requestedJob?.id;

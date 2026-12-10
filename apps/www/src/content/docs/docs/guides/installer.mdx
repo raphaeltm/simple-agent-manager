@@ -244,6 +244,7 @@ mode it was requested under, including when you resume it.
 | Always required                             | A full 40-character SHA, in the internal repo, supporting the installer                     | The same                                                                                                 |
 | A database ahead of the code                | A takeover refuses it                                                                       | Accepted (a takeover still needs an administrator)                                                       |
 | Migration safety checks for destructive SQL | Run                                                                                         | Run                                                                                                      |
+| This service's own code                     | Updates itself from the deployed commit                                                     | An agent deploy never replaces it; your updates still do                                                 |
 | Your updates                                | Latest release, forward only, with your approval                                            | The same                                                                                                 |
 
 **Deploy queue.** One agent at a time may deploy, in reservation order

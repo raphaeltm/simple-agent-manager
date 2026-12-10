@@ -149,6 +149,9 @@ placeholder in place replaces that placeholder. `GET /health` reports it as
    successful deploy tries again.
 
 No request names the code, commit or storage key a self-update uses.
+A staging-mode agent deploy (`src/service/staging-mode.ts`) never updates the service: it
+may build an older or agent-written commit, and that code must not become the service that
+holds the owner's credentials and agent trust. Its update record says `skipped`.
 
 To roll back a self-update, use the versions Cloudflare keeps for every Worker:
 in the dashboard open Workers & Pages, select the `sam-maintenance-…` service,

@@ -115,6 +115,58 @@ describe('staging mode: what an agent may deploy', () => {
   });
 });
 
+describe('staging mode: this service’s own code', () => {
+  it('never replaces the service with a staging deploy’s bundle, and the next agent deploy still works', async () => {
+    const w = await staging(true);
+    const token = await w.idp.sign();
+    // An older commit, as a rollback: its own service bundle predates staging mode.
+    expect((await w.call('deploy', { token, body: { commit: older } })).status).toBe(202);
+    w.deploy.report({
+      state: 'completed',
+      serviceBundle: {
+        status: 'ready',
+        version: 'f'.repeat(64),
+        sha256: 'e'.repeat(64),
+        bytes: 10,
+      },
+    });
+    await w.deploy.builder.alarm();
+    await w.page();
+    const manifest = w.coordinatorMemory.values.get('installation') as Record<string, any>;
+    expect(manifest.lastSuccessfulCommit).toBe(older);
+    expect(manifest.serviceUpdate).toMatchObject({ sourceCommit: older, status: 'skipped' });
+    // The controller is unchanged: staging mode and its policy still answer.
+    w.deploy.report({ state: 'running' });
+    const next = await w.call('deploy', { token, body: { commit: agentCommit } });
+    expect(next.status).toBe(202);
+    expect(await json(next)).toMatchObject({ mode: 'staging' });
+  });
+
+  it('still updates itself after a production-policy agent deploy (control)', async () => {
+    const w = await staging(false);
+    w.setMainComparison('ahead');
+    expect(
+      (await w.call('deploy', { token: await w.idp.sign(), body: { commit: later } })).status
+    ).toBe(202);
+    w.deploy.report({
+      state: 'completed',
+      serviceBundle: {
+        status: 'ready',
+        version: 'f'.repeat(64),
+        sha256: 'e'.repeat(64),
+        bytes: 10,
+      },
+    });
+    await w.deploy.builder.alarm();
+    await w.page();
+    const manifest = w.coordinatorMemory.values.get('installation') as Record<string, any>;
+    expect(manifest.lastSuccessfulCommit).toBe(later);
+    // Attempted: the outcome is the self-update's own, not the staging skip.
+    expect(manifest.serviceUpdate).toMatchObject({ sourceCommit: later });
+    expect(manifest.serviceUpdate.status).not.toBe('skipped');
+  });
+});
+
 describe('staging mode: the setting', () => {
   it('is never writable through the agent API, and the cookie-less owner route refuses a bearer', async () => {
     const w = await staging(false);

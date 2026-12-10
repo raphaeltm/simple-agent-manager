@@ -128,6 +128,12 @@ export interface RequestedJob {
   config: BuilderJobConfig;
   accepted: boolean;
   cancelledBeforeStart?: boolean;
+  /**
+   * An agent deploy under staging mode's source policy (agent-deploy.ts): any commit in the
+   * internal repo, older or agent-written. Its service bundle never replaces this service
+   * (self-update.ts), so the controller cannot be downgraded or swapped by a staging deploy.
+   */
+  stagingSource?: true;
 }
 export interface InstallationManifest {
   config: ServiceInstallationConfig;
