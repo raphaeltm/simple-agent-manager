@@ -81,7 +81,12 @@ export async function recordAudit(service: ServiceContext, entry: AuditEntry): P
 /** The newest audit entries first. */
 export async function readAudit(service: ServiceContext, limit: number): Promise<AuditEntry[]> {
   const log = (await service.state.storage.get<AuditEntry[]>(AUDIT_KEY)) ?? [];
-  return log.slice(0, limit);
+  // Retention holds without new calls too: expired entries are dropped when the log is read.
+  const now = Date.now(),
+    { retentionMs } = auditLimits(service);
+  const kept = log.filter((item) => now - item.at <= retentionMs);
+  if (kept.length !== log.length) await service.state.storage.put(AUDIT_KEY, kept);
+  return kept.slice(0, limit);
 }
 
 export async function countUnverified(service: ServiceContext, reason: string): Promise<void> {

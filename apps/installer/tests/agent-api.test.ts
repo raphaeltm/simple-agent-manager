@@ -819,6 +819,18 @@ describe('review follow-ups', () => {
     expect(w.audit()[0]).toMatchObject({ action: 'job-status', taskId: long('t') });
   });
 
+  it('drops audit entries past their retention even when no agent calls again', async () => {
+    const w = await installed();
+    w.env.AGENT_AUDIT_RETENTION_DAYS = '1';
+    await w.call('push-token', { token: await w.idp.sign(), body: {} });
+    expect(flat(await w.page())).toMatch(/push-token ok \(200\)/);
+    // Age the entry past retention (moving the clock would also end the owner's session).
+    const entries = w.audit().map((entry) => ({ ...entry, at: Number(entry.at) - 25 * 3600000 }));
+    w.coordinatorMemory.values.set('agentAudit', entries);
+    expect(flat(await w.page())).toContain('No agent calls yet.');
+    expect(w.audit()).toEqual([]);
+  });
+
   it('keeps rate limiting available for many principals with the longest IDs', async () => {
     const w = await installed();
     const project = 'p'.repeat(256);
