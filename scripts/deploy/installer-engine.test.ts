@@ -898,7 +898,12 @@ describe('installation engine', () => {
       [{ ...config, environment: 'staging2' }, 'staging2'],
       // The shared CI engine (deploy-reusable.yml with use_shared_engine) runs it too.
       [
-        { ...config, ownerEmail: undefined, profile: 'legacy-ci', environment: 'staging' },
+        {
+          ...config,
+          ownerEmail: undefined,
+          profile: 'legacy-ci',
+          environment: 'staging',
+        } as unknown as InstallerEngineConfig,
         'staging',
       ],
       [config, null],
@@ -943,9 +948,13 @@ describe('installation engine', () => {
         CLOUDFLARE_ACCOUNT_ID: config.accountId,
       });
       const at = f.commands.indexOf(step!);
-      const lastApiDeploy = f.commands.findLastIndex(
-        (entry) => entry.args.includes('@simple-agent-manager/api') && entry.args.includes('deploy')
-      );
+      const lastApiDeploy = f.commands
+        .map((entry, index) =>
+          entry.args.includes('@simple-agent-manager/api') && entry.args.includes('deploy')
+            ? index
+            : -1
+        )
+        .reduce((last, index) => Math.max(last, index), -1);
       expect(lastApiDeploy).toBeGreaterThanOrEqual(0);
       expect(at).toBeGreaterThan(lastApiDeploy);
     }
