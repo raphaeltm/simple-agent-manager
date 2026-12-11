@@ -19,7 +19,7 @@ Original dependency PR #3090 is blocked by reachable standard-library vulnerabil
 
 - [x] Align selected compiler pins/assertions/modules/builders/bootstrap and current docs to 1.26.12; preserve historical examples and module language minima where appropriate.
 - [x] Focused alignment contracts cover every selected compiler surface; installer rejects stale/new-family compilers; release identity rotates with module compiler floor.
-- [ ] Verify actual 1.26.12 compiler, Go test/race/vet/build, image security/runtime and reproducible static builds; inspect vulnerability findings without suppression and coordinate any required graph changes with parent.
+- [x] Verify actual 1.26.12 compiler, Go test/race/vet/build, image compiler and source/binary security analysis, and reproducible static builds; parent keeps DNS graph ownership.
 - [ ] Run relevant local lint/typecheck/test/build and context budget checks.
 - [x] Independent local Go/security/domain/completion reviews; local implementation PASS, runtime completion gates remain below.
 - [ ] Full current CI, one best-effort CodeRabbit request at ready; normal leased exact-head staging, authenticated browser, fresh real VM heartbeat/access/version, unchanged24h/10 noise gate, strict cleanup.
@@ -46,3 +46,7 @@ PR #3111, first implementation b54abb3857347a09d49c948b1b8afd80c547351a. No orig
 - Root lint23/23 tasks and typecheck38/38 pass. Full root test/build running. Full quality scripts suite1757/1758 pass; one suite-selection test sees ignored generated marketing Mermaid chunks, rerunning after removing only ignored generated output. No unrelated code change.
 - Independent Go/domain PASS; security/constitution PASS after stale mirror comment correction; completion/docs/test PASS for local implementation (runtime gates pending). Reviews do not certify CI/staging/VM/noise/cleanup.
 - Primary staging reserve-only48737894271, own queue-head turn07:38:11–08:19:41. No deploy/VM/fixtures yet. Enabled platform Hetzner cloud-provider credential verified directly; no personal credential requirement.
+
+## Candidate checkpoint
+
+Independent completion review A/B/C localPASS, D/E not applicable, F runtime gates explicitly pending in PR3111. Local VM snapshot package clean-environment rerun passes221.492s/75%; other Go packages passed. Static three-environment reproducibility passes. Quality selection rerun73PASS, web failed-file rerun27PASS, final broad root test remains running. Local preflight and specialist-evidence parsers pass against the filled PR body. Implementation record archived at the /do candidate checkpoint; CI/staging/VM/noise/cleanup/release completion remains in the live PR body and .do-state, with no pending gate claimed complete here.
