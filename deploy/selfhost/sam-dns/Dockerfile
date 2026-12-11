@@ -1,7 +1,7 @@
 # sam-dns: the box's authoritative DNS server (compose profile `dns`). Both images are pinned by
 # digest; Go modules are pinned by go.sum.
-# Go 1.26.11-alpine. The tag keeps dependency updates on the declared toolchain; the digest pins it.
-FROM golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
+# Go 1.26.12-alpine3.24. The tag keeps dependency updates on the declared toolchain; the digest pins it.
+FROM golang:1.26.12-alpine3.24@sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

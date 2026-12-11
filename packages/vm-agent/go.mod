@@ -1,6 +1,6 @@
 module github.com/workspace/vm-agent
 
-go 1.26.11
+go 1.26.12
 
 godebug multipathtcp=0
 

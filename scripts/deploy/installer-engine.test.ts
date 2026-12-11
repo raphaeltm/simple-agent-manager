@@ -196,7 +196,7 @@ function fixture(failOn?: string) {
         throw new EngineCommandFailure(23, null, ['wrangler: D1 count failed for users']);
       if (command.args[0] === 'build-local-codex') stageRuntime(root);
       if (command.executable === 'make') simulateMake(root, command.args);
-      if (command.executable === 'go') return 'go version go1.26.11 linux/amd64';
+      if (command.executable === 'go') return 'go version go1.26.12 linux/amd64';
       if (command.executable === 'git' && command.args[0] === 'status') return dirty;
       if (command.executable === 'git')
         return command.args.includes('HEAD') ? `${config.sourceCommit}\n` : 'false\n';
@@ -282,7 +282,7 @@ describe('installation engine', () => {
     );
     expect(() => validateEngineConfig({ ...config, healthAttempts: 0 })).toThrow('healthAttempts');
   });
-  it.each(['go1.26.10', 'go1.27.4'])(
+  it.each(['go1.26.11', 'go1.26.120', 'go1.27.5'])(
     'rejects unsupported toolchain %s before infrastructure or artifact mutation',
     async (version) => {
       const f = fixture();
@@ -530,7 +530,7 @@ describe('installation engine', () => {
     writeFileSync(join(root, 'apps/api/Dockerfile.sandbox'), 'FROM x\nCOPY entry.sh /entry.sh\n');
     writeFileSync(join(root, 'apps/api/entry.sh'), 'entry');
     const imageKey = imageContextKey(join(root, 'apps/api'), 'Dockerfile.sandbox');
-    const vmAgentKey = `release=${'d'.repeat(40)};build=2026-10-28T00:00:00Z;go version go1.26.11 linux/amd64`;
+    const vmAgentKey = `release=${'d'.repeat(40)};build=2026-10-28T00:00:00Z;go version go1.26.12 linux/amd64`;
     const bodies: Record<string, string> = Object.fromEntries(
       VM_AGENT_OUTPUTS.map((path, index) => [`file-${index}`, `prebuilt ${path}`])
     );

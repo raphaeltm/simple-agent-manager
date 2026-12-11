@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-const patchedGoToolchain = 'go1.26.11';
+const patchedGoToolchain = 'go1.26.12';
 const goVersion = patchedGoToolchain.replace(/^go/, '');
 
 function readRepoFile(path: string): string {
@@ -42,12 +42,42 @@ describe('Go toolchain floor', () => {
     expectGoModDirectives('packages/vm-agent/go.mod', goVersion, null);
     expectGoModDirectives('packages/cli/go.mod', '1.24.0');
     expectGoModDirectives('scripts/quality/govulncheck-tool/go.mod', '1.25.0');
+    expectGoModDirectives('scripts/quality/go-optional-fields/go.mod', '1.25.0');
+    expectGoModDirectives('deploy/selfhost/sam-dns/go.mod', goVersion, null);
+    expectGoModDirectives('deploy/selfhost/sam-mx/go.mod', goVersion, null);
   });
 
   it('uses and asserts the same patched Go release in CI and release workflows', () => {
     expectWorkflowUsesPinnedGo('.github/workflows/ci.yml');
     expectWorkflowUsesPinnedGo('.github/workflows/e2e-smoke.yml');
     expectWorkflowUsesPinnedGo('.github/workflows/deploy-reusable.yml');
+    expectWorkflowUsesPinnedGo('.github/workflows/selfhost-email-tests.yml');
+    const installer = readRepoFile('.github/workflows/installer-artifacts.yml');
+    expect(installer).toContain(`GO_TOOLCHAIN_VERSION: '${goVersion}'`);
+    expect(installer).toContain('go-version: ${{ env.GO_TOOLCHAIN_VERSION }}');
+  });
+
+  it('pins immutable compiler images and the checksum-verified installer archive', () => {
+    // Official golang:1.26.12-alpine3.24 index; retain the existing builder OS.
+    const alpine = 'sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183';
+    for (const service of ['sam-dns', 'sam-mx']) {
+      const dockerfile = readRepoFile(`deploy/selfhost/${service}/Dockerfile`);
+      expect(dockerfile).toMatch(
+        new RegExp(
+          `^FROM golang(?::${goVersion.replaceAll('.', '\\.')}-alpine3\\.24)?@${alpine} AS build$`,
+          'm'
+        )
+      );
+    }
+    expect(readRepoFile('scripts/selfhost/vm-agent-artifacts.ts')).toContain(
+      `golang:${goVersion}-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff`
+    );
+    const bootstrap = readRepoFile('scripts/deploy/installer-builder-bootstrap.sh');
+    expect(bootstrap).toContain(
+      'fetch_pinned /sam/go.tar.gz 625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f'
+    );
+    expect(bootstrap).toContain(`https://go.dev/dl/go${goVersion}.linux-amd64.tar.gz`);
+    expect(bootstrap).not.toContain('go1.26.11');
   });
 
   it('keeps developer tooling and public guidance aligned with the patched floor', () => {
