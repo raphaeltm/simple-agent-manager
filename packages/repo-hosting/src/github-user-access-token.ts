@@ -1,6 +1,7 @@
 import { AppError, log } from '@simple-agent-manager/worker-core';
 
 import type { Env, RepoHostingRequestContext } from './env';
+import { GitHubOAuthRateLimitError } from './github-oauth-refresh';
 import { getTokenType } from './github-route-helpers';
 import { repoHostingPorts } from './ports';
 import {
@@ -56,6 +57,7 @@ async function getDirectGitHubUserAccessTokenWithHeaders(
       error: err instanceof Error ? err.message : String(err),
     });
     if (err instanceof AppError && err.statusCode === 401) return null;
+    if (err instanceof GitHubOAuthRateLimitError) throw err;
     throw new AppError(
       503,
       'GITHUB_UNAVAILABLE',
@@ -75,7 +77,7 @@ export async function getGitHubUserAccessTokenWithHeaders(
   }
 
   try {
-    const { token, status } = await requestLockedUserAccessToken(
+    const { token, status, retryAfterSeconds } = await requestLockedUserAccessToken(
       env.GITHUB_USER_ACCESS_TOKEN_LOCK,
       'https://github-user-access-token-lock/token',
       headers,
@@ -84,6 +86,9 @@ export async function getGitHubUserAccessTokenWithHeaders(
       'github.user_access_token.locked'
     );
     if (!token) {
+      if (status === 503 && retryAfterSeconds !== undefined) {
+        throw new GitHubOAuthRateLimitError(Date.now() + retryAfterSeconds * 1000);
+      }
       if (status >= 500 || status === 429)
         throw new AppError(
           503,
@@ -115,6 +120,7 @@ export async function getGitHubUserAccessTokenWithHeaders(
       error: err instanceof Error ? err.message : String(err),
     });
     if (err instanceof AppError && err.statusCode === 401) return null;
+    if (err instanceof GitHubOAuthRateLimitError) throw err;
     throw new AppError(
       503,
       'GITHUB_UNAVAILABLE',

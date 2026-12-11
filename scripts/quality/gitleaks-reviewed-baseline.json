@@ -165,6 +165,14 @@
       "reviewedAt": "2026-12-09T14:43:00.000Z",
       "expiresAt": "2027-01-08T14:43:00.000Z",
       "digests": ["c47e3e23f4927ed557b1cc5bee0f897856f0201288c1eed6e2e31a7142d248fe"]
+    },
+    {
+      "classification": "documented-example",
+      "reason": "Independent security review of the archived GitHub refresh repair validation record: one committed sentence contains only public test counts and outcome words. The current prose is rewritten as ordinary sentences; this exact historical rule/path/line/content remains in the bounded PR-range scan. No credential material. No scanner policy or default changes.",
+      "owner": "security",
+      "reviewedAt": "2026-12-11T05:42:00.000Z",
+      "expiresAt": "2027-01-10T05:42:00.000Z",
+      "digests": ["173376acc2a32841f0331bcd4c3291890aea1b2657c5a43bff3ce6d42b3378e0"]
     }
   ]
 }
