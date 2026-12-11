@@ -26,8 +26,8 @@ PR3088's unchanged primary staging 24h/10 observability gate sees 30 GET /api/gi
 - [x] Prove regression red before repair, then relevant library/caller tests and lint/typecheck/build.
 - [x] Update affected public docs/contracts and record any deliberate scope exclusions.
 - [x] Independent local security/domain/completion implementation review; durable PASS/ADDRESSED table.
-- [ ] DraftPR, ready/fullCI and one trusted CodeRabbit request; bind exacthead subscriptions + bounded fallback.
-- [ ] Leased staging exactcandidate + realauthenticated browser/path, cleanup/release.
+- [x] DraftPR, ready/fullCI and one trusted CodeRabbit request; bind exacthead subscriptions + bounded fallback.
+- [x] Leased staging exactcandidate + realauthenticated browser/path, cleanup/release.
 - [ ] Normalmerge/automaticproductiondeploy/basichealth only; unchangedcanonicalgate actualresult/cutoff and owner notification.
 
 ## Reviews
@@ -70,4 +70,16 @@ Diagnostic tests RED2 missing-log assertions/37 controlsPASS, then GREEN39PASS. 
 | Security                          | PASS      | Fixed categories/counts only; no raw causes/identifiers; auth and retry behavior unchanged.                                  |
 | Domain                            | PASS      | Real auth/cache failure reached before OAuth; diagnostic distinguishes eager configuration failure from deadline exhaustion. |
 | Previous domain/security findings | ADDRESSED | Long provider delays, storage failure and settings outage controls retained.                                                 |
-| Task completion                   | PENDING   | New diagnostic revision and eventual live/root/gate evidence need final review.                                              |
+| Task completion                   | PASS      | Independent diagnostic implementation and final release-readiness review complete; production monitoring remains post-merge. |
+
+## Final engineering checkpoint — December 11
+
+Implementation is archived under the explicit end-to-end /do lifecycle (Phase4 task archive). This is not a claim that the post-merge release is complete: normal merge, actual automatic production deployment and basic health/version smoke remain required and are tracked in the durable PR body and SAM task until finished.
+
+- Exact application revision98bca20fa32a053081061cdbe060d548a6debc6d: fullCI48498961222 and E2E48498960723 PASS; local fullAPI19,164PASS/8SKIP/0FAIL; diagnostic/entry39PASS. Final task-record-only commit changes no application code.
+- Independent security/domain/diagnostic completion reviews PASS/ADDRESSED; December11 independent final completion review checksA/B/C/E/F PASS, D N/A. No missing implementation or uncovered acceptance criterion. Current main2331e1739368bd11b4bd8684a5e0f3d9545972d8 merge-tree clean41a9ee28013579ada4f0ebdbf31d6118ff1b2426; intervening changes do not replace OAuth hook/token-lock contracts.
+- Normal leased primary staging48508373615 SUCCESS/12smokes. CF Worker ae0eaf3e-a07f-489b-bbfd-8353a849576f100% exact98bca. Actual browser09:06:14–42 December10 PASS: login200, installations4x200/count2, dashboard/projects/settings/projectnav/health200; zero server/console/page errors; signout200/sessionnull/contextclosed. No forced429/expiry mutations or VM fixtures. Release48511400640 SUCCESS, holderNULL/queueempty verified.
+- Actual unchanged canonical primaryobsD1 gate December11 05:30:58–59 UTC PASS, managedjob sx-7d6cb18655e3ca9bb544cc3521d6e4c8570661cda22b72e7c9f98725669935b3 exit0/no significant noise, original24h/10. Legacytelemetry403 unavailable. Historical errors retained; aging is not fix proof. Prior historical FAIL results above remain historical facts.
+- Four pre-OAuth AUTH_UNAVAILABLE503s from07:28–29 December10 remain unattributed; minimal terminal diagnostics do not identify/fix their cause. Final baseline emitted none and no new matching persisted rows. Historical GitHub bucket/headers likewise unknown.
+- CodeRabbit requested once at ready via trusted label; startup_failure/skipped outcome ended wait immediately. No retrigger or human waiver. Current Codex code review exact98bca completed/no findings; zero reviewthreads.
+- Existing Idea01M0SHQD30WXD6AF924R67KCJK updated with root, repair, proof and actual gate. Original owner01M9C2ACY0M7JQ6ZD1JEM33M6W and maintenance.pr-shepherd notified; owner retains3088–3091. Release condition is repair merge plus actual automatic production/basic smoke, then owner's fresh dependency head/checks/comments/reviews reconciliation. No installer takeover, threshold/window changes, secret readback, unrelated credential rotation or production lifecycle test.
