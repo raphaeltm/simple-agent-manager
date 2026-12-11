@@ -156,8 +156,12 @@ test('every checksum-pinned builder download names an immutable version', () => 
     ),
   ];
   assert.equal(calls.length, 3);
+  assert.deepEqual(calls[0][3].match(/https:\/\/\S+/g), [
+    'https://dl.google.com/go/go1.26.12.linux-amd64.tar.gz',
+    'https://go.dev/dl/go1.26.12.linux-amd64.tar.gz',
+  ]);
   const urls = calls.flatMap((call) => call[3].match(/https:\/\/\S+/g));
-  assert.equal(urls.length, 6);
+  assert.equal(urls.length, 5);
   for (const url of urls) assert.match(url, /[/-]v?\d+\.\d+\.\d+[/-]|go\d+\.\d+\.\d+\./, url);
 });
 

@@ -39,7 +39,7 @@ on:
 
 env:
   NODE_VERSION: '22'
-  GO_VERSION: '1.26.11'
+  GO_VERSION: '1.26.12'
 
 jobs:
   validate:
@@ -1242,7 +1242,7 @@ jobs:
 
       - name: Assert Go version
         if: ${{ !inputs.use_shared_engine && (inputs.dry_run != true) }}
-        run: go version | grep -E '^go version go1\.26\.11 '
+        run: go version | grep -E '^go version go1\.26\.12 '
 
       - name: Prepare Versioned VM Agent Container Artifact
         if: ${{ !inputs.use_shared_engine && (inputs.dry_run != true) }}
