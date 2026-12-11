@@ -108,7 +108,6 @@ describe.skipIf(skipWithoutDocker)('legacy compose adoption (real Docker)', () =
       backup: fakeBackup([]),
       upgrade: async () => {},
       legacyProject: fixture.legacyProject,
-      helperImage: ALPINE,
       checkoutRoot: fixture.root,
       ...overrides,
     });
