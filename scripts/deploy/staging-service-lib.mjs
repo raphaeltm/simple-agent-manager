@@ -410,9 +410,19 @@ function reportFinished(job, out) {
  */
 export async function followJob(options) {
   const { call, origin, jobId, expiresAt, now, sleep, pollMs, marginMs, out, wait } = options;
+  const resume = (state) => {
+    out.say(`Job ${jobId} is ${state}; this token expires soon.`);
+    out.say(
+      `Continue with a fresh token: node scripts/deploy/staging-service.mjs job <installation> ${jobId} --wait`
+    );
+    return EXIT.RESUME;
+  };
   let lastPhase;
   // Polling is sequential by nature: each answer decides whether to poll again.
   for (;;) {
+    // Checked right before every request: a slow deploy call or a stalled sleep can use up the
+    // token, and an expired token must never be sent.
+    if (now() + marginMs >= expiresAt) return resume('not finished as far as known');
     const answer = await call('GET', `jobs/${jobId}`); // NOSONAR S9382: sequential polling
     if (answer.status !== 200) {
       const refusal = explainRefusal(answer, origin);
@@ -424,13 +434,7 @@ export async function followJob(options) {
     lastPhase = job.phase;
     if (!ACTIVE_JOB.has(job.status)) return reportFinished(job, out);
     if (!wait) return EXIT.OK;
-    if (now() + pollMs + marginMs >= expiresAt) {
-      out.say(`Job ${jobId} is still ${job.status}; this token expires soon.`);
-      out.say(
-        `Continue with a fresh token: node scripts/deploy/staging-service.mjs job <installation> ${jobId} --wait`
-      );
-      return EXIT.RESUME;
-    }
+    if (now() + pollMs + marginMs >= expiresAt) return resume(`still ${job.status}`);
     await sleep(pollMs); // NOSONAR S9382: sequential polling
   }
 }

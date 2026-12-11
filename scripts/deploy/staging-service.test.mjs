@@ -423,6 +423,36 @@ test('--wait stops before the token expires and prints the command that continue
   assert.ok(requestTimes.every((time) => time <= NOW + 300000 - 30000));
 });
 
+test('a stalled sleep or a slow deploy never sends an expired token', async () => {
+  let clock = NOW;
+  const stalled = harness({
+    now: () => clock,
+    // The process is suspended during the sleep, well past the token's expiry.
+    sleep: async () => {
+      clock += 600000;
+    },
+    routes: { [`GET jobs/${JOB}`]: [200, { jobId: JOB, status: 'running', phase: 'build' }] },
+  });
+  assert.equal(await stalled.run('job', 'staging', JOB, '--wait'), EXIT.RESUME);
+  assert.equal(stalled.calls.length, 1, 'no request after the token expired');
+
+  clock = NOW;
+  const slowDeploy = harness({
+    now: () => clock,
+    routes: {
+      ...myTurn,
+      ...pushToken,
+      'POST deploy': () => {
+        clock += 290000;
+        return [202, { jobId: JOB, holdExpiresAt: 'x' }];
+      },
+    },
+  });
+  assert.equal(await slowDeploy.run('deploy', 'staging2', '--wait'), EXIT.RESUME);
+  assert.ok(!slowDeploy.calls.some((c) => c.path === `jobs/${JOB}`));
+  assert.match(slowDeploy.text(), new RegExp(`job <installation> ${JOB} --wait`));
+});
+
 test('deploy to primary staging refuses a commit that adds a Durable Object migration', async () => {
   const git = { show: (ref) => (ref === COMMIT ? TOML_WITH_MIGRATION : MAIN_TOML) };
   const refused = harness({ routes: { ...myTurn, ...pushToken }, git });
