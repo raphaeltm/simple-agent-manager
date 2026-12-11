@@ -6,7 +6,7 @@ Explicit assigned original #3090, serial after #3088 actual release/basic smoke 
 
 Classification: external-api-change, cross-component-change, security-sensitive-change, infra-change. Before implementation, fresh original b638a99 feedback/reviews/all thread pages/commits/files/full CI48164455197, all391 associations8pages, exact URL/branch owners and queued/delegated duplicates reconciled: no competing owner/hold. Associated original, normally merged current main982350 preserving shipped #3088 Alpine3.25 and Go1.26.11.
 
-Primary upstream compare https://github.com/miekg/dns/compare/v1.1.73...v1.1.74 (read via official GitHub API): DNSSEC RRSIG Verify replaces suffix matching with IsSubDomain; go minimum1.26.0, transitive x/net0.63.0/x/sys0.50.0 plus x/sync0.23.0 checksum update. Candidate module stays go1.26.11. This service is authoritative and does not call RRSIG.Verify, but consumes dns server/client/UDP/TCP/TSIG wire behavior, so exercise actual boundaries. No new application logic, APIs, settings, credentials or public docs contract. Existing docs remain accurate; this task/PR records dependency change. Constitution: exact module sums/config defaults retained, no new constants or infrastructure components.
+Primary upstream compare https://github.com/miekg/dns/compare/v1.1.73...v1.1.74 (read via official GitHub API): DNSSEC RRSIG Verify replaces suffix matching with IsSubDomain; go minimum1.26.0, transitive x/net0.63.0/x/sys0.50.0 plus x/sync0.23.0 checksum update. The initial candidate used Go1.26.11; the resumed candidate inherits the shipped Go1.26.12 alignment from #3111. This service is authoritative and does not call RRSIG.Verify, but consumes dns server/client/UDP/TCP/TSIG wire behavior, so exercise actual boundaries. No new application logic, APIs, settings, credentials or public docs contract. Existing docs remain accurate; this task/PR records dependency change. Constitution: exact module sums/config defaults retained, no new constants or infrastructure components.
 
 Data flow: real image main.go LoadConfig → sync.go authenticated paged loopback gateway → zone.go atomic zone → handler.go public UDP/TCP; update.go accepts only signed loopback TSIG ACME TXT. Existing server/sync/zone/rate tests exercise real listeners/security and failure behavior. Actual image proof is separate from normal cloud staging (cloud does not install this selfhost DNS container). Archived tasks/archive/2026-11-21-selfhost-box-dns.md threat model and #3088 compatibility/runtime evidence retained: authoritative only, no recursion/transfers, signed restricted updates, bounded sync, UID7104/NET_BIND_SERVICE/read-only/no-new-privileges.
 
@@ -16,20 +16,21 @@ Data flow: real image main.go LoadConfig → sync.go authenticated paged loopbac
 - [x] Go1.26.11 module verification/vet/race/build; inspect actual pinned dependency versions.
 - [x] Frozen pnpm install and canonical selfhost suite; actual Docker build/image DNS/security proof and cleanup.
 - [x] Relevant Worker-to-real-binary API DNS integration.
-- [x] Independent local Go/security/domain and completion reviews; findings addressed, durable PR table.
-- [ ] Request CodeRabbit once at complete ready candidate; current full CI.
+- [x] Refresh independent local Go/security/domain and completion reviews for the resumed candidate; both implementation reviews PASS, runtime completion pending.
+- [x] Request CodeRabbit once at complete ready candidate (48733742243 startup_failure/Review skipped; best effort ended, no repeat).
+- [ ] Current full CI on resumed candidate.
 - [ ] Normal leased staging deploy/exact commit/smokes/authenticated browser; mandatory fresh real VM heartbeat/access/version/strict cleanup.
 - [ ] Canonical unchanged observability gate and own sessions/lease cleanup.
 - [ ] Fresh feedback/ownership/release gates, normal original merge, actual automatic production/basic smoke; then serial #3091.
 
 ## Acceptance criteria
 
-- Exact library1.1.74 and required indirect updates build/run on declared Go1.26.11; no compiler/runtime/application upgrade bundled.
+- Exact library1.1.74 and required indirect updates build/run on shipped Go1.26.12; compiler alignment was separately shipped in prerequisite #3111.
 - Real DNS public UDP/TCP serves authenticated synced records; recursion/transfers and unsigned/public/nonchallenge updates refused, signed loopback TXT accepted.
 - UID/capability/read-only/no-new-privileges and healthcheck preserved; own local/staging fixtures removed.
 - Current CI/independent reviews/staging/VM/noise gates pass; merge and actual release evidence distinct, original history preserved.
 
-## Local evidence
+## Historical local evidence — initial Go1.26.11 candidate
 
 Go1.26.11 module verification/vet/race suite/static build PASS; `go version -m` confirms dns1.1.74, x/net0.63.0, x/sys0.50.0 and CGO0. Frozen pnpm install PASS. Actual Docker build PASS image manifestdb6b0491bddb398ba3b35c41ff0219dbfaa477f84b9caaa13b190fb5565ed700.
 
@@ -40,3 +41,13 @@ Independent completion review PASS locally/A/B/C/F,D/E N/A; task drift corrected
 Worker-to-real-binary API DNS integration PASS4files24tests (`SAM_DNS_SIDECAR_TESTS=1`, `.tmp/3090-api-dns.log`); real sync13records/multiplepages→changedroute/deletion and recursion controls. APIdependencybuild and native boundary rebuild PASS.
 
 Independent Go/security/domain review PASS, noblockingfindings; actualdiff/moduleminimum/authoritative+TSIGcontrols andprobeassertions reviewed. Results supplied via task evidence, not rerun by reviewer. Both localreviewers finished before staging.
+
+## Resume after shipped security prerequisite
+
+#3111 merged as aaf349f1a5dc9fa24694a31701522d8de32a3218 and actual automatic production 48748211151 succeeded. Independent basic smoke: API200/healthy and web200. Normal merge brings its aligned Go1.26.12 module/builder into this original branch; original history is preserved. Earlier Go1.26.11 evidence above is historical and does not establish resumed candidate clearance.
+
+With actual Go1.26.12, pinned govulncheck1.6.0 and unchanged policy, the DNS1.1.74/net0.63 candidate already passes `pnpm quality:govulncheck-diff` (`.tmp/3090-go12612-before-net.log`). The old reachable stdlib findings are fixed by the compiler prerequisite. Nevertheless official Go advisory entries GO-2026-7051/7052 also list x/net fixed0.64.0; this original updates that indirect module to0.64.0 rather than retain the known affected module. No claim these module-only findings are reachable in this service. `go mod tidy` adds no other requirements; x/sys0.50 and x/sync0.23 checksums remain as required by DNS1.1.74. Official documentation: https://vuln.go.dev/ID/GO-2026-7051.json and https://vuln.go.dev/ID/GO-2026-7052.json.
+
+Fresh local Go/module/race/build, policy, actual-image and Worker-to-binary checks are running. Independent reviews, full CI, normal cloud staging/browser/fresh VM/noise/cleanup and release remain pending. No new application behavior, defaults, deployment authority or infrastructure component.
+
+Fresh resumed evidence: actual Go1.26.12 module verify/vet/race/static build PASS, binary metadata dns1.1.74/net0.64/sys0.50/CGO0. Pinned govulncheck1.6.0 final unchanged policy PASS (`.tmp/3090-go12612-net64-policy.log`). Docker build PASS manifest list7329130505fcdbeec5bc497e71b75107d397b0b86e849789962702d1ab462215. Fresh actual image authenticated gateway→UDP/TCP53 and all negative/TSIG positive controls PASS, native healthcheck PASS, UID7104/read-only/NoNewPrivs1/allowedNET_BIND_SERVICE with measured CapEff0; own container removed. Fresh Worker-to-binary integration PASS4files29tests (`.tmp/3090-dec11-api-dns.log`). Independent Go/security/constitution and completion/docs reviews both implementationPASS, superseding earlier FAILED security assessment after actual repair. Runtime/release completion remains pending. Canonical selfhost rerun still running with two bootstrap test failures under investigation; do not claim clean suite yet.
