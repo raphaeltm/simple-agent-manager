@@ -344,6 +344,39 @@ test('deploy refusals map to actionable messages and exit codes', async () => {
   }
 });
 
+test('a deploy the builder has not accepted yet keeps its recorded job and follows it', async () => {
+  const recorded = {
+    'POST deploy': [502, { error: 'BUILDER_UNAVAILABLE', message: 'not accepted yet', jobId: JOB }],
+  };
+  const waiting = harness({
+    routes: {
+      ...myTurn,
+      ...pushToken,
+      ...recorded,
+      [`GET jobs/${JOB}`]: [
+        [200, { jobId: JOB, status: 'queued' }],
+        [200, { jobId: JOB, commit: COMMIT, status: 'completed', finishedAt: 'end' }],
+      ],
+    },
+  });
+  assert.equal(await waiting.run('deploy', 'staging2', '--wait'), EXIT.OK);
+  assert.match(waiting.text(), new RegExp(`did not accept job ${JOB}[\\s\\S]*Finished: completed`));
+  assert.equal(waiting.calls.filter((c) => c.path === `jobs/${JOB}`).length, 2);
+
+  const noWait = harness({ routes: { ...myTurn, ...pushToken, ...recorded } });
+  assert.equal(await noWait.run('deploy', 'staging2'), EXIT.OK);
+  assert.match(noWait.text(), new RegExp(`job staging2 ${JOB} --wait`));
+
+  const unrecorded = harness({
+    routes: {
+      ...myTurn,
+      ...pushToken,
+      'POST deploy': [502, { error: 'BUILDER_UNAVAILABLE', message: 'x' }],
+    },
+  });
+  assert.equal(await unrecorded.run('deploy', 'staging2'), EXIT.ERROR);
+});
+
 test('a job that fails prints its step, reason and log tail', async () => {
   const h = harness({
     routes: {

@@ -269,17 +269,26 @@ async function deploy(context) {
     commit,
     ...(options.hold === undefined ? {} : { holdMinutes: options.hold }),
   });
-  if (started.status !== 202) return refusal(context, started);
-  out.say(
-    `Deploying ${commit} to ${target.name}: job ${started.body.jobId}, slot held until ${started.body.holdExpiresAt}`
-  );
+  // 502 BUILDER_UNAVAILABLE with a jobId: the job is recorded and the slot held; any job status
+  // call retries the start (agent-deploy.ts), so it is followed like a started job.
+  const recorded = started.status === 502 && typeof started.body?.jobId === 'string';
+  if (started.status !== 202 && !recorded) return refusal(context, started);
+  const { jobId } = started.body;
+  if (recorded)
+    out.warn(
+      `The builder did not accept job ${jobId} yet; the job is recorded and following it retries the start.`
+    );
+  else
+    out.say(
+      `Deploying ${commit} to ${target.name}: job ${jobId}, slot held until ${started.body.holdExpiresAt}`
+    );
   if (!options.wait) {
     out.say(
-      `Follow it with: node scripts/deploy/staging-service.mjs job ${target.name} ${started.body.jobId} --wait`
+      `Follow it with: node scripts/deploy/staging-service.mjs job ${target.name} ${jobId} --wait`
     );
     return EXIT.OK;
   }
-  return followJob({ ...jobArgs(context), jobId: started.body.jobId, wait: true });
+  return followJob({ ...jobArgs(context), jobId, wait: true });
 }
 
 const COMMAND_HANDLERS = { status, reserve, release, job, deploy };
