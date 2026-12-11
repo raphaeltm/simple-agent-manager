@@ -1,0 +1,13 @@
+{
+  "description": "Staging installations agents deploy through their installation service (scripts/deploy/staging-service.mjs). serviceOrigin is the service's own address, which is also the audience of the workload identity token; a person fills it in once when the service is set up, and null means the installation has no service yet. baseDomain is the installation's domain (app.<baseDomain>, api.<baseDomain>).",
+  "installations": {
+    "staging": {
+      "serviceOrigin": null,
+      "baseDomain": "sammy.party"
+    },
+    "staging2": {
+      "serviceOrigin": null,
+      "baseDomain": "sammy2.party"
+    }
+  }
+}

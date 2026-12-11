@@ -115,18 +115,29 @@ try {
     `${accepted.status} ${body.error}`
   );
   // The deploy queue answers on a service with no installation: reserve, status, release.
-  type QueueAnswer = {
-    error?: string;
-    mode?: string;
-    reservation?: string;
-    released?: string;
-    queue?: { you?: { position?: number | null; mayDeploy?: boolean }; queue?: unknown[] };
-  };
+  const QueueAnswer = v.object({
+    error: v.optional(v.string()),
+    mode: v.optional(v.string()),
+    reservation: v.optional(v.string()),
+    released: v.optional(v.string()),
+    queue: v.optional(
+      v.object({
+        you: v.optional(
+          v.object({
+            position: v.optional(v.nullable(v.number())),
+            mayDeploy: v.optional(v.boolean()),
+          })
+        ),
+        queue: v.optional(v.array(v.unknown())),
+      })
+    ),
+  });
+  type QueueAnswer = v.InferOutput<typeof QueueAnswer>;
   // A non-JSON answer is reported by status and type, never parsed blindly.
   const answer = async (response: Response): Promise<QueueAnswer> => {
     const text = await response.text();
     try {
-      return JSON.parse(text) as QueueAnswer;
+      return v.parse(QueueAnswer, JSON.parse(text) as unknown);
     } catch {
       return {
         error: `non-JSON ${response.status} ${response.headers.get('Content-Type')} ${text
