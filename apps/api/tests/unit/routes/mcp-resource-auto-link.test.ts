@@ -47,7 +47,11 @@ vi.mock('../../../src/services/workspace-file-transfer', async (original) => ({
   resolveWorkspaceVmUrl: vi
     .fn()
     .mockResolvedValue({ vmBaseUrl: 'https://vm.test', nodeId: 'node1' }),
-  downloadFromWorkspace: fileMocks.fromWorkspace,
+  // Links are under test here, not memory: hand the workspace file straight to the operation.
+  withWorkspaceFileDownload: async (
+    _input: unknown,
+    operation: (file: { data: ArrayBuffer; contentType: string }) => Promise<unknown>
+  ) => operation(await fileMocks.fromWorkspace()),
   uploadToWorkspace: fileMocks.toWorkspace,
 }));
 

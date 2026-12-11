@@ -12,6 +12,7 @@ coverage/
 packages/cli/coverage.out
 # Vitest blob reports written by sharded CI test runs (`--reporter=blob`)
 .vitest-reports/
+.vitest/
 **/test-results/
 **/storybook-static/
 
@@ -104,6 +105,7 @@ apps/installer/.dev.vars
 # Compiled shared installer scene (generated before dev/build/deploy)
 apps/installer/public/scene/
 apps/installer/src/maintenance-brand.generated.ts
+apps/installer/src/maintenance-service.generated.ts
 
 # Installer build-time brand/static output
 apps/installer/site-static/

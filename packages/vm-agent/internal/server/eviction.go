@@ -135,6 +135,8 @@ func (s *Server) evictionSessionSnapshotInput(workspaceID string) (*sessionSnaps
 		acpSessionID:  strings.TrimSpace(session.AcpSessionID),
 		agentType:     strings.TrimSpace(session.AgentType),
 		background:    false,
+		// The eviction capture is the one the workspace sleeps on before teardown.
+		purpose: snapshotPurposeSleep,
 	}, nil
 }
 

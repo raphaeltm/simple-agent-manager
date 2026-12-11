@@ -194,7 +194,7 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, runtime *WorkspaceR
 		return nil, fmt.Errorf("restored agent session is unavailable")
 	}
 	hostKey := runtime.ID + ":" + sessionID
-	host := s.getOrCreateSessionHostForRestore(hostKey, runtime.ID, sessionID, session, runtime, "", true)
+	host := s.getOrCreateSessionHostForRestore(ctx, hostKey, runtime.ID, sessionID, session, runtime, sessionHostCreationOptions{restoreOwner: true})
 	if host == nil {
 		return nil, fmt.Errorf("resume saved agent context: workspace session admission is fenced")
 	}

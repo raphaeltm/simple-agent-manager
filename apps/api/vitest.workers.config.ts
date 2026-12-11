@@ -1,7 +1,7 @@
 /**
  * Vitest configuration for Cloudflare Workers integration tests.
  *
- * Uses @cloudflare/vitest-pool-workers to run tests inside the workerd runtime
+ * Uses @cloudflare/vitest-plugin to run tests inside the workerd runtime
  * with real D1, KV, and Durable Object bindings via Miniflare.
  *
  * Note: We use direct miniflare options instead of wrangler.toml because
@@ -11,7 +11,7 @@
  */
 import { resolve } from 'node:path';
 
-import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-pool-workers';
+import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 
 const d1Migrations = await readD1Migrations(resolve(__dirname, './src/db/migrations'));
@@ -44,17 +44,17 @@ export default defineConfig({
   },
   plugins: [
     cloudflareTest({
-      // Test-only entry: re-exports the real worker (default handler + every DO
-      // class) AND VmAgentContainerTestDouble so VM_AGENT_CONTAINER can be bound
-      // to a container-less stand-in. The real VmAgentContainer's Container base
-      // throws under vitest-pool-workers (no container service -> ctx.container
-      // is undefined). See tests/workers/support/*.
+      // Re-export real Worker/DOs and a container-less VM_AGENT_CONTAINER test double.
       main: './tests/workers/support/test-worker-entry.ts',
       miniflare: {
         // 2024-04-03+ required for DO RPC (calling methods directly on stubs)
         compatibilityDate: '2024-04-03',
-        // Match the deployed flag: legacy tracking reports caught stream failures too early.
-        compatibilityFlags: ['nodejs_compat', 'unhandled_rejection_after_microtask_checkpoint'],
+        // Keep deployed rejection timing; the inspector stub lets Vitest 5 load at this date.
+        compatibilityFlags: [
+          'enable_nodejs_inspector_module',
+          'nodejs_compat',
+          'unhandled_rejection_after_microtask_checkpoint',
+        ],
         d1Databases: ['DATABASE', 'OBSERVABILITY_DATABASE'],
         kvNamespaces: ['KV', 'OAUTH_KV'],
         r2Buckets: ['R2', 'PROJECT_DATA_ARCHIVE_R2'],
@@ -139,6 +139,8 @@ export default defineConfig({
     }),
   ],
   test: {
+    // Cached module prewarming hit the Workers transport size limit on this suite.
+    fsModuleCache: false,
     globals: true,
     include: ['tests/workers/**/*.test.ts'],
     // Executed by vitest.sam-runtime.config.ts in the same test:workers command.

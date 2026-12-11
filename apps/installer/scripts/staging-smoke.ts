@@ -1,6 +1,13 @@
 import { cloudflare } from '../src/cloudflare';
+import {
+  maintenanceServiceSource,
+  maintenanceServiceVersion,
+} from '../src/maintenance-service.generated';
 import { provision } from '../src/provision';
 import { digest, randomSecret } from '../src/security';
+import { artifactsSmoke } from './staging-smoke-artifacts';
+import { serviceScriptForm, serviceUpdateMetadata } from '../src/service/script-upload';
+import { SERVICE_VERSION_PLACEHOLDER, stampServiceVersion } from './build-service.mjs';
 
 // Pipeline-only test. Never revokes the deployment token, and never runs in production.
 if (process.env.INSTALLER_ENVIRONMENT !== 'staging') throw new Error('Staging only');
@@ -11,7 +18,7 @@ const name = `sam-installer-smoke-${randomSecret().slice(0, 12)}`;
 const key = randomSecret();
 const origin = `https://install.${process.env.BASE_DOMAIN}`;
 try {
-  const url = await provision(token, accountId, name, key, origin, Date.now() + 120000);
+  const url = await provision(token, accountId, name, key, origin, Date.now() + 600000);
   if (!url) throw new Error('Staging workers.dev subdomain unavailable');
   const readinessDeadline = Date.now() + 60000;
   let ready = false;
@@ -35,14 +42,76 @@ try {
     if (![401, 404, 503].includes(anonymous.status))
       throw new Error(`Unauthenticated bootstrap expected401; ${lastStatus}`);
     if (health.ok && anonymous.status === 401) {
-      const data = (await health.json()) as { kind?: string };
+      const data = (await health.json()) as { kind?: string; version?: string };
       if (data.kind !== 'sam-maintenance') throw new Error('Unexpected bootstrap health payload');
+      // The running bundle reports its own content hash: the one this installer uploaded.
+      if (data.version !== maintenanceServiceVersion)
+        throw new Error('Bootstrap service reports a different version than it was given');
       ready = true;
       break;
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
   if (!ready) throw new Error(`Bootstrap propagation timed out; ${lastStatus}`);
+  // The service's self-update upload (service/self-update.ts) against a real Worker: replace
+  // the code with a distinct, correctly stamped bundle using the same metadata, then claim.
+  // The claim needs the kept vars (INSTALLER_ORIGIN, CLAIM_EXPIRES) and secret (OWNER_KEY_HASH).
+  const next = stampServiceVersion(
+    maintenanceServiceSource.replace(maintenanceServiceVersion, SERVICE_VERSION_PLACEHOLDER) +
+      '\n// staging self-update check\n'
+  );
+  const uploaded = await cloudflare<{ id?: string; etag?: string; deployment_id?: string }>(
+    token,
+    `/accounts/${accountId}/workers/scripts/${name}`,
+    {
+      method: 'PUT',
+      body: serviceScriptForm(
+        serviceUpdateMetadata({
+          version: next.version,
+          sourceCommit: process.env.GITHUB_SHA || '0'.repeat(40),
+        }),
+        next.source
+      ),
+    }
+  );
+  // Diagnostics name only public bundle hashes and Cloudflare version IDs, never values.
+  const started = Date.now();
+  const seen: string[] = [];
+  let updatedVersion = '';
+  // Sparse polling over up to ~5 minutes: frequent requests could keep an old instance busy.
+  for (let attempt = 0; attempt < 30 && updatedVersion !== next.version; attempt++) {
+    let observed = 'no response';
+    try {
+      const health = await fetch(`${url}/health`, { signal: AbortSignal.timeout(5000) });
+      if (health.ok) updatedVersion = ((await health.json()) as { version?: string }).version ?? '';
+      const worker = health.headers.get('X-SAM-Service-Worker-Version') ?? '';
+      observed = `${health.status}:do=${updatedVersion.slice(0, 12) || 'none'}:worker=${worker.slice(0, 12) || 'none'}`;
+    } catch {
+      /* retried below */
+    }
+    const entry = `${Math.round((Date.now() - started) / 1000)}s ${observed}`;
+    if (seen.at(-1)?.split(' ')[1] !== observed) seen.push(entry);
+    if (updatedVersion !== next.version) await new Promise((resolve) => setTimeout(resolve, 10000));
+  }
+  if (updatedVersion !== next.version) {
+    const deployments = await cloudflare<{
+      deployments?: { versions?: { version_id?: string; percentage?: number }[] }[];
+    }>(token, `/accounts/${accountId}/workers/scripts/${name}/deployments`).catch(() => ({}));
+    console.log(
+      JSON.stringify({
+        selfUpdateCheck: 'not observed',
+        expected: next.version.slice(0, 12),
+        original: maintenanceServiceVersion.slice(0, 12),
+        upload: { id: uploaded?.id, deployment: uploaded?.deployment_id },
+        health: seen,
+        deployments: (deployments.deployments ?? [])
+          .slice(0, 2)
+          .map((deployment) => deployment.versions),
+      })
+    );
+    throw new Error('Self-update upload did not reach the running service');
+  }
+  console.log(`Self-update observed after ${Math.round((Date.now() - started) / 1000)}s`);
   const claim = await fetch(`${url}/claim`, {
     signal: AbortSignal.timeout(10000),
     method: 'POST',
@@ -58,8 +127,10 @@ try {
   });
   if (!landing.ok || !(await landing.text()).includes('Ownership handoff verified.'))
     throw new Error('Authenticated bootstrap landing failed');
+  // The internal repo's Artifacts calls (service/internal-repo.ts) against the real API.
+  console.log(await artifactsSmoke(token, accountId, name));
   console.log(
-    'Staging bootstrap upload, health, unauthenticated rejection and owner handoff verified. OAuth consent is a separate browser check.'
+    'Staging bootstrap upload, health version, self-update upload with kept vars and secrets, unauthenticated rejection and owner handoff verified. OAuth consent is a separate browser check.'
   );
 } finally {
   await cloudflare(token, `/accounts/${accountId}/workers/scripts/${name}?force=true`, {

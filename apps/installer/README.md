@@ -102,6 +102,115 @@ maintenance Worker do not fetch brand components from the marketing site or SAM;
 the installer remains independently deployable from this monorepo. There are no
 manual asset-copy refresh steps.
 
+## Installation service source
+
+The user-owned installation ("maintenance") service is ordinary TypeScript in
+`src/service/`: the owner coordinator (`coordinator.ts`), its job actions and
+status panel (`jobs.ts`, `panel.ts`), the builder Durable Object (`builder.ts`)
+and the upstream source policy they share. It is typechecked, linted and
+unit-tested with the rest of the installer. `scripts/build-service.mjs` (run by
+`build-scene.mjs`) bundles `src/service/index.ts` with esbuild into one
+self-contained ES module, written to the generated
+`src/maintenance-service.generated.ts`; `provision.ts` uploads that module as
+`worker.js`. The bundle is deterministic and exports `default`,
+`MaintenanceCoordinator` and `InstallationBuilder`
+(`tests/service-bundle.test.ts`). The builder container's Node supervisor
+(`builder-supervisor.ts`) stays source text, because the container runs it with
+`node -e`.
+
+### Self-update and version
+
+`build-service.mjs` stamps each bundle with its own content hash
+(`src/service/version.ts`): the SHA-256 of the bundle text with the version
+placeholder in place replaces that placeholder. `GET /health` reports it as
+`version`, and anyone holding the bytes can check it (`verifyServiceBundle`).
+
+`provision.ts` uploads the service once. After that the service updates itself:
+
+1. When the deploy engine succeeds, the builder container's supervisor runs the
+   deployed commit's `scripts/service-artifact.mjs` with no credentials in its
+   environment, within `SERVICE_BUNDLE_BUILD_SECONDS` (default 300). A source
+   without that script reports `unavailable`.
+2. Before stopping the completed container, the builder fetches the bundle over
+   the private container port, checks its size (`SERVICE_BUNDLE_MAX_BYTES`, default
+   and ceiling 10 MiB), SHA-256 and self-hash, and stores it in the service's
+   private `BUILDER_ARTIFACTS` bucket (`builder-bundle.ts`).
+3. When the coordinator next reconciles that job (a page view or a job action)
+   and it is the owner-approved job and completed, it reads the stored bundle,
+   checks it against the builder's record, and uploads it over its own Worker
+   with the service's deployment token (`self-update.ts`). The upload keeps every
+   var and secret (`keep_bindings`), re-declares the same Durable Object and R2
+   bindings, and sends no migrations. A change to the Durable Object classes must
+   add a migration to both uploads (`script-upload.ts`).
+4. It updates at most once per job. Uploading restarts the service, so it records
+   the attempt first and confirms it from its own running version, retrying an
+   unconfirmed upload up to `SERVICE_UPDATE_MAX_ATTEMPTS` times (default 3). A
+   failure never fails the deploy; the service page shows it, and the next
+   successful deploy tries again.
+
+No request names the code, commit or storage key a self-update uses.
+A staging-mode agent deploy (`src/service/staging-mode.ts`) never updates the service: it
+may build an older or agent-written commit, and that code must not become the service that
+holds the owner's credentials and agent trust. Its update record says `skipped`.
+
+To roll back a self-update, use the versions Cloudflare keeps for every Worker:
+in the dashboard open Workers & Pages, select the `sam-maintenance-…` service,
+open Deployments and roll back to the previous version, or run
+`wrangler rollback --name sam-maintenance-…` with that account's credentials.
+Rolling back changes code only; vars, secrets, bindings and the service's stored
+state stay as they are.
+
+### Internal repo
+
+A configured service keeps its own Cloudflare Artifacts repo,
+`<INSTALLATION_ID>-source` in the `default` namespace (`internal-repo.ts`), using
+its deployment token (`CF_API_TOKEN`; the token plan requests Artifacts Read and
+Write only where the account offers them, `src/credentials.ts`).
+
+- **Creation** (`repo-sync.ts`, `refreshInternalRepo`): a page view or the
+  coordinator alarm probes the repo; only a repo Cloudflare reports missing (404,
+  code 10200) is imported from GitHub `main`. The import has **no depth**: builds
+  refuse a shallow clone (rule 54), and `main` alone packs to about 500 MB (5,530
+  commits, 116k objects on 2026-12-10), inside the 1 GB limit of repos created
+  after 2026-09-29. The import is asynchronous: the record stays `importing` and is
+  re-checked; one unfinished after `INTERNAL_REPO_IMPORT_TIMEOUT_MINUTES` (default 120) is reported failed, and **Retry import** deletes and re-imports it.
+- **Fallback:** a missing token, a 401/403 (no permission) or an unknown route (no
+  Artifacts) records `unavailable` with the reason. The page shows "Internal repo
+  unavailable: <reason>" and builds use GitHub. Nothing fails because Artifacts is
+  missing.
+- **Sync** (`builder-sync.ts`, `sync-supervisor.ts`): daily
+  (`SOURCE_SYNC_INTERVAL_HOURS`, default 24, from the coordinator's alarm) and on
+  **Sync now**, a container job on the builder's separate `source-sync` instance
+  fetches both `main` branches and fast-forwards the internal one; anything else is
+  refused (`not-fast-forward`). Artifacts caps a push at 64 MiB and 50,000 objects,
+  so a larger gap is **split** into first-parent pushes within
+  `SOURCE_SYNC_MAX_PUSH_BYTES` (default 48 MiB) and `SOURCE_SYNC_MAX_PUSH_OBJECTS`
+  (default 40,000); a single commit over that budget fails `commit-too-large`
+  (delete the repo in the dashboard and the service re-imports it). Each push is
+  kept, so a sync stopped by its deadline (`SOURCE_SYNC_MAX_SECONDS`, default 900)
+  resumes next time. Throughput: one push carries up to 48 MiB, far above SAM's
+  daily change; a year-long gap of about 500 MB needs about 11 pushes, a few
+  minutes. A write token (job deadline + 2 min) is minted per job and revoked when
+  it ends. The coordinator never runs a sync during a deployment and cancels one
+  before starting a deployment, so at most one container runs.
+- **Builds** (`selectBuildSource`): when the internal repo holds the approved
+  commit, the builder verifies `installer-protocol.json` and the entrypoints there,
+  mints a read token (`SOURCE_READ_TOKEN_SECONDS`, default 1800) and passes
+  `SAM_SOURCE_REMOTE` and `SAM_SOURCE_TOKEN` to the container. The clone
+  (`scripts/deploy/installer-source-cache.mjs`) sends the token only as a git
+  `http.<remote>.extraHeader` set through `GIT_CONFIG_*` environment variables;
+  the supervisor deletes it before the engine runs, and the builder revokes it once
+  the container reports prepared source; a revocation Cloudflare does not confirm
+  keeps the token ID and is retried. If the internal clone itself fails, the same pinned commit is cloned from GitHub without the header. A repo that lacks the commit (it lags GitHub,
+  or the commit is not on `main`, such as a staging installer's branch commit), or
+  no usable repo, means GitHub, as before, and the coordinator starts a sync for a
+  lagging repo. While the internal repo only mirrors GitHub, a first build from it
+  also asks GitHub whether it knows the commit (a HEAD of the protocol file), so an
+  internal-only commit is refused. In staging mode (`src/service/staging-mode.ts`) an
+  agent deploy skips that question and the forward-only comparison, so any commit in
+  the internal repo builds; the protocol file is still read at the commit. The
+  latest-release update for the owner is unchanged.
+
 ## In-account build policy
 
 The account-owned builder only produces installation artifacts. Tests, lint and
@@ -111,3 +220,7 @@ in the user's Cloudflare build. Local installer `lint`, `typecheck`, `test` and
 failed in Codex adapter tests before reaching later build stages; a successful
 cold build is still unproven. Another paid cold build requires explicit cost
 approval; a static installer staging deploy does not establish full-install proof.
+
+### Agent API live check
+
+`scripts/agent-api-smoke.ts` checks the installation service's agent API with a real SAM workload identity token against a throwaway bootstrap service on the staging account, and always deletes it. GitHub runners cannot get a SAM token, so an agent runs it from a SAM chat with `exec_with_secrets` (staging `CF_TOKEN` and `CF_ACCOUNT_ID`, `oidc.audience` set to the throwaway service's `workers.dev` URL, and `AGENT_SMOKE_NAME`); the script's header has the exact call. The agent API itself is described in the [installer guide](https://www.simple-agent-manager.org/docs/guides/installer/).

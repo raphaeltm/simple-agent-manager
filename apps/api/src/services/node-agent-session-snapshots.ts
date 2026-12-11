@@ -19,6 +19,12 @@ interface SessionSnapshotRequest {
   runtime: string;
   agentType?: string;
   background?: boolean;
+  /**
+   * What the capture is for. It labels the VM agent's step trace ("checkpoint" vs "sleep") so
+   * operators can tell a failed sleep from a failed idle checkpoint. Agents older than
+   * 2026-12-10 ignore it and label every capture "sleep".
+   */
+  purpose?: 'sleep' | 'checkpoint';
   /** Trusted startup-failure sleep intent: a missing ACP context is expected. */
   freshHarnessExpected?: boolean;
   /**

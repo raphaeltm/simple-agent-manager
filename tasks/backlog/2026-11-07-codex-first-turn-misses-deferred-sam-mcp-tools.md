@@ -28,3 +28,14 @@ search for them. Asked again to search, the same session finds `mcp__sam_mcp__ge
 - [ ] Codex follows the `get_instructions` bootstrap on the first turn in a new session (for example
       by naming the discovery step in the bootstrap text or exposing `get_instructions` eagerly)
 - [ ] A staging Codex session calls `get_instructions` without a follow-up prompt
+
+## Additional reproduction — 2026-12-08
+
+During final PR #3065 staging verification, Instant Codex chat
+`712eaf19-db24-4ebc-bb8b-dbc616b87bb3` in the same `hono` project declined its
+filesystem setup because the injected bootstrap demanded an unavailable
+`get_instructions` tool. A later explicit bounded setup clarification in the same
+conversation produced the expected file and reply; the subsequent Stop/resume
+continuity check passed. The fixture was strictly deleted and the chat stopped.
+This corroborates the existing first-turn discovery symptom; it does not establish
+that the MCP server itself was unreachable or change this issue's acceptance criteria.

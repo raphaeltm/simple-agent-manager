@@ -218,6 +218,28 @@ client lasts) are set only by GitHub Environment variables, and the GitHub App i
 their existing pages; see [SAM Connector](/docs/reference/configuration/#sam-connector) and
 [Platform integrations after deploy](/docs/guides/self-hosting/#platform-integrations-after-deploy).
 
+## GitHub webhook recovery
+
+Under **Operations**, these settings let a verified GitHub webhook recover from a brief database
+failure before SAM acknowledges it. Project events, pull-request state and trigger intake must
+finish saving before the response is successful. Invalid signatures, invalid payloads and
+non-transient database errors keep their existing responses.
+
+| Setting                                   | Default | Range   | Purpose                                                                                                    |
+| ----------------------------------------- | ------- | ------- | ---------------------------------------------------------------------------------------------------------- |
+| `operations.githubWebhookD1Attempts`      | 3       | 1–5     | One initial attempt plus a shared allowance for retries across all intake steps. Set 1 to disable retries. |
+| `operations.githubWebhookD1RetryWindowMs` | 2,000   | 1–5,000 | Time after the first transient failure in which another retry may start.                                   |
+
+Healthy deliveries add no configuration reads. There is no sleep between attempts. By default,
+a delivery can repeat failing steps at most twice; at the maximum setting, four times. Retry
+starts stop at the time window, but a database operation already running is allowed to finish.
+Recovery also resolves its settings once on the first failure, using the existing 5-second
+configuration-read timeout. Added latency is bounded by the larger of that lookup time and
+the retry-start window plus the last retry's execution time: `max(5s, 2s + T)` by default,
+`max(5s, 5s + T)` at maximum settings, where `T` is the last repeated step's duration.
+This is not a hard response timeout. An outage that outlasts the budget still fails visibly; GitHub does not
+redeliver failed webhooks automatically.
+
 ## Collaboration
 
 These limit [shared chats and comments](/docs/guides/collaboration/#work-together-in-a-chat), and how much of a chat [a comment opens in](/docs/guides/collaboration/#read-a-comment-in-its-conversation).
@@ -609,7 +631,7 @@ trigger are configured, files them as incidents for that project's agents to inv
   than `lifecycleLatency.regressionPercent` of its p95 over the previous 7 days. Every run logs a
   `lifecycle_latency.daily_summary` line with those numbers for every watched state.
 - **Phase timings are stored.** The phase durations the VM agent reports for provisioning,
-  workspace setup, sleep and wake, and the TaskRunner's step durations, are written to
+  workspace setup, sleep, checkpoint and wake, and the TaskRunner's step durations, are written to
   `lifecycle_phase_timings` (migration `0250_lifecycle_phase_timings.sql`) by
   `recordLifecycleTimings` and `recordRunnerPhase`, one row per phase, as well as being logged.
   The daily check purges them with the same `lifecycleLatency.retentionDays`.
@@ -1041,9 +1063,13 @@ SAM keeps three records that outlive the node or session they describe:
   run only when the node sent a recent heartbeat, and a capture never delays teardown past its
   timeout. `ops_get_node` lists a node's captures and `ops_get_node_log_capture` reads one.
   Captures are raw logs, like debug packages.
-- **Sleep and wake step traces.** For each sleep or wake, the VM agent reports which steps ran, how
-  long each took, which one failed and the end of its error output (secrets are redacted). They
-  appear in `ops_get_session_story` and `ops_timeline`. Older VM agents report timings only.
+- **Sleep, checkpoint and wake step traces.** For each sleep, checkpoint (an idle or operator
+  snapshot that does not sleep the chat) or wake, the VM agent reports which steps ran, how long
+  each took, the outcome, which step failed and the end of its error output. The outcome is
+  `success`, `error`, or `degraded` when the capture finished but its snapshot is incomplete.
+  Secrets and URL query strings are removed from the error output. They appear in
+  `ops_get_session_story` and `ops_timeline`. Older VM agents report timings only, and label
+  checkpoints as sleeps.
 
 All three appear in `ops_timeline`. A daily 03:00 UTC cleanup deletes them after their retention
 period.
@@ -1083,19 +1109,22 @@ again once one has expired.
 
 ### Telemetry and approval settings
 
-| Setting                                         | Default   | Range           | What it controls                                                           |
-| ----------------------------------------------- | --------- | --------------- | -------------------------------------------------------------------------- |
-| `operations.nodeDecisionLogRetentionDays`       | 14        | 1–365           | Days node keep/kill decisions are kept                                     |
-| `operations.nodeDecisionDedupeWindowMs`         | 1,800,000 | 1 minute–1 day  | How long before the same repeated cleanup-sweep decision is recorded again |
-| `operations.nodeLogCaptureRetentionDays`        | 7         | 1–90            | Days black box log captures are kept                                       |
-| `operations.nodeLogCaptureTimeoutMs`            | 5,000     | 500–30,000      | Longest a capture may add before node teardown goes ahead                  |
-| `operations.nodeLogCaptureLinesPerSource`       | 300       | 10–1,000        | Log lines captured from each of the VM agent, systemd and cloud-init       |
-| `operations.nodeLogCaptureMaxBytes`             | 1,000,000 | 10 KB–10 MB     | Largest uncompressed capture stored                                        |
-| `operations.nodeLogCaptureHeartbeatFreshnessMs` | 600,000   | 1 minute–1 day  | How recent a node's heartbeat must be for teardown to try a capture        |
-| `operations.snapshotTracesPerSession`           | 10        | 1–100           | Sleep/wake step traces kept per chat session                               |
-| `operations.snapshotTraceRetentionDays`         | 30        | 1–365           | Days step traces are kept                                                  |
-| `operations.actionApprovalTtlMs`                | 3,600,000 | 1 minute–7 days | How long a request waits for a decision, and an approval then stays usable |
-| `operations.actionApprovalRetentionDays`        | 90        | 1–365           | Days decided, expired and executed approval records are kept               |
+| Setting                                         | Default   | Range           | What it controls                                                                                                                                                     |
+| ----------------------------------------------- | --------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `operations.nodeDecisionLogRetentionDays`       | 14        | 1–365           | Days node keep/kill decisions are kept                                                                                                                               |
+| `operations.nodeDecisionDedupeWindowMs`         | 1,800,000 | 1 minute–1 day  | How long before the same repeated cleanup-sweep decision is recorded again                                                                                           |
+| `operations.nodeLogCaptureRetentionDays`        | 7         | 1–90            | Days black box log captures are kept                                                                                                                                 |
+| `operations.nodeLogCaptureTimeoutMs`            | 5,000     | 500–30,000      | Longest a capture may add before node teardown goes ahead                                                                                                            |
+| `operations.nodeLogCaptureLinesPerSource`       | 300       | 10–1,000        | Log lines captured from each of the VM agent, systemd and cloud-init                                                                                                 |
+| `operations.nodeLogCaptureMaxBytes`             | 1,000,000 | 10 KB–10 MB     | Largest uncompressed capture stored                                                                                                                                  |
+| `operations.nodeLogCaptureHeartbeatFreshnessMs` | 600,000   | 1 minute–1 day  | How recent a node's heartbeat must be for teardown to try a capture                                                                                                  |
+| `operations.snapshotTracesPerSession`           | 10        | 1–100           | Sleep, checkpoint and wake traces kept per chat                                                                                                                      |
+| `operations.snapshotTraceRetentionDays`         | 30        | 1–365           | Days step traces are kept                                                                                                                                            |
+| `operations.snapshotManifestScrubBatchSize`     | 25        | 1–500           | Stored snapshot manifests rewritten per hourly run to remove signed URLs left by older VM agents (D1 and the R2 copy); the job stops scanning after a run finds none |
+| `operations.actionApprovalTtlMs`                | 3,600,000 | 1 minute–7 days | How long a request waits for a decision, and an approval then stays usable                                                                                           |
+| `operations.actionApprovalRetentionDays`        | 90        | 1–365           | Days decided, expired and executed approval records are kept                                                                                                         |
+| `operations.debugAgentTraceRetentionDays`       | 180       | 1–365           | Days full debugging-agent run traces are kept                                                                                                                        |
+| `operations.debugAgentTraceWriteTimeoutMs`      | 5,000     | 500–30,000      | Longest saving a debugging-agent trace may add to a diagnosis                                                                                                        |
 
 ## If the database can't be read
 
@@ -1134,9 +1163,12 @@ Superadmins can search for these controls in **Admin → Settings**. Values are 
 | `performance.githubRequestTimeoutMs`           |    5000 |    100–120000 | Each GitHub discovery HTTP request, including its response body.                                                                                                                                                 |
 | `performance.githubInstallationsDeadlineMs`    |   15000 |    100–120000 | Overall GitHub installation discovery route.                                                                                                                                                                     |
 | `performance.userAccessTokenLockTimeoutMs`     |   60000 |  10000–120000 | How long one GitHub or GitLab user-token lookup may hold its per-user lock. Past it, the waiting caller gets `503`, and one waiting lookup takes the lock over. Low values risk two token refreshes overlapping. |
+| `performance.githubRefreshRateLimitCooldownMs` |   60000 | 60000–3600000 | Wait after a GitHub OAuth refresh is rate limited without a valid provider retry hint. Explicit provider delays take precedence.                                                                                 |
 | `performance.providerCatalogTimeoutMs`         |   10000 |    100–120000 | Each provider machine catalog read; an unavailable catalog can use the existing incomplete fallback.                                                                                                             |
 | `performance.projectRecentTimeoutMs`           |    3000 |     100–30000 | Optional recent sessions/activity reads requested with `include=recent`; ordinary project detail omits them.                                                                                                     |
 | `performance.externalReadTimeoutMs`            |    5000 |    100–120000 | External Analytics Engine, AI Gateway log and Cloudflare log reads.                                                                                                                                              |
+
+GitHub authorization refreshes respect provider rate limits. Installation discovery returns `503 GITHUB_RATE_LIMITED` with a `Retry-After` header while refresh is unavailable. Wait for that interval before trying again; repeatedly refreshing the page cannot bypass it. A newly connected, valid GitHub token remains usable. This wait never grants repository access from stored installation rows (`GitHubUserAccessTokenLock.lookupAccessToken`, verified).
 
 The GitHub route returns `504 GITHUB_TIMEOUT` when its overall deadline expires. Admin agent-email reads return `504 AGENT_EMAIL_TIMEOUT` if configuration, authentication or verification exceeds its deadline. The initial email-settings lookup has a fixed 5000 ms bootstrap ceiling so an unreadable settings store cannot leave the request open. Optional project recent data fails softly to empty arrays, preserving the project response and CLI contract.
 
@@ -1329,8 +1361,9 @@ Search for **library.multipart** in **Admin → Settings** to lower the browser 
 ceiling or adjust multipart overhead, part/header limits and ingress time. The default
 file ceiling is 50 MiB and cannot be raised above that memory-safe ceiling. Existing
 `LIBRARY_UPLOAD_MAX_BYTES` overrides may lower it further. Library writes, downloads/previews and agent transfers share a 50 MiB memory budget
-per Worker isolate. Small uploads and previews run together; a transfer that does not fit
-receives `429` (or an MCP retry error); retry after the active transfer finishes. HTTP reads hold their reservation through response
+per Worker isolate. Small uploads, previews and agent transfers reserve their own size and run together; a transfer that does not fit
+receives `429` (or an MCP retry error) naming what holds the budget; retry after the active transfer finishes. A reservation whose request never
+finished expires after its hold budget (10 minutes at default timeouts), so it cannot block the isolate indefinitely. HTTP reads hold their reservation through response
 consumption/cancellation and use the existing download timeout for their egress deadline. See [Browser Library upload limits](/docs/reference/configuration/#browser-library-upload-limits)
 for defaults and throughput.
 

@@ -300,6 +300,7 @@ export interface Env
   SESSION_SNAPSHOT_POLL_INTERVAL_MS?: string; // D1 completion poll interval for final checkpoints (default: 1000)
   SESSION_SNAPSHOT_OPERATION_TIMEOUT?: string; // VM-agent checkpoint/restore deadline and TaskRunner restore retry window, as a Go duration (default: 15m)
   SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL?: string; // VM-agent progress callback throttle as a Go duration (default: 15s)
+  SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT?: string; // VM-agent wait for response headers after a snapshot artifact upload body, as a Go duration (default: 2m)
   SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT?: string; // VM-agent progress callback timeout as a Go duration (default: 5s)
   SESSION_SNAPSHOT_JSON_BODY_MAX_BYTES?: string; // Max snapshot control-plane JSON request size (default: 262144)
   SESSION_SNAPSHOT_RECOVERY_MAX_ATTEMPTS?: string; // Max replacement-runtime wake attempts per burst (default: 3)

@@ -47,6 +47,7 @@ import {
   loadResumableAgentSession,
   loadSleepWorkspace,
 } from './session-sleep-teardown';
+import { reportSessionSleepFallback } from './session-snapshot-failure-report';
 import {
   claimSessionSnapshotSleep,
   deferSessionSnapshotSleepBeforeClaim,
@@ -485,18 +486,13 @@ export async function runSessionSleepFallback(
       slept,
       SESSION_SLEEP_FALLBACK_REASON
     );
-    log.warn('session_sleep.fallback_slept', {
+    await reportSessionSleepFallback(env, {
       chatSessionId,
       workspaceId: workspace.id,
       nodeId: workspace.nodeId,
-      trigger: record.trigger,
-      failedAttempts: record.failedAttempts,
-      episodeStartedAt: record.episodeStartedAt,
+      userId: workspace.userId,
+      record,
       generation: snapshot.snapshotGeneration,
-      snapshotStatus: point?.snapshotStatus,
-      degradation: point?.degradation,
-      workingTreeSaved: point?.workingTreeSaved,
-      homeSaved: point?.homeSaved,
     });
     return 'slept';
   } catch (error) {

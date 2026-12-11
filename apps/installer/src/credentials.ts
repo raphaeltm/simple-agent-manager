@@ -73,10 +73,12 @@ const DEPLOY_ACCOUNT = [
   // Email sign-in codes and agent email: configure-agent-email.ts onboards the sending domain.
   'Email Sending Write',
 ];
-// SAM-hosted repositories (Cloudflare Artifacts, beta). Optional: requested only when this
-// account's catalog has them, so accounts without Artifacts still install. The deploy probes
-// Artifacts with the deployment token (detectArtifactsAvailable in sync-wrangler-config.ts) and
-// binds it; the runtime uses the Worker binding, so the runtime token needs neither group.
+// SAM-hosted repositories and each installation's internal repository (Cloudflare Artifacts,
+// beta). "Artifacts Write" is the group the dashboard labels "Artifacts Edit" (account scope).
+// Optional: requested only when this account's catalog lists both groups once, and dropped if
+// Cloudflare refuses to delegate them, so accounts without Artifacts still install. Code that
+// needs Artifacts must probe for it with the deployment token, as detectArtifactsAvailable in
+// sync-wrangler-config.ts does; the runtime uses the Worker binding and holds neither group.
 const DEPLOY_ACCOUNT_OPTIONAL = ['Artifacts Read', 'Artifacts Write'];
 const RUNTIME_ACCOUNT = [
   // Managed workspace VMs use per-incarnation outbound Cloudflare Tunnels.

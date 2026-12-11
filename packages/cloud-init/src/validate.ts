@@ -381,6 +381,10 @@ export function validateCloudInitVariables(variables: CloudInitVariables): void 
   for (const [name, value] of [
     ['sessionSnapshotProgressReportInterval', variables.sessionSnapshotProgressReportInterval],
     ['sessionSnapshotProgressReportTimeout', variables.sessionSnapshotProgressReportTimeout],
+    [
+      'sessionSnapshotUploadResponseHeaderTimeout',
+      variables.sessionSnapshotUploadResponseHeaderTimeout,
+    ],
   ] as const) {
     if (value !== undefined && value !== '' && !GO_DURATION_RE.test(value)) {
       errors.push(`${name}: must be a Go duration (got ${JSON.stringify(value)})`);

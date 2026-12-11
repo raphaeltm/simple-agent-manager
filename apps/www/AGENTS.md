@@ -13,7 +13,6 @@ Public marketing website, blog, and documentation at `simple-agent-manager.org`.
 | `src/content/blog/` | Blog posts (Markdown with frontmatter) |
 | `src/pages/index.astro` | Landing page |
 | `src/components/factory/` | Homepage (`FactoryHome.astro`): hero, "the floor" (infrastructure over the glass node floor), the six-stage "how work moves" line with its sticky rail, roles, questions and CTA. `Shot.astro` renders one real SAM screen in the active theme and loads it near the viewport |
-| `src/components/factory/SecurityNotice.astro` | The homepage's amber security warning at the top of the hero. It renders only while the setup-takeover advisory is pinned (`isPinnedAt()` in `src/lib/blog-utils.ts`), so the advisory's `pinned` / `pinnedUntil` frontmatter turns both off |
 | `src/data/factory-shots.ts`, `src/data/factory-stages.ts` | The homepage's real screens (sizes, alt text) and its stages (copy, highlight rings). `SINGLE_VM_INSTALL_SHIPPED` labels the single-VM control plane "soon" until it ships |
 | `public/images/factory/README.md` | How each homepage screen was captured and cropped (dark + light, desktop + phone) |
 | `src/lib/motion.ts` | Motion helpers shared by the brand guide: reduced-motion and fine-pointer queries, and the pointer follower used for tilt |

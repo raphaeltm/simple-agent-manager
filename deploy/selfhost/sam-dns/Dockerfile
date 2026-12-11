@@ -1,17 +1,17 @@
 # sam-dns: the box's authoritative DNS server (compose profile `dns`). Both images are pinned by
 # digest; Go modules are pinned by go.sum.
-# Go 1.26.11-alpine. The tag keeps dependency updates on the declared toolchain; the digest pins it.
-FROM golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
+# Go 1.26.12-alpine3.24. The tag keeps dependency updates on the declared toolchain; the digest pins it.
+FROM golang:1.26.12-alpine3.24@sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/sam-dns .
 
-# Alpine 3.24. The digest pins the exact runtime image.
-FROM alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+# Alpine 3.25. The digest pins the exact runtime image.
+FROM alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 # Pinned: setcap is only used at build time, to let the unprivileged process bind port 53.
-RUN apk add --no-cache libcap-utils=2.78-r0
+RUN apk add --no-cache libcap-utils=2.78-r1
 COPY --from=build /out/sam-dns /usr/local/bin/sam-dns
 # The file capability is the only privilege: compose runs it as an unprivileged uid with every
 # other capability dropped (docker-compose.yml, service sam-dns).

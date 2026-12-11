@@ -352,7 +352,8 @@ libraryRoutes.get('/:fileId/preview', requireAuth(), requireApproved(), async (c
   const owned = await loadLibraryDownload(
     () => downloadFile(db, c.env.R2, encryptionKey, projectId, fileId, file.sizeBytes),
     timeoutMs,
-    file.sizeBytes
+    file.sizeBytes,
+    { holder: 'library preview' }
   );
   try {
     const { data } = owned.value;

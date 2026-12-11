@@ -551,6 +551,29 @@ describe('deploy reusable workflow', () => {
       });
     });
 
+    it('rotates immutable artifact identity when only the module compiler floor changes', () => {
+      withAgentReleaseRepo((repo) => {
+        const git = (...args: string[]) =>
+          execFileSync('git', args, { cwd: repo.directory, encoding: 'utf8' }).trim();
+        const module = join(repo.directory, 'packages/vm-agent/go.mod');
+        writeFileSync(module, 'module example.test/agent\n\ngo 1.26.11\n');
+        git('add', '.');
+        git('commit', '-m', 'record previous compiler floor');
+        const previous = git('rev-parse', 'HEAD');
+        writeFileSync(module, 'module example.test/agent\n\ngo 1.26.12\n');
+        git('add', '.');
+        git('commit', '-m', 'security compiler patch');
+        const patched = git('rev-parse', 'HEAD');
+        expect(releaseFieldsFrom(runReleaseResolver(repo.directory, previous).stdout).release).toBe(
+          previous
+        );
+        expect(releaseFieldsFrom(runReleaseResolver(repo.directory, patched).stdout).release).toBe(
+          patched
+        );
+        expect(patched).not.toBe(previous);
+      });
+    });
+
     it('emits a build date from the release commit so identical agents rebuild identically', () => {
       withAgentReleaseRepo((repo) => {
         // publish-vm-agent-artifacts.sh refuses to overwrite an immutable release
@@ -611,6 +634,7 @@ describe('deploy reusable workflow', () => {
       // (it excludes only .claude, AGENTS.md and tests), so editing any rotates the release.
       expect(embeds).toEqual([
         'internal/acp/antigravity.go://go:embed antigravity_install.sh',
+        'internal/acp/claude_acp_patch.go://go:embed claude_acp_patch.sh',
         'internal/acp/codex_runtime_distribution.go://go:embed codex_runtime_installer.sh',
         'internal/acp/opencode_install.go://go:embed opencode_install.sh',
       ]);
@@ -619,6 +643,7 @@ describe('deploy reusable workflow', () => {
           'codex_runtime_installer.sh',
           'opencode_install.sh',
           'antigravity_install.sh',
+          'claude_acp_patch.sh',
         ]) {
           const path = join(repo.directory, 'packages/vm-agent/internal/acp', installer);
           writeFileSync(path, '#!/bin/bash\necho installer-v2\n');

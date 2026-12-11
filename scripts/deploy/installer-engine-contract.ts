@@ -31,6 +31,12 @@ interface EngineConfigBase {
   healthAttempts?: number;
   healthIntervalMs?: number;
   cloudflareApiUrl?: string;
+  /**
+   * Set (always true) by an installation service in staging mode (apps/installer/src/service/
+   * staging-mode.ts). A takeover then accepts a database ahead of the source (refuseRollback).
+   * Migration safety gates for destructive SQL run either way. Absent means production.
+   */
+  stagingMode?: true;
 }
 export type InstallerEngineConfig = EngineConfigBase &
   (
@@ -213,6 +219,11 @@ function validateRunnerProfile(c: InstallerEngineConfig): void {
     throw new Error('Legacy CI options cannot change installation safety');
   validateLegacyCiSettings(c);
   validateAdoption(c);
+  if (
+    (c as { stagingMode?: unknown }).stagingMode !== undefined &&
+    ((c as { stagingMode?: unknown }).stagingMode !== true || c.profile === 'legacy-ci')
+  )
+    throw new Error('Invalid staging mode');
   if (
     c.profile !== 'legacy-ci' &&
     (!c.workersDev ||

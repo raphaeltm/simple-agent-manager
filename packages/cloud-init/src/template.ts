@@ -152,6 +152,7 @@ write_files:
       Environment=SESSION_SNAPSHOT_OPERATION_TIMEOUT={{ session_snapshot_operation_timeout }}
       Environment=SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL={{ session_snapshot_progress_report_interval }}
       Environment=SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT={{ session_snapshot_progress_report_timeout }}
+      Environment=SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT={{ session_snapshot_upload_response_header_timeout }}
       Environment=ERROR_REPORT_FLUSH_INTERVAL={{ error_report_flush_interval }}
       Environment=ERROR_REPORT_MAX_BATCH_SIZE={{ error_report_max_batch_size }}
       Environment=ERROR_REPORT_MAX_BATCH_BYTES={{ error_report_max_batch_bytes }}

@@ -21,7 +21,8 @@ apt-get install -y -qq --no-install-recommends ca-certificates curl git jq build
 # error (a 404 from dl.google.com on 2026-11-03) must not fail an hour-long build.
 # go.dev redirects to dl.google.com, so both URLs share one CDN; it answered the
 # Cloudflare builder with 404 for over 20 minutes on 2026-11-07 while serving
-# other clients. Go therefore also has a byte-identical SAM prerelease mirror.
+# other clients. No verified SAM mirror has been published for Go 1.26.12;
+# use the two official URLs with the pinned checksum until one is available.
 # Six attempts with doubling delays (5+10+20+40+60 s by default) ride out about
 # two and a half minutes.
 # The checksum, not the source, decides acceptance.
@@ -42,9 +43,8 @@ fetch_pinned() {
   done
   return 1
 }
-fetch_pinned /sam/go.tar.gz 9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec \
-  https://dl.google.com/go/go1.26.11.linux-amd64.tar.gz https://go.dev/dl/go1.26.11.linux-amd64.tar.gz \
-  https://github.com/raphaeltm/simple-agent-manager/releases/download/installer-toolchain-go1.26.11/go1.26.11.linux-amd64.tar.gz
+fetch_pinned /sam/go.tar.gz 625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f \
+  https://dl.google.com/go/go1.26.12.linux-amd64.tar.gz https://go.dev/dl/go1.26.12.linux-amd64.tar.gz
 tar -xzf /sam/go.tar.gz -C /usr/local
 rm /sam/go.tar.gz
 npm install --global --ignore-scripts pnpm@9.15.9
@@ -66,7 +66,8 @@ for attempt in $(seq 1 120); do docker info >/dev/null 2>&1 && break; sleep 1; d
 docker info >/dev/null 2>&1
 docker buildx version >/dev/null
 # Full history is required by immutable VM-agent release resolution.
-# This remote is fixed in reviewed source; no browser-provided source URL is used.
+# The clone remote is fixed in reviewed source (GitHub, or this installation's internal
+# Artifacts repo chosen by the builder); no browser-provided source URL is used.
 [[ $(git -C /sam/source rev-parse HEAD) == "$SAM_SOURCE_COMMIT" ]]
 [[ $(git -C /sam/source rev-parse --is-shallow-repository) == false ]]
 cd /sam/source

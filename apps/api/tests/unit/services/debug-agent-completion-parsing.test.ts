@@ -72,7 +72,10 @@ describe('complete() — validated Completion response parsing', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const config = resolveDebugAgentConfig({} as Env);
-    await expect(complete(makeEnv(), config, 'test-feature', [], 100)).resolves.toEqual({});
+    // Nothing parsed from the body; only the model the request was sent to is attached.
+    await expect(complete(makeEnv(), config, 'test-feature', [], 100)).resolves.toEqual({
+      resolvedModel: config.model,
+    });
   });
 
   it('throws instead of returning a blindly-cast payload for a literal JSON null body', async () => {

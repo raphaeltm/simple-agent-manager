@@ -11,7 +11,7 @@ on:
       - 'packages/ui/src/brand/**'
       - 'packages/ui/package.json'
   # Daily rebuild so build-time dates take effect without a push: a blog post's `pinnedUntil`
-  # (which also hides the homepage security notice) expires within a day of its date.
+  # expires within a day of its date. GitHub often starts scheduled runs hours after the cron time.
   schedule:
     - cron: '17 4 * * *'
   workflow_dispatch:
@@ -43,7 +43,7 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'pnpm'

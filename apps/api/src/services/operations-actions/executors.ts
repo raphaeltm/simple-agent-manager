@@ -114,6 +114,7 @@ async function retrySnapshot(env: Env, target: ChatSessionTarget): Promise<Actio
       runtime: workspace.nodeRuntime ?? 'vm',
       agentType: acp.agentType ?? undefined,
       background: true,
+      purpose: 'checkpoint',
     }
   );
   return {

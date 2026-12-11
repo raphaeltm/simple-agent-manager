@@ -1,7 +1,7 @@
 ---
 paths:
   - 'packages/vm-agent/**'
-  - 'apps/api/src/services/session-snapshot-capture-cleanup.ts'
+  - 'apps/api/src/services/session-snapshot-*.ts'
 ---
 
 # Snapshot Capture Cost Must Scale With the Session, Not the Repository
@@ -29,17 +29,23 @@ Sleep requires a complete snapshot (#2208), so every attempt failed. The repaira
 5. **Long phases report progress more often than the no-progress watchdog fires.**
 6. **A capture generation that cannot complete releases what it uploaded** (`apps/api/src/services/session-snapshot-capture-cleanup.ts`).
 7. **New HOME exclusions are capture-only by default** (`homeCaptureExcludePrefixes`). Restore rejects archives containing a restore-time excluded path, so adding a path to `homeExcludePrefixes` stops older snapshots that contain it from waking.
+8. **Only lost data degrades a snapshot.** An entry restore could never recreate and whose loss loses no data (a socket, FIFO or device, or a link inside the root or into runtime or system directories such as `/tmp` or `/usr`) goes in `manifest.omitted`, not `skipped` (`nonRegularSnapshotEntry`). A link to data outside the root still degrades: the walk does not follow it. A 23-byte PulseAudio link from Chromium marked snapshots `entries-skipped`, sleep refused them, and chats slept through the fallback without their files (2026-12-09).
+9. **Bulk uploads do not use the control-plane transport.** Its 10 s response-header timeout suits small JSON callbacks. R2 checksums a whole artifact before it answers, so artifact PUTs use `config.NewSnapshotArtifactUploadClient` (`SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT`) and report progress while they wait.
+10. **The trace says what happened, and stores no signed URL.** A capture that completes with an incomplete snapshot is traced `degraded` with its failed phase, never `success`, and writes a `platform_errors` row, as do failed captures and fallback sleeps (`session-snapshot-failure-report.ts`). Every snapshot diagnostic drops URL query strings (`sanitizeSnapshotDiagnostic` in the agent, `sanitizeSnapshotDiagnosticText` in the API): a Go transport error quotes the presigned URL it failed on. During the 2026-12-02..07 R2 credential outage every sleep lost its files while every trace said `success`.
 
 ## Required Tests
 
 - **History much larger than the WIP.** Use a repository whose default-branch history dwarfs the work in progress. Assert bundle size and prerequisites, then restore into a fresh clone, including one that lacks the prerequisite.
 - **HOME that overflows the budget.** Drive it through `hibernateSessionSnapshot` against a control plane that enforces the JSON limit.
 - **Size checks over many entries.** Assert a constant number of commands.
+- **HOME with a link, socket and FIFO** through `hibernateSessionSnapshot`, in both runtimes: the snapshot is `available/none` and lists them as omitted.
+- **A slow object store and an upload that times out**, asserting the degraded trace and that neither the manifest nor the trace contains the URL query.
 - **Discrimination.** Revert each guard once and confirm only its test goes red (rule 62).
 
 ## References
 
 - Task: `tasks/archive/2026-10-03-session-snapshot-sleep-loop.md`
+- Task: `tasks/archive/2026-12-10-session-sleep-failure-causes.md` (requirements 8-10)
 - `.claude/rules/54-vm-agent-rollout-compatibility.md`: old agents and old snapshots keep working
 - `.claude/rules/61-guards-must-cover-every-runtime.md`: standalone (Instant) and container (VM) capture paths
 - `.claude/rules/62-tests-must-observe-the-real-trigger.md`

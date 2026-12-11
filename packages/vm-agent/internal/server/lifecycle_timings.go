@@ -100,12 +100,20 @@ func lifecycleErrorTail(err error) string {
 	if err == nil {
 		return ""
 	}
+	return lifecycleErrorTailText(err.Error())
+}
+
+// lifecycleErrorTailText sanitizes, strips control characters from and bounds trace text.
+func lifecycleErrorTailText(text string) string {
+	if text == "" {
+		return ""
+	}
 	redacted := strings.Map(func(char rune) rune {
 		if (char < 0x20 && char != '\n') || char == 0x7f {
 			return ' '
 		}
 		return char
-	}, redactTaskCallbackDiagnosticText(err.Error()))
+	}, sanitizeSnapshotDiagnostic(text))
 	if len(redacted) <= lifecycleErrorTailBytes {
 		return redacted
 	}
@@ -120,28 +128,53 @@ func lifecycleErrorTail(err error) string {
 // fields; newer ones persist sleep/wake traces (session_snapshot_traces) and accept bodies
 // without them from older agents (rule 54).
 func lifecycleTimingPayload(t *lifecycleTimings, operation, chatSessionID string, operationErr error) map[string]interface{} {
+	return snapshotLifecycleTimingPayload(t, operation, chatSessionID, operationErr, nil)
+}
+
+// snapshotTraceDegradation describes a capture that ran to completion but produced a snapshot
+// that is not complete (any status other than available). Its trace outcome is "degraded",
+// never "success": before this, every capture whose artifact uploads failed was traced as a
+// success, so the 2026-12-02..07 credential outage left no trace of a failure.
+type snapshotTraceDegradation struct {
+	failedPhase string
+	reason      string
+}
+
+// snapshotLifecycleOperations carry a per-chat step trace; provisioning summaries do not.
+func snapshotLifecycleOperation(operation string) bool {
+	return operation == "sleep" || operation == "wake" || operation == "checkpoint"
+}
+
+func snapshotLifecycleTimingPayload(t *lifecycleTimings, operation, chatSessionID string, operationErr error, degradation *snapshotTraceDegradation) map[string]interface{} {
 	failedPhase := ""
 	if operationErr != nil {
 		failedPhase = t.currentPhase()
+	} else if degradation != nil {
+		failedPhase = degradation.failedPhase
 	}
 	phases := t.summary()
 	outcome := "success"
 	if operationErr != nil {
 		outcome = "error"
+	} else if degradation != nil {
+		outcome = "degraded"
 	}
 	payload := map[string]interface{}{"operation": operation, "outcome": outcome, "phases": phases}
-	// Only sleep/wake carry a step trace; provisioning summaries stay error-free telemetry.
-	if operation != "sleep" && operation != "wake" {
+	if !snapshotLifecycleOperation(operation) {
 		return payload
 	}
 	if chatSessionID != "" {
 		payload["chatSessionId"] = chatSessionID
 	}
-	if operationErr != nil {
+	if operationErr != nil || degradation != nil {
 		if knownLifecyclePhase(failedPhase) {
 			payload["failedPhase"] = failedPhase
 		}
-		payload["errorTail"] = lifecycleErrorTail(operationErr)
+		if operationErr != nil {
+			payload["errorTail"] = lifecycleErrorTail(operationErr)
+		} else {
+			payload["errorTail"] = lifecycleErrorTailText(degradation.reason)
+		}
 	}
 	return payload
 }
@@ -149,7 +182,11 @@ func lifecycleTimingPayload(t *lifecycleTimings, operation, chatSessionID string
 // Telemetry must never extend startup or change its outcome. Exactly one bounded
 // best-effort callback per operation; no retries, queue, or per-phase DB writes.
 func (s *Server) finishLifecycleTimings(t *lifecycleTimings, operation, workspaceID, chatSessionID, token string, operationErr error) {
-	payload := lifecycleTimingPayload(t, operation, chatSessionID, operationErr)
+	s.finishSnapshotLifecycleTimings(t, operation, workspaceID, chatSessionID, token, operationErr, nil)
+}
+
+func (s *Server) finishSnapshotLifecycleTimings(t *lifecycleTimings, operation, workspaceID, chatSessionID, token string, operationErr error, degradation *snapshotTraceDegradation) {
+	payload := snapshotLifecycleTimingPayload(t, operation, chatSessionID, operationErr, degradation)
 	if s.config == nil || s.config.ControlPlaneURL == "" || token == "" {
 		return
 	}

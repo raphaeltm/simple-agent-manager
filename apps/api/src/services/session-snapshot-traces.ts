@@ -12,7 +12,7 @@ import { log } from '../lib/logger';
 import { ulid } from '../lib/ulid';
 import { LIFECYCLE_PHASES, type LifecycleTiming } from './lifecycle-timings';
 import { resolveOperationsTelemetrySetting } from './operations-telemetry-settings';
-import { redactSecretPatterns } from './secret-redaction';
+import { sanitizeSnapshotDiagnosticText } from './secret-redaction';
 
 /** Keep the END of the error output: the failure reason is on the last lines (rule 53 §5c). */
 export const SNAPSHOT_TRACE_ERROR_TAIL_MAX_CHARS = 2000;
@@ -22,13 +22,17 @@ export const DEFAULT_SNAPSHOT_TRACE_PURGE_BATCH = 500;
 
 const phaseNames = new Set<string>(LIFECYCLE_PHASES);
 
+export type SessionSnapshotTraceOperation = 'sleep' | 'checkpoint' | 'wake';
+export type SessionSnapshotTraceOutcome = 'success' | 'degraded' | 'error';
+
 export interface SessionSnapshotTraceInput {
   chatSessionId: string;
   projectId: string | null;
   workspaceId: string;
   nodeId: string | null;
-  operation: 'sleep' | 'wake';
-  outcome: 'success' | 'error';
+  operation: SessionSnapshotTraceOperation;
+  /** `degraded`: the capture completed, but the snapshot it produced is not complete. */
+  outcome: SessionSnapshotTraceOutcome;
   phases: LifecycleTiming[];
   failedPhase?: unknown;
   errorTail?: unknown;
@@ -48,14 +52,15 @@ export interface SessionSnapshotTrace {
   createdAt: string;
 }
 
-/** Strip control characters, redact secret-like strings, and keep only the tail. */
+/** Strip control characters, URL queries and secret-like strings, and keep only the tail. */
 export function boundedErrorTail(value: unknown): string | null {
   if (typeof value !== 'string' || value.trim() === '') return null;
   const printable = Array.from(value, (character) => {
     const code = character.codePointAt(0) ?? 0;
     return (code < 0x20 && character !== '\n') || code === 0x7f ? ' ' : character;
   }).join('');
-  const redacted = redactSecretPatterns(printable);
+  // Strip URL query strings too: a transport error quotes the presigned R2 URL it failed on.
+  const redacted = sanitizeSnapshotDiagnosticText(printable);
   return redacted.length <= SNAPSHOT_TRACE_ERROR_TAIL_MAX_CHARS
     ? redacted
     : `…${redacted.slice(redacted.length - (SNAPSHOT_TRACE_ERROR_TAIL_MAX_CHARS - 1))}`;
@@ -90,7 +95,7 @@ export async function recordSessionSnapshotTrace(
         input.outcome,
         failedPhase,
         JSON.stringify(input.phases),
-        input.outcome === 'error' ? boundedErrorTail(input.errorTail) : null,
+        input.outcome === 'success' ? null : boundedErrorTail(input.errorTail),
         input.phases.reduce((sum, phase) => sum + phase.durationMs, 0),
         now.toISOString()
       ),

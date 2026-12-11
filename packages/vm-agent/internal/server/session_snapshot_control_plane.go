@@ -74,7 +74,7 @@ func (s *Server) reportSnapshotFailure(ctx context.Context, workspaceID, chatSes
 	payload := map[string]string{
 		"chatSessionId": chatSessionID,
 		"generation":    generation,
-		"error":         message,
+		"error":         sanitizeSnapshotDiagnostic(message),
 	}
 	var out map[string]interface{}
 	return s.doSnapshotJSON(ctx, http.MethodPost, workspaceID, "/session-snapshot/failure", token, payload, &out)
@@ -94,7 +94,7 @@ func (s *Server) reportSnapshotRestoreResult(ctx context.Context, workspaceID, c
 }
 
 func (s *Server) snapshotRestoreDiagnostic(message string) string {
-	redacted := redactTaskCallbackDiagnosticText(message)
+	redacted := sanitizeSnapshotDiagnostic(message)
 	redacted = strings.Map(func(char rune) rune {
 		if char < 0x20 || char == 0x7f {
 			return ' '

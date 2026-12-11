@@ -262,6 +262,7 @@ describe('agent activity callback', () => {
         runtime: 'cf-container',
         agentType: 'openai-codex',
         background: true,
+        purpose: 'checkpoint',
       }
     );
     expect(mocks.container.markVmAgentContainerActiveWorkEndedBestEffort).not.toHaveBeenCalled();

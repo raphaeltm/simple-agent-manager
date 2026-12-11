@@ -15,6 +15,24 @@ type snapshotArtifactCapture struct {
 	idleTimeout       time.Duration
 	progress          *snapshotProgressReporter
 	manifest          *snapshotManifest
+	// failedPhase is the first lifecycle phase whose artifact failed. It names the failed
+	// step in the sleep/wake trace of a degraded capture.
+	failedPhase string
+}
+
+func (c *snapshotArtifactCapture) noteFailure(phase string) {
+	if c.failedPhase == "" {
+		c.failedPhase = phase
+	}
+}
+
+// uploadArtifact uploads one artifact while reporting progress. Nothing else reports while
+// the PUT streams or waits for the object store's response headers, and the control plane
+// abandons a capture that reports nothing for 2 minutes (rule 78 §5).
+func (c *snapshotArtifactCapture) uploadArtifact(ctx context.Context, legacyPath, directPath, filePath, step string) (int64, string, error) {
+	stop := c.progress.heartbeat(ctx, step)
+	defer stop()
+	return c.server.uploadSessionSnapshotArtifact(ctx, legacyPath, directPath, filePath, c.token, c.idleTimeout)
 }
 
 func (c *snapshotArtifactCapture) captureWIP(ctx context.Context) bool {
@@ -44,6 +62,7 @@ func (c *snapshotArtifactCapture) captureWIP(ctx context.Context) bool {
 	c.manifest.Skipped = append(c.manifest.Skipped, wipSkipped...)
 	wipCaptureFailed := err != nil
 	if err != nil {
+		c.noteFailure("wip_capture")
 		c.manifest.Skipped = append(c.manifest.Skipped, snapshotSkippedEntry{Path: c.workDir, Reason: err.Error()})
 		if wipPath != "" {
 			_ = os.Remove(wipPath)
@@ -53,10 +72,11 @@ func (c *snapshotArtifactCapture) captureWIP(ctx context.Context) bool {
 
 	if wipPath != "" {
 		nextLifecyclePhase(ctx, "wip_upload")
-		size, sha, uploadErr := c.server.uploadSessionSnapshotArtifact(ctx, c.prepare.Upload.WIP, c.prepare.DirectUpload.WIP, wipPath, c.token, c.idleTimeout)
+		size, sha, uploadErr := c.uploadArtifact(ctx, c.prepare.Upload.WIP, c.prepare.DirectUpload.WIP, wipPath, "wip-uploading")
 		_ = os.Remove(wipPath)
 		if uploadErr != nil {
 			wipCaptureFailed = true
+			c.noteFailure("wip_upload")
 			c.manifest.Skipped = append(c.manifest.Skipped, snapshotSkippedEntry{Path: c.workDir, Reason: uploadErr.Error()})
 		} else {
 			c.manifest.Artifacts["wip"] = snapshotArtifact{SizeBytes: size, SHA256: sha}
@@ -81,14 +101,16 @@ func (c *snapshotArtifactCapture) captureHome(ctx context.Context) bool {
 	c.manifest.Skipped = append(c.manifest.Skipped, homeSkipped...)
 	homeCaptureFailed := err != nil
 	if err != nil {
+		c.noteFailure("home_capture")
 		c.manifest.Skipped = append(c.manifest.Skipped, snapshotSkippedEntry{Path: "$HOME", Reason: err.Error()})
 	}
 	if homePath != "" {
 		nextLifecyclePhase(ctx, "home_upload")
-		size, sha, uploadErr := c.server.uploadSessionSnapshotArtifact(ctx, c.prepare.Upload.Home, c.prepare.DirectUpload.Home, homePath, c.token, c.idleTimeout)
+		size, sha, uploadErr := c.uploadArtifact(ctx, c.prepare.Upload.Home, c.prepare.DirectUpload.Home, homePath, "home-uploading")
 		_ = os.Remove(homePath)
 		if uploadErr != nil {
 			homeCaptureFailed = true
+			c.noteFailure("home_upload")
 			c.manifest.Skipped = append(c.manifest.Skipped, snapshotSkippedEntry{Path: "$HOME", Reason: uploadErr.Error()})
 		} else {
 			c.manifest.Artifacts["home"] = snapshotArtifact{SizeBytes: size, SHA256: sha}

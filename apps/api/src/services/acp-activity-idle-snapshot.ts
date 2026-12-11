@@ -70,6 +70,7 @@ export async function markTerminalContainerWorkEnded(input: {
           runtime: workspace.runtime,
           agentType: input.body.agentType ?? input.existing.agentType ?? undefined,
           background: true,
+          purpose: 'checkpoint',
         }
       )
         .then(() => {

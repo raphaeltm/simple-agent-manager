@@ -539,6 +539,8 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
   describe('permanently degraded captures', () => {
     it('falls back after three failed attempts, keeping the transcript, exact commit and WIP', async () => {
       seedSession({ id: 'a' });
+      createSchemaTables(sqlite, [observabilitySchema.platformErrors]);
+      env.OBSERVABILITY_DATABASE = env.DATABASE;
 
       await spendFullBudget();
       expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
@@ -606,6 +608,23 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
       // Bounded: nothing selects or captures it again.
       expect(await sweepAt(tick(4))).toMatchObject({ selected: 0 });
       expect(captureCount).toBe(3);
+
+      // The fallback is recorded where operators look (ops_search_errors), once.
+      const errorRows = sqlite
+        .prepare(`SELECT level, message, workspace_id, session_id, context FROM platform_errors`)
+        .all() as Array<{ level: string; message: string; context: string }>;
+      expect(errorRows).toHaveLength(1);
+      expect(errorRows[0]).toMatchObject({
+        level: 'error',
+        message: 'Session slept without a complete snapshot (bounded sleep fallback)',
+        workspace_id: 'ws-a',
+        session_id: 'chat-a',
+      });
+      expect(JSON.parse(errorRows[0]?.context ?? '{}')).toMatchObject({
+        trigger: 'attempt_budget',
+        failedAttempts: 3,
+        degradation: 'home-skipped',
+      });
     });
 
     it('leaves a wakeable recovery point and an honest wake prompt', async () => {

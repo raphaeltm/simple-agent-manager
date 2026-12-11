@@ -384,3 +384,26 @@ func TestSuspendResumeRoundTrip(t *testing.T) {
 		t.Errorf("LastPrompt lost during round-trip, got %q", s.LastPrompt)
 	}
 }
+
+func TestLateSelectionFailureDoesNotReplaceExplicitInactiveState(t *testing.T) {
+	for _, action := range []string{"stop", "suspend"} {
+		t.Run(action, func(t *testing.T) {
+			m := NewManager()
+			_, _, _ = m.Create("ws", "session", "Original", "")
+			_ = m.UpdateAcpSessionID("ws", "session", "same-acp", "codex")
+			if action == "stop" {
+				_, _ = m.Stop("ws", "session")
+			} else {
+				_, _ = m.Suspend("ws", "session")
+			}
+			before, _ := m.Get("ws", "session")
+			if err := m.MarkError("ws", "session", "codex", "late credential lookup failure"); err != nil {
+				t.Fatal(err)
+			}
+			after, _ := m.Get("ws", "session")
+			if after.Status != before.Status || after.AcpSessionID != "same-acp" || !after.UpdatedAt.Equal(before.UpdatedAt) {
+				t.Fatalf("late failure replaced intentional lifecycle: before=%+v after=%+v", before, after)
+			}
+		})
+	}
+}

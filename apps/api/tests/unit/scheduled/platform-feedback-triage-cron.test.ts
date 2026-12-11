@@ -21,12 +21,21 @@ describe('scheduled platform feedback triage wiring', () => {
       failureReasons: [],
     });
 
-    const result = await runHourlyPlatformMaintenance(env, { monthlyCost, feedbackTriage });
+    const snapshotManifestScrub = vi.fn().mockRejectedValue(new Error('D1 unavailable'));
+
+    const result = await runHourlyPlatformMaintenance(env, {
+      monthlyCost,
+      feedbackTriage,
+      snapshotManifestScrub,
+    });
 
     expect(monthlyCost).toHaveBeenCalledWith(env);
     expect(feedbackTriage).toHaveBeenCalledWith(env, 'cron');
+    expect(snapshotManifestScrub).toHaveBeenCalledWith(env);
     expect(result.monthlyCost.status).toBe('rejected');
     expect(result.feedbackTriage.status).toBe('fulfilled');
+    // The signed-URL scrub runs hourly and cannot suppress, or be suppressed by, the others.
+    expect(result.snapshotManifestScrub.status).toBe('rejected');
   });
 
   it('matches only the hourly cron and registers its work with waitUntil', async () => {

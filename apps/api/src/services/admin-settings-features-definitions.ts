@@ -7,7 +7,10 @@ import {
 } from '@simple-agent-manager/operations';
 import { DEFAULT_COMMENT_NOTIFICATION_WINDOW_MS } from '@simple-agent-manager/shared';
 
-import { DEFAULT_USER_ACCESS_TOKEN_LOCK_TIMEOUT_MS } from '../durable-objects/user-access-token-lock-config';
+import {
+  DEFAULT_GITHUB_REFRESH_RATE_LIMIT_COOLDOWN_MS,
+  DEFAULT_USER_ACCESS_TOKEN_LOCK_TIMEOUT_MS,
+} from '../durable-objects/user-access-token-lock-config';
 import {
   type AdminSettingDefinition,
   DEFAULT_COMMENT_CONTEXT_MAX_ROWS,
@@ -35,6 +38,10 @@ import {
   MAX_CONFIG_READ_TIMEOUT_MS,
 } from './config-read-deadline';
 import { CONNECTOR_READ_SETTINGS } from './connector-read-settings-definition';
+import {
+  DEFAULT_GITHUB_WEBHOOK_D1_ATTEMPTS,
+  DEFAULT_GITHUB_WEBHOOK_D1_RETRY_WINDOW_MS,
+} from './github-webhook-retry-defaults';
 import { INBOX_SETTINGS } from './inbox-settings-definition';
 import { ENV_KEYS, SETTING_KEYS } from './platform-config-store';
 import { RUNTIME_SECRET_REQUEST_SETTINGS } from './runtime-secret-request-settings-definition';
@@ -44,6 +51,20 @@ import {
 } from './task-submit-authorization-defaults';
 import { WORKFLOW_DEFAULTS, WORKFLOW_SETTING_DETAILS } from './workflow-defaults';
 export const FEATURE_SETTINGS: AdminSettingDefinition[] = [
+  integerDefinition(
+    'operations.githubWebhookD1Attempts',
+    DEFAULT_GITHUB_WEBHOOK_D1_ATTEMPTS,
+    'Operations',
+    'Request-wide GitHub webhook D1 attempt budget; only transient failures of idempotent intake steps retry.',
+    { min: 1, max: 5 }
+  ),
+  integerDefinition(
+    'operations.githubWebhookD1RetryWindowMs',
+    DEFAULT_GITHUB_WEBHOOK_D1_RETRY_WINDOW_MS,
+    'Operations',
+    'Window after the first transient D1 failure in which a GitHub webhook may start retries. Does not cancel storage work in flight.',
+    { min: 1, max: 5000 }
+  ),
   {
     ...oauthDefinition(
       SETTING_KEYS.gitlabHost,
@@ -230,6 +251,13 @@ export const FEATURE_SETTINGS: AdminSettingDefinition[] = [
     'Operations',
     'Milliseconds a GitHub or GitLab user-token lookup may hold its per-user lock before a waiting lookup takes it over. Lower values risk two refreshes overlapping.',
     { min: 10_000, max: 120_000 }
+  ),
+  integerDefinition(
+    'performance.githubRefreshRateLimitCooldownMs',
+    DEFAULT_GITHUB_REFRESH_RATE_LIMIT_COOLDOWN_MS,
+    'Operations',
+    'Wait after a GitHub OAuth refresh HTTP429 without a valid retry hint. Does not retry or authorize from stored tokens.',
+    { min: 60_000, max: 3_600_000 }
   ),
   integerDefinition(
     'performance.projectRecentTimeoutMs',

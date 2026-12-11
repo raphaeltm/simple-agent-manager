@@ -714,6 +714,11 @@
           "pattern": "scripts/quality/deploy-reusable-workflow.test.ts",
           "regex": "^scripts\\/quality\\/deploy-reusable-workflow\\.test\\.ts(?:\\/.*)?$",
           "literal": 48
+        },
+        {
+          "pattern": "scripts/ci/verify-vm-agent-reproducible-build.sh",
+          "regex": "^scripts\\/ci\\/verify-vm-agent-reproducible-build\\.sh(?:\\/.*)?$",
+          "literal": 48
         }
       ]
     },
@@ -1184,9 +1189,9 @@
           "literal": 18
         },
         {
-          "pattern": "apps/api/src/services/session-snapshot-capture-cleanup.ts",
-          "regex": "^apps\\/api\\/src\\/services\\/session-snapshot-capture-cleanup\\.ts(?:\\/.*)?$",
-          "literal": 57
+          "pattern": "apps/api/src/services/session-snapshot-*.ts",
+          "regex": "^apps\\/api\\/src\\/services\\/session-snapshot-[^/]*\\.ts$",
+          "literal": 42
         }
       ]
     },

@@ -14,6 +14,7 @@ export function builderEngineConfig(supplied, approvedCommit) {
     ownerEmail,
     workersDev,
     adoption,
+    stagingMode,
   } = supplied;
   if (sourceCommit !== approvedCommit) throw new Error('Source approval mismatch');
   return {
@@ -29,6 +30,8 @@ export function builderEngineConfig(supplied, approvedCommit) {
     prefix,
     // A takeover of an existing deployment (installer-engine-adoption.ts); the engine validates it.
     ...(adoption === undefined ? {} : { adoption }),
+    // Set by an installation service in staging mode; the engine accepts only `true`.
+    ...(stagingMode === undefined ? {} : { stagingMode }),
     // Same checksum- and size-pinned publisher archive as SAM's own CI deploys.
     codexBuild: {
       executable: 'bash',

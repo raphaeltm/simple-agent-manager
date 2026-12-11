@@ -31,82 +31,116 @@ func TestShippedClaudeQueuedNoticesPreserveStopSemantics(t *testing.T) {
 	}
 }
 
-func testClaudeQueuedToolNotice(t *testing.T, adapter, cli string, cancelTurn bool) {
-	home := t.TempDir()
-	ready, release := filepath.Join(home, "ready"), filepath.Join(home, "release")
-	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0600) })
-	model, modelURL := newClaudeQueuedToolModel(t, ready, release)
+// claudeToolHarness runs a real Claude ACP and CLI behind a real SessionHost,
+// with a mock model that answers the first turn with two Bash tools: the first
+// blocks until released, the second is queued behind it.
+type claudeToolHarness struct {
+	ctx                  context.Context
+	host                 *SessionHost
+	model                *steerModel
+	home, ready, release string
+	completions          chan promptCompletion
+}
+
+func startClaudeToolHarness(t *testing.T, adapter, cli string) *claudeToolHarness {
+	t.Helper()
+	h := &claudeToolHarness{home: t.TempDir(), completions: make(chan promptCompletion, 4)}
+	h.ready, h.release = filepath.Join(h.home, "ready"), filepath.Join(h.home, "release")
+	t.Cleanup(func() { _ = os.WriteFile(h.release, nil, 0600) })
+	model, modelURL := newClaudeQueuedToolModel(t, h.ready, h.release)
+	h.model = model
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	completions := make(chan promptCompletion, 4)
-	host := NewSessionHost(SessionHostConfig{GatewayConfig: GatewayConfig{
-		SessionID: "claude-notice", WorkspaceID: "claude-notice", ErrorReporter: &lifecycleRecorder{}, MessageReporter: &mockMessageReporter{},
-		OnPromptComplete: func(reason string, err error) { completions <- promptCompletion{stopReason: reason, err: err} },
+	t.Cleanup(cancel)
+	h.ctx = ctx
+	h.host = NewSessionHost(SessionHostConfig{GatewayConfig: GatewayConfig{
+		SessionID: "claude-tools", WorkspaceID: "claude-tools", ErrorReporter: &lifecycleRecorder{}, MessageReporter: &mockMessageReporter{},
+		OnPromptComplete: func(reason string, err error) { h.completions <- promptCompletion{stopReason: reason, err: err} },
 	}, MessageBufferSize: 200, ViewerSendBuffer: 64})
-	defer host.Stop()
-	stdin, stdout, stop := startACPAdapterProcess(ctx, t, home, []string{"HOME=" + home, "CLAUDE_CODE_EXECUTABLE=" + cli, "ANTHROPIC_BASE_URL=" + modelURL, "ANTHROPIC_API_KEY=probe-only", "DISABLE_TELEMETRY=1", "DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_ERROR_REPORTING=1"}, adapter)
-	defer stop()
-	client := acpsdk.NewClientSideConnection(&sessionHostClient{host: host}, stdin, stdout)
-	host.mu.Lock()
-	host.acpConn = client
-	host.agentType = "claude-code"
-	_, err := host.initializeACP(ctx, "claude-code", 30*time.Second)
-	host.mu.Unlock()
+	t.Cleanup(h.host.Stop)
+	stdin, stdout, stop := startACPAdapterProcess(ctx, t, h.home, []string{"HOME=" + h.home, "CLAUDE_CODE_EXECUTABLE=" + cli, "ANTHROPIC_BASE_URL=" + modelURL, "ANTHROPIC_API_KEY=probe-only", "DISABLE_TELEMETRY=1", "DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_ERROR_REPORTING=1"}, adapter)
+	t.Cleanup(stop)
+	client := acpsdk.NewClientSideConnection(&sessionHostClient{host: h.host}, stdin, stdout)
+	h.host.mu.Lock()
+	h.host.acpConn = client
+	h.host.agentType = "claude-code"
+	_, err := h.host.initializeACP(ctx, "claude-code", 30*time.Second)
+	h.host.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := client.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: home, McpServers: []acpsdk.McpServer{}})
+	session, err := client.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: h.home, McpServers: []acpsdk.McpServer{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = client.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{SessionId: session.SessionId, ModeId: "bypassPermissions"}); err != nil {
 		t.Fatal(err)
 	}
-	host.mu.Lock()
-	host.setSessionIDLocked(session.SessionId)
-	host.setStatusLocked(HostReady)
-	host.mu.Unlock()
-	prompt := func(text, id string) {
-		params, _ := json.Marshal(map[string]any{"prompt": []map[string]string{{"type": "text", "text": text}}})
-		go host.HandlePrompt(context.Background(), json.RawMessage(`"`+id+`"`), params, "control-plane", false)
+	h.host.mu.Lock()
+	h.host.setSessionIDLocked(session.SessionId)
+	h.host.setStatusLocked(HostReady)
+	h.host.mu.Unlock()
+	return h
+}
+
+func (h *claudeToolHarness) prompt(text, id string) {
+	params, _ := json.Marshal(map[string]any{"prompt": []map[string]string{{"type": "text", "text": text}}})
+	go h.host.HandlePrompt(context.Background(), json.RawMessage(`"`+id+`"`), params, "control-plane", false)
+}
+
+// startTools starts the two-tool turn and returns once the first tool runs.
+func (h *claudeToolHarness) startTools(t *testing.T) {
+	t.Helper()
+	h.prompt("Run the two bounded Bash diagnostics.", "initial")
+	waitForClaudeBash(t, h.ctx, h.ready)
+}
+
+// finishTools keeps the first tool running through the window in which a
+// priority "now" steer aborts the queued second tool, then releases it and
+// waits for the turn to complete.
+func (h *claudeToolHarness) finishTools(t *testing.T) promptCompletion {
+	t.Helper()
+	time.Sleep(time.Second)
+	if err := os.WriteFile(h.release, nil, 0600); err != nil {
+		t.Fatal(err)
 	}
-	prompt("Run the two bounded Bash diagnostics.", "initial")
-	waitForClaudeBash(t, ctx, ready)
+	return waitForClaudeCompletion(t, h.ctx, h.completions, "turn never finished")
+}
+
+func (h *claudeToolHarness) modelText() string { return strings.Join(h.model.calls(), "\n") }
+
+func (h *claudeToolHarness) interrupted() bool {
+	return strings.Contains(h.modelText(), "[Request interrupted by user") || claudeTranscriptInterrupted(h.home)
+}
+
+func testClaudeQueuedToolNotice(t *testing.T, adapter, cli string, cancelTurn bool) {
+	h := startClaudeToolHarness(t, adapter, cli)
+	h.startTools(t)
 	var steerResult SteerResult
 	claimed := false
 	if cancelTurn {
-		host.CancelPromptFromControlPlane()
+		h.host.CancelPromptFromControlPlane()
 	} else {
-		steerResult = host.Steer(steerProbeText, "system-event", func(int64) error { claimed = true; return nil })
-
+		steerResult = h.host.Steer(steerProbeText, "system-event", func(int64) error { claimed = true; return nil })
 	}
-	// Keep the first tool executing through the early-steer cancellation window.
-	time.Sleep(time.Second)
-	if err := os.WriteFile(release, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	c := waitForClaudeCompletion(t, ctx, completions, "turn never finished")
-	if !cancelTurn && c.err != nil {
+	if c := h.finishTools(t); !cancelTurn && c.err != nil {
 		t.Fatalf("notice ended work: %+v", c)
 	}
 	// This is the ordinary queue continuation after an unsupported steer. SAM's
 	// real API/ProjectData queue path is covered by the delivery integration test.
-	prompt(steerProbeText, "queued-notice")
-	if c := waitForClaudeCompletion(t, ctx, completions, "queued notice never completed"); c.err != nil {
+	h.prompt(steerProbeText, "queued-notice")
+	if c := waitForClaudeCompletion(t, h.ctx, h.completions, "queued notice never completed"); c.err != nil {
 		t.Fatal(c.err)
 	}
-	all := strings.Join(model.calls(), "\n")
-	if !strings.Contains(all, "STEER-PROBE") {
+	if !strings.Contains(h.modelText(), "STEER-PROBE") {
 		t.Fatal("notice did not reach the model in the next prompt")
 	}
-	interrupted := strings.Contains(all, "[Request interrupted by user") || claudeTranscriptInterrupted(home)
 	if cancelTurn {
-		if !interrupted {
+		if !h.interrupted() {
 			t.Fatal("genuine stop did not produce the user-interruption signal")
 		}
 		return
 	}
-	assertClaudeNoticePreservesWork(t, host, all, interrupted, steerResult, claimed)
+	assertClaudeNoticePreservesWork(t, h.host, h.modelText(), h.interrupted(), steerResult, claimed)
 }
 
 func newClaudeQueuedToolModel(t *testing.T, ready, release string) (*steerModel, string) {
@@ -189,4 +223,52 @@ func anthropicQueuedBash(w http.ResponseWriter, t *testing.T, command string) {
 	}
 	events = append(events, map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": "tool_use", "stop_sequence": nil}, "usage": map[string]any{"output_tokens": 1}}, map[string]any{"type": "message_stop"})
 	sseEvents(w, events...)
+}
+
+// SAM's patched Claude ACP (claude_acp_patch.sh) steers at priority "next".
+// Through the real SessionHost, steer while the first of two queued Bash tools
+// runs: both tools must complete, the steer must reach the model inside the
+// same turn, and no human-stop text may appear anywhere. Run with the pinned
+// CLI and an adapter install that claude_acp_patch.sh has patched.
+func TestPatchedClaudeSteerJoinsTurnWithoutFalseStop(t *testing.T) {
+	adapter, cli := os.Getenv("SAM_STEER_CLAUDE_ACP_PATCHED"), os.Getenv("SAM_STEER_CLAUDE_CODE")
+	if adapter == "" || cli == "" {
+		t.Skip("set SAM_STEER_CLAUDE_ACP_PATCHED (patched claude-agent-acp bin) and SAM_STEER_CLAUDE_CODE")
+	}
+	h := startClaudeToolHarness(t, adapter, cli)
+	if !h.host.SteeringSupported() {
+		t.Fatalf("patched adapter not recognised as steerable: %+v", h.host.steering)
+	}
+	h.startTools(t)
+	claimed := false
+	steer := h.host.Steer(steerProbeText, "msg-steer", func(int64) error { claimed = true; return nil })
+	if steer.Outcome != SteerInjected || !claimed {
+		t.Fatalf("steer during queued tools = %+v claimed=%v, want injected", steer, claimed)
+	}
+	if c := h.finishTools(t); c.err != nil {
+		t.Fatalf("steered turn failed: %+v", c)
+	}
+	assertClaudeSteerJoinedTurn(t, h)
+	select {
+	case c := <-h.completions:
+		t.Fatalf("second completion for one turn: %+v", c)
+	case <-time.After(500 * time.Millisecond):
+	}
+}
+
+func assertClaudeSteerJoinedTurn(t *testing.T, h *claudeToolHarness) {
+	t.Helper()
+	all := h.modelText()
+	if strings.Contains(all, "The user doesn't want") || strings.Contains(all, "STOP what you are doing") || h.interrupted() {
+		t.Fatal("steer manufactured a human-stop signal")
+	}
+	if !strings.Contains(all, "TOOL_DONE") || !strings.Contains(all, "QUEUED_DONE") {
+		t.Fatal("queued tools did not both complete")
+	}
+	if !strings.Contains(all, "STEER-PROBE") {
+		t.Fatal("steer never reached the model during the turn")
+	}
+	if !strings.Contains(all, "The user sent a new message while you were working") {
+		t.Fatal("steer did not arrive as a mid-turn user message")
+	}
 }
