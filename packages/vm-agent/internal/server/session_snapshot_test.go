@@ -256,19 +256,19 @@ func TestPrepareFreshSessionAfterDegradedRestoreClearsStrictRestoreState(t *test
 
 func TestBuildContainerHomeArchiveList(t *testing.T) {
 	inventory := []byte(strings.Join([]string{
-		"d", "0", "700", ".codex",
-		"f", "7", "600", ".codex/session.jsonl",
-		"f", "8", "600", ".codex/auth.json",
-		"f", "8", "600", ".codex/config.toml",
-		"d", "0", "755", ".cache",
-		"f", "5", "600", ".cache/tool",
-		"f", "12", "600", "large.bin",
-		"l", "4", "777", "linked",
-		"f", "4", "600", "notes.txt",
+		"d", "0", "700", "", ".codex",
+		"f", "7", "600", "", ".codex/session.jsonl",
+		"f", "8", "600", "", ".codex/auth.json",
+		"f", "8", "600", "", ".codex/config.toml",
+		"d", "0", "755", "", ".cache",
+		"f", "5", "600", "", ".cache/tool",
+		"f", "12", "600", "", "large.bin",
+		"l", "4", "777", "/persist/linked-data", "linked",
+		"f", "4", "600", "", "notes.txt",
 		"",
 	}, "\x00"))
 
-	fileList, skipped, selectedBytes, err := buildContainerHomeArchiveList(inventory, 10, 20)
+	fileList, skipped, selectedBytes, err := buildContainerHomeArchiveList(inventory, "/home/node", 10, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,16 +289,16 @@ func TestBuildContainerHomeArchiveList(t *testing.T) {
 
 func TestBuildContainerHomeArchiveListPrioritizesHarnessStateUnderBudgetPressure(t *testing.T) {
 	inventory := []byte(strings.Join([]string{
-		"f", "18", "600", "ordinary-first.log",
-		"d", "0", "700", ".claude",
-		"f", "7", "600", ".claude/session.jsonl",
-		"d", "0", "700", ".codex",
-		"f", "8", "600", ".codex/session.jsonl",
-		"f", "4", "600", "notes.txt",
+		"f", "18", "600", "", "ordinary-first.log",
+		"d", "0", "700", "", ".claude",
+		"f", "7", "600", "", ".claude/session.jsonl",
+		"d", "0", "700", "", ".codex",
+		"f", "8", "600", "", ".codex/session.jsonl",
+		"f", "4", "600", "", "notes.txt",
 		"",
 	}, "\x00"))
 
-	fileList, skipped, selectedBytes, err := buildContainerHomeArchiveList(inventory, 50, 20)
+	fileList, skipped, selectedBytes, err := buildContainerHomeArchiveList(inventory, "/home/node", 50, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,11 +317,11 @@ func TestBuildContainerHomeArchiveListPrioritizesHarnessStateUnderBudgetPressure
 func TestBuildContainerHomeArchiveListRejectsEntryFlood(t *testing.T) {
 	var inventory bytes.Buffer
 	for index := 0; index <= defaultSnapshotMaxArchiveEntries; index++ {
-		inventory.WriteString("f\x001\x00600\x00entry-")
+		inventory.WriteString("f\x001\x00600\x00\x00entry-")
 		inventory.WriteString(strconv.Itoa(index))
 		inventory.WriteByte(0)
 	}
-	if _, _, _, err := buildContainerHomeArchiveList(inventory.Bytes(), 10, 1<<30); err == nil || !strings.Contains(err.Error(), "entry limit") {
+	if _, _, _, err := buildContainerHomeArchiveList(inventory.Bytes(), "/home/node", 10, 1<<30); err == nil || !strings.Contains(err.Error(), "entry limit") {
 		t.Fatalf("error = %v, want entry limit rejection", err)
 	}
 }

@@ -293,7 +293,13 @@ describe('retry_snapshot → hibernateAgentSessionOnNode (background, no sleep)'
       'sdk-live',
       env,
       'owner',
-      { chatSessionId: 'chat-1', runtime: 'vm', agentType: 'claude-code', background: true }
+      {
+        chatSessionId: 'chat-1',
+        runtime: 'vm',
+        agentType: 'claude-code',
+        background: true,
+        purpose: 'checkpoint',
+      }
     );
     expect(shared.sleepWorkspaceSession).not.toHaveBeenCalled();
   });

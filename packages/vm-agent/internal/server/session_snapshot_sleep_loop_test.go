@@ -419,17 +419,17 @@ func TestSnapshotCaptureSkipsRegenerableHomeCaches(t *testing.T) {
 		}
 	}
 
-	inventory := []byte("f\x0010\x00644\x00sessions/s.jsonl\x00f\x0010\x00644\x00cache/catalog.json\x00")
-	selected, rootSkipped, _, err := buildContainerSnapshotArchiveList(inventory, snapshotRootCodex, 1<<20, 1<<30)
+	inventory := []byte("f\x0010\x00644\x00\x00sessions/s.jsonl\x00f\x0010\x00644\x00\x00cache/catalog.json\x00")
+	selected, rootSkipped, _, err := buildContainerSnapshotArchiveList(inventory, "/home/node/.codex", snapshotRootCodex, 1<<20, 1<<30)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Split(strings.TrimSuffix(string(selected), "\x00"), "\x00"); !reflect.DeepEqual(got, []string{"sessions/s.jsonl"}) || len(rootSkipped) != 0 {
 		t.Fatalf("external Codex root selection = %q (skipped %#v), want sessions without cache", got, rootSkipped)
 	}
-	homeInventory := []byte("f\x0010\x00644\x00.codex/sessions/s.jsonl\x00f\x0010\x00644\x00.npm-global/lib/cli.js\x00f\x0010\x00644\x00.codex/cache/catalog.json\x00" +
-		"f\x0010\x00755\x00.gemini/antigravity/bin/webm_encoder\x00f\x0010\x00600\x00.config/antigravity/plugin-secrets.json\x00f\x0010\x00644\x00.gemini/antigravity-acp/conversations/agy.db\x00")
-	homeSelected, homeSkipped, _, err := buildContainerSnapshotArchiveList(homeInventory, "", 1<<20, 1<<30)
+	homeInventory := []byte("f\x0010\x00644\x00\x00.codex/sessions/s.jsonl\x00f\x0010\x00644\x00\x00.npm-global/lib/cli.js\x00f\x0010\x00644\x00\x00.codex/cache/catalog.json\x00" +
+		"f\x0010\x00755\x00\x00.gemini/antigravity/bin/webm_encoder\x00f\x0010\x00600\x00\x00.config/antigravity/plugin-secrets.json\x00f\x0010\x00644\x00\x00.gemini/antigravity-acp/conversations/agy.db\x00")
+	homeSelected, homeSkipped, _, err := buildContainerSnapshotArchiveList(homeInventory, "/home/node", "", 1<<20, 1<<30)
 	if err != nil {
 		t.Fatal(err)
 	}

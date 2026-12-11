@@ -99,6 +99,7 @@ export async function waitForFinalSessionSnapshot(
         runtime: input.runtime,
         agentType: input.agentType,
         background: true,
+        purpose: 'sleep',
         ...(input.freshHarnessExpected ? { freshHarnessExpected: true } : {}),
       },
       tokenDelivery

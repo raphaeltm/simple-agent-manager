@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
 import Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1062,6 +1065,102 @@ describe('Admin Observability Routes', () => {
       // Verify the DO receives a request with /ingest path
       const doRequest = mockDoStub.fetch.mock.calls[0][0] as Request;
       expect(new URL(doRequest.url).pathname).toBe('/ingest');
+    });
+  });
+
+  describe('debugging-agent trace routes', () => {
+    function traceEnv() {
+      const sqlite = new Database(':memory:');
+      sqlite.exec(
+        readFileSync(
+          fileURLToPath(
+            new URL('../../../src/db/migrations/0272_debug_agent_traces.sql', import.meta.url)
+          ),
+          'utf8'
+        )
+      );
+      const objects = new Map<string, string>([
+        ['debug-agent-traces/2026/12/trace-ok.json', JSON.stringify({ traceId: 'trace-ok' })],
+      ]);
+      const insert = sqlite.prepare(
+        `INSERT INTO debug_agent_traces (id, r2_key, schema_version, driver, feature_key, model, outcome, failure_code, created_at)
+         VALUES (?, ?, 1, 'inline', 'platform-feedback-triage', 'm', ?, ?, ?)`
+      );
+      insert.run(
+        'trace-ok',
+        'debug-agent-traces/2026/12/trace-ok.json',
+        'succeeded',
+        null,
+        '2026-12-09T10:00:00.000Z'
+      );
+      insert.run(
+        'trace-failed',
+        'debug-agent-traces/2026/12/trace-failed.json',
+        'failed',
+        'TURN_LIMIT',
+        '2026-12-09T11:00:00.000Z'
+      );
+      return createEnv({
+        DATABASE: createSqliteD1(sqlite),
+        R2: {
+          get: vi.fn(async (key: string) => {
+            const value = objects.get(key);
+            return value === undefined ? null : { text: async () => value };
+          }),
+        } as unknown as R2Bucket,
+      });
+    }
+
+    it('lists successful and failed traces newest first, filtered by outcome and window', async () => {
+      const env = traceEnv();
+      const all = await app.request('/api/admin/observability/debug-agent-traces', {}, env);
+      expect(all.status).toBe(200);
+      const body = (await all.json()) as { traces: Array<{ id: string }>; truncated: boolean };
+      expect(body.traces.map((trace) => trace.id)).toEqual(['trace-failed', 'trace-ok']);
+      expect(body.truncated).toBe(false);
+
+      const failed = await app.request(
+        '/api/admin/observability/debug-agent-traces?outcome=failed&since=2026-12-09T00:00:00Z&until=2026-12-10T00:00:00Z',
+        {},
+        env
+      );
+      expect(
+        ((await failed.json()) as { traces: Array<{ id: string; failureCode: string }> }).traces
+      ).toEqual([expect.objectContaining({ id: 'trace-failed', failureCode: 'TURN_LIMIT' })]);
+    });
+
+    it('returns one trace with its stored document, and 404 for an unknown id', async () => {
+      const env = traceEnv();
+      const ok = await app.request('/api/admin/observability/debug-agent-traces/trace-ok', {}, env);
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toMatchObject({
+        trace: { id: 'trace-ok', outcome: 'succeeded' },
+        document: { traceId: 'trace-ok' },
+      });
+      const missing = await app.request(
+        '/api/admin/observability/debug-agent-traces/nope',
+        {},
+        env
+      );
+      expect(missing.status).toBe(404);
+    });
+
+    it('rejects invalid filters and non-superadmins', async () => {
+      const env = traceEnv();
+      for (const query of ['outcome=weird', 'since=yesterday', 'limit=0']) {
+        const response = await app.request(
+          `/api/admin/observability/debug-agent-traces?${query}`,
+          {},
+          env
+        );
+        expect(response.status).toBe(400);
+      }
+      const forbidden = await app.request(
+        '/api/admin/observability/debug-agent-traces',
+        { headers: { 'x-test-role': 'non-superadmin' } },
+        env
+      );
+      expect(forbidden.status).toBe(403);
     });
   });
 

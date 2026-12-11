@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+
+import { writeServiceModule } from './build-service.mjs';
 const app = fileURLToPath(new URL('..', import.meta.url));
 const source = new URL('../../../packages/ui/src/glass/', import.meta.url);
 const output = new URL('../public/scene/', import.meta.url);
@@ -71,11 +73,11 @@ shell = shell.replace(
   `url(data:font/woff2;base64,${font.toString('base64')})`
 );
 const clientScriptSource = await readFile(
-  new URL('../src/maintenance-client-script.ts', import.meta.url),
+  new URL('../src/service/client-script.ts', import.meta.url),
   'utf8'
 );
 const clientScriptMatch = /maintenanceClientScript = `([^`]+)`/.exec(clientScriptSource);
-if (!clientScriptMatch) throw new Error('maintenance-client-script.ts: script template not found');
+if (!clientScriptMatch) throw new Error('service/client-script.ts: script template not found');
 const maintenanceClientScript = clientScriptMatch[1];
 const scriptHashes = [
   ...[...shell.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]),
@@ -94,3 +96,5 @@ await writeFile(
     ';\n'
 );
 await rm(new URL('../site-static/maintenance-shell.html', import.meta.url));
+// The owner-account service imports the brand module generated above.
+await writeServiceModule();

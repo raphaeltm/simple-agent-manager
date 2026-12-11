@@ -22,6 +22,11 @@
       "registryUrl": "https://www.npmjs.com/package/@axe-core/playwright",
       "necessity": "Runs accessibility assertions in browser evidence tests."
     },
+    "@cloudflare/vitest-plugin": {
+      "registryUrl": "https://www.npmjs.com/package/@cloudflare/vitest-plugin",
+      "homepageUrl": "https://developers.cloudflare.com/workers/testing/vitest-integration/",
+      "necessity": "Official replacement for @cloudflare/vitest-pool-workers with supported Vitest 5 peers; runs the existing API Workers suites in workerd with unchanged test isolation, bindings and outbound mocks."
+    },
     "@cloudflare/workers-oauth-provider": {
       "registryUrl": "https://www.npmjs.com/package/@cloudflare/workers-oauth-provider",
       "necessity": "Maintained Workers OAuth server provides PKCE, hashed tokens, audience binding and refresh rotation independently from user login."
@@ -129,6 +134,11 @@
       "registryUrl": "https://www.npmjs.com/package/drizzle-orm",
       "necessity": "Defines the D1 schema in worker-core; already the API worker ORM at the same pinned version."
     },
+    "esbuild": {
+      "registryUrl": "https://www.npmjs.com/package/esbuild",
+      "homepageUrl": "https://esbuild.github.io/",
+      "necessity": "Bundles the installer's typed owner-account service (apps/installer/src/service) into the single Worker module provision.ts uploads. Same pinned 0.28.2 already resolved for apps/www and Astro; no new resolved version."
+    },
     "eslint": {
       "registryUrl": "https://www.npmjs.com/package/eslint",
       "necessity": "Runs authoritative lint and local rule fixtures."
@@ -176,6 +186,11 @@
     "jose": {
       "registryUrl": "https://www.npmjs.com/package/jose",
       "necessity": "Signs GitHub App JWTs in repo-hosting; the API worker uses the same catalog version for its own JWTs."
+    },
+    "miniflare": {
+      "registryUrl": "https://www.npmjs.com/package/miniflare",
+      "homepageUrl": "https://developers.cloudflare.com/workers/testing/miniflare/",
+      "necessity": "Explicit typed development dependency for the existing native SAM, hosted Git and SMTP Worker fixtures; matches the Vitest plugin stable runtime version and provides convertV4MiniflareOptions for their existing binding and storage options."
     },
     "oxlint": {
       "registryUrl": "https://www.npmjs.com/package/oxlint",

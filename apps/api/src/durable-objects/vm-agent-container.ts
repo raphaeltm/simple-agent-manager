@@ -31,11 +31,18 @@ import {
   renewActiveWork,
   startActiveWork,
 } from './vm-agent-container-active-work';
+import { loadLiveAgentResumeAuthority } from './vm-agent-container-agent-resume';
 import {
   inspectStoredVmAgentContainerLifecycle,
   type VmAgentContainerLifecycleInspection,
   type VmAgentContainerLifecycleStatus,
 } from './vm-agent-container-lifecycle';
+import {
+  inactiveAgentResumeFailure,
+  inspectObservedRuntimeAgent,
+  reconcileObservedRuntimeAgent,
+  stoppedRecoveryResult,
+} from './vm-agent-container-live-resume';
 import {
   loadRuntimeRecoveryContext,
   persistRuntimeRecovered,
@@ -59,7 +66,6 @@ import {
   persistRuntimeEnded,
   persistRuntimeSleeping,
   persistRuntimeSleepingAfterRevokedWake,
-  probeLiveRuntimeSession,
   resolveRuntimeSettings,
   runtimeRecoveryResponse as recoveryResponse,
   runtimeResultResponse as resultResponse,
@@ -119,14 +125,6 @@ function sameSourceTaskGuard(
     (left.projectEventWake?.subscriptionId ?? null) ===
       (right.projectEventWake?.subscriptionId ?? null)
   );
-}
-function stoppedRecoveryResult(): VmAgentContainerRecoveryResult {
-  return {
-    ok: false,
-    status: 'stopped',
-    code: 'RUNTIME_STOPPED',
-    message: RUNTIME_STOPPED_MESSAGE,
-  };
 }
 
 function revokedSourceTaskResponse(): Response {
@@ -324,7 +322,9 @@ export class VmAgentContainer extends Container<Env> {
 
   async resumeRuntime(agentSessionId?: string): Promise<VmAgentContainerRecoveryResult> {
     const lifecycle = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
-    if (lifecycle === 'running') {
+    if (lifecycle !== 'running') return this.ensureAwake();
+    let probeFailed = false;
+    try {
       const config = await this.ctx.storage.get<VmAgentContainerLaunchConfig>('launchConfig');
       const context = config
         ? await loadRuntimeRecoveryContext(this.env, {
@@ -332,54 +332,65 @@ export class VmAgentContainer extends Container<Env> {
             preferredAgentSessionId: agentSessionId,
           })
         : null;
-      if (!config || !context) {
-        return {
-          ok: false,
-          status: 'degraded',
-          code: 'RUNTIME_RECOVERY_DEGRADED',
-          message: RUNTIME_RECOVERY_DEGRADED_MESSAGE,
-        };
+      if (!config || !context) return stoppedRecoveryResult();
+      // Unlike the SDK fetch, this read cannot restart compute. Stop may win
+      // while it waits: recheck lifecycle under the mutex before any mutation.
+      const container = this.ctx.container;
+      if (!container) {
+        probeFailed = true;
+        throw new Error('runtime_not_running');
       }
+      const input = {
+        env: this.env,
+        userId: context.userId,
+        nodeId: config.nodeId,
+        workspaceId: config.workspaceId,
+        agentSessionId: context.agentSessionId,
+        vmAgentPort: config.vmAgentPort,
+        containerFetch: (request: Request, port: number) =>
+          container.getTcpPort(port).fetch(request.url, request),
+      };
+      const target = toRuntimeRecoveryTarget(config, context);
+      const observed = await loadLiveAgentResumeAuthority(this.env, target, context);
+      let state: Awaited<ReturnType<typeof inspectObservedRuntimeAgent>>;
       try {
-        const live = await probeLiveRuntimeSession({
-          env: this.env,
-          userId: context.userId,
-          nodeId: config.nodeId,
-          workspaceId: config.workspaceId,
-          agentSessionId: context.agentSessionId,
-          vmAgentPort: config.vmAgentPort,
-          containerFetch: (request, port) => this.containerFetch(request, port),
-        });
-        if (live) {
-          const reconciled = await this.withLifecycleLock(async () => {
-            const current = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
-            if (current !== 'running') return false;
-            const persisted = await persistRuntimeRecovered(
-              this.env,
-              toRuntimeRecoveryTarget(config, context),
-              'none'
-            );
-            return persisted !== false;
-          });
-          if (reconciled) return { ok: true, status: 'running' };
-          await this.stop().catch(() => undefined);
-          return stoppedRecoveryResult();
-        }
-        await this.beginUnexpectedRecovery({
-          trigger: 'request',
-          cause: { kind: 'missing_session_host', httpStatus: 404 },
-          promptDisposition: 'none',
-        });
+        state = container.running ? await inspectObservedRuntimeAgent(input, observed) : 'missing';
       } catch (error) {
-        await this.beginUnexpectedRecovery({
-          trigger: 'request',
-          cause: {
-            kind: 'transport_interrupted',
-            errorName: error instanceof Error ? error.name : 'unknown',
-          },
-          promptDisposition: 'none',
-        });
+        probeFailed = true;
+        throw error;
       }
+      const resumed = await this.withLifecycleLock(
+        async (): Promise<VmAgentContainerRecoveryResult | null> => {
+          // A pending startup release owns admission even before D1 finalizes.
+          await assertStartupSleepAdmission(this.ctx.storage);
+          if ((await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus')) !== 'running')
+            return stoppedRecoveryResult();
+          if (state === 'missing') return null;
+          if (state === 'unready') return inactiveAgentResumeFailure();
+          return reconcileObservedRuntimeAgent(input, target, context, observed, state);
+        }
+      );
+      if (resumed) return resumed;
+      await this.beginUnexpectedRecovery({
+        trigger: 'request',
+        cause: { kind: 'missing_session_host', httpStatus: 404 },
+        promptDisposition: 'none',
+      });
+    } catch (error) {
+      if (!probeFailed) {
+        log.warn('vm_agent_container_live_agent_resume_failed', {
+          errorName: error instanceof Error ? error.name : 'unknown',
+        });
+        return inactiveAgentResumeFailure();
+      }
+      await this.beginUnexpectedRecovery({
+        trigger: 'request',
+        cause: {
+          kind: 'transport_interrupted',
+          errorName: error instanceof Error ? error.name : 'unknown',
+        },
+        promptDisposition: 'none',
+      });
     }
     return this.ensureAwake();
   }
@@ -1345,6 +1356,12 @@ export class VmAgentContainer extends Container<Env> {
             ? {
                 SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL:
                   this.env.SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL,
+              }
+            : {}),
+          ...(this.env.SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT
+            ? {
+                SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT:
+                  this.env.SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT,
               }
             : {}),
           ...(this.env.SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT

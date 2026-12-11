@@ -8,7 +8,7 @@ catalog:
   # === Build & Dev Tooling ===
   typescript: 5.9.3
   vite: 8.3.8
-  vitest: 4.1.5
+  vitest: 5.1.2
   tsx: 4.23.1
   '@eslint/js': 9.39.5
   '@astrojs/check': 0.9.12
@@ -19,7 +19,7 @@ catalog:
   jsdom: 29.1.1
 
   # === Vitest Ecosystem ===
-  '@vitest/coverage-v8': 4.1.7
+  '@vitest/coverage-v8': 5.1.2
   '@vitejs/plugin-react': 6.1.1
 
   # === TypeScript ESLint ===
@@ -40,7 +40,7 @@ catalog:
   eslint-plugin-react-hooks: 7.1.1
   '@types/react': 19.3.0
   '@types/react-dom': 19.3.0
-  react-router: 8.5.1
+  react-router: 8.5.3
   lucide-react: 0.460.0
 
   # === Testing ===

@@ -28,9 +28,15 @@ vi.mock('../../../src/services/file-library', () => ({
   updateTags: vi.fn(),
   deleteFiles: vi.fn(),
 }));
-vi.mock('../../../src/services/workspace-file-transfer', () => ({
+// The real workspace download (`withWorkspaceFileDownload`) runs; only the VM agent fetch and
+// token signing are replaced, so the reservation is taken exactly where production takes it.
+vi.mock('../../../src/services/node-agent', () => ({ fetchNodeAgent: mocks.workspaceRead }));
+vi.mock('../../../src/services/jwt', () => ({
+  signTerminalToken: async () => ({ token: 'terminal-token' }),
+}));
+vi.mock('../../../src/services/workspace-file-transfer', async (original) => ({
+  ...(await original<typeof import('../../../src/services/workspace-file-transfer')>()),
   resolveWorkspaceVmUrl: async () => ({ vmBaseUrl: 'https://vm.example.test', nodeId: 'node' }),
-  downloadFromWorkspace: mocks.workspaceRead,
   uploadToWorkspace: mocks.workspaceWrite,
   validateRelativePath: () => null,
 }));
@@ -68,12 +74,26 @@ const token = {
 };
 const params = { fileId: 'file', filePath: 'file.bin' };
 
+/** A VM agent file download response, as `handleFileDownload` sends it (with Content-Length). */
+function workspaceFile(bytes: number, init: { cancel?: () => void } = {}): Response {
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        controller.enqueue(new Uint8Array(bytes));
+        controller.close();
+      },
+      cancel: init.cancel,
+    },
+    { highWaterMark: 0 }
+  );
+  return new Response(body, {
+    headers: { 'Content-Length': String(bytes), 'Content-Type': 'application/octet-stream' },
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.workspaceRead.mockImplementation(async () => ({
-    data: new ArrayBuffer(4),
-    contentType: 'application/octet-stream',
-  }));
+  mocks.workspaceRead.mockImplementation(async () => workspaceFile(4));
   mocks.download.mockImplementation(async () => ({
     data: new ArrayBuffer(4),
     file: { id: 'file', filename: 'file.bin', directory: '/', sizeBytes: 4 },
@@ -92,12 +112,17 @@ describe('Library shared memory consumer entry points', () => {
   it.each([handleUploadToLibrary, handleReplaceLibraryFile, handleDownloadLibraryFile])(
     'refuses a busy permit before buffering in %s',
     async (handler) => {
+      const cancel = vi.fn();
+      mocks.workspaceRead.mockImplementationOnce(async () => workspaceFile(4, { cancel }));
       const release = acquireLibraryMemory();
       try {
         const result = await handler(1, params, token, env);
         expect(result).toHaveProperty('error');
-        expect(mocks.workspaceRead).not.toHaveBeenCalled();
         expect(mocks.download).not.toHaveBeenCalled();
+        expect(mocks.upload).not.toHaveBeenCalled();
+        expect(mocks.replace).not.toHaveBeenCalled();
+        // Workspace transfers open the response for its declared size, then cancel it unread.
+        if (handler !== handleDownloadLibraryFile) expect(cancel).toHaveBeenCalledOnce();
       } finally {
         release();
       }
@@ -115,10 +140,13 @@ describe('Library shared memory consumer entry points', () => {
       const pending = new Promise<void>((resolve) => {
         releaseWrite = resolve;
       });
-      const data = new ArrayBuffer(4);
-      mocks.workspaceRead.mockResolvedValueOnce({ data, contentType: 'application/octet-stream' });
+      let data: ArrayBuffer | undefined;
       const write = handler === handleUploadToLibrary ? mocks.upload : mocks.replace;
-      write.mockImplementationOnce(async () => {
+      const dataArg = handler === handleUploadToLibrary ? 8 : 9;
+      write.mockImplementationOnce(async (...args: unknown[]) => {
+        const received = args[dataArg];
+        if (!(received instanceof ArrayBuffer)) throw new Error('Missing workspace plaintext');
+        data = received;
         entered();
         await pending;
         throw new Error('storage unavailable');
@@ -126,13 +154,13 @@ describe('Library shared memory consumer entry points', () => {
       const operation = handler(1, params, token, env);
       await started;
       try {
-        expect(data.byteLength).toBe(4);
+        expect(data?.byteLength).toBe(4);
         expect(() => acquireLibraryMemory()).toThrow();
       } finally {
         releaseWrite();
         await operation;
       }
-      expect(data.byteLength).toBe(0);
+      expect(data?.byteLength).toBe(0);
       acquireLibraryMemory()();
     }
   );

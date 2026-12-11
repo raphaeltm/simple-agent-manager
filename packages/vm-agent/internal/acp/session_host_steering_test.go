@@ -235,7 +235,9 @@ func TestSteeringSupportFromInitialize(t *testing.T) {
 		meta                  map[string]any
 		advertised, supported bool
 	}{
-		{"claude pinned", "@agentclientprotocol/claude-agent-acp", "0.102.0", advertised, true, false},
+		{"stock claude steers at priority now", "@agentclientprotocol/claude-agent-acp", "0.102.0", advertised, true, false},
+		{"sam claude steers at priority next", "@agentclientprotocol/claude-agent-acp", "0.102.0-sam-s1", advertised, true, true},
+		{"sam claude version on another adapter name", "other-claude-acp", "0.102.0-sam-s1", advertised, true, false},
 		{"claude explicit idle behavior still unsafe", "@agentclientprotocol/claude-agent-acp", "0.102.0", withIdle, true, false},
 		{"claude newer", "@agentclientprotocol/claude-agent-acp", "0.90.0", advertised, true, false},
 		{"claude before promptRequired", "@agentclientprotocol/claude-agent-acp", "0.80.9", advertised, true, false},
@@ -254,7 +256,7 @@ func TestSteeringSupportFromInitialize(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got := steeringSupportFromInitialize(acpsdk.InitializeResponse{
 				AgentInfo: &acpsdk.Implementation{Name: tc.adapter, Version: tc.version},
-				Meta:      tc.meta,
+				Meta:      sdkFixtureMeta(tc.meta),
 			})
 			if got.Advertised != tc.advertised || got.Supported() != tc.supported {
 				t.Fatalf("support = %+v, want advertised=%v supported=%v", got, tc.advertised, tc.supported)

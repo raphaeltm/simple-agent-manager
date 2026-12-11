@@ -157,6 +157,22 @@
         "2f680fbf092613edf6d693f56b9f6935342a3210f0d3bc2f14c5c4a6f68aefb2",
         "89e46bd75a609cb349a30aa5488628928ae95c50aa7f3c8f1161f1857f539762"
       ]
+    },
+    {
+      "classification": "code-identifier",
+      "reason": "PR #3081 aligned Vitest migration task line 5 contains the original public Git commit identifier, independently verified against GitHub by the local security reviewer with pinned Gitleaks 8.30.1. A code-search keyword elsewhere in the task activates the detector for this ordinary 40-character hexadecimal commit identifier. Exact rule, task path, line and match bytes only; no credential and no scanner or broad-ignore change.",
+      "owner": "security",
+      "reviewedAt": "2026-12-09T14:43:00.000Z",
+      "expiresAt": "2027-01-08T14:43:00.000Z",
+      "digests": ["c47e3e23f4927ed557b1cc5bee0f897856f0201288c1eed6e2e31a7142d248fe"]
+    },
+    {
+      "classification": "documented-example",
+      "reason": "Independent security review of the archived GitHub refresh repair validation record: one committed sentence contains only public test counts and outcome words. The current prose is rewritten as ordinary sentences; this exact historical rule/path/line/content remains in the bounded PR-range scan. No credential material. No scanner policy or default changes.",
+      "owner": "security",
+      "reviewedAt": "2026-12-11T05:42:00.000Z",
+      "expiresAt": "2027-01-10T05:42:00.000Z",
+      "digests": ["173376acc2a32841f0331bcd4c3291890aea1b2657c5a43bff3ce6d42b3378e0"]
     }
   ]
 }

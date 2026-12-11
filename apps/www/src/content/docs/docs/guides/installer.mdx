@@ -137,6 +137,179 @@ a database rollback, so rolling back to an older version isn't offered. A releas
 commit on SAM's `main` branch whose full test run succeeded, tagged daily as `vYYYY.MM.DD`
 (`.github/workflows/release.yml`).
 
+After every successful install, update or takeover, the installation service also updates itself
+to the version that ships with the SAM it just deployed (`apps/installer/src/service/self-update.ts`).
+Its vars, secrets and stored state stay as they are. If that step fails, your SAM is still
+deployed: the service page says the service could not update itself, keeps running its current
+version, and tries again after the next successful deployment. The service's `/health` page
+reports its running version. To undo a service update, roll the `sam-maintenance-…` Worker back to
+its previous version under **Workers & Pages → Deployments** in the Cloudflare dashboard.
+
+### The installation's own copy of SAM's code
+
+Where your Cloudflare account has [Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/)
+and the service's token was granted it, the installation service keeps its own copy of SAM's code
+in your account: an Artifacts repo named `<service name>-source` (`apps/installer/src/service/internal-repo.ts`).
+
+- **Created once.** The service imports SAM's `main` branch from GitHub, with its full history:
+  builds need the history, and it fits Artifacts' 1 GB repo limit. The import runs in the
+  background; the service page says when it is still importing.
+- **Kept current.** Once a day, and whenever you select **Sync now** on the service page, a short
+  job in your account fast-forwards the copy to GitHub's `main` (`apps/installer/src/service/sync-supervisor.ts`).
+  If the copy's `main` was rewritten (it is not an earlier point of GitHub's, for example because
+  an agent pushed to it), the sync moves it back onto GitHub's `main`; a copy that shares no history
+  with GitHub's is left alone and the page says so. A gap too large for one push is sent as several smaller pushes. The page shows the last
+  sync time, the commit and any error. A sync never runs while SAM is being deployed.
+- **Builds use it.** Installs and updates clone the approved commit from this copy with a
+  short-lived, read-only token, revoked once the source is ready. A commit the copy does not hold
+  yet, such as a release newer than the last sync, is built from GitHub as before, and the
+  service starts a sync. The page's installation details say where the last build came from.
+
+Without Artifacts, or if the service's token lacks the Artifacts permission, the page shows
+**Internal repo unavailable** with the reason, and builds take SAM's code from GitHub as before.
+Nothing fails because Artifacts is missing. Updates still move forward only, to the latest
+release.
+
+### Let SAM agents use the installation service
+
+SAM agents can push to the internal repo, deploy a commit, follow the build and sync the repo,
+using the [workload identity token](/docs/guides/workload-identity/) their own SAM installation
+issues (`apps/installer/src/service/agent-api.ts`). Nothing is allowed until you trust them, and
+only you can do that, on the service page: no agent and no API can change the setting. Trusting a
+project lets its agents deploy to this installation with its Cloudflare credentials, so trust only
+projects whose agents you would let deploy.
+
+**Turn it on.** On the service page, open **Agent access → Trust setting** and save JSON naming the
+SAM installation that issues the tokens and the projects whose agents you trust. Find the issuer,
+project ID and user ID in a chat's **Details → Workload identity (OIDC)** on that installation.
+
+```json
+{
+  "issuer": "https://api.example.com/oidc",
+  "allowedSources": [{ "projectId": "TRUSTED_PROJECT_ID", "userId": "TRUSTED_USER_ID" }]
+}
+```
+
+| Field                     | Required | Meaning                                                                                                                      |
+| ------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `issuer`                  | yes      | The issuing installation's issuer, exactly as shown. `https`, a public host, no trailing slash.                              |
+| `allowedSources`          | yes      | Up to 50 entries. Each names a `projectId`; add `userId` to trust only that user's agents, `agentProfileId` for one profile. |
+| `maxCallsPerHour`         | no       | Calls per issuer, project and user in each hour, `1`–`10000`. Default `240`.                                                 |
+| `maxAttemptsPerIpPerHour` | no       | Calls per client IP in each hour, counted before the token is checked, `1`–`100000`. Default `600`.                          |
+| `jwksCacheSeconds`        | no       | How long the issuer's public keys are cached, `30`–`3600`. Default `600`.                                                    |
+| `jwksTimeoutSeconds`      | no       | Timeout for fetching those keys, `1`–`30`. Default `5`.                                                                      |
+| `clockToleranceSeconds`   | no       | Allowed clock difference, `0`–`300`. Default `30`.                                                                           |
+
+An unknown field, a missing field or an invalid value is refused and the previous setting stays.
+Save an empty box to turn agent access off; while it is off, the agent API does not exist. The
+section also lists the last 20 agent calls, and counts calls refused before trust was
+established: an invalid token, or a valid one from a project or user you did not list.
+
+**The audience** is the service's own address, for example
+`https://sam-maintenance-0123456789abcdef.example.workers.dev`, shown in the section. A token
+requested for any other audience is refused, and so is one that is expired, signed by another key,
+from another issuer, or from a project or user you did not list. The service checks the token
+itself (`apps/installer/src/service/agent-identity.ts`): RS256 signature against the issuer's
+published keys, issuer, audience, expiry and issue time, as SAM's [agent sign-in](/docs/guides/agent-sign-in/)
+does. A token can be used for several calls until it expires (at most 10 minutes).
+
+**What agents can do.** Every call sends `Authorization: Bearer <token>` and gets JSON back.
+
+| Call                            | What it does                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /api/agent/push-token`    | Returns `{ remote, token, expiresAt, branchPrefix }`: a token that can write to the internal repo, for 30 minutes by default (`AGENT_PUSH_TOKEN_SECONDS`, 60–7200).                                                                                                                                                                                                                                                |
+| `POST /api/agent/deploy`        | Body `{ "commit": "<40-character SHA>" }`, optionally `"holdMinutes"`. Builds and deploys a commit the internal repo holds, through the same path as your updates. The caller must hold the deploy queue's turn (below). Which commits are allowed depends on staging mode (below). Answers `202` with `jobId` and `holdExpiresAt`, `409` `NOT_YOUR_TURN` with the queue, or `409` with the running job's `jobId`. |
+| `GET /api/agent/jobs/{id}`      | Status, current phase, start and end times, the failure reason, and the last log lines of a stopped job (the same lines as the page's **Technical details**). Only the most recent job is kept.                                                                                                                                                                                                                    |
+| `POST /api/agent/sync`          | Starts a sync of the internal repo from GitHub `main`.                                                                                                                                                                                                                                                                                                                                                             |
+| `POST /api/agent/queue/reserve` | Body `{ "taskId"?, "label"? }`, for display only. Takes or renews a place in the deploy queue. Answers `reservation` (`reserved`, `renewed` or `holds`) and the queue.                                                                                                                                                                                                                                             |
+| `GET /api/agent/queue`          | The holder, the queue with each entry's estimated turn, and `you`: `holds`, `mayDeploy`, `position`, `turnStarts`, `turnEnds`.                                                                                                                                                                                                                                                                                     |
+| `POST /api/agent/queue/release` | Gives up the hold or the place. Answers `released` (`holder`, `queue` or `nothing`) and the queue.                                                                                                                                                                                                                                                                                                                 |
+
+Every answer to a trusted agent carries `mode`: `staging` or `production`.
+
+Agents never start a first install or a takeover: a deploy needs a finished first deployment.
+The service adds no other checks to a deploy: no smoke tests, Durable Object migration guards or
+audits. Agents run tests and other checks themselves.
+
+**Staging mode.** A setting on the service page, under **Staging mode**, that only you can change
+(`apps/installer/src/service/staging-mode.ts`). No agent route reads or writes it. Turning it on
+asks you to confirm: trusted agents can then deploy code they wrote, and that code runs with this
+installation's Cloudflare credentials. Use it for test installations only. While it is on, a
+banner at the top of the page says so, and the section lists the last 20 changes. A job keeps the
+mode it was requested under, including when you resume it.
+
+|                                             | Off (default)                                                                               | On                                                                                                       |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Commits an agent may deploy                 | On GitHub `main`, newer than the deployed commit, with the internal `main` following GitHub | Any commit the internal repo holds: `agent/...` branches, older commits and the deployed commit included |
+| Always required                             | A full 40-character SHA, in the internal repo, supporting the installer                     | The same                                                                                                 |
+| A database ahead of the code                | A takeover refuses it                                                                       | Accepted (a takeover still needs an administrator)                                                       |
+| Migration safety checks for destructive SQL | Run                                                                                         | Run                                                                                                      |
+| This service's own code                     | Updates itself from the deployed commit                                                     | An agent deploy never replaces it; your updates still do                                                 |
+| Your updates                                | Latest release, forward only, with your approval                                            | The same                                                                                                 |
+
+**Deploy queue.** One agent at a time may deploy, in reservation order
+(`apps/installer/src/service/agent-queue.ts`). It follows the same rules the staging GitHub
+workflow used:
+
+- The **holder** may deploy again until its hold expires. A deploy holds the slot for the expected
+  deploy time (`AGENT_QUEUE_EXPECTED_DEPLOY_MINUTES`, default 30) plus `holdMinutes` of live checks
+  (`AGENT_QUEUE_DEFAULT_HOLD_MINUTES`, default 30, at most `AGENT_QUEUE_MAX_HOLD_MINUTES`, default 120).
+- When the slot is free, the first in the queue has a **turn** of `AGENT_QUEUE_GRACE_MINUTES`
+  (default 10) to deploy. After an early release the turn lasts until the holder's announced expiry
+  plus that grace. A missed turn drops the entry and the next one gets its own. A turn end already
+  reported is never moved earlier.
+- A deploy into a free slot that nobody waits for goes straight through.
+- A reservation expires after `AGENT_QUEUE_RESERVATION_MINUTES` (default 480) unless renewed by
+  reserving again, which keeps the place. The queue holds at most `AGENT_QUEUE_MAX_ENTRIES`
+  entries (default 50, at most 60), and one user at most `AGENT_QUEUE_MAX_ENTRIES_PER_USER`
+  places, the hold included (default 3).
+- A place belongs to the verified token's issuer, project, user and task (or workspace, for a
+  token without a task). The `taskId` and `label` an agent sends are shown, never trusted.
+
+The page's **Agent access** section shows the holder and the queue, with **Clear the deploy
+queue** to drop the holder and every reservation.
+
+**Push to `agent/...` branches.** Artifacts tokens cannot be limited to some branches, so a push
+token could also move `main`. Agents push to `refs/heads/agent/<name>` by convention, and the
+service does not rely on that: before every agent deploy it checks that the internal `main` is
+GitHub's `main` or an earlier point of it (`apps/installer/src/service/main-integrity.ts`). If it is
+not, the deploy is refused, the page shows **The internal main was rewritten**, and a sync moves
+it back onto GitHub's `main`.
+
+**Audit log.** Each call from a verified agent is recorded in the service: issuer, project, user
+and task, the call, the commit or job, the result and the time. The log keeps the last 200 calls
+(`AGENT_AUDIT_MAX_ENTRIES`, at most 250) from the last 30 days (`AGENT_AUDIT_RETENTION_DAYS`).
+Tokens are never recorded or logged.
+
+An agent run from a SAM chat, with `exec_with_secrets` and `oidc: { audience: "<service address>" }`
+so the command receives `SAM_OIDC_TOKEN`:
+
+```bash
+SERVICE=https://sam-maintenance-0123456789abcdef.example.workers.dev
+auth=(-H "Authorization: Bearer $SAM_OIDC_TOKEN")
+json=(-H 'content-type: application/json')
+# 1. Reserve; repeat (with a fresh token) until .queue.you.mayDeploy is true.
+curl -sS --fail-with-body -X POST "${auth[@]}" "${json[@]}" -d '{"label":"my-change"}' \
+  "$SERVICE/api/agent/queue/reserve" | jq .queue.you
+# 2. Push.
+push=$(curl -sS --fail-with-body -X POST "${auth[@]}" "$SERVICE/api/agent/push-token")
+remote=$(jq -r .remote <<<"$push"); token=$(jq -r .token <<<"$push")
+# The push token reaches git through its environment, never a URL or the command line.
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$remote.extraHeader" \
+  GIT_CONFIG_VALUE_0="Authorization: Bearer $token" \
+  git push "$remote" "HEAD:refs/heads/agent/my-change"
+# 3. Deploy, holding the slot for 30 minutes of checks after the build.
+job=$(curl -sS --fail-with-body -X POST "${auth[@]}" "${json[@]}" \
+  -d "{\"commit\":\"$(git rev-parse HEAD)\",\"holdMinutes\":30}" "$SERVICE/api/agent/deploy" | jq -r .jobId)
+# 4. Follow the build until .status is completed (or failed).
+curl -sS "${auth[@]}" "$SERVICE/api/agent/jobs/$job"
+# 5. After your checks, release.
+curl -sS -X POST "${auth[@]}" "${json[@]}" -d '{}' "$SERVICE/api/agent/queue/release"
+```
+
+Workload identity tokens live a few minutes, so follow a long build with a fresh token on each
+status call. Without staging mode, agents can deploy only commits already on GitHub `main`.
+
 ## Move an existing SAM to the installer
 
 If your SAM was deployed some other way, for example from a GitHub fork by its **Deploy Production**

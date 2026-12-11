@@ -124,6 +124,16 @@ const (
 	// control-plane progress callback. Override via
 	// SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT.
 	DefaultSessionSnapshotProgressReportTimeout = 5 * time.Second
+
+	// DefaultSessionSnapshotUploadResponseHeaderTimeout bounds the wait for
+	// response headers after a snapshot artifact PUT has sent its last byte.
+	// R2 verifies x-amz-checksum-sha256 over the whole object before it answers,
+	// so a large HOME artifact legitimately takes longer than the 10s
+	// control-plane default; two production sleeps lost their files to it on
+	// 2026-12-09. The upload sends progress heartbeats while it waits, so this
+	// does not race the control plane's 2-minute no-progress watchdog.
+	// Override via SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT.
+	DefaultSessionSnapshotUploadResponseHeaderTimeout = 2 * time.Minute
 )
 
 const (

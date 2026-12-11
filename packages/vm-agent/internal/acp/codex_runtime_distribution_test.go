@@ -22,7 +22,7 @@ func TestCodexRuntimeRejectsWritableDockerShadowBeforeExecution(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
-			if _, err := trustedCodexRuntimeDocker(); err != nil {
+			if _, err := trustedDockerClient(); err != nil {
 				t.Fatalf("trusted fixture rejected: %v", err)
 			}
 			target := binary

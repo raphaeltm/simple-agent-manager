@@ -340,3 +340,165 @@ test('restore over the real R2 transport leaves no storage credential behind', a
       assert.ok(!fs.readFileSync(file).includes(secret), file);
   });
 });
+
+// The installation's internal Artifacts repo (apps/installer/src/service/internal-repo.ts).
+// Its read token must reach git only as an environment header scoped to that remote: never
+// a URL, a command line, another git invocation, or another host.
+test('clones from the internal repo with the token only in an environment header', async () => {
+  const root = fs.mkdtempSync(join(tmpdir(), 'sam-source-internal-'));
+  const path = process.env.PATH;
+  try {
+    const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const git = (...args) =>
+      execFileSync(realGit, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const remote = join(root, 'upstream');
+    git('init', '-b', 'main', remote);
+    git('-C', remote, 'config', 'user.email', 'test@example.com');
+    git('-C', remote, 'config', 'user.name', 'Test');
+    fs.writeFileSync(join(remote, 'source'), 'approved');
+    git('-C', remote, 'add', '.');
+    git('-C', remote, 'commit', '-m', 'approved');
+    const commit = git('-C', remote, 'rev-parse', 'HEAD');
+    const bin = join(root, 'bin');
+    fs.mkdirSync(bin);
+    const log = join(root, 'git.log');
+    fs.writeFileSync(
+      join(bin, 'git'),
+      `#!/bin/sh\nprintf 'argv=%s key=%s value=%s\\n' "$*" "$GIT_CONFIG_KEY_0" "$GIT_CONFIG_VALUE_0" >> '${log}'\nexec '${realGit}' "$@"\n`,
+      { mode: 0o755 }
+    );
+    process.env.PATH = `${bin}:${path}`;
+    const token = 'art_v2_x_' + 'c0ffee'.repeat(6) + '?expires=1999999999';
+    const internal = `https://${'a'.repeat(32)}.artifacts.cloudflare.net/git/default/sam-x-source.git`;
+    const objects = new Map();
+    const store = {
+      get(key, file) {
+        if (!objects.has(key)) return false;
+        fs.writeFileSync(file, objects.get(key));
+        return true;
+      },
+      put(key, file) {
+        if (!objects.has(key)) objects.set(key, fs.readFileSync(file));
+      },
+    };
+    const environment = {
+      SAM_SOURCE_COMMIT: commit,
+      SAM_SOURCE_REMOTE: internal,
+      SAM_SOURCE_TOKEN: token,
+    };
+    // `remote` stands in for the network: the clone itself reads a local repository.
+    await restoreCanonicalSource({
+      environment,
+      store,
+      remote,
+      directory: join(root, 'restored'),
+      work: join(root, 'work'),
+    });
+    const lines = fs.readFileSync(log, 'utf8').trim().split('\n');
+    assert.ok(
+      lines.every((line) => !/c0ffee/.test(line.slice(0, line.indexOf(' key=')))),
+      'no git command line carries the token'
+    );
+    const clones = lines.filter((line) => line.startsWith('argv=clone '));
+    assert.equal(clones.length, 1);
+    assert.ok(
+      clones[0].endsWith(`key=http.${internal}.extraHeader value=Authorization: Bearer ${token}`)
+    );
+    // Every other git process ran without the header.
+    assert.ok(
+      lines
+        .filter((line) => !line.startsWith('argv=clone '))
+        .every((line) => !line.includes('extraHeader') && !line.includes('c0ffee'))
+    );
+    assert.equal(git('-C', join(root, 'restored'), 'rev-parse', 'HEAD'), commit);
+    for (const [remoteValue, tokenValue] of [
+      ['https://evil.example.com/git/default/sam-x-source.git', token],
+      [internal.replace('https://', 'http://'), token],
+      [internal, ''],
+      [internal, 'has space'],
+    ])
+      await assert.rejects(
+        restoreCanonicalSource({
+          environment: {
+            SAM_SOURCE_COMMIT: commit,
+            SAM_SOURCE_REMOTE: remoteValue,
+            SAM_SOURCE_TOKEN: tokenValue,
+          },
+          store,
+          remote,
+          directory: join(root, 'refused'),
+          work: join(root, 'work'),
+        }),
+        /Invalid internal source remote/
+      );
+  } finally {
+    process.env.PATH = path;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The internal repo is optional: if its clone fails, the same pinned commit comes from
+// GitHub, and the GitHub clone never carries the internal repo's header.
+test('falls back to the GitHub clone, without the header, when the internal clone fails', async () => {
+  const root = fs.mkdtempSync(join(tmpdir(), 'sam-source-fallback-'));
+  const path = process.env.PATH;
+  try {
+    const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const git = (...args) =>
+      execFileSync(realGit, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const upstream = join(root, 'upstream');
+    git('init', '-b', 'main', upstream);
+    git('-C', upstream, 'config', 'user.email', 'test@example.com');
+    git('-C', upstream, 'config', 'user.name', 'Test');
+    fs.writeFileSync(join(upstream, 'source'), 'approved');
+    git('-C', upstream, 'add', '.');
+    git('-C', upstream, 'commit', '-m', 'approved');
+    const commit = git('-C', upstream, 'rev-parse', 'HEAD');
+    const bin = join(root, 'bin');
+    fs.mkdirSync(bin);
+    const log = join(root, 'git.log');
+    fs.writeFileSync(
+      join(bin, 'git'),
+      `#!/bin/sh\nprintf 'argv=%s value=%s\\n' "$*" "$GIT_CONFIG_VALUE_0" >> '${log}'\nexec '${realGit}' "$@"\n`,
+      { mode: 0o755 }
+    );
+    process.env.PATH = `${bin}:${path}`;
+    const token = 'art_v2_x_' + 'beef'.repeat(9) + '?expires=1999999999';
+    const objects = new Map();
+    const store = {
+      get(key, file) {
+        if (!objects.has(key)) return false;
+        fs.writeFileSync(file, objects.get(key));
+        return true;
+      },
+      put(key, file) {
+        if (!objects.has(key)) objects.set(key, fs.readFileSync(file));
+      },
+    };
+    await restoreCanonicalSource({
+      environment: {
+        SAM_SOURCE_COMMIT: commit,
+        SAM_SOURCE_REMOTE: `https://${'a'.repeat(32)}.artifacts.cloudflare.net/git/default/x-source.git`,
+        SAM_SOURCE_TOKEN: token,
+      },
+      store,
+      // The internal clone fails (an unreachable repository); `fallbackRemote` stands in for GitHub.
+      remote: join(root, 'unreachable'),
+      fallbackRemote: upstream,
+      directory: join(root, 'restored'),
+      work: join(root, 'work'),
+    });
+    assert.equal(git('-C', join(root, 'restored'), 'rev-parse', 'HEAD'), commit);
+    const clones = fs
+      .readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .filter((line) => line.startsWith('argv=clone '));
+    assert.equal(clones.length, 2);
+    assert.ok(clones[0].includes('unreachable') && clones[0].includes('beef'));
+    assert.ok(clones[1].includes(upstream) && !clones[1].includes('beef'));
+  } finally {
+    process.env.PATH = path;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

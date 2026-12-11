@@ -1,8 +1,13 @@
 import type { ProjectDetailResponse, ProjectSummary } from '@simple-agent-manager/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { deleteProject } from '../lib/api';
 import { PROJECT_POLL_INTERVAL_MS } from '../lib/project-query-config';
-import { projectDetailQueryOptions, projectListQueryOptions } from '../lib/query-options';
+import {
+  projectDetailQueryOptions,
+  projectListQueryOptions,
+  projectQueryKeys,
+} from '../lib/query-options';
 
 interface UseProjectListOptions {
   queryScope: string;
@@ -46,8 +51,7 @@ export function useProjectList(options: UseProjectListOptions): UseProjectListRe
 
 interface UseProjectDetailResult {
   project:
-    | (ProjectDetailResponse & { recentSessions?: unknown[]; recentActivity?: unknown[] })
-    | null;
+    (ProjectDetailResponse & { recentSessions?: unknown[]; recentActivity?: unknown[] }) | null;
   loading: boolean;
   error: string | null;
   refresh: () => void;
@@ -76,5 +80,46 @@ export function useProjectDetail(
     refresh: () => {
       void query.refetch();
     },
+  };
+}
+
+/**
+ * Delete a project and drop it from every cached project list at once.
+ *
+ * The project list is shared by the sidebar, the dashboard and the Projects page, polls
+ * only every 30-60 s, and is persisted to IndexedDB (`projects/list` is on the
+ * persistence allowlist). Without this, a deleted project stayed in the sidebar and on
+ * the dashboard until the next poll, including across page reloads, which read to the
+ * user as "my deleted project came back".
+ *
+ * The detail query is left alone: the deleting page is usually still mounted when this
+ * resolves, and removing an observed query would refetch it into a 404. It is not
+ * persisted, so it simply expires.
+ */
+export function useDeleteProject(queryScope: string): {
+  deleteProject: (projectId: string) => Promise<void>;
+  isDeleting: boolean;
+} {
+  const queryClient = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: async (projectId: string) => {
+      await deleteProject(projectId);
+      return projectId;
+    },
+    onSuccess: (projectId) => {
+      queryClient.setQueriesData<ProjectSummary[]>(
+        { queryKey: projectQueryKeys.lists(queryScope) },
+        (projects) => projects?.filter((project) => project.id !== projectId)
+      );
+      // Not awaited: callers navigate away on success and must not wait on a list poll.
+      void queryClient.invalidateQueries({ queryKey: projectQueryKeys.lists(queryScope) });
+    },
+  });
+
+  return {
+    deleteProject: async (projectId: string) => {
+      await mutation.mutateAsync(projectId);
+    },
+    isDeleting: mutation.isPending,
   };
 }

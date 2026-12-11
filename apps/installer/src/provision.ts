@@ -1,9 +1,17 @@
-import { builderSource } from './builder';
 import { cloudflare as cloudflareRequest, CloudflareError } from './cloudflare';
 import type { InstallationCredentials } from './credentials';
 import type { InstallationConfig, WorkersDevPlan } from './installation-plan';
-import { maintenanceSource } from './maintenance';
+import { maintenanceServiceSource } from './maintenance-service.generated';
 import { digest } from './security';
+import {
+  SERVICE_COMPATIBILITY_DATE,
+  SERVICE_CONTAINERS,
+  SERVICE_DURABLE_OBJECT_BINDINGS,
+  SERVICE_DURABLE_OBJECT_CLASSES,
+  SERVICE_MAIN_MODULE,
+  serviceArtifactsBinding,
+  serviceScriptForm,
+} from './service/script-upload';
 
 export interface ProvisionInstallation {
   config: InstallationConfig;
@@ -183,54 +191,23 @@ async function uploadMaintenance(
   installation: ProvisionInstallation | undefined,
   bucket: string
 ) {
-  const body = new FormData();
-  body.set(
-    'metadata',
-    new Blob(
-      [
-        JSON.stringify({
-          main_module: 'worker.js',
-          compatibility_date: '2026-10-01',
-          // Only full installations run builds. Declaring a container needs the
-          // containers.write scope, which bootstrap consent does not grant, so a
-          // bootstrap upload that declares one is rejected with 403.
-          ...(installation ? { containers: [{ class_name: 'InstallationBuilder' }] } : {}),
-          migrations: {
-            new_tag: 'v1',
-            new_sqlite_classes: ['MaintenanceCoordinator', 'InstallationBuilder'],
-          },
-          bindings: [
-            {
-              type: 'durable_object_namespace',
-              name: 'MAINTENANCE',
-              class_name: 'MaintenanceCoordinator',
-            },
-            {
-              type: 'durable_object_namespace',
-              name: 'BUILDER',
-              class_name: 'InstallationBuilder',
-            },
-            ...Object.entries(plain).map(([name, text]) => ({ type: 'plain_text', name, text })),
-            ...Object.entries(secrets).map(([name, text]) => ({
-              type: 'secret_text',
-              name,
-              text,
-            })),
-            ...(installation
-              ? [{ type: 'r2_bucket', name: 'BUILDER_ARTIFACTS', bucket_name: bucket }]
-              : []),
-          ],
-        }),
+  const body = serviceScriptForm(
+    {
+      main_module: SERVICE_MAIN_MODULE,
+      compatibility_date: SERVICE_COMPATIBILITY_DATE,
+      // Only full installations run builds. Declaring a container needs the
+      // containers.write scope, which bootstrap consent does not grant, so a
+      // bootstrap upload that declares one is rejected with 403.
+      ...(installation ? { containers: SERVICE_CONTAINERS } : {}),
+      migrations: { new_tag: 'v1', new_sqlite_classes: SERVICE_DURABLE_OBJECT_CLASSES },
+      bindings: [
+        ...SERVICE_DURABLE_OBJECT_BINDINGS,
+        ...Object.entries(plain).map(([name, text]) => ({ type: 'plain_text', name, text })),
+        ...Object.entries(secrets).map(([name, text]) => ({ type: 'secret_text', name, text })),
+        ...(installation ? [serviceArtifactsBinding(bucket)] : []),
       ],
-      { type: 'application/json' }
-    )
-  );
-  body.set(
-    'worker.js',
-    new Blob([maintenanceSource + '\n' + builderSource], {
-      type: 'application/javascript+module',
-    }),
-    'worker.js'
+    },
+    maintenanceServiceSource
   );
   await cloudflare(token, `${prefix}/scripts/${name}`, { method: 'PUT', body });
 }
