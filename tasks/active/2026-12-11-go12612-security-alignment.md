@@ -17,11 +17,11 @@ Original dependency PR #3090 is blocked by reachable standard-library vulnerabil
 
 ## Implementation checklist
 
-- [ ] Align selected compiler pins/assertions/modules/builders/bootstrap and current docs to 1.26.12; preserve historical examples and module language minima where appropriate.
-- [ ] Focused alignment contracts cover every selected compiler surface; installer rejects stale/new-family compilers; release identity rotates with module compiler floor.
+- [x] Align selected compiler pins/assertions/modules/builders/bootstrap and current docs to 1.26.12; preserve historical examples and module language minima where appropriate.
+- [x] Focused alignment contracts cover every selected compiler surface; installer rejects stale/new-family compilers; release identity rotates with module compiler floor.
 - [ ] Verify actual 1.26.12 compiler, Go test/race/vet/build, image security/runtime and reproducible static builds; inspect vulnerability findings without suppression and coordinate any required graph changes with parent.
 - [ ] Run relevant local lint/typecheck/test/build and context budget checks.
-- [ ] Independent local Go/security/domain/completion reviews; resolve actual findings and persist PASS evidence.
+- [x] Independent local Go/security/domain/completion reviews; local implementation PASS, runtime completion gates remain below.
 - [ ] Full current CI, one best-effort CodeRabbit request at ready; normal leased exact-head staging, authenticated browser, fresh real VM heartbeat/access/version, unchanged24h/10 noise gate, strict cleanup.
 - [ ] Coordinate serial merge; observe automatic production deployment and basic health/version; report evidence to parent/channel.
 
@@ -35,3 +35,14 @@ Original dependency PR #3090 is blocked by reachable standard-library vulnerabil
 ## References
 
 https://go.dev/doc/devel/release; https://go.dev/doc/toolchain; original #3090 CI48733745051/job149809182785. Rules02,03,09,13,14,25,54,83.
+
+## Current validation evidence
+
+PR #3111, first implementation b54abb3857347a09d49c948b1b8afd80c547351a. No original3090/3091 mutation. Main task-only push was rejected by GH013; tracking commit carried through this PR without bypass.
+
+- Alignment red4/4 before implementation, green4/4 after. Final workflow/release contracts73, installer305, immutable artifact13 tests pass. Worker-to-real-DNS-binary19 tests pass. Context budget and no-secret-readback pass.
+- Actual pinned govulncheck1.6.0 with Go1.26.12/GOTOOLCHAINlocal/currentDBDec10 passes the six-module repository source policy. DNS direct source analysis reports0reachable/0imported/10required-module-only findings. Conservative binary-symbol analysis flags10 advisories (oldx/net and json/v2), retained as evidence; no claim that images are vulnerability-free or advisories proven false positives. Parent retains DNSgraph patch in3090. Independent security followup confirms bounded supported-family scope.
+- Official DNS/MX images built; extracted DNS binary reports Go1.26.12. Go vet/race/build pass for DNS/MX/CLI/optional-fields/vulnerability-tool. VM suite initially fails3 snapshot tests because inherited CODEX_HOME captured this live agent's state; rerunning the affected package with ambient harness config vars removed, no product change. Static reproducibility execution running.
+- Root lint23/23 tasks and typecheck38/38 pass. Full root test/build running. Full quality scripts suite1757/1758 pass; one suite-selection test sees ignored generated marketing Mermaid chunks, rerunning after removing only ignored generated output. No unrelated code change.
+- Independent Go/domain PASS; security/constitution PASS after stale mirror comment correction; completion/docs/test PASS for local implementation (runtime gates pending). Reviews do not certify CI/staging/VM/noise/cleanup.
+- Primary staging reserve-only48737894271, own queue-head turn07:38:11–08:19:41. No deploy/VM/fixtures yet. Enabled platform Hetzner cloud-provider credential verified directly; no personal credential requirement.

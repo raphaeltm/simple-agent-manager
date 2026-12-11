@@ -21,7 +21,8 @@ apt-get install -y -qq --no-install-recommends ca-certificates curl git jq build
 # error (a 404 from dl.google.com on 2026-11-03) must not fail an hour-long build.
 # go.dev redirects to dl.google.com, so both URLs share one CDN; it answered the
 # Cloudflare builder with 404 for over 20 minutes on 2026-11-07 while serving
-# other clients. Go therefore also has a byte-identical SAM prerelease mirror.
+# other clients. No verified SAM mirror has been published for Go 1.26.12;
+# use the two official URLs with the pinned checksum until one is available.
 # Six attempts with doubling delays (5+10+20+40+60 s by default) ride out about
 # two and a half minutes.
 # The checksum, not the source, decides acceptance.
