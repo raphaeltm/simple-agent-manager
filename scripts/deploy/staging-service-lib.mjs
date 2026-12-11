@@ -124,11 +124,10 @@ export function resolveInstallation(installations, name, env = {}) {
   if (typeof entry.baseDomain !== 'string' || !HOSTNAME.test(entry.baseDomain))
     throw new Error(`staging-services.json ${name}.baseDomain is not a hostname`);
   const override = env.STAGING_SERVICE_ORIGIN;
-  const origin = override
-    ? serviceOrigin(override, 'STAGING_SERVICE_ORIGIN')
-    : entry.serviceOrigin
-      ? serviceOrigin(entry.serviceOrigin, `staging-services.json ${name}.serviceOrigin`)
-      : null;
+  let origin = null;
+  if (override) origin = serviceOrigin(override, 'STAGING_SERVICE_ORIGIN');
+  else if (entry.serviceOrigin)
+    origin = serviceOrigin(entry.serviceOrigin, `staging-services.json ${name}.serviceOrigin`);
   return { name, origin, baseDomain: entry.baseDomain, overridden: Boolean(override) };
 }
 
@@ -173,9 +172,11 @@ export function readToken(env, origin, now) {
  * Output that replaces every registered secret with [redacted] before writing, so a token can
  * never reach the terminal even through an echoed error or git's own output.
  */
-export function createOutput(
-  write = { out: (s) => process.stdout.write(s), err: (s) => process.stderr.write(s) }
-) {
+export function createOutput(writers) {
+  const write = writers ?? {
+    out: (s) => process.stdout.write(s),
+    err: (s) => process.stderr.write(s),
+  };
   const secrets = new Set();
   const clean = (text) => {
     let result = String(text);
@@ -305,17 +306,26 @@ export function describeQueue(view, mode) {
     lines.push(
       `  ${entry.position}. ${who(entry)}: ${entry.status}, turn ${entry.turnStarts} to ${entry.turnEnds}`
     );
-  const you = view.you ?? {};
-  lines.push(
-    you.holds
-      ? 'You: hold the slot; you may deploy.'
-      : you.mayDeploy
-        ? 'You: may deploy now.'
-        : you.position
-          ? `You: number ${you.position}, turn starts ${you.turnStarts}, ends ${you.turnEnds}. Schedule a wake for the start.`
-          : 'You: not in the queue. Reserve first.'
-  );
+  lines.push(describeYou(view.you ?? {}));
   return lines;
+}
+
+function describeYou(you) {
+  if (you.holds) return 'You: hold the slot; you may deploy.';
+  if (you.mayDeploy) return 'You: may deploy now.';
+  if (you.position)
+    return `You: number ${you.position}, turn starts ${you.turnStarts}, ends ${you.turnEnds}. Schedule a wake for the start.`;
+  return 'You: not in the queue. Reserve first.';
+}
+
+/** Drops leading and trailing '-', '.' and '/' without a backtracking regular expression. */
+function trimSeparators(value) {
+  const separator = (character) => character === '-' || character === '.' || character === '/';
+  let start = 0;
+  let end = value.length;
+  while (start < end && separator(value[start])) start++;
+  while (end > start && separator(value[end - 1])) end--;
+  return value.slice(start, end);
 }
 
 export function isSha(value) {
@@ -324,10 +334,11 @@ export function isSha(value) {
 
 /** A branch name usable under agent/: letters, digits, '.', '_', '-' and '/' segments. */
 export function agentBranch(name) {
-  const cleaned = String(name)
-    .replace(/[^A-Za-z0-9._/-]+/g, '-')
-    .replace(/\/+/g, '/')
-    .replace(/(^[-./]+|[-./]+$)/g, '')
+  const cleaned = trimSeparators(
+    String(name)
+      .replace(/[^A-Za-z0-9._/-]+/g, '-')
+      .replace(/\/+/g, '/')
+  )
     .replace(/\.\.+/g, '.')
     .replace(/\.lock(\/|$)/g, '-lock$1');
   if (!cleaned) throw new UsageError('Cannot derive an agent branch name; pass --branch');
@@ -369,51 +380,49 @@ export function pushRemote(value) {
   return url.href;
 }
 
+/** "status, phase" for one progress line. */
+function jobProgress(job) {
+  const phase = job.phaseLabel || job.phase;
+  return phase ? `${job.status}, ${phase}` : job.status;
+}
+
+/** Prints a finished job's failure, log tail and end; returns its exit code. */
+function reportFinished(job, out) {
+  if (job.failure) {
+    const parts = [`step ${job.failure.step}`];
+    if (job.failure.reason) parts.push(job.failure.reason);
+    if (job.failure.code !== undefined) parts.push(`code ${job.failure.code}`);
+    out.say(`Failure: ${parts.join(', ')}`);
+  }
+  if (job.log?.length) {
+    out.say('Log tail:');
+    for (const line of job.log) out.say(`  ${line}`);
+  }
+  const at = job.finishedAt ?? 'unknown';
+  const commit = job.commit ?? 'unknown';
+  out.say(`Finished: ${job.status} at ${at} (commit ${commit})`);
+  return job.status === 'completed' ? EXIT.OK : EXIT.JOB_FAILED;
+}
+
 /**
  * Follows a job until it ends, or until the token is too close to expiry for another poll.
  * Prints each new phase, and at the end the status, failure and log tail.
  */
-export async function followJob({
-  call,
-  origin,
-  jobId,
-  expiresAt,
-  now,
-  sleep,
-  pollMs,
-  marginMs,
-  out,
-  wait,
-}) {
+export async function followJob(options) {
+  const { call, origin, jobId, expiresAt, now, sleep, pollMs, marginMs, out, wait } = options;
   let lastPhase;
+  // Polling is sequential by nature: each answer decides whether to poll again.
   for (;;) {
-    const answer = await call('GET', `jobs/${jobId}`);
+    const answer = await call('GET', `jobs/${jobId}`); // NOSONAR S9382: sequential polling
     if (answer.status !== 200) {
       const refusal = explainRefusal(answer, origin);
       out.warn(`Job ${jobId}: ${refusal.text}`);
       return refusal.code;
     }
     const job = answer.body;
-    if (job.phase !== lastPhase || !wait) {
-      out.say(
-        `Job ${jobId}: ${job.status}${job.phaseLabel ? `, ${job.phaseLabel}` : job.phase ? `, ${job.phase}` : ''}`
-      );
-      lastPhase = job.phase;
-    }
-    if (!ACTIVE_JOB.has(job.status)) {
-      if (job.failure)
-        out.say(
-          `Failure: step ${job.failure.step}${job.failure.reason ? `, ${job.failure.reason}` : ''}${job.failure.code !== undefined ? `, code ${job.failure.code}` : ''}`
-        );
-      if (job.log?.length) {
-        out.say('Log tail:');
-        for (const line of job.log) out.say(`  ${line}`);
-      }
-      out.say(
-        `Finished: ${job.status} at ${job.finishedAt ?? 'unknown'} (commit ${job.commit ?? 'unknown'})`
-      );
-      return job.status === 'completed' ? EXIT.OK : EXIT.JOB_FAILED;
-    }
+    if (job.phase !== lastPhase || !wait) out.say(`Job ${jobId}: ${jobProgress(job)}`);
+    lastPhase = job.phase;
+    if (!ACTIVE_JOB.has(job.status)) return reportFinished(job, out);
     if (!wait) return EXIT.OK;
     if (now() + pollMs + marginMs >= expiresAt) {
       out.say(`Job ${jobId} is still ${job.status}; this token expires soon.`);
@@ -422,6 +431,6 @@ export async function followJob({
       );
       return EXIT.RESUME;
     }
-    await sleep(pollMs);
+    await sleep(pollMs); // NOSONAR S9382: sequential polling
   }
 }

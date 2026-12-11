@@ -494,6 +494,8 @@ test('pushEnv keeps existing GIT_CONFIG entries, refuses redirects, withholds th
   assert.equal(env.SAM_OIDC_TOKEN, undefined);
   assert.equal(env.PATH, '/usr/bin');
   assert.equal(agentBranch('sam/my change..x'), 'agent/sam/my-change.x');
+  assert.equal(agentBranch('-./feature/x./-'), 'agent/feature/x');
+  assert.equal(agentBranch('a.lock/b'), 'agent/a-lock/b');
   assert.throws(() => agentBranch('///'), UsageError);
 });
 

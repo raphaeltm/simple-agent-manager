@@ -44,7 +44,16 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 Durable Object migration check refused, 4 
 turn, a job running, rate limited), 5 job failed, 6 service refused, 75 job still running: run
 \`job <installation> <jobId> --wait\` again with a fresh token.`;
 
-const COMMANDS = ['status', 'reserve', 'deploy', 'job', 'release', 'smoke'];
+/** Each command and the options it accepts. */
+const COMMAND_OPTIONS = {
+  status: [],
+  reserve: ['label', 'task'],
+  deploy: ['commit', 'hold', 'branch', 'wait', 'allow-do-migration'],
+  job: ['wait'],
+  release: [],
+  smoke: [],
+};
+const COMMANDS = new Set(Object.keys(COMMAND_OPTIONS));
 
 export function parseCommand(argv) {
   const split = argv.indexOf('--');
@@ -73,29 +82,7 @@ export function parseCommand(argv) {
   const { values, positionals } = parsed;
   const [command, installation, ...extra] = positionals;
   if (values.help) return { command: 'help' };
-  if (!COMMANDS.includes(command)) throw new UsageError(`Unknown command '${command ?? ''}'`);
-  const expected = command === 'job' ? 1 : 0;
-  if (!installation || extra.length !== expected)
-    throw new UsageError(
-      command === 'job'
-        ? 'job needs <installation> <jobId>'
-        : `${command} needs exactly <installation>`
-    );
-  const allowed = {
-    status: [],
-    reserve: ['label', 'task'],
-    deploy: ['commit', 'hold', 'branch', 'wait', 'allow-do-migration'],
-    job: ['wait'],
-    release: [],
-    smoke: [],
-  }[command];
-  for (const [name, value] of Object.entries(values))
-    if (value !== undefined && value !== false && name !== 'help' && !allowed.includes(name))
-      throw new UsageError(`--${name} does not apply to ${command}`);
-  if (passThrough.length && command !== 'smoke')
-    throw new UsageError('Only smoke takes arguments after --');
-  if (command === 'job' && !/^[a-f0-9]{32}$/.test(extra[0]))
-    throw new UsageError('jobId must be 32 hex characters');
+  validateCommand({ command, installation, extra, values, passThrough });
   return {
     command,
     installation,
@@ -103,6 +90,26 @@ export function parseCommand(argv) {
     options: { ...values, hold: holdMinutes(values.hold) },
     passThrough,
   };
+}
+
+/** Refuses an unknown command, wrong positionals, or options the command does not take. */
+function validateCommand({ command, installation, extra, values, passThrough }) {
+  if (!COMMANDS.has(command)) throw new UsageError(`Unknown command '${command ?? ''}'`);
+  const isJob = command === 'job';
+  if (!installation || extra.length !== (isJob ? 1 : 0))
+    throw new UsageError(
+      isJob ? 'job needs <installation> <jobId>' : `${command} needs exactly <installation>`
+    );
+  const allowed = COMMAND_OPTIONS[command];
+  const given = Object.entries(values).filter(
+    ([name, value]) => name !== 'help' && value !== undefined && value !== false
+  );
+  for (const [name] of given)
+    if (!allowed.includes(name)) throw new UsageError(`--${name} does not apply to ${command}`);
+  if (passThrough.length && command !== 'smoke')
+    throw new UsageError('Only smoke takes arguments after --');
+  if (isJob && !/^[a-f0-9]{32}$/.test(extra[0]))
+    throw new UsageError('jobId must be 32 hex characters');
 }
 
 /** Runs one command; returns the exit code. Never throws. */

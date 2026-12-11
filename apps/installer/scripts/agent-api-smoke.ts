@@ -141,7 +141,7 @@ try {
     } catch {
       return {
         error: `non-JSON ${response.status} ${response.headers.get('Content-Type')} ${text
-          .replace(/<[^>]+>/g, ' ')
+          .replace(/<[^<>]{0,400}>/g, ' ')
           .replace(/\s+/g, ' ')
           .slice(0, 200)}`,
       };

@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, symlinkSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { gitAt } from './check-staging-do-migrations.mjs';
+import { gitAt, gitBinary } from './check-staging-do-migrations.mjs';
 import { run } from './staging-service-commands.mjs';
 import { createOutput, readConfig } from './staging-service-lib.mjs';
 import { smoke } from './staging-service-smoke.mjs';
@@ -31,13 +31,14 @@ const PLAYWRIGHT_SOURCE = 'apps/web/node_modules/@playwright/test';
 /** Real git for the commands: the DO check's reads plus branch and push. */
 export function realGit(cwd, out) {
   const base = gitAt(cwd);
+  const git = gitBinary();
   return {
     ...base,
     currentBranch: () =>
-      execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd, encoding: 'utf8' }).trim(),
+      execFileSync(git, ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd, encoding: 'utf8' }).trim(),
     // The token is only in `env` (GIT_CONFIG_*); output is returned for redacted printing.
     push(remote, refspec, env) {
-      const result = spawnSync('git', ['push', '--porcelain', remote, refspec], {
+      const result = spawnSync(git, ['push', '--porcelain', remote, refspec], {
         cwd,
         env,
         encoding: 'utf8',

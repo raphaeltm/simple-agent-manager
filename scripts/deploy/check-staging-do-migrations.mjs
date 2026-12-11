@@ -14,6 +14,7 @@
 //   node scripts/deploy/check-staging-do-migrations.mjs <installation> [--commit <sha>|HEAD]
 //   exit 0: may deploy; exit 3: adds migration tags and targets primary staging; 1/2: error
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -26,10 +27,21 @@ import { readConfig, resolveInstallation } from './staging-service-lib.mjs';
 
 export const BASE_REF = 'refs/remotes/origin/main';
 
+/** Fixed system locations for git, so PATH can never substitute another binary. */
+const GIT_LOCATIONS = ['/usr/bin/git', '/usr/local/bin/git', '/bin/git'];
+
+/** The absolute path of git, from a fixed list of system directories. */
+export function gitBinary() {
+  const found = GIT_LOCATIONS.find((path) => existsSync(path));
+  if (!found) throw new Error(`git not found in ${GIT_LOCATIONS.join(', ')}`);
+  return found;
+}
+
 /** Real git, run in `cwd`. */
 export function gitAt(cwd) {
+  const git = gitBinary();
   const run = (args) =>
-    execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    execFileSync(git, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   return {
     fetchMain: () => run(['fetch', '--quiet', 'origin', `+refs/heads/main:${BASE_REF}`]),
     show: (ref, path) => run(['show', `${ref}:${path}`]),
