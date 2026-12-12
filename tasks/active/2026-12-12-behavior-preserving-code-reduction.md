@@ -1,0 +1,34 @@
+# Reduce code while preserving SAM behavior
+
+Requested implementation of the [optimization audit](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/ideas/01M9NRFEHE40E4BCEZ6TPRB5EB) against 472c847c7. Keep the PR open and unmerged. Use staging 1 only.
+
+## Preflight
+
+Cross-component, business logic, UI and security-sensitive refactoring. No change planned to public interfaces, configuration, migration history, security boundaries, pricing or documented behavior. Prefer existing typed handlers and validation functions. Keep explicit differences in error order, identity, authorization, retries and defaults.
+
+- CLI commands in internal/cli → authenticatedClientWithConfig → ResolveProject → existing REST requests. Preserve status fallback, precedence, output and exit codes.
+- Web chat/profile components → hooks → web API clients → API routes. Confirm private callers, browser entry points and test imports before removing code. Retain the endpoints.
+- API routes/mcp/index.ts → tool-handler-table.ts → handlers → operations and ProjectData. Keep special arguments, access checks, status codes and auto-link scope intact.
+- ProjectData message-batch.ts → canonical tool path or stream staging → durable rows and broadcasts. Retain ordering and stream splits.
+- Provider metadata → cloud-init validation → VM bootstrap → authenticated server. Preserve serialized values, error text and wire formats. Do not remove runtime guards.
+- Compute usage records workspace intervals. Billing uses node-level accounting. Leave live accounting and cleanup intact.
+
+## Checks
+
+- [x] Verify remote, pinned Go and frozen pnpm dependencies. Build workspace packages.
+- [x] Simplify CLI and VM code with race tests and CLI coverage.
+- [x] Consolidate package validation, metadata and data lookup paths with parity tests.
+- [x] Remove disconnected web and API implementations, keeping coverage on live paths.
+- [x] Simplify live web state, routes and dispatch. Run affected type, lint, test and browser checks.
+- [ ] Push, review with Fable 5.2 and address findings before opening the PR.
+- [ ] Verify on staging 1 and report limitations. Do not merge.
+
+## Candidate and evidence
+
+- CLI project resolution is shared across 24 commands. Status retains its separate fallback. Race tests passed, including the VM agent. The new CLI helper has 100% statement coverage.
+- Compared old and new cloud-init validation results including exact errors across 2,739 cases. Independent review checked 6,648 input sets. Cloud-init, providers and operations passed 293, 962 and 64 tests respectively.
+- Compared all 23 event RPC signatures in both directions. All seven default inputs are retained. The API handler table gained 20 direct mappings with no change to the auto-link list. Kept separate SQL visibility predicates on HTTP and MCP linked ideas.
+- Removed 21 private web files and 22 unused client functions. Exercised live composer, account, profile, context, workspace file and diff interactions with local browser fixtures. Shared test data preserves distinct scenarios.
+- Removed unused workspace-hour reports and migrated boundary cases to the active node calculations, including a shared-node SQLite test. The live ownership tests now distinguish a real owner, another owner and an absent workspace.
+- All 23 lint jobs passed. The node-pool scanner saw removed files in the Git index during the first broad run. All 86 tests passed after staging deletions.
+- Preserved public package entry points, database migrations, live authorization, retry budgets and cleanup paths. The audit also identifies possible redesigns of agent and audio lifecycles, storage maintenance and provider retries. These have distinct ownership, timing or failure semantics, so they are excluded from this behavior-preserving pass.
