@@ -9,10 +9,10 @@ profile env var `SAM_CODEX_C2_CANDIDATE=0` opts that profile's sessions out to t
 stock npm adapter (without SAM’s explicit MCP patches), for devcontainers C2 cannot run in (not x86_64, or
 Node missing the 22.15 zstd API). Existing hosts retain their executable.
 
-## December 12: GPT-6.3 runtime upgrade candidate
+## December 12: GPT-6.3 runtime production release
 
 The upgrade is tracked in [PR #3113](https://github.com/raphaeltm/simple-agent-manager/pull/3113).
-The candidate pairs CLI `0.177.3-sam-c3.1` (upstream `rust-v0.177.3`, commit
+The release pairs CLI `0.177.3-sam-c3.1` (upstream `rust-v0.177.3`, commit
 `58a34cdec07973026e933ce8ee6d436df11d22b9`) and adapter `2.14.0-sam-c3.1`
 (upstream `v2.14.0`, commit `4cbb1beb6f8daf675c4b79fb79123994db70b593`).
 The adapter pins its SDK companion CLI to `0.177.3`. No default model/profile changes.
@@ -22,10 +22,21 @@ The licensed archive is 153529257 bytes, SHA-256
 `be83db2b631211f5838d2cee1a855dca1272d2126a2e5cb7352b5f097a5a852c`.
 The exact source build passed in [CI run 48971016358](https://github.com/raphaeltm/simple-agent-manager/actions/runs/48971016358)
 on SAM commit `d0cff6e26e204a340ae5699e059829d5362ef2d7` (Rust1.99.1, Ubuntu22.04).
-Production rollout remains gated on final reviews, CI and Raphaël’s staging answer.
-For this candidate, new R2 publication/public Worker download, fresh VM bootstrap and
-the full deployed Instant image remain unverified. Historical live results below do not
-cover this release. Local checks cover the pinned Instant runtime build stage.
+Production shipped as commit `65bddfedd604f466e451d98ddc3ccd4dfb5fd6ce` after
+[main CI](https://github.com/raphaeltm/simple-agent-manager/actions/runs/48995857796)
+and [deployment](https://github.com/raphaeltm/simple-agent-manager/actions/runs/48997353621)
+passed. Raphaël explicitly approved skipping staging with a bounded production canary.
+Real R2 publication, fresh VM bootstrap, the pinned image build and container rollout passed.
+The native Codex canary (task `01M9NJAE4DDJHJ4ZEM4NDS7DNE`, 16:51 UTC) returned
+`SAM_GPT63_PRODUCTION_CANARY_OK` and the patched versions above. Its node agent matched
+the release commit; the ACP process used `/opt/sam-codex-c2/current/bin/codex-acp`,
+and node logs confirmed model configuration `gpt-6.3-astra` before the provider response.
+SAM MCP instructions were fetched successfully using production OAuth credentials.
+The temporary profile was deleted and the canary workspace completed normal snapshot/sleep
+cleanup at 16:55 UTC. A full deployed Instant session remains unexercised;
+local runtime-stage verification and the real production image build/rollout cover that path
+only to container startup. Public health was not confirmed through Cloudflare protection;
+the authoritative deployed-commit account-API check passed.
 
 Upstream includes the host-owned idle-steering fallback, so that backport is removed.
 SAM still carries explicit negotiated MCP form/URL modes under Never policy, root/turn
@@ -76,7 +87,7 @@ requires Node22.15+ for startup; installer/candidate feature guards and the pinn
 configuration/resume/children. [CLI#67421](https://github.com/openai/codex/issues/67421)
 reports Windows Code Mode polling (this distribution targets Linux amd64).
 Queries for 0.17 auth-refresh and bwrap issues found no matching open reports;
-that is not proof of absence. Staging requires Raphaël's inbox answer before deployment.
+that is not proof of absence. Raphaël approved the staging skip for this release.
 
 ## November 5: live steering (C2.3 adapter)
 
