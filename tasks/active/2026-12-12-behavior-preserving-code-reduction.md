@@ -20,7 +20,8 @@ Cross-component, business logic, UI and security-sensitive refactoring. No chang
 - [x] Consolidate package validation, metadata and data lookup paths with parity tests.
 - [x] Remove disconnected web and API implementations, keeping coverage on live paths.
 - [x] Simplify live web state, routes and dispatch. Run affected type, lint, test and browser checks.
-- [ ] Push, review with Fable 5.2 and address findings before opening the PR.
+- [x] Push the candidate and address the first four findings from Fable 5.2.
+- [ ] Obtain final Fable approval before opening the PR.
 - [ ] Verify on staging 1 and report limitations. Do not merge.
 
 ## Candidate and evidence
@@ -32,3 +33,12 @@ Cross-component, business logic, UI and security-sensitive refactoring. No chang
 - Removed unused workspace-hour reports and migrated boundary cases to the active node calculations, including a shared-node SQLite test. The live ownership tests now distinguish a real owner, another owner and an absent workspace.
 - All 23 lint jobs passed. The node-pool scanner saw removed files in the Git index during the first broad run. All 86 tests passed after staging deletions.
 - Preserved public package entry points, database migrations, live authorization, retry budgets and cleanup paths. The audit also identifies possible redesigns of agent and audio lifecycles, storage maintenance and provider retries. These have distinct ownership, timing or failure semantics, so they are excluded from this behavior-preserving pass.
+
+## Review follow-up
+
+- At 2e4125efd the complete web suite passed 5,582 tests and the API suite passed 19,174 with eight skips. An additional 114 Workers tests and 1,757 quality tests passed.
+- Compared old and new chat output on 12,000 generated histories, tool-result pairing on 5,000 inputs and session reducer behavior on 160,000 events. All matched.
+- Fable confirmed the 23 event methods and seven defaults. Its independent CLI and bootstrap comparisons matched across 10,584 and 1,350 cases respectively.
+- Removed the uncalled historical CPU fallback after checking all five callers. The replacement accounting test replays a workspace booking after hardware changes and checks metered node hours separately. All 64 focused tests passed.
+- Added real WebSocket and terminal checks for missing and invalid session IDs, plus authentication, missing-path and success checks for all four file reads. Both new tests passed three times with the race detector.
+- Corrected three prototype guidance references to the retired VM card. Agent instruction and skill reference checks passed.

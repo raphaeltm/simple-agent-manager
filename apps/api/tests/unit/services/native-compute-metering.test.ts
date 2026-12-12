@@ -118,23 +118,6 @@ describe('native compute metering', () => {
     }
   );
 
-  it('keeps the historical booked count even when observed metadata later changes', async () => {
-    const { sqlite, db } = createDb();
-    vi.useFakeTimers();
-    vi.setSystemTime(start);
-    await startComputeTracking(db, {
-      userId: 'user',
-      workspaceId: 'workspace',
-      nodeId: 'node',
-      vmSize: 'small',
-      providerInstanceType: 'custom-sku',
-      providerInstanceVcpuCount: 6,
-    });
-    sqlite.exec('UPDATE compute_usage SET observed_provider_instance_vcpu_count = 12');
-    expect(sqlite.prepare('SELECT vcpu_count, observed_provider_instance_vcpu_count FROM compute_usage').get())
-      .toEqual({ vcpu_count: 6, observed_provider_instance_vcpu_count: 12 });
-  });
-
   it('keeps historical node estimates explicit and excludes native unknown CPU from charges', () => {
     const legacy = node();
     expect(resolveComputeVcpuCount(legacy, { legacyNode: legacy })).toEqual({

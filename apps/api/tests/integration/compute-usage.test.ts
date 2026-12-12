@@ -19,7 +19,6 @@ import { describe, expect, it, vi } from 'vitest';
 import * as schema from '../../src/db/schema';
 import { log } from '../../src/lib/logger';
 import { startComputeTrackingForNode } from '../../src/routes/workspaces/workspace-create-helpers';
-import { startComputeTracking } from '../../src/services/compute-usage';
 import { calculateNodeVcpuHoursForPeriod } from '../../src/services/node-usage';
 import { createSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
 
@@ -113,40 +112,48 @@ describe('compute usage metering pipeline', () => {
       expect(serviceFile).toContain('isNull(schema.computeUsage.endedAt)');
     });
 
-    it('aggregates overlapping workspaces once using the CPU count booked from observed hardware', async () => {
+    it('meters the shared node lifetime once using current hardware, independently of workspace bookings', async () => {
       const sqlite = new Database(':memory:');
+      vi.useFakeTimers();
       try {
         createSchemaTables(sqlite, [schema.computeUsage, schema.nodes]);
         sqlite.exec(`INSERT INTO nodes
-          (id, user_id, status, credential_source, node_class, vm_size, observed_provider_instance_vcpu_count, created_at, updated_at)
-          VALUES ('node-1', 'user-1', 'destroyed', 'platform', 'managed', 'small', 8,
-          '2026-09-01T00:00:00.000Z', '2026-09-01T01:00:00.000Z')`);
+          (id, user_id, status, credential_source, node_class, vm_size, provider_instance_vcpu_count,
+           observed_provider_instance_vcpu_count, created_at, updated_at)
+          VALUES ('node-1', 'user-1', 'running', 'platform', 'managed', 'small', 4, 8,
+          '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')`);
         const db = drizzle(createSqliteD1(sqlite), { schema });
-        for (const workspaceId of ['workspace-1', 'workspace-2']) {
-          await startComputeTracking(db, {
+        const book = (workspaceId: string) =>
+          startComputeTrackingForNode(db, {
             userId: 'user-1',
             workspaceId,
-            credentialSource: 'platform',
             nodeId: 'node-1',
             vmSize: 'small',
-            providerInstanceVcpuCount: 4,
-            observedProviderInstanceVcpuCount: 8,
+            idempotencyKey: workspaceId,
+            propagateFailure: true,
           });
-        }
-        // Later plan/observation changes cannot rewrite already-booked usage.
-        sqlite.exec(`UPDATE compute_usage SET
-          started_at = '2026-09-01T00:00:00.000Z', ended_at = '2026-09-01T01:00:00.000Z',
-          provider_instance_vcpu_count = 16, observed_provider_instance_vcpu_count = 32`);
+        vi.setSystemTime(new Date('2026-09-01T00:00:00Z'));
+        await book('workspace-1');
+        await book('workspace-2');
+
+        // Replaying a creation after a new observation must preserve the initial booking.
+        sqlite.exec('UPDATE nodes SET observed_provider_instance_vcpu_count = 12');
+        await book('workspace-1');
         expect(sqlite.prepare('SELECT vcpu_count FROM compute_usage').all()).toEqual([
           { vcpu_count: 8 },
           { vcpu_count: 8 },
         ]);
-        const start = new Date('2026-09-01T00:00:00Z');
-        const end = new Date('2026-09-01T01:00:00Z');
-        expect(await calculateNodeVcpuHoursForPeriod(db, 'user-1', start, end)).toBe(8);
+
+        // The period covers 1.5 hours of this one 12-vCPU node.
+        sqlite.exec(`UPDATE nodes SET status = 'destroyed', updated_at = '2026-09-01T02:00:00.000Z'`);
+        const start = new Date('2026-09-01T00:30:00Z');
+        const end = new Date('2026-09-01T03:00:00Z');
+        vi.setSystemTime(end);
+        expect(await calculateNodeVcpuHoursForPeriod(db, 'user-1', start, end)).toBe(18);
         expect(await calculateNodeVcpuHoursForPeriod(db, 'user-1', start, end, 'user')).toBe(0);
-        expect(await calculateNodeVcpuHoursForPeriod(db, 'user-1', start, end, 'platform')).toBe(8);
+        expect(await calculateNodeVcpuHoursForPeriod(db, 'user-1', start, end, 'platform')).toBe(18);
       } finally {
+        vi.useRealTimers();
         sqlite.close();
       }
     });

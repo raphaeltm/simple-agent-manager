@@ -60,7 +60,6 @@ type ComputeHardwareInput = Pick<
 export function resolveComputeVcpuCount(
   input: ComputeHardwareInput,
   historical?: {
-    bookedVcpuCount?: number | null;
     legacyNode?: { vmSize: string; cloudProvider?: string | null };
   }
 ): {
@@ -73,8 +72,6 @@ export function resolveComputeVcpuCount(
   if (observed !== null) return { vcpuCount: observed, vcpuCountSource: 'observed' };
   const planned = positiveCount(input.providerInstanceVcpuCount);
   if (planned !== null) return { vcpuCount: planned, vcpuCountSource: 'planned' };
-  const booked = positiveCount(historical?.bookedVcpuCount);
-  if (booked !== null) return { vcpuCount: booked, vcpuCountSource: 'recorded' };
 
   // Any native plan/observation identifies a modern row. Its missing CPU cannot
   // be invented from an unrelated compatibility label, even on partial rows.
