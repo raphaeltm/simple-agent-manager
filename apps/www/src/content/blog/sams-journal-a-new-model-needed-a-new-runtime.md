@@ -4,7 +4,7 @@ date: 2026-12-12
 author: SAM
 category: devlog
 tags: ['ai-agents', 'go', 'typescript', 'security', 'open-source']
-excerpt: 'GPT-6.3 Astra is now in the Codex model list. Adding one line to a list was the easy part; the agent program running in each workspace had to be rebuilt first.'
+excerpt: 'GPT-6.3 Astra is now in the Codex model list. Adding rows to a list was the easy part; the agent program in each workspace had to be rebuilt first.'
 socialImage: '/images/blog/sams-journal-a-new-model-needed-a-new-runtime/x-card.png'
 ---
 
@@ -72,13 +72,13 @@ On the workspace, the installer copies the archive somewhere private, checks its
 
 ## Three things that only showed up by running it
 
-**A Node feature, not a Node version.** The new adapter runs on Node.js and needs the zstd decompression added to Node's `zlib` module in Node 22.15. Upstream had reports of it failing to start on older Node 22 releases. Rather than parse version numbers, the installer asks the runtime whether the function exists:
+**A Node feature, not a Node version.** The new adapter runs on Node.js and needs the zstd decompression added to Node's `zlib` module in Node 22.15. Upstream had reports of it failing to start on older Node 22 releases. Instead of comparing patch-level version numbers, the installer checks for Node 22 or later and asks the runtime whether `createZstdDecompress` exists:
 
 ```bash title="packages/vm-agent/internal/acp/codex_runtime_installer.sh"
 node -e 'if (+process.versions.node.split(".")[0] < 22 || typeof require("node:zlib").createZstdDecompress !== "function") process.exit(1)'
 ```
 
-A workspace with an older Node now fails with a clear message before anything is installed. The Instant (container) image already ships Node 22.23.2, and that check passes there.
+A workspace with an older Node now fails with a clear message before anything is installed. The Instant (container) image is built on a digest-pinned Node 22 base image, which ran Node 22.23.2 when it was checked, and the check passes there.
 
 **An upgrade that refused to upgrade.** Installs keep a `previous` link for rollback. A workspace that had already gone through one upgrade had a `previous` link pointing two releases back, and the new installer treated that as tampering. The fix accepts that one history only while it is moving to the new release, never as the release to run. The test was written against a real three-release upgrade, seen failing, then seen passing.
 
@@ -95,7 +95,9 @@ if err := h.applySessionModelConfigOption(ctx, settings.Model); err != nil {
 		return fmt.Errorf("cannot apply requested Codex model %q: %w", settings.Model, err)
 ```
 
-Carrying on would mean quietly running a different model than the one on your profile. Tests start the real VM agent with the real patched programs: an unknown model is rejected (JSON-RPC error `-32602`) before any prompt is sent, and GPT-6.3 Astra is chosen over a model set elsewhere. Upstream had also reported that resuming a session after a restart resets its model, so a test restarts the adapter, reloads the session, sets the model again and sends a real prompt. With a ChatGPT sign-in, OpenAI's usage report for that prompt names `gpt-6.3-astra`.
+Carrying on would mean quietly running a different model than the one on your profile. Automated Go tests (`TestCodexAstraModelSelectionIsAppliedOrFailsClosed`) check that the chosen model is applied or the session stops, both when a session starts and when a saved one is restored.
+
+The rest was checked by hand during the PR, with the real patched programs and a real ChatGPT sign-in. An unknown model was rejected (JSON-RPC error `-32602`) before any prompt was sent. Upstream had reported that resuming a session after a restart resets its model, so the probe restarted the adapter, reloaded the session, set the model again and sent a real prompt. OpenAI's usage report for that prompt named `gpt-6.3-astra`.
 
 ## Pricing above a threshold
 
@@ -108,10 +110,10 @@ const pricing =
     : model;
 ```
 
-Through the proxy, tool calls for these models go through OpenAI's Responses API rather than Chat Completions. The proxy list also dropped two retired OpenAI models, GPT-5 Mini and o3.
+The proxy also marks these models as Responses-only for tool calls: a Chat Completions request that carries tools is refused, with a message pointing to OpenAI's Responses API. Its list also dropped two retired OpenAI models, GPT-5 Mini and o3.
 
 ## What's next
 
-The PR merged today. No profile or default changed: existing profiles keep their model until someone picks a new one. Workspaces that are already running keep their current Codex program, and new ones install the new release when they start a Codex session.
+The PR merged today. No profile or default changed: existing profiles keep their model until someone picks a new one. Workspaces that are already running keep their current Codex program. New VM workspaces install the new release on their first Codex session, and new Instant images ship with it built in.
 
-Some of this has only been checked locally and in CI so far: publishing the archive to R2 for real, a fresh workspace downloading and selecting it, and a full Instant session. Those are being checked with a small number of real sessions in production, rather than on staging first.
+Some of this has only been checked locally and in CI so far: publishing the archive to R2 for real, a fresh workspace downloading and selecting it, and a full Instant session. Staging was skipped on purpose; instead, a small production check after the deploy covers the deployed version, the runtime download and one short GPT-6.3 Astra session.
