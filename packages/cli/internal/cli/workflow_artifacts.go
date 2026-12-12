@@ -22,11 +22,7 @@ func runArtifactDownload(ctx context.Context, runtime Runtime, p parsedArgs, arg
 	if err != nil {
 		return fail(runtime.Stderr, err)
 	}
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
-	if err != nil {
-		return fail(runtime.Stderr, err)
-	}
-	project, _, err := resolveProjectRef(ctx, client, p, config)
+	client, project, err := projectClient(ctx, runtime, p)
 	if err != nil {
 		return fail(runtime.Stderr, err)
 	}

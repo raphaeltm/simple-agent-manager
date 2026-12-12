@@ -32,11 +32,7 @@ func runLibraryUpload(ctx context.Context, runtime Runtime, p parsedArgs, args [
 	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxUpload {
 		return fail(runtime.Stderr, fmt.Errorf("library upload requires a regular nonempty file within configured upload byte limit"))
 	}
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
-	if err != nil {
-		return fail(runtime.Stderr, err)
-	}
-	project, _, err := resolveProjectRef(ctx, client, p, config)
+	client, project, err := projectClient(ctx, runtime, p)
 	if err != nil {
 		return fail(runtime.Stderr, err)
 	}

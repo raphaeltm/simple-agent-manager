@@ -9,9 +9,13 @@ import (
 	"strings"
 )
 
-// resolveProjectRef resolves a --project flag or config default to a project ID and name.
-func resolveProjectRef(ctx context.Context, client APIClient, parsed parsedArgs, config *CLIConfig) (string, string, error) {
-	return ResolveProject(ctx, client, parsed.Globals.Project, config)
+func projectClient(ctx context.Context, runtime Runtime, parsed parsedArgs) (APIClient, string, error) {
+	client, config, err := authenticatedClientWithConfig(ctx, runtime)
+	if err != nil {
+		return APIClient{}, "", err
+	}
+	id, _, err := ResolveProject(ctx, client, parsed.Globals.Project, config)
+	return client, id, err
 }
 
 func runListProjects(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
@@ -91,13 +95,9 @@ func runProjectUse(ctx context.Context, runtime Runtime, parsed parsedArgs, args
 }
 
 func runProjectDetail(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
+	client, projectID, err := projectClient(ctx, runtime, parsed)
 	if err != nil {
 		return fail(runtime.Stderr, err)
-	}
-	projectID, _, resolveErr := resolveProjectRef(ctx, client, parsed, config)
-	if resolveErr != nil {
-		return fail(runtime.Stderr, resolveErr)
 	}
 	detail, err := client.GetProjectDetail(ctx, projectID)
 	if err != nil {
@@ -119,7 +119,7 @@ func runStatus(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
 	if err != nil {
 		return fail(runtime.Stderr, err)
 	}
-	projectID, projectName, resolveErr := resolveProjectRef(ctx, client, parsed, config)
+	projectID, projectName, resolveErr := ResolveProject(ctx, client, parsed.Globals.Project, config)
 	if resolveErr != nil {
 		if parsed.Globals.Project == "" && (config == nil || config.ActiveProjectID == "") {
 			return runListProjects(ctx, runtime, parsed)
@@ -184,13 +184,9 @@ func runStatus(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
 }
 
 func runChatList(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
+	client, projectID, err := projectClient(ctx, runtime, parsed)
 	if err != nil {
 		return fail(runtime.Stderr, err)
-	}
-	projectID, _, resolveErr := resolveProjectRef(ctx, client, parsed, config)
-	if resolveErr != nil {
-		return fail(runtime.Stderr, resolveErr)
 	}
 	response, err := client.ListSessions(ctx, projectID)
 	if err != nil {
@@ -220,13 +216,9 @@ func runChatList(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
 }
 
 func runChatNew(ctx context.Context, runtime Runtime, parsed parsedArgs, args []string) int {
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
+	client, projectID, err := projectClient(ctx, runtime, parsed)
 	if err != nil {
 		return fail(runtime.Stderr, err)
-	}
-	projectID, _, resolveErr := resolveProjectRef(ctx, client, parsed, config)
-	if resolveErr != nil {
-		return fail(runtime.Stderr, resolveErr)
 	}
 	message, inputErr := readCommandInput(runtime, parsed, args, "prompt")
 	if inputErr != nil {
@@ -247,13 +239,9 @@ func runChatNew(ctx context.Context, runtime Runtime, parsed parsedArgs, args []
 }
 
 func runChatView(ctx context.Context, runtime Runtime, parsed parsedArgs, sessionID string) int {
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
+	client, projectID, err := projectClient(ctx, runtime, parsed)
 	if err != nil {
 		return fail(runtime.Stderr, err)
-	}
-	projectID, _, resolveErr := resolveProjectRef(ctx, client, parsed, config)
-	if resolveErr != nil {
-		return fail(runtime.Stderr, resolveErr)
 	}
 	response, err := client.GetSessionDetail(ctx, projectID, sessionID)
 	if err != nil {
@@ -284,13 +272,9 @@ func runChatView(ctx context.Context, runtime Runtime, parsed parsedArgs, sessio
 }
 
 func runIdeas(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
+	client, projectID, err := projectClient(ctx, runtime, parsed)
 	if err != nil {
 		return fail(runtime.Stderr, err)
-	}
-	projectID, _, resolveErr := resolveProjectRef(ctx, client, parsed, config)
-	if resolveErr != nil {
-		return fail(runtime.Stderr, resolveErr)
 	}
 	response, err := client.ListIdeas(ctx, projectID)
 	if err != nil {
@@ -319,13 +303,9 @@ func runIdeas(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
 }
 
 func runLibrary(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
+	client, projectID, err := projectClient(ctx, runtime, parsed)
 	if err != nil {
 		return fail(runtime.Stderr, err)
-	}
-	projectID, _, resolveErr := resolveProjectRef(ctx, client, parsed, config)
-	if resolveErr != nil {
-		return fail(runtime.Stderr, resolveErr)
 	}
 	recursive := parsed.Bools["recursive"] || parsed.Bools["all"]
 	response, err := client.ListLibraryFiles(ctx, projectID, recursive)
@@ -363,13 +343,9 @@ func runLibrary(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
 }
 
 func runContext(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
+	client, projectID, err := projectClient(ctx, runtime, parsed)
 	if err != nil {
 		return fail(runtime.Stderr, err)
-	}
-	projectID, _, resolveErr := resolveProjectRef(ctx, client, parsed, config)
-	if resolveErr != nil {
-		return fail(runtime.Stderr, resolveErr)
 	}
 	response, err := client.ListKnowledge(ctx, projectID)
 	if err != nil {
@@ -398,11 +374,7 @@ func runContext(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
 }
 
 func runNotifications(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
-	if err != nil {
-		return fail(runtime.Stderr, err)
-	}
-	project, _, err := resolveProjectRef(ctx, client, parsed, config)
+	client, project, err := projectClient(ctx, runtime, parsed)
 	if err != nil {
 		return fail(runtime.Stderr, err)
 	}
@@ -439,13 +411,9 @@ func runNotifications(ctx context.Context, runtime Runtime, parsed parsedArgs) i
 }
 
 func runTriggers(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
+	client, projectID, err := projectClient(ctx, runtime, parsed)
 	if err != nil {
 		return fail(runtime.Stderr, err)
-	}
-	projectID, _, resolveErr := resolveProjectRef(ctx, client, parsed, config)
-	if resolveErr != nil {
-		return fail(runtime.Stderr, resolveErr)
 	}
 	response, err := client.ListTriggers(ctx, projectID)
 	if err != nil {
@@ -482,13 +450,9 @@ func runTriggers(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
 }
 
 func runProfiles(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
+	client, projectID, err := projectClient(ctx, runtime, parsed)
 	if err != nil {
 		return fail(runtime.Stderr, err)
-	}
-	projectID, _, resolveErr := resolveProjectRef(ctx, client, parsed, config)
-	if resolveErr != nil {
-		return fail(runtime.Stderr, resolveErr)
 	}
 	response, err := client.ListProfiles(ctx, projectID)
 	if err != nil {
@@ -514,13 +478,9 @@ func runProfiles(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
 }
 
 func runActivity(ctx context.Context, runtime Runtime, parsed parsedArgs) int {
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
+	client, projectID, err := projectClient(ctx, runtime, parsed)
 	if err != nil {
 		return fail(runtime.Stderr, err)
-	}
-	projectID, _, resolveErr := resolveProjectRef(ctx, client, parsed, config)
-	if resolveErr != nil {
-		return fail(runtime.Stderr, resolveErr)
 	}
 	response, err := client.ListActivity(ctx, projectID)
 	if err != nil {

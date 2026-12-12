@@ -11,11 +11,7 @@ func runLineage(ctx context.Context, runtime Runtime, p parsedArgs, action strin
 	if len(args) != 1 {
 		return fail(runtime.Stderr, fmt.Errorf("chat %s requires a full session ID", action))
 	}
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
-	if err != nil {
-		return fail(runtime.Stderr, err)
-	}
-	project, _, err := resolveProjectRef(ctx, client, p, config)
+	client, project, err := projectClient(ctx, runtime, p)
 	if err != nil {
 		return fail(runtime.Stderr, err)
 	}
