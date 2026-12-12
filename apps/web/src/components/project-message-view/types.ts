@@ -1,8 +1,4 @@
-import type {
-  ConversationItem,
-  ToolCallContentItem,
-  ToolCallItem,
-} from '@simple-agent-manager/acp-client';
+import type { ConversationItem, ToolCallItem } from '@simple-agent-manager/acp-client';
 import { toolMessageRevision } from '@simple-agent-manager/shared';
 import { isExpiredTask, type SessionUndeliveredPrompt } from '@simple-agent-manager/shared';
 
@@ -233,9 +229,10 @@ export function chatMessagesToConversationItems(
     );
   }
 
-  // First pass: build items, tracking tool calls by toolCallId for deduplication
-  const toolCallMap = new Map<string, number>(); // toolCallId → index in acc
-  const items = dedupedMsgs.reduce<ConversationItem[]>((acc, msg) => {
+  const tools = new Map<string, ToolCallItem>();
+  const items: ConversationItem[] = [];
+  let planIndex: number | undefined;
+  for (const msg of dedupedMsgs) {
     if (msg.role === 'user') {
       const attribution = userMessageAttribution(msg, undelivered.get(msg.id));
       const delivery = userMessageDelivery(msg);
@@ -252,178 +249,35 @@ export function chatMessagesToConversationItems(
       };
       // A message SAM delivered renders as a notice row, not as the owner's bubble.
       const notice = samNoticeForMessage(msg);
-      acc.push(notice ? withSamNotice(item, notice) : item);
-    } else if (msg.role === 'assistant') {
-      // Merge consecutive assistant chunks into one item. The merged roles are
-      // MERGED_MESSAGE_ROLES (shared), which the comment context window and
-      // mergedRowAliases also use: change them together.
-      const last = acc[acc.length - 1];
-      if (last?.kind === 'agent_message') {
-        (last as { text: string }).text += msg.content;
+      items.push(notice ? withSamNotice(item, notice) : item);
+    } else if (msg.role === 'assistant' || msg.role === 'thinking') {
+      // Keep these roles aligned with MERGED_MESSAGE_ROLES and mergedRowAliases.
+      const last = items[items.length - 1];
+      const kind = msg.role === 'assistant' ? 'agent_message' : 'thinking';
+      if (last?.kind === kind) {
+        last.text += msg.content;
       } else {
-        acc.push({
-          kind: 'agent_message',
-          id: msg.id,
-          text: msg.content,
-          streaming: false,
-          timestamp: msg.createdAt,
-        });
-      }
-    } else if (msg.role === 'thinking') {
-      // Merge consecutive thinking chunks (same pattern as assistant messages)
-      const last = acc[acc.length - 1];
-      if (last?.kind === 'thinking') {
-        (last as { text: string }).text += msg.content;
-      } else {
-        acc.push({
-          kind: 'thinking',
-          id: msg.id,
-          text: msg.content,
-          active: false,
-          timestamp: msg.createdAt,
-        });
+        const chunk = { id: msg.id, text: msg.content, timestamp: msg.createdAt };
+        items.push(
+          kind === 'agent_message'
+            ? { ...chunk, kind, streaming: false }
+            : { ...chunk, kind, active: false }
+        );
       }
     } else if (msg.role === 'plan') {
-      // Parse plan entries from JSON content
-      let entries: Array<{
-        content: string;
-        priority: 'high' | 'medium' | 'low';
-        status: 'pending' | 'in_progress' | 'completed';
-      }> = [];
-      try {
-        const parsed = JSON.parse(msg.content);
-        if (Array.isArray(parsed)) {
-          entries = parsed.map((e: Record<string, unknown>) => ({
-            content: typeof e.content === 'string' ? e.content : '',
-            priority: (['high', 'medium', 'low'].includes(e.priority as string)
-              ? e.priority
-              : 'medium') as 'high' | 'medium' | 'low',
-            status: (['pending', 'in_progress', 'completed'].includes(e.status as string)
-              ? e.status
-              : 'pending') as 'pending' | 'in_progress' | 'completed',
-          }));
-        }
-      } catch {
-        // Invalid JSON — skip this plan message
-      }
-      if (entries.length > 0) {
-        // Plans are replaced wholesale — find existing plan and update it
-        const existingIdx = acc.findIndex((i) => i.kind === 'plan');
-        const planItem: ConversationItem = {
-          kind: 'plan',
-          id: existingIdx >= 0 ? (acc[existingIdx]?.id ?? msg.id) : msg.id,
-          entries,
-          timestamp: msg.createdAt,
-        };
-        if (existingIdx >= 0) {
-          acc[existingIdx] = planItem;
-        } else {
-          acc.push(planItem);
-        }
-      }
+      const entries = planEntries(msg.content);
+      if (!entries.length) continue;
+      // Replacements keep the first plan's position and identity.
+      planIndex ??= items.length;
+      items[planIndex] = {
+        kind: 'plan',
+        id: items[planIndex]?.id ?? msg.id,
+        entries,
+        timestamp: msg.createdAt,
+      };
     } else if (msg.role === 'tool') {
-      const meta = maybeJsonRecord(msg.toolMetadata);
-      const toolCallId =
-        typeof meta?._samToolCanonicalId === 'string'
-          ? meta._samToolCanonicalId
-          : meta && typeof meta.toolCallId === 'string'
-            ? meta.toolCallId
-            : '';
-      const providerCallId = typeof meta?.toolCallId === 'string' ? meta.toolCallId : '';
-      const kind = meta && typeof meta.kind === 'string' ? meta.kind : 'tool';
-      // Build a meaningful title: prefer the explicit title from metadata,
-      // then humanize the kind (e.g. "read" → "Read"), and only fall back
-      // to the generic "Tool Call" if kind is also just "tool".
-      const rawTitle = meta && typeof meta.title === 'string' && meta.title ? meta.title : '';
-      const title =
-        rawTitle ||
-        (kind && kind !== 'tool' ? kind.charAt(0).toUpperCase() + kind.slice(1) : 'Tool Call');
-      const locations = (meta?.locations as Array<{ path?: string; line?: number | null }>) ?? [];
-      // Card-critical fields for typed tool-call cards. toolName is the stable
-      // discriminator; rawInput/rawOutput carry the payload (fileId, filename,
-      // mimeType, sizeBytes, caption) and survive compact-mode content stripping.
-      const toolName =
-        meta && typeof meta.toolName === 'string' && meta.toolName
-          ? meta.toolName
-          : inferToolNameFromTitle(rawTitle);
-      const rawInput = meta ? meta.rawInput : undefined;
-      const rawOutput = meta?.rawOutput ?? legacyCardRawOutput(toolName, msg.content);
-      const validStatuses = new Set(['pending', 'in_progress', 'completed', 'failed']);
-      const rawStatus = meta && typeof meta.status === 'string' ? meta.status : '';
-      const status = (validStatuses.has(rawStatus) ? rawStatus : 'completed') as
-        'pending' | 'in_progress' | 'completed' | 'failed';
-
-      // Project chat loads tool output on demand from the persisted message.
-      // Live WebSocket rows and compact history rows are normalized to the
-      // same lazy-load pointer so inline content cannot disappear on refresh.
-      const structuredContent = meta?.content as
-        Array<{ type: string } & Record<string, unknown>> | undefined;
-      const contentSize = typeof meta?.contentSize === 'number' ? meta.contentSize : undefined;
-      const contentPointer = buildToolContentPointer(msg, structuredContent, contentSize);
-      const contentItems: ToolCallContentItem[] = [];
-
-      // Enabling midway through a call may follow an ordinary legacy start row.
-      // Adopt only a raw provider key, never another incarnation's canonical key.
-      const priorIndex = providerCallId ? toolCallMap.get(providerCallId) : undefined;
-      const priorItem = priorIndex === undefined ? undefined : acc[priorIndex];
-      if (
-        toolCallId !== providerCallId &&
-        priorItem?.kind === 'tool_call' &&
-        priorItem.toolCallId === providerCallId &&
-        priorIndex !== undefined
-      ) {
-        toolCallMap.set(toolCallId, priorIndex);
-        priorItem.toolCallId = toolCallId;
-      }
-      // Deduplicate tool calls by toolCallId: merge updates into existing tool call
-      if (toolCallId && toolCallMap.has(toolCallId)) {
-        const existingIdx = toolCallMap.get(toolCallId);
-        if (existingIdx === undefined) {
-          return acc;
-        }
-        const existing = acc[existingIdx] as ToolCallItem;
-        // Codex result updates may omit title/toolName and keep the document
-        // payload only in message content. Recover it with the initial row's
-        // preserved tool identity after correlating the sparse rows by call ID.
-        const mergedRawOutput = rawOutput ?? legacyCardRawOutput(existing.toolName, msg.content);
-        // Update with latest status, explicit title, content, and locations.
-        // Status-only tool_call_update rows often omit title/kind; do not let
-        // the generic fallback title erase the richer initial tool_call title.
-        if (rawStatus) existing.status = status;
-        if (rawTitle) existing.title = rawTitle;
-        if (locations.length > 0)
-          existing.locations = locations.map((l) => ({ path: l.path ?? '', line: l.line ?? null }));
-        if (kind !== 'tool') existing.toolKind = kind;
-        // Preserve-on-empty: a status-only tool_call_update must not erase the
-        // toolName/rawInput/rawOutput captured from the initial tool_call (the
-        // result update carries rawOutput; the initial carries rawInput).
-        if (toolName) existing.toolName = toolName;
-        if (rawInput !== undefined) existing.rawInput = rawInput;
-        if (mergedRawOutput !== undefined) existing.rawOutput = mergedRawOutput;
-        applyToolContentPointer(existing, contentPointer);
-      } else {
-        const idx = acc.length;
-        const toolItem: ToolCallItem = {
-          kind: 'tool_call',
-          id: msg.id,
-          toolCallId: toolCallId || msg.id,
-          title,
-          toolKind: kind !== 'tool' ? kind : undefined,
-          status,
-          content: contentItems,
-          locations: locations.map((l) => ({ path: l.path ?? '', line: l.line ?? null })),
-          timestamp: msg.createdAt,
-          toolName,
-          rawInput,
-          rawOutput,
-        };
-        applyToolContentPointer(toolItem, contentPointer, true);
-        acc.push(toolItem);
-        if (toolCallId) {
-          toolCallMap.set(toolCallId, idx);
-          if (providerCallId) toolCallMap.set(providerCallId, idx);
-        }
-      }
+      const item = mergeToolMessage(tools, msg);
+      if (item) items.push(item);
     } else if (msg.role === 'system') {
       // System rows (task status, error logs) render as compact SAM notice rows; the full
       // text stays preformatted behind the row so build-log characters are not markdown.
@@ -433,19 +287,114 @@ export function chatMessagesToConversationItems(
         text: msg.content,
         timestamp: msg.createdAt,
       };
-      acc.push(withSamNotice(item, systemRowNoticeForMessage(msg)));
+      items.push(withSamNotice(item, systemRowNoticeForMessage(msg)));
     } else {
       // Unknown roles render as raw fallback (matches workspace chat behavior)
       // to ensure no messages are silently dropped.
-      acc.push({
-        kind: 'raw_fallback' as const,
+      items.push({
+        kind: 'raw_fallback',
         id: msg.id,
         data: { role: msg.role, content: msg.content, toolMetadata: msg.toolMetadata },
         timestamp: msg.createdAt,
       });
     }
-    return acc;
-  }, []);
-
+  }
   return items;
+}
+
+function planEntries(content: string): Extract<ConversationItem, { kind: 'plan' }>['entries'] {
+  try {
+    const parsed = JSON.parse(content);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map(({ content, priority, status }) => ({
+      content: typeof content === 'string' ? content : '',
+      priority: priority === 'high' || priority === 'low' ? priority : 'medium',
+      status: status === 'in_progress' || status === 'completed' ? status : 'pending',
+    }));
+  } catch {
+    // Invalid JSON or a null entry invalidates the whole plan.
+    return [];
+  }
+}
+
+/** Update a previously emitted call in place, or return a new item for the transcript. */
+function mergeToolMessage(
+  tools: Map<string, ToolCallItem>,
+  msg: ChatMessageResponse
+): ToolCallItem | undefined {
+  const meta = maybeJsonRecord(msg.toolMetadata);
+  const providerCallId = typeof meta?.toolCallId === 'string' ? meta.toolCallId : '';
+  const toolCallId =
+    typeof meta?._samToolCanonicalId === 'string' ? meta._samToolCanonicalId : providerCallId;
+  // Canonical IDs can appear mid-call. Only adopt a raw provider key, never
+  // a previous incarnation's canonical key.
+  if (providerCallId && providerCallId !== toolCallId) {
+    const prior = tools.get(providerCallId);
+    if (prior?.toolCallId === providerCallId) {
+      prior.toolCallId = toolCallId;
+      tools.set(toolCallId, prior);
+    }
+  }
+  const existing = toolCallId ? tools.get(toolCallId) : undefined;
+  const kind = typeof meta?.kind === 'string' ? meta.kind : 'tool';
+  const rawTitle = typeof meta?.title === 'string' ? meta.title : '';
+  const toolName =
+    typeof meta?.toolName === 'string' && meta.toolName
+      ? meta.toolName
+      : inferToolNameFromTitle(rawTitle);
+  const rawInput = meta?.rawInput;
+  // Sparse Codex result rows can carry just the ID and the JSON card payload.
+  const rawOutput =
+    meta?.rawOutput ??
+    legacyCardRawOutput(toolName, msg.content) ??
+    (existing ? legacyCardRawOutput(existing.toolName, msg.content) : undefined);
+  const rawStatus = typeof meta?.status === 'string' ? meta.status : '';
+  const status =
+    rawStatus === 'pending' || rawStatus === 'in_progress' || rawStatus === 'failed'
+      ? rawStatus
+      : 'completed';
+  const locations = (meta?.locations as Array<{ path?: string; line?: number | null }>) ?? [];
+  const structuredContent = meta?.content as
+    Array<{ type: string } & Record<string, unknown>> | undefined;
+  const contentSize = typeof meta?.contentSize === 'number' ? meta.contentSize : undefined;
+  const pointer = buildToolContentPointer(msg, structuredContent, contentSize);
+
+  if (existing) {
+    // Status-only updates must keep the original title, tool identity and card payload.
+    if (rawStatus) existing.status = status;
+    if (rawTitle) existing.title = rawTitle;
+    if (locations.length > 0) existing.locations = locations.map(normalizeLocation);
+    if (kind !== 'tool') existing.toolKind = kind;
+    if (toolName) existing.toolName = toolName;
+    if (rawInput !== undefined) existing.rawInput = rawInput;
+    if (rawOutput !== undefined) existing.rawOutput = rawOutput;
+    applyToolContentPointer(existing, pointer);
+    return;
+  }
+  const item: ToolCallItem = {
+    kind: 'tool_call',
+    id: msg.id,
+    toolCallId: toolCallId || msg.id,
+    title:
+      rawTitle ||
+      (kind && kind !== 'tool' ? kind.charAt(0).toUpperCase() + kind.slice(1) : 'Tool Call'),
+    toolKind: kind !== 'tool' ? kind : undefined,
+    status,
+    content: [],
+    locations: locations.map(normalizeLocation),
+    timestamp: msg.createdAt,
+    toolName,
+    rawInput,
+    rawOutput,
+  };
+  applyToolContentPointer(item, pointer, true);
+  if (toolCallId) {
+    tools.set(toolCallId, item);
+    if (providerCallId && providerCallId !== toolCallId) tools.set(providerCallId, item);
+  }
+  return item;
+}
+
+function normalizeLocation({ path, line }: { path?: string; line?: number | null }) {
+  return { path: path ?? '', line: line ?? null };
 }

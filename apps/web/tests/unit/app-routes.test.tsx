@@ -167,8 +167,8 @@ vi.mock('../../src/pages/project-chat', () => ({
   ProjectChat: () => <div data-testid="project-chat-page" />,
 }));
 
-vi.mock('../../src/pages/ProjectTasks', () => ({
-  ProjectTasks: () => <div data-testid="project-tasks-page" />,
+vi.mock('../../src/pages/ideas/IdeasListPage', () => ({
+  IdeasListPage: () => <div data-testid="ideas-list-page" />,
 }));
 
 vi.mock('../../src/pages/ProjectSessions', () => ({
@@ -377,6 +377,12 @@ describe('App routes', () => {
     renderAt('/projects/proj-1/chat');
     expect(await screen.findByTestId('project-chat-page')).toBeInTheDocument();
     expect(screen.queryByTestId('project-overview-page')).not.toBeInTheDocument();
+  });
+
+  it('redirects the old task list to Ideas in the same project', async () => {
+    renderAt('/projects/proj-1/tasks');
+    expect(await screen.findByTestId('ideas-list-page')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/projects/proj-1/ideas');
   });
 
   it('routes /projects/:id/tasks/:taskId to the task redirect (redirects to chat session)', async () => {

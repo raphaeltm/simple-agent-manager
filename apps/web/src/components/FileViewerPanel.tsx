@@ -1,18 +1,12 @@
 import { Spinner } from '@simple-agent-manager/ui';
-import { X } from 'lucide-react';
-import {
-  type CSSProperties,
-  type FC,
-  useCallback,
-  useEffect,
-  useState,
-} from 'react';
-import { createPortal } from 'react-dom';
+import { type CSSProperties, type FC, useCallback, useEffect, useState } from 'react';
 
-import { getFileRawUrl,getGitFile } from '../lib/api';
+import { getFileRawUrl, getGitFile } from '../lib/api';
 import { detectLanguage, isImageFile } from '../lib/file-utils';
-import { RenderedMarkdown,SyntaxHighlightedCode } from './MarkdownRenderer';
+import { isMarkdownFile } from './chat/chat-file-panel-utils';
+import { RenderedMarkdown, SyntaxHighlightedCode } from './MarkdownRenderer';
 import { ImageViewer } from './shared-file-viewer';
+import { FileDetailPanel } from './WorkspaceFilePanels';
 
 interface FileViewerPanelProps {
   workspaceUrl: string;
@@ -38,11 +32,6 @@ function isBinaryContent(content: string): boolean {
 type MarkdownViewMode = 'rendered' | 'source';
 
 const MARKDOWN_MODE_STORAGE_KEY = 'sam:md-render-mode';
-
-function isMarkdownFile(filePath: string): boolean {
-  const lower = filePath.toLowerCase();
-  return lower.endsWith('.md') || lower.endsWith('.mdx');
-}
 
 function readMarkdownViewMode(): MarkdownViewMode {
   if (typeof window === 'undefined') return 'rendered';
@@ -100,14 +89,6 @@ export const FileViewerPanel: FC<FileViewerPanelProps> = ({
   }, [fetchFile]);
 
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
-
-  useEffect(() => {
     window.localStorage.setItem(MARKDOWN_MODE_STORAGE_KEY, markdownMode);
   }, [markdownMode]);
 
@@ -116,101 +97,64 @@ export const FileViewerPanel: FC<FileViewerPanelProps> = ({
   const language = detectLanguage(filePath);
   const binary = content !== null && isBinaryContent(content);
 
-  return createPortal(
-    <div className="fixed inset-0 z-panel bg-canvas flex flex-col">
-      {/* Header */}
-      <header
-        className="flex items-center bg-surface border-b border-border-default shrink-0"
-        style={{
-          padding: isMobile ? '0 8px' : '0 16px',
-          height: isMobile ? 44 : 40,
-          gap: isMobile ? 6 : 12,
-        }}
-      >
-        <button onClick={onBack} aria-label="Back to file list" style={iconBtnStyle(isMobile)}>
-          <svg
-            style={{ height: isMobile ? 18 : 16, width: isMobile ? 18 : 16 }}
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M15 19l-7-7 7-7"
-            />
-          </svg>
-        </button>
-
-        <span
-          style={{
-            fontFamily: 'monospace',
-            fontSize: isMobile ? '0.75rem' : '0.8125rem',
-            color: 'var(--sam-color-fg-primary)',
-            flex: 1,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            minWidth: 0,
-          }}
-        >
-          {fileName}
-        </span>
-
-        {markdownFile && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              border: '1px solid var(--sam-color-border-default)',
-              borderRadius: 6,
-              overflow: 'hidden',
-              flexShrink: 0,
-            }}
-          >
-            <button
-              onClick={() => setMarkdownMode('rendered')}
-              aria-label="Show rendered markdown"
-              style={markdownModeButtonStyle(markdownMode === 'rendered')}
+  return (
+    <FileDetailPanel
+      isMobile={isMobile}
+      onBack={onBack}
+      onClose={onClose}
+      title={fileName}
+      actions={
+        <>
+          {markdownFile && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                border: '1px solid var(--sam-color-border-default)',
+                borderRadius: 6,
+                overflow: 'hidden',
+                flexShrink: 0,
+              }}
             >
-              Rendered
-            </button>
+              <button
+                onClick={() => setMarkdownMode('rendered')}
+                aria-label="Show rendered markdown"
+                style={markdownModeButtonStyle(markdownMode === 'rendered')}
+              >
+                Rendered
+              </button>
+              <button
+                onClick={() => setMarkdownMode('source')}
+                aria-label="Show markdown source"
+                style={markdownModeButtonStyle(markdownMode === 'source')}
+              >
+                Source
+              </button>
+            </div>
+          )}
+
+          {hasGitChanges && onViewDiff && (
             <button
-              onClick={() => setMarkdownMode('source')}
-              aria-label="Show markdown source"
-              style={markdownModeButtonStyle(markdownMode === 'source')}
+              onClick={() => onViewDiff(filePath, isStaged ?? false)}
+              style={{
+                padding: '3px 10px',
+                fontSize: '0.6875rem',
+                fontWeight: 600,
+                border: '1px solid var(--sam-color-border-default)',
+                borderRadius: 6,
+                cursor: 'pointer',
+                backgroundColor: 'transparent',
+                color: 'var(--sam-color-fg-primary)',
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+              }}
             >
-              Source
+              View Diff
             </button>
-          </div>
-        )}
-
-        {hasGitChanges && onViewDiff && (
-          <button
-            onClick={() => onViewDiff(filePath, isStaged ?? false)}
-            style={{
-              padding: '3px 10px',
-              fontSize: '0.6875rem',
-              fontWeight: 600,
-              border: '1px solid var(--sam-color-border-default)',
-              borderRadius: 6,
-              cursor: 'pointer',
-              backgroundColor: 'transparent',
-              color: 'var(--sam-color-fg-primary)',
-              whiteSpace: 'nowrap',
-              flexShrink: 0,
-            }}
-          >
-            View Diff
-          </button>
-        )}
-
-        <button onClick={onClose} aria-label="Close" style={iconBtnStyle(isMobile)}>
-          <X size={isMobile ? 18 : 16} />
-        </button>
-      </header>
-
+          )}
+        </>
+      }
+    >
       {/* Content */}
       <div className="flex-1 overflow-hidden flex flex-col">
         {imageFile ? (
@@ -244,38 +188,23 @@ export const FileViewerPanel: FC<FileViewerPanelProps> = ({
               </div>
             )}
 
-            {!loading && !error && content !== null && !binary && (
-              markdownFile && markdownMode === 'rendered' ? (
+            {!loading &&
+              !error &&
+              content !== null &&
+              !binary &&
+              (markdownFile && markdownMode === 'rendered' ? (
                 <RenderedMarkdown content={content} />
               ) : (
                 <SyntaxHighlightedCode content={content} language={language} />
-              )
-            )}
+              ))}
           </div>
         )}
       </div>
-    </div>,
-    document.body,
+    </FileDetailPanel>
   );
 };
 
 // ---------- Shared styles ----------
-
-function iconBtnStyle(isMobile: boolean): CSSProperties {
-  return {
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    color: 'var(--sam-color-fg-muted)',
-    padding: isMobile ? 8 : 4,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    minWidth: isMobile ? 44 : 32,
-    minHeight: isMobile ? 44 : 32,
-    flexShrink: 0,
-  };
-}
 
 function markdownModeButtonStyle(active: boolean): CSSProperties {
   return {

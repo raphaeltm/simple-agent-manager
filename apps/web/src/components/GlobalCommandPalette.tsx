@@ -13,10 +13,10 @@ import { allChatsQueryOptions, nodeListQueryOptions, projectListQueryOptions } f
 import { useAuth } from './AuthProvider';
 import { buildActionItems } from './global-command-palette-action-items';
 import { buildResultGroups } from './global-command-palette-groups';
-import { HighlightedText } from './global-command-palette-highlighted-text';
 import { buildNavigationItems } from './global-command-palette-navigation-items';
 import type { PaletteResult } from './global-command-palette-types';
 import { resultKey } from './global-command-palette-types';
+import { HighlightedText } from './palette-highlighted-text';
 
 // ── Configurable limits ──
 

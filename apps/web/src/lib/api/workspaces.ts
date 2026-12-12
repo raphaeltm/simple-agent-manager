@@ -8,7 +8,6 @@ import type {
   UpdateWorkspaceRequest,
   WorkspacePortsState,
   WorkspaceResponse,
-  WorkspaceTab,
 } from '@simple-agent-manager/shared';
 
 import { readResponseJsonRecord, requireArray } from '../runtime-validation';
@@ -93,7 +92,7 @@ export async function deleteWorkspace(id: string): Promise<void> {
 
 /**
  * Fetch workspace events directly from the VM Agent.
- * Requires a workspace JWT token for authentication (same as getWorkspaceTabs).
+ * Requires a workspace JWT token for authentication.
  */
 export async function listWorkspaceEvents(
   workspaceUrl: string,
@@ -246,18 +245,6 @@ export async function stopAgentSession(
   );
 }
 
-export async function suspendAgentSession(
-  workspaceId: string,
-  sessionId: string
-): Promise<AgentSession> {
-  return request<AgentSession>(
-    `/api/workspaces/${workspaceId}/agent-sessions/${sessionId}/suspend`,
-    {
-      method: 'POST',
-    }
-  );
-}
-
 export async function resumeAgentSession(
   workspaceId: string,
   sessionId: string
@@ -278,27 +265,4 @@ export async function getTerminalToken(workspaceId: string): Promise<TerminalTok
     method: 'POST',
     body: JSON.stringify({ workspaceId }),
   });
-}
-
-// =============================================================================
-// Workspace Tabs (persisted session state from VM Agent)
-// =============================================================================
-
-/**
- * Fetch persisted tab state directly from the VM Agent.
- * Requires a workspace JWT token for authentication.
- */
-export async function getWorkspaceTabs(
-  workspaceUrl: string,
-  workspaceId: string,
-  token: string
-): Promise<WorkspaceTab[]> {
-  const url = `${workspaceUrl}/workspaces/${encodeURIComponent(workspaceId)}/tabs?token=${encodeURIComponent(token)}`;
-  const res = await fetch(url, { credentials: 'include' });
-  if (!res.ok) {
-    const text = await res.text().catch(() => 'Unknown error');
-    throw new Error(`Failed to load workspace tabs: ${text}`);
-  }
-  const data = await readResponseJsonRecord(res, 'workspace.tabs');
-  return requireArray(data, 'tabs', 'workspace.tabs') as WorkspaceTab[];
 }

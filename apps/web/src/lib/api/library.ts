@@ -112,58 +112,6 @@ export function uploadLibraryFile(
 }
 
 // =============================================================================
-// Replace file (multipart)
-// =============================================================================
-
-export function replaceLibraryFile(
-  projectId: string,
-  fileId: string,
-  file: File,
-  options?: { description?: string; onProgress?: (loaded: number, total: number) => void }
-): Promise<FileMetadataResponse> {
-  return new Promise((resolve, reject) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('filename', file.name);
-    formData.append('mimeType', file.type || 'application/octet-stream');
-    if (options?.description) formData.append('description', options.description);
-
-    const xhr = new XMLHttpRequest();
-    xhr.open('PUT', `${API_URL}/api/projects/${projectId}/library/${fileId}/replace`);
-    xhr.withCredentials = true;
-    xhr.timeout = 120_000; // 2 minutes
-
-    const progressCb = options?.onProgress;
-    if (progressCb) {
-      xhr.upload.addEventListener('progress', (e) => {
-        if (e.lengthComputable) {
-          progressCb(e.loaded, e.total);
-        }
-      });
-    }
-
-    xhr.addEventListener('load', () => {
-      try {
-        const data = parseJsonRecord(xhr.responseText, 'library.replace');
-        if (xhr.status >= 200 && xhr.status < 300) {
-          resolve(data as unknown as FileMetadataResponse);
-        } else {
-          reject(new Error((data.message as string) || `Replace failed with status ${xhr.status}`));
-        }
-      } catch {
-        reject(new Error(`Replace failed with status ${xhr.status}`));
-      }
-    });
-
-    xhr.addEventListener('error', () => reject(new Error('Replace network error')));
-    xhr.addEventListener('abort', () => reject(new Error('Replace aborted')));
-    xhr.addEventListener('timeout', () => reject(new Error('Replace timed out')));
-
-    xhr.send(formData);
-  });
-}
-
-// =============================================================================
 // Download file (triggers browser download)
 // =============================================================================
 

@@ -359,6 +359,29 @@ async function gotoAuditedPage(page: Page, theme: 'dark' | 'light', path: string
   );
 }
 
+async function auditFileList(
+  page: Page,
+  { refreshLabel, endpoint, file, screenshotName }: {
+    refreshLabel: string;
+    endpoint: string;
+    file: string;
+    screenshotName: string;
+  }
+) {
+  await page.getByRole('button', { name: 'Back to file list' }).click();
+  const refresh = page.getByRole('button', { name: refreshLabel });
+  await expect(refresh).toBeEnabled();
+  const response = page.waitForResponse((res) => new URL(res.url()).pathname.endsWith(endpoint));
+  await refresh.click();
+  expect((await response).ok()).toBe(true);
+  await expect(refresh).toBeEnabled();
+  await expect(page.getByRole('button', { name: file })).toBeVisible();
+  await assertNoOverflow(page);
+  await screenshot(page, screenshotName);
+  await page.keyboard.press('Escape');
+  await expect(refresh).toHaveCount(0);
+}
+
 for (const theme of ['dark', 'light'] as const) {
   test.describe(`Workspace and node chrome - ${theme}`, () => {
     test(`workspace conversation preserves streamed output with ${theme} chrome`, async ({
@@ -446,6 +469,12 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(page.getByText('theme-tokenized')).toBeVisible({ timeout: 5000 });
       await assertNoOverflow(page);
       await screenshot(page, `workspace-file-${theme}`);
+      await auditFileList(page, {
+        refreshLabel: 'Refresh file listing',
+        endpoint: '/files/list',
+        file: 'README.md',
+        screenshotName: `workspace-files-list-${theme}`,
+      });
     });
 
     test(`workspace diff view uses ${theme} chrome tokens`, async ({ page }) => {
@@ -460,6 +489,12 @@ for (const theme of ['dark', 'light'] as const) {
       });
       await assertNoOverflow(page);
       await screenshot(page, `workspace-diff-${theme}`);
+      await auditFileList(page, {
+        refreshLabel: 'Refresh git status',
+        endpoint: '/git/status',
+        file: 'FileViewerPanel.tsx',
+        screenshotName: `workspace-git-list-${theme}`,
+      });
     });
 
     test(`node detail uses ${theme} chrome tokens`, async ({ page }) => {
