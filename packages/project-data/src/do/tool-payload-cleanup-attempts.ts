@@ -1,3 +1,4 @@
+import { rawNumber } from './storage-number';
 import type { ToolPayloadCleanupCursor } from './tool-payload-cleanup-candidates';
 
 const MAX_TOOL_PAYLOAD_CLEANUP_ERROR_LENGTH = 500;
@@ -21,16 +22,6 @@ function truncateAttemptError(value: string | null): string | null {
   return value.length <= MAX_TOOL_PAYLOAD_CLEANUP_ERROR_LENGTH
     ? value
     : value.slice(0, MAX_TOOL_PAYLOAD_CLEANUP_ERROR_LENGTH);
-}
-
-function rawNumber(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isSafeInteger(value)) return value;
-  if (typeof value === 'bigint' && value <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(value);
-  if (typeof value === 'string') {
-    const parsed = Number.parseInt(value, 10);
-    return Number.isSafeInteger(parsed) ? parsed : null;
-  }
-  return null;
 }
 
 export function recordToolPayloadCleanupAttempt(

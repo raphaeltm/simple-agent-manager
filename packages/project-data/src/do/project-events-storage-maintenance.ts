@@ -15,28 +15,12 @@ type ProjectEventTable =
   | 'project_event_delivery_attempts';
 type ProjectEventTimestampColumn = 'created_at' | 'matched_at' | 'received_at' | 'updated_at';
 
-type IdRow = { id: string };
 type AccountingAggregateRow = {
   record_count: number;
   estimated_bytes: number;
   oldest_created_at: number | null;
   newest_created_at: number | null;
 };
-type DeleteOldRowsInput = {
-  sql: SqlStorage;
-  table: ProjectEventTable;
-  projectId: string;
-  timestampColumn: ProjectEventTimestampColumn;
-  cutoff: number;
-  limit: number;
-  extraWhere?: string;
-  extraParams?: unknown[];
-};
-
-function isIdRow(input: unknown): input is IdRow {
-  return isJsonRecord(input) && typeof input.id === 'string';
-}
-
 function isAccountingAggregateRow(input: unknown): input is AccountingAggregateRow {
   return (
     isJsonRecord(input) &&
@@ -73,66 +57,6 @@ export function readAccounting(
     )
     .toArray();
   return mapRows(rows, mapProjectEventStorageAccounting, rows.length, 'storage_accounting');
-}
-
-export function deleteOldRows(input: DeleteOldRowsInput): number {
-  const {
-    sql,
-    table,
-    projectId,
-    timestampColumn,
-    cutoff,
-    limit,
-    extraWhere = '',
-    extraParams = [],
-  } = input;
-  const selectSql = deleteOldRowsSelectSql(table, timestampColumn, extraWhere);
-  const rows = sql.exec(selectSql, projectId, cutoff, ...extraParams, limit).toArray();
-  const ids = rows.filter(isIdRow).map((row) => row.id);
-  return deleteRowsByIds(sql, table, projectId, ids);
-}
-
-export function deleteOldEventsWithoutMatches(
-  sql: SqlStorage,
-  projectId: string,
-  cutoff: number,
-  limit: number
-): number {
-  const rows = sql
-    .exec(
-      `SELECT e.id FROM project_events e
-       WHERE e.project_id = ?
-         AND e.received_at < ?
-         AND NOT EXISTS (
-           SELECT 1 FROM project_event_matches m
-           WHERE m.project_id = ? AND m.event_id = e.id
-         )
-       ORDER BY e.received_at ASC, e.id DESC
-       LIMIT ?`,
-      projectId,
-      cutoff,
-      projectId,
-      limit
-    )
-    .toArray();
-  const ids = rows.filter(isIdRow).map((row) => row.id);
-  return deleteRowsByIds(sql, 'project_events', projectId, ids);
-}
-
-export function deleteRowsByIds(
-  sql: SqlStorage,
-  table: ProjectEventTable,
-  projectId: string,
-  ids: string[]
-): number {
-  if (ids.length === 0) return 0;
-  let rowsWritten = 0;
-  for (const chunk of chunkIdsForBindBudget(ids, 1)) {
-    const placeholders = chunk.map(() => '?').join(', ');
-    const deleteSql = deleteRowsByIdsSql(table, placeholders);
-    rowsWritten += sql.exec(deleteSql, projectId, ...chunk).rowsWritten;
-  }
-  return rowsWritten;
 }
 
 /** Retention reports logical rows, while its shared budget includes physical index writes. */
@@ -192,17 +116,6 @@ function recentRowsSelectSql(
   return `SELECT * FROM ${table}
        WHERE project_id = ?
        ORDER BY ${orderColumn} DESC, id
-       LIMIT ?`;
-}
-
-function deleteOldRowsSelectSql(
-  table: ProjectEventTable,
-  timestampColumn: ProjectEventTimestampColumn,
-  extraWhere: string
-): string {
-  return `SELECT id FROM ${table}
-       WHERE project_id = ? AND ${timestampColumn} < ? ${extraWhere}
-       ORDER BY ${timestampColumn} ASC, id
        LIMIT ?`;
 }
 
