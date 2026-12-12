@@ -11,7 +11,6 @@ import {
   buildDeploymentEnvironmentLifecycleEventInput,
   buildDeploymentPublishJobLifecycleEventInput,
   buildDeploymentReleaseLifecycleEventInput,
-  buildSessionLifecycleEventInput,
   buildTaskLifecycleEventInput,
   type DeploymentEnvironmentLifecycleEventInput,
   type DeploymentPublishJobLifecycleEventInput,
@@ -54,13 +53,6 @@ async function recordBestEffort(
   }
 }
 
-export async function recordTaskLifecycleEvent(
-  env: Env,
-  input: TaskLifecycleEventInput
-): Promise<ProjectEventAdmissionResult> {
-  return admitProjectLifecycleEvent(env, await buildTaskLifecycleEventInput(input));
-}
-
 export function recordTaskLifecycleEventBestEffort(
   env: Env,
   input: TaskLifecycleEventInput
@@ -79,20 +71,6 @@ export async function recordTaskLifecycleEventViaSourceOutbox(
   return enqueueAndAdmitProjectEventSourceIntent(env, await buildTaskLifecycleEventInput(input));
 }
 
-export async function recordSessionLifecycleEvent(
-  env: Env,
-  input: SessionLifecycleEventInput
-): Promise<ProjectEventAdmissionResult> {
-  return admitProjectLifecycleEvent(env, await buildSessionLifecycleEventInput(input));
-}
-
-export async function recordDeploymentReleaseLifecycleEvent(
-  env: Env,
-  input: DeploymentReleaseLifecycleEventInput
-): Promise<ProjectEventAdmissionResult> {
-  return admitProjectLifecycleEvent(env, await buildDeploymentReleaseLifecycleEventInput(input));
-}
-
 export function recordDeploymentReleaseLifecycleEventBestEffort(
   env: Env,
   input: DeploymentReleaseLifecycleEventInput
@@ -104,16 +82,6 @@ export function recordDeploymentReleaseLifecycleEventBestEffort(
   });
 }
 
-export async function recordDeploymentEnvironmentLifecycleEvent(
-  env: Env,
-  input: DeploymentEnvironmentLifecycleEventInput
-): Promise<ProjectEventAdmissionResult> {
-  return admitProjectLifecycleEvent(
-    env,
-    await buildDeploymentEnvironmentLifecycleEventInput(input)
-  );
-}
-
 export function recordDeploymentEnvironmentLifecycleEventBestEffort(
   env: Env,
   input: DeploymentEnvironmentLifecycleEventInput
@@ -123,13 +91,6 @@ export function recordDeploymentEnvironmentLifecycleEventBestEffort(
     eventType: `deployment.environment.${input.lifecycle}`,
     subjectId: input.environmentId,
   });
-}
-
-export async function recordDeploymentPublishJobLifecycleEvent(
-  env: Env,
-  input: DeploymentPublishJobLifecycleEventInput
-): Promise<ProjectEventAdmissionResult> {
-  return admitProjectLifecycleEvent(env, await buildDeploymentPublishJobLifecycleEventInput(input));
 }
 
 export function recordDeploymentPublishJobLifecycleEventBestEffort(

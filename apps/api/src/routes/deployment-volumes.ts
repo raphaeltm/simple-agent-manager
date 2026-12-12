@@ -9,7 +9,6 @@
  */
 
 import { type CredentialProvider, isValidProvider } from '@simple-agent-manager/shared';
-import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
 import * as v from 'valibot';
@@ -21,6 +20,7 @@ import { getUserId, requireApproved, requireAuth } from '../middleware/auth';
 import { errors } from '../middleware/error';
 import { requireProjectAccess, requireProjectCapability } from '../middleware/project-auth';
 import { jsonValidator } from '../schemas';
+import { requireDeploymentEnvironment } from '../services/deployment-environment';
 import {
   attachEnvironmentVolumesToLinkedNode,
   createEnvironmentVolume,
@@ -53,36 +53,13 @@ const CreateVolumeSchema = v.object({
 // Helpers
 // =============================================================================
 
-async function requireOwnedEnvironment(
-  db: ReturnType<typeof drizzle>,
-  envId: string,
-  projectId: string
-) {
-  const rows = await db
-    .select()
-    .from(schema.deploymentEnvironments)
-    .where(
-      and(
-        eq(schema.deploymentEnvironments.id, envId),
-        eq(schema.deploymentEnvironments.projectId, projectId)
-      )
-    )
-    .limit(1);
-
-  const row = rows[0];
-  if (!row) {
-    throw errors.notFound('Deployment environment');
-  }
-  return row;
-}
-
 function toCredentialProvider(value: unknown): CredentialProvider | undefined {
   return typeof value === 'string' && isValidProvider(value) ? value : undefined;
 }
 
 async function resolveManualVolumeCreateProvider(
   db: ReturnType<typeof drizzle>,
-  envRow: Awaited<ReturnType<typeof requireOwnedEnvironment>>,
+  envRow: schema.DeploymentEnvironmentRow,
   requestedLocation: string
 ): Promise<CredentialProvider | undefined> {
   const existingVolumes = await listEnvironmentVolumes(db, envRow.id);
@@ -140,7 +117,7 @@ deploymentVolumeRoutes.post(
     const db = drizzle(c.env.DATABASE, { schema });
 
     await requireProjectCapability(db, projectId, userId, 'deployment:manage');
-    const envRow = await requireOwnedEnvironment(db, envId, projectId);
+    const envRow = await requireDeploymentEnvironment(db, projectId, envId);
 
     const { name, sizeGb, location } = c.req.valid('json');
 
@@ -193,7 +170,7 @@ deploymentVolumeRoutes.get(
     const db = drizzle(c.env.DATABASE, { schema });
 
     await requireProjectAccess(db, projectId, userId);
-    await requireOwnedEnvironment(db, envId, projectId);
+    await requireDeploymentEnvironment(db, projectId, envId);
 
     const volumes = await listEnvironmentVolumes(db, envId);
     return c.json({ volumes });
@@ -216,7 +193,7 @@ deploymentVolumeRoutes.delete(
     const db = drizzle(c.env.DATABASE, { schema });
 
     await requireProjectCapability(db, projectId, userId, 'deployment:manage');
-    await requireOwnedEnvironment(db, envId, projectId);
+    await requireDeploymentEnvironment(db, projectId, envId);
 
     try {
       await deleteEnvironmentVolume(
@@ -249,7 +226,7 @@ deploymentVolumeRoutes.post(
     const db = drizzle(c.env.DATABASE, { schema });
 
     await requireProjectCapability(db, projectId, userId, 'deployment:manage');
-    await requireOwnedEnvironment(db, envId, projectId);
+    await requireDeploymentEnvironment(db, projectId, envId);
 
     try {
       const volumes = await attachEnvironmentVolumesToLinkedNode(
@@ -281,7 +258,7 @@ deploymentVolumeRoutes.post(
     const db = drizzle(c.env.DATABASE, { schema });
 
     await requireProjectCapability(db, projectId, userId, 'deployment:manage');
-    await requireOwnedEnvironment(db, envId, projectId);
+    await requireDeploymentEnvironment(db, projectId, envId);
 
     try {
       const volumes = await detachEnvironmentVolumesFromLinkedNode(

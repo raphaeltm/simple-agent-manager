@@ -14,9 +14,9 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
   mapServiceError,
   type McpTokenData,
+  prettyJsonTextResult,
 } from './_helpers';
 
 /**
@@ -58,12 +58,6 @@ function toolError(
   });
 }
 
-function textResult(requestId: string | number | null, value: unknown): JsonRpcResponse {
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-  });
-}
-
 export async function handleListAiModels(
   requestId: string | number | null,
   args: Record<string, unknown>,
@@ -71,7 +65,7 @@ export async function handleListAiModels(
   env: Env
 ): Promise<JsonRpcResponse> {
   try {
-    return textResult(
+    return prettyJsonTextResult(
       requestId,
       await listAgentModelsForAgent(env, callerFromToken(tokenData), args)
     );
@@ -87,7 +81,7 @@ export async function handleRunAiModel(
   env: Env
 ): Promise<JsonRpcResponse> {
   try {
-    return textResult(
+    return prettyJsonTextResult(
       requestId,
       await runAgentModelForAgent(env, callerFromToken(tokenData), args)
     );

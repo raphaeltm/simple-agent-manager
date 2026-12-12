@@ -12,13 +12,7 @@ import type { MessageCommentThreadStatus } from '@simple-agent-manager/shared';
 
 import { log } from '../../lib/logger';
 import { isMessageCommentServiceError } from '../../services/message-comments';
-import {
-  INTERNAL_ERROR,
-  INVALID_PARAMS,
-  jsonRpcError,
-  type JsonRpcResponse,
-  jsonRpcSuccess,
-} from './_helpers';
+import { INTERNAL_ERROR, INVALID_PARAMS, jsonRpcError, type JsonRpcResponse } from './_helpers';
 
 /**
  * Fields the server derives from the verified MCP token. An agent supplying any
@@ -35,11 +29,7 @@ const CALLER_DERIVED_FIELDS = [
   'provenance',
 ];
 
-export function toolSuccess(requestId: string | number | null, value: unknown): JsonRpcResponse {
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(value) }],
-  });
-}
+export { jsonTextResult as toolSuccess } from './_helpers';
 
 export function rejectCallerDerivedFields(
   requestId: string | number | null,

@@ -39,7 +39,7 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
+  jsonTextResult,
   type McpTokenData,
   sanitizeUserInput,
 } from './_helpers';
@@ -55,6 +55,7 @@ export async function handleUpdateTrigger(
   tokenData: McpTokenData,
   env: Env
 ): Promise<JsonRpcResponse> {
+  const invalid = (message: string) => jsonRpcError(requestId, INVALID_PARAMS, message);
   const ownedTrigger = await resolveOwnedTrigger(requestId, params, tokenData, env, 'update');
   if (!ownedTrigger.ok) return ownedTrigger.response;
   const { triggerId, trigger: existingTrigger } = ownedTrigger;
@@ -62,18 +63,24 @@ export async function handleUpdateTrigger(
   try {
     validateTriggerSourceFields(existingTrigger.source_type, params);
     assertKeepsAgentProfile(existingTrigger.source_type, params.agentProfileId);
-    if (params.sourceType !== undefined)
-      return jsonRpcError(requestId, INVALID_PARAMS, 'sourceType cannot be changed');
+    if (params.sourceType !== undefined) return invalid('sourceType cannot be changed');
     if (params.githubConfig !== undefined) {
       githubConfig = await validateGitHubTriggerQueueConfig(env, params.githubConfig);
       await assertGitHubTriggerConfigExists(drizzle(env.DATABASE, { schema }), triggerId);
     }
   } catch (error) {
-    if (error instanceof AppError) return jsonRpcError(requestId, INVALID_PARAMS, error.message);
+    if (error instanceof AppError) return invalid(error.message);
     throw error;
   }
-  const updates: string[] = ['updated_at = ?'];
-  const values: unknown[] = [new Date().toISOString()];
+  const updatedAt = new Date().toISOString();
+  const updates: string[] = [];
+  const values: unknown[] = [];
+  // Only fixed column names enter SQL. All caller values use bound parameters.
+  function set<K extends keyof TriggerDbRow>(column: K, value: TriggerDbRow[K]) {
+    updates.push(`${column} = ?`);
+    values.push(value);
+  }
+  set('updated_at', updatedAt);
   const bodyFields = Object.keys(params).filter((key) => key !== 'triggerId');
 
   if (params.name !== undefined) {
@@ -82,18 +89,14 @@ export async function handleUpdateTrigger(
       DEFAULT_TRIGGER_NAME_MAX_LENGTH
     );
     if (typeof params.name !== 'string') {
-      return jsonRpcError(requestId, INVALID_PARAMS, 'name must be a string');
+      return invalid('name must be a string');
     }
     const name = sanitizeUserInput(params.name.trim());
     if (!name) {
-      return jsonRpcError(requestId, INVALID_PARAMS, 'name cannot be empty');
+      return invalid('name cannot be empty');
     }
     if (name.length > maxNameLength) {
-      return jsonRpcError(
-        requestId,
-        INVALID_PARAMS,
-        `name must be ${maxNameLength} characters or less`
-      );
+      return invalid(`name must be ${maxNameLength} characters or less`);
     }
     if (name !== existingTrigger.name) {
       const existingName = await env.DATABASE.prepare(
@@ -102,78 +105,57 @@ export async function handleUpdateTrigger(
         .bind(tokenData.projectId, name, triggerId)
         .first<{ id: string }>();
       if (existingName) {
-        return jsonRpcError(
-          requestId,
-          INVALID_PARAMS,
-          `Trigger "${name}" already exists in this project`
-        );
+        return invalid(`Trigger "${name}" already exists in this project`);
       }
     }
-    updates.push('name = ?');
-    values.push(name);
+    set('name', name);
   }
 
   if (params.description !== undefined) {
     if (params.description !== null && typeof params.description !== 'string') {
-      return jsonRpcError(requestId, INVALID_PARAMS, 'description must be a string or null');
+      return invalid('description must be a string or null');
     }
-    updates.push('description = ?');
-    values.push(params.description === null ? null : sanitizeUserInput(params.description.trim()));
+    set(
+      'description',
+      params.description === null ? null : sanitizeUserInput(params.description.trim())
+    );
   }
 
   if (params.skipIfRunning !== undefined) {
     if (typeof params.skipIfRunning !== 'boolean') {
-      return jsonRpcError(requestId, INVALID_PARAMS, 'skipIfRunning must be a boolean');
+      return invalid('skipIfRunning must be a boolean');
     }
-    updates.push('skip_if_running = ?');
-    values.push(params.skipIfRunning ? 1 : 0);
+    set('skip_if_running', params.skipIfRunning ? 1 : 0);
   }
 
-  if (params.agentProfileId !== undefined) {
-    if (params.agentProfileId !== null && typeof params.agentProfileId !== 'string') {
-      return jsonRpcError(requestId, INVALID_PARAMS, 'agentProfileId must be a string or null');
+  for (const [field, column, lookup] of [
+    [
+      'agentProfileId',
+      'agent_profile_id',
+      'SELECT id FROM agent_profiles WHERE id = ? AND project_id = ? LIMIT 1',
+    ],
+    ['skillId', 'skill_id', 'SELECT id FROM skills WHERE id = ? AND project_id = ? LIMIT 1'],
+  ] as const) {
+    const value = params[field];
+    if (value === undefined) continue;
+    if (value !== null && typeof value !== 'string') {
+      return invalid(`${field} must be a string or null`);
     }
-    const agentProfileId =
-      typeof params.agentProfileId === 'string' ? params.agentProfileId.trim() : null;
-    if (agentProfileId) {
-      const profile = await env.DATABASE.prepare(
-        'SELECT id FROM agent_profiles WHERE id = ? AND project_id = ? LIMIT 1'
-      )
-        .bind(agentProfileId, tokenData.projectId)
+    const id = value?.trim() ?? null;
+    if (id) {
+      const match = await env.DATABASE.prepare(lookup)
+        .bind(id, tokenData.projectId)
         .first<{ id: string }>();
-      if (!profile) {
-        return jsonRpcError(requestId, INVALID_PARAMS, 'agentProfileId not found in this project');
-      }
+      if (!match) return invalid(`${field} not found in this project`);
     }
-    updates.push('agent_profile_id = ?');
-    values.push(agentProfileId);
-  }
-
-  if (params.skillId !== undefined) {
-    if (params.skillId !== null && typeof params.skillId !== 'string') {
-      return jsonRpcError(requestId, INVALID_PARAMS, 'skillId must be a string or null');
-    }
-    const skillId = typeof params.skillId === 'string' ? params.skillId.trim() : null;
-    if (skillId) {
-      const skill = await env.DATABASE.prepare(
-        'SELECT id FROM skills WHERE id = ? AND project_id = ? LIMIT 1'
-      )
-        .bind(skillId, tokenData.projectId)
-        .first<{ id: string }>();
-      if (!skill) {
-        return jsonRpcError(requestId, INVALID_PARAMS, 'skillId not found in this project');
-      }
-    }
-    updates.push('skill_id = ?');
-    values.push(skillId);
+    set(column, id);
   }
 
   if (params.taskMode !== undefined) {
     if (typeof params.taskMode !== 'string' || !VALID_TASK_MODES.has(params.taskMode)) {
-      return jsonRpcError(requestId, INVALID_PARAMS, 'taskMode must be "task" or "conversation"');
+      return invalid('taskMode must be "task" or "conversation"');
     }
-    updates.push('task_mode = ?');
-    values.push(params.taskMode);
+    set('task_mode', params.taskMode);
   }
 
   if (params.vmSizeOverride !== undefined) {
@@ -181,14 +163,9 @@ export async function handleUpdateTrigger(
       params.vmSizeOverride !== null &&
       (typeof params.vmSizeOverride !== 'string' || !VALID_VM_SIZES.has(params.vmSizeOverride))
     ) {
-      return jsonRpcError(
-        requestId,
-        INVALID_PARAMS,
-        'vmSizeOverride must be "small", "medium", "large", or null'
-      );
+      return invalid('vmSizeOverride must be "small", "medium", "large", or null');
     }
-    updates.push('vm_size_override = ?');
-    values.push(params.vmSizeOverride);
+    set('vm_size_override', params.vmSizeOverride);
   }
 
   if (params.resourceRequirements !== undefined || params.resourceRequirementsJson !== undefined) {
@@ -200,11 +177,10 @@ export async function handleUpdateTrigger(
               params.resourceRequirementsJson,
               'resourceRequirementsJson'
             );
-      updates.push('resource_requirements_json = ?');
-      values.push(resourceRequirementsJson);
+      set('resource_requirements_json', resourceRequirementsJson);
     } catch (err) {
       if (err instanceof ResourceRequirementsValidationError) {
-        return jsonRpcError(requestId, INVALID_PARAMS, err.message);
+        return invalid(err.message);
       }
       throw err;
     }
@@ -212,40 +188,30 @@ export async function handleUpdateTrigger(
 
   if (params.maxConcurrent !== undefined) {
     if (typeof params.maxConcurrent !== 'number' || !Number.isInteger(params.maxConcurrent)) {
-      return jsonRpcError(requestId, INVALID_PARAMS, 'maxConcurrent must be an integer');
+      return invalid('maxConcurrent must be an integer');
     }
     const maxConcurrentLimit = parsePositiveInt(
       env.TRIGGER_MAX_CONCURRENT_LIMIT,
       DEFAULT_TRIGGER_MAX_CONCURRENT_LIMIT
     );
     if (params.maxConcurrent < 1 || params.maxConcurrent > maxConcurrentLimit) {
-      return jsonRpcError(
-        requestId,
-        INVALID_PARAMS,
-        `maxConcurrent must be between 1 and ${maxConcurrentLimit}`
-      );
+      return invalid(`maxConcurrent must be between 1 and ${maxConcurrentLimit}`);
     }
-    updates.push('max_concurrent = ?');
-    values.push(params.maxConcurrent);
+    set('max_concurrent', params.maxConcurrent);
   }
 
   if (params.promptTemplate !== undefined) {
     if (typeof params.promptTemplate !== 'string') {
-      return jsonRpcError(requestId, INVALID_PARAMS, 'promptTemplate must be a string');
+      return invalid('promptTemplate must be a string');
     }
     const maxTemplateLength = parsePositiveInt(
       env.CRON_TEMPLATE_MAX_LENGTH,
       DEFAULT_CRON_TEMPLATE_MAX_LENGTH
     );
     if (params.promptTemplate.length > maxTemplateLength) {
-      return jsonRpcError(
-        requestId,
-        INVALID_PARAMS,
-        `promptTemplate must be ${maxTemplateLength} characters or less`
-      );
+      return invalid(`promptTemplate must be ${maxTemplateLength} characters or less`);
     }
-    updates.push('prompt_template = ?');
-    values.push(params.promptTemplate);
+    set('prompt_template', params.promptTemplate);
   }
 
   let recomputeNextFire = false;
@@ -257,7 +223,7 @@ export async function handleUpdateTrigger(
 
   if (params.cronExpression !== undefined) {
     if (typeof params.cronExpression !== 'string' || !params.cronExpression.trim()) {
-      return jsonRpcError(requestId, INVALID_PARAMS, 'cronExpression must be a non-empty string');
+      return invalid('cronExpression must be a non-empty string');
     }
     const cronExpression = params.cronExpression.trim();
     const minInterval = parsePositiveInt(
@@ -266,47 +232,35 @@ export async function handleUpdateTrigger(
     );
     const validation = validateCronExpression(cronExpression, minInterval);
     if (!validation.valid) {
-      return jsonRpcError(
-        requestId,
-        INVALID_PARAMS,
-        `Invalid cron expression: ${validation.error}`
-      );
+      return invalid(`Invalid cron expression: ${validation.error}`);
     }
-    updates.push('cron_expression = ?');
-    values.push(cronExpression);
+    set('cron_expression', cronExpression);
     newCronExpression = cronExpression;
     recomputeNextFire = true;
   }
 
   if (params.cronTimezone !== undefined) {
     if (typeof params.cronTimezone !== 'string' || !params.cronTimezone.trim()) {
-      return jsonRpcError(requestId, INVALID_PARAMS, 'cronTimezone must be a non-empty string');
+      return invalid('cronTimezone must be a non-empty string');
     }
     const cronTimezone = params.cronTimezone.trim();
     try {
       Intl.DateTimeFormat('en-US', { timeZone: cronTimezone });
     } catch {
-      return jsonRpcError(requestId, INVALID_PARAMS, `Invalid timezone: ${cronTimezone}`);
+      return invalid(`Invalid timezone: ${cronTimezone}`);
     }
-    updates.push('cron_timezone = ?');
-    values.push(cronTimezone);
+    set('cron_timezone', cronTimezone);
     newTimezone = cronTimezone;
     recomputeNextFire = true;
   }
 
   if (params.status !== undefined) {
     if (typeof params.status !== 'string' || !VALID_TRIGGER_STATUSES.has(params.status)) {
-      return jsonRpcError(
-        requestId,
-        INVALID_PARAMS,
-        'status must be "active", "paused", or "disabled"'
-      );
+      return invalid('status must be "active", "paused", or "disabled"');
     }
-    updates.push('status = ?');
-    values.push(params.status);
+    set('status', params.status);
     if (params.status === 'paused' || params.status === 'disabled') {
-      updates.push('next_fire_at = ?');
-      values.push(null);
+      set('next_fire_at', null);
     } else if (existingTrigger.status === 'paused' || existingTrigger.status === 'disabled') {
       updates.push('auto_pause_reset_sequence = next_execution_sequence');
       recomputeNextFire = true;
@@ -321,26 +275,20 @@ export async function handleUpdateTrigger(
       : undefined;
   }
   if (recomputeNextFire && effectiveStatus === 'active' && newCronExpression) {
-    updates.push('next_fire_at = ?');
-    values.push(cronToNextFire(newCronExpression, newTimezone));
+    set('next_fire_at', cronToNextFire(newCronExpression, newTimezone));
   }
 
-  if (bodyFields.length === 0) {
-    return jsonRpcSuccess(requestId, {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify({
-            ...triggerResponse(existingTrigger, cronHumanReadable),
-            githubConfig:
-              existingTrigger.source_type === 'github'
-                ? await readGitHubTriggerConfig(drizzle(env.DATABASE, { schema }), triggerId)
-                : undefined,
-          }),
-        },
-      ],
+  async function response(row: TriggerDbRow) {
+    return jsonTextResult(requestId, {
+      ...triggerResponse(row, cronHumanReadable),
+      githubConfig:
+        row.source_type === 'github'
+          ? await readGitHubTriggerConfig(drizzle(env.DATABASE, { schema }), triggerId)
+          : undefined,
     });
   }
+
+  if (bodyFields.length === 0) return response(existingTrigger);
 
   const triggerUpdate = env.DATABASE.prepare(
     `UPDATE triggers SET ${updates.join(', ')} WHERE id = ? AND project_id = ?`
@@ -358,7 +306,7 @@ export async function handleUpdateTrigger(
         config.subjectAffinity === undefined ? null : Number(config.subjectAffinity),
         config.queueMaxPending ?? null,
         config.queueTtlSeconds ?? null,
-        values[0],
+        updatedAt,
         triggerId
       ),
     ]);
@@ -384,7 +332,7 @@ export async function handleUpdateTrigger(
       projectId: tokenData.projectId,
       action: 'rejected',
     });
-    return jsonRpcError(requestId, INVALID_PARAMS, 'Trigger not found in this project');
+    return invalid('Trigger not found in this project');
   }
 
   clearTriggerPageCaches(tokenData.projectId);
@@ -395,20 +343,7 @@ export async function handleUpdateTrigger(
     fields: bodyFields,
   });
 
-  return jsonRpcSuccess(requestId, {
-    content: [
-      {
-        type: 'text',
-        text: JSON.stringify({
-          ...triggerResponse(updated, cronHumanReadable),
-          githubConfig:
-            updated.source_type === 'github'
-              ? await readGitHubTriggerConfig(drizzle(env.DATABASE, { schema }), triggerId)
-              : undefined,
-        }),
-      },
-    ],
-  });
+  return response(updated);
 }
 
 export { handleCreateTrigger } from './trigger-create-tool';

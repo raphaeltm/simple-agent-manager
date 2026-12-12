@@ -21,6 +21,7 @@ import { errors } from '../middleware/error';
 import { requireProjectCapability } from '../middleware/project-auth';
 import { rateLimitCredentialUpdate } from '../middleware/rate-limit';
 import { jsonValidator } from '../schemas';
+import { requireDeploymentEnvironment } from '../services/deployment-environment';
 import { encrypt } from '../services/encryption';
 
 // =============================================================================
@@ -44,29 +45,6 @@ const DEFAULT_MAX_SECRETS_PER_ENVIRONMENT = 100;
 // =============================================================================
 // Helpers
 // =============================================================================
-
-/** Load an environment row and verify it belongs to the project. */
-async function requireOwnedEnvironment(
-  db: ReturnType<typeof drizzle>,
-  envId: string,
-  projectId: string
-) {
-  const rows = await db
-    .select()
-    .from(schema.deploymentEnvironments)
-    .where(
-      and(
-        eq(schema.deploymentEnvironments.id, envId),
-        eq(schema.deploymentEnvironments.projectId, projectId)
-      )
-    )
-    .limit(1);
-
-  if (rows.length === 0) {
-    throw errors.notFound('Deployment environment');
-  }
-  return rows[0];
-}
 
 /** Update the secrets_updated_at timestamp on the environment row. */
 async function touchSecretsTimestamp(db: ReturnType<typeof drizzle>, envId: string) {
@@ -104,7 +82,7 @@ deploymentSecretRoutes.put(
     const userId = getUserId(c);
     const db = drizzle(c.env.DATABASE, { schema });
     await requireProjectCapability(db, projectId, userId, 'secret:write');
-    await requireOwnedEnvironment(db, envId, projectId);
+    await requireDeploymentEnvironment(db, projectId, envId);
 
     // Validate secret name format
     if (!SECRET_NAME_RE.test(name)) {
@@ -204,7 +182,7 @@ deploymentSecretRoutes.delete(
     const userId = getUserId(c);
     const db = drizzle(c.env.DATABASE, { schema });
     await requireProjectCapability(db, projectId, userId, 'secret:write');
-    await requireOwnedEnvironment(db, envId, projectId);
+    await requireDeploymentEnvironment(db, projectId, envId);
 
     const existing = await db
       .select({ id: schema.deploymentSecrets.id })
@@ -247,7 +225,7 @@ deploymentSecretRoutes.get(
     const userId = getUserId(c);
     const db = drizzle(c.env.DATABASE, { schema });
     await requireProjectCapability(db, projectId, userId, 'secret:read');
-    await requireOwnedEnvironment(db, envId, projectId);
+    await requireDeploymentEnvironment(db, projectId, envId);
 
     const rows = await db
       .select({

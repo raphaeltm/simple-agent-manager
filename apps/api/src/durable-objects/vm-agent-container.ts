@@ -6,7 +6,7 @@ import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
 import { maybeJsonRecord } from '../lib/runtime-validation';
-import { getCfContainerCreateWorkspaceTimeoutMs } from '../services/cf-container-timeouts';
+import { DEFAULT_CF_CONTAINER_SLEEP_AFTER, getCfContainerCreateWorkspaceTimeoutMs } from '../services/cf-container-timeouts';
 import { commitContainerWakeFromSleep } from '../services/container-wake-commit';
 import { loadInstantRestoreWorkspace } from '../services/instant-restore-workspace';
 import { instantTranscriptFallbackStart } from '../services/instant-transcript-fallback';
@@ -77,7 +77,7 @@ import {
   verifyStartupSleepMutationFence,
 } from './vm-agent-container-startup-sleep';
 
-export const DEFAULT_CF_CONTAINER_SLEEP_AFTER = '1h';
+export { DEFAULT_CF_CONTAINER_SLEEP_AFTER };
 export const DEFAULT_CF_CONTAINER_PORT_READY_TIMEOUT_MS = 30_000;
 export const DEFAULT_CF_CONTAINER_ACTIVE_WORK_MAX_MS = 2 * 60 * 60 * 1000;
 export const DEFAULT_CF_CONTAINER_KEEPALIVE_RENEW_INTERVAL_MS = 5 * 60 * 1000;

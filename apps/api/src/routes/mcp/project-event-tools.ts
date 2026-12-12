@@ -30,8 +30,8 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
   type McpTokenData,
+  prettyJsonTextResult,
 } from './_helpers';
 
 type JsonRpcRequestId = string | number | null;
@@ -107,7 +107,10 @@ export async function handleGetEvent(
         'Event not found or not visible to this agent'
       );
     }
-    return toolJson(requestId, { event, eventReadFence: PROJECT_EVENT_UNTRUSTED_READ_FENCE });
+    return prettyJsonTextResult(requestId, {
+      event,
+      eventReadFence: PROJECT_EVENT_UNTRUSTED_READ_FENCE,
+    });
   } catch (err) {
     return mapProjectEventToolError(requestId, 'get_event', err);
   }
@@ -151,7 +154,7 @@ export async function handleListSubscriptionEvents(
         'Subscription not found or not visible to this agent'
       );
     }
-    return toolJson(requestId, {
+    return prettyJsonTextResult(requestId, {
       ...sanitizeListResult(result),
       eventReadFence: PROJECT_EVENT_UNTRUSTED_READ_FENCE,
     });
@@ -185,7 +188,7 @@ export async function handleAckEventDelivery(
         'Delivery not found or not visible to this agent'
       );
     }
-    return toolJson(requestId, sanitizeAckResult(result));
+    return prettyJsonTextResult(requestId, sanitizeAckResult(result));
   } catch (err) {
     return mapProjectEventToolError(requestId, 'ack_event_delivery', err);
   }
@@ -373,10 +376,4 @@ function mapProjectEventToolError(
 
 function errorNameIncludes(err: unknown, name: string): boolean {
   return err instanceof Error && (err.name === name || err.message.includes(name));
-}
-
-function toolJson(requestId: JsonRpcRequestId, body: unknown): JsonRpcResponse {
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(body, null, 2) }],
-  });
 }

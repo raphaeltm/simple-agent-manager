@@ -4,7 +4,6 @@ import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
-import { log } from '../lib/logger';
 import { ulid } from '../lib/ulid';
 import { isSessionRecoverySourceTaskGuardValid } from './session-recovery-authority';
 import type { RecoveryContext } from './session-recovery-context';
@@ -31,72 +30,6 @@ import type { SessionRecoverySourceTaskGuard } from './session-snapshots';
 import { startTaskRunnerDO } from './task-runner-do';
 
 export { SESSION_RECOVERY_INITIAL_PROMPT };
-
-export async function abandonRecoveryHandoff(
-  database: D1Database,
-  context: RecoveryContext,
-  task: schema.Task,
-  chatSessionId: string,
-  reason: string
-): Promise<void> {
-  if (!task.recoverySourceTaskId) return;
-  const now = new Date().toISOString();
-  const sourceTaskId = task.recoverySourceTaskId;
-  const results = await database.batch([
-    database
-      .prepare(
-        `UPDATE tasks
-            SET status = 'cancelled', execution_step = NULL, chat_session_id = NULL,
-                error_message = ?, completed_at = ?, updated_at = ?
-          WHERE id = ?
-            AND recovery_source_task_id = ?
-            AND status NOT IN ('completed', 'failed', 'cancelled')`
-      )
-      .bind(reason.slice(0, 2048), now, now, task.id, sourceTaskId),
-    database
-      .prepare(
-        `UPDATE tasks
-            SET chat_session_id = ?,
-                superseded_by_task_id = NULL,
-                updated_at = ?
-          WHERE id = ?
-            AND project_id = ?
-            AND chat_session_id IS NULL
-            AND NOT EXISTS (
-              SELECT 1 FROM tasks owner WHERE owner.chat_session_id = ?
-            )`
-      )
-      .bind(chatSessionId, now, sourceTaskId, context.project.id, chatSessionId),
-    database
-      .prepare(
-        `UPDATE workspaces
-            SET chat_session_id = ?, updated_at = ?
-          WHERE id = ?
-            AND chat_session_id IS NULL
-            AND NOT EXISTS (
-              SELECT 1 FROM workspaces owner WHERE owner.chat_session_id = ?
-            )`
-      )
-      .bind(chatSessionId, now, context.workspace.id, chatSessionId),
-    database
-      .prepare(
-        `INSERT INTO task_status_events
-           (id, task_id, from_status, to_status, actor_type, actor_id, reason, created_at)
-         SELECT ?, task.id, 'queued', 'cancelled', 'system', NULL, ?, ?
-           FROM tasks task
-          WHERE task.id = ? AND task.status = 'cancelled'`
-      )
-      .bind(ulid(), reason.slice(0, 2048), now, task.id),
-  ]);
-  if ((results[0]?.meta.changes ?? 0) > 0) {
-    log.info('session_recovery.handoff_abandoned', {
-      projectId: context.project.id,
-      chatSessionId,
-      taskId: task.id,
-      sourceTaskId,
-    });
-  }
-}
 
 // Mode describes the conversation, not whether its last turn was interrupted.
 function recoveryNextStep(options: SessionRecoveryOptions): SessionRecoveryNextStep {

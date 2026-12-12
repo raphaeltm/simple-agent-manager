@@ -9,7 +9,6 @@
   "apps/api/src/routes/google-auth.ts": 1,
   "apps/api/src/routes/project-deployment.ts": 1,
   "apps/api/src/routes/projects/devcontainer-configs.ts": 3,
-  "apps/api/src/services/agent-credential-validation.ts": 1,
   "apps/api/src/services/agent-models/workers-ai.ts": 1,
   "apps/api/src/services/analytics-forward.ts": 3,
   "apps/api/src/services/artifacts/seed-readme.ts": 1,
