@@ -122,33 +122,14 @@ func (s *Server) handleGitStatus(w http.ResponseWriter, r *http.Request) {
 // handleGitDiff returns the unified diff for a single file.
 // GET /workspaces/{workspaceId}/git/diff?path=...&staged=true|false
 func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
-	workspaceID := r.PathValue("workspaceId")
-	if workspaceID == "" {
-		writeError(w, http.StatusBadRequest, "workspaceId is required")
-		return
-	}
-
-	if !s.requireWorkspaceRequestAuth(w, r, workspaceID) {
-		return
-	}
-	confined, err := requestedConfinement(w, r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	filePath := r.URL.Query().Get("path")
-	if filePath == "" {
-		writeError(w, http.StatusBadRequest, "path query parameter is required")
-		return
-	}
-	if err := sanitizeFilePath(filePath); err != nil {
-		writePathError(w, err, confined)
+	workspaceID, filePath, confined, ok := s.authorizeFileRead(w, r)
+	if !ok {
 		return
 	}
 	// Git reads a confined path from the working tree root; it never leaves the repository.
 	diffPath := filePath
 	if confined {
+		var err error
 		if diffPath, err = confinedGitPath(filePath); err != nil {
 			writeConfinementError(w, err)
 			return
@@ -207,28 +188,8 @@ func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 // handleGitFile returns the full content of a single file.
 // GET /workspaces/{workspaceId}/git/file?path=...&ref=HEAD
 func (s *Server) handleGitFile(w http.ResponseWriter, r *http.Request) {
-	workspaceID := r.PathValue("workspaceId")
-	if workspaceID == "" {
-		writeError(w, http.StatusBadRequest, "workspaceId is required")
-		return
-	}
-
-	if !s.requireWorkspaceRequestAuth(w, r, workspaceID) {
-		return
-	}
-	confined, err := requestedConfinement(w, r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	filePath := r.URL.Query().Get("path")
-	if filePath == "" {
-		writeError(w, http.StatusBadRequest, "path query parameter is required")
-		return
-	}
-	if err := sanitizeFilePath(filePath); err != nil {
-		writePathError(w, err, confined)
+	workspaceID, filePath, confined, ok := s.authorizeFileRead(w, r)
+	if !ok {
 		return
 	}
 

@@ -226,32 +226,42 @@ func parseFileFindOutput(output string) []string {
 	return files
 }
 
-// handleFileRaw serves raw binary file content with proper Content-Type.
-// GET /workspaces/{workspaceId}/files/raw?path=...
-// Streams the file directly from the container via docker exec cat.
-func (s *Server) handleFileRaw(w http.ResponseWriter, r *http.Request) {
-	workspaceID := r.PathValue("workspaceId")
+// authorizeFileRead authenticates the workspace and checks the requested path.
+// Handlers still resolve confinement against the target worktree or Git object.
+func (s *Server) authorizeFileRead(w http.ResponseWriter, r *http.Request) (workspaceID, filePath string, confined, ok bool) {
+	workspaceID = r.PathValue("workspaceId")
 	if workspaceID == "" {
 		writeError(w, http.StatusBadRequest, "workspaceId is required")
-		return
+		return "", "", false, false
 	}
 
 	if !s.requireWorkspaceRequestAuth(w, r, workspaceID) {
-		return
+		return "", "", false, false
 	}
 	confined, err := requestedConfinement(w, r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return "", "", false, false
 	}
 
-	filePath := r.URL.Query().Get("path")
+	filePath = r.URL.Query().Get("path")
 	if filePath == "" {
 		writeError(w, http.StatusBadRequest, "path query parameter is required")
-		return
+		return "", "", false, false
 	}
 	if err := sanitizeFilePath(filePath); err != nil {
 		writePathError(w, err, confined)
+		return "", "", false, false
+	}
+	return workspaceID, filePath, confined, true
+}
+
+// handleFileRaw serves raw binary file content with proper Content-Type.
+// GET /workspaces/{workspaceId}/files/raw?path=...
+// Streams the file directly from the container via docker exec cat.
+func (s *Server) handleFileRaw(w http.ResponseWriter, r *http.Request) {
+	workspaceID, filePath, confined, ok := s.authorizeFileRead(w, r)
+	if !ok {
 		return
 	}
 
