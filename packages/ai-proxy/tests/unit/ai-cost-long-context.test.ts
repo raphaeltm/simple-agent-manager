@@ -1,5 +1,6 @@
 import { PLATFORM_AI_MODELS } from '@simple-agent-manager/shared';
 import { describe, expect, it } from 'vitest';
+
 import { priceModelUsageUsd, priceReportedUsage } from '../../src/ai-cost-pricing';
 
 describe('OpenAI long-context list pricing', () => {
