@@ -21,8 +21,8 @@ import (
 //go:embed codex_runtime_installer.sh
 var codexRuntimeInstaller string
 
-const codexRuntimeArchiveSHA = "384d0071527848b68df318c04f2e6e040f2eea67131bbd5b6f66cc58f5bd65bd"
-const codexRuntimeArchiveBytes = 136243963
+const codexRuntimeArchiveSHA = "be83db2b631211f5838d2cee1a855dca1272d2126a2e5cb7352b5f097a5a852c"
+const codexRuntimeArchiveBytes = 153529257
 
 var codexRuntimeHostPattern = regexp.MustCompile(`^[a-zA-Z0-9.-]+$`)
 

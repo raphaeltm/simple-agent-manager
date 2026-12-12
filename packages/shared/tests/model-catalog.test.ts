@@ -42,6 +42,9 @@ describe('model-catalog', () => {
       expect(groups.length).toBeGreaterThanOrEqual(2);
       const latestModels = groups[0]?.models.map((model) => model.id) ?? [];
       expect(latestModels).toEqual([
+        'gpt-6.3-astra',
+        'gpt-6.2-astra',
+        'gpt-6.2-sol',
         'gpt-6-astra',
         'gpt-6.1-sol',
         'gpt-6.1-terra',
@@ -73,9 +76,9 @@ describe('model-catalog', () => {
       expect(namesById.get('gpt-5.4-mini')).toContain('API key only');
       expect(namesById.get('gpt-5.6-sol')).toContain('Retiring from Codex 2026-12-23');
       expect(namesById.get('gpt-5.6-terra')).toContain('Retiring from Codex 2026-12-23');
-      // GPT-6.2 requires a newer runtime than SAM's pinned patched Codex CLI.
-      expect(namesById.has('gpt-6.2-astra')).toBe(false);
-      expect(namesById.has('gpt-6.2-sol')).toBe(false);
+      // The coordinated CLI/adapter upgrade also supports GPT-6.2.
+      expect(namesById.has('gpt-6.2-astra')).toBe(true);
+      expect(namesById.has('gpt-6.2-sol')).toBe(true);
       expect(namesById.has('gpt-5.4-pro')).toBe(false);
       expect(namesById.has('gpt-5.4-nano')).toBe(false);
       expect(namesById.has('gpt-5.3-codex')).toBe(false);

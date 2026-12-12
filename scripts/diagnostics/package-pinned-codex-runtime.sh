@@ -6,9 +6,9 @@ review=$(realpath -- "$1")
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
 output=$(realpath -m -- "$2")
 [[ ! -e "$output" && ! -L "$output" ]] || { echo 'output already exists' >&2; exit 1; }
-identity='sam-codex-acp-2.1.1-sam-c2.3+cli-0.160.0-sam-c2.2-codemode2'
-review_hash='9322a7139aa019a44af925f2f1de579457b58872c037dd3fbb3ed3256fe9a38b'
-catalog_hash='8ad7f5887ea09d76152ee9889b0055ee230b18af30eb070695b7279c550c5d58'
+identity='sam-codex-acp-2.14.0-sam-c3.1+cli-0.177.3-sam-c3.1-codemode3'
+review_hash='bb99dc69e459253a608fb2567567a7ffcbe101f1963af172b3cb4169dab895f8'
+catalog_hash='2e4b14eaba6ea78890c83a2db8677620396ede808ce434ee608228ba1899b94c'
 private=$(mktemp -d)
 trap 'rm -rf -- "$private"' EXIT
 mkdir -p "$private/review" "$private/package/releases" "$private/package/catalog" "$private/package/notices/$identity"
