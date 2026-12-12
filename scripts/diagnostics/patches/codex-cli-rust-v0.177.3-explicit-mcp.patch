@@ -1,11 +1,11 @@
 diff --git a/codex-rs/app-server-protocol/src/protocol/common.rs b/codex-rs/app-server-protocol/src/protocol/common.rs
-index 32d49c03..4fceff46 100644
+index 32d49c03052c774bd100f08efbf5bbb931602443..4fceff46667661376c1adbbdb159699faec1333b 100644
 --- a/codex-rs/app-server-protocol/src/protocol/common.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/common.rs
 @@ -2188,0 +2189 @@ server_notification_definitions! {
 +    McpServerElicitationCompleted => "mcpServer/elicitation/completed" (v2::McpServerElicitationCompletedNotification),
 diff --git a/codex-rs/app-server-protocol/src/protocol/v2/mcp.rs b/codex-rs/app-server-protocol/src/protocol/v2/mcp.rs
-index e98ccb90..c3784c76 100644
+index e98ccb90751f1338aaa2ce7f11d459ad143fdebc..c3784c766299633f61ac89d44497c2daee3a28f7 100644
 --- a/codex-rs/app-server-protocol/src/protocol/v2/mcp.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/v2/mcp.rs
 @@ -453,0 +454,9 @@ impl From<rmcp::model::ElicitationAction> for McpServerElicitationAction {
@@ -19,7 +19,7 @@ index e98ccb90..c3784c76 100644
 +}
 +
 diff --git a/codex-rs/app-server/src/bespoke_event_handling.rs b/codex-rs/app-server/src/bespoke_event_handling.rs
-index 5aed2c69..eb14cbde 100644
+index 5aed2c695176576c81a103fbee8e57ba7358902d..eb14cbde24416c3aea21a1248fe28f257a5162a8 100644
 --- a/codex-rs/app-server/src/bespoke_event_handling.rs
 +++ b/codex-rs/app-server/src/bespoke_event_handling.rs
 @@ -37,0 +38 @@ use codex_app_server_protocol::McpServerElicitationRequestParams;
@@ -35,19 +35,19 @@ index 5aed2c69..eb14cbde 100644
 +            )).await;
 +        }
 diff --git a/codex-rs/app-server/src/message_processor.rs b/codex-rs/app-server/src/message_processor.rs
-index 88963020..c099dae9 100644
+index 889630205fd7190dfbd5f00f999304921d0cc484..c099dae98af66bc8a4412a74d0bf7f27f99ed2fd 100644
 --- a/codex-rs/app-server/src/message_processor.rs
 +++ b/codex-rs/app-server/src/message_processor.rs
 @@ -1888,0 +1889 @@ impl MessageProcessor {
 +                        client_mcp_extensions.clone(),
 diff --git a/codex-rs/app-server/src/notification_media.rs b/codex-rs/app-server/src/notification_media.rs
-index 6c666e93..94fca2af 100644
+index 6c666e9392204cbacff9efe1d4aa42a0b6b7def3..94fca2afba3aa5fa92fafdc513bb9ac29fb19cb4 100644
 --- a/codex-rs/app-server/src/notification_media.rs
 +++ b/codex-rs/app-server/src/notification_media.rs
 @@ -144,0 +145 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
 +        ServerNotification::McpServerElicitationCompleted(_) => notification,
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 93393e91..aa71157d 100644
+index 93393e91a3322bb70514b5e4d1b676b0001ebefa..aa71157da4793f232b544aec318235fc63e3119f 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
 @@ -4169,0 +4170 @@ impl ThreadRequestProcessor {
@@ -59,7 +59,7 @@ index 93393e91..aa71157d 100644
 @@ -4954,0 +4958 @@ impl ThreadRequestProcessor {
 +            existing_thread.restrict_explicit_mcp_elicitation_from_client(client_mcp_extensions);
 diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
-index 8b86652f..2d38639b 100644
+index 8b86652f19a94b98f270c35b00ed0f7bf3ab4caa..2d38639bec610bb727ca5d3d19e98afcc4f779bf 100644
 --- a/codex-rs/app-server/src/request_processors/turn_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
 @@ -184,0 +185 @@ impl TurnRequestProcessor {
@@ -76,14 +76,14 @@ index 8b86652f..2d38639b 100644
 @@ -807,0 +815 @@ impl TurnRequestProcessor {
 +                    .with_explicit_mcp_elicitation_modes(explicit_mcp_modes)
 diff --git a/codex-rs/cli/src/main.rs b/codex-rs/cli/src/main.rs
-index 9e6de170..8317ffbe 100644
+index 9e6de170975d2792cecd0654ba716e67a72435ad..8317ffbe7731f4416fa2d1773611622e599197b4 100644
 --- a/codex-rs/cli/src/main.rs
 +++ b/codex-rs/cli/src/main.rs
 @@ -116 +116 @@ use codex_protocol::user_input::UserInput;
 -    version,
 +    version = "0.177.3-sam-c3.1",
 diff --git a/codex-rs/codex-mcp/src/client_capabilities.rs b/codex-rs/codex-mcp/src/client_capabilities.rs
-index 8e514d6c..fcdf140e 100644
+index 8e514d6c1ca48b2de93a5999b582137cab42d7c9..fcdf140edd3903c34cfd74881846474cc4c3ae34 100644
 --- a/codex-rs/codex-mcp/src/client_capabilities.rs
 +++ b/codex-rs/codex-mcp/src/client_capabilities.rs
 @@ -7,0 +8 @@ use codex_protocol::mcp::OPENAI_STANDARD_FORM_INPUT_EXTENSION_ID;
@@ -91,7 +91,7 @@ index 8e514d6c..fcdf140e 100644
 @@ -70,0 +72 @@ pub fn client_mcp_extensions(
 +                    | SAM_ACP_EXPLICIT_ELICITATION_EXTENSION_ID
 diff --git a/codex-rs/codex-mcp/src/connection_manager_tests.rs b/codex-rs/codex-mcp/src/connection_manager_tests.rs
-index f9fd565e..54bf43ec 100644
+index f9fd565ec3851b60960ff45e5855ec18feefd2cc..54bf43ec576687167c6affcf84c2c749f9c30f93 100644
 --- a/codex-rs/codex-mcp/src/connection_manager_tests.rs
 +++ b/codex-rs/codex-mcp/src/connection_manager_tests.rs
 @@ -24,0 +25 @@ use crate::rmcp_client::list_tools_for_client_uncached;
@@ -401,7 +401,7 @@ index f9fd565e..54bf43ec 100644
 +}
 +
 diff --git a/codex-rs/codex-mcp/src/elicitation.rs b/codex-rs/codex-mcp/src/elicitation.rs
-index 9c4226e3..9baabd9e 100644
+index 9c4226e3d08e79f43699db5c9ef579ac1c65ba63..9baabd9e78693f53614484d8aa6eb09fced02240 100644
 --- a/codex-rs/codex-mcp/src/elicitation.rs
 +++ b/codex-rs/codex-mcp/src/elicitation.rs
 @@ -7 +7 @@
@@ -466,7 +466,7 @@ index 9c4226e3..9baabd9e 100644
 +                                return Ok(response);
 +                            }
 diff --git a/codex-rs/codex-mcp/src/rmcp_client.rs b/codex-rs/codex-mcp/src/rmcp_client.rs
-index 81e40fa0..71ec436c 100644
+index 81e40fa02d8100f487b661477f7115d27bb3f837..71ec436c296185211a589d9f2886f11ce32d06a6 100644
 --- a/codex-rs/codex-mcp/src/rmcp_client.rs
 +++ b/codex-rs/codex-mcp/src/rmcp_client.rs
 @@ -1256,0 +1257,2 @@ async fn start_server_task(
@@ -494,7 +494,7 @@ index 81e40fa0..71ec436c 100644
 -        .initialize(params, Some(startup_timeout), send_elicitation)
 +        .initialize_with_completion(params, Some(startup_timeout), send_elicitation, Some(send_elicitation_complete))
 diff --git a/codex-rs/codex-mcp/src/runtime.rs b/codex-rs/codex-mcp/src/runtime.rs
-index e6e4af79..e7885a07 100644
+index e6e4af798859ae1944243f6a2192453601d430a3..e7885a07f4b27e773294b00242b886a3a9b42724 100644
 --- a/codex-rs/codex-mcp/src/runtime.rs
 +++ b/codex-rs/codex-mcp/src/runtime.rs
 @@ -801,0 +802,18 @@ impl McpRuntime {
@@ -517,7 +517,7 @@ index e6e4af79..e7885a07 100644
 +    }
 +
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index dc317d5c..7a633a0b 100644
+index dc317d5c64f7ec9af433baa3f3954d639d5940c6..7a633a0bb6b6de66fe716ce3761369886b9bfb78 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
 @@ -1594,0 +1595,24 @@ impl CodexThread {
@@ -546,7 +546,7 @@ index dc317d5c..7a633a0b 100644
 +    }
 +
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index 120ceda5..8577e2f2 100644
+index 120ceda57f80bcd451560c3154e3d46656c90de5..8577e2f202f5a33bb769bea2abfb3b6d9ba9248a 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
 @@ -1003,0 +1004,36 @@ impl Session {
@@ -606,7 +606,7 @@ index 120ceda5..8577e2f2 100644
 +                    return Ok(None);
 +                }
 diff --git a/codex-rs/core/src/session/mcp_tests.rs b/codex-rs/core/src/session/mcp_tests.rs
-index fc355451..9f0c8d46 100644
+index fc355451947901812ee3f42dff34fd71ae0b355a..9f0c8d462c79985eeccfd9b4f1db3aeaa6df975e 100644
 --- a/codex-rs/core/src/session/mcp_tests.rs
 +++ b/codex-rs/core/src/session/mcp_tests.rs
 @@ -4,0 +5,71 @@ use serde_json::json;
@@ -682,13 +682,13 @@ index fc355451..9f0c8d46 100644
 +}
 +
 diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
-index 9502dd26..ae524b2a 100644
+index 9502dd26e33f9fcc8cf52ed6bfeadf51def96960..ae524b2a694529ebce5e5e0c0584bb9c9df5dd7a 100644
 --- a/codex-rs/core/src/session/turn.rs
 +++ b/codex-rs/core/src/session/turn.rs
 @@ -2920,0 +2921 @@ pub(super) fn realtime_text_for_event(msg: &EventMsg) -> Option<RealtimeEventTex
 +        EventMsg::McpElicitationCompleted(_) => None,
 diff --git a/codex-rs/core/src/session/turn_input.rs b/codex-rs/core/src/session/turn_input.rs
-index abcc1b54..cfeddbb7 100644
+index abcc1b54aaa1eaf47128f4c736792574b9c776f9..cfeddbb7a6733d5c5be47548417e59c62ff8e680 100644
 --- a/codex-rs/core/src/session/turn_input.rs
 +++ b/codex-rs/core/src/session/turn_input.rs
 @@ -528,0 +529 @@ async fn start_or_steer(
@@ -698,7 +698,7 @@ index abcc1b54..cfeddbb7 100644
 +                session.services.mcp_runtime.enable_explicit_mcp_elicitation(form, url);
 +            }
 diff --git a/codex-rs/core/src/session/turn_input_tests.rs b/codex-rs/core/src/session/turn_input_tests.rs
-index a0c76485..424807a0 100644
+index a0c76485319d5799ba946cbde0fe7ab18ac456f9..424807a0f16965b8297cefa45e836426af0d721e 100644
 --- a/codex-rs/core/src/session/turn_input_tests.rs
 +++ b/codex-rs/core/src/session/turn_input_tests.rs
 @@ -97,0 +98,56 @@ async fn submit_start_only(
@@ -759,7 +759,7 @@ index a0c76485..424807a0 100644
 +}
 +
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 95299786..97c3e509 100644
+index 952997868fa30f6d83358347cb1a894b31ae90d5..97c3e509b8cdf12c108f18145a0d7aa066b77f65 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
 @@ -3232,0 +3233 @@ impl ThreadManagerState {
@@ -774,7 +774,7 @@ index 95299786..97c3e509 100644
 +        };
 +        session.services.mcp_runtime.enable_explicit_mcp_elicitation(form, url);
 diff --git a/codex-rs/protocol/src/mcp.rs b/codex-rs/protocol/src/mcp.rs
-index 7a7acb8c..e885e394 100644
+index 7a7acb8c83039bd9092726bc3130eaf7d57e0789..e885e3946d4e01948faf88e0992ed30b013fcd05 100644
 --- a/codex-rs/protocol/src/mcp.rs
 +++ b/codex-rs/protocol/src/mcp.rs
 @@ -31,0 +32,2 @@ pub const OPENAI_STANDARD_FORM_INPUT_EXTENSION_ID: &str = "openai/standard-form-
@@ -825,7 +825,7 @@ index 7a7acb8c..e885e394 100644
 +    }
 +
 diff --git a/codex-rs/protocol/src/protocol.rs b/codex-rs/protocol/src/protocol.rs
-index d650018d..95e6bbdf 100644
+index d650018dc98dcc6289479f8f37649818849dbf7c..95e6bbdf5a38cf008d24af3d002f91423d2b8e52 100644
 --- a/codex-rs/protocol/src/protocol.rs
 +++ b/codex-rs/protocol/src/protocol.rs
 @@ -1536,0 +1537,7 @@ pub struct EnvironmentConnectionEvent {
@@ -840,7 +840,7 @@ index d650018d..95e6bbdf 100644
 +    /// MCP URL service completed independently of the human elicitation answer.
 +    McpElicitationCompleted(McpElicitationCompletedEvent),
 diff --git a/codex-rs/protocol/src/turn_input.rs b/codex-rs/protocol/src/turn_input.rs
-index 959b965a..fef8eea8 100644
+index 959b965af1a70847b18ba82a08f20085832578eb..fef8eea8d9aed824cd2bd5d5897d39652d403633 100644
 --- a/codex-rs/protocol/src/turn_input.rs
 +++ b/codex-rs/protocol/src/turn_input.rs
 @@ -128,0 +129,2 @@ pub struct TurnInputRequest<I = UserInput> {
@@ -855,7 +855,7 @@ index 959b965a..fef8eea8 100644
 +        self
 +    }
 diff --git a/codex-rs/rmcp-client/src/elicitation_client_service.rs b/codex-rs/rmcp-client/src/elicitation_client_service.rs
-index 8a54bc93..0ba12f10 100644
+index 8a54bc93679bd735cd5cf5f1319e0953fa9da5f7..0ba12f104b86bf7f6d61e7e35ba44343da5c7fd5 100644
 --- a/codex-rs/rmcp-client/src/elicitation_client_service.rs
 +++ b/codex-rs/rmcp-client/src/elicitation_client_service.rs
 @@ -36,0 +37 @@ use crate::rmcp_client::SendElicitation;
@@ -892,13 +892,13 @@ index 8a54bc93..0ba12f10 100644
 +            return Ok(());
 +        }
 diff --git a/codex-rs/rmcp-client/src/lib.rs b/codex-rs/rmcp-client/src/lib.rs
-index b711cbce..c34e0977 100644
+index b711cbce59a5bf9354a4f56daecbd123df0a56f3..c34e0977effcd15072be070ee39115ef9bd1eb10 100644
 --- a/codex-rs/rmcp-client/src/lib.rs
 +++ b/codex-rs/rmcp-client/src/lib.rs
 @@ -114,0 +115 @@ pub use rmcp_client::SendElicitation;
 +pub use rmcp_client::SendElicitationComplete;
 diff --git a/codex-rs/rmcp-client/src/rmcp_client.rs b/codex-rs/rmcp-client/src/rmcp_client.rs
-index a1a42c93..aaad2475 100644
+index a1a42c932b3adb3e430efc77f9f2121b79b86442..aaad2475ea414a6b29bc5a2ca48d7dbf711f1cd0 100644
 --- a/codex-rs/rmcp-client/src/rmcp_client.rs
 +++ b/codex-rs/rmcp-client/src/rmcp_client.rs
 @@ -255,0 +256 @@ struct InitializeContext {
@@ -922,7 +922,7 @@ index a1a42c93..aaad2475 100644
 -            )
 +            ).with_completion_sender(initialize_context.send_elicitation_complete.clone())
 diff --git a/codex-rs/rmcp-client/src/user_verification_cancellation_tests.rs b/codex-rs/rmcp-client/src/user_verification_cancellation_tests.rs
-index 27e112f5..9b713459 100644
+index 27e112f5185143717d41b0855ce9faff8915973d..9b7134595db1c82d6270436444da64ba90bdadb4 100644
 --- a/codex-rs/rmcp-client/src/user_verification_cancellation_tests.rs
 +++ b/codex-rs/rmcp-client/src/user_verification_cancellation_tests.rs
 @@ -30,0 +31,2 @@ use rmcp::model::DiscoverResult;
@@ -973,7 +973,7 @@ index 27e112f5..9b713459 100644
 +}
 +
 diff --git a/codex-rs/rollout-trace/src/protocol_event.rs b/codex-rs/rollout-trace/src/protocol_event.rs
-index 9df39993..18c85270 100644
+index 9df39993c36d074d68a4e4242132ef646d0a54e6..18c852706ac153f91e78c98a7dc52a12440b4ad8 100644
 --- a/codex-rs/rollout-trace/src/protocol_event.rs
 +++ b/codex-rs/rollout-trace/src/protocol_event.rs
 @@ -438,0 +439 @@ pub(crate) fn tool_runtime_trace_event(event: &EventMsg) -> Option<ToolRuntimeTr
@@ -981,19 +981,19 @@ index 9df39993..18c85270 100644
 @@ -530,0 +532 @@ pub(crate) fn wrapped_protocol_event_type(event: &EventMsg) -> Option<&'static s
 +        EventMsg::McpElicitationCompleted(_) => None,
 diff --git a/codex-rs/rollout/src/policy.rs b/codex-rs/rollout/src/policy.rs
-index 0a8f45b3..64ffab5a 100644
+index 0a8f45b32292156172554b24b0a6734536b8b0ab..64ffab5a98bb89f8c303bc91c56e2cb4c2ec1978 100644
 --- a/codex-rs/rollout/src/policy.rs
 +++ b/codex-rs/rollout/src/policy.rs
 @@ -225,0 +226 @@ fn persisted_event_msg(
 +        | EventMsg::McpElicitationCompleted(_)
 diff --git a/codex-rs/tui/src/app/app_server_event_targets.rs b/codex-rs/tui/src/app/app_server_event_targets.rs
-index 0316f1a9..683010ed 100644
+index 0316f1a967768ee68bfdef40dfc6f530efcaa482..683010ed2b0b597b71da357a777378a601eb4a2d 100644
 --- a/codex-rs/tui/src/app/app_server_event_targets.rs
 +++ b/codex-rs/tui/src/app/app_server_event_targets.rs
 @@ -46,0 +47 @@ pub(super) fn server_notification_thread_target(
 +        ServerNotification::McpServerElicitationCompleted(notification) => Some(notification.thread_id.as_str()),
 diff --git a/codex-rs/tui/src/chatwidget/protocol.rs b/codex-rs/tui/src/chatwidget/protocol.rs
-index 6de1df22..70abce60 100644
+index 6de1df22c5d6e9e5f21a484088df8bb21102bd68..70abce60df6396d2bbc1eef6976b8911614a3036 100644
 --- a/codex-rs/tui/src/chatwidget/protocol.rs
 +++ b/codex-rs/tui/src/chatwidget/protocol.rs
 @@ -501,0 +502 @@ impl ChatWidget {

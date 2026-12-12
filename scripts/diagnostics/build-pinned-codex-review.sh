@@ -24,8 +24,8 @@ git clone --depth 1 --branch "$adapter_tag" https://github.com/agentclientprotoc
 [[ "$(git -C "$build_dir/adapter" rev-parse HEAD)" == "$adapter_commit" ]]
 git -C "$build_dir/cli" apply --unidiff-zero "$cli_patch"
 git -C "$build_dir/adapter" apply --unidiff-zero "$adapter_patch"
-cmp -s "$cli_patch" <(git -C "$build_dir/cli" diff -U0 -- codex-rs ':!codex-rs/Cargo.lock')
-cmp -s "$adapter_patch" <(git -C "$build_dir/adapter" diff -U0 -- src package.json package-lock.json)
+cmp -s "$cli_patch" <(git -C "$build_dir/cli" diff --full-index -U0 -- codex-rs ':!codex-rs/Cargo.lock')
+cmp -s "$adapter_patch" <(git -C "$build_dir/adapter" diff --full-index -U0 -- src package.json package-lock.json)
 
 # The official helper's reviewed archive, signature bundle and extracted bytes
 # are fixed independently of the patched CLI. Never build the V8 host here.

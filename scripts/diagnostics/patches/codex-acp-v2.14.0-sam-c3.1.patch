@@ -1,5 +1,5 @@
 diff --git a/package-lock.json b/package-lock.json
-index 0442a33..5072868 100644
+index 0442a33d7f5788d8247db83179bda2014efac300..50728684f5e7df12fe44d87a38b8569c446fa1c7 100644
 --- a/package-lock.json
 +++ b/package-lock.json
 @@ -3 +3 @@
@@ -74,7 +74,7 @@ index 0442a33..5072868 100644
 +      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.3-win32-x64.tgz",
 +      "integrity": "sha512-g/Z110M+NO7JN0xbQlGmR5WnTWIDSmzReURfSeJ6T7SW96DLQfvYF4GWL8Bh6asHrnAIlUYHugz44W9AFswIfg==",
 diff --git a/package.json b/package.json
-index 7a9a47e..27349e4 100644
+index 7a9a47e3fb417f13916473556be7ba56e96e0706..27349e4fc2533ee80f291fa8690c9c1ba6317ea4 100644
 --- a/package.json
 +++ b/package.json
 @@ -6 +6 @@
@@ -84,7 +84,7 @@ index 7a9a47e..27349e4 100644
 -    "@openai/codex": "^0.176.0",
 +    "@openai/codex": "0.177.3",
 diff --git a/src/CodexAcpClient.ts b/src/CodexAcpClient.ts
-index 13076a8..c585a73 100644
+index 13076a88c182974047775e248bb448285a9a660c..c585a738a28623be25587a8b92e86cf5e7058df3 100644
 --- a/src/CodexAcpClient.ts
 +++ b/src/CodexAcpClient.ts
 @@ -242 +242 @@ export class CodexAcpClient {
@@ -103,7 +103,7 @@ index 13076a8..c585a73 100644
 +                    },
 +                } : {}),
 diff --git a/src/CodexAcpServer.ts b/src/CodexAcpServer.ts
-index ec6d2c5..94c7456 100644
+index ec6d2c507af9881f3791402d7a6b2fee9bcb55a9..94c745661e0395aa446d3fc04164284652ea36e6 100644
 --- a/src/CodexAcpServer.ts
 +++ b/src/CodexAcpServer.ts
 @@ -0,0 +1 @@
@@ -142,7 +142,7 @@ index ec6d2c5..94c7456 100644
 @@ -6179,0 +6202 @@ export class CodexAcpServer {
 +                await elicitationHandler.handleNotification(event);
 diff --git a/src/CodexElicitationHandler.ts b/src/CodexElicitationHandler.ts
-index 0804b6b..e7894c1 100644
+index 0804b6b8294966015ad04f20a172d39298f56e17..e7894c1474ffd8110ae7bdb541c78c0651adea91 100644
 --- a/src/CodexElicitationHandler.ts
 +++ b/src/CodexElicitationHandler.ts
 @@ -0,0 +1 @@
@@ -256,7 +256,7 @@ index 0804b6b..e7894c1 100644
 +    }
 +
 diff --git a/src/__tests__/CodexACPAgent/CodexAcpClient.test.ts b/src/__tests__/CodexACPAgent/CodexAcpClient.test.ts
-index 7010e69..c338365 100644
+index 7010e69a8f91411474314106c5d40ae96781f764..c338365e217854d23db74ddecb15ac25c9a9bf6e 100644
 --- a/src/__tests__/CodexACPAgent/CodexAcpClient.test.ts
 +++ b/src/__tests__/CodexACPAgent/CodexAcpClient.test.ts
 @@ -29,0 +30,19 @@ describe('ACP server test', { timeout: 40_000 }, () => {
@@ -280,7 +280,7 @@ index 7010e69..c338365 100644
 +    });
 +
 diff --git a/src/__tests__/CodexACPAgent/collab-agent-events.test.ts b/src/__tests__/CodexACPAgent/collab-agent-events.test.ts
-index 75dfd75..c70e4e5 100644
+index 75dfd75b7b782c55a7c84950962282054b9f38ba..c70e4e540ddbbd827713618da1de646198c625ff 100644
 --- a/src/__tests__/CodexACPAgent/collab-agent-events.test.ts
 +++ b/src/__tests__/CodexACPAgent/collab-agent-events.test.ts
 @@ -203,2 +203,2 @@ describe("CodexEventHandler - collab agent tool call events", () => {
@@ -289,7 +289,7 @@ index 75dfd75..c70e4e5 100644
 +            method: "mcpServer/elicitation/completed" as ServerNotification["method"],
 +            params: {threadId: "thread-paris", serverName: "child-server", elicitationId: "legacy-child-url"},
 diff --git a/src/__tests__/CodexACPAgent/elicitation-events.test.ts b/src/__tests__/CodexACPAgent/elicitation-events.test.ts
-index d06e108..987f2d0 100644
+index d06e108030e41ca525874b7b9592f8e97c1a44ba..987f2d08850b6a40a70eaa5bcad7307a81c42155 100644
 --- a/src/__tests__/CodexACPAgent/elicitation-events.test.ts
 +++ b/src/__tests__/CodexACPAgent/elicitation-events.test.ts
 @@ -791,4 +791 @@ describe('Elicitation Events', () => {
@@ -343,7 +343,7 @@ index d06e108..987f2d0 100644
 +        });
 +
 diff --git a/src/__tests__/CodexACPAgent/initialize.test.ts b/src/__tests__/CodexACPAgent/initialize.test.ts
-index 121eb64..1c0a50c 100644
+index 121eb64ca29b3c99c563cc5dc3e2e2c9deb17073..1c0a50c653155ad6eee050cbbdf2a39769f0b6d8 100644
 --- a/src/__tests__/CodexACPAgent/initialize.test.ts
 +++ b/src/__tests__/CodexACPAgent/initialize.test.ts
 @@ -171,0 +172,3 @@ describe('CodexACPAgent - initialize', () => {
@@ -351,7 +351,7 @@ index 121eb64..1c0a50c 100644
 +                    'sam/acp-explicit-elicitation': { form: true, url: true },
 +                },
 diff --git a/src/__tests__/PermissionLifecycleContext.test.ts b/src/__tests__/PermissionLifecycleContext.test.ts
-index a9ad64c..62874a0 100644
+index a9ad64c03982a27e40d32ec0950543b679f8ed64..62874a0a4072bdbae2f533bee903499887c3b6bf 100644
 --- a/src/__tests__/PermissionLifecycleContext.test.ts
 +++ b/src/__tests__/PermissionLifecycleContext.test.ts
 @@ -221,0 +222,80 @@ describe("PermissionLifecycleContext", () => {
@@ -436,7 +436,7 @@ index a9ad64c..62874a0 100644
 +    });
 +
 diff --git a/src/subagents/CodexSubagentSubscriptions.ts b/src/subagents/CodexSubagentSubscriptions.ts
-index 2dd9698..3c8c3f5 100644
+index 2dd96982a85983535d0e762e7a7399a675d809cf..3c8c3f533868523706a5062519db61351807b536 100644
 --- a/src/subagents/CodexSubagentSubscriptions.ts
 +++ b/src/subagents/CodexSubagentSubscriptions.ts
 @@ -222 +222 @@ export class CodexSubagentSubscriptions {
