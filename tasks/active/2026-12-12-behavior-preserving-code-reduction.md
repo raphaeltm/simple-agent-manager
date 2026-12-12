@@ -21,7 +21,7 @@ Cross-component, business logic, UI and security-sensitive refactoring. No chang
 - [x] Remove disconnected web and API implementations, keeping coverage on live paths.
 - [x] Simplify live web state, routes and dispatch. Run affected type, lint, test and browser checks.
 - [x] Push the candidate and address the first four findings from Fable 5.2.
-- [ ] Obtain final Fable approval before opening the PR.
+- [x] Fable approved dfc51fa84 with no outstanding findings before [PR #3116](https://github.com/raphaeltm/simple-agent-manager/pull/3116) opened.
 - [ ] Verify on staging 1 and report limitations. Do not merge.
 
 ## Candidate and evidence
@@ -42,3 +42,6 @@ Cross-component, business logic, UI and security-sensitive refactoring. No chang
 - Removed the uncalled historical CPU fallback after checking all five callers. The replacement accounting test replays a workspace booking after hardware changes and checks metered node hours separately. All 64 focused tests passed.
 - Added real WebSocket and terminal checks for missing and invalid session IDs, plus authentication, missing-path and success checks for all four file reads. Both new tests passed three times with the race detector.
 - Corrected three prototype guidance references to the retired VM card. Agent instruction and skill reference checks passed.
+- Restored the extracted Agent Context components to the theme test. The negative control failed on hardcoded colors and all seven tests passed with the real code.
+- The API rerun passed 19,173 tests with eight skipped after removing the vacuous test. The full VM agent race suite passed again.
+- PR validation caught a stale website test looking for Scaleway sizes beside the location table. The test now checks the real declarations in both source files. All 66 website tests passed with coverage. No runtime change since the approved deployment candidate.
