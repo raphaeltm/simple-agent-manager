@@ -39,12 +39,16 @@ export function priceModelUsageUsd(model: PlatformAIModel, usage: PricedTokenUsa
   const cached = Math.min(input, nonNegative(usage.cachedInputTokens));
   const cacheWrite = Math.min(input - cached, nonNegative(usage.cacheWriteInputTokens));
   const uncached = input - cached - cacheWrite;
-  const cachedRate = model.costPer1kCachedInputTokens ?? model.costPer1kInputTokens;
+  const pricing =
+    model.longContextPricing && input > model.longContextPricing.inputTokenThreshold
+      ? model.longContextPricing
+      : model;
+  const cachedRate = pricing.costPer1kCachedInputTokens ?? pricing.costPer1kInputTokens;
   return (
-    (uncached * model.costPer1kInputTokens +
+    (uncached * pricing.costPer1kInputTokens +
       cached * cachedRate +
-      cacheWrite * model.costPer1kInputTokens * ANTHROPIC_CACHE_WRITE_PRICE_MULTIPLIER +
-      nonNegative(usage.outputTokens) * model.costPer1kOutputTokens) /
+      cacheWrite * pricing.costPer1kInputTokens * ANTHROPIC_CACHE_WRITE_PRICE_MULTIPLIER +
+      nonNegative(usage.outputTokens) * pricing.costPer1kOutputTokens) /
     1000
   );
 }

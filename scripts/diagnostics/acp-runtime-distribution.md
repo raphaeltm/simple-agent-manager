@@ -9,6 +9,54 @@ profile env var `SAM_CODEX_C2_CANDIDATE=0` opts that profile's sessions out to t
 stock npm adapter (no steering), for devcontainers C2 cannot run in (not x86_64, or
 Node older than 22). Existing hosts retain their executable.
 
+## December 12: GPT-6.3 runtime upgrade candidate
+
+The upgrade is tracked in [PR #3113](https://github.com/raphaeltm/simple-agent-manager/pull/3113).
+The candidate pairs CLI `0.177.3-sam-c3.1` (upstream `rust-v0.177.3`, commit
+`58a34cdec07973026e933ce8ee6d436df11d22b9`) and adapter `2.14.0-sam-c3.1`
+(upstream `v2.14.0`, commit `4cbb1beb6f8daf675c4b79fb79123994db70b593`).
+The adapter pins its SDK companion CLI to `0.177.3`. No default model/profile changes.
+This section records candidate evidence; the November distribution below remains
+active until the new archive, coordinated pins and release gates are complete.
+
+Upstream includes the host-owned idle-steering fallback, so that backport is removed.
+SAM still carries explicit negotiated MCP form/URL modes under Never policy, root/turn
+ownership, cancellation and per-service URL completion. The new adapter recovery
+supervisor replaces the old process-generation observer; handlers are disposed
+synchronously on a crash and completion requires a live generation. A queued-completion
+regression fails without those guards, while the live control succeeds.
+
+Local evidence so far:
+
+- Adapter typecheck and 135 focused steering/elicitation/permission/recovery tests pass.
+- Real SessionHost mid-turn steering passes against the rebased adapter and upstream
+  CLI0.177.3. Exact patched version is allowlisted; an unknown patch version is rejected.
+- Real CLI0.177.3 `exec -m gpt-6.3-astra` using workspace ChatGPT sign-in returns
+  `SAM_GPT63_PROVIDER_OK`. ACP `session/set_config_option` selects the exact model and
+  a real prompt completes `end_turn`, with provider usage attributed to `gpt-6.3-astra`.
+  GPT-6.2 Astra/Sol pass the same ACP probe. An unknown model is rejected with
+  `-32602` before any prompt. These probes must be repeated with the patched CI binary.
+- Model/pricing tests cover catalog order, proxy registration, Responses tool routing,
+  cached rates and the full-request long-context price above 272,000 input tokens.
+- Official model documentation and deprecations were checked on 2026-12-12:
+  [6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra),
+  [6.2 Astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra),
+  [6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol),
+  [deprecations](https://developers.openai.com/api/docs/deprecations).
+
+Upstream issue audit: [ACP#880](https://github.com/agentclientprotocol/codex-acp/issues/880)
+reports cold-resume model/mode reset; SAM reapplies the explicit model after LoadSession,
+but the real resume path still needs checking. [ACP#882](https://github.com/agentclientprotocol/codex-acp/issues/882)
+requires Node22.15+ for startup; coordinate installer/image checks.
+[ACP#847](https://github.com/agentclientprotocol/codex-acp/issues/847) concerns shutdown,
+[ACP#817](https://github.com/agentclientprotocol/codex-acp/issues/817),
+[ACP#804](https://github.com/agentclientprotocol/codex-acp/issues/804) and
+[ACP#761](https://github.com/agentclientprotocol/codex-acp/issues/761) concern MCP
+configuration/resume/children. [CLI#67421](https://github.com/openai/codex/issues/67421)
+reports Windows Code Mode polling (this distribution targets Linux amd64).
+Queries for 0.17 auth-refresh and bwrap issues found no matching open reports;
+that is not proof of absence. Staging requires Raphaël's inbox answer before deployment.
+
 ## November 5: live steering (C2.3 adapter)
 
 The current distribution pairs Codex CLI `0.160.0-sam-c2.2` (unchanged, byte-identical) with ACP
