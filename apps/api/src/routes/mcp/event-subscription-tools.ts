@@ -114,7 +114,7 @@ function normalizeState(value: unknown): ProjectEventSubscriptionState | 'any' |
 }
 
 function mapEventSubscriptionError(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolName: string,
   err: unknown
 ): JsonRpcResponse {
@@ -143,7 +143,7 @@ function mapEventSubscriptionError(
 }
 
 export async function handleCreateProjectEventSubscription(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   params: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -183,7 +183,7 @@ export async function handleCreateProjectEventSubscription(
 }
 
 export async function handleListProjectEventSubscriptions(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   params: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -205,7 +205,7 @@ export async function handleListProjectEventSubscriptions(
 }
 
 export async function handleGetProjectEventSubscription(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   params: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -227,7 +227,7 @@ export async function handleGetProjectEventSubscription(
 }
 
 export async function handleCancelProjectEventSubscription(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   params: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env

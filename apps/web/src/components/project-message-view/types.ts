@@ -3,7 +3,7 @@ import { toolMessageRevision } from '@simple-agent-manager/shared';
 import { isExpiredTask, type SessionUndeliveredPrompt } from '@simple-agent-manager/shared';
 
 import type { ChatMessageResponse, ChatSessionResponse, SessionStateSnapshot } from '../../lib/api';
-import { maybeJsonRecord } from '../../lib/runtime-validation';
+import { type JsonRecord, maybeJsonRecord, optionalString } from '../../lib/runtime-validation';
 import {
   userMessageAttribution,
   userMessageDelivery,
@@ -86,11 +86,9 @@ interface ToolContentPointer {
   revision: number;
 }
 
-function buildToolContentPointer(
-  msg: ChatMessageResponse,
-  structuredContent: unknown[] | undefined,
-  contentSize: number | undefined
-): ToolContentPointer {
+function buildToolContentPointer(msg: ChatMessageResponse, meta: JsonRecord): ToolContentPointer {
+  const structuredContent = meta.content;
+  const contentSize = typeof meta.contentSize === 'number' ? meta.contentSize : undefined;
   const fallbackHasContent = !isPlaceholderContent(msg.content) && msg.content.trim().length > 0;
   const hasStructuredContent = Array.isArray(structuredContent) && structuredContent.length > 0;
   const estimatedSize = hasStructuredContent
@@ -233,73 +231,90 @@ export function chatMessagesToConversationItems(
   const items: ConversationItem[] = [];
   let planIndex: number | undefined;
   for (const msg of dedupedMsgs) {
-    if (msg.role === 'user') {
-      const attribution = userMessageAttribution(msg, undelivered.get(msg.id));
-      const delivery = userMessageDelivery(msg);
-      const inboxReply = userMessageInboxReply(msg);
-      const item: ConversationItem = {
-        kind: 'user_message',
-        id: msg.id,
-        text: msg.content,
-        timestamp: msg.createdAt,
-        origin: msg.origin === 'system' ? 'system' : 'user',
-        ...(attribution ? { attribution } : {}),
-        ...(delivery ? { delivery } : {}),
-        ...(inboxReply ? { inboxReply } : {}),
-      };
-      // A message SAM delivered renders as a notice row, not as the owner's bubble.
-      const notice = samNoticeForMessage(msg);
-      items.push(notice ? withSamNotice(item, notice) : item);
-    } else if (msg.role === 'assistant' || msg.role === 'thinking') {
-      // Keep these roles aligned with MERGED_MESSAGE_ROLES and mergedRowAliases.
-      const last = items[items.length - 1];
-      const kind = msg.role === 'assistant' ? 'agent_message' : 'thinking';
-      if (last?.kind === kind) {
-        last.text += msg.content;
-      } else {
-        const chunk = { id: msg.id, text: msg.content, timestamp: msg.createdAt };
-        items.push(
-          kind === 'agent_message'
-            ? { ...chunk, kind, streaming: false }
-            : { ...chunk, kind, active: false }
-        );
+    switch (msg.role) {
+      case 'user':
+        items.push(userMessageItem(msg, undelivered.get(msg.id)));
+        break;
+      case 'assistant':
+      case 'thinking':
+        appendTextChunk(items, msg);
+        break;
+      case 'plan': {
+        const entries = planEntries(msg.content);
+        if (!entries.length) break;
+        // Replacements keep the first plan's position and identity.
+        planIndex ??= items.length;
+        items[planIndex] = {
+          kind: 'plan',
+          id: items[planIndex]?.id ?? msg.id,
+          entries,
+          timestamp: msg.createdAt,
+        };
+        break;
       }
-    } else if (msg.role === 'plan') {
-      const entries = planEntries(msg.content);
-      if (!entries.length) continue;
-      // Replacements keep the first plan's position and identity.
-      planIndex ??= items.length;
-      items[planIndex] = {
-        kind: 'plan',
-        id: items[planIndex]?.id ?? msg.id,
-        entries,
-        timestamp: msg.createdAt,
-      };
-    } else if (msg.role === 'tool') {
-      const item = mergeToolMessage(tools, msg);
-      if (item) items.push(item);
-    } else if (msg.role === 'system') {
-      // System rows (task status, error logs) render as compact SAM notice rows; the full
-      // text stays preformatted behind the row so build-log characters are not markdown.
-      const item: ConversationItem = {
-        kind: 'system_message',
-        id: msg.id,
-        text: msg.content,
-        timestamp: msg.createdAt,
-      };
-      items.push(withSamNotice(item, systemRowNoticeForMessage(msg)));
-    } else {
-      // Unknown roles render as raw fallback (matches workspace chat behavior)
-      // to ensure no messages are silently dropped.
-      items.push({
-        kind: 'raw_fallback',
-        id: msg.id,
-        data: { role: msg.role, content: msg.content, toolMetadata: msg.toolMetadata },
-        timestamp: msg.createdAt,
-      });
+      case 'tool': {
+        const item = mergeToolMessage(tools, msg);
+        if (item) items.push(item);
+        break;
+      }
+      case 'system': {
+        // Keep the full build log preformatted behind a compact notice.
+        const item: ConversationItem = {
+          kind: 'system_message',
+          id: msg.id,
+          text: msg.content,
+          timestamp: msg.createdAt,
+        };
+        items.push(withSamNotice(item, systemRowNoticeForMessage(msg)));
+        break;
+      }
+      default:
+        items.push({
+          kind: 'raw_fallback',
+          id: msg.id,
+          data: { role: msg.role, content: msg.content, toolMetadata: msg.toolMetadata },
+          timestamp: msg.createdAt,
+        });
     }
   }
   return items;
+}
+
+function userMessageItem(
+  msg: ChatMessageResponse,
+  reason: SessionUndeliveredPrompt['reason'] | undefined
+): ConversationItem {
+  const attribution = userMessageAttribution(msg, reason);
+  const delivery = userMessageDelivery(msg);
+  const inboxReply = userMessageInboxReply(msg);
+  const item: ConversationItem = {
+    kind: 'user_message',
+    id: msg.id,
+    text: msg.content,
+    timestamp: msg.createdAt,
+    origin: msg.origin === 'system' ? 'system' : 'user',
+    ...(attribution ? { attribution } : {}),
+    ...(delivery ? { delivery } : {}),
+    ...(inboxReply ? { inboxReply } : {}),
+  };
+  const notice = samNoticeForMessage(msg);
+  return notice ? withSamNotice(item, notice) : item;
+}
+
+// Keep these roles aligned with MERGED_MESSAGE_ROLES and mergedRowAliases.
+function appendTextChunk(items: ConversationItem[], msg: ChatMessageResponse) {
+  const last = items.at(-1);
+  const kind = msg.role === 'assistant' ? 'agent_message' : 'thinking';
+  if (last?.kind === kind) {
+    last.text += msg.content;
+    return;
+  }
+  const chunk = { id: msg.id, text: msg.content, timestamp: msg.createdAt };
+  items.push(
+    kind === 'agent_message'
+      ? { ...chunk, kind, streaming: false }
+      : { ...chunk, kind, active: false }
+  );
 }
 
 function planEntries(content: string): Extract<ConversationItem, { kind: 'plan' }>['entries'] {
@@ -317,15 +332,11 @@ function planEntries(content: string): Extract<ConversationItem, { kind: 'plan' 
   }
 }
 
-/** Update a previously emitted call in place, or return a new item for the transcript. */
-function mergeToolMessage(
+function findToolCall(
   tools: Map<string, ToolCallItem>,
-  msg: ChatMessageResponse
+  toolCallId: string,
+  providerCallId: string
 ): ToolCallItem | undefined {
-  const meta = maybeJsonRecord(msg.toolMetadata);
-  const providerCallId = typeof meta?.toolCallId === 'string' ? meta.toolCallId : '';
-  const toolCallId =
-    typeof meta?._samToolCanonicalId === 'string' ? meta._samToolCanonicalId : providerCallId;
   // Canonical IDs can appear mid-call. Only adopt a raw provider key, never
   // a previous incarnation's canonical key.
   if (providerCallId && providerCallId !== toolCallId) {
@@ -335,48 +346,70 @@ function mergeToolMessage(
       tools.set(toolCallId, prior);
     }
   }
-  const existing = toolCallId ? tools.get(toolCallId) : undefined;
-  const kind = typeof meta?.kind === 'string' ? meta.kind : 'tool';
-  const rawTitle = typeof meta?.title === 'string' ? meta.title : '';
-  const toolName =
-    typeof meta?.toolName === 'string' && meta.toolName
-      ? meta.toolName
-      : inferToolNameFromTitle(rawTitle);
-  const rawInput = meta?.rawInput;
+  return toolCallId ? tools.get(toolCallId) : undefined;
+}
+
+function readToolUpdate(meta: JsonRecord, content: string, existing?: ToolCallItem) {
+  const kind = optionalString(meta, 'kind') ?? 'tool';
+  const title = optionalString(meta, 'title') ?? '';
+  const toolName = optionalString(meta, 'toolName') || inferToolNameFromTitle(title);
   // Sparse Codex result rows can carry just the ID and the JSON card payload.
   const rawOutput =
-    meta?.rawOutput ??
-    legacyCardRawOutput(toolName, msg.content) ??
-    (existing ? legacyCardRawOutput(existing.toolName, msg.content) : undefined);
-  const rawStatus = typeof meta?.status === 'string' ? meta.status : '';
-  const status =
+    meta.rawOutput ??
+    legacyCardRawOutput(toolName, content) ??
+    (existing ? legacyCardRawOutput(existing.toolName, content) : undefined);
+  const rawStatus = optionalString(meta, 'status');
+  const status: ToolCallItem['status'] =
     rawStatus === 'pending' || rawStatus === 'in_progress' || rawStatus === 'failed'
       ? rawStatus
       : 'completed';
-  const locations = (meta?.locations as Array<{ path?: string; line?: number | null }>) ?? [];
-  const structuredContent = meta?.content as
-    Array<{ type: string } & Record<string, unknown>> | undefined;
-  const contentSize = typeof meta?.contentSize === 'number' ? meta.contentSize : undefined;
-  const pointer = buildToolContentPointer(msg, structuredContent, contentSize);
+  const locations = (meta.locations as Array<{ path?: string; line?: number | null }>) ?? [];
+  return {
+    kind,
+    title,
+    toolName,
+    rawInput: meta.rawInput,
+    rawOutput,
+    rawStatus,
+    status,
+    locations,
+  };
+}
 
+// Status-only updates must keep the original title, tool identity and card payload.
+function applyToolUpdate(existing: ToolCallItem, update: ReturnType<typeof readToolUpdate>) {
+  if (update.rawStatus) existing.status = update.status;
+  if (update.title) existing.title = update.title;
+  if (update.locations.length > 0) existing.locations = update.locations.map(normalizeLocation);
+  if (update.kind !== 'tool') existing.toolKind = update.kind;
+  if (update.toolName) existing.toolName = update.toolName;
+  if (update.rawInput !== undefined) existing.rawInput = update.rawInput;
+  if (update.rawOutput !== undefined) existing.rawOutput = update.rawOutput;
+}
+
+/** Update a previously emitted call in place, or return a new item for the transcript. */
+function mergeToolMessage(
+  tools: Map<string, ToolCallItem>,
+  msg: ChatMessageResponse
+): ToolCallItem | undefined {
+  const meta = maybeJsonRecord(msg.toolMetadata) ?? {};
+  const providerCallId = optionalString(meta, 'toolCallId') ?? '';
+  const toolCallId = optionalString(meta, '_samToolCanonicalId') ?? providerCallId;
+  const existing = findToolCall(tools, toolCallId, providerCallId);
+  const update = readToolUpdate(meta, msg.content, existing);
+  const pointer = buildToolContentPointer(msg, meta);
   if (existing) {
-    // Status-only updates must keep the original title, tool identity and card payload.
-    if (rawStatus) existing.status = status;
-    if (rawTitle) existing.title = rawTitle;
-    if (locations.length > 0) existing.locations = locations.map(normalizeLocation);
-    if (kind !== 'tool') existing.toolKind = kind;
-    if (toolName) existing.toolName = toolName;
-    if (rawInput !== undefined) existing.rawInput = rawInput;
-    if (rawOutput !== undefined) existing.rawOutput = rawOutput;
+    applyToolUpdate(existing, update);
     applyToolContentPointer(existing, pointer);
     return;
   }
+  const { kind, title, status, locations, toolName, rawInput, rawOutput } = update;
   const item: ToolCallItem = {
     kind: 'tool_call',
     id: msg.id,
     toolCallId: toolCallId || msg.id,
     title:
-      rawTitle ||
+      title ||
       (kind && kind !== 'tool' ? kind.charAt(0).toUpperCase() + kind.slice(1) : 'Tool Call'),
     toolKind: kind !== 'tool' ? kind : undefined,
     status,

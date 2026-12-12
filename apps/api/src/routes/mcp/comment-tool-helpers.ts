@@ -32,7 +32,7 @@ const CALLER_DERIVED_FIELDS = [
 export { jsonTextResult as toolSuccess } from './_helpers';
 
 export function rejectCallerDerivedFields(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   params: Record<string, unknown>
 ): JsonRpcResponse | null {
   for (const field of CALLER_DERIVED_FIELDS) {
@@ -53,7 +53,7 @@ export function optionalString(params: Record<string, unknown>, field: string): 
 }
 
 export function requiredString(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   params: Record<string, unknown>,
   field: string
 ): string | JsonRpcResponse {
@@ -63,7 +63,7 @@ export function requiredString(
 }
 
 export function parseStatusFilter(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   params: Record<string, unknown>
 ): MessageCommentThreadStatus | 'all' | JsonRpcResponse {
   const raw = optionalString(params, 'status') ?? 'open';
@@ -72,7 +72,7 @@ export function parseStatusFilter(
 }
 
 export function mapCommentError(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   err: unknown,
   logTag: string,
   logContext: Record<string, unknown>

@@ -91,14 +91,8 @@ func (s *Server) handleGitStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	containerID, workDir, user, err := s.resolveContainerForWorkspace(workspaceID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	workDir, err = s.resolveWorktreeWorkDir(r, workspaceID, containerID, user, workDir)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	containerID, workDir, user, ok := s.resolveRequestWorktree(w, r, workspaceID)
+	if !ok {
 		return
 	}
 
@@ -138,20 +132,15 @@ func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 
 	staged := r.URL.Query().Get("staged") == "true"
 
-	containerID, workDir, user, err := s.resolveContainerForWorkspace(workspaceID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	workDir, err = s.resolveWorktreeWorkDir(r, workspaceID, containerID, user, workDir)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	containerID, workDir, user, ok := s.resolveRequestWorktree(w, r, workspaceID)
+	if !ok {
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), s.config.GitExecTimeout)
 	defer cancel()
 
+	var err error
 	var diff string
 	if staged {
 		diff, _, err = s.execInContainer(ctx, containerID, user, workDir, "git", "diff", "--cached", "--", diffPath)
@@ -165,13 +154,10 @@ func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 
 	// For untracked files, git diff returns empty. Show file content as all-additions.
 	if diff == "" {
-		readPath := filePath
-		if confined {
-			// cat follows symlinks, so an untracked one must still resolve inside the tree.
-			if readPath, err = s.resolveConfinedPath(ctx, containerID, user, workDir, filePath); err != nil {
-				writeConfinementError(w, err)
-				return
-			}
+		readPath, pathErr := s.resolveReadPath(ctx, containerID, user, workDir, filePath, confined)
+		if pathErr != nil {
+			writeConfinementError(w, pathErr)
+			return
 		}
 		content, _, catErr := s.execInContainer(ctx, containerID, user, workDir, "cat", "--", readPath)
 		if catErr == nil && content != "" {
@@ -195,20 +181,15 @@ func (s *Server) handleGitFile(w http.ResponseWriter, r *http.Request) {
 
 	ref := r.URL.Query().Get("ref")
 
-	containerID, workDir, user, err := s.resolveContainerForWorkspace(workspaceID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	workDir, err = s.resolveWorktreeWorkDir(r, workspaceID, containerID, user, workDir)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	containerID, workDir, user, ok := s.resolveRequestWorktree(w, r, workspaceID)
+	if !ok {
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), s.config.GitExecTimeout)
 	defer cancel()
 
+	var err error
 	var content string
 	if ref != "" {
 		// Sanitize ref to prevent command injection via git show argument
@@ -226,12 +207,10 @@ func (s *Server) handleGitFile(w http.ResponseWriter, r *http.Request) {
 		}
 		content, _, err = s.execInContainer(ctx, containerID, user, workDir, "git", "show", ref+":"+showPath)
 	} else {
-		readPath := filePath
-		if confined {
-			if readPath, err = s.resolveConfinedPath(ctx, containerID, user, workDir, filePath); err != nil {
-				writeConfinementError(w, err)
-				return
-			}
+		readPath, pathErr := s.resolveReadPath(ctx, containerID, user, workDir, filePath, confined)
+		if pathErr != nil {
+			writeConfinementError(w, pathErr)
+			return
 		}
 		content, _, err = s.execInContainer(ctx, containerID, user, workDir, "cat", "--", readPath)
 	}
@@ -275,14 +254,8 @@ func (s *Server) handleGitBranches(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	containerID, workDir, user, err := s.resolveContainerForWorkspace(workspaceID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	workDir, err = s.resolveWorktreeWorkDir(r, workspaceID, containerID, user, workDir)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	containerID, workDir, user, ok := s.resolveRequestWorktree(w, r, workspaceID)
+	if !ok {
 		return
 	}
 

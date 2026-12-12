@@ -383,6 +383,7 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 		sess.SetAttachedWriter(&wsWriter{conn: conn, writeMu: &writeMu, sessionID: sessionID})
 	}
 
+	const invalidSessionID = "invalid session ID"
 	sendSessionError := func(sessionID, errMsg string) {
 		errorData, marshalErr := json.Marshal(map[string]string{"error": errMsg})
 		if marshalErr != nil {
@@ -404,7 +405,7 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 			asMu.Unlock()
 		}
 		if id != "" && s.validateTerminalSessionID(id) != nil {
-			sendSessionError(id, "invalid session ID")
+			sendSessionError(id, invalidSessionID)
 			return "", false
 		}
 		return id, true
@@ -451,7 +452,7 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if err := s.validateTerminalSessionID(data.SessionID); err != nil {
-				sendSessionError(data.SessionID, "invalid session ID")
+				sendSessionError(data.SessionID, invalidSessionID)
 				continue
 			}
 
@@ -502,7 +503,7 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if err := s.validateTerminalSessionID(data.SessionID); err != nil {
-				sendSessionError(data.SessionID, "invalid session ID")
+				sendSessionError(data.SessionID, invalidSessionID)
 				continue
 			}
 			requestedWorkDir := strings.TrimSpace(data.WorkDir)
@@ -595,7 +596,7 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if err := s.validateTerminalSessionID(data.SessionID); err != nil {
-				sendSessionError(data.SessionID, "invalid session ID")
+				sendSessionError(data.SessionID, invalidSessionID)
 				continue
 			}
 
@@ -680,7 +681,7 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if err := s.validateTerminalSessionID(data.SessionID); err != nil {
-				sendSessionError(data.SessionID, "invalid session ID")
+				sendSessionError(data.SessionID, invalidSessionID)
 				continue
 			}
 			ptySession := runtime.PTY.GetSession(data.SessionID)

@@ -183,8 +183,10 @@ export function offboardingSelect(nextResult: () => unknown[], members: () => un
   return vi.fn((projection?: Record<string, unknown>) => {
     // Execution principal reads have their own results so they do not consume
     // the resource queries. offboarding-trigger-execution-principal.test.ts exercises the SQL.
-    const keys = projection ? Object.keys(projection).sort().join(',') : '';
-    const read = keys === 'role,status,userId' ? members : nextResult;
+    const keys = Object.keys(projection ?? {});
+    const isMemberQuery =
+      keys.length === 3 && ['role', 'status', 'userId'].every((key) => keys.includes(key));
+    const read = isMemberQuery ? members : nextResult;
     const chain: Record<string, unknown> = {};
     chain.from = vi.fn(() => chain);
     chain.innerJoin = vi.fn(() => chain);

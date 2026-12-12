@@ -52,41 +52,38 @@ export async function setupTriggerAudit(
     localStorage.setItem(`sam-onboarding-wizard-dismissed-${id}`, 'true');
   }, ownerId);
 
-  await page.route('**/api/**', async (route: Route) => {
-    const path = new URL(route.request().url()).pathname;
-    const respond = (status: number, body: unknown) => jsonResponse(route, status, body);
-
-    if (path.startsWith('/api/auth/')) return respond(200, USER);
+  function accountResponse(path: string) {
+    if (path.startsWith('/api/auth/')) return USER;
     if (path === '/api/config/agent-email') {
-      return respond(200, {
+      return {
         enabled: agentEmailEnabled,
         domain: agentEmailEnabled
           ? 'agents.a-really-long-self-hosted-staging-domain.example'
           : null,
-      });
+      };
     }
-    if (path === '/api/projects') return respond(200, { projects: [PROJECT] });
-    if (path === '/api/agents') return respond(200, { agents: [] });
-    if (path === '/api/dashboard/active-tasks') return respond(200, { tasks: [] });
+    if (path === '/api/projects') return { projects: [PROJECT] };
+    if (path === '/api/agents') return { agents: [] };
+    if (path === '/api/dashboard/active-tasks') return { tasks: [] };
     if (path.startsWith('/api/notifications'))
-      return respond(200, { notifications: [], unreadCount: 0 });
-    if (path.startsWith('/api/github')) return respond(200, []);
-    if (path === '/api/credentials') return respond(200, []);
+      return { notifications: [], unreadCount: 0 };
+    if (path.startsWith('/api/github')) return [];
+    if (path === '/api/credentials') return [];
     if (path.startsWith('/api/credentials/'))
-      return respond(200, { consumers: [], credentials: [] });
-    if (path.startsWith('/api/nodes')) return respond(200, { nodes: [] });
+      return { consumers: [], credentials: [] };
+    if (path.startsWith('/api/nodes')) return { nodes: [] };
+    return {};
+  }
 
-    const match = path.match(/^\/api\/projects\/([^/]+)(\/.*)?$/);
-    if (!match) return respond(200, {});
-    const sub = match[2] ?? '';
-    if (sub === '') return respond(200, PROJECT);
+  function projectResponse(sub: string) {
+    if (sub === '') return PROJECT;
     if (sub === '/members')
-      return respond(200, { members: [], inviteLinks: [], accessRequests: [] });
-    if (sub.startsWith('/agent-profiles')) return respond(200, { items: PROFILES });
-    if (sub.startsWith('/skills')) return respond(200, { items: [] });
-    if (sub.startsWith('/sessions')) return respond(200, { sessions: [], total: 0 });
+      return { members: [], inviteLinks: [], accessRequests: [] };
+    if (sub.startsWith('/agent-profiles')) return { items: PROFILES };
+    if (sub.startsWith('/skills')) return { items: [] };
+    if (sub.startsWith('/sessions')) return { sessions: [], total: 0 };
     if (sub === '/credential-attribution-health')
-      return respond(200, {
+      return {
         projectId: projectId,
         multiplayerActive: false,
         counts: {
@@ -97,11 +94,20 @@ export async function setupTriggerAudit(
           unknownCredentials: 0,
         },
         resources: [],
-      });
-    if (sub === '/triggers') return respond(200, { triggers });
-    const runs = sub.match(/^\/triggers\/([^/]+)\/executions/);
+      };
+    if (sub === '/triggers') return { triggers };
+    return {};
+  }
+
+  await page.route('**/api/**', (route: Route) => {
+    const path = new URL(route.request().url()).pathname;
+    const respond = (status: number, body: unknown) => jsonResponse(route, status, body);
+    const match = /^\/api\/projects\/[^/]+(\/.*)?$/.exec(path);
+    if (!match) return respond(200, accountResponse(path));
+    const sub = match[1] ?? '';
+    const runs = /^\/triggers\/[^/]+\/executions/.test(sub);
     if (runs) return respond(200, { executions: [], nextCursor: null });
-    const single = sub.match(/^\/triggers\/([^/]+)$/);
+    const single = /^\/triggers\/([^/]+)$/.exec(sub);
     if (single) {
       const found = triggers.find((item) => item.id === single[1]);
       return found
@@ -113,6 +119,6 @@ export async function setupTriggerAudit(
     if (sub === '/workflows') return respond(200, { runs: [], nextCursor: null });
     if (sub === '/subscriptions' || sub.startsWith('/event-subscriptions'))
       return respond(200, { subscriptions: [], hasMore: false });
-    return respond(200, {});
+    return respond(200, projectResponse(sub));
   });
 }

@@ -172,6 +172,11 @@ export function registerProjectUpdateRoute(crudRoutes: Hono<{ Bindings: Env }>):
       return value === undefined ? existing[key] : value;
     }
 
+    let agentDefaults = existing.agentDefaults;
+    if (body.agentDefaults !== undefined) {
+      agentDefaults = body.agentDefaults === null ? null : JSON.stringify(body.agentDefaults);
+    }
+
     await db
       .update(schema.projects)
       .set({
@@ -185,12 +190,7 @@ export function registerProjectUpdateRoute(crudRoutes: Hono<{ Bindings: Env }>):
         defaultAgentType: setting('defaultAgentType'),
         defaultWorkspaceProfile: setting('defaultWorkspaceProfile'),
         defaultDevcontainerConfigName: setting('defaultDevcontainerConfigName'),
-        agentDefaults:
-          body.agentDefaults === undefined
-            ? existing.agentDefaults
-            : body.agentDefaults === null
-              ? null
-              : JSON.stringify(body.agentDefaults),
+        agentDefaults,
         workspaceIdleTimeoutMs: setting('workspaceIdleTimeoutMs'),
         nodeIdleTimeoutMs: setting('nodeIdleTimeoutMs'),
         taskExecutionTimeoutMs: setting('taskExecutionTimeoutMs'),

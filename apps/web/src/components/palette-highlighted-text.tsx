@@ -3,11 +3,11 @@ export function HighlightedText({
   text,
   matches,
   highlightClass = 'text-accent',
-}: {
+}: Readonly<{
   text: string;
-  matches: number[];
+  matches: readonly number[];
   highlightClass?: string;
-}) {
+}>) {
   if (matches.length === 0) return <>{text}</>;
   const matched = new Set(matches);
   const parts = [];

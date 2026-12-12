@@ -14,15 +14,20 @@ export const FOCUS_RING =
 
 // ── Shared primitive components ─────────────────────────────────────────────
 
-export function Badge({ children, className = '' }: { children: ReactNode; className?: string }) {
+type StyledContent = Readonly<{ children: ReactNode; className?: string }>;
+
+export function Badge({ children, className = '' }: StyledContent) {
   return <span className={`${GLASS_BADGE} ${className}`}>{children}</span>;
 }
 
-export function Panel({ children, className = '' }: { children: ReactNode; className?: string }) {
+export function Panel({ children, className = '' }: StyledContent) {
   return <section className={`${GLASS_CARD} p-3 md:p-4 ${className}`}>{children}</section>;
 }
 
-export function SectionHeader({ title, description }: { title: string; description: string }) {
+export function SectionHeader({
+  title,
+  description,
+}: Readonly<{ title: string; description: string }>) {
   return (
     <div className="min-w-0 px-1">
       <h2 className="m-0 text-base font-semibold text-fg-primary">{title}</h2>
@@ -48,12 +53,12 @@ export function IconButton({
   children,
   className = '',
   onClick,
-}: {
+}: Readonly<{
   label: string;
   children: ReactNode;
   className?: string;
   onClick: () => void;
-}) {
+}>) {
   return (
     <button
       type="button"
@@ -73,10 +78,10 @@ export function IconButton({
 export function CancelButton({
   children = 'Cancel',
   onClick,
-}: {
+}: Readonly<{
   children?: ReactNode;
   onClick: () => void;
-}) {
+}>) {
   return (
     <button
       type="button"
@@ -96,15 +101,15 @@ export function DeleteDialog({
   busy,
   onCancel,
   onConfirm,
-}: {
+}: Readonly<{
   target: { kind: 'policy' | 'entity' | 'observation'; label: string };
   busy: boolean;
   onCancel: () => void;
   onConfirm: () => void;
-}) {
+}>) {
   const prefix = target.kind === 'policy' ? 'policy' : 'memory';
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="presentation">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <button
         type="button"
         aria-label="Cancel delete"

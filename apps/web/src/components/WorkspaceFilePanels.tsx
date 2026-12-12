@@ -30,14 +30,15 @@ function BackButton({
   isMobile,
   onBack,
   label,
-}: {
+}: Readonly<{
   isMobile: boolean;
   onBack: () => void;
   label: string;
-}) {
+}>) {
   return (
     <button onClick={onBack} aria-label={label} style={iconButtonStyle(isMobile)}>
       <svg
+        aria-hidden="true"
         style={{ height: isMobile ? 18 : 16, width: isMobile ? 18 : 16 }}
         fill="none"
         viewBox="0 0 24 24"
@@ -49,7 +50,7 @@ function BackButton({
   );
 }
 
-function CloseButton({ isMobile, onClose }: Pick<PanelProps, 'isMobile' | 'onClose'>) {
+function CloseButton({ isMobile, onClose }: Readonly<Pick<PanelProps, 'isMobile' | 'onClose'>>) {
   return (
     <button onClick={onClose} aria-label="Close" style={iconButtonStyle(isMobile)}>
       <X size={isMobile ? 18 : 16} />
@@ -83,7 +84,7 @@ export function FileListPanel({
   refreshLabel,
   loading,
   onRefresh,
-}: FileListPanelProps) {
+}: Readonly<FileListPanelProps>) {
   usePanelEscape(onClose);
   const overlayStyle: CSSProperties = {
     position: 'fixed',
@@ -143,7 +144,10 @@ export function FileListPanel({
   );
 }
 
-export function FileListStatus({ loading, error }: { loading: boolean; error: string | null }) {
+export function FileListStatus({
+  loading,
+  error,
+}: Readonly<{ loading: boolean; error: string | null }>) {
   return (
     <>
       {loading && (
@@ -182,7 +186,7 @@ export function FileDetailPanel({
   title,
   actions,
   children,
-}: FileDetailPanelProps) {
+}: Readonly<FileDetailPanelProps>) {
   usePanelEscape(onClose);
   return createPortal(
     <div className="fixed inset-0 z-panel bg-canvas flex flex-col">

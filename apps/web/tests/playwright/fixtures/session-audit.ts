@@ -156,23 +156,61 @@ export async function setupApiMocks(
   const detailHasMore = opts.detailHasMore ?? false;
 
   await page.route('**/workspaces/ws-1/ports**', (route: Route) => respondJson(route, { ports }));
-  await page.route('**/api/**', async (route: Route) => {
-    const url = new URL(route.request().url());
-    const path = url.pathname;
-    if (!path.startsWith('/api/')) return route.continue();
-    const respond = (status: number, body: unknown) => respondJson(route, body, status);
 
-    if (path.includes('/api/auth/')) return respond(200, MOCK_USER);
+  function messagePage(url: URL) {
+    const roles = url.searchParams.get('roles')?.split(',').filter(Boolean);
+    const limit = Number.parseInt(
+      url.searchParams.get('limit') ?? String(messageLookupMessages.length),
+      10
+    );
+    const order = url.searchParams.get('order') === 'asc' ? 'asc' : 'desc';
+    const filtered =
+      roles && roles.length > 0
+        ? messageLookupMessages.filter((msg) => roles.includes(String(msg.role)))
+        : messageLookupMessages;
+    const sorted = filtered.slice().sort((a, b) => {
+      const timeA = Number(a.createdAt ?? 0);
+      const timeB = Number(b.createdAt ?? 0);
+      return order === 'asc' ? timeA - timeB : timeB - timeA;
+    });
+    return { messages: sorted.slice(0, limit), hasMore: sorted.length > limit };
+  }
+
+  function projectResponse(subPath: string, url: URL) {
+    if (subPath === '/sessions') {
+      return { sessions, total: sessions.length };
+    }
+    // Session detail
+    if (/\/sessions\/[^/]+$/.test(subPath) && !subPath.includes('/messages')) {
+      return { session, messages: detailMessages, hasMore: detailHasMore };
+    }
+    if (/\/sessions\/[^/]+\/messages/.test(subPath)) {
+      return messagePage(url);
+    }
+    if (/\/sessions\/[^/]+\/agent-credential$/.test(subPath)) {
+      return { credential: opts.credential ?? null, runtime: opts.runtime ?? null };
+    }
+    if (subPath === '/tasks') return { tasks, nextCursor: null };
+    if (subPath.includes('/tasks/')) return { id: 'task-1', status: 'in_progress' };
+    if (subPath === '/agents') return { agents: [] };
+    if (subPath === '/agent-profiles') return { items: [] };
+    if (subPath === '/cached-commands') return { items: [] };
+    if (subPath === '/triggers') return { items: [] };
+    if (subPath === '/knowledge') return { entities: [], total: 0 };
+    return MOCK_PROJECT;
+  }
+
+  function accountResponse(path: string) {
     if (path === '/api/terminal/token') {
-      return respond(200, {
+      return {
         token: 'terminal-token',
         expiresAt: new Date(NOW + 600000).toISOString(),
-      });
+      };
     }
     if (path.startsWith('/api/notifications'))
-      return respond(200, { notifications: [], unreadCount: 0 });
+      return { notifications: [], unreadCount: 0 };
     if (path === '/api/credentials/agent') {
-      return respond(200, {
+      return {
         credentials: [
           {
             agentType: 'claude-code',
@@ -185,96 +223,60 @@ export async function setupApiMocks(
             updatedAt: '2026-01-01T00:00:00Z',
           },
         ],
-      });
+      };
     }
     if (path.startsWith('/api/credentials')) {
-      return respond(200, [
+      return [
         {
           id: 'cred-hetzner-1',
           provider: 'hetzner',
           connected: true,
           createdAt: '2026-01-01T00:00:00Z',
         },
-      ]);
+      ];
     }
-    if (path.startsWith('/api/provider-catalog')) return respond(200, { catalogs: [] });
+    if (path.startsWith('/api/provider-catalog')) return { catalogs: [] };
     if (path.startsWith('/api/github/installations')) {
-      return respond(200, [
+      return [
         {
           id: 'inst-1',
           accountLogin: 'testuser',
           accountType: 'User',
           repositorySelection: 'all',
         },
-      ]);
+      ];
     }
     if (path.startsWith('/api/trial-status')) {
-      return respond(200, {
+      return {
         available: false,
         agentType: null,
         hasInfraCredential: false,
         hasAgentCredential: false,
         dailyTokenBudget: null,
         dailyTokenUsage: null,
-      });
+      };
     }
-    if (path === '/api/agents') return respond(200, { agents: [] });
+    if (path === '/api/agents') return { agents: [] };
+    if (path === '/api/projects') return { projects: [MOCK_PROJECT], nextCursor: null };
+    return {};
+  }
 
+  await page.route('**/api/**', (route: Route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    if (!path.startsWith('/api/')) return route.continue();
+    if (path.includes('/api/auth/')) return respondJson(route, MOCK_USER);
     // Workspace and node routes
-    if (path === '/api/workspaces/ws-1') return respond(200, workspace);
+    if (path === '/api/workspaces/ws-1') return respondJson(route, workspace);
     if (path === '/api/workspaces/ws-1/ports-public') {
       const body = route.request().postDataJSON() as { enabled?: boolean };
       workspace.portsPublicEnabled = Boolean(body.enabled);
-      return respond(200, workspace);
+      return respondJson(route, workspace);
     }
-    if (path.startsWith('/api/workspaces/ws-1/ports')) return respond(200, { ports });
-    if (path === '/api/nodes/node-1') return respond(200, MOCK_NODE);
-
-    // Project routes
-    const projectMatch = path.match(/^\/api\/projects\/([^/]+)(\/.*)?$/);
-    if (projectMatch) {
-      const subPath = projectMatch[2] || '';
-      if (subPath === '/sessions') {
-        return respond(200, { sessions, total: sessions.length });
-      }
-      // Session detail
-      if (subPath.match(/\/sessions\/[^/]+$/) && !subPath.includes('/messages')) {
-        return respond(200, { session, messages: detailMessages, hasMore: detailHasMore });
-      }
-      if (subPath.match(/\/sessions\/[^/]+\/messages/)) {
-        const roles = url.searchParams.get('roles')?.split(',').filter(Boolean);
-        const limit = Number.parseInt(
-          url.searchParams.get('limit') ?? String(messageLookupMessages.length),
-          10
-        );
-        const order = url.searchParams.get('order') === 'asc' ? 'asc' : 'desc';
-        const filtered =
-          roles && roles.length > 0
-            ? messageLookupMessages.filter((msg) => roles.includes(String(msg.role)))
-            : messageLookupMessages;
-        const sorted = filtered.slice().sort((a, b) => {
-          const timeA = Number(a.createdAt ?? 0);
-          const timeB = Number(b.createdAt ?? 0);
-          return order === 'asc' ? timeA - timeB : timeB - timeA;
-        });
-        return respond(200, { messages: sorted.slice(0, limit), hasMore: sorted.length > limit });
-      }
-      if (subPath.match(/\/sessions\/[^/]+\/agent-credential$/)) {
-        return respond(200, { credential: opts.credential ?? null, runtime: opts.runtime ?? null });
-      }
-      if (subPath === '/tasks') return respond(200, { tasks, nextCursor: null });
-      if (subPath.match(/\/tasks\//)) return respond(200, { id: 'task-1', status: 'in_progress' });
-      if (subPath === '/agents') return respond(200, { agents: [] });
-      if (subPath === '/agent-profiles') return respond(200, { items: [] });
-      if (subPath === '/cached-commands') return respond(200, { items: [] });
-      if (subPath === '/triggers') return respond(200, { items: [] });
-      if (subPath === '/knowledge') return respond(200, { entities: [], total: 0 });
-      return respond(200, MOCK_PROJECT);
-    }
-
-    if (path === '/api/projects')
-      return respond(200, { projects: [MOCK_PROJECT], nextCursor: null });
-    return respond(200, {});
+    if (path.startsWith('/api/workspaces/ws-1/ports')) return respondJson(route, { ports });
+    if (path === '/api/nodes/node-1') return respondJson(route, MOCK_NODE);
+    const project = /^\/api\/projects\/[^/]+(\/.*)?$/.exec(path);
+    return respondJson(route, project ? projectResponse(project[1] ?? '', url) : accountResponse(path));
   });
 }
 

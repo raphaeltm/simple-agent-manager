@@ -161,8 +161,9 @@ export function createContext(options: { failBatch?: boolean; quotaEnforced?: bo
     },
     ctx: {
       storage: {
-        put: vi.fn(async (_key: string, value: TaskRunnerState) => {
+        put: vi.fn((_key: string, value: TaskRunnerState) => {
           persisted = structuredClone(value);
+          return Promise.resolve();
         }),
         setAlarm: vi.fn(),
       },

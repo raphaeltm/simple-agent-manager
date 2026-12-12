@@ -21,7 +21,7 @@ import {
 } from './_helpers';
 
 function errorResult(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   error: unknown,
   event: string,
   tokenData: McpTokenData
@@ -39,7 +39,7 @@ function errorResult(
 }
 
 export async function handleRequestSecret(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   params: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -87,7 +87,7 @@ export async function handleRequestSecret(
 }
 
 export async function handleListRuntimeEnv(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   _params: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env

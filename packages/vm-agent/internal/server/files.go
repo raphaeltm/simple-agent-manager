@@ -51,15 +51,13 @@ func (s *Server) handleFileList(w http.ResponseWriter, r *http.Request) {
 	if dirPath == "" {
 		dirPath = "."
 	}
-	if dirPath != "." {
-		if err := sanitizeFilePath(dirPath); err != nil {
-			if confined {
-				writePathError(w, err, confined)
-				return
-			}
-			http.Error(w, fmt.Sprintf(`{"error":"invalid path: %s"}`, err.Error()), http.StatusBadRequest)
+	if err := sanitizeFilePath(dirPath); err != nil {
+		if confined {
+			writePathError(w, err, confined)
 			return
 		}
+		http.Error(w, fmt.Sprintf(`{"error":"invalid path: %s"}`, err.Error()), http.StatusBadRequest)
+		return
 	}
 
 	// Resolve container
@@ -84,13 +82,10 @@ func (s *Server) handleFileList(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	listPath := dirPath
-	if confined {
-		listPath, err = s.resolveConfinedPath(ctx, containerID, user, workDir, dirPath)
-		if err != nil {
-			writeConfinementError(w, err)
-			return
-		}
+	listPath, err := s.resolveReadPath(ctx, containerID, user, workDir, dirPath, confined)
+	if err != nil {
+		writeConfinementError(w, err)
+		return
 	}
 
 	output, _, err := s.execInContainer(ctx, containerID, user, workDir,
@@ -217,11 +212,7 @@ func parseFileFindOutput(output string) []string {
 		if line == "" {
 			continue
 		}
-		// Strip leading ./
-		if strings.HasPrefix(line, "./") {
-			line = line[2:]
-		}
-		files = append(files, line)
+		files = append(files, strings.TrimPrefix(line, "./"))
 	}
 	return files
 }
@@ -256,6 +247,28 @@ func (s *Server) authorizeFileRead(w http.ResponseWriter, r *http.Request) (work
 	return workspaceID, filePath, confined, true
 }
 
+func (s *Server) resolveRequestWorktree(w http.ResponseWriter, r *http.Request, workspaceID string) (containerID, workDir, user string, ok bool) {
+	containerID, workDir, user, err := s.resolveContainerForWorkspace(workspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return "", "", "", false
+	}
+	workDir, err = s.resolveWorktreeWorkDir(r, workspaceID, containerID, user, workDir)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return "", "", "", false
+	}
+	return containerID, workDir, user, true
+}
+
+// Unlike git show, working-tree reads follow symlinks. Resolve them inside the workspace.
+func (s *Server) resolveReadPath(ctx context.Context, containerID, user, workDir, path string, confined bool) (string, error) {
+	if !confined {
+		return path, nil
+	}
+	return s.resolveConfinedPath(ctx, containerID, user, workDir, path)
+}
+
 // handleFileRaw serves raw binary file content with proper Content-Type.
 // GET /workspaces/{workspaceId}/files/raw?path=...
 // Streams the file directly from the container via docker exec cat.
@@ -265,27 +278,18 @@ func (s *Server) handleFileRaw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	containerID, workDir, user, err := s.resolveContainerForWorkspace(workspaceID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	workDir, err = s.resolveWorktreeWorkDir(r, workspaceID, containerID, user, workDir)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	containerID, workDir, user, ok := s.resolveRequestWorktree(w, r, workspaceID)
+	if !ok {
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), s.config.FileRawTimeout)
 	defer cancel()
 
-	readPath := filePath
-	if confined {
-		readPath, err = s.resolveConfinedPath(ctx, containerID, user, workDir, filePath)
-		if err != nil {
-			writeConfinementError(w, err)
-			return
-		}
+	readPath, err := s.resolveReadPath(ctx, containerID, user, workDir, filePath, confined)
+	if err != nil {
+		writeConfinementError(w, err)
+		return
 	}
 
 	// Stat the file to get type, size, and mtime. Uses direct args (no shell)

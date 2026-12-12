@@ -217,7 +217,7 @@ function trimmedString(value: unknown): string | null {
 }
 
 function requireEnvironmentName(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolArgs: Record<string, unknown>
 ): { value: string } | { response: JsonRpcResponse } {
   const environment = trimmedString(toolArgs.environment);
@@ -234,7 +234,7 @@ function requireEnvironmentName(
 }
 
 async function resolveAccessibleEnvironment(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   db: DeploymentDb,
   tokenData: McpTokenData,
   toolArgs: Record<string, unknown>
@@ -303,7 +303,7 @@ function summarizeEnvironment(
 }
 
 export async function handleListDeploymentEnvironments(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   _toolArgs: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -334,7 +334,7 @@ export async function handleListDeploymentEnvironments(
 }
 
 export async function handleCreateDeploymentEnvironment(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolArgs: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -404,7 +404,7 @@ function appendStringParam(params: URLSearchParams, key: string, value: unknown)
 }
 
 function buildLogQuery(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolArgs: Record<string, unknown>,
   env: Env
 ): { query: string; limit: number } | { response: JsonRpcResponse } {
@@ -432,7 +432,7 @@ function buildLogQuery(
 }
 
 export async function handleReadDeploymentLogs(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolArgs: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -481,7 +481,7 @@ export async function handleReadDeploymentLogs(
 }
 
 export async function handlePreviewDeploymentRoutes(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolArgs: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -523,7 +523,7 @@ export async function handlePreviewDeploymentRoutes(
 }
 
 export async function handleListDeploymentRoutes(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolArgs: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -580,7 +580,7 @@ export async function handleListDeploymentRoutes(
 }
 
 export async function handleListDeploymentEnvironmentConfig(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolArgs: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -597,7 +597,7 @@ export async function handleListDeploymentEnvironmentConfig(
 }
 
 export async function handleSetDeploymentEnvironmentConfig(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolArgs: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
