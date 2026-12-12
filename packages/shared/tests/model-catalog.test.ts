@@ -76,7 +76,7 @@ describe('model-catalog', () => {
       expect(namesById.get('gpt-5.4-mini')).toContain('API key only');
       expect(namesById.get('gpt-5.6-sol')).toContain('Retiring from Codex 2026-12-23');
       expect(namesById.get('gpt-5.6-terra')).toContain('Retiring from Codex 2026-12-23');
-      // GPT-6.2 requires a newer runtime than SAM's pinned patched Codex CLI.
+      // The coordinated CLI/adapter upgrade also supports GPT-6.2.
       expect(namesById.has('gpt-6.2-astra')).toBe(true);
       expect(namesById.has('gpt-6.2-sol')).toBe(true);
       expect(namesById.has('gpt-5.4-pro')).toBe(false);

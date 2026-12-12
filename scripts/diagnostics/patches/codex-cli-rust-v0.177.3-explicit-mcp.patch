@@ -517,10 +517,12 @@ index e6e4af798859ae1944243f6a2192453601d430a3..e7885a07f4b27e773294b00242b886a3
 +    }
 +
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index dc317d5c64f7ec9af433baa3f3954d639d5940c6..7a633a0bb6b6de66fe716ce3761369886b9bfb78 100644
+index dc317d5c64f7ec9af433baa3f3954d639d5940c6..fca459780f0abee43a8da1f5e8b8dc93f1ce5170 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -1594,0 +1595,24 @@ impl CodexThread {
+@@ -311,0 +312 @@ pub(crate) async fn resolve_client_turn_input(
++        explicit_mcp_elicitation_modes: request.explicit_mcp_elicitation_modes,
+@@ -1594,0 +1596,24 @@ impl CodexThread {
 +    /// Bind the explicit human MCP input opt-in to the current owning client.
 +    /// Resolve the submitting client's modes without mutating an active turn.
 +    pub async fn explicit_mcp_elicitation_modes_for_client(&self, extensions: &ClientMcpExtensions) -> (bool, bool) {
@@ -546,7 +548,7 @@ index dc317d5c64f7ec9af433baa3f3954d639d5940c6..7a633a0bb6b6de66fe716ce376136988
 +    }
 +
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index 120ceda57f80bcd451560c3154e3d46656c90de5..8577e2f202f5a33bb769bea2abfb3b6d9ba9248a 100644
+index 120ceda57f80bcd451560c3154e3d46656c90de5..6244dd1a81c9c97d1e6d9f84c2ca965d2f0c0557 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
 @@ -1003,0 +1004,36 @@ impl Session {
@@ -595,10 +597,28 @@ index 120ceda57f80bcd451560c3154e3d46656c90de5..8577e2f202f5a33bb769bea2abfb3b6d
 +            .explicit_mcp_mode_enabled_for(&request.elicitation),
 +        &request.elicitation,
 +    );
-@@ -1184 +1228 @@ async fn review_guardian_mcp_elicitation(
+@@ -1184,14 +1228,6 @@ async fn review_guardian_mcp_elicitation(
 -    if !encrypted_review
-+    if !explicit_human_mcp && !encrypted_review
-@@ -1275,0 +1320,6 @@ async fn review_guardian_mcp_elicitation(
+-        && (user_cua_execution || full_access)
+-        && matches!(
+-            &request.elicitation,
+-            Elicitation::Mcp(rmcp::model::ElicitRequestParams::FormElicitationParams {
+-                requested_schema, ..
+-            }) if requested_schema.properties.is_empty()
+-        )
+-    {
+-        let decision = if cancellation_token.is_cancelled() {
+-            ReviewDecision::Abort
+-        } else {
+-            ReviewDecision::Approved
+-        };
++    if let Some(decision) = guardian_empty_form_shortcut_decision(
++        explicit_human_mcp || encrypted_review,
++        user_cua_execution || full_access,
++        &request.elicitation,
++        cancellation_token.is_cancelled(),
++    ) {
+@@ -1275,0 +1312,6 @@ async fn review_guardian_mcp_elicitation(
 +                // The MCP tool call has already been admitted. With an opted-in
 +                // human input host, preserve the explicit answer path instead
 +                // of treating the command Never policy as a user denial.
@@ -606,7 +626,7 @@ index 120ceda57f80bcd451560c3154e3d46656c90de5..8577e2f202f5a33bb769bea2abfb3b6d
 +                    return Ok(None);
 +                }
 diff --git a/codex-rs/core/src/session/mcp_tests.rs b/codex-rs/core/src/session/mcp_tests.rs
-index fc355451947901812ee3f42dff34fd71ae0b355a..9f0c8d462c79985eeccfd9b4f1db3aeaa6df975e 100644
+index fc355451947901812ee3f42dff34fd71ae0b355a..5262edd68dd1be19ce6829e7062cbb7e17d318bf 100644
 --- a/codex-rs/core/src/session/mcp_tests.rs
 +++ b/codex-rs/core/src/session/mcp_tests.rs
 @@ -4,0 +5,71 @@ use serde_json::json;
@@ -634,7 +654,7 @@ index fc355451947901812ee3f42dff34fd71ae0b355a..9f0c8d462c79985eeccfd9b4f1db3aea
 +
 +fn form_request(meta: Option<RequestMetaObject>) -> ElicitationReviewRequest {
 +    ElicitationReviewRequest {
-+        server_key: codex_protocol::mcp::McpServerKey::unscoped("browser-use"),
++        server_key: codex_mcp::McpServerKey::unscoped("browser-use"),
 +        traceparent: None,
 +        server_name: "browser-use".to_string(),
 +        request_id: rmcp::model::NumberOrString::Number(7),
