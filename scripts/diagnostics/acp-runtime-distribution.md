@@ -120,7 +120,7 @@ external catalog and exact seven-file release, checks executable versions and
 atomically changes `current`. A different active identity or modified existing
 release is rejected. It does not perform migration or rollback.
 
-The installer requires Linux x86_64, Node 22+, glibc/OpenSSL compatible with the
+The installer requires Linux x86_64, Node 22.15+, glibc/OpenSSL compatible with the
 reviewed CLI, Bash, GNU coreutils/tar and util-linux `flock`. It needs write access
 to its chosen install root. The production VM install boundary runs as root;
 Instant must install during image construction before `USER node`.

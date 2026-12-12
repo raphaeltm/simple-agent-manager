@@ -4,7 +4,7 @@
 Weekly model-catalog audit (PR #2986) on 2026-11-23 found GPT-6.2 Sol works with CLI 0.171.0 but fails with stock CLI 0.160.0 using the same ChatGPT account: `model_not_found`, model not supported with ChatGPT account. The older CLI also warns that model metadata is missing. SAM's pinned runtime is based on CLI0.160.0 plus ACP2.1.1 with SAM-specific steering and code-mode patches. Adapter2.1.1 resolves `@openai/codex` ^0.159.1 internally unless explicitly overridden. Current upstream ACP2.9.0 depends on ^0.171.0.
 
 ## Work
-- [ ] Research upstream CLI/adapter upgrade while preserving SAM-specific runtime contracts.
+- [x] Research upstream CLI/adapter upgrade while preserving SAM-specific runtime contracts.
 - [ ] Update coordinated manifest, installer, Instant image, sandbox and patched-runtime provenance/version checks.
 - [ ] Test both bundled SDK and companion CLI, stale/current combinations, real API-key and ChatGPT-sign-in prompts for GPT-6.2 Astra/Sol.
 - [ ] Add native Codex picker and platform proxy entries with published pricing and Responses-only tool support after runtime compatibility is proved.
@@ -38,3 +38,27 @@ Investigate relevant regressions with local real-process tests before release.
 - [ ] Record immutable archive hash, licenses, provenance, image/installer verification.
 - [ ] Native and proxy catalogs contain verified models and published pricing, no default changes.
 - [ ] Specialist reviews, ready CI, CodeRabbit wait, merge and production smoke.
+
+## Validation progress
+
+PR: https://github.com/raphaeltm/simple-agent-manager/pull/3113 (draft).
+Current review build: https://github.com/raphaeltm/simple-agent-manager/actions/runs/48971016358.
+First Rust compile found a new input resolver struct conversion; SAM explicit MCP modes now
+forward through it. Runtime archive and production hashes are still pending.
+
+Workspace ChatGPT sign-in: upstream CLI0.177.3 real6.3 prompt returns exact
+`SAM_GPT63_PROVIDER_OK`; rebased ACP2.14.0-sam-c3.1 selects6.3 via
+`session/set_config_option`, completes `end_turn`, provider quota names6.3.
+6.2Astra/Sol similarly pass. Unknown model rejected(-32602) before prompt.
+Repeat with patched CI CLI before release.
+
+Local Go real SessionHost steering and model-selection failclosed/startup/restart tests pass.
+Shared67, pricing14, image-input50 tests and install-manifest validation pass.
+Full adapter suite reconciliation:3156pass40skip across3196collected after rerunning the
+four affected files(239pass1skip) with inherited SAM auth/mode variables cleared; initial
+full invocation had3052pass104fail40skip. Avoid /tmp's16GB mount for this suite: its real
+CLI fixtures create many large plugin/state trees. Use workspace TMPDIR; clean owned fixtures.
+
+Early runtime security review found and fixed queued URL completion after process crash;
+new crash/live control is proven discriminating. Catalog/pricing constitution and test
+review passed. Code Mode helper signature verifies against exact upstream release identity.

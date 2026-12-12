@@ -12,8 +12,8 @@ notices_hash='3e5f9feeac43307d7cd7a05516fd0824a374d7a6b28dcb9a9e3a0af555c91a3c'
 archive_hash='384d0071527848b68df318c04f2e6e040f2eea67131bbd5b6f66cc58f5bd65bd'
 archive_size=136243963
 catalog_hash='8ad7f5887ea09d76152ee9889b0055ee230b18af30eb070695b7279c550c5d58'
-[[ $(uname -m) == x86_64 && $(node -p 'process.versions.node.split(".")[0]') -ge 22 ]] || {
-  echo 'candidate requires Linux x86_64 and Node 22+' >&2; exit 1;
+[[ $(uname -m) == x86_64 ]] && node -e 'if (+process.versions.node.split(".")[0] < 22 || typeof require("node:zlib").createZstdDecompress !== "function") process.exit(1)' || {
+  echo 'candidate requires Linux x86_64 and Node 22.15+' >&2; exit 1;
 }
 [[ $(uname -s) == Linux && -f "$archive" && ! -L "$root" ]] || exit 1
 # Pin bytes in a private directory before verification or waiting for a lock.
