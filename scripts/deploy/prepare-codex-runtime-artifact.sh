@@ -5,12 +5,12 @@ set -euo pipefail
 [[ $# -eq 1 ]] || { echo "usage: $0 <container-artifact-directory>" >&2; exit 2; }
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
 repo_root=$(cd -- "$script_dir/../.." && pwd -P)
-release='384d0071527848b68df318c04f2e6e040f2eea67131bbd5b6f66cc58f5bd65bd'
-size=136243963
-url='https://github.com/raphaeltm/simple-agent-manager/releases/download/acp-codex-runtime-c2.3-codemode2/codex-runtime-linux-amd64.tar.gz'
+release='be83db2b631211f5838d2cee1a855dca1272d2126a2e5cb7352b5f097a5a852c'
+size=153529257
+url='https://github.com/raphaeltm/simple-agent-manager/releases/download/acp-codex-runtime-c3.1-codemode3/codex-runtime-linux-amd64.tar.gz'
 # The same pinned asset through the REST API, which serves it when the github.com download edge
 # does not (2026-11-08: github.com returned 504 for ~45 minutes while this path stayed healthy).
-api_url='https://api.github.com/repos/raphaeltm/simple-agent-manager/releases/assets/711686074'
+api_url='https://api.github.com/repos/raphaeltm/simple-agent-manager/releases/assets/870005953'
 private=$(mktemp -d)
 trap 'rm -rf -- "$private"' EXIT
 download() {

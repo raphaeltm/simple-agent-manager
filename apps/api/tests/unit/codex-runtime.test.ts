@@ -10,7 +10,12 @@ import {
 const releases = [
   { name: 'current', release: CODEX_RUNTIME_RELEASE, bytes: CODEX_RUNTIME_ARCHIVE_BYTES },
   {
-    name: 'previous (existing VM agents)',
+    name: 'previous C2.3 (existing VM agents)',
+    release: '384d0071527848b68df318c04f2e6e040f2eea67131bbd5b6f66cc58f5bd65bd',
+    bytes: 136243963,
+  },
+  {
+    name: 'historical C2.2 (existing VM agents)',
     release: '1fd3c07846581888284ed9c9d02bc1f51e3673610c3688d8da98db47030bfb95',
     bytes: 136245837,
   },

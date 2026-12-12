@@ -1,13 +1,13 @@
-# Codex C2 runtime distribution preparation
+# Pinned Codex runtime distribution
 
 This change distributes the reviewed Codex CLI/ACP adapter with a checksum-pinned
 publisher, download route, bounded VM bootstrap and baked Instant image. Since
 2026-11-06 every fresh Codex host selects it (`selectSessionCodexRuntime` in
 `packages/vm-agent/internal/acp/codex_staging_candidate.go`), whatever the task mode
-or interaction configuration, because it is the only Codex adapter that can steer. A
+or interaction configuration, to preserve SAM’s explicit MCP and Code Mode contracts. A
 profile env var `SAM_CODEX_C2_CANDIDATE=0` opts that profile's sessions out to the
-stock npm adapter (no steering), for devcontainers C2 cannot run in (not x86_64, or
-Node older than 22). Existing hosts retain their executable.
+stock npm adapter (without SAM’s explicit MCP patches), for devcontainers C2 cannot run in (not x86_64, or
+Node missing the 22.15 zstd API). Existing hosts retain their executable.
 
 ## December 12: GPT-6.3 runtime upgrade candidate
 
@@ -16,8 +16,16 @@ The candidate pairs CLI `0.177.3-sam-c3.1` (upstream `rust-v0.177.3`, commit
 `58a34cdec07973026e933ce8ee6d436df11d22b9`) and adapter `2.14.0-sam-c3.1`
 (upstream `v2.14.0`, commit `4cbb1beb6f8daf675c4b79fb79123994db70b593`).
 The adapter pins its SDK companion CLI to `0.177.3`. No default model/profile changes.
-This section records candidate evidence; the November distribution below remains
-active until the new archive, coordinated pins and release gates are complete.
+This PR pins identity
+`sam-codex-acp-2.14.0-sam-c3.1+cli-0.177.3-sam-c3.1-codemode3`.
+The licensed archive is 153529257 bytes, SHA-256
+`be83db2b631211f5838d2cee1a855dca1272d2126a2e5cb7352b5f097a5a852c`.
+The exact source build passed in [CI run 48971016358](https://github.com/raphaeltm/simple-agent-manager/actions/runs/48971016358)
+on SAM commit `d0cff6e26e204a340ae5699e059829d5362ef2d7` (Rust1.99.1, Ubuntu22.04).
+Production rollout remains gated on final reviews, CI and Raphaël’s staging answer.
+For this candidate, new R2 publication/public Worker download, fresh VM bootstrap and
+the full deployed Instant image remain unverified. Historical live results below do not
+cover this release. Local checks cover the pinned Instant runtime build stage.
 
 Upstream includes the host-owned idle-steering fallback, so that backport is removed.
 SAM still carries explicit negotiated MCP form/URL modes under Never policy, root/turn
@@ -26,16 +34,29 @@ supervisor replaces the old process-generation observer; handlers are disposed
 synchronously on a crash and completion requires a live generation. A queued-completion
 regression fails without those guards, while the live control succeeds.
 
-Local evidence so far:
+Local verification against the CI-built patched binaries:
 
 - Adapter typecheck and 135 focused steering/elicitation/permission/recovery tests pass.
-- Real SessionHost mid-turn steering passes against the rebased adapter and upstream
-  CLI0.177.3. Exact patched version is allowlisted; an unknown patch version is rejected.
-- Real CLI0.177.3 `exec -m gpt-6.3-astra` using workspace ChatGPT sign-in returns
-  `SAM_GPT63_PROVIDER_OK`. ACP `session/set_config_option` selects the exact model and
-  a real prompt completes `end_turn`, with provider usage attributed to `gpt-6.3-astra`.
-  GPT-6.2 Astra/Sol pass the same ACP probe. An unknown model is rejected with
-  `-32602` before any prompt. These probes must be repeated with the patched CI binary.
+- Real SessionHost mid-turn steering passes: the steer reaches model call3 inside
+  one turn, which completes once. Idle fallback does not consume input. Exact patched
+  version is allowlisted; an unknown patch version is rejected.
+- Real Go-to-ACP form and URL probes pass in direct and Code Mode operation, including
+  acceptance, denial, cancellation, completion-before-answer, answer-before-completion
+  and acceptance without completion. These use a local model and MCP service fixture.
+- ChatGPT sign-in, patched CLI `exec -m gpt-6.3-astra`: exact reply
+  `SAM_GPT63_PATCHED_PROVIDER_OK`, followed by `turn.completed`.
+- ACP `session/set_config_option` selects the exact model; a real prompt completes
+  `end_turn`. After an adapter restart, `session/load` and explicit model reapplication,
+  another prompt completes with provider usage naming `gpt-6.3-astra`.
+  GPT-6.2 Astra/Sol pass the patched ACP probe. Unknown model is rejected with
+  `-32602` before a prompt. The previous production CLI0.160.0 returns
+  `model_not_found` / `model_not_in_accessible_catalog` for6.3 with the same ChatGPT auth.
+- Local source/tag/patch/artifact verification and local pinned installation pass.
+  Adapter bundle SHA matches the independently built local tested adapter.
+  Official Code Mode helper signature verifies against the exact upstream release
+  certificate identity and GitHub Actions OIDC issuer.
+- Pinned Instant base image runs Nodev22.23.2 and exposes zstd decompression. Installer
+  and candidate gate probe the actual API; unsupported Node fails before creating a root.
 - Model/pricing tests cover catalog order, proxy registration, Responses tool routing,
   cached rates and the full-request long-context price above 272,000 input tokens.
 - Official model documentation and deprecations were checked on 2026-12-12:
@@ -46,8 +67,8 @@ Local evidence so far:
 
 Upstream issue audit: [ACP#880](https://github.com/agentclientprotocol/codex-acp/issues/880)
 reports cold-resume model/mode reset; SAM reapplies the explicit model after LoadSession,
-but the real resume path still needs checking. [ACP#882](https://github.com/agentclientprotocol/codex-acp/issues/882)
-requires Node22.15+ for startup; coordinate installer/image checks.
+and the real cold-resume provider probe passes. [ACP#882](https://github.com/agentclientprotocol/codex-acp/issues/882)
+requires Node22.15+ for startup; installer/candidate feature guards and the pinned image were verified.
 [ACP#847](https://github.com/agentclientprotocol/codex-acp/issues/847) concerns shutdown,
 [ACP#817](https://github.com/agentclientprotocol/codex-acp/issues/817),
 [ACP#804](https://github.com/agentclientprotocol/codex-acp/issues/804) and
@@ -59,7 +80,7 @@ that is not proof of absence. Staging requires Raphaël's inbox answer before de
 
 ## November 5: live steering (C2.3 adapter)
 
-The current distribution pairs Codex CLI `0.160.0-sam-c2.2` (unchanged, byte-identical) with ACP
+That historical distribution paired Codex CLI `0.160.0-sam-c2.2` (unchanged, byte-identical) with ACP
 adapter `2.1.1-sam-c2.3`, identity
 `sam-codex-acp-2.1.1-sam-c2.3+cli-0.160.0-sam-c2.2-codemode2`. The adapter patch
 [`codex-acp-v2.1.1-sam-c2.3.patch`](patches/codex-acp-v2.1.1-sam-c2.3.patch) backports upstream
