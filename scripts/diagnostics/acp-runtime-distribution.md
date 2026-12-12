@@ -32,7 +32,8 @@ The native Codex canary (task `01M9NJAE4DDJHJ4ZEM4NDS7DNE`, 16:51 UTC) returned
 the release commit; the ACP process used `/opt/sam-codex-c2/current/bin/codex-acp`,
 and node logs confirmed model configuration `gpt-6.3-astra` before the provider response.
 SAM MCP instructions were fetched successfully using production OAuth credentials.
-The temporary profile was deleted. A full deployed Instant session remains unexercised;
+The temporary profile was deleted and the canary workspace completed normal snapshot/sleep
+cleanup at 16:55 UTC. A full deployed Instant session remains unexercised;
 local runtime-stage verification and the real production image build/rollout cover that path
 only to container startup. Public health was not confirmed through Cloudflare protection;
 the authoritative deployed-commit account-API check passed.
