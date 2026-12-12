@@ -14,8 +14,8 @@ read -r _ cli_tag cli_commit cli_patch_hash < "$script_dir/pinned-codex-local.pr
 read -r _ adapter_tag adapter_commit adapter_patch_hash < <(sed -n '2p' "$script_dir/pinned-codex-local.provenance")
 read -r _ archive_file archive_hash host_hash < <(sed -n '4p' "$script_dir/pinned-codex-local.provenance")
 read -r _ signature_file signature_hash _ < <(sed -n '5p' "$script_dir/pinned-codex-local.provenance")
-cli_patch="$script_dir/patches/codex-cli-rust-v0.160.0-explicit-mcp.patch"
-adapter_patch="$script_dir/patches/codex-acp-v2.1.1-sam-c2.3.patch"
+cli_patch="$script_dir/patches/codex-cli-rust-v0.177.3-explicit-mcp.patch"
+adapter_patch="$script_dir/patches/codex-acp-v2.14.0-sam-c3.1.patch"
 printf '%s  %s\n' "$cli_patch_hash" "$cli_patch" "$adapter_patch_hash" "$adapter_patch" | sha256sum --check --status
 
 git clone --depth 1 --branch "$cli_tag" https://github.com/openai/codex.git "$build_dir/cli"
@@ -46,7 +46,7 @@ export CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0
  # Release tags update workspace versions while their lock may retain 0.0.0.
  # Refresh workspace entries, rejecting any external dependency changes.
  cp Cargo.lock "$output_dir/UPSTREAM-CLI-Cargo.lock"
- cargo +1.95.0 update --workspace
+ cargo +1.99.1 update --workspace
  python3 - "$output_dir/UPSTREAM-CLI-Cargo.lock" Cargo.lock <<'LOCKCHECK'
 import sys
 try:
@@ -63,7 +63,7 @@ if external(sys.argv[1]) != external(sys.argv[2]):
     raise SystemExit('External Cargo lock entries changed; review required')
 LOCKCHECK
  # The upstream small development profile strips debug symbols to bound disk.
- cargo +1.95.0 build --locked --profile dev-small -p codex-cli --bin codex
+ cargo +1.99.1 build --locked --profile dev-small -p codex-cli --bin codex
  cp target/dev-small/codex "$output_dir/codex"
  cp Cargo.lock "$output_dir/CLI-Cargo.lock"
 )
@@ -76,15 +76,15 @@ LOCKCHECK
  cp dist/index.js "$output_dir/adapter.js"
  cp package-lock.json "$output_dir/ADAPTER-package-lock.json"
 )
-[[ "$("$output_dir/codex" --version)" == 'codex-cli 0.160.0-sam-c2.2' ]]
-[[ "$(node "$output_dir/adapter.js" --version)" == '@agentclientprotocol/codex-acp 2.1.1-sam-c2.3' ]]
+[[ "$("$output_dir/codex" --version)" == 'codex-cli 0.177.3-sam-c3.1' ]]
+[[ "$(node "$output_dir/adapter.js" --version)" == '@agentclientprotocol/codex-acp 2.14.0-sam-c3.1' ]]
 cp -- "$script_dir/pinned-codex-local.provenance" "$output_dir/SOURCE-PROVENANCE"
 cp -- "$build_dir/cli/LICENSE" "$output_dir/CLI-LICENSE"
 cp -- "$build_dir/adapter/LICENSE" "$output_dir/ADAPTER-LICENSE"
 {
  printf 'sam_commit %s\n' "$(git -C "$script_dir" rev-parse HEAD)"
  printf 'profile dev-small\njobs 2\n'
- rustc +1.95.0 --version
+ rustc +1.99.1 --version
  node --version
  npm --version
  # sed drains the pipe; head can SIGPIPE ldd and fail the build under pipefail.

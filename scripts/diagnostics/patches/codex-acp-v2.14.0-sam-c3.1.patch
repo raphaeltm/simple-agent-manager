@@ -1,0 +1,449 @@
+diff --git a/package-lock.json b/package-lock.json
+index 0442a33..5072868 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -3 +3 @@
+-  "version": "2.14.0",
++  "version": "2.14.0-sam-c3.1",
+@@ -9 +9 @@
+-      "version": "2.14.0",
++      "version": "2.14.0-sam-c3.1",
+@@ -13 +13 @@
+-        "@openai/codex": "^0.176.0",
++        "@openai/codex": "0.177.3",
+@@ -948,3 +948,3 @@
+-      "version": "0.176.0",
+-      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0.tgz",
+-      "integrity": "sha512-au3Lhkcw/fSv4BW2z75K0CdSvBBfgblysNtZzeuLvOag229JPByVSF0NkmknS2UTPzTR2LEN+s5c0Hyn/qKadA==",
++      "version": "0.177.3",
++      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.3.tgz",
++      "integrity": "sha512-BsV11FZ+jcJCSurNPJjNBellFaer9zdc9V4U5JWDnxWuwxIyk7BiC3oVY8GSk4qF0Byewn3qf55TEDUqb98LPw==",
+@@ -959,6 +959,6 @@
+-        "@openai/codex-darwin-arm64": "npm:@openai/codex@0.176.0-darwin-arm64",
+-        "@openai/codex-darwin-x64": "npm:@openai/codex@0.176.0-darwin-x64",
+-        "@openai/codex-linux-arm64": "npm:@openai/codex@0.176.0-linux-arm64",
+-        "@openai/codex-linux-x64": "npm:@openai/codex@0.176.0-linux-x64",
+-        "@openai/codex-win32-arm64": "npm:@openai/codex@0.176.0-win32-arm64",
+-        "@openai/codex-win32-x64": "npm:@openai/codex@0.176.0-win32-x64"
++        "@openai/codex-darwin-arm64": "npm:@openai/codex@0.177.3-darwin-arm64",
++        "@openai/codex-darwin-x64": "npm:@openai/codex@0.177.3-darwin-x64",
++        "@openai/codex-linux-arm64": "npm:@openai/codex@0.177.3-linux-arm64",
++        "@openai/codex-linux-x64": "npm:@openai/codex@0.177.3-linux-x64",
++        "@openai/codex-win32-arm64": "npm:@openai/codex@0.177.3-win32-arm64",
++        "@openai/codex-win32-x64": "npm:@openai/codex@0.177.3-win32-x64"
+@@ -969,3 +969,3 @@
+-      "version": "0.176.0-darwin-arm64",
+-      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-darwin-arm64.tgz",
+-      "integrity": "sha512-hsB3J9PxydAL00XhKUEQAbMbgNPutrz1j3cYD4hYIxE8VUjlDgYGC4Ge8+Het68sgXs46oYbWlqWYrH+/BJ7VQ==",
++      "version": "0.177.3-darwin-arm64",
++      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.3-darwin-arm64.tgz",
++      "integrity": "sha512-/4rFPacshtHKmpRinmg62hWbwsz0B6Wyg9obRGdqMxrRzMMIGIgaqudqZ7mJQY2GbOa7dG251WDX8Lwq1zGEow==",
+@@ -986,3 +986,3 @@
+-      "version": "0.176.0-darwin-x64",
+-      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-darwin-x64.tgz",
+-      "integrity": "sha512-Zk4mMbgKc4FZFxlenKh9F9FhabD1q2hRzfOxISo791JlWSH3284AxfxioxjWJESFhBOYhEIXOPtKhbilz9x3pg==",
++      "version": "0.177.3-darwin-x64",
++      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.3-darwin-x64.tgz",
++      "integrity": "sha512-ofzyeHvPpOqMtcl0W1pz3SqaC4mPsHNUe+w5agMqPE+ru1exL+w3JWpvoyxUCo5X/koE7LwvvWW0zbJPtVSR+A==",
+@@ -1003,3 +1003,3 @@
+-      "version": "0.176.0-linux-arm64",
+-      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-linux-arm64.tgz",
+-      "integrity": "sha512-5SMv66ykQxM97bbap1YDDffQsWLBvKg+URiDDsd9L5JJfgXsI9s0WOG4Zc8kKVf5sH5kJshP7c911gW41GCgPA==",
++      "version": "0.177.3-linux-arm64",
++      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.3-linux-arm64.tgz",
++      "integrity": "sha512-UKpOueFYuSQzb9g004tLHgrGbTTBSQ9NVU5AOLxI+urQkaXayKKrEUj5SJtnmdmm8ADSboSICNIT3EUplwoXPA==",
+@@ -1020,3 +1020,3 @@
+-      "version": "0.176.0-linux-x64",
+-      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-linux-x64.tgz",
+-      "integrity": "sha512-OGnfV6KJFluzGaW6DnTCjjnptChA5xk3FwiOebp0DEiqofDzEyyxsSbSc4FqX2S3RitPkDNVpJb1t/86W3enOA==",
++      "version": "0.177.3-linux-x64",
++      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.3-linux-x64.tgz",
++      "integrity": "sha512-l6avzBA53njl5CfebGNa2PN/sYb7QrNMgb598P9SRgpGmemNGVrt3IeW8Ov4ZCsZdMzkoZvl897mBzR+RjzRmg==",
+@@ -1037,3 +1037,3 @@
+-      "version": "0.176.0-win32-arm64",
+-      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-win32-arm64.tgz",
+-      "integrity": "sha512-fFV0qTnR2fOW81adjaHRlayRV2fKDabboY0JS/dRKLJhcn8Wll+8SWQGXhb7tGwLiW+zM77K97i9Co1Zcb/YXg==",
++      "version": "0.177.3-win32-arm64",
++      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.3-win32-arm64.tgz",
++      "integrity": "sha512-/0eb/Kjv35phOb7KxIETUL2rSA5loqpFgf232ZvYEcsa2z5uhT0A7UiuKmfmJyFrOMDqErzPgBCPT/u8yw4GJw==",
+@@ -1054,3 +1054,3 @@
+-      "version": "0.176.0-win32-x64",
+-      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-win32-x64.tgz",
+-      "integrity": "sha512-6tyTsOvNF4dVw5Ly7vXWy6aOufEGNYpHrXMd170UUK8F/Mh2tbKn5k3ptHKXtiDLs7aVLRwpmsMn6TsRp5C3tg==",
++      "version": "0.177.3-win32-x64",
++      "resolved": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.3-win32-x64.tgz",
++      "integrity": "sha512-g/Z110M+NO7JN0xbQlGmR5WnTWIDSmzReURfSeJ6T7SW96DLQfvYF4GWL8Bh6asHrnAIlUYHugz44W9AFswIfg==",
+diff --git a/package.json b/package.json
+index 7a9a47e..27349e4 100644
+--- a/package.json
++++ b/package.json
+@@ -6 +6 @@
+-  "version": "2.14.0",
++  "version": "2.14.0-sam-c3.1",
+@@ -72 +72 @@
+-    "@openai/codex": "^0.176.0",
++    "@openai/codex": "0.177.3",
+diff --git a/src/CodexAcpClient.ts b/src/CodexAcpClient.ts
+index 13076a8..c585a73 100644
+--- a/src/CodexAcpClient.ts
++++ b/src/CodexAcpClient.ts
+@@ -242 +242 @@ export class CodexAcpClient {
+-    async initialize(request: Pick<acp.InitializeRequest, "clientInfo">): Promise<void> {
++    async initialize(request: Pick<acp.InitializeRequest, "clientInfo" | "clientCapabilities">): Promise<void> {
+@@ -249 +249 @@ export class CodexAcpClient {
+-    private async initializeAppServer(request: Pick<acp.InitializeRequest, "clientInfo">): Promise<void> {
++    private async initializeAppServer(request: Pick<acp.InitializeRequest, "clientInfo" | "clientCapabilities">): Promise<void> {
+@@ -253,0 +254,8 @@ export class CodexAcpClient {
++                ...((request.clientCapabilities?.elicitation?.form || request.clientCapabilities?.elicitation?.url) ? {
++                    extensions: {
++                        "sam/acp-explicit-elicitation": {
++                            form: !!request.clientCapabilities?.elicitation?.form,
++                            url: !!request.clientCapabilities?.elicitation?.url,
++                        },
++                    },
++                } : {}),
+diff --git a/src/CodexAcpServer.ts b/src/CodexAcpServer.ts
+index ec6d2c5..94c7456 100644
+--- a/src/CodexAcpServer.ts
++++ b/src/CodexAcpServer.ts
+@@ -0,0 +1 @@
++import {isRecord} from "./permissions/json";
+@@ -7 +7,0 @@ import {CodexApprovalHandler} from "./permissions/CodexApprovalHandler";
+-import {isRecord} from "./permissions/json";
+@@ -674,0 +675,3 @@ export class CodexAcpServer {
++    private readonly mcpElicitationHandlers = new Map<string, CodexElicitationHandler>();
++    private readonly seenMcpUrlElicitations = new Set<string>();
++    private readonly mcpElicitationOwner = new Map<string, number>();
+@@ -2732,0 +2736,2 @@ export class CodexAcpServer {
++        this.mcpElicitationHandlers.get(params.sessionId)?.dispose();
++        this.mcpElicitationHandlers.delete(params.sessionId);
+@@ -3269,0 +3275,5 @@ export class CodexAcpServer {
++    private clearMcpElicitationHandlers(): void {
++        for (const handler of this.mcpElicitationHandlers.values()) handler.dispose();
++        this.mcpElicitationHandlers.clear();
++    }
++
+@@ -3273,0 +3284,2 @@ export class CodexAcpServer {
++        this.clearMcpElicitationHandlers();
++        this.seenMcpUrlElicitations.clear();
+@@ -6167,0 +6180,5 @@ export class CodexAcpServer {
++            this.mcpElicitationHandlers.get(params.sessionId)?.dispose();
++            const owner = (this.mcpElicitationOwner.get(params.sessionId) ?? 0) + 1;
++            this.mcpElicitationOwner.set(params.sessionId, owner);
++            const processGeneration = (this.recovery?.generation ?? 0);
++            const sessionGeneration = this.getSessionGeneration(params.sessionId);
+@@ -6173,0 +6191,4 @@ export class CodexAcpServer {
++                () => this.mcpElicitationOwner.get(params.sessionId) === owner
++                    && (this.recovery?.generation ?? 0) === processGeneration
++                    && this.getSessionGeneration(params.sessionId) === sessionGeneration,
++                this.seenMcpUrlElicitations,
+@@ -6174,0 +6196 @@ export class CodexAcpServer {
++            this.mcpElicitationHandlers.set(params.sessionId, elicitationHandler);
+@@ -6179,0 +6202 @@ export class CodexAcpServer {
++                await elicitationHandler.handleNotification(event);
+diff --git a/src/CodexElicitationHandler.ts b/src/CodexElicitationHandler.ts
+index 0804b6b..e7894c1 100644
+--- a/src/CodexElicitationHandler.ts
++++ b/src/CodexElicitationHandler.ts
+@@ -0,0 +1 @@
++import type {ServerNotification} from "./app-server/ServerNotification";
+@@ -299,0 +301,9 @@ export class CodexElicitationHandler implements ElicitationHandler {
++    //
++    // Completion notifications carry thread, server, and elicitation IDs. Track
++    // before waiting for the human so service completion can arrive first.
++    private readonly pendingUrlElicitations = new Map<string, Map<string, {expiresAt: number; timer: ReturnType<typeof setTimeout>}>>();
++    private readonly seenUrlElicitations: Set<string>;
++    private readonly isCurrentGeneration: () => boolean;
++    private disposed = false;
++    private static readonly MAX_URL_ELICITATIONS = 256;
++    private static readonly URL_COMPLETION_TTL_MS = 30 * 60 * 1000;
+@@ -306,0 +317,3 @@ export class CodexElicitationHandler implements ElicitationHandler {
++        isCurrentGeneration: () => boolean = () => true,
++        seenUrlElicitations: Set<string> = new Set(),
++        private readonly urlCompletionTtlMs = CodexElicitationHandler.URL_COMPLETION_TTL_MS,
+@@ -312,0 +326,29 @@ export class CodexElicitationHandler implements ElicitationHandler {
++        this.isCurrentGeneration = isCurrentGeneration;
++        this.seenUrlElicitations = seenUrlElicitations;
++        cancellationSignal?.addEventListener("abort", () => this.dispose(), {once: true});
++    }
++
++    dispose(): void {
++        this.disposed = true;
++        for (const pending of this.pendingUrlElicitations.values()) {
++            for (const entry of pending.values()) clearTimeout(entry.timer);
++        }
++        this.pendingUrlElicitations.clear();
++    }
++
++    async handleNotification(notification: ServerNotification | {
++        method: "mcpServer/elicitation/completed";
++        params: {threadId: string; serverName: string; elicitationId: string; originThreadId?: string};
++    }): Promise<void> {
++        switch (notification.method) {
++            case "mcpServer/elicitation/completed":
++                await this.completeUrlElicitation(
++                    notification.params.threadId,
++                    notification.params.serverName,
++                    notification.params.elicitationId,
++                    notification.params.originThreadId,
++                );
++                return;
++            default:
++                return;
++        }
+@@ -321,0 +364,8 @@ export class CodexElicitationHandler implements ElicitationHandler {
++                // Completion is independent of the human's URL answer. The MCP
++                // server may finish while the ACP create request is still open.
++                if (params.mode === "url" && !this.trackUrlElicitation(
++                    params.threadId, params.serverName, params.elicitationId,
++                    (params as McpServerElicitationRequestParams & {originThreadId?: string}).originThreadId,
++                )) {
++                    return {action: "cancel", content: null, _meta: null};
++                }
+@@ -327,0 +378,4 @@ export class CodexElicitationHandler implements ElicitationHandler {
++                if (params.mode === "url" && result.action !== "accept") {
++                    this.forgetUrlElicitation(params.threadId, params.serverName, params.elicitationId,
++                        (params as McpServerElicitationRequestParams & {originThreadId?: string}).originThreadId);
++                }
+@@ -373,0 +428,4 @@ export class CodexElicitationHandler implements ElicitationHandler {
++            if (params.mode === "url") {
++                this.forgetUrlElicitation(params.threadId, params.serverName, params.elicitationId,
++                    (params as McpServerElicitationRequestParams & {originThreadId?: string}).originThreadId);
++            }
+@@ -595,0 +654,44 @@ export class CodexElicitationHandler implements ElicitationHandler {
++    private urlKey(originThreadId: string, serverName: string, elicitationId: string): string {
++        return JSON.stringify([originThreadId, serverName, elicitationId]);
++    }
++
++    private trackUrlElicitation(threadId: string, serverName: string, elicitationId: string, originThreadId = threadId): boolean {
++        if (this.disposed || !this.isCurrentGeneration() || !elicitationId || elicitationId.length > 256) return false;
++        const key = this.urlKey(originThreadId, serverName, elicitationId);
++        if (this.seenUrlElicitations.has(key) || this.seenUrlElicitations.size >= CodexElicitationHandler.MAX_URL_ELICITATIONS) return false;
++        this.seenUrlElicitations.add(key);
++        const timer = setTimeout(() => this.forgetUrlElicitation(threadId, serverName, elicitationId, originThreadId), this.urlCompletionTtlMs);
++        timer.unref?.();
++        const entry = {expiresAt: Date.now() + this.urlCompletionTtlMs, timer};
++        const existing = this.pendingUrlElicitations.get(threadId);
++        if (existing) {
++            existing.set(key, entry);
++            return true;
++        }
++        this.pendingUrlElicitations.set(threadId, new Map([[key, entry]]));
++        return true;
++    }
++
++    private forgetUrlElicitation(threadId: string, serverName: string, elicitationId: string, originThreadId = threadId): boolean {
++        const existing = this.pendingUrlElicitations.get(threadId);
++        const key = this.urlKey(originThreadId, serverName, elicitationId);
++        const entry = existing?.get(key);
++        if (!entry) return false;
++        clearTimeout(entry.timer);
++        existing?.delete(key);
++        if (existing?.size === 0) this.pendingUrlElicitations.delete(threadId);
++        return true;
++    }
++
++    private async completeUrlElicitation(threadId: string, serverName: string, elicitationId: string, originThreadId = threadId): Promise<void> {
++        if (this.disposed || !this.isCurrentGeneration()) return;
++        const entry = this.pendingUrlElicitations.get(threadId)?.get(this.urlKey(originThreadId, serverName, elicitationId));
++        if (!entry) return;
++        if (Date.now() >= entry.expiresAt) {
++            this.forgetUrlElicitation(threadId, serverName, elicitationId, originThreadId);
++            return;
++        }
++        if (!this.forgetUrlElicitation(threadId, serverName, elicitationId, originThreadId)) return;
++        await this.connection.notify(acp.methods.client.elicitation.complete, {elicitationId});
++    }
++
+diff --git a/src/__tests__/CodexACPAgent/CodexAcpClient.test.ts b/src/__tests__/CodexACPAgent/CodexAcpClient.test.ts
+index 7010e69..c338365 100644
+--- a/src/__tests__/CodexACPAgent/CodexAcpClient.test.ts
++++ b/src/__tests__/CodexACPAgent/CodexAcpClient.test.ts
+@@ -29,0 +30,19 @@ describe('ACP server test', { timeout: 40_000 }, () => {
++    it('forwards only negotiated MCP input modes to app-server initialize', async () => {
++        const enabled = createTestFixture();
++        const enabledInitialize = vi.spyOn(enabled.getCodexAcpClient().appServerClient, 'initialize');
++        await enabled.getCodexAcpAgent().initialize({
++            protocolVersion: 1,
++            clientCapabilities: { elicitation: { form: {}, url: {} } },
++        });
++        expect(enabledInitialize).toHaveBeenCalledWith(expect.objectContaining({
++            capabilities: expect.objectContaining({
++                extensions: { 'sam/acp-explicit-elicitation': { form: true, url: true } },
++            }),
++        }));
++
++        const disabled = createTestFixture();
++        const disabledInitialize = vi.spyOn(disabled.getCodexAcpClient().appServerClient, 'initialize');
++        await disabled.getCodexAcpAgent().initialize({ protocolVersion: 1 });
++        expect(disabledInitialize.mock.calls[0]?.[0].capabilities?.extensions).toBeUndefined();
++    });
++
+diff --git a/src/__tests__/CodexACPAgent/collab-agent-events.test.ts b/src/__tests__/CodexACPAgent/collab-agent-events.test.ts
+index 75dfd75..c70e4e5 100644
+--- a/src/__tests__/CodexACPAgent/collab-agent-events.test.ts
++++ b/src/__tests__/CodexACPAgent/collab-agent-events.test.ts
+@@ -203,2 +203,2 @@ describe("CodexEventHandler - collab agent tool call events", () => {
+-            method: "serverRequest/resolved",
+-            params: {threadId: "thread-paris", requestId: 7},
++            method: "mcpServer/elicitation/completed" as ServerNotification["method"],
++            params: {threadId: "thread-paris", serverName: "child-server", elicitationId: "legacy-child-url"},
+diff --git a/src/__tests__/CodexACPAgent/elicitation-events.test.ts b/src/__tests__/CodexACPAgent/elicitation-events.test.ts
+index d06e108..987f2d0 100644
+--- a/src/__tests__/CodexACPAgent/elicitation-events.test.ts
++++ b/src/__tests__/CodexACPAgent/elicitation-events.test.ts
+@@ -791,4 +791 @@ describe('Elicitation Events', () => {
+-                params: {
+-                    threadId: sessionId,
+-                    requestId: 'request-1',
+-                },
++                params: {threadId: sessionId, requestId: 'request-1'},
+@@ -803,0 +801,43 @@ describe('Elicitation Events', () => {
++        it('should forward URL completion before the human answers', async () => {
++            const { promptPromise, completeTurn } = await setupSessionWithPendingPromptAndCapabilities({
++                elicitation: { url: {} },
++            });
++            let answer!: (response: acp.CreateElicitationResponse) => void;
++            fixture.setElicitationResponse(new Promise(resolve => { answer = resolve; }));
++            const params: McpServerElicitationRequestParams = {
++                threadId: sessionId, turnId: 'turn-1', serverName: 'auth-server', environmentId: null,
++                mode: 'url', _meta: null, message: 'Please authorize access',
++                url: 'https://example.com/authorize', elicitationId: 'early-completion',
++            };
++            const pending = fixture.sendServerRequest('mcpServer/elicitation/request', params);
++            await vi.waitFor(() => expect(fixture.getAcpConnectionEvents([])).toContainEqual(
++                expect.objectContaining({method: 'createElicitation'})
++            ));
++            fixture.sendServerNotification({
++                method: 'mcpServer/elicitation/completed',
++                params: {threadId: sessionId, serverName: 'other-server', elicitationId: 'early-completion'},
++            });
++            fixture.sendServerNotification({
++                method: 'mcpServer/elicitation/completed',
++                params: {threadId: sessionId, serverName: 'auth-server', elicitationId: 'wrong-id'},
++            });
++            await fixture.getCodexAcpClient().waitForSessionNotifications(sessionId);
++            expect(fixture.getAcpConnectionEvents([]).filter(event => event.method === 'completeElicitation')).toHaveLength(0);
++            fixture.sendServerNotification({
++                method: 'mcpServer/elicitation/completed',
++                params: {threadId: sessionId, serverName: 'auth-server', elicitationId: 'early-completion'},
++            });
++            fixture.sendServerNotification({
++                method: 'mcpServer/elicitation/completed',
++                params: {threadId: sessionId, serverName: 'auth-server', elicitationId: 'early-completion'},
++            });
++            await fixture.getCodexAcpClient().waitForSessionNotifications(sessionId);
++            expect(fixture.getAcpConnectionEvents([]).filter(event => event.method === 'completeElicitation')).toEqual([{
++                method: 'completeElicitation', args: [{elicitationId: 'early-completion'}],
++            }]);
++            answer({action: 'accept'});
++            await expect(pending).resolves.toMatchObject({action: 'accept'});
++            completeTurn();
++            await promptPromise;
++        });
++
+diff --git a/src/__tests__/CodexACPAgent/initialize.test.ts b/src/__tests__/CodexACPAgent/initialize.test.ts
+index 121eb64..1c0a50c 100644
+--- a/src/__tests__/CodexACPAgent/initialize.test.ts
++++ b/src/__tests__/CodexACPAgent/initialize.test.ts
+@@ -171,0 +172,3 @@ describe('CodexACPAgent - initialize', () => {
++                extensions: {
++                    'sam/acp-explicit-elicitation': { form: true, url: true },
++                },
+diff --git a/src/__tests__/PermissionLifecycleContext.test.ts b/src/__tests__/PermissionLifecycleContext.test.ts
+index a9ad64c..62874a0 100644
+--- a/src/__tests__/PermissionLifecycleContext.test.ts
++++ b/src/__tests__/PermissionLifecycleContext.test.ts
+@@ -221,0 +222,80 @@ describe("PermissionLifecycleContext", () => {
++    it("requires matching live URL ownership and never infers completion from request resolution", async () => {
++        const prompt = new PermissionLifecycleContext(sessionState()).beginPrompt();
++        const connection = {
++            request: vi.fn().mockResolvedValue({action: "accept"}),
++            notify: vi.fn().mockResolvedValue(undefined),
++        } as unknown as AcpClientConnection;
++        const abort = new AbortController();
++        const seen = new Set<string>();
++        let current = true;
++        const handler = new CodexElicitationHandler(connection, prompt,
++            {elicitation: {url: {}}}, abort.signal, new AcpToolCallRenderer(ClientCapabilities.DEFAULT), () => current, seen);
++        const request = {
++            threadId: "session", originThreadId: "child-a", turnId: "turn-a",
++            serverName: "server-a", environmentId: null, mode: "url" as const, _meta: null,
++            message: "Authorize", url: "https://example.test/authorize", elicitationId: "id-a",
++        };
++        expect(await handler.handleElicitation(request)).toMatchObject({action: "accept"});
++        await handler.handleNotification({method: "serverRequest/resolved", params: {threadId: "session", requestId: 1}} as never);
++        for (const [originThreadId, serverName, elicitationId] of [
++            ["child-b", "server-a", "id-a"], ["child-a", "server-b", "id-a"],
++            ["child-a", "server-a", "unknown"],
++        ] as Array<[string, string, string]>) {
++            await handler.handleNotification({method: "mcpServer/elicitation/completed",
++                params: {threadId: "session", originThreadId, serverName, elicitationId}});
++        }
++        expect(connection.notify).not.toHaveBeenCalled();
++        await handler.handleNotification({method: "mcpServer/elicitation/completed",
++            params: {threadId: "session", originThreadId: "child-a", serverName: "server-a", elicitationId: "id-a"}});
++        await handler.handleNotification({method: "mcpServer/elicitation/completed",
++            params: {threadId: "session", originThreadId: "child-a", serverName: "server-a", elicitationId: "id-a"}});
++        expect(connection.notify).toHaveBeenCalledTimes(1);
++        current = false;
++        expect(await handler.handleElicitation({...request, elicitationId: "id-b"})).toMatchObject({action: "cancel"});
++        const next = new CodexElicitationHandler(connection, prompt,
++            {elicitation: {url: {}}}, undefined, new AcpToolCallRenderer(ClientCapabilities.DEFAULT), () => true, seen);
++        expect(await next.handleElicitation(request)).toMatchObject({action: "cancel"});
++        expect(connection.request).toHaveBeenCalledTimes(1);
++        abort.abort();
++        next.dispose();
++    });
++
++    it("expires accepted URL completion state and rejects same-ID reuse", async () => {
++        const prompt = new PermissionLifecycleContext(sessionState()).beginPrompt();
++        const connection = {
++            request: vi.fn().mockResolvedValue({action: "accept"}),
++            notify: vi.fn().mockResolvedValue(undefined),
++        } as unknown as AcpClientConnection;
++        const seen = new Set<string>();
++        const handler = new CodexElicitationHandler(connection, prompt,
++            {elicitation: {url: {}}}, undefined, new AcpToolCallRenderer(ClientCapabilities.DEFAULT), () => true, seen, 15);
++        const request = {threadId: "session", turnId: "turn-a", serverName: "server-a",
++            environmentId: null, mode: "url" as const, _meta: null, message: "Authorize",
++            url: "https://example.test/authorize", elicitationId: "expiring-id"};
++        expect(await handler.handleElicitation(request)).toMatchObject({action: "accept"});
++        await new Promise(resolve => setTimeout(resolve, 30));
++        await handler.handleNotification({method: "mcpServer/elicitation/completed",
++            params: {threadId: "session", serverName: "server-a", elicitationId: "expiring-id"}});
++        expect(connection.notify).not.toHaveBeenCalled();
++        expect(await handler.handleElicitation(request)).toMatchObject({action: "cancel"});
++        expect(connection.request).toHaveBeenCalledTimes(1);
++        handler.dispose();
++
++        const abort = new AbortController();
++        const cancelled = new CodexElicitationHandler(connection, prompt,
++            {elicitation: {url: {}}}, abort.signal, new AcpToolCallRenderer(ClientCapabilities.DEFAULT), () => true, seen);
++        expect(await cancelled.handleElicitation({...request, elicitationId: "cancelled-id"})).toMatchObject({action: "accept"});
++        abort.abort();
++        await cancelled.handleNotification({method: "mcpServer/elicitation/completed",
++            params: {threadId: "session", serverName: "server-a", elicitationId: "cancelled-id"}});
++        expect(connection.notify).not.toHaveBeenCalled();
++
++        const full = new Set(Array.from({length: 255}, (_, index) => `seen-${index}`));
++        const capped = new CodexElicitationHandler(connection, prompt,
++            {elicitation: {url: {}}}, undefined, new AcpToolCallRenderer(ClientCapabilities.DEFAULT), () => true, full);
++        expect(await capped.handleElicitation({...request, elicitationId: "last-allowed-id"})).toMatchObject({action: "accept"});
++        expect(full.size).toBe(256);
++        expect(await capped.handleElicitation({...request, elicitationId: "over-cap-id"})).toMatchObject({action: "cancel"});
++        capped.dispose();
++    });
++
+diff --git a/src/subagents/CodexSubagentSubscriptions.ts b/src/subagents/CodexSubagentSubscriptions.ts
+index 2dd9698..3c8c3f5 100644
+--- a/src/subagents/CodexSubagentSubscriptions.ts
++++ b/src/subagents/CodexSubagentSubscriptions.ts
+@@ -222 +222 @@ export class CodexSubagentSubscriptions {
+-                const request = () => current.elicitationHandler.handleElicitation({...params, threadId: sessionId});
++                const request = () => current.elicitationHandler.handleElicitation({...params, threadId: sessionId, originThreadId: targetSessionId} as unknown as typeof params);
+@@ -249,2 +249,2 @@ export class CodexSubagentSubscriptions {
+-            params: {...event.params, threadId: rootSessionId},
+-        } as ServerNotification;
++            params: {...event.params, threadId: rootSessionId, originThreadId: (event.params as {threadId: string}).threadId},
++        } as unknown as ServerNotification;

@@ -1,4 +1,4 @@
-# Upgrade the patched Codex runtime for GPT-6.2 compatibility
+# Upgrade the patched Codex runtime for GPT-6.3 Astra compatibility
 
 ## Evidence
 Weekly model-catalog audit (PR #2986) on 2026-11-23 found GPT-6.2 Sol works with CLI 0.171.0 but fails with stock CLI 0.160.0 using the same ChatGPT account: `model_not_found`, model not supported with ChatGPT account. The older CLI also warns that model metadata is missing. SAM's pinned runtime is based on CLI0.160.0 plus ACP2.1.1 with SAM-specific steering and code-mode patches. Adapter2.1.1 resolves `@openai/codex` ^0.159.1 internally unless explicitly overridden. Current upstream ACP2.9.0 depends on ^0.171.0.
@@ -11,3 +11,30 @@ Weekly model-catalog audit (PR #2986) on 2026-11-23 found GPT-6.2 Sol works with
 - [ ] Run /do review, staging and production release gates.
 
 Sources: https://learn.chatgpt.com/docs/changelog , https://learn.chatgpt.com/docs/models , https://developers.openai.com/api/docs/models/gpt-6.2-astra , https://developers.openai.com/api/docs/models/gpt-6.2-sol , https://developers.openai.com/api/docs/guides/latest-model . OpenCode's own verified model IDs may be available independently of SAM's native Codex runtime.
+
+## 2026-12-12 takeover
+
+Superseded by GPT-6.3 Astra upgrade on `sam/codex-gpt63-astra-runtime`.
+Preferred pair: CLI0.177.3 + ACP2.14.0. Preserve explicit negotiated MCP modes,
+Never-policy human input, per-service URL completion and cancellation ownership.
+Upstream steering fallback is already present; remove that backport.
+Review build uses Rust1.99.1 (upstream toolchain), CI only.
+
+Official model docs and December11 CLI changelog verify `gpt-6.3-astra`.
+Pricing: $8/$40 input/output per million; >272K input $16/$60.
+No default changes. Production archive/pins remain unchanged until verified.
+
+Upstream issue audit: ACP#880 cold resume resets model/effort/mode;
+#882/#883 Node<22.15 startup failure; #847 child process shutdown;
+#817 MCP per-tool config loss; #804 resume ignores MCP config; #761 child MCP.
+CLI#67421 Windows Code Mode polling report (SAM target is Linux).
+Investigate relevant regressions with local real-process tests before release.
+
+### Additional acceptance criteria
+- [ ] Real GPT-6.3 Astra prompt with ChatGPT auth and ACP model selection.
+- [ ] Local real-process steering/form/URL/cancellation/MCP tests pass.
+- [ ] Review new upstream regressions; preserve model selection fail-closed.
+- [ ] Ask Raphaël via inbox about uncovered staging gaps and await answer before staging/merge.
+- [ ] Record immutable archive hash, licenses, provenance, image/installer verification.
+- [ ] Native and proxy catalogs contain verified models and published pricing, no default changes.
+- [ ] Specialist reviews, ready CI, CodeRabbit wait, merge and production smoke.
