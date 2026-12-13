@@ -49,6 +49,7 @@ describe('owned agent-session lookup', () => {
   });
 
   it.each([
+    ['missing workspace', 'ws-missing', 'agent-a', 'Workspace not found'],
     ["another user's workspace", 'ws-b', 'agent-b', 'Workspace not found'],
     [
       "the caller's session from their other workspace",

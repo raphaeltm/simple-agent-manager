@@ -8,7 +8,6 @@
  */
 import { DEPLOYMENT_STOP_ERROR_PREFIX } from '@simple-agent-manager/shared';
 import { and, eq, isNull, or } from 'drizzle-orm';
-import type { drizzle } from 'drizzle-orm/d1';
 
 import { createDeploymentProviderPort } from '../app-deployment-ports/providers';
 import * as schema from '../db/schema';
@@ -17,13 +16,15 @@ import { log } from '../lib/logger';
 import { errors } from '../middleware/error';
 import { resolveCleanupConfig } from '../scheduled/node-cleanup/config';
 import { resolveAdminSetting } from '../services/admin-settings';
+import {
+  type DeploymentDb,
+  requireDeploymentEnvironment,
+} from '../services/deployment-environment';
 import { buildDeploymentEnvironmentResponse } from '../services/deployment-environment-summary';
 import { cleanupDeploymentNode } from '../services/deployment-node-cleanup';
 import { detachEnvironmentVolumes, listEnvironmentVolumes } from '../services/deployment-volumes';
 import { teardownDeploymentEnvironmentOnNode } from '../services/node-agent';
 import { recordDeploymentEnvironmentLifecycleEventBestEffort } from '../services/project-lifecycle-events';
-
-export type DeploymentDb = ReturnType<typeof drizzle<typeof schema>>;
 
 export function lifecycleErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -220,29 +221,6 @@ export async function markEnvironmentStopped(
         )
       )
     );
-}
-
-export async function requireDeploymentEnvironment(
-  db: DeploymentDb,
-  projectId: string,
-  envId: string
-): Promise<schema.DeploymentEnvironmentRow> {
-  const rows = await db
-    .select()
-    .from(schema.deploymentEnvironments)
-    .where(
-      and(
-        eq(schema.deploymentEnvironments.id, envId),
-        eq(schema.deploymentEnvironments.projectId, projectId)
-      )
-    )
-    .limit(1);
-
-  const environment = rows[0];
-  if (!environment) {
-    throw errors.notFound('Deployment environment');
-  }
-  return environment;
 }
 
 export async function cleanupDeploymentNodeIfUnassigned(

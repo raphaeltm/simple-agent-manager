@@ -16,18 +16,12 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
+  jsonTextResult,
   type McpTokenData,
 } from './_helpers';
 
-function textResult(requestId: string | number | null, payload: unknown): JsonRpcResponse {
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(payload) }],
-  });
-}
-
 function errorResult(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   error: unknown,
   event: string,
   tokenData: McpTokenData
@@ -45,7 +39,7 @@ function errorResult(
 }
 
 export async function handleRequestSecret(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   params: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -71,7 +65,7 @@ export async function handleRequestSecret(
     const { request } = created;
     // JSON so the chat can render this call as the input card: the card reads everything from
     // the server record by ID (SecretRequestCard in apps/web), never from chat text.
-    return textResult(requestId, {
+    return jsonTextResult(requestId, {
       message: created.deduplicated
         ? `An open request for ${request.envKey} already exists in this chat; the person can answer it on the existing card.`
         : `Secret request recorded. A project owner or admin can supply ${request.envKey} on the card in this chat. End your turn or keep working; you will get a notice when it is supplied, declined or expires (${request.expiresAt}). If the person archives it from their inbox instead, no notice comes. Then use exec_with_secrets with secretNames ["${request.envKey}"].`,
@@ -93,7 +87,7 @@ export async function handleRequestSecret(
 }
 
 export async function handleListRuntimeEnv(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   _params: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -113,7 +107,7 @@ export async function handleListRuntimeEnv(
       { workspaceId: tokenData.workspaceId, agentSessionId: tokenData.agentSessionId },
       { userId: tokenData.userId, projectId: tokenData.projectId }
     );
-    return textResult(requestId, {
+    return jsonTextResult(requestId, {
       entries: listing.entries,
       profileId: listing.profileId,
       skillId: listing.skillId,

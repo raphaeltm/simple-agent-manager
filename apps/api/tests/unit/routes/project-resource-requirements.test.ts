@@ -186,6 +186,33 @@ describe('project resource requirements routes', () => {
     expect(storedResourceRequirementsJson()).toBeNull();
   });
 
+  it('distinguishes omitted settings, explicit clears and out-of-range zero on PATCH', async () => {
+    addProject();
+    const patch = (body: object) =>
+      app.request(
+        `/api/projects/${PROJECT}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        env
+      );
+    expect((await patch({ unknownSetting: 1 })).status).toBe(400);
+    expect(
+      (await patch({ maxTriggers: 4, defaultVmSize: 'small', nodeIdleTimeoutMs: 600000 })).status
+    ).toBe(200);
+    expect((await patch({ maxTriggers: 0, defaultVmSize: 'large' })).status).toBe(400);
+    expect((await patch({ nodeIdleTimeoutMs: null })).status).toBe(200);
+    expect(
+      sqlite
+        .prepare(
+          'SELECT max_triggers, default_vm_size, node_idle_timeout_ms FROM projects WHERE id = ?'
+        )
+        .get(PROJECT)
+    ).toEqual({ max_triggers: 4, default_vm_size: 'small', node_idle_timeout_ms: null });
+  });
+
   it('rejects malformed JSON strings and invalid bounds without changing storage', async () => {
     addProject(JSON.stringify({ minVcpu: 2 }));
 

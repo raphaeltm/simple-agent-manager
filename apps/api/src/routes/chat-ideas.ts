@@ -3,7 +3,7 @@
  *
  * Mounted by `routes/chat.ts` under `/api/projects/:projectId/sessions`, after its auth middleware.
  */
-import { listLinks, recordLink, removeLink } from '@simple-agent-manager/operations';
+import { recordLink, removeLink } from '@simple-agent-manager/operations';
 import { and, eq, inArray } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
@@ -16,6 +16,7 @@ import { errors } from '../middleware/error';
 import { requireProjectAccess, requireProjectCapability } from '../middleware/project-auth';
 import { operationDeps } from '../operation-ports';
 import { LinkTaskToChatSchema, parseOptionalBody } from '../schemas';
+import { listSessionIdeas } from '../services/session-ideas';
 
 const chatIdeaRoutes = new Hono<{ Bindings: Env }>();
 
@@ -31,49 +32,11 @@ chatIdeaRoutes.get('/:sessionId/ideas', async (c) => {
 
   await requireProjectAccess(db, projectId, userId);
 
-  const links = (await listLinks(operationDeps(c.env), projectId, 'session', sessionId))
-    .filter((link) => link.sourceKind === 'session' && link.targetKind === 'idea')
-    .filter(
-      (link, index, all) =>
-        all.findIndex((candidate) => candidate.targetId === link.targetId) === index
-    );
-
-  // Enrich with task details from D1 in a single query
-  let ideas: Array<{
-    taskId: string;
-    title: string | null;
-    status: string | null;
-    context: string | null;
-    linkedAt: number;
-  }> = [];
-  if (links.length > 0) {
-    const taskRows = await db
-      .select({ id: schema.tasks.id, title: schema.tasks.title, status: schema.tasks.status })
+  const ideas = await listSessionIdeas(c.env, projectId, sessionId, (ids) =>
+    db.select({ id: schema.tasks.id, title: schema.tasks.title, status: schema.tasks.status })
       .from(schema.tasks)
-      .where(
-        and(
-          eq(schema.tasks.projectId, projectId),
-          inArray(
-            schema.tasks.id,
-            links.map((l) => l.targetId)
-          )
-        )
-      );
-
-    const taskMap = new Map(taskRows.map((t) => [t.id, t]));
-
-    ideas = links.map((link) => {
-      const task = taskMap.get(link.targetId);
-      return {
-        taskId: link.targetId,
-        title: task?.title ?? null,
-        status: task?.status ?? null,
-        context: link.context,
-        linkedAt: link.firstAt,
-        relation: link.relation,
-      };
-    });
-  }
+      .where(and(eq(schema.tasks.projectId, projectId), inArray(schema.tasks.id, ids)))
+  );
 
   return c.json({ ideas, count: ideas.length });
 });

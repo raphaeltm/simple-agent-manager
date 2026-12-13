@@ -29,42 +29,15 @@ import {
 } from './_helpers';
 import { isAutoLinkTool, scheduleToolAutoLink } from './auto-link-tools';
 import { handleCheckDnsStatus } from './check-dns-status';
-import {
-  handleCreateMessageCommentThread,
-  handleGetMessageCommentThread,
-  handleListMessageCommentThreads,
-  handleReopenMessageCommentThread,
-  handleReplyToMessageCommentThread,
-  handleResolveMessageCommentThread,
-} from './comment-tools';
 import { handleBuildAndPublish } from './compose-publish-tools';
 import { handleGetDeploymentGuide } from './deployment-guide-tools';
-import {
-  handleCreateDeploymentEnvironment,
-  handleListDeploymentEnvironmentConfig,
-  handleListDeploymentEnvironments,
-  handlePreviewDeploymentRoutes,
-  handleSetDeploymentEnvironmentConfig,
-} from './deployment-tools';
 import { handleDispatchTask } from './dispatch-tool';
-import {
-  handleCancelProjectEventSubscription,
-  handleCreateProjectEventSubscription,
-  handleGetProjectEventSubscription,
-  handleListProjectEventSubscriptions,
-} from './event-subscription-tools';
 import { handleGetInstructions } from './instruction-tools';
-import {
-  handleCreateLibraryFileCommentThread,
-  handleListLibraryFileCommentThreads,
-} from './library-file-comment-tools';
 import { handleGetRepoSetupGuide } from './onboarding-tools';
 import { handleChannelTool } from './project-event-channel-tools';
-import { handleListSubscriptionEvents } from './project-event-tools';
 import { handleScheduleTool } from './project-schedule-tools';
 import { handleSecretExec } from './secret-exec-tools';
 import { MCP_SERVER_INSTRUCTIONS } from './server-instructions';
-import { handleGetArchivedToolPayloads } from './session-tools';
 import { handleTaskPullRequestAssociation } from './task-pr-association-tools';
 import { handleCompleteTask } from './task-tools';
 import { isResolvedToolCall, resolveGroupedToolCall } from './tool-group-dispatch';
@@ -77,7 +50,7 @@ import {
   handleGetWorkspaceDiffSummary,
   handleGetWorkspaceInfo,
 } from './workspace-tools';
-import { handleGetTaskDependencies, handleReportEnvironmentIssue } from './workspace-tools-direct';
+import { handleGetTaskDependencies } from './workspace-tools-direct';
 
 // Re-export public API for backward compatibility
 export type { TokenRow } from './session-tools';
@@ -241,83 +214,6 @@ mcpRoutes.post('/', async (c) => {
           case 'follow_event_channel':
           case 'catch_up_event_channel':
             return c.json(await handleChannelTool(toolName, requestId, toolArgs, tokenData, c.env));
-          case 'create_project_event_subscription':
-            return c.json(
-              await handleCreateProjectEventSubscription(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'list_project_event_subscriptions':
-            return c.json(
-              await handleListProjectEventSubscriptions(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'get_project_event_subscription':
-            return c.json(
-              await handleGetProjectEventSubscription(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'cancel_project_event_subscription':
-            return c.json(
-              await handleCancelProjectEventSubscription(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'list_subscription_events':
-            return c.json(
-              await handleListSubscriptionEvents(requestId, toolArgs, tokenData, c.env)
-            );
-          // ─── Durable messaging tools ──────────────────────────────────
-          case 'list_message_comment_threads':
-            return c.json(
-              await handleListMessageCommentThreads(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'get_message_comment_thread':
-            return c.json(
-              await handleGetMessageCommentThread(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'create_message_comment_thread':
-            return c.json(
-              await handleCreateMessageCommentThread(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'reply_to_message_comment_thread':
-            return c.json(
-              await handleReplyToMessageCommentThread(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'resolve_message_comment_thread':
-            return c.json(
-              await handleResolveMessageCommentThread(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'reopen_message_comment_thread':
-            return c.json(
-              await handleReopenMessageCommentThread(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'list_library_file_comment_threads':
-            return c.json(
-              await handleListLibraryFileCommentThreads(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'create_library_file_comment_thread':
-            return c.json(
-              await handleCreateLibraryFileCommentThread(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'get_archived_tool_payloads':
-            return c.json(
-              await handleGetArchivedToolPayloads(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'create_deployment_environment':
-            return c.json(
-              await handleCreateDeploymentEnvironment(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'list_deployment_environments':
-            return c.json(
-              await handleListDeploymentEnvironments(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'preview_deployment_routes':
-            return c.json(
-              await handlePreviewDeploymentRoutes(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'list_deployment_environment_config':
-            return c.json(
-              await handleListDeploymentEnvironmentConfig(requestId, toolArgs, tokenData, c.env)
-            );
-          case 'set_deployment_environment_config':
-            return c.json(
-              await handleSetDeploymentEnvironmentConfig(requestId, toolArgs, tokenData, c.env)
-            );
           case 'build_and_publish': {
             let execCtx: { waitUntil(promise: Promise<unknown>): void } | undefined;
             try {
@@ -332,7 +228,6 @@ mcpRoutes.post('/', async (c) => {
           case 'get_deployment_guide':
             // Synchronous — no async I/O needed for static content
             return c.json(handleGetDeploymentGuide(requestId));
-          // ─── Workspace tools (unified from workspace-mcp) ──────────────
           case 'exec_with_secrets':
             return c.json(await handleSecretExec(requestId, toolArgs, tokenData, c.env, 'start'));
           case 'exec_with_secrets_status':
@@ -362,23 +257,9 @@ mcpRoutes.post('/', async (c) => {
             return c.json(await handleGetTaskDependencies(requestId, tokenData, c.env));
           case 'get_workspace_diff_summary':
             return c.json(await handleGetWorkspaceDiffSummary(requestId, tokenData, c.env));
-          case 'report_environment_issue':
-            return c.json(
-              await handleReportEnvironmentIssue(requestId, toolArgs, tokenData, c.env)
-            );
-          // ─── Project file library tools ─────────────────────────────────
-          // ─── Trigger management tools ────────────────────────────────
-          // ─── Private incident backlog tools ───────────────────────────
-          // ─── Agent profile tools ──────────────────────────────────────
-          // ─── Skill tools ──────────────────────────────────────────────
-          // ─── Onboarding tools ─────────────────────────────────────────
           case 'get_repo_setup_guide':
             // Synchronous — no async I/O needed for static content
             return c.json(handleGetRepoSetupGuide(requestId));
-          // ─── Knowledge graph tools ───────────────────────────────────────
-          // ─── Mission orchestration tools ───────────────────────────────
-          // ─── Orchestrator lifecycle tools ──────────────────────────────
-          // ─── Project policy tools (Phase 4) ──────────────────────────────
           default: {
             // One-line tools are dispatched from the shared handler table.
             const handler = toolName ? MCP_TOOL_HANDLERS.get(toolName) : undefined;

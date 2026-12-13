@@ -24,7 +24,7 @@ import {
 import type { Env } from '../../env';
 import { parsePositiveInt } from '../../lib/route-helpers';
 import { resolveOutboundMaxRedirects } from '../../services/outbound-fetch-settings';
-import { type JsonRpcResponse, jsonRpcSuccess, type McpTokenData } from './_helpers';
+import { type JsonRpcResponse, type McpTokenData, prettyJsonTextResult } from './_helpers';
 import { requireWorkspace } from './workspace-tools';
 
 /** Timeout for DNS check calls. Override via WORKSPACE_TOOL_DNS_TIMEOUT_MS. */
@@ -54,12 +54,6 @@ function errorCategory(error: unknown): DnsErrorCategory {
   return /SSL|TLS|certificate|CERT_/i.test(text) ? 'tls' : 'network';
 }
 
-function textResult(requestId: string | number | null, body: Record<string, unknown>) {
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(body, null, 2) }],
-  });
-}
-
 function failureResult(
   requestId: string | number | null,
   base: { hostname: string; workspaceUrl: string },
@@ -67,7 +61,7 @@ function failureResult(
   redirectStatus: number | null
 ): JsonRpcResponse {
   if (error instanceof CrossOriginRedirectError) {
-    return textResult(requestId, {
+    return prettyJsonTextResult(requestId, {
       ...base,
       dnsResolved: true,
       tlsValid: true,
@@ -77,7 +71,7 @@ function failureResult(
     });
   }
   if (error instanceof OutboundRequestRefusedError) {
-    return textResult(requestId, {
+    return prettyJsonTextResult(requestId, {
       ...base,
       dnsResolved: true,
       tlsValid: true,
@@ -88,7 +82,7 @@ function failureResult(
     });
   }
   const category = errorCategory(error);
-  return textResult(requestId, {
+  return prettyJsonTextResult(requestId, {
     ...base,
     dnsResolved: category === 'tls', // a TLS error means DNS resolved but the cert failed
     tlsValid: false,
@@ -133,7 +127,7 @@ export async function handleCheckDnsStatus(
         },
       }
     );
-    return textResult(requestId, {
+    return prettyJsonTextResult(requestId, {
       ...base,
       dnsResolved: true,
       tlsValid: true,

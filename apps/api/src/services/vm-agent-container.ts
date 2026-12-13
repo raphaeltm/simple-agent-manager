@@ -3,7 +3,6 @@ import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import {
-  DEFAULT_CF_CONTAINER_SLEEP_AFTER,
   type VmAgentContainer,
   type VmAgentContainerLaunchConfig,
   type VmAgentContainerLaunchSecrets,
@@ -15,6 +14,7 @@ import type { VmAgentContainerStartupSleepScope } from '../durable-objects/vm-ag
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { errors } from '../middleware/error';
+import { DEFAULT_CF_CONTAINER_SLEEP_AFTER } from './cf-container-timeouts';
 import { runCloudflareRuntimePhase } from './cloudflare-runtime-phase';
 import { getNodeAgentBackgroundRequestTimeoutMs } from './node-agent';
 import { withTimeout } from './sandbox';

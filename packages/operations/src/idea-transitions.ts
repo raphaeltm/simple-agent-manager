@@ -21,7 +21,7 @@
 import { ulid } from '@simple-agent-manager/worker-core';
 
 import { OperationError } from './errors';
-import { ideaTaskPredicateSql, isIdeaRow } from './idea-core';
+import { ideaTaskPredicateSql, isIdeaRow } from './idea-identity';
 import type { OperationContext } from './types';
 
 /** Statuses an idea row can hold, and where each can go. */

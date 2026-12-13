@@ -21,8 +21,8 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
   type McpTokenData,
+  prettyJsonTextResult,
 } from './_helpers';
 
 const NOT_FOUND = 'Trigger not found in this project';
@@ -104,7 +104,5 @@ export async function handleGetTrigger(
       }));
     }
   }
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-  });
+  return prettyJsonTextResult(requestId, result);
 }
