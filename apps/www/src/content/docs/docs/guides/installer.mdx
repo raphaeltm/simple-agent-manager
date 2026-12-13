@@ -151,22 +151,30 @@ Where your Cloudflare account has [Cloudflare Artifacts](https://developers.clou
 and the service's token was granted it, the installation service keeps its own copy of SAM's code
 in your account: an Artifacts repo named `<service name>-source` (`apps/installer/src/service/internal-repo.ts`).
 
-- **Created once.** The service imports SAM's `main` branch from GitHub, with its full history:
-  builds need the history, and it fits Artifacts' 1 GB repo limit. The import runs in the
-  background; the service page says when it is still importing.
+- **Created once, then filled.** The service creates the repo empty and a short job in your
+  account fills it with SAM's `main` branch from GitHub, with its full history (builds need it),
+  in pushes small enough for Artifacts' per-push limits (`apps/installer/src/service/sync-supervisor.ts`).
+  Cloudflare's own import is not used: it refuses repositories over 40 MB. The service page shows
+  **Filling internal repo: N of M commits**; a fill that stops (a time limit, a deployment, a
+  refused push) continues from where it stopped about ten minutes later, or at once with
+  **Check again**. Builds use GitHub until the fill finishes.
 - **Kept current.** Once a day, and whenever you select **Sync now** on the service page, a short
   job in your account fast-forwards the copy to GitHub's `main` (`apps/installer/src/service/sync-supervisor.ts`).
   If the copy's `main` was rewritten (it is not an earlier point of GitHub's, for example because
-  an agent pushed to it), the sync moves it back onto GitHub's `main`; a copy that shares no history
-  with GitHub's is left alone and the page says so. A gap too large for one push is sent as several smaller pushes. The page shows the last
+  an agent pushed to it), the sync moves it back onto GitHub's `main`. If GitHub's history itself was
+  rewritten, so the copy shares no history with it, the copy is refilled from scratch, in pushes,
+  and the page says **GitHub main's history was rewritten; refilling** with its progress. A gap too
+  large for one push is sent as several smaller pushes. The page shows the last
   sync time, the commit and any error. A sync never runs while SAM is being deployed.
 - **Builds use it.** Installs and updates clone the approved commit from this copy with a
   short-lived, read-only token, revoked once the source is ready. A commit the copy does not hold
   yet, such as a release newer than the last sync, is built from GitHub as before, and the
   service starts a sync. The page's installation details say where the last build came from.
 
-Without Artifacts, or if the service's token lacks the Artifacts permission, the page shows
-**Internal repo unavailable** with the reason, and builds take SAM's code from GitHub as before.
+Without Artifacts, if the service's token lacks the Artifacts permission, or if Cloudflare refuses
+to create the repo, the page shows **Internal repo unavailable** with the reason, and builds take
+SAM's code from GitHub meanwhile. The service checks again every six hours, or at once with
+**Check again**.
 Nothing fails because Artifacts is missing. Updates still move forward only, to the latest
 release.
 
