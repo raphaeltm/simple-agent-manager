@@ -48,3 +48,14 @@ Image builds reproducibly with exact reviewed OS/package pins; helper-image inva
 - Prior exact65ec4c staging48846840088/browser/noise and strict failed-node cleanup passed, normallease release48852968088 passed. They remain historical evidence, not clearance for the Dec13 candidate.
 
 - Fresh composition check after the main merge: four selfhost files passed,156 tests passed and three skipped (159 collected). Format and diff checks passed.
+
+## Adjacent Caddy live-fixture repair
+
+- [x] Inspect failed CI49045214997/job150860937007 rather than blindly retrying:18/19 Docker files passed,107 tests passed and182 Caddy tests skipped after setup failed. Caddy could not bind43765, already used by the celld stub.
+- [x] Trace the existing allocation path: five sequential freePort calls release their reservations individually, allowing immediate kernel reuse. Reuse existing private batch allocation through one named caddyRoutePorts helper called by the real beforeAll. No timeout or product change.
+- [x] Deterministic existing kernel model reproduces the original strategy: one distinct port where five are required (one failed/three passed); batch strategy passes and releases all five reservations.
+- [x] Focused composition tests: five files passed,160 tests passed and three skipped. Final actual Caddy live fixture passes all182 tests on the named helper. ESLint, formatting and diff checks pass. Own Docker containers and volumes absent after the live run.
+- [x] Independent test/domain/constitution review and implementation completion review pass. Final runtime completion remains pending.
+- [ ] Fresh full CI, normal leased candidate staging/browser/VM/noise/cleanup, final completion and normal serial release.
+
+The separate auth investigation ended without a confirmed root cause or symptom fix. Its historical evidence is preserved, and its owner cleared normal lease use. Complete independent runtime gates after CI, while retaining the canonical11-over10 noise failure as a merge blocker; do not turn evidence-preservation coordination into an indefinite deployment hold.

@@ -32,8 +32,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   caddyBoxEnv,
+  caddyRoutePorts,
   type CaddyRun,
-  freePort,
   httpsGet,
   type HttpsReply,
   skipWithoutDocker,
@@ -83,13 +83,7 @@ function acceptKey(key: string | string[] | undefined): string {
 // Needs Docker (harness skipWithoutDocker: skipped without it locally, never in CI).
 describe.skipIf(skipWithoutDocker)('the box Caddy routes (live)', () => {
   beforeAll(async () => {
-    ports = {
-      https: await freePort(),
-      http: await freePort(),
-      celld: await freePort(),
-      frps: await freePort(),
-      node: await freePort(),
-    };
+    ports = await caddyRoutePorts();
     celld = createServer((req, res) => {
       celldSeen.push(record(req));
       if (
@@ -299,9 +293,11 @@ describe.skipIf(skipWithoutDocker)('the box Caddy routes (live)', () => {
     // Caddy refuses the canonical forms before celld (sam.d/key-rotation.caddy).
     it.each(
       ['api', 'app', 'API'].flatMap((host) =>
-        ['/__sam-selfhost/key-rotation', '/__sam-selfhost/', '/__sam-selfhost/key-rotation?x=1'].map(
-          (path) => [host, path] as const
-        )
+        [
+          '/__sam-selfhost/key-rotation',
+          '/__sam-selfhost/',
+          '/__sam-selfhost/key-rotation?x=1',
+        ].map((path) => [host, path] as const)
       )
     )('404 on %s for %s', async (host, path) => {
       const reply = await send(host, path, {}, false);
@@ -457,7 +453,9 @@ describe.skipIf(skipWithoutDocker)('the box Caddy routes (live)', () => {
       }
       // Nothing reaches a node, and the catch-all celld route is never used for app hosts.
       expect(nodeSeen).toEqual([]);
-      expect(celldSeen.filter((seen) => !seen.url.startsWith('/api/self-host/gateway/'))).toEqual([]);
+      expect(celldSeen.filter((seen) => !seen.url.startsWith('/api/self-host/gateway/'))).toEqual(
+        []
+      );
     });
 
     it('proxies an authorized request with the Worker-decided upstream, keeping the app credentials', async () => {
