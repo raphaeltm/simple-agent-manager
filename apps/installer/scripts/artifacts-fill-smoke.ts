@@ -22,13 +22,20 @@ const repos = listed.ok
   ? (((await listed.json()) as { result?: { name?: unknown; created_at?: unknown }[] }).result ??
     [])
   : [];
-for (const repo of repos) {
-  const name = typeof repo.name === 'string' ? repo.name : '';
-  const created = Date.parse(typeof repo.created_at === 'string' ? repo.created_at : '');
-  if (!name.startsWith(PREFIX) || !(Date.now() - created > STALE_MS)) continue;
-  const deleted = await deleteInternalRepo({ token, accountId, name });
-  console.log(`Leftover throwaway repo ${name}: ${deleted ? 'deleted' : 'could not be deleted'}.`);
-}
+const stale = repos
+  .map((repo) => ({
+    name: typeof repo.name === 'string' ? repo.name : '',
+    created: Date.parse(typeof repo.created_at === 'string' ? repo.created_at : ''),
+  }))
+  .filter(({ name, created }) => name.startsWith(PREFIX) && Date.now() - created > STALE_MS);
+await Promise.all(
+  stale.map(async ({ name }) => {
+    const deleted = await deleteInternalRepo({ token, accountId, name });
+    console.log(
+      `Leftover throwaway repo ${name}: ${deleted ? 'deleted' : 'could not be deleted'}.`
+    );
+  })
+);
 console.log(
   await artifactsSmoke(token, accountId, `${PREFIX}${randomSecret().slice(0, 12)}`, {
     full: true,

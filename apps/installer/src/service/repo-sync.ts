@@ -13,6 +13,7 @@ import {
   createInternalRepo,
   internalRepoAccess,
   probeInternalRepo,
+  type RepoAccess,
   type RepoState,
   UNAVAILABLE,
 } from './internal-repo';
@@ -41,7 +42,7 @@ const DEPLOY_DEFER_MS = 30 * MINUTE;
 // A sync that could not start, or a fill attempt that moved nothing, is retried after this.
 const FAILED_START_RETRY_MS = HOUR;
 const UNAVAILABLE_RECHECK_MS = 6 * HOUR;
-const STATUSES = ['unavailable', 'filling', 'ready'];
+const STATUSES = new Set(['unavailable', 'filling', 'ready']);
 
 export interface SyncRecord {
   jobId: string;
@@ -161,7 +162,7 @@ function applyState(record: InternalRepoRecord, state: RepoState, now: number): 
 /** A stored record, with states from before the fill (an import) read as unknown. */
 function storedRecord(stored: InternalRepoRecord | undefined, name: string): InternalRepoRecord {
   if (stored?.name !== name) return { name, status: 'unavailable', checkedAt: 0 };
-  if (!STATUSES.includes(stored.status)) {
+  if (!STATUSES.has(stored.status)) {
     // `importing` and `failed` came from Cloudflare's import, which never finishes for SAM.
     stored.status = 'unavailable';
     stored.checkedAt = 0;
@@ -169,6 +170,41 @@ function storedRecord(stored: InternalRepoRecord | undefined, name: string): Int
   }
   delete (stored as { importStartedAt?: number }).importStartedAt;
   return stored;
+}
+
+/** Probes the repo, creating it when Cloudflare reports it absent, and applies the outcome. */
+async function checkRepo(
+  service: ServiceContext,
+  access: RepoAccess,
+  record: InternalRepoRecord,
+  now: number
+): Promise<void> {
+  const was = record.status;
+  let state = await probeInternalRepo(access);
+  // Created when Cloudflare reports it absent: first use, or deleted by the owner.
+  if (state.state === 'missing') {
+    state = await createInternalRepo(access);
+    if (state.state === 'empty') await startOver(service, record);
+  }
+  applyState(record, state, now);
+  // The fill starts on the next alarm: bring it forward when it is far off (an
+  // unavailable repo is rechecked only every few hours).
+  if (record.status === 'filling' && was !== 'filling') await soonAlarm(service, now);
+}
+
+/** A new, empty repo is filled from scratch; nothing about the deleted one carries over. */
+async function startOver(service: ServiceContext, record: InternalRepoRecord): Promise<void> {
+  // A job of the deleted repo must not answer for the new one: stop it if it still runs,
+  // and forget it, so its completion cannot mark the empty repo ready.
+  if (record.sync && ACTIVE.includes(record.sync.status))
+    await maintenanceBuilder(service, '/sync/cancel', {}, SOURCE_SYNC_INSTANCE_NAME).catch(
+      () => undefined
+    );
+  delete record.sync;
+  record.status = 'filling';
+  delete record.fill;
+  delete record.refilling;
+  delete record.nextSyncAt;
 }
 
 /**
@@ -194,31 +230,8 @@ export async function refreshInternalRepo(
   }
   const record = storedRecord(stored, access.name);
   try {
-    if (force || now - record.checkedAt >= (RECHECK_MS[record.status] ?? MINUTE)) {
-      const was = record.status;
-      let state = await probeInternalRepo(access);
-      // Created when Cloudflare reports it absent: first use, or deleted by the owner.
-      if (state.state === 'missing') {
-        state = await createInternalRepo(access);
-        if (state.state === 'empty') {
-          // A job of the deleted repo must not answer for the new one: stop it if it still
-          // runs, and forget it, so its completion cannot mark the empty repo ready.
-          if (record.sync && ACTIVE.includes(record.sync.status))
-            await maintenanceBuilder(service, '/sync/cancel', {}, SOURCE_SYNC_INSTANCE_NAME).catch(
-              () => undefined
-            );
-          delete record.sync;
-          record.status = 'filling';
-          delete record.fill;
-          delete record.refilling;
-          delete record.nextSyncAt;
-        }
-      }
-      applyState(record, state, now);
-      // The fill starts on the next alarm: bring it forward when it is far off (an
-      // unavailable repo is rechecked only every few hours).
-      if (record.status === 'filling' && was !== 'filling') await soonAlarm(service, now);
-    }
+    if (force || now - record.checkedAt >= (RECHECK_MS[record.status] ?? MINUTE))
+      await checkRepo(service, access, record, now);
     if (record.sync && ACTIVE.includes(record.sync.status)) await reconcileSync(service, record);
   } catch {
     /* Recorded state stands; the page and builds carry on. */
@@ -247,29 +260,51 @@ async function reconcileSync(service: ServiceContext, record: InternalRepoRecord
     return;
   }
   sync.status = view.status;
-  const result = view.result;
+  recordProgress(record, view.result);
+  if (ACTIVE.includes(view.status)) return;
+  sync.finishedAt = view.finishedAt ?? Date.now();
+  if (view.status === 'completed') completed(record, sync.finishedAt, view.result);
+  else stopped(service, record, sync, view);
+}
+
+/** What a running or finished job reported: a refill's cause and a fill's progress. */
+function recordProgress(record: InternalRepoRecord, result: SyncView['result']): void {
   if (result?.refilled && !record.refilling)
     record.refilling =
       result.before && result.before === record.lastSyncedCommit ? 'upstream' : 'internal';
-  if (result && result.total !== undefined && result.done !== undefined && filling(record))
+  if (result?.total !== undefined && result.done !== undefined && filling(record))
     record.fill = { done: result.done, total: result.total };
-  if (ACTIVE.includes(view.status)) return;
-  sync.finishedAt = view.finishedAt ?? Date.now();
-  if (view.status === 'completed') {
-    delete sync.error;
-    record.lastSyncedAt = sync.finishedAt;
-    // A finished sync leaves the internal main on GitHub's line, filled, repaired or
-    // fast-forwarded: the repo is ready from here.
-    record.status = 'ready';
-    if (result?.repaired || record.refilling === 'internal')
-      record.mainRepairedAt = sync.finishedAt;
-    delete record.fill;
-    delete record.refilling;
-    delete record.mainRewritten;
-    const commit = result?.after ?? result?.before;
-    if (commit) record.lastSyncedCommit = commit;
-    return;
-  }
+}
+
+/**
+ * A finished sync leaves the internal main on GitHub's line, filled, repaired or
+ * fast-forwarded: the repo is ready from here.
+ */
+function completed(
+  record: InternalRepoRecord,
+  finishedAt: number,
+  result: SyncView['result']
+): void {
+  delete record.sync?.error;
+  record.lastSyncedAt = finishedAt;
+  record.status = 'ready';
+  if (result?.repaired || record.refilling === 'internal') record.mainRepairedAt = finishedAt;
+  delete record.fill;
+  delete record.refilling;
+  delete record.mainRewritten;
+  const commit = result?.after ?? result?.before;
+  if (commit) record.lastSyncedCommit = commit;
+}
+
+/** A job that failed or was cancelled: what it moved, what went wrong, when it continues. */
+function stopped(
+  service: ServiceContext,
+  record: InternalRepoRecord,
+  sync: SyncRecord,
+  view: SyncView
+): void {
+  const result = view.result;
+  const finishedAt = sync.finishedAt ?? Date.now();
   // A partial sync still moved the internal main forward.
   const moved = result?.after && result.pushes ? result.after : undefined;
   if (moved && !filling(record)) record.lastSyncedCommit = moved;
@@ -277,14 +312,12 @@ async function reconcileSync(service: ServiceContext, record: InternalRepoRecord
     view.status === 'cancelled'
       ? 'the sync was stopped for a deployment'
       : (SYNC_ERRORS[view.failure ?? 'unexpected'] ?? SYNC_ERRORS.unexpected);
-  // A fill continues soon after an attempt that moved it forward (or that a deployment
-  // stopped); one that moved nothing waits an hour, so a fill that cannot advance does not
-  // run a container every few minutes.
-  if (filling(record)) {
-    // Batches carried ahead of an oversized step are progress even before main moves.
-    const progressed = !!moved || !!result?.carried || view.status === 'cancelled';
-    record.nextSyncAt = sync.finishedAt + (progressed ? fillRetry(service) : FAILED_START_RETRY_MS);
-  }
+  if (!filling(record)) return;
+  // A fill continues soon after an attempt that moved it forward (batches carried ahead of
+  // an oversized step count, and so does a deployment stopping it); one that moved nothing
+  // waits an hour, so a fill that cannot advance does not run a container every few minutes.
+  const progressed = !!moved || !!result?.carried || view.status === 'cancelled';
+  record.nextSyncAt = finishedAt + (progressed ? fillRetry(service) : FAILED_START_RETRY_MS);
 }
 
 /**
@@ -441,6 +474,11 @@ function fillStopped(record: InternalRepoRecord, running: boolean): string {
   );
 }
 
+const REFILL_CAUSE: Record<NonNullable<InternalRepoRecord['refilling']>, string> = {
+  upstream: 'GitHub main’s history was rewritten; refilling. ',
+  internal: 'The internal main was replaced with history GitHub main does not share; refilling. ',
+};
+
 /** The service page's internal repo section. */
 export function internalRepoSection(record: InternalRepoRecord): string {
   const button = (label: string) =>
@@ -471,9 +509,7 @@ export function internalRepoSection(record: InternalRepoRecord): string {
     body =
       (record.refilling
         ? '<p class="deployment-status--attention"><strong>' +
-          (record.refilling === 'upstream'
-            ? 'GitHub main’s history was rewritten; refilling. '
-            : 'The internal main was replaced with history GitHub main does not share; refilling. ') +
+          REFILL_CAUSE[record.refilling] +
           progress(record, 'Refilled so far') +
           '</strong> Builds of commits the internal repo does not hold yet use GitHub.</p>' +
           fillStopped(record, running)

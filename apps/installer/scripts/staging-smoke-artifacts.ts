@@ -100,14 +100,85 @@ async function fill(remote: string, token: string, source: typeof SAM, waitMs: n
   }
 }
 
+type Access = { token: string; accountId: string; name: string };
+type Quiet = {
+  cwd: string;
+  encoding: 'utf8';
+  env: Record<string, string>;
+  stdio: ['ignore', 'pipe', 'ignore'];
+};
+const BASH = process.env.ARTIFACTS_SMOKE_BASH || '/bin/bash';
+
+/** Mints a repo token, masking it in GitHub Actions (GitHub masks only secrets it knows). */
+async function repoToken(access: Access, scope: 'read' | 'write', seconds: number, ids: string[]) {
+  const minted = await mintRepoToken(access, scope, seconds);
+  if (!minted) throw new Error(`No ${scope} token was issued`);
+  ids.push(minted.id);
+  if (process.env.GITHUB_ACTIONS === 'true') console.log('::add-mask::' + minted.token);
+  return minted.token;
+}
+
+/** The new repo is empty, and creating it again is not an error. */
+async function checkEmpty(access: Access, branch: string) {
+  if ((await createInternalRepo(access)).state !== 'empty')
+    throw new Error('A repeated create was not treated as an existing repo');
+  if ((await probeInternalRepo(access, branch)).state !== 'empty')
+    throw new Error('A new repo was not reported empty');
+}
+
+/** The REST reads builds and the integrity check use agree with the fill. */
+async function checkFilled(access: Access, branch: string, head: string) {
+  if (!/^[a-f0-9]{40}$/.test(head)) throw new Error('The fill reported no commit');
+  if ((await probeInternalRepo(access, branch)).state !== 'ready')
+    throw new Error('The filled repo is not reported ready');
+  if ((await internalBranchHead(access, branch)) !== head)
+    throw new Error('The branch head could not be read from the log');
+  if ((await commitInInternalRepo(access, head, branch)) !== 'present')
+    throw new Error('The filled commit is not readable');
+  if ((await commitInInternalRepo(access, 'f'.repeat(40), branch)) !== 'missing')
+    throw new Error('A commit outside the repo was not reported missing');
+}
+
+/** A full clone, as a build makes: non-shallow, connected, and as long as the fill said. */
+function cloneAndCheck(
+  quiet: Quiet,
+  remote: string,
+  branch: string,
+  head: string,
+  fill: FillReport
+) {
+  const clone = join(quiet.cwd, 'clone.git');
+  const git = (...args: string[]) => execFileSync(GIT, args, quiet).trim();
+  git('clone', '--quiet', '--bare', '--single-branch', '--branch', branch, remote, clone);
+  if (git('-C', clone, 'rev-parse', '--is-shallow-repository') !== 'false')
+    throw new Error('The clone of the filled repo is shallow');
+  git('-C', clone, 'fsck', '--connectivity-only', '--no-progress');
+  const commits = git('-C', clone, 'rev-list', '--count', head);
+  const firstParent = Number(git('-C', clone, 'rev-list', '--count', '--first-parent', head));
+  if (fill.result?.done !== firstParent || fill.result?.total !== firstParent)
+    throw new Error('The fill progress does not match the history it pushed');
+  const sizeKiB = Number(
+    /size-pack: (\d+)/.exec(git('-C', clone, 'count-objects', '-v'))?.[1] ?? 0
+  );
+  return { clone, commits, firstParent, sizeKiB };
+}
+
+/** What a build runs on the clone (rule 54): it refuses a shallow or truncated history. */
+function resolveRelease(quiet: Quiet, clone: string, head: string): string {
+  const resolved = execFileSync(BASH, [RESOLVE_RELEASE, head], { ...quiet, cwd: clone });
+  const release = /release=([a-f0-9]{40})/.exec(resolved)?.[1] ?? '';
+  if (!release) throw new Error('resolve-vm-agent-release.sh did not resolve a release');
+  return release;
+}
+
 export async function artifactsSmoke(
-  token: string,
+  apiToken: string,
   accountId: string,
   service: string,
   options: { full?: boolean } = {}
 ) {
   const source = options.full ? SAM : FIXTURE;
-  const access = { token, accountId, name: `${service}-source` };
+  const access = { token: apiToken, accountId, name: `${service}-source` };
   const first = await probeInternalRepo(access, source.branch);
   if (first.state === 'unavailable') {
     if (first.reason !== UNAVAILABLE.permission && first.reason !== UNAVAILABLE.product)
@@ -123,105 +194,55 @@ export async function artifactsSmoke(
   const work = mkdtempSync(join(tmpdir(), 'sam-artifacts-smoke-'));
   try {
     if (created.state !== 'empty') throw new Error(`Artifacts create answered ${created.state}`);
-    // Created once: a second create of the same repo is not an error.
-    if ((await createInternalRepo(access)).state !== 'empty')
-      throw new Error('A repeated create was not treated as an existing repo');
-    if ((await probeInternalRepo(access, source.branch)).state !== 'empty')
-      throw new Error('A new repo was not reported empty');
+    await checkEmpty(access, source.branch);
     const waitMs = FILL_WAIT_MS || (options.full ? 50 * 60000 : 180000);
-    const write = await mintRepoToken(access, 'write', waitMs / 1000 + 300);
-    if (!write) throw new Error('No write token was issued');
-    tokens.push(write.id);
-    // GitHub masks only secrets it knows; this one came from Cloudflare (rule 83).
-    if (process.env.GITHUB_ACTIONS === 'true') console.log('::add-mask::' + write.token);
     const remote = internalRemote(access);
-    const { report, seconds } = await fill(remote, write.token, source, waitMs);
+    const write = await repoToken(access, 'write', waitMs / 1000 + 300, tokens);
+    const { report, seconds } = await fill(remote, write, source, waitMs);
     if (report.state !== 'completed')
       throw new Error(`The fill ${report.state}: ${report.failure?.reason ?? 'no reason'}`);
+    const plain = { PATH: process.env.PATH ?? '', HOME: work, GIT_TERMINAL_PROMPT: '0' };
     const upstreamHead = execFileSync(
       GIT,
       ['ls-remote', source.url, 'refs/heads/' + source.branch],
       {
         encoding: 'utf8',
-        env: { PATH: process.env.PATH ?? '', HOME: work, GIT_TERMINAL_PROMPT: '0' },
+        env: plain,
         stdio: ['ignore', 'pipe', 'ignore'],
       }
     ).slice(0, 40);
-    const head = report.result?.after ?? '';
     // GitHub may have moved during a long fill; the fill reports what it reached.
-    if (!/^[a-f0-9]{40}$/.test(head)) throw new Error('The fill reported no commit');
-    if ((await probeInternalRepo(access, source.branch)).state !== 'ready')
-      throw new Error('The filled repo is not reported ready');
-    if ((await internalBranchHead(access, source.branch)) !== head)
-      throw new Error('The branch head could not be read from the log');
-    if ((await commitInInternalRepo(access, head, source.branch)) !== 'present')
-      throw new Error('The filled commit is not readable');
-    if ((await commitInInternalRepo(access, 'f'.repeat(40), source.branch)) !== 'missing')
-      throw new Error('A commit outside the repo was not reported missing');
-    const read = await mintRepoToken(access, 'read', 1800);
-    if (!read) throw new Error('No read token was issued');
-    tokens.push(read.id);
-    if (process.env.GITHUB_ACTIONS === 'true') console.log('::add-mask::' + read.token);
-    // A full clone, as a build makes. The token reaches git only as an environment header.
-    const gitEnv = {
-      PATH: process.env.PATH ?? '',
-      HOME: work,
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_CONFIG_COUNT: '1',
-      GIT_CONFIG_KEY_0: `http.${remote}.extraHeader`,
-      GIT_CONFIG_VALUE_0: 'Authorization: Bearer ' + read.token,
-    };
-    const clone = join(work, 'clone.git');
-    const quiet = {
+    const head = report.result?.after ?? '';
+    await checkFilled(access, source.branch, head);
+    const read = await repoToken(access, 'read', 1800, tokens);
+    // The read token reaches git only as an environment header for the internal remote.
+    const quiet: Quiet = {
       cwd: work,
-      encoding: 'utf8' as const,
-      env: gitEnv,
-      stdio: ['ignore', 'pipe', 'ignore'] as ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf8',
+      env: {
+        ...plain,
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: `http.${remote}.extraHeader`,
+        GIT_CONFIG_VALUE_0: 'Authorization: Bearer ' + read,
+      },
+      stdio: ['ignore', 'pipe', 'ignore'],
     };
-    execFileSync(
-      GIT,
-      ['clone', '--quiet', '--bare', '--single-branch', '--branch', source.branch, remote, clone],
-      quiet
-    );
-    const shallow = execFileSync(
-      GIT,
-      ['-C', clone, 'rev-parse', '--is-shallow-repository'],
-      quiet
-    ).trim();
-    const commits = execFileSync(GIT, ['-C', clone, 'rev-list', '--count', head], quiet).trim();
-    const firstParent = execFileSync(
-      GIT,
-      ['-C', clone, 'rev-list', '--count', '--first-parent', head],
-      quiet
-    ).trim();
-    execFileSync(GIT, ['-C', clone, 'fsck', '--connectivity-only', '--no-progress'], quiet);
-    if (shallow !== 'false') throw new Error('The clone of the filled repo is shallow');
-    if (report.result?.done !== Number(firstParent) || report.result?.total !== Number(firstParent))
-      throw new Error('The fill progress does not match the history it pushed');
-    const packed = execFileSync(GIT, ['-C', clone, 'count-objects', '-v'], quiet);
-    const sizeKiB = Number(/size-pack: (\d+)/.exec(packed)?.[1] ?? 0);
-    let release = '';
-    if (options.full) {
-      // What a build runs on the clone (rule 54): it refuses a shallow or truncated history.
-      const resolved = execFileSync('bash', [RESOLVE_RELEASE, head], { ...quiet, cwd: clone });
-      release = /release=([a-f0-9]{40})/.exec(resolved)?.[1] ?? '';
-      if (!release) throw new Error('resolve-vm-agent-release.sh did not resolve a release');
-    }
-    return (
-      `Artifacts: created an empty throwaway internal repo and filled ${options.full ? 'SAM main' : 'a fixture'} ` +
-      `with the sync job in ${report.result?.pushes ?? 0} pushes` +
-      (report.result?.carried ? ` (${report.result.carried} carried batches)` : '') +
-      ` in ${Math.round(seconds)} s: ${commits} commits (${firstParent} first-parent), non-shallow, ` +
-      `${Math.round(sizeKiB / 1024)} MiB packed` +
-      (upstreamHead === head ? '' : ' (GitHub moved during the fill)') +
-      (release ? `; resolve-vm-agent-release.sh gave ${release}` : '') +
-      '.'
-    );
+    const cloned = cloneAndCheck(quiet, remote, source.branch, head, report);
+    const release = options.full ? resolveRelease(quiet, cloned.clone, head) : '';
+    return [
+      `Artifacts: created an empty throwaway internal repo and filled ${options.full ? 'SAM main' : 'a fixture'}`,
+      ` with the sync job in ${report.result?.pushes ?? 0} pushes`,
+      report.result?.carried ? ` (${report.result.carried} carried batches)` : '',
+      ` in ${Math.round(seconds)} s: ${cloned.commits} commits (${cloned.firstParent} first-parent), non-shallow, `,
+      `${Math.round(cloned.sizeKiB / 1024)} MiB packed`,
+      upstreamHead === head ? '' : ' (GitHub moved during the fill)',
+      release ? `; resolve-vm-agent-release.sh gave ${release}` : '',
+      '.',
+    ].join('');
   } finally {
     rmSync(work, { recursive: true, force: true });
-    for (const id of tokens) await revokeRepoToken(access, id);
-    if (!(await deleteInternalRepo(access)))
-      console.log('Artifacts: the throwaway repo could not be deleted');
-    else console.log('Temporary Artifacts repo deleted.');
+    await Promise.all(tokens.map((id) => revokeRepoToken(access, id)));
+    if (await deleteInternalRepo(access)) console.log('Temporary Artifacts repo deleted.');
+    else console.log('Artifacts: the throwaway repo could not be deleted');
   }
 }

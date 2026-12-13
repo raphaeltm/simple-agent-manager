@@ -5,6 +5,31 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { account, commit, flat, later, remote, repoName, target, world } from './service-world';
 
+/** A new service: its first visit created the repo empty and its alarm started the fill. */
+async function fillingWorld() {
+  const w = await world();
+  await w.page();
+  await w.coordinator.alarm();
+  return w;
+}
+/** A fill that pushed part of the history, then a check that Cloudflare refused. */
+async function refusedMidFill() {
+  const w = await fillingWorld();
+  w.sync.report({ state: 'running', result: { after: commit, pushes: 1, done: 10, total: 3752 } });
+  await w.sync.builder.alarm();
+  w.makeReady();
+  w.artifacts.state.mode = 'forbidden';
+  await w.page('/sync', { go: '1' });
+  expect(w.repo()).toMatchObject({ status: 'unavailable' });
+  return w;
+}
+/** The running sync job reaches its deadline and the builder stops it. */
+async function expireSync(w: Awaited<ReturnType<typeof world>>) {
+  const job = w.sync.memory.values.get('sync') as { deadline: number };
+  w.sync.memory.values.set('sync', { ...job, deadline: Date.now() - 1 });
+  await w.sync.builder.alarm();
+}
+
 describe('the internal repo', () => {
   it('is created once, empty, and filled by the sync job, with its progress on the page', async () => {
     const w = await world();
@@ -52,17 +77,13 @@ describe('the internal repo', () => {
   });
 
   it('continues an interrupted fill from where it stopped: soon on its own, or now on Check again', async () => {
-    const w = await world();
-    await w.page();
-    await w.coordinator.alarm();
+    const w = await fillingWorld();
     w.sync.report({
       state: 'running',
       result: { after: commit, pushes: 4, done: 900, total: 3752 },
     });
     await w.sync.builder.alarm();
-    const job = w.sync.memory.values.get('sync') as { deadline: number };
-    w.sync.memory.values.set('sync', { ...job, deadline: Date.now() - 1 });
-    await w.sync.builder.alarm();
+    await expireSync(w);
     const html = flat(await w.page());
     expect(html).toContain('Filling internal repo: 900 of 3,752 commits.');
     expect(html).toMatch(
@@ -85,9 +106,7 @@ describe('the internal repo', () => {
   });
 
   it('waits an hour before retrying a fill attempt that moved nothing', async () => {
-    const w = await world();
-    await w.page();
-    await w.coordinator.alarm();
+    const w = await fillingWorld();
     w.sync.report({ state: 'failed', failure: { reason: 'push-rejected' }, result: { pushes: 0 } });
     await w.sync.builder.alarm();
     expect(flat(await w.page())).toContain('stopped: the internal repo refused a push.');
@@ -180,9 +199,7 @@ describe('the internal repo', () => {
       'GitHub main’s history was rewritten; refilling. Refilled so far: 40 of 3,000 commits.'
     );
     // Cut short by its deadline after progress, it continues soon, not at the next daily sync.
-    const job = w.sync.memory.values.get('sync') as { deadline: number };
-    w.sync.memory.values.set('sync', { ...job, deadline: Date.now() - 1 });
-    await w.sync.builder.alarm();
+    await expireSync(w);
     html = flat(await w.page());
     expect(html).toContain('It continues from where it stopped around');
     expect((w.repo() as { nextSyncAt: number }).nextSyncAt).toBeLessThan(Date.now() + 11 * 60000);
@@ -243,12 +260,8 @@ describe('the internal repo', () => {
   });
 
   it('does not count a timed-out attempt that pushed nothing as progress', async () => {
-    const w = await world();
-    await w.page();
-    await w.coordinator.alarm();
-    const job = w.sync.memory.values.get('sync') as { deadline: number };
-    w.sync.memory.values.set('sync', { ...job, deadline: Date.now() - 1 });
-    await w.sync.builder.alarm();
+    const w = await fillingWorld();
+    await expireSync(w);
     await w.page();
     expect((w.repo() as { nextSyncAt: number }).nextSyncAt).toBeGreaterThan(
       Date.now() + 50 * 60000
@@ -256,43 +269,24 @@ describe('the internal repo', () => {
   });
 
   it('counts batches carried ahead of an oversized commit as progress', async () => {
-    const w = await world();
-    await w.page();
-    await w.coordinator.alarm();
+    const w = await fillingWorld();
     w.sync.report({ state: 'running', result: { pushes: 0, carried: 2, done: 0, total: 3752 } });
     await w.sync.builder.alarm();
-    const job = w.sync.memory.values.get('sync') as { deadline: number };
-    w.sync.memory.values.set('sync', { ...job, deadline: Date.now() - 1 });
-    await w.sync.builder.alarm();
+    await expireSync(w);
     await w.page();
     expect((w.repo() as { nextSyncAt: number }).nextSyncAt).toBeLessThan(Date.now() + 11 * 60000);
   });
 
   it('keeps a fill’s short retry when it ends while the repo is briefly unavailable', async () => {
-    const w = await world();
-    await w.page();
-    await w.coordinator.alarm();
-    w.sync.report({
-      state: 'running',
-      result: { after: commit, pushes: 1, done: 10, total: 3752 },
-    });
-    await w.sync.builder.alarm();
-    w.makeReady();
-    w.artifacts.state.mode = 'forbidden';
-    await w.page('/sync', { go: '1' });
-    expect(w.repo()).toMatchObject({ status: 'unavailable' });
+    const w = await refusedMidFill();
     // The job stops by its deadline while the repo is unavailable.
-    const job = w.sync.memory.values.get('sync') as { deadline: number };
-    w.sync.memory.values.set('sync', { ...job, deadline: Date.now() - 1 });
-    await w.sync.builder.alarm();
+    await expireSync(w);
     await w.page();
     expect((w.repo() as { nextSyncAt: number }).nextSyncAt).toBeLessThan(Date.now() + 11 * 60000);
   });
 
   it('does not let a job of a deleted repo mark its empty replacement ready', async () => {
-    const w = await world();
-    await w.page();
-    await w.coordinator.alarm();
+    const w = await fillingWorld();
     expect(w.sync.starts).toHaveLength(1);
     // The owner deletes the repo; the old job then reports completion.
     w.artifacts.state.repos.delete(repoName);
@@ -312,18 +306,7 @@ describe('the internal repo', () => {
   });
 
   it('stays filling across a transient refusal in the middle of a fill', async () => {
-    const w = await world();
-    await w.page();
-    await w.coordinator.alarm();
-    w.sync.report({
-      state: 'running',
-      result: { after: commit, pushes: 1, done: 10, total: 3752 },
-    });
-    await w.sync.builder.alarm();
-    w.makeReady();
-    w.artifacts.state.mode = 'forbidden';
-    await w.page('/sync', { go: '1' });
-    expect(w.repo()).toMatchObject({ status: 'unavailable' });
+    const w = await refusedMidFill();
     w.artifacts.state.mode = 'ok';
     await w.page('/sync', { go: '1' });
     expect(w.repo()).toMatchObject({ status: 'filling', fill: { done: 10 } });
@@ -531,9 +514,7 @@ describe('syncing the internal repo', () => {
     const w = await readyWorld();
     w.sync.report({ state: 'running', result: { before: commit, after: later, pushes: 1 } });
     await w.sync.builder.alarm();
-    const job = w.sync.memory.values.get('sync') as { deadline: number };
-    w.sync.memory.values.set('sync', { ...job, deadline: Date.now() - 1 });
-    await w.sync.builder.alarm();
+    await expireSync(w);
     const html = flat(await w.page());
     expect(html).toContain(
       'failed: the sync job reached its time limit. The next sync continues from where it stopped.'

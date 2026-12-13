@@ -140,10 +140,12 @@ function refusal(reply: Reply, action = 'answered'): RepoState {
     return { state: 'unavailable', reason: UNAVAILABLE.product };
   // Cloudflare's numeric error code says which limit or fault it was; its message is not
   // shown (it is free text from a remote service).
-  const code = reply.body?.errors?.find((error) => Number.isSafeInteger(error.code))?.code;
+  const code = reply.body?.errors
+    ?.map((error) => error.code)
+    .find((value): value is number => typeof value === 'number' && Number.isSafeInteger(value));
   return {
     state: 'error',
-    reason: `Cloudflare ${action} HTTP ${reply.status}` + (code ? `, error ${String(code)}` : ''),
+    reason: `Cloudflare ${action} HTTP ${reply.status}` + (code ? `, error ${code}` : ''),
   };
 }
 
