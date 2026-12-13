@@ -152,6 +152,39 @@ ${surfaceBlock('Project settings infrastructure tab', {
     expect(result.status).toBe(0);
   });
 
+  it('passes ui-change PRs whose per-surface screenshots are SAM Library preview links', () => {
+    const library = 'https://app.example.com/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library';
+    const body = `${baseBody('- [x] ui-change')}
+
+### UI Screenshot Evidence
+
+${surfaceBlock('Capacity pool scopes panel', {
+  desktop: `${library}?preview=01M9R7AAAAAAAAAAAAAAAAAAAA`,
+  mobile: `${library}?dir=%2Fpr-evidence%2F3121%2F&preview=01M9R7BBBBBBBBBBBBBBBBBBBB`,
+})}`;
+
+    const result = runChecker(body);
+
+    expect(result.output).toContain('Preflight evidence check passed.');
+    expect(result.status).toBe(0);
+  });
+
+  it('rejects a SAM Library link that does not name a previewed file', () => {
+    const body = `${baseBody('- [x] ui-change')}
+
+### UI Screenshot Evidence
+
+${surfaceBlock('Capacity pool scopes panel', {
+  desktop:
+    'https://app.example.com/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?dir=%2Fpr-evidence%2F',
+})}`;
+
+    const result = runChecker(body);
+
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('missing desktop screenshot evidence');
+  });
+
   it('fails ui-change PRs when one surface is missing mobile or desktop evidence', () => {
     const body = `${baseBody('- [x] ui-change')}
 

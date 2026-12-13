@@ -9,6 +9,9 @@
  *   MARKETING_SHOTS=1 PLAYWRIGHT_BASE_URL=http://localhost:4173 \
  *     npx playwright test tests/playwright/marketing-shots-collab.spec.ts --project="Desktop (1280x800)"
  *
+ * Then run `pnpm --filter @simple-agent-manager/www optimize:features`: it turns
+ * each PNG into the WebP the site serves and deletes the PNG. Never commit the PNGs.
+ *
  * Without MARKETING_SHOTS the images land in the gitignored tmp dir, so the
  * specs are safe to run as part of the normal visual-audit sweep.
  */

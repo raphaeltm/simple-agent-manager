@@ -213,7 +213,7 @@ test.describe('themed screenshots', () => {
         await useTheme(page, theme);
         await page.goto(path);
         const pairs = await page.evaluate(() =>
-          [...document.querySelectorAll('picture.shot-dark')].map((dark) => {
+          [...document.querySelectorAll('img.shot-dark')].map((dark) => {
             const light = dark.nextElementSibling;
             const shown = (el: Element | null) => Boolean(el) && getComputedStyle(el as Element).display !== 'none';
             return { dark: shown(dark), light: shown(light) };

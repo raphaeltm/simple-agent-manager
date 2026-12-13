@@ -65,6 +65,7 @@
     "quality:specialist-review": "tsx scripts/quality/check-specialist-review-evidence.ts",
     "quality:scripts:test": "vitest run --config scripts/quality/vitest.config.ts",
     "quality:no-tracked-stale-binaries": "tsx scripts/quality/check-no-tracked-stale-binaries.ts",
+    "quality:large-binaries": "tsx scripts/quality/check-large-binaries.ts",
     "quality:runtime-state-files": "tsx scripts/quality/check-runtime-state-files.ts",
     "quality:do-wall-time": "tsx scripts/quality/check-do-wall-time.ts",
     "quality:cloudflare-cost": "tsx scripts/quality/check-cloudflare-cost.ts",

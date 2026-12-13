@@ -10,7 +10,7 @@
 > and `Conversations (3)`.
 
 `apps/www/src/data/features/automation.json` points at
-`/images/features/sam-ideas-detail.png`, which still shows the idea detail page with the
+`/images/features/sam-ideas-detail.webp`, which still shows the idea detail page with the
 old green **Execute** button. T7 replaced it with **Start work**, which opens a sheet.
 
 The body copy and captions were updated in the T7 PR; the alt text was reworded to describe
@@ -22,10 +22,12 @@ stay accurate after the new one lands. The image itself is what needs replacing.
 - [ ] Capture the idea detail page with the **Start work** button, and ideally a second
       shot of the open sheet, following the UI-render recipe in
       `apps/www/src/content/CLAUDE.md` (real components, mock data, dark and light).
-- [ ] Replace `/images/features/sam-ideas-detail.png` and restore label-specific alt text.
+- [ ] Replace `/images/features/sam-ideas-detail.webp` and restore label-specific alt text.
 - [ ] Check the `/features/automation` page at phone and desktop widths.
 
 ## Reconciliation (2026-11-09 weekly queue sweep)
 
 - Evidence: #2449 re-captured sam-ideas-detail(-light) and rewrote alt text/captions (apps/www/src/data/features/automation.json); capture test updated
 - Status: Remaining: decide whether a Start work button/sheet shot is wanted, then phone/desktop check of /features/automation.
+
+> Note (2026-12-13): feature screenshots are WebP only. Capture with the marketing-shots spec, then run `pnpm --filter @simple-agent-manager/www optimize:features`, which converts the PNG and deletes it.
