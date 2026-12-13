@@ -163,7 +163,12 @@ describe('GitHubUserAccessTokenLock', () => {
     expect(callers.map((caller) => caller.response?.status)).toEqual([200, 200, 200, 200]);
     expect(stats.calls).toBe(4);
     expect(stats.maxActive).toBe(1);
-    expect(mocks.logWarn).not.toHaveBeenCalled();
+    // The narrow account fixture has no settings storage; assert the lock's own warnings.
+    expect(
+      mocks.logWarn.mock.calls.filter(([event]) =>
+        String(event).startsWith('github.user_access_token_lock.')
+      )
+    ).toEqual([]);
   });
 
   it('hands a stuck holder over to exactly one waiter at a time', async () => {
