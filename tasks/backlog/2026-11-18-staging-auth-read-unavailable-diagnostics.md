@@ -244,3 +244,23 @@ occurring matching failure. Clean retries, this quiet bounded window and any lat
 age-out noise PASS do not prove a root-cause fix. Do not repeat tails or provisioning
 indefinitely. Keep the existing backlog/Idea open for the original problem and
 preserve all unrelated PR ownership and human holds.
+
+### Late review correction — 2026-12-13
+
+CodeRabbit review6320991098 identified a valid pre-existing unchecked D1 row
+narrowing retained by the extracted credential reader. The reader now accepts
+unknown rows and validates each independently with the existing snapshot row
+schema. A malformed row is skipped; valid rows retain SQL order. The admin
+snapshot reuses that schema and retains its whole-array failure policy. Warnings
+contain only fixed context/reason and a schema-owned failing field, never stored
+provider/kind, credential/identity values or raw parser issues.
+
+Two real-SQLite good/bad/good and all-bad regressions failed before the correction
+and pass afterward. The actual authenticated installations route additionally
+returns200 with a malformed unrelated BLOB-IV credential, emits one sanitized
+skip warning and preserves the selected undecryptable credential503 and auth
+401/403 controls. Independent Cloudflare, Security, Test and Completion reviews
+PASS (11/11/11/12 focused tests respectively); root lint23tasks,
+typecheck38tasks and build19tasks PASS. Full tests and new final-head CI/staging
+validation are required after this source correction; prior8eca runtime evidence
+does not substitute for them. Original historical503 cause remains unresolved.

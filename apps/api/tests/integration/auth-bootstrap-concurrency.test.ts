@@ -163,7 +163,9 @@ describe('real-route auth configuration bootstrap', () => {
     ]);
     const events = warn.mock.calls.map(([line]) => JSON.parse(String(line)));
     const boundaries = events.filter(
-      (entry) => entry.event === 'admin_settings.bootstrap_unavailable' && entry.operation === 'settings_read'
+      (entry) =>
+        entry.event === 'admin_settings.bootstrap_unavailable' &&
+        entry.operation === 'settings_read'
     );
     expect(boundaries).toHaveLength(2);
     expect(events.indexOf(boundaries[1])).toBeLessThan(
@@ -283,6 +285,29 @@ describe('real-route auth configuration bootstrap', () => {
       d1Category: 'd1_transient',
       attemptsUsed: 2,
       sessionLookups: 0,
+    });
+    assertSafe();
+  });
+
+  it('skips a malformed unrelated credential while authenticated installations succeeds', async () => {
+    sqlite
+      .prepare(
+        `INSERT INTO platform_credentials (id,provider,credential_type,credential_kind,encrypted_token,iv,is_enabled,updated_at,created_at)
+      VALUES ('malformed',?,?,?,?,?,1,'now','now')`
+      )
+      .run(CANARY, INTEGRATION_CREDENTIAL_TYPE, CANARY, CANARY, Buffer.from(CANARY));
+    __resetAdminSettingsCacheForTest();
+    expect((await request()).status).toBe(200);
+    expect(fetch).toHaveBeenCalled();
+    expect(diagnostics()).toEqual([]);
+    const skips = warn.mock.calls
+      .map(([line]) => JSON.parse(String(line)))
+      .filter((entry) => entry.event === 'admin_settings.credential_row_skipped');
+    expect(skips).toHaveLength(1);
+    expect(skips[0]).toMatchObject({
+      context: 'platform_credentials',
+      reason: 'invalid_shape',
+      field: 'iv',
     });
     assertSafe();
   });
