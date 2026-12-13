@@ -16,11 +16,11 @@ Data flow: real image main.go LoadConfig → sync.go authenticated paged loopbac
 - [x] Go1.26.11 module verification/vet/race/build; inspect actual pinned dependency versions.
 - [x] Frozen pnpm install and canonical selfhost suite; actual Docker build/image DNS/security proof and cleanup.
 - [x] Relevant Worker-to-real-binary API DNS integration.
-- [x] Refresh independent local Go/security/domain and completion reviews for the resumed candidate; both implementation reviews PASS, runtime completion pending.
+- [x] Refresh independent local Go/security/domain and completion reviews for the resumed candidate; both implementation reviews PASS; final premerge A/B/C/F PASS, D/E N/A.
 - [x] Request CodeRabbit once at complete ready candidate (48733742243 startup_failure/Review skipped; best effort ended, no repeat).
-- [ ] Current full CI on resumed candidate.
-- [ ] Normal leased staging deploy/exact commit/smokes/authenticated browser; mandatory fresh real VM heartbeat/access/version/strict cleanup.
-- [ ] Canonical unchanged observability gate and own sessions/lease cleanup.
+- [x] Validated runtime candidate full CI49050722829 PASS; tracking-only successor requires its own current checks.
+- [x] Normal staging49050906623/exact commit/smokes/authenticated browser and own fresh VM heartbeat/access/version/strict cleanup PASS.
+- [x] Canonical unchanged24h/10 PASS23:12:59; own sessions/strict cleanup and lease release49052767049 PASS.
 - [ ] Fresh feedback/ownership/release gates, normal original merge, actual automatic production/basic smoke; then serial #3091.
 
 ## Acceptance criteria
@@ -61,3 +61,21 @@ Historical Dec11 cloud staging48752547863 and browser checks passed; the fresh d
 Routine test-strategy policy1b930820 permits one supported disposable Hetzner small/fsn1 fixture for fresh heartbeat/access/version, with normal credential resolution and no saved provider/region/size/scheduling/concurrency/resource/profile defaults changed. Original3091 independently proved its own small/fsn1/cx23 heartbeat/access/version and strict cleanup on Dec13; that supports placement choice but is not this DNS candidate's runtime proof. Cloud staging regression is distinct from the actual DNS image UDP/TCP/TSIG/security tests already completed.
 
 Canonical primary noise at Dec13 01:07UTC remains FAIL:11 session-verification503 errors over24h with threshold10 unchanged. The legacy checker telemetry endpoint returns403; the current documented telemetry endpoint works. Separate auth investigation ended without confirmed root cause or fix; its existing backlog/Idea remains open. Complete independent runtime checks under a normal lease, but do not merge until this shared gate actually passes. Original3091 remains open for that gate; both staging queues were released/free01:19:55UTC. Releases remain serial. No auth repair duplication, human-held PR mutation or manual production deployment.
+
+## Completed current-candidate runtime evidence
+
+Validated source head e705c70fbd1a1f953fc999e92eab10a4577e2c51: fullCI49050722829 and own normal staging49050906623 SUCCESS. Authenticated Playwright health/dashboard/project/settings200, pageerrors0; all3 screenshots viewed, no new layout regression. Sessions signout200 then protected401. Actual DNS/image/module sources remain byte-identical to reviewed0c8346bd; Go1.26.12 verify/vet/race/build PASS.
+
+Own fresh node01M9PGM8RJP959KEE4MXDZHYMF, normal credential resolution/supported small/fsn1/actualcx23: create01:35:10.610 → realheartbeat01:37:51.313UTC, authenticatedsystem-info200 and D1 agentversion65bddfedd604f466e451d98ddc3ccd4dfb5fd6ce MATCH deployedrequiredbinding. agent_ready_atNULL recorded; no workspace/terminal or cloud-hosted selfhostDNS execution claimed. Actual selfhostDNS image/binary integration proof is separate above.
+
+Strictcleanup PASS: DELETE200/GET404/listabsent/D1nodeabsent/workspaces0/errors0; retained deletion_finalized/explicit_terminal_proof01:38:06.657; tunnelb196afea-04f5-4c05-95aa-043ae937ba45 cleaned01:40:36.909/noerror; exact{nodeId}.vm.sammy.party DNS0; sessionrevoked. Normal lease release49052767049 SUCCESS. No owned fixture/session/lease remains.
+
+## Current premerge assessment — Dec13 23:30 UTC
+
+This section supersedes earlier pending runtime/noise statements; failed attempts above remain historical evidence. Independent final completion review (review3091_completion): A/B/C/F PASS for premerge implementation and technical acceptance; D/E N/A. No implementation gaps or new runtime testing required. Full completion remains pending actual merge and release.
+
+Shared canonical `pnpm quality:observability-noise` actually PASS at23:12:58.833–23:12:59.960UTC, unchanged24-hour window/threshold10. Managed job `sx-4cfc05d1416f100bb974e021d622b815894dbdb2ac4c0b834a06303078510f06` exited0: repeated-errors and severity-mismatch D1 queries both executed, no query warning/skip/finding. Verified owner event25923c59-56b7-4679-a9b0-4941bad38155. Legacy Workers telemetry403 remains unavailable, not zero. Age-out PASS does not fix or identify the original503 cause; auth follow-up #3117 remains independently cleanup-blocked and relinquished first release slot.
+
+Fresh reconciliation: all401 PR associations/9pages; originals uniquely owned by this task, exact URL/branch matches only auth peer's descriptive references (owns #3117), no queued/delegated duplicates. Full current checks/reviews/comments/all thread pages/files/commits contain no hold or unresolved finding. Current maincbc70d5 adds repository artifact cleanup and installer internal-repo fixes without changing these dependency inputs. Migration owner explicitly confirmed no merge hold on these already-staged candidates; existing automatic GitHub production release remains authoritative. No new staging deployment, production manual action or saved default change. Human #2993/#3116 holds retained.
+
+Keep this record ACTIVE. Fresh tracking-only head checks, final feedback/ownership reconciliation, normal serial merge, actual automatic production deployment and basic health/version smoke remain required. Do not mark shipped or archive before release evidence exists.
