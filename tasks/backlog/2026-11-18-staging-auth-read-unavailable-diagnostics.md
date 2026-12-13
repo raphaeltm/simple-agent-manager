@@ -1,9 +1,11 @@
 # Diagnose staging auth read failures and preserve their sanitized cause
 
 ## Problem
+
 Primary staging intermittently returns HTTP503 AUTH_UNAVAILABLE from authenticated routes and occasionally HTTP500 from /api/auth/list-accounts. readAuthSession/withAuthReadDeadline conceals whether the original failure was IoTimeoutError, AdminSettingsUnavailableError, login configuration resolution/decryption, or another exception. A clean direct D1 query cannot distinguish these paths. Preserve safe classifications and stage/attempt duration without session tokens, secrets, SQL parameters, cookies, or account identity.
 
 ## Evidence
+
 - L9/L10 PR2830 exact20a155 normal primary deployment44220668713 and smoke tests succeeded2026-11-18. Security/provider refusal/session-IP/hybridUI checks passed02:29; separate primary regression02:30:50–02:31:11 observed /api/auth/list-accounts500 plus console error.
 - Bounded Worker tail02:37:08–02:37:59 confirmed deliberate503/outcome=ok/no exceptions from credentials, project overview/inbox, projects, cc attachments and get-session;15 new Session verification is temporarily unavailable errors persisted in observability D1.
 - Earlier holder task01M7NBB7PJCTYXS7MY1T1DTGZ3 saw intermittent503 on a different exact head before the L9 deploy. At02:29 the standard24h observability gate had72 session-verification errors, all before02:05, plus five historical node/snapshot/GCP groups. Intermittency is established; a common root cause is not.
@@ -13,6 +15,7 @@ Primary staging intermittently returns HTTP503 AUTH_UNAVAILABLE from authenticat
 - All created sessions signed out, tail deleted, primary lease released successfully in44224873202; no fixture provider links modified, new principals or VMs created. L9 merge remains blocked until a clean final-head staging regression; failed live runs are not waived.
 
 ## Investigation / acceptance
+
 - [ ] Preserve sanitized original error category and operation/attempt timing at the boundary before errors are wrapped; test redaction explicitly.
 - [ ] Trace cold/warm configuration and authoritative-session I/O, including cross-request cache/session behavior and request cancellation.
 - [ ] Separate Worker/D1 latency, configuration validation/decryption, exhausted deadline and adapter failures using evidence; do not infer from503 alone.
@@ -22,14 +25,164 @@ Primary staging intermittently returns HTTP503 AUTH_UNAVAILABLE from authenticat
 Source: task01M7KNB1V0BPYHJQSN5MFZBVEW, coordinator01M7JMXS2JRW6QQMB1356ENPM3, PR2830. Related code: apps/api/src/services/read-auth-session.ts, admin-settings-cache.ts, admin-settings-resolution.ts, platform-config-login.ts. Durable evidence: PR2830 Staging Verification; sam/pr2830-visual-evidence (evidence only, never merge).
 
 ## PR2830 ordinary authentication I/O audit
+
 Independent source audit: zero D1/external-call delta. Assumptions: valid session, no refresh due, adapter joins disabled, configuration snapshots warm. Endpoint-owned data reads excluded.
 
-| Entry point | Before | After | D1 operations |
-|---|---:|---:|---|
-| requireAuth | 3 | 3 | approval1 +session/user2 |
-| optionalAuth | 2 | 2 | session/user2 |
-| raw get-session with accepted cookie cache | 0 | 0 | no session SQL |
-| authoritative get-session | 2 | 2 | session/user2 |
-| list-accounts | 5 | 5 | agent-session precheck2 +cache-stripped handler session/user2 +accounts1 |
+| Entry point                                | Before | After | D1 operations                                                            |
+| ------------------------------------------ | -----: | ----: | ------------------------------------------------------------------------ |
+| requireAuth                                |      3 |     3 | approval1 +session/user2                                                 |
+| optionalAuth                               |      2 |     2 | session/user2                                                            |
+| raw get-session with accepted cookie cache |      0 |     0 | no session SQL                                                           |
+| authoritative get-session                  |      2 |     2 | session/user2                                                            |
+| list-accounts                              |      5 |     5 | agent-session precheck2 +cache-stripped handler session/user2 +accounts1 |
 
 Cold/expired configuration adds2 shared reads in both versions: platform_settings and enabled integration credentials. withAuthReadDeadline limit resolution shares the settings snapshot. Due session refresh adds1 UPDATE in both versions. New accountLinkingPlugin hooks match only /link-social and /unlink-account; validateLinkUserInfo does work only for link-account; keepLinkedAccountEmail adds1 lookup only in provider getUserInfo during OAuth, never ordinary session reads. Sources: middleware/auth.ts requireAuth/optionalAuth; routes/auth.ts get-session and generic auth handler; services/read-auth-session.ts withAuthReadDeadline; services/platform-config-login.ts resolveLoginOAuthConfig; services/admin-settings-cache.ts loadOverrides; services/admin-settings-resolution.ts integration credential snapshot; services/account-linking.ts; services/linked-account-identity.ts.
+
+## December 13 bounded investigation — cause still unconfirmed
+
+Separate repair task `01M9PBTXBRQVST6K3YGY4G0BEH` investigated current main
+`472c847c7`, preserving the human holds and ownership of [PR3116](https://github.com/raphaeltm/simple-agent-manager/pull/3116)
+and PR2993. Canonical Idea: `01M9B59XANXNBHJ2FHXEH1TYS3`; no duplicate idea or
+503 repair was created. PR3101's diagnostics and PR3030's existing session-lookup
+recovery are already present; neither establishes this occurrence's cause.
+
+### Recovered staging evidence
+
+- At 00:26 UTC, primary staging still served `c787e64a644ff219d406623967ba5c5661814870`
+  at 100%, Worker version `f6fbb594-33db-4dd3-ae7e-a4ea336cb7ed`.
+  Deployment49038460521 completed at 23:27:33 UTC on December12. Both staging
+  leases were free with empty queues at 00:24 UTC; this investigation performed
+  no live mutation, deployment, sign-in or provisioning.
+- Observability D1 independently confirmed eleven persisted GET503 errors:
+  four at 23:01:11.626–23:01:16.432, one at 23:20:08.550, and six at
+  23:28:07.022–23:28:11.980 UTC on December12. The six latest errors therefore
+  followed deployment completion. Request context contains only request ID,
+  path, method and status, not the original cause.
+- The checker's legacy `/workers/observability/v1/query` returned403. The
+  [current documented telemetry API](https://developers.cloudflare.com/api/observability/telemetry/methods/query/)
+  `/workers/observability/telemetry/query` succeeded with managed staging access.
+  Its retained source diagnostics correlate all eleven timestamps to
+  `auth_read.unavailable`, `failureKind=admin_settings_unavailable`,
+  `attemptsUsed=2`, `sessionLookups=0`, with no `d1Category` field.
+  This places the observed failure before authoritative session lookup and OAuth;
+  it does not identify a D1 outage or a shared cause with older incidents.
+- The failing installations request at 23:28:07.255 had application duration0ms;
+  its matched Worker invocation recorded wall170ms, CPU8ms and outcome `ok`.
+  Its retained trace `0078e69a0222f2e41f35a5a2e242b9aa` exposes no original failed
+  configuration operation or child-span error. These measurements do not support
+  attributing this request to a five-second timeout.
+- The 23:00–23:30 UTC telemetry query found no `decryption_failure` events.
+  A structural D1 check found all58 settings rows valid and no persisted auth
+  timeout/attempt overrides. Relevant optional Worker override bindings were absent.
+  These are bounded controls, not proof of healthy configuration reads or decryption.
+- Direct local Cloudflare reads initially returned401; managed-secret execution
+  restored read access. No credential value was printed or changed. Telemetry403
+  was never treated as zero errors.
+
+### Boundary trace and remaining gap
+
+`middleware/auth.ts:requireAuth` calls
+`read-auth-session.ts:withAuthReadDeadline`, which starts `auth.ts:createAuth`
+alongside deadline-limit resolution. `createAuth` calls
+`platform-config-login.ts:resolveLoginOAuthConfig`; both paths use
+`admin-settings-resolution.ts:resolveAdminSettingDetailsMany` and its shared
+settings cache. Login configuration also reads the enabled integration credential
+snapshot and resolves credential values. Only after configuration succeeds does
+`session-lookup-recovery.ts:withSessionLookupRecovery` reach BetterAuth's session
+and user lookup. The live diagnostic's zero lookups discriminates this boundary.
+
+The original configuration operation and reason are still missing. Settings
+result/shape rejection, cache generation/expiry fences, credential snapshot
+failure and wrapped resolver errors can produce the same terminal category.
+`admin-settings-cache.ts:readAttempt` can also discard a failed flight's original
+category for a later waiter after its first waiter removes the flight. This is a
+diagnostic coverage gap, **not an established cause of these 503s**: in an isolated
+request auth bootstrap starts first, and the fresh second attempt normally retains
+a native D1 category. A cross-request interleaving must be demonstrated before
+using that explanation. Signup approval uses its own direct Drizzle query
+(`signup-approval.ts:getSignupApprovalConfig`), not this shared cache.
+
+### Next actionable test and ownership
+
+The PR Shepherd coordinator owns resuming or assigning this repair workstream
+(`01M9PBTXBRQVST6K3YGY4G0BEH`, Backend Implementation); this bounded
+investigation may end without an active symptom-fix implementation. The next
+implementation owner should first drive the real authenticated installations
+route with actual auth/settings code and a barrier-controlled second request that
+starts the shared failed configuration flight. Check the terminal second attempt,
+not only an intermediate waiter. Pair it with an isolated native-D1 failure
+control, recovered success, authorization denial and redaction controls. Existing
+eager-D1 injection in `github-refresh-rate-limit.test.ts` already covers a different
+case; repeating it does not attribute staging.
+
+- [ ] Demonstrate or rule out that cross-request classification-loss path through
+      the real route, retaining existing retry and deadline budgets.
+- [ ] Capture fixed, sanitized operation/reason and elapsed timing **before**
+      configuration errors are wrapped; never retain raw exceptions, settings,
+      SQL parameters, credentials or identity values.
+- [ ] Observe a matching original failure under a normal owned staging lease,
+      identify the cause, and only then implement a cause-specific repair with
+      regression/negative controls and the remaining `/do` gates.
+
+Baseline verification on unchanged main: the auth deadline, settings foundation
+and real authenticated GitHub entry suites passed all60 tests in three files.
+Local read-only Cloudflare review did not establish the live root cause.
+No product fix, repair PR, CI candidate, staging verification or production release
+is claimed. Keep this task open; the canonical noise gate and both human PR holds
+remain unchanged. The dependency completion owner `01M9C2ACY0M7JQ6ZD1JEM33M6W`
+retains PR3090/PR3091 and was informed that no investigation lease is held.
+
+## December 13 successor — real-route diagnostic repair
+
+Owner: task `01M9Q0DH44YYGNA55DYD9NVNXT`, branch
+`sam/complete-next-real-route-9nvnxt`, base main `472c847c786a1d11d85ea1be847a86a589e9d48c`.
+The predecessor evidence commit is preserved; only its existing backlog evidence
+is carried forward, without merging its branch. Canonical Idea remains unchanged.
+
+- [x] Actual authenticated `/api/github/installations` route regression enters
+      `requireAuth` → `withAuthReadDeadline` → real login/settings caches and
+      BetterAuth. SQLite evaluates real session/user predicates; D1 I/O and the
+      pre-join scheduling boundary are barrier controlled. No auth/settings
+      result is mocked. This harness does not model distributed D1 latency.
+- [x] A second actual route request starts the failed shared settings flight
+      before the first request's terminal attempt joins. On the original code,
+      terminal `attemptsUsed=2`, `sessionLookups=0` loses `d1_transient`.
+      The isolated native-D1 control retains it. This confirms diagnostic loss,
+      **not the original staging 503 cause**.
+- [x] Preserve the original sanitized error in the failed-flight waiter after
+      starter cleanup (`admin-settings-cache.ts:readAttempt`). Generation,
+      replacement, expiry, retry and deadline predicates are unchanged.
+- [x] `admin-settings-unavailable.ts:settingsUnavailable` emits fixed operation,
+      reason and elapsed milliseconds at the original settings/credential read,
+      credential decrypt and setting-resolution boundary before generic wrapping.
+      Safe metadata survives wrapping and reaches `auth_read.unavailable`.
+      No raw error/cause, SQL, parameters, cookies, settings/credential/identity
+      values are retained. The existing encryption failure log now uses a fixed
+      reason instead of exception text.
+- [x] Real-route controls cover isolated native D1, settings invalid result/shape,
+      unrelated canary exception, credential read and decryption failure,
+      recovered 200, invalid-session 401 and suspended-user 403. The original
+      focused baseline passed 60 tests in three files; the new route suite passes
+      eight tests. Explicit elapsed assertion and source-before-terminal ordering
+      distinguish the diagnostic from a zero-duration placeholder.
+- [ ] Independent Cloudflare/security/test/completion reviews completed and findings addressed.
+- [ ] Full current-head CI and local lint/typecheck/test/build.
+- [ ] Owned leased staging bounded matching-failure capture, live regression and cleanup.
+- [ ] Actual canonical observability-noise 24h/threshold10 PASS; serial release and production smoke.
+
+### Diagnostic-defect post-mortem
+
+What broke: later same-generation failed-flight waiters discarded the original
+safe category after the starter removed the in-flight entry. `git blame` locates
+this branch in the existing settings-cache implementation; no claim is made that
+it introduced the live symptom. Root of the diagnostic defect: cleanup state was
+used to reconstruct an error despite the waiter's original exception still being
+available. Class: concurrent cleanup loses failure provenance. Earlier eager-D1
+coverage did not arrange a second request to own the terminal attempt's flight.
+The new barrier-controlled actual-route test is the process prevention, applying
+existing rule62 and the vertical-slice rule rather than adding standing guidance.
+
+The eleven December12 503s remain unexplained until a matching live original
+boundary failure is captured. Clean retries, no recurrence, or age-out noise PASS
+must never be reported as a root-cause repair. The backlog remains open for that
+original problem even if the bounded diagnostic repair ships.

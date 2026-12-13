@@ -1,12 +1,13 @@
 import * as v from 'valibot';
 
 import type { Env } from '../env';
-import { type D1ErrorCategory, d1ErrorCategory } from '../lib/d1-error-code';
 import { resolveD1BindingIdentity } from '../lib/d1-session';
 import { joinSharedFlight, SharedFlightAbandonedError } from '../lib/shared-flight';
 import type { AdminSettingName } from './admin-settings-registry';
+import { AdminSettingsUnavailableError, settingsUnavailable } from './admin-settings-unavailable';
 import { DEFAULT_CONFIG_READ_TIMEOUT_MS } from './config-read-deadline';
 import { withDeadline } from './fetch-timeout';
+export { AdminSettingsUnavailableError } from './admin-settings-unavailable';
 
 /** Safety ceiling, not a deploy-time tunable: no instance may hide edits longer than this. */
 export const ADMIN_SETTINGS_CACHE_MAX_MS = 60_000;
@@ -16,19 +17,6 @@ export interface AdminSettingOverrideRow {
   value: string;
   updatedAt: string;
   updatedBy: string | null;
-}
-
-export class AdminSettingsUnavailableError extends Error {
-  readonly d1Category: D1ErrorCategory | undefined;
-
-  constructor(error?: unknown) {
-    // D1 errors can contain SQL parameters. Never propagate them to admin responses or logs.
-    super('Admin settings are unavailable; retry after the database recovers.');
-    this.name = 'AdminSettingsUnavailableError';
-    // Preserve only fixed classification vocabulary, never raw causes or query parameters.
-    this.d1Category =
-      error instanceof AdminSettingsUnavailableError ? error.d1Category : d1ErrorCategory(error);
-  }
 }
 
 interface BindingCache {
@@ -52,6 +40,7 @@ const overrideRowsSchema = v.array(
 );
 
 async function loadOverrides(database: D1Database): Promise<AdminSettingOverrideRow[]> {
+  const startedAt = Date.now();
   const result = await database
     .prepare(
       'SELECT key, value, updated_at AS updatedAt, updated_by AS updatedBy FROM platform_settings'
@@ -60,7 +49,10 @@ async function loadOverrides(database: D1Database): Promise<AdminSettingOverride
   // Do not retain validation issues: they can contain settings values. The object
   // schema also strips unexpected fields before rows enter the cache.
   const parsed = v.safeParse(overrideRowsSchema, result.results);
-  if (!result.success || !parsed.success) throw new AdminSettingsUnavailableError();
+  if (!result.success)
+    throw settingsUnavailable(undefined, 'settings_read', startedAt, 'invalid_result');
+  if (!parsed.success)
+    throw settingsUnavailable(undefined, 'settings_read', startedAt, 'invalid_shape');
   return parsed.output;
 }
 
@@ -128,16 +120,18 @@ export class AdminSettingsCache {
     // binding so a new generation never republishes an older session snapshot.
     const primary = resolveD1BindingIdentity(database);
     // Bound repeated invalidation races. Never return an obsolete pre-save result to its caller.
+    const startedAt = Date.now();
     const resetGeneration = this.resetGeneration;
     const maxReadAttempts = 3;
     for (let attempt = 0; attempt < maxReadAttempts; attempt += 1) {
       const attemptGeneration = state.generation;
       const rows = await this.readAttempt(primary, state, useCache, ttlMs, readTimeoutMs);
-      if (this.resetGeneration !== resetGeneration) throw new AdminSettingsUnavailableError();
+      if (this.resetGeneration !== resetGeneration)
+        throw settingsUnavailable(undefined, 'settings_read', startedAt, 'generation_changed');
       if (state.generation !== attemptGeneration) continue;
       if (rows) return rows;
     }
-    throw new AdminSettingsUnavailableError();
+    throw settingsUnavailable(undefined, 'settings_read', startedAt, 'attempts_exhausted');
   }
   private liveSnapshot(state: BindingCache, useCache: boolean, ttlMs: number) {
     if (!useCache || !state.snapshot) return undefined;
@@ -155,11 +149,14 @@ export class AdminSettingsCache {
     const existing = useCache ? state.inFlight : undefined;
     if (existing?.generation === state.generation && this.now() < existing.deadlineAt)
       return existing;
+    const startedAt = Date.now();
     const flight = {
       generation: state.generation,
       startedAt: this.now(),
       deadlineAt: this.now() + readTimeoutMs,
-      promise: withDeadline(() => this.load(primary), readTimeoutMs),
+      promise: withDeadline(() => this.load(primary), readTimeoutMs).catch((error: unknown) => {
+        throw settingsUnavailable(error, 'settings_read', startedAt);
+      }),
     };
     if (useCache) state.inFlight = flight;
     return flight;
@@ -183,11 +180,11 @@ export class AdminSettingsCache {
       if (state.generation !== flight.generation) return undefined;
       if (useCache && state.inFlight !== flight) {
         if (state.inFlight || state.snapshot) return undefined;
-        throw new AdminSettingsUnavailableError();
+        throw settingsUnavailable(undefined, 'settings_read', flight.startedAt, 'flight_replaced');
       }
       // Slow responses cannot extend freshness beyond the start of their read.
       if (this.now() >= flight.deadlineAt || (ttlMs > 0 && this.now() >= flight.startedAt + ttlMs))
-        throw new AdminSettingsUnavailableError();
+        throw settingsUnavailable(undefined, 'settings_read', flight.startedAt, 'snapshot_expired');
       if (useCache)
         state.snapshot = {
           rows: structuredClone(rows),
@@ -204,7 +201,7 @@ export class AdminSettingsCache {
       if (state.generation !== flight.generation) return undefined;
       if (useCache && state.inFlight !== flight) {
         if (state.inFlight || state.snapshot) return undefined;
-        throw new AdminSettingsUnavailableError();
+        throw new AdminSettingsUnavailableError(error);
       }
       if (useCache && state.inFlight === flight) delete state.snapshot;
       throw new AdminSettingsUnavailableError(error);

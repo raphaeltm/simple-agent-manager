@@ -1,3 +1,4 @@
+import { settingsUnavailable } from './admin-settings-unavailable';
 import { decrypt } from './encryption';
 
 type EncryptedRow = { ciphertext: string; iv: string };
@@ -17,7 +18,13 @@ export class DecryptedCredentialValues {
     }
     const cached = keys.get(key);
     if (cached !== undefined) return cached;
-    const value = await decrypt(row.ciphertext, row.iv, key);
+    const startedAt = Date.now();
+    let value: string;
+    try {
+      value = await decrypt(row.ciphertext, row.iv, key);
+    } catch (error) {
+      throw settingsUnavailable(error, 'credential_decrypt', startedAt, 'decryption_failed');
+    }
     // Another caller may already have recovered, or a reset may have detached this slot.
     if (this.values.get(row) === keys && !keys.has(key)) keys.set(key, value);
     return keys.get(key) ?? value;
