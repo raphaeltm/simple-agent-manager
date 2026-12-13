@@ -219,6 +219,30 @@ original incident (`runtime.Lightweight = opt.Lightweight`), at every sampled co
 direct form, and the remaining forms (`patch.x ?? false`, spreads) are also how records
 are created, so a lint would be mostly noise.
 
+## Large binaries
+
+`pnpm quality:large-binaries` (`scripts/quality/check-large-binaries.ts`, policy in
+`scripts/quality/large-binaries.json`) is blocking in the Secret Scan job on pull requests. It
+diffs `merge-base(origin/<base>, HEAD)..HEAD` with rename and copy detection and takes git's own
+binary classification (`--numstat` reports `-`). A binary that the PR adds, or grows, is a finding
+when it is larger than `maxBytes` (500 KB; `SAM_LARGE_BINARY_MAX_BYTES` overrides it for one run and
+an unusable value fails closed), or when it sits under an `evidencePaths` pattern (`tasks/`, `docs/`,
+`.pr-evidence/`, any `evidence/` directory, Playwright screenshot directories, installer review
+captures) at any size. `allowedPaths` (brand assets, fonts, `apps/web/public`, test fixtures) wins
+over both. Moving or shrinking a file is never a finding.
+
+The incident: by 2026-12-13 tasks had committed about 250 MB of verification screenshots
+(`tasks/evidence`, `.pr-evidence`, `docs/evidence`, `docs/notes`), plus 43 MB of PNG fallbacks for
+website screenshots that were already served as WebP. Screenshots now go to the SAM project
+Library (`.claude/rules/17-ui-visual-testing.md`).
+
+Measured 2026-12-13 over the 400 first-parent commits of `main` ending at 472c847c7: 314 binary
+additions or changes examined, 9 commits flagged, 63 findings. 59 were evidence screenshots
+(`tasks/evidence`, `.pr-evidence`, `docs/evidence`, the tunnel experiment) and 4 were website PNGs
+over 1 MB. Every finding is the incident class, so the check started blocking rather than advisory
+(policy f9ae7f88). The test `keeps every legitimate binary in the current tree within policy` keeps
+the tree itself at zero findings.
+
 ## No secret readback in CI code (policy 795e72a6)
 
 `pnpm quality:no-secret-readback` (`scripts/quality/check-no-secret-readback.ts`) is blocking in

@@ -24,7 +24,7 @@ screenshots of every changed www surface) posted on the PR.
 - Real `apps/web` build served by `vite preview` on `http://localhost:4173` (`VITE_API_URL=http://localhost:4173`).
 - Playwright specs in `apps/web/tests/playwright/marketing-shots-*.spec.ts` mock `/api/**` with rich fixture data, then write PNGs to `apps/www/public/images/features/` when `MARKETING_SHOTS=1` (tmp dir otherwise), following `docs-screenshots.spec.ts`.
 - WebP siblings generated with `sharp` (Astro dependency) via `apps/www/scripts/optimize-feature-images.ts`.
-- Evidence screenshots of the www pages themselves go to `tasks/evidence/2026-09-14-marketing-site-refresh/`.
+- Evidence screenshots of the www pages themselves go to [`tasks/evidence/2026-09-14-marketing-site-refresh/`](https://github.com/raphaeltm/simple-agent-manager/tree/472c847c786a1d11d85ea1be847a86a589e9d48c/tasks/evidence/2026-09-14-marketing-site-refresh).
 
 ## Screenshot contract (file names in `apps/www/public/images/features/`)
 
@@ -55,7 +55,7 @@ screenshots of every changed www surface) posted on the PR.
 - [x] `/features/` index page; header nav updated
 - [x] Enterprise cost-control page reconciled with real reporting surfaces (BYOC quota exemption verified in apps/api/src/services/compute-quotas.ts)
 - [x] `pnpm --filter @simple-agent-manager/www lint/typecheck/build/check:links/test:browser` green (188 passed; new marketing-pages spec re-run green after review fixes)
-- [x] Desktop + mobile Playwright screenshots of every changed www page reviewed and committed under `tasks/evidence/2026-09-14-marketing-site-refresh/`
+- [x] Desktop + mobile Playwright screenshots of every changed www page reviewed and committed under [`tasks/evidence/2026-09-14-marketing-site-refresh/`](https://github.com/raphaeltm/simple-agent-manager/tree/472c847c786a1d11d85ea1be847a86a589e9d48c/tasks/evidence/2026-09-14-marketing-site-refresh)
 - [x] Draft PR #2082 opened with preflight block, per-surface screenshot evidence, and a comment with images
 
 ## Notes

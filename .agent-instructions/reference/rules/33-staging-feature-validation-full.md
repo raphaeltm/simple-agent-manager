@@ -140,9 +140,9 @@ After completing validation, report:
 
 ### Feature Results
 
-| Feature | Status    | Evidence                         | Notes     |
-| ------- | --------- | -------------------------------- | --------- |
-| [name]  | PASS/FAIL | [screenshot path or description] | [details] |
+| Feature | Status    | Evidence                      | Notes     |
+| ------- | --------- | ----------------------------- | --------- |
+| [name]  | PASS/FAIL | [Library link or description] | [details] |
 
 ### Issues Found
 

@@ -333,7 +333,7 @@ Deploys: run 35282965545 (56333eda1) and run 35286256430 (final runtime head 6f8
 - Deep link to an absorbed `tool_call_update` row id flashes the highlight on the group row inside the viewport — PASS ×2 (after the alias fix f41db09cd; failed before it) → **A6**
 - Live run (opt-in): real Instant session, `running_observed=true` with "3 tool calls · working" spinner while `date -u`, `ls /`, `uname -a` ran; after "TOOLS DONE" all glyphs settled to done → **A2, A3** (failed calls covered by the mock audit). The spec's cleanup assertion failed once on a transient 500 from `POST …/stop` (session and workspace still ended `stopped`; retry 200) — filed as idea `01M2RWMDZJ4JGAJ0TEKSNJ186X`. Sessions used: bf08eee5…, dd7124a2…, d58693bc… — all stopped; no VM provisioned.
 
-Evidence images (downscaled) live in `tasks/evidence/2026-09-17-chat-tool-call-activity-cards/`.
+Evidence images (downscaled) live in [`tasks/evidence/2026-09-17-chat-tool-call-activity-cards/`](https://github.com/raphaeltm/simple-agent-manager/tree/472c847c786a1d11d85ea1be847a86a589e9d48c/tasks/evidence/2026-09-17-chat-tool-call-activity-cards).
 
 Unrelated observations filed as SAM ideas: orphaned staging Hetzner nodes (`01M2RSNGE0M47PHA82BP89FR7E`), prepend bookkeeping (`01M2RFR5MPQDKVMYB4TKG9QJ05` — **implemented in this PR (Round 5)**), workspace tool-only activity asymmetry (`01M2RRZJS84N8ZRHTEPV24ZMB1` — **implemented in this PR (CodeRabbit round)**, see Round 4).
 

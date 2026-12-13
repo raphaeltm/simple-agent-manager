@@ -180,7 +180,7 @@ img {
 
 /* Themed screenshot pairs (see OptimizedFeatureImage.astro): show only the
    variant that matches the active site theme. `!important` because component
-   rules such as `.frame :global(picture) { display: block }` outrank a single
+   rules such as `.frame :global(img) { display: block }` outrank a single
    class and would otherwise show both screenshots stacked. */
 html:not([data-theme='light']) .shot-light,
 html[data-theme='light'] .shot-dark {

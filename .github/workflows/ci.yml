@@ -507,6 +507,14 @@ jobs:
       - name: No secret readback in CI code (policy 795e72a6)
         run: pnpm quality:no-secret-readback
 
+      # Rejects binaries a PR adds or grows above the threshold, and any binary under an
+      # evidence path (screenshots belong in the SAM project Library). Here, not in a
+      # path-filtered job, so every PR runs it. Blocking from the start: across 400 main
+      # commits every finding was evidence or an oversized website PNG (scripts/quality/README.md).
+      - name: No large or evidence binaries
+        if: github.event_name == 'pull_request'
+        run: pnpm quality:large-binaries
+
       - name: Install verified Gitleaks release
         env:
           GH_TOKEN: ${{ github.token }}
