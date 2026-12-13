@@ -21,10 +21,10 @@ Complete original PR #3091 while preserving its branch and history. Alpine 3.25 
 - [x] Reproduce original Docker build failure.
 - [x] Align exact nftables pin to 1.1.7-r1 and helper base to the original Alpine 3.25 digest.
 - [x] Candidate image build; Alpine 3.25.0 / nftables 1.1.7-r1; actual-image rendered-rules application, live control/blocked/permitted UID traffic and monitor flush-and-restore sticky latch PASS.
-- [ ] Existing selfhost unit/contracts and Docker live helper/backup/adoption tests pass; retain any failed first attempts honestly.
+- [x] Existing selfhost unit/contracts and Docker live helper/backup/adoption tests pass; retain any failed first attempts honestly.
 - [x] Independent security/constitution/domain and implementation completion/docs PASS. Completion review required default-helper coverage: remove the adoption test override so real copy/digest/rollback use the changed default, and clarify the older source fixture comment. Final runtime completion remains pending.
-- [ ] Durable PR evidence, one CodeRabbit request, current full CI.
-- [ ] Normal leased exact-head staging, browser, fresh disposable VM heartbeat/access/version, unchanged canonical noise24h/10 and strict cleanup.
+- [x] Durable PR evidence, one CodeRabbit request48782610019 startup_failure/Reviewskipped ended best-effort; validated source fullCI49047016393 PASS.
+- [x] Normal source-head staging49047260813/browser/ownfreshVM/strictcleanup/release49050354749 PASS; actual unchanged canonical24h/10 PASS23:12:59.
 - [ ] Final completion validation; normal serial merge after this candidate passes every gate, automatic production and basic smoke.
 
 ## Acceptance criteria
@@ -56,6 +56,25 @@ Image builds reproducibly with exact reviewed OS/package pins; helper-image inva
 - [x] Deterministic existing kernel model reproduces the original strategy: one distinct port where five are required (one failed/three passed); batch strategy passes and releases all five reservations.
 - [x] Focused composition tests: five files passed,160 tests passed and three skipped. Final actual Caddy live fixture passes all182 tests on the named helper. ESLint, formatting and diff checks pass. Own Docker containers and volumes absent after the live run.
 - [x] Independent test/domain/constitution review and implementation completion review pass. Final runtime completion remains pending.
-- [ ] Fresh full CI, normal leased candidate staging/browser/VM/noise/cleanup, final completion and normal serial release.
+- [x] Source-head fullCI49047016393 and own normal leased staging/browser/VM/noise/cleanup PASS.
+- [ ] Tracking-only successor checks, final completion and normal serial release.
 
 The separate auth investigation ended without a confirmed root cause or symptom fix. Its historical evidence is preserved, and its owner cleared normal lease use. Complete independent runtime gates after CI, while retaining the canonical11-over10 noise failure as a merge blocker; do not turn evidence-preservation coordination into an indefinite deployment hold.
+
+## Completed current-candidate runtime evidence
+
+Validated source head30d3561176a74b7b578d8e69a6f02211a6dad112: fullCI49047016393 SUCCESS (actual Caddy182/182); own normal staging49047260813 SUCCESS with real smoke. Authenticated Playwright health/dashboard/project/settings200/pageerrors0; all3 screenshots viewed, no new layout regression. Verification sessions signedout200 then protected401.
+
+First small/fsn1 node01M9PF3P8W9E03S73ZG4F8783N was incorrectly accessed by the temporary harness before heartbeat; systeminfo503 is NOT a passed runtime trial or proved boot regression. Corrected one replacement01M9PF99YKCP28ZNSQK7PXNXXR used normalcredentialresolution/small/fsn1/actualcx23: create01:11:42.803 → actualheartbeat01:14:27.051UTC; systeminfo200 and D1version65bddfedd604f466e451d98ddc3ccd4dfb5fd6ce MATCH deployedrequired. agent_ready_atNULL recorded; no workspace/terminal claimed. Real image/nft/helper tests are separately documented above.
+
+Both fixtures strictcleanup PASS: DELETE200/GET404/listabsent/D1nodeabsent/workspaces0/errors0; replacement deletion_finalized/explicit_terminal_proof01:14:39.156; tunnel18cbe228-1ccd-49d1-9151-70060bee92b0 cleaned01:15:50.343/noerror; first tunnelb19d7efd cleaned01:10:44.580/noerror; correct exact{nodeId}.vm.sammy.party DNS0 forboth (supersedes preliminary wrong vm-{id} lookup). Session signout200→401. Normal lease release49050354749 SUCCESS; no owned fixture/session/lease remains.
+
+## Current premerge assessment — Dec13 23:30 UTC
+
+This section supersedes earlier pending runtime/noise statements; failed attempts above remain historical evidence. Independent final completion review (review3091_completion): A/B/C/F PASS for premerge implementation and technical acceptance; D/E N/A. No implementation gaps or new runtime testing required. Full completion remains pending actual merge and release.
+
+Shared canonical `pnpm quality:observability-noise` actually PASS at23:12:58.833–23:12:59.960UTC, unchanged24-hour window/threshold10. Managed job `sx-4cfc05d1416f100bb974e021d622b815894dbdb2ac4c0b834a06303078510f06` exited0: repeated-errors and severity-mismatch D1 queries both executed, no query warning/skip/finding. Verified owner event25923c59-56b7-4679-a9b0-4941bad38155. Legacy Workers telemetry403 remains unavailable, not zero. Age-out PASS does not fix or identify the original503 cause; auth follow-up #3117 remains independently cleanup-blocked and relinquished first release slot.
+
+Fresh reconciliation: all401 PR associations/9pages; originals uniquely owned by this task, exact URL/branch matches only auth peer's descriptive references (owns #3117), no queued/delegated duplicates. Full current checks/reviews/comments/all thread pages/files/commits contain no hold or unresolved finding. Current maincbc70d5 adds repository artifact cleanup and installer internal-repo fixes without changing these dependency inputs. Migration owner explicitly confirmed no merge hold on these already-staged candidates; existing automatic GitHub production release remains authoritative. No new staging deployment, production manual action or saved default change. Human #2993/#3116 holds retained.
+
+Keep this record ACTIVE. Fresh tracking-only head checks, final feedback/ownership reconciliation, normal serial merge, actual automatic production deployment and basic health/version smoke remain required. Do not mark shipped or archive before release evidence exists.
