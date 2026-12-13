@@ -19,8 +19,9 @@ ineligible for reuse once (rule 74 incident class).
   Installer-engine preflight requires `Date.parse(build_date)` to be finite: must change.
 - `git ls-tree` does not support `:(exclude)` pathspec magic; `git diff-tree <empty-tree> <commit>`
   does, with identical pathspec semantics to the old `rev-list`. Needs only commit + trees, so works
-  in shallow and `blob:none` clones. Must pin `-O/dev/null`, `--no-renames`, `-z` and
-  `hash-object --no-filters` so user config cannot change the bytes.
+  in shallow and `blob:none` clones. Planned to pin `-O/dev/null`, `--no-renames`, `-z` and
+  `hash-object --no-filters`; testing showed plumbing ignores order-file, rename and abbrev
+  config, so only `-z` (core.quotePath) is needed, plus hashing from stdin (no filters).
 - Full-history requirements that exist only for the resolver: deploy-reusable checkout
   (`fetch-depth: 0` + `blob:none`), installer-artifacts checkout, installer-engine preflight
   `is-shallow-repository` refusal (also runs in deploy-reusable via installer-engine-ci-cli),
@@ -42,8 +43,8 @@ ineligible for reuse once (rule 74 incident class).
 - [x] Tests: divergence, convergence, excluded paths, shallow clone same identity, degraded input fails closed, config independence
 - [x] Update installer-engine tests and workflow tests
 - [x] Docs: rule 54, internal-repo.ts comment, any public docs mentioning release = commit
-- [ ] Record deferred installer shallow import in the idea
-- [ ] PR notes the one-time release rotation on merge
+- [x] Record deferred installer shallow import in the idea (idea note 01M9R7DCPCCK9N1ZK39W0CE9ZE)
+- [x] PR notes the one-time release rotation on merge
 
 ## Acceptance criteria
 
