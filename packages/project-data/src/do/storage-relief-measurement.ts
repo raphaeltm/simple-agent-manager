@@ -2,6 +2,7 @@ import {
   SEARCH_INDEX_STATE_COMPLETE,
   SEARCH_INDEX_STATE_PRUNED,
 } from './materialization';
+import { rawNumber } from './storage-number';
 import type { StorageSafetyConfig } from './storage-safety';
 import { projectToolPayloadArchiveRelief } from './tool-payload-archive';
 import type { Env } from './types';
@@ -127,16 +128,6 @@ export function toolPayloadStorageReliefRawWindowQuery(
     ORDER BY rw.physical_rowid ASC`,
     params: cursorFilter.params,
   };
-}
-
-function rawNumber(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isSafeInteger(value)) return value;
-  if (typeof value === 'bigint' && value <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(value);
-  if (typeof value === 'string') {
-    const parsed = Number.parseInt(value, 10);
-    return Number.isSafeInteger(parsed) ? parsed : null;
-  }
-  return null;
 }
 
 function clampLimit(config: StorageSafetyConfig, requested: number | null | undefined): number {

@@ -261,6 +261,36 @@ func bodyOf(t *testing.T, rec *httptest.ResponseRecorder) string {
 	return string(data)
 }
 
+func TestFileReadAuthorizationAndPath(t *testing.T) {
+	forEachConfinementRuntime(t, func(t *testing.T, f confinementFixture) {
+		// Modify a tracked file so the same control also exercises git/diff.
+		const marker = "file-read-control"
+		if err := os.WriteFile(filepath.Join(f.repo, "README.md"), []byte(marker+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		path := map[string]string{"path": "README.md"}
+		anonymous := map[string]string{"Cookie": ""}
+		for _, endpoint := range []string{"files/raw", "files/download", "git/file", "git/diff"} {
+			for _, tc := range []struct {
+				params, headers map[string]string
+				status          int
+				want            string
+			}{
+				{path, anonymous, http.StatusUnauthorized, "missing token"},
+				{nil, anonymous, http.StatusUnauthorized, "missing token"},
+				{nil, nil, http.StatusBadRequest, "path query parameter is required"},
+				{path, nil, http.StatusOK, marker},
+			} {
+				rec := f.request(t, endpoint, tc.params, tc.headers)
+				body := bodyOf(t, rec)
+				if rec.Code != tc.status || !strings.Contains(body, tc.want) || (tc.status != http.StatusOK && strings.Contains(body, marker)) {
+					t.Errorf("%s params=%v headers=%v: got %d %q, want %d with %q", endpoint, tc.params, tc.headers, rec.Code, body, tc.status, tc.want)
+				}
+			}
+		}
+	})
+}
+
 // Every read endpoint refuses each way out of the working tree the same way, as not found, and
 // says nothing about what lies beyond it.
 func TestConfinedReadsRefuseEveryPathOutOfTheWorkingTree(t *testing.T) {

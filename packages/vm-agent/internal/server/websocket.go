@@ -383,6 +383,7 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 		sess.SetAttachedWriter(&wsWriter{conn: conn, writeMu: &writeMu, sessionID: sessionID})
 	}
 
+	const invalidSessionID = "invalid session ID"
 	sendSessionError := func(sessionID, errMsg string) {
 		errorData, marshalErr := json.Marshal(map[string]string{"error": errMsg})
 		if marshalErr != nil {
@@ -392,6 +393,22 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 		writeMu.Lock()
 		_ = conn.WriteJSON(wsMessage{Type: "error", SessionID: sessionID, Data: errorData})
 		writeMu.Unlock()
+	}
+
+	// Legacy clients omit the session ID for input and resize.
+	terminalSessionID := func(id string) (string, bool) {
+		if id == "" {
+			asMu.Lock()
+			for id = range attachedSessions {
+				break
+			}
+			asMu.Unlock()
+		}
+		if id != "" && s.validateTerminalSessionID(id) != nil {
+			sendSessionError(id, invalidSessionID)
+			return "", false
+		}
+		return id, true
 	}
 
 	for {
@@ -435,7 +452,7 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if err := s.validateTerminalSessionID(data.SessionID); err != nil {
-				sendSessionError(data.SessionID, "invalid session ID")
+				sendSessionError(data.SessionID, invalidSessionID)
 				continue
 			}
 
@@ -486,7 +503,7 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if err := s.validateTerminalSessionID(data.SessionID); err != nil {
-				sendSessionError(data.SessionID, "invalid session ID")
+				sendSessionError(data.SessionID, invalidSessionID)
 				continue
 			}
 			requestedWorkDir := strings.TrimSpace(data.WorkDir)
@@ -579,7 +596,7 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if err := s.validateTerminalSessionID(data.SessionID); err != nil {
-				sendSessionError(data.SessionID, "invalid session ID")
+				sendSessionError(data.SessionID, invalidSessionID)
 				continue
 			}
 
@@ -619,22 +636,10 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 			writeMu.Unlock()
 
 		case "input":
-			sessionID := msg.SessionID
-			if sessionID == "" {
-				asMu.Lock()
-				for id := range attachedSessions {
-					sessionID = id
-					break
-				}
-				asMu.Unlock()
+			sessionID, ok := terminalSessionID(msg.SessionID)
+			if !ok {
+				continue
 			}
-			if sessionID != "" {
-				if err := s.validateTerminalSessionID(sessionID); err != nil {
-					sendSessionError(sessionID, "invalid session ID")
-					continue
-				}
-			}
-
 			var input wsInputData
 			if err := json.Unmarshal(msg.Data, &input); err != nil {
 				continue
@@ -650,22 +655,10 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 			}
 
 		case "resize":
-			sessionID := msg.SessionID
-			if sessionID == "" {
-				asMu.Lock()
-				for id := range attachedSessions {
-					sessionID = id
-					break
-				}
-				asMu.Unlock()
+			sessionID, ok := terminalSessionID(msg.SessionID)
+			if !ok {
+				continue
 			}
-			if sessionID != "" {
-				if err := s.validateTerminalSessionID(sessionID); err != nil {
-					sendSessionError(sessionID, "invalid session ID")
-					continue
-				}
-			}
-
 			var resize wsResizeData
 			if err := json.Unmarshal(msg.Data, &resize); err != nil {
 				continue
@@ -688,7 +681,7 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if err := s.validateTerminalSessionID(data.SessionID); err != nil {
-				sendSessionError(data.SessionID, "invalid session ID")
+				sendSessionError(data.SessionID, invalidSessionID)
 				continue
 			}
 			ptySession := runtime.PTY.GetSession(data.SessionID)

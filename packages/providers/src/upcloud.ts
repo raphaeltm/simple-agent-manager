@@ -1,4 +1,4 @@
-import type { CredentialProvider, VMSize } from '@simple-agent-manager/shared';
+import type { CredentialProvider } from '@simple-agent-manager/shared';
 
 import { getProviderCatalogOfferings } from './instance-offerings';
 import { resolveVMConfigWithLegacySizeAdapter } from './native-vm-config';
@@ -15,7 +15,6 @@ import type {
   ProviderLogger,
   ProviderOfferingListOptions,
   ProviderRequestContext,
-  SizeConfig,
   VMConfig,
   VMInstance,
   VolumeAttachmentConfig,
@@ -34,6 +33,7 @@ import {
   SAM_VOLUME_FSTAB_OPTIONS,
   SAM_VOLUME_MOUNT_PATH_TEMPLATE,
 } from './types';
+import { UPCLOUD_SIZE_CONFIGS } from './upcloud-metadata';
 import {
   assertUpCloudVolumeSize,
   classifyUpCloudError,
@@ -94,11 +94,8 @@ const locationMetadata = {
   'sg-sin1': { name: 'Singapore', country: 'SG' },
   'au-syd1': { name: 'Sydney', country: 'AU' },
 } as const;
-export const UPCLOUD_SIZE_CONFIGS: Record<VMSize, SizeConfig> = {
-  small: { type: '2xCPU-4GB', price: 'provider-priced', vcpu: 2, ramGb: 4, storageGb: 50 },
-  medium: { type: '4xCPU-8GB', price: 'provider-priced', vcpu: 4, ramGb: 8, storageGb: 80 },
-  large: { type: '8xCPU-16GB', price: 'provider-priced', vcpu: 8, ramGb: 16, storageGb: 160 },
-};
+export { UPCLOUD_SIZE_CONFIGS };
+
 export const UPCLOUD_VOLUME_CAPABILITIES: VolumeCapabilities = {
   supported: true,
   minSizeGb: UPCLOUD_VOLUME_MIN_SIZE_GB,

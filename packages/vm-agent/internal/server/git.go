@@ -91,14 +91,8 @@ func (s *Server) handleGitStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	containerID, workDir, user, err := s.resolveContainerForWorkspace(workspaceID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	workDir, err = s.resolveWorktreeWorkDir(r, workspaceID, containerID, user, workDir)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	containerID, workDir, user, ok := s.resolveRequestWorktree(w, r, workspaceID)
+	if !ok {
 		return
 	}
 
@@ -122,33 +116,14 @@ func (s *Server) handleGitStatus(w http.ResponseWriter, r *http.Request) {
 // handleGitDiff returns the unified diff for a single file.
 // GET /workspaces/{workspaceId}/git/diff?path=...&staged=true|false
 func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
-	workspaceID := r.PathValue("workspaceId")
-	if workspaceID == "" {
-		writeError(w, http.StatusBadRequest, "workspaceId is required")
-		return
-	}
-
-	if !s.requireWorkspaceRequestAuth(w, r, workspaceID) {
-		return
-	}
-	confined, err := requestedConfinement(w, r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	filePath := r.URL.Query().Get("path")
-	if filePath == "" {
-		writeError(w, http.StatusBadRequest, "path query parameter is required")
-		return
-	}
-	if err := sanitizeFilePath(filePath); err != nil {
-		writePathError(w, err, confined)
+	workspaceID, filePath, confined, ok := s.authorizeFileRead(w, r)
+	if !ok {
 		return
 	}
 	// Git reads a confined path from the working tree root; it never leaves the repository.
 	diffPath := filePath
 	if confined {
+		var err error
 		if diffPath, err = confinedGitPath(filePath); err != nil {
 			writeConfinementError(w, err)
 			return
@@ -157,20 +132,15 @@ func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 
 	staged := r.URL.Query().Get("staged") == "true"
 
-	containerID, workDir, user, err := s.resolveContainerForWorkspace(workspaceID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	workDir, err = s.resolveWorktreeWorkDir(r, workspaceID, containerID, user, workDir)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	containerID, workDir, user, ok := s.resolveRequestWorktree(w, r, workspaceID)
+	if !ok {
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), s.config.GitExecTimeout)
 	defer cancel()
 
+	var err error
 	var diff string
 	if staged {
 		diff, _, err = s.execInContainer(ctx, containerID, user, workDir, "git", "diff", "--cached", "--", diffPath)
@@ -184,13 +154,10 @@ func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 
 	// For untracked files, git diff returns empty. Show file content as all-additions.
 	if diff == "" {
-		readPath := filePath
-		if confined {
-			// cat follows symlinks, so an untracked one must still resolve inside the tree.
-			if readPath, err = s.resolveConfinedPath(ctx, containerID, user, workDir, filePath); err != nil {
-				writeConfinementError(w, err)
-				return
-			}
+		readPath, pathErr := s.resolveReadPath(ctx, containerID, user, workDir, filePath, confined)
+		if pathErr != nil {
+			writeConfinementError(w, pathErr)
+			return
 		}
 		content, _, catErr := s.execInContainer(ctx, containerID, user, workDir, "cat", "--", readPath)
 		if catErr == nil && content != "" {
@@ -207,47 +174,22 @@ func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 // handleGitFile returns the full content of a single file.
 // GET /workspaces/{workspaceId}/git/file?path=...&ref=HEAD
 func (s *Server) handleGitFile(w http.ResponseWriter, r *http.Request) {
-	workspaceID := r.PathValue("workspaceId")
-	if workspaceID == "" {
-		writeError(w, http.StatusBadRequest, "workspaceId is required")
-		return
-	}
-
-	if !s.requireWorkspaceRequestAuth(w, r, workspaceID) {
-		return
-	}
-	confined, err := requestedConfinement(w, r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	filePath := r.URL.Query().Get("path")
-	if filePath == "" {
-		writeError(w, http.StatusBadRequest, "path query parameter is required")
-		return
-	}
-	if err := sanitizeFilePath(filePath); err != nil {
-		writePathError(w, err, confined)
+	workspaceID, filePath, confined, ok := s.authorizeFileRead(w, r)
+	if !ok {
 		return
 	}
 
 	ref := r.URL.Query().Get("ref")
 
-	containerID, workDir, user, err := s.resolveContainerForWorkspace(workspaceID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	workDir, err = s.resolveWorktreeWorkDir(r, workspaceID, containerID, user, workDir)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	containerID, workDir, user, ok := s.resolveRequestWorktree(w, r, workspaceID)
+	if !ok {
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), s.config.GitExecTimeout)
 	defer cancel()
 
+	var err error
 	var content string
 	if ref != "" {
 		// Sanitize ref to prevent command injection via git show argument
@@ -265,12 +207,10 @@ func (s *Server) handleGitFile(w http.ResponseWriter, r *http.Request) {
 		}
 		content, _, err = s.execInContainer(ctx, containerID, user, workDir, "git", "show", ref+":"+showPath)
 	} else {
-		readPath := filePath
-		if confined {
-			if readPath, err = s.resolveConfinedPath(ctx, containerID, user, workDir, filePath); err != nil {
-				writeConfinementError(w, err)
-				return
-			}
+		readPath, pathErr := s.resolveReadPath(ctx, containerID, user, workDir, filePath, confined)
+		if pathErr != nil {
+			writeConfinementError(w, pathErr)
+			return
 		}
 		content, _, err = s.execInContainer(ctx, containerID, user, workDir, "cat", "--", readPath)
 	}
@@ -314,14 +254,8 @@ func (s *Server) handleGitBranches(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	containerID, workDir, user, err := s.resolveContainerForWorkspace(workspaceID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	workDir, err = s.resolveWorktreeWorkDir(r, workspaceID, containerID, user, workDir)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	containerID, workDir, user, ok := s.resolveRequestWorktree(w, r, workspaceID)
+	if !ok {
 		return
 	}
 

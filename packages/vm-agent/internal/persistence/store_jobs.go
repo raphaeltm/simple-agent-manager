@@ -2,7 +2,6 @@ package persistence
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"time"
@@ -216,17 +215,6 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-func marshalRedactedDetail(detail map[string]any) string {
-	if len(detail) == 0 {
-		return ""
-	}
-	raw, err := json.Marshal(detail)
-	if err != nil {
-		return ""
-	}
-	return redactPersistedText(string(raw))
 }
 
 func redactPersistedText(value string) string {

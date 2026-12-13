@@ -245,28 +245,8 @@ func (s *Server) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 // handleFileDownload handles GET /workspaces/{workspaceId}/files/download?path=...
 // Streams the file content from the container with Content-Disposition: attachment.
 func (s *Server) handleFileDownload(w http.ResponseWriter, r *http.Request) {
-	workspaceID := r.PathValue("workspaceId")
-	if workspaceID == "" {
-		writeError(w, http.StatusBadRequest, "workspaceId is required")
-		return
-	}
-
-	if !s.requireWorkspaceRequestAuth(w, r, workspaceID) {
-		return
-	}
-	confined, err := requestedConfinement(w, r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	filePath := r.URL.Query().Get("path")
-	if filePath == "" {
-		writeError(w, http.StatusBadRequest, "path query parameter is required")
-		return
-	}
-	if err := sanitizeFilePath(filePath); err != nil {
-		writePathError(w, err, confined)
+	workspaceID, filePath, confined, ok := s.authorizeFileRead(w, r)
+	if !ok {
 		return
 	}
 

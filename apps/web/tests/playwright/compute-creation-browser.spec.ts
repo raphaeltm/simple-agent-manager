@@ -4,15 +4,6 @@ import type { CredentialProvider, ProviderCatalog, ProviderInstanceOffering, Saf
 import { assertNoOverflow, makeMockUser, screenshot } from './audit-helpers';
 
 // Use playwright.compute-creation.config.ts: this imports real components via Vite.
-const project = {
-  id: 'creation-project',
-  name: 'Compute migration 🚀',
-  repository: 'sam/migration',
-  defaultBranch: 'main',
-  installationId: 'installation-1',
-  defaultVmSize: 'large',
-  resourceRequirementsJson: '{"minMemoryGb":4}',
-};
 function nativeOffering(provider: CredentialProvider, location: string, instanceType: string): ProviderInstanceOffering {
   return {
     provider, location, providerInstanceType: instanceType, providerInstanceSku: null,
@@ -39,12 +30,12 @@ const catalogs: ProviderCatalog[] = (['hetzner', 'gcp'] as const).map((provider)
     : [nativeOffering(provider, 'europe-west1-b', 'c3-standard-8')],
 }));
 
-async function openSurface(page: Page, surface: 'nodes' | 'task', options: { rejectCreate?: boolean; catalogs?: ProviderCatalog[]; poolSummary?: SafeEffectiveCapacityPoolSummary } = {}) {
+async function openNodes(page: Page, options: { rejectCreate?: boolean; catalogs?: ProviderCatalog[]; poolSummary?: SafeEffectiveCapacityPoolSummary } = {}) {
   const writes: Array<{ path: string; body: Record<string, unknown> }> = [];
   const errors: string[] = [];
   const unexpected: string[] = [];
   page.on('pageerror', (error) => errors.push(error.stack ?? error.message));
-  await page.route('**/compute-creation-audit?**', (route) => route.fulfill({
+  await page.route('**/compute-creation-audit', (route) => route.fulfill({
     contentType: 'text/html',
     body: `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><script type="module">import RefreshRuntime from '/@react-refresh'; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => (type) => type; window.__vite_plugin_react_preamble_installed__ = true;</script></head><body><div id="root"></div><script type="module" src="/tests/playwright/fixtures/compute-creation-harness.tsx"></script></body></html>`,
   }));
@@ -68,10 +59,7 @@ async function openSurface(page: Page, surface: 'nodes' | 'task', options: { rej
       scope: null, state: 'unconfigured', strategy: null, exhaustionPolicy: null, availableCandidateCount: 0, nativeOfferings: [],
     } };
     else if (path === '/api/github/installations') body = [{ id: 'installation-1', accountLogin: 'sam' }];
-    else if (path === '/api/github/branches') body = [{ name: 'main' }];
-    else if (path === '/api/projects') body = { projects: [project], hasMore: false };
-    else if (path === '/api/projects/creation-project') body = project;
-    else if (path.endsWith('/agent-profiles') || path.endsWith('/skills')) body = { items: [] };
+    else if (path === '/api/nodes/resource-usage') body = { workspaces: [] };
     else if (path === '/api/nodes') body = [];
     else if (path === '/api/workspaces') body = [];
     else {
@@ -80,12 +68,12 @@ async function openSurface(page: Page, surface: 'nodes' | 'task', options: { rej
     }
     return route.fulfill({ json: body });
   });
-  await page.goto(`/compute-creation-audit?surface=${surface}`);
+  await page.goto('/compute-creation-audit');
   return { writes, errors, unexpected };
 }
 
 test('Nodes create posts the selected native offering and shows API rejection', async ({ page }) => {
-  const state = await openSurface(page, 'nodes', { rejectCreate: true });
+  const state = await openNodes(page, { rejectCreate: true });
   // Empty pages have both a header action and an empty-state action. Select
   // the empty-state action deliberately; neither button submits the form.
   const emptyState = page.locator('.glass-surface').filter({
@@ -99,10 +87,7 @@ test('Nodes create posts the selected native offering and shows API rejection', 
   await expect(page.getByLabel('Selected offering resources')).toContainText('€24/month');
   await screenshot(page, 'compute-create-node-catalog');
   await assertNoOverflow(page);
-  const creationForm = page.locator('.glass-surface').filter({
-    has: page.getByLabel('Native offering', { exact: true }),
-  });
-  await creationForm.getByRole('button', { name: 'Create Node', exact: true }).click();
+  await page.getByRole('button', { name: 'Create Node', exact: true }).click();
   await expect(page.getByText('Capacity changed. Please retry.', { exact: true })).toBeVisible();
   expect(state.writes).toHaveLength(1);
   expect(state.writes[0]).toMatchObject({ path: '/api/nodes', body: { provider: 'gcp', providerInstanceType: 'c3-standard-8', vmLocation: 'europe-west1-b' } });
@@ -114,10 +99,9 @@ test('Nodes create posts the selected native offering and shows API rejection', 
 });
 
 async function openNodeForm(page: Page, suppliedCatalogs = catalogs) {
-  const state = await openSurface(page, 'nodes', { catalogs: suppliedCatalogs });
+  const state = await openNodes(page, { catalogs: suppliedCatalogs });
   await page.getByRole('button', { name: 'Create Node', exact: true }).first().click();
-  const form = page.locator('.glass-surface').filter({ has: page.getByLabel('Location', { exact: true }) });
-  return { ...state, form, submit: form.getByRole('button', { name: 'Create Node', exact: true }) };
+  return { ...state, submit: page.getByRole('button', { name: 'Create Node', exact: true }) };
 }
 
 test('Nodes reset native selection when provider or location changes', async ({ page }) => {
@@ -135,6 +119,7 @@ test('Nodes reset native selection when provider or location changes', async ({ 
   await expect(state.submit).toBeDisabled();
   await page.getByLabel('Native offering', { exact: true }).selectOption('c3-standard-8');
   await state.submit.click();
+  await expect(page.getByTestId('destination')).toHaveText('/nodes/created-resource');
   expect(state.writes[0]!.body).toMatchObject({ provider: 'gcp', vmLocation: 'europe-west1-b', providerInstanceType: 'c3-standard-8' });
   expect(state.writes[0]!.body).not.toHaveProperty('vmSize');
   expect(state.errors).toEqual([]);
@@ -148,7 +133,7 @@ for (const selection of ['explicit', 'default'] as const) {
       nativeOfferings: [nativeOffering('hetzner', 'nbg1', 'cx43'), nativeOffering('gcp', 'europe-west1-b', 'c3-standard-8')],
     };
     if (selection === 'default') poolSummary.nativeOfferings!.reverse();
-    const state = await openSurface(page, 'nodes', { catalogs: [], poolSummary });
+    const state = await openNodes(page, { catalogs: [], poolSummary });
     await page.getByRole('button', { name: 'Create Node', exact: true }).first().click();
     const submit = page.getByRole('button', { name: 'Create Node', exact: true }).first();
     if (selection === 'explicit') await page.getByLabel('Cloud Provider').selectOption('gcp');
@@ -173,6 +158,7 @@ for (const selection of ['explicit', 'default'] as const) {
     await expect(submit).toBeDisabled();
     await page.getByLabel('Native offering', { exact: true }).selectOption('cx43');
     await submit.click();
+    await expect(page.getByTestId('destination')).toHaveText('/nodes/created-resource');
     expect(state.writes).toHaveLength(1);
     expect(state.writes[0]!.body).toMatchObject({ provider: 'hetzner', vmLocation: 'nbg1', providerInstanceType: 'cx43' });
     expect(state.writes[0]!.body).not.toHaveProperty('vmSize');
@@ -208,6 +194,7 @@ test('Nodes old catalogs require explicit compatibility opt-in', async ({ page }
   await screenshot(page, 'compute-create-node-compatibility');
   await assertNoOverflow(page);
   await state.submit.click();
+  await expect(page.getByTestId('destination')).toHaveText('/nodes/created-resource');
   expect(state.writes[0]!.body).toMatchObject({ provider: 'hetzner', vmLocation: 'nbg1', vmSize: 'small' });
   expect(state.writes[0]!.body).not.toHaveProperty('providerInstanceType');
   expect(state.errors).toEqual([]);
@@ -229,12 +216,13 @@ test('Nodes native catalog supports long, many and special-character offerings w
   await assertNoOverflow(page);
   await screenshot(page, 'compute-create-node-long-many');
   await state.submit.click();
+  await expect(page.getByTestId('destination')).toHaveText('/nodes/created-resource');
   expect(state.writes[0]!.body.providerInstanceType).toBe('native-1');
   expect(state.errors).toEqual([]);
 });
 
 test('Nodes select installation-funded native capacity without a personal credential catalog', async ({ page }) => {
-  const state = await openSurface(page, 'nodes', { catalogs: [], poolSummary: {
+  const state = await openNodes(page, { catalogs: [], poolSummary: {
     scope: 'installation', state: 'configured-ready', strategy: 'pack', exhaustionPolicy: 'fail', availableCandidateCount: 1,
     nativeOfferings: [{ provider: 'hetzner', location: 'nbg1', providerInstanceType: 'cx43', displayName: 'CX43', vcpu: 8, memoryMb: 16384, diskGb: 160, price: '€24/month' }],
   } });
@@ -243,8 +231,8 @@ test('Nodes select installation-funded native capacity without a personal creden
   await page.getByLabel('Native offering', { exact: true }).selectOption('cx43');
   await screenshot(page, 'compute-create-node-installation');
   await assertNoOverflow(page);
-  const form = page.locator('.glass-surface').filter({ has: page.getByLabel('Native offering', { exact: true }) });
-  await form.getByRole('button', { name: 'Create Node', exact: true }).click();
+  await page.getByRole('button', { name: 'Create Node', exact: true }).click();
+  await expect(page.getByTestId('destination')).toHaveText('/nodes/created-resource');
   expect(state.writes[0]!.body).toMatchObject({ provider: 'hetzner', vmLocation: 'nbg1', providerInstanceType: 'cx43' });
   expect(state.writes[0]!.body).not.toHaveProperty('vmSize');
   expect(state.errors).toEqual([]);
@@ -253,7 +241,7 @@ test('Nodes select installation-funded native capacity without a personal creden
 
 for (const poolState of ['configured-empty', 'migration-pending', 'source-disabled'] as const) {
   test(`Nodes ${poolState} effective pool blocks personal catalog fallback`, async ({ page }) => {
-    const state = await openSurface(page, 'nodes', { poolSummary: {
+    const state = await openNodes(page, { poolSummary: {
       scope: 'user', state: poolState, strategy: 'pack', exhaustionPolicy: 'fail', availableCandidateCount: 0, nativeOfferings: [],
     } });
     await page.getByRole('button', { name: 'Create Node', exact: true }).first().click();
@@ -265,37 +253,3 @@ for (const poolState of ['configured-empty', 'migration-pending', 'source-disabl
     expect(state.errors).toEqual([]);
   });
 }
-
-test('unused standalone TaskSubmitForm validates then emits fractional resources and clears to inheritance', async ({ page }) => {
-  const state = await openSurface(page, 'task');
-  const title = page.getByPlaceholder('Describe the task for the agent...');
-  await title.fill('Compile migration 🚀 <script>');
-  await page.getByRole('button', { name: 'Show advanced options' }).click();
-  await page.getByLabel('vCPU', { exact: true }).fill('-1');
-  await page.getByRole('button', { name: 'Run Now', exact: true }).click();
-  await expect(page.getByTestId('task-submission')).toBeEmpty();
-  await expect(page.getByText(/minVcpu must be/)).toBeVisible();
-  await screenshot(page, 'compute-task-submit-invalid');
-  await page.getByLabel('vCPU', { exact: true }).fill('2.5');
-  await page.getByLabel('Memory (GB)').fill('6');
-  await page.getByLabel('Exclusive node').click();
-  await screenshot(page, 'compute-task-submit-resources');
-  await assertNoOverflow(page);
-  await page.getByRole('button', { name: 'Run Now', exact: true }).click();
-  await expect(page.getByTestId('task-submission')).toContainText('"action":"run"');
-  expect(JSON.parse(await page.getByTestId('task-submission').innerText())).toEqual({
-    action: 'run', title: 'Compile migration 🚀 <script>',
-    options: { resourceRequirements: { minVcpu: 2.5, minMemoryGb: 6, exclusiveNode: true } },
-  });
-  await expect(title).toHaveValue('');
-  await expect(page.getByLabel('vCPU', { exact: true })).toHaveValue('');
-  await title.fill('Save inherited task');
-  await page.getByLabel('vCPU', { exact: true }).fill('4');
-  await page.getByRole('button', { name: 'Inherit project default' }).click();
-  await page.getByRole('button', { name: 'More options' }).click();
-  await page.getByRole('button', { name: 'Save to Backlog' }).click();
-  await expect(page.getByTestId('task-submission')).toContainText('"action":"backlog"');
-  expect(JSON.parse(await page.getByTestId('task-submission').innerText())).toEqual({ action: 'backlog', title: 'Save inherited task', options: {} });
-  expect(state.errors).toEqual([]);
-  expect(state.unexpected).toEqual([]);
-});
