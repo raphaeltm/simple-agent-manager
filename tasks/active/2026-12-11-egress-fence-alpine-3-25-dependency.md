@@ -2,7 +2,7 @@
 
 ## Problem and scope
 
-Complete original PR #3091 while preserving its branch and history. Alpine 3.25 retains the old exact nftables pin, so the image cannot build; the adoption helper must remain aligned to the fence base. Serial release waits for #3090's separate provider-capacity gate. No infrastructure/default changes or gate waivers.
+Complete original PR #3091 while preserving its branch and history. Alpine 3.25 retains the old exact nftables pin, so the image cannot build; the adoption helper must remain aligned to the fence base. Releases remain serial; this DNS-independent candidate may precede #3090 after its own gates pass. No saved infrastructure default changes or gate waivers.
 
 ## Research
 
@@ -24,8 +24,8 @@ Complete original PR #3091 while preserving its branch and history. Alpine 3.25 
 - [ ] Existing selfhost unit/contracts and Docker live helper/backup/adoption tests pass; retain any failed first attempts honestly.
 - [x] Independent security/constitution/domain and implementation completion/docs PASS. Completion review required default-helper coverage: remove the adoption test override so real copy/digest/rollback use the changed default, and clarify the older source fixture comment. Final runtime completion remains pending.
 - [ ] Durable PR evidence, one CodeRabbit request, current full CI.
-- [ ] Normal leased exact-head staging, browser, fresh default VM heartbeat/access/version, unchanged canonical noise24h/10 and strict cleanup.
-- [ ] Final completion validation; normal serial merge after #3090 release disposition, automatic production and basic smoke.
+- [ ] Normal leased exact-head staging, browser, fresh disposable VM heartbeat/access/version, unchanged canonical noise24h/10 and strict cleanup.
+- [ ] Final completion validation; normal serial merge after this candidate passes every gate, automatic production and basic smoke.
 
 ## Acceptance criteria
 
@@ -37,4 +37,14 @@ Image builds reproducibly with exact reviewed OS/package pins; helper-image inva
 - Actual-image probe uses `buildFencePlan`/`renderFenceRuleset`, candidate image nft and fence.sh, independent container network namespace (NET_ADMIN, no external network): control UID65534 reaches live forbidden listener, UID7103 cannot; allowed lease20000 works. Flush-and-restore is detected by monitor; restored rules do not clear lost/check refusal. PASS. Initial probe expected absent httpd; corrected the test listener to the image's nc, with no product change.
 - nftables 1.1.7 includes monitor changes, which makes the actual-image proof material: https://www.netfilter.org/projects/nftables/files/changes-nftables-1.1.7.txt .
 - Broad selfhost unit/contracts: 74 files collected, 73 passed; 1346 tests passed, two pre-existing 5000ms bootstrap timeouts, six skipped. Unmodified affected bootstrap file rerun 9/9 PASS (18.25s). Both outcomes retained; no timeout relaxation.
-- Scoped ESLint and `git diff --check` PASS. Full Docker live suite still running; current CI and all staging/release gates remain pending.
+- Scoped ESLint and `git diff --check` PASS. Corrected full Docker live suite passed19 files/289 tests after restoring documented workspace build prerequisites; the failed first environment setup remains recorded in the PR. Prior full CI48782582266 attempt2 passed; the fresh Dec13 composition requires current CI and runtime gates.
+
+## Dec13 resumed verification plan
+
+- Main472c847c7 merged normally into the original branch; original dependency implementation files remain byte-identical. This includes shipped native Codex runtime support from #3113 without importing human-held #3116.
+- Test-strategy decision under policy1b930820: use one supported disposable Hetzner small/fsn1 fixture for the fresh candidate. The earlier medium/nbg1-only restriction was agent-written. No saved scheduling, concurrency, resource, profile, provider, region or size defaults change. The gate requires fresh heartbeat/access/version and actual image/helper behavior; it does not prescribe a native SKU.
+- The #3116 owner reports a recent successful small/fsn1/cx23 fixture with heartbeat, real chat/files/Git and strict cleanup. That is supporting placement evidence, not this PR's proof; this candidate still requires its own normal leased deployment and bounded fresh fixture.
+- Fresh canonical primary observability at Dec13 00:20UTC failed with11 session-verification503 errors over24h (threshold10). Preserve the canonical gate and coordinate with separate auth repair owner01M9PBTXBRQVST6K3YGY4G0BEH before deployment; no threshold, timeout or auth weakening. Managed check exit1; Workers telemetry403 remains explicitly unavailable. No deployment or fixture has started.
+- Prior exact65ec4c staging48846840088/browser/noise and strict failed-node cleanup passed, normallease release48852968088 passed. They remain historical evidence, not clearance for the Dec13 candidate.
+
+- Fresh composition check after the main merge: four selfhost files passed,156 tests passed and three skipped (159 collected). Format and diff checks passed.
