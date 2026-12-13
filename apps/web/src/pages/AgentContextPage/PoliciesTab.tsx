@@ -1,13 +1,22 @@
 import type { PolicyCategory, ProjectPolicy } from '@simple-agent-manager/shared';
 import { POLICY_CATEGORIES } from '@simple-agent-manager/shared';
 import { Pencil, Trash2 } from 'lucide-react';
-import type { ReactNode } from 'react';
 import { useState } from 'react';
 
 import { useToast } from '../../hooks/useToast';
 import { deletePolicy, updatePolicy } from '../../lib/api';
-import { Badge, FOCUS_RING, GLASS_CARD, SectionHeader } from './index';
 import { PolicyInjectModeControl, PolicyInjectSummary } from './PolicyInjectMode';
+import {
+  Badge,
+  CancelButton,
+  clampConfidence,
+  DeleteDialog,
+  FOCUS_RING,
+  formatDate,
+  GLASS_CARD,
+  IconButton,
+  SectionHeader,
+} from './shared';
 
 const categoryColors: Record<PolicyCategory, string> = {
   rule: 'border-danger/30 bg-danger-tint text-danger-fg',
@@ -15,18 +24,6 @@ const categoryColors: Record<PolicyCategory, string> = {
   delegation: 'border-info/30 bg-info-tint text-info-fg',
   preference: 'border-success/30 bg-success-tint text-success-fg',
 };
-
-function formatDate(ts: number): string {
-  return new Date(ts).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-function clampConfidence(value: number): number {
-  return Math.max(0, Math.min(1, value));
-}
 
 /**
  * An expired policy is still stored and still `active`, it has simply stopped
@@ -36,100 +33,6 @@ function clampConfidence(value: number): number {
  */
 function isExpired(policy: ProjectPolicy, now: number): boolean {
   return policy.expiresAt !== null && policy.expiresAt <= now;
-}
-
-function IconButton({
-  label,
-  children,
-  className = '',
-  onClick,
-}: {
-  label: string;
-  children: ReactNode;
-  className?: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      onClick={(event) => {
-        event.stopPropagation();
-        onClick();
-      }}
-      className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-[var(--sam-form-border)] bg-accent-tint text-fg-muted transition-colors hover:border-[var(--sam-form-border-hover)] hover:text-fg-primary ${FOCUS_RING} ${className}`}
-    >
-      {children}
-    </button>
-  );
-}
-
-function CancelButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={(event) => {
-        event.stopPropagation();
-        onClick();
-      }}
-      className={`min-h-11 rounded-lg border border-[var(--sam-form-border)] bg-transparent px-3 text-sm font-medium text-fg-muted transition-colors hover:text-fg-primary ${FOCUS_RING}`}
-    >
-      Cancel
-    </button>
-  );
-}
-
-function DeleteDialog({
-  policy,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  policy: ProjectPolicy;
-  busy: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="presentation">
-      <button
-        type="button"
-        aria-label="Cancel delete"
-        className="absolute inset-0 bg-overlay backdrop-blur-md"
-        onClick={onCancel}
-      />
-      <div
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="policy-delete-title"
-        aria-describedby="policy-delete-description"
-        className={`${GLASS_CARD} relative w-full max-w-md p-4 shadow-overlay`}
-      >
-        <h3 id="policy-delete-title" className="m-0 text-base font-semibold text-fg-primary">
-          Delete policy
-        </h3>
-        <p
-          id="policy-delete-description"
-          className="m-0 mt-2 text-sm leading-relaxed text-fg-muted"
-        >
-          This will delete <span className="text-fg-primary">{policy.title}</span>. This action
-          cannot be undone.
-        </p>
-        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:justify-end">
-          <CancelButton onClick={onCancel} />
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onConfirm}
-            className={`min-h-11 rounded-lg border border-danger/30 bg-danger-tint px-3 text-sm font-medium text-danger-fg transition-colors hover:border-danger disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS_RING}`}
-          >
-            {busy ? 'Deleting...' : 'Delete'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
 }
 
 function PolicyEditForm({
@@ -377,7 +280,7 @@ function PolicyCard({
       </article>
       {confirmDelete && (
         <DeleteDialog
-          policy={policy}
+          target={{ kind: 'policy', label: policy.title }}
           busy={deleting}
           onCancel={() => setConfirmDelete(false)}
           onConfirm={() => {

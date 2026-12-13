@@ -83,7 +83,7 @@ Without this, content that exceeds the viewport height will be clipped with no w
 
 Prefer existing components from the codebase:
 
-- `VmSizeCard` for VM size selection
+- `ResourceRequirementsInput` for CPU, memory and disk requests
 - Components from `@simple-agent-manager/ui` package
 - Design tokens (CSS custom properties) from `packages/ui/src/tokens/theme.css`
 

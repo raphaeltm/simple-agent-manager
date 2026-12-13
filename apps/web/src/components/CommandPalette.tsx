@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { fileNameFromPath, fuzzyMatch, type FuzzyMatchResult } from '../lib/fuzzy-match';
 import type { ShortcutDefinition } from '../lib/keyboard-shortcuts';
 import { formatShortcut, getPaletteShortcuts } from '../lib/keyboard-shortcuts';
+import { HighlightedText } from './palette-highlighted-text';
 import type { WorkspaceTabItem } from './WorkspaceTabStrip';
 
 // ── Result types ──
@@ -168,49 +169,6 @@ function buildResults(
   return groups;
 }
 
-/** Render text with matched character indices highlighted. */
-function HighlightedText({ text, matches }: { text: string; matches: number[] }) {
-  if (matches.length === 0) return <>{text}</>;
-
-  const matchSet = new Set(matches);
-  const parts: Array<{ text: string; highlighted: boolean }> = [];
-  let current = '';
-  let currentHighlighted = false;
-
-  for (let i = 0; i < text.length; i++) {
-    // text.length-bounded index, so text[i] is always defined here; the
-    // `continue` is unreachable but required for type narrowing.
-    const ch = text[i];
-    if (ch === undefined) continue;
-    const isMatch = matchSet.has(i);
-    if (i === 0) {
-      currentHighlighted = isMatch;
-      current = ch;
-    } else if (isMatch === currentHighlighted) {
-      current += ch;
-    } else {
-      parts.push({ text: current, highlighted: currentHighlighted });
-      current = ch;
-      currentHighlighted = isMatch;
-    }
-  }
-  if (current) parts.push({ text: current, highlighted: currentHighlighted });
-
-  return (
-    <>
-      {parts.map((part, i) =>
-        part.highlighted ? (
-          <span key={i} className="text-tn-blue font-semibold">
-            {part.text}
-          </span>
-        ) : (
-          <span key={i}>{part.text}</span>
-        )
-      )}
-    </>
-  );
-}
-
 // ── Component ──
 
 /**
@@ -366,7 +324,11 @@ export function CommandPalette({
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <span className="text-xs shrink-0">{resultIcon(result)}</span>
                       <span className="text-xs text-tn-fg overflow-hidden text-ellipsis whitespace-nowrap">
-                        <HighlightedText text={result.label} matches={result.matches} />
+                        <HighlightedText
+                          text={result.label}
+                          matches={result.matches}
+                          highlightClass="text-tn-blue"
+                        />
                       </span>
                     </div>
                     {result.kind === 'command' && (

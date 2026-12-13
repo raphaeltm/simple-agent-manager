@@ -417,6 +417,11 @@ function ProjectLibraryContent({ cacheNamespace }: { cacheNamespace: string }) {
   // ---------------------------------------------------------------------------
   const handleUploadFiles = useCallback(
     (newFiles: File[]) => {
+      // Only files already in this directory block an upload, not earlier entries in this batch.
+      const existingNames = new Set<string>();
+      for (const file of allFiles) {
+        if (file.directory === currentDirectory) existingNames.add(file.filename);
+      }
       for (const file of newFiles) {
         if (file.size > LIBRARY_DEFAULTS.UPLOAD_MAX_BYTES) {
           const id = `upload-${++uploadIdCounter}`;
@@ -433,10 +438,7 @@ function ProjectLibraryContent({ cacheNamespace }: { cacheNamespace: string }) {
           continue;
         }
 
-        const existing = allFiles.find(
-          (f) => f.filename === file.name && f.directory === currentDirectory
-        );
-        if (existing) continue;
+        if (existingNames.has(file.name)) continue;
 
         const id = `upload-${++uploadIdCounter}`;
         const item: UploadItem = { id, file, progress: 0, status: 'uploading' };

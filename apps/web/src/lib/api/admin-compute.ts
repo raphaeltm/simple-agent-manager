@@ -1,27 +1,6 @@
 import { request } from './client';
 
 // =============================================================================
-// Admin Compute Usage
-// =============================================================================
-
-export type {
-  AdminComputeUsageResponse,
-  AdminUserDetailedUsage,
-} from '@simple-agent-manager/shared';
-
-export async function fetchAdminComputeUsage(): Promise<
-  import('@simple-agent-manager/shared').AdminComputeUsageResponse
-> {
-  return request('/api/admin/usage/compute');
-}
-
-export async function fetchAdminUserComputeUsage(
-  userId: string
-): Promise<import('@simple-agent-manager/shared').AdminUserDetailedUsage> {
-  return request(`/api/admin/usage/compute/${userId}`);
-}
-
-// =============================================================================
 // Admin Node Usage
 // =============================================================================
 
@@ -51,14 +30,7 @@ export type {
   AdminDefaultQuotaResponse,
   AdminUserQuotasListResponse,
   AdminUserQuotaSummary,
-  AdminUserResolvedQuota,
 } from '@simple-agent-manager/shared';
-
-export async function fetchAdminDefaultQuota(): Promise<
-  import('@simple-agent-manager/shared').AdminDefaultQuotaResponse
-> {
-  return request('/api/admin/quotas/default');
-}
 
 export async function updateAdminDefaultQuota(
   monthlyVcpuHoursLimit: number | null
@@ -73,12 +45,6 @@ export async function fetchAdminUserQuotas(
   signal?: AbortSignal
 ): Promise<import('@simple-agent-manager/shared').AdminUserQuotasListResponse> {
   return request('/api/admin/quotas/users', { signal });
-}
-
-export async function fetchAdminUserQuota(
-  userId: string
-): Promise<import('@simple-agent-manager/shared').AdminUserResolvedQuota> {
-  return request(`/api/admin/quotas/users/${userId}`);
 }
 
 export async function updateAdminUserQuota(

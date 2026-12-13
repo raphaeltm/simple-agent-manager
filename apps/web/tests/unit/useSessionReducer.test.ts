@@ -279,6 +279,32 @@ describe('useSessionReducer hook (batching)', () => {
     vi.useRealTimers();
   });
 
+  it('advances revisions only for applied deltas, preserving untouched row identities', () => {
+    const { result } = renderHook(() => useSessionReducer());
+    const row = makeSession();
+    act(() => result.current.resetSessions([row]));
+    const sessionId = row.id;
+    const cases: [SessionEvent, number][] = [
+      [{ type: 'session.activity', payload: { sessionId } }, 0],
+      [{ type: 'attention.resolved', payload: { sessionId, markerId: 'stale' } }, 0],
+      [{ type: 'session.failed', payload: { sessionId: 'missing' } }, 0],
+      [{ type: 'session.updated', payload: { sessionId, topic: 'new' } }, 1],
+      [{ type: 'session.created', payload: { id: 'other', createdAt: 1, status: 'active', messageCount: 0 } }, 2],
+      [{ type: 'session.agent_completed', payload: { sessionId, agentCompletedAt: 2 } }, 3],
+    ];
+    let sessions = [row];
+    for (const [event, revision] of cases) {
+      const previous = result.current.sessions;
+      sessions = applySessionEvent(sessions, event);
+      act(() => {
+        result.current.dispatchEvent(event);
+        expect(result.current.captureSnapshot()).toEqual({ sessions, revision });
+      });
+      if (revision === 0) expect(result.current.sessions).toBe(previous);
+      if (revision === 3) expect(result.current.sessions[0]).toBe(previous[0]);
+    }
+  });
+
   it('batches multiple rapid events into a single state update', async () => {
     const { result } = renderHook(() => useSessionReducer());
 
