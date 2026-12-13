@@ -88,7 +88,7 @@ git diff-tree -r -z \
 
 # A missing tree, a wrong source path or an empty listing must abort: falling back
 # to a commit SHA would restore the per-deploy rotation this script removes.
-[ -s "$entries" ] || fail "$commit has no $AGENT_SOURCE_PATH build inputs"
+[[ -s "$entries" ]] || fail "$commit has no $AGENT_SOURCE_PATH build inputs"
 
 printf '%s\n' "$MANIFEST_FORMAT" >"$manifest"
 cat "$entries" >>"$manifest"
