@@ -33,7 +33,7 @@ jobs:
           df -h "$RUNNER_TEMP"
       - name: Install pinned Rust and build dependencies
         run: |
-          rustup toolchain install 1.95.0 --profile minimal
+          rustup toolchain install 1.99.1 --profile minimal
           sudo apt-get update
           sudo apt-get install -y pkg-config libssl-dev clang cmake protobuf-compiler python3-tomli
       - name: Build exact source patches for review

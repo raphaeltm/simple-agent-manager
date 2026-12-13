@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $# -ge 1 && $# -le 2 ]] || { echo "usage: $0 <reviewed-archive.tar> [previous-reviewed-archive.tar]" >&2; exit 2; }
+[[ $# -ge 1 && $# -le 3 ]] || { echo "usage: $0 <reviewed-archive.tar> [previous-reviewed-archive.tar] [historical-reviewed-archive.tar]" >&2; exit 2; }
 archive=$(realpath -- "$1")
 scripts=$(cd -- "$(dirname -- "$0")" && pwd -P)
 test_dir=$(mktemp -d)
@@ -17,8 +17,8 @@ fi
 # Production installs as root but launches agents as an unprivileged user.
 # mktemp-created release directories must not retain owner-only traversal.
 if [[ "$EUID" == 0 ]]; then
-  [[ $(runuser -u nobody -- "$root/current/bin/codex" --version) == 'codex-cli 0.160.0-sam-c2.2' ]]
-  [[ $(runuser -u nobody -- "$root/current/bin/codex-acp" --version) == '@agentclientprotocol/codex-acp 2.1.1-sam-c2.3' ]]
+  [[ $(runuser -u nobody -- "$root/current/bin/codex" --version) == 'codex-cli 0.177.3-sam-c3.1' ]]
+  [[ $(runuser -u nobody -- "$root/current/bin/codex-acp" --version) == '@agentclientprotocol/codex-acp 2.14.0-sam-c3.1' ]]
 fi
 current=$(readlink -- "$root/current")
 [[ "$current" == releases/* ]]
@@ -136,15 +136,30 @@ second_pid=$!
 wait "$first_pid"
 wait "$second_pid"
 [[ $(readlink -- "$root/current") == "$current" ]]
-if [[ $# -eq 2 ]]; then
+if [[ $# -ge 2 ]]; then
   prior_archive=$(realpath -- "$2")
-  printf '%s  %s\n' 1fd3c07846581888284ed9c9d02bc1f51e3673610c3688d8da98db47030bfb95 "$prior_archive" | sha256sum --check --status
+  printf '%s  %s\n' 384d0071527848b68df318c04f2e6e040f2eea67131bbd5b6f66cc58f5bd65bd "$prior_archive" | sha256sum --check --status
   upgrade_root="$test_dir/upgrade"
   mkdir "$upgrade_root"
   tar --extract --file "$prior_archive" --directory "$upgrade_root" --no-same-owner
-  prior='sam-codex-acp-2.1.1-sam-c2.2+cli-0.160.0-sam-c2.2-codemode2'
+  prior='sam-codex-acp-2.1.1-sam-c2.3+cli-0.160.0-sam-c2.2-codemode2'
   find "$upgrade_root" -type d -exec chmod 755 -- {} +
   [[ $(readlink -- "$upgrade_root/current") == "releases/$prior" ]]
+  if [[ $# -eq 3 ]]; then
+    historical_archive=$(realpath -- "$3")
+    printf '%s  %s\n' 1fd3c07846581888284ed9c9d02bc1f51e3673610c3688d8da98db47030bfb95 "$historical_archive" | sha256sum --check --status
+    historical='sam-codex-acp-2.1.1-sam-c2.2+cli-0.160.0-sam-c2.2-codemode2'
+    # A C2.2 -> C2.3 install retains this exact rollback publication and pointer.
+    tar --extract --file "$historical_archive" --directory "$upgrade_root" --no-same-owner --exclude=./current
+    ln -s "releases/$historical" "$upgrade_root/previous"
+    cp "$upgrade_root/catalog/$historical.sha256" "$test_dir/historical-catalog"
+    printf '\n# tampered historical catalog\n' >> "$upgrade_root/catalog/$historical.sha256"
+    if "$installer" "$archive" "$upgrade_root" >/dev/null 2>&1; then
+      echo 'tampered historical rollback accepted' >&2; exit 1
+    fi
+    [[ $(readlink -- "$upgrade_root/current") == "releases/$prior" && $(readlink -- "$upgrade_root/previous") == "releases/$historical" ]]
+    cp "$test_dir/historical-catalog" "$upgrade_root/catalog/$historical.sha256"
+  fi
   # Every rejected predecessor leaves the active link and new publication alone.
   for target in "releases/$prior/bin/codex-acp" "catalog/$prior.sha256" "notices/$prior/CLI-LICENSE" "catalog/$prior.notices.sha256"; do
     cp -- "$upgrade_root/$target" "$test_dir/prior-original"
@@ -170,8 +185,8 @@ if [[ $# -eq 2 ]]; then
   (cd "$upgrade_root/previous" && sha256sum --check --status "$upgrade_root/catalog/$prior.sha256")
   (cd "$upgrade_root/notices/$prior" && sha256sum --check --status "$upgrade_root/catalog/$prior.notices.sha256")
   [[ $("$upgrade_root/previous/bin/codex" --version) == 'codex-cli 0.160.0-sam-c2.2' ]]
-  [[ $("$upgrade_root/previous/bin/codex-acp" --version) == '@agentclientprotocol/codex-acp 2.1.1-sam-c2.2' ]]
-  [[ $("$upgrade_root/current/bin/codex-acp" --version) == '@agentclientprotocol/codex-acp 2.1.1-sam-c2.3' ]]
+  [[ $("$upgrade_root/previous/bin/codex-acp" --version) == '@agentclientprotocol/codex-acp 2.1.1-sam-c2.3' ]]
+  [[ $("$upgrade_root/current/bin/codex-acp" --version) == '@agentclientprotocol/codex-acp 2.14.0-sam-c3.1' ]]
   "$installer" "$archive" "$upgrade_root" >/dev/null
   [[ $(readlink -- "$upgrade_root/previous") == "releases/$prior" ]]
   echo 'reviewed predecessor upgrade, tamper rejection and rollback preservation passed'

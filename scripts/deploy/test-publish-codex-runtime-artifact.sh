@@ -11,7 +11,7 @@ cat > "$private/bin/curl" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 url=${!#}
-[[ "$url" == https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/test-bucket/acp/codex/releases/384d0071527848b68df318c04f2e6e040f2eea67131bbd5b6f66cc58f5bd65bd/codex-runtime-linux-amd64.tar.gz ]]
+[[ "$url" == https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/test-bucket/acp/codex/releases/be83db2b631211f5838d2cee1a855dca1272d2126a2e5cb7352b5f097a5a852c/codex-runtime-linux-amd64.tar.gz ]]
 [[ " $* " == *" --aws-sigv4 aws:amz:auto:s3 "* && " $* " == *" --user test-key:test-secret "* ]]
 operation=get headers='' upload='' output=''
 while (($#)); do

@@ -90,9 +90,9 @@ func TestCodexAstraModelSelectionIsAppliedOrFailsClosed(t *testing.T) {
 		wantErr            string
 	}{
 		{name: "supported Astra model is selected"},
-		{name: "rejected Astra model stops startup", reject: true, wantErr: `cannot apply requested Codex model "gpt-6-astra"`},
-		{name: "rejected Astra model stops restored session", reject: true, loadSession: true, wantErr: `cannot apply requested Codex model "gpt-6-astra"`},
-		{name: "missing model option stops startup", missingModelOption: true, wantErr: `cannot apply requested Codex model "gpt-6-astra"`},
+		{name: "rejected Astra model stops startup", reject: true, wantErr: `cannot apply requested Codex model "gpt-6.3-astra"`},
+		{name: "rejected Astra model stops restored session", reject: true, loadSession: true, wantErr: `cannot apply requested Codex model "gpt-6.3-astra"`},
+		{name: "missing model option stops startup", missingModelOption: true, wantErr: `cannot apply requested Codex model "gpt-6.3-astra"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tmpDir := t.TempDir()
@@ -128,7 +128,7 @@ func TestCodexAstraModelSelectionIsAppliedOrFailsClosed(t *testing.T) {
 				context.Background(),
 				"openai-codex",
 				&agentCredential{credential: "test-key", credentialKind: "api-key"},
-				&agentSettingsPayload{Model: "gpt-6-astra", Effort: "xhigh"},
+				&agentSettingsPayload{Model: "gpt-6.3-astra", Effort: "xhigh"},
 				previousSessionID,
 				false,
 			)
@@ -168,8 +168,8 @@ func TestCodexAstraModelSelectionIsAppliedOrFailsClosed(t *testing.T) {
 				if got := params["configId"]; got != "model" {
 					t.Fatalf("configId=%v, want model", got)
 				}
-				if got := params["value"]; got != "gpt-6-astra" {
-					t.Fatalf("value=%v, want gpt-6-astra", got)
+				if got := params["value"]; got != "gpt-6.3-astra" {
+					t.Fatalf("value=%v, want gpt-6.3-astra", got)
 				}
 			case <-time.After(500 * time.Millisecond):
 				t.Fatal("Codex model selection request was not sent")
@@ -209,7 +209,7 @@ func TestCodexAstraModelRejectionStopsRestartReplacement(t *testing.T) {
 		context.Background(),
 		"openai-codex",
 		&agentCredential{credential: "test-key", credentialKind: "api-key"},
-		&agentSettingsPayload{Model: "gpt-6-astra", Effort: "xhigh"},
+		&agentSettingsPayload{Model: "gpt-6.3-astra", Effort: "xhigh"},
 		"",
 		crashRecoverySnapshot{},
 		nil,
@@ -232,7 +232,7 @@ func TestCodexAstraModelRejectionStopsRestartReplacement(t *testing.T) {
 	if status != HostError {
 		t.Fatalf("status=%s, want %s", status, HostError)
 	}
-	if !strings.Contains(statusErr, `cannot apply requested Codex model "gpt-6-astra"`) {
+	if !strings.Contains(statusErr, `cannot apply requested Codex model "gpt-6.3-astra"`) {
 		t.Fatalf("statusErr=%q, want rejected Astra model context", statusErr)
 	}
 }
@@ -285,7 +285,7 @@ func serveCodexModelACP(
 					continue
 				}
 				writeAgentLine(writer, `{"jsonrpc":"2.0","id":`+string(request.ID)+
-					`,"result":{"configOptions":[`+codexModelConfigOption("gpt-6-astra")+`]}}`)
+					`,"result":{"configOptions":[`+codexModelConfigOption("gpt-6.3-astra")+`]}}`)
 			default:
 				writeAgentLine(writer, `{"jsonrpc":"2.0","id":`+string(request.ID)+`,"result":{}}`)
 			}
@@ -295,5 +295,5 @@ func serveCodexModelACP(
 
 func codexModelConfigOption(currentValue string) string {
 	return `{"id":"model","name":"Model","category":"model","type":"select","currentValue":"` + currentValue +
-		`","options":[{"value":"gpt-5.6-sol","name":"GPT-5.6 Sol"},{"value":"gpt-6-astra","name":"GPT-6 Astra"}]}`
+		`","options":[{"value":"gpt-5.6-sol","name":"GPT-5.6 Sol"},{"value":"gpt-6.3-astra","name":"GPT-6 Astra"}]}`
 }

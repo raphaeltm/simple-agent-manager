@@ -56,7 +56,7 @@ export const REVIEWED_BUILD_SCRIPTS: Readonly<Record<string, { sha256: string; r
     },
     'container-artifacts/install-codex-runtime.sh': {
       // packages/vm-agent/internal/acp/codex_runtime_installer.sh
-      sha256: '4b7423700284436e21ed40995d5b8bf10c00f0fe47a1526d6bd1298968b462a3',
+      sha256: '0f1fbc6b9d7ffe697c71731ea56fe42c3eab72aafd6fa91242feb6cda4c167cd',
       reason: 'installs from the copied, checksum-verified codex runtime archive only',
     },
     'container-artifacts/patch-claude-acp.sh': {

@@ -34,7 +34,7 @@ RUN set -eux; \
     apt-get install -y --no-install-recommends gh; \
     npm install -g \
       @agentclientprotocol/claude-agent-acp@0.102.0 @anthropic-ai/claude-code@2.1.321 \
-      @agentclientprotocol/codex-acp@2.1.1 @openai/codex@0.160.0 \
+      @agentclientprotocol/codex-acp@2.14.0 @openai/codex@0.177.3 \
       @google/gemini-cli@0.61.0 @ampcode/cli@0.0.1790261352-g2ab14a; \
     sh /tmp/patch-claude-acp.sh; \
     rm /tmp/patch-claude-acp.sh; \

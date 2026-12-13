@@ -121,7 +121,10 @@ const CLAUDE_MODELS: ModelGroup[] = [
 // ---------------------------------------------------------------------------
 
 const CODEX_MODELS: ModelGroup[] = [
-  modelGroup('GPT-6.1 / 6 (Latest)', [
+  modelGroup('GPT-6.3 / 6.2 / 6.1 / 6 (Latest)', [
+    { id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra' },
+    { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra' },
+    { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' },
     { id: 'gpt-6-astra', name: 'GPT-6 Astra' },
     { id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol' },
     { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra' },
