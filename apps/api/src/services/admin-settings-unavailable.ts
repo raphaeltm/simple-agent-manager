@@ -48,10 +48,12 @@ export function settingsUnavailable(
   if (error instanceof AdminSettingsUnavailableError && error.diagnostic) return error;
   const category =
     error instanceof AdminSettingsUnavailableError ? error.d1Category : d1ErrorCategory(error);
+  let failureReason: Reason = 'unexpected';
+  if (category) failureReason = 'd1';
+  else if (error instanceof IoTimeoutError) failureReason = 'deadline';
   const diagnostic: Diagnostic = {
     operation,
-    reason:
-      reason ?? (category ? 'd1' : error instanceof IoTimeoutError ? 'deadline' : 'unexpected'),
+    reason: reason ?? failureReason,
     elapsedMs: Math.max(0, Date.now() - startedAt),
   };
   log.warn('admin_settings.bootstrap_unavailable', {
