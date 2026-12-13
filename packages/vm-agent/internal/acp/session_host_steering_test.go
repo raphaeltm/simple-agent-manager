@@ -244,6 +244,8 @@ func TestSteeringSupportFromInitialize(t *testing.T) {
 		{"stock codex 2.1.1 starts detached turns", "@agentclientprotocol/codex-acp", "2.1.1", advertised, true, false},
 		{"sam codex c2.2 lacks backport", "@agentclientprotocol/codex-acp", "2.1.1-sam-c2.2", advertised, true, false},
 		{"sam codex c2.3 backport", "@agentclientprotocol/codex-acp", "2.1.1-sam-c2.3", advertised, true, true},
+		{"sam codex c3.1 upstream fallback", "@agentclientprotocol/codex-acp", "2.14.0-sam-c3.1", advertised, true, true},
+		{"unknown sam codex c3 build fails closed", "@agentclientprotocol/codex-acp", "2.14.0-sam-c3.2", advertised, true, false},
 		{"codex 2.4.0 upstream", "@agentclientprotocol/codex-acp", "2.4.0", advertised, true, true},
 		{"codex preview needs allowlist", "@agentclientprotocol/codex-acp", "2.5.1-preview.22", advertised, true, false},
 		{"sam opencode advertises idle behavior", "OpenCode", "2.2.5-sam-s1", withIdle, true, true},

@@ -4,16 +4,19 @@ set -euo pipefail
 [[ $# -eq 2 ]] || { echo "usage: $0 <reviewed-archive.tar.gz> <install-root>" >&2; exit 2; }
 archive=$(realpath -- "$1")
 root=$2
-identity='sam-codex-acp-2.1.1-sam-c2.3+cli-0.160.0-sam-c2.2-codemode2'
-prior_identity='sam-codex-acp-2.1.1-sam-c2.2+cli-0.160.0-sam-c2.2-codemode2'
-prior_catalog_hash='02c1b8818f856effeb90a076ace5ab70a9e25b81dadcbf78be000f53113c3b1e'
-prior_notices_hash='1b8edf18ddd7ea418024c1feb8b48697fe4e408fba33c315ac79d2ab9ef4b7cd'
-notices_hash='3e5f9feeac43307d7cd7a05516fd0824a374d7a6b28dcb9a9e3a0af555c91a3c'
-archive_hash='384d0071527848b68df318c04f2e6e040f2eea67131bbd5b6f66cc58f5bd65bd'
-archive_size=136243963
-catalog_hash='8ad7f5887ea09d76152ee9889b0055ee230b18af30eb070695b7279c550c5d58'
-[[ $(uname -m) == x86_64 && $(node -p 'process.versions.node.split(".")[0]') -ge 22 ]] || {
-  echo 'candidate requires Linux x86_64 and Node 22+' >&2; exit 1;
+identity='sam-codex-acp-2.14.0-sam-c3.1+cli-0.177.3-sam-c3.1-codemode3'
+prior_identity='sam-codex-acp-2.1.1-sam-c2.3+cli-0.160.0-sam-c2.2-codemode2'
+prior_catalog_hash='8ad7f5887ea09d76152ee9889b0055ee230b18af30eb070695b7279c550c5d58'
+prior_notices_hash='3e5f9feeac43307d7cd7a05516fd0824a374d7a6b28dcb9a9e3a0af555c91a3c'
+historical_identity='sam-codex-acp-2.1.1-sam-c2.2+cli-0.160.0-sam-c2.2-codemode2'
+historical_catalog_hash='02c1b8818f856effeb90a076ace5ab70a9e25b81dadcbf78be000f53113c3b1e'
+historical_notices_hash='1b8edf18ddd7ea418024c1feb8b48697fe4e408fba33c315ac79d2ab9ef4b7cd'
+notices_hash='176d3813006882ed2cba9fb0fa6ac3b79dec4d45cd2f7a99f516b4ff99951f9c'
+archive_hash='be83db2b631211f5838d2cee1a855dca1272d2126a2e5cb7352b5f097a5a852c'
+archive_size=153529257
+catalog_hash='2e4b14eaba6ea78890c83a2db8677620396ede808ce434ee608228ba1899b94c'
+[[ $(uname -m) == x86_64 ]] && node -e 'if (+process.versions.node.split(".")[0] < 22 || typeof require("node:zlib").createZstdDecompress !== "function") process.exit(1)' || {
+  echo 'candidate requires Linux x86_64 and Node 22.15+' >&2; exit 1;
 }
 [[ $(uname -s) == Linux && -f "$archive" && ! -L "$root" ]] || exit 1
 # Pin bytes in a private directory before verification or waiting for a lock.
@@ -78,8 +81,9 @@ trusted_file() {
 verify_release() {
   local selected=${2:-$identity} expected_catalog cli_version adapter_version
   case "$selected" in
-    "$identity") expected_catalog=$catalog_hash; cli_version='0.160.0-sam-c2.2'; adapter_version='2.1.1-sam-c2.3' ;;
-    "$prior_identity") expected_catalog=$prior_catalog_hash; cli_version='0.160.0-sam-c2.2'; adapter_version='2.1.1-sam-c2.2' ;;
+    "$identity") expected_catalog=$catalog_hash; cli_version='0.177.3-sam-c3.1'; adapter_version='2.14.0-sam-c3.1' ;;
+    "$prior_identity") expected_catalog=$prior_catalog_hash; cli_version='0.160.0-sam-c2.2'; adapter_version='2.1.1-sam-c2.3' ;;
+    "$historical_identity") expected_catalog=$historical_catalog_hash; cli_version='0.160.0-sam-c2.2'; adapter_version='2.1.1-sam-c2.2' ;;
     *) return 1 ;;
   esac
   local release="$1/releases/$selected" catalog="$1/catalog/$selected.sha256"
@@ -101,6 +105,7 @@ verify_notices() {
   case "$selected" in
     "$identity") expected_notices=$notices_hash ;;
     "$prior_identity") expected_notices=$prior_notices_hash ;;
+    "$historical_identity") expected_notices=$historical_notices_hash ;;
     *) return 1 ;;
   esac
   local notices="$1/notices/$selected" manifest="${2:-$1/catalog/$selected.notices.sha256}"
@@ -156,10 +161,6 @@ verify_prior() {
     public_release "$root/releases/$prior_identity" &&
     verify_notices "$root" "" "$prior_identity"
 }
-if [[ -e "$root/previous" || -L "$root/previous" ]]; then
-  [[ -L "$root/previous" && $(readlink -- "$root/previous") == "releases/$prior_identity" ]] || exit 1
-  verify_prior || exit 1
-fi
 migrating=false
 if [[ -e "$root/current" || -L "$root/current" ]]; then
   [[ -L "$root/current" ]] || exit 1
@@ -167,6 +168,21 @@ if [[ -e "$root/current" || -L "$root/current" ]]; then
     "releases/$identity") ;;
     "releases/$prior_identity") verify_prior || exit 1; migrating=true ;;
     *) echo 'unapproved active release; explicit migration required' >&2; exit 1 ;;
+  esac
+fi
+# C2.3 may itself retain the verified C2.2 rollback link. Accept that history
+# only while migrating from C2.3; it never authorizes C2.2 as the active runtime.
+if [[ -e "$root/previous" || -L "$root/previous" ]]; then
+  [[ -L "$root/previous" ]] || exit 1
+  case "$(readlink -- "$root/previous")" in
+    "releases/$prior_identity") verify_prior || exit 1 ;;
+    "releases/$historical_identity")
+      [[ "$migrating" == true ]] || exit 1
+      verify_release "$root" "$historical_identity" &&
+        public_release "$root/releases/$historical_identity" &&
+        verify_notices "$root" "" "$historical_identity" || exit 1
+      ;;
+    *) exit 1 ;;
   esac
 fi
 notices="$root/notices/$identity"

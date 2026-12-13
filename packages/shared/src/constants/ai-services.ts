@@ -240,6 +240,13 @@ export interface PlatformAIModel {
   costPer1kOutputTokens: number;
   /** Cost per 1K prefix-cache-hit input tokens (USD), when the provider prices them separately. */
   costPer1kCachedInputTokens?: number;
+  /** Standard long-context rates apply to the entire request above this input count. */
+  longContextPricing?: {
+    inputTokenThreshold: number;
+    costPer1kInputTokens: number;
+    costPer1kOutputTokens: number;
+    costPer1kCachedInputTokens?: number;
+  };
   /** Context window size in tokens. */
   contextWindow: number;
   /** Tool-call reliability for agent loop suitability. */
@@ -345,6 +352,9 @@ const OPENAI_GPT56_PREVIEW_PROFILE = {
 type OpenAIModelTuple = readonly [string, string, PlatformAIModelTier, number, number, string];
 
 const OPENAI_GPT6_MODELS = [
+  ['gpt-6.3-astra', 'GPT-6.3 Astra', 'premium', 0.008, 0.04, 'openai-premium'],
+  ['gpt-6.2-astra', 'GPT-6.2 Astra', 'premium', 0.008, 0.04, 'openai-premium'],
+  ['gpt-6.2-sol', 'GPT-6.2 Sol', 'premium', 0.002, 0.01, 'openai-premium'],
   ['gpt-6-astra', 'GPT-6 Astra', 'premium', 0.01, 0.05, 'openai-premium'],
   ['gpt-6.1-sol', 'GPT-6.1 Sol', 'premium', 0.002, 0.01, 'openai-premium'],
   ['gpt-6.1-terra', 'GPT-6.1 Terra', 'premium', 0.001, 0.005, 'openai-premium'],
@@ -554,9 +564,27 @@ export const PLATFORM_AI_MODELS: PlatformAIModel[] = [
         contextWindow: 1050000,
         toolCallSupport: 'excellent',
         intendedRole: 'workspace-agent',
-        // GPT-6.1 Sol and Terra require Responses for tool calls.
+        // Keep tool calls on Responses for newer GPT-6 models, as for GPT-6.1 Sol.
         supportsChatCompletionsToolCalls:
-          id === 'gpt-6.1-sol' || id === 'gpt-6.1-terra' ? false : undefined,
+          id === 'gpt-6.3-astra' ||
+          id === 'gpt-6.2-astra' ||
+          id === 'gpt-6.2-sol' ||
+          id === 'gpt-6.1-sol' ||
+          id === 'gpt-6.1-terra'
+            ? false
+            : undefined,
+        // Published Standard pricing, checked 2026-12-12 against OpenAI model docs.
+        ...(id === 'gpt-6.3-astra' || id === 'gpt-6.2-astra' || id === 'gpt-6.2-sol'
+          ? {
+              costPer1kCachedInputTokens: costPer1kInputTokens / 20,
+              longContextPricing: {
+                inputTokenThreshold: 272000,
+                costPer1kInputTokens: costPer1kInputTokens * 2,
+                costPer1kOutputTokens: costPer1kOutputTokens * 1.5,
+                costPer1kCachedInputTokens: costPer1kInputTokens / 10,
+              },
+            }
+          : {}),
         fallbackGroup,
       })
   ),
@@ -652,18 +680,6 @@ export const PLATFORM_AI_MODELS: PlatformAIModel[] = [
     label: 'GPT-5.3 Codex',
     ...OPENAI_CODEX_PREMIUM_PROFILE,
   }),
-  // GPT-5 Mini (deprecating Aug 10, 2026)
-  openAIModel({
-    id: 'gpt-5-mini',
-    label: 'GPT-5 Mini',
-    tier: 'standard',
-    costPer1kInputTokens: 0.00025,
-    costPer1kOutputTokens: 0.002,
-    contextWindow: 400000,
-    toolCallSupport: 'excellent',
-    intendedRole: 'workspace-agent',
-    fallbackGroup: 'openai-standard',
-  }),
   // Reasoning models (deprecating Oct 23, 2026)
   openAIModel({
     id: 'o4-mini',
@@ -675,17 +691,6 @@ export const PLATFORM_AI_MODELS: PlatformAIModel[] = [
     toolCallSupport: 'excellent',
     intendedRole: 'workspace-agent',
     fallbackGroup: 'openai-standard',
-  }),
-  openAIModel({
-    id: 'o3',
-    label: 'O3',
-    tier: 'premium',
-    costPer1kInputTokens: 0.002,
-    costPer1kOutputTokens: 0.008,
-    contextWindow: 200000,
-    toolCallSupport: 'excellent',
-    intendedRole: 'workspace-agent',
-    fallbackGroup: 'openai-premium',
   }),
   // GPT-4.1 (legacy, still available)
   openAIModel({

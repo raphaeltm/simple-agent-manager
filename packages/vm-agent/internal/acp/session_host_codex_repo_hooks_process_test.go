@@ -23,7 +23,7 @@ import (
 // the session's working directory carries SAM's own Codex hooks (rule delivery and the Stop
 // gate) and a canary rule. A synthetic Responses API stands in for the model, so nothing
 // leaves the machine. Set SAM_CODEX_ACP_ADAPTER and SAM_CODEX_CLI to run it, e.g. after
-// `npm install @openai/codex@0.160.0 @agentclientprotocol/codex-acp@2.1.1`.
+// `npm install @openai/codex@0.177.3 @agentclientprotocol/codex-acp@2.14.0`.
 //
 // The control runs the same session with the CODEX_CONFIG SAM sent before the trust change.
 // codex-acp trusts the session's roots as projects either way; without bypass_hook_trust Codex
