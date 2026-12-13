@@ -53,7 +53,7 @@ const POLICY_PATH = 'scripts/quality/large-binaries.json';
 export function globToRegExp(glob: string): RegExp {
   let pattern = '';
   for (let i = 0; i < glob.length; i++) {
-    const char = glob[i]!;
+    const char = glob.charAt(i);
     if (glob.startsWith('**/', i)) {
       pattern += '(?:.*/)?';
       i += 2;
@@ -65,7 +65,7 @@ export function globToRegExp(glob: string): RegExp {
       i += 1;
     } else if (char === '*') pattern += '[^/]*';
     else if (char === '?') pattern += '[^/]';
-    else pattern += char.replace(/[.+^${}()|[\]\\]/gu, '\\$&');
+    else pattern += char.replace(/[.+^${}()|[\]\\]/gu, String.raw`\$&`);
   }
   return new RegExp(`^${pattern}$`, 'u');
 }
@@ -101,24 +101,26 @@ export function parsePolicy(raw: unknown, env: NodeJS.ProcessEnv = process.env):
   };
 }
 
+type PathClass = 'evidence' | 'allowed' | 'other';
+
+// Evidence first: an allowlist glob such as `**/fixtures/**` must not reopen `tasks/`.
+function classifyPath(path: string, policy: LargeBinaryPolicy): PathClass {
+  if (matchesAny(path, policy.evidencePaths)) return 'evidence';
+  if (matchesAny(path, policy.allowedPaths)) return 'allowed';
+  return 'other';
+}
+
 export function findLargeBinaryViolations(
   changes: BinaryChange[],
   policy: LargeBinaryPolicy
 ): LargeBinaryFinding[] {
   const findings: LargeBinaryFinding[] = [];
-  // Evidence first: an allowlist glob such as `**/fixtures/**` must not reopen `tasks/`.
-  const classify = (path: string) =>
-    matchesAny(path, policy.evidencePaths)
-      ? 'evidence'
-      : matchesAny(path, policy.allowedPaths)
-        ? 'allowed'
-        : 'other';
   for (const change of changes) {
-    const pathClass = classify(change.path);
+    const pathClass = classifyPath(change.path, policy);
     const existedInSameClass =
       change.oldBytes !== null &&
-      (change.oldPath === null || classify(change.oldPath) === pathClass);
-    if (existedInSameClass && change.newBytes <= change.oldBytes!) continue;
+      (change.oldPath === null || classifyPath(change.oldPath, policy) === pathClass);
+    if (existedInSameClass && change.newBytes <= (change.oldBytes ?? 0)) continue;
     if (pathClass === 'evidence') {
       findings.push({ ...change, reason: 'evidence-path' });
     } else if (pathClass === 'other' && change.newBytes > policy.maxBytes) {
@@ -128,78 +130,94 @@ export function findLargeBinaryViolations(
   return findings;
 }
 
+// A fixed path, like the other repository checks, rather than a PATH lookup.
+const GIT_BINARY = '/usr/bin/git';
+
 function git(args: string[], cwd: string): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  return execFileSync(GIT_BINARY, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
 }
 
-/** Binary files added, modified, renamed or copied between two commits, with blob sizes. */
-export function collectBinaryChanges(cwd: string, base: string, head: string): BinaryChange[] {
-  const mergeBase = git(['merge-base', base, head], cwd).trim();
-  const range = [mergeBase, head];
-
-  // --numstat -z: "<added>\t<deleted>\t<path>\0" or, for renames/copies,
-  // "<added>\t<deleted>\t\0<old>\0<new>\0". Binary files report "-\t-".
+/**
+ * Paths git classifies as binary, from `--numstat -z` output: "<added>\t<deleted>\t<path>\0",
+ * or for renames/copies "<added>\t<deleted>\t\0<old>\0<new>\0". Binary files report "-\t-".
+ */
+export function parseBinaryPaths(numstat: string): Set<string> {
   const binaryPaths = new Set<string>();
-  const numstat = git(
-    ['diff', '--numstat', '-z', '-M', '-C', '--no-ext-diff', ...range],
-    cwd
-  ).split('\0');
-  for (let i = 0; i < numstat.length; i++) {
-    const entry = numstat[i];
+  const fields = numstat.split('\0');
+  for (let i = 0; i < fields.length; i++) {
+    const entry = fields[i];
     if (!entry) continue;
     // Only the first two tabs are separators: a path may itself contain tabs.
     const match = /^([^\t]*)\t([^\t]*)\t([\s\S]*)$/.exec(entry);
     if (!match)
       throw new Error(`large-binaries: unexpected numstat entry ${JSON.stringify(entry)}`);
     const [, added, deleted, path] = match;
-    const isBinary = added === '-' && deleted === '-';
+    let changedPath = path;
     if (path === '') {
-      const newPath = numstat[i + 2]!;
+      changedPath = fields[i + 2];
       i += 2;
-      if (isBinary) binaryPaths.add(newPath);
-    } else if (isBinary && path) {
-      binaryPaths.add(path);
+    }
+    if (added === '-' && deleted === '-' && changedPath) binaryPaths.add(changedPath);
+  }
+  return binaryPaths;
+}
+
+interface RawEntry {
+  kind: string;
+  oldSha: string;
+  newSha: string;
+  path: string;
+  oldPath: string | null;
+}
+
+/** `--raw -z` output: ":<mode> <mode> <oldsha> <newsha> <status>\0<path>\0[<newpath>\0]". */
+export function parseRawEntries(raw: string): RawEntry[] {
+  const entries: RawEntry[] = [];
+  const fields = raw.split('\0');
+  for (let i = 0; i < fields.length; i++) {
+    const meta = fields[i];
+    if (!meta?.startsWith(':')) continue;
+    const [, , oldSha = '', newSha = '', status = ''] = meta.slice(1).split(' ');
+    const kind = status.charAt(0);
+    const firstPath = fields[i + 1] ?? '';
+    i += 1;
+    if (kind === 'R' || kind === 'C') {
+      entries.push({ kind, oldSha, newSha, path: fields[i + 1] ?? '', oldPath: firstPath });
+      i += 1;
+    } else {
+      entries.push({ kind, oldSha, newSha, path: firstPath, oldPath: null });
     }
   }
+  return entries;
+}
+
+/** Binary files added, modified, renamed or copied between two commits, with blob sizes. */
+export function collectBinaryChanges(cwd: string, base: string, head: string): BinaryChange[] {
+  const mergeBase = git(['merge-base', base, head], cwd).trim();
+  const range = [mergeBase, head];
+  const binaryPaths = parseBinaryPaths(
+    git(['diff', '--numstat', '-z', '-M', '-C', '--no-ext-diff', ...range], cwd)
+  );
   if (binaryPaths.size === 0) return [];
 
-  // --raw -z: ":<mode> <mode> <oldsha> <newsha> <status>\0<path>\0[<newpath>\0]"
+  const sizes = new Map<string, number>();
+  const sizeOf = (sha: string): number => {
+    const size = sizes.get(sha) ?? Number(git(['cat-file', '-s', sha], cwd).trim());
+    sizes.set(sha, size);
+    return size;
+  };
   const changes: BinaryChange[] = [];
   const raw = git(
     ['diff', '--raw', '-z', '-M', '-C', '--no-abbrev', '--no-ext-diff', ...range],
     cwd
-  ).split('\0');
-  const sizes = new Map<string, number>();
-  const sizeOf = (sha: string): number => {
-    const known = sizes.get(sha);
-    if (known !== undefined) return known;
-    const size = Number(git(['cat-file', '-s', sha], cwd).trim());
-    sizes.set(sha, size);
-    return size;
-  };
-  for (let i = 0; i < raw.length; i++) {
-    const meta = raw[i];
-    if (!meta?.startsWith(':')) continue;
-    const [, , oldSha, newSha, status] = meta.slice(1).split(' ');
-    const kind = status!.charAt(0);
-    const firstPath = raw[i + 1]!;
-    let path = firstPath;
-    let oldPath: string | null = null;
-    i += 1;
-    if (kind === 'R' || kind === 'C') {
-      oldPath = firstPath;
-      path = raw[i + 1]!;
-      i += 1;
-    }
-    if (!binaryPaths.has(path)) continue;
-    binaryPaths.delete(path);
-    if (kind === 'D') continue;
-    const isNewPath = kind === 'A';
+  );
+  for (const entry of parseRawEntries(raw)) {
+    if (!binaryPaths.delete(entry.path) || entry.kind === 'D') continue;
     changes.push({
-      path,
-      oldPath,
-      newBytes: sizeOf(newSha!),
-      oldBytes: isNewPath ? null : sizeOf(oldSha!),
+      path: entry.path,
+      oldPath: entry.oldPath,
+      newBytes: sizeOf(entry.newSha),
+      oldBytes: entry.kind === 'A' ? null : sizeOf(entry.oldSha),
     });
   }
   // Fail closed: a binary numstat reported but the raw diff did not would otherwise vanish.
