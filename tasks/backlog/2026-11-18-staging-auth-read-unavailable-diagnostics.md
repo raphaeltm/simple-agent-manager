@@ -186,3 +186,61 @@ The eleven December12 503s remain unexplained until a matching live original
 boundary failure is captured. Clean retries, no recurrence, or age-out noise PASS
 must never be reported as a root-cause repair. The backlog remains open for that
 original problem even if the bounded diagnostic repair ships.
+
+### Successor bounded verification — diagnostic repair passes; original cause unresolved
+
+Runtime candidate `61acac7617ae6f7ac48aee98b54df26afd78e543`,
+[PR3117](https://github.com/raphaeltm/simple-agent-manager/pull/3117):
+
+- Root lint, typecheck and build passed. Final root test aggregate passed all41
+  tasks: API19,193 passed/eight skipped; web5,656 passed. Initial unrelated
+  installer-build/web timing failures passed their isolated and full reruns;
+  three old blanket-warning assertions were scoped to their actual status/lock
+  events, then the full API suite passed. No failure was waived.
+- Independent local Cloudflare, security, test and final completion reviews all
+  passed; findings addressed. Final-timing surgical mutation removes only the
+  failed waiter's cause argument: exactly the shared-flight test fails while
+  seven controls pass; restoring it passes all eight.
+- [Full ready CI49078735802](https://github.com/raphaeltm/simple-agent-manager/actions/runs/49078735802)
+  passed on the runtime candidate, including all Workers shards. External Codex
+  review found no issues; Sonar has zero open issues. CodeRabbit was requested
+  once when ready; the repository's ready/label request workflows failed at
+  startup and its comment reports Review skipped/auto reviews disabled. The
+  best-effort wait ended under normal policy; no retrigger or human waiver.
+- [Normal primary staging49079017135](https://github.com/raphaeltm/simple-agent-manager/actions/runs/49079017135)
+  and smoke passed under this task's lease. Cloudflare independently confirmed
+  Worker version `2665f11e-5fea-436c-9b3b-1ad8f3279042` at100%, with the full
+  runtime SHA in its annotation. No infrastructure or credential defaults changed.
+- One actual bounded Playwright capture ran07:07:21.405–07:08:57.137 UTC on
+  December13. Login and authoritative get-session returned200 with session/user
+  present. Dashboard, projects and settings passed on375x667 and1280x800
+  (six authenticated navigations, expected paths/headings). All twelve actual
+  installations requests returned200 in three concurrent batches spanning65.6s;
+  durations1,198–2,524ms. Zero console/page errors; sign-out returned200 and the
+  browser closed. Two earlier browser launches stopped before any staging HTTP
+  request due missing local browser/OS prerequisites; standard installation and
+  a secret-free launch check resolved those prerequisites.
+- The supported telemetry endpoint returned200 for the bounded07:07:16.405–
+  07:09:34.499 UTC window. The positive control returned100 events at its disclosed
+  limit100. The targeted bootstrap/auth-unavailable query returned zero matches;
+  a separate observability D1 count returned zero matching persisted errors.
+  No raw telemetry, exception text, SQL parameters, cookies, credentials or
+  identity values were saved in this evidence.
+- [Normal lease release49080433369](https://github.com/raphaeltm/simple-agent-manager/actions/runs/49080433369)
+  succeeded after live checks. No VM, container or project fixtures were created;
+  the test session signed out and the detached local mutation worktree was removed.
+- The post-capture canonical noise gate at07:10:38–39 UTC **failed on eleven**
+  historical session-verification errors, using the unchanged24-hour window and
+  threshold10. Its legacy telemetry403 remains explicitly unavailable, never
+  zero. Full current-head CI and actual canonical noise PASS remain release gates;
+  this evidence-only task update requires current-head CI again, not another live
+  capture of unchanged runtime code.
+
+**The original503 cause remains unresolved.** No matching live original failure
+was reproduced, so no cause-specific repair is justified. The exact remaining gap
+is the original settings/credential operation and reason for the historical eleven
+failures; the repaired sanitized metadata will discriminate a future naturally
+occurring matching failure. Clean retries, this quiet bounded window and any later
+age-out noise PASS do not prove a root-cause fix. Do not repeat tails or provisioning
+indefinitely. Keep the existing backlog/Idea open for the original problem and
+preserve all unrelated PR ownership and human holds.
