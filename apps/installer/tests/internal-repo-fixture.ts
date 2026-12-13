@@ -1,8 +1,8 @@
 // A stateful stand-in for the Cloudflare Artifacts REST API (internal-repo.ts), shaped on
-// the documented routes and the error codes observed on the staging account (2026-12-10):
-// a missing repo answers 404 with code 10200, a token without the permission 403.
+// the documented routes and the error codes observed on the staging account (2026-12-10,
+// 2026-12-13): a missing repo answers 404 with code 10200, a token without the permission
+// 403, and a new repo's log an empty list.
 export interface FakeRepo {
-  importing: boolean;
   commits: Set<string>;
   files: Map<string, string>;
 }
@@ -18,7 +18,9 @@ export function fakeArtifacts(account: string) {
   const state = {
     mode: 'ok' as 'ok' | 'forbidden' | 'no-product',
     repos: new Map<string, FakeRepo>(),
-    imports: [] as { name: string; body: Record<string, unknown> }[],
+    creates: [] as Record<string, unknown>[],
+    /** How Cloudflare answers a create, when it refuses (as its import answered 413/10402). */
+    createRefusal: null as { status: number; code: number } | null,
     deletes: [] as string[],
     tokens: [] as FakeToken[],
     fileReads: [] as string[],
@@ -62,15 +64,29 @@ export function fakeArtifacts(account: string) {
       if (token) token.revoked = true;
       return ok({ id: parts[1] });
     }
+    if (parts[0] === 'repos' && !parts[1] && method === 'POST') {
+      const body = JSON.parse(String(init.body)) as { name: string };
+      state.creates.push(body);
+      if (state.createRefusal) return error(state.createRefusal.status, state.createRefusal.code);
+      if (state.repos.has(body.name)) return error(409, 10409);
+      state.repos.set(body.name, { commits: new Set(), files: new Map() });
+      return Response.json(
+        {
+          success: true,
+          errors: [],
+          result: {
+            id: 'repo',
+            name: body.name,
+            remote: 'x',
+            token: 'art_v2_x_create-token-never-kept',
+          },
+        },
+        { status: 201 }
+      );
+    }
     if (parts[0] !== 'repos' || !parts[1]) return error(404, 7003);
     const name = parts[1];
     const repo = state.repos.get(name);
-    if (parts[2] === 'import' && method === 'POST') {
-      if (repo) return error(409, 10409);
-      state.imports.push({ name, body: JSON.parse(String(init.body)) });
-      state.repos.set(name, { importing: true, commits: new Set(), files: new Map() });
-      return ok({ id: 'repo', name, remote: 'ignored', token: 'art_v2_x_import-token-never-kept' });
-    }
     if (!repo) return error(404, 10200);
     if (parts.length === 2 && method === 'DELETE') {
       state.repos.delete(name);
@@ -78,8 +94,8 @@ export function fakeArtifacts(account: string) {
       return ok({ id: 'repo' });
     }
     if (parts.length === 2) return ok({ id: 'repo', name, default_branch: 'main' });
-    if (repo.importing) return error(409, 10409);
-    if (parts[2] === 'log') return ok([{ hash: [...repo.commits].at(-1) }]);
+    if (parts[2] === 'log')
+      return ok(repo.commits.size ? [{ hash: [...repo.commits].at(-1) }] : []);
     if (parts[2] === 'commit')
       // Cloudflare answers a missing commit with its generic not-found code, as for a repo.
       return repo.commits.has(parts[3] ?? '') ? ok({ hash: parts[3] }) : error(404, 10200);
@@ -97,14 +113,14 @@ export function fakeArtifacts(account: string) {
     handles: (url: string) =>
       url.startsWith('https://api.cloudflare.com/') && url.includes('/artifacts/'),
     handle,
-    /** A repo whose import finished, holding these commits with the installer protocol files. */
+    /** A filled repo, holding these commits with the installer protocol files. */
     ready(name: string, commits: string[], protocol: string) {
       const files = new Map([
         ['scripts/deploy/installer-protocol.json', protocol],
         ['scripts/deploy/installer-builder-bootstrap.sh', '#!/bin/sh'],
         ['scripts/deploy/installer-engine-cli.ts', '// engine'],
       ]);
-      state.repos.set(name, { importing: false, commits: new Set(commits), files });
+      state.repos.set(name, { commits: new Set(commits), files });
     },
   };
 }

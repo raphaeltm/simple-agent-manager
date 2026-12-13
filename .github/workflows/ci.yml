@@ -208,6 +208,8 @@ jobs:
               - 'packages/worker-core/**'
               # apps/installer reads the installer protocol and source cache.
               - 'scripts/deploy/installer-*'
+              # Its Artifacts fill smoke runs the VM agent release resolver on the clone.
+              - 'scripts/deploy/resolve-vm-agent-release.sh'
               # The www integrations catalog test checks the app's agent sign-in matrix.
               - 'apps/web/src/components/AgentSettingsCard.tsx'
             vm-agent:

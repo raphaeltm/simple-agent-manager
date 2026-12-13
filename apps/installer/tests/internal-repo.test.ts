@@ -5,55 +5,326 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { account, commit, flat, later, remote, repoName, target, world } from './service-world';
 
+/** A new service: its first visit created the repo empty and its alarm started the fill. */
+async function fillingWorld() {
+  const w = await world();
+  await w.page();
+  await w.coordinator.alarm();
+  return w;
+}
+/** A fill that pushed part of the history, then a check that Cloudflare refused. */
+async function refusedMidFill() {
+  const w = await fillingWorld();
+  w.sync.report({ state: 'running', result: { after: commit, pushes: 1, done: 10, total: 3752 } });
+  await w.sync.builder.alarm();
+  w.makeReady();
+  w.artifacts.state.mode = 'forbidden';
+  await w.page('/sync', { go: '1' });
+  expect(w.repo()).toMatchObject({ status: 'unavailable' });
+  return w;
+}
+/** The running sync job reaches its deadline and the builder stops it. */
+async function expireSync(w: Awaited<ReturnType<typeof world>>) {
+  const job = w.sync.memory.values.get('sync') as { deadline: number };
+  w.sync.memory.values.set('sync', { ...job, deadline: Date.now() - 1 });
+  await w.sync.builder.alarm();
+}
+
 describe('the internal repo', () => {
-  it('is created once, by importing GitHub main with its full history, and followed while it imports', async () => {
+  it('is created once, empty, and filled by the sync job, with its progress on the page', async () => {
     const w = await world();
-    expect(flat(await w.page())).toContain(`Importing GitHub main into ${repoName}`);
-    expect(w.artifacts.state.imports).toEqual([
-      {
-        name: repoName,
-        // No depth: builds refuse a shallow clone (internal-repo.ts, importInternalRepo).
-        body: { url: 'https://github.com/raphaeltm/simple-agent-manager.git', branch: 'main' },
-      },
-    ]);
-    // A forced re-check (the owner's button, the alarm) sees the import running: no second import.
+    let html = flat(await w.page());
+    expect(html).toContain('Filling internal repo.');
+    expect(html).toContain('Builds use GitHub until it is full.');
+    expect(w.artifacts.state.creates).toEqual([{ name: repoName, default_branch: 'main' }]);
+    // The first visit arms the alarm, which starts the fill: a sync job of the empty repo.
+    expect(w.coordinatorMemory.alarm()).toBeLessThanOrEqual(Date.now() + 60000);
+    await w.coordinator.alarm();
+    expect(w.sync.starts).toHaveLength(1);
+    expect(w.repo()).toMatchObject({ status: 'filling', sync: { trigger: 'fill' } });
+    // Forced re-checks (the owner's button, the alarm) see the repo: no second create.
     await w.page('/sync', { go: '1' });
     await w.coordinator.alarm();
-    expect(w.artifacts.state.imports).toHaveLength(1);
-    expect(w.repo()).toMatchObject({ name: repoName, status: 'importing' });
-    // The import finishes: the next check reports it ready and runs its first sync.
-    w.makeReady();
-    await w.coordinator.alarm();
-    const html = flat(await w.page());
-    expect(html).toContain(`Builds use ${repoName}, this installation’s own copy of GitHub main.`);
-    expect(html).toContain('A sync is running.');
+    expect(w.artifacts.state.creates).toHaveLength(1);
     expect(w.sync.starts).toHaveLength(1);
-    expect(w.artifacts.state.imports).toHaveLength(1);
+    // The container reports its progress in GitHub main's first-parent commits.
+    w.sync.report({
+      state: 'running',
+      result: { upstream: later, after: commit, pushes: 3, done: 1200, total: 3752 },
+    });
+    await w.sync.builder.alarm();
+    html = flat(await w.page());
+    expect(html).toContain('Filling internal repo: 1,200 of 3,752 commits.');
+    expect(html).toContain('A fill is running.');
+    // A repo whose branch has commits but whose fill has not finished is still filling.
+    w.makeReady();
+    await w.page('/sync', { go: '1' });
+    expect(w.repo()).toMatchObject({ status: 'filling' });
+    w.sync.report({
+      state: 'completed',
+      result: { upstream: later, after: later, pushes: 11, done: 3752, total: 3752 },
+    });
+    await w.sync.builder.alarm();
+    html = flat(await w.page());
+    expect(html).toContain(`Builds use ${repoName}, this installation’s own copy of GitHub main.`);
+    expect(html).not.toContain('Filling');
+    expect(w.repo()).toMatchObject({ status: 'ready', lastSyncedCommit: later });
+    expect(w.repo()).not.toHaveProperty('fill');
     // The service's own Cloudflare answers never reach the page or storage as tokens.
     expect(JSON.stringify([...w.coordinatorMemory.values])).not.toContain(
-      'import-token-never-kept'
+      'create-token-never-kept'
     );
   });
 
-  it('reports an import that never finishes and imports again on request', async () => {
+  it('continues an interrupted fill from where it stopped: soon on its own, or now on Check again', async () => {
+    const w = await fillingWorld();
+    w.sync.report({
+      state: 'running',
+      result: { after: commit, pushes: 4, done: 900, total: 3752 },
+    });
+    await w.sync.builder.alarm();
+    await expireSync(w);
+    const html = flat(await w.page());
+    expect(html).toContain('Filling internal repo: 900 of 3,752 commits.');
+    expect(html).toMatch(
+      /The last attempt \(.+ UTC\) stopped: the sync job reached its time limit\. It continues from where it stopped around .+ UTC, or now with Check again\./
+    );
+    expect(html).toContain('Check again');
+    // Retried after the configured delay (10 minutes by default), not the daily interval.
+    const record = w.repo() as { nextSyncAt: number };
+    expect(record.nextSyncAt).toBeGreaterThan(Date.now() + 9 * 60000);
+    expect(record.nextSyncAt).toBeLessThan(Date.now() + 11 * 60000);
+    await w.coordinator.alarm();
+    expect(w.sync.starts).toHaveLength(1);
+    // "Check again" continues it now.
+    await w.page('/sync', { go: '1' });
+    expect(w.sync.starts).toHaveLength(2);
+    expect(w.repo()).toMatchObject({
+      status: 'filling',
+      sync: { trigger: 'fill', status: 'running' },
+    });
+  });
+
+  it('waits an hour before retrying a fill attempt that moved nothing', async () => {
+    const w = await fillingWorld();
+    w.sync.report({ state: 'failed', failure: { reason: 'push-rejected' }, result: { pushes: 0 } });
+    await w.sync.builder.alarm();
+    expect(flat(await w.page())).toContain('stopped: the internal repo refused a push.');
+    const record = w.repo() as { nextSyncAt: number };
+    expect(record.nextSyncAt).toBeGreaterThan(Date.now() + 50 * 60000);
+  });
+
+  it('says what failed and what happens next when Cloudflare refuses to create the repo, and creates it on Check again', async () => {
     const w = await world();
-    await w.page();
-    const record = w.repo()!;
+    w.artifacts.state.createRefusal = { status: 413, code: 10402 };
+    expect(flat(await w.page())).toContain(
+      'Internal repo unavailable: Cloudflare refused to create it: HTTP 413, error 10402. Builds use GitHub meanwhile. This service checks again every 6 hours, or now with Check again.'
+    );
+    w.artifacts.state.createRefusal = null;
+    await w.page('/sync', { go: '1' });
+    expect(w.artifacts.state.creates).toHaveLength(2);
+    expect(w.sync.starts).toHaveLength(1);
+    expect(w.repo()).toMatchObject({ status: 'filling', sync: { trigger: 'fill' } });
+  });
+
+  for (const legacy of [
+    { status: 'unavailable', reason: 'Cloudflare answered HTTP 413' },
+    { status: 'importing', importStartedAt: 1 },
+    { status: 'failed', reason: 'the import from GitHub did not finish' },
+  ])
+    it(`recovers on its own from a first import that ended ${legacy.status} (${legacy.reason ?? 'in progress'})`, async () => {
+      // A service whose Cloudflare import was refused before it updated itself to this code.
+      const w = await world();
+      w.coordinatorMemory.values.set('internalRepo', {
+        name: repoName,
+        checkedAt: Date.now(),
+        ...legacy,
+      });
+      await w.coordinator.alarm();
+      expect(w.artifacts.state.creates).toEqual([{ name: repoName, default_branch: 'main' }]);
+      expect(w.sync.starts).toHaveLength(1);
+      expect(w.repo()).toMatchObject({ status: 'filling', sync: { trigger: 'fill' } });
+      expect(w.repo()).not.toHaveProperty('importStartedAt');
+      expect(flat(await w.page())).toContain('Filling internal repo.');
+    });
+
+  it('fills a repo left by an unfinished import, once it has updated itself to this code', async () => {
+    const w = await world();
+    // The repo exists (an import was accepted once) but its branch has no commit.
+    w.artifacts.state.repos.set(repoName, { commits: new Set(), files: new Map() });
     w.coordinatorMemory.values.set('internalRepo', {
-      ...record,
-      importStartedAt: Date.now() - 3 * 3600000,
+      name: repoName,
+      status: 'failed',
+      reason: 'the import from GitHub did not finish',
+      checkedAt: Date.now(),
     });
     await w.coordinator.alarm();
-    const html = flat(await w.page());
-    expect(html).toContain(
-      'Internal repo unavailable: the import from GitHub did not finish. Builds use GitHub, as before.'
-    );
-    expect(html).toContain('Retry import');
-    expect(w.artifacts.state.deletes).toEqual([]);
+    expect(w.artifacts.state.creates).toHaveLength(0);
+    expect(w.sync.starts).toHaveLength(1);
+    expect(w.repo()).toMatchObject({ status: 'filling', sync: { trigger: 'fill' } });
+    expect(w.repo()).not.toHaveProperty('reason');
+  });
+
+  /** A ready repo synced once at `commit`, then a sync job whose report says it refills. */
+  async function refilling(before: string) {
+    const w = await world();
+    w.makeReady();
     await w.page('/sync', { go: '1' });
-    expect(w.artifacts.state.deletes).toEqual([repoName]);
-    expect(w.artifacts.state.imports).toHaveLength(2);
-    expect(w.repo()).toMatchObject({ status: 'importing' });
+    w.sync.report({ state: 'completed', result: { before: commit, after: commit, pushes: 0 } });
+    await w.sync.builder.alarm();
+    // The fake container would otherwise still report the first job as completed.
+    w.sync.report({ state: 'running' });
+    await w.page('/sync', { go: '1' });
+    w.sync.report({
+      state: 'running',
+      result: {
+        before,
+        upstream: later,
+        after: later,
+        pushes: 2,
+        refilled: true,
+        done: 40,
+        total: 3000,
+      },
+    });
+    await w.sync.builder.alarm();
+    return w;
+  }
+
+  it('shows a refill when GitHub main’s history was rewritten, and clears it once the refill completes', async () => {
+    // The internal main is still the commit last synced: GitHub's history moved away from it.
+    const w = await refilling(commit);
+    let html = flat(await w.page());
+    expect(html).toContain(
+      'GitHub main’s history was rewritten; refilling. Refilled so far: 40 of 3,000 commits.'
+    );
+    // Cut short by its deadline after progress, it continues soon, not at the next daily sync.
+    await expireSync(w);
+    html = flat(await w.page());
+    expect(html).toContain('It continues from where it stopped around');
+    expect((w.repo() as { nextSyncAt: number }).nextSyncAt).toBeLessThan(Date.now() + 11 * 60000);
+    w.sync.report({ state: 'running' });
+    await w.page('/sync', { go: '1' });
+    w.sync.report({
+      state: 'completed',
+      result: { before: later, upstream: later, after: later, pushes: 5, done: 3000, total: 3000 },
+    });
+    await w.sync.builder.alarm();
+    html = flat(await w.page());
+    expect(html).not.toContain('refilling');
+    expect(w.repo()).not.toHaveProperty('refilling');
+    expect(w.repo()).not.toHaveProperty('mainRepairedAt');
+    expect(w.repo()).toMatchObject({ status: 'ready', lastSyncedCommit: later });
+  });
+
+  it('says so when the internal main, not GitHub, was replaced, and records the repair', async () => {
+    const w = await refilling('e'.repeat(40));
+    expect(flat(await w.page())).toContain(
+      'The internal main was replaced with history GitHub main does not share; refilling.'
+    );
+    w.sync.report({
+      state: 'completed',
+      result: { before: 'e'.repeat(40), after: later, pushes: 9, done: 3000, total: 3000 },
+    });
+    await w.sync.builder.alarm();
+    expect(flat(await w.page())).toContain('moved a rewritten main back onto GitHub main');
+  });
+
+  it('keeps a fill’s own schedule: a build check does not restart it early', async () => {
+    const w = await world();
+    await w.page();
+    // Installed from GitHub while the repo is new; its fill then stops after some progress.
+    expect((await w.request('/deploy', { confirmed: 'yes' })).status).toBe(303);
+    w.deploy.report({ state: 'completed' });
+    await w.deploy.builder.alarm();
+    await w.coordinator.alarm();
+    expect(w.sync.starts).toHaveLength(1);
+    w.sync.report({
+      state: 'failed',
+      failure: { reason: 'push-rejected' },
+      result: { after: commit, pushes: 1, done: 10, total: 3752 },
+    });
+    await w.sync.builder.alarm();
+    await w.page();
+    // The partly filled repo holds the first commit; an update check sees the newer release
+    // missing from it, which would start a sync of a ready repo, but leaves the fill alone.
+    w.makeReady();
+    const preview = await w.request('/update-preview', { go: '1' });
+    expect(preview.status).toBe(200);
+    expect(flat(await preview.text())).toContain('Review your update');
+    expect(w.sync.starts).toHaveLength(1);
+    // The owner's Check again still continues it at once.
+    w.sync.report({ state: 'running' });
+    await w.page('/sync', { go: '1' });
+    expect(w.sync.starts).toHaveLength(2);
+  });
+
+  it('does not count a timed-out attempt that pushed nothing as progress', async () => {
+    const w = await fillingWorld();
+    await expireSync(w);
+    await w.page();
+    expect((w.repo() as { nextSyncAt: number }).nextSyncAt).toBeGreaterThan(
+      Date.now() + 50 * 60000
+    );
+  });
+
+  it('counts batches carried ahead of an oversized commit as progress', async () => {
+    const w = await fillingWorld();
+    w.sync.report({ state: 'running', result: { pushes: 0, carried: 2, done: 0, total: 3752 } });
+    await w.sync.builder.alarm();
+    await expireSync(w);
+    await w.page();
+    expect((w.repo() as { nextSyncAt: number }).nextSyncAt).toBeLessThan(Date.now() + 11 * 60000);
+  });
+
+  it('keeps a fill’s short retry when it ends while the repo is briefly unavailable', async () => {
+    const w = await refusedMidFill();
+    // The job stops by its deadline while the repo is unavailable.
+    await expireSync(w);
+    await w.page();
+    expect((w.repo() as { nextSyncAt: number }).nextSyncAt).toBeLessThan(Date.now() + 11 * 60000);
+  });
+
+  it('does not let a job of a deleted repo mark its empty replacement ready', async () => {
+    const w = await fillingWorld();
+    expect(w.sync.starts).toHaveLength(1);
+    // The owner deletes the repo; the old job then reports completion.
+    w.artifacts.state.repos.delete(repoName);
+    w.sync.report({
+      state: 'completed',
+      result: { after: commit, pushes: 5, done: 10, total: 10 },
+    });
+    await w.sync.builder.alarm();
+    // The builder keeps that completed job; the next job's container is still running.
+    w.sync.report({ state: 'running' });
+    await w.page('/sync', { go: '1' });
+    expect(w.artifacts.state.creates).toHaveLength(2);
+    expect(w.repo()).toMatchObject({ status: 'filling' });
+    expect(w.repo()).not.toHaveProperty('lastSyncedCommit');
+    // Liveness: a new fill job started for the new repo.
+    expect(w.sync.starts).toHaveLength(2);
+  });
+
+  it('stays filling across a transient refusal in the middle of a fill', async () => {
+    const w = await refusedMidFill();
+    w.artifacts.state.mode = 'ok';
+    await w.page('/sync', { go: '1' });
+    expect(w.repo()).toMatchObject({ status: 'filling', fill: { done: 10 } });
+  });
+
+  it('starts the fill within a minute when a page view finds an old record’s repo empty', async () => {
+    const w = await world();
+    w.artifacts.state.repos.set(repoName, { commits: new Set(), files: new Map() });
+    w.coordinatorMemory.values.set('internalRepo', {
+      name: repoName,
+      status: 'unavailable',
+      reason: 'Cloudflare answered HTTP 413',
+      checkedAt: 0,
+    });
+    await w.coordinatorMemory.storage.setAlarm(Date.now() + 6 * 3600000);
+    await w.page();
+    expect(w.repo()).toMatchObject({ status: 'filling' });
+    expect(w.coordinatorMemory.alarm()).toBeLessThanOrEqual(Date.now() + 60000);
   });
 
   for (const [permission, reason] of [
@@ -63,9 +334,9 @@ describe('the internal repo', () => {
     it(`falls back to GitHub, and says why, when ${permission === 'forbidden' ? 'the token lacks the permission' : 'the account lacks Artifacts'}`, async () => {
       const w = await world({ permission });
       expect(flat(await w.page())).toContain(
-        `Internal repo unavailable: ${reason}. Builds use GitHub, as before.`
+        `Internal repo unavailable: ${reason}. Builds use GitHub meanwhile.`
       );
-      expect(w.artifacts.state.imports).toHaveLength(0);
+      expect(w.artifacts.state.creates).toHaveLength(0);
       // The install proceeds, from GitHub.
       expect((await w.request('/deploy', { confirmed: 'yes' })).status).toBe(303);
       expect(w.deploy.starts).toHaveLength(1);
@@ -226,14 +497,8 @@ describe('syncing the internal repo', () => {
   });
 
   for (const [failure, sentence] of [
-    [
-      'not-fast-forward',
-      "the internal repo's main shares no history with GitHub main and could not be replaced in one push",
-    ],
-    [
-      'commit-too-large',
-      'one commit is larger than a single push allows (64 MiB or 50,000 objects)',
-    ],
+    ['commit-too-large', 'one file in GitHub main’s history is larger than a single push allows'],
+    ['push-rejected', 'the internal repo refused a push'],
   ] as const)
     it(`shows a ${failure} sync failure on the service page`, async () => {
       const w = await readyWorld();
@@ -241,7 +506,7 @@ describe('syncing the internal repo', () => {
       await w.sync.builder.alarm();
       const html = flat(await w.page());
       expect(html).toContain(sentence);
-      expect(html).toContain('Not synced since it was imported.');
+      expect(html).toContain('Not synced yet.');
       expect(w.artifacts.state.tokens.every((t) => t.revoked)).toBe(true);
     });
 
@@ -249,12 +514,10 @@ describe('syncing the internal repo', () => {
     const w = await readyWorld();
     w.sync.report({ state: 'running', result: { before: commit, after: later, pushes: 1 } });
     await w.sync.builder.alarm();
-    const job = w.sync.memory.values.get('sync') as { deadline: number };
-    w.sync.memory.values.set('sync', { ...job, deadline: Date.now() - 1 });
-    await w.sync.builder.alarm();
+    await expireSync(w);
     const html = flat(await w.page());
     expect(html).toContain(
-      'the sync job reached its time limit; the next sync continues from where it stopped'
+      'failed: the sync job reached its time limit. The next sync continues from where it stopped.'
     );
     expect(w.repo()).toMatchObject({ lastSyncedCommit: later });
   });

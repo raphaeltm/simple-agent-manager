@@ -22,18 +22,23 @@ on:
         type: choice
         options: [preserve, bootstrap, full]
         default: preserve
+      artifacts_full_fill:
+        description: 'Only fill a throwaway internal repo with SAM main and check it (staging; deploys nothing)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: installer-${{ github.event_name == 'workflow_dispatch' && inputs.environment || (github.ref == 'refs/heads/main' && 'production' || 'staging') }}
+  # The full fill deploys nothing, so it does not hold up installer deploys.
+  group: installer-${{ inputs.artifacts_full_fill && 'artifacts-fill' || (github.event_name == 'workflow_dispatch' && inputs.environment || (github.ref == 'refs/heads/main' && 'production' || 'staging')) }}
   cancel-in-progress: false
 
 jobs:
   deploy:
     if: >-
-      github.repository == 'raphaeltm/simple-agent-manager' &&
+      github.repository == 'raphaeltm/simple-agent-manager' && !inputs.artifacts_full_fill &&
       (github.event_name != 'workflow_dispatch' || inputs.environment != 'production' || github.ref == 'refs/heads/main')
     environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || (github.ref == 'refs/heads/main' && 'production' || 'staging') }}
     # Pinned: Playwright cannot install Chromium on ubuntu-26.04 (ubuntu-latest since 2026-11-14).
@@ -112,3 +117,30 @@ jobs:
           }
           console.log('Installer health and deployed commit verified');
           JS
+
+  # The internal repo fill at full size (apps/installer/scripts/artifacts-fill-smoke.ts): a
+  # throwaway Artifacts repo in the staging account, filled with SAM main by the service's own
+  # sync program, cloned in full and checked with resolve-vm-agent-release.sh, then deleted.
+  artifacts-full-fill:
+    if: >-
+      github.repository == 'raphaeltm/simple-agent-manager' &&
+      github.event_name == 'workflow_dispatch' && inputs.artifacts_full_fill && inputs.environment == 'staging'
+    environment: staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Fill a throwaway internal repo with SAM main
+        run: pnpm --filter @simple-agent-manager/installer exec tsx scripts/artifacts-fill-smoke.ts
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          INSTALLER_ENVIRONMENT: staging
