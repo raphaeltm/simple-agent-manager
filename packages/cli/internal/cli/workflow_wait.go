@@ -16,11 +16,7 @@ func runTaskWait(ctx context.Context, runtime Runtime, p parsedArgs, args []stri
 	if err := parseWaitDurations(p, &timeout, &interval); err != nil {
 		return fail(runtime.Stderr, err)
 	}
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
-	if err != nil {
-		return fail(runtime.Stderr, err)
-	}
-	project, _, err := resolveProjectRef(ctx, client, p, config)
+	client, project, err := projectClient(ctx, runtime, p)
 	if err != nil {
 		return fail(runtime.Stderr, err)
 	}

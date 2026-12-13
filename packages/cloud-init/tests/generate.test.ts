@@ -1766,6 +1766,29 @@ describe('validateCloudInitSize', () => {
 });
 
 describe('validateCloudInitVariables', () => {
+  it('reports all invalid options in order, retaining blank defaults and zero limits', () => {
+    const variables = baseVariables({
+      vmAgentPort: '0',
+      logJournalMaxUse: '',
+      swapSizeMb: '0',
+      samInfraSliceCpuWeight: '10001',
+      heartbeatWorkspaceMetricsMaxContainers: '0',
+      deployHealthTimeout: '1day',
+      errorReportRetryMax: '1day',
+    });
+    expect(() => validateCloudInitVariables(variables)).toThrow(
+      new Error(
+        [
+          'Cloud-init variable validation failed:',
+          'vmAgentPort: must be numeric 1-65535 (got "0")',
+          'samInfraSliceCpuWeight: must be numeric 1-10000 (got "10001")',
+          'deployHealthTimeout: must be a Go duration using ns/us/ms/s/m/h units (got "1day")',
+          'errorReportRetryMax: must be a Go duration (got "1day")',
+        ].join('\n')
+      )
+    );
+  });
+
   describe('accepts valid inputs', () => {
     it('accepts realistic production values', () => {
       expect(() => validateCloudInitVariables(baseVariables())).not.toThrow();

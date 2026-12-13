@@ -125,11 +125,7 @@ func runWorkflow(ctx context.Context, runtime Runtime, parsed parsedArgs, c work
 	if len(args) != c.args {
 		return fail(runtime.Stderr, fmt.Errorf("sam %s requires %d resource argument(s)", c.command, c.args))
 	}
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
-	if err != nil {
-		return fail(runtime.Stderr, err)
-	}
-	project, _, err := resolveProjectRef(ctx, client, parsed, config)
+	client, project, err := projectClient(ctx, runtime, parsed)
 	if err != nil {
 		return fail(runtime.Stderr, err)
 	}

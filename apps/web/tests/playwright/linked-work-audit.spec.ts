@@ -14,6 +14,7 @@ import {
   makeMockUser,
   screenshot,
 } from './audit-helpers';
+import { setupSessionToolAudit } from './fixtures/session-tool-audit';
 
 const PROJECT_ID = 'proj-links-1';
 const SESSION_ID = 'cs-links-1';
@@ -328,44 +329,19 @@ const LIBRARY_FILE = {
 async function setupMocks(page: Page, options: MockOptions = {}) {
   const { sessionLinks = RICH_SESSION_LINKS, fileLinks = FILE_LINKS, sessionLinksStatus } = options;
   const session = makeChatSession(options);
-  const state = { activity: 'idle', activityAt: NOW, statusError: null, currentPlan: null };
 
-  await page.addInitScript(
-    ({ userId, stripMode }) => {
-      window.localStorage.setItem(`sam-onboarding-wizard-dismissed-${userId}`, 'true');
-      // Labels mode makes the Related badge render as a number rather than a dot, so the "N+"
-      // rendering is visible in the screenshots and assertable. One case seeds `icons`, the
-      // real default, to cover the dot.
-      window.localStorage.setItem('sam-session-tool-strip-mode', stripMode);
-    },
-    { userId: MOCK_USER.user.id, stripMode: options.stripMode ?? 'labels' }
-  );
+  await setupSessionToolAudit(page, {
+    user: MOCK_USER,
+    project: MOCK_PROJECT,
+    session,
+    messages: MESSAGES,
+    now: NOW,
+    workspaceName: 'linked-work',
+    stripMode: options.stripMode,
+  });
 
-  await page.route('**/api/**', async (route: Route) => {
-    const url = route.request().url();
-    const { pathname } = new URL(url);
-
-    if (pathname.endsWith('/ws') || url.includes('websocket')) {
-      await route.abort();
-      return;
-    }
-    if (pathname === '/api/auth/session' || pathname === '/api/auth/get-session') {
-      await route.fulfill({ json: MOCK_USER });
-      return;
-    }
-    if (pathname === '/api/projects') {
-      await route.fulfill({ json: { projects: [MOCK_PROJECT], nextCursor: null } });
-      return;
-    }
-    if (pathname === `/api/projects/${PROJECT_ID}`) {
-      await route.fulfill({ json: MOCK_PROJECT });
-      return;
-    }
-    if (pathname === '/api/report-issue/config') {
-      await route.fulfill({ json: { enabled: true } });
-      return;
-    }
-
+  await page.route(`**/api/projects/${PROJECT_ID}/**`, async (route: Route) => {
+    const { pathname } = new URL(route.request().url());
     // The two endpoints under test.
     if (pathname === `/api/projects/${PROJECT_ID}/sessions/${SESSION_ID}/links`) {
       if (sessionLinksStatus) {
@@ -380,48 +356,6 @@ async function setupMocks(page: Page, options: MockOptions = {}) {
     }
     if (pathname === `/api/projects/${PROJECT_ID}/library/${FILE_ID}/links`) {
       await route.fulfill({ json: fileLinks });
-      return;
-    }
-
-    if (pathname === `/api/projects/${PROJECT_ID}/sessions/${SESSION_ID}/messages`) {
-      await route.fulfill({ json: MESSAGES });
-      return;
-    }
-    if (pathname === `/api/projects/${PROJECT_ID}/sessions/${SESSION_ID}/state`) {
-      await route.fulfill({ json: state });
-      return;
-    }
-    if (pathname === `/api/projects/${PROJECT_ID}/sessions/${SESSION_ID}`) {
-      await route.fulfill({
-        json: { session, messages: MESSAGES.messages, hasMore: false, state },
-      });
-      return;
-    }
-    if (pathname === `/api/projects/${PROJECT_ID}/sessions`) {
-      await route.fulfill({ json: { sessions: [session], total: 1 } });
-      return;
-    }
-    if (pathname === `/api/workspaces/${WORKSPACE_ID}`) {
-      await route.fulfill({
-        json: {
-          id: WORKSPACE_ID,
-          nodeId: null,
-          projectId: PROJECT_ID,
-          name: 'linked-work',
-          repository: 'testuser/test-repo',
-          branch: 'sam/t4-show-links-chats-qeryzv',
-          status: 'running',
-          vmSize: 'medium',
-          vmLocation: 'nbg1',
-          workspaceProfile: 'lightweight',
-          vmIp: '203.0.113.42',
-          lastActivityAt: new Date(NOW - 60_000).toISOString(),
-          errorMessage: null,
-          createdAt: new Date(NOW - 3_600_000).toISOString(),
-          updatedAt: new Date(NOW - 60_000).toISOString(),
-          chatSessionId: SESSION_ID,
-        },
-      });
       return;
     }
 
@@ -453,46 +387,7 @@ async function setupMocks(page: Page, options: MockOptions = {}) {
       return;
     }
 
-    // Array-shaped endpoints the chat shell reads. Without these the catch-all `{}` below
-    // reaches an `Array.prototype` call and the whole page crashes.
-    if (
-      pathname === '/api/nodes' ||
-      pathname === '/api/credentials' ||
-      pathname === '/api/notifications' ||
-      pathname === '/api/github/installations'
-    ) {
-      await route.fulfill({ json: [] });
-      return;
-    }
-    if (pathname === '/api/credentials/agent') {
-      await route.fulfill({ json: { credentials: [] } });
-      return;
-    }
-    if (pathname === `/api/projects/${PROJECT_ID}/credential-attribution-health`) {
-      await route.fulfill({ json: { healthy: true } });
-      return;
-    }
-    if (pathname === '/api/notifications/preferences') {
-      await route.fulfill({ json: { email: false, push: false } });
-      return;
-    }
-    if (pathname === `/api/projects/${PROJECT_ID}/agent-profiles`) {
-      await route.fulfill({ json: { items: [] } });
-      return;
-    }
-    if (pathname === `/api/projects/${PROJECT_ID}/tasks`) {
-      await route.fulfill({ json: { tasks: [], nextCursor: null } });
-      return;
-    }
-    if (pathname === '/api/chats') {
-      await route.fulfill({ json: { sessions: [], total: 0 } });
-      return;
-    }
-    if (pathname === '/api/agents') {
-      await route.fulfill({ json: { agents: [] } });
-      return;
-    }
-    await route.fulfill({ json: {} });
+    return route.fallback();
   });
 }
 
