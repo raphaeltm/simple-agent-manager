@@ -140,8 +140,8 @@ After completing validation, report:
 
 ### Feature Results
 
-| Feature | Status    | Evidence                         | Notes     |
-| ------- | --------- | -------------------------------- | --------- |
+| Feature | Status    | Evidence                      | Notes     |
+| ------- | --------- | ----------------------------- | --------- |
 | [name]  | PASS/FAIL | [Library link or description] | [details] |
 
 ### Issues Found

@@ -5,11 +5,14 @@
  *   - it is larger than `maxBytes` (scripts/quality/large-binaries.json), or
  *   - it sits under an `evidencePaths` pattern (screenshots and recordings belong in the
  *     SAM project Library, never in git), at any size.
- * Paths matching `allowedPaths` (brand assets, fonts, test fixtures) are exempt.
+ * Paths matching `allowedPaths` (brand assets, fonts, test fixtures) are exempt from the size
+ * threshold. They never exempt an evidence path: evidence is checked first.
  *
  * "Binary" is git's own classification (`git diff --numstat` reports `-` for both line
- * counts). A rename or copy compares against the source blob, so moving an existing file is
- * not growth. Shrinking or deleting a binary is never a finding.
+ * counts). A rename or copy compares against the source blob, so moving an existing file within
+ * the same policy class (evidence, allowed, other) is not growth; moving one into an evidence
+ * path, or out of an allowed path, is judged like a new file. Shrinking or deleting is never a
+ * finding.
  *
  * Usage: pnpm quality:large-binaries [--base <ref>] [--head <ref>]
  *   Base defaults to origin/$GITHUB_BASE_REF, then origin/main. The range is
@@ -29,6 +32,8 @@ export interface LargeBinaryPolicy {
 
 export interface BinaryChange {
   path: string;
+  /** Source path of a rename or copy; null when the path itself is unchanged or new. */
+  oldPath: string | null;
   /** Size of the blob at head. */
   newBytes: number;
   /** Size of the base blob (the rename/copy source for R/C), or null for a new path. */
@@ -101,12 +106,22 @@ export function findLargeBinaryViolations(
   policy: LargeBinaryPolicy
 ): LargeBinaryFinding[] {
   const findings: LargeBinaryFinding[] = [];
+  // Evidence first: an allowlist glob such as `**/fixtures/**` must not reopen `tasks/`.
+  const classify = (path: string) =>
+    matchesAny(path, policy.evidencePaths)
+      ? 'evidence'
+      : matchesAny(path, policy.allowedPaths)
+        ? 'allowed'
+        : 'other';
   for (const change of changes) {
-    if (change.oldBytes !== null && change.newBytes <= change.oldBytes) continue;
-    if (matchesAny(change.path, policy.allowedPaths)) continue;
-    if (matchesAny(change.path, policy.evidencePaths)) {
+    const pathClass = classify(change.path);
+    const existedInSameClass =
+      change.oldBytes !== null &&
+      (change.oldPath === null || classify(change.oldPath) === pathClass);
+    if (existedInSameClass && change.newBytes <= change.oldBytes!) continue;
+    if (pathClass === 'evidence') {
       findings.push({ ...change, reason: 'evidence-path' });
-    } else if (change.newBytes > policy.maxBytes) {
+    } else if (pathClass === 'other' && change.newBytes > policy.maxBytes) {
       findings.push({ ...change, reason: 'over-threshold' });
     }
   }
@@ -132,7 +147,11 @@ export function collectBinaryChanges(cwd: string, base: string, head: string): B
   for (let i = 0; i < numstat.length; i++) {
     const entry = numstat[i];
     if (!entry) continue;
-    const [added, deleted, path] = entry.split('\t');
+    // Only the first two tabs are separators: a path may itself contain tabs.
+    const match = /^([^\t]*)\t([^\t]*)\t([\s\S]*)$/.exec(entry);
+    if (!match)
+      throw new Error(`large-binaries: unexpected numstat entry ${JSON.stringify(entry)}`);
+    const [, added, deleted, path] = match;
     const isBinary = added === '-' && deleted === '-';
     if (path === '') {
       const newPath = numstat[i + 2]!;
@@ -165,18 +184,27 @@ export function collectBinaryChanges(cwd: string, base: string, head: string): B
     const kind = status!.charAt(0);
     const firstPath = raw[i + 1]!;
     let path = firstPath;
+    let oldPath: string | null = null;
     i += 1;
     if (kind === 'R' || kind === 'C') {
+      oldPath = firstPath;
       path = raw[i + 1]!;
       i += 1;
     }
-    if (kind === 'D' || !binaryPaths.has(path)) continue;
+    if (!binaryPaths.has(path)) continue;
+    binaryPaths.delete(path);
+    if (kind === 'D') continue;
     const isNewPath = kind === 'A';
     changes.push({
       path,
+      oldPath,
       newBytes: sizeOf(newSha!),
       oldBytes: isNewPath ? null : sizeOf(oldSha!),
     });
+  }
+  // Fail closed: a binary numstat reported but the raw diff did not would otherwise vanish.
+  if (binaryPaths.size > 0) {
+    throw new Error(`large-binaries: could not size ${[...binaryPaths].join(', ')}`);
   }
   return changes;
 }

@@ -171,6 +171,54 @@ describe('check-large-binaries (real git repository)', () => {
   });
 });
 
+describe('check-large-binaries (moves and unusual paths)', () => {
+  it('fails a large binary whose name contains a tab', () => {
+    write('apps/www/public/images/tab\tname.png', binary(900 * KIB, 10));
+    commit('tab');
+
+    const result = runCheck();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('tab\tname.png');
+  });
+
+  it('fails an existing binary moved into an evidence path', () => {
+    mkdirSync(join(repo, 'tasks/evidence/x'), { recursive: true });
+    git('mv', 'apps/www/public/images/blog/post/shot.png', 'tasks/evidence/x/shot.png');
+    commit('move into evidence');
+
+    const result = runCheck();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('tasks/evidence/x/shot.png');
+  });
+
+  it('fails a large allowlisted binary moved out of its allowed path', () => {
+    git('checkout', '-q', 'main');
+    write('assets/fonts/big.ttf', binary(900 * KIB, 11));
+    commit('font on main');
+    git('checkout', '-q', '-B', 'pr');
+    mkdirSync(join(repo, 'apps/api/src'), { recursive: true });
+    git('mv', 'assets/fonts/big.ttf', 'apps/api/src/big.ttf');
+    commit('move out of allowlist');
+
+    const result = runCheck();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('apps/api/src/big.ttf');
+  });
+
+  it('passes deleting binaries, including evidence', () => {
+    git('rm', '-q', 'apps/www/public/images/features/existing.webp');
+    commit('delete');
+
+    const result = runCheck();
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('examined 0 added or changed binary file(s)');
+  });
+});
+
 describe('collectBinaryChanges', () => {
   it('reports the rename source size so a moved file is not growth', () => {
     renameSync(
@@ -182,6 +230,7 @@ describe('collectBinaryChanges', () => {
     expect(collectBinaryChanges(repo, 'main', 'HEAD')).toEqual([
       {
         path: 'apps/www/public/images/features/renamed.webp',
+        oldPath: 'apps/www/public/images/features/existing.webp',
         newBytes: 700 * KIB,
         oldBytes: 700 * KIB,
       },
@@ -200,19 +249,22 @@ describe('policy', () => {
       );
     const sizes = tracked.map((path) => ({
       path,
+      oldPath: null,
       newBytes: readFileSync(join(repoRoot, path)).length,
       oldBytes: null,
     }));
     expect(findLargeBinaryViolations(sizes, policy)).toEqual([]);
   });
 
-  it('lets an allowlisted path win over an evidence path', () => {
+  it('never lets an allowlist glob reopen an evidence path', () => {
     expect(
       findLargeBinaryViolations(
-        [{ path: 'docs/fixtures/sample.png', newBytes: 10, oldBytes: null }],
+        [{ path: 'tasks/fixtures/sample.png', oldPath: null, newBytes: 10, oldBytes: null }],
         policy
       )
-    ).toEqual([]);
+    ).toEqual([
+      expect.objectContaining({ path: 'tasks/fixtures/sample.png', reason: 'evidence-path' }),
+    ]);
   });
 
   it('matches globs by segment', () => {

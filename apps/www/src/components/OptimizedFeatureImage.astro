@@ -41,7 +41,10 @@ const webpSize = (webpSrc: string): { width: number; height: number } | null => 
     return { width: header.readUInt16LE(26) & 0x3fff, height: header.readUInt16LE(28) & 0x3fff };
   }
   if (chunk === 'VP8L' && header[20] === 0x2f) {
-    const [b0, b1, b2, b3] = [header[21]!, header[22]!, header[23]!, header[24]!];
+    const b0 = header.readUInt8(21);
+    const b1 = header.readUInt8(22);
+    const b2 = header.readUInt8(23);
+    const b3 = header.readUInt8(24);
     return {
       width: 1 + (((b1 & 0x3f) << 8) | b0),
       height: 1 + (((b3 & 0x0f) << 10) | (b2 << 2) | ((b1 & 0xc0) >> 6)),
