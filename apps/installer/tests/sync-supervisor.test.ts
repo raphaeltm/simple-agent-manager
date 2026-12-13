@@ -267,7 +267,7 @@ describe('the sync job', () => {
     expect(r.argv()).not.toMatch(/ push --quiet \S+ \+/);
   });
 
-  it('refills, in pushes from GitHub main\'s root, an internal main with no history in common', async () => {
+  it("refills, in pushes from GitHub main's root, an internal main with no history in common", async () => {
     // GitHub's history was rewritten: nothing the internal main holds is an ancestor of it.
     const r = repos({ commits: 5, fileBytes: 100 * 1024 });
     const unrelated = rewriteInternal(r, '', true);
@@ -386,6 +386,35 @@ describe('the sync job', () => {
     expect(cloneInternal(r)).toMatchObject({ shallow: 'false', head: big });
   });
 
+  it('resumes carried batches from the batch the internal repo already holds', async () => {
+    const r = repos({ commits: 1, fileBytes: 16 });
+    for (let index = 0; index < 6; index++)
+      writeFileSync(join(r.upstream, `shot-${index}.png`), randomBytes(150 * 1024));
+    git('-C', r.upstream, 'add', '.');
+    git('-C', r.upstream, 'commit', '--quiet', '-m', 'screenshots');
+    const big = git('-C', r.upstream, 'rev-parse', 'HEAD');
+    // The small commit and one batch go in; the second batch is refused (an interruption).
+    const restore = refuseAfter(r, 2);
+    const stopped = await runSync(r, { bytes: 400 * 1024 });
+    expect(stopped).toMatchObject({ state: 'failed', result: { carried: 1 } });
+    restore();
+    const resumed = await runSync(r, { bytes: 400 * 1024 });
+    expect(resumed).toMatchObject({ state: 'completed', result: { after: big } });
+    // The batch the repo already held (the first one, accepted before the interruption)
+    // was not sent again, and nothing replaced the branch a second time.
+    const lines = r
+      .argv()
+      .split('\n')
+      .filter((line) =>
+        / push --quiet \S+ \+?[a-f0-9]{40}:refs\/heads\/sam-internal-fill$/.test(line)
+      );
+    const held = /\+([a-f0-9]{40}):refs/.exec(lines[0]!)![1]!;
+    expect(lines.filter((line) => line.includes(held))).toHaveLength(1);
+    expect(lines.filter((line) => / \+[a-f0-9]{40}:/.test(line))).toHaveLength(1);
+    expect(resumed.result?.carried).toBeGreaterThanOrEqual(2);
+    expect(r.internalHead()).toBe(big);
+  });
+
   it('fails clearly, leaving the internal repo unchanged, when one file is larger than a push allows', async () => {
     const r = repos({ commits: 1, fileBytes: 16 });
     r.addCommit(600 * 1024);
@@ -462,7 +491,12 @@ describe('the sync job', () => {
     const resumed = await runSync(r, { bytes: 250 * 1024 });
     expect(resumed.state).toBe('completed');
     // The second job starts where the first stopped and only pushes what is left.
-    expect(resumed.result).toMatchObject({ before: reached, after: r.commits[6], total: 7, done: 7 });
+    expect(resumed.result).toMatchObject({
+      before: reached,
+      after: r.commits[6],
+      total: 7,
+      done: 7,
+    });
     expect(resumed.result!.pushes).toBeLessThan(3 + 1);
     expect(r.argv()).not.toMatch(new RegExp(`fetch --quiet --no-tags ${r.internal}`));
     expect(cloneInternal(r)).toMatchObject({ shallow: 'false', commits: '7' });

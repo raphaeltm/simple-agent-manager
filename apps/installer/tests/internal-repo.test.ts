@@ -255,6 +255,62 @@ describe('the internal repo', () => {
     );
   });
 
+  it('counts batches carried ahead of an oversized commit as progress', async () => {
+    const w = await world();
+    await w.page();
+    await w.coordinator.alarm();
+    w.sync.report({ state: 'running', result: { pushes: 0, carried: 2, done: 0, total: 3752 } });
+    await w.sync.builder.alarm();
+    const job = w.sync.memory.values.get('sync') as { deadline: number };
+    w.sync.memory.values.set('sync', { ...job, deadline: Date.now() - 1 });
+    await w.sync.builder.alarm();
+    await w.page();
+    expect((w.repo() as { nextSyncAt: number }).nextSyncAt).toBeLessThan(Date.now() + 11 * 60000);
+  });
+
+  it('keeps a fill’s short retry when it ends while the repo is briefly unavailable', async () => {
+    const w = await world();
+    await w.page();
+    await w.coordinator.alarm();
+    w.sync.report({
+      state: 'running',
+      result: { after: commit, pushes: 1, done: 10, total: 3752 },
+    });
+    await w.sync.builder.alarm();
+    w.makeReady();
+    w.artifacts.state.mode = 'forbidden';
+    await w.page('/sync', { go: '1' });
+    expect(w.repo()).toMatchObject({ status: 'unavailable' });
+    // The job stops by its deadline while the repo is unavailable.
+    const job = w.sync.memory.values.get('sync') as { deadline: number };
+    w.sync.memory.values.set('sync', { ...job, deadline: Date.now() - 1 });
+    await w.sync.builder.alarm();
+    await w.page();
+    expect((w.repo() as { nextSyncAt: number }).nextSyncAt).toBeLessThan(Date.now() + 11 * 60000);
+  });
+
+  it('does not let a job of a deleted repo mark its empty replacement ready', async () => {
+    const w = await world();
+    await w.page();
+    await w.coordinator.alarm();
+    expect(w.sync.starts).toHaveLength(1);
+    // The owner deletes the repo; the old job then reports completion.
+    w.artifacts.state.repos.delete(repoName);
+    w.sync.report({
+      state: 'completed',
+      result: { after: commit, pushes: 5, done: 10, total: 10 },
+    });
+    await w.sync.builder.alarm();
+    // The builder keeps that completed job; the next job's container is still running.
+    w.sync.report({ state: 'running' });
+    await w.page('/sync', { go: '1' });
+    expect(w.artifacts.state.creates).toHaveLength(2);
+    expect(w.repo()).toMatchObject({ status: 'filling' });
+    expect(w.repo()).not.toHaveProperty('lastSyncedCommit');
+    // Liveness: a new fill job started for the new repo.
+    expect(w.sync.starts).toHaveLength(2);
+  });
+
   it('stays filling across a transient refusal in the middle of a fill', async () => {
     const w = await world();
     await w.page();

@@ -112,6 +112,9 @@ async function carry(base, commit) {
   const ids = listed.out.split('\n').map(line => line.slice(0, 40)).filter(id => /^[a-f0-9]{40}$/.test(id));
   const typed = await must(['cat-file', '--batch-check=%(objectname) %(objecttype)'], 'unexpected', { input: ids.join('\n') + '\n', limit: 67108864 });
   const blobs = typed.out.split('\n').filter(line => line.endsWith(' blob')).map(line => line.slice(0, 40));
+  // Plan every batch first. The plan is deterministic, so an attempt that follows an
+  // interrupted one finds the batch the internal repo already holds and pushes only the rest.
+  const plan = [];
   let tip = '', from = 0, size = Math.min(blobs.length, maxObjects - 2);
   while (from < blobs.length) {
     size = Math.min(size, blobs.length - from);
@@ -122,9 +125,15 @@ async function carry(base, commit) {
       size = Math.ceil(size / 2);
       made = await carrier(blobs.slice(0, from + size), [tip]);
     }
-    // The first batch replaces whatever an interrupted fill left on the branch.
-    if ((await git(['push', '--quiet', remote, (tip ? '' : '+') + made + ':' + CARRIER])).code !== 0) throw new Step('push-rejected');
-    tip = made; from += size; result.carried = (result.carried || 0) + 1;
+    plan.push(made); tip = made; from += size;
+  }
+  const held = /^([a-f0-9]{40})\t/.exec((await run('git', ['ls-remote', '--heads', remote, CARRIER])).out);
+  const resumeAt = held ? plan.indexOf(held[1]) + 1 : 0;
+  for (let index = resumeAt; index < plan.length; index++) {
+    // The first batch pushed replaces whatever else an interrupted fill left on the branch.
+    const refspec = (index === 0 ? '+' : '') + plan[index] + ':' + CARRIER;
+    if ((await git(['push', '--quiet', remote, refspec])).code !== 0) throw new Step('push-rejected');
+    result.carried = (result.carried || 0) + 1;
   }
   const closing = await carrier([], [tip, commit]);
   if (!(await fits([base, tip], [commit, closing]))) throw new Step('commit-too-large');

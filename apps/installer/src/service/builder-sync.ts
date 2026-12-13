@@ -48,6 +48,8 @@ export interface SyncResult {
   repaired?: boolean;
   /** The internal branch shared no history with GitHub's and is refilled from its root. */
   refilled?: boolean;
+  /** Batches of an oversized step pushed ahead of it (progress even before main moves). */
+  carried?: number;
   /** GitHub main's first-parent commits, and how many the internal branch holds now. */
   total?: number;
   done?: number;
@@ -280,6 +282,8 @@ function safeResult(value: unknown): SyncResult | undefined {
   if (input.upToDate === true) out.upToDate = true;
   if (input.repaired === true) out.repaired = true;
   if (input.refilled === true) out.refilled = true;
+  if (Number.isSafeInteger(input.carried) && (input.carried as number) > 0)
+    out.carried = Math.min(input.carried as number, 100000);
   const total = input.total,
     done = input.done;
   if (

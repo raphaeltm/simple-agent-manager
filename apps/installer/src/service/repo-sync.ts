@@ -112,7 +112,17 @@ function fillRetry(service: ServiceContext): number {
   );
 }
 /** Whether the repo is being filled or refilled: its syncs retry soon and show progress. */
-const filling = (record: InternalRepoRecord) => record.status === 'filling' || !!record.refilling;
+/** A fill job that has not completed, whatever the repo's status is meanwhile. */
+const unfinishedFill = (record: InternalRepoRecord) =>
+  !!record.fill || (record.sync?.trigger === 'fill' && record.sync.status !== 'completed');
+/**
+ * Whether the repo is being filled or refilled: its syncs retry soon and show progress. A
+ * fill interrupted by a spell of `unavailable` still counts, so its retry stays short.
+ */
+const filling = (record: InternalRepoRecord) =>
+  record.status === 'filling' ||
+  !!record.refilling ||
+  (record.status === 'unavailable' && unfinishedFill(record));
 
 /** Brings the alarm forward so a fill starts within a minute, not at the next recheck. */
 async function soonAlarm(service: ServiceContext, now: number): Promise<void> {
@@ -134,10 +144,8 @@ function applyState(record: InternalRepoRecord, state: RepoState, now: number): 
   if (state.state === 'ready' || state.state === 'empty') {
     // A repo being filled stays `filling` until a sync completes, whatever its branch holds,
     // also across a spell of `unavailable` (a transient refusal) in the middle of a fill.
-    const unfinishedFill =
-      !!record.fill || (record.sync?.trigger === 'fill' && record.sync.status !== 'completed');
     if (record.status === 'unavailable')
-      record.status = state.state === 'ready' && !unfinishedFill ? 'ready' : 'filling';
+      record.status = state.state === 'ready' && !unfinishedFill(record) ? 'ready' : 'filling';
     delete record.reason;
     return;
   }
@@ -193,6 +201,13 @@ export async function refreshInternalRepo(
       if (state.state === 'missing') {
         state = await createInternalRepo(access);
         if (state.state === 'empty') {
+          // A job of the deleted repo must not answer for the new one: stop it if it still
+          // runs, and forget it, so its completion cannot mark the empty repo ready.
+          if (record.sync && ACTIVE.includes(record.sync.status))
+            await maintenanceBuilder(service, '/sync/cancel', {}, SOURCE_SYNC_INSTANCE_NAME).catch(
+              () => undefined
+            );
+          delete record.sync;
           record.status = 'filling';
           delete record.fill;
           delete record.refilling;
@@ -266,7 +281,8 @@ async function reconcileSync(service: ServiceContext, record: InternalRepoRecord
   // stopped); one that moved nothing waits an hour, so a fill that cannot advance does not
   // run a container every few minutes.
   if (filling(record)) {
-    const progressed = !!moved || view.status === 'cancelled';
+    // Batches carried ahead of an oversized step are progress even before main moves.
+    const progressed = !!moved || !!result?.carried || view.status === 'cancelled';
     record.nextSyncAt = sync.finishedAt + (progressed ? fillRetry(service) : FAILED_START_RETRY_MS);
   }
 }
