@@ -143,7 +143,7 @@ is carried forward, without merging its branch. Canonical Idea remains unchanged
       `requireAuth` → `withAuthReadDeadline` → real login/settings caches and
       BetterAuth. SQLite evaluates real session/user predicates; D1 I/O and the
       pre-join scheduling boundary are barrier controlled. No auth/settings
-      result is mocked. This harness does not model distributed D1 latency.
+      internal result is mocked; D1 results/errors are injected at the I/O boundary. This harness does not model distributed D1 latency.
 - [x] A second actual route request starts the failed shared settings flight
       before the first request's terminal attempt joins. On the original code,
       terminal `attemptsUsed=2`, `sessionLookups=0` loses `d1_transient`.
@@ -165,7 +165,7 @@ is carried forward, without merging its branch. Canonical Idea remains unchanged
       focused baseline passed 60 tests in three files; the new route suite passes
       eight tests. Explicit elapsed assertion and source-before-terminal ordering
       distinguish the diagnostic from a zero-duration placeholder.
-- [ ] Independent Cloudflare/security/test/completion reviews completed and findings addressed.
+- [x] Independent Cloudflare/security/test/implementation-completion reviews passed; findings addressed. Final live/release validation remains pending.
 - [ ] Full current-head CI and local lint/typecheck/test/build.
 - [ ] Owned leased staging bounded matching-failure capture, live regression and cleanup.
 - [ ] Actual canonical observability-noise 24h/threshold10 PASS; serial release and production smoke.

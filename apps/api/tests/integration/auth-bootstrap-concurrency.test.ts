@@ -163,7 +163,7 @@ describe('real-route auth configuration bootstrap', () => {
     ]);
     const events = warn.mock.calls.map(([line]) => JSON.parse(String(line)));
     const boundaries = events.filter(
-      (entry) => entry.event === 'admin_settings.bootstrap_unavailable'
+      (entry) => entry.event === 'admin_settings.bootstrap_unavailable' && entry.operation === 'settings_read'
     );
     expect(boundaries).toHaveLength(2);
     expect(events.indexOf(boundaries[1])).toBeLessThan(
