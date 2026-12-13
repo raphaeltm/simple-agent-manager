@@ -13,7 +13,7 @@
   "group": "run",
   "screenshots": [
     {
-      "src": "/images/features/sam-dashboard-overview.png",
+      "src": "/images/features/sam-dashboard-overview.webp",
       "alt": "Dashboard with an Active Tasks grid of six task cards across Payments API and Merchant Portal showing In Progress, Queued, and Completed status with submitted and last-message timing, and a Projects grid with workspace and session counts",
       "caption": "Active tasks across projects, with status and timing at a glance"
     }
@@ -23,7 +23,7 @@
       "headline": "Multi-project dashboard",
       "body": "See active tasks with their status, project, and timing. Below that, a project grid shows workspace counts, session counts, and last activity for each repo.",
       "screenshot": {
-        "src": "/images/features/sam-dashboard-overview.png",
+        "src": "/images/features/sam-dashboard-overview.webp",
         "alt": "Dashboard with six active task cards across two projects and a Projects grid showing workspace and session counts per repository",
         "caption": "Active tasks at the top, all projects below — click any card to jump in"
       }
@@ -32,7 +32,7 @@
       "headline": "Infrastructure you can see, across every cloud",
       "body": "Each node card shows its provider, spec, pricing, CPU/memory/disk usage, and the workspaces running on it — whether it is on Hetzner, Scaleway, Vultr, or any other connected provider. Create new nodes or add workspaces from the same page.",
       "screenshot": {
-        "src": "/images/features/sam-nodes-multi-provider.png",
+        "src": "/images/features/sam-nodes-multi-provider.webp",
         "alt": "Nodes page listing Hetzner, Scaleway, and Vultr machines side by side with status, health, observed and configured hardware, offering price, CPU, memory, and disk usage, and the workspaces on each",
         "caption": "Node specs, real-time resource usage, and workspace allocation across providers"
       }
@@ -41,7 +41,7 @@
       "headline": "Never miss a decision point",
       "body": "Notifications are categorized by type — task completions, errors, progress updates, sessions ended, and moments where agents need human input. Filter to focus on what matters.",
       "screenshot": {
-        "src": "/images/features/sam-notifications-feed.png",
+        "src": "/images/features/sam-notifications-feed.webp",
         "alt": "Project notifications feed with filter chips for All, Task Complete, Needs Input, Error, Progress, Session Ended, PR Created, and Operational Failure, listing nine notifications with several unread",
         "caption": "Filter by type — Task Complete, Needs Input, Error, Progress, and more"
       }
