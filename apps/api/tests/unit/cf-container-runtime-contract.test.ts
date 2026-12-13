@@ -159,7 +159,8 @@ describe('cf-container runtime spike contracts', () => {
     const activityCallbackFlush = read('services/acp-activity-callback-flush.ts');
     const acpSessionsRoute = read('routes/projects/acp-sessions.ts');
 
-    expect(containerDo).toContain("export const DEFAULT_CF_CONTAINER_SLEEP_AFTER = '1h'");
+    expect(containerDo).toContain('sleepAfter = DEFAULT_CF_CONTAINER_SLEEP_AFTER');
+    expect(read('services/cf-container-timeouts.ts')).toContain("export const DEFAULT_CF_CONTAINER_SLEEP_AFTER = '1h'");
     expect(containerService).toContain('DEFAULT_CF_CONTAINER_SLEEP_AFTER');
     expect(containerDo).toContain('DEFAULT_CF_CONTAINER_ACTIVE_WORK_MAX_MS');
     expect(containerDo).toContain('DEFAULT_CF_CONTAINER_KEEPALIVE_RENEW_INTERVAL_MS');

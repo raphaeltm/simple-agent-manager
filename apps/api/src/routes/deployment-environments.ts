@@ -26,6 +26,7 @@ import {
   validateAllowedDeployProfiles,
 } from '../services/deployment-control';
 import { getEnvironmentPublicRouteTargets } from '../services/deployment-custom-domains';
+import { requireDeploymentEnvironment } from '../services/deployment-environment';
 import {
   buildDeploymentEnvironmentResponse,
   listRoutedCustomDomainHostnames,
@@ -65,31 +66,6 @@ const UpdateEnvironmentPolicySchema = v.object({
 // =============================================================================
 
 const deploymentEnvironmentRoutes = new Hono<{ Bindings: Env }>();
-
-type DeploymentDb = ReturnType<typeof drizzle<typeof schema>>;
-
-async function requireDeploymentEnvironment(
-  db: DeploymentDb,
-  projectId: string,
-  envId: string
-): Promise<schema.DeploymentEnvironmentRow> {
-  const rows = await db
-    .select()
-    .from(schema.deploymentEnvironments)
-    .where(
-      and(
-        eq(schema.deploymentEnvironments.id, envId),
-        eq(schema.deploymentEnvironments.projectId, projectId)
-      )
-    )
-    .limit(1);
-
-  const environment = rows[0];
-  if (!environment) {
-    throw errors.notFound('Deployment environment');
-  }
-  return environment;
-}
 
 function publicRouteId(service: string, port: number, routeIndex: number): string {
   return `${service}:${port}:${routeIndex}`;
@@ -258,21 +234,7 @@ deploymentEnvironmentRoutes.patch(
     const db = drizzle(c.env.DATABASE, { schema });
     await requireProjectCapability(db, projectId, userId, 'deployment:manage');
 
-    const rows = await db
-      .select()
-      .from(schema.deploymentEnvironments)
-      .where(
-        and(
-          eq(schema.deploymentEnvironments.id, envId),
-          eq(schema.deploymentEnvironments.projectId, projectId)
-        )
-      )
-      .limit(1);
-
-    const current = rows[0];
-    if (!current) {
-      throw errors.notFound('Deployment environment');
-    }
+    await requireDeploymentEnvironment(db, projectId, envId);
 
     const body = c.req.valid('json');
     const now = new Date().toISOString();
@@ -347,21 +309,7 @@ deploymentEnvironmentRoutes.delete(
     const db = drizzle(c.env.DATABASE, { schema });
     await requireProjectCapability(db, projectId, userId, 'deployment:manage');
 
-    const envRows = await db
-      .select()
-      .from(schema.deploymentEnvironments)
-      .where(
-        and(
-          eq(schema.deploymentEnvironments.id, envId),
-          eq(schema.deploymentEnvironments.projectId, projectId)
-        )
-      )
-      .limit(1);
-
-    const environment = envRows[0];
-    if (!environment) {
-      throw errors.notFound('Deployment environment');
-    }
+    const environment = await requireDeploymentEnvironment(db, projectId, envId);
     await assertNoReservedCloudflareBuilds(db, { environmentId: envId });
 
     // Reconstruct app-route hostnames from each release's manifest before the

@@ -1,9 +1,5 @@
 /** Authenticated trigger CRUD. Execution actions live in actions.ts. */
 import { cronToNextFire } from '@simple-agent-manager/cron';
-import {
-  ResourceRequirementsValidationError,
-  serializeResourceRequirementsInput,
-} from '@simple-agent-manager/scheduler-core';
 import type {
   CreateTriggerResponse,
   GitHubTriggerEventType,
@@ -41,6 +37,7 @@ import {
 } from '../../services/github-trigger-config';
 import { parseGitHubTriggerFiltersJson } from '../../services/github-trigger-filter';
 import { getProjectMultiplayerState } from '../../services/project-multiplayer';
+import { serializeResourceRequirements } from '../../services/resource-requirements';
 import { clearTriggerPageCaches } from '../../services/trigger-cache';
 import {
   assertKeepsAgentProfile,
@@ -96,26 +93,6 @@ async function attribution(
       ] as const;
     })
   );
-}
-
-function triggerResourceRequirementsJson(body: {
-  resourceRequirements?: unknown;
-  resourceRequirementsJson?: string | null;
-}): string | null {
-  try {
-    if (body.resourceRequirements !== undefined) {
-      return serializeResourceRequirementsInput(body.resourceRequirements);
-    }
-    return serializeResourceRequirementsInput(
-      body.resourceRequirementsJson,
-      'resourceRequirementsJson'
-    );
-  } catch (err) {
-    if (err instanceof ResourceRequirementsValidationError) {
-      throw errors.badRequest(err.message);
-    }
-    throw err;
-  }
 }
 
 async function enrichTrigger(
@@ -340,7 +317,7 @@ crudRoutes.patch('/:triggerId', jsonValidator(UpdateTriggerSchema), async (c) =>
   if (body.taskMode !== undefined) updates.taskMode = body.taskMode;
   if (body.vmSizeOverride !== undefined) updates.vmSizeOverride = body.vmSizeOverride;
   if (body.resourceRequirements !== undefined || body.resourceRequirementsJson !== undefined) {
-    updates.resourceRequirementsJson = triggerResourceRequirementsJson(body);
+    updates.resourceRequirementsJson = serializeResourceRequirements(body);
   }
   if (body.maxConcurrent !== undefined) {
     const maxConcurrentLimit = parsePositiveInt(

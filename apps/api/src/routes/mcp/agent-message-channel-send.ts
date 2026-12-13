@@ -28,7 +28,7 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
+  jsonTextResult,
   type McpTokenData,
 } from './_helpers';
 import { resolveCallerChatSession } from './mailbox-target';
@@ -105,7 +105,7 @@ export async function sendOverAgentMessageChannel(
       requestId,
       INVALID_PARAMS,
       `Agent messaging is unavailable on this installation: ${DISABLED_REASON_TEXT[config.reason]}. ` +
-        'SAM never posts one agent\'s text into another agent\'s chat directly, so the message was not sent.',
+        "SAM never posts one agent's text into another agent's chat directly, so the message was not sent.",
       {
         transport: 'agent_message_channel',
         operation: request.tool,
@@ -172,9 +172,7 @@ export async function sendOverAgentMessageChannel(
       outcome: result.outcome,
       retiredSubscriptionCount: result.retiredSubscriptionIds.length,
     });
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify(receipt(request, idempotencyKey, result)) }],
-    });
+    return jsonTextResult(requestId, receipt(request, idempotencyKey, result));
   } catch (error) {
     return channelSendError(requestId, tokenData, diagnostics, error);
   }

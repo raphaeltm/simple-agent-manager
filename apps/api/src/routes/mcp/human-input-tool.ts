@@ -21,7 +21,7 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
+  jsonTextResult,
   type McpTokenData,
   sanitizeUserInput,
 } from './_helpers';
@@ -184,7 +184,5 @@ export async function handleRequestHumanInput(
     humanInputRequest: { id: question.id, sessionId },
     notificationScheduled,
   };
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(payload) }],
-  });
+  return jsonTextResult(requestId, payload);
 }

@@ -24,16 +24,10 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
+  jsonTextResult,
   type McpTokenData,
 } from './_helpers';
 import { parseMinWakeIntervalSeconds } from './wake-interval-param';
-
-function textResult(requestId: string | number | null, payload: Record<string, unknown>) {
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(payload) }],
-  });
-}
 
 function agentCallerFromToken(tokenData: McpTokenData) {
   if (!tokenData.taskId) {
@@ -120,7 +114,7 @@ function normalizeState(value: unknown): ProjectEventSubscriptionState | 'any' |
 }
 
 function mapEventSubscriptionError(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolName: string,
   err: unknown
 ): JsonRpcResponse {
@@ -149,7 +143,7 @@ function mapEventSubscriptionError(
 }
 
 export async function handleCreateProjectEventSubscription(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   params: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -176,7 +170,7 @@ export async function handleCreateProjectEventSubscription(
         minWakeIntervalMs: parseMinWakeIntervalSeconds(params.minWakeIntervalSeconds),
       }
     );
-    return textResult(requestId, {
+    return jsonTextResult(requestId, {
       subscription: result.subscription,
       idempotent: result.idempotent,
       changed: result.changed,
@@ -189,7 +183,7 @@ export async function handleCreateProjectEventSubscription(
 }
 
 export async function handleListProjectEventSubscriptions(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   params: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -204,14 +198,14 @@ export async function handleListProjectEventSubscriptions(
         limit: normalizeLimit(params.limit),
       }
     );
-    return textResult(requestId, result);
+    return jsonTextResult(requestId, result);
   } catch (err) {
     return mapEventSubscriptionError(requestId, 'list_project_event_subscriptions', err);
   }
 }
 
 export async function handleGetProjectEventSubscription(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   params: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -226,14 +220,14 @@ export async function handleGetProjectEventSubscription(
         required: normalizeRequired(params.required),
       }
     );
-    return textResult(requestId, result);
+    return jsonTextResult(requestId, result);
   } catch (err) {
     return mapEventSubscriptionError(requestId, 'get_project_event_subscription', err);
   }
 }
 
 export async function handleCancelProjectEventSubscription(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   params: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -249,7 +243,7 @@ export async function handleCancelProjectEventSubscription(
         required: normalizeRequired(params.required),
       }
     );
-    return textResult(requestId, result);
+    return jsonTextResult(requestId, result);
   } catch (err) {
     return mapEventSubscriptionError(requestId, 'cancel_project_event_subscription', err);
   }

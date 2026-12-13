@@ -29,7 +29,7 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
+  jsonTextResult,
   type McpTokenData,
   sanitizeUserInput,
 } from './_helpers';
@@ -199,18 +199,16 @@ export async function handleAddPolicy(
       injectMode,
     });
 
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify({
-        id: result.id,
-        category,
-        title,
-        source,
-        confidence,
-        scope,
-        expiresAt,
-        injectMode,
-        createdAt: result.now,
-      }) }],
+    return jsonTextResult(requestId, {
+      id: result.id,
+      category,
+      title,
+      source,
+      confidence,
+      scope,
+      expiresAt,
+      injectMode,
+      createdAt: result.now,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -246,9 +244,7 @@ export async function handleListPolicies(
     env, tokenData.projectId, category, !includeInactive, limit, offset,
   );
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(result) }],
-  });
+  return jsonTextResult(requestId, result);
 }
 
 export async function handleGetPolicy(
@@ -267,9 +263,7 @@ export async function handleGetPolicy(
     return jsonRpcError(requestId, INVALID_PARAMS, `Policy not found: ${policyId}`);
   }
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(policy) }],
-  });
+  return jsonTextResult(requestId, policy);
 }
 
 export async function handleUpdatePolicy(
@@ -381,9 +375,7 @@ export async function handleUpdatePolicy(
     fields: Object.keys(updates),
   });
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify({ updated: true, policyId }) }],
-  });
+  return jsonTextResult(requestId, { updated: true, policyId });
 }
 
 export async function handleRemovePolicy(
@@ -407,7 +399,5 @@ export async function handleRemovePolicy(
     policyId,
   });
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify({ removed: true, policyId }) }],
-  });
+  return jsonTextResult(requestId, { removed: true, policyId });
 }

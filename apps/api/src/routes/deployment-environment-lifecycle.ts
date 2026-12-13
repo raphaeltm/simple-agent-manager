@@ -22,6 +22,10 @@ import { log } from '../lib/logger';
 import { getUserId, requireApproved, requireAuth } from '../middleware/auth';
 import { errors } from '../middleware/error';
 import { requireProjectCapability } from '../middleware/project-auth';
+import {
+  type DeploymentDb,
+  requireDeploymentEnvironment,
+} from '../services/deployment-environment';
 import { buildDeploymentEnvironmentResponse } from '../services/deployment-environment-summary';
 import { provisionDeploymentNode } from '../services/deployment-provisioning';
 import { resolveVolumePlacementConstraint } from '../services/deployment-volume-placement';
@@ -35,9 +39,7 @@ import { recordDeploymentEnvironmentLifecycleEventBestEffort } from '../services
 import {
   cleanupDeploymentNodeIfUnassigned,
   collectAttachedServerIds,
-  type DeploymentDb,
   lifecycleErrorMessage,
-  requireDeploymentEnvironment,
   stopDeploymentEnvironment,
 } from './deployment-environment-stop';
 export { stopDeploymentEnvironment } from './deployment-environment-stop';

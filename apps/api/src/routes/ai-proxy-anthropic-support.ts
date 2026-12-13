@@ -1,4 +1,3 @@
-import { type MonthlyCostCapCheck, monthlyCostCapMessage } from '@simple-agent-manager/ai-proxy';
 /**
  * Error shapes and platform-credential telemetry for the native Anthropic proxy
  * (`routes/ai-proxy-anthropic.ts`).
@@ -20,50 +19,18 @@ import {
   type verifyAIProxyAuth,
 } from '../services/ai-proxy-shared';
 import { optionalExecutionContext } from '../services/ai-token-usage-accounting';
-import {
-  copyCredentialLimitHeaders,
-  recordProxyCredentialLimitObservationsFromHeaders,
-} from '../services/credential-limit-events';
+import { recordProxyCredentialLimitObservationsFromHeaders } from '../services/credential-limit-events';
 import { getAllowedModels } from './ai-proxy-model-resolution';
+import { anthropicError } from './ai-proxy-passthrough-errors';
 
 type AnthropicProxyContext = Context<{ Bindings: Env }>;
 type AnthropicProxyAuth = Awaited<ReturnType<typeof verifyAIProxyAuth>>;
 
-/** Return an Anthropic-format error response. */
-export function anthropicError(
-  message: string,
-  type: string,
-  status: number,
-  headers?: HeadersInit
-): Response {
-  const responseHeaders = new Headers(headers);
-  if (!responseHeaders.has('Content-Type')) responseHeaders.set('Content-Type', 'application/json');
-  return new Response(JSON.stringify({ type: 'error', error: { type, message } }), {
-    status,
-    headers: responseHeaders,
-  });
-}
-
-export function anthropicProviderErrorHeaders(upstreamHeaders: Headers): Headers {
-  const headers = new Headers({ 'Content-Type': 'application/json' });
-  copyCredentialLimitHeaders(upstreamHeaders, headers);
-  return headers;
-}
-
-export function anthropicUsageGateError(
-  reason: 'daily-token-budget' | 'monthly-cost-cap',
-  cap?: MonthlyCostCapCheck
-): Response {
-  if (reason === 'daily-token-budget') {
-    return anthropicError(
-      'Daily token budget exceeded. Resets at midnight UTC.',
-      'rate_limit_error',
-      429
-    );
-  }
-
-  return anthropicError(monthlyCostCapMessage(cap), 'rate_limit_error', 429);
-}
+export {
+  anthropicError,
+  credentialErrorHeaders as anthropicProviderErrorHeaders,
+  anthropicUsageGateError,
+} from './ai-proxy-passthrough-errors';
 
 export function anthropicBodyMaxBytes(c: AnthropicProxyContext): number {
   return parsePositiveInt(
