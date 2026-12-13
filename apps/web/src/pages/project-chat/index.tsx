@@ -41,6 +41,8 @@ export function ProjectChat() {
   const location = useLocation();
   const navigate = useNavigate();
   const state = useProjectChatState();
+  const { composer } = state;
+  const { profileChoice } = composer;
   const [attentionAnswerStatus, setAttentionAnswerStatus] = useState<AttentionAnswerStatus | null>(
     null
   );
@@ -231,7 +233,7 @@ export function ProjectChat() {
   // Usage left on each profile's account, for the new-chat picker only: an open chat
   // makes none of the account requests.
   const profileUsages = useProfileUsages(
-    state.agentProfiles,
+    profileChoice.agentProfiles,
     state.projectId,
     state.showNewChatInput
   );
@@ -246,7 +248,7 @@ export function ProjectChat() {
   // Two or more visible profiles make choosing one worth a step of its own: show the
   // person's recent profiles as cards instead of the generic starter prompts.
   const showProfileCards =
-    visibleProfiles(state.agentProfiles, state.profilePicker.state).length >=
+    visibleProfiles(profileChoice.agentProfiles, profileChoice.profilePicker.state).length >=
     MIN_PROFILES_FOR_CARDS;
 
   // Full session-sidebar content, shared by the default-mode panel and the Zen peek panel.
@@ -307,13 +309,13 @@ export function ProjectChat() {
                   />
                 ) : showProfileCards ? (
                   <NewChatProfileCards
-                    profiles={state.agentProfiles}
-                    pickerState={state.profilePicker.state}
-                    loading={state.profilePicker.picker.status === 'loading'}
-                    selectedProfileId={state.selectedProfileId}
+                    profiles={profileChoice.agentProfiles}
+                    pickerState={profileChoice.profilePicker.state}
+                    loading={profileChoice.profilePicker.picker.status === 'loading'}
+                    selectedProfileId={profileChoice.selectedProfileId}
                     usages={profileUsages}
-                    onSelect={state.setSelectedProfileId}
-                    onShowAll={() => state.openProfileSheet(null)}
+                    onSelect={profileChoice.setSelectedProfileId}
+                    onShowAll={() => profileChoice.openProfileSheet(null)}
                   />
                 ) : (
                   <>
@@ -334,7 +336,7 @@ export function ProjectChat() {
                         <button
                           key={prompt}
                           type="button"
-                          onClick={() => state.setMessage(prompt)}
+                          onClick={() => composer.setMessage(prompt)}
                           className="sam-raised min-h-[48px] cursor-pointer rounded-[14px] border-0 px-4 py-2.5 text-left text-sm text-fg-primary transition-[filter] hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
                         >
                           {prompt}
@@ -352,47 +354,15 @@ export function ProjectChat() {
               />
             )}
             <ChatInput
-              value={state.message}
-              onChange={state.setMessage}
+              value={composer.message}
+              onChange={composer.setMessage}
               onSubmit={state.handleSubmit}
-              submitting={state.submitting || (state.pendingDerived?.promptLoading ?? false)}
-              error={state.submitError}
+              submitting={composer.submitting || (state.pendingDerived?.promptLoading ?? false)}
+              error={composer.submitError}
               placeholder="Describe what you want the agent to do..."
-              transcribeApiUrl={state.transcribeApiUrl}
-              projectId={state.projectId}
-              agents={state.configuredAgents}
-              agentProfiles={state.agentProfiles}
-              profilesLoading={state.profilesLoading}
-              selectedProfileId={state.selectedProfileId}
-              onProfileChange={state.setSelectedProfileId}
-              profilePicker={state.profilePicker}
+              composer={composer}
               profileUsages={profileUsages}
-              profileSheet={state.profileSheet}
-              onOpenProfileSheet={state.openProfileSheet}
-              onCloseProfileSheet={state.closeProfileSheet}
-              skills={state.skills}
-              selectedSkillId={state.selectedSkillId}
-              onSkillChange={state.setSelectedSkillId}
-              onUpdateProfile={state.handleUpdateProfile}
-              taskResourceReqs={state.taskResourceReqs}
-              onTaskResourceReqsChange={state.setTaskResourceReqs}
-              taskResourceErrors={state.taskResourceErrors}
-              onTaskResourceErrorsClear={() => state.setTaskResourceErrors({})}
-              agentOverrides={state.agentOverrides}
-              onAgentOverridesChange={state.setAgentOverrides}
-              profileWizard={state.profileWizard}
-              onOpenProfileWizard={state.openProfileWizard}
-              onCloseProfileWizard={state.closeProfileWizard}
-              onUpdateProfileWizard={state.updateProfileWizard}
-              onCreateProfileFromWizard={state.createProfileFromWizard}
-              onCreateDefaultChatProfile={state.createDefaultChatProfile}
-              suggestProfileName={state.suggestProfileName}
               slashCommands={state.slashCommands}
-              attachments={state.chatAttachments}
-              onFilesSelected={state.handleChatFilesSelected}
-              onRemoveAttachment={state.handleRemoveChatAttachment}
-              fileInputRef={state.chatFileInputRef}
-              uploading={state.chatUploading}
             />
           </div>
         ) : (
@@ -443,7 +413,7 @@ export function ProjectChat() {
               onCloseConversation={state.handleCloseConversation}
               closingConversation={state.closingConversation}
               closeError={state.closeError}
-              agentProfiles={state.agentProfiles}
+              agentProfiles={profileChoice.agentProfiles}
               slashCommands={state.slashCommands}
               onShowHierarchy={handleShowHierarchy}
               onNewChat={state.handleNewChat}

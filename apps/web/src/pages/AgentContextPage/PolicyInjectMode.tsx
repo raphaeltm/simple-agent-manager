@@ -5,7 +5,7 @@ import { useState } from 'react';
 
 import { useToast } from '../../hooks/useToast';
 import { updatePolicy } from '../../lib/api';
-import { FOCUS_RING, GLASS_CARD } from './index';
+import { FOCUS_RING, GLASS_CARD } from './shared';
 
 const numberFormat = new Intl.NumberFormat();
 

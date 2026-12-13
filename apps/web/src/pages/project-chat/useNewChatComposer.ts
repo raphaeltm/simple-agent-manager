@@ -6,9 +6,9 @@
  * the same way. The start returns what it created and leaves navigation to the caller: the
  * chat page opens the new chat, the Overview stays put and shows a receipt.
  */
-import type { TaskMode, WorkspaceProfile } from '@simple-agent-manager/shared';
+import type { WorkspaceProfile } from '@simple-agent-manager/shared';
 import { DEFAULT_WORKSPACE_PROFILE, hasByocComputeCredential } from '@simple-agent-manager/shared';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { selectProfileId } from '../../components/project-chat/profile-picker/model';
 import {
@@ -99,32 +99,12 @@ export function useNewChatComposer() {
 
   const attachments = useAttachments(projectId, setSubmitError);
 
-  // Workspace profile selection — defaults to project setting or platform default
-  const [selectedWorkspaceProfile, setSelectedWorkspaceProfile] = useState<WorkspaceProfile>(
+  // Keep the defaults captured when the composer opened, even on a project refetch.
+  const [selectedWorkspaceProfile] = useState<WorkspaceProfile>(
     (project?.defaultWorkspaceProfile as WorkspaceProfile | null) ?? DEFAULT_WORKSPACE_PROFILE
   );
-  // Devcontainer config name — empty string means auto-detect
-  const [selectedDevcontainerConfigName, setSelectedDevcontainerConfigName] = useState(
-    project?.defaultDevcontainerConfigName ?? ''
-  );
-
-  // Task mode selection — defaults based on workspace profile
-  const [selectedTaskMode, setSelectedTaskMode] = useState<TaskMode>(
-    ((project?.defaultWorkspaceProfile as WorkspaceProfile | null) ?? DEFAULT_WORKSPACE_PROFILE) ===
-      'lightweight'
-      ? 'conversation'
-      : 'task'
-  );
-  const userSetTaskModeRef = useRef(false);
-  useEffect(() => {
-    if (!userSetTaskModeRef.current) {
-      setSelectedTaskMode(selectedWorkspaceProfile === 'lightweight' ? 'conversation' : 'task');
-    }
-  }, [selectedWorkspaceProfile]);
-  const handleTaskModeChange = useCallback((mode: TaskMode) => {
-    userSetTaskModeRef.current = true;
-    setSelectedTaskMode(mode);
-  }, []);
+  const [selectedDevcontainerConfigName] = useState(project?.defaultDevcontainerConfigName ?? '');
+  const selectedTaskMode = selectedWorkspaceProfile === 'lightweight' ? 'conversation' : 'task';
 
   // Per-chat resource, model and effort overrides — blank fields inherit from profile/project
   const overrides = useComposerOverrides(projectId);
@@ -267,23 +247,12 @@ export function useNewChatComposer() {
     setSubmitError,
     startNewChat,
     configuredAgents,
-    selectedAgentType,
-    setSelectedAgentType,
-    agentProfiles,
-    selectedProfileId,
     profileChoice,
     skills,
     selectedSkillId,
     setSelectedSkillId,
     attachments,
     hasCloudCredentials,
-    hasUserCloudCredentials,
-    selectedWorkspaceProfile,
-    setSelectedWorkspaceProfile,
-    selectedDevcontainerConfigName,
-    setSelectedDevcontainerConfigName,
-    selectedTaskMode,
-    handleTaskModeChange,
     overrides,
     transcribeApiUrl,
   };

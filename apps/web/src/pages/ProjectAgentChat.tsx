@@ -1,7 +1,7 @@
 /**
  * Project Agent chat page — per-project AI technical lead.
  * Shares useAgentChat hook, MessageBubble, and SamMarkdown with the top-level SAM chat.
- * Includes WebGL swirl background and voice input (same hooks as SamPrototype).
+ * Includes WebGL swirl background and voice input.
  */
 import { Bot, Loader2, Mic, Send, Square } from 'lucide-react';
 import { useCallback, useEffect, useRef } from 'react';

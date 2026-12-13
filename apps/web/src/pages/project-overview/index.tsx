@@ -141,7 +141,7 @@ export function ProjectOverview() {
   usePhoneChatControl(projectId);
   const composer = useNewChatComposer();
   // The same usage the task box's ring shows; Budgets reads it rather than fetching again.
-  const profileUsages = useProfileUsages(composer.agentProfiles, projectId, true);
+  const profileUsages = useProfileUsages(composer.profileChoice.agentProfiles, projectId, true);
   const unavailable = new Set(overview.data?.unavailable ?? []);
   const loading = overview.isPending;
 
@@ -179,7 +179,7 @@ export function ProjectOverview() {
           <ThisWeekSection projectId={projectId} className={PHONE_ORDER.thisWeek} />
           <BudgetsSection
             projectId={projectId}
-            profiles={composer.agentProfiles}
+            profiles={composer.profileChoice.agentProfiles}
             usages={profileUsages}
             className={PHONE_ORDER.budgets}
           />

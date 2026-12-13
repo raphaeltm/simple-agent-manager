@@ -97,18 +97,6 @@ export async function deleteTrigger(
   });
 }
 
-export async function testTrigger(
-  projectId: string,
-  triggerId: string
-): Promise<{ renderedPrompt: string }> {
-  return request<{ renderedPrompt: string }>(
-    `/api/projects/${projectId}/triggers/${triggerId}/test`,
-    {
-      method: 'POST',
-    }
-  );
-}
-
 export async function runTrigger(
   projectId: string,
   triggerId: string
