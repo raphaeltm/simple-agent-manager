@@ -146,13 +146,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.target_commit_sha || github.sha }}
-          # resolve-vm-agent-release.sh needs real history to find the last commit
-          # that changed packages/vm-agent, and fails closed on a shallow clone.
-          # blob:none keeps the commit and tree graph that a path-limited rev-list
-          # walks while leaving blob transfer at working-tree size, so the full
-          # history costs little more than the previous depth-1 clone.
-          fetch-depth: 0
-          filter: blob:none
+          # Depth 1 is enough: resolve-vm-agent-release.sh hashes the agent's build
+          # inputs in this commit's tree and reads no history.
 
       - name: Resolve and Verify Deployment SHA
         id: deploy-sha
@@ -168,8 +163,9 @@ jobs:
           echo "value=$ACTUAL_DEPLOY_SHA" >> "$GITHUB_OUTPUT"
           # The VM-agent release tracks agent CONTENT, not the deployment commit:
           # a Worker-only deploy must not make every running node ineligible for
-          # reuse. `release` and `build_date` come from the same commit so an
-          # unchanged agent rebuilds byte-identically under one immutable key.
+          # reuse. `release` is a content hash of the agent's build inputs and
+          # `build_date` is constant, so an unchanged agent rebuilds
+          # byte-identically under one immutable key.
           # Explicit rather than relying on the runner's default `bash -e`, so the
           # step aborts identically however it is invoked. A silent fallback to
           # the deployment commit would restore the bug this resolver removes.
@@ -1248,7 +1244,7 @@ jobs:
         if: ${{ !inputs.use_shared_engine && (inputs.dry_run != true) }}
         # The container-baked binary must report the same version as the R2
         # release, so both take VERSION/BUILD_DATE from the VM-agent release
-        # commit rather than from the deployment commit.
+        # (a content hash of its build inputs), not from the deployment commit.
         run: |
           make -C packages/vm-agent prepare-container VERSION="$VM_AGENT_RELEASE" BUILD_DATE="$VM_AGENT_BUILD_DATE"
           cat apps/api/container-artifacts/vm-agent-version.json
@@ -1307,7 +1303,7 @@ jobs:
       # not drained for binaries this deployment intentionally did not publish.
       - name: Build VM Agent
         if: ${{ !inputs.use_shared_engine && (inputs.dry_run != true && inputs.skip_agent != true) }}
-        # Pin VERSION to the VM-agent release commit so R2 binaries report the
+        # Pin VERSION to the VM-agent release so R2 binaries report the
         # same version string as the container-baked binary (prepare-container
         # above), and so unchanged agent source rebuilds byte-identically under
         # the immutable release key that publish-vm-agent-artifacts.sh enforces.

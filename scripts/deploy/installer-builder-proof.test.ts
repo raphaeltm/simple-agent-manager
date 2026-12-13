@@ -81,7 +81,8 @@ it('requires a manual canonical staging invocation of the exact approved branch 
   );
   expect(proof.env.SAM_INSTALLER_PAID_PROOF).toBe('one-cold-build-60-minutes');
   expect(proof.env).not.toHaveProperty('CF_RUNTIME_API_TOKEN');
-  expect(job.steps[0].with['fetch-depth']).toBe(0);
+  // The proof clones inside the builder; the runner checkout needs no history.
+  expect(job.steps[0].with).not.toHaveProperty('fetch-depth');
 });
 
 it('cleanup requires this proof ownership marker and exact source', () => {
