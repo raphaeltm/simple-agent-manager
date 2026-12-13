@@ -144,6 +144,11 @@ async function verifyAt(
     // know is refused there too (agents can push their own commits to the internal repo). So a
     // commit GitHub's compare above did not already confirm is asked about. In staging mode the
     // internal repo is the source of record.
+    // "GitHub knows it" means the repository's fork network (raw and compare both answer for a
+    // fork's or a pull request's commit), the same strength the compare always had. That the
+    // commit is upstream code comes from the caller: owner updates take it from a release tag
+    // and show it for approval (jobs.ts), agent deploys check it is on GitHub main
+    // (agent-deploy.ts, onUpstreamMain), and the builder re-verifies what the coordinator sent.
     const protocolPath = 'scripts/deploy/installer-protocol.json';
     if (internal && !githubConfirmed && !stagingMode)
       await githubFetch('commit', GITHUB_RAW + sourceCommit + '/' + protocolPath, reads, {

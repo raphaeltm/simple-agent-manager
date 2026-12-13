@@ -680,6 +680,31 @@ describe('a GitHub that refuses the update check', () => {
     expect(text).not.toContain('rate limited');
   });
 
+  it('names a failing GitHub file read (5xx) after retrying it', async () => {
+    const f = await installedFixture();
+    logged();
+    let raw = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        const release = releaseAt(url, updated);
+        if (release) return release;
+        if (url.endsWith('/installer-protocol.json')) {
+          raw++;
+          return new Response('', { status: 503 });
+        }
+        return supportedSourceFetch(input, init);
+      })
+    );
+    const preview = await f.request('/update-preview', {});
+    expect(preview.status).toBe(502);
+    expect(await preview.text()).toContain(
+      'GitHub answered with an error (HTTP 503) while reading the release&#39;s installer files. Retry later. Your installation is unchanged.'
+    );
+    expect(raw).toBe(3);
+  });
+
   it('sends the owner token with every API read of the check, and never logs or shows it', async () => {
     const f = await installedFixture();
     const token = 'github_pat_' + 'T'.repeat(60);
@@ -806,6 +831,23 @@ describe("the owner's GitHub read token", () => {
     expect(await refused.text()).toContain(message);
     expect(requests.some((request) => request.url.startsWith(secretsUrl))).toBe(false);
     expect(JSON.stringify(lines)).not.toContain(token);
+  });
+
+  it('refuses to change the token while a deployment runs (a secret write restarts the service)', async () => {
+    const { f, requests } = await withCloudflare();
+    f.setJob({ status: 'running', jobId: 'f'.repeat(32), sourceCommit: original });
+    for (const body of [{ action: 'set', token: fineGrained }, { action: 'remove' }]) {
+      const refused = await f.request('/github-token', body);
+      expect(refused.status).toBe(409);
+      expect(await refused.text()).toContain(
+        'A deployment or a sync of the internal repo is running'
+      );
+    }
+    expect(requests.some((request) => request.url.startsWith(secretsUrl))).toBe(false);
+    // Control: once it has finished, the same change goes through.
+    f.setJob({ status: 'completed', jobId: 'f'.repeat(32), sourceCommit: original });
+    expect((await f.request('/github-token', { action: 'remove' })).status).toBe(303);
+    expect(requests.some((request) => request.url.startsWith(secretsUrl))).toBe(true);
   });
 
   it('removes the secret, and only for the signed-in owner from this origin', async () => {

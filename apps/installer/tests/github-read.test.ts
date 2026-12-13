@@ -249,6 +249,21 @@ describe('the owner token and the logs', () => {
     expect(JSON.stringify(warnings)).not.toContain('api.github.com');
   });
 
+  it('refuses a redirect instead of carrying the token to it', async () => {
+    const seen = answers(
+      () => new Response(null, { status: 302, headers: { Location: 'https://example.com/' } })
+    );
+    await expect(
+      githubFetch('compare', compare, noWait({ GITHUB_READ_TOKEN: token }))
+    ).rejects.toMatchObject({ info: { cause: 'refused', status: 302 } });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.init!.redirect).toBe('manual');
+    // Anonymous reads follow redirects as before.
+    const anonymous = answers(Response.json({}));
+    await githubFetch('compare', compare, noWait());
+    expect(anonymous[0]!.init!.redirect).toBe('follow');
+  });
+
   it('never sends the token to another host', async () => {
     const seen = answers(Response.json({}));
     await githubFetch('compare', 'https://example.com/x', noWait({ GITHUB_READ_TOKEN: token }));

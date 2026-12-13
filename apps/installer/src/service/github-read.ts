@@ -156,6 +156,9 @@ export async function githubFetch(
         method: init.method ?? 'GET',
         headers,
         body: init.body,
+        // With the owner's token attached, a redirect is refused rather than followed, so the
+        // token can never be carried anywhere but the fixed URL (a 3xx is a plain refusal).
+        redirect: authenticated ? 'manual' : 'follow',
         signal: AbortSignal.timeout(Math.min(ATTEMPT_TIMEOUT_MS, remaining)),
       });
     } catch (error) {
@@ -204,7 +207,10 @@ async function backoff(reads: GithubReads, attempt: number): Promise<void> {
   if (delay > 0) await sleep(delay);
 }
 
-/** One structured line per failed attempt. Never the token, the URL's query or the body. */
+/**
+ * One structured line per failed attempt. Never the token, the URL's query or the body.
+ * `authenticated`: whether the owner's GitHub read token was sent (always false for Artifacts).
+ */
 export function logFailure(
   info: ReadFailureInfo,
   attempt: number,

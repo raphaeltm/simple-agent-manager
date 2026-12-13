@@ -271,11 +271,11 @@ export async function internalRepoFile(
     }
   );
   if (response.status === 404) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     throw new Error('Source missing');
   }
   if (!response.ok) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     // The caller falls back to GitHub; the log says why it had to.
     logFailure(
       {
@@ -284,14 +284,14 @@ export async function internalRepoFile(
         status: response.status,
       },
       1,
-      true,
+      false,
       {},
       false
     );
     throw new Error('Source unavailable');
   }
   if (limit === 0) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     return '';
   }
   const text = await boundedText(response, limit);
@@ -378,8 +378,8 @@ export async function revokeRepoToken(access: RepoAccess, id: string): Promise<b
 
 /** Entries per log page. */
 export const ANCESTRY_PAGE_ENTRIES = 200;
-/** Largest log page read: 200 entries with long commit messages. */
-const ANCESTRY_PAGE_LIMIT = 8 * 1024 * 1024;
+/** Largest log page read: 200 entries measured about 450 KB; a larger page answers `unknown`. */
+const ANCESTRY_PAGE_LIMIT = 2 * 1024 * 1024;
 
 /** `not-ahead` only for the same commit: the first-parent log cannot prove anything else. */
 export type Ancestry = 'ahead' | 'not-ahead' | 'unknown';
@@ -406,7 +406,7 @@ export async function internalAncestry(
         }
       );
       if (!response.ok) {
-        await response.body?.cancel();
+        await response.body?.cancel().catch(() => undefined);
         logFailure(
           {
             check: 'artifacts',
@@ -432,7 +432,7 @@ export async function internalAncestry(
       const name = (error as { name?: unknown } | null)?.name;
       const cause =
         name === 'TimeoutError' ? 'timeout' : name === 'SyntaxError' ? 'invalid' : 'network';
-      logFailure({ check: 'artifacts', cause }, 1, true, {}, false);
+      logFailure({ check: 'artifacts', cause }, 1, false, {}, false);
       return 'unknown';
     }
     const hashes = entries.map((entry) =>

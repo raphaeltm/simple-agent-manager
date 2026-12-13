@@ -121,10 +121,17 @@ describe('bounded staging bootstrap verification', () => {
     expect(secretCalls).toEqual([
       'PUT ',
       'GET ',
+      'GET ', // after the self-update: the secret survived
       'DELETE /GITHUB_READ_TOKEN',
       'DELETE /GITHUB_READ_TOKEN',
       'GET ',
     ]);
+    // Written before the self-update upload, read back after it.
+    const order = mocks.cloudflare.mock.calls.map(([, path, init]) =>
+      String(path).includes('/secrets') ? 'secret' : init?.body instanceof FormData ? 'upload' : ''
+    );
+    expect(order.indexOf('secret')).toBeLessThan(order.indexOf('upload'));
+    expect(order.lastIndexOf('secret')).toBeGreaterThan(order.indexOf('upload'));
     expect(mocks.cloudflare).toHaveBeenLastCalledWith(
       'synthetic-deploy-token',
       expect.stringContaining('/workers/scripts/sam-installer-smoke-'),
@@ -151,7 +158,11 @@ describe('bounded staging bootstrap verification', () => {
   it('fails when the self-update upload never reaches the running service', async () => {
     setup([401]);
     mocks.cloudflare.mockImplementation(async (_token: string, path: string) =>
-      path.endsWith('/settings') ? { observability: { enabled: true } } : {}
+      path.endsWith('/settings')
+        ? { observability: { enabled: true } }
+        : path.endsWith('/secrets')
+          ? [{ name: 'GITHUB_READ_TOKEN' }]
+          : {}
     );
     await expect(import('../scripts/staging-smoke')).rejects.toThrow('did not reach');
   });

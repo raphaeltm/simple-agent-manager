@@ -62,6 +62,10 @@ try {
   // The service's self-update upload (service/self-update.ts) against a real Worker: replace
   // the code with a distinct, correctly stamped bundle using the same metadata, then claim.
   // The claim needs the kept vars (INSTALLER_ORIGIN, CLAIM_EXPIRES) and secret (OWNER_KEY_HASH).
+  const target = { token, accountId, script: name };
+  await putGithubTokenSecret(target, randomSecret());
+  if (!(await secretNames(token, accountId, name)).includes(GITHUB_TOKEN_SECRET))
+    throw new Error('GitHub read token secret was not written');
   const next = stampServiceVersion(
     maintenanceServiceSource.replace(maintenanceServiceVersion, SERVICE_VERSION_PLACEHOLDER) +
       '\n// staging self-update check\n'
@@ -119,17 +123,16 @@ try {
   }
   console.log(`Self-update observed after ${Math.round((Date.now() - started) / 1000)}s`);
   await expectObservability(token, accountId, name, 'self-update upload');
-  // The owner's GitHub read token write and removal (service/github-token.ts) against the real
-  // secrets API, with a random placeholder: only binding names are read back, never values.
-  const target = { token, accountId, script: name };
-  await putGithubTokenSecret(target, randomSecret());
+  // The owner's GitHub read token (service/github-token.ts), written before the self-update
+  // above with a random placeholder: it must survive that upload (kept secret bindings), then be
+  // removable. Only binding names are read back, never values.
   if (!(await secretNames(token, accountId, name)).includes(GITHUB_TOKEN_SECRET))
-    throw new Error('GitHub read token secret was not written');
+    throw new Error('GitHub read token secret did not survive the self-update upload');
   await removeGithubTokenSecret(target);
   await removeGithubTokenSecret(target); // already absent: still succeeds
   if ((await secretNames(token, accountId, name)).includes(GITHUB_TOKEN_SECRET))
     throw new Error('GitHub read token secret was not removed');
-  console.log('GitHub read token secret write and removal verified.');
+  console.log('GitHub read token secret write, survival of a self-update and removal verified.');
   const claim = await fetch(`${url}/claim`, {
     signal: AbortSignal.timeout(10000),
     method: 'POST',

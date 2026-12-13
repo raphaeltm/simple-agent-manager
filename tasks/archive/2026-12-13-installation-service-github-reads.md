@@ -103,3 +103,10 @@ nothing, so nobody can tell which call failed.
 - Installer staging deploy run 49180333730 (staging smoke on real Cloudflare): Workers observability
   enabled after the first upload and after the self-update upload; GitHub read token secret write
   and removal verified on the throwaway Worker.
+
+## Review outcomes
+
+- task-completion-validator: PASS. MEDIUM gaps closed: page-level 5xx test; staging smoke sets the token before the self-update and checks it survived.
+- security-auditor: no CRITICAL/HIGH. Fine-grained token permissions can't be read back (said on the page and in the guide); "GitHub knows it" comment corrected (fork network; upstream-ness comes from callers); redirects refused with the token attached.
+- cloudflare-specialist: no CRITICAL. Token changes refused while a deploy or sync job runs (a secret write deploys a new version and restarts Durable Objects); restart note on the page; guarded body cancels; log page bound 2 MiB. A page-count cap was not added: full installations run on Workers Paid (subrequest limit far above the ~17-page worst case) and the walk is deadline-bounded (rule 81).
+- constitution-validator: PASS (LOW only). Pre-existing hardcoded 15-minute approval expiry in jobs.ts noted, not changed here.

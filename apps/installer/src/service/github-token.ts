@@ -12,7 +12,9 @@
 // scopes. A classic token that carries any scope is refused (GitHub reports a classic token's
 // scopes in `X-OAuth-Scopes`; a fine-grained token's permissions cannot be read back).
 import { cloudflare, CloudflareError } from '../cloudflare';
+import { SOURCE_SYNC_INSTANCE_NAME } from './builder-sync';
 import { escape, page, seeHome } from './html';
+import { maintenanceBuilder } from './jobs';
 import type { ServiceContext } from './types';
 
 export const GITHUB_TOKEN_SECRET = 'GITHUB_READ_TOKEN';
@@ -66,6 +68,13 @@ export async function saveGithubToken(
   if (!env.CF_API_TOKEN || !env.CF_ACCOUNT_ID || !env.INSTALLATION_ID)
     return refusal('This service is missing its Cloudflare access.', 409);
   const action = body.get('action');
+  // Writing a secret deploys a new version of this Worker, which restarts its Durable Objects,
+  // the builder's included: never while a deployment or a sync job is running.
+  if ((action === 'set' || action === 'remove') && (await jobActive(service)))
+    return refusal(
+      'A deployment or a sync of the internal repo is running. Change the token once it has finished.',
+      409
+    );
   const target = {
     token: env.CF_API_TOKEN,
     accountId: env.CF_ACCOUNT_ID,
@@ -93,6 +102,27 @@ export async function saveGithubToken(
         : 'Cloudflare could not be reached.',
       502
     );
+  }
+}
+
+const ACTIVE = ['starting', 'running'];
+/** Whether the deployment builder or the sync job is active. Unreadable counts as active. */
+async function jobActive(service: ServiceContext): Promise<boolean> {
+  try {
+    const [deploy, sync] = await Promise.all([
+      maintenanceBuilder<{ status?: unknown }>(service, '/status'),
+      maintenanceBuilder<{ status?: unknown }>(
+        service,
+        '/sync/status',
+        undefined,
+        SOURCE_SYNC_INSTANCE_NAME
+      ),
+    ]);
+    return [deploy.status, sync.status].some(
+      (status) => typeof status === 'string' && ACTIVE.includes(status)
+    );
+  } catch {
+    return true;
   }
 }
 
@@ -141,8 +171,8 @@ export function githubTokenSection(service: ServiceContext): string {
   return (
     '<section class="github-token"><h2>GitHub read token</h2>' +
     (set
-      ? '<p><strong>Set.</strong> Update checks read GitHub with your token. It is stored as a secret of this service and is never shown again.</p><form method="post" action="/github-token"><input type="hidden" name="action" value="remove"><button class="quiet">Remove the token</button></form>'
-      : '<p><strong>Not set.</strong> Update checks read GitHub anonymously, and GitHub limits anonymous reads from Cloudflare. If a check says GitHub rate-limited it, add a token: a fine-grained token with <em>Public repositories (read-only)</em> access, or a classic token with no scopes.</p><form method="post" action="/github-token"><input type="hidden" name="action" value="set"><label>Token <input type="password" name="token" autocomplete="off" spellcheck="false" required maxlength="255"></label><button class="quiet">Save token</button></form>') +
+      ? '<p><strong>Set.</strong> Update checks read GitHub with your token. It is stored as a secret of this service and is never shown again.</p><p class="muted">Changing it restarts this service; if the page does not load, reload it.</p><form method="post" action="/github-token"><input type="hidden" name="action" value="remove"><button class="quiet">Remove the token</button></form>'
+      : '<p><strong>Not set.</strong> Update checks read GitHub anonymously, and GitHub limits anonymous reads from Cloudflare. If a check says GitHub rate-limited it, add a token: a fine-grained token with <em>Public repositories (read-only)</em> access, or a classic token with no scopes. The service refuses a classic token with scopes, but cannot see a fine-grained token&#39;s permissions: give it nothing beyond public read access. Saving it restarts this service; if the page does not load, reload it.</p><form method="post" action="/github-token"><input type="hidden" name="action" value="set"><label>Token <input type="password" name="token" autocomplete="off" spellcheck="false" required maxlength="255"></label><button class="quiet">Save token</button></form>') +
     '</section>'
   );
 }
