@@ -18,6 +18,12 @@ export const SERVICE_DURABLE_OBJECT_BINDINGS = [
 export function serviceArtifactsBinding(bucket: string) {
   return { type: 'r2_bucket', name: 'BUILDER_ARTIFACTS', bucket_name: bucket };
 }
+/**
+ * Workers Logs for the service, on every upload: the first (provision.ts) and every self-update
+ * (an upload without it turns logs off again). The service logs structured lines only: failed
+ * source reads by check and status (github-read.ts), never tokens or response bodies.
+ */
+export const SERVICE_OBSERVABILITY = { enabled: true, head_sampling_rate: 1 };
 /** Declared only for full installations: it needs the containers scope bootstrap lacks. */
 export const SERVICE_CONTAINERS = [{ class_name: 'InstallationBuilder' }];
 /**
@@ -61,6 +67,7 @@ export function serviceUpdateMetadata(options: {
       ...(full ? [serviceArtifactsBinding(options.artifactsBucket as string)] : []),
     ],
     keep_bindings: SERVICE_KEPT_BINDING_TYPES,
+    observability: SERVICE_OBSERVABILITY,
     // Durable Objects otherwise keep their old code until idle, for up to five minutes
     // (wrangler's DEFAULT_DURABLE_OBJECTS_CODE_UPDATE_STRATEGY; observed on staging: the
     // uploaded version was live at 100% while the coordinator still ran the old code).

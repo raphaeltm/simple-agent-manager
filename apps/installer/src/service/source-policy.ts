@@ -3,16 +3,29 @@
 // paths or credentials enter these public-source reads.
 //
 // When a build takes its source from the installation's internal repo (internal-repo.ts),
-// the protocol file and entrypoints are read at that commit in the internal repo. The
-// forward-only comparison asks GitHub: the internal repo mirrors GitHub `main`.
+// the protocol file and entrypoints are read at that commit in the internal repo, and so is the
+// forward-only order (its log). GitHub is still asked whether it knows the commit: the internal
+// repo mirrors GitHub `main`, but agents can push their own commits to it.
 //
 // Staging mode (staging-mode.ts) drops the order: any commit the internal repo holds may be
 // built, backwards and from `agent/*` branches included, so neither the comparison nor GitHub's
 // knowledge of the commit is asked. The installer protocol at the commit is still required.
-import { internalRepoFile, type RepoAccess } from './internal-repo';
-export const repository = 'https://api.github.com/repos/raphaeltm/simple-agent-manager';
-const raw = 'https://raw.githubusercontent.com/raphaeltm/simple-agent-manager/';
-const headers = { 'User-Agent': 'SAM-owner-maintenance', Accept: 'application/vnd.github+json' };
+//
+// Reads (github-read.ts): the forward-only order comes from the internal repo's log when it holds
+// the commit, else from GitHub's compare. Every GitHub read retries transient refusals inside the
+// action's budget, and a failure names the check that failed (`failure`).
+import {
+  GITHUB_API,
+  GITHUB_RAW,
+  githubFetch,
+  githubJson,
+  type GithubReads,
+  githubReads,
+  ReadFailure,
+  type ReadFailureInfo,
+} from './github-read';
+import { internalAncestry, internalRepoFile, type RepoAccess } from './internal-repo';
+
 const paths: Record<string, string> = {
   bootstrap: 'scripts/deploy/installer-builder-bootstrap.sh',
   engine: 'scripts/deploy/installer-engine-cli.ts',
@@ -26,7 +39,10 @@ export interface SourceProof {
 }
 export type SourceVerification =
   | { ok: true; proof: SourceProof }
-  | { ok: false; reason: 'unsupported-source' | 'not-forward' | 'source-unavailable' };
+  | { ok: false; reason: 'unsupported-source' }
+  | { ok: false; reason: 'not-forward' }
+  /** `failure`: which read failed and why, when a read failed (absent for other errors). */
+  | { ok: false; reason: 'source-unavailable'; failure?: ReadFailureInfo };
 
 interface Comparison {
   status: unknown;
@@ -40,60 +56,38 @@ interface Protocol {
   entrypoints: Record<string, unknown> | null | undefined;
 }
 
-/** Reads bounded JSON metadata. The caller's type describes the expected shape only. */
-export async function json<T>(url: string, limit = 65536): Promise<T> {
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(10000) });
-  if (response.status === 404) throw new Error('Source missing');
-  if (!response.ok) throw new Error('Source unavailable');
-  if (Number(response.headers.get('Content-Length') || 0) > limit)
-    throw new Error('Invalid source metadata');
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('Invalid source metadata');
-  const decoder = new TextDecoder();
-  let text = '',
-    size = 0;
-  while (true) {
-    const part = await reader.read();
-    if (part.done) break;
-    size += part.value.byteLength;
-    if (size > limit) {
-      await reader.cancel();
-      throw new Error('Invalid source metadata');
-    }
-    text += decoder.decode(part.value, { stream: true });
-  }
-  text += decoder.decode();
-  return JSON.parse(text);
-}
-
-function messageOf(error: unknown): unknown {
-  return error !== null && error !== undefined
-    ? (error as { message?: unknown }).message
-    : undefined;
-}
-
 // required: capabilities this job needs beyond the base set ('adoption' for a takeover and every
 // update of an adopted installation: an older engine would ignore adoption settings and install a
 // second SAM over the existing one).
 // stagingMode: skip the forward-only comparison and the GitHub-knows-it check (see above).
+// reads: the action's GitHub read budget and token (github-read.ts); a fresh default otherwise.
 export async function verifySource(
   sourceCommit: string,
   previousSourceCommit: string | undefined,
   required: string[] = [],
   internal?: RepoAccess,
-  stagingMode = false
+  stagingMode = false,
+  reads: GithubReads = githubReads()
 ): Promise<SourceVerification> {
   const verified = await verifyAt(
     sourceCommit,
     previousSourceCommit,
     required,
     internal,
-    stagingMode
+    stagingMode,
+    reads
   );
   // The internal repo is optional: when it cannot be read, GitHub verifies the same pinned
   // commit (the build's clone falls back the same way, installer-source-cache.mjs).
-  if (internal && !verified.ok && verified.reason === 'source-unavailable')
-    return verifyAt(sourceCommit, previousSourceCommit, required, undefined, stagingMode);
+  // A GitHub read that failed is not retried this way: it would fail the same way again.
+  if (
+    internal &&
+    !verified.ok &&
+    verified.reason === 'source-unavailable' &&
+    verified.failure?.check !== 'compare' &&
+    verified.failure?.check !== 'commit'
+  )
+    return verifyAt(sourceCommit, previousSourceCommit, required, undefined, stagingMode, reads);
   return verified;
 }
 
@@ -102,7 +96,8 @@ async function verifyAt(
   previousSourceCommit: string | undefined,
   required: string[],
   internal: RepoAccess | undefined,
-  stagingMode: boolean
+  stagingMode: boolean,
+  reads: GithubReads
 ): Promise<SourceVerification> {
   if (
     !/^[a-f0-9]{40}$/.test(sourceCommit) ||
@@ -110,39 +105,53 @@ async function verifyAt(
   )
     return { ok: false, reason: 'unsupported-source' };
   try {
+    // Whether GitHub itself has confirmed this commit (its compare answers only for commits it has).
+    let githubConfirmed = false;
     if (previousSourceCommit !== undefined && !stagingMode) {
-      const compared = await json<Comparison>(
-        repository +
-          '/compare/' +
-          previousSourceCommit +
-          '...' +
-          sourceCommit +
-          '?per_page=1&page=2'
-      );
-      if (
-        compared.status !== 'ahead' ||
-        !Number.isSafeInteger(compared.ahead_by) ||
-        compared.ahead_by < 1 ||
-        compared.behind_by !== 0
-      )
-        return { ok: false, reason: 'not-forward' };
+      // The internal repo answers first when it holds the commit: no GitHub quota is spent. It
+      // gets at most half of the remaining budget, so GitHub can still be asked in time.
+      const order = internal
+        ? await internalAncestry(
+            internal,
+            previousSourceCommit,
+            sourceCommit,
+            Date.now() + (reads.deadline - Date.now()) / 2
+          )
+        : 'unknown';
+      if (order === 'not-ahead') return { ok: false, reason: 'not-forward' };
+      if (order === 'unknown') {
+        const compared = await githubJson<Comparison>(
+          'compare',
+          GITHUB_API +
+            '/compare/' +
+            previousSourceCommit +
+            '...' +
+            sourceCommit +
+            '?per_page=1&page=2',
+          reads
+        );
+        if (
+          compared.status !== 'ahead' ||
+          !Number.isSafeInteger(compared.ahead_by) ||
+          compared.ahead_by < 1 ||
+          compared.behind_by !== 0
+        )
+          return { ok: false, reason: 'not-forward' };
+        githubConfirmed = true;
+      }
     }
     // Outside staging mode the internal repo is a mirror of GitHub: a commit GitHub does not
-    // know is refused there too, so only commits the forward check above did not already
-    // confirm are asked about. In staging mode the internal repo is the source of record.
+    // know is refused there too (agents can push their own commits to the internal repo). So a
+    // commit GitHub's compare above did not already confirm is asked about. In staging mode the
+    // internal repo is the source of record.
     const protocolPath = 'scripts/deploy/installer-protocol.json';
-    if (internal && previousSourceCommit === undefined && !stagingMode) {
-      const known = await fetch(raw + sourceCommit + '/' + protocolPath, {
+    if (internal && !githubConfirmed && !stagingMode)
+      await githubFetch('commit', GITHUB_RAW + sourceCommit + '/' + protocolPath, reads, {
         method: 'HEAD',
-        headers,
-        signal: AbortSignal.timeout(10000),
       });
-      if (known.status === 404) throw new Error('Source missing');
-      if (!known.ok) throw new Error('Source unavailable');
-    }
     const protocol: Protocol = internal
       ? JSON.parse(await internalRepoFile(internal, sourceCommit, protocolPath, 65536))
-      : await json<Protocol>(raw + sourceCommit + '/' + protocolPath);
+      : await githubJson<Protocol>('raw', GITHUB_RAW + sourceCommit + '/' + protocolPath, reads);
     const entrypoints = protocol.entrypoints;
     if (
       protocol.schemaVersion !== 1 ||
@@ -160,12 +169,7 @@ async function verifyAt(
         await internalRepoFile(internal, sourceCommit, path, 0);
         continue;
       }
-      const response = await fetch(raw + sourceCommit + '/' + path, {
-        method: 'HEAD',
-        headers,
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!response.ok) return { ok: false, reason: 'unsupported-source' };
+      await githubFetch('raw', GITHUB_RAW + sourceCommit + '/' + path, reads, { method: 'HEAD' });
     }
     return {
       ok: true,
@@ -176,11 +180,22 @@ async function verifyAt(
       },
     };
   } catch (error) {
+    if (error instanceof ReadFailure) {
+      // A missing compare base, commit or file: the release cannot be built this way.
+      if (error.info.cause === 'missing') return { ok: false, reason: 'unsupported-source' };
+      return { ok: false, reason: 'source-unavailable', failure: error.info };
+    }
     return {
       ok: false,
       reason: messageOf(error) === 'Source missing' ? 'unsupported-source' : 'source-unavailable',
     };
   }
+}
+
+function messageOf(error: unknown): unknown {
+  return error !== null && error !== undefined
+    ? (error as { message?: unknown }).message
+    : undefined;
 }
 
 /** Whether a stored proof was issued for exactly this job's source and predecessor. */

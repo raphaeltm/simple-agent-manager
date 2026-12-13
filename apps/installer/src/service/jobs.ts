@@ -1,5 +1,12 @@
 // Installation job actions. Every entrypoint is reached only after
 // MaintenanceCoordinator's owner/session and origin checks.
+import {
+  type GithubReads,
+  githubReads,
+  latestRelease,
+  ReadFailure,
+  readFailureSentence,
+} from './github-read';
 import { escape, hash, page, random, seeHome } from './html';
 import { selectBuildSource } from './internal-repo';
 import { cancelActiveSync, refreshInternalRepo, startSync } from './repo-sync';
@@ -223,7 +230,8 @@ export async function checkSource(
   service: ServiceContext,
   manifest: InstallationManifest,
   commit: string,
-  stagingMode = false
+  stagingMode = false,
+  reads: GithubReads = githubReads(service.env)
 ): Promise<SourceVerification> {
   const source = await selectBuildSource(service.env, commit);
   if (source.kind === 'github' && source.lagging) {
@@ -235,14 +243,19 @@ export async function checkSource(
     manifest.lastSuccessfulCommit,
     maintenanceRequiredCapabilities(manifest),
     source.kind === 'internal' ? source.access : undefined,
-    stagingMode
+    stagingMode,
+    reads
   );
 }
 
-const githubHeaders = {
-  'User-Agent': 'SAM-owner-maintenance',
-  Accept: 'application/vnd.github+json',
-};
+/** The owner-facing sentence for a source check that could not be completed. */
+function unavailableText(service: ServiceContext, verified: SourceVerification): string {
+  return readFailureSentence(
+    !verified.ok && verified.reason === 'source-unavailable' ? verified.failure : undefined,
+    !!service.env.GITHUB_READ_TOKEN
+  );
+}
+
 async function updatePreview(
   service: ServiceContext,
   manifest: InstallationManifest,
@@ -258,29 +271,28 @@ async function updatePreview(
       '<h1>Update unavailable</h1><p>Finish the existing deployment or preserve custom source changes before updating.</p>',
       409
     );
-  const releaseResponse = await fetch(
-    'https://api.github.com/repos/raphaeltm/simple-agent-manager/releases/latest',
-    { headers: githubHeaders, signal: AbortSignal.timeout(10000) }
-  );
-  if (!releaseResponse.ok)
+  // One budget for every GitHub read of this check (github-read.ts).
+  const reads = githubReads(service.env);
+  let release: { tag: string; commit: string };
+  try {
+    release = await latestRelease(reads);
+  } catch (error) {
     return page(
-      '<h1>Could not check releases</h1><p>Your current installation has not changed. Retry later.</p>',
+      '<h1>Could not check releases</h1><p>' +
+        escape(
+          readFailureSentence(
+            error instanceof ReadFailure ? error.info : undefined,
+            !!service.env.GITHUB_READ_TOKEN
+          )
+        ) +
+        ' Your current installation has not changed.</p><p><a href="/">Return to maintenance</a></p>',
       502
     );
-  const release = await releaseResponse.json<{ tag_name: string }>();
-  if (typeof release.tag_name !== 'string' || release.tag_name.length > 128)
-    throw new Error('Invalid upstream release');
-  const response = await fetch(
-    'https://api.github.com/repos/raphaeltm/simple-agent-manager/commits/' +
-      encodeURIComponent(release.tag_name),
-    { headers: githubHeaders, signal: AbortSignal.timeout(10000) }
-  );
-  if (!response.ok) throw new Error('Release source unavailable');
-  const commit = await response.json<{ sha: string }>();
-  if (!/^[a-f0-9]{40}$/.test(commit.sha)) throw new Error('Invalid release source');
+  }
+  const commit = { sha: release.commit };
   if (commit.sha === manifest.lastSuccessfulCommit)
     return page('<h1>You are up to date</h1><p><a href="/">Return to maintenance</a></p>');
-  const verified = await checkSource(service, manifest, commit.sha);
+  const verified = await checkSource(service, manifest, commit.sha, false, reads);
   if (!verified.ok)
     return page(
       '<h1>Update unavailable</h1><p>' +
@@ -288,7 +300,7 @@ async function updatePreview(
           ? 'This release is older than or diverges from your installed source. Your installation is unchanged.'
           : verified.reason === 'unsupported-source'
             ? 'This release does not support this installer protocol. Your installation is unchanged.'
-            : 'Source compatibility could not be checked. Retry later; your installation is unchanged.') +
+            : escape(unavailableText(service, verified)) + ' Your installation is unchanged.') +
         '</p><p><a href="/">Return to maintenance</a></p>',
       verified.reason === 'source-unavailable' ? 502 : 409
     );
@@ -301,7 +313,7 @@ async function updatePreview(
   await service.state.storage.put('installation', manifest);
   return page(
     '<h1>Review your update</h1><p>Release ' +
-      escape(release.tag_name) +
+      escape(release.tag) +
       '<code>' +
       escape(commit.sha) +
       '</code> will be built in your account. Databases pass the same migration safety checks. This is a code update, not a database rollback.</p><form method="post" action="/update"><input type="hidden" name="approval" value="' +
@@ -336,8 +348,10 @@ async function startJob(
     if (!verified.ok)
       return page(
         '<h1>Update validation failed</h1><p>' +
-          'The release must be newer than your installation and support this installer protocol. Retry when source verification is available. Your approval and installation are unchanged.' +
-          '</p>',
+          (verified.reason === 'source-unavailable'
+            ? escape(unavailableText(service, verified))
+            : 'The release must be newer than your installation and support this installer protocol.') +
+          ' Your approval and installation are unchanged.</p>',
         verified.reason === 'source-unavailable' ? 502 : 409
       );
     source = pending.sourceCommit;

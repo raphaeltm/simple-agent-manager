@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { digest } from '../src/security';
 import { service } from './service-under-test';
-import { supportedProtocol, supportedSourceFetch } from './source-policy-fixture';
+import { releaseAt, supportedProtocol, supportedSourceFetch } from './source-policy-fixture';
 
 const Coordinator = service.MaintenanceCoordinator as unknown as new (
   state: unknown,
@@ -56,6 +56,8 @@ async function fixture() {
     CLAIM_EXPIRES: String(Date.now() + 60000),
     CF_ACCOUNT_ID: 'c'.repeat(32),
     BUILDER_CONTROL_SECRET: 'builder-control',
+    // Retries without waiting: retry timing has its own tests (github-read.test.ts).
+    GITHUB_READ_BACKOFF_MS: '0',
     INSTALLATION_CONFIG: JSON.stringify({
       accountId: 'c'.repeat(32),
       zoneId: 'd'.repeat(32),
@@ -165,8 +167,8 @@ describe('authenticated maintenance deployment jobs', () => {
       'fetch',
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
-        if (url.endsWith('/releases/latest')) return Response.json({ tag_name: 'v-next' });
-        if (url.endsWith('/commits/v-next')) return Response.json({ sha: updated });
+        const release = releaseAt(url, updated);
+        if (release) return release;
         return supportedSourceFetch(input, init);
       })
     );
@@ -332,8 +334,8 @@ it.each(['behind', 'diverged', 'manifest', 'protocol', 'capability', 'engine', '
       'fetch',
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
-        if (url.endsWith('/releases/latest')) return Response.json({ tag_name: 'next' });
-        if (url.endsWith('/commits/next')) return Response.json({ sha: updated });
+        const release = releaseAt(url, updated);
+        if (release) return release;
         if (url.includes('/compare/') && ['behind', 'diverged'].includes(problem))
           return Response.json({ status: problem, ahead_by: 1, behind_by: 1 });
         if (problem === 'unavailable') throw new Error('network unavailable');
@@ -371,8 +373,8 @@ it('revalidates immutable update source before consuming approval and preserves 
     'fetch',
     vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
-      if (url.endsWith('/releases/latest')) return Response.json({ tag_name: 'next' });
-      if (url.endsWith('/commits/next')) return Response.json({ sha: updated });
+      const release = releaseAt(url, updated);
+      if (release) return release;
       return supportedSourceFetch(input, init);
     })
   );
@@ -528,8 +530,8 @@ describe('an installation service that took over an existing deployment', () => 
       'fetch',
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
-        if (url.endsWith('/releases/latest')) return Response.json({ tag_name: 'v-next' });
-        if (url.endsWith('/commits/v-next')) return Response.json({ sha: updated });
+        const release = releaseAt(url, updated);
+        if (release) return release;
         if (url.endsWith('/scripts/deploy/installer-protocol.json')) return Response.json(protocol);
         return supportedSourceFetch(input, init);
       })

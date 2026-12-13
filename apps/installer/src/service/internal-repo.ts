@@ -10,6 +10,7 @@
 // IDs are kept, to revoke them.
 //
 // REST reference: https://developers.cloudflare.com/artifacts/api/rest-api/ (2026-12-10).
+import { logFailure } from './github-read';
 import type { ServiceEnv } from './types';
 
 export const ARTIFACTS_NAMESPACE = 'default';
@@ -275,6 +276,18 @@ export async function internalRepoFile(
   }
   if (!response.ok) {
     await response.body?.cancel();
+    // The caller falls back to GitHub; the log says why it had to.
+    logFailure(
+      {
+        check: 'artifacts',
+        cause: response.status >= 500 ? 'server-error' : 'refused',
+        status: response.status,
+      },
+      1,
+      true,
+      {},
+      false
+    );
     throw new Error('Source unavailable');
   }
   if (limit === 0) {
@@ -343,6 +356,93 @@ export async function revokeRepoToken(access: RepoAccess, id: string): Promise<b
     console.error('Internal repo token revocation failed', { tokenId: id });
   }
   return false;
+}
+
+// --- Ancestry from the internal repo (the forward-only check, source-policy.ts) ---
+//
+// Artifacts has no compare or merge-base route, so the log of the newer commit is walked for the
+// older one. A commit the repo holds has its whole history there (a push carries every ancestor),
+// so the walk proves the order either way: found at position >= 1 means ahead; the history ending
+// at a root commit without it means not ahead. Anything else (a deadline, an unreadable page, a
+// log that does not start at the commit) is `unknown`, and the caller asks GitHub instead.
+//
+// Throughput (staging account, 2026-12-13): a 200-entry page is about 450 KB and 0.3-0.4 s. SAM
+// main gains about 26 commits a day, so a month-old installation is 4 pages (~1.5 s) and the
+// whole 5,546-commit history is 28 pages (~10 s). The walk is bounded by its deadline, not by a
+// count; an installation further behind than the deadline allows falls back to GitHub's compare.
+
+/** Entries per log page. */
+export const ANCESTRY_PAGE_ENTRIES = 200;
+/** Largest log page read: 200 entries with long commit messages. */
+const ANCESTRY_PAGE_LIMIT = 8 * 1024 * 1024;
+
+export type Ancestry = 'ahead' | 'not-ahead' | 'unknown';
+/** Whether `descendant` is strictly ahead of `ancestor` in the internal repo. Never throws. */
+export async function internalAncestry(
+  access: RepoAccess,
+  ancestor: string,
+  descendant: string,
+  deadline: number,
+  pageEntries = ANCESTRY_PAGE_ENTRIES
+): Promise<Ancestry> {
+  if (!/^[a-f0-9]{40}$/.test(ancestor) || !/^[a-f0-9]{40}$/.test(descendant)) return 'unknown';
+  if (ancestor === descendant) return 'not-ahead';
+  let last: Record<string, unknown> | undefined;
+  for (let offset = 0; ;) {
+    const remaining = deadline - Date.now();
+    if (remaining < 1000) return 'unknown';
+    let entries: unknown[];
+    try {
+      const response = await fetch(
+        `https://api.cloudflare.com/client/v4/accounts/${access.accountId}/artifacts/namespaces/${ARTIFACTS_NAMESPACE}/repos/${access.name}/log?ref=${descendant}&limit=${pageEntries}&offset=${offset}`,
+        {
+          headers: { Authorization: 'Bearer ' + access.token },
+          signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remaining)),
+        }
+      );
+      if (!response.ok) {
+        await response.body?.cancel();
+        logFailure(
+          {
+            check: 'artifacts',
+            cause: response.status >= 500 ? 'server-error' : 'refused',
+            status: response.status,
+          },
+          1,
+          true,
+          {},
+          false
+        );
+        return 'unknown';
+      }
+      const text = await boundedText(response, ANCESTRY_PAGE_LIMIT);
+      const parsed = JSON.parse(text) as unknown;
+      const result =
+        parsed && typeof parsed === 'object'
+          ? (parsed as Record<string, unknown>).result
+          : undefined;
+      if (!Array.isArray(result)) return 'unknown';
+      entries = result;
+    } catch (error) {
+      const name = (error as { name?: unknown } | null)?.name;
+      const cause =
+        name === 'TimeoutError' ? 'timeout' : name === 'SyntaxError' ? 'invalid' : 'network';
+      logFailure({ check: 'artifacts', cause }, 1, true, {}, false);
+      return 'unknown';
+    }
+    const hashes = entries.map((entry) =>
+      entry && typeof entry === 'object' ? (entry as Record<string, unknown>).hash : undefined
+    );
+    // The log must start at the commit itself, or it is not the history asked about.
+    if (offset === 0 && hashes[0] !== descendant) return 'unknown';
+    const found = hashes.indexOf(ancestor);
+    if (found >= 0) return 'ahead';
+    if (entries.length) last = entries.at(-1) as Record<string, unknown>;
+    // A short page is the end of the history; it is complete only if it ends at a root commit.
+    if (entries.length < pageEntries)
+      return Array.isArray(last?.parents) && last.parents.length === 0 ? 'not-ahead' : 'unknown';
+    offset += entries.length;
+  }
 }
 
 /** Where a build of one commit takes its source from. */

@@ -19,6 +19,7 @@ import {
   turnOf,
   writeQueue,
 } from './agent-queue';
+import { githubReads, readFailureSentence } from './github-read';
 import { commitInInternalRepo, internalRepoAccess } from './internal-repo';
 import { checkSource, maintenanceManifest, maintenanceReconcile, requestJob } from './jobs';
 import { checkInternalMain, onUpstreamMain } from './main-integrity';
@@ -125,7 +126,11 @@ export async function agentDeploy(
               'SOURCE_UNSUPPORTED',
               'The commit does not support this installer protocol'
             )
-          : refused(503, 'SOURCE_UNAVAILABLE', 'The source could not be checked; retry');
+          : refused(
+              503,
+              'SOURCE_UNAVAILABLE',
+              readFailureSentence(verified.failure, !!service.env.GITHUB_READ_TOKEN)
+            );
     return { ...refusal, commit };
   }
   const holdMs = timing.expectedDeployMs + holdMinutes * 60000;
@@ -187,7 +192,7 @@ async function productionLineage(service: ServiceContext, commit: string): Promi
     );
   if (integrity.state !== 'intact')
     return refused(503, 'MAIN_UNVERIFIED', 'The internal main could not be checked; retry');
-  const upstream = await onUpstreamMain(commit);
+  const upstream = await onUpstreamMain(commit, githubReads(service.env));
   if (upstream === 'yes') return null;
   return upstream === 'no'
     ? refused(409, 'NOT_ON_MAIN', 'The commit must be on GitHub main')
