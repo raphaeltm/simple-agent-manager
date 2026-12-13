@@ -183,8 +183,9 @@ export async function probeInternalRepo(
  *
  * Why not Cloudflare's import: it refuses any source over 40 MB (HTTP 413, error 10402,
  * observed 2026-12-13), and SAM main is about 500 MB at every depth that builds can use; even
- * `depth: 1` is over the limit. Builds also need the full, non-shallow history
- * (resolve-vm-agent-release.sh, rule 54), which a fill from the root commit gives.
+ * `depth: 1` is over the limit. Builds also need the full, non-shallow history (the builder's
+ * source restore, installer-source-cache.mjs, refuses a shallow clone), which a fill from the
+ * root commit gives. The VM-agent release itself needs no history (it hashes one tree).
  * The token in the response is discarded. An existing repo (409) counts as created.
  */
 export async function createInternalRepo(access: RepoAccess): Promise<RepoState> {
