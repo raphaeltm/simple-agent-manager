@@ -56,7 +56,7 @@ Parent-owned final runtime matrix: exact agent-credential 404 versus workspace 4
 
 - Shared failure-classification tests: 59 passed on reviewed D. Web failure-card tests: 22 passed. VM agent `go test ./...` and local mock/Worker VM smoke passed; focused SDK callback, prompt broadcast, and credential tests passed after final edits. Smoke fixtures now use the current API error envelope and fixed reason code.
 - Root lint, typecheck, and build passed. Root test had three API timeouts under parallel load; the exact three files passed on isolated rerun (104 tests).
-- Real-chat Playwright includes creator/member restrictions, actual settings navigation, trailing-status persistence, assistant/tool spoof negatives, generic prompt guidance, and clearing after a new turn across phone, tablet, and desktop viewports. The final review-correction run passed 18 desktop/iPhone SE cases. Reviewed screenshots are under `tasks/evidence/acp-slice-d/`.
+- Real-chat Playwright includes creator/member restrictions, actual settings navigation, trailing-status persistence, assistant/tool spoof negatives, generic prompt guidance, and clearing after a new turn across phone, tablet, and desktop viewports. The final review-correction run passed 18 desktop/iPhone SE cases. Reviewed screenshots are under [`tasks/evidence/acp-slice-d/`](https://github.com/raphaeltm/simple-agent-manager/tree/472c847c786a1d11d85ea1be847a86a589e9d48c/tasks/evidence/acp-slice-d).
 - Security/Go, UI/docs, constitution, and task-completion reviews found no remaining blocker.
 
 

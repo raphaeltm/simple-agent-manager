@@ -313,9 +313,9 @@ inputs and actions are readable, with rubric scores 4/5 for hierarchy, clarity,
 mobile usability, accessibility and system consistency. The mobile screenshot is
 scrolled to the answer controls; the floating session header remains above them.
 
-- [Mobile form](../../docs/notes/acp-runtime-screenshots/acp-form-empty-mobile-375x667.png)
-- [Desktop form](../../docs/notes/acp-runtime-screenshots/acp-form-empty-desktop-1280x800.png)
-- [Live VM continuation](../../docs/notes/acp-runtime-screenshots/vm-form-continuation.png)
+- [Mobile form](https://github.com/raphaeltm/simple-agent-manager/blob/472c847c786a1d11d85ea1be847a86a589e9d48c/docs/notes/acp-runtime-screenshots/acp-form-empty-mobile-375x667.png)
+- [Desktop form](https://github.com/raphaeltm/simple-agent-manager/blob/472c847c786a1d11d85ea1be847a86a589e9d48c/docs/notes/acp-runtime-screenshots/acp-form-empty-desktop-1280x800.png)
+- [Live VM continuation](https://github.com/raphaeltm/simple-agent-manager/blob/472c847c786a1d11d85ea1be847a86a589e9d48c/docs/notes/acp-runtime-screenshots/vm-form-continuation.png)
 
 ## Automatic selection, URL completion and Instant permissions (2026-10-03)
 
