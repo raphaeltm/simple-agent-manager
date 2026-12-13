@@ -1,0 +1,61 @@
+# Installation service: fill the internal repo in pushes instead of one import
+
+SAM task 01M9R4S2W1HVYJW0KWX1YZWPZ4 (parent 01M9EDM2BDMJGBGPHPS9NXJTKK). Design: Library
+`/engineering/deployments/design-staging-deploys-via-installation-service.md`; plan idea
+01M98WWPM916ASM0TM1J09TFS8.
+
+## Problem
+
+A new installation service (`sam-maintenance-1f8f98c50b3204db`, staging account, installer
+472c847c7) shows "Internal repo unavailable: Cloudflare answered HTTP 413. Builds use GitHub, as
+before." Its repo `<id>-source` was never created. PR #3107 creates the repo with one REST import
+of GitHub `main` with full history (`importInternalRepo`), and its staging smoke only imported a
+tiny fixture, so a full SAM import never ran live. The 413 is recorded as status `unavailable`,
+and "Check again" re-runs the same import, so the service can never recover.
+
+## Research findings
+
+- `apps/installer/src/service/internal-repo.ts`: `importInternalRepo` posts `/repos/:name/import`;
+  `refusal()` turns a 413 into `error: Cloudflare answered HTTP 413`, which `applyState` stores as
+  the reason of the initial `unavailable` record.
+- `apps/installer/src/service/repo-sync.ts`: `refreshInternalRepo` imports only when the probe says
+  `missing`; `ownerSync` deletes and re-imports only for `failed`; the alarm rechecks
+  `unavailable` every 6 h. A 413 therefore repeats forever.
+- `apps/installer/src/service/sync-supervisor.ts` already splits a gap along GitHub's first-parent
+  chain into pushes under 48 MiB / 40k objects and resumes from the internal branch. It fails on
+  an internal repo with no `main` (`head()` throws `fetch-internal`).
+- Artifacts REST `POST /repos {name, default_branch}` creates an empty repo (docs 2026-12-13).
+- The workspace `CF_TOKEN` cannot import (401 code 10000); the installer workflow's staging
+  `CF_API_TOKEN` can, so reproduction runs there.
+- Local measurement: SAM main has 3,752 first-parent commits, 5,544 commits, 117k objects; packing
+  a 26k-object range reuses deltas and takes ~0.4 s, so the split search is cheap.
+- New repo created empty is never shallow: every pushed commit carries its full history.
+
+## Implementation checklist
+
+- [ ] Reproduce the 413 on throwaway repos (full and depths) and record the response; delete them.
+- [ ] `internal-repo.ts`: create an empty repo (`createInternalRepo`) instead of importing; probe
+      reports `empty` for a repo with no `main`; remove the import path.
+- [ ] Sync supervisor: fill an empty internal repo from the root commit; report first-parent
+      progress (`done`/`total`); skip fetching the internal repo when GitHub's history already
+      holds its head.
+- [ ] `repo-sync.ts`: `filling` state; start a fill job after creation; retry a stopped fill soon
+      (configurable) and resume; "Check again" retries now; legacy `importing`/`failed`/HTTP 413
+      records recover on the next check or alarm.
+- [ ] Page: "Filling internal repo: N of M commits"; errors say what failed and what happens next.
+- [ ] Staging smoke: create empty repo + real fill of the fixture via the sync program; opt-in full
+      SAM fill (workflow_dispatch input) that checks a non-shallow clone and
+      `resolve-vm-agent-release.sh`, records the size, deletes the repo.
+- [ ] Tests: split at push limits, resume after interruption, complete non-shallow history, page
+      shows the real error and progress, legacy failed record recovers.
+- [ ] Docs: installer README / self-hosting docs mentioning the import; size headroom backlog note.
+- [ ] Remove the temporary probe step before merge.
+
+## Acceptance criteria
+
+- [ ] A service with no internal repo creates one and fills full `main` history in pushes within
+      the per-push limits; a clone is non-shallow and `resolve-vm-agent-release.sh` works.
+- [ ] An interrupted fill continues from the internal branch.
+- [ ] The service page shows fill progress and actionable errors; "Check again" retries the fill.
+- [ ] A service whose first import failed recovers on its own after self-update.
+- [ ] Installer typecheck, lint, test and build pass; installer staging deploy passes.
