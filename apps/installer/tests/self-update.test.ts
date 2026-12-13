@@ -227,6 +227,8 @@ describe('the installation service updating itself', () => {
     expect(source.equals(next.bytes)).toBe(true);
     // Vars and secrets stay as they are; none is re-sent, so no secret leaves the service.
     expect(metadata.keep_bindings).toEqual(['plain_text', 'json', 'secret_text', 'secret_key']);
+    // An upload without it would turn Workers Logs off again.
+    expect(metadata.observability).toEqual({ enabled: true, head_sampling_rate: 1 });
     expect(metadata.bindings).toEqual([
       {
         type: 'durable_object_namespace',

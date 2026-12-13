@@ -169,7 +169,8 @@ export async function githubFetch(
       continue;
     }
     if (response.ok) return response;
-    await response.body?.cancel().catch(() => undefined);
+    // Not awaited: a refusal's body is discarded, and waiting on its cancellation gains nothing.
+    void response.body?.cancel().catch(() => undefined);
     const status = response.status;
     if (status === 404) {
       // Not logged as a fault: a missing file or commit is an answer.
