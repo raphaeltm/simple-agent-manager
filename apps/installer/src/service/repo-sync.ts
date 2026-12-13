@@ -444,11 +444,11 @@ export function internalRepoSection(record: InternalRepoRecord): string {
     body =
       '<p><strong>' +
       progress(record, 'Filling internal repo') +
-      '</strong> <code>' +
-      escape(record.name) +
-      '</code> is receiving GitHub main’s full history in pushes. Builds use GitHub until it is full.' +
+      '</strong> Builds use GitHub until it is full.' +
       (running ? ' A fill is running.' : '') +
-      '</p>' +
+      '</p><p>GitHub main’s full history goes into this installation’s own repo in pushes:</p><code>' +
+      escape(record.name) +
+      '</code>' +
       fillStopped(record, running) +
       (running ? '' : button('Check again'));
   else {
