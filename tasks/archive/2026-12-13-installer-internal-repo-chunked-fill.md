@@ -71,15 +71,15 @@ one first-parent step, over the 64 MiB push cap: handled by carrier batches (syn
 
 ## Acceptance criteria
 
-- [ ] A service with no internal repo creates one and fills full `main` history in pushes within
+- [x] A service with no internal repo creates one and fills full `main` history in pushes within
       the per-push limits; a clone is non-shallow and `resolve-vm-agent-release.sh` works.
 - [x] An interrupted fill continues from the internal branch (sync-supervisor.test.ts, internal-repo.test.ts).
 - [x] The service page shows fill progress and actionable errors; "Check again" retries the fill (internal-repo.test.ts).
 - [x] A service whose first import failed recovers on its own after self-update (internal-repo.test.ts legacy cases).
-- [ ] Installer typecheck, lint, test and build pass; installer staging deploy passes.
+- [x] Installer typecheck, lint, test and build pass; installer staging deploy passes.
 
 ## Pending live verification (push held by parent task until the staging 1 takeover ends)
 
-- [ ] Installer staging deploy from the branch passes, including the fixture fill smoke on real Artifacts.
-- [ ] `artifacts_full_fill` dispatch: full SAM fill on real Artifacts, non-shallow clone, `resolve-vm-agent-release.sh`, stored size recorded, repo deleted.
-- [ ] Re-pin the staging installer to main after merge.
+- [x] Installer staging deploy from the branch passes, including the fixture fill smoke on real Artifacts (run 49150185386: empty repo filled in 1 push, non-shallow, deleted).
+- [x] `artifacts_full_fill` dispatch (run 49150209420): SAM main filled on real Artifacts in 12 pushes + 5 carried batches, 240 s; clone 5,545 commits (3,753 first-parent), non-shallow, 560 MiB packed; `resolve-vm-agent-release.sh` gave 65bddfed; repo deleted.
+- [ ] Re-pin the staging installer to main after merge (done after merge; see the PR and the report to the parent task).

@@ -9,7 +9,7 @@ refuse a shallow clone (`resolve-vm-agent-release.sh`, the engine preflight and
 `installer-source-cache.mjs`). On 2026-12-10 `main` packed to about 497 MB (5,530 commits,
 116k objects). Repos created on or after 2026-09-29 are capped at 1 GB, so growth at the
 current rate reaches the cap in roughly a year, and Artifacts' own storage accounting was not
-measured on Artifacts. A local fill on 2026-12-13 stored 496.6 MiB.
+measured on Artifacts. On 2026-12-13 a full fill on Artifacts (deploy-installer run 49150209420) gave a clone that packs to 560 MiB (a local fill stored 496.6 MiB): about 55% of the cap.
 
 ## Context
 
