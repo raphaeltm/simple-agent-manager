@@ -6,11 +6,6 @@ export interface FakeRepo {
   /** A linear history, oldest first (insertion order). */
   commits: Set<string>;
   files: Map<string, string>;
-  /**
-   * Whether the oldest commit is the root. Otherwise it names a parent the fake does not hold,
-   * as a fixture of a few commits stands for a repo whose older history is not modelled.
-   */
-  complete?: boolean;
 }
 export interface FakeToken {
   id: string;
@@ -105,7 +100,8 @@ export function fakeArtifacts(account: string) {
     if (parts[2] === 'log') {
       state.logReads.push(parsed.search);
       // A branch name lists from the newest commit; a commit hash lists from that commit, and
-      // an unknown hash lists nothing (as Cloudflare answers, observed 2026-12-13).
+      // an unknown hash lists nothing (as Cloudflare answers, observed 2026-12-13). The history
+      // is linear: Cloudflare's log is first-parent, so this is the shape it returns.
       const list = [...repo.commits];
       const ref = parsed.searchParams.get('ref') ?? 'main';
       const end = /^[a-f0-9]{40}$/.test(ref) ? list.indexOf(ref) : list.length - 1;
@@ -116,7 +112,7 @@ export function fakeArtifacts(account: string) {
           .slice(offset, offset + limit)
           .map((hash) => {
             const index = list.indexOf(hash);
-            const parent = index > 0 ? list[index - 1] : repo.complete ? undefined : 'e'.repeat(40);
+            const parent = list[index - 1];
             return { hash, message: 'commit ' + index, parents: parent ? [parent] : [] };
           })
       );
@@ -139,13 +135,13 @@ export function fakeArtifacts(account: string) {
       url.startsWith('https://api.cloudflare.com/') && url.includes('/artifacts/'),
     handle,
     /** A filled repo, holding these commits with the installer protocol files. */
-    ready(name: string, commits: string[], protocol: string, complete = false) {
+    ready(name: string, commits: string[], protocol: string) {
       const files = new Map([
         ['scripts/deploy/installer-protocol.json', protocol],
         ['scripts/deploy/installer-builder-bootstrap.sh', '#!/bin/sh'],
         ['scripts/deploy/installer-engine-cli.ts', '// engine'],
       ]);
-      state.repos.set(name, { commits: new Set(commits), files, complete });
+      state.repos.set(name, { commits: new Set(commits), files });
     },
   };
 }

@@ -361,21 +361,27 @@ export async function revokeRepoToken(access: RepoAccess, id: string): Promise<b
 // --- Ancestry from the internal repo (the forward-only check, source-policy.ts) ---
 //
 // Artifacts has no compare or merge-base route, so the log of the newer commit is walked for the
-// older one. A commit the repo holds has its whole history there (a push carries every ancestor),
-// so the walk proves the order either way: found at position >= 1 means ahead; the history ending
-// at a root commit without it means not ahead. Anything else (a deadline, an unreadable page, a
-// log that does not start at the commit) is `unknown`, and the caller asks GitHub instead.
+// older one. Every entry of a commit's log is one of its ancestors, so finding the older commit
+// proves the newer one is ahead. The walk can prove nothing else: Artifacts' log follows FIRST
+// PARENTS only (observed 2026-12-13 on the staging account: from SAM main at ba3ba01 the log ends
+// at the root after the 3,399 first-parent commits, while git counts 4,743 ancestors, and
+// 4904d9f, an ancestor reached through a merge's second parent, never appears). An installed
+// commit on a merged side branch (an agent deploy may install one) is therefore missing from the
+// log although it is an ancestor. So the end of the log, a deadline, an unreadable page or a log
+// that does not start at the commit all answer `unknown`, and the caller asks GitHub's compare.
 //
-// Throughput (staging account, 2026-12-13): a 200-entry page is about 450 KB and 0.3-0.4 s. SAM
-// main gains about 26 commits a day, so a month-old installation is 4 pages (~1.5 s) and the
-// whole 5,546-commit history is 28 pages (~10 s). The walk is bounded by its deadline, not by a
-// count; an installation further behind than the deadline allows falls back to GitHub's compare.
+// Throughput (staging account, 2026-12-13): a 200-entry page is about 450 KB and 0.2-0.4 s. SAM
+// main gains about 26 commits a day, so a release a month newer is found within 4 pages (~1.5 s).
+// A walk that does not find the commit reads the whole first-parent history (17 pages, ~3.5 s
+// measured, growing with it) before GitHub is asked. The walk is bounded by its deadline (half the
+// check's remaining budget, source-policy.ts), not by a count.
 
 /** Entries per log page. */
 export const ANCESTRY_PAGE_ENTRIES = 200;
 /** Largest log page read: 200 entries with long commit messages. */
 const ANCESTRY_PAGE_LIMIT = 8 * 1024 * 1024;
 
+/** `not-ahead` only for the same commit: the first-parent log cannot prove anything else. */
 export type Ancestry = 'ahead' | 'not-ahead' | 'unknown';
 /** Whether `descendant` is strictly ahead of `ancestor` in the internal repo. Never throws. */
 export async function internalAncestry(
@@ -387,7 +393,6 @@ export async function internalAncestry(
 ): Promise<Ancestry> {
   if (!/^[a-f0-9]{40}$/.test(ancestor) || !/^[a-f0-9]{40}$/.test(descendant)) return 'unknown';
   if (ancestor === descendant) return 'not-ahead';
-  let last: Record<string, unknown> | undefined;
   for (let offset = 0; ;) {
     const remaining = deadline - Date.now();
     if (remaining < 1000) return 'unknown';
@@ -437,10 +442,8 @@ export async function internalAncestry(
     if (offset === 0 && hashes[0] !== descendant) return 'unknown';
     const found = hashes.indexOf(ancestor);
     if (found >= 0) return 'ahead';
-    if (entries.length) last = entries.at(-1) as Record<string, unknown>;
-    // A short page is the end of the history; it is complete only if it ends at a root commit.
-    if (entries.length < pageEntries)
-      return Array.isArray(last?.parents) && last.parents.length === 0 ? 'not-ahead' : 'unknown';
+    // The end of the first-parent log without the older commit decides nothing (see above).
+    if (entries.length < pageEntries) return 'unknown';
     offset += entries.length;
   }
 }

@@ -43,7 +43,7 @@ const protocol = JSON.stringify(supportedProtocol);
 describe('the forward-only order from the internal repo', () => {
   it('proves a newer commit ahead from its log without asking GitHub to compare', async () => {
     const history = [hex(1), hex(2), hex(3), hex(4)];
-    artifacts.ready('svc-source', history, protocol, true);
+    artifacts.ready('svc-source', history, protocol);
     const verified = await verifySource(hex(4), hex(2), [], access, false, reads());
     expect(verified).toEqual({
       ok: true,
@@ -55,12 +55,8 @@ describe('the forward-only order from the internal repo', () => {
     ]);
   });
 
-  it('refuses an older commit from the complete history, without GitHub', async () => {
-    artifacts.ready('svc-source', [hex(1), hex(2), hex(3)], protocol, true);
-    await expect(verifySource(hex(2), hex(3), [], access, false, reads())).resolves.toEqual({
-      ok: false,
-      reason: 'not-forward',
-    });
+  it('refuses the deployed commit again without GitHub', async () => {
+    artifacts.ready('svc-source', [hex(1), hex(2), hex(3)], protocol);
     await expect(verifySource(hex(3), hex(3), [], access, false, reads())).resolves.toEqual({
       ok: false,
       reason: 'not-forward',
@@ -68,9 +64,9 @@ describe('the forward-only order from the internal repo', () => {
     expect(github).toEqual([]);
   });
 
-  it('asks GitHub when the internal history does not reach a root (control: same commits)', async () => {
-    // The fake's oldest commit has a parent it does not hold: the walk cannot decide.
-    artifacts.ready('svc-source', [hex(1), hex(2), hex(3)], protocol, false);
+  it('asks GitHub when the log does not hold the older commit, and refuses what GitHub refuses', async () => {
+    // hex(3) is newer than hex(2): the log from hex(2) never meets it.
+    artifacts.ready('svc-source', [hex(1), hex(2), hex(3)], protocol);
     githubAnswer = (url) =>
       url.includes('/compare/')
         ? Response.json({ status: 'behind', ahead_by: 0, behind_by: 1 })
@@ -84,9 +80,25 @@ describe('the forward-only order from the internal repo', () => {
     ]);
   });
 
+  it('accepts a release whose installed predecessor sits on a merged side branch (first-parent log)', async () => {
+    // Regression, observed live on 2026-12-13: Artifacts' log follows first parents only, so an
+    // ancestor reached through a merge's second parent (hex(8) here) is never listed. Reaching
+    // the root without it must not refuse the update: GitHub's compare decides.
+    artifacts.ready('svc-source', [hex(1), hex(2), hex(3), hex(4)], protocol);
+    githubAnswer = (url) =>
+      url.includes(`/compare/${hex(8)}...${hex(4)}`)
+        ? Response.json({ status: 'ahead', ahead_by: 3, behind_by: 0 })
+        : undefined;
+    await expect(verifySource(hex(4), hex(8), [], access, false, reads())).resolves.toEqual({
+      ok: true,
+      proof: { protocolVersion: 1, sourceCommit: hex(4), previousSourceCommit: hex(8) },
+    });
+    expect(artifacts.state.logReads).toEqual([`?ref=${hex(4)}&limit=200&offset=0`]);
+  });
+
   it('still refuses a commit GitHub does not know, even when the internal repo says it is ahead', async () => {
     // An agent pushed a commit on top of the deployed one: the log proves order, not origin.
-    artifacts.ready('svc-source', [hex(1), hex(2), hex(9)], protocol, true);
+    artifacts.ready('svc-source', [hex(1), hex(2), hex(9)], protocol);
     githubAnswer = (url, init) =>
       init?.method === 'HEAD' && url.includes(hex(9))
         ? new Response(null, { status: 404 })
@@ -99,7 +111,7 @@ describe('the forward-only order from the internal repo', () => {
 
   it('walks pages until it finds the older commit, beyond one page', async () => {
     const history = Array.from({ length: 450 }, (_, index) => hex(index + 1));
-    artifacts.ready('svc-source', history, protocol, true);
+    artifacts.ready('svc-source', history, protocol);
     await expect(internalAncestry(access, hex(5), hex(450), Date.now() + 30000)).resolves.toBe(
       'ahead'
     );
@@ -108,17 +120,17 @@ describe('the forward-only order from the internal repo', () => {
       `?ref=${hex(450)}&limit=200&offset=200`,
       `?ref=${hex(450)}&limit=200&offset=400`,
     ]);
-    // An exact multiple of the page size still ends at the root.
+    // The end of the log without the commit decides nothing, also at an exact page multiple.
     artifacts.state.logReads = [];
-    artifacts.ready('svc-source', history.slice(0, 400), protocol, true);
+    artifacts.ready('svc-source', history.slice(0, 400), protocol);
     await expect(internalAncestry(access, hex(999), hex(400), Date.now() + 30000)).resolves.toBe(
-      'not-ahead'
+      'unknown'
     );
     expect(artifacts.state.logReads).toHaveLength(3);
   });
 
   it('gives up without an answer when its deadline is spent or the log is unreadable', async () => {
-    artifacts.ready('svc-source', [hex(1), hex(2)], protocol, true);
+    artifacts.ready('svc-source', [hex(1), hex(2)], protocol);
     await expect(internalAncestry(access, hex(1), hex(2), Date.now() + 10)).resolves.toBe(
       'unknown'
     );
@@ -133,7 +145,7 @@ describe('the forward-only order from the internal repo', () => {
   });
 
   it('in staging mode asks neither the order nor GitHub (unchanged)', async () => {
-    artifacts.ready('svc-source', [hex(1), hex(2), hex(3)], protocol, true);
+    artifacts.ready('svc-source', [hex(1), hex(2), hex(3)], protocol);
     await expect(verifySource(hex(1), hex(3), [], access, true, reads())).resolves.toMatchObject({
       ok: true,
     });
@@ -161,8 +173,8 @@ describe('precise failures from GitHub', () => {
   });
 
   it('does not repeat a failed GitHub comparison through the GitHub-only fallback', async () => {
-    // The internal history cannot decide (it does not reach hex(2)), so GitHub is asked.
-    artifacts.ready('svc-source', [hex(4)], protocol, false);
+    // The log from hex(4) does not hold hex(2), so GitHub is asked.
+    artifacts.ready('svc-source', [hex(4)], protocol);
     githubAnswer = (url) =>
       url.includes('/compare/') ? new Response('', { status: 503 }) : undefined;
     const verified = await verifySource(hex(4), hex(2), [], access, false, reads());
