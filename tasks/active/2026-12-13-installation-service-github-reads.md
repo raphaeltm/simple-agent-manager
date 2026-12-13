@@ -44,7 +44,8 @@ nothing, so nobody can tell which call failed.
    is deleted and its tag kept. The commit is still pinned, forward-only checked, protocol
    checked and shown to the owner for approval.
 2. Forward-only check: the internal repo's log when it holds the new commit, walked within a
-   time budget; GitHub compare when it cannot answer in time.
+   time budget; GitHub compare whenever the walk does not find the installed commit. The log only
+   proves "ahead": Artifacts' log is first-parent (see the live check below).
 3. File reads: the internal repo when it holds the commit (unchanged), else raw GitHub.
 4. All remaining GitHub reads: bounded retry with backoff inside a per-check time budget,
    failure logging, and an optional owner-provided GitHub token (sent to api.github.com and
@@ -55,35 +56,50 @@ nothing, so nobody can tell which call failed.
 
 ## Implementation checklist
 
-- [ ] `github-read.ts`: retrying GitHub fetch with named check classes, rate-limit header
+- [x] `github-read.ts`: retrying GitHub fetch with named check classes, rate-limit header
       parsing, budget, structured failure logs (no tokens, no URLs with credentials)
-- [ ] `github-read.ts`: `latestRelease()` via ls-refs with pkt-line parsing and size bound
-- [ ] `internal-repo.ts`: bounded ancestry walk over `/log`; log failed Artifacts reads
-- [ ] `source-policy.ts`: use the reader; internal ancestry first; carry the failing check and
+- [x] `github-read.ts`: `latestRelease()` via ls-refs with pkt-line parsing and size bound
+- [x] `internal-repo.ts`: bounded ancestry walk over `/log`; log failed Artifacts reads
+- [x] `source-policy.ts`: use the reader; internal ancestry first; carry the failing check and
       cause in `source-unavailable`; security properties unchanged
-- [ ] `jobs.ts`: release via ls-refs; page names the failing check
-- [ ] `agent-deploy.ts` / `main-integrity.ts`: use the reader (token + retry)
-- [ ] Owner GitHub token: route, page section, validation, Worker secret write/remove
-- [ ] Observability enabled on provision upload and self-update upload
-- [ ] Staging smoke: observability on the throwaway service after provision and after update
-- [ ] Tests: 429/403-rate-limit/5xx/timeout retried then named; no secret in logs; source-policy
+- [x] `jobs.ts`: release via ls-refs; page names the failing check
+- [x] `agent-deploy.ts` / `main-integrity.ts`: use the reader (token + retry)
+- [x] Owner GitHub token: route, page section, validation, Worker secret write/remove
+- [x] Observability enabled on provision upload and self-update upload
+- [x] Staging smoke: observability on the throwaway service after provision and after update
+- [x] Tests: 429/403-rate-limit/5xx/timeout retried then named; no secret in logs; source-policy
       behaviour unchanged; ls-refs parsing; ancestry walk; token route
-- [ ] Docs: installer guide (update check, GitHub token), README
-- [ ] Live check of ls-refs and Artifacts ancestry against real services (read-only)
+- [x] Docs: installer guide (update check, GitHub token), README
+- [x] Live check of ls-refs and Artifacts ancestry against real services (read-only)
 
 ## Acceptance criteria
 
-- [ ] An update check does not call the REST API to find the latest release
-- [ ] A rate-limited read is retried within budget, then the page says "GitHub refused the
+- [x] An update check does not call the REST API to find the latest release
+- [x] A rate-limited read is retried within budget, then the page says "GitHub refused the
       request (rate limited)" with the failing check, distinct from "does not support this
       installer protocol"
-- [ ] Each failed outbound read logs check class, status and rate-limit headers, and nothing secret
-- [ ] Newly provisioned and self-updated services have Workers observability enabled
-- [ ] Existing source-policy tests pass unchanged
-- [ ] `pnpm --filter @simple-agent-manager/installer typecheck lint test build` pass; installer
+- [x] Each failed outbound read logs check class, status and rate-limit headers, and nothing secret
+- [x] Newly provisioned and self-updated services have Workers observability enabled
+- [x] Existing source-policy tests pass unchanged
+- [x] `pnpm --filter @simple-agent-manager/installer typecheck lint test build` pass; installer
       staging deploy from the branch passes
 
 ## Constraints
 
 - Do not deploy through or reconfigure the real staging services. Tell the parent chat before
   merging.
+
+## Live check (2026-12-13, read-only, real module code under Node)
+
+- `latestRelease()` against github.com: `v2026.12.13 -> cbc70d5`, 239 ms, matches `git ls-remote`.
+- `internalAncestry()` against a staging account repo (`sam-maintenance-ec013942c5935be7-source`):
+  a first-parent ancestor 300 commits back was proven ahead in 389 ms (2 pages).
+- **Bug found and fixed before review:** the first version treated "the log reached the root
+  without the installed commit" as not-ahead. Artifacts' log is first-parent only (3,399 entries
+  vs 4,743 git ancestors from ba3ba01): ancestor 4904d9f, reached through a merge's second parent,
+  was reported not-ahead while GitHub's compare says ahead by 472. Fixed: only "found" is decisive;
+  everything else asks GitHub. Regression test: "accepts a release whose installed predecessor
+  sits on a merged side branch (first-parent log)".
+- Installer staging deploy run 49180333730 (staging smoke on real Cloudflare): Workers observability
+  enabled after the first upload and after the self-update upload; GitHub read token secret write
+  and removal verified on the throwaway Worker.
