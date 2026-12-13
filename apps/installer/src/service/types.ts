@@ -52,8 +52,8 @@ export interface ServiceEnv {
   SOURCE_SYNC_MAX_PUSH_BYTES?: string;
   /** Most objects one sync push may send (default 40,000; Artifacts caps a push at 50,000). */
   SOURCE_SYNC_MAX_PUSH_OBJECTS?: string;
-  /** Minutes an import may stay unfinished before the page reports it failed (default 120). */
-  INTERNAL_REPO_IMPORT_TIMEOUT_MINUTES?: string;
+  /** Minutes before a fill that stopped after making progress continues (default 10). */
+  INTERNAL_REPO_FILL_RETRY_MINUTES?: string;
   /** Lifetime of an agent's internal repo push token, in seconds (default 1800, 60-7200). */
   AGENT_PUSH_TOKEN_SECONDS?: string;
   /** Agent calls the audit log keeps (default 200, at most 250). */
