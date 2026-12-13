@@ -14,8 +14,11 @@ const CLASSIFICATIONS = [
   'infra-change',
 ] as const;
 
+// Screenshot evidence is an image link, a direct image URL, a PR comment, or a SAM project
+// Library preview link (`/projects/<id>/library?preview=<fileId>`). Screenshots are uploaded
+// to the Library, never committed (.claude/rules/17-ui-visual-testing.md).
 const SCREENSHOT_LINK_PATTERN =
-  /!\[[^\]]+\]\([^)]+\)|https?:\/\/\S+\.(?:png|jpg|jpeg|webp)(?:\?\S*)?|#issuecomment-\d+/i;
+  /!\[[^\]]+\]\([^)]+\)|https?:\/\/\S+\.(?:png|jpg|jpeg|webp)(?:\?\S*)?|#issuecomment-\d+|https?:\/\/\S+\/projects\/[\w-]+\/library\?(?:\S*&)?preview=[\w-]+/i;
 
 const SURFACE_HEADING_PATTERN = /^#{4,6}\s+Surface:\s+(.+)\s*$/i;
 
@@ -255,12 +258,12 @@ async function main(): Promise<void> {
 
         if (!desktop || !SCREENSHOT_LINK_PATTERN.test(desktop)) {
           failures.push(
-            `Surface "${surface.name}" is missing desktop screenshot evidence (a "Desktop evidence:" line with an image link or #issuecomment-... URL).`
+            `Surface "${surface.name}" is missing desktop screenshot evidence (a "Desktop evidence:" line with an image link, a SAM Library preview link, or a #issuecomment-... URL).`
           );
         }
         if (!mobile || !SCREENSHOT_LINK_PATTERN.test(mobile)) {
           failures.push(
-            `Surface "${surface.name}" is missing mobile screenshot evidence (a "Mobile evidence:" line with an image link or #issuecomment-... URL).`
+            `Surface "${surface.name}" is missing mobile screenshot evidence (a "Mobile evidence:" line with an image link, a SAM Library preview link, or a #issuecomment-... URL).`
           );
         }
         if (!stressData || !STRESS_DATA_PATTERN.test(stressData)) {

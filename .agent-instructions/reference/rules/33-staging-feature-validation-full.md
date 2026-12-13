@@ -142,7 +142,7 @@ After completing validation, report:
 
 | Feature | Status    | Evidence                         | Notes     |
 | ------- | --------- | -------------------------------- | --------- |
-| [name]  | PASS/FAIL | [screenshot path or description] | [details] |
+| [name]  | PASS/FAIL | [Library link or description] | [details] |
 
 ### Issues Found
 
