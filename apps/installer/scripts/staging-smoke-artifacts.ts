@@ -143,6 +143,7 @@ export async function artifactsSmoke(
       ['ls-remote', source.url, 'refs/heads/' + source.branch],
       {
         encoding: 'utf8',
+        env: { PATH: process.env.PATH ?? '', HOME: work, GIT_TERMINAL_PROMPT: '0' },
         stdio: ['ignore', 'pipe', 'ignore'],
       }
     ).slice(0, 40);

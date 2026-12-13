@@ -193,8 +193,14 @@ Write only where the account offers them, `src/credentials.ts`).
   fetches GitHub `main` (the internal branch only when GitHub's history lacks its
   head) and fast-forwards the internal one. An internal `main` rewritten off GitHub's
   line is moved back from the last shared commit; one that shares no history with
-  GitHub's (GitHub's history was rewritten) is **refilled** from the root, in pushes,
-  and the page says "GitHub main's history was rewritten; refilling". Artifacts caps
+  GitHub's is **refilled** in pushes: from the furthest other internal branch still on
+  GitHub's line (git push leaves out what it holds), else from the root. The page says
+  "GitHub main's history was rewritten; refilling" when the internal main was still the
+  last synced commit, and otherwise that the internal main was replaced (recorded as a
+  repair). A fill or refill keeps its own retry schedule: build checks, integrity checks
+  and agents do not restart it early; the alarm and **Check again** do. An attempt that
+  pushed nothing waits an hour, so a fill that cannot advance does not loop. Agent-written
+  objects fetched for this comparison are fsck-checked. Artifacts caps
   a push at 64 MiB and 50,000 objects, so a larger gap is **split** into first-parent
   pushes within `SOURCE_SYNC_MAX_PUSH_BYTES` (default 48 MiB) and
   `SOURCE_SYNC_MAX_PUSH_OBJECTS` (default 40,000). One first-parent step can exceed

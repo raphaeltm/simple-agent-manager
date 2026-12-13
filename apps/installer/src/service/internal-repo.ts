@@ -160,10 +160,13 @@ export async function probeInternalRepo(
     // A new repo answers its log with an empty list (or not found) until a push gives the
     // branch a commit.
     const log = await request(access, `/repos/${access.name}/log?ref=${branch}&limit=1`);
-    if (log.status === 200)
-      return Array.isArray(log.body?.result) && log.body.result.length > 0
-        ? { state: 'ready' }
-        : { state: 'empty' };
+    if (log.status === 200) {
+      const entries = log.body?.result;
+      // An unreadable answer is not evidence of an empty branch.
+      if (!Array.isArray(entries))
+        return { state: 'error', reason: 'Cloudflare answered unexpectedly' };
+      return entries.length > 0 ? { state: 'ready' } : { state: 'empty' };
+    }
     if (log.status === 409 || log.status === 404) return { state: 'empty' };
     return refusal(log);
   } catch {

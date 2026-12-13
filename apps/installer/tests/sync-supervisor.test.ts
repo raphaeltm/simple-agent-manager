@@ -291,6 +291,24 @@ describe('the sync job', () => {
     expect(cloneInternal(r)).toEqual({ shallow: 'false', commits: '6', head: r.commits[5] });
   });
 
+  it('starts a refill from another internal branch still on GitHub main’s line', async () => {
+    // An agent replaced main with unrelated history, but its own branch still points at a
+    // GitHub commit: git push leaves out what that branch holds, so only the rest is sent.
+    const r = repos({ commits: 5, fileBytes: 100 * 1024 });
+    git('-C', r.internal, 'update-ref', 'refs/heads/main', r.commits[4]!);
+    git('-C', r.internal, 'update-ref', 'refs/heads/agent/work', r.commits[4]!);
+    rewriteInternal(r, '', true);
+    const pushed = r.recordPushes();
+    const report = await runSync(r, { bytes: 250 * 1024 });
+    expect(report).toMatchObject({
+      state: 'completed',
+      result: { after: r.commits[5], refilled: true, pushes: 1, done: 6, total: 6 },
+    });
+    expect(pushed()).toHaveLength(1);
+    expect(pushed()[0]).toBeLessThan(150 * 1024);
+    expect(r.internalHead()).toBe(r.commits[5]);
+  });
+
   it('resumes an interrupted refill as an ordinary fast-forward', async () => {
     const r = repos({ commits: 5, fileBytes: 100 * 1024 });
     rewriteInternal(r, '', true);

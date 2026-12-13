@@ -70,8 +70,12 @@ export interface InternalRepoRecord {
   sync?: SyncRecord;
   /** Progress of a fill or refill, while one is unfinished. */
   fill?: FillProgress;
-  /** Set while GitHub main shares no history with the internal main and it is refilled. */
-  refilling?: boolean;
+  /**
+   * Set while the internal main shares no history with GitHub main and is refilled:
+   * `upstream` when GitHub's history was rewritten (the internal main is still the last
+   * synced commit), `internal` when the internal main was replaced here.
+   */
+  refilling?: 'upstream' | 'internal';
   /** The last successful sync: when, and the commit the internal main then pointed at. */
   lastSyncedAt?: number;
   lastSyncedCommit?: string;
@@ -88,7 +92,7 @@ const SYNC_ERRORS: Record<SyncFailure, string> = {
   'fetch-internal': 'the internal repo could not be read',
   'fetch-upstream': 'GitHub could not be read',
   'commit-too-large':
-    'one file in GitHub main is larger than a single push allows (64 MiB); delete the repo in the Cloudflare dashboard after GitHub main changes, and this service creates it again',
+    'one file in GitHub main’s history is larger than a single push allows, so the internal repo cannot hold it; builds keep using GitHub',
   'push-rejected': 'the internal repo refused a push',
   'invalid-config': 'the sync job stopped unexpectedly',
   unexpected: 'the sync job stopped unexpectedly',
@@ -110,6 +114,13 @@ function fillRetry(service: ServiceContext): number {
 /** Whether the repo is being filled or refilled: its syncs retry soon and show progress. */
 const filling = (record: InternalRepoRecord) => record.status === 'filling' || !!record.refilling;
 
+/** Brings the alarm forward so a fill starts within a minute, not at the next recheck. */
+async function soonAlarm(service: ServiceContext, now: number): Promise<void> {
+  const alarm = (await service.state.storage.getAlarm?.()) ?? null;
+  if (service.env.INSTALLATION_CONFIG && (alarm === null || alarm > now + MINUTE))
+    await service.state.storage.setAlarm?.(now + MINUTE);
+}
+
 export async function saveInternalRepo(
   service: ServiceContext,
   record: InternalRepoRecord
@@ -121,9 +132,12 @@ export async function saveInternalRepo(
 function applyState(record: InternalRepoRecord, state: RepoState, now: number): void {
   record.checkedAt = now;
   if (state.state === 'ready' || state.state === 'empty') {
-    // A repo being filled stays `filling` until a sync completes, whatever its branch holds.
+    // A repo being filled stays `filling` until a sync completes, whatever its branch holds,
+    // also across a spell of `unavailable` (a transient refusal) in the middle of a fill.
+    const unfinishedFill =
+      !!record.fill || (record.sync?.trigger === 'fill' && record.sync.status !== 'completed');
     if (record.status === 'unavailable')
-      record.status = state.state === 'ready' ? 'ready' : 'filling';
+      record.status = state.state === 'ready' && !unfinishedFill ? 'ready' : 'filling';
     delete record.reason;
     return;
   }
@@ -173,6 +187,7 @@ export async function refreshInternalRepo(
   const record = storedRecord(stored, access.name);
   try {
     if (force || now - record.checkedAt >= (RECHECK_MS[record.status] ?? MINUTE)) {
+      const was = record.status;
       let state = await probeInternalRepo(access);
       // Created when Cloudflare reports it absent: first use, or deleted by the owner.
       if (state.state === 'missing') {
@@ -182,14 +197,12 @@ export async function refreshInternalRepo(
           delete record.fill;
           delete record.refilling;
           delete record.nextSyncAt;
-          // The fill starts on the next alarm: bring it forward when it is far off (an
-          // unavailable repo is rechecked only every few hours).
-          const alarm = (await service.state.storage.getAlarm?.()) ?? null;
-          if (service.env.INSTALLATION_CONFIG && (alarm === null || alarm > now + MINUTE))
-            await service.state.storage.setAlarm?.(now + MINUTE);
         }
       }
       applyState(record, state, now);
+      // The fill starts on the next alarm: bring it forward when it is far off (an
+      // unavailable repo is rechecked only every few hours).
+      if (record.status === 'filling' && was !== 'filling') await soonAlarm(service, now);
     }
     if (record.sync && ACTIVE.includes(record.sync.status)) await reconcileSync(service, record);
   } catch {
@@ -220,7 +233,9 @@ async function reconcileSync(service: ServiceContext, record: InternalRepoRecord
   }
   sync.status = view.status;
   const result = view.result;
-  if (result?.refilled) record.refilling = true;
+  if (result?.refilled && !record.refilling)
+    record.refilling =
+      result.before && result.before === record.lastSyncedCommit ? 'upstream' : 'internal';
   if (result && result.total !== undefined && result.done !== undefined && filling(record))
     record.fill = { done: result.done, total: result.total };
   if (ACTIVE.includes(view.status)) return;
@@ -231,10 +246,11 @@ async function reconcileSync(service: ServiceContext, record: InternalRepoRecord
     // A finished sync leaves the internal main on GitHub's line, filled, repaired or
     // fast-forwarded: the repo is ready from here.
     record.status = 'ready';
+    if (result?.repaired || record.refilling === 'internal')
+      record.mainRepairedAt = sync.finishedAt;
     delete record.fill;
     delete record.refilling;
     delete record.mainRewritten;
-    if (result?.repaired) record.mainRepairedAt = sync.finishedAt;
     const commit = result?.after ?? result?.before;
     if (commit) record.lastSyncedCommit = commit;
     return;
@@ -246,10 +262,11 @@ async function reconcileSync(service: ServiceContext, record: InternalRepoRecord
     view.status === 'cancelled'
       ? 'the sync was stopped for a deployment'
       : (SYNC_ERRORS[view.failure ?? 'unexpected'] ?? SYNC_ERRORS.unexpected);
-  // A fill continues soon after an attempt that moved it forward (or was only cut short by
-  // its deadline or a deployment); one that moved nothing waits an hour.
+  // A fill continues soon after an attempt that moved it forward (or that a deployment
+  // stopped); one that moved nothing waits an hour, so a fill that cannot advance does not
+  // run a container every few minutes.
   if (filling(record)) {
-    const progressed = !!moved || view.status === 'cancelled' || view.failure === 'timed-out';
+    const progressed = !!moved || view.status === 'cancelled';
     record.nextSyncAt = sync.finishedAt + (progressed ? fillRetry(service) : FAILED_START_RETRY_MS);
   }
 }
@@ -267,6 +284,16 @@ export async function startSync(
   const now = Date.now();
   if (record.status === 'unavailable') return 'the internal repo is not available';
   if (record.sync && ACTIVE.includes(record.sync.status)) return null;
+  // A fill or refill keeps its own retry schedule: builds, integrity checks and agents do
+  // not restart one early (the owner's Check again and the alarm do).
+  if (
+    filling(record) &&
+    trigger !== 'owner' &&
+    trigger !== 'scheduled' &&
+    record.nextSyncAt &&
+    record.nextSyncAt > now
+  )
+    return 'the internal repo is being filled; the fill continues on its own';
   let build: { status: string };
   try {
     build = await maintenanceBuilder(service, '/status');
@@ -345,7 +372,10 @@ export async function internalRepoAlarm(service: ServiceContext): Promise<void> 
   const now = Date.now();
   const record = await refreshInternalRepo(service, true);
   if (record.status !== 'unavailable' && (!record.nextSyncAt || now >= record.nextSyncAt))
-    await startSync(service, record, 'scheduled').catch(() => null);
+    await startSync(service, record, 'scheduled').catch(() => {
+      // An unexpected failure (storage) must not leave the sync due on every alarm.
+      record.nextSyncAt = now + FAILED_START_RETRY_MS;
+    });
   let next = record.nextSyncAt ?? now + syncInterval(service);
   if (record.status === 'unavailable') next = now + UNAVAILABLE_RECHECK_MS;
   if (record.sync && ACTIVE.includes(record.sync.status)) next = Math.min(next, now + SYNC_POLL_MS);
@@ -424,7 +454,10 @@ export function internalRepoSection(record: InternalRepoRecord): string {
   else {
     body =
       (record.refilling
-        ? '<p class="deployment-status--attention"><strong>GitHub main’s history was rewritten; refilling. ' +
+        ? '<p class="deployment-status--attention"><strong>' +
+          (record.refilling === 'upstream'
+            ? 'GitHub main’s history was rewritten; refilling. '
+            : 'The internal main was replaced with history GitHub main does not share; refilling. ') +
           progress(record, 'Refilled so far') +
           '</strong> Builds of commits the internal repo does not hold yet use GitHub.</p>' +
           fillStopped(record, running)

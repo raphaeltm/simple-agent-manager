@@ -46,6 +46,8 @@ function run(command, args, options) {
     let out = '', lines = 0, size = 0;
     child.stdout.on('data', chunk => {
       size += chunk.length;
+      // A measurement past its ceiling has its answer: stop producing the rest.
+      if (o.stopAfter && size > o.stopAfter) child.kill();
       if (o.count) { for (const byte of chunk) if (byte === 10) lines++; }
       else if (!o.bytes && out.length < (o.limit || 1048576)) out += chunk;
     });
@@ -78,9 +80,10 @@ async function fits(bases, commits) {
   const objects = await git(['rev-list', '--objects'].concat(revs), { count: true });
   if (objects.code !== 0) throw new Step('unexpected');
   if (objects.lines > maxObjects) return false;
-  const pack = await git(['pack-objects', '--stdout', '--revs', '-q'], { input: revs.join('\n') + '\n', bytes: true });
+  const pack = await git(['pack-objects', '--stdout', '--revs', '-q'], { input: revs.join('\n') + '\n', bytes: true, stopAfter: maxBytes });
+  if (pack.size > maxBytes) return false;
   if (pack.code !== 0) throw new Step('unexpected');
-  return pack.size <= maxBytes;
+  return true;
 }
 // One first-parent step can be larger than a push by itself: SAM main has an 81 MB commit of
 // screenshots (76ebfeb9), above Artifacts' 64 MiB per-push cap. Its new blobs are then pushed
@@ -146,7 +149,8 @@ async function main() {
   // The internal branch is read only when GitHub's history lacks its commit (a rewrite): a
   // fill or a fast-forward never downloads what the internal repo already holds.
   if (before && (await git(['cat-file', '-e', before + '^{commit}'])).code !== 0) {
-    await must(['fetch', '--quiet', '--no-tags', remote, '+refs/heads/' + branch + ':refs/sync/internal'], 'fetch-internal');
+    // Agent-writable objects: checked as they arrive.
+    await must(['-c', 'transfer.fsckObjects=true', 'fetch', '--quiet', '--no-tags', remote, '+refs/heads/' + branch + ':refs/sync/internal'], 'fetch-internal');
     if ((await must(['rev-parse', 'refs/sync/internal'], 'unexpected')).out !== before) throw new Step('fetch-internal');
   }
   // Progress counts GitHub's first-parent commits: total, and how many the internal branch holds.
@@ -159,10 +163,22 @@ async function main() {
     // its objects, so the gap is measured from it, and the pushes overwrite the branch.
     const shared = await git(['merge-base', before, target]);
     if (shared.code !== 0 || !/^[a-f0-9]{40}$/.test(shared.out)) {
-      // No history in common (GitHub's history was rewritten, or the internal main replaced):
-      // refill GitHub's whole line from its root, in pushes like a fill of an empty repo.
-      // Only the first push overwrites the branch; the rest fast-forward it.
-      base = ''; force = '+'; result.done = 0; result.refilled = true;
+      // No history in common (GitHub's history was rewritten, or the internal main replaced).
+      // Another internal branch may still hold part of GitHub's line: git push leaves out
+      // what it holds, so start from the furthest one. Otherwise refill GitHub's whole line
+      // from its root, in pushes like a fill of an empty repo. Only the first push
+      // overwrites the branch; the rest fast-forward it.
+      base = ''; force = '+'; result.refilled = true;
+      let best = 0;
+      const heads = (await run('git', ['ls-remote', '--heads', remote], { limit: 4194304 })).out.split('\n');
+      for (const line of heads) {
+        const hash = /^([a-f0-9]{40})\t/.exec(line);
+        if (!hash || hash[1] === before || (await git(['cat-file', '-e', hash[1] + '^{commit}'])).code !== 0) continue;
+        if ((await git(['merge-base', '--is-ancestor', hash[1], target])).code !== 0) continue;
+        const reach = await count(hash[1]);
+        if (reach > best) { best = reach; base = hash[1]; }
+      }
+      if (!base) result.done = 0;
     } else {
       base = shared.out; force = '+'; result.repaired = true;
     }
@@ -198,6 +214,8 @@ async function main() {
     // After a refill's first push the branch is on GitHub's line: the rest fast-forward.
     if (result.refilled) force = '';
   }
+  // A carrier branch left by an interrupted run is removed once main is complete.
+  if ((await run('git', ['ls-remote', '--heads', remote, CARRIER])).out) await git(['push', '--quiet', remote, ':' + CARRIER]);
   state = 'completed';
 }
 main().catch(error => { failure = { reason: error instanceof Step ? error.reason : 'unexpected' }; state = 'failed'; });
