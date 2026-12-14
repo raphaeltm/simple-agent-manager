@@ -31,21 +31,21 @@ every release (the previous CalVer tag is not an ancestor of the new main).
 
 ## Checklist
 
-- [ ] source-policy: detect replaced history (new commit on GitHub main, previous known to GitHub,
+- [x] source-policy: detect replaced history (new commit on GitHub main, previous known to GitHub,
       no common ancestor) -> `history-replaced`; accept only with owner approval flag
-- [ ] builder: job config `historyReplaced` re-verified by the builder; proof carries it
-- [ ] jobs.ts: update preview explains the replaced history; owner approval form; startJob passes it
-- [ ] agent deploy: `HISTORY_REPLACED` refusal (agents never get the path)
-- [ ] audit log: owner entry for the approval (and the outcome)
-- [ ] tests: refused without approval; accepted with owner approval to a main commit; refused for a
+- [x] builder: job config `historyReplaced` re-verified by the builder; proof carries it
+- [x] jobs.ts: update preview explains the replaced history; owner approval form; startJob passes it
+- [x] agent deploy: `HISTORY_REPLACED` refusal (agents never get the path)
+- [x] audit log: owner entry for the approval (and the outcome)
+- [x] tests: refused without approval; accepted with owner approval to a main commit; refused for a
       non-main commit; agent refused; forward checks resume (need ahead) afterwards
-- [ ] release.yml: first release after a new root allowed only when previous tag commit shares no
+- [x] release.yml: first release after a new root allowed only when previous tag commit shares no
       history with main and main has a different root; logged; notes not bounded by unrelated tag
-- [ ] release.yml test
-- [ ] cut-over script `scripts/deploy/fresh-root-cutover.sh` (explicit --confirm), plus doc section
-- [ ] rehearsal on throwaway resources (real git repos + real service code)
-- [ ] docs: installer guide (history replaced approval), runbook
-- [ ] PR lists every ancestry dependency: fixed / fine / moot
+- [x] release.yml test
+- [x] cut-over script `scripts/deploy/fresh-root-cutover.sh` (explicit --confirm), plus doc section
+- [x] rehearsal on throwaway resources (real git repos + real service code)
+- [x] docs: installer guide (history replaced approval), runbook
+- [x] PR lists every ancestry dependency: fixed / fine / moot
 
 ## Acceptance criteria
 
@@ -54,3 +54,13 @@ every release (the previous CalVer tag is not an ancestor of the new main).
 - A non-main target is refused; agent callers are refused.
 - After the new baseline, normal updates still require `ahead`.
 - release.yml releases the first green commit on a new root; normal-day check unchanged.
+
+## Notes
+
+- GitHub compare of unrelated histories answers 404 "No common ancestor" (checked live on public
+  repos with orphan gh-pages branches); `/commits/<unknown sha>` answers 422, not 404.
+- The ordinary internal-repo `not-ahead` refusal now costs one extra HEAD compare (only to tell an
+  older commit from an unrelated one); its failure keeps the refusal `not-forward`.
+- Rehearsal is local (real git, real script, real service code). A deployed throwaway service
+  cannot rehearse the replaced history: its upstream is fixed in reviewed source to the real repo.
+- jobs.ts was split (preview page moved to history-replaced.ts) to stay under 500 lines.
