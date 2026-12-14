@@ -18,7 +18,9 @@
 // (agent-deploy.ts). The builder re-checks the same condition before it builds (builder.ts), and
 // the next update compares against the new commit, so the forward-only order resumes at once.
 import { GITHUB_API, githubFetch, type GithubReads, ReadFailure } from './github-read';
+import { escape, hash, page, random } from './html';
 import { onUpstreamMain } from './main-integrity';
+import type { InstallationManifest, ServiceContext } from './types';
 
 export type Replaced = 'yes' | 'no' | 'unknown';
 
@@ -57,4 +59,36 @@ export async function historyReplaced(
     if (error instanceof ReadFailure && error.info.cause === 'missing') return 'yes';
     return 'unknown';
   }
+}
+
+/**
+ * The deployed commit belongs to a history GitHub `main` replaced (history-replaced.ts). The
+ * owner may approve this one update, to a release on GitHub `main`; it becomes the new baseline
+ * and later updates must be ahead of it again.
+ */
+export async function historyReplacedPreview(
+  service: ServiceContext,
+  manifest: InstallationManifest,
+  release: { tag: string; commit: string }
+): Promise<Response> {
+  const approval = random();
+  const from = manifest.lastSuccessfulCommit ?? '';
+  manifest.pendingUpdate = {
+    sourceCommit: release.commit,
+    approvalHash: await hash(approval),
+    expires: Date.now() + 900000,
+    historyReplacedFrom: from,
+  };
+  await service.state.storage.put('installation', manifest);
+  return page(
+    '<h1>GitHub history was replaced</h1><p>Your installation runs <code>' +
+      escape(from) +
+      '</code>. SAM&#39;s GitHub repository has since started a new history: that commit is no longer on GitHub <code>main</code> and shares no history with it, so this release cannot be checked as newer than your installation.</p><p>Release ' +
+      escape(release.tag) +
+      ' <code>' +
+      escape(release.commit) +
+      '</code> is on GitHub <code>main</code>. If you expected the history restart, approve this one update. It becomes your new starting point: later updates must be newer than it again. Agents can never approve this. The approval is recorded in the agent access log.</p><p>Databases pass the same migration safety checks. This is a code update, not a database rollback.</p><form method="post" action="/update"><input type="hidden" name="approval" value="' +
+      approval +
+      '"><button>Approve this update across the new history</button></form><p><a href="/">Keep current version</a></p>'
+  );
 }

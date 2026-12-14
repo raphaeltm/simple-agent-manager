@@ -8,6 +8,7 @@ import {
   ReadFailure,
   readFailureSentence,
 } from './github-read';
+import { historyReplacedPreview } from './history-replaced';
 import { escape, hash, page, random, seeHome } from './html';
 import { selectBuildSource } from './internal-repo';
 import { cancelActiveSync, refreshInternalRepo, startSync } from './repo-sync';
@@ -329,38 +330,6 @@ async function updatePreview(
   );
 }
 
-/**
- * The deployed commit belongs to a history GitHub `main` replaced (history-replaced.ts). The
- * owner may approve this one update, to a release on GitHub `main`; it becomes the new baseline
- * and later updates must be ahead of it again.
- */
-async function historyReplacedPreview(
-  service: ServiceContext,
-  manifest: InstallationManifest,
-  release: { tag: string; commit: string }
-): Promise<Response> {
-  const approval = random();
-  const from = manifest.lastSuccessfulCommit ?? '';
-  manifest.pendingUpdate = {
-    sourceCommit: release.commit,
-    approvalHash: await hash(approval),
-    expires: Date.now() + 900000,
-    historyReplacedFrom: from,
-  };
-  await service.state.storage.put('installation', manifest);
-  return page(
-    '<h1>GitHub history was replaced</h1><p>Your installation runs <code>' +
-      escape(from) +
-      '</code>. SAM&#39;s GitHub repository has since started a new history: that commit is no longer on GitHub <code>main</code> and shares no history with it, so this release cannot be checked as newer than your installation.</p><p>Release ' +
-      escape(release.tag) +
-      ' <code>' +
-      escape(release.commit) +
-      '</code> is on GitHub <code>main</code>. If you expected the history restart, approve this one update. It becomes your new starting point: later updates must be newer than it again. Agents can never approve this. The approval is recorded in the agent access log.</p><p>Databases pass the same migration safety checks. This is a code update, not a database rollback.</p><form method="post" action="/update"><input type="hidden" name="approval" value="' +
-      approval +
-      '"><button>Approve this update across the new history</button></form><p><a href="/">Keep current version</a></p>'
-  );
-}
-
 async function startJob(
   service: ServiceContext,
   manifest: InstallationManifest,
@@ -370,76 +339,82 @@ async function startJob(
 ): Promise<Response> {
   if (['starting', 'running'].includes(job.status))
     return page('<h1>A deployment is already running</h1>', 409);
-  let source = manifest.config.sourceCommit;
   if (path === '/deploy' && (body.get('confirmed') !== 'yes' || manifest.lastSuccessfulCommit))
     return page('<h1>Confirm the first installation</h1>', 409);
-  if (path === '/update') {
-    const pending = manifest.pendingUpdate;
-    if (
-      !pending ||
-      pending.expires <= Date.now() ||
-      (await hash(body.get('approval') || '')) !== pending.approvalHash ||
-      manifest.sourceMode !== 'upstream' ||
-      manifest.customSource
-    )
-      return page('<h1>Review the update again</h1>', 409);
-    // An approval to cross a replaced history is for exactly the commit it was shown for.
-    const crossing =
-      pending.historyReplacedFrom !== undefined &&
-      pending.historyReplacedFrom === manifest.lastSuccessfulCommit;
-    if (pending.historyReplacedFrom !== undefined && !crossing)
-      return page('<h1>Review the update again</h1>', 409);
-    const verified = await checkSource(
-      service,
-      manifest,
-      pending.sourceCommit,
-      false,
-      githubReads(service.env),
-      crossing
+  if (path === '/update') return approvedUpdate(service, manifest, body);
+  await requestJob(service, manifest, manifest.config.sourceCommit);
+  return seeHome();
+}
+
+/** The owner's approved update (`/update`): re-checks the pending release, then requests it. */
+async function approvedUpdate(
+  service: ServiceContext,
+  manifest: InstallationManifest,
+  body: URLSearchParams
+): Promise<Response> {
+  const pending = manifest.pendingUpdate;
+  if (
+    !pending ||
+    pending.expires <= Date.now() ||
+    (await hash(body.get('approval') || '')) !== pending.approvalHash ||
+    manifest.sourceMode !== 'upstream' ||
+    manifest.customSource
+  )
+    return page('<h1>Review the update again</h1>', 409);
+  // An approval to cross a replaced history is for exactly the commit it was shown for.
+  const crossing = pending.historyReplacedFrom !== undefined;
+  if (crossing && pending.historyReplacedFrom !== manifest.lastSuccessfulCommit)
+    return page('<h1>Review the update again</h1>', 409);
+  const verified = await checkSource(
+    service,
+    manifest,
+    pending.sourceCommit,
+    false,
+    githubReads(service.env),
+    crossing
+  );
+  if (!verified.ok && verified.reason === 'history-replaced')
+    return page(
+      '<h1>Review the update again</h1><p>GitHub history was replaced since you reviewed this update. Check for updates again to see the explanation. Your installation is unchanged.</p>',
+      409
     );
-    if (!verified.ok && verified.reason === 'history-replaced')
-      return page(
-        '<h1>Review the update again</h1><p>GitHub history was replaced since you reviewed this update. Check for updates again to see the explanation. Your installation is unchanged.</p>',
-        409
-      );
-    if (!verified.ok)
-      return page(
-        '<h1>Update validation failed</h1><p>' +
-          (verified.reason === 'source-unavailable'
-            ? escape(unavailableText(service, verified))
-            : 'The release must be newer than your installation and support this installer protocol.') +
-          ' Your approval and installation are unchanged.</p>',
-        verified.reason === 'source-unavailable' ? 502 : 409
-      );
-    source = pending.sourceCommit;
-    delete manifest.pendingUpdate;
-    if (verified.proof.historyReplaced) {
-      const previousCommit = manifest.lastSuccessfulCommit ?? '';
-      const jobId = await requestJob(service, manifest, source, { historyReplaced: true });
-      await recordAudit(service, {
-        at: Date.now(),
-        actor: 'owner',
-        action: 'history-replaced-approved',
-        result: 'ok',
-        status: 303,
-        commit: source,
-        previousCommit,
-        jobId,
-      }).catch(() =>
-        console.error('History replacement approval not recorded in the audit log', {
-          commit: source,
-          previousCommit,
-        })
-      );
-      console.log('Owner approved an update across replaced GitHub history', {
-        commit: source,
-        previousCommit,
-        jobId,
-      });
-      return seeHome();
-    }
+  if (!verified.ok)
+    return page(
+      '<h1>Update validation failed</h1><p>' +
+        (verified.reason === 'source-unavailable'
+          ? escape(unavailableText(service, verified))
+          : 'The release must be newer than your installation and support this installer protocol.') +
+        ' Your approval and installation are unchanged.</p>',
+      verified.reason === 'source-unavailable' ? 502 : 409
+    );
+  const source = pending.sourceCommit;
+  delete manifest.pendingUpdate;
+  if (!verified.proof.historyReplaced) {
+    await requestJob(service, manifest, source);
+    return seeHome();
   }
-  await requestJob(service, manifest, source);
+  const previousCommit = manifest.lastSuccessfulCommit ?? '';
+  const jobId = await requestJob(service, manifest, source, { historyReplaced: true });
+  await recordAudit(service, {
+    at: Date.now(),
+    actor: 'owner',
+    action: 'history-replaced-approved',
+    result: 'ok',
+    status: 303,
+    commit: source,
+    previousCommit,
+    jobId,
+  }).catch(() =>
+    console.error('History replacement approval not recorded in the audit log', {
+      commit: source,
+      previousCommit,
+    })
+  );
+  console.log('Owner approved an update across replaced GitHub history', {
+    commit: source,
+    previousCommit,
+    jobId,
+  });
   return seeHome();
 }
 

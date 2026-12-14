@@ -10,6 +10,13 @@ export interface GithubHistory {
   main: string;
 }
 
+/** GitHub's compare status for a head `ahead` and `behind` commits from its base. */
+function statusOf(ahead: number, behind: number): string {
+  if (ahead > 0 && behind > 0) return 'diverged';
+  if (ahead > 0) return 'ahead';
+  return behind > 0 ? 'behind' : 'identical';
+}
+
 const COMPARE = /\/repos\/[^/]+\/[^/]+\/compare\/([a-z0-9]+)\.\.\.([a-z0-9]+)\?/;
 const COMMIT = /\/repos\/[^/]+\/[^/]+\/commits\/([a-f0-9]{40})$/;
 
@@ -33,7 +40,7 @@ export function githubHistory(history: GithubHistory) {
         return Response.json({ message: 'No common ancestor' }, { status: 404 });
       const delta = head.index - base.index;
       return Response.json({
-        status: delta > 0 ? 'ahead' : delta < 0 ? 'behind' : 'identical',
+        status: statusOf(Math.max(delta, 0), Math.max(-delta, 0)),
         ahead_by: Math.max(delta, 0),
         behind_by: Math.max(-delta, 0),
         commits: [],
@@ -88,14 +95,7 @@ export function gitBackedGithub(repository: string, run: (args: string[]) => str
         .out.split(/\s+/)
         .map(Number);
       return Response.json({
-        status:
-          ahead! > 0 && behind! > 0
-            ? 'diverged'
-            : ahead! > 0
-              ? 'ahead'
-              : behind! > 0
-                ? 'behind'
-                : 'identical',
+        status: statusOf(ahead!, behind!),
         ahead_by: ahead,
         behind_by: behind,
         commits: [],

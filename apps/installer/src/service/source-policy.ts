@@ -163,8 +163,7 @@ async function verifyAt(
           noCommonHistory = true;
         }
         if (
-          compared &&
-          compared.status === 'ahead' &&
+          compared?.status === 'ahead' &&
           Number.isSafeInteger(compared.ahead_by) &&
           compared.ahead_by >= 1 &&
           compared.behind_by === 0
