@@ -54,7 +54,7 @@ one installation can overwrite each other; the Actions one must go.
 - [x] DO-migration flow on staging2: use staging2 for such a branch only if it will merge (redeploying `origin/main` is refused by the migration preflight and tags cannot roll back); otherwise ask a person to reset; backlog task for person-only reset
 - [x] Backlog task for remaining staging-only plumbing in `deploy-reusable.yml`
 - [x] `pnpm quality:agent-context-budget --check`
-- [ ] Staging: `status` both, reserve/deploy --wait/smoke/release on one installation with checked-in origins
+- [x] Staging: `status` both, reserve/deploy --wait/smoke/release on one installation with checked-in origins
 
 ## Acceptance criteria
 
