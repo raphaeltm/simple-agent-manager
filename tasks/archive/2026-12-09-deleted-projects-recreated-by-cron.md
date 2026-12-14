@@ -69,3 +69,7 @@ deleting them is permanent. Deleting before deploy just re-triggers the loop.
 - [x] Deleted project's workspace history is still kept (detached), not destroyed
 - [x] Staging verification of the cron flow
 - [x] Staging verification of the sidebar/dashboard after delete
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #3093 merged on 2026-12-09 through the required merge gate, and every Deploy Production run on `main` since then has succeeded (latest checked: run 49214332731 on `dcfc956cf`). 0 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3093's description and comments, not re-run here.

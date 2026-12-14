@@ -45,3 +45,7 @@ Process fix: regression scenarios exercise real request classification, polling,
 - Staging2 [lease-release run48008954882](https://github.com/raphaeltm/simple-agent-manager/actions/runs/48008954882) succeeded; queue empty. No test VM was needed: no provisioning infrastructure changed; the task requested the real read-only rollout gate proof.
 - [PR3062](https://github.com/raphaeltm/simple-agent-manager/pull/3062) stays READY and UNMERGED. [Hold comment](https://github.com/raphaeltm/simple-agent-manager/pull/3062#issuecomment-7509296108) records the release condition: staging runner Health Check must be unblocked (existing PR3014 decision). PR Shepherd handles the later merge and production rollout monitoring. This final evidence update changes only this task document; runtime code remains the reviewed/deployed f28ba7c5b candidate.
 - Source idea has the PR link and staging/hold note; it remains OPEN until shipped. Production monitoring and idea completion are conditional on that later merge, not claimed here. Task remains in active directory because archive requires user confirmation.
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #3062 merged on 2026-12-08 through the required merge gate, and every Deploy Production run on `main` since then has succeeded (latest checked: run 49214332731 on `dcfc956cf`). 0 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3062's description and comments, not re-run here.

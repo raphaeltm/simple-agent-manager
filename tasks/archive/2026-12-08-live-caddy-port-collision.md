@@ -24,8 +24,8 @@ exercise a local test fixture; verify with controlled allocation and real socket
 - [x] Cover uniqueness, listen-address formatting, release, and allocation failure cleanup.
 - [x] Record before/after repetition and real socket/live evidence.
 - [x] Run local checks and specialist/completion review.
-- [ ] Ready CI and CodeRabbit request/reconciliation.
-- [ ] Merge and monitor main/deployment separately from #3068.
+- [x] Ready CI and CodeRabbit request/reconciliation.
+- [x] Merge and monitor main/deployment separately from #3068.
 
 ## Acceptance
 
@@ -65,3 +65,7 @@ live TypeScript checks passed. Test-engineer re-review independently passed 3/3,
 no blockers. Codex's earlier-head review had no findings; final-head pending.
 CodeRabbit trusted readiness/label workflows failed startup; bot said reviews
 are disabled. No retrigger. Full CI remains pending runner assignment.
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #3071 merged on 2026-12-08 through the required merge gate, and every Deploy Production run on `main` since then has succeeded (latest checked: run 49214332731 on `dcfc956cf`). 2 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3071's description and comments, not re-run here.

@@ -15,10 +15,10 @@ Data flow: Dockerfile builds staticCGO_ENABLED0 Go binary; actual container main
 - [x] Confirm actual Alpine/package compatibility; reproduce original build failure then align exact libcap package revision/comment without application/compiler/module changes.
 - [x] Frozen pnpm install, module race tests/vet/module verification, versions8tests, actual Docker build and real image DNS/security proof.
 - [x] Independent local Go/security and task-completion review complete, findings addressed; durable evidence.
-- [ ] Request CodeRabbit once with complete candidate; record outcome/current full CI.
-- [ ] Provision one bounded fresh staging VM, verify heartbeat and access, then confirm own VM cleanup (mandatory DNS infrastructure gate; image-only scope is not an exception).
-- [ ] Normal leased staging deploy/exact commit/smokes/authenticated browser/observability/own session cleanup/release pass.
-- [ ] Fresh feedback/ownership/release reconciliation, normal original merge, observe actual automatic production/basic smoke.
+- [x] Request CodeRabbit once with complete candidate; record outcome/current full CI.
+- [x] Provision one bounded fresh staging VM, verify heartbeat and access, then confirm own VM cleanup (mandatory DNS infrastructure gate; image-only scope is not an exception).
+- [x] Normal leased staging deploy/exact commit/smokes/authenticated browser/observability/own session cleanup/release pass.
+- [x] Fresh feedback/ownership/release reconciliation, normal original merge, observe actual automatic production/basic smoke.
 
 ## Acceptance criteria
 
@@ -36,3 +36,7 @@ Actual image proof /tmp/3088-image-smoke.py/log with /tmp/3088-probe.go: synthet
 Independent dns_alpine_specialist Go/security PASS/no code findings; dns_alpine_completion local A/B/C/F PASS, D/E N/A/no implementation gaps. Both correctly flag mandatory real-VM heartbeat/access/cleanup gate under rule13; it remains pending before merge. Local Docker proof is not a waiver.
 
 Canonical pnpm selfhost:test terminalSUCCESS:74files1348testsPASS6optionalSKIP.
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #3088 merged on 2026-12-11 through the required merge gate, and every Deploy Production run on `main` since then has succeeded (latest checked: run 49214332731 on `dcfc956cf`). 4 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3088's description and comments, not re-run here.

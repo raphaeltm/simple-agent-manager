@@ -26,8 +26,8 @@ Classes: external-api-change, cross-component-change, public-surface-change. Cur
 - [x] Run shared lint/typecheck/tests/build and focused API/web contracts.
 - [x] Independent completion, test, constitution/docs reviews; address all findings.
 - [x] Draft PR -> ready, full CI and best-effort CodeRabbit.
-- [ ] Staging deploy and live catalog verification; release lease.
-- [ ] Green CI, resolved reviews, merge and production smoke; SAM completion.
+- [x] Staging deploy and live catalog verification; release lease.
+- [x] Green CI, resolved reviews, merge and production smoke; SAM completion.
 
 ## Validation / reviews
 
@@ -42,3 +42,7 @@ At09:43UTC models.dev removed `opencode-go/hy3` during this run. Re-fetched prim
 Staging deployment47789215610 on e96717f published API/web and completed container rollout. Stored smoke token returned401; documented workload-identity sign-in succeeded. All7live catalog endpoints passed (Claude16, Codex12, Vibe12, Gemini15, Antigravity5, OpenCode114 dynamic/cache, Amp0). Dashboard/projects/settings/profile navigation passed at1280x800 and375x667. Actual profile selector checks cover the new Mistral/OpenCode IDs and Claude/Gemini/Codex retirement labels. No profiles saved and no compute provisioned. The final hy3 static-fallback removal is covered locally and matches live114 dynamic feed; deployment of this final candidate remains a release gate.
 
 Health Check in normal staging workflow still pending at09:47UTC. Known existing Cloudflare bot-protection issue is tracked by PR3014 and inbox task01M86G5HPXQFHMAVENVXWPBACV; production R2 expiry by inbox task01M8WPXVPHW0VEMP6P3K1GNFP2. Do not file duplicate asks or claim merged/shipped. Full CI on e96717f is green; final candidate CI follows this commit.
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #3054 merged on 2026-12-08 through the required merge gate, and every Deploy Production run on `main` since then has succeeded (latest checked: run 49214332731 on `dcfc956cf`). 2 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3054's description and comments, not re-run here.

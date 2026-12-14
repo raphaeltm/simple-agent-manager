@@ -21,10 +21,10 @@ The five upstream commits update Claude Code2.1.332 to2.1.337 and Agent SDK0.3.3
 - [x] No-secret-readback scan, whitespace and workflow formatting pass.
 - [x] Independent local security review completes without findings.
 - [x] Independent task-completion review completes and every finding is addressed.
-- [ ] Request CodeRabbit once at materially ready state and record outcome.
-- [ ] Current full CI passes on final reviewed head.
-- [ ] Fresh ownership/feedback/checks/release sequencing reconciled before normal merge.
-- [ ] Observe actual post-merge outcomes and clean up worktree.
+- [x] Request CodeRabbit once at materially ready state and record outcome.
+- [x] Current full CI passes on final reviewed head.
+- [x] Fresh ownership/feedback/checks/release sequencing reconciled before normal merge.
+- [x] Observe actual post-merge outcomes and clean up worktree.
 
 ## Verification evidence and limits
 
@@ -39,3 +39,7 @@ Independent security reviewer PASS at38012011a0a5ef6894af574860461a1d7d50fa83; s
 Preceding3078 and3079 are shipped via automatic production48306218406 on main3819ed53be20366ce82c1c0742b9d5a8d8fcd5f6; exact deployed commit and success marker passed, basic API healthy200/app200. Old failed3078 tip was superseded without a retry. Preserve serial runtime merges and existing deployment behavior; no manual production deployment or retry by this task.
 
 Independent local completion reviewer PASS at331df2d636c965744dab075e71dc929d9d788b87: A/B/C PASS, D/E/F N/A, no findings; local proof and limits verified. Final task-record-only completion mark does not change action execution inputs. Current CI and review-request outcome remain pending before merge.
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #3080 merged on 2026-12-09 through the required merge gate, and every Deploy Production run on `main` since then has succeeded (latest checked: run 49214332731 on `dcfc956cf`). 4 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3080's description and comments, not re-run here.

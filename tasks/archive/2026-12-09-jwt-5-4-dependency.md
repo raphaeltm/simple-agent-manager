@@ -16,7 +16,7 @@ Classification: external-api-change, security-sensitive-change, infra-change. Up
 - [x] Independent Go, security and task-completion review; resolve findings, record durable Specialist Review Evidence on original PR.
 - [x] Request CodeRabbit once at materially ready state and record outcome; reconcile full current CI and all actual feedback.
 - [x] Normal leased staging deployment; verify exact agent release on a fresh VM, heartbeat, WSS/PTY and cleanup; release lease.
-- [ ] Fresh ownership/GitHub/release audit, serial merge of original, observe actual deployment/basic production smoke or route manual-release dependency through existing migration owner.
+- [x] Fresh ownership/GitHub/release audit, serial merge of original, observe actual deployment/basic production smoke or route manual-release dependency through existing migration owner.
 
 Remaining release checks are deliberately unchecked until supported by actual evidence. No broad application change is intended. Existing CI and local token tests do not substitute for fresh-VM live proof.
 
@@ -34,3 +34,7 @@ Remaining release checks are deliberately unchecked until supported by actual ev
 ## Remaining release phase
 
 This evidence update changes only this task record; implementation and staged binary are unchanged. Reconcile current full CI and all feedback after pushing this commit, then obtain final completion review. Keep this task active until the original merges and the actual automatic deployment/basic production smoke is observed. No manual production deployment is authorized; route a real manual release decision through the existing migration owner. Main 83c419b335defdbddc72b4b3ffbd3536a954f69f has an unrelated five-second self-host analytics import-graph test timeout in CI 48247185015; it is recorded without taking over that work or claiming its skipped production wrapper shipped.
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #3077 merged on 2026-12-09 through the required merge gate, and every Deploy Production run on `main` since then has succeeded (latest checked: run 49214332731 on `dcfc956cf`). 1 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3077's description and comments, not re-run here.

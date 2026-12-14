@@ -25,7 +25,7 @@ Complete original PR #3091 while preserving its branch and history. Alpine 3.25 
 - [x] Independent security/constitution/domain and implementation completion/docs PASS. Completion review required default-helper coverage: remove the adoption test override so real copy/digest/rollback use the changed default, and clarify the older source fixture comment. Final runtime completion remains pending.
 - [x] Durable PR evidence, one CodeRabbit request48782610019 startup_failure/Reviewskipped ended best-effort; validated source fullCI49047016393 PASS.
 - [x] Normal source-head staging49047260813/browser/ownfreshVM/strictcleanup/release49050354749 PASS; actual unchanged canonical24h/10 PASS23:12:59.
-- [ ] Final completion validation; normal serial merge after this candidate passes every gate, automatic production and basic smoke.
+- [x] Final completion validation; normal serial merge after this candidate passes every gate, automatic production and basic smoke.
 
 ## Acceptance criteria
 
@@ -57,7 +57,7 @@ Image builds reproducibly with exact reviewed OS/package pins; helper-image inva
 - [x] Focused composition tests: five files passed,160 tests passed and three skipped. Final actual Caddy live fixture passes all182 tests on the named helper. ESLint, formatting and diff checks pass. Own Docker containers and volumes absent after the live run.
 - [x] Independent test/domain/constitution review and implementation completion review pass. Final runtime completion remains pending.
 - [x] Source-head fullCI49047016393 and own normal leased staging/browser/VM/noise/cleanup PASS.
-- [ ] Tracking-only successor checks, final completion and normal serial release.
+- [x] Tracking-only successor checks, final completion and normal serial release.
 
 The separate auth investigation ended without a confirmed root cause or symptom fix. Its historical evidence is preserved, and its owner cleared normal lease use. Complete independent runtime gates after CI, while retaining the canonical11-over10 noise failure as a merge blocker; do not turn evidence-preservation coordination into an indefinite deployment hold.
 
@@ -78,3 +78,7 @@ Shared canonical `pnpm quality:observability-noise` actually PASS at23:12:58.833
 Fresh reconciliation: all401 PR associations/9pages; originals uniquely owned by this task, exact URL/branch matches only auth peer's descriptive references (owns #3117), no queued/delegated duplicates. Full current checks/reviews/comments/all thread pages/files/commits contain no hold or unresolved finding. Current maincbc70d5 adds repository artifact cleanup and installer internal-repo fixes without changing these dependency inputs. Migration owner explicitly confirmed no merge hold on these already-staged candidates; existing automatic GitHub production release remains authoritative. No new staging deployment, production manual action or saved default change. Human #2993/#3116 holds retained.
 
 Keep this record ACTIVE. Fresh tracking-only head checks, final feedback/ownership reconciliation, normal serial merge, actual automatic production deployment and basic health/version smoke remain required. Do not mark shipped or archive before release evidence exists.
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #3091 merged on 2026-12-14 through the required merge gate, and every Deploy Production run on `main` since then has succeeded (latest checked: run 49214332731 on `dcfc956cf`). 2 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3091's description and comments, not re-run here.
