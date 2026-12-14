@@ -17,7 +17,3 @@ export function resolveInstallation(input: {
 
 export function credentialEnvironmentFor(installation: string | undefined): string;
 
-export function workflowTargetFor(
-  installation: string,
-  primaryBaseDomain: string | undefined
-): { credential_environment: string; installation: string; base_domain: string };

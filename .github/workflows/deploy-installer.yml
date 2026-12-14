@@ -2,7 +2,9 @@ name: Deploy Installer
 
 on:
   push:
-    branches: [main, 'sam/**']
+    # main only. Branch pushes used to redeploy the staging installer, whose pinned commit is what
+    # a new takeover approves; redeploy staging from a branch with workflow_dispatch instead.
+    branches: [main]
     paths:
       - 'apps/installer/**'
       - 'apps/www/public/fonts/Chillax-Variable.woff*'
@@ -74,7 +76,7 @@ jobs:
           path: .codex/tmp/playwright-screenshots/installer-*.png
           retention-days: 14
       - name: Verify and clean up staging bootstrap
-        if: (github.event_name == 'workflow_dispatch' && inputs.environment == 'staging') || (github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/main')
+        if: github.event_name == 'workflow_dispatch' && inputs.environment == 'staging'
         run: pnpm --filter @simple-agent-manager/installer exec tsx scripts/staging-smoke.ts
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
@@ -89,7 +91,7 @@ jobs:
           BASE_DOMAIN: ${{ vars.BASE_DOMAIN }}
           INSTALLER_ENVIRONMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || (github.ref == 'refs/heads/main' && 'production' || 'staging') }}
           # Automatic pushes use the environment's INSTALLER_MODE variable when set
-          # (staging opts in to full mode for live proofs), otherwise preserve.
+          # (pushes are main only, so production), otherwise preserve.
           INSTALLER_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || vars.INSTALLER_MODE || 'preserve' }}
           OAUTH_REGISTRATION_TOKEN: ${{ secrets.OAUTH_REGISTRATION_TOKEN }}
           # Release download URL for prebuilt artifacts (installer-artifacts.yml).
