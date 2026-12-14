@@ -137,6 +137,24 @@ a database rollback, so rolling back to an older version isn't offered. A releas
 commit on SAM's `main` branch whose full test run succeeded, tagged daily as `vYYYY.MM.DD`
 (`.github/workflows/release.yml`).
 
+### If SAM's GitHub history was replaced
+
+SAM's maintainers may restart the repository's git history: a new first commit becomes `main`,
+and the old history stays on GitHub under an archive tag. Your installation then runs a commit
+that shares no history with the new `main`, so no release can be shown to be newer than it.
+**Check for an update** then shows **GitHub history was replaced** instead of refusing
+(`apps/installer/src/service/history-replaced.ts`). It is offered only when:
+
+- the release is on GitHub `main`;
+- GitHub still knows your installed commit (the archive tag keeps it);
+- GitHub finds no common history between the two.
+
+Approve it once if you expected the restart. That release becomes your new starting point, and
+later updates must be newer than it again. Agents can never approve it: an agent deploy across a
+replaced history is refused with `HISTORY_REPLACED`. Your approval is listed under **Agent
+access → Recent agent calls and owner approvals**, and the build re-checks the same conditions
+before it starts.
+
 ### How the update check reads GitHub
 
 GitHub allows few anonymous API calls from Cloudflare's shared network addresses, so the check

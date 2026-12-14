@@ -1,0 +1,86 @@
+# Restarting SAM's git history (runbook)
+
+Raphaël approved restarting SAM's history in the same GitHub repository (idea
+01M9R56G5VCK40K2P9037Y13NC): one new root commit with `main`'s current tree becomes `main`, and
+the old `main` stays reachable under an archive tag so existing permalinks keep working. This page
+is the cut-over procedure. It has **not** been run; it needs Raphaël's timing.
+
+## What already handles a new root
+
+| Path                                            | How it copes                                                                                                                                                                                                              |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Installation service updates (owner)            | The forward-only check answers `history-replaced`; the owner approves one update to a release on GitHub `main` (`apps/installer/src/service/history-replaced.ts`, `jobs.ts`). It is audited and becomes the new baseline. |
+| Installation service deploys (agents)           | Refused with `HISTORY_REPLACED` in production mode; staging mode never checks order (`agent-deploy.ts`).                                                                                                                  |
+| Installation service internal repo              | The sync refills unrelated history (`sync-supervisor.ts`, "No history in common").                                                                                                                                        |
+| Daily release (`.github/workflows/release.yml`) | Releases the first green commit of the new history when the previous CalVer release shares no history with `main`, and logs it. Shared history still skips.                                                               |
+| Production deploy (`deploy.yml`)                | Deploys the tip after its own CI; no ancestry check. The VM agent release is a content hash once the content-hash release identity (#3121) is merged; the script refuses to run before that.                              |
+
+## Before the cut-over
+
+1. The staging switch is complete, #3121 (content-hash VM agent release) is merged and deployed,
+   and the external self-hoster has moved to the installer.
+2. Announce a merge freeze on the maintenance channel. Pause triggers that merge or tag: the PR
+   shepherd, the daily release, Dependabot. Let running tasks finish or park.
+3. `main`'s tip has a green CI run (the script checks it).
+4. Dry run, read-only, from a clean clone:
+
+   ```bash
+   scripts/deploy/fresh-root-cutover.sh plan
+   ```
+
+   It prints the archive tag, the new release tag and every open PR with base and head SHAs,
+   saved to `.tmp/fresh-root/open-prs.tsv`.
+
+## Allow the force-push, then put the protection back
+
+`main` is protected by the repository ruleset **Main** (no deletion, no non-fast-forward
+pushes, required check `Durable Object Workers`). With an admin token:
+
+```bash
+scripts/deploy/fresh-root-cutover.sh ruleset-open      # saves the ruleset, adds an admin bypass
+# ... run the cut-over ...
+scripts/deploy/fresh-root-cutover.sh ruleset-restore   # puts the saved ruleset back exactly
+```
+
+By hand instead: Settings → Rules → Rulesets → **Main** → Bypass list → add **Repository admin**
+(always), save; afterwards remove it again. Check with
+`gh api repos/raphaeltm/simple-agent-manager/rules/branches/main` that `non_fast_forward` and
+`deletion` are listed.
+
+## Cut over
+
+```bash
+scripts/deploy/fresh-root-cutover.sh run --confirm-rewrite-main=raphaeltm/simple-agent-manager
+```
+
+It refuses without that exact confirmation, then:
+
+1. pushes old `main` to `archive/pre-fresh-root-YYYY-MM` (`--archive-tag` to change it);
+2. builds one root commit from old `main`'s tree (checked identical);
+3. force-pushes it to `main` with `--force-with-lease` on the old tip, so a commit that landed in
+   between is not lost;
+4. tags it `vYYYY.MM.DD[.N]` and publishes it as the latest release, so installation services find
+   a release on the new `main` at once;
+5. prints the open PR list again.
+
+Old CalVer tags keep naming old commits. Nothing is deleted.
+
+## After
+
+1. Restore the ruleset (above).
+2. In the same day, open a PR that deletes `.github/workflows/update-self-hosted.yml` and the
+   fork-sync documentation in `apps/www/src/content/docs/docs/guides/self-hosting.mdx`. Not
+   before: one self-hoster still uses them until he moves to the installer.
+3. Each installation service's owner selects **Check for an update** and approves the one update
+   across the replaced history. Staging services in staging mode need nothing.
+4. Agents re-create the open PRs from `open-prs.tsv`: apply `git diff <base_sha> <head_sha>` onto
+   the new `main` (the trees match outside removed paths), open the new PR, and close the old one
+   with a link to it.
+5. Unpause the triggers. The next daily release is an ordinary forward release.
+6. Optionally ask GitHub Support to purge unreachable objects (old PR refs keep them alive).
+
+## Rehearsal
+
+`apps/installer/tests/history-restart-rehearsal.test.ts` runs the script on throwaway local
+repositories and then updates the real service code across the result, staging mode off: the
+refusal, the owner's approval, a successful update and the forward-only order afterwards.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Restart SAM's git history in the same GitHub repository: one new root commit with main's
 # current tree becomes `main`, and the old `main` stays reachable under an archive tag so existing
-# permalinks keep working. Runbook: apps/www/src/content/docs/docs/guides/history-restart.md.
+# permalinks keep working. Runbook: docs/guides/history-restart.md.
 #
 # Usage:
 #   fresh-root-cutover.sh plan            [options]   read-only: what would happen, open PRs
