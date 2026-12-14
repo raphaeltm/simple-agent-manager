@@ -6,6 +6,8 @@ import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { INSTALLATION_KEY_NAMES } from './installation-keys.js';
+// @ts-expect-error The builder's JavaScript adapter has no declaration file.
+import { builderEngineConfig } from './installer-builder-bootstrap-engine.mjs';
 import {
   type BuildCacheStore,
   commandLabel,
@@ -18,8 +20,6 @@ import {
   runInstallerEngine,
   validateEngineConfig,
 } from './installer-engine.js';
-// @ts-expect-error The builder's JavaScript adapter has no declaration file.
-import { builderEngineConfig } from './installer-builder-bootstrap-engine.mjs';
 import { LEGACY_SETTING_SECRETS } from './installer-engine-adoption.js';
 import { VM_AGENT_OUTPUTS } from './installer-engine-cache.js';
 import {
@@ -1597,6 +1597,60 @@ describe('installation engine: adopting an existing deployment', () => {
     expect(f.requests.some((line) => line.includes(`/d1/database/${databaseId}/query`))).toBe(true);
   });
 
+  it('takes over a Pages project whose only update is its unused build settings', async () => {
+    // Staging 1 (Pages project created 2026-03-01): its refreshing preview names only these two,
+    // through diffReasons and with no detailedDiff (deploy-staging dry run 49188598771).
+    const buildSettings = {
+      op: 'update',
+      urn: pagesUrn,
+      diffReasons: ['buildConfig', 'buildImageAutoUpgrade'],
+    };
+    const f = adoptionFixture({
+      preview: { steps: [keyRefresh, keySame, sameStep, buildSettings] },
+    });
+    const { error } = await run(adopted, f);
+    expect(error).toBeUndefined();
+    expect(f.lines().some((line) => line.startsWith('pulumi up'))).toBe(true);
+  });
+
+  it('refuses a Pages update whose diffReasons name a setting beyond the routine ones', async () => {
+    const f = adoptionFixture({
+      preview: {
+        steps: [
+          sameStep,
+          // No detailedDiff: the property names come from diffReasons alone.
+          {
+            op: 'update',
+            urn: pagesUrn,
+            diffReasons: ['buildConfig', 'productionBranch'],
+          },
+          // detailedDiff names only a routine record; diffReasons names more, and is not hidden.
+          {
+            op: 'update',
+            urn: pagesUrn.replace('sam-pages-project', 'both-reports'),
+            detailedDiff: { 'latestDeployment.id': { kind: 'update', inputDiff: false } },
+            diffReasons: ['deploymentConfigs'],
+          },
+          // A DNS record names its property too, so the refusal says what would change.
+          {
+            op: 'update',
+            urn: 'urn:pulumi:prod::sam::cloudflare:index/record:Record::sam-dns-api',
+            diffReasons: ['content'],
+          },
+        ],
+      },
+    });
+    const { error, events } = await run(adopted, f);
+    expect(error?.message).toContain('Installation phase infrastructure failed');
+    expect(f.lines().some((line) => line.startsWith('pulumi up'))).toBe(false);
+    expect(events.find((event) => event.status === 'failed')?.tail).toEqual([
+      'The approved source would change these resources, so nothing was changed:',
+      'update cloudflare:index/pagesProject:PagesProject sam-pages-project (changes: buildConfig, productionBranch)',
+      'update cloudflare:index/pagesProject:PagesProject both-reports (changes: deploymentConfigs, latestDeployment)',
+      'update cloudflare:index/record:Record sam-dns-api (changes: content)',
+    ]);
+  });
+
   it('refuses a Pages project update that changes more than its deployment records', async () => {
     const f = adoptionFixture({
       preview: {
@@ -2229,7 +2283,8 @@ describe('installation engine: adopting an existing deployment', () => {
 });
 
 it('caps each takeover refusal line, whatever the deployment names its resources', async () => {
-  const { refusedTakeoverSteps, AdoptionRefused } = await import('./installer-engine-adoption.js');
+  const { AdoptionRefused } = await import('./installer-engine-adoption.js');
+  const { refusedTakeoverSteps } = await import('./installer-engine-takeover-steps.js');
   const lines = refusedTakeoverSteps({
     steps: [{ op: 'create', urn: `urn:pulumi:prod::sam::type::${'x'.repeat(1000)}` }],
   });
