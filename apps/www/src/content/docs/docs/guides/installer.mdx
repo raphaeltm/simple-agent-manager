@@ -423,10 +423,14 @@ that check are listed under "What the deploy itself applies" below:
   replaced by the approved source you reviewed.
 - **It stops before changing your deployment or its deploy state** when a preview (with a
   read-only refresh) would create, replace or delete any resource, or change one in place, and
-  lists them under **Technical details** (`refusedTakeoverSteps`). The one in-place change it
-  allows is to the Pages project's deployment records, which change with every web deploy; a
-  change to anything else on it, such as its production branch, stops the takeover. The same
-  check runs again immediately before the change is applied.
+  lists them under **Technical details**, with the names of the settings each change would touch
+  (`refusedTakeoverSteps`, `scripts/deploy/installer-engine-takeover-steps.ts`). The one in-place
+  change it allows is to the Pages project, and only to properties SAM never sets: its deployment
+  records, which change with every web deploy, and its git build settings (`buildConfig`,
+  `buildImageAutoUpgrade`), which a project SAM uploads finished files to never uses, and which
+  older projects report as changed on every deploy. A change to anything else on it, such as its
+  production branch, stops the takeover. The same check runs again immediately before the change
+  is applied.
 - **It never creates** a deploy-state bucket or stack: a missing one stops the takeover.
 - **It writes nothing to your deploy-state bucket until its checks pass.** The takeover run keeps
   no build cache there (`openEngineBuildCache` is off for it), so a takeover that stops leaves the

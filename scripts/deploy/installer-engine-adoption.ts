@@ -10,45 +10,10 @@ import * as TOML from '@iarna/toml';
 
 import { D1_MIGRATION_ALIAS_REPAIRS } from './d1-migration-aliases.js';
 import { EngineCommandFailure } from './installer-engine-contract.js';
+import { refusedTakeoverSteps } from './installer-engine-takeover-steps.js';
 import { OMITTED_WORKER_VAR_DEFAULTS } from './worker-var-defaults.js';
 import { WORKER_VAR_OVERRIDE_NAMES } from './worker-var-override-names.js';
 
-/**
- * Pulumi operations that change nothing. Anything else (create, delete, replace, import, discard
- * and their variants) means the stack is not the deployment the owner described, or the approved
- * source would reshape it, so the takeover stops before `pulumi up`.
- */
-const TAKEOVER_UNCHANGING_OPERATIONS = new Set(['same', 'read', 'refresh']);
-/**
- * The one in-place update a takeover may perform. A routine deploy of an unchanged SAM updates
- * the Pages project, because the provider tracks its deployment records and each web deploy
- * replaces them: production deploy run 45661601817 shows `canonicalDeployment` and
- * `latestDeployment` as the properties that differ. Refusing that would refuse every takeover.
- * An update of the Pages project that names any other property, such as `productionBranch` (a
- * stack option this job cannot see), is a real reconfiguration and is refused, as is an in-place
- * update of anything else (a database, bucket, lifecycle rule, DNS record, route, key or
- * certificate).
- */
-const PAGES_PROJECT_TYPE = 'cloudflare:index/pagesProject:PagesProject';
-const PAGES_DEPLOYMENT_RECORDS = new Set(['canonicalDeployment', 'latestDeployment']);
-const MAX_CHANGED_PROPERTIES = 6;
-
-/** The top-level properties a step's detailed diff names; undefined when it reports none. */
-function changedProperties(step: unknown): string[] | undefined {
-  const diff = (step as { detailedDiff?: unknown } | null)?.detailedDiff;
-  if (!diff || typeof diff !== 'object' || Array.isArray(diff)) return undefined;
-  const roots = new Set(Object.keys(diff).map((path) => path.split(/[.[]/, 1)[0] ?? path));
-  return roots.size ? [...roots].sort((a, b) => a.localeCompare(b)) : undefined;
-}
-
-/** Whether an update only replaces the Pages project's deployment records. */
-function isRoutinePagesUpdate(urn: unknown, changed: string[] | undefined): boolean {
-  return (
-    urnParts(urn)?.type === PAGES_PROJECT_TYPE &&
-    changed !== undefined &&
-    changed.every((property) => PAGES_DEPLOYMENT_RECORDS.has(property))
-  );
-}
 const MAX_REFUSAL_LINES = 30;
 
 /**
@@ -87,57 +52,6 @@ export class AdoptionRefused extends EngineCommandFailure {
     );
     this.message = 'Takeover refused';
   }
-}
-
-/** `urn:pulumi:<stack>::<project>::<type>::<name>` as its type and name. */
-function urnParts(urn: unknown): { type: string; name: string } | undefined {
-  if (typeof urn !== 'string') return undefined;
-  const parts = urn.split('::');
-  return parts.length >= 4 ? { type: parts[2], name: parts.slice(3).join('::') } : undefined;
-}
-
-function urnLabel(urn: unknown): string {
-  const parts = urnParts(urn);
-  return parts ? `${parts.type} ${parts.name}` : 'unknown resource';
-}
-
-/**
- * The steps of a `pulumi preview --json` document that a takeover must not perform, one line each
- * (`<operation> <type> <name>`). Throws on a document that is not a preview, so an unreadable
- * preview can never pass as an empty one.
- */
-export function refusedTakeoverSteps(preview: unknown): string[] {
-  if (
-    !preview ||
-    typeof preview !== 'object' ||
-    !Array.isArray((preview as { steps?: unknown }).steps)
-  )
-    throw new Error('Invalid infrastructure preview');
-  const refused: string[] = [];
-  for (const step of (preview as { steps: unknown[] }).steps) {
-    const line = refusedTakeoverStep(step);
-    if (line) refused.push(line);
-  }
-  return refused;
-}
-
-/** The refusal line for one preview step, or undefined when a takeover may perform it. */
-function refusedTakeoverStep(step: unknown): string | undefined {
-  const op = (step as { op?: unknown } | null)?.op;
-  if (typeof op !== 'string') throw new Error('Invalid infrastructure preview');
-  if (TAKEOVER_UNCHANGING_OPERATIONS.has(op)) return undefined;
-  const urn = (step as { urn?: unknown }).urn;
-  if (op !== 'update') return `${op} ${urnLabel(urn)}`;
-  const changed = changedProperties(step);
-  if (isRoutinePagesUpdate(urn, changed)) return undefined;
-  return `${op} ${urnLabel(urn)}${changedSuffix(changed)}`;
-}
-
-/** The properties an update would change, by name only: the diff's values can be resource state. */
-function changedSuffix(changed: string[] | undefined): string {
-  if (!changed) return '';
-  const shown = changed.slice(0, MAX_CHANGED_PROPERTIES).join(', ');
-  return ` (changes: ${shown}${changed.length > MAX_CHANGED_PROPERTIES ? ', …' : ''})`;
 }
 
 interface CloudflareAccess {
