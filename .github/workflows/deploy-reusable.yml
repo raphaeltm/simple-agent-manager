@@ -496,7 +496,11 @@ jobs:
           if [ -n "$EXCLUDE_ARGS" ]; then
             mapfile -t EXCLUDE <<<"$EXCLUDE_ARGS"
           fi
-          pulumi preview "${EXCLUDE[@]}"
+          # One-off diagnostic (never merged): names only, never values.
+          pulumi preview --refresh --json "${EXCLUDE[@]}" > "$RUNNER_TEMP/preview.json" || true
+          jq -c '.steps[]? | select(.op != "same" and .op != "read") | {op, urn: (.urn | split("::") | last), diffReasons, replaceReasons, detailedDiffKeys: ((.detailedDiff // {}) | keys)}' "$RUNNER_TEMP/preview.json" || echo "preview json unreadable"
+          jq -c '.diagnostics[]? | {severity, urn: ((.urn // "") | split("::") | last)}' "$RUNNER_TEMP/preview.json" || true
+          rm -f "$RUNNER_TEMP/preview.json"
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
