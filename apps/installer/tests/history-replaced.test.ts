@@ -126,6 +126,8 @@ async function installedThenReplaced(release: { current: string }, history = rep
   w.deploy.report({ state: 'completed' });
   await w.deploy.builder.alarm();
   await w.page();
+  // Later container runs keep running until a test reports otherwise.
+  w.deploy.report({ state: 'running' });
   return w;
 }
 const manifest = (w: Awaited<ReturnType<typeof world>>) =>
@@ -225,6 +227,25 @@ describe('the owner’s update across a replaced history', () => {
     expect(flat(await response.text())).toContain('Approval not recorded');
     expect(w.deploy.starts).toHaveLength(1);
     expect(manifest(w).lastSuccessfulCommit).toBe(commit);
+  });
+
+  it('under staging mode, an approved crossing is an ordinary staging job and stays resumable', async () => {
+    const w = await installedThenReplaced({ current: later });
+    expect((await w.request('/staging-mode', { mode: 'on', understood: 'yes' })).status).toBe(303);
+    // The owner's update still uses the forward-only order, so the crossing is still asked for.
+    const text = await (await w.request('/update-preview', {})).text();
+    expect(flat(text)).toContain('GitHub history was replaced');
+    const approval = /name="approval" value="([a-f0-9]{64})"/.exec(text)![1]!;
+    expect((await w.request('/update', { approval })).status).toBe(303);
+    expect(engineConfig(w)).toMatchObject({ sourceCommit: later, stagingMode: true });
+    expect(engineConfig(w)).not.toHaveProperty('historyReplaced');
+    // The job fails; its checkpointed proof still matches its config, so it resumes.
+    w.deploy.report({ state: 'failed', failure: { step: 'bootstrap', code: 1 } });
+    await w.deploy.builder.alarm();
+    await w.page();
+    await w.request('/resume', { go: '1' });
+    expect(w.deploy.starts).toHaveLength(3);
+    expect(engineConfig(w)).toMatchObject({ sourceCommit: later, stagingMode: true });
   });
 
   it('offers no approval for a release that is not on GitHub main', async () => {

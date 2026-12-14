@@ -435,7 +435,8 @@ export async function requestJob(
   options: { stagingSource?: boolean; historyReplaced?: boolean } = {}
 ): Promise<string> {
   const adopted = manifest.config.adoption,
-    jobId = random().slice(0, 32);
+    jobId = random().slice(0, 32),
+    staging = await stagingModeOn(service);
   const prefix = adopted
     ? adopted.prefix
     : 's' + (await hash(manifest.config.baseDomain)).slice(0, 6);
@@ -456,9 +457,11 @@ export async function requestJob(
       ? { adoption: { stateBucket: adopted.stateBucket, takeover: !manifest.lastSuccessfulCommit } }
       : {}),
     // Every job requested while staging mode is on, the owner's included (staging-mode.ts).
-    ...((await stagingModeOn(service)) ? { stagingMode: true as const } : {}),
-    // The owner approved crossing a replaced history (startJob); the builder re-checks it.
-    ...(options.historyReplaced && manifest.lastSuccessfulCommit
+    ...(staging ? { stagingMode: true as const } : {}),
+    // The owner approved crossing a replaced history (approvedUpdate); the builder re-checks it.
+    // Not under staging mode: the builder then checks no order at all, so its proof carries no
+    // crossing, and a flag here would make the job's proof never match it again (no resume).
+    ...(options.historyReplaced && manifest.lastSuccessfulCommit && !staging
       ? { historyReplaced: true as const }
       : {}),
   };
