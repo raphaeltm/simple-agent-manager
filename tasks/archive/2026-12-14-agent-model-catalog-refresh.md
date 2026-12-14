@@ -37,3 +37,9 @@ Prior lesson: rule52 retired default outage; no native/default IDs change. Dec7 
 ## Local validation and review
 
 Shared1004 tests/53 files, API catalog12/2, ModelSelect4/1 pass. Shared lint/typecheck/build and touched API test lint pass. New catalog count test failed on old114-entry data, passed after refresh. Independent completion/test review PASS (25 shared and12 API tests rerun; all A–F checks satisfied for implementation). Independent constitution/docs review PASS; exact117 ID/name/group equality confirmed by both. No findings or pending local reviewers. PR3129 opened as draft, review subscription717294bc-08cc-4d36-ba3d-2d7e31dfc13f.
+
+## Release candidate
+
+Ready09:24UTC on ec4d841, local reviews complete. CodeRabbit requested by label; trusted request workflow49253739467 startup_failure/no jobs and explicit Review skipped/auto reviews disabled. Best-effort step complete; GitHub Codex review completed with zero findings. PR Evidence initially failed because impact analysis omitted full repo paths; live PR body corrected. Remaining full CI and staging evidence will be maintained in PR3129, the durable release record.
+
+Staging service job f5b145aacc40bdee450f0449ef19a391 deployed candidate ec4d841, held until10:24UTC. Build progressed through migration checks to Publishing SAM. Final branch commit moves only this task record; runtime artifact is identical. Completion validators approved implementation before archive; release checklist stays unchecked until gates finish in the PR.
