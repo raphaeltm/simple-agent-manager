@@ -60,26 +60,35 @@ export async function agentAccessSection(service: ServiceContext, origin: string
   const calls = entries.length
     ? '<ul class="agent-calls">' +
       entries
-        .map(
-          (entry) =>
-            '<li><strong>' +
-            escape(entry.action) +
-            '</strong> ' +
-            escape(entry.result) +
-            ' (' +
-            escape(entry.status) +
-            (entry.reason ? ', ' + escape(entry.reason) : '') +
-            ')' +
-            (entry.commit ? ' <code>' + short(entry.commit) + '</code>' : '') +
-            (entry.jobId ? ' job <code>' + short(entry.jobId) + '</code>' : '') +
-            '<br><span class="muted">' +
-            escape(when(entry.at)) +
-            ' · project ' +
-            escape(entry.projectId) +
-            ' · user ' +
-            escape(entry.userId) +
-            (entry.taskId ? ' · task ' + escape(entry.taskId) : '') +
-            '</span></li>'
+        .map((entry) =>
+          entry.actor === 'owner'
+            ? '<li><strong>Owner approved an update across replaced GitHub history</strong> <code>' +
+              short(entry.previousCommit) +
+              '</code> → <code>' +
+              short(entry.commit) +
+              '</code>' +
+              (entry.jobId ? ' job <code>' + short(entry.jobId) + '</code>' : '') +
+              '<br><span class="muted">' +
+              escape(when(entry.at)) +
+              ' · you</span></li>'
+            : '<li><strong>' +
+              escape(entry.action) +
+              '</strong> ' +
+              escape(entry.result) +
+              ' (' +
+              escape(entry.status) +
+              (entry.reason ? ', ' + escape(entry.reason) : '') +
+              ')' +
+              (entry.commit ? ' <code>' + short(entry.commit) + '</code>' : '') +
+              (entry.jobId ? ' job <code>' + short(entry.jobId) + '</code>' : '') +
+              '<br><span class="muted">' +
+              escape(when(entry.at)) +
+              ' · project ' +
+              escape(entry.projectId) +
+              ' · user ' +
+              escape(entry.userId) +
+              (entry.taskId ? ' · task ' + escape(entry.taskId) : '') +
+              '</span></li>'
         )
         .join('') +
       '</ul>'
@@ -104,7 +113,7 @@ export async function agentAccessSection(service: ServiceContext, origin: string
     escape(stored?.raw ?? '') +
     '</textarea><button class="quiet">Save trust setting</button></form></details>' +
     queueHtml +
-    '<h3>Recent agent calls</h3>' +
+    '<h3>Recent agent calls and owner approvals</h3>' +
     calls +
     refusedCount +
     '</section>'

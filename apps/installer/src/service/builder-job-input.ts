@@ -16,6 +16,7 @@ export interface JobInput {
   workersDev?: { action: string; subdomain: string };
   adoption?: { stateBucket: string; takeover: boolean } | null;
   stagingMode?: unknown;
+  historyReplaced?: unknown;
 }
 const domain = (x: unknown): x is string =>
   typeof x === 'string' &&
@@ -53,6 +54,9 @@ export function validJob(
     (input.previousSourceCommit !== undefined &&
       !/^[a-f0-9]{40}$/.test(input.previousSourceCommit)) ||
     (input.stagingMode !== undefined && input.stagingMode !== true) ||
+    // Crossing a replaced history needs a predecessor to cross from (history-replaced.ts).
+    (input.historyReplaced !== undefined &&
+      (input.historyReplaced !== true || input.previousSourceCommit === undefined)) ||
     typeof input.ownerEmail !== 'string' ||
     input.ownerEmail.length > 254 ||
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.ownerEmail)
@@ -96,5 +100,6 @@ export function validJob(
       ? { adoption: { stateBucket: adoption.stateBucket, takeover: adoption.takeover } }
       : {}),
     ...(input.stagingMode === true ? { stagingMode: true as const } : {}),
+    ...(input.historyReplaced === true ? { historyReplaced: true as const } : {}),
   };
 }

@@ -122,17 +122,24 @@ export async function agentDeploy(
     const refusal =
       verified.reason === 'not-forward'
         ? refused(409, 'SOURCE_NOT_FORWARD', 'The commit must be ahead of the deployed commit')
-        : verified.reason === 'unsupported-source'
+        : // Never crossed for an agent: only the owner can approve it, on the service page.
+          verified.reason === 'history-replaced'
           ? refused(
               409,
-              'SOURCE_UNSUPPORTED',
-              'The commit does not support this installer protocol'
+              'HISTORY_REPLACED',
+              'GitHub history was replaced since the deployed commit; the owner must approve the first update on the service page'
             )
-          : refused(
-              503,
-              'SOURCE_UNAVAILABLE',
-              readFailureSentence(verified.failure, !!service.env.GITHUB_READ_TOKEN)
-            );
+          : verified.reason === 'unsupported-source'
+            ? refused(
+                409,
+                'SOURCE_UNSUPPORTED',
+                'The commit does not support this installer protocol'
+              )
+            : refused(
+                503,
+                'SOURCE_UNAVAILABLE',
+                readFailureSentence(verified.failure, !!service.env.GITHUB_READ_TOKEN)
+              );
     return { ...refusal, commit };
   }
   const holdMs = timing.expectedDeployMs + holdMinutes * 60000;

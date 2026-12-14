@@ -1,5 +1,6 @@
 // Installation job actions. Every entrypoint is reached only after
 // MaintenanceCoordinator's owner/session and origin checks.
+import { recordAudit } from './agent-audit';
 import {
   type GithubReads,
   githubReads,
@@ -225,13 +226,16 @@ async function setup(
  * Checks a commit the way the builder will build it: from the internal repo when that holds
  * the commit, from GitHub otherwise. A ready internal repo that lacks it starts a sync.
  * `stagingMode` (agent deploys while staging mode is on) drops the forward-only order.
+ * `historyReplacement`: the owner approved crossing a replaced GitHub history (history-replaced.ts).
+ * Only the owner's update path sets it; agent deploys never do.
  */
 export async function checkSource(
   service: ServiceContext,
   manifest: InstallationManifest,
   commit: string,
   stagingMode = false,
-  reads: GithubReads = githubReads(service.env)
+  reads: GithubReads = githubReads(service.env),
+  historyReplacement = false
 ): Promise<SourceVerification> {
   const source = await selectBuildSource(service.env, commit);
   if (source.kind === 'github' && source.lagging) {
@@ -244,7 +248,8 @@ export async function checkSource(
     maintenanceRequiredCapabilities(manifest),
     source.kind === 'internal' ? source.access : undefined,
     stagingMode,
-    reads
+    reads,
+    historyReplacement
   );
 }
 
@@ -293,6 +298,8 @@ async function updatePreview(
   if (commit.sha === manifest.lastSuccessfulCommit)
     return page('<h1>You are up to date</h1><p><a href="/">Return to maintenance</a></p>');
   const verified = await checkSource(service, manifest, commit.sha, false, reads);
+  if (!verified.ok && verified.reason === 'history-replaced' && manifest.lastSuccessfulCommit)
+    return historyReplacedPreview(service, manifest, release);
   if (!verified.ok)
     return page(
       '<h1>Update unavailable</h1><p>' +
@@ -322,6 +329,38 @@ async function updatePreview(
   );
 }
 
+/**
+ * The deployed commit belongs to a history GitHub `main` replaced (history-replaced.ts). The
+ * owner may approve this one update, to a release on GitHub `main`; it becomes the new baseline
+ * and later updates must be ahead of it again.
+ */
+async function historyReplacedPreview(
+  service: ServiceContext,
+  manifest: InstallationManifest,
+  release: { tag: string; commit: string }
+): Promise<Response> {
+  const approval = random();
+  const from = manifest.lastSuccessfulCommit ?? '';
+  manifest.pendingUpdate = {
+    sourceCommit: release.commit,
+    approvalHash: await hash(approval),
+    expires: Date.now() + 900000,
+    historyReplacedFrom: from,
+  };
+  await service.state.storage.put('installation', manifest);
+  return page(
+    '<h1>GitHub history was replaced</h1><p>Your installation runs <code>' +
+      escape(from) +
+      '</code>. SAM&#39;s GitHub repository has since started a new history: that commit is no longer on GitHub <code>main</code> and shares no history with it, so this release cannot be checked as newer than your installation.</p><p>Release ' +
+      escape(release.tag) +
+      ' <code>' +
+      escape(release.commit) +
+      '</code> is on GitHub <code>main</code>. If you expected the history restart, approve this one update. It becomes your new starting point: later updates must be newer than it again. Agents can never approve this. The approval is recorded in the agent access log.</p><p>Databases pass the same migration safety checks. This is a code update, not a database rollback.</p><form method="post" action="/update"><input type="hidden" name="approval" value="' +
+      approval +
+      '"><button>Approve this update across the new history</button></form><p><a href="/">Keep current version</a></p>'
+  );
+}
+
 async function startJob(
   service: ServiceContext,
   manifest: InstallationManifest,
@@ -344,7 +383,25 @@ async function startJob(
       manifest.customSource
     )
       return page('<h1>Review the update again</h1>', 409);
-    const verified = await checkSource(service, manifest, pending.sourceCommit);
+    // An approval to cross a replaced history is for exactly the commit it was shown for.
+    const crossing =
+      pending.historyReplacedFrom !== undefined &&
+      pending.historyReplacedFrom === manifest.lastSuccessfulCommit;
+    if (pending.historyReplacedFrom !== undefined && !crossing)
+      return page('<h1>Review the update again</h1>', 409);
+    const verified = await checkSource(
+      service,
+      manifest,
+      pending.sourceCommit,
+      false,
+      githubReads(service.env),
+      crossing
+    );
+    if (!verified.ok && verified.reason === 'history-replaced')
+      return page(
+        '<h1>Review the update again</h1><p>GitHub history was replaced since you reviewed this update. Check for updates again to see the explanation. Your installation is unchanged.</p>',
+        409
+      );
     if (!verified.ok)
       return page(
         '<h1>Update validation failed</h1><p>' +
@@ -356,6 +413,31 @@ async function startJob(
       );
     source = pending.sourceCommit;
     delete manifest.pendingUpdate;
+    if (verified.proof.historyReplaced) {
+      const previousCommit = manifest.lastSuccessfulCommit ?? '';
+      const jobId = await requestJob(service, manifest, source, { historyReplaced: true });
+      await recordAudit(service, {
+        at: Date.now(),
+        actor: 'owner',
+        action: 'history-replaced-approved',
+        result: 'ok',
+        status: 303,
+        commit: source,
+        previousCommit,
+        jobId,
+      }).catch(() =>
+        console.error('History replacement approval not recorded in the audit log', {
+          commit: source,
+          previousCommit,
+        })
+      );
+      console.log('Owner approved an update across replaced GitHub history', {
+        commit: source,
+        previousCommit,
+        jobId,
+      });
+      return seeHome();
+    }
   }
   await requestJob(service, manifest, source);
   return seeHome();
@@ -369,7 +451,7 @@ export async function requestJob(
   service: ServiceContext,
   manifest: InstallationManifest,
   source: string,
-  options: { stagingSource?: boolean } = {}
+  options: { stagingSource?: boolean; historyReplaced?: boolean } = {}
 ): Promise<string> {
   const adopted = manifest.config.adoption,
     jobId = random().slice(0, 32);
@@ -394,6 +476,10 @@ export async function requestJob(
       : {}),
     // Every job requested while staging mode is on, the owner's included (staging-mode.ts).
     ...((await stagingModeOn(service)) ? { stagingMode: true as const } : {}),
+    // The owner approved crossing a replaced history (startJob); the builder re-checks it.
+    ...(options.historyReplaced && manifest.lastSuccessfulCommit
+      ? { historyReplaced: true as const }
+      : {}),
   };
   manifest.config.sourceCommit = source;
   manifest.requestedJobId = jobId;
