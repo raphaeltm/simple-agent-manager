@@ -150,8 +150,15 @@ const CODEX_MODELS: ModelGroup[] = [
 // OpenCode models
 // ---------------------------------------------------------------------------
 
+// Active models.dev opencode/opencode-go snapshot checked 2026-12-14.
 const OPENCODE_MODELS: ModelGroup[] = [
   modelGroup('OpenCode', [
+    { id: 'opencode/gpt-6.3-astra', name: 'GPT-6.3 Astra' },
+    { id: 'opencode/muse-ember-1.1-free', name: 'Muse Ember 1.1 Free' },
+    { id: 'opencode/deepseek-v4.1-flash-ultra-fast', name: 'DeepSeek V4.1 Flash Ultra Fast' },
+    { id: 'opencode/flint-v1.1-free', name: 'Flint 1.1 Free' },
+    { id: 'opencode/amazon-ergo-1.0', name: 'Amazon Ergo 1.0' },
+    { id: 'opencode/qwen3.8-omni-flash', name: 'Qwen3.8 Omni Flash' },
     { id: 'opencode/gemini-4-neon', name: 'Gemini 4 Neon' },
     { id: 'opencode/gpt-6.2-astra', name: 'GPT-6.2 Astra' },
     { id: 'opencode/tidepool-alpha-free', name: 'Tidepool Alpha Free' },
@@ -162,7 +169,6 @@ const OPENCODE_MODELS: ModelGroup[] = [
     { id: 'opencode/claude-fable-5-2', name: 'Claude Fable 5.2' },
     { id: 'opencode/muse-ember-1.0', name: 'Muse Ember 1.0' },
     { id: 'opencode/muse-wonder-1.0', name: 'Muse Wonder' },
-    { id: 'opencode/flint-40b-free', name: 'Flint 40B Free' },
     { id: 'opencode/deepseek-v4.1-flash-free', name: 'DeepSeek V4.1 Flash Free' },
     { id: 'opencode/mistral-large-4', name: 'Mistral Large 4' },
     { id: 'opencode/claude-haiku-5-5', name: 'Claude Haiku 5.5' },
@@ -186,10 +192,6 @@ const OPENCODE_MODELS: ModelGroup[] = [
     { id: 'opencode/gpt-5.3-codex', name: 'GPT-5.3 Codex' },
     { id: 'opencode/minimax-m2.5', name: 'MiniMax-M2.5' },
     { id: 'opencode/gpt-5-nano', name: 'GPT-5 Nano' },
-    {
-      id: 'opencode/claude-sonnet-4-5',
-      name: 'Claude Sonnet 4.5',
-    },
     { id: 'opencode/claude-opus-5-5', name: 'Claude Opus 5.5' },
     { id: 'opencode/claude-fable-5-1', name: 'Claude Fable 5.1' },
     { id: 'opencode/gemini-3.6-flash', name: 'Gemini 3.6 Flash' },
@@ -235,12 +237,11 @@ const OPENCODE_MODELS: ModelGroup[] = [
     { id: 'opencode/nemotron-3.5-super-vl-free', name: 'Nemotron 3.5 Super VL Free' },
     { id: 'opencode/gpt-6-sol', name: 'GPT-6 Sol' },
     { id: 'opencode/iceman-free', name: 'Iceman Free' },
-    { id: 'opencode/tinsel-alpha-free', name: 'Tinsel Alpha Free' },
     { id: 'opencode/subq-savant-1.4-free', name: 'SubQ Savant 1.4 Free' },
-    { id: 'opencode/seaglass-alpha-free', name: 'Seaglass Alpha Free' },
     { id: 'opencode/kimi-k3.1-pro', name: 'Kimi K3.1 Pro' },
   ]),
   modelGroup('OpenCode Go', [
+    { id: 'opencode-go/muse-ember-1.1-free', name: 'Muse Ember 1.1 Free' },
     { id: 'opencode-go/longcat-2.5', name: 'LongCat-2.5' },
     { id: 'opencode-go/qwen4-max', name: 'Qwen4 Max' },
     { id: 'opencode-go/iceman-contributor-free', name: 'Iceman Contributor Free' },

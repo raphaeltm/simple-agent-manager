@@ -10,6 +10,10 @@ current `main` before working on it.
 
 ## Context
 
+- 2026-12-14: staging no longer deploys through Actions (`deploy-staging.yml` retired); each
+  staging installation deploys through its installation service, which runs the engine. The
+  `use_shared_engine` input of `deploy-reusable.yml` has no caller now; see
+  `tasks/backlog/2026-12-14-deploy-reusable-secondary-installation-plumbing.md`.
 - SAM's own production deploy still runs with `use_shared_engine` unset
   (`.github/workflows/deploy-reusable.yml`), so every shared-engine step is skipped there. The
   "Shared engine / existing CI parity audit (2026-10-28)" section of the archived file lists

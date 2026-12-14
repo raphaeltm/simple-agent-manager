@@ -64,7 +64,7 @@ Run Playwright screenshots at both viewports:
 
 Check for: overflow, clipping, text wrapping, interactive element usability, empty states, long content handling.
 
-Save screenshots to `.codex/tmp/playwright-screenshots/`.
+Save screenshots to `.codex/tmp/playwright-screenshots/` (gitignored). To share them, upload to the SAM project Library (`upload_to_library`); never commit them.
 
 ## NEVER Deploy to Production
 

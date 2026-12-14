@@ -8,7 +8,7 @@ SAM uses a **Cloudflare-first development approach**. Local development has sign
 ## Recommended Workflow
 
 1. **Make changes locally** — edit code, run lint and typecheck
-2. **Deploy to staging** — via the "Deploy Staging" GitHub Actions workflow or `pnpm deploy:staging`
+2. **Deploy to staging** — SAM's own staging installations deploy through their installation services (`scripts/deploy/staging-service.mjs`); a staging of your own deploys with `pnpm deploy:staging`
 3. **Test on Cloudflare** — real D1, KV, Workers, DNS
 4. **Merge to main** — in the canonical repository, successful `main` CI triggers production deployment; in self-host forks, run **Deploy Production** manually with the exact synced commit SHA when you want to update the instance
 
@@ -133,10 +133,11 @@ packages/
 For real testing, deploy to a staging environment:
 
 ```bash
-# Via GitHub Actions (recommended)
-# Trigger the "Deploy Staging" workflow
+# SAM's own staging installations: through each installation's service
+# (reserve, deploy, smoke, release; see the staging rule in .claude/rules/13-staging-verification.md)
+node scripts/deploy/staging-service.mjs status staging
 
-# Or via CLI
+# A staging of your own, via CLI
 pnpm deploy:staging
 ```
 

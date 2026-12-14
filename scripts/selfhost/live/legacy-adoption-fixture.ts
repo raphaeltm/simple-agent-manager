@@ -14,7 +14,7 @@ import { parseDotenv } from '../secret-files.js';
 import type { BoxContext, RunResult } from '../upgrade-lib.js';
 import { DOCKER, LIVE_TMP } from './harness.js';
 
-/** The egress fence's pinned base (deploy/selfhost/egress-fence/Dockerfile). */
+/** Older source-install base; adoption exercises the current default helper separately. */
 export const ALPINE =
   'alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf';
 export const FROM = 'f'.repeat(40);

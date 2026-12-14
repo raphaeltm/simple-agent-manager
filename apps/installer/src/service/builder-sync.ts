@@ -31,7 +31,6 @@ export const SYNC_FAILURES = [
   'tools',
   'fetch-internal',
   'fetch-upstream',
-  'not-fast-forward',
   'commit-too-large',
   'push-rejected',
   'invalid-config',
@@ -47,6 +46,13 @@ export interface SyncResult {
   upToDate?: boolean;
   /** The internal branch had been rewritten and was moved back onto GitHub's line. */
   repaired?: boolean;
+  /** The internal branch shared no history with GitHub's and is refilled from its root. */
+  refilled?: boolean;
+  /** Batches of an oversized step pushed ahead of it (progress even before main moves). */
+  carried?: number;
+  /** GitHub main's first-parent commits, and how many the internal branch holds now. */
+  total?: number;
+  done?: number;
 }
 interface SyncJob {
   id: string;
@@ -261,7 +267,7 @@ export async function reconcileSync(ctx: BuilderContext, env: ServiceEnv): Promi
   await ctx.storage.put('sync', job);
 }
 
-/** Accepts only commit hashes, a bounded push count and a flag from the container. */
+/** Accepts only commit hashes, bounded counts and flags from the container. */
 function safeResult(value: unknown): SyncResult | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const input = value as Record<string, unknown>;
@@ -275,5 +281,20 @@ function safeResult(value: unknown): SyncResult | undefined {
     out.pushes = Math.min(input.pushes as number, 100000);
   if (input.upToDate === true) out.upToDate = true;
   if (input.repaired === true) out.repaired = true;
+  if (input.refilled === true) out.refilled = true;
+  if (Number.isSafeInteger(input.carried) && (input.carried as number) > 0)
+    out.carried = Math.min(input.carried as number, 100000);
+  const total = input.total,
+    done = input.done;
+  if (
+    Number.isSafeInteger(total) &&
+    Number.isSafeInteger(done) &&
+    (done as number) >= 0 &&
+    (done as number) <= (total as number) &&
+    (total as number) <= 10000000
+  ) {
+    out.total = total as number;
+    out.done = done as number;
+  }
   return out;
 }

@@ -248,8 +248,6 @@ export async function runInstallerEngine(
   await phase('preflight', async () => {
     if ((await execute('git', ['rev-parse', 'HEAD'])).trim() !== c.sourceCommit)
       throw new Error('Source mismatch');
-    if ((await execute('git', ['rev-parse', '--is-shallow-repository'])).trim() !== 'false')
-      throw new Error('Shallow source');
     if (!c.dryRun) {
       goVersion = (await execute('go', ['version'])).trim();
       if (!goVersion.startsWith('go version go1.26.12 '))
@@ -257,15 +255,16 @@ export async function runInstallerEngine(
       await execute('docker', ['info']);
     }
     await execute('pulumi', ['version']);
-    const release = await script('resolve-vm-agent-release.sh', c.sourceCommit);
-    const commit = /^release=([0-9a-f]{40})$/m.exec(release)?.[1];
-    const date = /^build_date=(.+)$/m.exec(release)?.[1];
-    if (!commit || !date || !Number.isFinite(Date.parse(date)))
-      throw new Error('Invalid agent identity');
+    // The release is a content hash of the agent's build inputs and its build date is
+    // the literal `unknown` (resolve-vm-agent-release.sh), so a shallow clone is enough.
+    const resolved = await script('resolve-vm-agent-release.sh', c.sourceCommit);
+    const release = /^release=([0-9a-f]{40})$/m.exec(resolved)?.[1];
+    const date = /^build_date=(unknown)$/m.exec(resolved)?.[1];
+    if (!release || !date) throw new Error('Invalid agent identity');
     Object.assign(env, {
-      VM_AGENT_RELEASE: commit,
+      VM_AGENT_RELEASE: release,
       VM_AGENT_BUILD_DATE: date,
-      VM_AGENT_REQUIRED_VERSION: c.skipAgent ? '' : commit,
+      VM_AGENT_REQUIRED_VERSION: c.skipAgent ? '' : release,
     });
     await pnpm('install', '--frozen-lockfile');
   });

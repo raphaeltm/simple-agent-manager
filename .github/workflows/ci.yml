@@ -208,6 +208,8 @@ jobs:
               - 'packages/worker-core/**'
               # apps/installer reads the installer protocol and source cache.
               - 'scripts/deploy/installer-*'
+              # Its Artifacts fill smoke runs the VM agent release resolver on the clone.
+              - 'scripts/deploy/resolve-vm-agent-release.sh'
               # The www integrations catalog test checks the app's agent sign-in matrix.
               - 'apps/web/src/components/AgentSettingsCard.tsx'
             vm-agent:
@@ -506,6 +508,14 @@ jobs:
       # (scripts/quality/README.md).
       - name: No secret readback in CI code (policy 795e72a6)
         run: pnpm quality:no-secret-readback
+
+      # Rejects binaries a PR adds or grows above the threshold, and any binary under an
+      # evidence path (screenshots belong in the SAM project Library). Here, not in a
+      # path-filtered job, so every PR runs it. Blocking from the start: across 400 main
+      # commits every finding was evidence or an oversized website PNG (scripts/quality/README.md).
+      - name: No large or evidence binaries
+        if: github.event_name == 'pull_request'
+        run: pnpm quality:large-binaries
 
       - name: Install verified Gitleaks release
         env:

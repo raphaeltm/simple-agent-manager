@@ -1,7 +1,8 @@
 # Named Cloudflare Tunnel staging proof
 
 Branch-only experiment, dispatched using the `tunnel_proof_only` input on the
-existing Deploy Staging workflow. It skips application deployment and uses one
+Deploy Staging workflow of its branch (that workflow was retired on 2026-12-14; rerunning the
+proof needs its own workflow). It skips application deployment and uses one
 GitHub runner as the outbound-only machine. Origin and preview servers bind only
 to loopback. No Hetzner machine or real user data is involved.
 

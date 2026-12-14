@@ -264,3 +264,23 @@ PASS (11/11/11/12 focused tests respectively); root lint23tasks,
 typecheck38tasks and build19tasks PASS. Full tests and new final-head CI/staging
 validation are required after this source correction; prior8eca runtime evidence
 does not substitute for them. Original historical503 cause remains unresolved.
+
+## Successor release state — December 14
+
+PR3117 preserves the reviewed diagnostic repair. Its final source candidate
+`5548df9f8` passed local validation, independent code/test reviews, full CI and
+owned staging/live verification. The unchanged canonical24-hour/threshold10
+noise check passed December13 at23:12:59UTC; age-out does not establish a503 root
+fix. Strict cleanup remains blocked by one test session from the first18:55
+harness run whose sign-out returned415. The corrected run signed out200; the
+original record expires December20 at18:55:08.505UTC. One passive verification
+is scheduled after that expiry; promised expiry is not cleanup PASS. PR3117 and
+the canonical Idea retain the exact evidence and remaining gates. No PR merge,
+cleanup waiver, credential readback or repeat failure capture is authorized by
+this documentation reconciliation. The original503 cause remains unresolved.
+
+## Related
+
+- `2026-12-14-admin-performance-audit-session-verification.md`: reproduced on staging on 2026-12-14
+  by rapid admin navigation ("Could not verify your session" mid-run). It may be the same cause and
+  gives a repeatable trigger (linked by the 2026-12-14 reconciliation).

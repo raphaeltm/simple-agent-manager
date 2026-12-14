@@ -5,7 +5,7 @@ import { setImmediate } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { BOX_LISTEN_ADDRESSES, BOX_RESERVED_PORTS } from './box-settings';
-import { caddyBoxEnv } from './live/harness';
+import { caddyBoxEnv, caddyRoutePorts } from './live/harness';
 
 vi.mock('node:net', async (importOriginal) => {
   const actual = await importOriginal<typeof net>();
@@ -50,6 +50,16 @@ function reuseReleasedPorts(failAt?: number, holdLast = false) {
 }
 
 describe('live Caddy port allocation', () => {
+  it('reserves all five route-fixture ports together before returning them', async () => {
+    const model = reuseReleasedPorts();
+    const ports = Object.values(await caddyRoutePorts());
+    expect(ports).toHaveLength(5);
+    expect(model.allocated).toEqual(ports);
+    expect(new Set(ports).size).toBe(5);
+    expect(model.held.size).toBe(0);
+    expect(model.closed()).toBe(5);
+  });
+
   it('keeps box ports distinct when released ports are immediately reissued', async () => {
     const model = reuseReleasedPorts();
     const env = await caddyBoxEnv();

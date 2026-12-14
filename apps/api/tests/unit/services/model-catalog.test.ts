@@ -175,8 +175,26 @@ describe('model catalog service', () => {
         .some((model) => model.id === 'opencode-go/glm-5.4')
     ).toBe(true);
     const fallbackIds = catalog.groups.flatMap((group) => group.models).map((model) => model.id);
-    expect(fallbackIds).toHaveLength(114);
-    expect(fallbackIds).toContain('opencode/tinsel-alpha-free');
+    expect(fallbackIds).toHaveLength(117);
+    expect(fallbackIds).toEqual(
+      expect.arrayContaining([
+        'opencode/gpt-6.3-astra',
+        'opencode/muse-ember-1.1-free',
+        'opencode-go/muse-ember-1.1-free',
+        'opencode/deepseek-v4.1-flash-ultra-fast',
+        'opencode/flint-v1.1-free',
+        'opencode/amazon-ergo-1.0',
+        'opencode/qwen3.8-omni-flash',
+      ])
+    );
+    for (const id of [
+      'opencode/claude-sonnet-4-5',
+      'opencode/flint-40b-free',
+      'opencode/tinsel-alpha-free',
+      'opencode/seaglass-alpha-free',
+    ]) {
+      expect(fallbackIds).not.toContain(id);
+    }
     expect(fallbackIds).not.toContain('opencode/qwen4-max-free');
     expect(fallbackIds).not.toContain('opencode-go/step-5-preview');
     expect(fetchMock).toHaveBeenCalledWith(

@@ -14,7 +14,7 @@
   "group": "run",
   "screenshots": [
     {
-      "src": "/images/features/sam-session-waking.png",
+      "src": "/images/features/sam-session-waking.webp",
       "alt": "A sleeping chat session being woken: a banner reads Recreating your workspace, the transcript is intact, and the composer reads Waking the agent, your message will be delivered",
       "caption": "Send a message to a sleeping session and SAM restores the workspace, then delivers it"
     }
@@ -24,7 +24,7 @@
       "headline": "Close the tab. The session waits.",
       "body": "SAM normally restores the agent’s home directory and repository work from a verified snapshot for up to seven days. After repeated snapshot failures, SAM releases idle compute and keeps the transcript and available backups. SAM shows a notice that unpublished files and saved agent state may be lost. Continuation uses a verified Git recovery point when one exists, or starts fresh from the transcript.",
       "screenshot": {
-        "src": "/images/features/sam-session-sleeping.png",
+        "src": "/images/features/sam-session-sleeping.webp",
         "alt": "A finished chat session in the Sleeping state, with the full transcript still visible and a composer that reads Send a message to wake the agent",
         "caption": "Sessions normally sleep after idle turns and wake from a seven-day snapshot"
       }
@@ -33,7 +33,7 @@
       "headline": "Agents that dispatch to each other",
       "body": "An agent can dispatch a subtask to a peer and send a durable message that interrupts a busy agent instead of waiting behind it. Work keeps moving even when one agent is heads-down on something else.",
       "screenshot": {
-        "src": "/images/features/sam-agents-orchestration.png",
+        "src": "/images/features/sam-agents-orchestration.webp",
         "alt": "Task Hierarchy view showing a running parent task with three dispatched subtasks: one completed with a PR opened, one queued and blocked on sign-off, and one running",
         "caption": "A parent task and the subtasks it dispatched, with live status for each"
       }
@@ -42,7 +42,7 @@
       "headline": "Deploy what the agent built",
       "body": "App deployments turn a Compose release into a running app. Each environment has its own deployment node, public routes, configuration, logs, and volumes, managed from the same project — and a release can be submitted by an agent task. No separate deployment pipeline to wire up.",
       "screenshot": {
-        "src": "/images/features/sam-app-deployment-detail.png",
+        "src": "/images/features/sam-app-deployment-detail.webp",
         "alt": "The staging deployment environment page: Live, running version 14 at staging.payments.northwindlabs.dev with Open app and Logs, credited to the Claude Code agent and the chat it came from; recent deploys v14, v13 and v12 with the agent and chat behind each; and who can deploy next to the settings the app reads",
         "caption": "One page per environment: what's running, which agent shipped it from which chat, and who may deploy next"
       }

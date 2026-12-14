@@ -1,5 +1,6 @@
 // The installation's internal Cloudflare Artifacts repo: `<service-name>-source` in the
-// `default` namespace, imported from GitHub `main` and kept in sync with it (repo-sync.ts).
+// `default` namespace, created empty, filled from GitHub `main` by the sync job in pushes, and
+// kept in sync with it (repo-sync.ts, sync-supervisor.ts).
 // Builds clone from it when it holds the approved commit, else from GitHub (selectBuildSource).
 //
 // Authority: the service's deployment token (CF_API_TOKEN). The installer's token plan asks
@@ -9,17 +10,13 @@
 // IDs are kept, to revoke them.
 //
 // REST reference: https://developers.cloudflare.com/artifacts/api/rest-api/ (2026-12-10).
+import { logFailure } from './github-read';
 import type { ServiceEnv } from './types';
 
 export const ARTIFACTS_NAMESPACE = 'default';
 /** The public upstream every installation mirrors. Fixed in reviewed source. */
 export const UPSTREAM_REMOTE = 'https://github.com/raphaeltm/simple-agent-manager.git';
 export const UPSTREAM_BRANCH = 'main';
-export interface ImportSource {
-  url: string;
-  branch: string;
-}
-const UPSTREAM_SOURCE: ImportSource = { url: UPSTREAM_REMOTE, branch: UPSTREAM_BRANCH };
 const REQUEST_TIMEOUT_MS = 10000;
 const RESPONSE_LIMIT = 65536;
 const NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/;
@@ -54,7 +51,8 @@ export const UNAVAILABLE = {
 
 export type RepoState =
   | { state: 'ready' }
-  | { state: 'importing' }
+  /** The repo exists but its branch has no commit yet: the sync job fills it. */
+  | { state: 'empty' }
   | { state: 'missing' }
   | { state: 'unavailable'; reason: string }
   | { state: 'error'; reason: string };
@@ -134,30 +132,45 @@ const hasCode = (reply: Reply, code: number) =>
 const REPO_NOT_FOUND = 10200;
 
 /** Classifies a refusal that is not about this particular repo or commit. */
-function refusal(reply: Reply): RepoState {
+function refusal(reply: Reply, action = 'answered'): RepoState {
   if (reply.status === 401 || reply.status === 403)
     return { state: 'unavailable', reason: UNAVAILABLE.permission };
   // An unknown route (Cloudflare code 7000/7003) or a bad-request on the namespace means the
   // account has no Artifacts at all.
   if (reply.status === 404 || reply.status === 400)
     return { state: 'unavailable', reason: UNAVAILABLE.product };
-  return { state: 'error', reason: `Cloudflare answered HTTP ${reply.status}` };
+  // Cloudflare's numeric error code says which limit or fault it was; its message is not
+  // shown (it is free text from a remote service).
+  const code = reply.body?.errors
+    ?.map((error) => error.code)
+    .find((value): value is number => typeof value === 'number' && Number.isSafeInteger(value));
+  return {
+    state: 'error',
+    reason: `Cloudflare ${action} HTTP ${reply.status}` + (code ? `, error ${code}` : ''),
+  };
 }
 
-/** Reads whether the repo exists and has finished importing. Never throws. */
+/** Reads whether the repo exists and whether its branch has commits yet. Never throws. */
 export async function probeInternalRepo(
   access: RepoAccess,
-  // The branch whose presence marks a finished import (the smoke's fixture uses another).
+  // The branch whose commits mark a usable repo (the smoke's fixture uses another).
   branch = UPSTREAM_BRANCH
 ): Promise<RepoState> {
   try {
     const repo = await request(access, `/repos/${access.name}`);
     if (repo.status === 404 && hasCode(repo, REPO_NOT_FOUND)) return { state: 'missing' };
     if (repo.status !== 200) return refusal(repo);
-    // The repo record exists as soon as an import starts; its branch answers when it is done.
+    // A new repo answers its log with an empty list (or not found) until a push gives the
+    // branch a commit.
     const log = await request(access, `/repos/${access.name}/log?ref=${branch}&limit=1`);
-    if (log.status === 200) return { state: 'ready' };
-    if (log.status === 409 || log.status === 404) return { state: 'importing' };
+    if (log.status === 200) {
+      const entries = log.body?.result;
+      // An unreadable answer is not evidence of an empty branch.
+      if (!Array.isArray(entries))
+        return { state: 'error', reason: 'Cloudflare answered unexpectedly' };
+      return entries.length > 0 ? { state: 'ready' } : { state: 'empty' };
+    }
+    if (log.status === 409 || log.status === 404) return { state: 'empty' };
     return refusal(log);
   } catch {
     return { state: 'error', reason: 'Cloudflare could not be reached' };
@@ -165,42 +178,31 @@ export async function probeInternalRepo(
 }
 
 /**
- * Starts the one-time import of GitHub `main`, with its full history (no depth).
+ * Creates the repo, empty, with `main` as its default branch. The sync job then fills it from
+ * GitHub main in pushes under Artifacts' per-push caps (sync-supervisor.ts).
  *
- * Why no depth: builds refuse a shallow clone (resolve-vm-agent-release.sh, the engine's
- * preflight and installer-source-cache.mjs all fail closed on one, rule 54), so a
- * depth-limited repo could never be built from. `main` alone packs to about 500 MB
- * (5,530 commits, 116k objects, 2026-12-10); the 1.5 GB figure counts every GitHub branch.
- * That fits the 1 GB cap for repos created after 2026-09-29, and depth would not buy much:
- * the current tree dominates (depth 500 is still about 370 MB).
- *
- * The import is asynchronous: a repo that is still importing answers 409, which callers
- * record as `importing` and check again later. The token in the response is discarded.
+ * Why not Cloudflare's import: it refuses any source over 40 MB (HTTP 413, error 10402,
+ * observed 2026-12-13), and SAM main is about 500 MB at every depth that builds can use; even
+ * `depth: 1` is over the limit. Builds also need the full, non-shallow history (the builder's
+ * source restore, installer-source-cache.mjs, refuses a shallow clone), which a fill from the
+ * root commit gives. The VM-agent release itself needs no history (it hashes one tree).
+ * The token in the response is discarded. An existing repo (409) counts as created.
  */
-export async function importInternalRepo(
-  access: RepoAccess,
-  // The service always imports SAM; the staging smoke imports a tiny public repo instead.
-  source: ImportSource = UPSTREAM_SOURCE
-): Promise<RepoState> {
+export async function createInternalRepo(access: RepoAccess): Promise<RepoState> {
   try {
-    const reply = await request(access, `/repos/${access.name}/import`, {
+    const reply = await request(access, '/repos', {
       method: 'POST',
-      body: JSON.stringify({ url: source.url, branch: source.branch }),
+      body: JSON.stringify({ name: access.name, default_branch: UPSTREAM_BRANCH }),
     });
-    if (
-      reply.status === 200 ||
-      reply.status === 201 ||
-      reply.status === 202 ||
-      reply.status === 409
-    )
-      return { state: 'importing' };
-    return refusal(reply);
+    if (reply.status === 200 || reply.status === 201 || reply.status === 409)
+      return { state: 'empty' };
+    return refusal(reply, 'refused to create it:');
   } catch {
     return { state: 'error', reason: 'Cloudflare could not be reached' };
   }
 }
 
-/** Deletes an import that never finished, so it can be imported again. */
+/** Deletes the repo (the staging smoke's throwaway repos). */
 export async function deleteInternalRepo(access: RepoAccess): Promise<boolean> {
   try {
     const reply = await request(access, `/repos/${access.name}`, { method: 'DELETE' });
@@ -246,7 +248,7 @@ export async function commitInInternalRepo(
     if (reply.status === 200) return 'present';
     if (reply.status !== 404 && reply.status !== 422) return 'unusable';
     // Code 10200 is Cloudflare's generic not-found, for a commit as much as a repo: only
-    // the repo probe tells them apart, and only a finished import can lack a commit.
+    // the repo probe tells them apart, and only a repo with commits can lack one.
     const repo = await probeInternalRepo(access, branch);
     if (repo.state === 'missing') return 'no-repo';
     return repo.state === 'ready' ? 'missing' : 'unusable';
@@ -270,15 +272,27 @@ export async function internalRepoFile(
     }
   );
   if (response.status === 404) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     throw new Error('Source missing');
   }
   if (!response.ok) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
+    // The caller falls back to GitHub; the log says why it had to.
+    logFailure(
+      {
+        check: 'artifacts',
+        cause: response.status >= 500 ? 'server-error' : 'refused',
+        status: response.status,
+      },
+      1,
+      false,
+      {},
+      false
+    );
     throw new Error('Source unavailable');
   }
   if (limit === 0) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     return '';
   }
   const text = await boundedText(response, limit);
@@ -343,6 +357,96 @@ export async function revokeRepoToken(access: RepoAccess, id: string): Promise<b
     console.error('Internal repo token revocation failed', { tokenId: id });
   }
   return false;
+}
+
+// --- Ancestry from the internal repo (the forward-only check, source-policy.ts) ---
+//
+// Artifacts has no compare or merge-base route, so the log of the newer commit is walked for the
+// older one. Every entry of a commit's log is one of its ancestors, so finding the older commit
+// proves the newer one is ahead. The walk can prove nothing else: Artifacts' log follows FIRST
+// PARENTS only (observed 2026-12-13 on the staging account: from SAM main at ba3ba01 the log ends
+// at the root after the 3,399 first-parent commits, while git counts 4,743 ancestors, and
+// 4904d9f, an ancestor reached through a merge's second parent, never appears). An installed
+// commit on a merged side branch (an agent deploy may install one) is therefore missing from the
+// log although it is an ancestor. So the end of the log, a deadline, an unreadable page or a log
+// that does not start at the commit all answer `unknown`, and the caller asks GitHub's compare.
+//
+// Throughput (staging account, 2026-12-13): a 200-entry page is about 450 KB and 0.2-0.4 s. SAM
+// main gains about 26 commits a day, so a release a month newer is found within 4 pages (~1.5 s).
+// A walk that does not find the commit reads the whole first-parent history (17 pages, ~3.5 s
+// measured, growing with it) before GitHub is asked. The walk is bounded by its deadline (half the
+// check's remaining budget, source-policy.ts), not by a count.
+
+/** Entries per log page. */
+export const ANCESTRY_PAGE_ENTRIES = 200;
+/** Largest log page read: 200 entries measured about 450 KB; a larger page answers `unknown`. */
+const ANCESTRY_PAGE_LIMIT = 2 * 1024 * 1024;
+
+/** `not-ahead` only for the same commit: the first-parent log cannot prove anything else. */
+export type Ancestry = 'ahead' | 'not-ahead' | 'unknown';
+/** Whether `descendant` is strictly ahead of `ancestor` in the internal repo. Never throws. */
+export async function internalAncestry(
+  access: RepoAccess,
+  ancestor: string,
+  descendant: string,
+  deadline: number,
+  pageEntries = ANCESTRY_PAGE_ENTRIES
+): Promise<Ancestry> {
+  if (!/^[a-f0-9]{40}$/.test(ancestor) || !/^[a-f0-9]{40}$/.test(descendant)) return 'unknown';
+  if (ancestor === descendant) return 'not-ahead';
+  for (let offset = 0; ;) {
+    const remaining = deadline - Date.now();
+    if (remaining < 1000) return 'unknown';
+    let entries: unknown[];
+    try {
+      const response = await fetch(
+        `https://api.cloudflare.com/client/v4/accounts/${access.accountId}/artifacts/namespaces/${ARTIFACTS_NAMESPACE}/repos/${access.name}/log?ref=${descendant}&limit=${pageEntries}&offset=${offset}`,
+        {
+          headers: { Authorization: 'Bearer ' + access.token },
+          signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remaining)),
+        }
+      );
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        logFailure(
+          {
+            check: 'artifacts',
+            cause: response.status >= 500 ? 'server-error' : 'refused',
+            status: response.status,
+          },
+          1,
+          false,
+          {},
+          false
+        );
+        return 'unknown';
+      }
+      const text = await boundedText(response, ANCESTRY_PAGE_LIMIT);
+      const parsed = JSON.parse(text) as unknown;
+      const result =
+        parsed && typeof parsed === 'object'
+          ? (parsed as Record<string, unknown>).result
+          : undefined;
+      if (!Array.isArray(result)) return 'unknown';
+      entries = result;
+    } catch (error) {
+      const name = (error as { name?: unknown } | null)?.name;
+      const cause =
+        name === 'TimeoutError' ? 'timeout' : name === 'SyntaxError' ? 'invalid' : 'network';
+      logFailure({ check: 'artifacts', cause }, 1, false, {}, false);
+      return 'unknown';
+    }
+    const hashes = entries.map((entry) =>
+      entry && typeof entry === 'object' ? (entry as Record<string, unknown>).hash : undefined
+    );
+    // The log must start at the commit itself, or it is not the history asked about.
+    if (offset === 0 && hashes[0] !== descendant) return 'unknown';
+    const found = hashes.indexOf(ancestor);
+    if (found >= 0) return 'ahead';
+    // The end of the first-parent log without the older commit decides nothing (see above).
+    if (entries.length < pageEntries) return 'unknown';
+    offset += entries.length;
+  }
 }
 
 /** Where a build of one commit takes its source from. */

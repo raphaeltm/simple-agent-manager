@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { digest } from '../src/security';
 import { service } from './service-under-test';
-import { supportedProtocol, supportedSourceFetch } from './source-policy-fixture';
+import { releaseAt, supportedProtocol, supportedSourceFetch } from './source-policy-fixture';
 
 const Coordinator = service.MaintenanceCoordinator as unknown as new (
   state: unknown,
@@ -56,6 +56,8 @@ async function fixture() {
     CLAIM_EXPIRES: String(Date.now() + 60000),
     CF_ACCOUNT_ID: 'c'.repeat(32),
     BUILDER_CONTROL_SECRET: 'builder-control',
+    // Retries without waiting: retry timing has its own tests (github-read.test.ts).
+    GITHUB_READ_BACKOFF_MS: '0',
     INSTALLATION_CONFIG: JSON.stringify({
       accountId: 'c'.repeat(32),
       zoneId: 'd'.repeat(32),
@@ -165,8 +167,8 @@ describe('authenticated maintenance deployment jobs', () => {
       'fetch',
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
-        if (url.endsWith('/releases/latest')) return Response.json({ tag_name: 'v-next' });
-        if (url.endsWith('/commits/v-next')) return Response.json({ sha: updated });
+        const release = releaseAt(url, updated);
+        if (release) return release;
         return supportedSourceFetch(input, init);
       })
     );
@@ -332,8 +334,8 @@ it.each(['behind', 'diverged', 'manifest', 'protocol', 'capability', 'engine', '
       'fetch',
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
-        if (url.endsWith('/releases/latest')) return Response.json({ tag_name: 'next' });
-        if (url.endsWith('/commits/next')) return Response.json({ sha: updated });
+        const release = releaseAt(url, updated);
+        if (release) return release;
         if (url.includes('/compare/') && ['behind', 'diverged'].includes(problem))
           return Response.json({ status: problem, ahead_by: 1, behind_by: 1 });
         if (problem === 'unavailable') throw new Error('network unavailable');
@@ -371,8 +373,8 @@ it('revalidates immutable update source before consuming approval and preserves 
     'fetch',
     vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
-      if (url.endsWith('/releases/latest')) return Response.json({ tag_name: 'next' });
-      if (url.endsWith('/commits/next')) return Response.json({ sha: updated });
+      const release = releaseAt(url, updated);
+      if (release) return release;
       return supportedSourceFetch(input, init);
     })
   );
@@ -528,8 +530,8 @@ describe('an installation service that took over an existing deployment', () => 
       'fetch',
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
-        if (url.endsWith('/releases/latest')) return Response.json({ tag_name: 'v-next' });
-        if (url.endsWith('/commits/v-next')) return Response.json({ sha: updated });
+        const release = releaseAt(url, updated);
+        if (release) return release;
         if (url.endsWith('/scripts/deploy/installer-protocol.json')) return Response.json(protocol);
         return supportedSourceFetch(input, init);
       })
@@ -573,5 +575,293 @@ describe('an installation service that took over an existing deployment', () => 
     });
     expect((await f.request('/deploy', { confirmed: 'yes' })).status).toBe(500);
     expect(f.calls.some((call) => call.path === '/start')).toBe(false);
+  });
+});
+
+describe('a GitHub that refuses the update check', () => {
+  const resetSoon = () => Math.floor(Date.now() / 1000) + 1800;
+  const rateLimited = () =>
+    new Response('{"message":"API rate limit exceeded"}', {
+      status: 403,
+      headers: {
+        'x-ratelimit-limit': '60',
+        'x-ratelimit-remaining': '0',
+        'x-ratelimit-reset': String(resetSoon()),
+        'x-ratelimit-resource': 'core',
+      },
+    });
+  async function installedFixture() {
+    const f = await fixture();
+    await f.request('/deploy', { confirmed: 'yes' });
+    const id = f.calls.find((call) => call.path === '/start')!.body!.jobId;
+    f.setJob({ status: 'completed', sourceCommit: original, jobId: id });
+    await f.request('/');
+    return f;
+  }
+  function logged() {
+    const lines: unknown[][] = [];
+    for (const level of ['log', 'warn', 'error'] as const)
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void lines.push(args));
+    return lines;
+  }
+
+  it('names a rate-limited release lookup, retries it, logs it, and leaves the installation unchanged', async () => {
+    const f = await installedFixture();
+    const before = structuredClone(f.values.get('installation'));
+    const lines = logged();
+    const asked: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        asked.push(String(input));
+        return new Response('', { status: 429, headers: { 'retry-after': '0' } });
+      })
+    );
+    const preview = await f.request('/update-preview', {});
+    expect(preview.status).toBe(502);
+    const html = await preview.text();
+    expect(html).toContain('Could not check releases');
+    expect(html).toContain(
+      'GitHub refused the request (rate limited) while looking up the latest release. Retry in a few minutes.'
+    );
+    // The release lookup reads github.com over git: a token cannot help it, so none is suggested.
+    expect(html).not.toContain('GitHub read token');
+    expect(f.values.get('installation')).toEqual(before);
+    // Three attempts at git's smart-HTTP endpoint; never the REST releases API.
+    expect(asked).toEqual(
+      Array(3).fill('https://github.com/raphaeltm/simple-agent-manager.git/git-upload-pack')
+    );
+    expect(lines.filter(([message]) => message === 'Source read failed')).toHaveLength(3);
+    expect(lines.at(-1)?.[1]).toMatchObject({
+      check: 'release',
+      cause: 'rate-limited',
+      status: 429,
+      willRetry: false,
+    });
+  });
+
+  it('names a rate-limited comparison, distinct from an unsupported release', async () => {
+    const f = await installedFixture();
+    logged();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        const release = releaseAt(url, updated);
+        if (release) return release;
+        if (url.includes('/compare/')) return rateLimited();
+        return supportedSourceFetch(input, init);
+      })
+    );
+    const limited = await f.request('/update-preview', {});
+    expect(limited.status).toBe(502);
+    const html = await limited.text();
+    expect(html).toContain('Update unavailable');
+    expect(html).toContain(
+      'GitHub refused the request (rate limited) while checking that the release is newer than your installed source. Retry in a few minutes.'
+    );
+    expect(html).toMatch(/GitHub&#39;s limit resets at \d\d:\d\d UTC\./);
+    expect(html).not.toContain('does not support this installer protocol');
+    // Control: a release that lacks the protocol says so, not "rate limited".
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        const release = releaseAt(url, updated);
+        if (release) return release;
+        if (url.endsWith('/installer-protocol.json'))
+          return Response.json({ ...supportedProtocol, protocolVersion: 999 });
+        return supportedSourceFetch(input, init);
+      })
+    );
+    const unsupported = await f.request('/update-preview', {});
+    expect(unsupported.status).toBe(409);
+    const text = await unsupported.text();
+    expect(text).toContain('This release does not support this installer protocol.');
+    expect(text).not.toContain('rate limited');
+  });
+
+  it('names a failing GitHub file read (5xx) after retrying it', async () => {
+    const f = await installedFixture();
+    logged();
+    let raw = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        const release = releaseAt(url, updated);
+        if (release) return release;
+        if (url.endsWith('/installer-protocol.json')) {
+          raw++;
+          return new Response('', { status: 503 });
+        }
+        return supportedSourceFetch(input, init);
+      })
+    );
+    const preview = await f.request('/update-preview', {});
+    expect(preview.status).toBe(502);
+    expect(await preview.text()).toContain(
+      'GitHub answered with an error (HTTP 503) while reading the release&#39;s installer files. Retry later. Your installation is unchanged.'
+    );
+    expect(raw).toBe(3);
+  });
+
+  it('sends the owner token with every API read of the check, and never logs or shows it', async () => {
+    const f = await installedFixture();
+    const token = 'github_pat_' + 'T'.repeat(60);
+    f.env.GITHUB_READ_TOKEN = token;
+    const lines = logged();
+    const authorized: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (
+          (init?.headers as Record<string, string> | undefined)?.Authorization ===
+          'Bearer ' + token
+        )
+          authorized.push(new URL(url).hostname);
+        const release = releaseAt(url, updated);
+        if (release) return release;
+        if (
+          url.includes('/compare/') &&
+          authorized.filter((h) => h === 'api.github.com').length < 2
+        )
+          return rateLimited();
+        return supportedSourceFetch(input, init);
+      })
+    );
+    const preview = await f.request('/update-preview', {});
+    const html = await preview.text();
+    expect(preview.status).toBe(502);
+    // A token is set: the page does not suggest adding one.
+    expect(html).not.toContain('A GitHub read token raises the limit');
+    expect(authorized).toContain('api.github.com');
+    expect(JSON.stringify(lines)).not.toContain('T'.repeat(20));
+    expect(html).not.toContain('T'.repeat(20));
+    const home = await (await f.request('/')).text();
+    expect(home).toContain('GitHub read token');
+    expect(home).toContain('<strong>Set.</strong>');
+    expect(home).not.toContain('T'.repeat(20));
+  });
+});
+
+describe("the owner's GitHub read token", () => {
+  const classic = 'ghp_' + 'C'.repeat(36);
+  const fineGrained = 'github_pat_' + 'F'.repeat(60);
+  async function withCloudflare(scopes: string | null = null) {
+    const f = await fixture();
+    f.env.CF_API_TOKEN = 'private-deployment-token';
+    f.env.INSTALLATION_ID = 'sam-maintenance-test';
+    const requests: { url: string; method: string; body?: string; auth?: string }[] = [];
+    const lines: unknown[][] = [];
+    for (const level of ['log', 'warn', 'error'] as const)
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void lines.push(args));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        requests.push({
+          url,
+          method: init?.method ?? 'GET',
+          body: typeof init?.body === 'string' ? init.body : undefined,
+          auth: headers.get('Authorization') ?? undefined,
+        });
+        if (url === 'https://api.github.com/rate_limit') {
+          const auth = headers.get('Authorization');
+          if (auth !== 'Bearer ' + classic && auth !== 'Bearer ' + fineGrained)
+            return new Response('', { status: 401 });
+          return Response.json(
+            { resources: {} },
+            { headers: scopes === null ? {} : { 'x-oauth-scopes': scopes } }
+          );
+        }
+        if (url.startsWith('https://api.cloudflare.com/'))
+          return Response.json({ success: true, result: {} });
+        throw new Error('Unexpected request ' + url);
+      })
+    );
+    await f.request('/');
+    return { f, requests, lines };
+  }
+  const secretsUrl = `https://api.cloudflare.com/client/v4/accounts/${'c'.repeat(32)}/workers/scripts/sam-maintenance-test/secrets`;
+
+  it('offers the control while no token is set', async () => {
+    const { f } = await withCloudflare();
+    const home = await (await f.request('/')).text();
+    expect(home).toContain('<strong>Not set.</strong>');
+    expect(home).toContain('action="/github-token"');
+    expect(home).toContain('type="password" name="token"');
+  });
+
+  it.each([
+    ['a fine-grained token', fineGrained, null],
+    ['a classic token without scopes', classic, ''],
+  ])(
+    'checks %s with GitHub, then stores it as the service secret',
+    async (_label, token, scopes) => {
+      const { f, requests, lines } = await withCloudflare(scopes);
+      const saved = await f.request('/github-token', { action: 'set', token });
+      expect(saved.status).toBe(303);
+      const put = requests.find((request) => request.url === secretsUrl);
+      expect(put).toMatchObject({ method: 'PUT', auth: 'Bearer private-deployment-token' });
+      expect(JSON.parse(put!.body!)).toEqual({
+        name: 'GITHUB_READ_TOKEN',
+        text: token,
+        type: 'secret_text',
+      });
+      // Checked with GitHub using the token itself, before it was stored.
+      expect(requests[requests.length - 2]).toMatchObject({
+        url: 'https://api.github.com/rate_limit',
+        auth: 'Bearer ' + token,
+      });
+      expect(JSON.stringify(lines)).not.toContain(token);
+      expect(lines).toContainEqual(['GitHub read token changed by the owner', { action: 'set' }]);
+    }
+  );
+
+  it.each([
+    ['a classic token with scopes', classic, 'repo, workflow', 'This classic token has scopes.'],
+    ['a token GitHub rejects', 'ghp_' + 'X'.repeat(36), null, 'GitHub did not accept this token.'],
+    ['something that is not a token', 'hunter2', null, 'not a GitHub personal access token'],
+  ])('refuses %s and stores nothing', async (_label, token, scopes, message) => {
+    const { f, requests, lines } = await withCloudflare(scopes);
+    const refused = await f.request('/github-token', { action: 'set', token });
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain(message);
+    expect(requests.some((request) => request.url.startsWith(secretsUrl))).toBe(false);
+    expect(JSON.stringify(lines)).not.toContain(token);
+  });
+
+  it('refuses to change the token while a deployment runs (a secret write restarts the service)', async () => {
+    const { f, requests } = await withCloudflare();
+    f.setJob({ status: 'running', jobId: 'f'.repeat(32), sourceCommit: original });
+    for (const body of [{ action: 'set', token: fineGrained }, { action: 'remove' }]) {
+      const refused = await f.request('/github-token', body);
+      expect(refused.status).toBe(409);
+      expect(await refused.text()).toContain(
+        'A deployment or a sync of the internal repo is running'
+      );
+    }
+    expect(requests.some((request) => request.url.startsWith(secretsUrl))).toBe(false);
+    // Control: once it has finished, the same change goes through.
+    f.setJob({ status: 'completed', jobId: 'f'.repeat(32), sourceCommit: original });
+    expect((await f.request('/github-token', { action: 'remove' })).status).toBe(303);
+    expect(requests.some((request) => request.url.startsWith(secretsUrl))).toBe(true);
+  });
+
+  it('removes the secret, and only for the signed-in owner from this origin', async () => {
+    const { f, requests } = await withCloudflare();
+    expect((await f.request('/github-token', { action: 'remove' }, false)).status).toBe(401);
+    expect(
+      (await f.request('/github-token', { action: 'remove' }, true, 'https://evil.example')).status
+    ).toBe(403);
+    expect(requests.some((request) => request.url.startsWith(secretsUrl))).toBe(false);
+    expect((await f.request('/github-token', { action: 'remove' })).status).toBe(303);
+    expect(requests.at(-1)).toMatchObject({
+      url: secretsUrl + '/GITHUB_READ_TOKEN',
+      method: 'DELETE',
+    });
   });
 });

@@ -6,7 +6,7 @@ import { afterEach, vi } from 'vitest';
 import { digest } from '../src/security';
 import { fakeArtifacts } from './internal-repo-fixture';
 import { service } from './service-under-test';
-import { supportedProtocol, supportedSourceFetch } from './source-policy-fixture';
+import { releaseAt, supportedProtocol, supportedSourceFetch } from './source-policy-fixture';
 
 export const Coordinator = service.MaintenanceCoordinator as unknown as new (
   state: unknown,
@@ -114,8 +114,8 @@ export async function world(
       const answered = await options.fetch?.(url, init);
       if (answered) return answered;
       if (artifacts.handles(url)) return artifacts.handle(url, init);
-      if (url.includes('/releases/latest')) return Response.json({ tag_name: 'v2026.12.11' });
-      if (url.includes('/commits/v2026.12.11')) return Response.json({ sha: later });
+      const release = releaseAt(url, later);
+      if (release) return release;
       githubReads.push((init?.method ?? 'GET') + ' ' + url);
       return supportedSourceFetch(input, init);
     })
@@ -139,6 +139,8 @@ export async function world(
     R2_SECRET_ACCESS_KEY: 'private-r2-secret',
     PULUMI_CONFIG_PASSPHRASE: 'private-passphrase',
     BUILDER_ARTIFACTS: r2,
+    // Retries without waiting: retry timing has its own tests (github-read.test.ts).
+    GITHUB_READ_BACKOFF_MS: '0',
     INSTALLATION_CONFIG: JSON.stringify({
       accountId: account,
       zoneId: 'd'.repeat(32),

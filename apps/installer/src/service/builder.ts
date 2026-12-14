@@ -22,6 +22,7 @@ import {
   type ReportedTrust,
   type SourceIdentity,
 } from './builder-validate';
+import { githubReads } from './github-read';
 import {
   type BuildSource,
   internalRemote,
@@ -207,11 +208,18 @@ export class InstallationBuilder {
       config.previousSourceCommit,
       config.adoption ? ['adoption'] : [],
       source.kind === 'internal' ? source.access : undefined,
-      config.stagingMode === true
+      config.stagingMode === true,
+      githubReads(this.env)
     );
     if (!verified.ok)
       return builderJson(
-        { error: 'SOURCE_NOT_SUPPORTED', reason: verified.reason },
+        {
+          error: 'SOURCE_NOT_SUPPORTED',
+          reason: verified.reason,
+          ...(verified.reason === 'source-unavailable' && verified.failure
+            ? { failure: verified.failure }
+            : {}),
+        },
         verified.reason === 'source-unavailable' ? 503 : 409
       );
     await this.ctx.container.destroy('SAM clean job boundary');

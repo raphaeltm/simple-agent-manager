@@ -10,6 +10,7 @@ import { maintenanceServiceSource } from '../src/maintenance-service.generated';
 import { digest } from '../src/security';
 import { InstallerSession } from '../src/session';
 import type { Env, Session } from '../src/types';
+import { auditGithubReads } from './browser-audit-github';
 import { installFixtureRoutes } from './browser-audit-routes';
 import { auditTakeoverPanel } from './browser-audit-takeover';
 const output = '../../.codex/tmp/playwright-screenshots';
@@ -699,6 +700,8 @@ async function auditMaintenance(browser: Browser) {
   await page.goto(target);
   await expect(page.getByText('This service updated itself')).toBeVisible();
   screenshots += await captureState(page, 'maintenance-self-updated');
+  screenshots += await auditGithubReads(page, target, env, captureState);
+  await page.goto(target);
   // Completed: one primary action; "Check for an update" is a quiet text
   // link, not a second competing button.
   await expect(page.getByRole('heading', { name: 'SAM is live' })).toBeVisible();

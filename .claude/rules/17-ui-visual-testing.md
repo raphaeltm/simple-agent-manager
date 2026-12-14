@@ -48,11 +48,15 @@ Every changed surface must be screenshotted at **both**:
 2. Use descriptive filenames: `<component>-<scenario>-<viewport>.png`
    - Example: `task-list-long-text-mobile.png`, `task-detail-error-desktop.png`
 3. Wait at least 500ms after navigation before capturing to allow render settling
-4. Post desktop and mobile screenshots for every changed UI surface in a PR
-   comment. Local screenshot paths alone are not review evidence because they
-   disappear with the agent workspace.
-5. Link the screenshot comment, or embed the image links, in the PR body's
-   `UI Screenshot Evidence` section.
+4. **Never commit screenshots, recordings or other evidence binaries to git.** Upload
+   the desktop and mobile screenshots for every changed UI surface to the SAM project
+   Library with `upload_to_library` (directory `/pr-evidence/<pr-number>/`), and show
+   them in chat with `display_from_library`. Local screenshot paths alone are not review
+   evidence because they disappear with the agent workspace. `pnpm quality:large-binaries`
+   rejects large binaries added in a PR outside the allowlisted asset paths.
+5. Link each screenshot from the PR body's `UI Screenshot Evidence` section: its Library
+   preview link (`https://app.${BASE_DOMAIN}/projects/<projectId>/library?preview=<fileId>`),
+   or a PR comment that embeds an image hosted outside the repository.
 
 ### Preflight Enforcement
 
@@ -61,7 +65,7 @@ requirement as a CI gate for PRs that check `ui-change` in Agent Preflight. The
 `UI Screenshot Evidence` section must enumerate every changed surface under its own
 `#### Surface: <name>` heading, and each surface block must carry a **desktop**
 screenshot link and a **mobile** screenshot link (Markdown image, direct image URL,
-or a GitHub `#issuecomment-…` URL), plus the surface's mock/stress data and its
+SAM Library preview link, or a GitHub `#issuecomment-…` URL), plus the surface's mock/stress data and its
 screenshot quality review attestation. Global-only desktop/mobile links that are not
 bound to an enumerated surface are rejected — a single link cannot satisfy multiple
 changed surfaces. Keep this checker and this section aligned.
@@ -176,8 +180,8 @@ When a PR checks `ui-change` in Agent Preflight, CI requires a filled
 changed surface and, for each surface, include:
 
 1. A `#### Surface: <name>` heading identifying the surface.
-2. Desktop and mobile Playwright screenshot links for that surface (image link or
-   PR comment `#issuecomment-…` URL).
+2. Desktop and mobile Playwright screenshot links for that surface (SAM Library preview
+   link, image link, or PR comment `#issuecomment-…` URL).
 3. The mock/edge-case data used to push that surface, not only happy-path data.
 4. An explicit quality-control attestation that the surface's screenshots were
    reviewed for layout quality, overflow, clipping, readability, and responsive

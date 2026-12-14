@@ -1,8 +1,9 @@
 // A stateful stand-in for the Cloudflare Artifacts REST API (internal-repo.ts), shaped on
-// the documented routes and the error codes observed on the staging account (2026-12-10):
-// a missing repo answers 404 with code 10200, a token without the permission 403.
+// the documented routes and the error codes observed on the staging account (2026-12-10,
+// 2026-12-13): a missing repo answers 404 with code 10200, a token without the permission
+// 403, and a new repo's log an empty list.
 export interface FakeRepo {
-  importing: boolean;
+  /** A linear history, oldest first (insertion order). */
   commits: Set<string>;
   files: Map<string, string>;
 }
@@ -18,10 +19,14 @@ export function fakeArtifacts(account: string) {
   const state = {
     mode: 'ok' as 'ok' | 'forbidden' | 'no-product',
     repos: new Map<string, FakeRepo>(),
-    imports: [] as { name: string; body: Record<string, unknown> }[],
+    creates: [] as Record<string, unknown>[],
+    /** How Cloudflare answers a create, when it refuses (as its import answered 413/10402). */
+    createRefusal: null as { status: number; code: number } | null,
     deletes: [] as string[],
     tokens: [] as FakeToken[],
     fileReads: [] as string[],
+    /** The query of every log read, in order. */
+    logReads: [] as string[],
     /** Token revocations Cloudflare answers with a 500 before it accepts them. */
     failRevokes: 0,
   };
@@ -62,15 +67,29 @@ export function fakeArtifacts(account: string) {
       if (token) token.revoked = true;
       return ok({ id: parts[1] });
     }
+    if (parts[0] === 'repos' && !parts[1] && method === 'POST') {
+      const body = JSON.parse(String(init.body)) as { name: string };
+      state.creates.push(body);
+      if (state.createRefusal) return error(state.createRefusal.status, state.createRefusal.code);
+      if (state.repos.has(body.name)) return error(409, 10409);
+      state.repos.set(body.name, { commits: new Set(), files: new Map() });
+      return Response.json(
+        {
+          success: true,
+          errors: [],
+          result: {
+            id: 'repo',
+            name: body.name,
+            remote: 'x',
+            token: 'art_v2_x_create-token-never-kept',
+          },
+        },
+        { status: 201 }
+      );
+    }
     if (parts[0] !== 'repos' || !parts[1]) return error(404, 7003);
     const name = parts[1];
     const repo = state.repos.get(name);
-    if (parts[2] === 'import' && method === 'POST') {
-      if (repo) return error(409, 10409);
-      state.imports.push({ name, body: JSON.parse(String(init.body)) });
-      state.repos.set(name, { importing: true, commits: new Set(), files: new Map() });
-      return ok({ id: 'repo', name, remote: 'ignored', token: 'art_v2_x_import-token-never-kept' });
-    }
     if (!repo) return error(404, 10200);
     if (parts.length === 2 && method === 'DELETE') {
       state.repos.delete(name);
@@ -78,8 +97,26 @@ export function fakeArtifacts(account: string) {
       return ok({ id: 'repo' });
     }
     if (parts.length === 2) return ok({ id: 'repo', name, default_branch: 'main' });
-    if (repo.importing) return error(409, 10409);
-    if (parts[2] === 'log') return ok([{ hash: [...repo.commits].at(-1) }]);
+    if (parts[2] === 'log') {
+      state.logReads.push(parsed.search);
+      // A branch name lists from the newest commit; a commit hash lists from that commit, and
+      // an unknown hash lists nothing (as Cloudflare answers, observed 2026-12-13). The history
+      // is linear: Cloudflare's log is first-parent, so this is the shape it returns.
+      const list = [...repo.commits];
+      const ref = parsed.searchParams.get('ref') ?? 'main';
+      const end = /^[a-f0-9]{40}$/.test(ref) ? list.indexOf(ref) : list.length - 1;
+      const offset = Number(parsed.searchParams.get('offset') ?? 0);
+      const limit = Number(parsed.searchParams.get('limit') ?? 50);
+      return ok(
+        (end < 0 ? [] : list.slice(0, end + 1).reverse())
+          .slice(offset, offset + limit)
+          .map((hash) => {
+            const index = list.indexOf(hash);
+            const parent = list[index - 1];
+            return { hash, message: 'commit ' + index, parents: parent ? [parent] : [] };
+          })
+      );
+    }
     if (parts[2] === 'commit')
       // Cloudflare answers a missing commit with its generic not-found code, as for a repo.
       return repo.commits.has(parts[3] ?? '') ? ok({ hash: parts[3] }) : error(404, 10200);
@@ -97,14 +134,14 @@ export function fakeArtifacts(account: string) {
     handles: (url: string) =>
       url.startsWith('https://api.cloudflare.com/') && url.includes('/artifacts/'),
     handle,
-    /** A repo whose import finished, holding these commits with the installer protocol files. */
+    /** A filled repo, holding these commits with the installer protocol files. */
     ready(name: string, commits: string[], protocol: string) {
       const files = new Map([
         ['scripts/deploy/installer-protocol.json', protocol],
         ['scripts/deploy/installer-builder-bootstrap.sh', '#!/bin/sh'],
         ['scripts/deploy/installer-engine-cli.ts', '// engine'],
       ]);
-      state.repos.set(name, { importing: false, commits: new Set(commits), files });
+      state.repos.set(name, { commits: new Set(commits), files });
     },
   };
 }

@@ -75,6 +75,12 @@ pnpm-debug.log*
 # Throwaway Playwright specs, e.g. blog UI captures (apps/www/src/content/CLAUDE.md)
 apps/web/tests/playwright/*.local.spec.ts
 
+# Installer review captures (apps/installer/scripts/review-images.mjs). Screenshots and
+# diffs are review evidence: upload them to the SAM project Library, never commit them.
+apps/installer/review/*
+!apps/installer/review/README.md
+!apps/installer/review/homepage-diffs.json
+
 # Ephemeral agent scratch space — screenshots, debug dumps, downloads, notes.
 # Anything that should NOT be committed goes in .tmp/ (see .tmp/README.md).
 .tmp/

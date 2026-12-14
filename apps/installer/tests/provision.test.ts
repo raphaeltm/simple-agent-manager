@@ -88,6 +88,7 @@ describe('bootstrap upload under bootstrap consent scopes', () => {
     )?.[1]?.body as FormData;
     const metadata = JSON.parse(await (upload.get('metadata') as Blob).text());
     expect(metadata.containers).toBeUndefined();
+    expect(metadata.observability).toEqual({ enabled: true, head_sampling_rate: 1 });
     expect(fetch.mock.calls.some(([url]) => url.includes('/containers/'))).toBe(false);
   });
   it('control: the former Workers Editor consent cannot create the service', async () => {
@@ -120,6 +121,8 @@ describe('owner-account service provisioning', () => {
     )?.[1]?.body as FormData;
     const metadata = JSON.parse(await (upload.get('metadata') as Blob).text());
     expect(metadata.containers).toEqual([{ class_name: 'InstallationBuilder' }]);
+    // Workers Logs from the first upload: failed source reads are visible from day one.
+    expect(metadata.observability).toEqual({ enabled: true, head_sampling_rate: 1 });
     expect(metadata.migrations.new_sqlite_classes).toEqual([
       'MaintenanceCoordinator',
       'InstallationBuilder',
