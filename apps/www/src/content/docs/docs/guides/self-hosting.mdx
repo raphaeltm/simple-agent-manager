@@ -609,10 +609,12 @@ Some checks call your API from a machine outside Cloudflare: the signed GitHub-t
 smoke tests (`tests/smoke`, run by `scripts/deploy/staging-service.mjs smoke`) when
 `DEPLOY_CHECK_HEADER_VALUE` is set in their environment. If your zone has stricter bot protection
 on (Super Bot Fight Mode, a high Security Level, Browser Integrity Check or User Agent Blocking),
-Cloudflare challenges those requests. Deploys do not need the header: they end with **Verify
-deployed commit** (see [Final check](#final-check)), which confirms the deployed commit through
-Cloudflare's account API and treats a blocked `/health` request as a notice. That step does not
-send the header.
+Cloudflare challenges those requests. Deploys on the default workflow path do not need the
+header: they end with **Verify deployed commit** (see [Final check](#final-check)), which confirms
+the deployed commit through Cloudflare's account API and treats a blocked `/health` request as a
+notice. That step does not send the header. The opt-in shared deployment engine
+(`use_shared_engine`) is the exception: it skips that step and its own readiness check fails on a
+challenged `/health` response.
 
 To let only these checks through:
 
@@ -644,9 +646,7 @@ replace it in both the GitHub Environment secret and the matching Cloudflare rul
 With the secret set, the smoke tests block service workers and stand in for the app's WebSockets
 (a browser cannot add a header to a WebSocket handshake), so those runs do not cover live socket
 delivery. They also record no Playwright trace on retry: a trace stores request headers, so it
-would hold the secret. The opt-in shared deployment engine (`use_shared_engine`) runs its own
-readiness check, and that check does not send the header yet, so zones with strict bot protection
-can still block it.
+would hold the secret.
 
 ### Deploys wait for container rollout
 

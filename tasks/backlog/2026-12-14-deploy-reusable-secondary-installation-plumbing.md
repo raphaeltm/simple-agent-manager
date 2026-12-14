@@ -27,5 +27,7 @@ wiring, which that PR was required to leave untouched. They are inert in product
 - [ ] Remove the secondary-installation plumbing from `deploy-reusable.yml` and
       `configure-secrets.sh`, keeping `workflow-resource-names.mjs` / `resolve-installation-zone.mjs`
       where `teardown.yml` and the installer still use them.
-- [ ] A production dry run (`deploy.yml` with `dry_run`) shows the same secret names written
-      before and after.
+- [ ] A names-only comparison of the Worker secret mappings the "Configure Worker Secrets" step
+      and `configure-secrets.sh` would write for production (a test over the parsed workflow and
+      script, or a planning mode that prints names only, never values) is identical before and
+      after. A `dry_run` deploy does not prove this: it skips that step.

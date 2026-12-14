@@ -217,6 +217,34 @@ describe('bounded GitHub audit signer', () => {
 });
 
 describe('audit workflow isolation', () => {
+  it('staging-github-trigger-audit.yml sends only, with key exposure step-local', () => {
+    const workflow = parse(
+      readFileSync(resolve(root, '.github/workflows/staging-github-trigger-audit.yml'), 'utf8')
+    );
+    expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
+    expect(workflow.permissions).toEqual({ contents: 'read' });
+    const job = workflow.jobs.send;
+    expect(Object.keys(workflow.jobs)).toEqual(['send']);
+    expect(job.environment).toBe('staging');
+    expect(job.permissions).toEqual({ contents: 'read' });
+    expect(job.env).toBeUndefined();
+    const secretSteps = job.steps.filter(
+      (step: { env?: Record<string, unknown> }) => step.env?.GH_WEBHOOK_SECRET
+    );
+    expect(secretSteps).toHaveLength(1);
+    expect(secretSteps[0].run).toBe('node scripts/e2e/github-trigger-staging.mjs --phase=send');
+    expect(secretSteps[0].env.GITHUB_TRIGGER_AUDIT_ENVIRONMENT).toBeUndefined();
+    expect(secretSteps[0].env.DEPLOY_CHECK_HEADER_VALUE).toBe(
+      '${{ secrets.DEPLOY_CHECK_HEADER_VALUE }}'
+    );
+    // It deploys nothing: no deploy workflow call, no Wrangler, no Pulumi.
+    const text = readFileSync(
+      resolve(root, '.github/workflows/staging-github-trigger-audit.yml'),
+      'utf8'
+    );
+    expect(text).not.toMatch(/deploy-reusable|wrangler|pulumi/);
+  });
+
   it('github-trigger-production-audit.yml keeps key exposure step-local and audit opt-in', () => {
     const workflow = parse(
       readFileSync(resolve(root, '.github/workflows/github-trigger-production-audit.yml'), 'utf8')

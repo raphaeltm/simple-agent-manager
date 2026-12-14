@@ -251,8 +251,9 @@ one across calls.
    end the turn or do independent work. Do not poll. Reserving again renews your place. When the
    slot frees, only the head of the queue may take it, for a 10-minute grace period.
 
-3. **On your turn, deploy:** `deploy <installation> --wait` (`--hold N` for N minutes of live
-   checks after the build, default 30). It pushes `HEAD` to `agent/<branch>` in the
+3. **On your turn, deploy:** `deploy <installation> --wait` (`--hold N`, default 30, capped by the service:
+   the hold ends a 30-minute build allowance plus N minutes after the service accepts the deploy,
+   printed as `slot held until`; a longer build eats into it, so size N for all your checks). It pushes `HEAD` to `agent/<branch>` in the
    installation's internal repository and follows the build. Exit 4: not your turn or a job is
    running, back to step 2. Exit 75: the build is still running and the token is expiring; run
    the printed `job <installation> <jobId> --wait` again with a fresh token until it exits 0

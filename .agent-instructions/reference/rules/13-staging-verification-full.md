@@ -142,8 +142,11 @@ about 5 minutes: never reuse one across calls. Example:
    place without losing it. When the slot frees, the head of the queue has a turn of 10 minutes
    (the service's grace setting) to deploy; after an early release the head's turn lasts until
    the holder's announced expiry plus grace. A reservation expires after 8 hours unless renewed.
-3. **On your turn, deploy:** `deploy <installation> --wait` (add `--hold N` for N minutes of live
-   checks after the build, default 30, capped by the service). It pushes `HEAD` to
+3. **On your turn, deploy:** `deploy <installation> --wait` (`--hold N`, default 30, capped by
+   the service, 120 by default). The hold is counted from when the service **accepts** the deploy: it
+   ends after a 30-minute build allowance plus N minutes, and the tool prints `slot held until`.
+   A build that runs longer than the allowance eats into your live-check time, so pick N for the
+   whole verification and check the printed expiry before you start. It pushes `HEAD` to
    `agent/<branch>` in the installation's internal repository, deploys it, and follows the build.
    - Exit 4: not your turn yet, another job is running, or rate limited. Go back to step 2.
    - Exit 75: the build is still running and the token is about to expire. Run the printed
@@ -152,7 +155,7 @@ about 5 minutes: never reuse one across calls. Example:
    - Exit 6: the service refused the commit. Read the message (for example,
      `SOURCE_UNSUPPORTED` means rebase onto `origin/main`).
    - Exit 3: the Durable Object migration check refused a deploy to `staging`; use `staging2`.
-     Redeploying your branch while you hold the slot renews the hold.
+     Redeploying your branch while you hold the slot renews the hold from that moment.
 4. **Smoke tests:** through `exec_with_secrets` with `secretNames: ["SAM_PLAYWRIGHT_PRIMARY_USER"]`
    (no `oidc` needed): `node scripts/deploy/staging-service.mjs smoke <installation>`, optionally
    followed by `-- <spec file>`. It prepares Playwright and Chromium itself; the first run in a
@@ -161,16 +164,25 @@ about 5 minutes: never reuse one across calls. Example:
    performance audit is the same command with `env: { "SAM_PERFORMANCE_AUDIT": "true" }` and
    `-- admin-runtime-performance.spec.ts`.
 5. **Live checks:** verify the feature end to end (section 2, and the infrastructure checks where
-   they apply). Keep the hold for all of them.
+   they apply) **on the installation you deployed**: `app.`/`api.sammy.party` for `staging`,
+   `app.`/`api.sammy2.party` with workload-identity sign-in for `staging2`. Keep the hold for all
+   of them.
 6. **Release:** `release <installation>`, only after every live check and after cleaning up test
    resources. Release also removes you from the queue if you were waiting. **If you release
    early, message the next task in the queue** (`send_durable_message` to its SAM task ID from
    `status`) so it can take its turn before its scheduled wake. A finished deploy is not a release.
 
 The service runs no checks of its own: the Durable Object migration check and the smoke tests are
-yours to run. Staging webhook delivery is verified with a real GitHub-originated event
-(`scripts/e2e/github-originated-audit.mjs`); storage activation runs through the
-`Reliability Storage Activation` workflow.
+yours to run. Two audits need secrets that exist only in the `staging` GitHub Environment, so they
+stay in Actions, deploy nothing, and target primary `staging` only. Run them while you hold the
+`staging` slot:
+
+- **GitHub-trigger audit:** prepare and verify locally (`node scripts/e2e/github-trigger-staging.mjs
+--phase=prepare|verify`); send the prepared fixture (signed webhook, or a real GitHub-originated
+  issue event, `scripts/e2e/github-originated-audit.mjs`) with
+  `gh workflow run staging-github-trigger-audit.yml --ref <branch> -f github_trigger_audit_fixture='<json>'`.
+- **Storage activation:** the `Reliability Storage Activation` workflow with `environment: staging`.
+  It cannot target `staging2`.
 
 For container-backed Instant verification, a completed service deploy means the container
 rollout **started**, not that it finished: the installer engine has no equivalent of the
@@ -197,7 +209,10 @@ If the deployment fails:
 
 ### 2. Log In and Verify Using Playwright
 
-After staging deployment succeeds, use Playwright to test the live app:
+After staging deployment succeeds, use Playwright to test the live app **of the installation you
+deployed**. The examples below use primary `staging` (`sammy.party`); for `staging2` use
+`app.sammy2.party` / `api.sammy2.party` and sign in with your workload identity ("Signing in to
+staging2" above). Checks against the other installation do not test your branch.
 
 1. Authenticate using the smoke test token via the token-login API:
 
