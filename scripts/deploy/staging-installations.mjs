@@ -116,48 +116,13 @@ export function credentialEnvironmentFor(installation) {
     : requested;
 }
 
-/**
- * Everything a staging workflow needs to target an installation: the environment whose
- * credentials it uses, the `installation` input for deploy-reusable.yml (empty for a primary)
- * and the installation's domain (the primary's own BASE_DOMAIN variable for a primary).
- */
-export function workflowTargetFor(installation, primaryBaseDomain) {
-  // An allowlist, not a deny-list: a staging credential environment's own installation, or a
-  // registered secondary one. Anything else (production under any name included) is refused.
-  const name = (installation ?? '').trim();
-  const known =
-    SECONDARY_CREDENTIAL_ENVIRONMENTS.includes(name) ||
-    Object.hasOwn(SECONDARY_INSTALLATIONS, name);
-  if (!known || looksLikeProduction(name)) {
-    const allowed = [...SECONDARY_CREDENTIAL_ENVIRONMENTS, ...Object.keys(SECONDARY_INSTALLATIONS)];
-    throw new Error(
-      `Refusing installation '${name}': staging workflows target only ${allowed.join(', ')}.`
-    );
-  }
-  const credentialEnvironment = credentialEnvironmentFor(name);
-  const secondary = Object.hasOwn(SECONDARY_INSTALLATIONS, name);
-  const baseDomain = secondary ? SECONDARY_INSTALLATIONS[name].baseDomain : primaryBaseDomain;
-  // Written to GITHUB_OUTPUT: a DNS name only, never anything that could add an output line.
-  if (!baseDomain || !/^[a-z0-9.-]{3,253}$/iu.test(baseDomain)) {
-    throw new Error(`No valid domain is known for installation '${name}'.`);
-  }
-  return {
-    credential_environment: credentialEnvironment,
-    installation: secondary ? name : '',
-    base_domain: baseDomain,
-  };
-}
-
 async function main() {
   const mode = process.argv[2];
-  if (mode !== 'credential-environment' && mode !== 'workflow-target') {
-    throw new Error('Usage: staging-installations.mjs <credential-environment|workflow-target>');
+  if (mode !== 'credential-environment') {
+    throw new Error('Usage: staging-installations.mjs credential-environment');
   }
   const { appendFileSync } = await import('node:fs');
-  const outputs =
-    mode === 'workflow-target'
-      ? workflowTargetFor(process.env.INSTALLATION?.trim() ?? '', process.env.PRIMARY_BASE_DOMAIN)
-      : { credential_environment: credentialEnvironmentFor(process.env.INSTALLATION) };
+  const outputs = { credential_environment: credentialEnvironmentFor(process.env.INSTALLATION) };
   const lines = Object.entries(outputs).map(([key, value]) => `${key}=${value}`);
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join('\n')}\n`);

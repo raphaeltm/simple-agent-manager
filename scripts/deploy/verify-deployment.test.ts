@@ -402,9 +402,7 @@ describe('deploy check configuration', () => {
     );
   });
 
-  it('accepts the request deadline range the staging Health Check step accepts, and no wider', () => {
-    // deploy-reusable.yml's Health Check reads the same variable and rejects values below 1000;
-    // a value one step accepts and the other rejects would fail only staging deploys.
+  it('accepts request deadlines from 1000 to 100000 ms as plain decimal digits only', () => {
     for (const value of ['1000', '100000'])
       expect(
         readDeployCheckSettings({ DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: value }).requestTimeoutMs

@@ -1,5 +1,5 @@
-// `staging-service.mjs smoke <installation>`: the staging smoke suite (what the `smoke-tests` job
-// of .github/workflows/deploy-staging.yml runs) against one installation, with the agent's staging
+// `staging-service.mjs smoke <installation>`: the staging smoke suite (tests/smoke) against one
+// installation, with the agent's staging
 // smoke token. Side effects are injected (fetch, run, preparePlaywright) for
 // staging-service.test.mjs; staging-service.mjs wires the real ones.
 import { EXIT, timing } from './staging-service-lib.mjs';

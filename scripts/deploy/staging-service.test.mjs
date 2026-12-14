@@ -171,6 +171,11 @@ test('installation config: checked-in map, staging2 matches the deploy allowlist
   assert.deepEqual(Object.keys(checkedIn).sort(), ['staging', 'staging2']);
   assert.equal(checkedIn.staging2.baseDomain, SECONDARY_INSTALLATIONS.staging2.baseDomain);
   assert.throws(() => resolveInstallation(checkedIn, 'production'), /Unknown installation/);
+  // Both installations have a service: the checked-in origins resolve with no override, each to
+  // its own https origin (staging services were cut over on 2026-12-14).
+  const resolved = ['staging', 'staging2'].map((name) => resolveInstallation(checkedIn, name, {}));
+  for (const target of resolved) assert.match(target.origin, /^https:\/\/[a-z0-9.-]+$/);
+  assert.notEqual(resolved[0].origin, resolved[1].origin);
   assert.equal(resolveInstallation(installations, 'staging').origin, ORIGIN);
   assert.equal(
     resolveInstallation(installations, 'staging', {

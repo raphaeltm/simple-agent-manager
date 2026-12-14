@@ -1,11 +1,9 @@
 // Agent-side Durable Object migration check for staging deploys through an installation service.
 //
-// The same rule as the "Keep new Durable Object migrations off primary staging" step of
-// .github/workflows/deploy-staging.yml, with the same logic (staging-migration-guard.mjs,
-// checkInstallation): a commit whose apps/api/wrangler.toml has [[migrations]] tags that
+// The rule (staging-migration-guard.mjs, checkInstallation): a commit whose apps/api/wrangler.toml has [[migrations]] tags that
 // origin/main lacks must not deploy to primary staging. Migrations only move forward, so once it
 // is there every main-based deploy fails the migration preflight until that commit merges. Use
-// staging2 instead. origin/main stands for what primary staging runs, as in the workflow.
+// staging2 instead. origin/main stands for what primary staging runs.
 //
 // The installation service does not run this check (knowledge DeploymentArchitecture): agents do.
 // staging-service.mjs `deploy` runs it before deploying to `staging`; `--allow-do-migration`
@@ -55,19 +53,15 @@ export function gitAt(cwd) {
  * wrangler.toml whose tags cannot be read.
  */
 export function checkCommit({ installation, commit, git }) {
-  // Same short-circuit as the workflow: only deploys to primary staging are checked.
+  // Only deploys to primary staging are checked.
   if (installation !== PRIMARY_INSTALLATION) return null;
   git.fetchMain();
-  const refusal = checkInstallation({
+  return checkInstallation({
     installation,
     action: 'deploy',
     branchToml: git.show(commit, WRANGLER_TOML),
     mainToml: git.show(BASE_REF, WRANGLER_TOML),
   });
-  // The guard's advice names the workflow input; through a service the advice is staging2 itself.
-  return refusal
-    ? refusal.replace('Use -f environment=staging2', 'Deploy it to staging2 instead')
-    : null;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

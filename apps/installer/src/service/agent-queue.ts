@@ -1,6 +1,6 @@
 // The deploy queue for SAM agents: who may deploy to this installation now.
 //
-// It replaces scripts/deploy/staging-lease.mjs (GitHub Deployments records) with the same rules:
+// It replaced the retired GitHub Actions staging lease (GitHub Deployments records), with the same rules:
 //   - one holder, who may deploy (again) until the hold expires;
 //   - an ordered queue; when the slot is free its head has a turn of `grace` minutes to deploy,
 //     then the next entry gets its own turn and the missed one is dropped;
