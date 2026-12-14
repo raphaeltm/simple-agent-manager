@@ -12,6 +12,36 @@ const log = createModuleLogger('auth');
 
 const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token';
 
+/** A rejected refresh, with only validated scheduling metadata (never a provider body). */
+export class GitHubOAuthRateLimitError extends AppError {
+  constructor(public readonly retryAt?: number) {
+    super(
+      503,
+      'GITHUB_RATE_LIMITED',
+      'GitHub authorization is rate limited. Please try again later.',
+      retryAt === undefined
+        ? undefined
+        : { retryAfterSeconds: Math.max(1, Math.ceil((retryAt - Date.now()) / 1000)) }
+    );
+  }
+}
+
+function refreshRetryAt(headers: Headers): number | undefined {
+  const now = Date.now();
+  const hint = headers.get('retry-after');
+  if (hint !== null) {
+    const seconds = /^\d+$/.test(hint.trim()) ? Number(hint) : Number.NaN;
+    const at = Number.isFinite(seconds) ? now + seconds * 1000 : Date.parse(hint);
+    if (Number.isSafeInteger(at) && at > now) return at;
+  }
+  const reset = headers.get('x-ratelimit-reset');
+  if (headers.get('x-ratelimit-remaining') === '0' && reset && /^\d+$/.test(reset)) {
+    const at = Number(reset) * 1000;
+    if (Number.isSafeInteger(at) && at > now) return at;
+  }
+  return undefined;
+}
+
 const githubRefreshTokenSuccessSchema = v.object({
   access_token: v.string(),
   refresh_token: v.optional(v.string()),
@@ -70,6 +100,8 @@ export async function refreshGitHubAccessToken(env: Env, refreshToken: string) {
   const body = await response.json().catch(() => null);
   if (!response.ok) {
     log.warn('github_oauth_refresh_failed', { status: response.status });
+    if (response.status === 429)
+      throw new GitHubOAuthRateLimitError(refreshRetryAt(response.headers));
     throw githubRefreshHttpError(response.status);
   }
 

@@ -9,7 +9,11 @@ import { getBetterAuthSecret } from '../../src/lib/secrets';
 import { getBetterAuthAccessTokenForProvider } from '../../src/services/better-auth-access-token';
 import { getGitHubUserAccessTokenForOwner } from '../../src/services/github-user-access-token';
 import { __resetPlatformConfigCacheForTest } from '../../src/services/platform-config';
-import { createAllSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
+import {
+  createAllSchemaTables,
+  createSqliteD1,
+  withNumberedD1Bindings,
+} from '../helpers/sqlite-d1';
 
 describe('GitHub refresh recovery category through BetterAuth', () => {
   let sqlite: Database.Database;
@@ -20,20 +24,7 @@ describe('GitHub refresh recovery category through BetterAuth', () => {
     const database = createSqliteD1(sqlite);
     // Production D1 permits numbered binds used by the canonical account-owner resolver.
     env = {
-      DATABASE: new Proxy(database, {
-        get(target, key) {
-          if (key !== 'prepare') return Reflect.get(target, key);
-          return (sql: string) => {
-            const order = [...sql.matchAll(/\?(\d+)/g)].map((match) => Number(match[1]));
-            if (!order.length) return database.prepare(sql);
-            const statement = database.prepare(sql.replace(/\?\d+/g, '?'));
-            return {
-              ...statement,
-              bind: (...params: unknown[]) => statement.bind(...order.map((n) => params[n - 1])),
-            };
-          };
-        },
-      }),
+      DATABASE: withNumberedD1Bindings(database),
       BASE_DOMAIN: 'example.com',
       ENCRYPTION_KEY: 'test-encryption-key',
       GITHUB_CLIENT_ID: 'Iv1.refresh-test',

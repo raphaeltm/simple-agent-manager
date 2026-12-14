@@ -1,3 +1,4 @@
+import { GitHubOAuthRateLimitError } from '@simple-agent-manager/repo-hosting';
 import { DurableObject } from 'cloudflare:workers';
 import * as v from 'valibot';
 
@@ -15,7 +16,7 @@ const requestSchema = v.object({
   headers: v.optional(v.array(v.tuple([v.string(), v.string()]))),
 });
 
-type TokenLockPayload = v.InferOutput<typeof requestSchema>;
+export type TokenLockPayload = v.InferOutput<typeof requestSchema>;
 
 /**
  * Shared per-user mutex around BetterAuth OAuth access-token lookup/refresh.
@@ -160,12 +161,7 @@ export abstract class UserAccessTokenLock extends DurableObject<Env> {
 
   private async getAccessToken(payload: TokenLockPayload): Promise<Response> {
     try {
-      const token = await getBetterAuthAccessTokenForProvider(
-        this.env,
-        payload.headers ? new Headers(payload.headers) : undefined,
-        payload.userId,
-        this.providerId
-      );
+      const token = await this.lookupAccessToken(payload);
       if (!token) {
         log.warn(`${this.providerId}.user_access_token_lock.account_missing`, {
           flow: payload.flow,
@@ -187,9 +183,32 @@ export abstract class UserAccessTokenLock extends DurableObject<Env> {
         error: err instanceof Error ? err.message : String(err),
       });
       const authError = err instanceof Error && 'statusCode' in err ? err.statusCode : undefined;
+      if (err instanceof GitHubOAuthRateLimitError && err.retryAt !== undefined) {
+        return Response.json(
+          { error: 'token_rate_limited' },
+          {
+            status: 503,
+            headers: {
+              'Retry-After': String(Math.max(1, Math.ceil((err.retryAt - Date.now()) / 1000))),
+            },
+          }
+        );
+      }
       // Unknown failures and upstream outages cannot prove authorization expired.
-      return Response.json({ error: 'token_unavailable' }, { status: authError === 401 ? 401 : 503 });
+      return Response.json(
+        { error: 'token_unavailable' },
+        { status: authError === 401 ? 401 : 503 }
+      );
     }
+  }
+
+  protected lookupAccessToken(payload: TokenLockPayload) {
+    return getBetterAuthAccessTokenForProvider(
+      this.env,
+      payload.headers ? new Headers(payload.headers) : undefined,
+      payload.userId,
+      this.providerId
+    );
   }
 }
 

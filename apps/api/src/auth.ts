@@ -5,6 +5,7 @@ import type { GithubProfile, SocialProviders } from 'better-auth/social-provider
 import { drizzle } from 'drizzle-orm/d1';
 import * as v from 'valibot';
 
+import type { CreateAuthOptions } from './auth-options';
 import * as schema from './db/schema';
 import type { Env } from './env';
 import { betterAuthSecretOptions } from './lib/better-auth-secrets';
@@ -30,13 +31,11 @@ import {
   selectGoogleLoginOAuthConfig,
 } from './services/platform-config';
 import { scheduleAccountLinkedAlert } from './services/security-alerts';
-import {
-  type SessionReadRecovery,
-  withSessionLookupRecovery,
-} from './services/session-lookup-recovery';
+import { withSessionLookupRecovery } from './services/session-lookup-recovery';
 import { isSignupApprovalRequired } from './services/signup-approval';
 
 export { refreshGitHubAccessToken };
+export type { CreateAuthOptions } from './auth-options';
 
 const log = createModuleLogger('auth');
 
@@ -152,21 +151,6 @@ export function selectPrimaryGitHubEmail(
   return normalizedUserEmail;
 }
 
-/**
- * Create BetterAuth instance with Cloudflare D1 + KV configuration.
- */
-export interface CreateAuthOptions {
-  /** Preserve refresh failure category across BetterAuth's generic token-error wrapper. */
-  onGitHubRefreshError?: (error: unknown) => void;
-  /**
-   * Keeps work BetterAuth runs in the background alive after the response (the request's
-   * `executionCtx.waitUntil`). Email sign-in codes are sent this way, so the response time does
-   * not reveal whether an address gets a code. Without it, BetterAuth awaits that work inline.
-   */
-  waitUntil?: (promise: Promise<unknown>) => void;
-  sessionReadRecovery?: SessionReadRecovery;
-}
-
 export async function createAuth(env: Env, options: CreateAuthOptions = {}) {
   const db = drizzle(env.DATABASE, { schema });
   // The migration-seeded system user is never a "first real human".
@@ -190,6 +174,7 @@ export async function createAuth(env: Env, options: CreateAuthOptions = {}) {
       scope: ['read:user', 'user:email', 'read:org'],
       refreshAccessToken: async (refreshToken: string) => {
         try {
+          await options.beforeGitHubRefresh?.();
           return await refreshGitHubAccessToken(env, refreshToken);
         } catch (error) {
           options.onGitHubRefreshError?.(error);

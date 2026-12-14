@@ -1,6 +1,10 @@
 // The owner coordinator: one Durable Object that persists ownership independently
 // of the hosted bootstrap grant and claim lifetime. Every owner action passes its
 // origin, size, form and session checks before reaching the job module.
+import { AGENT_API_PREFIX, agentApi } from './agent-api';
+import { agentAccessSection } from './agent-page';
+import { clearQueue } from './agent-queue';
+import { saveAgentTrust, TRUST_MAX_LENGTH } from './agent-trust';
 import {
   accessRecovery,
   bootstrapNext,
@@ -21,6 +25,7 @@ import {
 import { maintenanceJobAction } from './jobs';
 import { maintenanceDeploymentPanel } from './panel';
 import { ensureInternalRepoAlarm, internalRepoAlarm, ownerSync } from './repo-sync';
+import { saveStagingMode, stagingModeBanner, stagingModeSection } from './staging-mode';
 import type { OwnerRecord, ServiceEnv, ServiceState } from './types';
 import { SERVICE_BUNDLE_VERSION } from './version';
 
@@ -38,9 +43,14 @@ const ROUTES = [
   '/update-preview',
   '/update',
   '/sync',
+  '/agent-trust',
+  '/staging-mode',
+  '/agent-queue-clear',
 ];
 const JOB_ROUTES = ['/deploy', '/resume', '/cancel', '/setup', '/update-preview', '/update'];
 const FORM_LIMIT = 4096;
+// The trust setting is up to 8192 characters of JSON, which URL encoding can triple.
+const TRUST_FORM_LIMIT = TRUST_MAX_LENGTH * 4;
 
 export class MaintenanceCoordinator {
   state: ServiceState;
@@ -79,10 +89,16 @@ export class MaintenanceCoordinator {
       path = url.pathname,
       now = Date.now();
     if (path === '/health' && request.method === 'GET') return this.health();
+    // Bearer-token API for SAM agents (agent-api.ts). It never reads the owner cookie, and the
+    // owner routes below never accept a bearer token.
+    if (path.startsWith(AGENT_API_PREFIX)) return agentApi(this, request, url);
     const refused = refuseRequest(request, url, this.env.INSTALLER_ORIGIN);
     if (refused) return refused;
     // Only POST routes read the form; GET / never does.
-    const body = request.method === 'POST' ? await readForm(request) : new URLSearchParams();
+    const body =
+      request.method === 'POST'
+        ? await readForm(request, path === '/agent-trust' ? TRUST_FORM_LIMIT : FORM_LIMIT)
+        : new URLSearchParams();
     if (body instanceof Response) return body;
     const owner = await this.state.storage.get<OwnerRecord>('owner');
     if (path === '/claim') return this.claim(body, owner, now);
@@ -95,7 +111,7 @@ export class MaintenanceCoordinator {
     if (!(await hasOwnerSession(request, owner, now))) return page(recoveryForm(), 401);
     // Only an owner's visit arms the daily sync; later alarms re-arm themselves.
     await ensureInternalRepoAlarm(this).catch(() => undefined);
-    return this.ownerAction(path, body, owner, now);
+    return this.ownerAction(path, body, owner, now, url.origin);
   }
   health(): Response {
     return Response.json(
@@ -114,7 +130,8 @@ export class MaintenanceCoordinator {
     path: string,
     body: URLSearchParams,
     owner: OwnerRecord,
-    now: number
+    now: number,
+    origin: string
   ): Promise<Response> {
     if (JOB_ROUTES.includes(path)) return maintenanceJobAction(this, path, body);
     if (path === '/logout') {
@@ -130,9 +147,45 @@ export class MaintenanceCoordinator {
       await ownerSync(this);
       return seeHome();
     }
+    if (path === '/agent-trust') return this.saveTrust(body, origin);
+    if (path === '/staging-mode') {
+      // The only writer of staging mode (staging-mode.ts); agent routes never reach here.
+      const mode = body.get('mode');
+      if (mode !== 'on' && mode !== 'off') return page('<h1>Unknown staging mode</h1>', 400);
+      if (mode === 'on' && body.get('understood') !== 'yes')
+        return page(
+          '<h1>Staging mode not turned on</h1><p>Confirm that trusted agents may deploy their own code with this installation&#39;s Cloudflare credentials.</p><p><a href="/">Back to your installation service</a></p>',
+          400
+        );
+      await saveStagingMode(this, mode === 'on');
+      return seeHome();
+    }
+    if (path === '/agent-queue-clear') {
+      // The owner's reset of the deploy queue (agent-queue.ts): no holder, nobody waiting.
+      await clearQueue(this);
+      return seeHome();
+    }
     if (this.env.INSTALLATION_CONFIG)
-      return page((await maintenanceDeploymentPanel(this)) + accessRecovery());
+      return page(
+        (await stagingModeBanner(this)) +
+          (await maintenanceDeploymentPanel(this)) +
+          (await agentAccessSection(this, origin)) +
+          (await stagingModeSection(this)) +
+          accessRecovery()
+      );
     return page(ownerPage('', bootstrapNext(this.env.INSTALLER_ORIGIN)));
+  }
+  /** The owner's trust setting for SAM agents; the only writer of it (agent-trust.ts). */
+  async saveTrust(body: URLSearchParams, origin: string): Promise<Response> {
+    // Allowed before an installation is configured: agent calls then answer NOT_CONFIGURED.
+    const problems = await saveAgentTrust(this, body.get('trust') ?? '', origin);
+    if (!problems.length) return seeHome();
+    return page(
+      '<h1>Trust setting not saved</h1><p>The previous setting is unchanged. Fix these problems and save again:</p><ul>' +
+        problems.map((problem) => '<li>' + escape(problem) + '</li>').join('') +
+        '</ul><p><a href="/">Back to your installation service</a></p>',
+      400
+    );
   }
   async claim(
     body: URLSearchParams,
@@ -324,8 +377,8 @@ async function hasOwnerSession(
 }
 
 /** Reads a bounded urlencoded form, or returns the rejection page. */
-async function readForm(request: Request): Promise<URLSearchParams | Response> {
-  if (Number(request.headers.get('Content-Length') || 0) > FORM_LIMIT)
+async function readForm(request: Request, limit: number): Promise<URLSearchParams | Response> {
+  if (Number(request.headers.get('Content-Length') || 0) > limit)
     return page('<h1>Request too large</h1>', 413);
   const reader = request.body?.getReader();
   let length = 0;
@@ -335,7 +388,7 @@ async function readForm(request: Request): Promise<URLSearchParams | Response> {
       const part = await reader.read();
       if (part.done) break;
       length += part.value.byteLength;
-      if (length > FORM_LIMIT) {
+      if (length > limit) {
         await reader.cancel();
         return page('<h1>Request too large</h1>', 413);
       }

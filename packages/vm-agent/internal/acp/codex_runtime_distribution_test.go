@@ -266,3 +266,44 @@ exit 1
 		t.Fatalf("queue did not consume budget: %v", seconds)
 	}
 }
+
+func TestCodexRuntimeInstallerRequiresZstdCapableNode(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required for the runtime installer feature probe")
+	}
+	for _, supported := range []bool{false, true} {
+		t.Run(strconv.FormatBool(supported), func(t *testing.T) {
+			dir := t.TempDir()
+			archive := filepath.Join(dir, "runtime.tar.gz")
+			if err := os.WriteFile(archive, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			shim := filepath.Join(dir, "node-feature.cjs")
+			body := ""
+			if !supported {
+				body = "delete require('node:zlib').createZstdDecompress;"
+			}
+			if err := os.WriteFile(shim, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			wrapper := "#!/bin/sh\nexec " + strconv.Quote(node) + " --require " + strconv.Quote(shim) + " \"$@\"\n"
+			if err := os.WriteFile(filepath.Join(dir, "node"), []byte(wrapper), 0700); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("bash", "-c", codexRuntimeInstaller, "installer", archive, filepath.Join(dir, "install"))
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+			output, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatal("empty archive unexpectedly installed")
+			}
+			refusedNode := strings.Contains(string(output), "Node 22.15+")
+			if refusedNode == supported {
+				t.Fatalf("Node capability refusal=%v supported=%v: %s", refusedNode, supported, output)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "install")); !os.IsNotExist(err) {
+				t.Fatal("preflight created an install destination")
+			}
+		})
+	}
+}

@@ -5,6 +5,7 @@ import {
   resolveD1BindingIdentity,
   resolveD1SessionMode,
 } from '../lib/d1-session';
+import { log } from '../lib/logger';
 import { AppError } from '../middleware/error';
 import { resolveAdminSettingDetailsMany } from './admin-settings';
 import { AdminSettingsUnavailableError } from './admin-settings-cache';
@@ -100,7 +101,22 @@ export async function withAuthReadDeadline<T>(
       const retryable =
         error instanceof IoTimeoutError || error instanceof AdminSettingsUnavailableError;
       if (!retryable) throw error;
-      if (attempt + 1 === attempts) break;
+      if (attempt + 1 === attempts) {
+        // The public error deliberately hides causes. Keep only fixed diagnostic
+        // vocabulary so configuration failures cannot be mistaken for deadline exhaustion.
+        log.warn('auth_read.unavailable', {
+          failureKind:
+            error instanceof AdminSettingsUnavailableError
+              ? 'admin_settings_unavailable'
+              : 'deadline',
+          ...(error instanceof AdminSettingsUnavailableError && error.d1Category
+            ? { d1Category: error.d1Category }
+            : {}),
+          attemptsUsed: attempt + 1,
+          sessionLookups: lookupBudget.used,
+        });
+        break;
+      }
     }
   }
   throw new AppError(

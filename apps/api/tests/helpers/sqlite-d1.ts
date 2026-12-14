@@ -227,3 +227,21 @@ export function createMemoryKv(): KVNamespace {
     },
   } as unknown as KVNamespace;
 }
+
+/** Adapt D1 numbered/repeated bindings for BetterAuth integration tests on better-sqlite3. */
+export function withNumberedD1Bindings(database: ReturnType<typeof createSqliteD1>) {
+  return new Proxy(database, {
+    get(target, key) {
+      if (key !== 'prepare') return Reflect.get(target, key);
+      return (sql: string) => {
+        const order = [...sql.matchAll(/\?(\d+)/g)].map((match) => Number(match[1]));
+        if (!order.length) return database.prepare(sql);
+        const statement = database.prepare(sql.replace(/\?\d+/g, '?'));
+        return {
+          ...statement,
+          bind: (...params: unknown[]) => statement.bind(...order.map((n) => params[n - 1])),
+        };
+      };
+    },
+  });
+}

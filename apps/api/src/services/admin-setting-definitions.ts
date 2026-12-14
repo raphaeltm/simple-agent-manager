@@ -183,6 +183,7 @@ export type AdminSettingName =
   | 'performance.githubRequestTimeoutMs'
   | 'performance.githubInstallationsDeadlineMs'
   | 'performance.userAccessTokenLockTimeoutMs'
+  | 'performance.githubRefreshRateLimitCooldownMs'
   | 'performance.projectRecentTimeoutMs'
   | 'performance.externalReadTimeoutMs'
   | 'performance.configReadTimeoutMs'

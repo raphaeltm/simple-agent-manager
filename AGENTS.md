@@ -96,6 +96,7 @@ These are Codex-facing reminders for recurring SAM workflow failures. The durabl
 | Deployment setup/config changes                                                                            | Installation keys are created once into the API Worker (`scripts/deploy/installation-keys.ts`), never in Pulumi or CI. Do not add manual GitHub Environment prerequisites for keys or values SAM can create itself.                                                                                                                                                                                                                                                                             |
 | Profile/default-profile work                                                                               | Fresh installs should not seed multiple provider-specific built-in agent profiles. Prefer a setup wizard, templates, or at most one conversational default so users learn profiles intentionally instead of inheriting clutter.                                                                                                                                                                                                                                                            |
 | Security review or scanner finding about workspace containers                                              | The node VM, not the devcontainer, is the security boundary, and each node belongs to one user. Nested containers (privileged Docker-in-Docker) are a product requirement, so never "fix" a finding by stripping repository devcontainer settings. See `packages/vm-agent/AGENTS.md`.                                                                                                                                                                                                      |
+| Verification screenshots, recordings or other evidence files | Never commit them. Upload to the SAM project Library (`upload_to_library`, `/pr-evidence/<pr-number>/`) and link the Library preview from the PR; keep scratch copies in `.tmp/`. `pnpm quality:large-binaries` blocks large binaries outside its allowlist. See `.claude/rules/17-ui-visual-testing.md`. |
 | Incidental bug found                                                                                       | If it is not blocking and not a small adjacent fix, file a backlog task with reproduction/evidence and continue the assigned work.                                                                                                                                                                                                                                                                                                                                                         |
 
 ## Prompts
@@ -132,7 +133,7 @@ Per-project data (chat sessions, messages, activity events, and canonical `proje
 
 ## Active Technologies
 
-- TypeScript 5.x (Worker/Web), Go 1.26.11+ (VM Agent + CLI toolchain)
+- TypeScript 5.x (Worker/Web), Go 1.26.12+ (VM Agent + CLI toolchain)
 - Hono (API framework), Drizzle ORM (D1), React 19 + Vite (Web)
 - Cloudflare Workers SDK (Durable Objects, D1, KV, R2)
 - Tailwind CSS v4 (Web), Astro + Starlight (Marketing site)

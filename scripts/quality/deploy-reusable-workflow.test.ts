@@ -551,6 +551,29 @@ describe('deploy reusable workflow', () => {
       });
     });
 
+    it('rotates immutable artifact identity when only the module compiler floor changes', () => {
+      withAgentReleaseRepo((repo) => {
+        const git = (...args: string[]) =>
+          execFileSync('git', args, { cwd: repo.directory, encoding: 'utf8' }).trim();
+        const module = join(repo.directory, 'packages/vm-agent/go.mod');
+        writeFileSync(module, 'module example.test/agent\n\ngo 1.26.11\n');
+        git('add', '.');
+        git('commit', '-m', 'record previous compiler floor');
+        const previous = git('rev-parse', 'HEAD');
+        writeFileSync(module, 'module example.test/agent\n\ngo 1.26.12\n');
+        git('add', '.');
+        git('commit', '-m', 'security compiler patch');
+        const patched = git('rev-parse', 'HEAD');
+        expect(releaseFieldsFrom(runReleaseResolver(repo.directory, previous).stdout).release).toBe(
+          previous
+        );
+        expect(releaseFieldsFrom(runReleaseResolver(repo.directory, patched).stdout).release).toBe(
+          patched
+        );
+        expect(patched).not.toBe(previous);
+      });
+    });
+
     it('emits a build date from the release commit so identical agents rebuild identically', () => {
       withAgentReleaseRepo((repo) => {
         // publish-vm-agent-artifacts.sh refuses to overwrite an immutable release

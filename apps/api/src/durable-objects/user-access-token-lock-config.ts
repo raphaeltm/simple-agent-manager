@@ -12,3 +12,6 @@
  * which is what an unbounded lock turns one hung lookup into for every later lookup.
  */
 export const DEFAULT_USER_ACCESS_TOKEN_LOCK_TIMEOUT_MS = 60_000;
+
+/** GitHub's documented minimum wait when a rate-limit response supplies no usable hint. */
+export const DEFAULT_GITHUB_REFRESH_RATE_LIMIT_COOLDOWN_MS = 60_000;

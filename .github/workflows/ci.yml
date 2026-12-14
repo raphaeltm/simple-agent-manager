@@ -15,7 +15,7 @@ on:
 env:
   DEVCONTAINERS_CLI_VERSION: 0.80.2
   GITLEAKS_VERSION: 8.30.1
-  GO_VERSION: '1.26.11'
+  GO_VERSION: '1.26.12'
 
 permissions:
   contents: read
@@ -208,6 +208,8 @@ jobs:
               - 'packages/worker-core/**'
               # apps/installer reads the installer protocol and source cache.
               - 'scripts/deploy/installer-*'
+              # Its Artifacts fill smoke runs the VM agent release resolver on the clone.
+              - 'scripts/deploy/resolve-vm-agent-release.sh'
               # The www integrations catalog test checks the app's agent sign-in matrix.
               - 'apps/web/src/components/AgentSettingsCard.tsx'
             vm-agent:
@@ -506,6 +508,14 @@ jobs:
       # (scripts/quality/README.md).
       - name: No secret readback in CI code (policy 795e72a6)
         run: pnpm quality:no-secret-readback
+
+      # Rejects binaries a PR adds or grows above the threshold, and any binary under an
+      # evidence path (screenshots belong in the SAM project Library). Here, not in a
+      # path-filtered job, so every PR runs it. Blocking from the start: across 400 main
+      # commits every finding was evidence or an oversized website PNG (scripts/quality/README.md).
+      - name: No large or evidence binaries
+        if: github.event_name == 'pull_request'
+        run: pnpm quality:large-binaries
 
       - name: Install verified Gitleaks release
         env:
@@ -1062,7 +1072,7 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
 
       - name: Assert Go version
-        run: go version | grep -E '^go version go1\.26\.11 '
+        run: go version | grep -E '^go version go1\.26\.12 '
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -1253,7 +1263,7 @@ jobs:
           cache-dependency-path: packages/vm-agent/go.sum
 
       - name: Assert Go version
-        run: go version | grep -E '^go version go1\.26\.11 '
+        run: go version | grep -E '^go version go1\.26\.12 '
 
       # The real Instant collect route resolves its canonical /workspaces mount.
       - name: Prepare Instant workspace mountpoint
@@ -1403,7 +1413,7 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
 
       - name: Assert Go version
-        run: go version | grep -E '^go version go1\.26\.11 '
+        run: go version | grep -E '^go version go1\.26\.12 '
 
       - name: Run CLI tests
         working-directory: packages/cli
@@ -1470,7 +1480,7 @@ jobs:
           cache-dependency-path: packages/vm-agent/go.sum
 
       - name: Assert Go version
-        run: go version | grep -E '^go version go1\.26\.11 '
+        run: go version | grep -E '^go version go1\.26\.12 '
 
       - name: Install devcontainers CLI
         run: npm install -g --ignore-scripts "@devcontainers/cli@${DEVCONTAINERS_CLI_VERSION}"

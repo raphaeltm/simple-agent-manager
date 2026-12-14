@@ -8,8 +8,8 @@ set -euo pipefail
 : "${AWS_SECRET_ACCESS_KEY:?AWS_SECRET_ACCESS_KEY is required}"
 [[ "$R2_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]] || exit 1
 [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ ]] || exit 1
-release='384d0071527848b68df318c04f2e6e040f2eea67131bbd5b6f66cc58f5bd65bd'
-size=136243963
+release='be83db2b631211f5838d2cee1a855dca1272d2126a2e5cb7352b5f097a5a852c'
+size=153529257
 # R2's S3 API moves this archive in seconds; Wrangler's REST object transport
 # took over 180 s to read it back on an installer builder (2026-11-07).
 # 136 MB within 300 s needs only ~0.45 MB/s per transfer.

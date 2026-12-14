@@ -1,6 +1,6 @@
 module github.com/raphaeltm/simple-agent-manager/deploy/selfhost/sam-mx
 
-go 1.26.11
+go 1.26.12
 
 require (
 	blitiri.com.ar/go/spf v1.6.0

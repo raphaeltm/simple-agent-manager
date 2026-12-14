@@ -3,7 +3,7 @@
  * constructs Better Auth; `@simple-agent-manager/repo-hosting` reaches it through its auth port
  * (`repo-hosting-wiring.ts`).
  */
-import { createAuth } from '../auth';
+import { createAuth, type CreateAuthOptions } from '../auth';
 import type { Env } from '../env';
 import { getBetterAuthAccountIdForProvider, type GitLabAccountScope } from './better-auth-account';
 import { gitlabAccountScope } from './gitlab-sign-in-identity';
@@ -14,7 +14,8 @@ export async function getBetterAuthAccessTokenForProvider(
   env: Env,
   headers: Headers | undefined,
   userId: string,
-  providerId: OAuthProviderId
+  providerId: OAuthProviderId,
+  options: Pick<CreateAuthOptions, 'beforeGitHubRefresh'> = {}
 ) {
   let gitlabScope: GitLabAccountScope | undefined;
   if (providerId === 'gitlab') {
@@ -32,6 +33,7 @@ export async function getBetterAuthAccessTokenForProvider(
 
   let refreshFailure: unknown;
   const auth = await createAuth(env, {
+    beforeGitHubRefresh: options.beforeGitHubRefresh,
     onGitHubRefreshError: (error) => {
       refreshFailure = error;
     },

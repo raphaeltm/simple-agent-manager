@@ -236,14 +236,14 @@ describe('release.yml release commit', () => {
     const { a, c, d, side } = f.commits;
     f.git(['tag', '-a', 'v2026.11.24', a, '-m', 'release']);
     // Tags of things that are not SAM releases, at commits that would block or mislead.
-    f.git(['tag', '-a', 'installer-toolchain-go1.26.11', side, '-m', 'toolchain']);
+    f.git(['tag', '-a', 'installer-toolchain-go1.26.12', side, '-m', 'toolchain']);
     f.git(['tag', '-a', 'v2026.12.09', d, '-m', 'draft']);
     f.git(['tag', '-a', 'v2026.12.08-rc1', d, '-m', 'not calver']);
     const run = f.run({
       green: [c],
       releases: [
-        { tagName: 'installer-toolchain-go1.26.11', isPrerelease: true },
-        { tagName: 'installer-toolchain-go1.26.11' },
+        { tagName: 'installer-toolchain-go1.26.12', isPrerelease: true },
+        { tagName: 'installer-toolchain-go1.26.12' },
         { tagName: 'v2026.12.09', isDraft: true },
         { tagName: 'v2026.12.08-rc1' },
         { tagName: 'v2026.11.24' },

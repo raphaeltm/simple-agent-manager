@@ -224,7 +224,7 @@ Environment-specific `[env.*]` sections are NOT checked into the repository. The
 - **Diagrams in markdown** — use Mermaid (`\`\`\`mermaid`) for all diagrams in `.md` files. The markdown renderer supports Mermaid natively.
 - **Subagents** live in `.claude/agents/`; Codex skills in `.agents/skills/`
 - **Playwright screenshots** go in `.codex/tmp/playwright-screenshots/` (gitignored)
-- **Ephemeral scratch files go in `.tmp/`** — debug dumps, downloaded logs, scratch notes, generated fixtures, anything that must NOT be committed. The directory is gitignored (see `.tmp/README.md`). Never drop temporary artifacts in the repo root or package directories.
+- **Scratch files go in `.tmp/`** (gitignored, see `.tmp/README.md`): dumps, logs, notes, fixtures; never the repo root or package directories. Screenshots and recordings never go in git: upload them to the SAM Library and link them (rule 17; `pnpm quality:large-binaries` enforces it).
 - **No strategy docs in this repo** — this is a public repository; business/marketing/competitive strategy documents are intentionally kept out of it. Do not create a `strategy/` directory.
 - **Playwright visual audit required for UI changes** — any PR touching `apps/web/`, `packages/ui/`, or `packages/terminal/` must run Playwright visual tests with diverse mock data on mobile (375px) and desktop (1280px) viewports. See `.claude/rules/17-ui-visual-testing.md`.
 - **No duplicate UI controls** — before adding any new settings control or form field, search for existing controls managing the same API field. Consolidate into one canonical location. See `.claude/rules/24-no-duplicate-ui-controls.md`.
@@ -281,7 +281,7 @@ Tasks tracked as markdown in `tasks/` (backlog -> active -> archive). See `tasks
 
 ## Active Technologies
 
-- TypeScript 5.x (Worker/Web), Go 1.26.11+ (VM Agent + CLI toolchain)
+- TypeScript 5.x (Worker/Web), Go 1.26.12+ (VM Agent + CLI toolchain)
 - Hono (API framework), Drizzle ORM (D1), React 19 + Vite (Web)
 - Cloudflare Workers SDK (Durable Objects, D1, KV, R2, Workers AI)
 - Tailwind CSS v4 (Web), Astro + Starlight (Marketing site)

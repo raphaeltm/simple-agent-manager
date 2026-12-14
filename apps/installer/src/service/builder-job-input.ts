@@ -15,6 +15,7 @@ export interface JobInput {
   ownerEmail: string;
   workersDev?: { action: string; subdomain: string };
   adoption?: { stateBucket: string; takeover: boolean } | null;
+  stagingMode?: unknown;
 }
 const domain = (x: unknown): x is string =>
   typeof x === 'string' &&
@@ -51,6 +52,7 @@ export function validJob(
         /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(input.prefix)) ||
     (input.previousSourceCommit !== undefined &&
       !/^[a-f0-9]{40}$/.test(input.previousSourceCommit)) ||
+    (input.stagingMode !== undefined && input.stagingMode !== true) ||
     typeof input.ownerEmail !== 'string' ||
     input.ownerEmail.length > 254 ||
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.ownerEmail)
@@ -93,5 +95,6 @@ export function validJob(
     ...(adoption
       ? { adoption: { stateBucket: adoption.stateBucket, takeover: adoption.takeover } }
       : {}),
+    ...(input.stagingMode === true ? { stagingMode: true as const } : {}),
   };
 }

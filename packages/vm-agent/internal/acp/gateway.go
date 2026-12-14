@@ -31,8 +31,8 @@ const claudeCodeInstallCommand = "npm install -g " + claudeACPInstallPackage + "
 // Bumping either Codex pin: rerun TestCodexRunsRepositoryHooksWithSAMConfig with the new
 // packages. Repository hooks rely on the adapter trusting the session roots as projects and
 // on Codex honouring the bypass_hook_trust thread override (session_host_agent_config.go).
-const codexACPInstallPackage = "@agentclientprotocol/codex-acp@2.1.1"
-const codexCLIInstallPackage = "@openai/codex@0.160.0"
+const codexACPInstallPackage = "@agentclientprotocol/codex-acp@2.14.0"
+const codexCLIInstallPackage = "@openai/codex@0.177.3"
 const codexACPInstallCommand = "npm install -g " + codexACPInstallPackage + " " + codexCLIInstallPackage
 
 // BootLogReporter sends structured log entries to the control plane.

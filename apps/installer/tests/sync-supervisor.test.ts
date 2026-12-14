@@ -2,7 +2,16 @@
 // node and git against local repositories standing in for GitHub and the internal repo.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,7 +35,7 @@ function git(...args: string[]): string {
 }
 
 /** GitHub (`upstream`, a working repo) and the internal repo (a bare copy at `base`). */
-function repos(options: { commits: number; fileBytes?: number }) {
+function repos(options: { commits: number; fileBytes?: number; empty?: boolean }) {
   const root = mkdtempSync(join(tmpdir(), 'sam-sync-'));
   roots.push(root);
   const upstream = join(root, 'upstream');
@@ -44,8 +53,12 @@ function repos(options: { commits: number; fileBytes?: number }) {
   commit(0, 16);
   for (let index = 1; index <= options.commits; index++) commit(index);
   const internal = join(root, 'internal.git');
-  git('clone', '--quiet', '--bare', upstream, internal);
-  git('-C', internal, 'update-ref', 'refs/heads/main', commits[0]!);
+  // `empty`: a repo just created through the Artifacts REST API, with no branch at all.
+  if (options.empty) git('init', '--quiet', '--bare', '--initial-branch=main', internal);
+  else {
+    git('clone', '--quiet', '--bare', upstream, internal);
+    git('-C', internal, 'update-ref', 'refs/heads/main', commits[0]!);
+  }
   // Records every git command line and the auth header configuration it received.
   const bin = join(root, 'bin');
   mkdirSync(bin);
@@ -63,9 +76,33 @@ function repos(options: { commits: number; fileBytes?: number }) {
     commits,
     bin,
     internalHead: () => git('-C', internal, 'rev-parse', 'refs/heads/main'),
+    /** Keeps every received push as its own pack; returns a reader of the packs added since. */
+    recordPushes: () => {
+      git('-C', internal, 'config', 'receive.unpackLimit', '1');
+      git('-C', internal, 'config', 'receive.autogc', 'false');
+      const dir = join(internal, 'objects', 'pack');
+      const packs = () => readdirSync(dir).filter((name) => name.endsWith('.pack'));
+      const existing = new Set(packs());
+      return () =>
+        packs()
+          .filter((name) => !existing.has(name))
+          .map((name) => statSync(join(dir, name)).size);
+    },
     argv: () => readFileSync(argv, 'utf8'),
     auth: () => readFileSync(auth, 'utf8'),
     addCommit: (bytes: number) => commit(commits.length, bytes),
+    /** Merges a side branch of `count` commits into main, as a pull request merge would. */
+    addMerge: (count: number, bytes = options.fileBytes ?? 16) => {
+      git('-C', upstream, 'checkout', '--quiet', '-b', `side-${commits.length}`, commits.at(-1)!);
+      for (let index = 0; index < count; index++) {
+        writeFileSync(join(upstream, `side-${commits.length}-${index}.bin`), randomBytes(bytes));
+        git('-C', upstream, 'add', '.');
+        git('-C', upstream, 'commit', '--quiet', '-m', `side ${index}`);
+      }
+      git('-C', upstream, 'checkout', '--quiet', 'main');
+      git('-C', upstream, 'merge', '--quiet', '--no-ff', '-m', 'merge', `side-${commits.length}`);
+      commits.push(git('-C', upstream, 'rev-parse', 'HEAD'));
+    },
   };
 }
 
@@ -88,6 +125,11 @@ interface Report {
     after?: string;
     pushes?: number;
     upToDate?: boolean;
+    repaired?: boolean;
+    done?: number;
+    total?: number;
+    refilled?: boolean;
+    carried?: number;
   };
 }
 async function runSync(
@@ -140,7 +182,14 @@ describe('the sync job', () => {
     const report = await runSync(r);
     expect(report).toEqual({
       state: 'completed',
-      result: { before: r.commits[0], upstream: r.commits[3], after: r.commits[3], pushes: 1 },
+      result: {
+        before: r.commits[0],
+        upstream: r.commits[3],
+        after: r.commits[3],
+        pushes: 1,
+        done: 4,
+        total: 4,
+      },
     });
     expect(r.internalHead()).toBe(r.commits[3]);
     // No git command line carries the token; every git process got it as a header scoped
@@ -171,23 +220,115 @@ describe('the sync job', () => {
     expect(r.argv()).not.toMatch(/^-C .* fetch /m);
   });
 
-  it('refuses to move an internal main that is not an ancestor of GitHub main', async () => {
-    const r = repos({ commits: 2 });
-    // The internal repo gained a commit GitHub does not have.
-    const work = join(r.root, 'diverged');
+  /** Rewrites the internal main the way an agent's push token could: `extra` commits on `from`. */
+  function rewriteInternal(r: ReturnType<typeof repos>, from: string, orphan = false): string {
+    const work = join(r.root, 'rewrite');
     git('clone', '--quiet', r.internal, work);
     git('-C', work, 'config', 'user.email', 'test@example.com');
     git('-C', work, 'config', 'user.name', 'Test');
+    if (orphan) git('-C', work, 'checkout', '--quiet', '--orphan', 'unrelated');
+    else git('-C', work, 'checkout', '--quiet', from);
     writeFileSync(join(work, 'local-only'), 'x');
     git('-C', work, 'add', '.');
     git('-C', work, 'commit', '--quiet', '-m', 'internal only');
-    git('-C', work, 'push', '--quiet', 'origin', 'HEAD:main');
-    const diverged = git('-C', work, 'rev-parse', 'HEAD');
+    git('-C', work, 'push', '--quiet', '--force', 'origin', 'HEAD:main');
+    return git('-C', work, 'rev-parse', 'HEAD');
+  }
+
+  it('repairs an internal main rewritten off GitHub main, moving it back onto GitHub main', async () => {
+    const r = repos({ commits: 2 });
+    // The internal main gained a commit GitHub does not have, on top of an older GitHub commit.
+    const rewritten = rewriteInternal(r, r.commits[0]!);
     const report = await runSync(r);
-    expect(report.state).toBe('failed');
-    expect(report.failure).toEqual({ reason: 'not-fast-forward' });
-    expect(r.internalHead()).toBe(diverged);
-    expect(r.argv()).not.toMatch(/^-C .* push /m);
+    expect(report.state).toBe('completed');
+    expect(report.result).toMatchObject({ before: rewritten, after: r.commits[2], repaired: true });
+    expect(r.internalHead()).toBe(r.commits[2]);
+    // The repair overwrites the branch with a forced push of a GitHub commit, nothing else.
+    expect(r.argv()).toMatch(
+      new RegExp(` push --quiet \\S+ \\+${r.commits[2]}:refs/heads/main$`, 'm')
+    );
+  });
+
+  it('repairs an internal main that runs ahead of GitHub main', async () => {
+    const r = repos({ commits: 2 });
+    git('-C', r.internal, 'update-ref', 'refs/heads/main', r.commits[2]!);
+    rewriteInternal(r, r.commits[2]!);
+    const report = await runSync(r);
+    expect(report.state).toBe('completed');
+    expect(report.result).toMatchObject({ after: r.commits[2], repaired: true, pushes: 1 });
+    expect(r.internalHead()).toBe(r.commits[2]);
+  });
+
+  it('does not repair an ordinary fast-forward (control)', async () => {
+    const r = repos({ commits: 2 });
+    const report = await runSync(r);
+    expect(report.state).toBe('completed');
+    expect(report.result?.repaired).toBeUndefined();
+    expect(r.argv()).not.toMatch(/ push --quiet \S+ \+/);
+  });
+
+  it("refills, in pushes from GitHub main's root, an internal main with no history in common", async () => {
+    // GitHub's history was rewritten: nothing the internal main holds is an ancestor of it.
+    const r = repos({ commits: 5, fileBytes: 100 * 1024 });
+    const unrelated = rewriteInternal(r, '', true);
+    const report = await runSync(r, { bytes: 250 * 1024 });
+    expect(report.state).toBe('completed');
+    expect(report.result).toMatchObject({
+      before: unrelated,
+      after: r.commits[5],
+      refilled: true,
+      done: 6,
+      total: 6,
+    });
+    expect(report.result?.repaired).toBeUndefined();
+    // Never one oversized push: several, only the first of them forced.
+    expect(report.result!.pushes).toBeGreaterThanOrEqual(3);
+    const pushes = r
+      .argv()
+      .split('\n')
+      .filter((line) => / push /.test(line));
+    expect(pushes.filter((line) => / push --quiet \S+ \+/.test(line))).toHaveLength(1);
+    expect(cloneInternal(r)).toEqual({ shallow: 'false', commits: '6', head: r.commits[5] });
+  });
+
+  it('starts a refill from another internal branch still on GitHub main’s line', async () => {
+    // An agent replaced main with unrelated history, but its own branch still points at a
+    // GitHub commit: git push leaves out what that branch holds, so only the rest is sent.
+    const r = repos({ commits: 5, fileBytes: 100 * 1024 });
+    git('-C', r.internal, 'update-ref', 'refs/heads/main', r.commits[4]!);
+    git('-C', r.internal, 'update-ref', 'refs/heads/agent/work', r.commits[4]!);
+    rewriteInternal(r, '', true);
+    const pushed = r.recordPushes();
+    const report = await runSync(r, { bytes: 250 * 1024 });
+    expect(report).toMatchObject({
+      state: 'completed',
+      result: { after: r.commits[5], refilled: true, pushes: 1, done: 6, total: 6 },
+    });
+    expect(pushed()).toHaveLength(1);
+    expect(pushed()[0]).toBeLessThan(150 * 1024);
+    expect(r.internalHead()).toBe(r.commits[5]);
+  });
+
+  it('resumes an interrupted refill as an ordinary fast-forward', async () => {
+    const r = repos({ commits: 5, fileBytes: 100 * 1024 });
+    rewriteInternal(r, '', true);
+    const restore = refuseAfter(r, 1);
+    const stopped = await runSync(r, { bytes: 250 * 1024 });
+    expect(stopped).toMatchObject({ state: 'failed', result: { refilled: true, pushes: 1 } });
+    restore();
+    const resumed = await runSync(r, { bytes: 250 * 1024 });
+    expect(resumed).toMatchObject({ state: 'completed', result: { after: r.commits[5], done: 6 } });
+    expect(resumed.result?.refilled).toBeUndefined();
+    expect(cloneInternal(r)).toEqual({ shallow: 'false', commits: '6', head: r.commits[5] });
+  });
+
+  it('leaves agent branches alone when it repairs main', async () => {
+    const r = repos({ commits: 2 });
+    rewriteInternal(r, r.commits[0]!);
+    git('-C', r.internal, 'update-ref', 'refs/heads/agent/work', r.commits[1]!);
+    expect((await runSync(r)).state).toBe('completed');
+    expect(git('-C', r.internal, 'rev-parse', 'refs/heads/agent/work')).toBe(r.commits[1]);
+    expect(r.internalHead()).toBe(r.commits[2]);
   });
 
   it('splits a gap larger than one push into several fast-forward pushes', async () => {
@@ -214,13 +355,150 @@ describe('the sync job', () => {
     expect(r.internalHead()).toBe(r.commits[6]);
   });
 
-  it('fails clearly, leaving the internal repo unchanged, when one commit is larger than a push allows', async () => {
+  it('carries a commit larger than one push in batches, then pushes it with little more than its trees', async () => {
+    const r = repos({ commits: 1, fileBytes: 16 });
+    // One commit of six ~150 KB files against a 400 KB budget, as SAM's 81 MB screenshot
+    // commit is against Artifacts' 64 MiB cap.
+    for (let index = 0; index < 6; index++)
+      writeFileSync(join(r.upstream, `shot-${index}.png`), randomBytes(150 * 1024));
+    git('-C', r.upstream, 'add', '.');
+    git('-C', r.upstream, 'commit', '--quiet', '-m', 'screenshots');
+    const big = git('-C', r.upstream, 'rev-parse', 'HEAD');
+    const pushed = r.recordPushes();
+    const report = await runSync(r, { bytes: 400 * 1024 });
+    expect(report.state).toBe('completed');
+    expect(report.result).toMatchObject({ after: big, done: 3, total: 3 });
+    expect(r.internalHead()).toBe(big);
+    // Every push fitted, and the step's own push sent no file a second time: the packs add
+    // up to the ~900 KB of files once, not twice.
+    const sizes = pushed();
+    expect(report.result!.carried).toBeGreaterThanOrEqual(3);
+    for (const size of sizes) expect(size).toBeLessThanOrEqual(400 * 1024);
+    expect(sizes.reduce((sum, size) => sum + size, 0)).toBeLessThan(1000 * 1024);
+    // The temporary branch is gone.
+    expect(git('-C', r.internal, 'for-each-ref', '--format=%(refname)')).toBe('refs/heads/main');
+    const pushes = r
+      .argv()
+      .split('\n')
+      .filter((line) => / push /.test(line));
+    expect(pushes.some((line) => line.endsWith(':refs/heads/sam-internal-fill'))).toBe(true);
+    expect(pushes.some((line) => / :refs\/heads\/sam-internal-fill$/.test(line))).toBe(true);
+    expect(cloneInternal(r)).toMatchObject({ shallow: 'false', head: big });
+  });
+
+  it('resumes carried batches from the batch the internal repo already holds', async () => {
+    const r = repos({ commits: 1, fileBytes: 16 });
+    for (let index = 0; index < 6; index++)
+      writeFileSync(join(r.upstream, `shot-${index}.png`), randomBytes(150 * 1024));
+    git('-C', r.upstream, 'add', '.');
+    git('-C', r.upstream, 'commit', '--quiet', '-m', 'screenshots');
+    const big = git('-C', r.upstream, 'rev-parse', 'HEAD');
+    // The small commit and one batch go in; the second batch is refused (an interruption).
+    const restore = refuseAfter(r, 2);
+    const stopped = await runSync(r, { bytes: 400 * 1024 });
+    expect(stopped).toMatchObject({ state: 'failed', result: { carried: 1 } });
+    restore();
+    const resumed = await runSync(r, { bytes: 400 * 1024 });
+    expect(resumed).toMatchObject({ state: 'completed', result: { after: big } });
+    // The batch the repo already held (the first one, accepted before the interruption)
+    // was not sent again, and nothing replaced the branch a second time.
+    const lines = r
+      .argv()
+      .split('\n')
+      .filter((line) =>
+        / push --quiet \S+ \+?[a-f0-9]{40}:refs\/heads\/sam-internal-fill$/.test(line)
+      );
+    const held = /\+([a-f0-9]{40}):refs/.exec(lines[0]!)![1]!;
+    expect(lines.filter((line) => line.includes(held))).toHaveLength(1);
+    expect(lines.filter((line) => / \+[a-f0-9]{40}:/.test(line))).toHaveLength(1);
+    expect(resumed.result?.carried).toBeGreaterThanOrEqual(2);
+    expect(r.internalHead()).toBe(big);
+  });
+
+  it('fails clearly, leaving the internal repo unchanged, when one file is larger than a push allows', async () => {
     const r = repos({ commits: 1, fileBytes: 16 });
     r.addCommit(600 * 1024);
     const report = await runSync(r, { bytes: 450 * 1024 });
-    // The small first commit went through; the oversized one cannot be split.
+    // The small first commit went through; the oversized file cannot be split.
     expect(report).toMatchObject({ state: 'failed', failure: { reason: 'commit-too-large' } });
     expect(report.result?.after).toBe(r.commits[1]);
     expect(r.internalHead()).toBe(r.commits[1]);
+  });
+
+  /** Refuses every push after the first `allowed`, as an interrupted job would stop. */
+  function refuseAfter(r: ReturnType<typeof repos>, allowed: number) {
+    const hook = join(r.internal, 'hooks', 'pre-receive');
+    const counter = join(r.root, 'accepted');
+    writeFileSync(counter, '0');
+    writeFileSync(
+      hook,
+      `#!/bin/sh\nn=$(cat '${counter}')\n[ "$n" -ge ${allowed} ] && exit 1\necho $((n + 1)) > '${counter}'\n`
+    );
+    chmodSync(hook, 0o755);
+    return () => rmSync(hook);
+  }
+  /** A full clone of the internal repo: its history, and whether git sees it as shallow. */
+  function cloneInternal(r: ReturnType<typeof repos>) {
+    const work = join(r.root, `clone-${randomBytes(4).toString('hex')}`);
+    git('clone', '--quiet', '--no-local', r.internal, work);
+    return {
+      shallow: git('-C', work, 'rev-parse', '--is-shallow-repository'),
+      commits: git('-C', work, 'rev-list', '--count', 'HEAD'),
+      head: git('-C', work, 'rev-parse', 'HEAD'),
+    };
+  }
+
+  it('fills an empty internal repo with the full history of GitHub main, in pushes within the limits', async () => {
+    const r = repos({ commits: 6, fileBytes: 100 * 1024, empty: true });
+    r.addMerge(2, 100 * 1024);
+    r.addCommit(100 * 1024);
+    // About 900 KB in all against a 250 KB per-push budget; the merge brings two side commits.
+    const pushed = r.recordPushes();
+    const report = await runSync(r, { bytes: 250 * 1024 });
+    expect(pushed()).toHaveLength(report.result!.pushes!);
+    for (const size of pushed()) expect(size).toBeLessThanOrEqual(250 * 1024);
+    expect(report.state).toBe('completed');
+    expect(report.result).toMatchObject({ after: r.commits.at(-1), done: 9, total: 9 });
+    expect(report.result?.before).toBeUndefined();
+    expect(report.result?.pushes).toBeGreaterThanOrEqual(4);
+    // Every push stayed within the budget and moved main forward along GitHub's line.
+    const clone = cloneInternal(r);
+    expect(clone).toEqual({
+      shallow: 'false',
+      commits: git('-C', r.upstream, 'rev-list', '--count', 'main'),
+      head: r.commits.at(-1),
+    });
+    expect(r.argv()).not.toMatch(/ push --quiet \S+ \+/);
+  });
+
+  it('fills an empty repo by object count as well as size', async () => {
+    const r = repos({ commits: 5, empty: true });
+    const report = await runSync(r, { objects: 7 });
+    expect(report).toMatchObject({ state: 'completed', result: { done: 6, total: 6, pushes: 3 } });
+    expect(r.internalHead()).toBe(r.commits[5]);
+  });
+
+  it('resumes an interrupted fill from the internal branch, without downloading it', async () => {
+    const r = repos({ commits: 6, fileBytes: 100 * 1024, empty: true });
+    const restore = refuseAfter(r, 2);
+    const stopped = await runSync(r, { bytes: 250 * 1024 });
+    expect(stopped).toMatchObject({ state: 'failed', failure: { reason: 'push-rejected' } });
+    const reached = stopped.result!.after!;
+    expect(r.internalHead()).toBe(reached);
+    expect(stopped.result).toMatchObject({ pushes: 2, total: 7 });
+    expect(stopped.result!.done).toBeLessThan(7);
+    restore();
+    const resumed = await runSync(r, { bytes: 250 * 1024 });
+    expect(resumed.state).toBe('completed');
+    // The second job starts where the first stopped and only pushes what is left.
+    expect(resumed.result).toMatchObject({
+      before: reached,
+      after: r.commits[6],
+      total: 7,
+      done: 7,
+    });
+    expect(resumed.result!.pushes).toBeLessThan(3 + 1);
+    expect(r.argv()).not.toMatch(new RegExp(`fetch --quiet --no-tags ${r.internal}`));
+    expect(cloneInternal(r)).toMatchObject({ shallow: 'false', commits: '7' });
   });
 });

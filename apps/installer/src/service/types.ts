@@ -52,8 +52,30 @@ export interface ServiceEnv {
   SOURCE_SYNC_MAX_PUSH_BYTES?: string;
   /** Most objects one sync push may send (default 40,000; Artifacts caps a push at 50,000). */
   SOURCE_SYNC_MAX_PUSH_OBJECTS?: string;
-  /** Minutes an import may stay unfinished before the page reports it failed (default 120). */
-  INTERNAL_REPO_IMPORT_TIMEOUT_MINUTES?: string;
+  /** Minutes before a fill that stopped after making progress continues (default 10). */
+  INTERNAL_REPO_FILL_RETRY_MINUTES?: string;
+  /** Lifetime of an agent's internal repo push token, in seconds (default 1800, 60-7200). */
+  AGENT_PUSH_TOKEN_SECONDS?: string;
+  /** Agent calls the audit log keeps (default 200, at most 250). */
+  AGENT_AUDIT_MAX_ENTRIES?: string;
+  /** Days an agent call stays in the audit log (default 30). */
+  AGENT_AUDIT_RETENTION_DAYS?: string;
+  /** Log lines a job status answer carries (default 40, at most 40: the builder keeps 40). */
+  AGENT_JOB_LOG_LINES?: string;
+  /** Minutes the queue's head has to deploy once the slot is free (default 10). */
+  AGENT_QUEUE_GRACE_MINUTES?: string;
+  /** Minutes a queue reservation lives unless renewed by reserving again (default 480). */
+  AGENT_QUEUE_RESERVATION_MINUTES?: string;
+  /** Live-check minutes a deploy holds the slot for after the expected deploy time (default 30). */
+  AGENT_QUEUE_DEFAULT_HOLD_MINUTES?: string;
+  /** Largest `holdMinutes` a deploy may ask for (default 120). */
+  AGENT_QUEUE_MAX_HOLD_MINUTES?: string;
+  /** Minutes a deploy is expected to take, added to every hold (default 30; 0 allowed). */
+  AGENT_QUEUE_EXPECTED_DEPLOY_MINUTES?: string;
+  /** Most entries the queue keeps (default 50, at most 60). */
+  AGENT_QUEUE_MAX_ENTRIES?: string;
+  /** Places one user (project and user) may hold in the queue, the hold included (default 3). */
+  AGENT_QUEUE_MAX_ENTRIES_PER_USER?: string;
 }
 
 /** The subset of Durable Object storage the coordinator uses. */
@@ -93,6 +115,12 @@ export interface BuilderJobConfig extends Omit<InstallationConfig, 'adoption'> {
   jobId?: string;
   previousSourceCommit?: string;
   adoption?: { stateBucket: string; takeover: boolean };
+  /**
+   * Present (always true) on a job requested while staging mode was on (staging-mode.ts): the
+   * builder verifies the source without order, and the engine accepts a database ahead of the
+   * code on a takeover. Absent means production behaviour.
+   */
+  stagingMode?: true;
 }
 
 export interface RequestedJob {
@@ -100,6 +128,12 @@ export interface RequestedJob {
   config: BuilderJobConfig;
   accepted: boolean;
   cancelledBeforeStart?: boolean;
+  /**
+   * An agent deploy under staging mode's source policy (agent-deploy.ts): any commit in the
+   * internal repo, older or agent-written. Its service bundle never replaces this service
+   * (self-update.ts), so the controller cannot be downgraded or swapped by a staging deploy.
+   */
+  stagingSource?: true;
 }
 export interface InstallationManifest {
   config: ServiceInstallationConfig;
@@ -140,6 +174,7 @@ export interface BuilderJobView {
   sourceCommit?: string;
   deadline?: number;
   startedAt?: number;
+  finishedAt?: number;
   checkpoint?: BuildCheckpoint;
   failure?: BuildFailure;
   serviceBundle?: ServiceBundleRecord;

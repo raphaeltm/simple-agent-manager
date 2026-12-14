@@ -64,7 +64,11 @@ export async function requestLockedUserAccessToken(
   });
 
   if (!response.ok) {
-    return { token: null, status: response.status };
+    const hint = response.headers.get('retry-after');
+    const seconds = hint && /^\d+$/.test(hint) ? Number(hint) : undefined;
+    const retryAfterSeconds =
+      seconds !== undefined && Number.isSafeInteger(seconds) && seconds > 0 ? seconds : undefined;
+    return { token: null, status: response.status, retryAfterSeconds };
   }
 
   return {

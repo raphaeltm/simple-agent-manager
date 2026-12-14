@@ -22,5 +22,9 @@ Reproduce with a local www server on 4321 and installer on 8787:
 `node scripts/homepage-comparison.mjs before` before editing, `... after` after,
 `node scripts/compare-images.mjs`, `pnpm test:browser`, then
 `node scripts/review-images.mjs` from `apps/installer`.
-The original full screenshots stay in `.codex/tmp/playwright-screenshots/` locally;
-these compressed comparisons and pixel diffs are retained for PR review.
+The original full screenshots stay in `.codex/tmp/playwright-screenshots/` locally.
+The scripts write the compressed comparisons and pixel diffs into this directory, which is
+gitignored apart from this README and `homepage-diffs.json`: upload them to the SAM project
+Library for review instead of committing them. The captures from the original installer
+review are kept in history at
+https://github.com/raphaeltm/simple-agent-manager/tree/472c847c786a1d11d85ea1be847a86a589e9d48c/apps/installer/review.

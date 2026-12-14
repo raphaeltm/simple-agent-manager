@@ -56,6 +56,8 @@ export interface BuilderJob {
   sourceIdentity?: SourceIdentity;
   status: string;
   startedAt: number;
+  /** When the job reached a terminal status; set by persist(). */
+  finishedAt?: number;
   deadline: number;
   nonce: string;
   pollSeconds: number;
@@ -204,7 +206,8 @@ export class InstallationBuilder {
       config.sourceCommit,
       config.previousSourceCommit,
       config.adoption ? ['adoption'] : [],
-      source.kind === 'internal' ? source.access : undefined
+      source.kind === 'internal' ? source.access : undefined,
+      config.stagingMode === true
     );
     if (!verified.ok)
       return builderJson(
@@ -223,6 +226,7 @@ export class InstallationBuilder {
           sourceCommit: job.config.sourceCommit,
           deadline: job.deadline,
           ...(job.startedAt ? { startedAt: job.startedAt } : {}),
+          ...(job.finishedAt ? { finishedAt: job.finishedAt } : {}),
           checkpoint: job.checkpoint,
           ...(job.failure ? { failure: job.failure } : {}),
           ...(job.serviceBundle ? { serviceBundle: job.serviceBundle } : {}),
@@ -231,6 +235,8 @@ export class InstallationBuilder {
       : { status: 'idle' };
   }
   async persist(job: BuilderJob): Promise<void> {
+    // Every terminal transition is persisted here; a resumed job is a new record (launch).
+    if (!ACTIVE.includes(job.status)) job.finishedAt ??= Date.now();
     await this.ctx.storage.put('job', job);
     if (this.env.BUILDER_ARTIFACTS) {
       try {

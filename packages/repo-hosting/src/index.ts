@@ -34,7 +34,7 @@ export {
 } from './github-installation-accounts';
 export { getExternalInstallationId, getStoredInstallationId } from './github-installation-ids';
 export { bulkSweepMismatchedPersonalInstallations } from './github-installation-leak-sweep';
-export { refreshGitHubAccessToken } from './github-oauth-refresh';
+export { GitHubOAuthRateLimitError, refreshGitHubAccessToken } from './github-oauth-refresh';
 export {
   findProjectsForGitHubRepository,
   type GitHubProjectCandidate,

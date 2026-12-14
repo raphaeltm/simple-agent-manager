@@ -1,6 +1,12 @@
 // The installation service replaces its own Worker script with the service bundle
 // of the commit it has just deployed successfully.
 //
+// Never from a staging-mode agent deploy (RequestedJob.stagingSource): staging mode lets
+// trusted agents build any commit in the internal repo, older or agent-written, and that code
+// must not become this service, which holds the owner's credentials and the agent trust. The
+// service updates itself from production-policy jobs only (owner updates, and agent deploys
+// with staging mode off).
+//
 // Source of the code: only the builder's record of a completed job that matches the
 // owner's approved request (jobs.ts checks maintenanceMatches before calling), and
 // only bytes the builder captured from that job's container (builder-bundle.ts),
@@ -28,9 +34,10 @@ export interface ServiceUpdateRecord {
    * uploading: the upload was sent, its outcome not yet confirmed (the upload restarts this
    * Durable Object, so confirmation can come from the new version itself); updated: the
    * deployed commit's bundle is live; current: it was already running; unavailable: that
-   * source builds no bundle; failed: see reason.
+   * source builds no bundle; skipped: a staging-mode agent deploy, which never updates this
+   * service; failed: see reason.
    */
-  status: 'uploading' | 'updated' | 'current' | 'unavailable' | 'failed';
+  status: 'uploading' | 'updated' | 'current' | 'unavailable' | 'skipped' | 'failed';
   version?: string;
   reason?: string;
   attempts: number;
@@ -57,6 +64,8 @@ export async function maintenanceSelfUpdate(
       await service.env.BUILDER_ARTIFACTS?.delete(serviceBundleKey(jobId)).catch(() => undefined);
   };
   if (previous && previous.status !== 'uploading') return;
+  if (manifest.requestedJob?.id === jobId && manifest.requestedJob.stagingSource)
+    return save({ status: 'skipped', reason: 'A staging-mode agent deploy' }, 0);
   if (previous?.version === SERVICE_BUNDLE_VERSION)
     return save({ status: 'updated', version: previous.version }, previous.attempts);
   const attempts = previous?.attempts ?? 0;

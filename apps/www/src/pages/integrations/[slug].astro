@@ -26,12 +26,12 @@ const steps = integration.howItWorks;
 // One real UI capture per category, from the marketing screenshot pipeline (apps/web marketing-shots specs).
 const screenshotByCategory: Partial<Record<Integration['category'], { src: string; alt: string; caption: string }>> = {
   'ai-agents': {
-    src: '/images/features/sam-chat-tool-stream.png',
+    src: '/images/features/sam-chat-tool-stream.webp',
     alt: 'A project chat in SAM: the user asks for a ledger migration, the agent replies with a plan, and each file read, edit and test command appears as an expandable step.',
     caption: `Every agent, ${displayName} included, streams its work into project chat, where you can follow and steer it.`,
   },
   'cloud-providers': {
-    src: '/images/features/sam-nodes-multi-provider.png',
+    src: '/images/features/sam-nodes-multi-provider.webp',
     alt: 'The SAM Nodes page showing machines on Vultr, Scaleway and Hetzner with their location, hardware, monthly price, resource use and the workspaces running on each.',
     caption: 'Machines from every connected provider appear on one Nodes page, with hardware, price and the workspaces each one runs.',
   },

@@ -30,6 +30,12 @@ test('approved source chooses only fixed runtime commands and owner config', () 
   assert.equal(config.cloudflareApiUrl, undefined);
   assert.equal(config.secrets, undefined);
   assert.throws(() => builderEngineConfig({ sourceCommit: 'main' }, approved), /approval mismatch/);
+  // Staging mode reaches the engine only when the service set it.
+  assert.equal('stagingMode' in config, false);
+  assert.equal(
+    builderEngineConfig({ sourceCommit: approved, stagingMode: true }, approved).stagingMode,
+    true
+  );
 });
 
 // Exercise Wrangler's installed command constructor, not a reimplementation of it.
@@ -150,8 +156,12 @@ test('every checksum-pinned builder download names an immutable version', () => 
     ),
   ];
   assert.equal(calls.length, 3);
+  assert.deepEqual(calls[0][3].match(/https:\/\/\S+/g), [
+    'https://dl.google.com/go/go1.26.12.linux-amd64.tar.gz',
+    'https://go.dev/dl/go1.26.12.linux-amd64.tar.gz',
+  ]);
   const urls = calls.flatMap((call) => call[3].match(/https:\/\/\S+/g));
-  assert.equal(urls.length, 6);
+  assert.equal(urls.length, 5);
   for (const url of urls) assert.match(url, /[/-]v?\d+\.\d+\.\d+[/-]|go\d+\.\d+\.\d+\./, url);
 });
 

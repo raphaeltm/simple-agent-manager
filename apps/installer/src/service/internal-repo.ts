@@ -1,5 +1,6 @@
 // The installation's internal Cloudflare Artifacts repo: `<service-name>-source` in the
-// `default` namespace, imported from GitHub `main` and kept in sync with it (repo-sync.ts).
+// `default` namespace, created empty, filled from GitHub `main` by the sync job in pushes, and
+// kept in sync with it (repo-sync.ts, sync-supervisor.ts).
 // Builds clone from it when it holds the approved commit, else from GitHub (selectBuildSource).
 //
 // Authority: the service's deployment token (CF_API_TOKEN). The installer's token plan asks
@@ -15,11 +16,6 @@ export const ARTIFACTS_NAMESPACE = 'default';
 /** The public upstream every installation mirrors. Fixed in reviewed source. */
 export const UPSTREAM_REMOTE = 'https://github.com/raphaeltm/simple-agent-manager.git';
 export const UPSTREAM_BRANCH = 'main';
-export interface ImportSource {
-  url: string;
-  branch: string;
-}
-const UPSTREAM_SOURCE: ImportSource = { url: UPSTREAM_REMOTE, branch: UPSTREAM_BRANCH };
 const REQUEST_TIMEOUT_MS = 10000;
 const RESPONSE_LIMIT = 65536;
 const NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/;
@@ -54,7 +50,8 @@ export const UNAVAILABLE = {
 
 export type RepoState =
   | { state: 'ready' }
-  | { state: 'importing' }
+  /** The repo exists but its branch has no commit yet: the sync job fills it. */
+  | { state: 'empty' }
   | { state: 'missing' }
   | { state: 'unavailable'; reason: string }
   | { state: 'error'; reason: string };
@@ -134,30 +131,45 @@ const hasCode = (reply: Reply, code: number) =>
 const REPO_NOT_FOUND = 10200;
 
 /** Classifies a refusal that is not about this particular repo or commit. */
-function refusal(reply: Reply): RepoState {
+function refusal(reply: Reply, action = 'answered'): RepoState {
   if (reply.status === 401 || reply.status === 403)
     return { state: 'unavailable', reason: UNAVAILABLE.permission };
   // An unknown route (Cloudflare code 7000/7003) or a bad-request on the namespace means the
   // account has no Artifacts at all.
   if (reply.status === 404 || reply.status === 400)
     return { state: 'unavailable', reason: UNAVAILABLE.product };
-  return { state: 'error', reason: `Cloudflare answered HTTP ${reply.status}` };
+  // Cloudflare's numeric error code says which limit or fault it was; its message is not
+  // shown (it is free text from a remote service).
+  const code = reply.body?.errors
+    ?.map((error) => error.code)
+    .find((value): value is number => typeof value === 'number' && Number.isSafeInteger(value));
+  return {
+    state: 'error',
+    reason: `Cloudflare ${action} HTTP ${reply.status}` + (code ? `, error ${code}` : ''),
+  };
 }
 
-/** Reads whether the repo exists and has finished importing. Never throws. */
+/** Reads whether the repo exists and whether its branch has commits yet. Never throws. */
 export async function probeInternalRepo(
   access: RepoAccess,
-  // The branch whose presence marks a finished import (the smoke's fixture uses another).
+  // The branch whose commits mark a usable repo (the smoke's fixture uses another).
   branch = UPSTREAM_BRANCH
 ): Promise<RepoState> {
   try {
     const repo = await request(access, `/repos/${access.name}`);
     if (repo.status === 404 && hasCode(repo, REPO_NOT_FOUND)) return { state: 'missing' };
     if (repo.status !== 200) return refusal(repo);
-    // The repo record exists as soon as an import starts; its branch answers when it is done.
+    // A new repo answers its log with an empty list (or not found) until a push gives the
+    // branch a commit.
     const log = await request(access, `/repos/${access.name}/log?ref=${branch}&limit=1`);
-    if (log.status === 200) return { state: 'ready' };
-    if (log.status === 409 || log.status === 404) return { state: 'importing' };
+    if (log.status === 200) {
+      const entries = log.body?.result;
+      // An unreadable answer is not evidence of an empty branch.
+      if (!Array.isArray(entries))
+        return { state: 'error', reason: 'Cloudflare answered unexpectedly' };
+      return entries.length > 0 ? { state: 'ready' } : { state: 'empty' };
+    }
+    if (log.status === 409 || log.status === 404) return { state: 'empty' };
     return refusal(log);
   } catch {
     return { state: 'error', reason: 'Cloudflare could not be reached' };
@@ -165,48 +177,59 @@ export async function probeInternalRepo(
 }
 
 /**
- * Starts the one-time import of GitHub `main`, with its full history (no depth).
+ * Creates the repo, empty, with `main` as its default branch. The sync job then fills it from
+ * GitHub main in pushes under Artifacts' per-push caps (sync-supervisor.ts).
  *
- * Why no depth: builds refuse a shallow clone (resolve-vm-agent-release.sh, the engine's
- * preflight and installer-source-cache.mjs all fail closed on one, rule 54), so a
- * depth-limited repo could never be built from. `main` alone packs to about 500 MB
- * (5,530 commits, 116k objects, 2026-12-10); the 1.5 GB figure counts every GitHub branch.
- * That fits the 1 GB cap for repos created after 2026-09-29, and depth would not buy much:
- * the current tree dominates (depth 500 is still about 370 MB).
- *
- * The import is asynchronous: a repo that is still importing answers 409, which callers
- * record as `importing` and check again later. The token in the response is discarded.
+ * Why not Cloudflare's import: it refuses any source over 40 MB (HTTP 413, error 10402,
+ * observed 2026-12-13), and SAM main is about 500 MB at every depth that builds can use; even
+ * `depth: 1` is over the limit. Builds also need the full, non-shallow history
+ * (resolve-vm-agent-release.sh, rule 54), which a fill from the root commit gives.
+ * The token in the response is discarded. An existing repo (409) counts as created.
  */
-export async function importInternalRepo(
-  access: RepoAccess,
-  // The service always imports SAM; the staging smoke imports a tiny public repo instead.
-  source: ImportSource = UPSTREAM_SOURCE
-): Promise<RepoState> {
+export async function createInternalRepo(access: RepoAccess): Promise<RepoState> {
   try {
-    const reply = await request(access, `/repos/${access.name}/import`, {
+    const reply = await request(access, '/repos', {
       method: 'POST',
-      body: JSON.stringify({ url: source.url, branch: source.branch }),
+      body: JSON.stringify({ name: access.name, default_branch: UPSTREAM_BRANCH }),
     });
-    if (
-      reply.status === 200 ||
-      reply.status === 201 ||
-      reply.status === 202 ||
-      reply.status === 409
-    )
-      return { state: 'importing' };
-    return refusal(reply);
+    if (reply.status === 200 || reply.status === 201 || reply.status === 409)
+      return { state: 'empty' };
+    return refusal(reply, 'refused to create it:');
   } catch {
     return { state: 'error', reason: 'Cloudflare could not be reached' };
   }
 }
 
-/** Deletes an import that never finished, so it can be imported again. */
+/** Deletes the repo (the staging smoke's throwaway repos). */
 export async function deleteInternalRepo(access: RepoAccess): Promise<boolean> {
   try {
     const reply = await request(access, `/repos/${access.name}`, { method: 'DELETE' });
     return reply.status === 200 || reply.status === 202 || reply.status === 404;
   } catch {
     return false;
+  }
+}
+
+/**
+ * The commit a branch of the internal repo points at, or null when it cannot be read. Never
+ * throws. Reads the newest entry of the branch's log; Artifacts names a commit `hash`.
+ */
+export async function internalBranchHead(
+  access: RepoAccess,
+  branch = UPSTREAM_BRANCH
+): Promise<string | null> {
+  try {
+    const reply = await request(
+      access,
+      `/repos/${access.name}/log?ref=${encodeURIComponent(branch)}&limit=1`
+    );
+    if (reply.status !== 200 || !Array.isArray(reply.body?.result)) return null;
+    const first = (reply.body.result as unknown[])[0];
+    const hash =
+      first && typeof first === 'object' ? (first as Record<string, unknown>).hash : undefined;
+    return typeof hash === 'string' && /^[a-f0-9]{40}$/.test(hash) ? hash : null;
+  } catch {
+    return null;
   }
 }
 
@@ -223,7 +246,7 @@ export async function commitInInternalRepo(
     if (reply.status === 200) return 'present';
     if (reply.status !== 404 && reply.status !== 422) return 'unusable';
     // Code 10200 is Cloudflare's generic not-found, for a commit as much as a repo: only
-    // the repo probe tells them apart, and only a finished import can lack a commit.
+    // the repo probe tells them apart, and only a repo with commits can lack one.
     const repo = await probeInternalRepo(access, branch);
     if (repo.state === 'missing') return 'no-repo';
     return repo.state === 'ready' ? 'missing' : 'unusable';

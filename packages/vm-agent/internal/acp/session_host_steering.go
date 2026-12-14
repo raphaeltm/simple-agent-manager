@@ -86,7 +86,7 @@ type steeringSupport struct {
 var promptRequiredAdapters = map[string]func(version string) bool{
 	claudeACPAdapterName: func(v string) bool { return v == claudeACPSteerSafeVersion || semverAtLeast(v, 0, 81, 2) },
 	"@agentclientprotocol/codex-acp": func(v string) bool {
-		return v == "2.1.1-sam-c2.3" || semverAtLeast(v, 2, 4, 0)
+		return v == "2.1.1-sam-c2.3" || v == "2.14.0-sam-c3.1" || semverAtLeast(v, 2, 4, 0)
 	},
 }
 

@@ -180,6 +180,9 @@ placeholder in place replaces that placeholder. `GET /health` reports it as
    successful deploy tries again.
 
 No request names the code, commit or storage key a self-update uses.
+A staging-mode agent deploy (`src/service/staging-mode.ts`) never updates the service: it
+may build an older or agent-written commit, and that code must not become the service that
+holds the owner's credentials and agent trust. Its update record says `skipped`.
 
 To roll back a self-update, use the versions Cloudflare keeps for every Worker:
 in the dashboard open Workers & Pages, select the `sam-maintenance-…` service,
@@ -195,13 +198,22 @@ A configured service keeps its own Cloudflare Artifacts repo,
 its deployment token (`CF_API_TOKEN`; the token plan requests Artifacts Read and
 Write only where the account offers them, `src/credentials.ts`).
 
-- **Creation** (`repo-sync.ts`, `refreshInternalRepo`): a page view or the
+- **Creation and fill** (`repo-sync.ts`, `refreshInternalRepo`): a page view or the
   coordinator alarm probes the repo; only a repo Cloudflare reports missing (404,
-  code 10200) is imported from GitHub `main`. The import has **no depth**: builds
-  refuse a shallow clone (rule 54), and `main` alone packs to about 500 MB (5,530
-  commits, 116k objects on 2026-12-10), inside the 1 GB limit of repos created
-  after 2026-09-29. The import is asynchronous: the record stays `importing` and is
-  re-checked; one unfinished after `INTERNAL_REPO_IMPORT_TIMEOUT_MINUTES` (default 120) is reported failed, and **Retry import** deletes and re-imports it.
+  code 10200) is created, empty (`createInternalRepo`, `POST /repos`), and recorded
+  `filling`. Cloudflare's REST import is not used: it answers HTTP 413, error 10402
+  ("exceeded the 40MB import limit") for SAM `main` at any depth, even `depth: 1`
+  (measured 2026-12-13). The fill is an ordinary sync job (below) whose internal
+  branch is empty, so it pushes GitHub `main`'s whole first-parent history from the
+  root commit: complete and non-shallow, as builds require (rule 54). SAM `main`
+  (3,752 first-parent commits, 117k objects, about 497 MiB packed on 2026-12-13)
+  filled locally in 150 s. A fill that stops (deadline, deployment, refused push)
+  resumes from the internal branch after `INTERNAL_REPO_FILL_RETRY_MINUTES`
+  (default 10) when it moved, or an hour when it did not; **Check again** resumes it
+  at once. The page shows "Filling internal repo: N of M commits" (first-parent
+  commits, reported by the job). The repo becomes `ready` when a sync completes.
+  Records from the import era (`importing`, `failed`, or `unavailable` after an
+  HTTP 413) are re-checked on the next alarm or **Check again** and filled.
 - **Fallback:** a missing token, a 401/403 (no permission) or an unknown route (no
   Artifacts) records `unavailable` with the reason. The page shows "Internal repo
   unavailable: <reason>" and builds use GitHub. Nothing fails because Artifacts is
@@ -209,16 +221,30 @@ Write only where the account offers them, `src/credentials.ts`).
 - **Sync** (`builder-sync.ts`, `sync-supervisor.ts`): daily
   (`SOURCE_SYNC_INTERVAL_HOURS`, default 24, from the coordinator's alarm) and on
   **Sync now**, a container job on the builder's separate `source-sync` instance
-  fetches both `main` branches and fast-forwards the internal one; anything else is
-  refused (`not-fast-forward`). Artifacts caps a push at 64 MiB and 50,000 objects,
-  so a larger gap is **split** into first-parent pushes within
-  `SOURCE_SYNC_MAX_PUSH_BYTES` (default 48 MiB) and `SOURCE_SYNC_MAX_PUSH_OBJECTS`
-  (default 40,000); a single commit over that budget fails `commit-too-large`
-  (delete the repo in the dashboard and the service re-imports it). Each push is
-  kept, so a sync stopped by its deadline (`SOURCE_SYNC_MAX_SECONDS`, default 900)
-  resumes next time. Throughput: one push carries up to 48 MiB, far above SAM's
-  daily change; a year-long gap of about 500 MB needs about 11 pushes, a few
-  minutes. A write token (job deadline + 2 min) is minted per job and revoked when
+  fetches GitHub `main` (the internal branch only when GitHub's history lacks its
+  head) and fast-forwards the internal one. An internal `main` rewritten off GitHub's
+  line is moved back from the last shared commit; one that shares no history with
+  GitHub's is **refilled** in pushes: from the furthest other internal branch still on
+  GitHub's line (git push leaves out what it holds), else from the root. The page says
+  "GitHub main's history was rewritten; refilling" when the internal main was still the
+  last synced commit, and otherwise that the internal main was replaced (recorded as a
+  repair). A fill or refill keeps its own retry schedule: build checks, integrity checks
+  and agents do not restart it early; the alarm and **Check again** do. An attempt that
+  pushed nothing waits an hour, so a fill that cannot advance does not loop. Agent-written
+  objects fetched for this comparison are fsck-checked. Artifacts caps
+  a push at 64 MiB and 50,000 objects, so a larger gap is **split** into first-parent
+  pushes within `SOURCE_SYNC_MAX_PUSH_BYTES` (default 48 MiB) and
+  `SOURCE_SYNC_MAX_PUSH_OBJECTS` (default 40,000). One first-parent step can exceed
+  that by itself (SAM's commit 76ebfeb9 adds 81 MB of screenshots): its blobs are
+  pushed first in batches on a temporary `sam-internal-fill` branch, and the step
+  goes in the same push as a closing commit whose parents are the last batch and
+  the step, so git leaves the batched blobs out; the branch is then deleted. Only a
+  single file over the budget fails `commit-too-large`. Each push is kept, so a sync
+  stopped by its deadline (`SOURCE_SYNC_MAX_SECONDS`, default 900) resumes next time.
+  Throughput: one push carries up to 48 MiB, far above SAM's daily change; a full
+  fill of about 500 MB is 11 to 15 pushes (150 s locally; GitHub download and
+  Artifacts upload dominate in a container, and a fill longer than one job's
+  deadline continues ten minutes later). A write token (job deadline + 2 min) is minted per job and revoked when
   it ends. The coordinator never runs a sync during a deployment and cancels one
   before starting a deployment, so at most one container runs.
 - **Builds** (`selectBuildSource`): when the internal repo holds the approved
@@ -234,8 +260,10 @@ Write only where the account offers them, `src/credentials.ts`).
   no usable repo, means GitHub, as before, and the coordinator starts a sync for a
   lagging repo. While the internal repo only mirrors GitHub, a first build from it
   also asks GitHub whether it knows the commit (a HEAD of the protocol file), so an
-  internal-only commit is refused; piece 4 (staging mode) changes this for staging
-  installations. The forward-only and latest-release checks still use GitHub.
+  internal-only commit is refused. In staging mode (`src/service/staging-mode.ts`) an
+  agent deploy skips that question and the forward-only comparison, so any commit in
+  the internal repo builds; the protocol file is still read at the commit. The
+  latest-release update for the owner is unchanged.
 
 ## In-account build policy
 
@@ -246,3 +274,7 @@ in the user's Cloudflare build. Local installer `lint`, `typecheck`, `test` and
 failed in Codex adapter tests before reaching later build stages; a successful
 cold build is still unproven. Another paid cold build requires explicit cost
 approval; a static installer staging deploy does not establish full-install proof.
+
+### Agent API live check
+
+`scripts/agent-api-smoke.ts` checks the installation service's agent API with a real SAM workload identity token against a throwaway bootstrap service on the staging account, and always deletes it. GitHub runners cannot get a SAM token, so an agent runs it from a SAM chat with `exec_with_secrets` (staging `CF_TOKEN` and `CF_ACCOUNT_ID`, `oidc.audience` set to the throwaway service's `workers.dev` URL, and `AGENT_SMOKE_NAME`); the script's header has the exact call. The agent API itself is described in the [installer guide](https://www.simple-agent-manager.org/docs/guides/installer/).
