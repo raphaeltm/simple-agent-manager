@@ -159,8 +159,8 @@ about 5 minutes: never reuse one across calls. Example:
 4. **Smoke tests:** through `exec_with_secrets` with `secretNames: ["SAM_PLAYWRIGHT_PRIMARY_USER"]`
    (no `oidc` needed): `node scripts/deploy/staging-service.mjs smoke <installation>`, optionally
    followed by `-- <spec file>`. It prepares Playwright and Chromium itself; the first run in a
-   workspace can take a few minutes while it installs system libraries. Exit 0 means every smoke
-   test passed; exit 6 means the installation refuses the smoke token. The opt-in admin/Runtime
+   workspace can take a few minutes while it installs system libraries. Exit 0 means the selected tests passed (with no spec file, every
+   smoke test); exit 6 means the installation refuses the smoke token. The opt-in admin/Runtime
    performance audit is the same command with `env: { "SAM_PERFORMANCE_AUDIT": "true" }` and
    `-- admin-runtime-performance.spec.ts`.
 5. **Live checks:** verify the feature end to end (section 2, and the infrastructure checks where

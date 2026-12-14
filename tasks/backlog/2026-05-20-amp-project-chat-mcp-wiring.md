@@ -71,7 +71,7 @@ This task is being handled through the `/do` workflow.
 - MCP token metadata preserves security boundaries for user, project, workspace, chat session, and agent session.
 - Tokens are not printed in application or VM logs.
 - Automated tests prove the direct project-chat wiring path and any VM persistence/injection changes.
-- Staging deploy for the PR branch passes through the normal GitHub Actions pipeline.
+- Staging deploy for the PR branch completes through a staging installation service (`scripts/deploy/staging-service.mjs`, rule 13).
 - Staging verification uses a fresh workspace/node and the primary smoke-test user with the active Amp credential.
 - Amp installs and starts with `acp-amp` and `@sourcegraph/amp` present.
 - `AMP_API_KEY` is injected without printing the secret.

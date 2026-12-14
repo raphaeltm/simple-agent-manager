@@ -262,7 +262,7 @@ one across calls.
 
 4. **Smoke tests:** `node scripts/deploy/staging-service.mjs smoke <installation>` through
    `exec_with_secrets` with `secretNames: ["SAM_PLAYWRIGHT_PRIMARY_USER"]` (no `oidc`). Exit 0
-   means every smoke test passed.
+   means the selected tests passed (with no spec file, every smoke test).
 
 5. **Open the live app** using Playwright: `app.sammy.party` (staging) or `app.sammy2.party`
    (staging2).
