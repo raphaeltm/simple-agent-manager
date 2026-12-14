@@ -624,7 +624,8 @@ describe('a GitHub that refuses the update check', () => {
     expect(html).toContain(
       'GitHub refused the request (rate limited) while looking up the latest release. Retry in a few minutes.'
     );
-    expect(html).toContain('Adding a GitHub read token below raises the limit.');
+    // The release lookup reads github.com over git: a token cannot help it, so none is suggested.
+    expect(html).not.toContain('GitHub read token');
     expect(f.values.get('installation')).toEqual(before);
     // Three attempts at git's smart-HTTP endpoint; never the REST releases API.
     expect(asked).toEqual(
@@ -734,7 +735,7 @@ describe('a GitHub that refuses the update check', () => {
     const html = await preview.text();
     expect(preview.status).toBe(502);
     // A token is set: the page does not suggest adding one.
-    expect(html).not.toContain('Adding a GitHub read token');
+    expect(html).not.toContain('A GitHub read token raises the limit');
     expect(authorized).toContain('api.github.com');
     expect(JSON.stringify(lines)).not.toContain('T'.repeat(20));
     expect(html).not.toContain('T'.repeat(20));

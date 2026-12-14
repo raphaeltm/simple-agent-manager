@@ -35,6 +35,8 @@ shows whether GitHub reads or the container start took the time.
 - [ ] `/update` and `/deploy` answer within a second with GitHub and the builder stubbed slow
 - [ ] A background start that the builder refuses shows its reason on the page; no 500s
 - [ ] A transient source failure retries on the next reconcile and says so
-- [ ] Existing job-state tests in `tests/maintenance-jobs.test.ts` still pass unchanged
+- [ ] Existing job-state tests in `tests/maintenance-jobs.test.ts` keep their state and recovery
+      assertions (reconciliation against the durably approved job, no second job); response-status
+      assertions change to match the immediate redirect
 - [ ] Measured on a staging installation service: the response time of `/update`, and where the
       time went, from the service's Workers Logs

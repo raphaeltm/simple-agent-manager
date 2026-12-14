@@ -100,24 +100,41 @@ function rateLimitHeaders(headers: Headers): Record<string, string> {
   return out;
 }
 
-/** Whether a refusal is GitHub's rate limiting (primary or secondary), per GitHub's docs. */
-function rateLimited(response: Response): boolean {
+/** A rate-limited answer with no wait in its headers: GitHub asks for at least a minute. */
+const UNSPECIFIED_RATE_LIMIT_WAIT_MS = 60000;
+/** How much of a 403's body is read to find GitHub's rate-limit message. Never logged. */
+const REFUSAL_BODY_LIMIT = 4096;
+
+/**
+ * Whether a refusal is GitHub's rate limiting (primary or secondary), per GitHub's REST docs:
+ * 429; a 403 with `x-ratelimit-remaining: 0` or `retry-after`; or a 403 whose error message
+ * names a rate limit (a secondary limit may carry neither header). Consumes the body of a 403
+ * it has to read; the caller discards it either way.
+ */
+async function rateLimited(response: Response): Promise<boolean> {
   if (response.status === 429) return true;
-  return (
-    response.status === 403 &&
-    (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after'))
-  );
+  if (response.status !== 403) return false;
+  if (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after'))
+    return true;
+  try {
+    const text = new TextDecoder().decode(
+      await boundedBody(response, REFUSAL_BODY_LIMIT, 'compare')
+    );
+    return /rate limit/i.test(text);
+  } catch {
+    return false;
+  }
 }
 
-/** How long GitHub asked us to wait, in ms, or undefined when it did not say. */
-function requestedWait(response: Response, now: number): number | undefined {
+/** How long to wait before retrying a rate-limited read, in ms. */
+function requestedWait(response: Response, now: number): number {
   const after = Number(response.headers.get('retry-after'));
   if (Number.isFinite(after) && after >= 0 && response.headers.has('retry-after'))
     return after * 1000;
   const reset = Number(response.headers.get('x-ratelimit-reset'));
   if (response.headers.get('x-ratelimit-remaining') === '0' && Number.isFinite(reset) && reset > 0)
     return Math.max(0, reset * 1000 - now);
-  return undefined;
+  return UNSPECIFIED_RATE_LIMIT_WAIT_MS;
 }
 
 function resetAt(response: Response): number | undefined {
@@ -148,9 +165,9 @@ export async function githubFetch(
   let last: ReadFailureInfo = { check, cause: 'timeout' };
   for (let attempt = 1; attempt <= reads.attempts; attempt++) {
     const remaining = reads.deadline - Date.now();
-    if (remaining < MIN_ATTEMPT_MS) break;
+    // The first attempt runs whenever any budget is left; a retry needs a useful slice of it.
+    if (remaining <= 0 || (attempt > 1 && remaining < MIN_ATTEMPT_MS)) break;
     let response: Response;
-    let wait: number | undefined;
     try {
       response = await fetch(url, {
         method: init.method ?? 'GET',
@@ -167,19 +184,21 @@ export async function githubFetch(
         check,
         cause: name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'network',
       };
-      logFailure(last, attempt, authenticated, {}, attempt < reads.attempts);
+      const again = attempt < reads.attempts && reads.deadline - Date.now() >= MIN_ATTEMPT_MS;
+      logFailure(last, attempt, authenticated, {}, again);
+      if (!again) break;
       await backoff(reads, attempt);
       continue;
     }
     if (response.ok) return response;
+    const status = response.status;
+    const limited = await rateLimited(response);
     // Not awaited: a refusal's body is discarded, and waiting on its cancellation gains nothing.
     void response.body?.cancel().catch(() => undefined);
-    const status = response.status;
     if (status === 404) {
       // Not logged as a fault: a missing file or commit is an answer.
       throw new ReadFailure({ check, cause: 'missing', status });
     }
-    const limited = rateLimited(response);
     last = {
       check,
       cause: limited ? 'rate-limited' : status >= 500 ? 'server-error' : 'refused',
@@ -187,14 +206,14 @@ export async function githubFetch(
       ...(limited && resetAt(response) ? { resetAt: resetAt(response) } : {}),
     };
     const retryable = limited || status >= 500;
-    if (limited) wait = requestedWait(response, Date.now());
+    const wait = limited ? requestedWait(response, Date.now()) : undefined;
     // A wait GitHub asks for that does not fit the budget cannot succeed: stop now.
     const fits = wait === undefined || Date.now() + wait + MIN_ATTEMPT_MS <= reads.deadline;
     const again = retryable && fits && attempt < reads.attempts;
     logFailure(last, attempt, authenticated, rateLimitHeaders(response.headers), again);
     if (!again) break;
     if (wait !== undefined && wait > 0) await sleep(wait);
-    else await backoff(reads, attempt);
+    else if (wait === undefined) await backoff(reads, attempt);
   }
   throw new ReadFailure(last);
 }
@@ -306,18 +325,20 @@ const LS_REFS_REQUEST =
 
 /** Parses a protocol v2 ls-refs answer into ref -> commit (peeled when the tag is annotated). */
 export function parseLsRefs(bytes: Uint8Array): Map<string, string> {
-  const text = new TextDecoder().decode(bytes);
+  // Packet lengths count bytes, so the cursor moves over bytes and each payload is decoded on
+  // its own: a ref name with non-ASCII characters must not shift the next packet.
+  const decoder = new TextDecoder();
+  const invalid = () => new ReadFailure({ check: 'release', cause: 'invalid' });
   const refs = new Map<string, string>();
   let at = 0;
   for (;;) {
-    if (at + 4 > text.length) throw new ReadFailure({ check: 'release', cause: 'invalid' });
-    const length = parseInt(text.slice(at, at + 4), 16);
-    if (!Number.isInteger(length) || !/^[0-9a-f]{4}$/.test(text.slice(at, at + 4)))
-      throw new ReadFailure({ check: 'release', cause: 'invalid' });
+    if (at + 4 > bytes.byteLength) throw invalid();
+    const header = decoder.decode(bytes.subarray(at, at + 4));
+    if (!/^[0-9a-f]{4}$/.test(header)) throw invalid();
+    const length = Number.parseInt(header, 16);
     if (length === 0) return refs; // flush-pkt: the end of the list
-    if (length < 4 || at + length > text.length)
-      throw new ReadFailure({ check: 'release', cause: 'invalid' });
-    const line = text.slice(at + 4, at + length).replace(/\n$/, '');
+    if (length < 4 || at + length > bytes.byteLength) throw invalid();
+    const line = decoder.decode(bytes.subarray(at + 4, at + length)).replace(/\n$/, '');
     at += length;
     const match = /^([0-9a-f]{40}) (\S+)(?: peeled:([0-9a-f]{40}))?$/.exec(line);
     const [, sha, ref, peeled] = match ?? [];
@@ -384,7 +405,11 @@ export function readFailureSentence(info: ReadFailureInfo | undefined, tokenSet:
         where +
         '. Retry in a few minutes.' +
         reset +
-        (tokenSet ? '' : ' Adding a GitHub read token below raises the limit.')
+        // The token reaches GitHub's API and raw hosts only: it cannot help the release lookup,
+        // which reads github.com over git.
+        (tokenSet || info.check === 'release'
+          ? ''
+          : ' A GitHub read token raises the limit: return to maintenance and add one under GitHub read token.')
       );
     }
     case 'server-error':
@@ -401,7 +426,9 @@ export function readFailureSentence(info: ReadFailureInfo | undefined, tokenSet:
         ' while ' +
         where +
         '.' +
-        (tokenSet && info.status === 401 ? ' Check the GitHub read token below.' : ' Retry later.')
+        (tokenSet && info.status === 401
+          ? ' Check the GitHub read token on the maintenance page.'
+          : ' Retry later.')
       );
     case 'missing':
       return source + ' does not have what it needs while ' + where + '.';

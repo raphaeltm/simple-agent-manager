@@ -86,6 +86,20 @@ describe('the latest release over git smart-HTTP', () => {
     expect(seen.some(({ url }) => url.includes('api.github.com'))).toBe(false);
   });
 
+  it('reads packet lengths as bytes: a non-ASCII ref before a release does not break the list', async () => {
+    // A 2-byte character makes the packet one byte longer than its UTF-16 length.
+    answers(
+      lsRefsResponse({
+        'vendor-café': '6'.repeat(40),
+        'v2026.12.13': '8'.repeat(40),
+      })
+    );
+    await expect(latestRelease(noWait())).resolves.toEqual({
+      tag: 'v2026.12.13',
+      commit: '8'.repeat(40),
+    });
+  });
+
   it('uses the peeled commit of an annotated tag and the object of a lightweight one', () => {
     const encode = (text: string) => new TextEncoder().encode(text);
     const pkt = (line: string) => (line.length + 4).toString(16).padStart(4, '0') + line;
@@ -220,12 +234,53 @@ describe('retries and precise failures', () => {
     expect(missing).toHaveLength(1);
   });
 
-  it('stays inside the budget: no attempt starts once it is spent', async () => {
+  it('stays inside the budget: nothing starts once it is spent, and a short rest allows one try', async () => {
     const seen = answers(() => new Response('', { status: 503 }));
     await expect(
-      githubFetch('compare', compare, { attempts: 6, backoffMs: 0, deadline: Date.now() + 500 })
+      githubFetch('compare', compare, { attempts: 6, backoffMs: 0, deadline: Date.now() - 1 })
     ).rejects.toMatchObject({ info: { check: 'compare' } });
     expect(seen).toHaveLength(0);
+    // Less than the retry reserve left: the first attempt still runs, and no retry follows.
+    await expect(
+      githubFetch('compare', compare, { attempts: 6, backoffMs: 0, deadline: Date.now() + 500 })
+    ).rejects.toMatchObject({ info: { cause: 'server-error', status: 503 } });
+    expect(seen).toHaveLength(1);
+  });
+
+  it('does not wait after the last attempt failed to connect', async () => {
+    const seen = answers(new TypeError('fetch failed'));
+    const started = Date.now();
+    await expect(
+      githubFetch('compare', compare, githubReads({ GITHUB_READ_ATTEMPTS: '1' }))
+    ).rejects.toMatchObject({ info: { cause: 'network' } });
+    expect(seen).toHaveLength(1);
+    // The default first backoff is 1 s; none is taken after the final attempt.
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(warnings[0]![1]).toMatchObject({ willRetry: false });
+  });
+
+  it('recognizes a secondary rate limit without wait headers, and does not retry it early', async () => {
+    // GitHub: a secondary limit may come as a 403 naming the limit, with no wait headers; the
+    // wait is then at least a minute, longer than the default budget.
+    const secondary = answers(
+      () => new Response('{"message":"You have exceeded a secondary rate limit."}', { status: 403 })
+    );
+    await expect(githubFetch('compare', compare, noWait())).rejects.toMatchObject({
+      info: { cause: 'rate-limited', status: 403 },
+    });
+    expect(secondary).toHaveLength(1);
+    const bare = answers(() => new Response('', { status: 429 }));
+    await expect(githubFetch('compare', compare, noWait())).rejects.toMatchObject({
+      info: { cause: 'rate-limited', status: 429 },
+    });
+    expect(bare).toHaveLength(1);
+    // Control: an ordinary 403 is a refusal, not a rate limit.
+    answers(() => new Response('{"message":"Resource not accessible"}', { status: 403 }));
+    await expect(githubFetch('compare', compare, noWait())).rejects.toMatchObject({
+      info: { cause: 'refused', status: 403 },
+    });
+    // The body is never logged.
+    expect(JSON.stringify(warnings)).not.toContain('secondary');
   });
 });
 
@@ -293,7 +348,13 @@ describe('what the owner reads', () => {
         false
       )
     ).toBe(
-      "GitHub refused the request (rate limited) while checking that the release is newer than your installed source. Retry in a few minutes. GitHub's limit resets at 12:34 UTC. Adding a GitHub read token below raises the limit."
+      "GitHub refused the request (rate limited) while checking that the release is newer than your installed source. Retry in a few minutes. GitHub's limit resets at 12:34 UTC. A GitHub read token raises the limit: return to maintenance and add one under GitHub read token."
+    );
+    // The release lookup reads github.com over git, which never receives the token.
+    expect(
+      readFailureSentence({ check: 'release', cause: 'rate-limited', status: 429 }, false)
+    ).toBe(
+      'GitHub refused the request (rate limited) while looking up the latest release. Retry in a few minutes.'
     );
     expect(
       readFailureSentence({ check: 'release', cause: 'rate-limited', status: 429 }, true)
@@ -308,7 +369,7 @@ describe('what the owner reads', () => {
     );
     expect(
       readFailureSentence({ check: 'compare', cause: 'refused', status: 401 }, true)
-    ).toContain('Check the GitHub read token below.');
+    ).toContain('Check the GitHub read token on the maintenance page.');
     expect(readFailureSentence(undefined, false)).toBe(
       'Source compatibility could not be checked. Retry later.'
     );

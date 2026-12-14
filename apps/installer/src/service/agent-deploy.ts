@@ -19,7 +19,7 @@ import {
   turnOf,
   writeQueue,
 } from './agent-queue';
-import { githubReads, readFailureSentence } from './github-read';
+import { githubReads, type GithubReads, readFailureSentence } from './github-read';
 import { commitInInternalRepo, internalRepoAccess } from './internal-repo';
 import { checkSource, maintenanceManifest, maintenanceReconcile, requestJob } from './jobs';
 import { checkInternalMain, onUpstreamMain } from './main-integrity';
@@ -111,11 +111,13 @@ export async function agentDeploy(
       ...refused(409, 'INTERNAL_REPO_UNAVAILABLE', 'The internal repo cannot be read'),
       commit,
     };
+  // One GitHub read budget for every check of this deploy (github-read.ts).
+  const reads = githubReads(service.env);
   if (!staging) {
-    const upstream = await productionLineage(service, commit);
+    const upstream = await productionLineage(service, commit, reads);
     if (upstream) return { ...upstream, commit };
   }
-  const verified = await checkSource(service, manifest, commit, staging);
+  const verified = await checkSource(service, manifest, commit, staging, reads);
   if (!verified.ok) {
     const refusal =
       verified.reason === 'not-forward'
@@ -182,8 +184,12 @@ async function holdSlot(
  * and the internal main must follow GitHub main. "Forward of the deployed commit" alone would
  * accept a commit from a fork or an unmerged pull request, which GitHub also knows.
  */
-async function productionLineage(service: ServiceContext, commit: string): Promise<Outcome | null> {
-  const integrity = await checkInternalMain(service);
+async function productionLineage(
+  service: ServiceContext,
+  commit: string,
+  reads: GithubReads
+): Promise<Outcome | null> {
+  const integrity = await checkInternalMain(service, reads);
   if (integrity.state === 'rewritten')
     return refused(
       409,
@@ -192,7 +198,7 @@ async function productionLineage(service: ServiceContext, commit: string): Promi
     );
   if (integrity.state !== 'intact')
     return refused(503, 'MAIN_UNVERIFIED', 'The internal main could not be checked; retry');
-  const upstream = await onUpstreamMain(commit, githubReads(service.env));
+  const upstream = await onUpstreamMain(commit, reads);
   if (upstream === 'yes') return null;
   return upstream === 'no'
     ? refused(409, 'NOT_ON_MAIN', 'The commit must be on GitHub main')

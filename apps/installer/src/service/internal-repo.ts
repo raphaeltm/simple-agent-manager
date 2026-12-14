@@ -414,7 +414,7 @@ export async function internalAncestry(
             status: response.status,
           },
           1,
-          true,
+          false,
           {},
           false
         );
