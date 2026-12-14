@@ -203,15 +203,20 @@ describe('model-catalog', () => {
       const groups = getModelGroupsForAgent('opencode');
       expect(groups.length).toBeGreaterThanOrEqual(2);
       const allModels = groups.flatMap((g) => g.models);
-      expect(allModels).toHaveLength(114);
+      expect(allModels).toHaveLength(117);
       for (const [id, name] of [
         ['opencode/gemini-4-neon', 'Gemini 4 Neon'],
+        ['opencode/gpt-6.3-astra', 'GPT-6.3 Astra'],
+        ['opencode/muse-ember-1.1-free', 'Muse Ember 1.1 Free'],
+        ['opencode/deepseek-v4.1-flash-ultra-fast', 'DeepSeek V4.1 Flash Ultra Fast'],
+        ['opencode/flint-v1.1-free', 'Flint 1.1 Free'],
+        ['opencode/amazon-ergo-1.0', 'Amazon Ergo 1.0'],
+        ['opencode/qwen3.8-omni-flash', 'Qwen3.8 Omni Flash'],
+        ['opencode-go/muse-ember-1.1-free', 'Muse Ember 1.1 Free'],
         ['opencode/gpt-6.2-astra', 'GPT-6.2 Astra'],
         ['opencode/gpt-6.2-sol', 'GPT-6.2 Sol'],
         ['opencode/tidepool-alpha-free', 'Tidepool Alpha Free'],
-        ['opencode/tinsel-alpha-free', 'Tinsel Alpha Free'],
         ['opencode/subq-savant-1.4-free', 'SubQ Savant 1.4 Free'],
-        ['opencode/seaglass-alpha-free', 'Seaglass Alpha Free'],
         ['opencode/kimi-k3.1-pro', 'Kimi K3.1 Pro'],
         ['opencode-go/step-5', 'Step 5'],
         ['opencode-go/hy4-flash', 'Hy4 flash'],
@@ -224,6 +229,10 @@ describe('model-catalog', () => {
         expect(allModels.find((model) => model.id === id)?.name, id).toBe(name);
       }
       for (const id of [
+        'opencode/claude-sonnet-4-5',
+        'opencode/flint-40b-free',
+        'opencode/tinsel-alpha-free',
+        'opencode/seaglass-alpha-free',
         'opencode/qwen4-max-free',
         'opencode/beam-free',
         'opencode/kimi-k2.6',
