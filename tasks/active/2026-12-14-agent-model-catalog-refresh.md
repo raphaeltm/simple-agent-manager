@@ -26,10 +26,14 @@ Prior lesson: rule52 retired default outage; no native/default IDs change. Dec7 
 ## Checklist and acceptance criteria
 
 - [x] Determine supported agents, map consumers, verify every hardcoded catalog against primary sources.
-- [ ] Match117 active OpenCode pairs and names exactly; preserve other catalogs and custom-ID handling.
-- [ ] Focused shared and API fallback contracts cover additions, removals and both providers.
-- [ ] Run shared lint/typecheck/test/build and focused consumer tests.
-- [ ] Local completion, tests and constitution/docs review; address findings.
+- [x] Match117 active OpenCode pairs and names exactly; preserve other catalogs and custom-ID handling.
+- [x] Focused shared and API fallback contracts cover additions, removals and both providers.
+- [x] Run shared lint/typecheck/test/build and focused consumer tests.
+- [x] Local completion, tests and constitution/docs review; address findings.
 - [ ] Draft PR -> ready; full CI, CodeRabbit request/wait, resolved reviews.
 - [ ] Staging deploy and live catalog/selector verification; release lease.
 - [ ] Merge green PR, monitor production deploy/smoke and complete SAM task.
+
+## Local validation and review
+
+Shared1004 tests/53 files, API catalog12/2, ModelSelect4/1 pass. Shared lint/typecheck/build and touched API test lint pass. New catalog count test failed on old114-entry data, passed after refresh. Independent completion/test review PASS (25 shared and12 API tests rerun; all A–F checks satisfied for implementation). Independent constitution/docs review PASS; exact117 ID/name/group equality confirmed by both. No findings or pending local reviewers. PR3129 opened as draft, review subscription717294bc-08cc-4d36-ba3d-2d7e31dfc13f.
