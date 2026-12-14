@@ -13,7 +13,7 @@ is the cut-over procedure. It has **not** been run; it needs Raphaël's timing.
 | Installation service deploys (agents)           | Refused with `HISTORY_REPLACED` in production mode; staging mode never checks order (`agent-deploy.ts`).                                                                                                                  |
 | Installation service internal repo              | The sync refills unrelated history (`sync-supervisor.ts`, "No history in common").                                                                                                                                        |
 | Daily release (`.github/workflows/release.yml`) | Releases the first green commit of the new history when the previous CalVer release shares no history with `main`, and logs it. Shared history still skips.                                                               |
-| Production deploy (`deploy.yml`)                | Deploys the tip after its own CI; no ancestry check. The VM agent release is a content hash once the content-hash release identity (#3121) is merged; the script refuses to run before that.                              |
+| Production deploy (`deploy.yml`)                | Deploys the tip after its own CI; no ancestry check. The VM agent release is a content hash of the agent's build inputs (#3121), the same on any history; the script refuses to run on a main without it.                 |
 
 Every other git-ancestry or full-history dependency found in deploy, release, CI and installer code
 is listed with its verdict (fixed, fine or moot) in PR #3127's description. Notably
