@@ -25,7 +25,7 @@ Complete original PR #3091 while preserving its branch and history. Alpine 3.25 
 - [x] Independent security/constitution/domain and implementation completion/docs PASS. Completion review required default-helper coverage: remove the adoption test override so real copy/digest/rollback use the changed default, and clarify the older source fixture comment. Final runtime completion remains pending.
 - [x] Durable PR evidence, one CodeRabbit request48782610019 startup_failure/Reviewskipped ended best-effort; validated source fullCI49047016393 PASS.
 - [x] Normal source-head staging49047260813/browser/ownfreshVM/strictcleanup/release49050354749 PASS; actual unchanged canonical24h/10 PASS23:12:59.
-- [ ] Final completion validation; normal serial merge after this candidate passes every gate, automatic production and basic smoke.
+- [x] Final technical acceptance PASS; normal serial merge e6de3647 after #3090 actual release, mainCI49183530652/automatic production49184884069/basic smoke PASS.
 
 ## Acceptance criteria
 
@@ -57,7 +57,7 @@ Image builds reproducibly with exact reviewed OS/package pins; helper-image inva
 - [x] Focused composition tests: five files passed,160 tests passed and three skipped. Final actual Caddy live fixture passes all182 tests on the named helper. ESLint, formatting and diff checks pass. Own Docker containers and volumes absent after the live run.
 - [x] Independent test/domain/constitution review and implementation completion review pass. Final runtime completion remains pending.
 - [x] Source-head fullCI49047016393 and own normal leased staging/browser/VM/noise/cleanup PASS.
-- [ ] Tracking-only successor checks, final completion and normal serial release.
+- [x] Tracking-only successor checks, final acceptance and normal serial release completed; exact final head89ee60fb.
 
 The separate auth investigation ended without a confirmed root cause or symptom fix. Its historical evidence is preserved, and its owner cleared normal lease use. Complete independent runtime gates after CI, while retaining the canonical11-over10 noise failure as a merge blocker; do not turn evidence-preservation coordination into an indefinite deployment hold.
 
@@ -78,3 +78,13 @@ Shared canonical `pnpm quality:observability-noise` actually PASS at23:12:58.833
 Fresh reconciliation: all401 PR associations/9pages; originals uniquely owned by this task, exact URL/branch matches only auth peer's descriptive references (owns #3117), no queued/delegated duplicates. Full current checks/reviews/comments/all thread pages/files/commits contain no hold or unresolved finding. Current maincbc70d5 adds repository artifact cleanup and installer internal-repo fixes without changing these dependency inputs. Migration owner explicitly confirmed no merge hold on these already-staged candidates; existing automatic GitHub production release remains authoritative. No new staging deployment, production manual action or saved default change. Human #2993/#3116 holds retained.
 
 Keep this record ACTIVE. Fresh tracking-only head checks, final feedback/ownership reconciliation, normal serial merge, actual automatic production deployment and basic health/version smoke remain required. Do not mark shipped or archive before release evidence exists.
+
+## Completed release — Dec14
+
+Final tracking-only head `89ee60fb01ac3e36545bda80d2e1f2af3604ee4c`: fullCI49178793178 attempt1 had18files/288tests PASS and1file/1test FAIL. The final repeated sealed-default fixture reload request failed with UND_ERR_SOCKET(other side closed) at381→352; migration and file-removal assertions had passed and the next reseal/reload test passed. The fixture, migration, key-agent and runtime-secrets inputs were byte-identical to the validated baseline. After actual job-log and input inspection, ONE unchanged-head failed-jobs rerun (attempt2) SUCCESS; no source, assertion, timeout or retry-policy change. Both outcomes remain recorded. Codex no findings; Sonar0newissues/0hotspots; no unresolved review finding.
+
+Original #3091 merged normally00:13:06UTC as `e6de3647e06052b5a5327e653ed386563d010e2b`, after #3090 actual release/basic smoke. Branch/history retained. MainCI49183530652 SUCCESS; actual automatic production49184884069 SUCCESS including deployment marker. Rollout00:32:41 confirms exact merge commit at100%. Runner health403 is retained as a limitation; independent00:36:29–30 APIhealth200/healthy and app200 PASS. No full production flow or resource lifecycle ran.
+
+All planned implementation, independent reviews, real image/enforcement/helper/Caddy tests, own staging/browser/fresh VM/strict cleanup, canonical noise and serial release outcomes are complete. Historical pending/failed sections above remain chronology; this section is current. No owned fixture, session or lease remains. Final completion review and per-PR evidence are retained in the original PR description. This completed record stays in active under the task-tracking archive-confirmation rule; no implementation work is deferred.
+
+Independent final task-completion review `review3091_completion`: **PASS**, A/B/C/F PASS; D/E N/A. Both exact automatic releases, rollout versions and independent basic smokes were inspected; no outstanding implementation or release gap. No new tests or archival action required.

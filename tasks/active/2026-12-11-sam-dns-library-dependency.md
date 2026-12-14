@@ -21,7 +21,7 @@ Data flow: real image main.go LoadConfig → sync.go authenticated paged loopbac
 - [x] Validated runtime candidate full CI49050722829 PASS; tracking-only successor requires its own current checks.
 - [x] Normal staging49050906623/exact commit/smokes/authenticated browser and own fresh VM heartbeat/access/version/strict cleanup PASS.
 - [x] Canonical unchanged24h/10 PASS23:12:59; own sessions/strict cleanup and lease release49052767049 PASS.
-- [ ] Fresh feedback/ownership/release gates, normal original merge, actual automatic production/basic smoke; then serial #3091.
+- [x] Fresh feedback/ownership/release gates; normal original merge03e3f15d; actual automatic production49181253528 and independent basic smoke PASS. Serial #3091 also merged and shipped.
 
 ## Acceptance criteria
 
@@ -79,3 +79,11 @@ Shared canonical `pnpm quality:observability-noise` actually PASS at23:12:58.833
 Fresh reconciliation: all401 PR associations/9pages; originals uniquely owned by this task, exact URL/branch matches only auth peer's descriptive references (owns #3117), no queued/delegated duplicates. Full current checks/reviews/comments/all thread pages/files/commits contain no hold or unresolved finding. Current maincbc70d5 adds repository artifact cleanup and installer internal-repo fixes without changing these dependency inputs. Migration owner explicitly confirmed no merge hold on these already-staged candidates; existing automatic GitHub production release remains authoritative. No new staging deployment, production manual action or saved default change. Human #2993/#3116 holds retained.
 
 Keep this record ACTIVE. Fresh tracking-only head checks, final feedback/ownership reconciliation, normal serial merge, actual automatic production deployment and basic health/version smoke remain required. Do not mark shipped or archive before release evidence exists.
+
+## Completed release — Dec14
+
+Original #3090 merged normally23:40:25UTC as `03e3f15d14f733ccc411fbd04ffbc4d04dee9909`, preserving branch/history. Tracking-only final head `f185471cbbcd8e76d15561f2cbc655dc705330e0` fullCI49178788433 SUCCESS; Codex no findings and Sonar0newissues/0hotspots. MainCI49180145125 SUCCESS. Actual automatic production49181253528 SUCCESS including deployment marker; rollout00:07:54 confirms exact merge commit at100%. Runner health403 is retained as a limitation; independent00:11:33 APIhealth200/healthy and app200 PASS. No full production flow or resource lifecycle ran.
+
+All planned implementation, independent reviews, local image/binary/integration tests, own staging/browser/fresh VM/strict cleanup, canonical noise and serial release outcomes are complete. Historical failed and pending sections above remain chronology; this section is current. No owned fixture, session or lease remains. The final completion review and per-PR evidence are retained in the original PR description. This completed record stays in active under the task-tracking archive-confirmation rule; no implementation work is deferred.
+
+Independent final task-completion review `review3091_completion`: **PASS**, A/B/C/F PASS; D/E N/A. Both exact automatic releases, rollout versions and independent basic smokes were inspected; no outstanding implementation or release gap. No new tests or archival action required.
