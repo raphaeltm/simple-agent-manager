@@ -209,6 +209,13 @@ describe('shared deployment workflow routing', () => {
   it('preserves existing automatic production trust checks', () => {
     // Staging deploys go through each installation's own service, never through Actions.
     expect(() => load('deploy-staging.yml')).toThrow();
+    // Branch pushes must not redeploy the staging installer: its pinned commit is what a new
+    // takeover approves. Only main pushes deploy (production); staging is a manual dispatch.
+    const installer = parse(readFileSync('.github/workflows/deploy-installer.yml', 'utf8')) as {
+      on: { push: { branches: string[] }; workflow_dispatch: unknown };
+    };
+    expect(installer.on.push.branches).toEqual(['main']);
+    expect(installer.on.workflow_dispatch).toBeDefined();
     const production = load('deploy.yml');
     const automatic = production.jobs['validate-automatic-dispatch'];
     expect(automatic?.if).toContain(

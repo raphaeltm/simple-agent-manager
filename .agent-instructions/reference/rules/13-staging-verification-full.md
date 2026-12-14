@@ -88,7 +88,8 @@ undo it: it is refused for exactly that reason, and the tag cannot be rolled bac
 - `deploy staging` refuses such a commit with exit 3 (`scripts/deploy/check-staging-do-migrations.mjs`,
   which fails closed when it cannot compare the two files). Use `staging2`.
 - Use `staging2` for such a branch only when you intend to merge it. Until it merges, staging2
-  takes no main-based deploys, so say so in your PR and in the task's status.
+  takes no main-based deploys, so say so in your PR and in the task's status. After it merges,
+  other branches must update from `origin/main` before they can deploy to staging2.
 - If the branch will not merge after all, file an inbox item asking Raphaël to reset staging2,
   and release. Do not try to fix it by redeploying `main`.
 

@@ -651,7 +651,8 @@ can still block it.
 ### Deploys wait for container rollout
 
 Deployments through the deploy workflow wait for container application rollouts to reach
-100% before reporting success. Wrangler returning successfully only means the
+100% before reporting success. The installer's deployment engine does not wait yet: when it
+reports success, a rollout may still be in progress. Wrangler returning successfully only means the
 rollout started; the workflow's **Wait for container rollout completion** step
 compares rollout records before/after deployment and requires the exact pinned
 rollout to complete every step through 100% at its target. The application list

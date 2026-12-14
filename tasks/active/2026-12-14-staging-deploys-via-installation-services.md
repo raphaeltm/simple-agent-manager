@@ -43,17 +43,17 @@ one installation can overwrite each other; the Actions one must go.
 
 ## Checklist
 
-- [ ] Fill both `serviceOrigin` values in `scripts/deploy/staging-services.json`
-- [ ] Delete `deploy-staging.yml`, `staging-lease.mjs`, `staging-lease-queue.mjs` and their tests
-- [ ] Remove `workflow-target` mode from `staging-installations.mjs`; remove the workflow CLI of `staging-migration-guard.mjs`
-- [ ] Remove staging fake AI step and non-production Health Check from `deploy-reusable.yml`
-- [ ] Delete `scripts/e2e/agent-email-dns-staging.mjs`
-- [ ] Remove `'sam/**'` push trigger in `deploy-installer.yml` (keep main + dispatch)
-- [ ] Update quality tests (`deploy-staging-permissions`, `staging-installations`, `github-trigger-audit`, `dependency-governance`, `installer-engine-workflow`, `fake-ai-upstream`, `verify-deployment`, staging-service tests)
-- [ ] Rewrite rule 13 + full reference, `/do` Phase 6 (both copies), CLAUDE.md, rules 27/32, 02 full, constitution, public docs
-- [ ] DO-migration flow on staging2: `deploy staging2 --commit origin/main`, migrations cannot roll back; backlog task for person-only reset
-- [ ] Backlog task for remaining staging-only plumbing in `deploy-reusable.yml`
-- [ ] `pnpm quality:agent-context-budget --check`
+- [x] Fill both `serviceOrigin` values in `scripts/deploy/staging-services.json`
+- [x] Delete `deploy-staging.yml`, `staging-lease.mjs`, `staging-lease-queue.mjs` and their tests
+- [x] Remove `workflow-target` mode from `staging-installations.mjs`; remove the workflow CLI of `staging-migration-guard.mjs`
+- [x] Remove staging fake AI step and non-production Health Check from `deploy-reusable.yml`
+- [x] Delete `scripts/e2e/agent-email-dns-staging.mjs`
+- [x] Remove `'sam/**'` push trigger in `deploy-installer.yml` (keep main + dispatch)
+- [x] Update quality tests (`deploy-staging-permissions`, `staging-installations`, `github-trigger-audit`, `dependency-governance`, `installer-engine-workflow`, `fake-ai-upstream`, `verify-deployment`, staging-service tests)
+- [x] Rewrite rule 13 + full reference, `/do` Phase 6 (both copies), CLAUDE.md, rules 27/32, 02 full, constitution, public docs
+- [x] DO-migration flow on staging2: use staging2 for such a branch only if it will merge (redeploying `origin/main` is refused by the migration preflight and tags cannot roll back); otherwise ask a person to reset; backlog task for person-only reset
+- [x] Backlog task for remaining staging-only plumbing in `deploy-reusable.yml`
+- [x] `pnpm quality:agent-context-budget --check`
 - [ ] Staging: `status` both, reserve/deploy --wait/smoke/release on one installation with checked-in origins
 
 ## Acceptance criteria
