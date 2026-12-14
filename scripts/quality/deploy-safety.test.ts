@@ -358,7 +358,8 @@ describe('deployment workflow safety wiring', () => {
     // Worker-only deploy does not make every running node ineligible for reuse.
     expect(reusable).toContain('echo "agent_version=$AGENT_RELEASE" >> "$GITHUB_OUTPUT"');
     expect(reusable).toContain('bash scripts/deploy/resolve-vm-agent-release.sh');
-    expect(reusable).toContain('fetch-depth: 0');
+    // The release is a content hash of one tree, so the deploy needs no history.
+    expect(reusable).not.toContain('fetch-depth: 0');
     expect(reusable).toContain(
       'VM_AGENT_REQUIRED_VERSION: ${{ steps.deploy-sha.outputs.agent_version }}'
     );

@@ -201,7 +201,7 @@ function fixture(failOn?: string) {
       if (command.executable === 'git')
         return command.args.includes('HEAD') ? `${config.sourceCommit}\n` : 'false\n';
       if (command.args.includes('scripts/deploy/resolve-vm-agent-release.sh'))
-        return `release=${'d'.repeat(40)}\nbuild_date=2026-10-28T00:00:00Z\n`;
+        return `release=${'d'.repeat(40)}\nbuild_date=unknown\n`;
       if (command.args.includes('ls')) return '[]';
       if (command.args.includes('output')) return JSON.stringify(outputs);
       return '';
@@ -530,7 +530,7 @@ describe('installation engine', () => {
     writeFileSync(join(root, 'apps/api/Dockerfile.sandbox'), 'FROM x\nCOPY entry.sh /entry.sh\n');
     writeFileSync(join(root, 'apps/api/entry.sh'), 'entry');
     const imageKey = imageContextKey(join(root, 'apps/api'), 'Dockerfile.sandbox');
-    const vmAgentKey = `release=${'d'.repeat(40)};build=2026-10-28T00:00:00Z;go version go1.26.12 linux/amd64`;
+    const vmAgentKey = `release=${'d'.repeat(40)};build=unknown;go version go1.26.12 linux/amd64`;
     const bodies: Record<string, string> = Object.fromEntries(
       VM_AGENT_OUTPUTS.map((path, index) => [`file-${index}`, `prebuilt ${path}`])
     );

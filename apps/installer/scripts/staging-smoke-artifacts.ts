@@ -163,7 +163,7 @@ function cloneAndCheck(
   return { clone, commits, firstParent, sizeKiB };
 }
 
-/** What a build runs on the clone (rule 54): it refuses a shallow or truncated history. */
+/** What a build runs on the clone (rule 54): it hashes the agent's build inputs at `head`. */
 function resolveRelease(quiet: Quiet, clone: string, head: string): string {
   const resolved = execFileSync(BASH, [RESOLVE_RELEASE, head], { ...quiet, cwd: clone });
   const release = /release=([a-f0-9]{40})/.exec(resolved)?.[1] ?? '';

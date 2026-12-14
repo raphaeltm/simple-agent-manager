@@ -174,7 +174,8 @@ Write only where the account offers them, `src/credentials.ts`).
   ("exceeded the 40MB import limit") for SAM `main` at any depth, even `depth: 1`
   (measured 2026-12-13). The fill is an ordinary sync job (below) whose internal
   branch is empty, so it pushes GitHub `main`'s whole first-parent history from the
-  root commit: complete and non-shallow, as builds require (rule 54). SAM `main`
+  root commit: complete and non-shallow, as the builder's source restore requires
+  (`installer-source-cache.mjs`). SAM `main`
   (3,752 first-parent commits, 117k objects, about 497 MiB packed on 2026-12-13)
   filled locally in 150 s. A fill that stops (deadline, deployment, refused push)
   resumes from the internal branch after `INTERNAL_REPO_FILL_RETRY_MINUTES`
