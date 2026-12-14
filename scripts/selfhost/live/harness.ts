@@ -93,6 +93,12 @@ async function freePorts(count: number): Promise<number[]> {
   }
 }
 
+/** Distinct listener and upstream ports for the live Caddy route fixture. */
+export async function caddyRoutePorts() {
+  const [https, http, celld, frps, node] = await freePorts(5);
+  return { https, http, celld, frps, node };
+}
+
 /** Directory holding `frpc` and `frps` for the pinned release, downloaded once and verified. */
 export async function frpBinaries(): Promise<{ frpc: string; frps: string }> {
   const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
