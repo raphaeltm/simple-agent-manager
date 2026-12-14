@@ -330,7 +330,7 @@ String containment tests on structured output create false confidence. The test 
 
 **Full details in `.claude/rules/13-staging-verification.md`.** Summary of the hard requirements:
 
-1. **Staging deployment MUST be green.** The `Deploy Staging` workflow is manual — you must trigger it via `gh workflow run deploy-staging.yml --ref <branch>`. Check for existing active runs first and wait at least 5 minutes if one is in progress. A failed staging deployment is the same severity as a failed test — it blocks merge.
+1. **Staging deployment MUST be green.** Staging deploys are manual and go through each installation's own service: reserve a place and deploy your branch with `node scripts/deploy/staging-service.mjs` (never while another branch holds the installation or has its turn). A failed staging deployment is the same severity as a failed test — it blocks merge.
 2. **Live app MUST be verified via Playwright.** After staging deploys, authenticate the Playwright browser context for `app.sammy.party` (staging — NOT `app.simple-agent-manager.org`, which is production) using the smoke/API token in `SAM_PLAYWRIGHT_PRIMARY_USER` env var via `POST https://api.sammy.party/api/auth/token-login` with body `{ "token": "<value>" }`, then navigate and actively test the application in that browser. Do not use `SAM_API_URL` for this token; staging tokens correctly fail against production. See `.claude/rules/13-staging-verification.md` for the full login procedure.
 3. **Existing workflows MUST be confirmed working.** Navigate the dashboard, projects, settings. Verify no regressions — pages load, data displays, navigation works, no new console errors.
 4. **New feature/fix MUST be verified on staging.** The specific changes in the PR must work correctly on the live staging environment.
@@ -346,7 +346,7 @@ String containment tests on structured output create false confidence. The test 
 
 ## Post-Push CI Procedure (Required)
 
-After every push, check GitHub Actions runs for the pushed commit/branch. If ANY workflow fails — including the staging deployment — inspect the failing job logs immediately and implement fixes. Push follow-up commits and repeat until all required workflows are green.
+After every push, check GitHub Actions runs for the pushed commit/branch. If ANY workflow fails, inspect the failing job logs immediately and implement fixes. Push follow-up commits and repeat until all required workflows are green.
 
 For pull requests, keep the PR template filled (including Agent Preflight block and Staging Verification section) so quality gates can pass.
 

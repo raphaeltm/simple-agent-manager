@@ -2411,9 +2411,10 @@ In practice this means a self-host box. Put `AI_TEST_UPSTREAM_ENABLED=true` in
 delete the line and run `pnpm selfhost:deploy --unset AI_TEST_UPSTREAM_ENABLED`: on a sealed box,
 deleting the line alone keeps the sealed value.
 
-On Cloudflare installs only the staging deploy pipeline sets these vars
-(`scripts/deploy/fake-ai-upstream-plan.ts`, staging stacks only; production is refused). Its
-"Deploy staging fake AI upstream" step (`scripts/deploy/fake-ai-upstream.ts`) publishes
+On Cloudflare installs only staging deploys set these vars
+(`scripts/deploy/fake-ai-upstream-plan.ts`, staging stacks only; production is refused). The
+installer engine's `fake-ai-upstream` phase (`scripts/deploy/installer-engine-fake-ai.ts`, running
+`scripts/deploy/fake-ai-upstream.ts`) publishes
 `<prefix>-fake-ai-<stack>` on workers.dev with no route and points the custom provider
 `<prefix>-test-upstream` at it, idempotently, with the deploy token passed straight to wrangler and
 the Cloudflare API. A failure fails the staging deploy; the two vars are written by the config sync

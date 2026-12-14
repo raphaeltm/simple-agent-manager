@@ -34,9 +34,9 @@ The existing node still runs the old binary. Your new binary is in R2 but no run
 # 1. Delete all nodes (this also cleans up workspaces)
 #    Use Playwright or the API to delete each node
 
-# 2. Deploy to staging
-gh workflow run deploy-staging.yml --ref <branch>
-# Wait for deployment to succeed
+# 2. Deploy to staging through its installation service (rule 13), on your turn:
+#    node scripts/deploy/staging-service.mjs deploy <installation> --wait
+# Wait for the job to complete
 
 # 3. Test via a new project chat
 #    Submit a task or start a chat — this provisions a fresh node

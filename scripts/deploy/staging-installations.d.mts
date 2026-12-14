@@ -16,4 +16,3 @@ export function resolveInstallation(input: {
 }): { installation: string; secondary: boolean; entry?: SecondaryInstallation };
 
 export function credentialEnvironmentFor(installation: string | undefined): string;
-

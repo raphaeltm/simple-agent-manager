@@ -1,5 +1,5 @@
-// Agent-side staging deploys through an installation service (apps/installer, agent API).
-// Replaces, for agents, `scripts/deploy/staging-lease.mjs status` and `deploy-staging.yml`:
+// Agent-side staging deploys through an installation service (apps/installer, agent API), the
+// only staging deploy path (rule 13):
 //
 //   node scripts/deploy/staging-service.mjs status  <staging|staging2>
 //   node scripts/deploy/staging-service.mjs reserve <installation> [--label L] [--task ID]

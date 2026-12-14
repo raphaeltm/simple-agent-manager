@@ -59,7 +59,7 @@ This task is being handled through the `/do` workflow.
 - [ ] Run focused tests for the modified API and VM paths.
 - [ ] Run required quality gates before PR.
 - [ ] Complete required specialist reviews: task-completion-validator, cloudflare-specialist, security-auditor, constitution-validator, test-engineer, and go-specialist if VM Go changes are made.
-- [ ] Deploy the PR branch to staging via `gh workflow run deploy-staging.yml --ref sam/use-command-workflow-handle-01ks2x`.
+- [ ] Deploy the PR branch to staging through an installation service (`scripts/deploy/staging-service.mjs`, rule 13).
 - [ ] Verify staging on a fresh workspace/node with the primary staging smoke-test user and valid Amp credential.
 - [ ] Collect PR evidence: staging deploy URL, timestamp, user/project/workspace/node/agent-session/chat-session IDs, summarized D1 state, debug-package log excerpts, and explicit SAM MCP tool-call evidence with no secret values.
 - [ ] Merge only if `/do`, CI, staging, credential, and project policies all allow it.
