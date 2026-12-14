@@ -465,6 +465,11 @@ jobs:
           if [ -n "$WORKERS_DEV_SUBDOMAIN" ]; then
             pulumi config set workersDevSubdomain "$WORKERS_DEV_SUBDOMAIN"
           fi
+          # One-off staging 1 takeover repair (never merged): use the account's real
+          # workers.dev subdomain, as the installation service does.
+          if [ "$REPAIR_STACK" = "staging" ]; then
+            pulumi config set workersDevSubdomain simple-agent-manager-staging
+          fi
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -476,6 +481,7 @@ jobs:
           PREVIEW_URL_TTL_SECONDS: ${{ vars.PREVIEW_URL_TTL_SECONDS }}
           RESOURCE_PREFIX: ${{ steps.deploy_resources.outputs.prefix }}
           WORKERS_DEV_SUBDOMAIN: ${{ steps.installation_zone.outputs.workers_dev_subdomain }}
+          REPAIR_STACK: ${{ steps.deploy_resources.outputs.stack }}
 
       - name: Pulumi Preview
         if: ${{ !inputs.use_shared_engine && (inputs.dry_run == true) }}
@@ -536,7 +542,7 @@ jobs:
       - name: Pulumi Up
         if: ${{ !inputs.use_shared_engine && (inputs.dry_run != true) }}
         working-directory: infra
-        run: pulumi up --yes --skip-preview
+        run: pulumi up --yes --skip-preview --refresh
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
