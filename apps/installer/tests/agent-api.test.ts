@@ -313,7 +313,9 @@ describe('agent API calls', () => {
   });
 
   it('deploy: keeps the forward-only source policy', async () => {
-    const w = await installed();
+    // The internal repo's history does not reach back to the deployed commit from `later`, so
+    // GitHub's comparison decides.
+    const w = await installed({ history: [later, commit] });
     const token = await w.idp.sign();
     // GitHub says the commit is behind the deployed one.
     const realFetch = globalThis.fetch;

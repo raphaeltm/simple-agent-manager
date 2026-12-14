@@ -10,6 +10,7 @@
 // IDs are kept, to revoke them.
 //
 // REST reference: https://developers.cloudflare.com/artifacts/api/rest-api/ (2026-12-10).
+import { logFailure } from './github-read';
 import type { ServiceEnv } from './types';
 
 export const ARTIFACTS_NAMESPACE = 'default';
@@ -270,15 +271,27 @@ export async function internalRepoFile(
     }
   );
   if (response.status === 404) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     throw new Error('Source missing');
   }
   if (!response.ok) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
+    // The caller falls back to GitHub; the log says why it had to.
+    logFailure(
+      {
+        check: 'artifacts',
+        cause: response.status >= 500 ? 'server-error' : 'refused',
+        status: response.status,
+      },
+      1,
+      false,
+      {},
+      false
+    );
     throw new Error('Source unavailable');
   }
   if (limit === 0) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     return '';
   }
   const text = await boundedText(response, limit);
@@ -343,6 +356,96 @@ export async function revokeRepoToken(access: RepoAccess, id: string): Promise<b
     console.error('Internal repo token revocation failed', { tokenId: id });
   }
   return false;
+}
+
+// --- Ancestry from the internal repo (the forward-only check, source-policy.ts) ---
+//
+// Artifacts has no compare or merge-base route, so the log of the newer commit is walked for the
+// older one. Every entry of a commit's log is one of its ancestors, so finding the older commit
+// proves the newer one is ahead. The walk can prove nothing else: Artifacts' log follows FIRST
+// PARENTS only (observed 2026-12-13 on the staging account: from SAM main at ba3ba01 the log ends
+// at the root after the 3,399 first-parent commits, while git counts 4,743 ancestors, and
+// 4904d9f, an ancestor reached through a merge's second parent, never appears). An installed
+// commit on a merged side branch (an agent deploy may install one) is therefore missing from the
+// log although it is an ancestor. So the end of the log, a deadline, an unreadable page or a log
+// that does not start at the commit all answer `unknown`, and the caller asks GitHub's compare.
+//
+// Throughput (staging account, 2026-12-13): a 200-entry page is about 450 KB and 0.2-0.4 s. SAM
+// main gains about 26 commits a day, so a release a month newer is found within 4 pages (~1.5 s).
+// A walk that does not find the commit reads the whole first-parent history (17 pages, ~3.5 s
+// measured, growing with it) before GitHub is asked. The walk is bounded by its deadline (half the
+// check's remaining budget, source-policy.ts), not by a count.
+
+/** Entries per log page. */
+export const ANCESTRY_PAGE_ENTRIES = 200;
+/** Largest log page read: 200 entries measured about 450 KB; a larger page answers `unknown`. */
+const ANCESTRY_PAGE_LIMIT = 2 * 1024 * 1024;
+
+/** `not-ahead` only for the same commit: the first-parent log cannot prove anything else. */
+export type Ancestry = 'ahead' | 'not-ahead' | 'unknown';
+/** Whether `descendant` is strictly ahead of `ancestor` in the internal repo. Never throws. */
+export async function internalAncestry(
+  access: RepoAccess,
+  ancestor: string,
+  descendant: string,
+  deadline: number,
+  pageEntries = ANCESTRY_PAGE_ENTRIES
+): Promise<Ancestry> {
+  if (!/^[a-f0-9]{40}$/.test(ancestor) || !/^[a-f0-9]{40}$/.test(descendant)) return 'unknown';
+  if (ancestor === descendant) return 'not-ahead';
+  for (let offset = 0; ;) {
+    const remaining = deadline - Date.now();
+    if (remaining < 1000) return 'unknown';
+    let entries: unknown[];
+    try {
+      const response = await fetch(
+        `https://api.cloudflare.com/client/v4/accounts/${access.accountId}/artifacts/namespaces/${ARTIFACTS_NAMESPACE}/repos/${access.name}/log?ref=${descendant}&limit=${pageEntries}&offset=${offset}`,
+        {
+          headers: { Authorization: 'Bearer ' + access.token },
+          signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remaining)),
+        }
+      );
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        logFailure(
+          {
+            check: 'artifacts',
+            cause: response.status >= 500 ? 'server-error' : 'refused',
+            status: response.status,
+          },
+          1,
+          false,
+          {},
+          false
+        );
+        return 'unknown';
+      }
+      const text = await boundedText(response, ANCESTRY_PAGE_LIMIT);
+      const parsed = JSON.parse(text) as unknown;
+      const result =
+        parsed && typeof parsed === 'object'
+          ? (parsed as Record<string, unknown>).result
+          : undefined;
+      if (!Array.isArray(result)) return 'unknown';
+      entries = result;
+    } catch (error) {
+      const name = (error as { name?: unknown } | null)?.name;
+      const cause =
+        name === 'TimeoutError' ? 'timeout' : name === 'SyntaxError' ? 'invalid' : 'network';
+      logFailure({ check: 'artifacts', cause }, 1, false, {}, false);
+      return 'unknown';
+    }
+    const hashes = entries.map((entry) =>
+      entry && typeof entry === 'object' ? (entry as Record<string, unknown>).hash : undefined
+    );
+    // The log must start at the commit itself, or it is not the history asked about.
+    if (offset === 0 && hashes[0] !== descendant) return 'unknown';
+    const found = hashes.indexOf(ancestor);
+    if (found >= 0) return 'ahead';
+    // The end of the first-parent log without the older commit decides nothing (see above).
+    if (entries.length < pageEntries) return 'unknown';
+    offset += entries.length;
+  }
 }
 
 /** Where a build of one commit takes its source from. */

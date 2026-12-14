@@ -137,6 +137,43 @@ a database rollback, so rolling back to an older version isn't offered. A releas
 commit on SAM's `main` branch whose full test run succeeded, tagged daily as `vYYYY.MM.DD`
 (`.github/workflows/release.yml`).
 
+### How the update check reads GitHub
+
+GitHub allows few anonymous API calls from Cloudflare's shared network addresses, so the check
+avoids them where it can (`apps/installer/src/service/github-read.ts`):
+
+- **The latest release** comes from git's own protocol (the newest `vYYYY.MM.DD` tag and its
+  commit), which GitHub's API limit does not count.
+- **"Is it newer?"** is answered from the installation's own copy of SAM's code (below) when that
+  copy holds the release, and by GitHub's compare otherwise. GitHub is still asked whether it knows
+  the release commit.
+- **Every GitHub read is retried** when GitHub is rate limiting, failing (5xx) or slow, within
+  about 45 seconds per check. Vars on the service's Worker tune this:
+  `GITHUB_READ_BUDGET_SECONDS` (default 45), `GITHUB_READ_ATTEMPTS` (default 3) and
+  `GITHUB_READ_BACKOFF_MS` (first retry delay, default 1000, doubled per attempt).
+
+If a read still fails, the page names it, for example **GitHub refused the request (rate limited)
+while checking that the release is newer than your installed source. Retry in a few minutes.**
+That is a different message from **This release does not support this installer protocol**, which
+means the release itself cannot be installed this way. Your installation is unchanged either way.
+
+**GitHub read token.** If GitHub keeps rate limiting the check, add a token under **GitHub read
+token** on the service page: a fine-grained personal access token with **Public repositories
+(read-only)** access, or a classic token with no scopes. The service checks the token with GitHub,
+refuses a classic token that carries any scope, and stores it as a secret of the service's Worker
+(`GITHUB_READ_TOKEN`, `apps/installer/src/service/github-token.ts`). It is sent only to GitHub's API
+and file hosts, never shown again and never logged. **Remove the token** deletes it. The service
+cannot see a fine-grained token's permissions, so give it nothing beyond public read access.
+Saving or removing it deploys a new version of the service, so it is refused while a deployment or
+a sync is running.
+
+**Logs.** The service's Worker has Workers Logs on (set when it is created and on every
+self-update). Each failed read logs a `Source read failed` line with the check (`release`,
+`compare`, `commit`, `raw` or `artifacts`), the HTTP status and GitHub's rate-limit headers. See
+them under **Workers & Pages → the `sam-maintenance-…` Worker → Logs** in the Cloudflare dashboard.
+
+### The service updates itself
+
 After every successful install, update or takeover, the installation service also updates itself
 to the version that ships with the SAM it just deployed (`apps/installer/src/service/self-update.ts`).
 Its vars, secrets and stored state stay as they are. If that step fails, your SAM is still
