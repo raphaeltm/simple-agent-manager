@@ -77,6 +77,23 @@ describe('the source check across a replaced history', () => {
     expect(gh.asked.filter((line) => !line.includes(`compare ${commit}...${older}`))).toEqual([]);
   });
 
+  it('names a GitHub read that failed while checking the replaced history', async () => {
+    const gh = replaced();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) =>
+        String(input).includes('/commits/')
+          ? new Response('', { status: 503 })
+          : (gh.answer(String(input), init) ?? supportedSourceFetch(input, init))
+      )
+    );
+    expect(await verifySource(later, commit, [], undefined, false, reads(), true)).toMatchObject({
+      ok: false,
+      reason: 'source-unavailable',
+      failure: { check: 'commit', cause: 'server-error' },
+    });
+  });
+
   it('builder input: carries the approval only with a predecessor to cross from', () => {
     const base = {
       jobId: 'f'.repeat(32),
@@ -191,6 +208,23 @@ describe('the owner’s update across a replaced history', () => {
     expect(refused.status).toBe(409);
     expect(flat(await refused.text())).toContain('GitHub history was replaced since you reviewed');
     expect(w.deploy.starts).toHaveLength(1);
+  });
+
+  it('starts nothing when the approval cannot be written to the audit log', async () => {
+    const w = await installedThenReplaced({ current: later });
+    const text = await (await w.request('/update-preview', {})).text();
+    const approval = /name="approval" value="([a-f0-9]{64})"/.exec(text)![1]!;
+    const put = w.coordinatorMemory.storage.put;
+    w.coordinatorMemory.storage.put = async (key: string, value: unknown) => {
+      if (key === 'agentAudit') throw new Error('storage unavailable');
+      return put(key, value);
+    };
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const response = await w.request('/update', { approval });
+    expect(response.status).toBe(503);
+    expect(flat(await response.text())).toContain('Approval not recorded');
+    expect(w.deploy.starts).toHaveLength(1);
+    expect(manifest(w).lastSuccessfulCommit).toBe(commit);
   });
 
   it('offers no approval for a release that is not on GitHub main', async () => {

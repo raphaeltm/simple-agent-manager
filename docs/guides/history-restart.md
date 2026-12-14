@@ -15,6 +15,10 @@ is the cut-over procedure. It has **not** been run; it needs Raphaël's timing.
 | Daily release (`.github/workflows/release.yml`) | Releases the first green commit of the new history when the previous CalVer release shares no history with `main`, and logs it. Shared history still skips.                                                               |
 | Production deploy (`deploy.yml`)                | Deploys the tip after its own CI; no ancestry check. The VM agent release is a content hash once the content-hash release identity (#3121) is merged; the script refuses to run before that.                              |
 
+Every other git-ancestry or full-history dependency found in deploy, release, CI and installer code
+is listed with its verdict (fixed, fine or moot) in PR #3127's description. Notably
+`scripts/deploy/durable-object-migrations.ts` reads the `wrangler.toml` migration list, not git.
+
 ## Before the cut-over
 
 1. The staging switch is complete, #3121 (content-hash VM agent release) is merged and deployed,
@@ -53,7 +57,7 @@ By hand instead: Settings → Rules → Rulesets → **Main** → Bypass list �
 scripts/deploy/fresh-root-cutover.sh run --confirm-rewrite-main=raphaeltm/simple-agent-manager
 ```
 
-It refuses without that exact confirmation, then:
+It refuses without that exact confirmation, or when the remote is not that repository. Then it:
 
 1. pushes old `main` to `archive/pre-fresh-root-YYYY-MM` (`--archive-tag` to change it);
 2. builds one root commit from old `main`'s tree (checked identical);
@@ -72,8 +76,11 @@ Old CalVer tags keep naming old commits. Nothing is deleted.
    fork-sync documentation in `apps/www/src/content/docs/docs/guides/self-hosting.mdx`. Not
    before: one self-hoster still uses them until he moves to the installer.
 3. Each installation service's owner selects **Check for an update** and approves the one update
-   across the replaced history. Staging services in staging mode need nothing.
-4. Agents re-create the open PRs from `open-prs.tsv`: apply `git diff <base_sha> <head_sha>` onto
+   across the replaced history. Staging services in staging mode need nothing. This is also the
+   live check of the cut-over: the page must say **GitHub history was replaced**, the approval
+   must appear under **Agent access**, and the update must complete. If the page shows **Update
+   unavailable** instead, GitHub does not know the deployed commit (check the archive tag).
+4. Agents re-create the open PRs from `open-prs.tsv` (its titles are untrusted text): apply `git diff <base_sha> <head_sha>` onto
    the new `main` (the trees match outside removed paths), open the new PR, and close the old one
    with a link to it.
 5. Unpause the triggers. The next daily release is an ordinary forward release.

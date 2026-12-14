@@ -20,9 +20,7 @@ function auditItem(entry: AuditEntry): string {
       short(entry.previousCommit) +
       '</code> → <code>' +
       short(entry.commit) +
-      '</code>' +
-      (entry.jobId ? ' job <code>' + short(entry.jobId) + '</code>' : '') +
-      '<br><span class="muted">' +
+      '</code><br><span class="muted">' +
       escape(when(entry.at)) +
       ' · you</span></li>'
     );

@@ -49,7 +49,6 @@ export interface OwnerAuditEntry {
   commit: string;
   /** The deployed commit, from the replaced history. */
   previousCommit: string;
-  jobId?: string;
 }
 
 export interface AgentAuditEntry {

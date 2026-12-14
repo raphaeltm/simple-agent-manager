@@ -67,15 +67,19 @@ TODAY="${FRESH_ROOT_DATE:-$(date -u +%Y.%m.%d)}"
 git check-ref-format "refs/tags/$ARCHIVE_TAG" || fail "invalid archive tag name: $ARCHIVE_TAG"
 mkdir -p "$STATE_DIR"
 
+# Exactly one ruleset of that name, or nothing is changed.
 ruleset_id() {
-  gh api "repos/$REPO/rulesets" --jq ".[] | select(.name == \"$RULESET_NAME\") | .id"
+  local ids
+  ids=$(gh api "repos/$REPO/rulesets" --jq '.[] | [.name, (.id | tostring)] | @tsv' |
+    awk -F '\t' -v name="$RULESET_NAME" '$1 == name { print $2 }')
+  [ "$(printf '%s\n' "$ids" | grep -c .)" = 1 ] || fail "expected exactly one ruleset named $RULESET_NAME, found: ${ids:-none}"
+  printf '%s\n' "$ids"
 }
 
 case "$COMMAND" in
   ruleset-open)
     [ "$GITHUB" = 1 ] || fail "ruleset-open needs GitHub"
     id=$(ruleset_id)
-    [ -n "$id" ] || fail "no ruleset named $RULESET_NAME"
     backup="$STATE_DIR/ruleset-$id.json"
     [ -e "$backup" ] && fail "$backup exists: restore it first (ruleset-restore)"
     gh api "repos/$REPO/rulesets/$id" >"$backup"
@@ -101,6 +105,15 @@ case "$COMMAND" in
   plan | run) ;;
   *) usage ;;
 esac
+
+# The remote that gets rewritten must be the repository named and confirmed.
+if [ "$GITHUB" = 1 ]; then
+  url=$(git remote get-url "$REMOTE")
+  case "$url" in
+    "https://github.com/$REPO" | "https://github.com/$REPO.git" | "git@github.com:$REPO" | "git@github.com:$REPO.git") ;;
+    *) fail "remote $REMOTE is $url, not github.com/$REPO" ;;
+  esac
+fi
 
 # --- What would change ---
 git fetch --quiet --no-tags "$REMOTE" "+refs/heads/main:refs/remotes/$REMOTE/main"
@@ -139,8 +152,9 @@ if [ "$GITHUB" = 1 ]; then
   # `git diff <merge-base(base, head)> <head>` onto the new main.
   gh pr list --repo "$REPO" --state open --limit 200 \
     --json number,title,headRefName,headRefOid,baseRefName,isDraft,author \
-    --jq '.[] | [.number, .baseRefName, .headRefName, .headRefOid, (.isDraft | tostring), .author.login, .title] | @tsv' \
-    >"$PR_FILE.tmp"
+    --jq '.[] | [.number, .baseRefName, .headRefName, .headRefOid, (.isDraft | tostring), .author.login, .title] | @tsv' |
+    # Titles are untrusted text: no terminal control characters reach the screen or the file.
+    tr -d '\000-\010\013-\037\177' >"$PR_FILE.tmp"
   : >"$PR_FILE"
   printf 'number\tbase_ref\tbase_sha\thead_ref\thead_sha\tdraft\tauthor\ttitle\n' >>"$PR_FILE"
   while IFS=$'\t' read -r number base_ref head_ref head_sha draft author title; do
@@ -161,6 +175,20 @@ fi
 
 # --- The cut-over ---
 [ "$CONFIRM" = "$REPO" ] || fail "refusing to rewrite main: pass --confirm-rewrite-main=$REPO"
+STAGE="before any change"
+# Whatever happens from here, say where it stopped and what is still open.
+on_exit() {
+  local code=$?
+  if [ "$code" != 0 ]; then
+    echo "fresh-root-cutover: stopped $STAGE (exit $code)." >&2
+    [ "$STAGE" = "after replacing main" ] &&
+      echo "main is already replaced; tag and release the new root by hand ($NEW_TAG on ${ROOT:-?})." >&2
+  fi
+  if ls "$STATE_DIR"/ruleset-*.json >/dev/null 2>&1; then
+    echo "The ruleset is still open: $0 ruleset-restore --repo $REPO --state-dir $STATE_DIR" >&2
+  fi
+}
+trap on_exit EXIT
 existing=$(git ls-remote --tags "$REMOTE" "refs/tags/$ARCHIVE_TAG^{}" | cut -f1)
 [ -z "$existing" ] || [ "$existing" = "$OLD_MAIN" ] || fail "archive tag $ARCHIVE_TAG already names $existing"
 
@@ -170,6 +198,7 @@ if [ -z "$existing" ]; then
   git push --quiet "$REMOTE" "refs/tags/$ARCHIVE_TAG"
 fi
 echo "Archived old main: $ARCHIVE_TAG -> $OLD_MAIN"
+STAGE="after archiving, before replacing main"
 
 # 2. One root commit with exactly the old main's tree.
 ROOT=$(git commit-tree "$TREE" -m "SAM: new history from $TODAY
@@ -182,6 +211,7 @@ This commit's tree is identical to that commit's tree.")
 git push --quiet --force-with-lease="refs/heads/main:$OLD_MAIN" "$REMOTE" "$ROOT:refs/heads/main" ||
   fail "push refused: open the ruleset first ($0 ruleset-open) or main moved (re-run plan)"
 echo "New main: $ROOT"
+STAGE="after replacing main"
 
 # 4. The latest release, re-tagged on the new root: installations find a release on the new main
 #    at once (their owners approve crossing the replaced history once), and the next daily
@@ -193,6 +223,7 @@ if [ "$GITHUB" = 1 ]; then
     --notes "First release after SAM's git history was restarted. Same code as ${LATEST_TAG:-the previous release} and newer main commits up to \`$OLD_MAIN\`; the previous history is kept under the tag \`$ARCHIVE_TAG\`. Installation services ask their owner to approve this update once."
 fi
 echo "Released $NEW_TAG at $ROOT"
+STAGE="done"
 
 echo
 echo "Done. Next: restore the ruleset, then have agents re-create the PRs listed in $PR_FILE."

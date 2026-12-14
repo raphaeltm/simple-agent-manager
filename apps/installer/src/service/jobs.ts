@@ -393,23 +393,29 @@ async function approvedUpdate(
     await requestJob(service, manifest, source);
     return seeHome();
   }
+  // The approval is recorded before anything starts: no audit entry, no update.
   const previousCommit = manifest.lastSuccessfulCommit ?? '';
-  const jobId = await requestJob(service, manifest, source, { historyReplaced: true });
-  await recordAudit(service, {
-    at: Date.now(),
-    actor: 'owner',
-    action: 'history-replaced-approved',
-    result: 'ok',
-    status: 303,
-    commit: source,
-    previousCommit,
-    jobId,
-  }).catch(() =>
+  try {
+    await recordAudit(service, {
+      at: Date.now(),
+      actor: 'owner',
+      action: 'history-replaced-approved',
+      result: 'ok',
+      status: 303,
+      commit: source,
+      previousCommit,
+    });
+  } catch {
     console.error('History replacement approval not recorded in the audit log', {
       commit: source,
       previousCommit,
-    })
-  );
+    });
+    return page(
+      '<h1>Approval not recorded</h1><p>The approval could not be written to the audit log, so nothing was started. Your installation is unchanged. Check for an update again.</p>',
+      503
+    );
+  }
+  const jobId = await requestJob(service, manifest, source, { historyReplaced: true });
   console.log('Owner approved an update across replaced GitHub history', {
     commit: source,
     previousCommit,

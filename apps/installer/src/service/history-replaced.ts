@@ -24,7 +24,11 @@ import type { InstallationManifest, ServiceContext } from './types';
 
 export type Replaced = 'yes' | 'no' | 'unknown';
 
-/** Whether `commit` is on GitHub main and `previous` belongs to a history GitHub main replaced. */
+/**
+ * Whether `commit` is on GitHub main and `previous` belongs to a history GitHub main replaced.
+ * A GitHub read that fails (rate limit, 5xx, timeout) is thrown as its ReadFailure, so the caller
+ * can name it; `unknown` remains only for the on-main check, which does not say why.
+ */
 export async function historyReplaced(
   previous: string,
   commit: string,
@@ -41,10 +45,12 @@ export async function historyReplaced(
     });
   } catch (error) {
     // GitHub answers an unknown commit SHA with 422 "No commit found", a malformed one with 404.
-    return error instanceof ReadFailure &&
+    if (
+      error instanceof ReadFailure &&
       (error.info.cause === 'missing' || error.info.status === 422)
-      ? 'no'
-      : 'unknown';
+    )
+      return 'no';
+    throw error;
   }
   try {
     // Any answer is a shared history (ahead, behind or diverged): not a replaced one.
@@ -57,7 +63,7 @@ export async function historyReplaced(
     return 'no';
   } catch (error) {
     if (error instanceof ReadFailure && error.info.cause === 'missing') return 'yes';
-    return 'unknown';
+    throw error;
   }
 }
 
