@@ -23,10 +23,22 @@ is listed with its verdict (fixed, fine or moot) in PR #3127's description. Nota
 
 1. The staging switch is complete, #3121 (content-hash VM agent release) is merged and deployed,
    and the external self-hoster has moved to the installer.
-2. Announce a merge freeze on the maintenance channel. Pause triggers that merge or tag: the PR
+2. **Every installation service runs code that knows about a replaced history.** A service gets
+   new code only from a successful owner-approved update, which a service from before PR #3127
+   could no longer pass after the cut-over (`self-update.ts`). So, before rewriting `main`:
+   - a release containing PR #3127 exists;
+   - every installation service that is not in staging mode (production once taken over, the
+     self-hoster's) has updated to that release or later, and its page shows the service update
+     succeeded (`serviceUpdate` status `updated` or `current`);
+   - each staging service, likewise, through one owner-approved update (coordinate with the
+     staging owner; staging mode does not self-update the service from agent deploys).
+
+   A service that missed this refuses every update after the cut-over, with no in-service way out.
+
+3. Announce a merge freeze on the maintenance channel. Pause triggers that merge or tag: the PR
    shepherd, the daily release, Dependabot. Let running tasks finish or park.
-3. `main`'s tip has a green CI run (the script checks it).
-4. Dry run, read-only, from a clean clone:
+4. `main`'s tip has a green CI run (the script checks it).
+5. Dry run, read-only, from a clean clone:
 
    ```bash
    scripts/deploy/fresh-root-cutover.sh plan
