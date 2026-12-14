@@ -66,3 +66,14 @@ ineligible for reuse once (rule 74 incident class).
   not a published release; left unchanged.
 - `ci-suite-selection.test.ts > packages` fails locally only because of ignored generated
   `apps/www/public/scripts/mermaid-chunks/` files; unrelated.
+
+## Staging verification (2026-12-14, primary staging, installation-service path)
+
+- `staging-service.mjs deploy staging --commit 2b46d775` job 0da01872adc8729082c292bf2721b6ed completed 04:54Z
+  (preflight ran the new resolver; "Publishing agent artifacts" uploaded the content-hash release, no immutable-key conflict).
+- `GET /api/agent/install-script` requests `release=a427371313a1f61c1f1792b4d052df0365a3e386`; the R2 download for it returns 200.
+- New node 01M9SERYFNTKG4ANQWM18S02NT: first heartbeat 05:03:09Z; `system-info` reports agent version
+  `a427371313a1f61c1f1792b4d052df0365a3e386`, buildDate `unknown`, go1.26.12. Deleted (both test nodes NOT_FOUND).
+- Smoke: 12 passed, 1 skipped (opt-in perf audit). The first run's 3 Settings failures were 429 token-login
+  rate limits caused by my concurrent VM-check login; re-run alone: 3/3 passed.
+- Slot released 05:06Z.
