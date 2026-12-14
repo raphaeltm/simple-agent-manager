@@ -35,10 +35,12 @@ is listed with its verdict (fixed, fine or moot) in PR #3127's description. Nota
 
    A service that missed this refuses every update after the cut-over, with no in-service way out.
 
-3. Announce a merge freeze on the maintenance channel. Pause triggers that merge or tag: the PR
+3. **The live rehearsal on staging 2 passed** ([below](#live-rehearsal-on-staging-2-required)).
+   It is the first time the replaced-history path runs against real GitHub and a real service.
+4. Announce a merge freeze on the maintenance channel. Pause triggers that merge or tag: the PR
    shepherd, the daily release, Dependabot. Let running tasks finish or park.
-4. `main`'s tip has a green CI run (the script checks it).
-5. Dry run, read-only, from a clean clone:
+5. `main`'s tip has a green CI run (the script checks it).
+6. Dry run, read-only, from a clean clone:
 
    ```bash
    scripts/deploy/fresh-root-cutover.sh plan
@@ -98,7 +100,42 @@ Old CalVer tags keep naming old commits. Nothing is deleted.
 5. Unpause the triggers. The next daily release is an ordinary forward release.
 6. Optionally ask GitHub Support to purge unreachable objects (old PR refs keep them alive).
 
-## Rehearsal
+## Live rehearsal on staging 2 (required)
+
+A replaced history can be reproduced without rewriting `main`: an orphan commit on a throwaway
+branch shares no history with `main`, and GitHub's compare of the two answers the same 404 "No
+common ancestor" the real cut-over produces. Scheduled with Raphaël, who owns steps c and d; the
+staging owner (task 01M9EDM2BDMJGBGPHPS9NXJTKK) coordinates staging 2.
+
+a. **Service code.** Staging 2's service updates itself to a release containing PR #3127, through
+one owner-approved update, and its page shows the service update succeeded.
+b. **Deploy an orphan root.** An agent builds a single root commit from `main`'s tree exactly as
+the script does (`git commit-tree "$(git rev-parse origin/main^{tree})" -m "rehearsal root"`),
+pushes it to GitHub as `rehearsal/fresh-root` and to staging 2's internal repo as an `agent/...`
+branch, and deploys it with staging mode on (`scripts/deploy/staging-service.mjs deploy`).
+The deployed commit becomes the service's last successful commit (`jobs.ts`, `recordSuccess`).
+This also proves a history-free tree builds and deploys through the installer (content-hash VM
+agent release, no history).
+c. **Refusal.** Raphaël turns staging mode off and selects **Check for an update**. Expected:
+**GitHub history was replaced**, because:
+
+- the internal repo's log of the latest release does not reach the orphan;
+- GitHub's compare answers 404;
+- the release is on GitHub `main`;
+- GitHub knows the orphan through the throwaway branch (`history-replaced.ts`).
+
+An agent deploy of a `main` commit is refused with `HISTORY_REPLACED`. The internal `main` is
+untouched, because the orphan sits on an `agent/...` branch, so the `MAIN_REWRITTEN` check
+passes first.
+d. **Approval.** Raphaël approves the update to the latest release. It builds and deploys; the
+approval is listed under **Agent access**. The next update check is an ordinary forward check
+(**You are up to date**, or **Review your update** for a newer release).
+e. **Restore.** Staging mode back on; delete `rehearsal/fresh-root` on GitHub and the `agent/...`
+branch in the internal repo.
+
+If step c shows anything else, stop: the cut-over would strand every service the same way.
+
+## Local rehearsal
 
 `apps/installer/tests/history-restart-rehearsal.test.ts` runs the script on throwaway local
 repositories and then updates the real service code across the result, staging mode off: the
