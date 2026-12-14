@@ -39,4 +39,4 @@ Canonical pnpm selfhost:test terminalSUCCESS:74files1348testsPASS6optionalSKIP.
 
 ## Reconciliation (2026-12-14)
 
-Archived by the weekly queue reconciliation. #3088 merged on 2026-12-11 through the required merge gate, and every Deploy Production run on `main` since then has succeeded (latest checked: run 49214332731 on `dcfc956cf`). 4 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3088's description and comments, not re-run here.
+Archived by the weekly queue reconciliation. #3088 merged on 2026-12-11 through the required merge gate, and production deploys followed. One Deploy Production run in the window failed: 48294751516 (2026-12-09 11:46Z, step "Resolve container images", on #3078's merge `d4ce01d55`). Run 48306218406 on `3819ed53b` succeeded about an hour later and superseded it. Every other non-skipped run through 49214332731 on `dcfc956cf` succeeded. 4 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3088's description and comments, not re-run here.

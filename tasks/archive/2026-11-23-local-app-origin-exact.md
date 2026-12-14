@@ -22,4 +22,4 @@ Local development only: deployed installations never take this branch.
 
 ## Reconciliation (2026-12-14)
 
-Archived by the weekly queue reconciliation. #2995 merged on 2026-12-08 through the required merge gate, and every Deploy Production run on `main` since then has succeeded (latest checked: run 49214332731 on `dcfc956cf`). 1 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #2995's description and comments, not re-run here.
+Archived by the weekly queue reconciliation. #2995 merged on 2026-12-08 through the required merge gate, and production deploys followed. One Deploy Production run in the window failed: 48294751516 (2026-12-09 11:46Z, step "Resolve container images", on #3078's merge `d4ce01d55`). Run 48306218406 on `3819ed53b` succeeded about an hour later and superseded it. Every other non-skipped run through 49214332731 on `dcfc956cf` succeeded. 1 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #2995's description and comments, not re-run here.

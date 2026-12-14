@@ -158,6 +158,6 @@ causes remain, and Raphaël asked for all of them to ship to production with two
 
 ## Reconciliation (2026-12-14)
 
-Archived by the weekly queue reconciliation. #3102 merged on 2026-12-10 through the required merge gate, and every Deploy Production run on `main` since then has succeeded (latest checked: run 49214332731 on `dcfc956cf`). 1 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3102's description and comments, not re-run here.
+Archived by the weekly queue reconciliation. #3102 merged on 2026-12-10 through the required merge gate, and production deploys followed. One Deploy Production run in the window failed: 48294751516 (2026-12-09 11:46Z, step "Resolve container images", on #3078's merge `d4ce01d55`). Run 48306218406 on `3819ed53b` succeeded about an hour later and superseded it. Every other non-skipped run through 49214332731 on `dcfc956cf` succeeded. 1 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3102's description and comments, not re-run here.
 
 The staging Chromium-style sleep criterion is ticked from #3102's staging evidence (Deploy Staging run 48497501296, chat `7f64d9ec…`: runtime links, FIFO and socket omitted, `sleep/success`). The production signed-URL scrub criterion stays unticked: it needs a production D1 count after the hourly scrub, which this reconciliation did not run. The scrub is a self-clearing hourly job over 2 known rows, so it is not tracked as separate work.

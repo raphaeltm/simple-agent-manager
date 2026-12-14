@@ -13,8 +13,11 @@ Check the work-tracking surfaces against what actually shipped, so the queue sho
   to a PR that has since merged: #2995, #2997, #2999, #3010, #3034, #3054, #3060, #3062, #3068,
   #3071, #3077, #3078, #3079, #3080, #3081, #3082, #3085, #3086, #3087, #3088, #3090, #3091, #3093,
   #3098, #3102 and #3108. The unchecked items were their post-merge steps: CI, CodeRabbit, merge,
-  deploy and smoke. Deploy Production has succeeded on every `main` merge since then (latest
-  checked: run 49214332731 on `dcfc956cf`), so last week's R2 backend blocker is gone.
+  deploy and smoke. Production deploys followed them. One run failed: 48294751516 (2026-12-09,
+  "Resolve container images", on #3078's merge). Run 48306218406 superseded it an hour later, and
+  every other non-skipped run through 49214332731 on `dcfc956cf` succeeded, so last week's R2
+  backend blocker is gone. The current tip `32dd147d8` (#3121) has no push CI or deploy: its
+  squash body carries a literal `[skip ci]`. The next clean merge to `main` ships it.
 - Two criteria could not be proven and stay unticked in their archived records, each with a reason:
   - the production signed-URL scrub count from #3102. It is a self-clearing hourly job over 2 rows.
   - #3098's "Deploy Staging finishes" criterion. #3126 retired that workflow, so the criterion is obsolete.
@@ -25,7 +28,7 @@ Check the work-tracking surfaces against what actually shipped, so the queue sho
   - keyword search for each of this week's merged PRs (GPT-6.3, steering, OAuth refresh rate
     limits, sleep failures, library reservations, debugging traces, cgo/reproducible builds,
     content-hash release identity, repo shrink, staging via installation services, deleted
-    projects): one shipped item and one partly shipped item;
+    projects): two partly shipped items, both narrowed;
   - a duplicate scan of the 13 new entries against older ones: one overlap to consolidate and
     one related pair to cross-link.
 - 1 open PR is older than 7 days: #2993 (opened 2026-11-23). Last week's other six (#2995, #2997,
@@ -40,8 +43,11 @@ Check the work-tracking surfaces against what actually shipped, so the queue sho
 - [x] Archive the 26 merged active records, each with a dated reconciliation note; tick only the
       post-merge items the merge and green production deploys prove, and leave unproven ones open
       with a reason
-- [x] Archive `2026-11-15-vm-agent-reproducible-build-across-runners.md`: shipped by #3099, and
-      its toolchain-in-identity criterion was deliberately declined in #3121
+- [x] Narrow `2026-11-15-vm-agent-reproducible-build-across-runners.md`:
+  - the VM-agent part shipped in #3099;
+  - toolchain-in-identity was declined in #3121;
+  - kept open for the `ubuntu-24.04` runner pins. The Playwright pin comments in `ci.yml` and
+    `deploy-installer.yml` point at this file, which the task-completion validator caught.
 - [x] Narrow `2026-12-10-internal-repo-size-headroom.md`. Its measurement is done, and #3122
       and #3121 changed the remedy picture. The rest stays open until the history restart.
 - [x] Consolidate the installer smoke flake criteria from `2026-11-06-…-consent-scopes-and-flakes`
