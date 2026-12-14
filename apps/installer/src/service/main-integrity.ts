@@ -8,9 +8,9 @@
 //   sync is started;
 // - the sync job (sync-supervisor.ts) checks the same relationship on every sync and repairs a
 //   rewritten `main` by moving it back onto GitHub's line.
+import { GITHUB_API, githubJson, type GithubReads, githubReads } from './github-read';
 import { internalBranchHead, internalRepoAccess, UPSTREAM_BRANCH } from './internal-repo';
 import { refreshInternalRepo, saveInternalRepo, startSync } from './repo-sync';
-import { json, repository } from './source-policy';
 import type { ServiceContext } from './types';
 
 export type MainIntegrity =
@@ -28,11 +28,16 @@ interface Comparison {
  * to GitHub without being upstream code. Only `main...sha` being `identical` or `ahead` (main
  * is ahead of it) proves `sha` is on main's line.
  */
-export async function onUpstreamMain(sha: string): Promise<'yes' | 'no' | 'unknown'> {
+export async function onUpstreamMain(
+  sha: string,
+  reads: GithubReads = githubReads()
+): Promise<'yes' | 'no' | 'unknown'> {
   if (!/^[a-f0-9]{40}$/.test(sha)) return 'no';
   try {
-    const compared = await json<Comparison>(
-      repository + '/compare/' + sha + '...' + UPSTREAM_BRANCH + '?per_page=1&page=2'
+    const compared = await githubJson<Comparison>(
+      'compare',
+      GITHUB_API + '/compare/' + sha + '...' + UPSTREAM_BRANCH + '?per_page=1&page=2',
+      reads
     );
     if (compared.status === 'identical' || compared.status === 'ahead') return 'yes';
     if (compared.status === 'behind' || compared.status === 'diverged') return 'no';
@@ -45,12 +50,15 @@ export async function onUpstreamMain(sha: string): Promise<'yes' | 'no' | 'unkno
 }
 
 /** Compares the internal `main` with GitHub's. Never throws. */
-export async function compareInternalMain(service: ServiceContext): Promise<MainIntegrity> {
+export async function compareInternalMain(
+  service: ServiceContext,
+  reads: GithubReads = githubReads(service.env)
+): Promise<MainIntegrity> {
   const access = internalRepoAccess(service.env);
   if (!access) return { state: 'unknown' };
   const head = await internalBranchHead(access, UPSTREAM_BRANCH);
   if (!head) return { state: 'unknown' };
-  const upstream = await onUpstreamMain(head);
+  const upstream = await onUpstreamMain(head, reads);
   if (upstream === 'yes') return { state: 'intact', head };
   if (upstream === 'no') return { state: 'rewritten', head };
   return { state: 'unknown' };
@@ -61,8 +69,11 @@ export async function compareInternalMain(service: ServiceContext): Promise<Main
  * `main` stays recorded (and shown) until a check finds it intact again or a sync repairs it;
  * detecting one starts that sync.
  */
-export async function checkInternalMain(service: ServiceContext): Promise<MainIntegrity> {
-  const integrity = await compareInternalMain(service);
+export async function checkInternalMain(
+  service: ServiceContext,
+  reads: GithubReads = githubReads(service.env)
+): Promise<MainIntegrity> {
+  const integrity = await compareInternalMain(service, reads);
   if (integrity.state === 'unknown') return integrity;
   const record = await refreshInternalRepo(service);
   if (integrity.state === 'intact') {

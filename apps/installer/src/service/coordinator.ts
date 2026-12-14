@@ -5,6 +5,7 @@ import { AGENT_API_PREFIX, agentApi } from './agent-api';
 import { agentAccessSection } from './agent-page';
 import { clearQueue } from './agent-queue';
 import { saveAgentTrust, TRUST_MAX_LENGTH } from './agent-trust';
+import { githubTokenSection, saveGithubToken } from './github-token';
 import {
   accessRecovery,
   bootstrapNext,
@@ -46,6 +47,7 @@ const ROUTES = [
   '/agent-trust',
   '/staging-mode',
   '/agent-queue-clear',
+  '/github-token',
 ];
 const JOB_ROUTES = ['/deploy', '/resume', '/cancel', '/setup', '/update-preview', '/update'];
 const FORM_LIMIT = 4096;
@@ -160,6 +162,10 @@ export class MaintenanceCoordinator {
       await saveStagingMode(this, mode === 'on');
       return seeHome();
     }
+    if (path === '/github-token') {
+      if (!this.env.INSTALLATION_CONFIG) return page('<h1>Deployment is not configured</h1>', 409);
+      return saveGithubToken(this, body);
+    }
     if (path === '/agent-queue-clear') {
       // The owner's reset of the deploy queue (agent-queue.ts): no holder, nobody waiting.
       await clearQueue(this);
@@ -171,6 +177,7 @@ export class MaintenanceCoordinator {
           (await maintenanceDeploymentPanel(this)) +
           (await agentAccessSection(this, origin)) +
           (await stagingModeSection(this)) +
+          githubTokenSection(this) +
           accessRecovery()
       );
     return page(ownerPage('', bootstrapNext(this.env.INSTALLER_ORIGIN)));

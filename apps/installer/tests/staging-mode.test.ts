@@ -14,7 +14,8 @@ const PROTOCOL = 'scripts/deploy/installer-protocol.json';
 
 /** An installation whose internal repo also holds an agent branch commit and an older one. */
 async function staging(on: boolean) {
-  const w = await installed({ commits: [older, agentCommit, later] });
+  // The older commit precedes the deployed one, as GitHub's comparison below says.
+  const w = await installed({ history: [older, commit, agentCommit, later] });
   const githubAsked: string[] = [];
   // GitHub: the agent commit is unknown, and the older commit is behind the deployed one.
   const realFetch = globalThis.fetch;

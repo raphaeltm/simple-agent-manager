@@ -91,6 +91,11 @@ export interface Options {
   mainComparison?: string;
   /** Commits the internal repo holds besides the deployed one; the last is its main head. */
   commits?: string[];
+  /**
+   * The internal repo's whole history, oldest first, the deployed commit included; replaces
+   * `commits`. The fake reads insertion order as the order of commits (internal-repo-fixture.ts).
+   */
+  history?: string[];
 }
 
 /** An installed SAM (first deploy completed by the owner) with a ready internal repo. */
@@ -111,7 +116,7 @@ export async function installed(options: Options = {}) {
         : Response.json({ status: answer });
     },
   });
-  w.makeReady([commit, ...(options.commits ?? [later])]);
+  w.makeReady(options.history ?? [commit, ...(options.commits ?? [later])]);
   await w.page('/sync', { go: '1' });
   w.sync.report({ state: 'completed', result: { before: later, after: later, upToDate: true } });
   await w.sync.builder.alarm();

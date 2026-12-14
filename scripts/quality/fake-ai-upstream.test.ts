@@ -196,19 +196,16 @@ describe('ensureCustomProvider', () => {
 });
 
 describe('deploy workflow step', () => {
-  it('runs only for staging deploys, hands the token to the script through env, and fails closed', () => {
-    const workflow = parse(
-      readFileSync(new URL('../../.github/workflows/deploy-reusable.yml', import.meta.url), 'utf8')
-    ) as { jobs: Record<string, { steps?: Array<Record<string, unknown>> }> };
-    const steps = Object.values(workflow.jobs).flatMap((job) => job.steps ?? []);
-    const step = steps.find((candidate) => candidate.name === 'Deploy staging fake AI upstream');
-    expect(step).toBeDefined();
-    expect(String(step!.if)).toContain("inputs.environment == 'staging'");
-    expect(step!.run).toBe('pnpm tsx scripts/deploy/fake-ai-upstream.ts');
-    expect(step!['continue-on-error']).toBeUndefined();
-    const env = step!.env as Record<string, string>;
-    expect(env.CLOUDFLARE_API_TOKEN).toBe('${{ secrets.CF_API_TOKEN }}');
-    expect(env.CREDENTIAL_ENVIRONMENT).toBe('${{ inputs.environment }}');
-    expect(env.AI_GATEWAY_ID).toBe('${{ steps.deploy_resources.outputs.ai_gateway }}');
+  it('is not part of the Actions deploy: the installer engine runs it for staging installations', () => {
+    const workflow = readFileSync(
+      new URL('../../.github/workflows/deploy-reusable.yml', import.meta.url),
+      'utf8'
+    );
+    expect(workflow).not.toContain('fake-ai-upstream.ts');
+    const engine = readFileSync(
+      new URL('../deploy/installer-engine-fake-ai.ts', import.meta.url),
+      'utf8'
+    );
+    expect(engine).toContain("'scripts/deploy/fake-ai-upstream.ts'");
   });
 });

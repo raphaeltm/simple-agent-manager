@@ -3,6 +3,7 @@
 // 2026-12-13): a missing repo answers 404 with code 10200, a token without the permission
 // 403, and a new repo's log an empty list.
 export interface FakeRepo {
+  /** A linear history, oldest first (insertion order). */
   commits: Set<string>;
   files: Map<string, string>;
 }
@@ -24,6 +25,8 @@ export function fakeArtifacts(account: string) {
     deletes: [] as string[],
     tokens: [] as FakeToken[],
     fileReads: [] as string[],
+    /** The query of every log read, in order. */
+    logReads: [] as string[],
     /** Token revocations Cloudflare answers with a 500 before it accepts them. */
     failRevokes: 0,
   };
@@ -94,8 +97,26 @@ export function fakeArtifacts(account: string) {
       return ok({ id: 'repo' });
     }
     if (parts.length === 2) return ok({ id: 'repo', name, default_branch: 'main' });
-    if (parts[2] === 'log')
-      return ok(repo.commits.size ? [{ hash: [...repo.commits].at(-1) }] : []);
+    if (parts[2] === 'log') {
+      state.logReads.push(parsed.search);
+      // A branch name lists from the newest commit; a commit hash lists from that commit, and
+      // an unknown hash lists nothing (as Cloudflare answers, observed 2026-12-13). The history
+      // is linear: Cloudflare's log is first-parent, so this is the shape it returns.
+      const list = [...repo.commits];
+      const ref = parsed.searchParams.get('ref') ?? 'main';
+      const end = /^[a-f0-9]{40}$/.test(ref) ? list.indexOf(ref) : list.length - 1;
+      const offset = Number(parsed.searchParams.get('offset') ?? 0);
+      const limit = Number(parsed.searchParams.get('limit') ?? 50);
+      return ok(
+        (end < 0 ? [] : list.slice(0, end + 1).reverse())
+          .slice(offset, offset + limit)
+          .map((hash) => {
+            const index = list.indexOf(hash);
+            const parent = list[index - 1];
+            return { hash, message: 'commit ' + index, parents: parent ? [parent] : [] };
+          })
+      );
+    }
     if (parts[2] === 'commit')
       // Cloudflare answers a missing commit with its generic not-found code, as for a repo.
       return repo.commits.has(parts[3] ?? '') ? ok({ hash: parts[3] }) : error(404, 10200);

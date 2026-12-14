@@ -570,7 +570,7 @@ Infrastructure changes require testing before production deployment.
 
 1. Merge to `main` triggers CI/CD
 2. CI runs tests, lint, typecheck
-3. Agent triggers staging deployment manually via `gh workflow run deploy-staging.yml --ref <branch>`
+3. Agent deploys the branch to a staging installation through its installation service (`scripts/deploy/staging-service.mjs`)
 4. Staging verification confirms the deployment works before merge
 5. Production deployment creates immutable version in Cloudflare
 

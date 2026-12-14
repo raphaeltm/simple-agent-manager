@@ -9,6 +9,7 @@ import {
   SERVICE_DURABLE_OBJECT_BINDINGS,
   SERVICE_DURABLE_OBJECT_CLASSES,
   SERVICE_MAIN_MODULE,
+  SERVICE_OBSERVABILITY,
   serviceArtifactsBinding,
   serviceScriptForm,
 } from './service/script-upload';
@@ -195,6 +196,7 @@ async function uploadMaintenance(
     {
       main_module: SERVICE_MAIN_MODULE,
       compatibility_date: SERVICE_COMPATIBILITY_DATE,
+      observability: SERVICE_OBSERVABILITY,
       // Only full installations run builds. Declaring a container needs the
       // containers.write scope, which bootstrap consent does not grant, so a
       // bootstrap upload that declares one is rejected with 403.

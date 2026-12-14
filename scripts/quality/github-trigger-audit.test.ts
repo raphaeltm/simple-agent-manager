@@ -217,60 +217,76 @@ describe('bounded GitHub audit signer', () => {
 });
 
 describe('audit workflow isolation', () => {
-  for (const path of ['github-trigger-production-audit.yml', 'deploy-staging.yml']) {
-    it(`${path} keeps key exposure step-local and audit opt-in`, () => {
-      const workflow = parse(readFileSync(resolve(root, '.github/workflows', path), 'utf8'));
-      if (path === 'deploy-staging.yml') {
-        expect(workflow.on.workflow_dispatch.inputs.github_trigger_audit_send_only.default).toBe(
-          false
-        );
-        expect(workflow.jobs.deploy.if).toContain('!inputs.github_trigger_audit_send_only');
-      } else {
-        expect(workflow.permissions).toEqual({});
-        expect(workflow.jobs['validate-manual-dispatch'].permissions).toEqual({
-          contents: 'read',
-          actions: 'read',
-        });
-        expect(workflow.jobs['github-trigger-audit'].permissions).toEqual({ contents: 'read' });
-        expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
-        expect(workflow.on.workflow_dispatch.inputs.target_commit_sha.required).toBe(true);
-        expect(workflow.on.workflow_dispatch.inputs.emergency_override_reason).toBeUndefined();
-        expect(workflow.concurrency.group).toContain("'deploy-production'");
-        expect(workflow.jobs['validate-manual-dispatch'].if).toContain(
-          "github.repository == 'raphaeltm/simple-agent-manager'"
-        );
-      }
-      const job =
-        path === 'github-trigger-production-audit.yml'
-          ? workflow.jobs['github-trigger-audit']
-          : workflow.jobs['smoke-tests'];
-      expect(job.env?.GH_WEBHOOK_SECRET).toBeUndefined();
-      expect(job.env?.GH_APP_PRIVATE_KEY).toBeUndefined();
-      const secretSteps = job.steps.filter(
-        (step: { env?: Record<string, unknown> }) => step.env?.GH_WEBHOOK_SECRET
-      );
-      expect(secretSteps).toHaveLength(1);
-      expect(secretSteps[0].run).toBe('node scripts/e2e/github-trigger-staging.mjs --phase=send');
-      // The webhook request must carry the deploy-check header through stricter zone protections.
-      expect(secretSteps[0].env.DEPLOY_CHECK_HEADER_VALUE).toBe(
-        '${{ secrets.DEPLOY_CHECK_HEADER_VALUE }}'
-      );
-      expect(job.env?.DEPLOY_CHECK_HEADER_VALUE).toBeUndefined();
-      if (path === 'github-trigger-production-audit.yml') {
-        expect(job.if).toContain("github.ref == 'refs/heads/main'");
-        expect(job.if).toContain("needs.validate-manual-dispatch.result == 'success'");
-        expect(job.environment).toBe('production');
-        expect(job.steps[0].with.ref).toBe('refs/heads/main');
-        const guard = job.steps.find(
-          (step: { name: string }) => step.name === 'Verify checked-out production SHA'
-        );
-        expect(job.steps.indexOf(guard)).toBeLessThan(job.steps.indexOf(secretSteps[0]));
-        expect(guard.env.EXPECTED_DEPLOY_SHA).toBe(
-          '${{ needs.validate-manual-dispatch.outputs.deploy_sha }}'
-        );
-      } else expect(secretSteps[0].if).toContain('inputs.github_trigger_audit_send_only');
+  it('staging-github-trigger-audit.yml sends only, with key exposure step-local', () => {
+    const workflow = parse(
+      readFileSync(resolve(root, '.github/workflows/staging-github-trigger-audit.yml'), 'utf8')
+    );
+    expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
+    expect(workflow.permissions).toEqual({ contents: 'read' });
+    const job = workflow.jobs.send;
+    expect(Object.keys(workflow.jobs)).toEqual(['send']);
+    expect(job.environment).toBe('staging');
+    expect(job.permissions).toEqual({ contents: 'read' });
+    expect(job.env).toBeUndefined();
+    const secretSteps = job.steps.filter(
+      (step: { env?: Record<string, unknown> }) => step.env?.GH_WEBHOOK_SECRET
+    );
+    expect(secretSteps).toHaveLength(1);
+    expect(secretSteps[0].run).toBe('node scripts/e2e/github-trigger-staging.mjs --phase=send');
+    expect(secretSteps[0].env.GITHUB_TRIGGER_AUDIT_ENVIRONMENT).toBeUndefined();
+    expect(secretSteps[0].env.DEPLOY_CHECK_HEADER_VALUE).toBe(
+      '${{ secrets.DEPLOY_CHECK_HEADER_VALUE }}'
+    );
+    // It deploys nothing: no deploy workflow call, no Wrangler, no Pulumi.
+    const text = readFileSync(
+      resolve(root, '.github/workflows/staging-github-trigger-audit.yml'),
+      'utf8'
+    );
+    expect(text).not.toMatch(/deploy-reusable|wrangler|pulumi/);
+  });
+
+  it('github-trigger-production-audit.yml keeps key exposure step-local and audit opt-in', () => {
+    const workflow = parse(
+      readFileSync(resolve(root, '.github/workflows/github-trigger-production-audit.yml'), 'utf8')
+    );
+    expect(workflow.permissions).toEqual({});
+    expect(workflow.jobs['validate-manual-dispatch'].permissions).toEqual({
+      contents: 'read',
+      actions: 'read',
     });
-  }
+    expect(workflow.jobs['github-trigger-audit'].permissions).toEqual({ contents: 'read' });
+    expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
+    expect(workflow.on.workflow_dispatch.inputs.target_commit_sha.required).toBe(true);
+    expect(workflow.on.workflow_dispatch.inputs.emergency_override_reason).toBeUndefined();
+    expect(workflow.concurrency.group).toContain("'deploy-production'");
+    expect(workflow.jobs['validate-manual-dispatch'].if).toContain(
+      "github.repository == 'raphaeltm/simple-agent-manager'"
+    );
+    const job = workflow.jobs['github-trigger-audit'];
+    expect(job.env?.GH_WEBHOOK_SECRET).toBeUndefined();
+    expect(job.env?.GH_APP_PRIVATE_KEY).toBeUndefined();
+    const secretSteps = job.steps.filter(
+      (step: { env?: Record<string, unknown> }) => step.env?.GH_WEBHOOK_SECRET
+    );
+    expect(secretSteps).toHaveLength(1);
+    expect(secretSteps[0].run).toBe('node scripts/e2e/github-trigger-staging.mjs --phase=send');
+    // The webhook request must carry the deploy-check header through stricter zone protections.
+    expect(secretSteps[0].env.DEPLOY_CHECK_HEADER_VALUE).toBe(
+      '${{ secrets.DEPLOY_CHECK_HEADER_VALUE }}'
+    );
+    expect(job.env?.DEPLOY_CHECK_HEADER_VALUE).toBeUndefined();
+    expect(job.if).toContain("github.ref == 'refs/heads/main'");
+    expect(job.if).toContain("needs.validate-manual-dispatch.result == 'success'");
+    expect(job.environment).toBe('production');
+    expect(job.steps[0].with.ref).toBe('refs/heads/main');
+    const guard = job.steps.find(
+      (step: { name: string }) => step.name === 'Verify checked-out production SHA'
+    );
+    expect(job.steps.indexOf(guard)).toBeLessThan(job.steps.indexOf(secretSteps[0]));
+    expect(guard.env.EXPECTED_DEPLOY_SHA).toBe(
+      '${{ needs.validate-manual-dispatch.outputs.deploy_sha }}'
+    );
+  });
 });
 
 it('keeps production deployment separate from the manual audit and rejects untrusted dispatch contexts', () => {

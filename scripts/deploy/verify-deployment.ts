@@ -1,7 +1,6 @@
 /**
  * Checks what a deploy published (deploy-reusable.yml, "Verify deployed commit"). It runs after
- * every deploy and is the final check of a production deploy; other environments also run the
- * stricter Health Check step after it.
+ * every deploy and is its final check.
  *
  * 1. Identity, authoritative: Cloudflare's account API must report the API Worker's newest
  *    deployment as one version at 100% whose message is `commit:<sha>`, the message the deploy
@@ -26,7 +25,7 @@ export const MAX_DEPLOY_VERIFY_TIMEOUT_MS = 600_000;
 export const MAX_DEPLOY_VERIFY_POLL_INTERVAL_MS = 60_000;
 export const MAX_DEPLOY_HEALTH_ATTEMPTS = 10;
 export const MAX_DEPLOY_HEALTH_REQUEST_TIMEOUT_MS = 100_000;
-/** Same range the staging Health Check step accepts for this shared variable (deploy-reusable.yml). */
+/** Lower bound for the per-request /health deadline. */
 export const MIN_DEPLOY_HEALTH_REQUEST_TIMEOUT_MS = 1_000;
 const CLOUDFLARE_API_BASE_URL = 'https://api.cloudflare.com/client/v4';
 
@@ -64,8 +63,7 @@ export function readDeployCheckSettings(env: NodeJS.ProcessEnv): DeployCheckSett
   function positive(name: string, fallback: number, max: number, min = 1) {
     const raw = env[name];
     if (!raw) return fallback;
-    // Plain decimal digits only, as the Health Check step's shell check requires for the shared
-    // DEPLOY_HEALTH_REQUEST_TIMEOUT_MS: Number() alone would also accept 1e4, 01000 or 0x3E8.
+    // Plain decimal digits only: Number() alone would also accept 1e4, 01000 or 0x3E8.
     const value = /^[1-9]\d*$/.test(raw) ? Number(raw) : Number.NaN;
     if (!Number.isSafeInteger(value) || value < min || value > max)
       throw new Error(

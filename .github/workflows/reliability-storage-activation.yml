@@ -36,7 +36,8 @@ on:
 permissions:
   contents: read
 
-# Shares the ordinary deployment lock; activation never cancels a deployment.
+# Production shares the production deployment lock; activation never cancels a deployment. Staging
+# deploys run through the installation service, so the staging group only serializes activations.
 concurrency:
   group: ${{ inputs.environment == 'production' && 'deploy-production' || 'deploy-staging' }}
   cancel-in-progress: false

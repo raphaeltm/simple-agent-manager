@@ -150,7 +150,7 @@ Contents: `cloud-init.log`, `cloud-init-output.log`, `journald-full.log` (50k li
 
 The recommended staging debugging flow is:
 
-1. **Deploy to staging** via `gh workflow run deploy-staging.yml --ref <branch>` (~7 min)
+1. **Deploy to staging** through its installation service (`node scripts/deploy/staging-service.mjs deploy <installation> --wait`, rule 13)
 2. **While waiting for deploy**: verify your assumptions using CF API queries (D1 state, KV flags, DNS records)
 3. **After deploy lands**: query D1 to confirm migrations ran and data looks right
 4. **Test the feature** via Playwright against `app.sammy.party`
@@ -163,10 +163,10 @@ The CF token gives you **read access** to most resources and **write access** to
 
 **You MUST NOT:**
 
-- Deploy Workers directly via the API (always use `gh workflow run`)
+- Deploy Workers directly via the API or Wrangler (staging deploys go through the installation service, production through GitHub Actions)
 - Modify D1 data (the token is read-only for D1 anyway)
 - Create or delete infrastructure resources
 
-Staging must replicate the exact production deploy pipeline. Direct API access is for **observing and understanding**, not for making changes that bypass GitHub Actions.
+Direct API access is for **observing and understanding**, not for making changes that bypass the deploy pipeline.
 
 The one exception is **KV writes for debugging** — flipping feature flags, clearing rate limit entries, or setting test values. These are ephemeral state changes that the next deploy would overwrite anyway.

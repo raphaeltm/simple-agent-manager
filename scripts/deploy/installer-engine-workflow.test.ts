@@ -51,14 +51,6 @@ describe('shared deployment workflow routing', () => {
       type: 'boolean',
       default: false,
     });
-    const staging = load('deploy-staging.yml');
-    expect(staging.on.workflow_dispatch?.inputs?.use_shared_engine).toMatchObject({
-      type: 'boolean',
-      default: false,
-    });
-    expect(staging.jobs.deploy?.with?.use_shared_engine).toBe(
-      '${{ inputs.use_shared_engine || false }}'
-    );
     const production = load('deploy.yml');
     expect(production.on.workflow_dispatch?.inputs).not.toHaveProperty('use_shared_engine');
     expect(production.jobs.deploy?.with).not.toHaveProperty('use_shared_engine');
@@ -121,25 +113,16 @@ describe('shared deployment workflow routing', () => {
       '${{ vars.CONTAINER_ROLLOUT_POLL_INTERVAL_MS }}'
     );
   });
-  it('verifies the deployed commit after every deploy, and runs Health Check everywhere but production', () => {
-    const health = steps.find((step) => step.name === 'Health Check');
+  it('verifies the deployed commit after every deploy, as the final check', () => {
     const verify = steps.find((step) => step.name === 'Verify deployed commit');
-    expect(health).toBeDefined();
     expect(verify).toBeDefined();
-    for (const environment of ['staging', 'staging2']) {
-      expect(active(health ?? {}, false, false, environment)).toBe(true);
-      expect(active(verify ?? {}, false, false, environment)).toBe(true);
-    }
-    // Production's last check is the account-API one: a runner blocked by the zone's own
-    // protections can never pass Health Check.
-    expect(active(health ?? {}, false, false, 'production')).toBe(false);
     expect(active(verify ?? {}, false, false, 'production')).toBe(true);
-    expect(steps.indexOf(verify ?? {})).toBeLessThan(steps.indexOf(health ?? {}));
-    // Neither runs on a dry run or on the shared-engine path, which has its own readiness check.
-    for (const step of [health, verify]) {
-      expect(active(step ?? {}, false, true, 'production')).toBe(false);
-      expect(active(step ?? {}, true, false, 'production')).toBe(false);
-    }
+    // The account-API check is the last one: a runner blocked by the zone's own protections
+    // could never pass a public /health poll, so no such step follows it.
+    expect(steps.find((step) => step.name === 'Health Check')).toBeUndefined();
+    // Not on a dry run or on the shared-engine path, which has its own readiness check.
+    expect(active(verify ?? {}, false, true, 'production')).toBe(false);
+    expect(active(verify ?? {}, true, false, 'production')).toBe(false);
     // After the last step that writes to the Worker (a secret write or an upload after the
     // check would leave a newer deployment than the one it read), and after the rollout wait.
     for (const name of [
@@ -223,10 +206,16 @@ describe('shared deployment workflow routing', () => {
       active(steps.find((step) => step.name === 'Setup Go for Shared Engine') ?? {}, true, true)
     ).toBe(false);
   });
-  it('preserves manual fork self-hosting and existing automatic production trust checks', () => {
-    const staging = load('deploy-staging.yml');
-    expect(Object.keys(staging.on)).toEqual(['workflow_dispatch']);
-    expect(String(staging.jobs.deploy?.if)).not.toContain('github.repository');
+  it('preserves existing automatic production trust checks', () => {
+    // Staging deploys go through each installation's own service, never through Actions.
+    expect(() => load('deploy-staging.yml')).toThrow();
+    // Branch pushes must not redeploy the staging installer: its pinned commit is what a new
+    // takeover approves. Only main pushes deploy (production); staging is a manual dispatch.
+    const installer = parse(readFileSync('.github/workflows/deploy-installer.yml', 'utf8')) as {
+      on: { push: { branches: string[] }; workflow_dispatch: unknown };
+    };
+    expect(installer.on.push.branches).toEqual(['main']);
+    expect(installer.on.workflow_dispatch).toBeDefined();
     const production = load('deploy.yml');
     const automatic = production.jobs['validate-automatic-dispatch'];
     expect(automatic?.if).toContain(
