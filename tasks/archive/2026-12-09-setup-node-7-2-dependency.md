@@ -18,7 +18,7 @@ Normal merge of current main retains already shipped work. Effective diff agains
 - [x] Independent local workflow/security specialist and task-completion review pass; address every finding and record durable Specialist Review Evidence on original PR.
 - [x] Push original branch normally, obtain current full CI and actual hosted setup-node/cache behavior, request CodeRabbit once at materially ready state through trusted label/workflow; reconcile all actual feedback.
 - [x] Determine applicable staging gate from pin-only configuration scope and independent review. No application/VM implementation changed, so do not allocate VM fixtures merely for action pins. If normal leased staging execution is needed to exercise changed deploy action, retain both-queue/lease/cleanup gates without altering deployment authority.
-- [ ] Fresh ownership/feedback/release audit; normal serial merge and observe actual automatic main CI/release as applicable. Never dispatch manual production deployment without Raphaël's approval.
+- [x] Fresh ownership/feedback/release audit; normal serial merge and observe actual automatic main CI/release as applicable. Never dispatch manual production deployment without Raphaël's approval.
 
 ## Verification limits and remaining work
 
@@ -36,3 +36,7 @@ Local action execution exercised the actual immutable dist artifact with Node22 
 - Normal staging2 lease release https://github.com/raphaeltm/simple-agent-manager/actions/runs/48289589355 succeeded; readback at 11:17:21 UTC confirmed holder null, free true and empty queue. Cleanup PASS; no resource/auth fixtures were allocated.
 
 This final evidence update changes only this task record; workflow/action inputs and staged implementation are unchanged. Reconcile fresh full CI on the evidence-update head before merge. Keep this task active until the original merges and the actual automatic release/basic production smoke is observed. No manual production deploy is authorized.
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #3078 merged on 2026-12-09 through the required merge gate, and production deploys followed. One Deploy Production run in the window failed: 48294751516 (2026-12-09 11:46Z, step "Resolve container images", on #3078's merge `d4ce01d55`). Run 48306218406 on `3819ed53b` succeeded about an hour later and superseded it. Every other non-skipped run through 49214332731 on `dcfc956cf` succeeded. 1 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3078's description and comments, not re-run here.

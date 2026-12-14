@@ -18,4 +18,8 @@ Local development only: deployed installations never take this branch.
 - [x] Tests: other loopback ports and a portless loopback origin are refused; the Vite origin on
       both hosts is still admitted; the strict interaction guard follows the same rule. Four new
       cases fail on the old predicate.
-- [ ] Review, exact-head CI, staging, merge, production deploy (after #2994).
+- [x] Review, exact-head CI, staging, merge, production deploy (after #2994).
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #2995 merged on 2026-12-08 through the required merge gate, and production deploys followed. One Deploy Production run in the window failed: 48294751516 (2026-12-09 11:46Z, step "Resolve container images", on #3078's merge `d4ce01d55`). Run 48306218406 on `3819ed53b` succeeded about an hour later and superseded it. Every other non-skipped run through 49214332731 on `dcfc956cf` succeeded. 1 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #2995's description and comments, not re-run here.

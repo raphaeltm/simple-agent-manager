@@ -1,4 +1,4 @@
-# Installer staging smoke: test under bootstrap consent scopes, and fix its flakes
+# Installer staging smoke: test under bootstrap consent scopes
 
 ## Problem
 
@@ -29,8 +29,11 @@ added in `a7586a0a0`.
       created and deleted by the smoke), so a container declaration or any new permission need
       fails the deploy. This needs a CI credential allowed to create account API tokens; the
       managed staging `CF_TOKEN` returns 9109 on `/tokens`.
-- [ ] The claim and health checks log the HTTP status and body kind on failure.
-- [ ] The claim step retries only on propagation-type responses (404/503, and 500 if shown to be
-      propagation), with a bounded deadline, and never retries an auth regression.
-- [ ] Root cause of the health=500 on a freshly uploaded maintenance Worker is identified or shown
-      to be propagation.
+
+## Reconciliation (2026-12-14)
+
+Narrowed to the consent-scope criterion. The flake criteria (log the claim and health status, retry
+only on propagation responses, explain `health=500` on a fresh upload) moved to
+`2026-12-10-installer-staging-smoke-propagation-flakes.md`, which tracks the same edge-propagation
+class with newer evidence. The readiness loop in `apps/installer/scripts/staging-smoke.ts` now logs
+the status and `cf-ray` and retries only 401/404/503. The claim and landing steps still do not.

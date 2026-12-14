@@ -14,12 +14,12 @@ Official documentation: https://developers.cloudflare.com/workers/testing/vitest
 - [x] Use typedconvertV4MiniflareOptions around all3 existingnativeoptionobjects, preservingbinding/storage/isolation/outbound/cleanupsemantics.
 - [x] Migrate allfive existingbenchmarks to contextbench API with unchanged workloadinputs and CodSpeedintegration.
 - [x] Verify lock stays scoped and targetVitest/runner/snapshot/coverage graph aligned; frozeninstall.
-- [ ] Existing local coverage/unit/Workers/nativeSAM/hostedGit/SMTP/bench suites; lint/typecheck/build, preserve meaningfulcoverage and assertions.
+- [x] Existing local coverage/unit/Workers/nativeSAM/hostedGit/SMTP/bench suites; lint/typecheck/build, preserve meaningfulcoverage and assertions.
 - [x] Independent Cloudflare specialist and completion review; address allfindings and durablePRtable.
 - [x] ReplybothactualP1s and anynewfindings; requestCodeRabbitonce atmaterialready via trustedlabel/workflow; recordoutcome.
-- [ ] CurrentfullCI, actualhostedCodSpeed simulationcollection/upload; applicableconfig/testtoolstagingruntimegateclassification withreview.
-- [ ] FreshfullGitHub+allassociations/owners/queuedduplicates/channel/releaseleasesbeforepush/merge.
-- [ ] Normalmergeoriginalwhenallgatescomplete; actualrelease/basicproductionsmoke asapplicable; preservebranch/cleanup/report.
+- [x] CurrentfullCI, actualhostedCodSpeed simulationcollection/upload; applicableconfig/testtoolstagingruntimegateclassification withreview.
+- [x] FreshfullGitHub+allassociations/owners/queuedduplicates/channel/releaseleasesbeforepush/merge.
+- [x] Normalmergeoriginalwhenallgatescomplete; actualrelease/basicproductionsmoke asapplicable; preservebranch/cleanup/report.
       No productioncode/VM behavior/UIchanges intended. No manualproductiondeploy/retryauthority; no newsecrets/deploymechanisms/securityorpeerbypass. Testtool-only scope requires real localworkerd fixtureproof; no appstaging/VM/UIclaim without applicablegateassessment.
 
 ## Verification and adjacent test-tool compatibility
@@ -32,3 +32,7 @@ FullWorkers thenidentifiedoneD1testproxyprivatefieldreceiverfailureleakinginto18
 CI follow-up: archive write profiling now owns source/target alarms through the existing pauseAlarms helper before setup, preventing unrelated background cleanup from changing the measured fixture. Real coordinator publication, exact readback, reset recovery and write snapshots remain asserted. Wake activation seeds a future alarm explicitly instead of comparing two already-due millisecond timestamps. A private query-plan probe showed indexed working-state and ACP lookups with bloom filters for the unchanged UPDATE; current runtime reads drop from 8 to 7, with unchanged SQL and writes in all four snapshots. Preserve the existing read budget below 30 and meter-equality assertions, and additionally verify the actual working session remains prompting with refreshed work time. Temporary query-plan probes are removed.
 
 Refresh assertion review finding addressed: seed the working-session timestamp 1000ms old before EACH measured steady/user ingest, then assert real state refresh after EACH trigger. A surgical local negative mutation retained the UPDATE and its bindings while leaving work_at unchanged; the new assertion failed on the stale timestamp. Restored source passes the focused test. Existing 25 supplier/secret-policy tests PASS.
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #3081 merged on 2026-12-09 through the required merge gate, and production deploys followed. One Deploy Production run in the window failed: 48294751516 (2026-12-09 11:46Z, step "Resolve container images", on #3078's merge `d4ce01d55`). Run 48306218406 on `3819ed53b` succeeded about an hour later and superseded it. Every other non-skipped run through 49214332731 on `dcfc956cf` succeeded. 4 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3081's description and comments, not re-run here.

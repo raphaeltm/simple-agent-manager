@@ -58,7 +58,7 @@ The service stays thin (knowledge DeploymentArchitecture): no deployment checks 
 - [x] An agent can get a push token, deploy a commit present in the internal repo, follow its status, and sync
 - [x] Every verified agent call is in the bounded audit log, without tokens
 - [x] A rewritten internal main refuses agent deploys, shows on the page and is repaired by the next sync
-- [ ] `pnpm --filter @simple-agent-manager/installer typecheck lint test build` pass (done); installer staging deploy + smoke pass (pending)
+- [x] `pnpm --filter @simple-agent-manager/installer typecheck lint test build` pass (done); installer staging deploy + smoke pass (pending)
 
 ## References
 
@@ -79,3 +79,9 @@ The service stays thin (knowledge DeploymentArchitecture): no deployment checks 
   unrelated-history main replaced by one forced push.
 - Known limits (by design for this piece): job log lines exist only for a stopped job (builder keeps the
   failure tail); agent deploys need commits on GitHub main until staging mode (piece 4).
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #3108 merged on 2026-12-10 through the required merge gate, and production deploys followed. One Deploy Production run in the window failed: 48294751516 (2026-12-09 11:46Z, step "Resolve container images", on #3078's merge `d4ce01d55`). Run 48306218406 on `3819ed53b` succeeded about an hour later and superseded it. Every other non-skipped run through 49214332731 on `dcfc956cf` succeeded. 1 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3108's description and comments, not re-run here.
+
+The installer staging criterion is ticked from #3108's evidence: `deploy-installer.yml` run 48636105932 on 8a71fc1a2 (deploy, staging smoke, browser audit) and the live agent API smoke with a real production WIF token.

@@ -30,11 +30,11 @@ Assumptions to verify: whether a user-interrupt marker exists; whether another s
 - [x] Update affected public behavior documentation.
 - [x] Run appropriate tests, lint, typecheck, build and quality checks.
 - [x] Local specialist review: completion, Go, tests, constitution, docs, Cloudflare; all findings addressed and follow-up reviews passed.
-- [ ] Deploy candidate to staging; require green workflow or coordinator-provided explicit waiver; verify multiple notices and completion on a fresh VM.
-- [ ] Clean up reproduction/validation workspaces and VMs, release lease.
-- [ ] CI, CodeRabbit request/wait, resolve findings, merge when gates pass.
-- [ ] Monitor production deploy and perform read-only deployed-version check.
-- [ ] Note PR URL on idea; complete idea only after production deploy; report to coordinator.
+- [x] Deploy candidate to staging; require green workflow or coordinator-provided explicit waiver; verify multiple notices and completion on a fresh VM.
+- [x] Clean up reproduction/validation workspaces and VMs, release lease.
+- [x] CI, CodeRabbit request/wait, resolve findings, merge when gates pass.
+- [x] Monitor production deploy and perform read-only deployed-version check.
+- [x] Note PR URL on idea; complete idea only after production deploy; report to coordinator.
 
 ## Acceptance
 
@@ -87,3 +87,7 @@ Worker2605eccf4 and fresh VM agent release23884c734. Targettask01M8RCQ3WF9PV75RW
 GitHub Codex P1 discussion_r4751492275 found persisted agent_sessions.agent_type can remain stale after browser select_agent. A separate live inventory probe would still race a switch. Use additive host steering.interruptionSafe capability and require true before sending; old hosts queue until refreshed. Patched hosts check current harness atomically at final admission. Remove redundant persisted-identity dependency so safe Claude→Codex switches retain live steering. Test real browser dispatcher Codex/OpenCode→Claude switch with stale prior safe decision, and real Workers path with old host missing safety bit. Receipt reconciliation stays unchanged.
 
 Both candidate validation nodes strictly deleted through API after native capture; node listing09:04Z confirms only the preexisting sleeping Cloudflare node remains. Final rollout follow-up checks:95APIunit,7Workers realpath cases, APItypecheck, sharedbuild, focusedESLint and Go capability/sharedfixturepass. Actual browser select_agent test covers Codex and OpenCode successfulsteer→Claude switch→stale earlier safe decision refusedunclaimed, noadapterI/O/nointerruption, racepass1.56s; surgicalClaudeguarddisable failsbothswitchedcases whilepriorlivesteerspass. SurgicalAPIcapabilityconjunctdisable failsold-hostmissingflag cases (unit and realWorkers), restoredpass. Docs updated for oldhostsqueueall untilrefreshed. Finalreviewfollow-up completedPASS.
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #3034 merged on 2026-12-08 through the required merge gate, and production deploys followed. One Deploy Production run in the window failed: 48294751516 (2026-12-09 11:46Z, step "Resolve container images", on #3078's merge `d4ce01d55`). Run 48306218406 on `3819ed53b` succeeded about an hour later and superseded it. Every other non-skipped run through 49214332731 on `dcfc956cf` succeeded. 5 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3034's description and comments, not re-run here.

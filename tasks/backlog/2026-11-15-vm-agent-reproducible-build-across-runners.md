@@ -1,4 +1,4 @@
-# Make the VM-agent build reproducible across runner images
+# Make the VM-agent build reproducible across runner images (remaining: unpin ubuntu-24.04 jobs)
 
 ## Problem
 
@@ -24,10 +24,46 @@ cgo-linked amd64 agent also depends on the runner's glibc version for where it c
 
 ## Acceptance Criteria
 
-- [ ] The amd64 and arm64 agents build with `CGO_ENABLED=0` (or the reason cgo is needed is
+- [x] The amd64 and arm64 agents build with `CGO_ENABLED=0` (or the reason cgo is needed is
       documented and the toolchain is pinned explicitly).
-- [ ] Building the same source on ubuntu-24.04 and ubuntu-26.04 yields identical bytes (CI check).
+- [x] Building the same source on ubuntu-24.04 and ubuntu-26.04 yields identical bytes (CI check).
 - [ ] The build environment that affects the bytes (Go version, cgo mode) is part of the release
       identity, so a toolchain change yields a new key instead of a refused upload.
-- [ ] Real VM provisioning on staging confirms the cgo-off agent works (DNS resolution, user lookup,
-      PTY, ACP), and the deploy job pin can be removed.
+- [x] Real VM provisioning on staging confirms the cgo-off agent works (DNS resolution, user lookup,
+      PTY, ACP).
+- [ ] The `runs-on: ubuntu-24.04` pins can be removed. Still open: see the reconciliation note.
+
+## Reconciliation (2026-12-14)
+
+Narrowed by the weekly queue reconciliation, kept open. The VM-agent part has shipped; the runner
+pins have not.
+
+- **cgo off:** #3099 (merged 2026-12-10) builds every VM-agent target with `CGO_ENABLED=0`
+  (`GO_BUILD_ENV` in `packages/vm-agent/Makefile`). It also removed the inherited `GO_VERSION`,
+  `GOFLAGS` and `GOAMD64` inputs.
+- **Identical bytes across hosts:** `scripts/ci/verify-vm-agent-reproducible-build.sh` runs in the
+  VM Agent Test CI job. It builds through the real Makefile targets in three simulated host
+  environments and requires identical sha256 per architecture. That stands in for real
+  ubuntu-24.04 and ubuntu-26.04 runners.
+- **Real VM on staging:** #3099's staging2 and primary staging runs (48428003085, 48433247857,
+  48437260308).
+- **Toolchain in the release identity: declined.** #3121 (2026-12-14) made the release a content
+  hash of the build inputs, and left the Go compiler version out of it on purpose:
+  - the `go.mod` floor (rule 54) rotates the release;
+  - a compiler-only change that alters the bytes makes `publish-vm-agent-artifacts.sh` fail the
+    deploy closed;
+  - go-specialist and security-auditor both accepted this in #3121.
+
+**Still open: the runner pins.**
+
+- `deploy-reusable.yml` stays on `ubuntu-24.04` on purpose. #3099 updated its comment: VM-agent
+  bytes no longer follow the runner, so moving it is a routine change.
+- Three Playwright jobs are pinned for a different reason: Playwright could not install Chromium
+  on ubuntu-26.04. They are `.github/workflows/ci.yml` (2 jobs) and
+  `.github/workflows/deploy-installer.yml` (1 job), and their comments point here.
+
+Remaining acceptance:
+
+- [ ] Playwright installs Chromium on `ubuntu-latest` (26.04). Then the three pinned Playwright
+      jobs move off `ubuntu-24.04`, with a green run of each.
+- [ ] `deploy-reusable.yml` is moved off `ubuntu-24.04`, or the comment records why it stays.
