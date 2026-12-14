@@ -1603,6 +1603,8 @@ describe('installation engine: adopting an existing deployment', () => {
     const buildSettings = {
       op: 'update',
       urn: pagesUrn,
+      // A direct-upload project: its prior state has no connected git repository.
+      oldState: { urn: pagesUrn, outputs: { name: 'sam-web-staging', productionBranch: 'main' } },
       diffReasons: ['buildConfig', 'buildImageAutoUpgrade'],
     };
     const f = adoptionFixture({
@@ -1613,7 +1615,7 @@ describe('installation engine: adopting an existing deployment', () => {
     expect(f.lines().some((line) => line.startsWith('pulumi up'))).toBe(true);
   });
 
-  it('refuses a Pages update whose diffReasons name a setting beyond the routine ones', async () => {
+  it('refuses Pages updates beyond its records and the unused build settings of a direct-upload project', async () => {
     const f = adoptionFixture({
       preview: {
         steps: [
@@ -1637,6 +1639,26 @@ describe('installation engine: adopting an existing deployment', () => {
             urn: 'urn:pulumi:prod::sam::cloudflare:index/record:Record::sam-dns-api',
             diffReasons: ['content'],
           },
+          // Build settings of a git-built project are real: the update would replace them.
+          {
+            op: 'update',
+            urn: pagesUrn.replace('sam-pages-project', 'git-built'),
+            oldState: { outputs: { source: { type: 'github' } } },
+            diffReasons: ['buildConfig'],
+          },
+          // Without a prior state, nothing shows the project is direct-upload.
+          {
+            op: 'update',
+            urn: pagesUrn.replace('sam-pages-project', 'no-prior-state'),
+            diffReasons: ['buildImageAutoUpgrade'],
+          },
+          // The allowance is the Pages project's alone, not these property names anywhere.
+          {
+            op: 'update',
+            urn: 'urn:pulumi:prod::sam::cloudflare:index/r2Bucket:R2Bucket::sam-r2',
+            oldState: { outputs: {} },
+            diffReasons: ['buildConfig'],
+          },
         ],
       },
     });
@@ -1648,6 +1670,9 @@ describe('installation engine: adopting an existing deployment', () => {
       'update cloudflare:index/pagesProject:PagesProject sam-pages-project (changes: buildConfig, productionBranch)',
       'update cloudflare:index/pagesProject:PagesProject both-reports (changes: deploymentConfigs, latestDeployment)',
       'update cloudflare:index/record:Record sam-dns-api (changes: content)',
+      'update cloudflare:index/pagesProject:PagesProject git-built (changes: buildConfig)',
+      'update cloudflare:index/pagesProject:PagesProject no-prior-state (changes: buildImageAutoUpgrade)',
+      'update cloudflare:index/r2Bucket:R2Bucket sam-r2 (changes: buildConfig)',
     ]);
   });
 

@@ -13,15 +13,15 @@
 const TAKEOVER_UNCHANGING_OPERATIONS = new Set(['same', 'read', 'refresh']);
 const PAGES_PROJECT_TYPE = 'cloudflare:index/pagesProject:PagesProject';
 /**
- * The one in-place update a takeover may perform is to the Pages project, and only to these
- * properties. None of them is set by `infra/resources/pages.ts` (it sets `accountId`, `name` and
- * `productionBranch`), so a difference in them is the provider's view of Cloudflare, not a
- * reconfiguration the approved source asks for:
+ * The one in-place update a takeover may perform is to the Pages project, and only to the
+ * properties below. None of them is set by `infra/resources/pages.ts` (it sets `accountId`,
+ * `name` and `productionBranch`), so a difference in them is the provider's view of Cloudflare,
+ * not a reconfiguration the approved source asks for:
  *
  * - `canonicalDeployment`, `latestDeployment`: the provider tracks the deployment records, and
  *   each web deploy replaces them (production deploy run 45661601817).
- * - `buildConfig`, `buildImageAutoUpgrade`: settings for Pages projects Cloudflare builds from a
- *   connected git repository. SAM uploads a finished build (`wrangler pages deploy`), so they do
+ * - `buildConfig`, `buildImageAutoUpgrade` (`PAGES_UNUSED_BUILD_SETTINGS`): settings for Pages
+ *   projects Cloudflare builds from a connected git repository. SAM uploads a finished build (`wrangler pages deploy`), so they do
  *   nothing. For a project created before the provider began writing them (staging 1's, created
  *   2026-03-01), Cloudflare reports them differently from what the provider plans, so every
  *   deploy reports an update of them and nothing changes: deploy run 49186833451 "updated" the
@@ -30,14 +30,18 @@ const PAGES_PROJECT_TYPE = 'cloudflare:index/pagesProject:PagesProject';
  * An update of the Pages project that names any other property, such as `productionBranch` (a
  * stack option this job cannot see), is a real reconfiguration and is refused, as is an update
  * that names no property at all, and an in-place update of anything else (a database, bucket,
- * lifecycle rule, DNS record, route, key or certificate).
+ * lifecycle rule, DNS record, route, key or certificate). A fork whose source sets `buildConfig` in
+ * `infra/resources/pages.ts` would pass this check for a direct-upload project, where the setting
+ * still does nothing; it is the approved source, which the owner reviewed.
  */
-const PAGES_ROUTINE_PROPERTIES = new Set([
-  'buildConfig',
-  'buildImageAutoUpgrade',
-  'canonicalDeployment',
-  'latestDeployment',
-]);
+const PAGES_DEPLOYMENT_RECORDS = new Set(['canonicalDeployment', 'latestDeployment']);
+/**
+ * Allowed only for a project with no connected git repository, read from the step's prior state
+ * (`source` absent or null), because on a git-built project the update would replace build
+ * settings someone set in the dashboard. Only that emptiness is derived from the state; none of
+ * its values reach a refusal line. A step without a prior state is treated as git-built.
+ */
+const PAGES_UNUSED_BUILD_SETTINGS = new Set(['buildConfig', 'buildImageAutoUpgrade']);
 const MAX_CHANGED_PROPERTIES = 6;
 
 /**
@@ -61,12 +65,23 @@ function changedProperties(step: unknown): string[] | undefined {
 }
 
 /** Whether an update changes only Pages project properties no takeover needs to protect. */
-function isRoutinePagesUpdate(urn: unknown, changed: string[] | undefined): boolean {
-  return (
-    urnParts(urn)?.type === PAGES_PROJECT_TYPE &&
-    changed !== undefined &&
-    changed.every((property) => PAGES_ROUTINE_PROPERTIES.has(property))
+function isRoutinePagesUpdate(step: unknown, changed: string[] | undefined): boolean {
+  if (urnParts((step as { urn?: unknown }).urn)?.type !== PAGES_PROJECT_TYPE || !changed)
+    return false;
+  const directUpload = hasNoGitSource(step);
+  return changed.every(
+    (property) =>
+      PAGES_DEPLOYMENT_RECORDS.has(property) ||
+      (directUpload && PAGES_UNUSED_BUILD_SETTINGS.has(property))
   );
+}
+
+/** Whether the step's prior state shows a project with no connected git repository. */
+function hasNoGitSource(step: unknown): boolean {
+  const outputs = (step as { oldState?: { outputs?: unknown } | null }).oldState?.outputs;
+  if (!outputs || typeof outputs !== 'object' || Array.isArray(outputs)) return false;
+  const source = (outputs as { source?: unknown }).source;
+  return source === undefined || source === null;
 }
 
 /** `urn:pulumi:<stack>::<project>::<type>::<name>` as its type and name. */
@@ -109,7 +124,7 @@ function refusedTakeoverStep(step: unknown): string | undefined {
   const urn = (step as { urn?: unknown }).urn;
   if (op !== 'update') return `${op} ${urnLabel(urn)}`;
   const changed = changedProperties(step);
-  if (isRoutinePagesUpdate(urn, changed)) return undefined;
+  if (isRoutinePagesUpdate(step, changed)) return undefined;
   return `${op} ${urnLabel(urn)}${changedSuffix(changed)}`;
 }
 
