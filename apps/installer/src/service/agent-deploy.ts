@@ -19,7 +19,7 @@ import {
   turnOf,
   writeQueue,
 } from './agent-queue';
-import { githubReads, type GithubReads, readFailureSentence } from './github-read';
+import { type GithubReads, githubReads, readFailureSentence } from './github-read';
 import { commitInInternalRepo, internalRepoAccess } from './internal-repo';
 import { checkSource, maintenanceManifest, maintenanceReconcile, requestJob } from './jobs';
 import { checkInternalMain, onUpstreamMain } from './main-integrity';
