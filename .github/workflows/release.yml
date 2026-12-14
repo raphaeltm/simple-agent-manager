@@ -239,7 +239,7 @@ jobs:
           )
           # A previous release from a replaced history shares no commits with this one: GitHub
           # cannot bound notes by it, and the new history is short, so the notes cover all of it.
-          if [ -n "$PREVIOUS_TAG" ] && [ "$HISTORY_REPLACED" != "true" ]; then
+          if [ -n "$PREVIOUS_TAG" ] && [ "${HISTORY_REPLACED:-}" != "true" ]; then
             generate_notes_args+=(-f "previous_tag_name=${PREVIOUS_TAG}")
             CHANGELOG_URL="${GH_SERVER_URL}/${GH_REPOSITORY}/compare/${PREVIOUS_TAG}...${TAG_NAME}"
           else
@@ -247,7 +247,7 @@ jobs:
           fi
 
           gh api "${generate_notes_args[@]}" --jq '.body' > "$NOTES_FILE"
-          if [ "$HISTORY_REPLACED" = "true" ]; then
+          if [ "${HISTORY_REPLACED:-}" = "true" ]; then
             {
               echo "First release after SAM's git history was restarted. The previous release, ${PREVIOUS_TAG}, belongs to the archived history. Installation services ask their owner to approve this update once."
               echo
