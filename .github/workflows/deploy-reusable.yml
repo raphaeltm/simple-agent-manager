@@ -498,7 +498,7 @@ jobs:
           fi
           # One-off diagnostic (never merged): names only, never values.
           pulumi preview --refresh --json "${EXCLUDE[@]}" > "$RUNNER_TEMP/preview.json" || true
-          jq -c '.steps[]? | select(.op != "same" and .op != "read") | {op, urn: (.urn | split("::") | last), diffReasons, replaceReasons, detailedDiffKeys: ((.detailedDiff // {}) | keys)}' "$RUNNER_TEMP/preview.json" || echo "preview json unreadable"
+          jq -c '.steps[]? | select(.op == "update") | {op, urn: (.urn | split("::") | last), diffReasons, hasOldOutputs: ((.oldState.outputs // null) != null), sourceIsEmpty: ((.oldState.outputs.source // null) == null)}' "$RUNNER_TEMP/preview.json" || echo "preview json unreadable"
           jq -c '.diagnostics[]? | {severity, urn: ((.urn // "") | split("::") | last)}' "$RUNNER_TEMP/preview.json" || true
           # The fixed takeover check (PR branch sam/takeover-pages-build-settings) over this preview.
           (cd .. && pnpm exec tsx -e "import {readFileSync} from 'node:fs'; import {refusedTakeoverSteps} from './scripts/deploy/installer-engine-takeover-steps.ts'; const r = refusedTakeoverSteps(JSON.parse(readFileSync(process.argv[1],'utf8'))); console.log('TAKEOVER-CHECK ' + (r.length ? 'REFUSED: ' + r.join(' | ') : 'PASSES (no refused steps)'));" "$RUNNER_TEMP/preview.json") || echo "TAKEOVER-CHECK could not run"
