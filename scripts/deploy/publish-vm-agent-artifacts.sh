@@ -3,8 +3,8 @@
 set -euo pipefail
 
 : "${R2_BUCKET:?R2_BUCKET is required}"
-# The release key is the VM-agent release commit (the last commit that changed
-# packages/vm-agent), not the deployment commit — see resolve-vm-agent-release.sh.
+# The release key is the VM-agent release (a content hash of the build inputs
+# under packages/vm-agent), not the deployment commit: see resolve-vm-agent-release.sh.
 : "${VM_AGENT_RELEASE:?VM_AGENT_RELEASE is required}"
 : "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is required}"
 : "${RUNNER_TEMP:?RUNNER_TEMP is required}"

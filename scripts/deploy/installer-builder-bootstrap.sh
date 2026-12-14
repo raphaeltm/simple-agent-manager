@@ -65,11 +65,9 @@ dockerd --iptables=false --ip6tables=false --ip-forward=false >/dev/null 2>&1 &
 for attempt in $(seq 1 120); do docker info >/dev/null 2>&1 && break; sleep 1; done
 docker info >/dev/null 2>&1
 docker buildx version >/dev/null
-# Full history is required by immutable VM-agent release resolution.
 # The clone remote is fixed in reviewed source (GitHub, or this installation's internal
 # Artifacts repo chosen by the builder); no browser-provided source URL is used.
 [[ $(git -C /sam/source rev-parse HEAD) == "$SAM_SOURCE_COMMIT" ]]
-[[ $(git -C /sam/source rev-parse --is-shallow-repository) == false ]]
 cd /sam/source
 pnpm install --frozen-lockfile
 # The wrapper controls fixed Codex hooks; public configuration never supplies commands.
