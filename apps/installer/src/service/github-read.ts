@@ -144,16 +144,44 @@ function resetAt(response: Response): number | undefined {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+type GithubRequestInit = { method?: string; headers?: Record<string, string>; body?: BodyInit };
+
 /**
  * Fetches a public GitHub URL with retries inside the action's budget. Returns the first OK
- * response; throws ReadFailure naming the check and cause otherwise. 404 is never retried.
+ * response (headers only: use `githubBytes` to read a body); throws ReadFailure naming the check
+ * and cause otherwise. 404 is never retried.
  */
 export async function githubFetch(
   check: ReadCheck,
   url: string,
   reads: GithubReads,
-  init: { method?: string; headers?: Record<string, string>; body?: BodyInit } = {}
+  init: GithubRequestInit = {}
 ): Promise<Response> {
+  return (await githubRequest(check, url, reads, init)).response;
+}
+
+/**
+ * Fetches and reads a bounded body, the body read being part of the same attempt: a connection
+ * that drops after the headers is retried like one that drops before them. An oversized body is
+ * not retried (ReadFailure 'invalid').
+ */
+export async function githubBytes(
+  check: ReadCheck,
+  url: string,
+  reads: GithubReads,
+  limit: number,
+  init: GithubRequestInit = {}
+): Promise<Uint8Array> {
+  return (await githubRequest(check, url, reads, init, limit)).body ?? new Uint8Array();
+}
+
+async function githubRequest(
+  check: ReadCheck,
+  url: string,
+  reads: GithubReads,
+  init: GithubRequestInit,
+  bodyLimit?: number
+): Promise<{ response: Response; body?: Uint8Array }> {
   const host = new URL(url).hostname;
   const authenticated = !!reads.token && TOKEN_HOSTS.includes(host);
   const headers: Record<string, string> = {
@@ -168,6 +196,7 @@ export async function githubFetch(
     // The first attempt runs whenever any budget is left; a retry needs a useful slice of it.
     if (remaining <= 0 || (attempt > 1 && remaining < MIN_ATTEMPT_MS)) break;
     let response: Response;
+    let body: Uint8Array | undefined;
     try {
       response = await fetch(url, {
         method: init.method ?? 'GET',
@@ -178,7 +207,11 @@ export async function githubFetch(
         redirect: authenticated ? 'manual' : 'follow',
         signal: AbortSignal.timeout(Math.min(ATTEMPT_TIMEOUT_MS, remaining)),
       });
+      if (response.ok && bodyLimit !== undefined)
+        body = await boundedBody(response, bodyLimit, check);
     } catch (error) {
+      // An oversized or unreadable body is an answer, not a transient fault.
+      if (error instanceof ReadFailure) throw error;
       const name = (error as { name?: unknown } | null)?.name;
       last = {
         check,
@@ -190,7 +223,7 @@ export async function githubFetch(
       await backoff(reads, attempt);
       continue;
     }
-    if (response.ok) return response;
+    if (response.ok) return { response, body };
     const status = response.status;
     const limited = await rateLimited(response);
     // Not awaited: a refusal's body is discarded, and waiting on its cancellation gains nothing.
@@ -288,8 +321,7 @@ export async function githubJson<T>(
   reads: GithubReads,
   limit = 65536
 ): Promise<T> {
-  const response = await githubFetch(check, url, reads);
-  const text = new TextDecoder().decode(await boundedBody(response, limit, check));
+  const text = new TextDecoder().decode(await githubBytes(check, url, reads, limit));
   try {
     // The caller's type describes the expected shape only; callers check every field they use.
     const value: T = JSON.parse(text);
@@ -355,7 +387,7 @@ function newer(a: number[], b: number[]): boolean {
 
 /** The newest release tag and its commit, or throws ReadFailure('release'). */
 export async function latestRelease(reads: GithubReads): Promise<{ tag: string; commit: string }> {
-  const response = await githubFetch('release', GIT_UPLOAD_PACK, reads, {
+  const answer = await githubBytes('release', GIT_UPLOAD_PACK, reads, LS_REFS_LIMIT, {
     method: 'POST',
     headers: {
       'Git-Protocol': 'version=2',
@@ -364,7 +396,7 @@ export async function latestRelease(reads: GithubReads): Promise<{ tag: string; 
     },
     body: LS_REFS_REQUEST,
   });
-  const refs = parseLsRefs(await boundedBody(response, LS_REFS_LIMIT, 'release'));
+  const refs = parseLsRefs(answer);
   let best: { tag: string; commit: string; key: number[] } | undefined;
   for (const [ref, commit] of refs) {
     const [, tag, year, month, day, suffix] = RELEASE_TAG.exec(ref) ?? [];

@@ -4,6 +4,7 @@ import {
   GITHUB_API,
   GITHUB_RAW,
   githubFetch,
+  githubJson,
   githubReads,
   latestRelease,
   parseLsRefs,
@@ -76,6 +77,8 @@ describe('the latest release over git smart-HTTP', () => {
     expect(seen[0]!.url).toBe(
       'https://github.com/raphaeltm/simple-agent-manager.git/git-upload-pack'
     );
+    // Protocol v2 commands are POSTed; a GET with a body would be refused before it is sent.
+    expect(seen[0]!.init!.method).toBe('POST');
     const headers = seen[0]!.init!.headers as Record<string, string>;
     expect(headers['Git-Protocol']).toBe('version=2');
     expect(String(seen[0]!.init!.body)).toContain('command=ls-refs');
@@ -281,6 +284,46 @@ describe('retries and precise failures', () => {
     });
     // The body is never logged.
     expect(JSON.stringify(warnings)).not.toContain('secondary');
+  });
+});
+
+describe('reading the body inside the attempt', () => {
+  /** A 200 whose body fails after the headers, as a dropped connection does. */
+  const dropped = () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"status":'));
+          controller.error(new TypeError('connection reset'));
+        },
+      }),
+      { status: 200 }
+    );
+
+  it('retries a body that drops after the headers, within the same budget', async () => {
+    const seen = answers(dropped, () => Response.json({ status: 'ahead' }));
+    await expect(githubJson('compare', compare, noWait())).resolves.toEqual({ status: 'ahead' });
+    expect(seen).toHaveLength(2);
+    expect(warnings[0]![1]).toMatchObject({ check: 'compare', cause: 'network', willRetry: true });
+  });
+
+  it('reports a body that keeps dropping, and never retries an oversized one', async () => {
+    const dropping = answers(dropped);
+    await expect(githubJson('compare', compare, noWait())).rejects.toMatchObject({
+      info: { check: 'compare', cause: 'network' },
+    });
+    expect(dropping).toHaveLength(3);
+    const oversized = answers(() => new Response('x'.repeat(100), { status: 200 }));
+    await expect(githubJson('compare', compare, noWait(), 10)).rejects.toMatchObject({
+      info: { check: 'compare', cause: 'invalid' },
+    });
+    expect(oversized).toHaveLength(1);
+    // An unparseable body is an answer too: no retry.
+    const garbled = answers(() => new Response('{not json', { status: 200 }));
+    await expect(githubJson('compare', compare, noWait())).rejects.toMatchObject({
+      info: { cause: 'invalid' },
+    });
+    expect(garbled).toHaveLength(1);
   });
 });
 
