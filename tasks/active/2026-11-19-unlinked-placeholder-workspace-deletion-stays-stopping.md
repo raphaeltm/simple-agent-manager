@@ -89,3 +89,36 @@ Historical evidence: the Nov19 node retains a strict owner-deletion audit. The s
 Nov4 providerless node retains only owner_attested_manual_deletion. Prior PR2497 deliberately
 excludes manual attestations from strict absence proof and has an explicit rejection regression;
 this distinction must not be silently removed to satisfy a row-count target.
+
+## Live DO diagnosis (2026-12-15 09:52 UTC)
+
+Diagnostic-only head58d26c7dc deployed via primary installation service job
+`eb6a3e3e9ce448862a30b2bcfea8bdfa`, completed09:52:16UTC. Workload-identity login as the
+existing staging test owner succeeded. Re-requested all five DELETEs (202); diagnostics are
+returned by the actual provisioning-owner DO and persisted through the normal deletion path.
+
+- Nov19 `01M7RMD7HA25QMYFMACB8Q2788`: intent **failed**, **allocationComplete=true**,
+  inFlight=false, nextAttemptAt=null. The allocationComplete early return is the exact blocker,
+  not a live provisioning retry. Its original node has strict owner-deletion audit.
+- Nov10 `01M73GH6JMCM9TZGNKMT4J2K4J` and `01M73GRE2TCGNZZWAGK9BM4EGG`: intent **complete**,
+  allocationComplete=false, inFlight=false, nextAttemptAt=null. The failed/unresolved-only
+  allowlist incorrectly refuses these already sealed intents.
+- Sep13 `01M2CX7BFQ64E1KY2E91148Y5C` and Nov4 `01M6J4ZSW767BF322X7Y0NDAJG`: **unresolved**,
+  allocationComplete=false, inFlight=false, nextAttemptAt=null. They pass these initial gates;
+  their independent proof refusal still needs classification. Nov4 audit is manual-attested,
+  deliberately not accepted as strict proof.
+
+Independent preliminary Cloudflare/security review confirms allocationComplete is a provider
+publication marker, not workspace attachment evidence. Keep pending/reporting unchanged while
+host exists; only seal them after independent strict host absence proof succeeds. Provider POST
+CAS rejects a removed node; already admitted uncertain creates cannot produce a strict audit
+from empty Hetzner inventory. Keep request/alarm until finalization succeeds; callbacks must run
+outside the provisioning mutex. Existing snapshot cleanup and lifecycle finalizer must be reused.
+
+## Acceptance refinement from dispatch coordinator (2026-12-15)
+
+Coordinator event `02a8b3cc-fe19-4845-b686-1747acc694cc` explicitly amends acceptance5:
+resolve the Nov19 placeholder by re-requesting supported deletion; keep the other four visible,
+with bounded specific refusal/quarantine and escalation. Do not bypass manual audit rejection,
+change billing/ownership semantics, or introduce attestation recovery. Their exact node/audit
+mapping and residual scope are recorded in the existing providerless-node backlog file.

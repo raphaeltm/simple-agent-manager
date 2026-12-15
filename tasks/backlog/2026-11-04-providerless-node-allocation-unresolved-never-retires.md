@@ -58,3 +58,27 @@ alone: the Nov 25 incident proves a billable VM can be missed that way.
 
 Residual scope remains open for non-GCP absence proofs and the original configurable
 generic escalation policy. This file must not be archived as wholly resolved by the GCP slice.
+
+## Related unassigned rows without strict proof (2026-12-15)
+
+During PR #3138, live workspace-create DO diagnostics and primary staging D1 distinguished
+these rows from the Nov19 failed-attach placeholder (which has strict host-deletion proof):
+
+| Workspace                    | Original node                | Missing strict proof                               |
+| ---------------------------- | ---------------------------- | -------------------------------------------------- |
+| `01M6J4ZSW767BF322X7Y0NDAJG` | `01M6J4ZSE7XJEZGMXXEWJ8CYDJ` | Only `owner_attested_manual_deletion` audit, Nov7  |
+| `01M73GH6JMCM9TZGNKMT4J2K4J` | `01M73GH65N0542PA0ZV13AW6GN` | Only `owner_attested_manual_deletion` audit, Nov10 |
+| `01M73GRE2TCGNZZWAGK9BM4EGG` | `01M73GRDNT3TF4S3Y8T6110ENW` | Only `owner_attested_manual_deletion` audit, Nov10 |
+| `01M2CX7BFQ64E1KY2E91148Y5C` | `01M2CX7B90KKPSJFPWJGX0JP6M` | No owner-deletion audit remains                    |
+
+The Nov10 intents are sealed complete; Sep13 and Nov4 are unresolved. None has live
+provisioning or a scheduled provisioning retry. Absence of the node row or an empty provider
+inventory does not supply the missing proof. PR #2497 deliberately rejects manual attestations
+as strict owner-deletion audits. Preserve that rejection: do not launder attestation into a
+strict runtime marker or erase these rows. PR #3138 adds bounded explicit-deletion retry with
+stored named refusal/quarantine and escalation; proof acquisition or a separately designed
+attestation-aware recovery remains tracked here. This note does not authorize that feature.
+
+The dispatch coordinator amended acceptance5 of #3138 after this evidence: resolve only the
+Nov19 row through supported re-requested deletion; retain and diagnose these four rows, without
+changing billing, ownership, or discard authority.

@@ -192,7 +192,7 @@ export async function terminalNodeProof(
   return node?.runtimeTerminationConfirmedAt ? 'node_runtime_terminated' : null;
 }
 
-async function persistDeletionDiagnostic(
+export async function persistDeletionDiagnostic(
   env: Env,
   expected: WorkspaceDeletionIdentity,
   diagnostic: string

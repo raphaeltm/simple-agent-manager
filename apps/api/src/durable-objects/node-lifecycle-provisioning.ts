@@ -15,10 +15,7 @@ import { provisionNode } from '../services/node-provisioning';
 import { releaseDurableTunnelBeforeVm } from '../services/node-provisioning-predicates';
 import { persistError } from '../services/observability';
 import { taskStatusIsNonTerminalSql, TERMINAL_STATUS_VALUES } from '../services/task-status';
-import {
-  confirmUnassignedWorkspaceAbsence,
-  unassignedDeletionDiagnostic,
-} from '../services/unassigned-workspace-deletion';
+import { unassignedDeletionDiagnostic } from '../services/unassigned-workspace-deletion';
 import type { WorkspaceDeletionIdentity } from '../services/workspace-deletion';
 import { attemptDeadlineMs, logAttemptFailure } from './node-lifecycle-provisioning-attempt';
 import {
@@ -29,6 +26,12 @@ import {
   DIRECT_PROVISIONING_KEY,
   type DirectProvisioningIntent,
 } from './node-lifecycle-provisioning-types';
+import {
+  NodeLifecycleUnassignedDeletion,
+  recalculateDirectProvisioningAlarm,
+  UNASSIGNED_DELETION_KEY,
+  type UnassignedDeletionRequest,
+} from './node-lifecycle-unassigned-deletion';
 export {
   DEFAULT_NODE_PROVISIONING_MAX_AGE_MS,
   DEFAULT_NODE_PROVISIONING_MAX_ATTEMPTS,
@@ -48,30 +51,31 @@ export class NodeLifecycleProvisioning {
   private lock: Promise<unknown> = Promise.resolve();
   private inFlight = false;
   async unassignedDeletionDiagnostic(): Promise<string> {
-    return unassignedDeletionDiagnostic(
-      await this.ctx.storage.get<DirectProvisioningIntent>(DIRECT_PROVISIONING_KEY),
-      this.inFlight
+    const refusal = await this.ctx.storage.get<UnassignedDeletionRequest>(UNASSIGNED_DELETION_KEY);
+    return (
+      `${refusal?.refusal ?? 'proof_unchecked'}; ` +
+      unassignedDeletionDiagnostic(
+        await this.ctx.storage.get<DirectProvisioningIntent>(DIRECT_PROVISIONING_KEY),
+        this.inFlight
+      )
     );
   }
-  async confirmUnassignedDeletion(expected: WorkspaceDeletionIdentity): Promise<boolean> {
-    return this.withLock(async () => {
-      if (this.inFlight) return false;
-      const intent = await this.ctx.storage.get<DirectProvisioningIntent>(DIRECT_PROVISIONING_KEY);
-      if (!intent) return false;
-      try {
-        if (!(await confirmUnassignedWorkspaceAbsence(this.env, expected, intent))) return false;
-      } catch (error) {
-        log.warn('workspace_deletion.unassigned_absence_unconfirmed', {
-          workspaceId: expected.workspaceId,
-          errorType: error instanceof Error ? error.name : 'UnknownError',
-        });
-        return false;
-      }
-      // Terminal intent remains sealed: start cannot replace it, and alarm cannot replay it.
-      await this.ctx.storage.deleteAlarm();
-      return true;
-    });
+  private deletionController?: NodeLifecycleUnassignedDeletion;
+  private deletion(): NodeLifecycleUnassignedDeletion {
+    return (this.deletionController ??= new NodeLifecycleUnassignedDeletion(
+      this.ctx,
+      this.env,
+      (fn) => this.withLock(fn),
+      () => this.recalculateAlarm()
+    ));
   }
+  private async recalculateAlarm(floor = 0): Promise<void> {
+    await recalculateDirectProvisioningAlarm(this.ctx.storage, floor);
+  }
+  async confirmUnassignedDeletion(expected: WorkspaceDeletionIdentity): Promise<boolean> {
+    return this.withLock(() => this.deletion().confirm(expected, this.inFlight));
+  }
+
   constructor(
     private readonly ctx: DurableObjectState,
     private readonly env: Env
@@ -93,8 +97,7 @@ export class NodeLifecycleProvisioning {
       if (previous) {
         if (JSON.stringify(previous.input) !== JSON.stringify(input))
           throw new Error('Provisioning intent identity changed');
-        if (previous.nextAttemptAt !== null)
-          await this.ctx.storage.setAlarm(previous.nextAttemptAt);
+        if (previous.nextAttemptAt !== null) await this.recalculateAlarm();
         return;
       }
       const node = await this.env.DATABASE.prepare(
@@ -116,23 +119,25 @@ export class NodeLifecycleProvisioning {
         lastError: null,
       };
       await this.ctx.storage.put(DIRECT_PROVISIONING_KEY, intent);
-      await this.ctx.storage.setAlarm(intent.nextAttemptAt ?? Date.now());
+      await this.recalculateAlarm();
     });
   }
 
   /** Cheap alarm critical path: persist next eligibility before launching bounded network work. */
   async alarm(): Promise<boolean> {
     return this.withLock(async () => {
+      const deletionPresent = await this.deletion().alarm();
       const intent = await this.ctx.storage.get<DirectProvisioningIntent>(DIRECT_PROVISIONING_KEY);
-      if (!intent) return false;
+      if (!intent) {
+        await this.recalculateAlarm();
+        return deletionPresent;
+      }
       if (intent.status !== 'pending' && intent.status !== 'reporting') {
-        await this.ctx.storage.deleteAlarm();
+        await this.recalculateAlarm();
         return true;
       }
       if (this.inFlight || (intent.nextAttemptAt !== null && intent.nextAttemptAt > Date.now())) {
-        await this.ctx.storage.setAlarm(
-          Math.max(intent.nextAttemptAt ?? 0, Date.now() + this.retryMs())
-        );
+        await this.recalculateAlarm(Date.now() + this.retryMs());
         return true;
       }
       if (
@@ -155,13 +160,13 @@ export class NodeLifecycleProvisioning {
           intent.status = 'unresolved';
           intent.nextAttemptAt = null;
           await this.ctx.storage.put(DIRECT_PROVISIONING_KEY, intent);
-          await this.ctx.storage.deleteAlarm();
+          await this.recalculateAlarm();
           return true;
         }
         intent.reportAttempts = (intent.reportAttempts ?? 0) + 1;
         intent.nextAttemptAt = Date.now() + this.retryMs();
         await this.ctx.storage.put(DIRECT_PROVISIONING_KEY, intent);
-        await this.ctx.storage.setAlarm(intent.nextAttemptAt);
+        await this.recalculateAlarm();
         this.inFlight = true;
         this.ctx.waitUntil(
           this.publishExhaustion(intent).finally(() => {
@@ -173,7 +178,7 @@ export class NodeLifecycleProvisioning {
       intent.attempts++;
       intent.nextAttemptAt = Date.now() + this.retryMs();
       await this.ctx.storage.put(DIRECT_PROVISIONING_KEY, intent);
-      await this.ctx.storage.setAlarm(intent.nextAttemptAt);
+      await this.recalculateAlarm();
       this.inFlight = true;
       this.ctx.waitUntil(
         this.run(intent).finally(() => {
@@ -354,7 +359,7 @@ export class NodeLifecycleProvisioning {
         nextAttemptAt: null,
         lastError: message,
       });
-      await this.ctx.storage.deleteAlarm();
+      await this.recalculateAlarm();
       return current;
     });
     if (ended && status === 'failed') await releaseDurableTunnelBeforeVm(this.env, ended);
@@ -372,7 +377,7 @@ export class NodeLifecycleProvisioning {
         current.nextAttemptAt = null;
         delete current.reportError;
         await this.ctx.storage.put(DIRECT_PROVISIONING_KEY, current);
-        await this.ctx.storage.deleteAlarm();
+        await this.recalculateAlarm();
       });
     } catch (error) {
       log.error('node_provisioning.recovery_report_failed', { error: String(error) });
