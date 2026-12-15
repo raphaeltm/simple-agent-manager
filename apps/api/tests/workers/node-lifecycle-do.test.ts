@@ -44,14 +44,36 @@ import {
 // Helpers
 // ---------------------------------------------------------------------------
 
+const ownedNodeStubs = new Set<DurableObjectStub<NodeLifecycleTestDouble>>();
+const ownedProjectStubs = new Set<DurableObjectStub<ProjectDataTestDouble>>();
+
 function getStub(nodeId: string): DurableObjectStub<NodeLifecycleTestDouble> {
   const id = env.NODE_LIFECYCLE.idFromName(nodeId);
-  return env.NODE_LIFECYCLE.get(id) as DurableObjectStub<NodeLifecycleTestDouble>;
+  const stub = env.NODE_LIFECYCLE.get(id) as DurableObjectStub<NodeLifecycleTestDouble>;
+  ownedNodeStubs.add(stub);
+  return stub;
 }
 
 function getProjectDataStub(projectId: string): DurableObjectStub<ProjectDataTestDouble> {
   const id = env.PROJECT_DATA.idFromName(projectId);
-  return env.PROJECT_DATA.get(id) as DurableObjectStub<ProjectDataTestDouble>;
+  const stub = env.PROJECT_DATA.get(id) as DurableObjectStub<ProjectDataTestDouble>;
+  ownedProjectStubs.add(stub);
+  return stub;
+}
+
+/** Awaiting alarm() only awaits scheduling; these cases observe completed deletion. */
+async function alarmAndDrain(instance: NodeLifecycleTestDouble): Promise<void> {
+  const pending: Promise<unknown>[] = [];
+  const waitUntil = vi.spyOn(instance.ctx, 'waitUntil').mockImplementation((promise) => {
+    pending.push(promise);
+  });
+  try {
+    await instance.alarm();
+    // Deferred work may itself register another owned continuation.
+    while (pending.length > 0) await Promise.all(pending.splice(0));
+  } finally {
+    waitUntil.mockRestore();
+  }
 }
 
 async function putIndexedWorkspaceDeletion(
@@ -312,7 +334,16 @@ async function setNodeLifecycleDeletionEnv(
 describe('NodeLifecycle DO — warm pool state machine', () => {
   // Each test uses a unique nodeId to avoid cross-test DO state leakage
 
-  afterEach(() => {
+  afterEach(async () => {
+    // Cancel owned native timers before restoring fetch/storage mocks for the next case.
+    for (const stub of ownedNodeStubs) {
+      await runInDurableObject(stub, async (_instance, ctx) => ctx.storage.deleteAlarm());
+    }
+    for (const stub of ownedProjectStubs) {
+      await runInDurableObject(stub, async (_instance, ctx) => ctx.storage.deleteAlarm());
+    }
+    ownedNodeStubs.clear();
+    ownedProjectStubs.clear();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -704,7 +735,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
 
     // Trigger alarm directly
     await runInDurableObject(stub, async (instance) => {
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
 
     // Verify DO state transitioned to destroying
@@ -770,7 +801,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
           destroyingSince: Date.now(),
           claimedByTask: null,
         });
-        await instance.alarm();
+        await alarmAndDrain(instance);
       });
       expect((await getNodeFromD1(nodeId))?.status).toBe('running');
       expect((await stub.getStatus()).status).toBe('active');
@@ -805,7 +836,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
           claimedByTask: null,
         });
         await instance.ctx.storage.put('other-durable-work', { preserve: true });
-        await instance.alarm();
+        await alarmAndDrain(instance);
         expect(await instance.ctx.storage.get('state')).toBeUndefined();
         expect(await instance.ctx.storage.get('other-durable-work')).toEqual({ preserve: true });
       });
@@ -833,7 +864,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         warmSince: Date.now() - 600_000,
         claimedByTask: null,
       });
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
     expect((await getNodeFromD1(nodeId))?.status).toBe(expired ? 'stopped' : 'running');
     expect((await stub.getStatus()).status).toBe(expired ? 'destroying' : 'active');
@@ -875,13 +906,13 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         claimedByTask: null,
       } satisfies StoredNodeLifecycleState);
       await instance.ctx.storage.setAlarm(Date.now() + 1_000);
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
 
     expect(await getStoredState(stub)).toBeNull();
     expect(await getAlarm(stub)).toBeNull();
 
-    await runInDurableObject(stub, async (instance) => instance.alarm());
+    await runInDurableObject(stub, alarmAndDrain);
     expect(await getStoredState(stub)).toBeNull();
     expect(await getAlarm(stub)).toBeNull();
   });
@@ -901,7 +932,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         claimedByTask: null,
       } satisfies StoredNodeLifecycleState);
       await instance.ctx.storage.setAlarm(Date.now() + 1_000);
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
 
     expect(await getStoredState(stub)).toBeNull();
@@ -1008,14 +1039,14 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         destroyingSince: Date.now(),
         claimedByTask: null,
       } satisfies StoredNodeLifecycleState);
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
 
     expect((await getNodeFromD1(nodeId))?.status).toBe('stopped');
     expect((await getStoredState(stub))?.status).toBe('destroying');
     expect(await getAlarm(stub)).not.toBeNull();
 
-    await runInDurableObject(stub, async (instance) => instance.alarm());
+    await runInDurableObject(stub, alarmAndDrain);
     expect(await getStoredState(stub)).toBeNull();
     expect(await getAlarm(stub)).toBeNull();
   });
@@ -1034,7 +1065,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         destroyingSince: Date.now() - 25 * 60 * 60 * 1_000,
         claimedByTask: null,
       } satisfies StoredNodeLifecycleState);
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
 
     expect(await getStoredState(stub)).toBeNull();
@@ -1076,7 +1107,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
 
     // Trigger alarm — should be a no-op
     await runInDurableObject(stub, async (instance) => {
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
 
     // State should still be active
@@ -1189,7 +1220,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       'fetch',
       vi.fn(async () => Response.json({ success: true }))
     );
-    await runInDurableObject(stub, async (instance) => instance.alarm());
+    await runInDurableObject(stub, alarmAndDrain);
     await vi.waitFor(async () => {
       const pending = await runInDurableObject(stub, async (instance) =>
         instance.ctx.storage.get<PendingWorkspaceDeletion>(`ws-delete:${wsId}`)
@@ -1208,7 +1239,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         ...pending!,
         deleteAt: Date.now() - 1,
       });
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
     await vi.waitFor(async () => {
       expect(await stub.getWorkspaceDeletionAttemptState(wsId)).toEqual({
@@ -1273,7 +1304,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
           ...pending,
           deleteAt: Date.now() - 1,
         });
-        await instance.alarm();
+        await alarmAndDrain(instance);
       });
       return { stub, scheduled };
     }
@@ -1371,7 +1402,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
           ...pending!,
           deleteAt: Date.now() - 1,
         });
-        await instance.alarm();
+        await alarmAndDrain(instance);
       });
       return { stub, wsId };
     }
@@ -1462,7 +1493,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         pending: false,
         attemptStarted: false,
       });
-      await runInDurableObject(stub, async (instance) => instance.alarm());
+      await runInDurableObject(stub, alarmAndDrain);
       expect(await getWorkspaceStatusFromD1(wsId)).toBe('sleeping');
       expect(fetchMock).not.toHaveBeenCalled();
     }
@@ -1541,6 +1572,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         .run();
       const expected = await loadWorkspaceDeletionIdentity(env.DATABASE, wsId);
       const stub = getStub(nodeId);
+      await pauseNodeAlarms(nodeId);
       expect(
         await stub.claimWorkspaceDeletionAttempt(nodeId, wsId, TEST_USER_ID, expected!, 'explicit')
       ).toBe('claimed');
@@ -1567,7 +1599,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
           ...entry!,
           deleteAt: Date.now() - 1,
         });
-        await instance.alarm();
+        await alarmAndDrain(instance);
       });
       await vi.waitFor(async () => {
         expect(destroys).toBe(1);
@@ -1595,7 +1627,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
           ...entry!,
           deleteAt: Date.now() - 1,
         });
-        await instance.alarm();
+        await alarmAndDrain(instance);
       });
       if (reincarnated) {
         await vi.waitFor(async () => {
@@ -1854,7 +1886,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
 
       mutableEnv.DATABASE = faultingDatabase;
       try {
-        await instance.alarm();
+        await alarmAndDrain(instance);
       } finally {
         mutableEnv.DATABASE = originalDatabase;
       }
@@ -1891,7 +1923,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       const key = `ws-delete:${wsId}`;
       const pending = await instance.ctx.storage.get<Record<string, unknown>>(key);
       await instance.ctx.storage.put(key, { ...pending, deleteAt: Date.now() - 1 });
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
     await vi.waitFor(async () => {
       const workspace = await env.DATABASE.prepare('SELECT status FROM workspaces WHERE id = ?')
@@ -2016,7 +2048,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       });
       vi.stubGlobal('fetch', fetchMock);
       const afterFirstAlarm = await runInDurableObject(stub, async (instance) => {
-        await instance.alarm();
+        await alarmAndDrain(instance);
         return await Promise.all(
           workspaceIds.map((workspaceId) =>
             instance.ctx.storage.get<{
@@ -2050,7 +2082,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         const pending = await instance.ctx.storage.get<Record<string, unknown>>(key);
         await instance.ctx.storage.put(key, { ...pending, deleteAt: Date.now() - 1 });
       });
-      await runInDurableObject(stub, async (instance) => instance.alarm());
+      await runInDurableObject(stub, alarmAndDrain);
       let secondAttempt:
         | {
             attemptCount: number;
@@ -2117,7 +2149,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
           } satisfies PendingWorkspaceDeletion);
         }
         await instance.ctx.storage.setAlarm(Date.now() - 1);
-        await instance.alarm();
+        await alarmAndDrain(instance);
       });
 
       await vi.waitFor(async () => {
@@ -2139,7 +2171,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         )
       ).toMatchObject({ cursor: `ws-delete:${workspaceIds[1]}`, done: false });
 
-      await runInDurableObject(stub, async (instance) => instance.alarm());
+      await runInDurableObject(stub, alarmAndDrain);
 
       await vi.waitFor(async () => {
         expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -2189,7 +2221,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
           } satisfies PendingWorkspaceDeletion);
         }
         await instance.ctx.storage.setAlarm(Date.now() - 1);
-        await instance.alarm();
+        await alarmAndDrain(instance);
 
         expect(await instance.ctx.storage.getAlarm()).toBeLessThan(farFuture);
         expect(await instance.ctx.storage.get('ws-delete-due-index-backfill:v1')).toMatchObject({
@@ -2197,7 +2229,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
           done: false,
         });
 
-        await instance.alarm();
+        await alarmAndDrain(instance);
         expect(await instance.ctx.storage.get('ws-delete-due-index-backfill:v1')).toMatchObject({
           cursor: `ws-delete:${workspaceIds[2]}`,
           done: true,
@@ -2243,7 +2275,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
           'ws-delete:missing-index-payload'
         );
         await instance.ctx.storage.put('ws-delete-due:not-a-time:malformed', entryKey);
-        await instance.alarm();
+        await alarmAndDrain(instance);
       });
 
       await vi.waitFor(async () => {
@@ -2297,7 +2329,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       const fetchMock = vi.fn();
       vi.stubGlobal('fetch', fetchMock);
 
-      await runInDurableObject(stub, async (instance) => instance.alarm());
+      await runInDurableObject(stub, alarmAndDrain);
       await vi.waitFor(async () => {
         const retained = await runInDurableObject(stub, async (instance) =>
           instance.ctx.storage.get<{
@@ -2393,7 +2425,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
     });
     vi.stubGlobal('fetch', timeoutFetch);
 
-    await runInDurableObject(stub, async (instance) => instance.alarm());
+    await runInDurableObject(stub, alarmAndDrain);
 
     let quarantined: { status: string; error_message: string | null } | null = null;
     let pendingAfterTimeout:
@@ -2443,7 +2475,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       const key = `ws-delete:${wsId}`;
       const pending = await instance.ctx.storage.get<Record<string, unknown>>(key);
       await instance.ctx.storage.put(key, { ...pending, deleteAt: Date.now() - 1 });
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
 
     let finalized: { status: string } | null = null;
@@ -2523,7 +2555,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       });
 
       try {
-        await instance.alarm();
+        await alarmAndDrain(instance);
         await vi.waitFor(async () => {
           const workspace = await originalDatabase
             .prepare(
@@ -2550,7 +2582,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
 
         const retained = await instance.ctx.storage.get<Record<string, unknown>>(key);
         await instance.ctx.storage.put(key, { ...retained, deleteAt: Date.now() - 1 });
-        await instance.alarm();
+        await alarmAndDrain(instance);
 
         await vi.waitFor(async () => {
           expect(await getAgentSessionStatus(agentSessionId)).toMatchObject({
@@ -2583,7 +2615,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       const key = `ws-delete:${wsId}`;
       const pending = await instance.ctx.storage.get<Record<string, unknown>>(key);
       await instance.ctx.storage.put(key, { ...pending, deleteAt: Date.now() - 1 });
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
 
     await vi.waitFor(async () => {
@@ -2619,7 +2651,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       const key = `ws-delete:${wsId}`;
       const pending = await instance.ctx.storage.get<Record<string, unknown>>(key);
       await instance.ctx.storage.put(key, { ...pending, deleteAt: Date.now() - 1 });
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
 
     let workspace: { status: string } | null = null;
@@ -2662,7 +2694,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       const key = `ws-delete:${wsId}`;
       const pending = await instance.ctx.storage.get<Record<string, unknown>>(key);
       await instance.ctx.storage.put(key, { ...pending, deleteAt: Date.now() - 1 });
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
 
     let workspace: { status: string } | null = null;
@@ -2700,7 +2732,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       const key = `ws-delete:${wsId}`;
       const pending = await instance.ctx.storage.get<Record<string, unknown>>(key);
       await instance.ctx.storage.put(key, { ...pending, deleteAt: Date.now() - 1 });
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
 
     let workspace: { status: string; node_id: string | null } | null = null;
@@ -2773,7 +2805,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         const key = `ws-delete:${wsId}`;
         const pending = await instance.ctx.storage.get<Record<string, unknown>>(key);
         await instance.ctx.storage.put(key, { ...pending, deleteAt: Date.now() - 1 });
-        await instance.alarm();
+        await alarmAndDrain(instance);
       });
 
       let workspace: {
@@ -2838,7 +2870,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       const key = `ws-delete:${wsId}`;
       const pending = await instance.ctx.storage.get<Record<string, unknown>>(key);
       await instance.ctx.storage.put(key, { ...pending, deleteAt: Date.now() - 1 });
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
 
     await vi.waitFor(async () => {
@@ -3045,7 +3077,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
     });
 
     await runInDurableObject(stub, async (instance) => {
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
 
     expect(await stub.getStatus()).toMatchObject({ status: 'active' });
@@ -3102,7 +3134,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
     });
 
     await runInDurableObject(stub, async (instance) => {
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
 
     let workspace: { status: string } | null = null;
@@ -3169,6 +3201,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const stub = getStub(nodeId);
+      await pauseNodeAlarms(nodeId);
     await stub.scheduleWorkspaceDeletion(nodeId, wsId, TEST_USER_ID);
     await runInDurableObject(stub, async (instance) => {
       const deletion = await instance.ctx.storage.get<{
@@ -3182,7 +3215,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         ...deletion,
         deleteAt: Date.now() - 1_000,
       });
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
 
     let workspace: { status: string } | null = null;
@@ -3290,7 +3323,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
     });
 
     await runInDurableObject(stub, async (instance) => {
-      await instance.alarm();
+      await alarmAndDrain(instance);
     });
 
     expect((await stub.getStatus()).status).toBe('destroying');
