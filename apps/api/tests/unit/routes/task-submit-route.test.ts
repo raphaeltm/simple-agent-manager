@@ -320,6 +320,29 @@ describe('POST /tasks/submit with sourceIdeaId', () => {
       }
     );
 
+    it('recovers a native D1 RPC stream disconnect on the read-only authorization guard', async () => {
+      const { sqlite, env } = await createEnv();
+      try {
+        let reads = 0;
+        const failures = injectFault(
+          env,
+          (sql) => projectRead(sql) && ++reads === 1,
+          new Error('D1_ERROR: ReadableStream received over RPC disconnected prematurely.')
+        );
+        const before = linkRows(sqlite);
+        const response = await submit(createApp(), env, {
+          message: 'Recover a disconnected read.',
+          taskMode: 'task',
+        });
+        expect(response.status).toBe(202);
+        expect(failures()).toBe(1);
+        expect(linkRows(sqlite)).toBe(before + 1);
+        expect(mocks.startTaskRunnerDO).toHaveBeenCalledTimes(1);
+      } finally {
+        sqlite.close();
+      }
+    });
+
     it('does not retry a non-transient D1 failure', async () => {
       const { sqlite, env } = await createEnv();
       try {

@@ -33,13 +33,13 @@ is spelled `Network connection lost.`
 
 ## Implementation Checklist
 
-- [ ] Add the RPC stream-disconnect message to `D1_MESSAGE_CODES` (`D1_NETWORK`) and the transient pattern
-- [ ] Unit tests: native form is transient; un-prefixed, `Failed query:` parameter-spoofed and mid-message forms are not
-- [ ] Webhook route regression: disconnect then success (pre-commit and post-commit) ingests exactly once and returns 200
-- [ ] Webhook route: persistent disconnect exhausts the shared budget, 500, no duplicates
-- [ ] Negative controls: unrelated error, constraint, auth error, spoofed parameters not retried
-- [ ] Prove the route regression fails without the fix
-- [ ] Run affected consumer suites (task submit auth, session lookup, admin settings, app error observability)
+- [x] Add the RPC stream-disconnect message to `D1_MESSAGE_CODES` (`D1_NETWORK`) and the transient pattern
+- [x] Unit tests: native form is transient; un-prefixed, `Failed query:` parameter-spoofed and mid-message forms are not
+- [x] Webhook route regression: disconnect then success (pre-commit and post-commit) ingests exactly once and returns 200
+- [x] Webhook route: persistent disconnect exhausts the shared budget, 500, no duplicates
+- [x] Negative controls: unrelated error, constraint, auth error, spoofed parameters not retried
+- [x] Prove the route regression fails without the fix
+- [x] Run affected consumer suites (task submit auth, session lookup, admin settings, app error observability)
 - [ ] Staging deploy + live webhook verification; production read-only check
 
 ## Acceptance Criteria
@@ -47,3 +47,11 @@ is spelled `Network connection lost.`
 - Native RPC stream disconnect followed by success acknowledges 200 only after exactly-once durable intake, including an ambiguously committed write.
 - Persistent disconnects exhaust the shared configurable budget, stay visible (500 + `d1_transient`) and create no duplicates.
 - Unrelated errors, constraints, auth failures and spoofed SQL/parameter text are not retried.
+
+## Implementation Notes
+
+- Pre-fix run (old worker-core dist): exactly the four new webhook recovery tests failed (three
+  disconnect-then-success cases and budget exhaustion); all five negative controls passed.
+- Consumer proof: with the classifier change reverted, the task-submit RPC-disconnect case and
+  the three session-lookup shared-budget cases failed; with it restored all pass.
+- No public docs reference the transient vocabulary; nothing else to sync.

@@ -389,3 +389,84 @@ describe('real GitHub webhook D1 recovery', () => {
     }
   });
 });
+
+// Production form (2026-12-15): the native driver's result stream dropped mid-response.
+const RPC_DISCONNECT = 'ReadableStream received over RPC disconnected prematurely.';
+const rpcDisconnect = () => new Error(`D1_ERROR: ${RPC_DISCONNECT}`);
+
+describe('real GitHub webhook recovery from a native D1 RPC stream disconnect', () => {
+  it.each([
+    { sql: 'from "projects"', afterCommit: false, remaining: 1 },
+    { sql: 'INSERT INTO pull_requests', afterCommit: true, remaining: 2 },
+    { sql: 'INSERT OR IGNORE INTO github_trigger_inbox', afterCommit: true, remaining: 2 },
+  ])(
+    'acknowledges only after exactly-once intake when $sql disconnects $remaining time(s)',
+    async (fault) => {
+      const { testEnv, projectId, repository } = await fixture();
+      const binding = failingD1(env.DATABASE, { ...fault, error: rpcDisconnect });
+      testEnv.DATABASE = binding.database;
+      const deliveryId = crypto.randomUUID();
+      const { response } = await deliver(
+        testEnv,
+        payload(repository),
+        deliveryId,
+        'pull_request',
+        true,
+        async () => {
+          // Durable before the acknowledgment is handed back to GitHub.
+          expect(await counts(projectId, deliveryId, testEnv)).toEqual({
+            pr: 1,
+            intake: 1,
+            events: 1,
+          });
+        }
+      );
+      expect(response.status).toBe(200);
+      expect(binding.failures()).toBe(fault.remaining);
+      // A GitHub redelivery of the same event stays a no-op.
+      expect((await deliver(testEnv, payload(repository), deliveryId)).response.status).toBe(200);
+      expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 1, intake: 1, events: 1 });
+    }
+  );
+
+  it('exhausts the shared budget visibly without duplicating committed rows', async () => {
+    const { testEnv, projectId, repository } = await fixture();
+    const binding = failingD1(env.DATABASE, {
+      sql: 'INSERT OR IGNORE INTO github_trigger_inbox',
+      remaining: 9,
+      afterCommit: true,
+      error: rpcDisconnect,
+    });
+    testEnv.DATABASE = binding.database;
+    const deliveryId = crypto.randomUUID();
+    const { response, caught } = await deliver(testEnv, payload(repository), deliveryId);
+    expect(response.status).toBe(500);
+    expect(d1ErrorCategory(caught)).toBe('d1_transient');
+    expect(binding.failures()).toBe(3);
+    expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 1, intake: 1, events: 1 });
+  });
+
+  it.each([
+    ['an unrelated application error', () => new Error('synthetic application failure')],
+    ['the same words without the native driver prefix', () => new Error(RPC_DISCONNECT)],
+    [
+      'a unique constraint',
+      () => new Error('D1_ERROR: UNIQUE constraint failed: synthetic.id: SQLITE_CONSTRAINT'),
+    ],
+    ['an authorization failure', () => new Error('D1_ERROR: not authorized: SQLITE_AUTH')],
+    [
+      'disconnect text spoofed through query parameters',
+      () => new Error(`Failed query: select ?\nparams: D1_ERROR: ${RPC_DISCONNECT}`),
+    ],
+  ])('does not retry %s', async (_name, error) => {
+    const { testEnv, projectId, repository } = await fixture();
+    const binding = failingD1(env.DATABASE, { sql: 'from "projects"', remaining: 9, error });
+    testEnv.DATABASE = binding.database;
+    const deliveryId = crypto.randomUUID();
+    const { response, caught } = await deliver(testEnv, payload(repository), deliveryId);
+    expect(response.status).toBe(500);
+    expect(d1ErrorCategory(caught)).not.toBe('d1_transient');
+    expect(binding.failures()).toBe(1);
+    expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 0, intake: 0, events: 0 });
+  });
+});
