@@ -29,6 +29,20 @@ The `Durable Object Workers` shards split files by measured time
 download several runs' `workers-timings-*` artifacts and run
 `apps/api/tests/workers/support/update-shard-timings.ts` (usage in its header).
 
+PR Evidence fetches only the exact event base commit and compares its tree with the merge
+checkout (`scripts/ci/check-ui-compliance.mjs`). A missing base or failed diff is an error,
+including when a local parent diff would have succeeded. The required Secret Scan job runs
+`check-ci-skip-markers.ts`: it reads the live PR title/body and paginates all branch commits,
+rejecting CI skip directives before they can be inherited by a squash merge. API errors,
+head changes and incomplete listings fail closed. Title/body `edited` events rerun the
+path-selected full suite in the same PR concurrency group: stale metadata must not leave
+a green aggregate gate, and an abbreviated edit-only run must not satisfy that gate. No commit text is printed on rejection.
+
+Smoke specs and helpers under `tests/smoke/` run through root `pnpm lint` and the
+blocking type-boundary ratchet, including specs normally excluded as test code. The
+`repo-quality` filter selects Lint and Code Quality Checks for smoke-only changes on
+PRs and main pushes; `ci-suite-selection.test.ts` pins this routing.
+
 ## Authoritative and advisory layers
 
 - ESLint 9 flat config remains authoritative. `eslint.config.mjs` preserves the captured legacy

@@ -20,7 +20,7 @@
     "test:e2e:vm-agent-smoke": "node scripts/e2e/vm-agent-smoke.mjs",
     "test:e2e:vm-agent-smoke:worker": "node scripts/e2e/vm-agent-smoke.mjs --control-plane=worker",
     "test:coverage": "turbo run test:coverage",
-    "lint": "turbo run lint",
+    "lint": "turbo run lint && eslint tests/smoke",
     "lint:fix": "turbo run lint -- --fix",
     "lint:oxlint": "tsx scripts/quality/run-oxlint-shadow.ts",
     "lint:oxlint:sam-shadow": "tsx scripts/quality/run-oxlint-sam-shadow.ts",
