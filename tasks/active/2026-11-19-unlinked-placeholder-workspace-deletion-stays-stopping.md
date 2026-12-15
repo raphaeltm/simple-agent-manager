@@ -38,3 +38,33 @@ Found 2026-11-19 during PR #2853 staging verification (task `01M7PX4F5CPXBW4TEZC
       gone reaches `deleted` without operator action, with a test through the real deletion entry point.
 - [ ] Every fence that keeps such a row in `stopping` has a time bound and an escalation path.
 - [ ] Existing stuck staging rows are resolved by the fixed path, not by hand-editing D1.
+
+## Implementation plan (2026-12-15)
+
+Change classes: business-logic-change, cross-component-change, security-sensitive-change.
+Trace: workspace DELETE → cleanupWorkspaceForDeletion → attemptWorkspaceDeletion →
+workspace-create NodeLifecycle confirmation → exact intent/account/audit proof → shared finalizer.
+The provisioning continuation's attach and dispatch writers enforce current workspace authority.
+The provider VM/node is the billable entity; deleting the placeholder must never imply its host
+was terminated without strict proof.
+
+Verified primary staging D1: all five incident rows remain stopping with NULL node_id.
+Current confirmation exposes no persisted intent diagnostics. First instrument the existing
+confirmation RPC so staging can name its exact refusal before relaxing any predicate.
+Pending deletion scheduling currently exits for NULL nodeId, so there is no automatic retry.
+No external API contract change is planned; diagnostics and configurable retry bounds will be
+documented with the existing lifecycle configuration.
+
+- [ ] Record precise refusal and sanitized persisted intent state through the existing deletion RPC.
+- [ ] Inspect staging refusal before changing acceptance gates.
+- [ ] Seal cancelled provisioning only with current exact workspace authority and no live attempt.
+- [ ] Reconcile terminal intents without mistaking allocation completion for workspace attachment.
+- [ ] Add bounded durable unassigned deletion retry and specific quarantine/escalation.
+- [ ] Real HTTP/Workers/SQL regression: failing attach, host deletion, automatic finalization.
+- [ ] Live in-flight provisioning, identity mismatch, missing proof and provider controls.
+- [ ] Prove new guard tests red before the fix; run appropriate quality checks.
+- [ ] Local specialist reviews, staging live flow, old-row retries, VM cleanup.
+- [ ] Archive task, merge after gates, production health/version, report to coordinator.
+
+Separate scopes: generic providerless allocation and legacy Instant stopping without explicit
+intent remain open. Neither missing rows nor repeated empty inventory alone is termination proof.

@@ -12,6 +12,16 @@ import {
 } from './provider-credentials';
 import type { WorkspaceDeletionIdentity } from './workspace-deletion';
 
+/** Safe persisted-owner evidence; excludes placement credentials and user input. */
+export function unassignedDeletionDiagnostic(
+  intent: DirectProvisioningIntent | undefined,
+  inFlight: boolean
+): string {
+  return intent
+    ? `provisioning_status=${intent.status}; allocation_complete=${intent.allocationComplete === true}; in_flight=${inFlight}; next_attempt=${intent.nextAttemptAt ?? 'none'}; provisioning_node=${intent.input.nodeId}`
+    : 'provisioning_intent_missing';
+}
+
 /** Reconcile only an explicit orphan deletion whose original owner already deleted its host.
  * A strict owner-deletion audit establishes completed host teardown; the sealed terminal
  * intent prevents replay, and fresh complete inventory checks the original account again.

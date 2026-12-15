@@ -15,35 +15,29 @@ import { provisionNode } from '../services/node-provisioning';
 import { releaseDurableTunnelBeforeVm } from '../services/node-provisioning-predicates';
 import { persistError } from '../services/observability';
 import { taskStatusIsNonTerminalSql, TERMINAL_STATUS_VALUES } from '../services/task-status';
-import { confirmUnassignedWorkspaceAbsence } from '../services/unassigned-workspace-deletion';
+import {
+  confirmUnassignedWorkspaceAbsence,
+  unassignedDeletionDiagnostic,
+} from '../services/unassigned-workspace-deletion';
 import type { WorkspaceDeletionIdentity } from '../services/workspace-deletion';
 import { attemptDeadlineMs, logAttemptFailure } from './node-lifecycle-provisioning-attempt';
 
-export const DIRECT_PROVISIONING_KEY = 'direct-provisioning:v1';
-export const DEFAULT_NODE_PROVISIONING_REQUEST_TIMEOUT_MS = 5_000;
-export const DEFAULT_NODE_PROVISIONING_RETRY_INTERVAL_MS = 30_000;
-export const DEFAULT_NODE_PROVISIONING_MAX_AGE_MS = 15 * 60_000;
-export const DEFAULT_NODE_PROVISIONING_MAX_ATTEMPTS = 30;
-
-export interface DirectProvisioningIntent {
-  input: DirectProvisioningInput;
-  initialIncarnationId: string;
-  incarnationId: string;
-  createdAt: number;
-  allocationComplete?: boolean;
-  /**
-   * Set (durably, before the POST) when an attempt is about to send the provider create.
-   * `false` proves no attempt ever sent one, so a resumed attempt may create instead of
-   * reconciling. Absent on intents persisted before this field: treated as "may have created".
-   */
-  providerCreateRequested?: boolean;
-  nextAttemptAt: number | null;
-  attempts: number;
-  status: 'pending' | 'reporting' | 'complete' | 'failed' | 'unresolved';
-  reportAttempts?: number;
-  reportError?: string;
-  lastError: string | null;
-}
+import {
+  DIRECT_PROVISIONING_KEY,
+  DEFAULT_NODE_PROVISIONING_REQUEST_TIMEOUT_MS,
+  DEFAULT_NODE_PROVISIONING_RETRY_INTERVAL_MS,
+  DEFAULT_NODE_PROVISIONING_MAX_AGE_MS,
+  DEFAULT_NODE_PROVISIONING_MAX_ATTEMPTS,
+  type DirectProvisioningIntent,
+} from './node-lifecycle-provisioning-types';
+export {
+  DIRECT_PROVISIONING_KEY,
+  DEFAULT_NODE_PROVISIONING_REQUEST_TIMEOUT_MS,
+  DEFAULT_NODE_PROVISIONING_RETRY_INTERVAL_MS,
+  DEFAULT_NODE_PROVISIONING_MAX_AGE_MS,
+  DEFAULT_NODE_PROVISIONING_MAX_ATTEMPTS,
+  type DirectProvisioningIntent,
+} from './node-lifecycle-provisioning-types';
 
 function positive(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
@@ -54,6 +48,12 @@ function positive(value: string | undefined, fallback: number): number {
 export class NodeLifecycleProvisioning {
   private lock: Promise<unknown> = Promise.resolve();
   private inFlight = false;
+  async unassignedDeletionDiagnostic(): Promise<string> {
+    return unassignedDeletionDiagnostic(
+      await this.ctx.storage.get<DirectProvisioningIntent>(DIRECT_PROVISIONING_KEY),
+      this.inFlight
+    );
+  }
   async confirmUnassignedDeletion(expected: WorkspaceDeletionIdentity): Promise<boolean> {
     return this.withLock(async () => {
       if (this.inFlight) return false;

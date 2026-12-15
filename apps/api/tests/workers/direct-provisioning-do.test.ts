@@ -132,6 +132,8 @@ async function setup(
           confirmUnassignedWorkspaceDeletion: (
             identity: Parameters<NodeLifecycle['confirmUnassignedWorkspaceDeletion']>[0]
           ) => target.confirmUnassignedWorkspaceDeletion(identity),
+          unassignedWorkspaceDeletionDiagnostic: () =>
+            target.unassignedWorkspaceDeletionDiagnostic(),
           startProvisioning: async (input: Parameters<NodeLifecycle['startProvisioning']>[0]) => {
             await runInDurableObject(stub, async (instance, state) => {
               // Observe the actual DO owner before start can schedule its first alarm.

@@ -87,6 +87,10 @@ export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
     return this.provisioning().confirmUnassignedDeletion(identity);
   }
 
+  async unassignedWorkspaceDeletionDiagnostic(): Promise<string> {
+    return this.provisioning().unassignedDeletionDiagnostic();
+  }
+
   /** Internal D1/ProjectData cleanup only; serialize duplicates before restart is released. */
   async finalizeWorkspaceEviction(identity: WorkspaceEvictionIdentity): Promise<boolean> {
     return this.ctx.blockConcurrencyWhile(() =>
