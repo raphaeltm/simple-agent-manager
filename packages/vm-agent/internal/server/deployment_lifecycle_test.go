@@ -248,9 +248,9 @@ func TestMissingEngineTeardownFencesHeartbeatApply(t *testing.T) {
 	}
 }
 
-func TestMissingEngineTeardownBoundsControlPlaneReconciliation(t *testing.T) {
-	dir := t.TempDir()
-	disk, err := deploy.NewDiskState(filepath.Join(dir, "deploy", "env-1"))
+func writeTeardownReconciliationState(t *testing.T, path string) *deploy.DiskState {
+	t.Helper()
+	disk, err := deploy.NewDiskState(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,10 +260,52 @@ func TestMissingEngineTeardownBoundsControlPlaneReconciliation(t *testing.T) {
 	if err := disk.SetCurrent(1); err != nil {
 		t.Fatal(err)
 	}
+	return disk
+}
+
+type teardownBudgetTransport func(*http.Request) (*http.Response, error)
+
+func (f teardownBudgetTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestTeardownPropagatesConfiguredBudgetToReconciliation(t *testing.T) {
+	disk := writeTeardownReconciliationState(t, t.TempDir())
+	requestCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var deadline time.Time
+	var hasDeadline bool
+	client := &http.Client{Transport: teardownBudgetTransport(func(r *http.Request) (*http.Response, error) {
+		deadline, hasDeadline = r.Context().Deadline()
+		cancel()
+		return nil, r.Context().Err()
+	})}
+	engine := deploy.NewEngine(disk, nil, deploy.EngineConfig{EnvironmentID: "env-1", NodeID: "node-1", ControlPlaneURL: "http://control-plane.test", CallbackToken: "fixture-callback", HTTPClient: client})
+	validator, key := newWorkspaceCreateJWTValidator(t, "node-1")
+	// Verify the configured deadline at the actual transport boundary without
+	// spending that budget or imposing any HTTP-start timing assumption.
+	const budget = 31 * time.Second
+	s := &Server{config: &config.Config{Role: config.RoleDeployment, NodeID: "node-1", DeployTeardownTimeout: budget}, callbackToken: "callback", jwtValidator: validator, deployEngines: map[string]*deploy.Engine{"env-1": engine}}
+	before := time.Now()
+	rec, done := startDeploymentTeardownRequestWithContext(requestCtx, s, signWorkspaceCreateNodeToken(t, key, "node-1", ""), "env-1", "node-1")
+	<-done
+	after := time.Now()
+	if !hasDeadline || deadline.Before(before.Add(budget)) || deadline.After(after.Add(budget)) {
+		t.Fatalf("reconciliation did not receive configured teardown deadline: present=%v deadline=%v", hasDeadline, deadline)
+	}
+	if rec.Code == http.StatusOK {
+		t.Fatal("acknowledged teardown despite failed reconciliation")
+	}
+}
+
+func TestMissingEngineTeardownBoundsControlPlaneReconciliation(t *testing.T) {
+	dir := t.TempDir()
+	writeTeardownReconciliationState(t, filepath.Join(dir, "deploy", "env-1"))
 	var calls atomic.Int32
+	entered := make(chan struct{})
 	release := make(chan struct{})
 	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
+		if calls.Add(1) == 1 {
+			close(entered)
+		}
 		select {
 		case <-r.Context().Done():
 		case <-release:
@@ -277,8 +319,20 @@ func TestMissingEngineTeardownBoundsControlPlaneReconciliation(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	validator, key := newWorkspaceCreateJWTValidator(t, "node-1")
-	s := &Server{config: &config.Config{Role: config.RoleDeployment, NodeID: "node-1", DeployBaseDir: filepath.Join(dir, "deploy"), DeployComposeCmd: script, ControlPlaneURL: controlPlane.URL, DeployTeardownTimeout: 50 * time.Millisecond}, callbackToken: "callback", jwtValidator: validator, deployEngines: map[string]*deploy.Engine{}}
-	rec, done := startDeploymentTeardownRequest(s, signWorkspaceCreateNodeToken(t, key, "node-1", ""), "env-1", "node-1")
+	s := &Server{config: &config.Config{Role: config.RoleDeployment, NodeID: "node-1", DeployBaseDir: filepath.Join(dir, "deploy"), DeployComposeCmd: script, ControlPlaneURL: controlPlane.URL}, callbackToken: "callback", jwtValidator: validator, deployEngines: map[string]*deploy.Engine{}}
+	// Own the cancellation boundary: the 50ms wall-clock window could expire
+	// before the HTTP server observed any request on a loaded CI runner.
+	requestCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rec, done := startDeploymentTeardownRequestWithContext(requestCtx, s, signWorkspaceCreateNodeToken(t, key, "node-1", ""), "env-1", "node-1")
+	select {
+	case <-entered:
+	case <-done:
+		t.Fatal("teardown returned before reaching the blocked control-plane request")
+	case <-time.After(time.Second):
+		t.Fatal("teardown did not reach the control-plane request")
+	}
+	cancel()
 	select {
 	case <-done:
 	case <-time.After(time.Second):
@@ -288,7 +342,7 @@ func TestMissingEngineTeardownBoundsControlPlaneReconciliation(t *testing.T) {
 		t.Fatalf("expected only bounded teardown fetch, got %d", calls.Load())
 	}
 	if rec.Code == http.StatusOK {
-		t.Fatal("acknowledged teardown despite deadline")
+		t.Fatal("acknowledged teardown despite request cancellation")
 	}
 }
 
@@ -334,9 +388,13 @@ func TestHandleTeardownReportsBusyLifecycle(t *testing.T) {
 // startDeploymentTeardownRequest exercises the authenticated route asynchronously
 // so deadline and busy-lifecycle tests can assert bounded completion.
 func startDeploymentTeardownRequest(s *Server, nodeToken, environmentID, nodeID string) (*httptest.ResponseRecorder, <-chan struct{}) {
+	return startDeploymentTeardownRequestWithContext(context.Background(), s, nodeToken, environmentID, nodeID)
+}
+
+func startDeploymentTeardownRequestWithContext(ctx context.Context, s *Server, nodeToken, environmentID, nodeID string) (*httptest.ResponseRecorder, <-chan struct{}) {
 	mux := http.NewServeMux()
 	s.setupRoutes(mux)
-	request := httptest.NewRequest(http.MethodPost, "/deployment/environments/"+environmentID+"/teardown", nil)
+	request := httptest.NewRequest(http.MethodPost, "/deployment/environments/"+environmentID+"/teardown", nil).WithContext(ctx)
 	request.Header.Set("Authorization", "Bearer "+nodeToken)
 	request.Header.Set("X-SAM-Node-Id", nodeID)
 	response := httptest.NewRecorder()
