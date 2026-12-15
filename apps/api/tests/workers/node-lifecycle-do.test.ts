@@ -97,7 +97,11 @@ function startOwnedAlarm(stub: DurableObjectStub<NodeLifecycleTestDouble>) {
   );
   // Poll from the caller's I/O context: resolving its deferred inside a DO would
   // transfer subsequent RPCs to that DO's context in workerd.
-  const alarmInvocation = vi.waitFor(() => expect(returned).toBe(true));
+  const alarmInvocation = () => vi.waitFor(() => expect(returned).toBe(true));
+  void alarmFinished.catch(() => {
+    // Observe rejection immediately. Callers await the original promise in
+    // finally, which rethrows after releasing their held fetch.
+  });
   return { alarmInvocation, alarmFinished };
 }
 
@@ -1004,7 +1008,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       const { alarmInvocation, alarmFinished } = startOwnedAlarm(stub);
       try {
         await vi.waitFor(() => expect(fetchEntered).toBe(true));
-        await alarmInvocation;
+        await alarmInvocation();
 
         expect(await getStoredState(stub)).toBeNull();
         expect(await getAlarm(stub)).not.toBeNull();
@@ -1777,7 +1781,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
     try {
       await vi.waitFor(() => expect(fetchEntered).toBe(true));
       alarmRace = await Promise.race([
-        alarmInvocation.then(() => 'returned' as const),
+        alarmInvocation().then(() => 'returned' as const),
         new Promise<'blocked'>((resolve) => setTimeout(() => resolve('blocked'), 1_000)),
       ]);
       expect(workspaceStatusAtFetch).toBe('stopping');
@@ -2067,7 +2071,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
     try {
       await vi.waitFor(() => expect(fetchEntered).toBe(true));
       alarmRace = await Promise.race([
-        alarmInvocation.then(() => 'returned' as const),
+        alarmInvocation().then(() => 'returned' as const),
         new Promise<'blocked'>((resolve) => setTimeout(() => resolve('blocked'), 1_000)),
       ]);
       expect(await getStoredState(stub)).toMatchObject({ status: 'destroying' });
