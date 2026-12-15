@@ -23,7 +23,10 @@ import { finishSleepingWorkspaceComputeCleanup } from './session-sleep-cleanup';
 import { sessionSleepDeferralReason, sleepTeardownSafetyGate } from './session-sleep-eligibility';
 import { sleptFallbackRecord } from './session-sleep-episode';
 import { SessionSleepError } from './session-sleep-errors';
-import { ensureProjectDataSleeping } from './session-sleep-project-data';
+import {
+  assertProjectDataSleepAllowed,
+  ensureProjectDataSleeping,
+} from './session-sleep-project-data';
 import type { SleepRequirement } from './session-sleep-requirement';
 import {
   assertSleepRuntimeIdentity,
@@ -157,6 +160,13 @@ export async function completeSleepTeardown(
   if (!safe.idle) throw new Error(sessionSleepDeferralReason(safe, activity));
   if (verified?.startupFailureIntentJson && !(await loadInstantStartupFailureAgent(env, verified)))
     throw new Error('Startup preservation runtime changed or sibling agent is retained');
+
+  await assertProjectDataSleepAllowed(
+    env,
+    workspace,
+    claimId,
+    Boolean(verified?.startupFailureIntentJson)
+  );
 
   // `stopping` is durable before this I/O. An interrupted or ambiguous stop
   // is retried forward; it is never rolled back to a deliverable active chat.

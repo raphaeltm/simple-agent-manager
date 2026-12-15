@@ -205,14 +205,19 @@ export function createSessionSleepFixture(taskStatus: string, getActivity: () =>
   const order: string[] = [];
   mocks.getSessionState.mockImplementation(() => Promise.resolve(getActivity()));
   let sessionStatus = 'active';
-  mocks.getSession.mockImplementation(() =>
-    Promise.resolve({
-      id: 'chat-1',
-      status: sessionStatus,
-      taskId: 'task-1',
-      workspaceId: 'workspace-1',
-    })
-  );
+  mocks.getSession.mockImplementation((_env, _projectId, chatSessionId) => {
+    const session = sqlite
+      .prepare(
+        'SELECT id, status, task_id AS taskId, workspace_id AS workspaceId FROM session_summaries WHERE id = ?'
+      )
+      .get(chatSessionId) as
+      { id: string; status: string; taskId: string | null; workspaceId: string | null } | undefined;
+    return Promise.resolve(
+      session
+        ? { ...session, status: chatSessionId === 'chat-1' ? sessionStatus : session.status }
+        : null
+    );
+  });
   mocks.sleepSession.mockImplementation(() => {
     sessionStatus = 'sleeping';
     return Promise.resolve(true);

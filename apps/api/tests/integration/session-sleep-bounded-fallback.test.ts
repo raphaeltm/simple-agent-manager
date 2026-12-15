@@ -152,6 +152,7 @@ type CaptureMode =
   | 'unreachable';
 
 interface ProjectDataState {
+  workspaceId: string;
   status: string;
 }
 
@@ -223,7 +224,7 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
          VALUES (?, ?, 'running', 'claude-code', ?)`
       )
       .run(`agent-${input.id}`, `ws-${input.id}`, START.toISOString());
-    projectData.set(`chat-${input.id}`, { status: 'active' });
+    projectData.set(`chat-${input.id}`, { workspaceId: `ws-${input.id}`, status: 'active' });
   }
 
   function row(id = 'a') {
@@ -718,7 +719,7 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
       await spendFullBudget();
       const retained = [...r2Objects.keys()];
       expect(retained.length).toBeGreaterThan(0);
-      projectData.set('chat-a', { status: 'stopped' });
+      projectData.set('chat-a', { workspaceId: 'ws-a', status: 'stopped' });
       sqlite
         .prepare(
           `UPDATE session_snapshots SET sleep_status = 'terminal_failed',
@@ -1274,7 +1275,7 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
               "UPDATE tasks SET status = 'in_progress', execution_step = 'running' WHERE id = 'task-a'"
             )
             .run();
-          projectData.set('chat-a', { status: 'active' });
+          projectData.set('chat-a', { workspaceId: 'ws-a', status: 'active' });
         };
         if (boundary === 'before_chat_sleep_rpc') {
           const sleep = mocks.sleepSession.getMockImplementation();
