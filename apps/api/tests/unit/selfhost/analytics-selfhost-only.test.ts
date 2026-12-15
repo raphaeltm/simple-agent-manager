@@ -10,11 +10,12 @@ import { describe, expect, it } from 'vitest';
 import {
   API_SRC,
   collectImportGraph,
+  GRAPH_WALK_TIMEOUT_MS,
   selfhostOnlyFindings,
 } from '../../helpers/selfhost-only-modules';
 
 describe('self-host analytics sink placement', () => {
-  // Walking the full Worker graph can exceed Vitest's default under shared CI load.
+  // Both entry graphs follow shared type imports and need the established graph-walk budget.
   it('the Worker entry reaches the analytics seam but no self-host analytics module', () => {
     const graph = collectImportGraph(resolve(API_SRC, 'index.ts'));
     expect(graph.files).toContain('apps/api/src/services/analytics-sink.ts');
@@ -25,7 +26,7 @@ describe('self-host analytics sink placement', () => {
           file === 'apps/api/src/selfhost/observability-migrations.ts'
       )
     ).toEqual([]);
-  }, 30_000);
+  }, GRAPH_WALK_TIMEOUT_MS);
 
   it('positive control: the analytics module is flagged as self-host-only when walked', () => {
     const graph = collectImportGraph(resolve(API_SRC, 'selfhost/analytics/index.ts'));
@@ -37,5 +38,5 @@ describe('self-host analytics sink placement', () => {
       ])
     );
     expect(graph.files).toContain('apps/api/src/services/analytics-sink.ts');
-  });
+  }, GRAPH_WALK_TIMEOUT_MS);
 });

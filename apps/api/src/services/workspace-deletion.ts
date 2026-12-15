@@ -192,7 +192,7 @@ export async function terminalNodeProof(
   return node?.runtimeTerminationConfirmedAt ? 'node_runtime_terminated' : null;
 }
 
-async function persistDeletionDiagnostic(
+export async function persistDeletionDiagnostic(
   env: Env,
   expected: WorkspaceDeletionIdentity,
   diagnostic: string
@@ -565,15 +565,17 @@ async function requestWorkspaceDeletion(
 ): Promise<WorkspaceDeletionProof | Extract<WorkspaceDeletionOutcome, { status: 'retry' }>> {
   const { env, expected, attempt, requestTimeoutMs } = options;
   if (!expected.nodeId) {
+    let refusal = 'node assignment unavailable';
     if (options.mode === 'explicit') {
       const stub = env.NODE_LIFECYCLE.get(
         env.NODE_LIFECYCLE.idFromName(`workspace-create:${expected.workspaceId}`)
       ) as DurableObjectStub<NodeLifecycle>;
       if (await stub.confirmUnassignedWorkspaceDeletion(expected)) return 'node_runtime_terminated';
+      refusal = await stub.unassignedWorkspaceDeletionDiagnostic();
     }
     const diagnostic = boundedDiagnostic(
       env,
-      `Runtime deletion unconfirmed after attempt ${attempt} (node assignment unavailable)`
+      `Runtime deletion unconfirmed after attempt ${attempt} (${refusal})`
     );
     await persistDeletionDiagnostic(env, expected, diagnostic);
     return { status: 'retry', reason: 'runtime_deletion_unconfirmed', diagnostic };
