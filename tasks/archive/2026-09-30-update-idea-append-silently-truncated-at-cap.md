@@ -66,7 +66,7 @@ those records vanish, and neither the agent nor the reader can tell.
 - [x] Describe error behavior and the existing note fallback in both MCP and Connector tools and agent-facing documentation; successful response shapes stay compatible.
 - [x] Test real MCP and Connector HTTP routes on SQLite for cap overflow, oversize create/title/replace and unchanged under-cap/exact-cap controls; prove every guard discriminating.
 - [x] Full ideas remain listable. Unicode boundaries use UTF-16 units consistently across validation and SQL appends.
-- [ ] Verify the real staging MCP tool near the content cap and the full-plan note fallback (required before merge; evidence will be added to the PR).
+- [x] Verify the real staging MCP tool near the content cap and the full-plan note fallback (staging2, 2026-12-15; evidence below and in the PR).
 - [ ] After merge, monitor the production deploy and check health/version only (post-merge outcome belongs in the PR and SAM completion report).
 - [x] Move this record to tasks/archive/ in the PR.
 
@@ -87,8 +87,9 @@ use the shared `packages/operations/src/idea-core.ts` implementation.
 - [x] Preserve existing values and other supplied fields on rejection; fence concurrent appends.
 - [x] Update both tool descriptions and agent-facing ideas guide with error and note guidance.
 - [x] Real MCP and Connector route tests on SQLite; verify every guard discriminating.
-- [x] Local specialist review; lint/typecheck/build pass. Broad test rerun remains in progress after an unrelated infra import timeout passed isolated.
-- [ ] Real staging MCP near-cap verification, then merge and production health/version smoke.
+- [x] Local specialist review; lint/typecheck/build pass. Full serial root tests pass: 41 tasks, including 19,249 API tests and 5,656 web tests.
+- [x] Real staging MCP near-cap verification and bounded no-VM smoke suite.
+- [ ] Merge and production health/version smoke (post-merge outcome recorded in the PR and SAM completion report).
 - [x] Move this record to tasks/archive/ in the PR.
 
 ## Verification and post-mortem
@@ -122,3 +123,21 @@ stored. The permanent route tests and independent guard-removal checks implement
 
 Release gates above remain explicitly pending until their PR evidence is recorded. Production
 verification occurs after merge and cannot be committed as completed in this branch beforehand.
+
+### Staging evidence (2026-12-15)
+
+Staging2 installation job `d280ff750cb1c480fc12072c00e83965` completed successfully for runtime
+commit `a7d09ff726a01a9efdab70285559ef4b47c55dbe`. Real Connector MCP create/update calls accepted
+65,533 characters plus a one-character append and two separators, reaching 65,536 exactly.
+A further append was refused with `invalid_input`, the configured cap and attempted length,
+"Nothing was saved", and advice to post a note. Oversized title (201), create and replacement
+content (65,537) were also refused. The idea REST API confirmed unchanged stored content and
+title. A full plan accepted a note visible in the actual idea page; under-cap writes/read worked.
+Dashboard, ideas, projects and settings loaded without page errors. The standard health,
+dashboard, navigation and settings smoke suite passed 11/11. Temporary ideas were deleted and
+the test PAT revoked (all HTTP 200). No VMs were provisioned.
+
+An existing, separate Connector read-budget refusal for a full-cap plan was recorded as
+[follow-up idea](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/ideas/01M9WM667C9V7M272C3SMPRPNX).
+The read implementation is unchanged by this PR; stored-field verification used REST while all
+write checks used real MCP. This final evidence update changes only the archived task record.
