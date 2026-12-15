@@ -47,10 +47,10 @@ Data flow: `session_host_config.go:sessionHostGatewayConfig` binds producer chat
 - API/security, Go specialist and completion/test reviews passed after fixing their findings.
 - Real Worker callback/ProjectData handoff suite: 24 passing tests; owner export through real session auth/D1: 6 passing tests.
 - Go regressions cover timer-owned and per-row stalled delivery, terminal and credential rejection, capacity refusal, actual authenticated VM routes, idempotency/conflict, and old-tab reattachment after restart. The reporter records immutable producer/chat bindings before switching, including tabs with no live host.
-- Nineteen Go discrimination controls (including the original delete-on-switch behavior) and four API controls were individually reverted and observed red, then restored. Full automated suite passed; live staging and release gates remain pending in PR #3135.
+- Nineteen Go discrimination controls (including the original delete-on-switch behavior) and four API controls were individually reverted and observed red, then restored. Full automated suite and live staging passed; release gates are tracked in PR #3135.
 - Root lint (23 tasks), typecheck (38), build (19), full tests (41 with concurrency 2), and full Go tests passed. Initial installer timeout failures passed on isolated and full reduced-concurrency reruns. Reporter race tests and context-budget check passed.
 - Final Go, Cloudflare/security, completion/test, documentation, environment and constitution reviews all passed.
-- Archived during `/do` Phase 4 as required by the workflow; staging and production completion are tracked in PR #3135 and remain merge-blocking.
+- Archived during `/do` Phase 4 as required by the workflow; staging evidence is recorded below; CI and production completion are tracked in PR #3135.
 ## Staging verification (2026-12-15)
 
 - Staging2 global D1 confirmed zero live nodes after deleting the old sleeping node via its owner API, before deployment. Installation service job `f3b6dff191071f46695ba6a3031bd9c3` completed at 07:39:20 UTC, commit `c6d6e8ba11147c7d8c1bf5421411f6ef185b6859`.
@@ -59,3 +59,5 @@ Data flow: `session_host_config.go:sessionHostGatewayConfig` binds producer chat
 - Sleep completed with a snapshot; normal queued follow-up woke the conversation on the same warm VM into restored workspace `01M9WAQ0SM7V3RPWCKKM8R4PYT`. The restored agent produced RESTORED and recalled the first/last numbered lines. All 15 originals were byte-for-byte unchanged among 23 unique, correctly attributed ProjectData rows; quarantine remained empty.
 - Main has no sanctioned public operation that replaces an already-linked workspace's chat: recovery and reserved-allocation writers require null/same-session bindings; public agent-session creation uses the workspace's current chat. The coordinator explicitly replaced live A→B with the real chat/restore checks above plus the stalled real SetSessionID and Worker callback/ProjectData contract tests. No direct D1 mutation or fabricated internal relink was used.
 - Release/production health and version verification remains a PR workflow gate; no production provisioning test is authorized.
+
+- Test VM and project were deleted through owner APIs after verification; global staging2 D1 confirmed zero live nodes at 07:52 UTC.
