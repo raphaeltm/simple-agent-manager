@@ -290,19 +290,24 @@ describe('POST /tasks/submit with sourceIdeaId', () => {
       return () => failures;
     }
 
-    const transient = () => new Error('D1_ERROR: Network connection lost.');
+    // Native transport interruptions with an unknown outcome; the read-only guard retries both.
+    const transientForms = [
+      'D1_ERROR: Network connection lost.',
+      'D1_ERROR: ReadableStream received over RPC disconnected prematurely.',
+    ];
+    const transient = () => new Error(transientForms[0]);
     const projectRead = (sql: string) => /^select /i.test(sql) && sql.includes('from "projects"');
 
-    it.each([1, 2])(
-      'recovers the %ith authorization read and inserts exactly one task',
-      async (read) => {
+    it.each([1, 2].flatMap((read) => transientForms.map((message) => [read, message] as const)))(
+      'recovers the %ith authorization read after %s and inserts exactly one task',
+      async (read, message) => {
         const { sqlite, env } = await createEnv();
         try {
           let reads = 0;
           const failures = injectFault(
             env,
             (sql) => projectRead(sql) && ++reads === read,
-            transient()
+            new Error(message)
           );
           const before = linkRows(sqlite);
           const response = await submit(createApp(), env, {
