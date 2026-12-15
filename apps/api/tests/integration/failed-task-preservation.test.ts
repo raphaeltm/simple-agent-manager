@@ -267,7 +267,10 @@ describe('failed-task work preservation vertical slice', () => {
     mocks.stopComputeTracking.mockResolvedValue(1);
     mocks.cancelVmTaskAdmission.mockResolvedValue(undefined);
     mocks.getSessionState.mockResolvedValue({ activity: 'idle', activityAt: START.getTime() });
-    mocks.getSession.mockImplementation(async () => ({ status: projectDataStatus }));
+    mocks.getSession.mockImplementation(async () => ({
+      workspaceId: 'workspace-1',
+      status: projectDataStatus,
+    }));
     // ProjectData's own transition rules: sleep only from active, fail from active|sleeping.
     mocks.sleepSession.mockImplementation(async () => {
       order.push('project-data-sleep');
