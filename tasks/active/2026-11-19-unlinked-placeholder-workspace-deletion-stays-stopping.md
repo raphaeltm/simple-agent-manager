@@ -32,12 +32,12 @@ Found 2026-11-19 during PR #2853 staging verification (task `01M7PX4F5CPXBW4TEZC
 
 ## Acceptance Criteria
 
-- [ ] Determine from the NodeLifecycle DO state why `confirmUnassignedWorkspaceDeletion` refused
+- [x] Determine from the NodeLifecycle DO state why `confirmUnassignedWorkspaceDeletion` refused
       for a placeholder whose provisioning attempt was failing and whose node was later deleted.
-- [ ] A never-attached workspace whose provisioning work is terminal, cancelled or whose node is
+- [x] A never-attached workspace whose provisioning work is terminal, cancelled or whose node is
       gone reaches `deleted` without operator action, with a test through the real deletion entry point.
-- [ ] Every fence that keeps such a row in `stopping` has a time bound and an escalation path.
-- [ ] Existing stuck staging rows are resolved by the fixed path, not by hand-editing D1.
+- [x] Every fence that keeps such a row in `stopping` has a time bound and an escalation path.
+- [ ] Original Nov19 row resolves through supported DELETE. Per coordinator amendment, the other four retain bounded named refusal/escalation and their separate providerless tracker; no D1 edits.
 
 ## Implementation plan (2026-12-15)
 
@@ -55,14 +55,14 @@ Pending deletion scheduling currently exits for NULL nodeId, so there is no auto
 No external API contract change is planned; diagnostics and configurable retry bounds will be
 documented with the existing lifecycle configuration.
 
-- [ ] Record precise refusal and sanitized persisted intent state through the existing deletion RPC.
-- [ ] Inspect staging refusal before changing acceptance gates.
-- [ ] Seal cancelled provisioning only with current exact workspace authority and no live attempt.
-- [ ] Reconcile terminal intents without mistaking allocation completion for workspace attachment.
-- [ ] Add bounded durable unassigned deletion retry and specific quarantine/escalation.
-- [ ] Real HTTP/Workers/SQL regression: failing attach, host deletion, automatic finalization.
-- [ ] Live in-flight provisioning, identity mismatch, missing proof and provider controls.
-- [ ] Prove new guard tests red before the fix; run appropriate quality checks.
+- [x] Record precise refusal and sanitized persisted intent state through the existing deletion RPC.
+- [x] Inspect staging refusal before changing acceptance gates.
+- [x] Seal cancelled provisioning only with current exact workspace authority and no live attempt.
+- [x] Reconcile terminal intents without mistaking allocation completion for workspace attachment.
+- [x] Add bounded durable unassigned deletion retry and specific quarantine/escalation.
+- [x] Real HTTP/Workers/SQL regression: failing attach, host deletion, automatic finalization.
+- [x] Live in-flight provisioning, identity mismatch, missing proof and provider controls.
+- [x] Prove new guard tests red before the fix; run appropriate quality checks.
 - [ ] Local specialist reviews, staging live flow, old-row retries, VM cleanup.
 - [ ] Archive task, merge after gates, production health/version, report to coordinator.
 
@@ -122,3 +122,34 @@ resolve the Nov19 placeholder by re-requesting supported deletion; keep the othe
 with bounded specific refusal/quarantine and escalation. Do not bypass manual audit rejection,
 change billing/ownership semantics, or introduce attestation recovery. Their exact node/audit
 mapping and residual scope are recorded in the existing providerless-node backlog file.
+
+## Candidate implementation and validation (2026-12-15)
+
+Head `6dbcf1ff6552785838bc8c48a80d6b3bff0445dd` accepts independent strict termination
+proof despite the allocation/complete marker, seals pending/reporting replay under the provisioning
+mutex only after that proof, and owns one durable deletion retry per workspace-create object.
+Central alarm scheduling preserves both provisioning and deletion deadlines. Retries reuse
+canonical snapshot cleanup and lifecycle finalization, including persisted deleted/proof rows
+whose mirror write failed. The final full row is checked against the originally captured identity.
+
+Existing configurable DEFAULT_WORKSPACE_DELETION_RETRY_BASE_MS(60s), RETRY_MAX_MS(1h),
+MAX_RESIDENCE_MS(24h) bound absence, post-proof finalization, and escalation receipt episodes.
+Provider inventory uses the existing configurable5s background timeout. Expected volume is one
+request/attempt per workspace-create owner, with no global scan; one due attempt per alarm.
+Permanent refusal leaves hot retries and preserves stopping; finalizer quarantine preserves proof
+and status. A strict idempotent admin-log receipt is the escalation completion condition;
+notifications remain an additional best-effort channel. Failed checks/repeated DELETEs never
+renew clocks.
+
+Local specialist Cloudflare/security PASS, test-engineer/constitution/doc-sync PASS by inspection.
+All reviewer findings fixed: pre-probe alarm, A→B identity race, bounded post-proof finalization,
+and durable isolated escalation with strict persistence rather than swallowed observability errors.
+Five related Workers suites pass125/125. Focused escalation SQL failures pass5/5, including actual
+observability INSERT failure, retry recovery/exhaustion and operator notification.
+Surgical removal of initialalarm/full-rowguard/finalizationclock/receiptfailure handling produces
+five expected failures; actual suspended-provider control still passes. Candidate source restored.
+Final63-test suite, root checks, staging and external gates follow.
+
+Regression class: allocation completion is not attachment completion. The previous status/flag
+proxy blocked strict host proof, and null-node deletion had no durable retry owner. Real HTTP,
+DO storage and migrated SQL tests now reproduce both the attach failure and the deferred finalizer.

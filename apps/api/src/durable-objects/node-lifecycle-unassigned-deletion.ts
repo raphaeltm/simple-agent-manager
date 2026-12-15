@@ -52,8 +52,7 @@ export class NodeLifecycleUnassignedDeletion {
   async confirm(expected: WorkspaceDeletionIdentity, inFlight: boolean): Promise<boolean> {
     const current = await loadWorkspaceDeletionSnapshot(this.env.DATABASE, expected.workspaceId);
     if (
-      !current ||
-      current.status !== 'stopping' ||
+      current?.status !== 'stopping' ||
       !sameOwnership(current, expected) ||
       expected.nodeId !== null ||
       expected.workspaceGeneration != null
@@ -75,18 +74,7 @@ export class NodeLifecycleUnassignedDeletion {
     await this.ctx.storage.put(UNASSIGNED_DELETION_KEY, request);
     await this.recalculateAlarm();
     const intent = await this.ctx.storage.get<DirectProvisioningIntent>(DIRECT_PROVISIONING_KEY);
-    let refusal = inFlight
-      ? 'provisioning_in_flight'
-      : !intent
-        ? 'provisioning_intent_missing'
-        : null;
-    if (!refusal && intent) {
-      try {
-        refusal = await unassignedWorkspaceAbsenceRefusal(this.env, expected, intent);
-      } catch {
-        refusal = 'absence_proof_probe_failed';
-      }
-    }
+    const refusal = await this.absenceRefusal(expected, intent, inFlight);
     if (!refusal && intent) {
       // Preserve the host-cleanup continuation while the node exists. Only strict proof above
       // permits sealing pending work; start/alarm cannot replay it after an isolate restart.
@@ -112,6 +100,20 @@ export class NodeLifecycleUnassignedDeletion {
     await this.ctx.storage.put(UNASSIGNED_DELETION_KEY, request);
     await this.recalculateAlarm();
     return refusal === null;
+  }
+
+  private async absenceRefusal(
+    expected: WorkspaceDeletionIdentity,
+    intent: DirectProvisioningIntent | undefined,
+    inFlight: boolean
+  ): Promise<string | null> {
+    if (inFlight) return 'provisioning_in_flight';
+    if (!intent) return 'provisioning_intent_missing';
+    try {
+      return await unassignedWorkspaceAbsenceRefusal(this.env, expected, intent);
+    } catch {
+      return 'absence_proof_probe_failed';
+    }
   }
 
   /** Cheap local selection only. Network/finalization work runs outside the mutex via waitUntil. */
@@ -283,8 +285,7 @@ export class NodeLifecycleUnassignedDeletion {
       const current =
         await this.ctx.storage.get<UnassignedDeletionRequest>(UNASSIGNED_DELETION_KEY);
       if (
-        !current ||
-        current.quarantinedAt !== request.quarantinedAt ||
+        current?.quarantinedAt !== request.quarantinedAt ||
         current.escalationAttempts !== request.escalationAttempts ||
         current.quarantinedAt === null
       )
@@ -309,7 +310,7 @@ export async function recalculateDirectProvisioningAlarm(
   const due: number[] = [];
   if (intent && ['pending', 'reporting'].includes(intent.status) && intent.nextAttemptAt !== null)
     due.push(Math.max(intent.nextAttemptAt, provisioningFloor));
-  if (deletion && deletion.quarantinedAt === null && deletion.nextAttemptAt !== null)
+  if (deletion?.quarantinedAt === null && deletion.nextAttemptAt !== null)
     due.push(deletion.nextAttemptAt);
   if (
     deletion?.quarantinedAt != null &&

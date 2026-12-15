@@ -138,7 +138,7 @@ export async function unassignedWorkspaceAbsenceRefusal(
       binding
     );
   const provider = await resolve();
-  if (!provider || provider.providerName !== 'hetzner')
+  if (provider?.providerName !== 'hetzner')
     return 'exact_provider_credential_unavailable';
   // Node IDs survive configuration changes. Broaden this read within the exact
   // saved account: mutable installation/environment/role labels must never hide

@@ -62,12 +62,13 @@ export class NodeLifecycleProvisioning {
   }
   private deletionController?: NodeLifecycleUnassignedDeletion;
   private deletion(): NodeLifecycleUnassignedDeletion {
-    return (this.deletionController ??= new NodeLifecycleUnassignedDeletion(
+    this.deletionController ??= new NodeLifecycleUnassignedDeletion(
       this.ctx,
       this.env,
       (fn) => this.withLock(fn),
       () => this.recalculateAlarm()
-    ));
+    );
+    return this.deletionController;
   }
   private async recalculateAlarm(floor = 0): Promise<void> {
     await recalculateDirectProvisioningAlarm(this.ctx.storage, floor);
@@ -89,7 +90,6 @@ export class NodeLifecycleProvisioning {
     );
     return result;
   }
-
   async start(input: DirectProvisioningInput): Promise<void> {
     await this.withLock(async () => {
       const previous =
