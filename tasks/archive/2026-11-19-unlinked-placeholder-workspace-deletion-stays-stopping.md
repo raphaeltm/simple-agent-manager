@@ -223,3 +223,13 @@ Final Sonar maintainability follow-up also extracts the unchanged node/audit ref
 into a helper. Security re-review confirms identical SQL, binding values, query order, return
 strings and error propagation, with no acceptance or lock-boundary change. The same real HTTP/
 Workers/SQL67-test suite validates this extraction before push.
+
+## CI follow-up: graph-walk budget
+
+Predecessor d09 CI run49525335832 API shard1/3 failed only the positive control in
+analytics-selfhost-only.test.ts: its implicit5s timeout expired while walking the actual import
+graph (6,385 other assertions passed). Its paired Worker graph walk already had30s, while the
+shared helper explicitly defines GRAPH_WALK_TIMEOUT_MS60s for these large CI graph walks.
+Both cases now reuse that existing budget; traversal and assertions are unchanged. Focused
+2/2 tests pass after the change(3.80s), eslint passes, and the test-engineer/completion reviewer
+approved this bounded CI unblock. Final full CI is still required; no failure is waived.
