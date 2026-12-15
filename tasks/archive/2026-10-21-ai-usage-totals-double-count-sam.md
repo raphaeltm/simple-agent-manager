@@ -52,11 +52,12 @@ accounting already called `incrementProviderUsage` on `main`.
 - [x] Persist explicit mirrored request/token/cost subsets in SQLite and KV fallback.
 - [x] Subtract only mirrored subsets in the real usage endpoint, preserving direct usage.
 - [x] Cover real endpoint, same-provider direct control, real SAM writer and budget snapshots.
-- [x] Verify additive schema upgrade and red/green discrimination; full quality checks running.
+- [x] Verify additive schema upgrade and red/green discrimination; full quality checks passed.
 - [x] Document usage semantics and the unrecoverable historical ambiguity.
 - [x] Complete local specialist and task-completion review (all PASS / ADDRESSED).
 - [ ] Real staging SAM turn: endpoint + UI count once; budgets advance.
-- [ ] Archive in PR, complete CI/CodeRabbit, merge, production health/version smoke.
+- [x] Archive task in PR.
+- Release gates (CI/CodeRabbit, staging, merge, production smoke) are recorded in the PR body.
 
 ## Preflight
 
@@ -81,7 +82,9 @@ source-specific regression controls follow existing rules 44 and 62 rather than 
 - Proxy provenance removed separately: real proxy writer test red; restored green.
 - Gateway model-row guard removed separately: SQLite mirror breakdown red; restored green.
 - Existing provider table upgrade + repeated constructor preserves all old aggregate values.
-- Full root lint: 23/23 tasks; typecheck: 38/38 tasks. Full tests/build in progress.
+- Full root lint: 23/23 tasks; typecheck: 38/38 tasks. Full root tests: 30,431 passing, 9 skipped; build: 19/19 tasks passed.
 - Local cloudflare-specialist/test-engineer review ADDRESSED (extra proxy/model coverage added).
 - Local task-completion/doc-sync/constitution review PASS for implementation; release evidence follows.
 - PR: https://github.com/raphaeltm/simple-agent-manager/pull/3137
+
+CI AST check uses explicit static ALTER statements; 11 regression tests pass after that adjustment.

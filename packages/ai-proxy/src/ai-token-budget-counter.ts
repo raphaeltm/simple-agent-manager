@@ -44,16 +44,18 @@ export class AiTokenBudgetCounter extends DurableObject<AiProxyEnv> {
       );
       // Additive provenance: old aggregates cannot be reliably classified after the fact.
       const providerColumns = this.sql.exec('PRAGMA table_info(ai_provider_usage)').toArray();
-      for (const column of [
-        'gateway_requests',
-        'gateway_input_tokens',
-        'gateway_output_tokens',
-        'gateway_cost_usd',
-      ]) {
-        if (!providerColumns.some((row) => row.name === column))
-          this.sql.exec(
-            `ALTER TABLE ai_provider_usage ADD COLUMN ${column} ${column.endsWith('_usd') ? 'REAL' : 'INTEGER'} NOT NULL DEFAULT 0`
-          );
+      const providerAdditions = {
+        gateway_requests:
+          'ALTER TABLE ai_provider_usage ADD COLUMN gateway_requests INTEGER NOT NULL DEFAULT 0',
+        gateway_input_tokens:
+          'ALTER TABLE ai_provider_usage ADD COLUMN gateway_input_tokens INTEGER NOT NULL DEFAULT 0',
+        gateway_output_tokens:
+          'ALTER TABLE ai_provider_usage ADD COLUMN gateway_output_tokens INTEGER NOT NULL DEFAULT 0',
+        gateway_cost_usd:
+          'ALTER TABLE ai_provider_usage ADD COLUMN gateway_cost_usd REAL NOT NULL DEFAULT 0',
+      };
+      for (const [column, statement] of Object.entries(providerAdditions)) {
+        if (!providerColumns.some((row) => row.name === column)) this.sql.exec(statement);
       }
       // Per-model spend SAM priced itself, for usage breakdowns without AI Gateway
       // (./ai-model-usage.ts). Additive; one row per user, day and model.
