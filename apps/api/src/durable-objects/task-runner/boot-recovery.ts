@@ -5,8 +5,12 @@ import { parseMs } from '../../scheduled/node-cleanup/config';
 import { deleteNodeResourcesStrict } from '../../services/strict-node-deletion';
 import { releaseVmProvisioningLease } from '../../services/vm-admission-control';
 import { boundedWarmPlacementClaimGuardSql } from '../../services/warm-placement-claims';
-import { readBootRecoveryNode, refuseBootRecovery } from './boot-recovery-guard';
-import { getNodeAgentReadinessFailure } from './readiness';
+import {
+  readBootRecoveryNode,
+  refuseBootRecovery,
+  retainBootProvisioningProof,
+} from './boot-recovery-guard';
+import { getBootReadinessFailure } from './readiness';
 import { assertTaskExecutionAuthority } from './task-execution-authority';
 import type { TaskRunnerContext, TaskRunnerState } from './types';
 
@@ -50,6 +54,7 @@ export async function recoverNodeBoot(
   // Quarantine atomically with the no-workspace and task-ownership guards. A
   // reused/occupied/BYO node is never eligible, even if local state is stale.
   if (!intent.terminated) {
+    await retainBootProvisioningProof(state, rc, intent.nodeId);
     const observed = await readBootRecoveryNode(state, rc, intent.nodeId);
     // Mirror handleNodeAgentReady / workspace dispatch, including on replay of an
     // intent persisted before /ready landed. Never let a stale timeout beat success.
@@ -58,11 +63,10 @@ export async function recoverNodeBoot(
       observed.node_class === 'managed' &&
       observed.runtime === 'vm' &&
       observed.node_role === 'workspace' &&
-      getNodeAgentReadinessFailure(
+      getBootReadinessFailure(
         observed,
         state.agentReadyStartedAt ?? state.provisioningStartedAt ?? Date.now(),
-        rc.getAgentReadyFreshnessSkewMs(),
-        rc.env.VM_AGENT_REQUIRED_VERSION
+        rc
       ) === null
     ) {
       state.bootRecovery = null;
@@ -109,10 +113,6 @@ export async function recoverNodeBoot(
       )
       .run();
     if ((quarantined.meta.changes ?? 0) !== 1) {
-      const latest = await readBootRecoveryNode(state, rc, intent.nodeId);
-      if (!latest || latest.refusal) {
-        await refuseBootRecovery(state, rc, intent.nodeId, latest?.refusal ?? 'node_missing');
-      }
       // A callback won the CAS. Keep the durable intent and re-evaluate the exact
       // readiness record next tick, without consuming another replacement attempt.
       await rc.ctx.storage.setAlarm(Date.now() + rc.getAgentPollIntervalMs());

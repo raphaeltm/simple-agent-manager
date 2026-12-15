@@ -57,16 +57,6 @@ export async function refuseBootRecovery(
   nodeId: string,
   reason: string
 ): Promise<never> {
-  // Preserve historical provisioning provenance before terminal task cleanup can
-  // release its pointer. This proof authorizes handoff, never active ownership.
-  await rc.env.DATABASE.prepare(
-    `UPDATE nodes SET task_provisioned = 1
-     WHERE id = ? AND user_id = ? AND node_class = 'managed' AND runtime = 'vm' AND node_role = 'workspace'
-       AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ? AND t.user_id = nodes.user_id
-         AND t.project_id = ? AND t.auto_provisioned_node_id = nodes.id)`
-  )
-    .bind(nodeId, state.userId, state.taskId, state.projectId)
-    .run();
   await recordNodeLifecycleDecision(rc.env.DATABASE, {
     nodeId,
     source: 'task_runner',
@@ -76,14 +66,40 @@ export async function refuseBootRecovery(
   });
   // Ownership/occupancy refusal only forbids destruction. NodeLifecycle independently
   // checks live claims and occupancy before accepting the node into the bounded warm pool.
-  await handOffEmptyWorkspaceNode(rc.env, {
+  const handoff = await handOffEmptyWorkspaceNode(rc.env, {
     nodeId,
     expectedUserId: state.userId,
     sourceProjectId: state.projectId,
     reason: 'node_boot_recovery_refused',
     warmTimeoutOverrideMs: state.config.projectScaling?.warmNodeTimeoutMs,
   });
+  if (handoff.outcome === 'failed') {
+    // Existing TaskRunner retry budgets bound RPC failures. Historical provenance
+    // also keeps the empty-node cleanup backstop eligible after retries exhaust.
+    throw new Error(`Node boot recovery handoff failed: ${handoff.error}`);
+  }
   throw Object.assign(new Error(`Cannot safely replace boot-failed node ${nodeId}: ${reason}`), {
     permanent: true,
   });
+}
+
+/** A durable intent was minted only for a server-created autoProvisioned node.
+ * It proves historical creation even when D1's active task pointer was released;
+ * it never substitutes for the live ownership/occupancy guards on destruction.
+ */
+export async function retainBootProvisioningProof(
+  state: TaskRunnerState,
+  rc: TaskRunnerContext,
+  nodeId: string
+): Promise<void> {
+  if (state.bootRecovery?.nodeId !== nodeId || state.stepResults.nodeId !== nodeId) {
+    throw new Error('Boot recovery creation receipt does not match the node');
+  }
+  await rc.env.DATABASE.prepare(
+    `UPDATE nodes SET task_provisioned = 1
+     WHERE id = ? AND user_id = ? AND node_class = 'managed' AND runtime = 'vm' AND node_role = 'workspace'
+       AND task_provisioned = 0`
+  )
+    .bind(nodeId, state.userId)
+    .run();
 }

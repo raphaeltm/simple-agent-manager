@@ -13,6 +13,7 @@ import type {
 } from '../../src/durable-objects/task-runner';
 import { encrypt } from '../../src/services/encryption';
 import { signNodeCallbackToken } from '../../src/services/jwt';
+import { createNodeRecord } from '../../src/services/nodes';
 import { seedInstallation, seedNode, seedProject, seedTask, seedUser } from './helpers/seed-d1';
 
 const REQUIRED_VERSION = 'vm-agent-pinned-readiness-build';
@@ -436,6 +437,62 @@ describe('allocated TaskRunner late readiness', () => {
       ).toEqual({ count: 1 });
     }
   });
+
+  it.each([true, false])(
+    'warms a real task allocation after its D1 task pointer is cleared (insert proof %s)',
+    async (insertProof) => {
+      const f = await fixture();
+      const created = await createNodeRecord(env, {
+        userId: f.userId,
+        taskProvisioned: true,
+        name: 'Boot handoff',
+        vmSize: 'small',
+        vmLocation: 'nbg1',
+        cloudProvider: 'hetzner',
+        heartbeatStaleAfterSeconds: 180,
+      });
+      f.nodeId = created.id;
+      await allocatedRunner(f);
+      expect(
+        await env.DATABASE.prepare('SELECT task_provisioned FROM nodes WHERE id = ?')
+          .bind(f.nodeId)
+          .first()
+      ).toEqual({ task_provisioned: 1 });
+      // Legacy allocations have only the server-written runner creation receipt.
+      await env.DATABASE.prepare(
+        "UPDATE nodes SET status = 'running', task_provisioned = ? WHERE id = ?"
+      )
+        .bind(insertProof ? 1 : 0, f.nodeId)
+        .run();
+      await env.DATABASE.prepare('UPDATE tasks SET auto_provisioned_node_id = NULL WHERE id = ?')
+        .bind(f.taskId)
+        .run();
+      const refused = await alarm(f);
+      expect(refused.state.completed).toBe(true);
+      expect(await task(f)).toMatchObject({
+        status: 'failed',
+        error_message: expect.stringContaining('task_node_binding_missing'),
+      });
+      expect(
+        await env.DATABASE.prepare('SELECT task_provisioned, warm_since FROM nodes WHERE id = ?')
+          .bind(f.nodeId)
+          .first()
+      ).toEqual({ task_provisioned: 1, warm_since: expect.any(String) });
+      const lifecycle = env.NODE_LIFECYCLE.get(env.NODE_LIFECYCLE.idFromName(f.nodeId));
+      await runInDurableObject(lifecycle, async (instance) => {
+        expect((await instance.getStatus()).status).toBe('warm');
+        expect(await instance.ctx.storage.getAlarm()).not.toBeNull();
+        await instance.ctx.storage.deleteAlarm();
+      });
+      expect(
+        await env.DATABASE.prepare(
+          "SELECT reason FROM node_lifecycle_decisions WHERE node_id = ? AND decision = 'boot_recovery_refused'"
+        )
+          .bind(f.nodeId)
+          .first()
+      ).toEqual({ reason: 'task_node_binding_missing' });
+    }
+  );
 
   it('still rejects a genuinely never-ready node at the real step deadline', async () => {
     const f = await fixture();

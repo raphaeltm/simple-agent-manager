@@ -41,10 +41,20 @@ provisioned concurrently on the same user at the time.
 
 ## Implementation and verification plan
 
-- [ ] Accept successful readiness before poll deadlines.
-- [ ] Re-read callback state on persisted recovery and fence quarantine against callback changes.
-- [ ] Persist specific refusal reason and hand abandoned nodes to guarded warm lifecycle.
-- [ ] Exercise delayed callback and concurrent same-user TaskRunner alarms, plus genuine failure control.
+- [x] Accept successful readiness before poll deadlines.
+- [x] Re-read callback state on persisted recovery and fence quarantine against callback changes.
+- [x] Persist specific refusal reason and hand abandoned nodes to guarded warm lifecycle.
+- [x] Exercise delayed callback and concurrent same-user TaskRunner alarms, plus genuine failure control.
 - [ ] Prove regression discrimination; run quality checks and local reviews.
 - [ ] Deploy staging, run bounded concurrent tasks, verify no stranded empty nodes and clean up VMs.
 - [ ] Merge, monitor production deployment and health/version smoke only.
+
+## Review and regression evidence
+
+Local cloudflare-specialist/test-engineer and task-completion-validator/constitution-validator reviews found and cleared missing-binding provenance, callback-plus-placement ordering, and stale once-ready heartbeat cases. The final implementation stamps historical provisioning proof in the real node insert; legacy durable creation receipts can restore it with exact node ID and owner/class guards, without relaxing live deletion ownership.
+
+Workers: 16 passing, real authenticated ready callback -> three concurrent same-user TaskRunner alarms -> one workspace per node; real createNodeRecord -> clear D1 task pointer -> real NodeLifecycle warm state and armed bounded alarm, new and legacy proofs; genuinely never-ready placeholder still strictly deleted.
+
+Unit: focused recovery/lifecycle/cancellation controls pass. Surgical removal of the readiness-field quarantine fence fails the callback-only race test, while the sibling-claim occupancy control remains protected. Initial readiness-first regression failed against current main (expected workspace_creation, received node_provisioning).
+
+Allocation callers audited: TaskRunner stamps taskProvisioned=true; direct node/workspace creation, deployment provisioning, snapshot upload relay and Instant default false. No cross-runtime boot guard applies to Instant.
