@@ -428,7 +428,7 @@ export interface Env
   NODE_HEARTBEAT_STALE_SECONDS?: string;
   NODE_AGENT_READY_TIMEOUT_MS?: string;
   NODE_AGENT_READY_POLL_INTERVAL_MS?: string;
-  VM_AGENT_REQUIRED_VERSION?: string; // VM-agent release (last commit changing packages/vm-agent build inputs, NOT the deployment commit) required for reusable VM nodes; unset disables rollout gating for local/manual dev
+  VM_AGENT_REQUIRED_VERSION?: string; // VM-agent release (content hash of packages/vm-agent build inputs, NOT a commit ID; scripts/deploy/resolve-vm-agent-release.sh) required for reusable VM nodes; unset disables rollout gating for local/manual dev
   // Task run configuration (autonomous execution). Node admission tunables
   // (TASK_RUN_NODE_*) are declared in scheduler-core's WorkspaceAdmissionEnv.
   TASK_RUN_CLEANUP_DELAY_MS?: string;

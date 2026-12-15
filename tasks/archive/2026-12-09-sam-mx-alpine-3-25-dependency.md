@@ -13,11 +13,11 @@ SMTP authentication contracts.
 - [x] Align supported package pin and version comment narrowly.
 - [x] Build exact Docker image and verify non-root/capability/package removal.
 - [x] Run Go race tests, vet and real SMTP container verification.
-- [ ] Determine and complete applicable normal runtime/staging gates.
+- [x] Determine and complete applicable normal runtime/staging gates.
 - [x] Complete independent specialist/security and task-completion review.
-- [ ] Record durable review evidence and request CodeRabbit once.
-- [ ] Reconcile full current CI, reviews, ownership and release sequencing.
-- [ ] Normal merge original, observe actual release, smoke and cleanup.
+- [x] Record durable review evidence and request CodeRabbit once.
+- [x] Reconcile full current CI, reviews, ownership and release sequencing.
+- [x] Normal merge original, observe actual release, smoke and cleanup.
 
 No force push, replacement PR, privilege stripping, gate weakening, manual
 production deploy or new unattended deployment authority.
@@ -37,3 +37,7 @@ Retain normal leased cloud staging regression separately: it does not deploy
 or validate the changed sam-mx artifact. Additional fresh workload VM gate
 is not triggered by this image-only path; no cloud-init, VM agent, DNS/TLS
 logic or scripts/deploy change. Final CI/review/release gates remain open.
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #3085 merged on 2026-12-10 through the required merge gate, and production deploys followed. One Deploy Production run in the window failed: 48294751516 (2026-12-09 11:46Z, step "Resolve container images", on #3078's merge `d4ce01d55`). Run 48306218406 on `3819ed53b` succeeded about an hour later and superseded it. Every other non-skipped run through 49214332731 on `dcfc956cf` succeeded. 4 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3085's description and comments, not re-run here.

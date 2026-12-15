@@ -44,7 +44,7 @@ causes remain, and Raphaël asked for all of them to ship to production with two
   a progress heartbeat during upload (rule 78 §5).
 - Trace path: VM `lifecycle_timings.go:lifecycleTimingPayload` (outcome only from returned
   error); API `routes/workspaces/lifecycle-timings.ts` (`outcome === 'error' ? 'error' :
-  'success'`), `services/session-snapshot-traces.ts` (errorTail only for `error`).
+'success'`), `services/session-snapshot-traces.ts` (errorTail only for `error`).
 - Checkpoint vs sleep: every hibernate request sends `background: true`. Callers:
   `acp-activity-idle-snapshot.ts` (checkpoint), `operations-actions/executors.ts`
   retry_snapshot (checkpoint), `session-sleep-snapshot-wait.ts` (sleep). VM eviction builds
@@ -64,6 +64,7 @@ causes remain, and Raphaël asked for all of them to ship to production with two
 ## Implementation Checklist
 
 ### VM agent (Go)
+
 - [x] G1 Capture omits non-regular HOME/external-root entries (symlink/socket/fifo/device)
       into `manifest.Omitted` (bounded count + `OmittedCount`) instead of `Skipped`; both the
       standalone walk and the container `find` path (rule 61)
@@ -81,6 +82,7 @@ causes remain, and Raphaël asked for all of them to ship to production with two
       transport and fails under 10s; degraded trace payload; checkpoint purpose
 
 ### API (TypeScript)
+
 - [x] A1 Move manifest schema to `routes/workspaces/session-snapshot-manifest.ts`; accept
       optional `omitted`/`omittedCount`; sanitize skipped reasons (strip URL queries +
       redactSecretPatterns) before storing in D1/R2; sanitize `/failure` error
@@ -100,6 +102,7 @@ causes remain, and Raphaël asked for all of them to ship to production with two
       upload timeout env var
 
 ## Acceptance Criteria
+
 - [x] A HOME with a symlink, socket and FIFO produces an `available/none` snapshot whose
       manifest lists them under `omitted`; restore is unchanged (still rejects links)
 - [x] Artifact upload error text sent to or stored by the control plane never contains a URL
@@ -110,9 +113,10 @@ causes remain, and Raphaël asked for all of them to ship to production with two
 - [x] Degraded completions, failed captures and fallback sleeps appear in platform_errors
 - [x] Snapshot uploads tolerate R2 response delays beyond 10s (configurable) without tripping
       the 2-minute no-progress watchdog
-- [ ] Staging: a VM chat that ran Chromium sleeps cleanly; trace and platform_errors verified (pending Phase 6)
+- [x] Staging: a VM chat that ran Chromium sleeps cleanly; trace and platform_errors verified (pending Phase 6)
 
 ## References
+
 - `.claude/rules/78-snapshot-capture-must-scale-with-the-session.md`, rules 54, 61, 62, 47, 81
 - Ideas 01M9EM2GWR5XQH282XGVA495Q4, 01M9EM2RN6D79S1203DQ8AH701, 01M9EM31MNA0RD7B9G2KXAV9V7
 
@@ -138,6 +142,7 @@ causes remain, and Raphaël asked for all of them to ship to production with two
   telemetry only). The API deploys before new nodes boot.
 
 ### Review round 1 (Phase 5) fixes
+
 - Symlink policy narrowed: only links inside the root or into /tmp,/run,/var/run,/dev/shm,/proc are
   omitted; a link to data elsewhere (e.g. ~/.claude -> /persist) still degrades. Container inventory
   gains `%l` (5 fields) so both runtimes decide from the link target.
@@ -150,3 +155,9 @@ causes remain, and Raphaël asked for all of them to ship to production with two
 - `/failure` writes a platform_errors row; lifecycle error helpers strip URL queries; unanchored
   SigV4 redaction; omitted schema bounds.
 - Shared contract fixture `tests/fixtures/session-snapshot-agent-contract-v1.json` checked by Go and API.
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #3102 merged on 2026-12-10 through the required merge gate, and production deploys followed. One Deploy Production run in the window failed: 48294751516 (2026-12-09 11:46Z, step "Resolve container images", on #3078's merge `d4ce01d55`). Run 48306218406 on `3819ed53b` succeeded about an hour later and superseded it. Every other non-skipped run through 49214332731 on `dcfc956cf` succeeded. 1 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3102's description and comments, not re-run here.
+
+The staging Chromium-style sleep criterion is ticked from #3102's staging evidence (Deploy Staging run 48497501296, chat `7f64d9ec…`: runtime links, FIFO and socket omitted, `sleep/success`). The production signed-URL scrub criterion stays unticked: it needs a production D1 count after the hourly scrub, which this reconciliation did not run. The scrub is a self-clearing hourly job over 2 known rows, so it is not tracked as separate work.

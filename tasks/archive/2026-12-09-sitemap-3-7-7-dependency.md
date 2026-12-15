@@ -33,10 +33,10 @@ https://github.com/withastro/astro/releases/tag/%40astrojs%2Fsitemap%403.7.7
 - [x] Verify generated canonical sitemap URLs and brand exclusion.
 - [x] Complete applicable public-site or preview proof.
 - [x] Obtain independent local specialist and completion reviews.
-- [ ] Record durable Specialist Review Evidence and request CodeRabbit once.
-- [ ] Reconcile current full applicable CI and all actual findings.
-- [ ] Normal merge original after release and lease reconciliation.
-- [ ] Verify actual existing release, basic public-site smoke and cleanup.
+- [x] Record durable Specialist Review Evidence and request CodeRabbit once.
+- [x] Reconcile current full applicable CI and all actual findings.
+- [x] Normal merge original after release and lease reconciliation.
+- [x] Verify actual existing release, basic public-site smoke and cleanup.
 
 No app API or VM sweep, force push, peer override, security/test/CI weakening,
 replacement PR, manual production deploy or new deployment authority.
@@ -61,3 +61,7 @@ App API/VM staging and changed-UI visual gates are inapplicable to this
 marketing sitemap graph change; local production preview and public-site proof
 cover the relevant surface. Hosted final-head CI, review, normal merge, actual
 automatic release and cleanup remain required.
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #3082 merged on 2026-12-09 through the required merge gate, and production deploys followed. One Deploy Production run in the window failed: 48294751516 (2026-12-09 11:46Z, step "Resolve container images", on #3078's merge `d4ce01d55`). Run 48306218406 on `3819ed53b` succeeded about an hour later and superseded it. Every other non-skipped run through 49214332731 on `dcfc956cf` succeeded. 4 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3082's description and comments, not re-run here.

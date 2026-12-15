@@ -21,7 +21,7 @@ Data flow: real image main.go LoadConfig → sync.go authenticated paged loopbac
 - [x] Validated runtime candidate full CI49050722829 PASS; tracking-only successor requires its own current checks.
 - [x] Normal staging49050906623/exact commit/smokes/authenticated browser and own fresh VM heartbeat/access/version/strict cleanup PASS.
 - [x] Canonical unchanged24h/10 PASS23:12:59; own sessions/strict cleanup and lease release49052767049 PASS.
-- [ ] Fresh feedback/ownership/release gates, normal original merge, actual automatic production/basic smoke; then serial #3091.
+- [x] Fresh feedback/ownership/release gates, normal original merge, actual automatic production/basic smoke; then serial #3091.
 
 ## Acceptance criteria
 
@@ -79,3 +79,7 @@ Shared canonical `pnpm quality:observability-noise` actually PASS at23:12:58.833
 Fresh reconciliation: all401 PR associations/9pages; originals uniquely owned by this task, exact URL/branch matches only auth peer's descriptive references (owns #3117), no queued/delegated duplicates. Full current checks/reviews/comments/all thread pages/files/commits contain no hold or unresolved finding. Current maincbc70d5 adds repository artifact cleanup and installer internal-repo fixes without changing these dependency inputs. Migration owner explicitly confirmed no merge hold on these already-staged candidates; existing automatic GitHub production release remains authoritative. No new staging deployment, production manual action or saved default change. Human #2993/#3116 holds retained.
 
 Keep this record ACTIVE. Fresh tracking-only head checks, final feedback/ownership reconciliation, normal serial merge, actual automatic production deployment and basic health/version smoke remain required. Do not mark shipped or archive before release evidence exists.
+
+## Reconciliation (2026-12-14)
+
+Archived by the weekly queue reconciliation. #3090 merged on 2026-12-13 through the required merge gate, and production deploys followed. One Deploy Production run in the window failed: 48294751516 (2026-12-09 11:46Z, step "Resolve container images", on #3078's merge `d4ce01d55`). Run 48306218406 on `3819ed53b` succeeded about an hour later and superseded it. Every other non-skipped run through 49214332731 on `dcfc956cf` succeeded. 1 stale unchecked item(s) were ticked on that basis; their staging, review and release evidence is in #3090's description and comments, not re-run here.

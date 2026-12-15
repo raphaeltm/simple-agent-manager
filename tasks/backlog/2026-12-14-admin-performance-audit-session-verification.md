@@ -29,3 +29,10 @@ same run load.
 - [ ] Either the app no longer shows the session-verification error during normal rapid
       navigation, or the audit is paced to stay within a documented limit.
 - [ ] The audit passes on staging through `staging-service.mjs smoke`.
+
+## Related
+
+- `2026-11-18-staging-auth-read-unavailable-diagnostics.md`: the same "session verification
+  unavailable" symptom (HTTP 503 `AUTH_UNAVAILABLE`) on staging. The wrapped error hides whether a
+  timeout, an admin-settings read or a rate limit caused it. Check that item's diagnostics before
+  adding a separate fix (linked by the 2026-12-14 reconciliation).

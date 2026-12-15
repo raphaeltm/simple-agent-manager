@@ -19,7 +19,18 @@ depth limit buys little and breaks builds.
 
 ## Acceptance Criteria
 
-- [ ] Measure a real full fill's stored size on Artifacts (deploy-installer.yml `artifacts_full_fill` reports the packed size of a full clone).
+- [x] Measure a real full fill's stored size on Artifacts (deploy-installer.yml `artifacts_full_fill` reports the packed size of a full clone).
 - [ ] Record the size on the service page or in the sync result so growth is visible.
 - [ ] Decide the remedy before 800 MB: VM-agent release resolution that tolerates a bounded
       shallow history (a non-boundary `rev-list` result is exact), or a request to raise the cap.
+
+## Reconciliation (2026-12-14)
+
+Still open, narrowed.
+
+- The measurement is done: a full fill packed to 560 MiB on 2026-12-13 (deploy-installer run 49150209420, above).
+- #3122 shrank the tracked tree: a fresh one-commit repo of the tip packs to 58.4 MiB, down from 333.3 MiB. The existing history still carries the old blobs.
+- #3121 made the VM-agent release identity a content hash that depth-1 and `blob:none` clones resolve correctly. That is the "tolerates a shallow history" remedy for the release step only. `installer-source-cache.mjs` still refuses shallow clones on purpose.
+- The planned fresh git history (idea 01M9R56G5VCK40K2P9037Y13NC) is the likely remedy for the cap. Re-measure after it lands.
+
+Still open: making the size visible (criterion 2), and confirming the remedy once the history restart lands.
