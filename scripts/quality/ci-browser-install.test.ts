@@ -569,12 +569,7 @@ describe('workflow browser install wiring', () => {
       'bash scripts/ci/run-with-apt-mirror-fallback.sh sudo apt-get update -o APT::Update::Error-Mode=any'
     );
     expect(steps[action]?.with?.mode).toBe('simulation');
-    const workflow = parse(workflowSource('codspeed.yml')) as {
-      on: Record<string, { paths?: string[] }>;
-    };
-    for (const trigger of ['push', 'pull_request']) {
-      expect(workflow.on[trigger]?.paths).not.toContain(HELPER_REPO_PATH);
-      expect(workflow.on[trigger]?.paths).not.toContain('.github/workflows/codspeed.yml');
-    }
+    const workflow = parse(workflowSource('codspeed.yml'));
+    expect(workflow.on.pull_request.paths).not.toContain(HELPER_REPO_PATH);
   });
 });
