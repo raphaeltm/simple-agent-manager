@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 
 import { compilePattern } from './agent-instructions';
 import { jobsRunning, pathFilters, simulate } from './ci-job-simulator';
@@ -197,13 +198,38 @@ describe('deterministic quality-program CI wiring', () => {
     expect(e2eSmoke).not.toContain("- '.github/workflows/e2e-smoke.yml'");
   });
 
-  it('keeps CodSpeed off marketing-site and CI-routing-only pull requests', () => {
-    expect(codSpeed).toContain('pull_request:');
-    expect(codSpeed).toContain('paths:');
-    expect(codSpeed).toContain("- 'packages/shared/**'");
-    expect(codSpeed).not.toContain("- 'apps/www/**'");
-    expect(codSpeed).not.toContain("- '.github/workflows/ci.yml'");
-    expect(codSpeed).not.toContain("- '.github/workflows/codspeed.yml'");
+  it('refreshes every main baseline and limits PRs to benchmark inputs', () => {
+    const workflow = parse(codSpeed);
+    expect(workflow.permissions?.['id-token']).toBeUndefined();
+    for (const job of ['benchmarks', 'vm-agent']) {
+      expect(workflow.jobs[job].permissions).toEqual({ contents: 'read', 'id-token': 'write' });
+    }
+    expect(workflow.on.push).toEqual({ branches: ['main'] });
+    const paths = workflow.on.pull_request.paths;
+    for (const path of [
+      'packages/shared/**',
+      'scripts/benchmarks/**',
+      'apps/web/src/lib/merge-messages.ts',
+      'apps/api/src/scheduled/stuck-tasks.ts',
+      'apps/api/src/db/migrations/**',
+      'packages/ai-proxy/src/**',
+      '.github/workflows/codspeed.yml',
+    ])
+      expect(paths).toContain(path);
+    expect(paths).not.toContain('apps/www/**');
+    expect(paths).not.toContain('.github/workflows/ci.yml');
+    expect(workflow.jobs.benchmarks.steps.at(-1).with.run).toContain(
+      '--config scripts/benchmarks/vitest.config.ts'
+    );
+    expect(workflow.on.workflow_dispatch.inputs.vm_agent.default).toBe(false);
+    expect(workflow.jobs['vm-agent'].if).toBe(
+      "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.vm_agent"
+    );
+    expect(workflow.jobs['vm-agent'].steps.at(-1).with).toMatchObject({
+      mode: 'walltime',
+      'working-directory': 'packages/vm-agent',
+      run: 'go test -bench=. ./internal/acp ./internal/messagereport ./internal/resourcehistory',
+    });
   });
 });
 
