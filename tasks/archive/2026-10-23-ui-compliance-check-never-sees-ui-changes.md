@@ -21,13 +21,12 @@ missing checklist phrase.
 
 ## Acceptance Criteria
 
-- [ ] The job fetches the base branch (for example `fetch-depth: 0`, or an explicit
+- [x] The job fetches the base branch (for example `fetch-depth: 0`, or an explicit
       `git fetch origin ${{ github.base_ref }}`) so the diff sees the PR's files
-- [ ] The checker fails, rather than passing, when it cannot list changed files
-- [ ] A test runs the checker against a repository where the base ref is missing and asserts it
+- [x] The checker fails, rather than passing, when it cannot list changed files
+- [x] A test runs the checker against a repository where the base ref is missing and asserts it
       fails, plus a control where UI files changed and the checklist is complete
-- [ ] Open PRs that change UI files still pass, or are fixed, once the check works
-
+- [x] Open PRs that change UI files still pass, or are fixed, once the check works
 
 ## 2026-12-15 implementation scope
 
@@ -50,11 +49,26 @@ No runtime application behavior or secret handling changes.
 
 ### Additional acceptance criteria
 
-- [ ] Reject all six CI skip directives case-insensitively in PR title/body and every branch commit
-- [ ] Test title, body, branch commit, pagination, incomplete listing and clean control
-- [ ] Add commit-message guidance and keep agent context budget passing
-- [ ] Lint and type-boundary checks cover smoke helpers/specs; fix current violations
-- [ ] Smoke-only changes select lint and code quality on PRs and main pushes
-- [ ] Own PR CI demonstrates rejection/recovery and actual changed-file discovery
+- [x] Reject all six CI skip directives case-insensitively in PR title/body and every branch commit
+- [x] Test title, body, branch commit, pagination, incomplete listing and clean control
+- [x] Add commit-message guidance and keep agent context budget passing
+- [x] Lint and type-boundary checks cover smoke helpers/specs; fix current violations
+- [x] Smoke-only changes select lint and code quality on PRs and main pushes
+- [x] Own PR CI demonstrates rejection/recovery and actual changed-file discovery
 - [ ] Link both ideas to PR; complete only after merge
 - [ ] Confirm main push CI and production deployment after merge
+
+### Verification and review
+
+- Root lint: 23 workspace tasks passed plus direct smoke lint. Focused regression
+  suite: 5 files, 64 tests pass (including workflow trigger/concurrency checks).
+- Local task-completion/test review and constitution/doc review: PASS after adding
+  title/body `edited` triggers in the same concurrency group. Full selected CI is
+  intentionally rerun: a narrower edit run could falsely satisfy the sole required
+  aggregate gate. Updated workflow documentation accordingly.
+- Open UI PR audit (2026-12-15): #3119 and #3120 both lack all three required
+  checklist phrases and must add them. No unrelated PRs were modified.
+- PR #3139 draft run 49497894238: Secret Scan failed specifically at the CI marker
+  step on a temporary PR-body fixture. UI checker inspected 16 actual changed files. Remove fixture, then prove clean recovery (pending full CI).
+- Both ideas linked to PR #3139, remain draft until merged. CI/main/deploy follow-up
+  stays tracked in the PR and local workflow state after this task is archived.

@@ -39,6 +39,7 @@ describe('pull request triggers and concurrency', () => {
       'synchronize',
       'reopened',
       'ready_for_review',
+      'edited',
     ]);
   });
 
@@ -52,6 +53,16 @@ describe('pull request triggers and concurrency', () => {
     const push = { eventName: 'push', filters: [] } as const;
     expect(groupFor(pr)).toBe('ci-refs/pull/1/merge');
     expect(groupFor(push)).toBe(`ci-${'a'.repeat(40)}`);
+    const editedContext = {
+      ...githubContext(pr),
+      event: { action: 'edited', pull_request: { draft: false } },
+    };
+    const metadataGroup = group.replace(/\$\{\{([^}]*)\}\}/gu, (_, expression: string) =>
+      String(evaluate(expression, { github: editedContext }))
+    );
+    expect(metadataGroup).toBe('ci-refs/pull/1/merge');
+    expect(metadataGroup).toBe(groupFor(pr));
+    expect(evaluate(cancel, { github: editedContext })).toBe(true);
     expect(evaluate(cancel, { github: githubContext(pr) })).toBe(true);
     expect(evaluate(cancel, { github: githubContext(push) })).toBe(false);
   });

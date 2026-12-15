@@ -68,6 +68,14 @@ describe('UI compliance through the real checker and git', () => {
   });
   it('works on the shallow merge checkout after the workflow base fetch', () => {
     const { root, git, base } = repo();
+    const uiHead = git('rev-parse', 'HEAD');
+    git('checkout', '-qb', 'base-branch', base);
+    writeFileSync(join(root, 'base-only.txt'), 'base advanced');
+    git('add', '.');
+    git('commit', '-qm', 'advance base');
+    const advancedBase = git('rev-parse', 'HEAD');
+    git('checkout', '-qb', 'merge-checkout', uiHead);
+    git('merge', '--no-ff', 'base-branch', '-m', 'synthetic merge');
     const clone = join(root, 'clone');
     git('clone', '--quiet', '--depth=1', `file://${root}`, clone);
     const step = loadWorkflow().jobs['pr-evidence']!.steps!.find(
@@ -77,10 +85,11 @@ describe('UI compliance through the real checker and git', () => {
     const fetched = spawnSync('bash', ['-e', '-c', step.run!], {
       cwd: clone,
       encoding: 'utf8',
-      env: { ...process.env, BASE_SHA: base, BASE_REF: 'main' },
+      env: { ...process.env, BASE_SHA: advancedBase, BASE_REF: 'main' },
     });
     expect(fetched.status, fetched.stderr).toBe(0);
     expect(checkUi(clone).status).toBe(0);
     expect(checkUi(clone).stdout).toContain('apps/web/ui.tsx');
+    expect(checkUi(clone).stdout).toContain('Changed files inspected: 1');
   });
 });

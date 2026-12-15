@@ -7,9 +7,9 @@ on:
     branches: [main]
     # Draft pull requests run only the quick checks (see `github.event.pull_request.draft`
     # in the job conditions). Marking a PR ready for review starts the full suite on the
-    # same commit, so `ready_for_review` must trigger a run. `edited` and `labeled` are
-    # deliberately absent: see scripts/quality/pr-evidence-source.ts.
-    types: [opened, synchronize, reopened, ready_for_review]
+    # same commit, so `ready_for_review` must trigger a run. Title/body edits must
+    # recheck squash inputs too; labels do not change them and need no run.
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   workflow_dispatch:
 
 env:
@@ -30,6 +30,9 @@ concurrency:
   # pending one; the gate then deploys the tip itself when the tip's CI is green, and
   # otherwise waits for the tip's own CI completion to trigger its deploy.
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # Metadata edits supersede the old run too: squash inputs changed, so its
+  # result is stale. Run the full selected suite to preserve the single required
+  # aggregate gate; a narrower edit run could falsely satisfy that gate.
   # Keep main CI runs alive so every successful main merge can trigger production deploy.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
