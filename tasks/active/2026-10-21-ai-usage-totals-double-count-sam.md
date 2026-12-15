@@ -1,0 +1,75 @@
+# AI usage totals count every SAM assistant request twice
+
+## Problem
+
+`GET /api/usage/ai` (`apps/api/src/routes/usage.ts`) adds two sources: AI Gateway logs filtered
+by `metadata.userId`, and the local provider meters from `getProviderUsage`. The private SAM
+assistant (`operator/model.ts:recordOperatorStepUsage`) goes through AI Gateway with
+`metadata.userId` and also records each step with `incrementProviderUsage`. Every SAM request is
+therefore in both sources, and the endpoint's totals count it twice.
+
+## Context
+
+Found during staging verification of the /sam live-streaming PR, 2026-10-21. For the staging smoke
+user, `GET /api/usage/ai?period=7d` returned `totalRequests: 232` while `byModel` showed 116 Gemma
+requests: exactly double. One GLM 5.3 Flash turn added 2 gateway requests and 2 local-meter
+requests (+4). The local meters were designed for direct passthrough requests that bypass AI
+Gateway (see the route's doc comment). This predates the streaming PR: the operator's step
+accounting already called `incrementProviderUsage` on `main`.
+
+## Acceptance Criteria
+
+- [ ] A request that reaches AI Gateway is counted once in `totalRequests`, `totalInputTokens`,
+      `totalOutputTokens` and `totalCostUsd`.
+- [ ] The SAM daily token budget (`incrementTokenUsage`) and per-user cost caps still count SAM
+      usage, since they read the local counters.
+- [ ] A route test seeds one gateway log and one local-meter entry for the same SAM request and
+      asserts single counting. A control asserts that a direct-passthrough meter with no gateway log
+      still counts.
+
+## Research and implementation plan (2026-12-15)
+
+- Billable entity: one upstream model request, not one accounting write. Gateway logs and local
+  provider rows represent overlapping requests, while direct passthrough must remain additive.
+- `recordOperatorStepUsage` writes daily tokens and cost-cap estimate buckets via
+  `incrementTokenUsage`; gateway provider display meters carry zero cost and no model/day rows.
+- Proxy `incrementExtractedUsage` is the other provider-meter writer and can also mirror Gateway
+  traffic. Both writers now supply explicit `gatewayRouted` provenance.
+- `getProviderUsage` feeds the usage endpoint and local monthly cost caps; its full totals remain
+  intact. Only the Gateway branch of the display endpoint subtracts mirrored counters.
+- `admin-usage.ts` on current main is compute-only; avoid interfering with open PR #3116.
+- Web `lib/api/usage.ts` → usage components renders the endpoint response without adding sources.
+- Existing provider aggregates have no request ID or routing source. Provider name/id, zero cost,
+  or coincident tokens cannot distinguish direct calls. Old unclassified totals are preserved;
+  historical totals can remain inflated. This limitation was reported to the coordinator.
+- Additive SQLite columns only; no table recreation. New installations and existing objects use
+  the same idempotent constructor. No new remote I/O per read; one local UPDATE per Gateway
+  provider accounting write within the existing synchronous transaction.
+
+## Implementation checklist
+
+- [x] Inventory Gateway/local readers and writers, budgets, admin usage, and UI.
+- [x] Persist explicit mirrored request/token/cost subsets in SQLite and KV fallback.
+- [x] Subtract only mirrored subsets in the real usage endpoint, preserving direct usage.
+- [x] Cover real endpoint, same-provider direct control, real SAM writer and budget snapshots.
+- [ ] Verify additive schema upgrade, red/green discrimination, and relevant quality checks.
+- [x] Document usage semantics and the unrecoverable historical ambiguity.
+- [ ] Complete local specialist and task-completion review.
+- [ ] Real staging SAM turn: endpoint + UI count once; budgets advance.
+- [ ] Archive in PR, complete CI/CodeRabbit, merge, production health/version smoke.
+
+## Preflight
+
+Classes: cross-component-change, business-logic-change, docs-sync-change. No external API contract
+change or new dependency. Principles II/III/VI/X/XI checked: explicit source, additive storage,
+no guessed historical correction, no new configuration/magic limits. Existing rule 44's union-reader
+and rule 62's real-trigger regressions apply; tests run through endpoint and actual accounting.
+
+## Post-mortem
+
+What broke: provider accounting mirrors were summed with Gateway logs, doubling request/token totals.
+Root cause: the SAM operator reused direct-passthrough provider meters without routing provenance.
+Class: union of overlapping accounting representations without source discrimination.
+Why missed: route tests mocked provider usage independently of SAM step accounting.
+Process fix: the route regression combines the real SAM step writer and SQL counter with the endpoint;
+source-specific regression controls follow existing rules 44 and 62 rather than adding standing rules.
