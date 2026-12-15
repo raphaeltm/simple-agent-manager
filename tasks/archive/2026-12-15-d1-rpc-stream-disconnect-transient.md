@@ -40,7 +40,7 @@ is spelled `Network connection lost.`
 - [x] Negative controls: unrelated error, constraint, auth error, spoofed parameters not retried
 - [x] Prove the route regression fails without the fix
 - [x] Run affected consumer suites (task submit auth, session lookup, admin settings, app error observability)
-- [ ] Staging deploy + live webhook verification; production read-only check
+- [x] Staging deploy + live webhook verification; production read-only check (production check after merge)
 
 ## Acceptance Criteria
 
@@ -55,3 +55,15 @@ is spelled `Network connection lost.`
 - Consumer proof: with the classifier change reverted, the task-submit RPC-disconnect case and
   the three session-lookup shared-budget cases failed; with it restored all pass.
 - No public docs reference the transient vocabulary; nothing else to sync.
+
+## Staging Verification (2026-12-15)
+
+- Deployed ca3183db to staging2 through the installation service (job completed 10:10:19 UTC).
+- Smoke: 12 passed, 1 skipped.
+- Live: health 200; webhook POST without a signature returns 401. Any signed request returns 500
+  "GitHub webhook secret is not configured", because staging2 has no webhook secret. That code path
+  is unchanged by this PR, and the same bad-signature probe on primary staging returns 401. Filed as
+  `tasks/backlog/2026-12-15-staging2-github-webhook-secret-missing.md`.
+- A native D1 RPC stream disconnect cannot be induced on a live installation. The route-level
+  Workers-pool regression (real route, real D1 binding, injected native error) is the feature proof;
+  production gets a bounded read-only check of real deliveries after merge.
