@@ -200,6 +200,10 @@ describe('deterministic quality-program CI wiring', () => {
 
   it('refreshes every main baseline and limits PRs to benchmark inputs', () => {
     const workflow = parse(codSpeed);
+    expect(workflow.permissions?.['id-token']).toBeUndefined();
+    for (const job of ['benchmarks', 'vm-agent']) {
+      expect(workflow.jobs[job].permissions).toEqual({ contents: 'read', 'id-token': 'write' });
+    }
     expect(workflow.on.push).toEqual({ branches: ['main'] });
     const paths = workflow.on.pull_request.paths;
     for (const path of [

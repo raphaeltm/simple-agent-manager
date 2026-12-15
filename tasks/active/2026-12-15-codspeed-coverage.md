@@ -3,8 +3,9 @@
 Preflight (CI config, cross-component tests and docs). The existing workflow
 runs five shared benchmarks. Eight recent PR reports used a fallback base.
 Use every main push for baselines and keep PRs path-filtered. No runtime,
-deployment, credentials, permissions or branch protection changes. Fixed
-sizes are synthetic test inputs. See [Vitest](https://codspeed.io/docs/benchmarks/nodejs/vitest)
+deployment, credentials or branch protection changes. Scope OIDC write
+permission to the two CodSpeed jobs. Fixed sizes are synthetic test inputs.
+See [Vitest](https://codspeed.io/docs/benchmarks/nodejs/vitest)
 and [Go](https://codspeed.io/docs/benchmarks/go).
 
 The workflow calls Vitest with the shared plugin. Exercise the same
@@ -28,7 +29,14 @@ detector. CI routing tests failed on the old main path filter and passed
 after the change (49 tests). ESLint, formatting, secret-readback and type
 boundary checks passed. Type-check benchmark sources separately for DOM and
 Workers globals. A combined ad hoc check also picks up incompatible existing
-Vitest coverage reporter types. Hosted reporting remains unverified.
+Vitest coverage reporter types.
+
+On [PR #3145](https://github.com/raphaeltm/simple-agent-manager/pull/3145),
+CodSpeed reported five new and five unchanged simulation cases. The
+[manual workflow](https://github.com/raphaeltm/simple-agent-manager/actions/runs/49581811445)
+uploaded all five Go results. CodSpeed warned that elapsed times on shared
+runners can vary. The PR used an older comparison commit because the exact
+base had no successful run.
 
 Existing Compose noise investigation remains in
 `tasks/backlog/2026-10-24-codspeed-parsecompose-noise-and-stale-baseline.md`.

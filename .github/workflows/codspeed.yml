@@ -28,7 +28,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write # for OpenID Connect authentication with CodSpeed
 
 concurrency:
   group: codspeed-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -37,6 +36,9 @@ concurrency:
 jobs:
   benchmarks:
     name: Run benchmarks
+    permissions:
+      contents: read
+      id-token: write # CodSpeed OIDC
     timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
@@ -68,6 +70,9 @@ jobs:
 
   vm-agent:
     name: VM agent wall time
+    permissions:
+      contents: read
+      id-token: write # CodSpeed OIDC
     if: github.event_name == 'workflow_dispatch' && inputs.vm_agent
     runs-on: ubuntu-latest
     timeout-minutes: 20

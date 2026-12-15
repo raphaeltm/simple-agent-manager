@@ -54,7 +54,9 @@ test('SQLite task recovery', async ({ bench, onTestFinished }) => {
   // includes SQLite execution and row decoding, excluding KV and fixture setup.
   const queries: Array<() => unknown[]> = [];
   const env = {
-    KV: { get: async () => JSON.stringify({ updatedAt: timestamp, taskId: 'task-11996' }) },
+    KV: {
+      get: () => Promise.resolve(JSON.stringify({ updatedAt: timestamp, taskId: 'task-11996' })),
+    },
     DATABASE: {
       prepare(sql: string) {
         const statement = db.prepare(sql);
@@ -62,7 +64,7 @@ test('SQLite task recovery', async ({ bench, onTestFinished }) => {
           bind(...args: SQLInputValue[]) {
             const run = () => statement.all(...args);
             queries.push(run);
-            return { all: async () => ({ results: run() }) };
+            return { all: () => Promise.resolve({ results: run() }) };
           },
         };
       },
