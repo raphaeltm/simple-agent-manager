@@ -16,7 +16,7 @@ function getChangedFiles() {
   // event's exact base tree is the PR diff, even in a depth-one checkout.
   const refs = baseRef ? [`refs/remotes/origin/${baseRef}`, 'HEAD'] : ['HEAD~1', 'HEAD'];
   try {
-    return execFileSync('git', ['diff', '--name-only', '-z', ...refs, '--'], {
+    return execFileSync('/usr/bin/git', ['diff', '--name-only', '-z', ...refs, '--'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     })

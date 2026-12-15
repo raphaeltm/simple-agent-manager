@@ -51,7 +51,8 @@ export async function checkCiSkipMarkers(
   rejectMarker(pr.title, 'PR title');
   rejectMarker(pr.body ?? '', 'PR body');
   let count = 0;
-  for (let page = 1; count < pr.commits; page++) {
+  let page = 1;
+  while (count < pr.commits) {
     const commits = v.parse(
       commitsSchema,
       await request(`/commits?per_page=${PAGE_SIZE}&page=${page}`)
@@ -60,6 +61,7 @@ export async function checkCiSkipMarkers(
       rejectMarker(commit.commit.message, `branch commit ${count + index + 1}`);
     count += commits.length;
     if (commits.length < PAGE_SIZE) break;
+    page += 1;
   }
   if (count !== pr.commits)
     throw new Error(`Incomplete branch commit listing (${count}/${pr.commits}); refusing to pass.`);
@@ -88,4 +90,4 @@ async function main() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) void main();
+if (import.meta.url === `file://${process.argv[1]}`) await main();
