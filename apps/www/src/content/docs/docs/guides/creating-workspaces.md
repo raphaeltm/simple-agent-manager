@@ -128,9 +128,9 @@ Click **+ New Chat** to start an AI coding session directly in the workspace. If
 A workspace that a project chat started also lists that chat under **Sessions** in its sidebar,
 and you can talk to its agent from this page too.
 
-- **To stop the agent**, select the stop button on the chat's row (or close its tab). The row then
-  says the agent is **stopped**. A chat whose agent is asleep or stopped shows that word instead of
-  a stop button.
+- **To stop the agent**, select the stop button on the chat's row. Closing the chat's tab also
+  stops its agent. A chat whose agent isn't running shows its state, such as **sleeping** or
+  **stopped**, instead of a stop button.
 - **To carry on**, type your next message as usual. SAM first restarts the same agent, with the
   conversation and the workspace's files as they were, then sends your message. If the agent can't
   be restarted, nothing is sent: your message stays in the box with the reason, so you can try

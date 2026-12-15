@@ -182,6 +182,11 @@ version, and tries again after the next successful deployment. The service's `/h
 reports its running version. To undo a service update, roll the `sam-maintenance-…` Worker back to
 its previous version under **Workers & Pages → Deployments** in the Cloudflare dashboard.
 
+Services created before 10 December 2026 predate this: their `/health` page shows no `version`,
+and updating SAM leaves them on the code they were created with. Updates still work from them, but
+they don't have the newer parts of the page described below, such as **Agent access**, **Staging
+mode** and the **GitHub read token**.
+
 ### The installation's own copy of SAM's code
 
 Where your Cloudflare account has [Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/)
@@ -254,8 +259,7 @@ established: an invalid token, or a valid one from a project or user you did not
 
 <img
   src="/images/docs/installer-agent-access-mobile.png"
-  alt="The installation service's Agent access section on a phone. It reads On: agents from the sources below may push to the internal repo, deploy, read job status and sync, and their tokens must name the audience https://owner.example.workers.dev. The open Trust setting holds JSON with an issuer and one allowed project, above Save trust setting. Deploy queue: held by Fix login redirect until 10:14 UTC, with Add CSV export waiting, and Clear the deploy queue. Recent agent calls lists a queue reservation, a deploy of commit 3f9c2e7a1b64 that was accepted (202) with its job, a push token and an earlier reservation, each with its time, project, user and task, then a note that one call was refused because it came from a project not listed."
-  width="320"
+  alt="The installation service's Agent access section on a phone. It reads On: agents from the sources below may push to the internal repo, deploy, read job status and sync, and their tokens must name the audience https://sam-maintenance-0123456789abcdef.example.workers.dev. The open Trust setting holds JSON with the issuer https://api.example.com/oidc and one allowed project, above Save trust setting. Deploy queue: held by Fix login redirect until 10:14 UTC, with Add CSV export waiting, and Clear the deploy queue. Recent agent calls lists a queue reservation and a deploy of commit 3f9c2e7a1b64 that was accepted (202) with its job, each with its time, project, user and task, then a note that one call was refused before trust was established, from a source not listed."320"
 />
 
 **The audience** is the service's own address, for example

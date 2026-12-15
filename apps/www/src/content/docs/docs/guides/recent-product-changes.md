@@ -11,14 +11,14 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
 
 - **Stop a chat from its workspace, then carry on.** On a workspace's own page, the chat's row
   in **Sessions** has a working stop button again (it used to answer "Agent session not found").
-  A chat whose agent isn't running shows that instead, such as **stopped** or **sleeping**, with no
-  stop button. Type your next message as usual: SAM restarts the same agent, with its conversation
+  Closing the chat's tab stops it too. A chat whose agent isn't running shows its state instead,
+  such as **stopped** or **sleeping**, with no stop button. Type your next message as usual: SAM restarts the same agent, with its conversation
   and files, and then sends it. If the agent can't be restarted, nothing is sent and your message
   stays in the box with the reason.
   → [Agent chat in a workspace](/docs/guides/creating-workspaces/#agent-chat-in-a-workspace)
 - **Sleep says why it didn't.** When you select **Sleep** and it can't finish right now, the chat
-  tells you why (another sleep is already running, the snapshot is still saving, there is no agent
-  to save, or the files are over the snapshot size limit) instead of a generic error.
+  tells you why instead of a generic error: for example, another sleep is already running, the
+  snapshot is still saving, or the files are over the snapshot size limit.
   → [Sleep didn't finish](/docs/guides/session-troubleshooting/#sleep-didnt-finish)
 - **Chats sleep cleanly more often.** A link a browser leaves in the home directory (Chromium and
   Playwright create one) no longer stops a chat from saving a complete snapshot, and a large home
@@ -33,9 +33,9 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
   under the same name, holding its old workspaces. It no longer does, and it leaves the sidebar and
   the dashboard as soon as you delete it.
 - **An Instant chat whose agent fails to start no longer keeps its container running.** If the
-  agent refuses its first start, for example because its credential expired, SAM saves the
-  workspace's files and releases the container. Fix the credential, then send a message: the chat
-  wakes with its files and a fresh agent.
+  agent refuses its first start, for example because its credential expired, the task shows as
+  failed, and SAM saves the workspace's files and releases the container. Fix the credential, then
+  send a message: the chat wakes with its files and a fresh agent.
   → [Instant sessions](/docs/guides/instant-sessions/#starting-a-chat-is-durable)
 - **Pausing an app deployment finishes in more cases.** **Pause** works after a first deploy that
   failed, and pausing on Google Cloud waits for the server to be deleted instead of ending in an
@@ -48,7 +48,8 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
 ### Model changes
 
 - **Codex** adds GPT-6.3 Astra, GPT-6.2 Astra and GPT-6.2 Sol, on an upgraded Codex runtime. No
-  profile's model changes by itself; pick one in the profile to use it.
+  profile's model changes by itself; pick one in the profile to use it. The same three models are
+  also available through SAM's own AI proxy, for profiles that use SAM-managed AI.
   → [AI Agents](/docs/guides/agents/)
 - **OpenCode** adds GPT-6.3 Astra, Muse Ember 1.1 Free (also on OpenCode Go), DeepSeek V4.1 Flash
   Ultra Fast, Flint 1.1 Free, Amazon Ergo 1.0 and Qwen3.8 Omni Flash. It drops Claude Sonnet 4.5,
@@ -61,12 +62,16 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
 tagged once a day, so it no longer depends on SAM's own production deploy succeeding (which had
 held releases at v2026.11.24 for two weeks). What each one brings:
 
-- **v2026.12.12**: everything listed after v2026.11.24 in the two cycles below, plus everything
-  above up to the Codex models: Stop and carry on from a workspace, Sleep's reasons, cleaner sleeps,
-  Inbox replies that come back, deleted projects staying deleted, Instant start failures, app
-  deployment pauses, Library uploads. It is also the first release that can
+- **v2026.12.12**: everything listed after v2026.11.24 in the two cycles below, plus, from this
+  cycle: Stop and carry on from a workspace, Sleep's reasons, cleaner sleeps, Inbox replies that
+  come back, deleted projects staying deleted, Instant start failures, app deployment pauses,
+  Library uploads, the Codex models, debugging-agent traces and the GitHub rate-limit fix. For the
+  installation service: it updates itself, keeps its own copy of SAM's code, and has **Agent
+  access** and **Staging mode** (all below). It is also the first release that can
   [take over a SAM deployed some other way](/docs/guides/installer/#move-an-existing-sam-to-the-installer).
-- **v2026.12.13**: the installation service fills its own copy of SAM's code in pushes (see below).
+- **v2026.12.13**: the installation service can create its own copy of SAM's code. On v2026.12.12
+  the page says **Internal repo unavailable** with an HTTP 413 error, because Cloudflare's import
+  refused a repository that large; from v2026.12.13 the service fills the copy itself, in pushes.
 - **v2026.12.14**: the update check reads GitHub reliably, a **GitHub read token**, Workers Logs on
   the service, and takeovers that no longer stop on unused Pages build settings.
 - **v2026.12.14.1**: VM agent builds identified by their content (see below), the OpenCode model
@@ -77,7 +82,8 @@ you update SAM:
 
 - **It updates itself.** After each successful install, update or takeover, the service replaces
   its own code with the version that ships with the SAM it just deployed. If that fails, your SAM
-  is still deployed and the page says so.
+  is still deployed and the page says so. A service created before 10 December 2026 does not have
+  this yet, so updating SAM leaves it as it is.
   → [The service updates itself](/docs/guides/installer/#the-service-updates-itself)
 - **Check for an update works when GitHub is busy.** The check no longer uses GitHub's anonymous
   API for the latest release, retries when GitHub rate limits it, and names the read that failed.
@@ -94,17 +100,20 @@ you update SAM:
 
 Also for self-hosters and admins:
 
-- **Updating SAM no longer retires your running machines unless the VM agent changed.** A machine
-  is reused only while it runs the VM agent build your SAM expects. That build is now identified by
-  a hash of the agent's own source, not by the commit you deployed, so an update that doesn't touch
-  the agent leaves warm machines reusable. The node page no longer shows the agent's build date.
+- **Expect your machines to be replaced once when you update to v2026.12.14.1.** A machine takes
+  new work only while it runs the VM agent build your SAM expects, and that build is now named by
+  a hash of the agent's own source. The first update to v2026.12.14.1 or later therefore counts as
+  an agent change: busy machines finish their work, idle ones are shut down, and new work starts
+  on fresh machines. After that, only updates that really change the VM agent do this. The node
+  page no longer shows the agent's build date.
   → [When a machine can be shared](/docs/guides/compute-pools/#when-a-machine-can-be-shared)
 - **The Deploy Staging workflow is gone.** SAM's own staging installations now deploy through their
   installation services. A staging environment of your own still deploys with `pnpm deploy:staging`.
   → [Local development](/docs/guides/local-development/)
 - **Every debugging-agent run keeps a full, redacted trace**, successful or failed, for
-  `operations.debugAgentTraceRetentionDays` (180 days by default).
-  → [Admin settings](/docs/guides/admin-settings/)
+  `operations.debugAgentTraceRetentionDays` (180 days by default). A superadmin reads them through
+  `GET /api/admin/observability/debug-agent-traces`; there is no page for them yet.
+  → [Full run traces](/docs/guides/reporting-issues/#full-run-traces)
 - **GitHub sign-in rate limits no longer snowball.** When GitHub rate limits refreshing a user's
   GitHub token, SAM waits for the time GitHub asks instead of retrying every queued lookup.
 
