@@ -182,6 +182,13 @@ version, and tries again after the next successful deployment. The service's `/h
 reports its running version. To undo a service update, roll the `sam-maintenance-…` Worker back to
 its previous version under **Workers & Pages → Deployments** in the Cloudflare dashboard.
 
+Services created before this arrived (around 10 December 2026) don't update themselves: if your
+service's `/health` page shows no `version`, updating SAM leaves the service on the code it was
+created with. Updates still work from it, but it doesn't have the newer parts of the page described
+below, such as **Agent access**, **Staging mode** and the **GitHub read token**, and its update
+check uses GitHub's anonymous API: if **Check for an update** fails because GitHub is busy, try
+again later.
+
 ### The installation's own copy of SAM's code
 
 Where your Cloudflare account has [Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/)
@@ -224,9 +231,11 @@ only you can do that, on the service page: no agent and no API can change the se
 project lets its agents deploy to this installation with its Cloudflare credentials, so trust only
 projects whose agents you would let deploy.
 
-**Turn it on.** On the service page, open **Agent access → Trust setting** and save JSON naming the
-SAM installation that issues the tokens and the projects whose agents you trust. Find the issuer,
-project ID and user ID in a chat's **Details → Workload identity (OIDC)** on that installation.
+**Turn it on.** On the service page, open **Agent access → Trust setting**, enter JSON naming the
+SAM installation that issues the tokens and the projects whose agents you trust, and select **Save
+trust setting**. Find the issuer, project ID and user ID in a chat's **Details → Workload identity
+(OIDC)** on that installation. Once saved, the section says **On.** and shows the address agents'
+tokens must name.
 
 ```json
 {
@@ -249,6 +258,12 @@ An unknown field, a missing field or an invalid value is refused and the previou
 Save an empty box to turn agent access off; while it is off, the agent API does not exist. The
 section also lists the last 20 agent calls, and counts calls refused before trust was
 established: an invalid token, or a valid one from a project or user you did not list.
+
+<img
+  src="/images/docs/installer-agent-access-mobile.png"
+  alt="The installation service's Agent access section on a phone. It reads On: agents from the sources below may push to the internal repo, deploy, read job status and sync, and their tokens must name the audience https://sam-maintenance-0123456789abcdef.example.workers.dev. The open Trust setting holds JSON with the issuer https://api.example.com/oidc and one allowed project, above Save trust setting. Deploy queue: held by Fix login redirect until 10:14 UTC, with Add CSV export waiting, and Clear the deploy queue. Recent agent calls lists a queue reservation and a deploy of commit 3f9c2e7a1b64 that was accepted (202) with its job, each with its time, project, user and task, then a note that one call was refused before trust was established, from a source not listed."
+  width="320"
+/>
 
 **The audience** is the service's own address, for example
 `https://sam-maintenance-0123456789abcdef.example.workers.dev`, shown in the section. A token
@@ -281,7 +296,14 @@ audits. Agents run tests and other checks themselves.
 asks you to confirm: trusted agents can then deploy code they wrote, and that code runs with this
 installation's Cloudflare credentials. Use it for test installations only. While it is on, a
 banner at the top of the page says so, and the section lists the last 20 changes. A job keeps the
-mode it was requested under, including when you resume it.
+mode it was requested under, including when you resume it. To turn it on, tick the box and select
+**Turn staging mode on**; **Turn staging mode off** reverses it.
+
+<img
+  src="/images/docs/installer-staging-mode-mobile.png"
+  alt="The Staging mode section while it is off: Off. Agent deploys need a commit on GitHub main that is newer than the deployed one. An unticked box reads Trusted agents may then deploy code they wrote with this installation's Cloudflare credentials. Use it for test installations only. Below it is Turn staging mode on."
+  width="320"
+/>
 
 |                                             | Off (default)                                                                               | On                                                                                                       |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
