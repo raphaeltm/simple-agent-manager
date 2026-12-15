@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       vm_agent:
-        description: Include experimental VM agent wall-time benchmarks
+        description: Include experimental VM agent wall-time benchmarks (main only)
         type: boolean
         default: false
 
@@ -73,7 +73,8 @@ jobs:
     permissions:
       contents: read
       id-token: write # CodSpeed OIDC
-    if: github.event_name == 'workflow_dispatch' && inputs.vm_agent
+    # A manual upload on a PR head replaces its simulation check with noisy wall times.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.vm_agent
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

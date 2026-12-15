@@ -38,5 +38,11 @@ uploaded all five Go results. CodSpeed warned that elapsed times on shared
 runners can vary. The PR used an older comparison commit because the exact
 base had no successful run.
 
+A second manual run on a different CPU replaced the PR check with a
+[wall-time regression report](https://github.com/raphaeltm/simple-agent-manager/runs/152684164488)
+even for unchanged workloads. Alternating the two session benchmark revisions
+on the same machine gave median times within 2% over three runs each. Keep
+hosted Go collection manual on main and compare branches locally.
+
 Existing Compose noise investigation remains in
 `tasks/backlog/2026-10-24-codspeed-parsecompose-noise-and-stale-baseline.md`.

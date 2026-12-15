@@ -223,7 +223,7 @@ describe('deterministic quality-program CI wiring', () => {
     );
     expect(workflow.on.workflow_dispatch.inputs.vm_agent.default).toBe(false);
     expect(workflow.jobs['vm-agent'].if).toBe(
-      "github.event_name == 'workflow_dispatch' && inputs.vm_agent"
+      "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.vm_agent"
     );
     expect(workflow.jobs['vm-agent'].steps.at(-1).with).toMatchObject({
       mode: 'walltime',

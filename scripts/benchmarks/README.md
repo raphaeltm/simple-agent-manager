@@ -30,10 +30,13 @@ disk waits.
 
 ## VM agent
 
-In Actions, select **CodSpeed → Run workflow → Include experimental VM agent
-wall-time benchmarks**. This also runs the simulation suite. Go measures
-elapsed time, which varies with host load. Keep it manual while evaluating
-repeatability. To run locally with the module's Go version, use
+In Actions, select **CodSpeed → Run workflow**, choose **main** and enable
+**Include experimental VM agent wall-time benchmarks (main only)**. This also
+runs the simulation suite. The Go job skips other branches because a manual
+upload on a PR commit replaces its simulation check. Compare elapsed times
+only on matching hardware, and repeat before drawing conclusions. For a
+branch comparison, run both revisions on the same machine with the module's
+Go version using
 
 ```sh
 cd packages/vm-agent
