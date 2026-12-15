@@ -31,6 +31,8 @@
 > - **Moot/dropped:** A2, A3 and C4 went with the DO-only chat (PR #978); A4 is now sleep/wake
 >   (PR #1785).
 
+**B1 fix candidate (2026-12-15, PR #3135):** pre-relink drain, bounded durable quarantine/export and immutable producer attribution are implemented and automated validation passed. Live staging/release gates remain pending in the PR. See `tasks/archive/2026-09-25-reporter-session-switch-unsent-rows.md`.
+
 ## Problem Statement
 
 Project chats sometimes appear to "end" prematurely — the last visible message is a tool call, but opening the workspace directly reveals many more messages (additional tool calls, agent responses) in the underlying ACP session. The chat UI stops updating while the agent is still actively working.
@@ -86,7 +88,9 @@ If the workspace is stopped (idle cleanup alarm, explicit stop, or stuck-task cr
 
 When a warm node is reused for a new task, `SetSessionID()` clears all unsent messages from the previous session's outbox. If the flush timer hasn't fired yet, those messages are permanently lost.
 
-**Key code path:** `packages/vm-agent/internal/messagereport/reporter.go:SetSessionID()`
+**Fix candidate:** PR #3135 replaces deletion with pre-relink drain and durable preservation (`session_switch.go:SetSessionID`), while preserving strict callback identity checks. Staging and release evidence is tracked in that PR.
+
+**Original key code path:** `packages/vm-agent/internal/messagereport/reporter.go:SetSessionID()`
 
 ### B2. MessageReporter batch rejected with permanent HTTP error
 
