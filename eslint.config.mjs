@@ -523,6 +523,7 @@ export default defineConfig([
     // last so it wins over every earlier matching block. See
     // tasks/archive/2026-08-10-ai-slop-debt-burndown.md.
     files: testFileGlobs,
+    ignores: ['tests/smoke/**'],
     rules: {
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/no-non-null-assertion': 'off',

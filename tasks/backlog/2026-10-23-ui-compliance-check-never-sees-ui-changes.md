@@ -27,3 +27,34 @@ missing checklist phrase.
 - [ ] A test runs the checker against a repository where the base ref is missing and asserts it
       fails, plus a control where UI files changed and the checklist is complete
 - [ ] Open PRs that change UI files still pass, or are fixed, once the check works
+
+
+## 2026-12-15 implementation scope
+
+One CI hygiene PR also addresses ideas 01M9SKAGMDVR0FQK8CW77SFV9C and
+01M9AS5K459KHE8QF8WJXECE4Q. Preflight classification: business-logic-change,
+docs-sync-change. CI/config only; staging explicitly exempted by the task.
+No runtime application behavior or secret handling changes.
+
+### Research and plan
+
+- UI diff currently suppresses missing-base and parent errors; use an exact event-base
+  tree diff against the Actions merge checkout, fetched with depth one.
+- PR Evidence is waivable and absent from the required merge gate. Put the marker
+  guard in the unconditional required Secret Scan job, with live metadata, paginated
+  commit reads and a count/head consistency check. Fail on API/listing errors.
+- Root lint only invokes workspace lint; add the smoke directory directly. Its
+  runtime boundary rules are currently disabled by the test override; exempt smoke
+  from that override and from the ratchet's spec exclusion. The reported parse cast
+  was fixed on main already; strict smoke lint exposed four non-null assertions.
+
+### Additional acceptance criteria
+
+- [ ] Reject all six CI skip directives case-insensitively in PR title/body and every branch commit
+- [ ] Test title, body, branch commit, pagination, incomplete listing and clean control
+- [ ] Add commit-message guidance and keep agent context budget passing
+- [ ] Lint and type-boundary checks cover smoke helpers/specs; fix current violations
+- [ ] Smoke-only changes select lint and code quality on PRs and main pushes
+- [ ] Own PR CI demonstrates rejection/recovery and actual changed-file discovery
+- [ ] Link both ideas to PR; complete only after merge
+- [ ] Confirm main push CI and production deployment after merge

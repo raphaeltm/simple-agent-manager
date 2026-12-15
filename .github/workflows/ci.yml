@@ -296,8 +296,12 @@ jobs:
               - '.github/workflows/codspeed.yml'
               - '.github/workflows/deploy-installer.yml'
               - 'scripts/quality/ci*.test.ts'
+              - 'scripts/ci/check-ui-compliance.mjs'
+              - 'scripts/quality/check-ci-skip-markers.ts'
+              - 'scripts/quality/check-type-boundaries*.ts'
               - 'scripts/ci/run-with-apt-mirror-fallback.sh'
             repo-quality:
+              - 'tests/smoke/**'
               - 'scripts/quality/check-runtime-tunables*'
               - 'scripts/quality/runtime-tunables-baseline.json'
               - 'apps/api/**'
@@ -400,6 +404,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # Fetch only the exact event base tree; no full history or moving base tip.
+      - name: Fetch PR base for UI diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: git fetch --no-tags --depth=1 origin "$BASE_SHA:refs/remotes/origin/$BASE_REF"
+
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -487,6 +498,9 @@ jobs:
 
   secret-scan:
     name: Secret Scan
+    permissions:
+      contents: read
+      pull-requests: read
     if: github.event_name == 'pull_request' || github.repository == 'raphaeltm/simple-agent-manager'
     timeout-minutes: 15
     runs-on: ubuntu-latest
@@ -504,6 +518,13 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
+
+      # Required by the merge gate, unlike waivable PR-body evidence.
+      - name: Reject CI skip markers
+        if: github.event_name == 'pull_request'
+        run: pnpm exec tsx scripts/quality/check-ci-skip-markers.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
       # Policy 795e72a6 / rule 83: no Pulumi secret readback, credential decryption, shell
       # tracing or environment dumps in workflow, deploy, infra or CI-script code. Here, not in a
@@ -1057,7 +1078,7 @@ jobs:
         run: pnpm quality:node-pool-boundary
 
       - name: CI workflow wiring tests
-        run: pnpm exec vitest run --config scripts/quality/vitest.config.ts ci-quality-program.test.ts ci-worker-suite.test.ts check-runtime-tunables.test.ts ci-workspace-surfaces.test.ts ci-browser-install.test.ts ci-evidence-token-wiring.test.ts ci-test-shards.test.ts ci-draft-and-gate.test.ts ci-suite-selection.test.ts
+        run: pnpm exec vitest run --config scripts/quality/vitest.config.ts ci-quality-program.test.ts ci-worker-suite.test.ts check-runtime-tunables.test.ts ci-workspace-surfaces.test.ts ci-browser-install.test.ts ci-evidence-token-wiring.test.ts ci-test-shards.test.ts ci-draft-and-gate.test.ts ci-suite-selection.test.ts ci-pr-guards.test.ts ci-skip-markers.test.ts ci-smoke-quality.test.ts check-type-boundaries.test.ts
 
   go-vulnerability-diff:
     name: Go Vulnerability Diff
