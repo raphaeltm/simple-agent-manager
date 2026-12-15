@@ -37,20 +37,43 @@ export async function prepareIdeaNoteUpdate(
   };
 }
 
+/** Reject rather than acknowledge a write that loses caller content. Length uses JS UTF-16 units. */
+export function validateIdeaTextLength(
+  value: string,
+  maxLength: number,
+  field: 'title' | 'content'
+): void {
+  if (value.length > maxLength)
+    throw new OperationError(
+      'invalid_input',
+      `Idea ${field} exceeds the ${maxLength} character limit (${value.length} characters). Nothing was saved. ` +
+        (field === 'content'
+          ? 'Shorten the plan or post a note instead (update with note, without content).'
+          : 'Shorten the title and retry.')
+    );
+}
+
 /** Adds the SQL that replaces or appends to the idea's plan content. */
 export function appendIdeaContentUpdate(
   input: IdeaUpdateInput,
   maxLength: number,
+  existingContent: string | null,
   updates: string[],
   bindValues: unknown[]
 ): void {
   if (typeof input.content !== 'string') return;
-  const content = sanitizeUserInput(input.content).slice(0, maxLength);
+  const content = sanitizeUserInput(input.content);
+  validateIdeaTextLength(content, maxLength, 'content');
   if (input.append !== false) {
-    updates.push(
-      'description = CASE WHEN description IS NULL THEN ? ELSE substr(description || char(10) || char(10) || ?, 1, ?) END'
+    validateIdeaTextLength(
+      existingContent === null ? content : existingContent + '\n\n' + content,
+      maxLength,
+      'content'
     );
-    bindValues.push(content, content, maxLength);
+    updates.push(
+      'description = CASE WHEN description IS NULL THEN ? ELSE description || char(10) || char(10) || ? END'
+    );
+    bindValues.push(content, content);
   } else {
     updates.push('description = ?');
     bindValues.push(content);

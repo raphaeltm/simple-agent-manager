@@ -76,3 +76,18 @@ those records vanish, and neither the agent nor the reader can tell.
 - `.claude/rules/38-agent-feedback-and-memory.md` (agents append evidence to Ideas)
 - `.claude/rules/65-capped-selection-must-rank-and-disclose.md` (a capped result must
   disclose what it dropped) applies here by analogy
+
+## Implementation plan (2026-12-15)
+
+The current task supersedes the original truncation-notice option: reject oversized writes
+without mutation. The existing note timeline (#2427) is the recovery path; successful response
+shapes stay compatible. Both MCP `ideas_write` and Connector `sam_idea_create` / `sam_idea_update`
+use the shared `packages/operations/src/idea-core.ts` implementation.
+
+- [x] Reject oversized titles, create content, replace content and combined appends (including separators).
+- [x] Preserve existing values and other supplied fields on rejection; fence concurrent appends.
+- [x] Update both tool descriptions and agent-facing ideas guide with error and note guidance.
+- [ ] Real MCP and Connector route tests on SQLite; verify every guard discriminating.
+- [ ] Local quality gates and specialist review.
+- [ ] Real staging MCP near-cap verification, then merge and production health/version smoke.
+- [ ] Move this record to tasks/archive/ in the PR.
