@@ -426,6 +426,12 @@ func TestIntegration_InstallAgent_Devcontainer_WithNodeFeature(t *testing.T) {
 	requireDockerAvailable(t)
 	requireDevcontainerCLI(t)
 
+	// CLI 0.80.2 can return from up while a login-shell env probe is still
+	// running. Sourcing NVM removes/recreates /usr/local/share/nvm/current;
+	// npm exec in that gap fails MODULE_NOT_FOUND before SAM's installer runs.
+	// This Docker-exec fixture needs no probed shell environment: userEnvProbe
+	// is disabled below while lifecycle hooks and the real feature build remain.
+	//
 	// This is an installer fixture, not an upstream-latest canary. Pin every
 	// Node/NVM input and the base filesystem so unrelated releases cannot alter
 	// the npm shim under test. Keep it independent of CI's mutable MCR aliases.
@@ -450,11 +456,6 @@ RUN groupadd vscode && useradd -m -g vscode -s /bin/bash vscode
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	// CLI 0.80.2 can return from up while a login-shell env probe is still
-	// running. Sourcing NVM removes/recreates /usr/local/share/nvm/current;
-	// npm exec in that gap fails MODULE_NOT_FOUND before SAM's installer runs.
-	// This Docker-exec fixture needs no probed shell environment: userEnvProbe
-	// is disabled above while lifecycle hooks and the real feature build remain.
 	devcontainerUpOrSkip(t, ctx, repo)
 
 	// Find the container
