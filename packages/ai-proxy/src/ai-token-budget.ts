@@ -353,7 +353,9 @@ export async function incrementProviderUsage(
   const existing = (await kv.get<Record<string, AiProviderUsageEntry>>(key, 'json')) ?? {};
   const usageKey = providerUsageKey(attribution.providerId, attribution.dialect);
   const current = existing[usageKey] ?? {
-    ...attribution,
+    providerId: attribution.providerId,
+    providerName: attribution.providerName,
+    dialect: attribution.dialect,
     requests: 0,
     inputTokens: 0,
     outputTokens: 0,

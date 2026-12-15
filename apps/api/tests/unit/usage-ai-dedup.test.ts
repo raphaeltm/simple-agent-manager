@@ -1,5 +1,9 @@
 /** Real endpoint + real provider/token counter over SQLite; only auth and Gateway API are faked. */
-import { getProviderUsage, incrementProviderUsage } from '@simple-agent-manager/ai-proxy';
+import {
+  attachTokenUsageAccounting,
+  getProviderUsage,
+  incrementProviderUsage,
+} from '@simple-agent-manager/ai-proxy';
 import { PLATFORM_AI_MODELS } from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
 import { Hono } from 'hono';
@@ -105,7 +109,8 @@ for (const storage of ['SQLite', 'KV fallback']) {
         100,
         50,
         env,
-        0.01
+        0.01,
+        model.id
       );
       const data = await usage();
       expect(data).toMatchObject({
@@ -247,4 +252,38 @@ it('upgrades a pre-provenance table additively and preserves its unclassified to
   } finally {
     legacy.close();
   }
+});
+
+it('the real proxy writer excludes Gateway mirrors but retains same-provider direct passthrough', async () => {
+  const options = {
+    env,
+    userId: 'user',
+    format: 'openai' as const,
+    provider,
+    costModelId: model.id,
+  };
+  await attachTokenUsageAccounting(
+    new Response(JSON.stringify({ usage: { prompt_tokens: 100, completion_tokens: 50 } }), {
+      headers: { 'content-type': 'application/json' },
+    }),
+    options
+  );
+  expect(await usage()).toMatchObject({
+    totalRequests: 1,
+    totalInputTokens: 100,
+    totalOutputTokens: 50,
+  });
+  await attachTokenUsageAccounting(
+    new Response(JSON.stringify({ usage: { prompt_tokens: 200, completion_tokens: 80 } }), {
+      headers: { 'content-type': 'application/json' },
+    }),
+    { ...options, directUpstream: true }
+  );
+  expect(await usage()).toMatchObject({
+    totalRequests: 2,
+    totalInputTokens: 300,
+    totalOutputTokens: 130,
+  });
+  const date = new Date().toISOString().slice(0, 10);
+  expect(await counter.get(date)).toEqual({ inputTokens: 300, outputTokens: 130 });
 });

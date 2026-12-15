@@ -52,7 +52,7 @@ export class AiTokenBudgetCounter extends DurableObject<AiProxyEnv> {
       ]) {
         if (!providerColumns.some((row) => row.name === column))
           this.sql.exec(
-            `ALTER TABLE ai_provider_usage ADD COLUMN ${column} REAL NOT NULL DEFAULT 0`
+            `ALTER TABLE ai_provider_usage ADD COLUMN ${column} ${column.endsWith('_usd') ? 'REAL' : 'INTEGER'} NOT NULL DEFAULT 0`
           );
       }
       // Per-model spend SAM priced itself, for usage breakdowns without AI Gateway

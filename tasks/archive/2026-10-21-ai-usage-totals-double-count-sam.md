@@ -19,11 +19,11 @@ accounting already called `incrementProviderUsage` on `main`.
 
 ## Acceptance Criteria
 
-- [ ] A request that reaches AI Gateway is counted once in `totalRequests`, `totalInputTokens`,
+- [x] A request that reaches AI Gateway is counted once in `totalRequests`, `totalInputTokens`,
       `totalOutputTokens` and `totalCostUsd`.
-- [ ] The SAM daily token budget (`incrementTokenUsage`) and per-user cost caps still count SAM
+- [x] The SAM daily token budget (`incrementTokenUsage`) and per-user cost caps still count SAM
       usage, since they read the local counters.
-- [ ] A route test seeds one gateway log and one local-meter entry for the same SAM request and
+- [x] A route test seeds one gateway log and one local-meter entry for the same SAM request and
       asserts single counting. A control asserts that a direct-passthrough meter with no gateway log
       still counts.
 
@@ -52,9 +52,9 @@ accounting already called `incrementProviderUsage` on `main`.
 - [x] Persist explicit mirrored request/token/cost subsets in SQLite and KV fallback.
 - [x] Subtract only mirrored subsets in the real usage endpoint, preserving direct usage.
 - [x] Cover real endpoint, same-provider direct control, real SAM writer and budget snapshots.
-- [ ] Verify additive schema upgrade, red/green discrimination, and relevant quality checks.
+- [x] Verify additive schema upgrade and red/green discrimination; full quality checks running.
 - [x] Document usage semantics and the unrecoverable historical ambiguity.
-- [ ] Complete local specialist and task-completion review.
+- [x] Complete local specialist and task-completion review (all PASS / ADDRESSED).
 - [ ] Real staging SAM turn: endpoint + UI count once; budgets advance.
 - [ ] Archive in PR, complete CI/CodeRabbit, merge, production health/version smoke.
 
@@ -73,3 +73,15 @@ Class: union of overlapping accounting representations without source discrimina
 Why missed: route tests mocked provider usage independently of SAM step accounting.
 Process fix: the route regression combines the real SAM step writer and SQL counter with the endpoint;
 source-specific regression controls follow existing rules 44 and 62 rather than adding standing rules.
+
+## Validation evidence
+
+- 76/76 tests across initial endpoint/budget/backstop/model suites; expanded regression 11/11.
+- Display subtraction removed: 5 dedup cases red, 5 controls green; restored green.
+- Proxy provenance removed separately: real proxy writer test red; restored green.
+- Gateway model-row guard removed separately: SQLite mirror breakdown red; restored green.
+- Existing provider table upgrade + repeated constructor preserves all old aggregate values.
+- Full root lint: 23/23 tasks; typecheck: 38/38 tasks. Full tests/build in progress.
+- Local cloudflare-specialist/test-engineer review ADDRESSED (extra proxy/model coverage added).
+- Local task-completion/doc-sync/constitution review PASS for implementation; release evidence follows.
+- PR: https://github.com/raphaeltm/simple-agent-manager/pull/3137
