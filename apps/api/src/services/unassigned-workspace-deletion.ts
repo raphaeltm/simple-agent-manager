@@ -18,7 +18,7 @@ export function unassignedDeletionDiagnostic(
   inFlight: boolean
 ): string {
   return intent
-    ? `provisioning_status=${intent.status}; allocation_complete=${intent.allocationComplete === true}; in_flight=${inFlight}; next_attempt=${intent.nextAttemptAt ?? 'none'}; provisioning_node=${intent.input.nodeId}`
+    ? `provisioning_status=${intent.status}; allocation_complete=${intent.allocationComplete === true}; in_flight=${inFlight}; next_attempt=${intent.nextAttemptAt ?? 'none'}; provisioning_node=${intent.input.nodeId}; placement_created_at=${intent.input.workspace?.placement.createdAt ?? 'missing'}`
     : 'provisioning_intent_missing';
 }
 
@@ -36,24 +36,26 @@ export async function unassignedWorkspaceAbsenceRefusal(
 ): Promise<string | null> {
   const input = intent.input;
   const workspace = input.workspace;
-  if (
-    !workspace?.mustProvisionNode ||
-    !Number.isFinite(intent.createdAt) ||
-    intent.createdAt > Date.now() ||
-    expected.workspaceGeneration != null ||
-    expected.nodeId !== null ||
-    expected.nodeUserId !== null ||
-    expected.nodeRuntime !== null ||
-    expected.nodeProviderInstanceId !== null ||
-    expected.nodeRuntimeIncarnationId !== null ||
-    workspace.placement.id !== expected.workspaceId ||
-    input.userId !== expected.userId ||
-    workspace.placement.userId !== expected.userId ||
-    workspace.placement.nodeId !== input.nodeId ||
-    workspace.placement.projectId !== expected.projectId ||
-    workspace.chatSessionId !== expected.chatSessionId
-  )
-    return 'provisioning_identity_mismatch';
+  if (!workspace?.mustProvisionNode) return 'provisioning_identity_mismatch:workspace_mode';
+  const identityChecks: [boolean, string][] = [
+    [!Number.isFinite(intent.createdAt) || intent.createdAt > Date.now(), 'intent_time'],
+    [expected.workspaceGeneration != null, 'workspace_generation'],
+    [
+      expected.nodeId !== null ||
+        expected.nodeUserId !== null ||
+        expected.nodeRuntime !== null ||
+        expected.nodeProviderInstanceId !== null ||
+        expected.nodeRuntimeIncarnationId !== null,
+      'assigned_node',
+    ],
+    [workspace.placement.id !== expected.workspaceId, 'workspace_id'],
+    [input.userId !== expected.userId || workspace.placement.userId !== expected.userId, 'owner'],
+    [workspace.placement.nodeId !== input.nodeId, 'provisioning_node'],
+    [workspace.placement.projectId !== expected.projectId, 'project_id'],
+    [workspace.chatSessionId !== expected.chatSessionId, 'chat_session_id'],
+  ];
+  const mismatch = identityChecks.find(([mismatched]) => mismatched);
+  if (mismatch) return `provisioning_identity_mismatch:${mismatch[1]}`;
   // Allocation completion records the provider VM, not workspace attachment.
   // Pending/reporting may be sealed by the mutex owner only AFTER this independent proof.
   if (!['pending', 'reporting', 'failed', 'unresolved', 'complete'].includes(intent.status))
@@ -138,8 +140,7 @@ export async function unassignedWorkspaceAbsenceRefusal(
       binding
     );
   const provider = await resolve();
-  if (provider?.providerName !== 'hetzner')
-    return 'exact_provider_credential_unavailable';
+  if (provider?.providerName !== 'hetzner') return 'exact_provider_credential_unavailable';
   // Node IDs survive configuration changes. Broaden this read within the exact
   // saved account: mutable installation/environment/role labels must never hide
   // an original allocation, and any incarnation or ambiguous result blocks.

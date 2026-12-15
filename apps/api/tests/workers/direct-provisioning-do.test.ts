@@ -532,6 +532,31 @@ async function fireUnassignedDeletion(f: Awaited<ReturnType<typeof setup>>) {
 }
 
 describe('explicit unassigned workspace deletion after host owner deletion', () => {
+  it.each(['owner', 'project_id', 'chat_session_id', 'provisioning_node'])(
+    'names the saved provisioning identity refusal: %s',
+    async (field) => {
+      const f = await orphanedDirectCreation();
+      await runInDurableObject(f.stub, async (_instance, state) => {
+        const intent = await state.storage.get<DirectProvisioningIntent>(DIRECT_PROVISIONING_KEY);
+        if (field === 'owner') intent!.input.userId = 'different-owner';
+        if (field === 'project_id')
+          intent!.input.workspace!.placement.projectId = 'different-project';
+        if (field === 'chat_session_id') intent!.input.workspace!.chatSessionId = 'different-chat';
+        if (field === 'provisioning_node')
+          intent!.input.workspace!.placement.nodeId = 'different-node';
+        await state.storage.put(DIRECT_PROVISIONING_KEY, intent!);
+      });
+      expect((await deleteThroughRoutes(f, `workspaces/${f.workspaceId}`)).status).toBe(202);
+      expect(
+        await env.DATABASE.prepare('SELECT error_message FROM workspaces WHERE id=?')
+          .bind(f.workspaceId)
+          .first()
+      ).toEqual({
+        error_message: expect.stringContaining(`provisioning_identity_mismatch:${field}`),
+      });
+    }
+  );
+
   it.each(['allocated', 'complete', 'pending', 'reporting'] as const)(
     'uses strict host proof despite a %s provisioning marker, then seals replay',
     async (marker) => {
@@ -868,8 +893,13 @@ describe('explicit unassigned workspace deletion after host owner deletion', () 
           escalationNextAttemptAt: null,
         });
         if (!exhausted) {
-          expect(await env.OBSERVABILITY_DATABASE.prepare('SELECT COUNT(*) AS count FROM platform_errors WHERE id=?')
-            .bind(`unassigned-deletion:${f.workspaceId}:${pending!.quarantinedAt}`).first()).toEqual({count: 1});
+          expect(
+            await env.OBSERVABILITY_DATABASE.prepare(
+              'SELECT COUNT(*) AS count FROM platform_errors WHERE id=?'
+            )
+              .bind(`unassigned-deletion:${f.workspaceId}:${pending!.quarantinedAt}`)
+              .first()
+          ).toEqual({ count: 1 });
         }
         await runInDurableObject(f.stub, (instance) => instance.alarm());
         await f.drainAttempts();
