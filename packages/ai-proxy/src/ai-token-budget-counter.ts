@@ -42,6 +42,21 @@ export class AiTokenBudgetCounter extends DurableObject<AiProxyEnv> {
           PRIMARY KEY (budget_date, provider_id, provider_dialect)
         )`
       );
+      // Additive provenance: old aggregates cannot be reliably classified after the fact.
+      const providerColumns = this.sql.exec('PRAGMA table_info(ai_provider_usage)').toArray();
+      const providerAdditions = {
+        gateway_requests:
+          'ALTER TABLE ai_provider_usage ADD COLUMN gateway_requests INTEGER NOT NULL DEFAULT 0',
+        gateway_input_tokens:
+          'ALTER TABLE ai_provider_usage ADD COLUMN gateway_input_tokens INTEGER NOT NULL DEFAULT 0',
+        gateway_output_tokens:
+          'ALTER TABLE ai_provider_usage ADD COLUMN gateway_output_tokens INTEGER NOT NULL DEFAULT 0',
+        gateway_cost_usd:
+          'ALTER TABLE ai_provider_usage ADD COLUMN gateway_cost_usd REAL NOT NULL DEFAULT 0',
+      };
+      for (const [column, statement] of Object.entries(providerAdditions)) {
+        if (!providerColumns.some((row) => row.name === column)) this.sql.exec(statement);
+      }
       // Per-model spend SAM priced itself, for usage breakdowns without AI Gateway
       // (./ai-model-usage.ts). Additive; one row per user, day and model.
       this.sql.exec(
@@ -193,7 +208,22 @@ export class AiTokenBudgetCounter extends DurableObject<AiProxyEnv> {
         estimatedCostUsd,
         Date.now()
       );
-      if (!modelId) return;
+      if (attribution.gatewayRouted) {
+        this.sql.exec(
+          `UPDATE ai_provider_usage SET gateway_requests = gateway_requests + 1,
+             gateway_input_tokens = gateway_input_tokens + ?,
+             gateway_output_tokens = gateway_output_tokens + ?,
+             gateway_cost_usd = gateway_cost_usd + ?
+           WHERE budget_date = ? AND provider_id = ? AND provider_dialect = ?`,
+          inputTokens,
+          outputTokens,
+          estimatedCostUsd,
+          dateKey,
+          attribution.providerId,
+          attribution.dialect
+        );
+      }
+      if (!modelId || attribution.gatewayRouted) return;
       this.sql.exec(
         `INSERT INTO ai_model_usage (
            budget_date, model_id, provider_id, requests, input_tokens, output_tokens,
@@ -242,6 +272,10 @@ export class AiTokenBudgetCounter extends DurableObject<AiProxyEnv> {
         input_tokens: number;
         output_tokens: number;
         estimated_cost_usd: number;
+        gateway_requests: number;
+        gateway_input_tokens: number;
+        gateway_output_tokens: number;
+        gateway_cost_usd: number;
       }>(
         `SELECT
            provider_id,
@@ -250,7 +284,11 @@ export class AiTokenBudgetCounter extends DurableObject<AiProxyEnv> {
            SUM(requests) AS requests,
            SUM(input_tokens) AS input_tokens,
            SUM(output_tokens) AS output_tokens,
-           SUM(estimated_cost_usd) AS estimated_cost_usd
+           SUM(estimated_cost_usd) AS estimated_cost_usd,
+           SUM(gateway_requests) AS gateway_requests,
+           SUM(gateway_input_tokens) AS gateway_input_tokens,
+           SUM(gateway_output_tokens) AS gateway_output_tokens,
+           SUM(gateway_cost_usd) AS gateway_cost_usd
          FROM ai_provider_usage
          WHERE budget_date >= ?
          GROUP BY provider_id, provider_dialect`,
@@ -265,6 +303,16 @@ export class AiTokenBudgetCounter extends DurableObject<AiProxyEnv> {
         inputTokens: row.input_tokens,
         outputTokens: row.output_tokens,
         estimatedCostUsd: row.estimated_cost_usd,
+        ...(row.gateway_requests > 0
+          ? {
+              gatewayUsage: {
+                requests: row.gateway_requests,
+                inputTokens: row.gateway_input_tokens,
+                outputTokens: row.gateway_output_tokens,
+                estimatedCostUsd: row.gateway_cost_usd,
+              },
+            }
+          : {}),
       }));
   }
 
