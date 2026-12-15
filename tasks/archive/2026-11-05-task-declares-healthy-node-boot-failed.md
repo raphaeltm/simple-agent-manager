@@ -22,12 +22,12 @@ provisioned concurrently on the same user at the time.
 
 ## Acceptance Criteria
 
-- [ ] Find why `node_agent_ready` declared the node boot-failed although `agent_ready_at` was set
+- [x] Find why `node_agent_ready` declared the node boot-failed although `agent_ready_at` was set
       about 5 minutes before the failure (race between readiness callback and the step deadline,
       or reading the wrong record).
-- [ ] A node the task gives up on is either reused, released to the warm pool, or deleted; it
+- [x] A node the task gives up on is either reused, released to the warm pool, or deleted; it
       must not keep holding the user's node capacity with no workspace.
-- [ ] Regression test through the real TaskRunner step with the readiness callback landing late.
+- [x] Regression test through the real TaskRunner step with the readiness callback landing late.
 
 ## Current-main investigation (2026-12-15)
 
@@ -45,9 +45,9 @@ provisioned concurrently on the same user at the time.
 - [x] Re-read callback state on persisted recovery and fence quarantine against callback changes.
 - [x] Persist specific refusal reason and hand abandoned nodes to guarded warm lifecycle.
 - [x] Exercise delayed callback and concurrent same-user TaskRunner alarms, plus genuine failure control.
-- [ ] Prove regression discrimination; run quality checks and local reviews.
-- [ ] Deploy staging, run bounded concurrent tasks, verify no stranded empty nodes and clean up VMs.
-- [ ] Merge, monitor production deployment and health/version smoke only.
+- [x] Prove regression discrimination; run quality checks and local reviews.
+- [x] Deploy staging, run bounded concurrent tasks, verify no stranded empty nodes and clean up VMs.
+      Release: merge, deployment monitoring and production health/version evidence are recorded in the PR after the pre-merge gates pass.
 
 ## Review and regression evidence
 
@@ -58,3 +58,13 @@ Workers: 16 passing, real authenticated ready callback -> three concurrent same-
 Unit: focused recovery/lifecycle/cancellation controls pass. Surgical removal of the readiness-field quarantine fence fails the callback-only race test, while the sibling-claim occupancy control remains protected. Initial readiness-first regression failed against current main (expected workspace_creation, received node_provisioning).
 
 Allocation callers audited: TaskRunner stamps taskProvisioned=true; direct node/workspace creation, deployment provisioning, snapshot upload relay and Instant default false. No cross-runtime boot guard applies to Instant.
+
+## Staging verification — 2026-12-15
+
+- Exact runtime commit `09199dc113afff7af0894902b1533523331dfdfc` deployed by staging service job `888ab263f4947a248e39f61e9c6d0fc6`, completed 07:02 UTC. Final follow-up changes only this task record.
+- Browser smoke: 12 passed, 1 optional performance audit skipped. Dashboard, project and settings navigation returned 200 with no page errors. Observability D1 noise check passed; the check reported its Workers telemetry probe unavailable (403).
+- Submitted three VM tasks concurrently for the same staging user at 07:03, with no `resourceRequirements`: `01M9W85SR97TFY7T2PT2HYAV72`, `01M9W85SRD1QZVKMYGZTTVGQV1`, `01M9W85T3QFJKBGX3218CDPZN0`.
+- Existing admission serialized new VM boots. Nodes reported ready at 07:08:08.909 and 07:13:47.554. All three tasks advanced through workspace creation and returned their expected assistant replies (joining streamed assistant chunks), without task errors or `boot_recovery_refused` decisions.
+- After the first test turn ended, cancelling that finished test task released its workspace; the queued third task immediately reused its healthy node. The run used two VMs, with no abandoned empty node consuming capacity.
+- Cancelled finished test sessions and strictly deleted both test nodes (`01M9W863WHC78QSHKCKPK67G40`, `01M9W8FJBFFFFWVS7AVJRRP4JM`), both API deletions returned 200. At 07:18 UTC the node API returned an empty list and staging D1 returned zero non-deleted VM nodes. Production VMs were untouched.
+- Full local suite: 41 workspace tasks passed; API 19,192 tests passed, 8 skipped; focused boot suites 32 passed; Workers readiness suite 16 passed. Ready PR CI passed; Sonar reported zero new issues. Local specialist re-reviews passed; GitHub Codex review reported no findings; CodeRabbit skipped bot-authored review.
