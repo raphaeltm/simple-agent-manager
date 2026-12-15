@@ -218,3 +218,8 @@ tracked after this archive commit because the PR must contain the move before me
 Final cleanup read at11:01:05 returned no active nodes and no rows for either paid test instance
 180909676/180910241. Strict supported node deletion plus owner-deletion audits provide provider
 termination proof; no manual D1 updates or provider credential readback was used.
+
+Final Sonar maintainability follow-up also extracts the unchanged node/audit refusal explanation
+into a helper. Security re-review confirms identical SQL, binding values, query order, return
+strings and error propagation, with no acceptance or lock-boundary change. The same real HTTP/
+Workers/SQL67-test suite validates this extraction before push.

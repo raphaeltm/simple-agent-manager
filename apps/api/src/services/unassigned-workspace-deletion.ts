@@ -50,6 +50,23 @@ function provisioningIdentityRefusal(
   return mismatch ? `provisioning_identity_mismatch:${mismatch[1]}` : null;
 }
 
+async function unassignedOwnershipRefusal(
+  env: Env,
+  nodeId: string,
+  createdAt: number
+): Promise<string> {
+  const node = await env.DATABASE.prepare('SELECT id FROM nodes WHERE id=?')
+    .bind(nodeId)
+    .first();
+  if (node) return 'provisioning_node_present';
+  const audit = await env.DATABASE.prepare(
+    "SELECT id FROM node_health_events WHERE node_id=? AND event='deleted_by_owner' AND reason='owner_requested_node_deletion' AND created_at>? LIMIT 1"
+  )
+    .bind(nodeId, new Date(createdAt).toISOString())
+    .first();
+  return audit ? 'workspace_authority_changed' : 'strict_owner_deletion_audit_missing';
+}
+
 /** Reconcile explicit deletion using the original provisioning owner's strict host proof.
  * Retained nodes require the exact allocated incarnation's canonical strict termination marker.
  * Removed nodes require a strict owner-deletion audit and fresh inventory of the saved account.
@@ -127,18 +144,8 @@ export async function unassignedWorkspaceAbsenceRefusal(
         )
         .first()
     );
-  if (!(await stillOwned())) {
-    const node = await env.DATABASE.prepare('SELECT id FROM nodes WHERE id=?')
-      .bind(input.nodeId)
-      .first();
-    if (node) return 'provisioning_node_present';
-    const audit = await env.DATABASE.prepare(
-      "SELECT id FROM node_health_events WHERE node_id=? AND event='deleted_by_owner' AND reason='owner_requested_node_deletion' AND created_at>? LIMIT 1"
-    )
-      .bind(input.nodeId, new Date(intent.createdAt).toISOString())
-      .first();
-    return audit ? 'workspace_authority_changed' : 'strict_owner_deletion_audit_missing';
-  }
+  if (!(await stillOwned()))
+    return unassignedOwnershipRefusal(env, input.nodeId, intent.createdAt);
 
   // Resolve ONLY the saved credential generation. No project/user/platform fallback.
   const resolve = () =>
