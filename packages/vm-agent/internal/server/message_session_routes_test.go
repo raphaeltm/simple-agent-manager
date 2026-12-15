@@ -117,6 +117,10 @@ func TestMessageExportRouteReadsDiskWhenStartupPreservationRefuses(t *testing.T)
 	}
 	mux := http.NewServeMux()
 	s.setupRoutes(mux)
+	switchResponse := messageRouteRequest(t, s, mux, "POST", "/workspaces/ws/message-session", `{"oldSessionId":"old","newSessionId":"third"}`, "ws")
+	if switchResponse.Code != 503 {
+		t.Fatalf("unavailable reporter must refuse handoff: %d", switchResponse.Code)
+	}
 	response := messageRouteRequest(t, s, mux, "GET", "/workspaces/ws/message-quarantine", "", "ws")
 	var page messagereport.QuarantinePage
 	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil {

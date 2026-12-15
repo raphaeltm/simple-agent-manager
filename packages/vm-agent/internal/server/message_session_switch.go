@@ -41,6 +41,10 @@ func (s *Server) handleSwitchMessageSession(w http.ResponseWriter, req *http.Req
 		return
 	}
 	reporter := s.getOrCreateReporter(workspaceID, projectID, body.OldSessionID)
+	if reporter == nil {
+		writeError(w, http.StatusServiceUnavailable, "message reporter unavailable; handoff refused")
+		return
+	}
 	if err := s.rememberMessageProducers(workspaceID, reporter); err != nil {
 		writeError(w, http.StatusConflict, "cannot preserve producer identities")
 		return
