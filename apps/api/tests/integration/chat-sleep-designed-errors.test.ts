@@ -383,6 +383,28 @@ describe('chat sleep designed outcomes through the combined app', () => {
     );
   });
 
+  it.each([
+    ['RUNTIME_RECOVERING', 503],
+    ['RUNTIME_STOPPED', 410],
+  ] as const)(
+    'preserves the designed %s response from the real node-agent boundary across sleep RPC',
+    async (code, status) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => Response.json({ error: code }, { status }))
+      );
+      mocks.nodeAgentRequest.mockImplementation(realNodeAgent.nodeAgentRequest);
+      mocks.hibernateAgentSessionOnNode.mockImplementation(
+        realSnapshots.hibernateAgentSessionOnNode
+      );
+      const response = await post();
+      expect(response.status).toBe(status);
+      expect(await response.json()).toMatchObject({ error: code, message: expect.any(String) });
+      expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
+      expect(fixture.sessionStatus).toBe('active');
+    }
+  );
+
   it('retains malformed hibernate JSON as a genuine server fault', async () => {
     vi.stubGlobal(
       'fetch',

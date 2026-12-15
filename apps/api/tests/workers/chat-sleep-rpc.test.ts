@@ -1,4 +1,5 @@
 /** Real route → real NodeLifecycle RPC → real D1/ProjectData, no service mocks. */
+import { runInDurableObject } from 'cloudflare:test';
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 
@@ -44,13 +45,19 @@ describe('explicit Sleep over Workers RPC', () => {
     const lifecycle = bindings.NODE_LIFECYCLE.get(
       bindings.NODE_LIFECYCLE.idFromName(`${target.nodeId}-other`)
     ) as DurableObjectStub<import('../../src/durable-objects/node-lifecycle').NodeLifecycle>;
-    await expect(
-      lifecycle.sleepWorkspaceSession({
-        nodeId: target.nodeId,
-        workspaceId: target.workspaceId,
-        userId: target.userId,
-        reason: 'Wrong node control',
-      })
-    ).rejects.toThrow('Session sleep node identity mismatch');
+    const refusal = await runInDurableObject(lifecycle, async (instance) => {
+      try {
+        await instance.sleepWorkspaceSession({
+          nodeId: target.nodeId,
+          workspaceId: target.workspaceId,
+          userId: target.userId,
+          reason: 'Wrong node control',
+        });
+        return null;
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    });
+    expect(refusal).toBe('Session sleep node identity mismatch');
   });
 });

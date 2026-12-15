@@ -1,6 +1,7 @@
 /** Explicit Sleep runs in NodeLifecycle, outside the browser request lifetime. */
 import type { NodeLifecycle } from '../durable-objects/node-lifecycle';
 import type { Env } from '../env';
+import { AppError } from '../middleware/error';
 import { getNodeAgentBackgroundRequestTimeoutMs } from './node-agent';
 import { SessionSleepError, type SessionSleepErrorKind } from './session-sleep-errors';
 import { isSafeSleepDeferral, sleepWorkspaceSession } from './session-sleep-execution';
@@ -15,7 +16,8 @@ export interface SessionSleepRequest {
 
 type SessionSleepRequestOutcome =
   | { status: 'completed'; result: SleepWorkspaceSessionResult }
-  | { status: 'refused'; kind: SessionSleepErrorKind | null; message: string };
+  | { status: 'refused'; kind: SessionSleepErrorKind | null; message: string }
+  | { status: 'app_error'; statusCode: number; body: ReturnType<AppError['toJSON']> };
 
 /** Called in the receiving DO, never with the HTTP request's ExecutionContext. */
 export function runSessionSleepRequest(
@@ -39,6 +41,8 @@ export function runSessionSleepRequest(
           kind: error instanceof SessionSleepError ? error.kind : null,
           message: error.message,
         };
+      if (error instanceof AppError)
+        return { status: 'app_error', statusCode: error.statusCode, body: error.toJSON() };
       throw error;
     }
   );
@@ -59,6 +63,13 @@ export async function sleepWorkspaceSessionForRequest(
   ) as DurableObjectStub<NodeLifecycle>;
   const outcome = await lifecycle.sleepWorkspaceSession(input);
   if (outcome.status === 'completed') return outcome.result;
+  if (outcome.status === 'app_error')
+    throw new AppError(
+      outcome.statusCode,
+      outcome.body.error,
+      outcome.body.message,
+      outcome.body.details
+    );
   if (outcome.kind) throw new SessionSleepError(outcome.kind, outcome.message);
   throw new Error(outcome.message);
 }
