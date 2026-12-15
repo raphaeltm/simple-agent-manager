@@ -22,18 +22,10 @@ export function unassignedDeletionDiagnostic(
     : 'provisioning_intent_missing';
 }
 
-/** Reconcile explicit deletion using the original provisioning owner's strict host proof.
- * Retained nodes require the exact allocated incarnation's canonical strict termination marker.
- * Removed nodes require a strict owner-deletion audit and fresh inventory of the saved account.
- * The controller seals pending work only after proof; terminal intents cannot replay.
- * Empty inventory alone, age, or missing D1 rows are never sufficient proof.
- * The caller holds the provisioning controller lock, excluding alarm/start/replay.
- */
-export async function unassignedWorkspaceAbsenceRefusal(
-  env: Env,
+function provisioningIdentityRefusal(
   expected: WorkspaceDeletionIdentity,
   intent: DirectProvisioningIntent
-): Promise<string | null> {
+): string | null {
   const input = intent.input;
   const workspace = input.workspace;
   if (!workspace?.mustProvisionNode) return 'provisioning_identity_mismatch:workspace_mode';
@@ -55,7 +47,27 @@ export async function unassignedWorkspaceAbsenceRefusal(
     [workspace.chatSessionId !== expected.chatSessionId, 'chat_session_id'],
   ];
   const mismatch = identityChecks.find(([mismatched]) => mismatched);
-  if (mismatch) return `provisioning_identity_mismatch:${mismatch[1]}`;
+  return mismatch ? `provisioning_identity_mismatch:${mismatch[1]}` : null;
+}
+
+/** Reconcile explicit deletion using the original provisioning owner's strict host proof.
+ * Retained nodes require the exact allocated incarnation's canonical strict termination marker.
+ * Removed nodes require a strict owner-deletion audit and fresh inventory of the saved account.
+ * The controller seals pending work only after proof; terminal intents cannot replay.
+ * Empty inventory alone, age, or missing D1 rows are never sufficient proof.
+ * The caller holds the provisioning controller lock, excluding alarm/start/replay.
+ */
+export async function unassignedWorkspaceAbsenceRefusal(
+  env: Env,
+  expected: WorkspaceDeletionIdentity,
+  intent: DirectProvisioningIntent
+): Promise<string | null> {
+  const refusal = provisioningIdentityRefusal(expected, intent);
+  if (refusal) return refusal;
+  const input = intent.input;
+  // The identity check above established this workspace exists and requires a node.
+  const workspace = input.workspace;
+  if (!workspace) return 'provisioning_identity_mismatch:workspace_mode';
   // Allocation completion records the provider VM, not workspace attachment.
   // Pending/reporting may be sealed by the mutex owner only AFTER this independent proof.
   if (!['pending', 'reporting', 'failed', 'unresolved', 'complete'].includes(intent.status))

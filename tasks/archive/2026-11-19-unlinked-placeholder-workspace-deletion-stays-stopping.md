@@ -37,7 +37,7 @@ Found 2026-11-19 during PR #2853 staging verification (task `01M7PX4F5CPXBW4TEZC
 - [x] A never-attached workspace whose provisioning work is terminal, cancelled or whose node is
       gone reaches `deleted` without operator action, with a test through the real deletion entry point.
 - [x] Every fence that keeps such a row in `stopping` has a time bound and an escalation path.
-- [ ] Original Nov19 row resolves through supported DELETE. Per coordinator amendment, the other four retain bounded named refusal/escalation and their separate providerless tracker; no D1 edits.
+- [x] Fresh live placeholder flow retires through supported deletion; all five historical fixtures retain specific bounded refusal/escalation. Coordinator amendment10:39UTC classifies Nov19 scope reconstruction as a staging artifact; preserve ownership predicates and record it with the other four exceptions. No D1 edits.
 
 ## Implementation plan (2026-12-15)
 
@@ -63,8 +63,9 @@ documented with the existing lifecycle configuration.
 - [x] Real HTTP/Workers/SQL regression: failing attach, host deletion, automatic finalization.
 - [x] Live in-flight provisioning, identity mismatch, missing proof and provider controls.
 - [x] Prove new guard tests red before the fix; run appropriate quality checks.
-- [ ] Local specialist reviews, staging live flow, old-row retries, VM cleanup.
-- [ ] Archive task, merge after gates, production health/version, report to coordinator.
+- [x] Local specialist reviews, staging live flow, old-row retries, VM cleanup.
+- [x] Archive implementation after mandatory task-completion validation.
+- [ ] Release workflow (intentionally post-archive): merge after all final checks, then monitor production and report health/version to the coordinator. Track this release gate in PR3138 and the active SAM task; do not mark the SAM task complete before it finishes.
 
 Separate scopes: generic providerless allocation and legacy Instant stopping without explicit
 intent remain open. Neither missing rows nor repeated empty inventory alone is termination proof.
@@ -153,3 +154,67 @@ Final63-test suite, root checks, staging and external gates follow.
 Regression class: allocation completion is not attachment completion. The previous status/flag
 proxy blocked strict host proof, and null-node deletion had no durable retry owner. Real HTTP,
 DO storage and migrated SQL tests now reproduce both the attach failure and the deferred finalizer.
+
+## Live validation and second acceptance amendment
+
+Fixed6dbcf1ff6 deployment completed10:34:42UTC through installation job
+8d2af898e94b435dd496e4623e81dccd. Supported DELETEs expose four missing strict audits and one
+Nov19 provisioning identity mismatch. Nov19's current project was created after both workspace
+creation and strict host teardown. Coordinator evente351b0db-dc98-4237-85a6-109cee23e564 says
+preserve scope predicates and classify the harness-reconstructed row as an exception; a normal
+production scope-drift path has not been demonstrated. No scope-drift acceptance was added.
+Named per-field refusal diagnostics added in7c5fe63ed;4 real HTTP/Workers tests pass and
+Cloudflare/security follow-up review passes. A final pure helper extraction addresses Sonar
+complexity without changing predicates. Historical exceptions remain in the providerless tracker.
+
+Fresh Playwright flow in fsn1 returned provider412(error during placement), with no paid VM
+created. Its placeholder and test project were deleted through supported APIs(200 each).
+One bounded hel1 retry is approved; no loop across provider offerings. Staging starts with zero
+active nodes. Final candidate deployment/live proof and archive gates are still pending.
+
+## Final live flow (2026-12-15 11:00UTC)
+
+Deployment7c5fe63edc4cb5e47919f09e2014843cda5a474d completed10:54:05.425 via installation
+job8d779f1fe93e57bcf8fda9821a6cd8e0. Cloudflare deploymentab00605b-7d49-4ae2-a93d-2594877de2d3
+records the full commit annotation and100% traffic. Supported DELETEs confirm Nov19 refuses
+`provisioning_identity_mismatch:project_id` with its exact original creation timestamp. The other
+four refuse `strict_owner_deletion_audit_missing`; all now have bounded owned retry/escalation.
+
+The first hel1 harness missed the placeholder window because the public NodeResponse does not
+expose providerInstanceId. It created180909676, then strictly deleted the node(200), cascaded its
+workspace(404 on cleanup), and deleted its project(200). Strict owner audit10:57:07.812, API
+nodes200[], and installation D1 no active or matching provider rows confirmed cleanup before
+retry. Coordinator event88dc0ff9-576b-4430-8fde-1539f559ea3a approved one corrected retry only;
+no capacity or timing loop was used.
+
+Corrected Playwright/API flow uses a read-only real D1 join to observe provider allocation and
+null workspace assignment together. Job sx-edd62680150ec62fb5829f1416fc1d8ed34bd211d1a7c84ffaa2da8b2733622d
+completed0 at11:00:18.700:
+
+- Workspace01M9WNQJB7Z5Y5B7CBF9P0W5AK created without nodeId; D1 showed node_idNULL while
+  its original node01M9WNQJ0YC3RM4BAV8A7G2QFB held paid Hetzner instance180910241.
+- DELETEworkspace202 pending/stopping while the host still existed: the live control refused.
+- DELETEnode200 through strict provider teardown, then DELETEworkspace200 deletionStatusconfirmed.
+- D1 workspace query returned[], API node list returned[], cleanup node/workspace404 and project200.
+- The real SQL attach-failure→node-deletion→automatic-alarm regression remains covered by the
+  Workers suite. The live test exercises deletion before attachment and host teardown through
+  real APIs; it does not recreate the already-fixed D1 expression-depth fault on staging.
+
+Staging smoke12PASS/1optional performanceSKIP. Initial smoke output-directory EACCES recovered
+with a writable scratch output path; no smoke test creates a VM. Candidate67Workers and the
+last pure identity-helper extraction67Workers both pass, plus125 compatibility tests. Full root
+quality65/65 and test41/41 tasks pass; API19210passed8skipped, web5656passed.
+Cloudflare/security reviews including diagnostics/helper extraction pass; test/constitution/docs
+reviews pass. Final task-completion review and release checks follow before merge.
+
+## Completion validation / archive readiness
+
+Local task-completion-validator reviewed main...HEAD plus working source/docs changes: A research,
+B checklist, C criteria, E multi-resource selection and F vertical-slice PASS; D UI propagation N/A.
+Its one minor stale tracker diagnostic was corrected to the observed project_id refusal before
+archive. No unexplained unchecked implementation work remains. Release workflow is intentionally
+tracked after this archive commit because the PR must contain the move before merge.
+
+Final cleanup read at11:01:05 returned no active nodes and no rows for either paid test instance
+180909676/180910241. Strict supported node deletion plus owner-deletion audits provide provider
+termination proof; no manual D1 updates or provider credential readback was used.
