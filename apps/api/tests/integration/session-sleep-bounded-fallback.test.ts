@@ -1329,10 +1329,10 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
           blockedReason: 'runtime_changed',
         });
         expect(interleave?.fired ?? true).toBe(true);
+        // Publishing chat sleep now follows acknowledged stop. A replacement
+        // introduced in that RPC happens after the old runtime stop, not before it.
         expect(remoteStops).toBe(
-          ['before_chat_sleep_rpc', 'before_dispatch', 'node_generation_check'].includes(boundary)
-            ? 0
-            : 1
+          ['before_dispatch', 'node_generation_check'].includes(boundary) ? 0 : 1
         );
         expect(workspaceStatus()).toBe('running');
         expect(
@@ -1354,9 +1354,7 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
         expect(mocks.cleanupTaskRun).not.toHaveBeenCalled();
         expect(notices.at(-1)?.content).toContain('replacement runtime has been left alone');
         await sweepAt(tick(phase === 'fallback' ? 4 : 1));
-        expect(mocks.stopWorkspaceOnNode).toHaveBeenCalledTimes(
-          boundary === 'before_chat_sleep_rpc' ? 0 : 1
-        );
+        expect(mocks.stopWorkspaceOnNode).toHaveBeenCalledTimes(1);
         expect(workspaceStatus()).toBe('running');
       }
     );
@@ -1514,7 +1512,8 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
         });
         await sweepAt(tick(3));
         expect(row()).toMatchObject({ sleep_status: 'stopping', sleeping_at: null });
-        expect(projectData.get('chat-a')?.status).toBe('sleeping');
+        // A lost acknowledgment is still stopping, never a published successful sleep.
+        expect(projectData.get('chat-a')?.status).toBe('active');
         expect(workspaceStatus()).toBe(d1Status);
 
         // Runtime teardown happened but its completion response/callback was lost.

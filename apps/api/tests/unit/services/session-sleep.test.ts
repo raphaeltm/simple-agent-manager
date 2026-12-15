@@ -1287,7 +1287,9 @@ describe('sleepWorkspaceSession', () => {
       reason: 'test',
     });
 
-    expect(mocks.sleepVmAgentContainer).toHaveBeenCalledWith(expect.anything(), 'node-1');
+    expect(mocks.sleepVmAgentContainer).toHaveBeenCalledWith(expect.anything(), 'node-1', {
+      requestTimeoutMs: undefined,
+    });
     expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
     expect(db.batch).toHaveBeenCalledWith(expect.arrayContaining([expect.anything()]));
     expect(db.batch.mock.calls[0]?.[0]).toHaveLength(4);

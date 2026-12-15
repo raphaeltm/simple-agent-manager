@@ -168,7 +168,7 @@ describe('chat sleep designed outcomes through the combined app', () => {
         env,
         { waitUntil: vi.fn(), passThroughOnException: vi.fn(), props: {} }
       );
-      await stopping;
+      await Promise.race([stopping, sleeping]);
       // The stop is in flight: the UI's canonical status must remain honest.
       expect(fixture.sessionStatus).toBe('active');
       expect(sqlite.prepare('SELECT sleep_status FROM session_snapshots').get()).toEqual({

@@ -424,7 +424,7 @@ describe('failed-task work preservation vertical slice', () => {
     expect(projectDataStatus).toBe('sleeping');
     // The runtime is only stopped after the snapshot holding the work is verified.
     expect(order.indexOf('final-snapshot')).toBeLessThan(order.indexOf('project-data-sleep'));
-    expect(order.indexOf('project-data-sleep')).toBeLessThan(order.indexOf('stop-workspace'));
+    expect(order.indexOf('stop-workspace')).toBeLessThan(order.indexOf('project-data-sleep'));
     expect(mocks.failSession).not.toHaveBeenCalled();
     expect(mocks.persistMessage).not.toHaveBeenCalled();
 
@@ -502,7 +502,9 @@ describe('failed-task work preservation vertical slice', () => {
     const sweep = await runSessionSleepSweep(env, START);
 
     expect(sweep).toMatchObject({ claimed: 1, slept: 1 });
-    expect(mocks.sleepVmAgentContainer).toHaveBeenCalledWith(env, 'node-1');
+    expect(mocks.sleepVmAgentContainer).toHaveBeenCalledWith(env, 'node-1', {
+      requestTimeoutMs: undefined,
+    });
     expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
     expect(statusOf('nodes', 'node-1')).toBe('sleeping');
     expect(snapshotRow()).toMatchObject({ status: 'available', sleep_status: 'sleeping' });

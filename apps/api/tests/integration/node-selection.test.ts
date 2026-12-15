@@ -29,7 +29,7 @@ function extractSection(source: string, startMarker: string, endMarker: string):
 }
 
 const doSource = readFileSync(
-  resolve(process.cwd(), 'src/durable-objects/node-lifecycle.ts'),
+  resolve(process.cwd(), 'src/durable-objects/node-lifecycle-warm-pool.ts'),
   'utf8'
 );
 const serviceSource = readFileSync(
