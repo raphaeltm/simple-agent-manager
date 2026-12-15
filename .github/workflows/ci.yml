@@ -134,6 +134,10 @@ jobs:
               - 'apps/web/src/pages/project-chat/lineageUtils.ts'
               - 'apps/web/src/pages/project-chat/useTaskGroups.ts'
               - 'scripts/deploy/deploy-signing-keys.ts'
+              # Real repo-browse memory harness uses the fixed-path Git resolver.
+              - 'scripts/deploy/check-staging-do-migrations.mjs'
+              - 'scripts/deploy/staging-migration-guard.mjs'
+              - 'scripts/deploy/staging-service-lib.mjs'
               # Imported by scripts/selfhost/celld-config.ts (below).
               - 'scripts/deploy/durable-object-migrations.ts'
               - 'scripts/deploy/types.ts'

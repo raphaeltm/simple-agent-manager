@@ -1063,6 +1063,9 @@ importers:
       jose:
         specifier: 'catalog:'
         version: 6.2.17
+      pako:
+        specifier: 1.0.11
+        version: 1.0.11
       valibot:
         specifier: 'catalog:'
         version: 1.5.0(typescript@5.9.3)
@@ -1070,6 +1073,9 @@ importers:
       '@cloudflare/workers-types':
         specifier: 'catalog:'
         version: 5.20260707.1
+      '@types/pako':
+        specifier: 1.0.7
+        version: 1.0.7
       '@typescript-eslint/eslint-plugin':
         specifier: 'catalog:'
         version: 8.73.0(@typescript-eslint/parser@8.73.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3)
@@ -5104,6 +5110,9 @@ packages:
 
   '@types/node@26.5.0':
     resolution: {integrity: sha512-dVSGpriSoCgz8WnDNTuSSuSv1PC/ALXihO4ulRZt7Md8k9mlbdin3lGOcDE8SnWOgf513ByWlXd7BK4azmyg/A==}
+
+  '@types/pako@1.0.7':
+    resolution: {integrity: sha512-YBtzT2ztNF6R/9+UXj2wTGFnC9NklAnASt3sC0h2m1bbH7G6FyBIkt4AN8ThZpNfxUo1b2iMVO0UawiJymEt8A==}
 
   '@types/pako@2.0.4':
     resolution: {integrity: sha512-VWDCbrLeVXJM9fihYodcLiIv0ku+AlOa/TQ1SvYOaBuyrSKgEcro95LJyIsJ4vSo6BXIxOKxiJAat04CmST9Fw==}
@@ -13586,6 +13595,8 @@ snapshots:
   '@types/node@26.5.0':
     dependencies:
       undici-types: 8.9.0
+
+  '@types/pako@1.0.7': {}
 
   '@types/pako@2.0.4': {}
 

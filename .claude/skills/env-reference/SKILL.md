@@ -708,6 +708,21 @@ by the read-only cron-liveness check.
 - `VM_INCIDENT_PENDING_TIMEOUT_MINUTES` — Incomplete upload timeout and upload-lease duration (default: 30)
 - `VM_INCIDENT_RECONCILE_BATCH_SIZE` — Max rows repaired per scheduled pass (default: 50; minimum: 6)
 
+### Artifacts repository browsing
+
+Tree, compare, file and raw-file reads share a per-operation budget (`packages/repo-hosting/src/repo-browse/artifacts-budget.ts`). Compare shares it across both refs. Defaults are omitted Worker bindings; deployment environment overrides are forwarded. Raising byte limits or concurrency increases isolate memory use together.
+
+- `ARTIFACTS_BROWSE_MAX_TRANSFER_BYTES` — default `4194304`.
+- `ARTIFACTS_BROWSE_MAX_EXPANDED_BYTES` — default `8388608`.
+- `ARTIFACTS_BROWSE_MAX_OBJECT_BYTES` — default `1048576`.
+- `ARTIFACTS_BROWSE_MAX_OBJECTS` — default `10000`.
+- `ARTIFACTS_BROWSE_MAX_DIFF_BYTES` — default `131072`.
+- `ARTIFACTS_BROWSE_MAX_DIFF_EDITS` — default `512`.
+- `ARTIFACTS_BROWSE_MAX_CONCURRENT` — default `1`.
+- `ARTIFACTS_BROWSE_TIMEOUT_MS` — default `15000`.
+
+Transfer is counted before Git buffers a body. Expanded bytes include delta instructions and reconstructed results. The object-count setting also bounds visited paths; path strings share the transfer-byte allowance. Busy requests return 429 immediately; oversized work returns 413 and deadlines 408, with a workspace alternative.
+
 ### Project File Library
 
 - `LIBRARY_LIST_DEFAULT_PAGE_SIZE` — Default file-list page size (default: 50)

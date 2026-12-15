@@ -13,6 +13,7 @@ import webHttp from 'isomorphic-git/http/web';
 
 import type { Env } from '../env';
 import { repoHostingPorts } from '../ports';
+import { type ArtifactsBudget, withArtifactsBudget } from './artifacts-budget';
 import { createFetchHttpClient } from './fetch-http-client';
 import { MemoryFS } from './memory-fs';
 import type { RepoBrowser } from './types';
@@ -54,14 +55,21 @@ function countPatchLines(patch: string): { additions: number; deletions: number 
 export async function collectTreeEntries(
   fs: IsoFs,
   dir: string,
-  ref: string
+  ref: string,
+  budget?: ArtifactsBudget
 ): Promise<RepoTreeEntry[]> {
   const entries: RepoTreeEntry[] = [];
   await git.walk({
     fs,
     dir,
     trees: [git.TREE({ ref })],
+    iterate: async (walk, children) => {
+      const results = [];
+      for (const child of children) results.push(await walk(child));
+      return results;
+    },
     map: async (filepath, [entry]) => {
+      budget?.visit(filepath);
       if (filepath === '.' || !entry) return undefined; // recurse into children
       const type = await entry.type();
       if (type !== 'blob' && type !== 'tree') return null; // prune gitlinks/commits
@@ -82,7 +90,8 @@ export async function collectCompareFiles(
   dir: string,
   baseOid: string,
   headOid: string,
-  fileCap: number
+  fileCap: number,
+  budget?: ArtifactsBudget
 ): Promise<{ files: RepoCompareFile[]; truncated: boolean }> {
   let truncated = false;
   const files: RepoCompareFile[] = [];
@@ -90,7 +99,13 @@ export async function collectCompareFiles(
     fs,
     dir,
     trees: [git.TREE({ ref: baseOid }), git.TREE({ ref: headOid })],
+    iterate: async (walk, children) => {
+      const results = [];
+      for (const child of children) results.push(await walk(child));
+      return results;
+    },
     map: async (filepath, [a, b]) => {
+      budget?.visit(filepath);
       if (filepath === '.') return undefined; // recurse into root children
       const aType = a ? await a.type() : null;
       const bType = b ? await b.type() : null;
@@ -103,40 +118,60 @@ export async function collectCompareFiles(
         return undefined;
       }
 
-      const aBytes = aOid ? (await git.readBlob({ fs, dir, oid: aOid })).blob : new Uint8Array();
-      const bBytes = bOid ? (await git.readBlob({ fs, dir, oid: bOid })).blob : new Uint8Array();
-      const status = !aOid ? 'added' : !bOid ? 'removed' : 'modified';
-
-      if (isBinaryBytes(aBytes) || isBinaryBytes(bBytes)) {
-        files.push({
-          path: filepath,
-          status,
-          additions: 0,
-          deletions: 0,
-          patch: null,
-          patchTruncated: false,
-          isBinary: true,
-        });
-        return undefined;
-      }
-      const aText = new TextDecoder().decode(aBytes);
-      const bText = new TextDecoder().decode(bBytes);
-      const patch = createPatch(filepath, aText, bText);
-      const { additions, deletions } = countPatchLines(patch);
-      files.push({
-        path: filepath,
-        status,
-        additions,
-        deletions,
-        patch,
-        patchTruncated: false,
-        isBinary: false,
-      });
+      files.push(await compareFile(fs, dir, filepath, aOid, bOid, budget));
       return undefined;
     },
   });
   files.sort((x, y) => x.path.localeCompare(y.path));
   return { files, truncated };
+}
+
+async function compareFile(
+  fs: IsoFs,
+  dir: string,
+  filepath: string,
+  aOid: string | null,
+  bOid: string | null,
+  budget?: ArtifactsBudget
+): Promise<RepoCompareFile> {
+  const aBytes = aOid ? (await git.readBlob({ fs, dir, oid: aOid })).blob : new Uint8Array();
+  const bBytes = bOid ? (await git.readBlob({ fs, dir, oid: bOid })).blob : new Uint8Array();
+  const status = !aOid ? 'added' : !bOid ? 'removed' : 'modified';
+
+  if (isBinaryBytes(aBytes) || isBinaryBytes(bBytes)) {
+    return {
+      path: filepath,
+      status,
+      additions: 0,
+      deletions: 0,
+      patch: null,
+      patchTruncated: false,
+      isBinary: true,
+    };
+  }
+  budget?.chargeDiff(aBytes.byteLength + bBytes.byteLength);
+  const aText = new TextDecoder().decode(aBytes);
+  const bText = new TextDecoder().decode(bBytes);
+  const patch = budget
+    ? createPatch(filepath, aText, bText, undefined, undefined, {
+        timeout: budget.remainingMs(),
+        maxEditLength: budget.limit('ARTIFACTS_BROWSE_MAX_DIFF_EDITS'),
+      })
+    : createPatch(filepath, aText, bText);
+  if (patch === undefined) {
+    if (budget) budget.refuse();
+    throw errors.badRequest('Unable to generate repository comparison');
+  }
+  const { additions, deletions } = countPatchLines(patch);
+  return {
+    path: filepath,
+    status,
+    additions,
+    deletions,
+    patch,
+    patchTruncated: false,
+    isBinary: false,
+  };
 }
 
 /**
@@ -163,16 +198,21 @@ export class ArtifactsRepoBrowser implements RepoBrowser {
     private readonly storedRemoteUrl?: string | null
   ) {}
 
-  private async info(): Promise<ArtifactsRepoInfo> {
+  private async info(budget?: ArtifactsBudget): Promise<ArtifactsRepoInfo> {
     if (!this.infoPromise) {
       this.infoPromise = (async () => {
         // The binding as before; otherwise the backend a self-host build registered.
         const binding = this.env.ARTIFACTS ?? repoHostingPorts().artifacts.resolve(this.env);
         if (!binding) throw errors.badRequest('Artifacts is not enabled on this deployment');
-        const repo = await binding.get(this.repoId);
+        const repo = await (budget
+          ? budget.metadata(binding.get(this.repoId))
+          : binding.get(this.repoId));
+        budget?.check();
         const ttl =
           parseInt(this.env.ARTIFACTS_TOKEN_TTL_SECONDS || '', 10) || DEFAULT_ARTIFACTS_TOKEN_TTL;
-        const token = await repo.createToken('read', ttl);
+        const pendingToken = repo.createToken('read', ttl);
+        const token = await (budget ? budget.metadata(pendingToken) : pendingToken);
+        budget?.check();
         const onAuth: OnAuth = () => ({ username: 'x', password: token.plaintext });
         // Prefer the stored clone URL; `get().remote` is empty on staging.
         const remote = this.storedRemoteUrl || repo.remote;
@@ -183,7 +223,10 @@ export class ArtifactsRepoBrowser implements RepoBrowser {
           remote,
           onAuth,
           // Native RPC bindings fabricate unknown methods; extensions belong to the fallback.
-          http: !this.env.ARTIFACTS && binding.remoteFetch ? createFetchHttpClient(binding.remoteFetch) : webHttp,
+          http:
+            !this.env.ARTIFACTS && binding.remoteFetch
+              ? createFetchHttpClient(binding.remoteFetch)
+              : webHttp,
         };
       })();
     }
@@ -191,14 +234,17 @@ export class ArtifactsRepoBrowser implements RepoBrowser {
   }
 
   /** Shallow single-branch clone of `ref` into a fresh in-memory fs. */
-  private async cloneRef(ref: string): Promise<IsoFs> {
-    const { remote, onAuth, http } = await this.info();
-    const fs = new MemoryFS() as unknown as IsoFs;
+  private async cloneRef(ref: string, budget: ArtifactsBudget): Promise<IsoFs> {
+    const { remote, onAuth, http } = await this.info(budget);
+    budget.check();
+    const fs = new MemoryFS(budget.limit('ARTIFACTS_BROWSE_MAX_TRANSFER_BYTES') * 2, () =>
+      budget.refuse()
+    ) as unknown as IsoFs;
     // noCheckout: we read objects via walk/readBlob, never the working tree — this
     // avoids writing a second copy of every blob into the in-memory fs.
     await git.clone({
       fs,
-      http,
+      http: budget.http(http),
       dir: DIR,
       url: remote,
       ref,
@@ -229,8 +275,12 @@ export class ArtifactsRepoBrowser implements RepoBrowser {
   }
 
   async listTree(ref: string): Promise<RepoTreeResponse> {
-    const fs = await this.cloneRef(ref);
-    const entries = await collectTreeEntries(fs, DIR, ref);
+    return withArtifactsBudget(this.env, (budget) => this.listTreeBounded(ref, budget));
+  }
+
+  private async listTreeBounded(ref: string, budget: ArtifactsBudget): Promise<RepoTreeResponse> {
+    const fs = await this.cloneRef(ref, budget);
+    const entries = await collectTreeEntries(fs, DIR, ref, budget);
     return { ref, path: '', entries, truncated: false };
   }
 
@@ -245,7 +295,15 @@ export class ArtifactsRepoBrowser implements RepoBrowser {
   }
 
   async getFile(ref: string, path: string): Promise<RepoFileContent> {
-    const fs = await this.cloneRef(ref);
+    return withArtifactsBudget(this.env, (budget) => this.getFileBounded(ref, path, budget));
+  }
+
+  private async getFileBounded(
+    ref: string,
+    path: string,
+    budget: ArtifactsBudget
+  ): Promise<RepoFileContent> {
+    const fs = await this.cloneRef(ref, budget);
     const bytes = await this.readFileBytes(fs, ref, path);
     const size = bytes.length;
     const base: RepoFileContent = {
@@ -263,17 +321,36 @@ export class ArtifactsRepoBrowser implements RepoBrowser {
   }
 
   async getRawFile(ref: string, path: string): Promise<{ bytes: Uint8Array; contentType: string }> {
-    const fs = await this.cloneRef(ref);
+    return withArtifactsBudget(this.env, (budget) => this.getRawFileBounded(ref, path, budget));
+  }
+
+  private async getRawFileBounded(
+    ref: string,
+    path: string,
+    budget: ArtifactsBudget
+  ): Promise<{ bytes: Uint8Array; contentType: string }> {
+    const fs = await this.cloneRef(ref, budget);
     const bytes = await this.readFileBytes(fs, ref, path);
     return { bytes, contentType: guessContentType(path) };
   }
 
   async compare(base: string, head: string): Promise<RepoCompareResponse> {
-    const { remote, onAuth, http } = await this.info();
-    const fs = new MemoryFS() as unknown as IsoFs;
+    return withArtifactsBudget(this.env, (budget) => this.compareBounded(base, head, budget));
+  }
+
+  private async compareBounded(
+    base: string,
+    head: string,
+    budget: ArtifactsBudget
+  ): Promise<RepoCompareResponse> {
+    const { remote, onAuth, http } = await this.info(budget);
+    budget.check();
+    const fs = new MemoryFS(budget.limit('ARTIFACTS_BROWSE_MAX_TRANSFER_BYTES') * 2, () =>
+      budget.refuse()
+    ) as unknown as IsoFs;
     await git.clone({
       fs,
-      http,
+      http: budget.http(http),
       dir: DIR,
       url: remote,
       ref: base,
@@ -284,7 +361,7 @@ export class ArtifactsRepoBrowser implements RepoBrowser {
     });
     await git.fetch({
       fs,
-      http,
+      http: budget.http(http),
       dir: DIR,
       url: remote,
       ref: head,
@@ -299,7 +376,14 @@ export class ArtifactsRepoBrowser implements RepoBrowser {
       .catch(() => git.resolveRef({ fs, dir: DIR, ref: head }));
 
     const fileCap = maxCompareFiles(this.env);
-    const { files, truncated } = await collectCompareFiles(fs, DIR, baseOid, headOid, fileCap);
+    const { files, truncated } = await collectCompareFiles(
+      fs,
+      DIR,
+      baseOid,
+      headOid,
+      fileCap,
+      budget
+    );
     return {
       base,
       head,
