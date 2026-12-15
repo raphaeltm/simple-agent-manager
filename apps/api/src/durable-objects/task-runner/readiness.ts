@@ -4,8 +4,8 @@ import {
 } from '@simple-agent-manager/shared';
 
 import { parsePositiveInt } from '../../lib/route-helpers';
-import type { TaskRunnerContext } from './types';
 import { isNodeAgentVersionCompatible } from '../../services/node-agent-compatibility';
+import type { TaskRunnerContext } from './types';
 
 export type NodeReadinessRow = {
   health_status: string | null;
