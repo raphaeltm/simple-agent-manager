@@ -533,7 +533,7 @@ func New(cfg *config.Config) (*Server, error) {
 			} else {
 				messageReporters[wsID] = r
 				// Set on acpConfig for the boot-time workspace (single-workspace path).
-				acpGatewayConfig.MessageReporter = &messageReporterAdapter{r: r}
+				acpGatewayConfig.MessageReporter = &messageReporterAdapter{r: r, chatSessionID: cfg.ChatSessionID}
 				slog.Info("Message reporter enabled", "workspaceId", wsID, "projectId", cfg.ProjectID, "sessionId", cfg.ChatSessionID)
 			}
 		}
@@ -1014,6 +1014,8 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 	register("DELETE /workspaces/{workspaceId}", s.handleSafeDeleteWorkspace)
 	register("DELETE /workspaces/{workspaceId}/physical-deletion", s.handleSafeDeleteWorkspace)
 	register("GET /workspaces/{workspaceId}/agent-sessions", s.handleListAgentSessions)
+	register("POST /workspaces/{workspaceId}/message-session", s.handleSwitchMessageSession)
+	register("GET /workspaces/{workspaceId}/message-quarantine", s.handleExportMessageQuarantine)
 	register("POST /workspaces/{workspaceId}/agent-sessions", s.handleCreateAgentSession)
 	register("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/start", s.handleStartAgentSession)
 	register("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/cancel", s.handleCancelAgentSession)
@@ -1244,6 +1246,7 @@ func (s *Server) shutdownReporter(workspaceID string) {
 
 	if r != nil {
 		r.Shutdown()
+		r.LogRetainedMessages("workspace reporter shutdown")
 		slog.Info("Message reporter shut down", "workspaceId", workspaceID)
 	}
 }
@@ -1260,6 +1263,7 @@ func (s *Server) shutdownAllReporters() {
 
 	for wsID, r := range reporters {
 		r.Shutdown()
+		r.LogRetainedMessages("workspace reporter shutdown")
 		slog.Info("Message reporter shut down", "workspaceId", wsID)
 	}
 }
@@ -1296,19 +1300,20 @@ func messageReporterDBPath(basePath, workspaceID string) string {
 // messagereport.Message). This adapter exists to avoid circular imports
 // between the acp and messagereport packages.
 type messageReporterAdapter struct {
-	r *messagereport.Reporter
+	r             *messagereport.Reporter
+	chatSessionID string
 }
 
 func (a *messageReporterAdapter) Enqueue(entry acp.MessageReportEntry) error {
-	return a.r.Enqueue(messagereport.Message{
+	return a.r.EnqueueForSession(messagereport.Message{
 		MessageID:    entry.MessageID,
-		SessionID:    entry.SessionID,
+		SessionID:    a.chatSessionID,
 		Role:         entry.Role,
 		Content:      entry.Content,
 		ToolMetadata: entry.ToolMetadata,
 		Timestamp:    entry.Timestamp,
 		Origin:       entry.Origin,
-	})
+	}, a.chatSessionID)
 }
 
 // makeTaskCompletionCallbackForSession binds initial startup failures to their

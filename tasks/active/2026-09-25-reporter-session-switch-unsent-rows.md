@@ -25,3 +25,18 @@ The loss window is whatever the old session enqueued after its last successful f
 ## Desired behavior
 
 Before relinking or recycling a warm node, drain the old session while its callback identity is valid. If delivery cannot complete, durably quarantine the original rows with an observable recovery/export path and an explicit capacity policy. Verify old-session and new-session messages remain correctly attributed under concurrent enqueue, restart, and callback rejection.
+
+## Implementation plan (2026-12-15)
+
+- [x] Trace warm relink and producer attribution. `task-runner/session-linking.ts:ensureSessionLinked` is the old-to-new binding writer; new workspace allocation and same-session recovery do not replace a conversation.
+- [x] Add bounded pre-relink reporter drain and preserve original rows in-place with additive quarantine columns; refuse handoff at configured quarantine capacity.
+- [x] Bind each SessionHost adapter to its chat identity; quarantine late output instead of relabeling it.
+- [x] Quarantine non-current rows before restart starts delivery; preserve callback mismatch/204 originals.
+- [ ] Add authenticated, paginated quarantine export and document recovery/capacity semantics.
+- [ ] Wire VM prepare handoff before API binding CAS; retain strict API session mismatch rejection.
+- [ ] Regression and cross-boundary contract tests; prove each new guard discriminating.
+- [ ] Full validation and local specialist review.
+- [ ] Fresh-VM staging chat, in-flight warm switch, ProjectData completeness.
+- [ ] Archive task/update research B1 in PR; merge after gates, production deploy health/version smoke.
+
+Data flow: `session_host_config.go:sessionHostGatewayConfig` binds producer chat ID → `server.go:messageReporterAdapter.Enqueue` → `Reporter.EnqueueForSession` → SQLite outbox → `ensureSessionLinked` invokes VM `/message-session` before D1 binding changes → `Reporter.SwitchSession`/`SetSessionID` drains old callback → `/api/workspaces/:id/messages` enforces old current binding → ProjectData. Original undelivered rows retain IDs, sequence, timestamps, content, metadata and origin in SQLite quarantine. No new dependency; additive migration.

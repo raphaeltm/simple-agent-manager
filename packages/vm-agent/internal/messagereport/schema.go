@@ -42,5 +42,11 @@ func migrateOutbox(db *sql.DB) error {
 		!strings.Contains(err.Error(), "duplicate column name") {
 		return err
 	}
-	return nil
+	for _, column := range []string{"quarantined_at TEXT", "quarantine_reason TEXT", "successor_session_id TEXT"} {
+		if _, err := db.Exec("ALTER TABLE message_outbox ADD COLUMN " + column); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+			return err
+		}
+	}
+	_, err := db.Exec("CREATE INDEX IF NOT EXISTS idx_message_outbox_delivery ON message_outbox(quarantined_at, id)")
+	return err
 }

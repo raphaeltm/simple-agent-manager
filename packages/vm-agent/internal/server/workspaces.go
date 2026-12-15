@@ -1164,6 +1164,26 @@ func (s *Server) handleCreateAgentSession(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "projectId does not match the workspace's project")
 		return
 	}
+	s.sessionHostMu.Unlock()
+	// Ensure a per-workspace message reporter exists for this workspace.
+	// This handles both:
+	// - Auto-provisioned nodes: reporter may already exist from boot time
+	// - Manually provisioned nodes: reporter created here on first agent session
+	// - Warm node reuse: reporter already exists but session ID needs updating
+	if chatSID != "" && projectID != "" {
+		r := s.getOrCreateReporter(workspaceID, projectID, chatSID)
+		if r != nil {
+			// Always update session ID: handles warm-node reuse where the workspace
+			// is reused for a new task with a different chatSessionID. SetSessionID
+			// drains and quarantines pending messages from the previous session.
+			if err := r.SetSessionID(chatSID); err != nil {
+				writeError(w, http.StatusServiceUnavailable, "message session switch refused; pending messages retained")
+				return
+			}
+		}
+	}
+
+	s.sessionHostMu.Lock()
 	session, idempotentHit, err := s.agentSessions.CreateRouted(workspaceID, strings.TrimSpace(body.SessionID), strings.TrimSpace(body.Label), idempotencyKey, projectID, chatSID)
 	s.sessionHostMu.Unlock()
 	if err != nil {
@@ -1197,21 +1217,6 @@ func (s *Server) handleCreateAgentSession(w http.ResponseWriter, r *http.Request
 		}
 		if updated != nil {
 			s.ensureResourceHistoryForRuntime(updated)
-		}
-	}
-
-	// Ensure a per-workspace message reporter exists for this workspace.
-	// This handles both:
-	// - Auto-provisioned nodes: reporter may already exist from boot time
-	// - Manually provisioned nodes: reporter created here on first agent session
-	// - Warm node reuse: reporter already exists but session ID needs updating
-	if chatSID != "" && projectID != "" {
-		r := s.getOrCreateReporter(workspaceID, projectID, chatSID)
-		if r != nil {
-			// Always update session ID: handles warm-node reuse where the workspace
-			// is reused for a new task with a different chatSessionID. SetSessionID
-			// clears stale outbox messages from the previous session.
-			r.SetSessionID(chatSID)
 		}
 	}
 

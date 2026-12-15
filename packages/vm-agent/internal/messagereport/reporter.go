@@ -60,6 +60,12 @@ type Reporter struct {
 	// Lock ordering: flushMu must always be acquired BEFORE mu when both
 	// are held. Acquiring mu first would risk deadlock with flush().
 	flushMu sync.Mutex
+	// A switch interrupts retrying delivery before acquiring flushMu. Otherwise
+	// the normal five-minute retry budget could outlive the handoff request.
+	switchMu    sync.Mutex
+	switching   bool
+	flushCtx    context.Context
+	flushCancel context.CancelFunc
 
 	stopC      chan struct{}
 	stopCtx    context.Context
@@ -113,6 +119,12 @@ func New(db *sql.DB, cfg Config) (*Reporter, error) {
 	if cfg.ResponseMaxBytes <= 0 {
 		cfg.ResponseMaxBytes = defaults.ResponseMaxBytes
 	}
+	if cfg.SessionDrainTimeout <= 0 {
+		cfg.SessionDrainTimeout = defaults.SessionDrainTimeout
+	}
+	if cfg.QuarantineMaxSize <= 0 {
+		cfg.QuarantineMaxSize = defaults.QuarantineMaxSize
+	}
 	if cfg.AuthRenewalWait <= 0 {
 		cfg.AuthRenewalWait = defaults.AuthRenewalWait
 	}
@@ -142,6 +154,10 @@ func New(db *sql.DB, cfg Config) (*Reporter, error) {
 		doneC:             make(chan struct{}),
 	}
 
+	if err := r.quarantineOtherSessions(cfg.SessionID); err != nil {
+		stopCancel()
+		return nil, err
+	}
 	go r.flushLoop()
 	return r, nil
 }
@@ -178,57 +194,23 @@ func (r *Reporter) SetWorkspaceID(id string) {
 	slog.Info("messagereport: workspace ID updated", "workspaceId", id)
 }
 
-// SetSessionID updates the chat session ID used for all subsequently enqueued
-// messages. Call this when a warm node is reused for a new task so that
-// messages are tagged with the correct chat session.
-//
-// Any unsent messages from the previous session are cleared from the outbox
-// to prevent cross-contamination when a warm node is reused. The flushMu
-// is held during the clear to ensure no in-progress flush can ship stale
-// messages after the outbox is cleared.
-func (r *Reporter) SetSessionID(id string) {
-	if r == nil {
-		return
-	}
-
-	// Acquire flushMu FIRST to block any concurrent flush, then hold mu through
-	// the outbox clear and session update. Enqueue also holds mu through its
-	// insert, so a concurrent enqueue either lands before the clear and is
-	// removed with the old session, or waits and uses the new session ID.
-	r.flushMu.Lock()
-	defer r.flushMu.Unlock()
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	oldSessionID := r.sessionID
-
-	// Clear stale messages from the previous session BEFORE updating the
-	// session ID to prevent a race where Enqueue reads the new sessionID
-	// while old messages are still in the outbox.
-	if oldSessionID != "" && oldSessionID != id {
-		cleared, err := r.clearOutboxForSession(oldSessionID)
-		if err != nil {
-			slog.Error("messagereport: failed to clear outbox on session switch",
-				"error", err, "oldSessionId", oldSessionID, "newSessionId", id)
-		} else if cleared > 0 {
-			slog.Warn("messagereport: cleared stale outbox messages on session switch",
-				"cleared", cleared, "oldSessionId", oldSessionID, "newSessionId", id)
-		}
-
-		slog.Info("messagereport: session ID updated",
-			"sessionId", id, "previousSessionId", oldSessionID)
-	}
-
-	if oldSessionID != id {
-		r.messageLimitReached = false
-	}
-	r.sessionID = id
-}
-
 // Enqueue inserts a message into the SQLite outbox for eventual delivery.
 // It is non-blocking and safe to call from any goroutine.
 // Returns an error if the outbox is at capacity.
 func (r *Reporter) Enqueue(msg Message) error {
+	return r.enqueue(msg, "")
+}
+
+// EnqueueForSession binds a producer to its original chat identity. ACP session
+// IDs are unrelated to chat IDs, so only the server adapter supplies this value.
+func (r *Reporter) EnqueueForSession(msg Message, chatSessionID string) error {
+	if chatSessionID == "" {
+		return fmt.Errorf("messagereport: producer chat session required")
+	}
+	return r.enqueue(msg, chatSessionID)
+}
+
+func (r *Reporter) enqueue(msg Message, producerSessionID string) error {
 	if r == nil {
 		return nil
 	}
@@ -239,6 +221,11 @@ func (r *Reporter) Enqueue(msg Message) error {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
+	msg.SessionID = producerSessionID
+	if producerSessionID != "" && producerSessionID != r.sessionID {
+		return r.enqueueQuarantined(fitForTransport(msg, r.transportLimits()), r.sessionID)
+	}
 
 	if r.messageLimitReached {
 		return nil
@@ -251,7 +238,7 @@ func (r *Reporter) Enqueue(msg Message) error {
 	// entire table. LIMIT caps the scan at OutboxMaxSize rows.
 	var count int
 	if err := r.db.QueryRow(
-		"SELECT COUNT(*) FROM (SELECT 1 FROM message_outbox LIMIT ?)",
+		"SELECT COUNT(*) FROM (SELECT 1 FROM message_outbox WHERE quarantined_at IS NULL LIMIT ?)",
 		r.cfg.OutboxMaxSize+1,
 	).Scan(&count); err != nil {
 		return fmt.Errorf("messagereport: check outbox capacity: %w", err)
@@ -281,7 +268,9 @@ func (r *Reporter) Enqueue(msg Message) error {
 		return fmt.Errorf("messagereport: cannot enqueue message without session ID")
 	}
 
-	msg.SessionID = sessionID
+	if msg.SessionID == "" {
+		msg.SessionID = sessionID
+	}
 	queued := fitForTransport(msg, r.transportLimits())
 	if queued != msg {
 		slog.Warn("messagereport: reduced oversized message to fit transport limits",
@@ -351,6 +340,19 @@ func (r *Reporter) flushLoop() {
 func (r *Reporter) flush() {
 	r.flushMu.Lock()
 	defer r.flushMu.Unlock()
+	r.mu.Lock()
+	if r.switching {
+		r.mu.Unlock()
+		return
+	}
+	r.flushCtx, r.flushCancel = context.WithCancel(context.Background())
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.flushCancel()
+		r.flushCtx, r.flushCancel = nil, nil
+		r.mu.Unlock()
+	}()
 
 	rotatedRetries := 0
 	for {
