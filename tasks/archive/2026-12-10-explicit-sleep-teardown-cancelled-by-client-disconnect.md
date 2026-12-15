@@ -38,7 +38,7 @@ arrived at 08:20:58. Pre-existing: the teardown path was not changed by #3102.
 - [x] Exercise combined real route, real NodeLifecycle method and real SQL for VM/Instant; hold stop, abort after ProjectData sleeps, finalize beyond HTTP's 30s grace without a sweep.
 - [x] Prove retention discriminating: removing DO waitUntil produces 500 instead of 200 in exactly both disconnect cases; restore green.
 - [x] Specialist reviews: cloudflare-specialist/test-engineer and task-completion/constitution/doc-sync pass; AST comparison verifies behavior-neutral file-size extractions.
-- [ ] Finish full quality checks.
+- [x] Finish full quality checks: root lint/typecheck/build pass; 40 other root test tasks pass; final full API JSON success:true, 19,190 passed, 8 skipped, 0 failed.
 - [ ] Staging: real VM Sleep, disconnect immediately at sleeping announcement, verify finalization, wake and cleanup to zero staging VMs.
 - [x] Archive in PR after completion validation.
 - [ ] Merge, monitor production deploy and smoke health/version only.
@@ -48,3 +48,5 @@ The Node regression models Workers invocation cancellation at the D1 binding bou
 References: Cloudflare DurableObjectState waitUntil and durable_object_io_tasks_prevent_eviction documentation; rules 43, 62; existing startup-sleep ownership pattern.
 
 Validation evidence: 71 focused tests pass and 88 real Workers tests pass (chat Sleep RPC plus NodeLifecycle). Root lint 23/23 tasks and typecheck 38/38 tasks passed before behavior-neutral extraction; final affected checks run again. Removing DO retention made both disconnect cases fail during D1 finalization. The new RPC serializes AppError JSON details explicitly because Cloudflare RPC's type excludes unknown-valued records.
+
+CI follow-up: source extraction exposed five existing style findings, fixed without changing warm-pool behavior; all88 Workers tests pass again. Security audit verified three baseline digest replacements refer to exact previously reviewed rule/path/match/secret bytes at shifted lines; no classification, ownership or expiry changed. Clean candidate scan:49reviewed,0new.

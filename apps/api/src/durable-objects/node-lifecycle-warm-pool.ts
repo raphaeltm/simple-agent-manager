@@ -82,16 +82,18 @@ export class NodeLifecycleWarmPool {
       // No warm alarm; preserve any pending workspace-deletion alarms.
       await this.recalculateAlarm(null);
       await this.updateD1WarmSince(nodeId, null);
-      await this.recordDecision(
-        nodeId,
-        'kept_active',
-        userOwned ? 'user_owned' : occupied ? 'active_workspace' : 'placement_claim',
-        { userOwned, occupied, placementClaim }
-      );
+      let reason = 'placement_claim';
+      if (userOwned) reason = 'user_owned';
+      else if (occupied) reason = 'active_workspace';
+      await this.recordDecision(nodeId, 'kept_active', reason, {
+        userOwned,
+        occupied,
+        placementClaim,
+      });
       return this.toPublicState(activeState);
     }
 
-    if (state && state.status === 'destroying') {
+    if (state?.status === 'destroying') {
       throw new Error('node_lifecycle_conflict: node is being destroyed');
     }
 
@@ -295,7 +297,7 @@ export class NodeLifecycleWarmPool {
   getWarmTimeoutMs(): number {
     const envValue = this.env.NODE_WARM_TIMEOUT_MS;
     if (envValue) {
-      const parsed = parseInt(envValue, 10);
+      const parsed = Number.parseInt(envValue, 10);
       if (Number.isFinite(parsed) && parsed > 0) return parsed;
     }
     return DEFAULT_NODE_WARM_TIMEOUT_MS;
@@ -330,7 +332,7 @@ export class NodeLifecycleWarmPool {
    */
   async getWarmAlarmTime(): Promise<number | null> {
     const state = await this.getStoredState();
-    if (!state || state.status !== 'warm' || !state.warmSince) return null;
+    if (state?.status !== 'warm' || !state.warmSince) return null;
     const warmTimeout = state.warmTimeoutOverrideMs ?? this.getWarmTimeoutMs();
     return state.warmSince + warmTimeout;
   }

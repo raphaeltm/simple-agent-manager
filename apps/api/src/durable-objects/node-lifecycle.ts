@@ -66,9 +66,10 @@ import {
 export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
   private warmPoolController?: NodeLifecycleWarmPool;
   private warmPool(): NodeLifecycleWarmPool {
-    return (this.warmPoolController ??= new NodeLifecycleWarmPool(this.env, this.ctx, (time) =>
+    this.warmPoolController ??= new NodeLifecycleWarmPool(this.env, this.ctx, (time) =>
       this.recalculateAlarm(time)
-    ));
+    );
+    return this.warmPoolController;
   }
 
   private provisioningController?: NodeLifecycleProvisioning;
