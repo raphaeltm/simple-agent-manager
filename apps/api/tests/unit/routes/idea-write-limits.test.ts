@@ -2,8 +2,6 @@
  * Authentication lifecycle and ProjectData activity are separate boundaries; neither idea
  * operation, Connector execution/idempotency nor SQL content handling is mocked here.
  */
-import { readFileSync } from 'node:fs';
-
 import type Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,7 +12,7 @@ import { mcpRoutes } from '../../../src/routes/mcp';
 import { __resetAdminSettingsCacheForTest } from '../../../src/services/admin-settings';
 import { __resetPlatformConfigCacheForTest } from '../../../src/services/platform-config';
 import { createAdminSettingsEnv } from '../../helpers/admin-settings-env';
-import { createSchemaTables } from '../../helpers/sqlite-d1';
+import { applySqliteMigration, createSchemaTables } from '../../helpers/sqlite-d1';
 
 vi.mock('../../../src/services/mcp-token-lifecycle', async () => {
   const { validateMcpToken } = await import('../../../src/services/mcp-token');
@@ -73,8 +71,9 @@ beforeEach(async () => {
     schema.taskStatusEvents,
   ]);
   for (const migration of ['0191_connector_execution.sql', '0189_cli_operation_receipts.sql']) {
-    sqlite.exec(
-      readFileSync(new URL(`../../../src/db/migrations/${migration}`, import.meta.url), 'utf8')
+    applySqliteMigration(
+      sqlite,
+      new URL(`../../../src/db/migrations/${migration}`, import.meta.url)
     );
   }
   sqlite.exec(`
