@@ -426,19 +426,36 @@ func TestIntegration_InstallAgent_Devcontainer_WithNodeFeature(t *testing.T) {
 	requireDockerAvailable(t)
 	requireDevcontainerCLI(t)
 
-	// Base image + node feature — npm should already be present from the feature
+	// CLI 0.80.2 can return from up while a login-shell env probe is still
+	// running. Sourcing NVM removes/recreates /usr/local/share/nvm/current;
+	// npm exec in that gap fails MODULE_NOT_FOUND before SAM's installer runs.
+	// This Docker-exec fixture needs no probed shell environment: userEnvProbe
+	// is disabled below while lifecycle hooks and the real feature build remain.
+	//
+	// This is an installer fixture, not an upstream-latest canary. Pin every
+	// Node/NVM input and the base filesystem so unrelated releases cannot alter
+	// the npm shim under test. Keep it independent of CI's mutable MCR aliases.
 	devcontainerJSON := `{
-		"image": "mcr.microsoft.com/devcontainers/base:debian",
+		"build": { "dockerfile": "Dockerfile" },
+		"remoteUser": "vscode",
+		"userEnvProbe": "none",
 		"features": {
-			"ghcr.io/devcontainers/features/node:1": { "version": "22" }
+			"ghcr.io/devcontainers/features/node@sha256:8c0de46939b61958041700ee89e3493f3b2e4131a06dc46b4d9423427d06e5f6": {
+				"version": "22.24.0", "nvmVersion": "0.42.0", "pnpmVersion": "none"
+			}
 		}
 	}`
 	repo := mustCreateTestRepo(t, true, devcontainerJSON)
+	const dockerfile = `FROM buildpack-deps:bookworm@sha256:a6dc188ea7bceef80df11e8a750580c5cc9f4a9a05fa343365b26d8b48109eb3
+RUN groupadd vscode && useradd -m -g vscode -s /bin/bash vscode
+`
+	if err := os.WriteFile(filepath.Join(repo, ".devcontainer", "Dockerfile"), []byte(dockerfile), 0o644); err != nil {
+		t.Fatalf("write pinned Node feature Dockerfile: %v", err)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	// Build devcontainer (skips on known external GHCR/CDN flakes)
 	devcontainerUpOrSkip(t, ctx, repo)
 
 	// Find the container

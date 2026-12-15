@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 
 const UI_PATH_PREFIXES = ['apps/web/', 'packages/ui/'];
@@ -10,30 +10,23 @@ const REQUIRED_CHECKLIST_ITEMS = [
   'Shared UI components used or exception documented',
 ];
 
-function run(command) {
-  return execSync(command, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-}
-
 function getChangedFiles() {
+  const baseRef = process.env.GITHUB_BASE_REF;
+  // Actions checks out the synthetic merge commit. Its tree compared with the
+  // event's exact base tree is the PR diff, even in a depth-one checkout.
+  const refs = baseRef ? [`refs/remotes/origin/${baseRef}`, 'HEAD'] : ['HEAD~1', 'HEAD'];
   try {
-    const baseRef = process.env.GITHUB_BASE_REF;
-    if (baseRef) {
-      return run(`git diff --name-only origin/${baseRef}...HEAD`)
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean);
-    }
-  } catch {
-    // Fall through to local diff
-  }
-
-  try {
-    return run('git diff --name-only HEAD~1 HEAD')
-      .split('\n')
-      .map((line) => line.trim())
+    return execFileSync('/usr/bin/git', ['diff', '--name-only', '-z', ...refs, '--'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .split('\0')
       .filter(Boolean);
   } catch {
-    return [];
+    console.error(
+      'Cannot list changed files. Fetch the PR base commit before running UI compliance.'
+    );
+    process.exit(1);
   }
 }
 
@@ -55,6 +48,7 @@ function getPullRequestBody() {
 }
 
 const changedFiles = getChangedFiles();
+console.log(`Changed files inspected: ${changedFiles.length}`);
 const uiChangedFiles = changedFiles.filter(isUiChange);
 
 if (uiChangedFiles.length === 0) {
@@ -74,7 +68,9 @@ if (eventName && eventName !== 'pull_request') {
   process.exit(0);
 }
 if (!prBody) {
-  console.error('UI changes detected but no pull request body was found to validate checklist evidence.');
+  console.error(
+    'UI changes detected but no pull request body was found to validate checklist evidence.'
+  );
   process.exit(1);
 }
 

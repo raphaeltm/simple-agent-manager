@@ -214,6 +214,7 @@ export async function recordOperatorStepUsage(
     env.KV,
     userId,
     {
+      gatewayRouted: !customEndpoint && !localMetering,
       providerId: customEndpoint ? 'openai-compatible' : providerId,
       providerName: customEndpoint ? 'OpenAI-compatible endpoint' : providerName,
       dialect: !customEndpoint && anthropic ? 'anthropic' : 'openai',

@@ -84,7 +84,8 @@ describe('chat sleep designed outcomes through the combined app', () => {
     return app.request(
       'https://api.example.test/api/projects/project-1/sessions/chat-1/sleep',
       { method: 'POST' },
-      env
+      env,
+      { waitUntil: vi.fn(), passThroughOnException: vi.fn(), props: {} }
     );
   }
 
@@ -113,6 +114,91 @@ describe('chat sleep designed outcomes through the combined app', () => {
     expect(errorLog).not.toHaveBeenCalled();
     expect((await post()).status).toBe(200);
   });
+
+  it.each(['vm', 'cf-container'] as const)(
+    'finishes %s sleep after browser disconnect, beyond the HTTP grace, without a sweep',
+    async (runtime) => {
+      sqlite.prepare('UPDATE nodes SET runtime = ?').run(runtime);
+      const controller = new AbortController();
+      let releaseStop!: () => void;
+      let stopEntered!: () => void;
+      const stopping = new Promise<void>((resolve) => {
+        stopEntered = resolve;
+      });
+      const stopGate = new Promise<void>((resolve) => {
+        releaseStop = resolve;
+      });
+      const stop = runtime === 'vm' ? mocks.stopWorkspaceOnNode : mocks.sleepVmAgentContainer;
+      stop.mockImplementation(async () => {
+        stopEntered();
+        await stopGate;
+      });
+      let releaseFinalization!: () => void;
+      let sleepingEntered!: () => void;
+      const sleeping = new Promise<void>((resolve) => {
+        sleepingEntered = resolve;
+      });
+      const finalizationGate = new Promise<void>((resolve) => {
+        releaseFinalization = resolve;
+      });
+      const publishSleeping = mocks.sleepSession.getMockImplementation()!;
+      mocks.sleepSession.mockImplementation(async (...args) => {
+        const result = await publishSleeping(...args);
+        sleepingEntered();
+        await finalizationGate;
+        return result;
+      });
+      // Node's Request.abort does not cancel JavaScript. Model the Workers I/O
+      // lifetime at the D1 boundary: after disconnect only a retained DO operation
+      // can use the binding. The route, DO RPC method and sleep service are real;
+      // SQLite evaluates their real finalization predicates. Staging proves the
+      // platform cancellation/retention behavior against a real disconnected browser.
+      const batch = env.DATABASE.batch.bind(env.DATABASE);
+      env.DATABASE.batch = (async (...args: Parameters<typeof batch>) => {
+        if (controller.signal.aborted && fixture.retainedSleep.length === 0)
+          throw new DOMException('Invocation cancelled', 'AbortError');
+        return batch(...args);
+      }) as typeof batch;
+      const response = app.request(
+        new Request('https://api.example.test/api/projects/project-1/sessions/chat-1/sleep', {
+          method: 'POST',
+          signal: controller.signal,
+        }),
+        undefined,
+        env,
+        { waitUntil: vi.fn(), passThroughOnException: vi.fn(), props: {} }
+      );
+      await Promise.race([stopping, sleeping]);
+      // The stop is in flight: the UI's canonical status must remain honest.
+      expect(fixture.sessionStatus).toBe('active');
+      expect(sqlite.prepare('SELECT sleep_status FROM session_snapshots').get()).toEqual({
+        sleep_status: 'stopping',
+      });
+      releaseStop();
+      await sleeping;
+      expect(fixture.sessionStatus).toBe('sleeping');
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(31_000);
+      releaseFinalization();
+      await Promise.all(fixture.retainedSleep);
+      expect((await response).status).toBe(200);
+      expect(fixture.retainedSleep).toHaveLength(1);
+      expect(stop).toHaveBeenCalledOnce();
+      expect(sqlite.prepare('SELECT status FROM workspaces').get()).toEqual({ status: 'sleeping' });
+      expect(sqlite.prepare('SELECT status FROM agent_sessions').get()).toEqual({
+        status: 'sleeping',
+      });
+      expect(
+        sqlite.prepare('SELECT sleep_status, sleeping_at FROM session_snapshots').get()
+      ).toEqual({
+        sleep_status: 'sleeping',
+        sleeping_at: expect.any(String),
+      });
+      if (runtime === 'vm') expect(mocks.stopComputeTracking).toHaveBeenCalledOnce();
+      expect(fixture.sessionStatus).toBe('sleeping');
+      expect(errorLog).not.toHaveBeenCalled();
+    }
+  );
 
   it('reports a foreign sleep claim as a conflict', async () => {
     sqlite
@@ -296,6 +382,90 @@ describe('chat sleep designed outcomes through the combined app', () => {
       'SNAPSHOT_SIZE_LIMIT'
     );
   });
+
+  it.each(['slow', 'stalled'] as const)(
+    'keeps the interactive VM stop budget for explicit Sleep (%s stop)',
+    async (behavior) => {
+      let stopEntered!: () => void;
+      const stopping = new Promise<void>((resolve) => {
+        stopEntered = resolve;
+      });
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          (_url, init: RequestInit) =>
+            new Promise<Response>((resolve, reject) => {
+              stopEntered();
+              // A real VM stop can take longer than the background probe budget.
+              const timer =
+                behavior === 'slow'
+                  ? setTimeout(() => resolve(Response.json({ success: true })), 6000)
+                  : undefined;
+              init.signal?.addEventListener(
+                'abort',
+                () => {
+                  clearTimeout(timer);
+                  reject(init.signal?.reason);
+                },
+                { once: true }
+              );
+            })
+        )
+      );
+      mocks.stopWorkspaceOnNode.mockImplementation(realNodeAgent.stopWorkspaceOnNode);
+      const response = post();
+      await stopping;
+      expect(fixture.sessionStatus).toBe('active');
+      await vi.advanceTimersByTimeAsync(behavior === 'slow' ? 6001 : 30_001);
+      if (behavior === 'slow') {
+        expect((await response).status).toBe(200);
+        expect(fixture.sessionStatus).toBe('sleeping');
+        expect(sqlite.prepare('SELECT status FROM workspaces').get()).toEqual({
+          status: 'sleeping',
+        });
+        expect(sqlite.prepare('SELECT sleep_status FROM session_snapshots').get()).toEqual({
+          sleep_status: 'sleeping',
+        });
+        expect(mocks.stopComputeTracking).toHaveBeenCalledOnce();
+        expect(errorLog).not.toHaveBeenCalled();
+      } else {
+        expect((await response).status).toBe(500);
+        expect(fixture.sessionStatus).toBe('active');
+        expect(
+          sqlite.prepare('SELECT sleep_status, sleep_error FROM session_snapshots').get()
+        ).toEqual({
+          sleep_status: 'stopping',
+          sleep_error: expect.stringContaining('Request timed out after 30000ms:'),
+        });
+        expect(mocks.stopComputeTracking).not.toHaveBeenCalled();
+        expect(errorLog).toHaveBeenCalledOnce();
+      }
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(mocks.stopWorkspaceOnNode).toHaveBeenCalledOnce();
+    }
+  );
+
+  it.each([
+    ['RUNTIME_RECOVERING', 503],
+    ['RUNTIME_STOPPED', 410],
+  ] as const)(
+    'preserves the designed %s response from the real node-agent boundary across sleep RPC',
+    async (code, status) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => Response.json({ error: code }, { status }))
+      );
+      mocks.nodeAgentRequest.mockImplementation(realNodeAgent.nodeAgentRequest);
+      mocks.hibernateAgentSessionOnNode.mockImplementation(
+        realSnapshots.hibernateAgentSessionOnNode
+      );
+      const response = await post();
+      expect(response.status).toBe(status);
+      expect(await response.json()).toMatchObject({ error: code, message: expect.any(String) });
+      expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
+      expect(fixture.sessionStatus).toBe('active');
+    }
+  );
 
   it('retains malformed hibernate JSON as a genuine server fault', async () => {
     vi.stubGlobal(
