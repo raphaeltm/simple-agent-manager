@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -7,6 +7,7 @@ import { dirname, resolve } from 'node:path';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 
 import { gitBinary } from '../../../../../scripts/deploy/check-staging-do-migrations.mjs';
+import { runCgiProcess } from './cgi-process';
 
 const require = createRequire(import.meta.url);
 const wranglerPackage = require.resolve('wrangler/package.json');
@@ -74,8 +75,10 @@ export async function startBrowseRuntime(bindings: Record<string, string> = {}) 
         const url = new URL(request.url);
         if (url.pathname === '/token-minted') return new Response('ok');
         const body = Buffer.from(await request.arrayBuffer());
-        const child = spawn(gitExecutable, ['http-backend'], {
-          env: {
+        const output = await runCgiProcess(
+          gitExecutable,
+          ['http-backend'],
+          {
             ...process.env,
             GIT_PROJECT_ROOT: scratch,
             GIT_HTTP_EXPORT_ALL: '1',
@@ -85,11 +88,13 @@ export async function startBrowseRuntime(bindings: Record<string, string> = {}) 
             CONTENT_TYPE: request.headers.get('content-type') ?? '',
             CONTENT_LENGTH: String(body.length),
           },
+          body
+        ).catch((cause) => {
+          throw new Error(
+            `Git fixture transport failed: method=${request.method} path=${url.pathname} fixture=${selectedFixture} bodyBytes=${body.length}`,
+            { cause }
+          );
         });
-        child.stdin.end(body);
-        const chunks: Buffer[] = [];
-        for await (const chunk of child.stdout) chunks.push(chunk);
-        const output = Buffer.concat(chunks);
         const split = output.indexOf('\r\n\r\n');
         if (split < 0) throw new Error('Git fixture returned no headers');
         const headers = new Headers();

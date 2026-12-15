@@ -62,18 +62,43 @@ function getProjectDataStub(projectId: string): DurableObjectStub<ProjectDataTes
 }
 
 /** Awaiting alarm() only awaits scheduling; these cases observe completed deletion. */
-async function alarmAndDrain(instance: NodeLifecycleTestDouble): Promise<void> {
+async function alarmAndDrain(
+  instance: NodeLifecycleTestDouble,
+  onReturned?: () => void,
+  forwardWaitUntil = false
+): Promise<void> {
   const pending: Promise<unknown>[] = [];
+  const originalWaitUntil = instance.ctx.waitUntil.bind(instance.ctx);
   const waitUntil = vi.spyOn(instance.ctx, 'waitUntil').mockImplementation((promise) => {
     pending.push(promise);
+    if (forwardWaitUntil) originalWaitUntil(promise);
   });
   try {
     await instance.alarm();
+    onReturned?.();
     // Deferred work may itself register another owned continuation.
     while (pending.length > 0) await Promise.all(pending.splice(0));
   } finally {
     waitUntil.mockRestore();
   }
+}
+
+/** Preserve prompt alarm return, but retain an explicit join for deferred finalization. */
+function startOwnedAlarm(stub: DurableObjectStub<NodeLifecycleTestDouble>) {
+  let returned = false;
+  const alarmFinished = runInDurableObject(stub, (instance) =>
+    alarmAndDrain(
+      instance,
+      () => {
+        returned = true;
+      },
+      true
+    )
+  );
+  // Poll from the caller's I/O context: resolving its deferred inside a DO would
+  // transfer subsequent RPCs to that DO's context in workerd.
+  const alarmInvocation = vi.waitFor(() => expect(returned).toBe(true));
+  return { alarmInvocation, alarmFinished };
 }
 
 async function putIndexedWorkspaceDeletion(
@@ -912,7 +937,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
     expect(await getStoredState(stub)).toBeNull();
     expect(await getAlarm(stub)).toBeNull();
 
-    await runInDurableObject(stub, alarmAndDrain);
+    await runInDurableObject(stub, (instance) => alarmAndDrain(instance));
     expect(await getStoredState(stub)).toBeNull();
     expect(await getAlarm(stub)).toBeNull();
   });
@@ -976,7 +1001,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       });
       vi.stubGlobal('fetch', fetchMock);
 
-      const alarmInvocation = runInDurableObject(stub, async (instance) => instance.alarm());
+      const { alarmInvocation, alarmFinished } = startOwnedAlarm(stub);
       try {
         await vi.waitFor(() => expect(fetchEntered).toBe(true));
         await alarmInvocation;
@@ -990,7 +1015,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         ).toMatchObject({ attemptCount: 1, deadLetteredAt: null });
       } finally {
         releaseFetch = true;
-        await alarmInvocation;
+        await alarmFinished;
       }
 
       await vi.waitFor(async () => {
@@ -1046,7 +1071,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
     expect((await getStoredState(stub))?.status).toBe('destroying');
     expect(await getAlarm(stub)).not.toBeNull();
 
-    await runInDurableObject(stub, alarmAndDrain);
+    await runInDurableObject(stub, (instance) => alarmAndDrain(instance));
     expect(await getStoredState(stub)).toBeNull();
     expect(await getAlarm(stub)).toBeNull();
   });
@@ -1220,7 +1245,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       'fetch',
       vi.fn(async () => Response.json({ success: true }))
     );
-    await runInDurableObject(stub, alarmAndDrain);
+    await runInDurableObject(stub, (instance) => alarmAndDrain(instance));
     await vi.waitFor(async () => {
       const pending = await runInDurableObject(stub, async (instance) =>
         instance.ctx.storage.get<PendingWorkspaceDeletion>(`ws-delete:${wsId}`)
@@ -1493,7 +1518,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         pending: false,
         attemptStarted: false,
       });
-      await runInDurableObject(stub, alarmAndDrain);
+      await runInDurableObject(stub, (instance) => alarmAndDrain(instance));
       expect(await getWorkspaceStatusFromD1(wsId)).toBe('sleeping');
       expect(fetchMock).not.toHaveBeenCalled();
     }
@@ -1747,7 +1772,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       })
     );
 
-    const alarmInvocation = runInDurableObject(stub, async (instance) => instance.alarm());
+    const { alarmInvocation, alarmFinished } = startOwnedAlarm(stub);
     let alarmRace: 'returned' | 'blocked' = 'blocked';
     try {
       await vi.waitFor(() => expect(fetchEntered).toBe(true));
@@ -1775,7 +1800,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       await expect(stub.cancelWorkspaceDeletion(wsId)).resolves.toBe(false);
     } finally {
       releaseFetch = true;
-      await alarmInvocation;
+      await alarmFinished;
     }
     expect(alarmRace).toBe('returned');
     await vi.waitFor(async () => {
@@ -1819,7 +1844,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       );
 
       const [, cancelled] = await Promise.all([
-        runInDurableObject(stub, async (instance) => instance.alarm()),
+        runInDurableObject(stub, (instance) => alarmAndDrain(instance)),
         stub.cancelWorkspaceDeletion(wsId),
       ]);
       if (cancelled) {
@@ -1945,6 +1970,63 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
     await vi.waitFor(async () => expect(await getAlarm(stub)).toBeNull());
   });
 
+  it('joins owned alarm work before observing deletion and cancelling fixture timers', async () => {
+    const nodeId = 'nl-test-owned-alarm-completion';
+    const wsId = 'ws-owned-alarm-completion';
+    await seedTestNode(nodeId);
+    await seedWorkspace(wsId, nodeId, TEST_USER_ID, { status: 'stopped' });
+    const stub = getStub(nodeId);
+    await pauseNodeAlarms(nodeId);
+    await stub.scheduleWorkspaceDeletion(nodeId, wsId, TEST_USER_ID);
+    await runInDurableObject(stub, async (instance) => {
+      const entry = await instance.ctx.storage.get<PendingWorkspaceDeletion>(`ws-delete:${wsId}`);
+      await putIndexedWorkspaceDeletion(instance.ctx.storage, {
+        ...entry!,
+        deleteAt: Date.now() - 1,
+      });
+    });
+    let fetchEntered = false;
+    let releaseFetch = false;
+    let alarmReturned = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        fetchEntered = true;
+        while (!releaseFetch) await new Promise((resolve) => setTimeout(resolve, 1));
+        return deletionResponse(wsId);
+      })
+    );
+    let finished = false;
+    const completion = runInDurableObject(stub, (instance) =>
+      alarmAndDrain(instance, () => {
+        alarmReturned = true;
+      })
+    ).then(() => {
+      finished = true;
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(fetchEntered).toBe(true);
+        expect(alarmReturned).toBe(true);
+      });
+      // A real RPC observes the claimed midpoint while VM deletion is still held.
+      expect(await stub.getWorkspaceDeletionAttemptState(wsId)).toMatchObject({
+        pending: true,
+        attemptStarted: true,
+      });
+      expect(await getWorkspaceStatusFromD1(wsId)).toBe('stopping');
+      expect(finished).toBe(false);
+    } finally {
+      releaseFetch = true;
+      await completion;
+    }
+    expect(await getWorkspaceStatusFromD1(wsId)).toBe('deleted');
+    expect(await stub.getWorkspaceDeletionAttemptState(wsId)).toEqual({
+      pending: false,
+      attemptStarted: false,
+    });
+  });
+
   it('continues the warm lifecycle alarm while deferred VM deletion remains owned by waitUntil', async () => {
     const nodeId = 'nl-test-alarm-wait-until-001';
     const wsId = 'ws-alarm-wait-until-001';
@@ -1980,7 +2062,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       })
     );
 
-    const alarmInvocation = runInDurableObject(stub, async (instance) => instance.alarm());
+    const { alarmInvocation, alarmFinished } = startOwnedAlarm(stub);
     let alarmRace: 'returned' | 'blocked' = 'blocked';
     try {
       await vi.waitFor(() => expect(fetchEntered).toBe(true));
@@ -1996,7 +2078,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       ).toMatchObject({ status: 'stopping' });
     } finally {
       releaseFetch = true;
-      await alarmInvocation;
+      await alarmFinished;
     }
     expect(alarmRace).toBe('returned');
     await vi.waitFor(async () => {
@@ -2082,7 +2164,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         const pending = await instance.ctx.storage.get<Record<string, unknown>>(key);
         await instance.ctx.storage.put(key, { ...pending, deleteAt: Date.now() - 1 });
       });
-      await runInDurableObject(stub, alarmAndDrain);
+      await runInDurableObject(stub, (instance) => alarmAndDrain(instance));
       let secondAttempt:
         | {
             attemptCount: number;
@@ -2171,7 +2253,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
         )
       ).toMatchObject({ cursor: `ws-delete:${workspaceIds[1]}`, done: false });
 
-      await runInDurableObject(stub, alarmAndDrain);
+      await runInDurableObject(stub, (instance) => alarmAndDrain(instance));
 
       await vi.waitFor(async () => {
         expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -2329,7 +2411,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
       const fetchMock = vi.fn();
       vi.stubGlobal('fetch', fetchMock);
 
-      await runInDurableObject(stub, alarmAndDrain);
+      await runInDurableObject(stub, (instance) => alarmAndDrain(instance));
       await vi.waitFor(async () => {
         const retained = await runInDurableObject(stub, async (instance) =>
           instance.ctx.storage.get<{
@@ -2425,7 +2507,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
     });
     vi.stubGlobal('fetch', timeoutFetch);
 
-    await runInDurableObject(stub, alarmAndDrain);
+    await runInDurableObject(stub, (instance) => alarmAndDrain(instance));
 
     let quarantined: { status: string; error_message: string | null } | null = null;
     let pendingAfterTimeout:
@@ -3201,7 +3283,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const stub = getStub(nodeId);
-      await pauseNodeAlarms(nodeId);
+    await pauseNodeAlarms(nodeId);
     await stub.scheduleWorkspaceDeletion(nodeId, wsId, TEST_USER_ID);
     await runInDurableObject(stub, async (instance) => {
       const deletion = await instance.ctx.storage.get<{
