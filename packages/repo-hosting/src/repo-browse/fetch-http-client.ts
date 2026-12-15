@@ -49,9 +49,9 @@ async function* streamChunks(
 
 export function createFetchHttpClient(fetchImpl: typeof fetch): HttpClient {
   return {
-    async request({ url, method = 'GET', headers = {}, body }) {
+    async request({ url, method = 'GET', headers = {}, body, signal }) {
       const payload = body ? await collect(body) : undefined;
-      const res = await fetchImpl(url, { method, headers, body: payload });
+      const res = await fetchImpl(url, { method, headers, body: payload, signal });
       const responseHeaders: Record<string, string> = {};
       res.headers.forEach((value, key) => {
         responseHeaders[key] = value;

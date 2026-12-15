@@ -46,3 +46,9 @@ GitLab-backed project browsing follows the same product model: repository access
 | ------------------------------- | --------- | ---------------------------------------------------------------------------------- |
 | `REPO_BROWSE_MAX_INLINE_BYTES`  | `1000000` | Max bytes to inline as text in the file viewer; larger files stream as a download. |
 | `REPO_BROWSE_MAX_COMPARE_FILES` | `300`     | Max changed files returned by an Artifacts diff before the result is truncated.    |
+
+## When browsing reaches a limit
+
+For SAM-native repositories, Browse and Changes have safety limits. If a repository or comparison exceeds them, Files shows an explanation and asks you to open the repository in a workspace. It does not show an empty repository or claim that there are no changes. Large individual files, many paths, or a complex diff can reach a limit even when the downloaded repository is small.
+
+If browsing is busy, try again shortly. A timed-out request also offers the workspace alternative. These limits apply to reading and downloading files through Files as well.

@@ -14,6 +14,10 @@
     "./ports": {
       "types": "./dist/ports.d.ts",
       "import": "./dist/ports.js"
+    },
+    "./internal/repo-browse/artifacts-budget": {
+      "types": "./dist/repo-browse/artifacts-budget.d.ts",
+      "import": "./dist/repo-browse/artifacts-budget.js"
     }
   },
   "scripts": {
@@ -31,10 +35,12 @@
     "drizzle-orm": "catalog:",
     "isomorphic-git": "1.44.15",
     "jose": "catalog:",
+    "pako": "1.0.11",
     "valibot": "catalog:"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "catalog:",
+    "@types/pako": "1.0.7",
     "@typescript-eslint/eslint-plugin": "catalog:",
     "@typescript-eslint/parser": "catalog:",
     "@vitest/coverage-v8": "catalog:",
