@@ -388,6 +388,107 @@ async function orphanedDirectCreation() {
   return { ...f, identity, intentSnapshot: intent, survivingServer };
 }
 
+async function deleteThroughRoutes(f: Awaited<ReturnType<typeof setup>>, path: string) {
+  const app = new Hono<{ Bindings: Env }>();
+  app.route('/api/workspaces', crudRoutes);
+  app.route('/api/nodes', nodesRoutes);
+  const background: Promise<unknown>[] = [];
+  const response = await app.request(
+    `https://api.test.example.com/api/${path}`,
+    {
+      method: 'DELETE',
+      headers: { Cookie: f.cookie },
+    },
+    { ...f.testEnv, NODE_LIFECYCLE: env.NODE_LIFECYCLE },
+    {
+      waitUntil: (promise: Promise<unknown>) => background.push(promise),
+      passThroughOnException() {},
+    } as unknown as ExecutionContext
+  );
+  await Promise.all(background);
+  return response;
+}
+
+describe('never-attached workspace deletion from the real HTTP entry point', () => {
+  it('retires a failed-attach placeholder after its host is deleted', async () => {
+    const f = await setup(false);
+    const trigger = 'fail_attach_' + crypto.randomUUID().replaceAll('-', '');
+    await env.DATABASE.prepare(
+      `CREATE TRIGGER ${trigger} BEFORE UPDATE OF node_id ON workspaces
+      WHEN NEW.id='${f.workspaceId}' AND NEW.node_id IS NOT NULL
+      BEGIN SELECT RAISE(ABORT, 'fixture attach failure'); END`
+    ).run();
+    fixtureCleanups.push(() =>
+      env.DATABASE.exec(`DROP TRIGGER IF EXISTS ${trigger}`).then(() => {})
+    );
+    f.release();
+    await f.tick();
+    await f.drainAttempts();
+    const intent = (await f.intent())!;
+    expect(intent).toMatchObject({
+      status: 'pending',
+      allocationComplete: true,
+      lastError: expect.stringContaining('fixture attach failure'),
+    });
+    expect(f.dispatches).toHaveLength(0);
+    const pending = await deleteThroughRoutes(f, `workspaces/${f.workspaceId}`);
+    expect(pending.status, await pending.clone().text()).toBe(202);
+
+    const original = fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (String(url).endsWith('/servers/9876')) {
+          if (init?.method === 'DELETE') {
+            f.inventory.splice(0);
+            return Response.json({ action: { status: 'success' } });
+          }
+          return f.inventory.length
+            ? Response.json({ server: f.inventory[0] })
+            : Response.json(
+                { error: { code: 'not_found', message: 'not found' } },
+                { status: 404 }
+              );
+        }
+        return original(url, init);
+      })
+    );
+    const removed = await deleteThroughRoutes(f, `nodes/${intent.input.nodeId}`);
+    expect(removed.status, await removed.clone().text()).toBe(200);
+    const retried = await deleteThroughRoutes(f, `workspaces/${f.workspaceId}`);
+    expect(retried.status, await retried.clone().text()).toBe(200);
+    expect(
+      await env.DATABASE.prepare('SELECT status FROM workspaces WHERE id=?')
+        .bind(f.workspaceId)
+        .first()
+    ).toBeNull();
+    expect(f.creates).toHaveLength(1);
+    expect(f.dispatches).toHaveLength(0);
+  });
+
+  it('withholds confirmation while the provider create is actually suspended in flight', async () => {
+    const f = await setup(false);
+    await f.tick();
+    await vi.waitFor(() => expect(f.creates).toHaveLength(1));
+    const before = await f.intent();
+    expect(before?.status).toBe('pending');
+    const response = await deleteThroughRoutes(f, `workspaces/${f.workspaceId}`);
+    expect(response.status, await response.clone().text()).toBe(202);
+    expect(
+      await env.DATABASE.prepare(
+        'SELECT status,runtime_deletion_confirmed_at FROM workspaces WHERE id=?'
+      )
+        .bind(f.workspaceId)
+        .first()
+    ).toEqual({ status: 'stopping', runtime_deletion_confirmed_at: null });
+    expect(await f.stub.unassignedWorkspaceDeletionDiagnostic()).toContain('in_flight=true');
+    f.release();
+    await f.drainAttempts();
+    expect(f.creates).toHaveLength(1);
+    expect(f.dispatches).toHaveLength(0);
+  });
+});
+
 describe('explicit unassigned workspace deletion after host owner deletion', () => {
   it('keeps terminal intent sealed against start and alarm replay after confirmation and controller restart', async () => {
     const f = await orphanedDirectCreation();

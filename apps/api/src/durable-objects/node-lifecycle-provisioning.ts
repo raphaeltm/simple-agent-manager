@@ -21,21 +21,20 @@ import {
 } from '../services/unassigned-workspace-deletion';
 import type { WorkspaceDeletionIdentity } from '../services/workspace-deletion';
 import { attemptDeadlineMs, logAttemptFailure } from './node-lifecycle-provisioning-attempt';
-
 import {
-  DIRECT_PROVISIONING_KEY,
-  DEFAULT_NODE_PROVISIONING_REQUEST_TIMEOUT_MS,
-  DEFAULT_NODE_PROVISIONING_RETRY_INTERVAL_MS,
   DEFAULT_NODE_PROVISIONING_MAX_AGE_MS,
   DEFAULT_NODE_PROVISIONING_MAX_ATTEMPTS,
+  DEFAULT_NODE_PROVISIONING_REQUEST_TIMEOUT_MS,
+  DEFAULT_NODE_PROVISIONING_RETRY_INTERVAL_MS,
+  DIRECT_PROVISIONING_KEY,
   type DirectProvisioningIntent,
 } from './node-lifecycle-provisioning-types';
 export {
-  DIRECT_PROVISIONING_KEY,
-  DEFAULT_NODE_PROVISIONING_REQUEST_TIMEOUT_MS,
-  DEFAULT_NODE_PROVISIONING_RETRY_INTERVAL_MS,
   DEFAULT_NODE_PROVISIONING_MAX_AGE_MS,
   DEFAULT_NODE_PROVISIONING_MAX_ATTEMPTS,
+  DEFAULT_NODE_PROVISIONING_REQUEST_TIMEOUT_MS,
+  DEFAULT_NODE_PROVISIONING_RETRY_INTERVAL_MS,
+  DIRECT_PROVISIONING_KEY,
   type DirectProvisioningIntent,
 } from './node-lifecycle-provisioning-types';
 

@@ -68,3 +68,24 @@ documented with the existing lifecycle configuration.
 
 Separate scopes: generic providerless allocation and legacy Instant stopping without explicit
 intent remain open. Neither missing rows nor repeated empty inventory alone is termination proof.
+
+## Local reproduction before fence changes
+
+Added real Workers/SQL HTTP regression with a BEFORE UPDATE trigger that makes the actual
+placeholder attach fail. It confirms the durable intent remains pending with allocationComplete,
+no runtime dispatch occurred, workspace DELETE returns 202, and the real node DELETE returns 200.
+Re-requesting workspace deletion still returns 202: the intended final 200 assertion is RED.
+The paired test suspends the actual provider POST and proves DELETE remains 202 while that
+request is in flight (PASS). Two selected tests collected, one expected regression failure,
+one control pass; forty existing tests skipped in this focused run.
+
+The original forty-test suite passed before the new regression and after diagnostic changes.
+Root typecheck: 38/38 tasks successful. Root lint found only two new import/export sorting
+violations, corrected with eslint autofix; narrow revalidation follows. No acceptance gate has
+yet been relaxed. Initial trigger fixture used D1 exec's newline-framed API incorrectly; fixed
+to execute the complete CREATE TRIGGER with prepare().run() before judging discrimination.
+
+Historical evidence: the Nov19 node retains a strict owner-deletion audit. The separately tracked
+Nov4 providerless node retains only owner_attested_manual_deletion. Prior PR2497 deliberately
+excludes manual attestations from strict absence proof and has an explicit rejection regression;
+this distinction must not be silently removed to satisfy a row-count target.
