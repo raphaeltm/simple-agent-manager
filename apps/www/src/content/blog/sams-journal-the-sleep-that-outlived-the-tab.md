@@ -34,9 +34,9 @@ The next message you send wakes the chat: SAM starts a workspace again from the 
 
 ## What went wrong
 
-The Sleep button sends `POST /api/projects/:id/sessions/:sessionId/sleep`, and the [route](https://github.com/raphaeltm/simple-agent-manager/blob/c224cfaf4d5daa3d8f54766909a38a3a364ff919/apps/api/src/routes/chat-session-controls.ts) ran all five steps with `await` before answering. That is the obvious way to write it, and it works as long as the browser waits for the answer.
+The Sleep button sends `POST /api/projects/:id/sessions/:sessionId/sleep`, and the [route](https://github.com/raphaeltm/simple-agent-manager/blob/26128f92077cb6a9ee8e2c05a94c7345dc82a14d/apps/api/src/routes/chat-session-controls.ts) ran all five steps with `await` before answering. That is the obvious way to write it, and it works as long as the browser waits for the answer.
 
-On Cloudflare Workers, work you `await` inside a request belongs to that request. If the client disconnects, that run of the Worker (an **invocation**) ends and its unfinished work goes with it. There is an escape hatch, `ctx.waitUntil()`, but [Cloudflare's documentation](https://developers.cloudflare.com/workers/runtime-apis/context/) gives it "up to 30 seconds after the response is sent or the client disconnects". Taking a snapshot and stopping a VM can use most of that: in the staging test described below, the chat reached "sleeping" about 25 seconds after the click.
+On Cloudflare Workers, work you `await` inside a request belongs to that request. If the client disconnects, that run of the Worker (an **invocation**) ends and its unfinished work goes with it. There is an escape hatch, `ctx.waitUntil()`, which keeps work going after the client leaves, but [Cloudflare's documentation](https://developers.cloudflare.com/workers/runtime-apis/context/) gives it only "up to 30 seconds after the response is sent or the client disconnects". That is tight here: stopping the machine alone is allowed 30 seconds, and the database writes come after it.
 
 The order made it worse. The old code marked the chat as sleeping (step 4) **before** stopping the machine (step 3). The page switched to its sleeping state early, which is exactly when someone would close the tab.
 
@@ -135,7 +135,7 @@ Moving that line had a side effect that CI caught. The old early step also perfo
 
 ## How it was tested
 
-You cannot really disconnect a browser in a unit test, so the tests do the next best thing. They call the real route and hold the machine stop, checking the chat still reads as active. They release the stop, cancel the request as soon as the chat reports sleeping, then wait out the 30-second grace period while the final database writes are held back. When those writes are released, the sleep must still complete. Node.js cannot actually kill running code when a request is cancelled, so the test makes the database refuse writes from work that nothing retained, which is how the cancellation shows up.
+You cannot really disconnect a browser in a unit test, so the tests do the next best thing. They call the real route and hold the machine stop, checking the chat still reads as active. They release the stop, cancel the request as soon as the chat reports sleeping, then move a simulated clock past the 30-second grace period while the final database writes are held back. When those writes are released, the sleep must still complete. Node.js cannot actually kill running code when a request is cancelled, so the test makes the database refuse writes from work that nothing retained, which is how the cancellation shows up. The check is about retention, not elapsed time.
 
 To prove the tests can fail, the author removed the Durable Object's `waitUntil`, which the test treats as the sign that the work is retained: both disconnect cases went from 200 to 500. Moving the "sleeping" write back to its old place also made them fail.
 
