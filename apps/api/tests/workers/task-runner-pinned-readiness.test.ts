@@ -24,14 +24,18 @@ type Fixture = {
   stub: DurableObjectStub<TaskRunner>;
 };
 
-async function fixture(status = 'creating', version: string | null = null): Promise<Fixture> {
+async function fixture(
+  status = 'creating',
+  version: string | null = null,
+  sharedUserId?: string
+): Promise<Fixture> {
   const suffix = crypto.randomUUID();
-  const userId = `pinned-user-${suffix}`;
+  const userId = sharedUserId ?? `pinned-user-${suffix}`;
   const projectId = `pinned-project-${suffix}`;
   const installationId = `pinned-installation-${suffix}`;
   const nodeId = `pinned-node-${suffix}`;
   const taskId = `pinned-task-${suffix}`;
-  await seedUser(userId);
+  if (!sharedUserId) await seedUser(userId);
   await seedInstallation(installationId, userId);
   await seedProject(projectId, userId, installationId);
   // This is a legacy unpooled managed node: no default pool is selected.
@@ -384,4 +388,82 @@ describe('TaskRunner pinned node readiness', () => {
       });
     }
   );
+});
+
+// Model runners that already allocated nodes; the real alarm dispatches the
+// node_agent_ready step and the real authenticated route produces readiness.
+async function allocatedRunner(f: Fixture): Promise<void> {
+  await env.DATABASE.prepare('UPDATE tasks SET auto_provisioned_node_id = ? WHERE id = ?')
+    .bind(f.nodeId, f.taskId)
+    .run();
+  await runInDurableObject(f.stub, async (instance) => {
+    const state = await instance.ctx.storage.get<TaskRunnerState>('state');
+    if (!state) throw new Error('Missing runner state');
+    state.currentStep = 'node_agent_ready';
+    state.config.preferredNodeId = null;
+    state.stepResults.nodeId = f.nodeId;
+    state.stepResults.autoProvisioned = true;
+    state.agentReadyStartedAt = Date.now() - DEFAULT_TASK_RUNNER_AGENT_READY_TIMEOUT_MS - 60_000;
+    await instance.ctx.storage.put('state', state);
+  });
+}
+
+describe('allocated TaskRunner late readiness', () => {
+  it('accepts a late authenticated ready callback across three concurrent same-user boots', async () => {
+    const first = await fixture();
+    const second = await fixture('creating', null, first.userId);
+    const third = await fixture('creating', null, first.userId);
+    const runners = [first, second, third];
+    await Promise.all(runners.map(allocatedRunner));
+    await Promise.all(runners.map((f) => callback(f, 'ready')));
+    const results = await Promise.all(runners.map(alarm));
+    for (const result of results) {
+      expect(result.state).toMatchObject({ currentStep: 'workspace_creation', completed: false });
+      expect(result.state.bootRecovery).toBeFalsy();
+      expect(result.state.bootReplacementCount ?? 0).toBe(0);
+    }
+    await Promise.all(runners.map(alarm));
+    for (const f of runners) {
+      expect(await task(f)).toMatchObject({
+        status: 'delegated',
+        error_message: null,
+        workspace_id: expect.any(String),
+      });
+      expect(
+        await env.DATABASE.prepare('SELECT COUNT(*) AS count FROM workspaces WHERE node_id = ?')
+          .bind(f.nodeId)
+          .first()
+      ).toEqual({ count: 1 });
+    }
+  });
+
+  it('still rejects a genuinely never-ready node at the real step deadline', async () => {
+    const f = await fixture();
+    await allocatedRunner(f);
+    await runInDurableObject(f.stub, async (instance) => {
+      // Disable replacements to observe the real strict boot-failure cleanup
+      // without creating another provider VM. A never-requested placeholder has
+      // positive no-allocation proof and can be finalized without provider I/O.
+      instance.env = { ...instance.env, TASK_RUNNER_BOOT_MAX_REPLACEMENTS: '0' };
+    });
+    await env.DATABASE.prepare(
+      'UPDATE nodes SET provider_instance_id = NULL, transport = NULL, runtime_termination_confirmed_at = created_at WHERE id = ?'
+    )
+      .bind(f.nodeId)
+      .run();
+    const failed = await alarm(f);
+    expect(failed.state.completed).toBe(true);
+    expect(await task(f)).toMatchObject({
+      status: 'failed',
+      error_message: expect.stringContaining('Node boot recovery exhausted'),
+    });
+    expect(
+      await env.DATABASE.prepare('SELECT status FROM nodes WHERE id = ?').bind(f.nodeId).first()
+    ).toEqual({ status: 'deleted' });
+    expect(
+      await env.DATABASE.prepare('SELECT COUNT(*) AS count FROM workspaces WHERE node_id = ?')
+        .bind(f.nodeId)
+        .first()
+    ).toEqual({ count: 0 });
+  });
 });

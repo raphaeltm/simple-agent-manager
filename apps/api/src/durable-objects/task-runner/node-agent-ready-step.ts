@@ -81,6 +81,24 @@ export async function handleNodeAgentReady(
     rc.getAgentReadyFreshnessSkewMs(),
     rc.env.VM_AGENT_REQUIRED_VERSION
   );
+  // The callback's durable readiness record wins over elapsed poll time. A delayed
+  // alarm is not proof of failed boot; workspace dispatch uses this same predicate.
+  if (readinessFailure === null) {
+    log.info('task_runner_do.step.node_agent_ready', {
+      taskId: state.taskId,
+      nodeId: state.stepResults.nodeId,
+      elapsedMs: elapsed,
+      lastHeartbeatAt: node?.last_heartbeat_at,
+      agentReadyAt: node?.agent_ready_at,
+    });
+    await markVmAdmissionNodeReady(rc.env, {
+      taskId: state.taskId,
+      nodeId: state.stepResults.nodeId,
+    });
+    await rc.advanceToStep(state, 'workspace_creation');
+    return;
+  }
+
   let reason: string | null = null;
   if (
     !node?.last_heartbeat_at &&
@@ -111,22 +129,6 @@ export async function handleNodeAgentReady(
       requiredVersion: rc.env.VM_AGENT_REQUIRED_VERSION,
     });
     await recoverNodeBoot(state, rc, reason);
-    return;
-  }
-
-  if (readinessFailure === null) {
-    log.info('task_runner_do.step.node_agent_ready', {
-      taskId: state.taskId,
-      nodeId: state.stepResults.nodeId,
-      elapsedMs: elapsed,
-      lastHeartbeatAt: node?.last_heartbeat_at,
-      agentReadyAt: node?.agent_ready_at,
-    });
-    await markVmAdmissionNodeReady(rc.env, {
-      taskId: state.taskId,
-      nodeId: state.stepResults.nodeId,
-    });
-    await rc.advanceToStep(state, 'workspace_creation');
     return;
   }
 

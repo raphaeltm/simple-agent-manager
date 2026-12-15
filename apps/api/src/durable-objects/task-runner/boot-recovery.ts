@@ -5,12 +5,14 @@ import { parseMs } from '../../scheduled/node-cleanup/config';
 import { deleteNodeResourcesStrict } from '../../services/strict-node-deletion';
 import { releaseVmProvisioningLease } from '../../services/vm-admission-control';
 import { boundedWarmPlacementClaimGuardSql } from '../../services/warm-placement-claims';
+import { readBootRecoveryNode, refuseBootRecovery } from './boot-recovery-guard';
+import { getNodeAgentReadinessFailure } from './readiness';
 import { assertTaskExecutionAuthority } from './task-execution-authority';
 import type { TaskRunnerContext, TaskRunnerState } from './types';
 
 const DEFAULT_BOOT_MAX_REPLACEMENTS = 1;
 
-/** Durable cleanup intent is retained across every I/O boundary; never warm a failed boot. */
+/** Retain cleanup intent across I/O; accept late readiness before destructive quarantine. */
 export async function recoverNodeBoot(
   state: TaskRunnerState,
   rc: TaskRunnerContext,
@@ -48,6 +50,33 @@ export async function recoverNodeBoot(
   // Quarantine atomically with the no-workspace and task-ownership guards. A
   // reused/occupied/BYO node is never eligible, even if local state is stale.
   if (!intent.terminated) {
+    const observed = await readBootRecoveryNode(state, rc, intent.nodeId);
+    // Mirror handleNodeAgentReady / workspace dispatch, including on replay of an
+    // intent persisted before /ready landed. Never let a stale timeout beat success.
+    if (
+      observed?.user_id === state.userId &&
+      observed.node_class === 'managed' &&
+      observed.runtime === 'vm' &&
+      observed.node_role === 'workspace' &&
+      getNodeAgentReadinessFailure(
+        observed,
+        state.agentReadyStartedAt ?? state.provisioningStartedAt ?? Date.now(),
+        rc.getAgentReadyFreshnessSkewMs(),
+        rc.env.VM_AGENT_REQUIRED_VERSION
+      ) === null
+    ) {
+      state.bootRecovery = null;
+      if (intent.replace)
+        state.bootReplacementCount = Math.max(0, (state.bootReplacementCount ?? 0) - 1);
+      state.stepResults.autoProvisioned = true;
+      await rc.ctx.storage.put('state', state);
+      await rc.advanceToStep(state, 'node_agent_ready');
+      return;
+    }
+    if (!observed || observed.refusal) {
+      await refuseBootRecovery(state, rc, intent.nodeId, observed?.refusal ?? 'node_missing');
+      return;
+    }
     const warmClaimCutoff = new Date(
       Date.now() -
         parseMs(
@@ -63,7 +92,8 @@ export async function recoverNodeBoot(
        AND NOT EXISTS (SELECT 1 FROM workspaces WHERE node_id = nodes.id)
        AND NOT EXISTS (SELECT 1 FROM tasks other WHERE other.auto_provisioned_node_id = nodes.id AND other.id != ?)
        ${boundedWarmPlacementClaimGuardSql('nodes.id')}
-       AND status IN ('creating', 'running', 'error', 'stopped', 'destroying', 'deleted')`
+       AND status IN ('creating', 'running', 'error', 'stopped', 'destroying', 'deleted')
+       AND agent_ready_at IS ? AND last_heartbeat_at IS ? AND health_status IS ? AND agent_version IS ?`
     )
       .bind(
         new Date().toISOString(),
@@ -71,16 +101,22 @@ export async function recoverNodeBoot(
         state.userId,
         state.taskId,
         state.taskId,
-        warmClaimCutoff
+        warmClaimCutoff,
+        observed.agent_ready_at,
+        observed.last_heartbeat_at,
+        observed.health_status,
+        observed.agent_version ?? null
       )
       .run();
     if ((quarantined.meta.changes ?? 0) !== 1) {
-      throw Object.assign(
-        new Error(
-          `Cannot safely replace boot-failed node ${intent.nodeId}: ownership or empty-node proof missing`
-        ),
-        { permanent: true }
-      );
+      const latest = await readBootRecoveryNode(state, rc, intent.nodeId);
+      if (!latest || latest.refusal) {
+        await refuseBootRecovery(state, rc, intent.nodeId, latest?.refusal ?? 'node_missing');
+      }
+      // A callback won the CAS. Keep the durable intent and re-evaluate the exact
+      // readiness record next tick, without consuming another replacement attempt.
+      await rc.ctx.storage.setAlarm(Date.now() + rc.getAgentPollIntervalMs());
+      return;
     }
     // This confirms external termination, including already-deleted provider VMs.
     // Failure leaves the intent and node pointer intact; no second VM is allocated.

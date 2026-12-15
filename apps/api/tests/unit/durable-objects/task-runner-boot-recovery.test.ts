@@ -112,6 +112,98 @@ describe('fresh VM boot recovery', () => {
     expect(deleteNodeResourcesStrict).toHaveBeenCalledTimes(1);
     expect(rc.advanceToStep).not.toHaveBeenCalled();
   });
+  it('accepts a ready node when its poll runs after the readiness deadline', async () => {
+    healthy();
+    state.agentReadyStartedAt = Date.now() - 1_000_000;
+    await handleNodeAgentReady(state, rc);
+    expect(state.currentStep).toBe('workspace_creation');
+    expect(state.bootRecovery).toBeFalsy();
+    expect(deleteNodeResourcesStrict).not.toHaveBeenCalled();
+  });
+
+  it('lets a callback landing between recovery read and quarantine win the atomic fence', async () => {
+    const database = rc.env.DATABASE;
+    const prepare = database.prepare.bind(database);
+    let raced = false;
+    vi.spyOn(database, 'prepare').mockImplementation((sql) => {
+      const statement = prepare(sql);
+      if (sql.startsWith("UPDATE nodes SET status = 'destroying'")) {
+        const bind = statement.bind.bind(statement);
+        statement.bind = (...values) => {
+          const bound = bind(...values);
+          const run = bound.run.bind(bound);
+          bound.run = async () => {
+            if (!raced) {
+              raced = true;
+              healthy();
+            }
+            return run();
+          };
+          return bound;
+        };
+      }
+      return statement;
+    });
+    await handleNodeAgentReady(state, rc);
+    expect(raced).toBe(true);
+    expect(state.bootRecovery).toBeTruthy();
+    expect(sqlite.prepare("SELECT status FROM nodes WHERE id = 'node'").get()).toEqual({
+      status: 'running',
+    });
+    expect(deleteNodeResourcesStrict).not.toHaveBeenCalled();
+    state = structuredClone(saved);
+    await handleNodeAgentReady(state, rc);
+    await handleNodeAgentReady(state, rc);
+    expect(state.currentStep).toBe('workspace_creation');
+    expect(state.bootReplacementCount).toBe(0);
+    expect(deleteNodeResourcesStrict).not.toHaveBeenCalled();
+  });
+
+  it('re-reads readiness on recovery replay before quarantine', async () => {
+    state.bootRecovery = { nodeId: 'node', reason: 'first_heartbeat_timeout', replace: true };
+    state.stepResults.autoProvisioned = false;
+    state.bootReplacementCount = 1;
+    healthy();
+    await handleNodeAgentReady(state, rc);
+    expect(state.currentStep).toBe('node_agent_ready');
+    expect(state.bootRecovery).toBeNull();
+    expect(state.bootReplacementCount).toBe(0);
+    await handleNodeAgentReady(state, rc);
+    expect(state.currentStep).toBe('workspace_creation');
+    expect(deleteNodeResourcesStrict).not.toHaveBeenCalled();
+  });
+
+  it('hands off an empty node when a historical workspace prevents strict boot deletion', async () => {
+    sqlite.exec(
+      "INSERT INTO workspaces (id, node_id, user_id, name, status) VALUES ('old', 'node', 'user', 'Old', 'deleted')"
+    );
+    const markIdle = vi.fn(async () => {
+      sqlite.exec("UPDATE nodes SET warm_since = '2026-12-15T00:00:00Z' WHERE id = 'node'");
+      return { status: 'warm' };
+    });
+    rc.env.NODE_LIFECYCLE = {
+      idFromName: () => 'node',
+      get: () => ({ markIdle }),
+    } as unknown as Env['NODE_LIFECYCLE'];
+    await expect(handleNodeAgentReady(state, rc)).rejects.toThrow('workspace_present');
+    expect(markIdle).toHaveBeenCalledTimes(1);
+    expect(sqlite.prepare("SELECT warm_since FROM nodes WHERE id = 'node'").get()).toEqual({
+      warm_since: expect.any(String),
+    });
+    expect(
+      sqlite
+        .prepare(
+          "SELECT source, decision, reason FROM node_lifecycle_decisions WHERE decision = 'boot_recovery_refused'"
+        )
+        .get()
+    ).toEqual({
+      source: 'task_runner',
+      decision: 'boot_recovery_refused',
+      reason: 'workspace_present',
+    });
+    expect(deleteNodeResourcesStrict).not.toHaveBeenCalled();
+  });
+
   it('ignores old boot errors after successful startup', async () => {
     healthy();
     sqlite.exec("UPDATE nodes SET error_message = 'Node boot failed: origin_ca_bootstrap'");
@@ -123,7 +215,7 @@ describe('fresh VM boot recovery', () => {
     sqlite.exec(
       "INSERT INTO workspaces (id, node_id, user_id, name, status) VALUES ('occupied', 'node', 'user', 'Workspace', 'running')"
     );
-    await expect(handleNodeAgentReady(state, rc)).rejects.toThrow('empty-node proof missing');
+    await expect(handleNodeAgentReady(state, rc)).rejects.toThrow('workspace_present');
     expect(deleteNodeResourcesStrict).not.toHaveBeenCalled();
     expect(sqlite.prepare('SELECT status FROM nodes').get()).toEqual({ status: 'running' });
   });
@@ -140,7 +232,9 @@ describe('fresh VM boot recovery', () => {
           new Date().toISOString(),
           kind === 'other_owner' ? 'node' : null
         );
-      await expect(handleNodeAgentReady(state, rc)).rejects.toThrow('empty-node proof missing');
+      await expect(handleNodeAgentReady(state, rc)).rejects.toThrow(
+        kind === 'warm_claim' ? 'active_placement_claim' : 'other_task_owner'
+      );
       expect(deleteNodeResourcesStrict).not.toHaveBeenCalled();
       expect(sqlite.prepare('SELECT status FROM nodes').get()).toEqual({ status: 'running' });
     }
