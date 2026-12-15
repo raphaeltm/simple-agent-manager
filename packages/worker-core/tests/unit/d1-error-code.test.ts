@@ -110,6 +110,8 @@ describe('safe D1 failure categories', () => {
     expect(
       d1ErrorCategory(new Error(`Failed query: SELECT ?\nparams: D1_ERROR: ${disconnect}`))
     ).toBeUndefined();
+    const spoofed = new Error(`Failed query: SELECT ?\nparams: D1_ERROR: ${disconnect}`);
+    expect(d1CauseCode(spoofed)).toBeUndefined();
     // Embedded in another native reason: anchored to the reason start, so it stays `other`.
     expect(
       d1ErrorCategory(new Error(`D1_ERROR: syntax error near "${disconnect}": SQLITE_ERROR`))

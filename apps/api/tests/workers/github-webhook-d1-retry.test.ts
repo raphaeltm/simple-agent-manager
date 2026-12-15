@@ -396,6 +396,8 @@ const rpcDisconnect = () => new Error(`D1_ERROR: ${RPC_DISCONNECT}`);
 
 describe('real GitHub webhook recovery from a native D1 RPC stream disconnect', () => {
   it.each([
+    { sql: 'platform_settings', afterCommit: false, remaining: 1 },
+    { sql: 'platform_credentials', afterCommit: false, remaining: 1 },
     { sql: 'from "projects"', afterCommit: false, remaining: 1 },
     { sql: 'INSERT INTO pull_requests', afterCommit: true, remaining: 2 },
     { sql: 'INSERT OR IGNORE INTO github_trigger_inbox', afterCommit: true, remaining: 2 },
@@ -444,6 +446,22 @@ describe('real GitHub webhook recovery from a native D1 RPC stream disconnect', 
     expect(d1ErrorCategory(caught)).toBe('d1_transient');
     expect(binding.failures()).toBe(3);
     expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 1, intake: 1, events: 1 });
+  });
+
+  it('does not retry a unique constraint raised at an intake write', async () => {
+    const { testEnv, projectId, repository } = await fixture();
+    const binding = failingD1(env.DATABASE, {
+      sql: 'INSERT INTO pull_requests',
+      remaining: 9,
+      error: () => new Error('D1_ERROR: UNIQUE constraint failed: synthetic.id: SQLITE_CONSTRAINT'),
+    });
+    testEnv.DATABASE = binding.database;
+    const deliveryId = crypto.randomUUID();
+    const { response, caught } = await deliver(testEnv, payload(repository), deliveryId);
+    expect(response.status).toBe(500);
+    expect(d1ErrorCategory(caught)).toBe('constraint_unique');
+    expect(binding.failures()).toBe(1);
+    expect((await counts(projectId, deliveryId, testEnv)).pr).toBe(0);
   });
 
   it.each([
