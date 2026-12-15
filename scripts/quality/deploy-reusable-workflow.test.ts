@@ -525,7 +525,9 @@ describe('deploy reusable workflow', () => {
     }
   });
 
-  describe('VM-agent release identity', () => {
+  // Main CI 49488184552 measured 8.548s (mode/path) and 13.375s (compiler floor).
+  // These run many real git/shell processes; 30s gives >2x the observed loaded maximum.
+  describe('VM-agent release identity', { timeout: 30_000 }, () => {
     it('keeps the release stable across a deploy that does not touch the agent', () => {
       withAgentReleaseRepo((repo) => {
         // The incident: every deploy rotated VM_AGENT_REQUIRED_VERSION, and
