@@ -223,3 +223,37 @@ describe('operation admission and work bounds', () => {
     expect((await fs.stat('/b')).size).toBe(3);
   });
 });
+
+describe('stalled response cancellation', () => {
+  it('cancels a producer ignoring the fetch signal, returns408 and releases admission', async () => {
+    const { createFetchHttpClient } = await import('../../src/repo-browse/fetch-http-client');
+    const cancel = vi.fn();
+    const fetchImpl = vi.fn(async () => new Response(new ReadableStream({ cancel })));
+    const client = createFetchHttpClient(fetchImpl as typeof fetch);
+    await expect(
+      withArtifactsBudget({ ARTIFACTS_BROWSE_TIMEOUT_MS: '20' } as Env, async (budget) => {
+        await budget.http(client).request({ url: 'https://fixture.git', method: 'GET' });
+      })
+    ).rejects.toMatchObject({ statusCode: 408, error: 'REPO_BROWSE_TIMEOUT' });
+    expect(cancel).toHaveBeenCalledOnce();
+    await expect(withArtifactsBudget({} as Env, async () => 'released')).resolves.toBe('released');
+  });
+});
+
+it('bounds stalled response headers, releases admission and cancels any late body', async () => {
+  const { createFetchHttpClient } = await import('../../src/repo-browse/fetch-http-client');
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((done) => {
+    finish = done;
+  });
+  const client = createFetchHttpClient(() => pending);
+  await expect(
+    withArtifactsBudget({ ARTIFACTS_BROWSE_TIMEOUT_MS: '20' } as Env, async (budget) => {
+      await budget.http(client).request({ url: 'https://fixture.git' });
+    })
+  ).rejects.toMatchObject({ statusCode: 408 });
+  await expect(withArtifactsBudget({} as Env, async () => 'released')).resolves.toBe('released');
+  const cancel = vi.fn();
+  finish(new Response(new ReadableStream({ cancel })));
+  await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+});

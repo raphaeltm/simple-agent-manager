@@ -40,25 +40,68 @@ function celldEntryImports(): string[] {
 }
 
 describe('self-host-only code stays out of the Cloudflare Worker', () => {
-  it('detects real imports of the hosted DO, vendored git and pako', () => {
-    const scratchRoot = resolve(REPO_ROOT, '.tmp');
-    mkdirSync(scratchRoot, { recursive: true });
-    const scratch = mkdtempSync(resolve(scratchRoot, 'hosted-git-graph-'));
-    const entry = resolve(scratch, 'entry.ts');
-    const doPath = 'apps/api/src/selfhost/hosted-git/hosted-git-repo.ts';
-    try {
-      writeFileSync(entry, `import '${relative(scratch, resolve(REPO_ROOT, doPath))}';`);
-      const graph = collectImportGraph(entry);
-      const findings = selfhostOnlyFindings(graph, CLOUDFLARE_ENTRY_FORBIDDEN_PATHS);
-      expect(findings).toContain(doPath);
-      expect(findings.some((path) => path.startsWith('apps/api/src/vendor/dgit/'))).toBe(true);
-      expect(findings.some((path) => path.startsWith('package pako '))).toBe(true);
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
-    }
-    // The first graph walk in the file pays the cold TypeScript program: it timed out at the
-    // 5 s default on a loaded runner (main CI 44899674095), like its siblings it needs the bound.
-  }, GRAPH_WALK_TIMEOUT_MS);
+  it(
+    'detects real imports of the hosted DO, vendored git and pako',
+    () => {
+      const scratchRoot = resolve(REPO_ROOT, '.tmp');
+      mkdirSync(scratchRoot, { recursive: true });
+      const scratch = mkdtempSync(resolve(scratchRoot, 'hosted-git-graph-'));
+      const entry = resolve(scratch, 'entry.ts');
+      const doPath = 'apps/api/src/selfhost/hosted-git/hosted-git-repo.ts';
+      try {
+        writeFileSync(entry, `import '${relative(scratch, resolve(REPO_ROOT, doPath))}';`);
+        const graph = collectImportGraph(entry);
+        const findings = selfhostOnlyFindings(graph, CLOUDFLARE_ENTRY_FORBIDDEN_PATHS);
+        expect(findings).toContain(doPath);
+        expect(findings.some((path) => path.startsWith('apps/api/src/vendor/dgit/'))).toBe(true);
+        expect(findings.some((path) => path.startsWith('package pako '))).toBe(true);
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+      // The first graph walk in the file pays the cold TypeScript program: it timed out at the
+      // 5 s default on a loaded runner (main CI 44899674095), like its siblings it needs the bound.
+    },
+    GRAPH_WALK_TIMEOUT_MS
+  );
+
+  it('permits only the bounded shared pack scanner without masking another pako importer', () => {
+    const allowed = 'packages/repo-hosting/src/repo-browse/artifacts-budget.ts';
+    const forbidden = 'apps/api/src/vendor/dgit/git/zlib.ts';
+    const graph = { files: [], packages: new Map([['pako', new Set([allowed])]]) };
+    expect(selfhostOnlyFindings(graph)).toEqual([]);
+    graph.packages.get('pako')?.add(forbidden);
+    expect(selfhostOnlyFindings(graph)).toEqual([`package pako (imported by ${forbidden})`]);
+  });
+
+  it(
+    'collects allowed and forbidden pako importers in either traversal order',
+    () => {
+      const scratchRoot = resolve(REPO_ROOT, '.tmp');
+      mkdirSync(scratchRoot, { recursive: true });
+      const scratch = mkdtempSync(resolve(scratchRoot, 'mixed-pako-graph-'));
+      const entry = resolve(scratch, 'entry.ts');
+      const forbidden = resolve(scratch, 'forbidden.ts');
+      const scanner = relative(
+        scratch,
+        resolve(REPO_ROOT, 'packages/repo-hosting/src/repo-browse/artifacts-budget.ts')
+      );
+      try {
+        writeFileSync(forbidden, "import 'pako';");
+        for (const imports of [
+          [`import '${scanner}';`, "import './forbidden';"],
+          ["import './forbidden';", `import '${scanner}';`],
+        ]) {
+          writeFileSync(entry, imports.join('\n'));
+          expect(selfhostOnlyFindings(collectImportGraph(entry))).toContain(
+            `package pako (imported by ${relative(REPO_ROOT, forbidden)})`
+          );
+        }
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    },
+    GRAPH_WALK_TIMEOUT_MS
+  );
 
   it('control: the actual metadata broker graph is forbidden to the Worker', () => {
     const graph = collectImportGraph(
@@ -95,7 +138,7 @@ describe('self-host-only code stays out of the Cloudflare Worker', () => {
     // No real Worker file imports scripts/, so prove the prefix itself is live on a graph that does.
     const graph = {
       files: ['apps/api/src/index.ts', 'scripts/selfhost/secret-files.ts'],
-      packages: new Map<string, string>(),
+      packages: new Map<string, Set<string>>(),
     };
     expect(selfhostOnlyFindings(graph, CLOUDFLARE_ENTRY_FORBIDDEN_PATHS)).toEqual([
       'scripts/selfhost/secret-files.ts',

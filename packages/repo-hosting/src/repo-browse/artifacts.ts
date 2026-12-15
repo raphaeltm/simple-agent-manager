@@ -118,50 +118,60 @@ export async function collectCompareFiles(
         return undefined;
       }
 
-      const aBytes = aOid ? (await git.readBlob({ fs, dir, oid: aOid })).blob : new Uint8Array();
-      const bBytes = bOid ? (await git.readBlob({ fs, dir, oid: bOid })).blob : new Uint8Array();
-      const status = !aOid ? 'added' : !bOid ? 'removed' : 'modified';
-
-      if (isBinaryBytes(aBytes) || isBinaryBytes(bBytes)) {
-        files.push({
-          path: filepath,
-          status,
-          additions: 0,
-          deletions: 0,
-          patch: null,
-          patchTruncated: false,
-          isBinary: true,
-        });
-        return undefined;
-      }
-      budget?.chargeDiff(aBytes.byteLength + bBytes.byteLength);
-      const aText = new TextDecoder().decode(aBytes);
-      const bText = new TextDecoder().decode(bBytes);
-      const patch = budget
-        ? createPatch(filepath, aText, bText, undefined, undefined, {
-            timeout: budget.remainingMs(),
-            maxEditLength: budget.limit('ARTIFACTS_BROWSE_MAX_DIFF_EDITS'),
-          })
-        : createPatch(filepath, aText, bText);
-      if (patch === undefined) {
-        if (budget) budget.refuse();
-        throw errors.badRequest('Unable to generate repository comparison');
-      }
-      const { additions, deletions } = countPatchLines(patch);
-      files.push({
-        path: filepath,
-        status,
-        additions,
-        deletions,
-        patch,
-        patchTruncated: false,
-        isBinary: false,
-      });
+      files.push(await compareFile(fs, dir, filepath, aOid, bOid, budget));
       return undefined;
     },
   });
   files.sort((x, y) => x.path.localeCompare(y.path));
   return { files, truncated };
+}
+
+async function compareFile(
+  fs: IsoFs,
+  dir: string,
+  filepath: string,
+  aOid: string | null,
+  bOid: string | null,
+  budget?: ArtifactsBudget
+): Promise<RepoCompareFile> {
+  const aBytes = aOid ? (await git.readBlob({ fs, dir, oid: aOid })).blob : new Uint8Array();
+  const bBytes = bOid ? (await git.readBlob({ fs, dir, oid: bOid })).blob : new Uint8Array();
+  const status = !aOid ? 'added' : !bOid ? 'removed' : 'modified';
+
+  if (isBinaryBytes(aBytes) || isBinaryBytes(bBytes)) {
+    return {
+      path: filepath,
+      status,
+      additions: 0,
+      deletions: 0,
+      patch: null,
+      patchTruncated: false,
+      isBinary: true,
+    };
+  }
+  budget?.chargeDiff(aBytes.byteLength + bBytes.byteLength);
+  const aText = new TextDecoder().decode(aBytes);
+  const bText = new TextDecoder().decode(bBytes);
+  const patch = budget
+    ? createPatch(filepath, aText, bText, undefined, undefined, {
+        timeout: budget.remainingMs(),
+        maxEditLength: budget.limit('ARTIFACTS_BROWSE_MAX_DIFF_EDITS'),
+      })
+    : createPatch(filepath, aText, bText);
+  if (patch === undefined) {
+    if (budget) budget.refuse();
+    throw errors.badRequest('Unable to generate repository comparison');
+  }
+  const { additions, deletions } = countPatchLines(patch);
+  return {
+    path: filepath,
+    status,
+    additions,
+    deletions,
+    patch,
+    patchTruncated: false,
+    isBinary: false,
+  };
 }
 
 /**
@@ -188,16 +198,21 @@ export class ArtifactsRepoBrowser implements RepoBrowser {
     private readonly storedRemoteUrl?: string | null
   ) {}
 
-  private async info(): Promise<ArtifactsRepoInfo> {
+  private async info(budget?: ArtifactsBudget): Promise<ArtifactsRepoInfo> {
     if (!this.infoPromise) {
       this.infoPromise = (async () => {
         // The binding as before; otherwise the backend a self-host build registered.
         const binding = this.env.ARTIFACTS ?? repoHostingPorts().artifacts.resolve(this.env);
         if (!binding) throw errors.badRequest('Artifacts is not enabled on this deployment');
-        const repo = await binding.get(this.repoId);
+        const repo = await (budget
+          ? budget.metadata(binding.get(this.repoId))
+          : binding.get(this.repoId));
+        budget?.check();
         const ttl =
           parseInt(this.env.ARTIFACTS_TOKEN_TTL_SECONDS || '', 10) || DEFAULT_ARTIFACTS_TOKEN_TTL;
-        const token = await repo.createToken('read', ttl);
+        const pendingToken = repo.createToken('read', ttl);
+        const token = await (budget ? budget.metadata(pendingToken) : pendingToken);
+        budget?.check();
         const onAuth: OnAuth = () => ({ username: 'x', password: token.plaintext });
         // Prefer the stored clone URL; `get().remote` is empty on staging.
         const remote = this.storedRemoteUrl || repo.remote;
@@ -220,7 +235,8 @@ export class ArtifactsRepoBrowser implements RepoBrowser {
 
   /** Shallow single-branch clone of `ref` into a fresh in-memory fs. */
   private async cloneRef(ref: string, budget: ArtifactsBudget): Promise<IsoFs> {
-    const { remote, onAuth, http } = await this.info();
+    const { remote, onAuth, http } = await this.info(budget);
+    budget.check();
     const fs = new MemoryFS(budget.limit('ARTIFACTS_BROWSE_MAX_TRANSFER_BYTES') * 2, () =>
       budget.refuse()
     ) as unknown as IsoFs;
@@ -327,7 +343,8 @@ export class ArtifactsRepoBrowser implements RepoBrowser {
     head: string,
     budget: ArtifactsBudget
   ): Promise<RepoCompareResponse> {
-    const { remote, onAuth, http } = await this.info();
+    const { remote, onAuth, http } = await this.info(budget);
+    budget.check();
     const fs = new MemoryFS(budget.limit('ARTIFACTS_BROWSE_MAX_TRANSFER_BYTES') * 2, () =>
       budget.refuse()
     ) as unknown as IsoFs;

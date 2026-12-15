@@ -6,8 +6,11 @@ let runtime: Awaited<ReturnType<typeof startBrowseRuntime>>;
 const routes = ['tree?ref=main', 'compare?base=main&head=head'];
 
 beforeAll(async () => {
-  runtime = await startBrowseRuntime();
+  // Give the external Git fixture time on loaded CI hosts; this suite isolates byte guards.
+  // Dedicated real-route deadline cases below use a 500ms budget.
+  runtime = await startBrowseRuntime({ ARTIFACTS_BROWSE_TIMEOUT_MS: '60000' });
   await runtime.fixture('normal', 1);
+  await runtime.fixture('near-limit', 2, false, 900 * 1024);
   await runtime.fixture('large', 48);
   await runtime.fixture('compressed', 2, true);
   await runtime.dag('dag');
@@ -40,6 +43,21 @@ describe('real Artifacts routes in workerd', () => {
     }
   });
 
+  it.each(routes)('returns full results near the transfer limit: %s', async (path) => {
+    runtime.select('near-limit');
+    const result = await runtime.measure(path);
+    expect(result.status).toBe(200);
+    expect(result.body.truncated).toBe(false);
+    if (path.startsWith('compare')) expect(result.wireBytes).toBeGreaterThan(3.5 * 1024 * 1024);
+    expect(result.peak).toBeLessThan(80 * 1024 * 1024);
+    console.info('browse near-limit memory', {
+      route: path.split('?')[0],
+      ms: result.ms,
+      peakBytes: result.peak,
+      wireBytes: result.wireBytes,
+    });
+  });
+
   it.each(routes)(
     'refuses oversized packs within the memory envelope: %s',
     async (path) => {
@@ -60,7 +78,7 @@ describe('real Artifacts routes in workerd', () => {
         wireBytes: result.wireBytes,
       });
     },
-    30_000
+    90_000
   );
 
   it.each(routes)('refuses oversized compressed objects before indexing: %s', async (path) => {
@@ -82,7 +100,7 @@ describe('real Artifacts routes in workerd', () => {
       expect(result.wireBytes).toBeLessThan(32 * 1024);
       expect(result.peak).toBeLessThan(80 * 1024 * 1024);
     },
-    30_000
+    90_000
   );
 
   it.each(['diff-bytes', 'diff-edits'])(
@@ -119,4 +137,29 @@ describe('real Artifacts routes in workerd', () => {
     expect((await first).status).toBe(200);
     expect((await runtime.fetch(routes[1]!)).status).toBe(200);
   });
+});
+
+describe('real-route metadata deadlines', () => {
+  it.each(['repo', 'token'])(
+    'times out stalled %s RPCs and fences late continuation',
+    async (phase) => {
+      const timed = await startBrowseRuntime({ ARTIFACTS_BROWSE_TIMEOUT_MS: '500' });
+      try {
+        await timed.fixture('normal', 0);
+        const response = await timed.fetch('tree?ref=main', {
+          headers: { 'x-fixture-metadata': phase },
+        });
+        expect(response.status).toBe(408);
+        expect((await response.json()).error).toBe('REPO_BROWSE_TIMEOUT');
+        expect(timed.requests()).toBe(0);
+        expect((await timed.fetch('tree?ref=main')).status).toBe(200);
+        const after = timed.requests();
+        await new Promise((done) => setTimeout(done, 2100));
+        expect(timed.requests()).toBe(after); // late RPC cannot mint a token or start Git
+      } finally {
+        await timed.close();
+      }
+    },
+    30_000
+  );
 });

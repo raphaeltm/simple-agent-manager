@@ -62,9 +62,9 @@ export class ArtifactsBudget {
   private diffBytes = 0;
   private visited = 0;
   private pathBytes = 0;
-  private deadline: number;
-  private controller = new AbortController();
-  private timer: ReturnType<typeof setTimeout>;
+  private readonly deadline: number;
+  private readonly controller = new AbortController();
+  private readonly timer: ReturnType<typeof setTimeout>;
   failure?: AppError;
 
   constructor(private readonly env: ArtifactsBrowseSettings) {
@@ -109,6 +109,23 @@ export class ArtifactsBudget {
       this.controller.abort();
     }
     if (this.failure) throw this.failure;
+  }
+
+  /** Metadata RPCs cannot buffer packs. Time them out before allowing Git work to start. */
+  async metadata<T>(pending: Promise<T>): Promise<T> {
+    this.check();
+    let rejectAbort: (() => void) | undefined;
+    const aborted = new Promise<never>((_, reject) => {
+      rejectAbort = () => reject(this.failure);
+      this.controller.signal.addEventListener('abort', rejectAbort, { once: true });
+    });
+    try {
+      const value = await Promise.race([pending, aborted]);
+      this.check();
+      return value;
+    } finally {
+      if (rejectAbort) this.controller.signal.removeEventListener('abort', rejectAbort);
+    }
   }
 
   remainingMs(): number {
@@ -159,7 +176,7 @@ export class ArtifactsBudget {
         return {
           ...response,
           body: (async function* () {
-            yield body;
+            yield await Promise.resolve(body);
           })(),
         };
       },
@@ -218,74 +235,91 @@ export class ArtifactsBudget {
     };
     for (let i = 0; i < count; i++) {
       this.check();
-      let b = byte();
-      const type = (b >> 4) & 7;
-      let length = b & 15;
-      let multiplier = 16;
-      while (b & 128) {
-        b = byte();
-        length += (b & 127) * multiplier;
-        multiplier *= 128;
-        if (
-          !Number.isSafeInteger(length) ||
-          length > this.limit('ARTIFACTS_BROWSE_MAX_OBJECT_BYTES')
-        )
-          this.refuse();
-      }
-      if (length > this.limit('ARTIFACTS_BROWSE_MAX_OBJECT_BYTES')) this.refuse();
-      if (type === 6) {
-        while (byte() & 128) {
-          /* delta base offset */
-        }
-      } else if (type === 7) {
-        for (let j = 0; j < 20; j++) byte();
-      } else if (type < 1 || type > 4) this.refuse();
+      const { type, length } = this.objectHeader(byte);
       this.expanded += length;
       if (this.expanded > this.limit('ARTIFACTS_BROWSE_MAX_EXPANDED_BYTES')) this.refuse();
-      // Discard each inflate chunk. Pako must never concatenate a full result here.
-      // Pako 1 exposes consumed-input and stream-end state at runtime; its public
-      // declarations omit these fields. They locate the next zlib member in a Git pack.
-      const inflater = new Inflate() as Inflate & { ended: boolean; strm: { next_in: number } };
-      let inflated = 0;
-      const prefix: number[] = [];
-      inflater.onData = (chunk) => {
-        if (typeof chunk === 'string' || chunk instanceof ArrayBuffer) this.refuse();
-        inflated += chunk.length;
-        if (inflated > length) this.refuse();
-        if (type === 6 || type === 7)
-          for (const value of chunk) {
-            if (prefix.length === 16) break;
-            prefix.push(value);
-          }
-      };
-      inflater.push(pack.subarray(cursor), true);
-      if (inflater.err || inflated !== length || !inflater.ended) this.refuse();
-      cursor += inflater.strm.next_in;
-      // Delta programs declare base and RESULT sizes as two varints. Charge the result,
-      // not just the (possibly tiny) instructions, before isomorphic-git applies it.
-      if (type === 6 || type === 7) {
-        let at = 0;
-        const varint = () => {
-          let result = 0,
-            factor = 1,
-            n: number;
-          do {
-            n = prefix[at++] ?? this.refuse();
-            result += (n & 127) * factor;
-            factor *= 128;
-            if (
-              !Number.isSafeInteger(result) ||
-              result > this.limit('ARTIFACTS_BROWSE_MAX_OBJECT_BYTES')
-            )
-              this.refuse();
-          } while (n & 128);
-          return result;
-        };
-        varint();
-        this.expanded += varint();
-      }
+      const { consumed, prefix } = this.inflateObject(
+        pack.subarray(cursor),
+        length,
+        type === 6 || type === 7
+      );
+      cursor += consumed;
+      if (type === 6 || type === 7) this.expanded += this.deltaResultSize(prefix);
       if (this.expanded > this.limit('ARTIFACTS_BROWSE_MAX_EXPANDED_BYTES')) this.refuse();
     }
     if (cursor !== pack.length - 20) this.refuse();
+  }
+
+  private objectHeader(byte: () => number): { type: number; length: number } {
+    let b = byte();
+    const type = (b >> 4) & 7;
+    let length = b & 15;
+    let multiplier = 16;
+    while (b & 128) {
+      b = byte();
+      length += (b & 127) * multiplier;
+      multiplier *= 128;
+      if (!Number.isSafeInteger(length) || length > this.limit('ARTIFACTS_BROWSE_MAX_OBJECT_BYTES'))
+        this.refuse();
+    }
+    if (length > this.limit('ARTIFACTS_BROWSE_MAX_OBJECT_BYTES')) this.refuse();
+    if (type === 6) {
+      while (byte() & 128) {
+        /* delta base offset */
+      }
+    } else if (type === 7) {
+      for (let j = 0; j < 20; j++) byte();
+    } else if (type < 1 || type > 4) this.refuse();
+    return { type, length };
+  }
+
+  private inflateObject(
+    input: Uint8Array,
+    length: number,
+    delta: boolean
+  ): { consumed: number; prefix: number[] } {
+    // Discard output chunks instead of allocating Pako's concatenated result. Its types
+    // omit consumed-input/end state, which locates the next zlib member in a Git pack.
+    const inflater = new Inflate() as Inflate & { ended: boolean; strm: { next_in: number } };
+    let inflated = 0;
+    const prefix: number[] = [];
+    inflater.onData = (chunk) => {
+      if (typeof chunk === 'string' || chunk instanceof ArrayBuffer) this.refuse();
+      inflated += chunk.length;
+      if (inflated > length) this.refuse();
+      if (delta) {
+        for (const value of chunk) {
+          if (prefix.length === 16) break;
+          prefix.push(value);
+        }
+      }
+    };
+    inflater.push(input, true);
+    if (inflater.err || inflated !== length || !inflater.ended) this.refuse();
+    return { consumed: inflater.strm.next_in, prefix };
+  }
+
+  private deltaResultSize(prefix: number[]): number {
+    let at = 0;
+    const varint = () => {
+      let result = 0,
+        factor = 1,
+        n: number;
+      do {
+        n = prefix[at++] ?? this.refuse();
+        result += (n & 127) * factor;
+        factor *= 128;
+        if (
+          !Number.isSafeInteger(result) ||
+          result > this.limit('ARTIFACTS_BROWSE_MAX_OBJECT_BYTES')
+        )
+          this.refuse();
+      } while (n & 128);
+      return result;
+    };
+    // Base and RESULT sizes precede the instructions. Both are bounded even when
+    // the program is tiny. Instruction bytes are charged separately before inflate.
+    varint();
+    return varint();
   }
 }

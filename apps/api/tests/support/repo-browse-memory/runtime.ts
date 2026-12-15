@@ -6,12 +6,15 @@ import { dirname, resolve } from 'node:path';
 
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 
+import { gitBinary } from '../../../../../scripts/deploy/check-staging-do-migrations.mjs';
+
 const require = createRequire(import.meta.url);
 const wranglerPackage = require.resolve('wrangler/package.json');
 const wranglerBin = resolve(dirname(wranglerPackage), require(wranglerPackage).bin.wrangler);
 const root = resolve(import.meta.dirname, '../../../../..');
+const gitExecutable = gitBinary();
 
-export async function startBrowseRuntime() {
+export async function startBrowseRuntime(bindings: Record<string, string> = {}) {
   await mkdir(resolve(root, '.tmp'), { recursive: true });
   const scratch = await mkdtemp(resolve(root, '.tmp/repo-browse-memory-'));
   const bundle = resolve(scratch, 'bundle');
@@ -47,7 +50,7 @@ export async function startBrowseRuntime() {
     }
   );
   let fixture = 'normal';
-  let wireBytes = 0;
+  const wireBytes = new Map<string, number>();
   let requests = 0;
   let hold: Promise<void> | undefined;
   const runtime = new Miniflare(
@@ -61,19 +64,22 @@ export async function startBrowseRuntime() {
       modulesRoot: bundle,
       compatibilityDate: '2026-12-01',
       compatibilityFlags: ['nodejs_compat'],
+      bindings,
       inspectorPort: 0,
       d1Databases: ['DATABASE'],
       outboundService: async (request: Request) => {
         requests++;
+        const selectedFixture = fixture;
         if (hold) await hold;
         const url = new URL(request.url);
+        if (url.pathname === '/token-minted') return new Response('ok');
         const body = Buffer.from(await request.arrayBuffer());
-        const child = spawn('git', ['http-backend'], {
+        const child = spawn(gitExecutable, ['http-backend'], {
           env: {
             ...process.env,
             GIT_PROJECT_ROOT: scratch,
             GIT_HTTP_EXPORT_ALL: '1',
-            PATH_INFO: url.pathname.replace('repo.git', fixture + '.git'),
+            PATH_INFO: url.pathname.replace('repo.git', selectedFixture + '.git'),
             QUERY_STRING: url.search.slice(1),
             REQUEST_METHOD: request.method,
             CONTENT_TYPE: request.headers.get('content-type') ?? '',
@@ -92,7 +98,7 @@ export async function startBrowseRuntime() {
           if (at > 0) headers.set(line.slice(0, at), line.slice(at + 1).trim());
         }
         const bytes = output.subarray(split + 4);
-        wireBytes += bytes.length;
+        wireBytes.set(selectedFixture, (wireBytes.get(selectedFixture) ?? 0) + bytes.length);
         return new Response(bytes, { headers });
       },
     })
@@ -128,19 +134,22 @@ export async function startBrowseRuntime() {
     });
 
   return {
-    async fixture(name: string, mib: number, compressible = false) {
+    async fixture(name: string, mib: number, compressible = false, blobBytes = 1024 * 1024) {
       const directory = resolve(scratch, name + '.git');
       await mkdir(directory);
       const git = (...args: string[]) =>
-        execFileSync('git', ['-C', directory, ...args], { stdio: 'pipe' });
+        execFileSync(gitExecutable, ['-C', directory, ...args], { stdio: 'pipe' });
       git('init', '-q', '-b', 'main');
       git('config', 'user.email', 'fixture@example.com');
       git('config', 'user.name', 'Fixture');
+      // Random data is incompressible; skip costly server compression so CI measures
+      // Worker materialization rather than the fixture server's CPU contention.
+      if (!compressible) git('config', 'pack.compression', '0');
       await writeFile(resolve(directory, 'readme.txt'), 'before\n');
       for (let i = 0; i < mib; i++)
         await writeFile(
           resolve(directory, 'blob' + i),
-          compressible ? Buffer.alloc(2 * 1024 * 1024, 97) : randomBytes(1024 * 1024)
+          compressible ? Buffer.alloc(2 * 1024 * 1024, 97) : randomBytes(blobBytes)
         );
       git('add', '.');
       git('commit', '-qm', 'base');
@@ -153,7 +162,7 @@ export async function startBrowseRuntime() {
       const directory = resolve(scratch, name + '.git');
       await mkdir(directory);
       const git = (args: string[], input?: string) =>
-        execFileSync('git', ['-C', directory, ...args], { input, stdio: 'pipe' })
+        execFileSync(gitExecutable, ['-C', directory, ...args], { input, stdio: 'pipe' })
           .toString()
           .trim();
       git(['init', '-q', '-b', 'main']);
@@ -175,7 +184,7 @@ export async function startBrowseRuntime() {
       const directory = resolve(scratch, name + '.git');
       await mkdir(directory);
       const git = (...args: string[]) =>
-        execFileSync('git', ['-C', directory, ...args], { stdio: 'pipe' });
+        execFileSync(gitExecutable, ['-C', directory, ...args], { stdio: 'pipe' });
       git('init', '-q', '-b', 'main');
       git('config', 'user.email', 'fixture@example.com');
       git('config', 'user.name', 'Fixture');
@@ -200,14 +209,25 @@ export async function startBrowseRuntime() {
       hold = value;
     },
     requests: () => requests,
-    fetch: (path: string) => runtime.dispatchFetch('https://worker.test/fixture/repo/' + path),
+    fetch: (path: string, init?: RequestInit) =>
+      runtime.dispatchFetch('https://worker.test/fixture/repo/' + path, init),
     async measure(path: string) {
-      const initial = wireBytes;
+      const selectedFixture = fixture;
+      const initial = wireBytes.get(selectedFixture) ?? 0;
       let peak = 0;
+      let samples = 0;
       let sampling = true;
       const sample = (async () => {
         while (sampling) {
           const usage = await heap();
+          if (
+            !usage.result ||
+            !Number.isFinite(usage.result.usedSize) ||
+            typeof usage.result.backingStorageSize !== 'number' ||
+            !Number.isFinite(usage.result.backingStorageSize)
+          )
+            throw new Error('Heap/backing storage measurement unavailable');
+          samples++;
           if (usage.result)
             peak = Math.max(peak, usage.result.usedSize + (usage.result.backingStorageSize ?? 0));
           await new Promise((done) => setTimeout(done, 10));
@@ -217,11 +237,14 @@ export async function startBrowseRuntime() {
         const start = Date.now();
         const response = await runtime.dispatchFetch('https://worker.test/fixture/repo/' + path);
         const body = await response.json();
+        sampling = false;
+        await sample;
+        if (samples === 0 || peak <= 0) throw new Error('No memory samples recorded');
         return {
           status: response.status,
           body,
           peak,
-          wireBytes: wireBytes - initial,
+          wireBytes: (wireBytes.get(selectedFixture) ?? 0) - initial,
           ms: Date.now() - start,
         };
       } finally {
