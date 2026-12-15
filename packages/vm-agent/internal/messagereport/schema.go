@@ -25,6 +25,11 @@ CREATE TABLE IF NOT EXISTS message_outbox (
 	origin          TEXT
 );
 
+CREATE TABLE IF NOT EXISTS message_producer_sessions (
+ producer_id TEXT PRIMARY KEY,
+ session_id TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_message_outbox_created
 	ON message_outbox(created_at);
 `
@@ -42,8 +47,12 @@ func migrateOutbox(db *sql.DB) error {
 		!strings.Contains(err.Error(), "duplicate column name") {
 		return err
 	}
-	for _, column := range []string{"quarantined_at TEXT", "quarantine_reason TEXT", "successor_session_id TEXT"} {
-		if _, err := db.Exec("ALTER TABLE message_outbox ADD COLUMN " + column); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+	for _, migration := range []string{
+		"ALTER TABLE message_outbox ADD COLUMN quarantined_at TEXT",
+		"ALTER TABLE message_outbox ADD COLUMN quarantine_reason TEXT",
+		"ALTER TABLE message_outbox ADD COLUMN successor_session_id TEXT",
+	} {
+		if _, err := db.Exec(migration); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
 			return err
 		}
 	}

@@ -23,6 +23,12 @@ func (s *Server) handleSwitchMessageSession(w http.ResponseWriter, req *http.Req
 		writeError(w, http.StatusBadRequest, "oldSessionId and newSessionId are required")
 		return
 	}
+	lifecycle := s.workspaceLifecycleLock(workspaceID)
+	if err := lifecycle.Lock(req.Context()); err != nil {
+		writeError(w, http.StatusConflict, "workspace handoff wait canceled")
+		return
+	}
+	defer lifecycle.Unlock()
 	s.workspaceMu.RLock()
 	runtime, ok := s.workspaces[workspaceID]
 	projectID := ""
@@ -35,6 +41,10 @@ func (s *Server) handleSwitchMessageSession(w http.ResponseWriter, req *http.Req
 		return
 	}
 	reporter := s.getOrCreateReporter(workspaceID, projectID, body.OldSessionID)
+	if err := s.rememberMessageProducers(workspaceID, reporter); err != nil {
+		writeError(w, http.StatusConflict, "cannot preserve producer identities")
+		return
+	}
 	if err := reporter.SwitchSession(body.OldSessionID, body.NewSessionID); err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return
@@ -73,11 +83,46 @@ func (s *Server) handleExportMessageQuarantine(w http.ResponseWriter, req *http.
 			return
 		}
 		defer db.Close()
-		page, err = messagereport.ExportQuarantineDatabase(db, messagereport.LoadConfigFromEnv(), after)
+		page, err = messagereport.ExportQuarantineDatabase(db, messagereport.LoadConfigFromEnv(), after, true)
 	}
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "message quarantine unavailable")
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
+}
+
+// Backfill every old tab before changing the workspace's current identity. This
+// covers tabs that have no live host (including persisted tabs after restart).
+func (s *Server) rememberMessageProducers(workspaceID string, reporter *messagereport.Reporter) error {
+	if reporter == nil {
+		return nil
+	}
+	oldID := reporter.CurrentSessionID()
+	for _, session := range s.agentSessions.List(workspaceID) {
+		if _, err := reporter.BindProducer(session.ID, oldID); err != nil {
+			return err
+		}
+	}
+	if s.store != nil {
+		tabs, err := s.store.ListTabs(workspaceID)
+		if err != nil {
+			return err
+		}
+		for _, tab := range tabs {
+			if tab.Type == "chat" {
+				if _, err := reporter.BindProducer(tab.ID, oldID); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Server) switchMessageReporterSession(workspaceID string, reporter *messagereport.Reporter, newID string) error {
+	if err := s.rememberMessageProducers(workspaceID, reporter); err != nil {
+		return err
+	}
+	return reporter.SetSessionID(newID)
 }

@@ -11,13 +11,12 @@ import { projectDataPorts } from '@simple-agent-manager/project-data/internal/do
 import { env, runInDurableObject, SELF } from 'cloudflare:test';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { signCallbackToken } from '../../src/services/jwt';
-
 import { ensureSessionLinked } from '../../src/durable-objects/task-runner/session-linking';
 import type {
   TaskRunnerContext,
   TaskRunnerState,
 } from '../../src/durable-objects/task-runner/types';
+import { signCallbackToken } from '../../src/services/jwt';
 import drainFixture from './fixtures/session-switch-drain.json';
 import { seedTask } from './helpers/seed-d1';
 
@@ -262,7 +261,15 @@ describe('POST /workspaces/:id/messages — behavioral tests', () => {
   });
 
   describe('warm session handoff contract', () => {
-    for (const outcome of ['drain', 'capacity', 'concurrent', 'old_agent', 'bad_ack'] as const) {
+    for (const outcome of [
+      'drain',
+      'capacity',
+      'concurrent',
+      'old_agent',
+      'bad_ack',
+      'transient',
+      'unavailable',
+    ] as const) {
       it(`preserves callback identity during ${outcome} handoff`, async () => {
         const workspaceId = `${WORKSPACE_ID}-handoff-${outcome}`;
         const taskId = `${TEST_PREFIX}-handoff-task-${outcome}`;
@@ -312,6 +319,9 @@ describe('POST /workspaces/:id/messages — behavioral tests', () => {
                 .first<{ chat_session_id: string }>()
             )?.chat_session_id
           ).toBe(oldSession);
+          if (outcome === 'transient' && calls === 1) throw new Error('VM network unreachable');
+          if (outcome === 'unavailable' && calls === 1)
+            return new Response('VM unavailable', { status: 503 });
           if (outcome === 'old_agent') return new Response('Not found', { status: 404 });
           if (outcome === 'capacity')
             return Response.json({ message: 'quarantine full' }, { status: 409 });
@@ -336,19 +346,33 @@ describe('POST /workspaces/:id/messages — behavioral tests', () => {
           });
         });
         try {
-          if (outcome === 'drain') await ensureSessionLinked(state, workspaceId, rc);
+          if (outcome === 'transient' || outcome === 'unavailable') {
+            const failure = await ensureSessionLinked(state, workspaceId, rc).catch(
+              (error) => error
+            );
+            expect(failure).toBeInstanceOf(Error);
+            expect(failure).not.toHaveProperty('permanent', true);
+            expect(
+              (
+                await env.DATABASE.prepare('SELECT chat_session_id FROM workspaces WHERE id = ?')
+                  .bind(workspaceId)
+                  .first<{ chat_session_id: string }>()
+              )?.chat_session_id
+            ).toBe(oldSession);
+            await ensureSessionLinked(state, workspaceId, rc);
+          } else if (outcome === 'drain') await ensureSessionLinked(state, workspaceId, rc);
           else await expect(ensureSessionLinked(state, workspaceId, rc)).rejects.toThrow();
         } finally {
           mock.mockRestore();
         }
-        expect(calls).toBe(1);
+        expect(calls).toBe(outcome === 'transient' || outcome === 'unavailable' ? 2 : 1);
         const binding = (
           await env.DATABASE.prepare('SELECT chat_session_id FROM workspaces WHERE id = ?')
             .bind(workspaceId)
             .first<{ chat_session_id: string }>()
         )?.chat_session_id;
         expect(binding).toBe(
-          outcome === 'drain'
+          outcome === 'drain' || outcome === 'transient' || outcome === 'unavailable'
             ? nextSession
             : outcome === 'capacity' || outcome === 'old_agent' || outcome === 'bad_ack'
               ? oldSession

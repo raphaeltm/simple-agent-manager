@@ -52,7 +52,8 @@ func (s *Server) sessionHostGatewayConfig(workspaceID, sessionID string, session
 	if !s.controlPlaneCallbacksStopped() {
 		s.messageReportersMu.Lock()
 		if r, ok := s.messageReporters[workspaceID]; ok {
-			cfg.MessageReporter = &messageReporterAdapter{r: r, chatSessionID: chatSessionID}
+			boundChat, bindErr := r.BindProducer(sessionID, chatSessionID)
+			cfg.MessageReporter = &messageReporterAdapter{r: r, chatSessionID: boundChat, bindingError: bindErr}
 		}
 		s.messageReportersMu.Unlock()
 	} else {

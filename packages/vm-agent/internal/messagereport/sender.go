@@ -66,6 +66,12 @@ func marshaledBatchSize(batch []outboxRow) (int, error) {
 // sendBatch POSTs the batch to the control plane with exponential backoff.
 func (r *Reporter) sendBatch(batch []outboxRow) error {
 	token, wsID, messageLimitReached, terminalPersistenceFailure := r.senderState()
+	r.mu.Lock()
+	blockedSession, blockedReason := r.quarantineBlockedSession, r.quarantineBlockedReason
+	r.mu.Unlock()
+	if blockedSession == batch[0].sessionID {
+		return r.quarantineUndeliverableSession(batch, wsID, blockedReason)
+	}
 	if messageLimitReached {
 		r.deleteBatch(batch)
 		return nil
@@ -137,7 +143,7 @@ func (r *Reporter) sendBatchWithRetry(batch []outboxRow, url, token, wsID string
 
 func (r *Reporter) handleBatchResponse(batch []outboxRow, url, token, wsID string, statusCode int, responseBody string, postErr error) (bool, error) {
 	if closed, ok := sessionClosure(statusCode, responseBody, postErr); ok {
-		return true, r.discardUndeliverableSession(batch, wsID, closed.reason)
+		return true, r.quarantineUndeliverableSession(batch, wsID, closed.reason)
 	}
 	if postErr == nil && statusCode >= 200 && statusCode < 300 {
 		return true, nil
@@ -177,42 +183,6 @@ func sessionClosure(statusCode int, responseBody string, postErr error) (session
 		return sessionClosedError{reason: "workspace is linked to another session"}, true
 	}
 	return sessionClosedError{}, false
-}
-
-// discardUndeliverableSession drops every queued row of the batch's session
-// once the control plane has said it will never accept them from this
-// workspace, instead of sending each only to be refused again. That is not a
-// delivery, and not a reason to stop the reporter either — a reused workspace
-// may already be linked to a new session.
-func (r *Reporter) discardUndeliverableSession(batch []outboxRow, wsID, reason string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	sessionID := batch[0].sessionID
-	tx, err := r.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var retained, pending int
-	if err = tx.QueryRow("SELECT COUNT(*) FROM message_outbox WHERE quarantined_at IS NOT NULL").Scan(&retained); err != nil {
-		return err
-	}
-	if err = tx.QueryRow("SELECT COUNT(*) FROM message_outbox WHERE quarantined_at IS NULL AND session_id = ?", sessionID).Scan(&pending); err != nil {
-		return err
-	}
-	if retained+pending > r.cfg.QuarantineMaxSize {
-		slog.Error("messagereport: cannot quarantine rejected session; originals retained", "workspaceId", wsID, "oldSessionId", sessionID, "newSessionId", r.sessionID, "rowCount", pending)
-		return fmt.Errorf("messagereport: quarantine capacity exhausted")
-	}
-	_, err = tx.Exec(`UPDATE message_outbox SET quarantined_at = ?, quarantine_reason = ?, successor_session_id = ? WHERE session_id = ? AND quarantined_at IS NULL`, time.Now().UTC().Format(time.RFC3339Nano), reason, r.sessionID, sessionID)
-	if err != nil {
-		return err
-	}
-	if err = tx.Commit(); err != nil {
-		return err
-	}
-	slog.Warn("messagereport: rejected session quarantined; export through message-quarantine", "workspaceId", wsID, "oldSessionId", sessionID, "newSessionId", r.sessionID, "rowCount", pending, "reason", reason)
-	return nil
 }
 
 // discardRejectedRow drops one row the control plane refuses in every form.
@@ -354,7 +324,7 @@ func (r *Reporter) sendRowsIndividually(url, token, wsID string, batch []outboxR
 		case rowRejectedError:
 			r.discardRejectedRow(row, verdict)
 		case sessionClosedError:
-			return r.discardUndeliverableSession(batch, wsID, verdict.reason)
+			return r.quarantineUndeliverableSession(batch, wsID, verdict.reason)
 		case sessionMessageLimitError:
 			r.markMessageLimitReached(batch, verdict.responseBody)
 			return nil
@@ -445,10 +415,12 @@ func logFallbackSuccess(row outboxRow, candidateIndex int) {
 }
 
 func (r *Reporter) contextUntilStop() (context.Context, context.CancelFunc) {
-	if r == nil || r.stopCtx == nil {
-		return context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(r.deliveryContext())
+	if r.stopCtx == nil {
+		return ctx, cancel
 	}
-	return context.WithCancel(r.stopCtx)
+	stop := context.AfterFunc(r.stopCtx, cancel)
+	return ctx, func() { stop(); cancel() }
 }
 
 func (r *Reporter) deliveryContext() context.Context {

@@ -329,7 +329,7 @@ func (s *Server) primeRestoredMessageReporter(runtime *WorkspaceRuntime, chatSes
 		s.persistWorkspaceMetadata(updated)
 	}
 	if reporter := s.getOrCreateReporter(runtime.ID, projectID, chatSessionID); reporter != nil {
-		return reporter.SetSessionID(chatSessionID)
+		return s.switchMessageReporterSession(runtime.ID, reporter, chatSessionID)
 	}
 	return fmt.Errorf("message reporter unavailable")
 }

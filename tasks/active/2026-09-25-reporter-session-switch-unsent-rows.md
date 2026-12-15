@@ -32,11 +32,20 @@ Before relinking or recycling a warm node, drain the old session while its callb
 - [x] Add bounded pre-relink reporter drain and preserve original rows in-place with additive quarantine columns; refuse handoff at configured quarantine capacity.
 - [x] Bind each SessionHost adapter to its chat identity; quarantine late output instead of relabeling it.
 - [x] Quarantine non-current rows before restart starts delivery; preserve callback mismatch/204 originals.
-- [ ] Add authenticated, paginated quarantine export and document recovery/capacity semantics.
-- [ ] Wire VM prepare handoff before API binding CAS; retain strict API session mismatch rejection.
-- [ ] Regression and cross-boundary contract tests; prove each new guard discriminating.
+- [x] Add authenticated, paginated quarantine export and document recovery/capacity semantics.
+- [x] Wire VM prepare handoff before API binding CAS; retain strict API session mismatch rejection.
+- [x] Regression and cross-boundary contract tests; prove each new guard discriminating.
 - [ ] Full validation and local specialist review.
 - [ ] Fresh-VM staging chat, in-flight warm switch, ProjectData completeness.
 - [ ] Archive task/update research B1 in PR; merge after gates, production deploy health/version smoke.
 
 Data flow: `session_host_config.go:sessionHostGatewayConfig` binds producer chat ID → `server.go:messageReporterAdapter.Enqueue` → `Reporter.EnqueueForSession` → SQLite outbox → `ensureSessionLinked` invokes VM `/message-session` before D1 binding changes → `Reporter.SwitchSession`/`SetSessionID` drains old callback → `/api/workspaces/:id/messages` enforces old current binding → ProjectData. Original undelivered rows retain IDs, sequence, timestamps, content, metadata and origin in SQLite quarantine. No new dependency; additive migration.
+
+## Automated verification and review
+
+- API/security, Go specialist and completion/test reviews passed after fixing their findings.
+- Real Worker callback/ProjectData handoff suite: 24 passing tests; owner export through real session auth/D1: 6 passing tests.
+- Go regressions cover timer-owned and per-row stalled delivery, terminal and credential rejection, capacity refusal, actual authenticated VM routes, idempotency/conflict, and old-tab reattachment after restart. The reporter records immutable producer/chat bindings before switching, including tabs with no live host.
+- Nineteen Go discrimination controls (including the original delete-on-switch behavior) and four API controls were individually reverted and observed red, then restored. Full suite and live staging evidence follow below before archive.
+- Root lint and typecheck passed; initial broad test run hit unrelated installer 5-second timeouts, whose 17-test file passed when run alone. Full test run with reduced package concurrency is in progress.
+- Global staging D1 preflight found zero live nodes at 2026-12-15 06:49:59 UTC; workload sign-in works. Fresh VM staging verification remains pending.

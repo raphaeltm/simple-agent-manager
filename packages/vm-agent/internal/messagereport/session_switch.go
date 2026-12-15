@@ -68,6 +68,9 @@ func (r *Reporter) beginSessionSwitch() func() {
 
 func (r *Reporter) switchSessionLocked(id string) error {
 	oldID := r.sessionID
+	if r.terminalPersistenceFailure {
+		return fmt.Errorf("messagereport: session switch refused: %s", r.terminalPersistenceReason)
+	}
 	if oldID == id {
 		return nil
 	}
@@ -76,7 +79,8 @@ func (r *Reporter) switchSessionLocked(id string) error {
 	// scheduling for the normal reporter's five-minute retry budget.
 	ctx, cancel := context.WithTimeout(context.Background(), r.cfg.SessionDrainTimeout)
 	defer cancel()
-	for r.authToken != "" && r.credentialWait.rejectedToken != r.authToken && !r.terminalPersistenceFailure && !r.messageLimitReached {
+	var terminalDrainError error
+	for r.quarantineBlockedSession != oldID && r.authToken != "" && r.credentialWait.rejectedToken != r.authToken && !r.terminalPersistenceFailure && !r.messageLimitReached {
 		batch, err := r.readBatch()
 		if err != nil {
 			return err
@@ -90,6 +94,15 @@ func (r *Reporter) switchSessionLocked(id string) error {
 		}
 		url := strings.TrimRight(r.cfg.Endpoint, "/") + "/api/workspaces/" + r.workspaceID + "/messages"
 		status, _, err := r.doPostWithContext(ctx, url, r.authToken, body)
+		if status == 401 {
+			r.credentialWait = credentialWait{rejectedToken: r.authToken, since: r.now()}
+			slog.Warn("messagereport: handoff delivery paused on rejected credential", "workspaceId", r.workspaceID, "oldSessionId", oldID, "newSessionId", id)
+		}
+		if isTerminalBatchResponse(status) {
+			r.terminalPersistenceFailure = true
+			r.terminalPersistenceReason = fmt.Sprintf("message handoff returned terminal status %d", status)
+			terminalDrainError = fmt.Errorf("messagereport: %s", r.terminalPersistenceReason)
+		}
 		// 204 acknowledges a closed session, not persistence of these messages.
 		if err != nil || status < 200 || status >= 300 || status == 204 {
 			break
@@ -102,8 +115,12 @@ func (r *Reporter) switchSessionLocked(id string) error {
 	if err := r.quarantineOtherSessions(id); err != nil {
 		return err
 	}
+	if terminalDrainError != nil {
+		return terminalDrainError
+	}
 	r.messageLimitReached = false
 	r.sessionID = id
+	r.quarantineBlockedSession, r.quarantineBlockedReason = "", ""
 	slog.Info("messagereport: session switched", "workspaceId", r.workspaceID, "oldSessionId", oldID, "newSessionId", id)
 	return nil
 }

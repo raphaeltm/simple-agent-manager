@@ -29,12 +29,19 @@ import (
 )
 
 func TestWorkspaceManagementSourceContract(t *testing.T) {
-	path := filepath.Join("workspaces.go")
+	path := filepath.Join("workspace_create_handlers.go")
 	contentBytes, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	content := string(contentBytes)
+	for _, source := range []string{"workspace_controls.go", "workspaces.go", "workspace_provision.go"} {
+		additional, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content += string(additional)
+	}
 
 	for _, needle := range []string{
 		"handleCreateWorkspace",
@@ -809,7 +816,7 @@ func TestStopAllWorkspacesAndSessions(t *testing.T) {
 }
 
 func TestWorkspaceManagementSourceContractIncludesRebuild(t *testing.T) {
-	path := filepath.Join("workspaces.go")
+	path := filepath.Join("workspace_controls.go")
 	contentBytes, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)

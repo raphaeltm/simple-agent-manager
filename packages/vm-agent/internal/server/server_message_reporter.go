@@ -180,9 +180,13 @@ func messageReporterDBPath(basePath, workspaceID string) string {
 type messageReporterAdapter struct {
 	r             *messagereport.Reporter
 	chatSessionID string
+	bindingError  error
 }
 
 func (a *messageReporterAdapter) Enqueue(entry acp.MessageReportEntry) error {
+	if a.bindingError != nil {
+		return a.bindingError
+	}
 	return a.r.EnqueueForSession(messagereport.Message{
 		MessageID:    entry.MessageID,
 		SessionID:    a.chatSessionID,

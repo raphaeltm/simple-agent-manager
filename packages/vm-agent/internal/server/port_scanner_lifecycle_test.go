@@ -95,11 +95,16 @@ func TestStopPortScannerIdempotent(t *testing.T) {
 // port scanners started because StartPortScanner was only called in
 // OnBootstrapComplete for the boot-time workspace.
 func TestProvisionSuccessStartsPortScanner(t *testing.T) {
-	data, err := os.ReadFile("workspaces.go")
+	data, err := os.ReadFile("workspace_provision.go")
 	if err != nil {
 		t.Fatalf("read workspaces.go: %v", err)
 	}
 	content := string(data)
+	controls, err := os.ReadFile("workspace_controls.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content += string(controls)
 
 	// The fix: startWorkspaceProvision must call StartPortScanner after success
 	if !strings.Contains(content, "StartPortScanner(runtime.ID)") {

@@ -120,7 +120,39 @@ func (s *Server) handleCreateAgentSession(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "projectId does not match the workspace's project")
 		return
 	}
+	existing, retry, validationErr := s.agentSessions.ValidateRoutedCreation(workspaceID, strings.TrimSpace(body.SessionID), strings.TrimSpace(body.Label), idempotencyKey, projectID, chatSID)
 	s.sessionHostMu.Unlock()
+	if validationErr != nil {
+		writeError(w, http.StatusBadRequest, validationErr.Error())
+		return
+	}
+	if retry {
+		finishCreate()
+		writeJSON(w, http.StatusCreated, existing)
+		return
+	}
+	lifecycle := s.workspaceLifecycleLock(workspaceID)
+	if err := lifecycle.Lock(r.Context()); err != nil {
+		writeError(w, http.StatusConflict, "workspace handoff wait canceled")
+		return
+	}
+	defer lifecycle.Unlock()
+	// Another create may have won while this request waited for the workspace.
+	existing, retry, validationErr = s.agentSessions.ValidateRoutedCreation(workspaceID, strings.TrimSpace(body.SessionID), strings.TrimSpace(body.Label), idempotencyKey, projectID, chatSID)
+	if validationErr != nil {
+		writeError(w, http.StatusBadRequest, validationErr.Error())
+		return
+	}
+	if retry {
+		finishCreate()
+		writeJSON(w, http.StatusCreated, existing)
+		return
+	}
+	if s.requestProjectConflicts(workspaceID, projectID) {
+		writeError(w, http.StatusBadRequest, "projectId does not match the workspace's project")
+		return
+	}
+
 	// Ensure a per-workspace message reporter exists for this workspace.
 	// This handles both:
 	// - Auto-provisioned nodes: reporter may already exist from boot time
@@ -128,14 +160,13 @@ func (s *Server) handleCreateAgentSession(w http.ResponseWriter, r *http.Request
 	// - Warm node reuse: reporter already exists but session ID needs updating
 	if chatSID != "" && projectID != "" {
 		r := s.getOrCreateReporter(workspaceID, projectID, chatSID)
-		if r != nil {
-			// Always update session ID: handles warm-node reuse where the workspace
-			// is reused for a new task with a different chatSessionID. SetSessionID
-			// drains and quarantines pending messages from the previous session.
-			if err := r.SetSessionID(chatSID); err != nil {
-				writeError(w, http.StatusServiceUnavailable, "message session switch refused; pending messages retained")
-				return
-			}
+		if r == nil {
+			writeError(w, http.StatusServiceUnavailable, "message reporter unavailable; pending messages retained")
+			return
+		}
+		if err := s.switchMessageReporterSession(workspaceID, r, chatSID); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "message session switch refused; pending messages retained")
+			return
 		}
 	}
 

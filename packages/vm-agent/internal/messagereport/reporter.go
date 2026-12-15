@@ -44,6 +44,10 @@ type Reporter struct {
 	// cannot succeed until a new session is selected, so the reporter drops
 	// later messages instead of growing an unwinnable outbox.
 	messageLimitReached bool
+	// A permanently refused session with no quarantine room stays in the bounded
+	// active outbox. Retry preservation locally; never repeat its HTTP rejection.
+	quarantineBlockedSession string
+	quarantineBlockedReason  string
 	// terminalPersistenceFailure disables persistence after the control plane
 	// reports that this callback resource is no longer valid. Retrying with
 	// the same workspace/session token cannot succeed, so later messages are
@@ -195,7 +199,8 @@ func (r *Reporter) SetWorkspaceID(id string) {
 }
 
 // Enqueue inserts a message into the SQLite outbox for eventual delivery.
-// It is non-blocking and safe to call from any goroutine.
+// It is safe to call from any goroutine; a session handoff briefly serializes
+// enqueue with its bounded drain and durable preservation step.
 // Returns an error if the outbox is at capacity.
 func (r *Reporter) Enqueue(msg Message) error {
 	return r.enqueue(msg, "")
@@ -335,8 +340,7 @@ func (r *Reporter) flushLoop() {
 // (attempts counter is bumped) for retry on the next tick.
 //
 // flushMu is held for the duration to serialize with SetSessionID's
-// outbox clear, preventing stale messages from being shipped after a
-// session switch.
+// preservation boundary, so each session is settled before the next sends.
 func (r *Reporter) flush() {
 	r.flushMu.Lock()
 	defer r.flushMu.Unlock()
@@ -370,6 +374,9 @@ func (r *Reporter) flush() {
 				// A renewed token replaced the one that got 401: resend now.
 				rotatedRetries++
 				continue
+			}
+			if errors.Is(err, errQuarantineCapacity) {
+				return
 			}
 			if errors.Is(err, errAwaitingCredential) {
 				// Held until a new token arrives; not a delivery attempt.

@@ -1,5 +1,5 @@
-import { maybeJsonRecord } from '../lib/runtime-validation';
 import type { Env } from '../env';
+import { maybeJsonRecord } from '../lib/runtime-validation';
 import { nodeAgentRequest } from './node-agent';
 
 /** Drain/quarantine the old identity before changing its callback binding. Old

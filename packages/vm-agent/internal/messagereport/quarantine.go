@@ -3,8 +3,10 @@ package messagereport
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 )
 
 // QuarantinedMessage is an original outbox row with its recovery metadata.
@@ -30,11 +32,14 @@ func (r *Reporter) ExportQuarantine(after int64) (QuarantinePage, error) {
 	if r == nil {
 		return page, fmt.Errorf("messagereport: reporter unavailable")
 	}
-	return ExportQuarantineDatabase(r.db, r.cfg, after)
+	r.mu.Lock()
+	includePending := r.quarantineBlockedSession != ""
+	r.mu.Unlock()
+	return ExportQuarantineDatabase(r.db, r.cfg, after, includePending)
 }
 
 // ExportQuarantineDatabase also works when reporter startup refused a handoff.
-func ExportQuarantineDatabase(db *sql.DB, cfg Config, after int64) (QuarantinePage, error) {
+func ExportQuarantineDatabase(db *sql.DB, cfg Config, after int64, includePending bool) (QuarantinePage, error) {
 	page := QuarantinePage{Messages: []QuarantinedMessage{}}
 	defaults := DefaultConfig()
 	if cfg.BatchMaxSize <= 0 {
@@ -44,9 +49,9 @@ func ExportQuarantineDatabase(db *sql.DB, cfg Config, after int64) (QuarantinePa
 		cfg.BatchMaxBytes = defaults.BatchMaxBytes
 	}
 	rows, err := db.Query(`SELECT id, message_id, session_id, role, content,
-  COALESCE(tool_metadata, ''), created_at, COALESCE(origin, ''), quarantined_at,
-  COALESCE(quarantine_reason, ''), COALESCE(successor_session_id, '')
-  FROM message_outbox WHERE quarantined_at IS NOT NULL AND id > ? ORDER BY id LIMIT ?`, after, cfg.BatchMaxSize+1)
+  COALESCE(tool_metadata, ''), created_at, COALESCE(origin, ''), COALESCE(quarantined_at, ''),
+  COALESCE(quarantine_reason, 'preservation_pending'), COALESCE(successor_session_id, '')
+  FROM message_outbox WHERE (quarantined_at IS NOT NULL OR ?) AND id > ? ORDER BY id LIMIT ?`, includePending, after, cfg.BatchMaxSize+1)
 	if err != nil {
 		return page, err
 	}
@@ -81,9 +86,9 @@ func (r *Reporter) LogRetainedMessages(reason string) {
 		return
 	}
 	r.mu.Lock()
-	workspaceID := r.workspaceID
+	workspaceID, currentSessionID := r.workspaceID, r.sessionID
 	r.mu.Unlock()
-	rows, err := r.db.Query(`SELECT session_id, COALESCE(successor_session_id,''), COUNT(*) FROM message_outbox WHERE quarantined_at IS NOT NULL GROUP BY session_id, successor_session_id`)
+	rows, err := r.db.Query(`SELECT session_id, COALESCE(successor_session_id,?), COUNT(*) FROM message_outbox GROUP BY session_id, successor_session_id`, currentSessionID)
 	if err != nil {
 		slog.Error("messagereport: cannot inspect retained quarantine", "workspaceId", workspaceID, "error", err)
 		return
@@ -98,4 +103,43 @@ func (r *Reporter) LogRetainedMessages(reason string) {
 		}
 		slog.Error("messagereport: undelivered originals retained on node disk; node destruction will lose these rows unless exported", "workspaceId", workspaceID, "oldSessionId", oldID, "newSessionId", newID, "rowCount", count, "reason", reason)
 	}
+}
+
+var errQuarantineCapacity = errors.New("messagereport: quarantine capacity exhausted; originals held for export")
+
+// quarantineUndeliverableSession retains every original row of a refused
+// session outside the delivery queue. A reused workspace can keep delivering
+// its current session while the owner exports the refused originals.
+func (r *Reporter) quarantineUndeliverableSession(batch []outboxRow, wsID, reason string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	sessionID := batch[0].sessionID
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var retained, pending int
+	if err = tx.QueryRow("SELECT COUNT(*) FROM message_outbox WHERE quarantined_at IS NOT NULL").Scan(&retained); err != nil {
+		return err
+	}
+	if err = tx.QueryRow("SELECT COUNT(*) FROM message_outbox WHERE quarantined_at IS NULL AND session_id = ?", sessionID).Scan(&pending); err != nil {
+		return err
+	}
+	if retained+pending > r.cfg.QuarantineMaxSize {
+		if r.quarantineBlockedSession != sessionID {
+			slog.Error("messagereport: cannot quarantine rejected session; originals held for export without further HTTP retries", "workspaceId", wsID, "oldSessionId", sessionID, "newSessionId", r.sessionID, "rowCount", pending)
+		}
+		r.quarantineBlockedSession, r.quarantineBlockedReason = sessionID, reason
+		return errQuarantineCapacity
+	}
+	_, err = tx.Exec(`UPDATE message_outbox SET quarantined_at = ?, quarantine_reason = ?, successor_session_id = ? WHERE session_id = ? AND quarantined_at IS NULL`, time.Now().UTC().Format(time.RFC3339Nano), reason, r.sessionID, sessionID)
+	if err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	slog.Warn("messagereport: rejected session quarantined; export through message-quarantine", "workspaceId", wsID, "oldSessionId", sessionID, "newSessionId", r.sessionID, "rowCount", pending, "reason", reason)
+	return nil
 }
