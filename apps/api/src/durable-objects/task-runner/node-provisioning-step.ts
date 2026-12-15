@@ -282,6 +282,7 @@ export async function handleNodeProvisioning(
     let createdNode;
     try {
       createdNode = await createNodeRecord(rc.env, {
+        taskProvisioned: true,
         userId: state.userId,
         credentialAttributionUserId: state.config.credentialAttributionUserId,
         credentialAttributionProjectId: state.config.credentialAttributionProjectId,

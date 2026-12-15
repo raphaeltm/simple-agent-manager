@@ -14,6 +14,7 @@ import { ulid } from '../lib/ulid';
 import { ACTIVE_WORKSPACE_RESERVATION_STATUS_SQL } from './workspace-reservation-usage';
 
 export type NodeLifecycleDecisionSource =
+  | 'task_runner'
   | 'node_lifecycle'
   | 'cleanup_sweep'
   | 'warm_handoff'
@@ -23,6 +24,7 @@ export type NodeLifecycleDecisionSource =
   | 'provider_existence';
 
 export type NodeLifecycleDecision =
+  | 'boot_recovery_refused'
   // NodeLifecycle DO
   | 'kept_active'
   | 'marked_warm'
