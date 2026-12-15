@@ -69,7 +69,7 @@
     "@typescript-eslint/parser": "catalog:",
     "@vitest/coverage-v8": "catalog:",
     "better-sqlite3": "^13.0.3",
-    "drizzle-kit": "0.26.2",
+    "drizzle-kit": "0.31.11",
     "eslint": "catalog:",
     "execa": "catalog:",
     "fast-check": "4.11.0",
