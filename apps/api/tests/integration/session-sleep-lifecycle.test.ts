@@ -570,7 +570,9 @@ describe('terminal session sleep lifecycle integration', () => {
         beforeExternalMutation: expect.any(Function),
       })
     );
-    expect(mocks.sleepVmAgentContainer).toHaveBeenCalledWith(env, 'mixed-instant-node');
+    expect(mocks.sleepVmAgentContainer).toHaveBeenCalledWith(env, 'mixed-instant-node', {
+      requestTimeoutMs: undefined,
+    });
     expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalledWith(
       'mixed-instant-node',
       'mixed-instant-workspace',

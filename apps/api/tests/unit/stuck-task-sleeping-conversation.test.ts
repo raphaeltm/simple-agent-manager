@@ -67,7 +67,7 @@ vi.mock('../../src/services/node-agent', async (importOriginal) => ({
   }),
 }));
 vi.mock('../../src/services/project-data', () => ({
-  getSession: vi.fn(async () => ({ status: 'active' })),
+  getSession: vi.fn(async () => ({ status: 'active', workspaceId: WORKSPACE_ID })),
   getSessionState: vi.fn(async () => ({ activity: 'idle', activityAt: Date.now() - 60_000 })),
   persistMessage: vi.fn(async () => 'notice-1'),
   sleepSession: vi.fn(async () => true),

@@ -18,10 +18,9 @@ describe('warm node pooling lifecycle integration', () => {
     resolve(process.cwd(), 'src/services/task-runner.ts'),
     'utf8'
   );
-  const doFile = readFileSync(
-    resolve(process.cwd(), 'src/durable-objects/node-lifecycle.ts'),
-    'utf8'
-  );
+  const doFile = ['node-lifecycle-warm-pool.ts', 'node-lifecycle.ts']
+    .map((file) => readFileSync(resolve(process.cwd(), 'src/durable-objects', file), 'utf8'))
+    .join('\n');
   const cleanupFile = [
     'index.ts',
     'config.ts',
@@ -93,7 +92,9 @@ describe('warm node pooling lifecycle integration', () => {
     });
 
     it('cron sweep finds stale warm nodes and calls strict resource deletion', () => {
-      expect(cleanupFile).toMatch(/deleteNodeResourcesStrict\(\s*node\.id,\s*node\.user_id,\s*env[,)\s]/);
+      expect(cleanupFile).toMatch(
+        /deleteNodeResourcesStrict\(\s*node\.id,\s*node\.user_id,\s*env[,)\s]/
+      );
     });
 
     it('cron sweep also enforces max auto-provisioned node lifetime', () => {

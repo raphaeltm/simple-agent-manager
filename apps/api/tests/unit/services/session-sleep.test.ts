@@ -166,11 +166,46 @@ function buildD1Database(
   } = {}
 ): D1Database {
   return {
-    prepare: vi.fn(() => {
+    prepare: vi.fn((query: string) => {
       const statement = {
-        bind: vi.fn(() => ({
+        bind: vi.fn((...params: unknown[]) => ({
           run: vi.fn(async () => ({ success: true, meta: { changes: 1 } })),
           first: vi.fn(async () => {
+            if (query.includes('JOIN session_snapshots s ON s.workspace_id = w.id')) {
+              // This unit fixture has one exact runtime. Model its claim crossing
+              // stopping through the real service's calls, rather than granting
+              // the new read-only preflight an unconditional successful row.
+              // Integration/Workers suites evaluate the guard's actual SQL.
+              const claimInput = mocks.claimSessionSnapshotSleep.mock.calls.at(-1)?.[2];
+              const claimed = await mocks.claimSessionSnapshotSleep.mock.results.at(-1)?.value;
+              const stoppingCall = mocks.beginSessionSnapshotStopping.mock.calls.at(-1);
+              const beganStopping =
+                await mocks.beginSessionSnapshotStopping.mock.results.at(-1)?.value;
+              let stoppingClaimId: string | null = null;
+              if (claimed?.phase === 'stopping' && typeof claimInput?.claimId === 'string') {
+                stoppingClaimId = claimInput.claimId;
+              } else if (beganStopping === true && typeof stoppingCall?.[2] === 'string') {
+                stoppingClaimId = stoppingCall[2];
+              }
+              const expected = [
+                'workspace-1',
+                'project-1',
+                'user-1',
+                'node-1',
+                'chat-1',
+                null,
+                'project-1',
+                'user-1',
+                'chat-1',
+                stoppingClaimId,
+                0,
+              ];
+              return stoppingClaimId &&
+                params.length === expected.length &&
+                params.every((value, index) => value === expected[index])
+                ? { id: 'workspace-1' }
+                : null;
+            }
             if (options.throwOnChildQuery) {
               throw new Error('child task query failed');
             }
@@ -327,7 +362,11 @@ describe('sleepWorkspaceSession', () => {
     mocks.verifyRestorableSessionSnapshotArtifacts.mockResolvedValue(true);
     mocks.verifySessionSnapshotArtifactsForSleep.mockResolvedValue(true);
     mocks.sleepSession.mockResolvedValue(true);
-    mocks.getSession.mockResolvedValue({ status: 'active' });
+    mocks.getSession.mockResolvedValue({
+      id: 'chat-1',
+      workspaceId: 'workspace-1',
+      status: 'active',
+    });
     mocks.getSessionState.mockResolvedValue({ activity: 'idle', activityAt: 100 });
     mocks.getAcpSession.mockResolvedValue(null);
     mocks.scheduleWorkspaceDeletion.mockResolvedValue(undefined);
@@ -1287,7 +1326,9 @@ describe('sleepWorkspaceSession', () => {
       reason: 'test',
     });
 
-    expect(mocks.sleepVmAgentContainer).toHaveBeenCalledWith(expect.anything(), 'node-1');
+    expect(mocks.sleepVmAgentContainer).toHaveBeenCalledWith(expect.anything(), 'node-1', {
+      requestTimeoutMs: undefined,
+    });
     expect(mocks.stopWorkspaceOnNode).not.toHaveBeenCalled();
     expect(db.batch).toHaveBeenCalledWith(expect.arrayContaining([expect.anything()]));
     expect(db.batch.mock.calls[0]?.[0]).toHaveLength(4);
@@ -1398,7 +1439,13 @@ describe('sleepWorkspaceSession', () => {
     expect(mocks.beginSessionSnapshotStopping).toHaveBeenCalledTimes(1);
     expect(mocks.stopWorkspaceOnNode).toHaveBeenCalledTimes(1);
     expect(mocks.failSessionSnapshotSleepBeforeTeardown).not.toHaveBeenCalled();
-    expect(database.prepare).not.toHaveBeenCalled();
+    // The runtime/claim authorization preflight is required; child lineage is
+    // still never consulted, and no additional database read is permitted here.
+    expect(database.prepare).toHaveBeenCalledTimes(1);
+    expect(database.prepare).toHaveBeenCalledWith(
+      expect.stringContaining('JOIN session_snapshots s ON s.workspace_id = w.id')
+    );
+    expect(database.prepare).not.toHaveBeenCalledWith(expect.stringMatching(/\bFROM\s+tasks\b/i));
   });
 
   // `POST /api/workspaces/:id/sleep` calls sleepWorkspaceSession directly, with no
