@@ -36,8 +36,9 @@ Before relinking or recycling a warm node, drain the old session while its callb
 - [x] Wire VM prepare handoff before API binding CAS; retain strict API session mismatch rejection.
 - [x] Regression and cross-boundary contract tests; prove each new guard discriminating.
 - [x] Full validation and local specialist review.
-- [ ] Fresh-VM staging chat, in-flight warm switch, ProjectData completeness.
-- [ ] Archive task/update research B1 in PR; merge after gates, production deploy health/version smoke.
+- [x] Fresh-VM staging chat and sleep/wake restore, ProjectData completeness. Coordinator amended live A→B criterion because no sanctioned trigger exists on main; the actual SetSessionID stalled-delivery and API contract tests prove A→B.
+- [x] Archive task/update research B1 in PR.
+- [ ] Merge after CI gates; monitor production deploy and health/version smoke (tracked in PR #3135).
 
 Data flow: `session_host_config.go:sessionHostGatewayConfig` binds producer chat ID → `server_message_reporter.go:messageReporterAdapter.Enqueue` → `Reporter.EnqueueForSession` → SQLite outbox → `ensureSessionLinked` invokes VM `/message-session` before D1 binding changes → `Reporter.SwitchSession`/`SetSessionID` drains old callback → `/api/workspaces/:id/messages` enforces old current binding → ProjectData. Original undelivered rows retain IDs, sequence, timestamps, content, metadata and origin in SQLite quarantine. No new dependency; additive migration.
 
@@ -50,4 +51,11 @@ Data flow: `session_host_config.go:sessionHostGatewayConfig` binds producer chat
 - Root lint (23 tasks), typecheck (38), build (19), full tests (41 with concurrency 2), and full Go tests passed. Initial installer timeout failures passed on isolated and full reduced-concurrency reruns. Reporter race tests and context-budget check passed.
 - Final Go, Cloudflare/security, completion/test, documentation, environment and constitution reviews all passed.
 - Archived during `/do` Phase 4 as required by the workflow; staging and production completion are tracked in PR #3135 and remain merge-blocking.
-- Global staging D1 preflight found zero live nodes at 2026-12-15 06:49:59 UTC; workload sign-in works. Fresh VM staging verification remains pending.
+## Staging verification (2026-12-15)
+
+- Staging2 global D1 confirmed zero live nodes after deleting the old sleeping node via its owner API, before deployment. Installation service job `f3b6dff191071f46695ba6a3031bd9c3` completed at 07:39:20 UTC, commit `c6d6e8ba11147c7d8c1bf5421411f6ef185b6859`.
+- Standard smoke: 12 passed, 1 opt-in audit skipped. Additional Playwright dashboard/projects/settings and live chat navigation passed with no uncaught page errors.
+- Fresh VM `01M9WAC6K5QQMW1HHZSCDGK3E8` reported release `3c738d7b40021693a3ee44d23622e72e0b21e1b3` and heartbeat at 07:45:20 UTC. Real Claude Code conversation `9479295e-2fc1-4fab-9ee5-5ff2474fbaa4` in project `01M9WABTJM4WYR4JNBJ1XJVDX9` persisted BEGIN/DONE, all ten numbered shell output lines, and 15 correctly attributed rows. Quarantine was empty.
+- Sleep completed with a snapshot; normal queued follow-up woke the conversation on the same warm VM into restored workspace `01M9WAQ0SM7V3RPWCKKM8R4PYT`. The restored agent produced RESTORED and recalled the first/last numbered lines. All 15 originals were byte-for-byte unchanged among 23 unique, correctly attributed ProjectData rows; quarantine remained empty.
+- Main has no sanctioned public operation that replaces an already-linked workspace's chat: recovery and reserved-allocation writers require null/same-session bindings; public agent-session creation uses the workspace's current chat. The coordinator explicitly replaced live A→B with the real chat/restore checks above plus the stalled real SetSessionID and Worker callback/ProjectData contract tests. No direct D1 mutation or fabricated internal relink was used.
+- Release/production health and version verification remains a PR workflow gate; no production provisioning test is authorized.

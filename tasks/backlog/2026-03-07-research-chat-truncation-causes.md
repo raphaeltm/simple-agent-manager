@@ -31,7 +31,7 @@
 > - **Moot/dropped:** A2, A3 and C4 went with the DO-only chat (PR #978); A4 is now sleep/wake
 >   (PR #1785).
 
-**B1 fix candidate (2026-12-15, PR #3135):** pre-relink drain, bounded durable quarantine/export and immutable producer attribution are implemented and automated validation passed. Live staging/release gates remain pending in the PR. See `tasks/archive/2026-09-25-reporter-session-switch-unsent-rows.md`.
+**B1 fix (2026-12-15, PR #3135):** pre-relink drain, bounded durable quarantine/export and immutable producer attribution are implemented. Automated validation and fresh-VM chat/sleep/wake staging passed: all 15 original rows survived unchanged among 23 correctly attributed rows, with no false quarantine. Release checks are tracked in the PR. See `tasks/archive/2026-09-25-reporter-session-switch-unsent-rows.md`.
 
 ## Problem Statement
 
@@ -86,9 +86,9 @@ If the workspace is stopped (idle cleanup alarm, explicit stop, or stuck-task cr
 
 ### B1. MessageReporter outbox cleared on warm node reuse
 
-When a warm node is reused for a new task, `SetSessionID()` clears all unsent messages from the previous session's outbox. If the flush timer hasn't fired yet, those messages are permanently lost.
+Before PR #3135, `SetSessionID()` cleared unsent messages when a warm workspace switched chat identity. A switch before the flush completed permanently lost those rows.
 
-**Fix candidate:** PR #3135 replaces deletion with pre-relink drain and durable preservation (`session_switch.go:SetSessionID`), while preserving strict callback identity checks. Staging and release evidence is tracked in that PR.
+**Fix:** PR #3135 replaces deletion with pre-relink drain and durable preservation (`session_switch.go:SetSessionID`), while preserving strict callback identity checks. Staging chat/restore and stalled A→B tests passed; release evidence is tracked in that PR.
 
 **Original key code path:** `packages/vm-agent/internal/messagereport/reporter.go:SetSessionID()`
 
