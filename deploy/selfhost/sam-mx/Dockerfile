@@ -1,7 +1,7 @@
 # sam-mx: the inbound SMTP receiver for agent email (compose profile `mail-in`). Both images are
 # pinned by digest; Go modules are pinned by go.sum.
 # Go 1.26.12-alpine3.24. Use the digest as the single authoritative image reference.
-FROM golang@sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183 AS build
+FROM golang@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
