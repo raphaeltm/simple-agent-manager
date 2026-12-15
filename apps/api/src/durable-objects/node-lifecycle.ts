@@ -47,6 +47,10 @@ import {
 } from '../services/node-lifecycle-decisions';
 import { deferAlarmWhenDisabled } from '../services/operational-kill-switch';
 import { type SessionRecoverySourceTaskGuard } from '../services/session-recovery-authority';
+import {
+  runSessionSleepRequest,
+  type SessionSleepRequest,
+} from '../services/session-sleep-request';
 import { boundedWarmPlacementClaimGuardSql } from '../services/warm-placement-claims';
 import type { WorkspaceDeletionIdentity } from '../services/workspace-deletion';
 import {
@@ -79,6 +83,13 @@ export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
       this.env as Env
     ));
   }
+  /** Own the operation independently of the browser HTTP/RPC caller. */
+  async sleepWorkspaceSession(input: SessionSleepRequest) {
+    if (!this.ctx.id.equals((this.env as Env).NODE_LIFECYCLE.idFromName(input.nodeId)))
+      throw new Error('Session sleep node identity mismatch');
+    return runSessionSleepRequest(this.env as Env, this.ctx, input);
+  }
+
   async startProvisioning(input: DirectProvisioningInput): Promise<void> {
     await this.provisioning().start(input);
   }

@@ -201,12 +201,6 @@ export async function completeSleepTeardown(
   if (!safe.idle) throw new Error(sessionSleepDeferralReason(safe, activity));
   if (verified?.startupFailureIntentJson && !(await loadInstantStartupFailureAgent(env, verified)))
     throw new Error('Startup preservation runtime changed or sibling agent is retained');
-  await ensureProjectDataSleeping(
-    env,
-    workspace,
-    claimId,
-    Boolean(verified?.startupFailureIntentJson)
-  );
 
   // `stopping` is durable before this I/O. An interrupted or ambiguous stop
   // is retried forward; it is never rolled back to a deliverable active chat.
@@ -242,7 +236,10 @@ export async function completeSleepTeardown(
           startupFailureIntentJson: verified.startupFailureIntentJson,
         },
       });
-    } else await sleepVmAgentContainer(env, workspace.nodeId);
+    } else
+      await sleepVmAgentContainer(env, workspace.nodeId, {
+        requestTimeoutMs: options.requestTimeoutMs,
+      });
   } else {
     try {
       await stopWorkspaceOnNode(workspace.nodeId, workspace.id, env, workspace.userId, {
@@ -257,6 +254,15 @@ export async function completeSleepTeardown(
       if (!workspaceStopAlreadyConfirmed(error)) throw error;
     }
   }
+
+  // Publish sleeping only after the runtime has acknowledged its stop. The
+  // durable stopping claim already fences prompt delivery during the gap.
+  await ensureProjectDataSleeping(
+    env,
+    workspace,
+    claimId,
+    Boolean(verified?.startupFailureIntentJson)
+  );
 
   const now = new Date().toISOString();
   const finalizationClaim = sleepFinalizationClaim(workspace, claimId, verified);

@@ -51,6 +51,7 @@ export default defineConfig({
         compatibilityDate: '2024-04-03',
         // Keep deployed rejection timing; the inspector stub lets Vitest 5 load at this date.
         compatibilityFlags: [
+          'durable_object_io_tasks_prevent_eviction',
           'enable_nodejs_inspector_module',
           'nodejs_compat',
           'unhandled_rejection_after_microtask_checkpoint',

@@ -308,6 +308,7 @@ export function createSessionSleepFixture(taskStatus: string, getActivity: () =>
     }
   );
 
+  const retainedSleep: Promise<unknown>[] = [];
   const env = {
     DATABASE: createSqliteD1(sqlite),
     R2: { head: mocks.r2Head },
@@ -320,6 +321,19 @@ export function createSessionSleepFixture(taskStatus: string, getActivity: () =>
     NODE_LIFECYCLE: {
       idFromName: vi.fn(() => 'node-do-id'),
       get: vi.fn(() => ({
+        sleepWorkspaceSession: async (
+          input: import('../../src/services/session-sleep-request').SessionSleepRequest
+        ) => {
+          const { NodeLifecycle } = await import('../../src/durable-objects/node-lifecycle');
+          const owner = new NodeLifecycle(
+            {
+              id: { equals: (id: unknown) => id === 'node-do-id' },
+              waitUntil: (promise: Promise<unknown>) => retainedSleep.push(promise),
+            } as unknown as DurableObjectState,
+            env
+          );
+          return owner.sleepWorkspaceSession(input);
+        },
         markIdle: mocks.markIdle,
         scheduleWorkspaceDeletion: mocks.scheduleWorkspaceDeletion,
       })),
@@ -329,6 +343,7 @@ export function createSessionSleepFixture(taskStatus: string, getActivity: () =>
     sqlite,
     env,
     order,
+    retainedSleep,
     get sessionStatus() {
       return sessionStatus;
     },

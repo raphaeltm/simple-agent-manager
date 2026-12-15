@@ -84,7 +84,8 @@ describe('chat sleep designed outcomes through the combined app', () => {
     return app.request(
       'https://api.example.test/api/projects/project-1/sessions/chat-1/sleep',
       { method: 'POST' },
-      env
+      env,
+      { waitUntil: vi.fn(), passThroughOnException: vi.fn(), props: {} }
     );
   }
 
@@ -113,6 +114,91 @@ describe('chat sleep designed outcomes through the combined app', () => {
     expect(errorLog).not.toHaveBeenCalled();
     expect((await post()).status).toBe(200);
   });
+
+  it.each(['vm', 'cf-container'] as const)(
+    'finishes %s sleep after browser disconnect, beyond the HTTP grace, without a sweep',
+    async (runtime) => {
+      sqlite.prepare('UPDATE nodes SET runtime = ?').run(runtime);
+      const controller = new AbortController();
+      let releaseStop!: () => void;
+      let stopEntered!: () => void;
+      const stopping = new Promise<void>((resolve) => {
+        stopEntered = resolve;
+      });
+      const stopGate = new Promise<void>((resolve) => {
+        releaseStop = resolve;
+      });
+      const stop = runtime === 'vm' ? mocks.stopWorkspaceOnNode : mocks.sleepVmAgentContainer;
+      stop.mockImplementation(async () => {
+        stopEntered();
+        await stopGate;
+      });
+      let releaseFinalization!: () => void;
+      let sleepingEntered!: () => void;
+      const sleeping = new Promise<void>((resolve) => {
+        sleepingEntered = resolve;
+      });
+      const finalizationGate = new Promise<void>((resolve) => {
+        releaseFinalization = resolve;
+      });
+      const publishSleeping = mocks.sleepSession.getMockImplementation()!;
+      mocks.sleepSession.mockImplementation(async (...args) => {
+        const result = await publishSleeping(...args);
+        sleepingEntered();
+        await finalizationGate;
+        return result;
+      });
+      // Node's Request.abort does not cancel JavaScript. Model the Workers I/O
+      // lifetime at the D1 boundary: after disconnect only a retained DO operation
+      // can use the binding. The route, DO RPC method and sleep service are real;
+      // SQLite evaluates their real finalization predicates. Staging proves the
+      // platform cancellation/retention behavior against a real disconnected browser.
+      const batch = env.DATABASE.batch.bind(env.DATABASE);
+      env.DATABASE.batch = (async (...args: Parameters<typeof batch>) => {
+        if (controller.signal.aborted && fixture.retainedSleep.length === 0)
+          throw new DOMException('Invocation cancelled', 'AbortError');
+        return batch(...args);
+      }) as typeof batch;
+      const response = app.request(
+        new Request('https://api.example.test/api/projects/project-1/sessions/chat-1/sleep', {
+          method: 'POST',
+          signal: controller.signal,
+        }),
+        undefined,
+        env,
+        { waitUntil: vi.fn(), passThroughOnException: vi.fn(), props: {} }
+      );
+      await stopping;
+      // The stop is in flight: the UI's canonical status must remain honest.
+      expect(fixture.sessionStatus).toBe('active');
+      expect(sqlite.prepare('SELECT sleep_status FROM session_snapshots').get()).toEqual({
+        sleep_status: 'stopping',
+      });
+      releaseStop();
+      await sleeping;
+      expect(fixture.sessionStatus).toBe('sleeping');
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(31_000);
+      releaseFinalization();
+      await Promise.all(fixture.retainedSleep);
+      expect((await response).status).toBe(200);
+      expect(fixture.retainedSleep).toHaveLength(1);
+      expect(stop).toHaveBeenCalledOnce();
+      expect(sqlite.prepare('SELECT status FROM workspaces').get()).toEqual({ status: 'sleeping' });
+      expect(sqlite.prepare('SELECT status FROM agent_sessions').get()).toEqual({
+        status: 'sleeping',
+      });
+      expect(
+        sqlite.prepare('SELECT sleep_status, sleeping_at FROM session_snapshots').get()
+      ).toEqual({
+        sleep_status: 'sleeping',
+        sleeping_at: expect.any(String),
+      });
+      if (runtime === 'vm') expect(mocks.stopComputeTracking).toHaveBeenCalledOnce();
+      expect(fixture.sessionStatus).toBe('sleeping');
+      expect(errorLog).not.toHaveBeenCalled();
+    }
+  );
 
   it('reports a foreign sleep claim as a conflict', async () => {
     sqlite
