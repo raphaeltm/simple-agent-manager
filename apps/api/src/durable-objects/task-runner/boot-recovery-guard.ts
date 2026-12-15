@@ -16,7 +16,7 @@ export type BootRecoveryNode = NonNullable<NodeReadinessRow> & {
 };
 
 /** Diagnostic predicates mirror the quarantine; the atomic UPDATE remains the safety boundary. */
-export async function readBootRecoveryNode(
+export function readBootRecoveryNode(
   state: TaskRunnerState,
   rc: TaskRunnerContext,
   nodeId: string
@@ -102,4 +102,40 @@ export async function retainBootProvisioningProof(
   )
     .bind(nodeId, state.userId)
     .run();
+}
+
+const DEFAULT_BOOT_MAX_REPLACEMENTS = 1;
+
+/** Persist the allocation receipt and bounded replacement decision before any cleanup I/O. */
+export async function ensureBootRecoveryIntent(
+  state: TaskRunnerState,
+  rc: TaskRunnerContext,
+  reason: string
+): Promise<void> {
+  const pending = state.bootRecovery;
+  if (!pending) {
+    const configured = Number(
+      rc.env.TASK_RUNNER_BOOT_MAX_REPLACEMENTS ?? DEFAULT_BOOT_MAX_REPLACEMENTS
+    );
+    const limit =
+      Number.isSafeInteger(configured) && configured >= 0
+        ? configured
+        : DEFAULT_BOOT_MAX_REPLACEMENTS;
+    if (
+      !state.stepResults.autoProvisioned ||
+      !state.stepResults.nodeId ||
+      state.stepResults.workspaceId ||
+      state.stepResults.agentStarted ||
+      !['node_agent_ready', 'node_provisioning'].includes(state.currentStep)
+    ) {
+      throw Object.assign(new Error(`Node boot recovery exhausted or unavailable: ${reason}`), {
+        permanent: true,
+      });
+    }
+    const replace = (state.bootReplacementCount ?? 0) < limit;
+    if (replace) state.bootReplacementCount = (state.bootReplacementCount ?? 0) + 1;
+    state.bootRecovery = { nodeId: state.stepResults.nodeId, reason, replace };
+    state.stepResults.autoProvisioned = false;
+    await rc.ctx.storage.put('state', state);
+  }
 }

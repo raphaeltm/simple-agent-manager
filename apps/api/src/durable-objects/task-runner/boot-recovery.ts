@@ -6,6 +6,7 @@ import { deleteNodeResourcesStrict } from '../../services/strict-node-deletion';
 import { releaseVmProvisioningLease } from '../../services/vm-admission-control';
 import { boundedWarmPlacementClaimGuardSql } from '../../services/warm-placement-claims';
 import {
+  ensureBootRecoveryIntent,
   readBootRecoveryNode,
   refuseBootRecovery,
   retainBootProvisioningProof,
@@ -14,40 +15,13 @@ import { getBootReadinessFailure } from './readiness';
 import { assertTaskExecutionAuthority } from './task-execution-authority';
 import type { TaskRunnerContext, TaskRunnerState } from './types';
 
-const DEFAULT_BOOT_MAX_REPLACEMENTS = 1;
-
 /** Retain cleanup intent across I/O; accept late readiness before destructive quarantine. */
 export async function recoverNodeBoot(
   state: TaskRunnerState,
   rc: TaskRunnerContext,
   reason: string
 ): Promise<void> {
-  const pending = state.bootRecovery;
-  if (!pending) {
-    const configured = Number(
-      rc.env.TASK_RUNNER_BOOT_MAX_REPLACEMENTS ?? DEFAULT_BOOT_MAX_REPLACEMENTS
-    );
-    const limit =
-      Number.isSafeInteger(configured) && configured >= 0
-        ? configured
-        : DEFAULT_BOOT_MAX_REPLACEMENTS;
-    if (
-      !state.stepResults.autoProvisioned ||
-      !state.stepResults.nodeId ||
-      state.stepResults.workspaceId ||
-      state.stepResults.agentStarted ||
-      !['node_agent_ready', 'node_provisioning'].includes(state.currentStep)
-    ) {
-      throw Object.assign(new Error(`Node boot recovery exhausted or unavailable: ${reason}`), {
-        permanent: true,
-      });
-    }
-    const replace = (state.bootReplacementCount ?? 0) < limit;
-    if (replace) state.bootReplacementCount = (state.bootReplacementCount ?? 0) + 1;
-    state.bootRecovery = { nodeId: state.stepResults.nodeId, reason, replace };
-    state.stepResults.autoProvisioned = false;
-    await rc.ctx.storage.put('state', state);
-  }
+  await ensureBootRecoveryIntent(state, rc, reason);
   const intent = state.bootRecovery;
   if (!intent) throw new Error('Missing persisted boot recovery intent');
   await assertTaskExecutionAuthority(rc.env, state);
