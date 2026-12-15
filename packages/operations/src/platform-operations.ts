@@ -169,7 +169,7 @@ export const samIdeaCreate = defineOperation({
   name: 'sam_idea_create',
   title: 'Create idea',
   description:
-    'Use this when you want to record a new project idea. Returns its ID, status and link. Reuse requestKey on retries.',
+    'Use this when you want to record a new project idea. Returns its ID, status and link. Oversized titles or content return invalid_input without saving; shorten the title/plan, then post extra content as a note on the created idea. Reuse requestKey on retries.',
   kind: 'write',
   input: v.object({
     ...base,
@@ -196,7 +196,7 @@ export const samIdeaUpdate = defineOperation({
   name: 'sam_idea_update',
   title: 'Update idea',
   description:
-    'Keep content as the current plan. Edit content when the plan changes; post progress, findings and decisions as a note. Existing content/append behavior is unchanged. Reuse requestKey on retries.',
+    'Keep content as the current plan. Edit content when the plan changes; post progress, findings and decisions as a note. Content appends by default (append=false replaces). Oversized titles, replacements or combined appends return invalid_input without saving any fields; shorten the title/plan or post a note instead. Successful writes return updated=true. Reuse requestKey on retries.',
   kind: 'write',
   input: v.object({
     ...base,

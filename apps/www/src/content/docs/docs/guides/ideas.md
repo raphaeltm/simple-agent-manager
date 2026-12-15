@@ -212,3 +212,15 @@ files, pull requests, related ideas and recent updates linked to it), `ideas_wri
 to post an update without changing the plan), `ideas_read` method `updates`, `ideas_read` method `context`,
 `ideas_write` method `link_session`, `ideas_write` method `link` and `ideas_read` method `search`. See the tool table in
 [AI Agents](/docs/guides/agents/#mcp-tools) for what each one does.
+
+Idea tool writes reject oversized titles and plan content with an error; they never silently
+truncate. The defaults are 200 characters for a title and 65,536 for plan content (counted as
+UTF-16 code units; installations can configure these limits). An append includes the existing
+plan and the two separating newlines. Oversized creates, replacements and appends save nothing,
+including any other fields in that call. Successful updates still return `updated: true`.
+
+If a plan is full, post a separate `ideas_write` method `update` call with `ideaId` and `note`,
+without `content`, title or other plan edits. Notes do not consume the plan's content limit.
+The Connector's `sam_idea_create` and `sam_idea_update` follow the same rules; the latter accepts
+`note` too. Read the plan before retrying a concurrent-update conflict, or shorten it with
+`append: false`. `ideas_read` method `get` reports `contentLength` so you can identify a full plan.

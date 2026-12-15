@@ -5740,7 +5740,7 @@ describe('MCP Routes', () => {
         status,
         priority: 0,
       });
-      mockD1._stmt.run.mockResolvedValueOnce({ success: true });
+      mockD1._stmt.run.mockResolvedValueOnce({ success: true, meta: { changes: 1 } });
 
       const res = await mcpRequest(
         app,
@@ -5821,7 +5821,7 @@ describe('MCP Routes', () => {
         status: 'draft',
         priority: 0,
       });
-      mockD1._stmt.run.mockResolvedValueOnce({ success: true });
+      mockD1._stmt.run.mockResolvedValueOnce({ success: true, meta: { changes: 1 } });
 
       const res = await mcpRequest(
         app,
@@ -5847,7 +5847,7 @@ describe('MCP Routes', () => {
         status: 'ready',
         priority: 0,
       });
-      mockD1._stmt.run.mockResolvedValueOnce({ success: true });
+      mockD1._stmt.run.mockResolvedValueOnce({ success: true, meta: { changes: 1 } });
 
       const res = await mcpRequest(
         app,
@@ -5875,7 +5875,7 @@ describe('MCP Routes', () => {
         status: 'draft',
         priority: 0,
       });
-      mockD1._stmt.run.mockResolvedValueOnce({ success: true });
+      mockD1._stmt.run.mockResolvedValueOnce({ success: true, meta: { changes: 1 } });
 
       const res = await mcpRequest(
         app,
@@ -5925,7 +5925,7 @@ describe('MCP Routes', () => {
         status: 'ready',
         priority: 0,
       });
-      mockD1._stmt.run.mockResolvedValueOnce({ success: true });
+      mockD1._stmt.run.mockResolvedValueOnce({ success: true, meta: { changes: 1 } });
 
       const res = await mcpRequest(
         app,
@@ -5951,7 +5951,7 @@ describe('MCP Routes', () => {
         status: 'draft',
         priority: 0,
       });
-      mockD1._stmt.run.mockResolvedValueOnce({ success: true });
+      mockD1._stmt.run.mockResolvedValueOnce({ success: true, meta: { changes: 1 } });
 
       const res = await mcpRequest(
         app,
@@ -5971,11 +5971,14 @@ describe('MCP Routes', () => {
       // and binds the new content twice (for NULL and non-NULL branches)
       const updateSql = mockD1.prepare.mock.calls[mockD1.prepare.mock.calls.length - 1][0];
       expect(updateSql).toContain('CASE WHEN description IS NULL');
+      expect(updateSql).not.toContain('substr(');
+      expect(updateSql).toContain('AND description IS ?');
       const bindCalls = mockD1._stmt.bind.mock.calls;
       const lastBind = bindCalls[bindCalls.length - 1];
       // The new content appears in the bind args (twice for the CASE branches)
       expect(lastBind[0]).toBe('Appended content');
       expect(lastBind[1]).toBe('Appended content');
+      expect(lastBind[lastBind.length - 1]).toBe('Original content');
     });
 
     it('should replace content when append=false', async () => {
@@ -5987,7 +5990,7 @@ describe('MCP Routes', () => {
         status: 'draft',
         priority: 0,
       });
-      mockD1._stmt.run.mockResolvedValueOnce({ success: true });
+      mockD1._stmt.run.mockResolvedValueOnce({ success: true, meta: { changes: 1 } });
 
       const res = await mcpRequest(
         app,
@@ -6041,7 +6044,7 @@ describe('MCP Routes', () => {
         status: 'draft',
         priority: 0,
       });
-      mockD1._stmt.run.mockResolvedValueOnce({ success: true });
+      mockD1._stmt.run.mockResolvedValueOnce({ success: true, meta: { changes: 1 } });
 
       const res = await mcpRequest(
         app,
@@ -6067,7 +6070,7 @@ describe('MCP Routes', () => {
         status: 'draft',
         priority: 0,
       });
-      mockD1._stmt.run.mockResolvedValueOnce({ success: true });
+      mockD1._stmt.run.mockResolvedValueOnce({ success: true, meta: { changes: 1 } });
 
       const res = await mcpRequest(
         app,
@@ -6093,7 +6096,7 @@ describe('MCP Routes', () => {
         status: 'draft',
         priority: 0,
       });
-      mockD1._stmt.run.mockResolvedValueOnce({ success: true });
+      mockD1._stmt.run.mockResolvedValueOnce({ success: true, meta: { changes: 1 } });
 
       const res = await mcpRequest(
         app,
@@ -6111,10 +6114,13 @@ describe('MCP Routes', () => {
       // With atomic SQL CASE, both NULL and non-NULL branches receive the new content
       const updateSql = mockD1.prepare.mock.calls[mockD1.prepare.mock.calls.length - 1][0];
       expect(updateSql).toContain('CASE WHEN description IS NULL');
+      expect(updateSql).not.toContain('substr(');
+      expect(updateSql).toContain('AND description IS ?');
       const bindCalls = mockD1._stmt.bind.mock.calls;
       const lastBind = bindCalls[bindCalls.length - 1];
       expect(lastBind[0]).toBe('First content');
       expect(lastBind[1]).toBe('First content');
+      expect(lastBind[lastBind.length - 1]).toBeNull();
     });
   });
 
