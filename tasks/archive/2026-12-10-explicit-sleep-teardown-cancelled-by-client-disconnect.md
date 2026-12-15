@@ -37,11 +37,14 @@ arrived at 08:20:58. Pre-existing: the teardown path was not changed by #3102.
 - [x] Reuse configurable NODE_AGENT_BACKGROUND_REQUEST_TIMEOUT_MS (DEFAULT 5000ms), including ordinary Instant stop.
 - [x] Exercise combined real route, real NodeLifecycle method and real SQL for VM/Instant; hold stop, abort after ProjectData sleeps, finalize beyond HTTP's 30s grace without a sweep.
 - [x] Prove retention discriminating: removing DO waitUntil produces 500 instead of 200 in exactly both disconnect cases; restore green.
-- [ ] Finish lint, typecheck, tests, build and specialist reviews.
+- [x] Specialist reviews: cloudflare-specialist/test-engineer and task-completion/constitution/doc-sync pass; AST comparison verifies behavior-neutral file-size extractions.
+- [ ] Finish full quality checks.
 - [ ] Staging: real VM Sleep, disconnect immediately at sleeping announcement, verify finalization, wake and cleanup to zero staging VMs.
-- [ ] Archive in PR after completion validation.
+- [x] Archive in PR after completion validation.
 - [ ] Merge, monitor production deploy and smoke health/version only.
 
 The Node regression models Workers invocation cancellation at the D1 binding boundary because aborting a Node Request alone cannot cancel JavaScript. Live staging remains the proof of platform disconnect semantics. No new timeout or deadline was introduced; snapshot/episode policies, retries, transcript retention and warm-node policy are unchanged.
 
 References: Cloudflare DurableObjectState waitUntil and durable_object_io_tasks_prevent_eviction documentation; rules 43, 62; existing startup-sleep ownership pattern.
+
+Validation evidence: 71 focused tests pass and 88 real Workers tests pass (chat Sleep RPC plus NodeLifecycle). Root lint 23/23 tasks and typecheck 38/38 tasks passed before behavior-neutral extraction; final affected checks run again. Removing DO retention made both disconnect cases fail during D1 finalization. The new RPC serializes AppError JSON details explicitly because Cloudflare RPC's type excludes unknown-valued records.

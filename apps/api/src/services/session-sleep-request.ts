@@ -1,6 +1,7 @@
 /** Explicit Sleep runs in NodeLifecycle, outside the browser request lifetime. */
 import type { NodeLifecycle } from '../durable-objects/node-lifecycle';
 import type { Env } from '../env';
+import { parseJsonRecord } from '../lib/runtime-validation';
 import { AppError } from '../middleware/error';
 import { getNodeAgentBackgroundRequestTimeoutMs } from './node-agent';
 import { SessionSleepError, type SessionSleepErrorKind } from './session-sleep-errors';
@@ -17,7 +18,13 @@ export interface SessionSleepRequest {
 type SessionSleepRequestOutcome =
   | { status: 'completed'; result: SleepWorkspaceSessionResult }
   | { status: 'refused'; kind: SessionSleepErrorKind | null; message: string }
-  | { status: 'app_error'; statusCode: number; body: ReturnType<AppError['toJSON']> };
+  | {
+      status: 'app_error';
+      statusCode: number;
+      error: string;
+      message: string;
+      detailsJson: string | null;
+    };
 
 /** Called in the receiving DO, never with the HTTP request's ExecutionContext. */
 export function runSessionSleepRequest(
@@ -42,7 +49,15 @@ export function runSessionSleepRequest(
           message: error.message,
         };
       if (error instanceof AppError)
-        return { status: 'app_error', statusCode: error.statusCode, body: error.toJSON() };
+        return {
+          status: 'app_error',
+          statusCode: error.statusCode,
+          error: error.error,
+          message: error.message,
+          // RPC's Serializable type excludes Record<string, unknown>; HTTP error
+          // details are JSON too, so carry that same representation explicitly.
+          detailsJson: error.details ? JSON.stringify(error.details) : null,
+        };
       throw error;
     }
   );
@@ -66,9 +81,9 @@ export async function sleepWorkspaceSessionForRequest(
   if (outcome.status === 'app_error')
     throw new AppError(
       outcome.statusCode,
-      outcome.body.error,
-      outcome.body.message,
-      outcome.body.details
+      outcome.error,
+      outcome.message,
+      outcome.detailsJson ? parseJsonRecord(outcome.detailsJson, 'sleep error details') : undefined
     );
   if (outcome.kind) throw new SessionSleepError(outcome.kind, outcome.message);
   throw new Error(outcome.message);
