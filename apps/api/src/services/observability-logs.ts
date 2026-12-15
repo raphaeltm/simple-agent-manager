@@ -1,5 +1,5 @@
-import { log } from '../lib/logger';
 import type { Env } from '../env';
+import { log } from '../lib/logger';
 import { expectJsonRecord, optionalJsonRecord } from '../lib/runtime-validation';
 import { fetchWithTimeout } from './fetch-timeout';
 import { CfApiError, redactSensitiveData } from './observability-cf-support';

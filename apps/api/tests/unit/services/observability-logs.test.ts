@@ -468,7 +468,7 @@ describe('queryCloudflareLogs()', () => {
   it('logs the complete redacted CF rejection while keeping client detail bounded', async () => {
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
     const diagnostic = {
-      padding: 'x'.repeat(300),
+      padding: 'validation context '.repeat(30),
       issues: [{ path: ['parameters', 'filters', 0, 'value'], expected: 'string' }],
       token: 'opaque-upstream-token',
       nested: { authorization: 'Bearer another-secret', password: 'hidden-password' },
