@@ -82,8 +82,8 @@ you update SAM:
 
 - **It updates itself.** After each successful install, update or takeover, the service replaces
   its own code with the version that ships with the SAM it just deployed. If that fails, your SAM
-  is still deployed and the page says so. A service created before 10 December 2026 does not have
-  this yet, so updating SAM leaves it as it is.
+  is still deployed and the page says so. A service created before about 11 December 2026 does
+  not have this yet, so updating SAM leaves it as it is.
   → [The service updates itself](/docs/guides/installer/#the-service-updates-itself)
 - **Check for an update works when GitHub is busy.** The check no longer uses GitHub's anonymous
   API for the latest release, retries when GitHub rate limits it, and names the read that failed.
