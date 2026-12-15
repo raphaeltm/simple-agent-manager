@@ -41,6 +41,10 @@ func (s *Server) sessionHostGatewayConfig(workspaceID, sessionID string, session
 
 	cfg.GitTokenFetcher = s.gitHubTokenFetcherForWorkspace(workspaceID)
 
+	chatSessionID := session.RoutedChatSessionID()
+	if chatSessionID == "" && runtime != nil {
+		chatSessionID = runtime.ChatSessionID
+	}
 	// Use per-workspace message reporter to prevent cross-workspace contamination.
 	// Lock ordering: sessionHostMu → messageReportersMu → Reporter.mu
 	// and: callbackTokenMu → messageReportersMu → Reporter.mu
@@ -48,7 +52,8 @@ func (s *Server) sessionHostGatewayConfig(workspaceID, sessionID string, session
 	if !s.controlPlaneCallbacksStopped() {
 		s.messageReportersMu.Lock()
 		if r, ok := s.messageReporters[workspaceID]; ok {
-			cfg.MessageReporter = &messageReporterAdapter{r: r}
+			boundChat, bindErr := r.BindProducer(sessionID, chatSessionID)
+			cfg.MessageReporter = &messageReporterAdapter{r: r, chatSessionID: boundChat, bindingError: bindErr}
 		}
 		s.messageReportersMu.Unlock()
 	} else {

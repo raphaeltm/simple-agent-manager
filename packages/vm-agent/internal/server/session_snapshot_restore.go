@@ -180,7 +180,9 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, runtime *WorkspaceR
 		return nil, identityErr
 	}
 	// Prime the per-workspace message reporter before the agent starts.
-	s.primeRestoredMessageReporter(runtime, chatSessionID)
+	if err := s.primeRestoredMessageReporter(runtime, chatSessionID); err != nil {
+		return nil, fmt.Errorf("preserve restored message reporter: %w", err)
+	}
 	if _, _, createErr := s.agentSessions.Create(runtime.ID, sessionID, "Restored session", "restore:"+sessionID); createErr != nil {
 		if _, exists := s.agentSessions.Get(runtime.ID, sessionID); !exists {
 			return nil, fmt.Errorf("recreate restored agent session: %w", createErr)
@@ -293,9 +295,9 @@ func snapshotHarnessRestoreIdentity(manifest *snapshotManifest, sessionID, reque
 // output. handleCreateAgentSession does this on the normal path; the restore
 // path must replicate it or the restored agent's replies are never enqueued and
 // are silently dropped after a wake.
-func (s *Server) primeRestoredMessageReporter(runtime *WorkspaceRuntime, chatSessionID string) {
+func (s *Server) primeRestoredMessageReporter(runtime *WorkspaceRuntime, chatSessionID string) error {
 	if runtime == nil {
-		return
+		return nil
 	}
 	chatSessionID = strings.TrimSpace(chatSessionID)
 	// Only the boot workspace may borrow the node's project; any other workspace
@@ -307,7 +309,7 @@ func (s *Server) primeRestoredMessageReporter(runtime *WorkspaceRuntime, chatSes
 		// this failure mode is diagnosable instead of invisible.
 		slog.Warn("Restored session message reporter not primed: missing project or chat session",
 			"workspaceId", runtime.ID, "hasProjectID", projectID != "", "hasChatSessionID", chatSessionID != "")
-		return
+		return nil
 	}
 	var updated *WorkspaceRuntime
 	s.workspaceMu.Lock()
@@ -327,6 +329,7 @@ func (s *Server) primeRestoredMessageReporter(runtime *WorkspaceRuntime, chatSes
 		s.persistWorkspaceMetadata(updated)
 	}
 	if reporter := s.getOrCreateReporter(runtime.ID, projectID, chatSessionID); reporter != nil {
-		reporter.SetSessionID(chatSessionID)
+		return s.switchMessageReporterSession(runtime.ID, reporter, chatSessionID)
 	}
+	return fmt.Errorf("message reporter unavailable")
 }

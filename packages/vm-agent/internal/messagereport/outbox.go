@@ -37,7 +37,7 @@ func (row outboxRow) message() Message {
 func (r *Reporter) readBatch() ([]outboxRow, error) {
 	rows, err := r.db.Query(
 		`SELECT id, message_id, session_id, role, content, tool_metadata, created_at, origin
-		 FROM message_outbox
+		 FROM message_outbox WHERE quarantined_at IS NULL
 		 ORDER BY id ASC
 		 LIMIT ?`,
 		r.cfg.BatchMaxSize,
@@ -80,7 +80,7 @@ func (r *Reporter) readBatch() ([]outboxRow, error) {
 // avoids accidentally clearing messages that were already enqueued for the
 // new session in a narrow race window.
 func (r *Reporter) clearOutboxForSession(sessionID string) (int64, error) {
-	result, err := r.db.Exec("DELETE FROM message_outbox WHERE session_id = ?", sessionID)
+	result, err := r.db.Exec("DELETE FROM message_outbox WHERE session_id = ? AND quarantined_at IS NULL", sessionID)
 	if err != nil {
 		return 0, fmt.Errorf("messagereport: clear outbox for session: %w", err)
 	}
@@ -107,7 +107,7 @@ func (r *Reporter) bumpAttempts(batch []outboxRow) {
 
 func (r *Reporter) deleteBatch(batch []outboxRow) {
 	for _, row := range batch {
-		if _, err := r.db.Exec("DELETE FROM message_outbox WHERE id = ?", row.id); err != nil {
+		if _, err := r.db.Exec("DELETE FROM message_outbox WHERE id = ? AND quarantined_at IS NULL", row.id); err != nil {
 			slog.Error("messagereport: delete outbox row", "id", row.id, "error", err)
 		}
 	}
