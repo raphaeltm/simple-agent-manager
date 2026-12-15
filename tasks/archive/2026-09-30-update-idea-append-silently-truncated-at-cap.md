@@ -59,17 +59,16 @@ those records vanish, and neither the agent nor the reader can tell.
   left. The two live Ideas now carry a "FULL at 64 KiB" title marker so writers stop losing
   appends; remove it once this is fixed.
 
-## Acceptance criteria
+## Acceptance criteria (adapted 2026-12-15)
 
-- [ ] An append that would exceed the cap is either stored without loss or refused with an error
-      that says the Idea is full. It is never dropped silently.
-- [ ] `create_idea` and replace-mode `update_idea` say when they truncated, and by how much.
-- [ ] Agents have a documented way to record outcomes on an Idea that is at the cap, such as
-      compaction guidance or linked notes.
-- [ ] Ideas that are already at the cap can be listed, so their owners can compact them.
-- [ ] Regression test through the real MCP route on a real SQL engine: appending to an at-cap
-      Idea shows the refusal or overflow outcome to the caller. Control: an append below the cap
-      still appends. Delete the fix once and confirm the at-cap case goes red.
+- [x] Reject an append that exceeds the cap, including separators, with a clear error directing the caller to post a note instead. Save no supplied fields.
+- [x] Reject oversized create/replace content and create/update titles explicitly, without partial writes.
+- [x] Describe error behavior and the existing note fallback in both MCP and Connector tools and agent-facing documentation; successful response shapes stay compatible.
+- [x] Test real MCP and Connector HTTP routes on SQLite for cap overflow, oversize create/title/replace and unchanged under-cap/exact-cap controls; prove every guard discriminating.
+- [x] Full ideas remain listable. Unicode boundaries use UTF-16 units consistently across validation and SQL appends.
+- [ ] Verify the real staging MCP tool near the content cap and the full-plan note fallback (required before merge; evidence will be added to the PR).
+- [ ] After merge, monitor the production deploy and check health/version only (post-merge outcome belongs in the PR and SAM completion report).
+- [x] Move this record to tasks/archive/ in the PR.
 
 ## References
 
@@ -87,7 +86,39 @@ use the shared `packages/operations/src/idea-core.ts` implementation.
 - [x] Reject oversized titles, create content, replace content and combined appends (including separators).
 - [x] Preserve existing values and other supplied fields on rejection; fence concurrent appends.
 - [x] Update both tool descriptions and agent-facing ideas guide with error and note guidance.
-- [ ] Real MCP and Connector route tests on SQLite; verify every guard discriminating.
-- [ ] Local quality gates and specialist review.
+- [x] Real MCP and Connector route tests on SQLite; verify every guard discriminating.
+- [x] Local specialist review; lint/typecheck/build pass. Broad test rerun remains in progress after an unrelated infra import timeout passed isolated.
 - [ ] Real staging MCP near-cap verification, then merge and production health/version smoke.
-- [ ] Move this record to tasks/archive/ in the PR.
+- [x] Move this record to tasks/archive/ in the PR.
+
+## Verification and post-mortem
+
+PR: https://github.com/raphaeltm/simple-agent-manager/pull/3144
+
+Rejecting is the smallest complete fix: no partial saves or new success fields, and #2427's
+existing note timeline stores progress without consuming plan capacity. A description snapshot
+predicate also rejects stale concurrent appends; conditional status events prevent recording a
+transition that lost the write. Known pre-effect conflicts release Connector request keys so the
+same request can be retried safely.
+
+The regression suite enters both real HTTP routers, uses real SQLite statements and Connector
+receipts, and checks stored rows as well as error responses. The final 28-case suite passed (including full-list and Unicode controls).
+Isolated compiled-output mutations proved each guard discriminating: removing length validation
+failed 12 overflow cases; removing combined validation failed four append cases; removing the
+snapshot predicate or conditional event insert failed both race cases; removing the pre-effect
+marker failed the Connector retry case. All respective controls stayed green. Supplementary
+full-list and UTF-16 boundary cases are included in the final suite.
+
+Local reviewers: Cloudflare/constitution ADDRESSED (Connector receipt cleanup), test-engineer
+PASS, task-completion/docs ADDRESSED (stale append guidance). Actual Miniflare D1 additionally
+verified event batches return changes [1,1] for a winner and [0,0] for a stale snapshot, with one
+event stored. No schema changes or VMs are needed.
+
+Root cause: lossy slices and SQL substr treated caps as successful writes, preserved through
+#2293's shared-operation extraction and exposed to the Connector by #2294. Existing tests did
+not send over-cap values through the actual adapters or assert all acknowledged content was
+stored. The permanent route tests and independent guard-removal checks implement existing rule
+62's process requirement; additional standing instructions would duplicate it.
+
+Release gates above remain explicitly pending until their PR evidence is recorded. Production
+verification occurs after merge and cannot be committed as completed in this branch beforehand.

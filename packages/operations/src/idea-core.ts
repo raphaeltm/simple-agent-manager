@@ -17,6 +17,7 @@ import {
   prepareIdeaNoteUpdate,
   validateIdeaTextLength,
 } from './idea-update-parts';
+import { markRejectedBeforeEffects } from './operation-effect-boundary';
 import { sanitizeUserInput } from './sanitize-user-input';
 import { UNTRUSTED_TEXT_GUIDANCE, untrustedTextBlock } from './untrusted-text';
 export { ideaTaskPredicateSql, isIdeaRow } from './idea-identity';
@@ -442,9 +443,11 @@ export async function prepareIdeaUpdate(
       changed = (await statement.run()).meta.changes;
     }
     if (changed === 0)
-      throw new OperationError(
-        'conflict',
-        'Idea changed before this update was saved. Nothing was saved. Read it and retry; if the content is full, post a note instead.'
+      throw markRejectedBeforeEffects(
+        new OperationError(
+          'conflict',
+          'Idea changed before this update was saved. Nothing was saved. Read it and retry; if the content is full, post a note instead.'
+        )
       );
     const updatedFields = updates
       .filter((update) => !update.startsWith('updated_at'))
