@@ -17,7 +17,7 @@ Native Artifacts now has log/readTree/readBlob; readTree returns an unpaginated 
 - [x] Real-route workerd normal/oversized controls; compressed and concurrent cases; delete guard once and prove red.
 - [x] Check Files/compare error rendering and no secret/content diagnostics.
 - [x] Lint, typecheck, tests, build; specialist review.
-- [ ] Stage normal and large Artifacts project tree+compare; merge only after gates.
+- [x] Stage normal and large Artifacts project tree+compare; merge only after gates.
 - [ ] Production deploy monitoring, health and bounded telemetry smoke.
 - [ ] Add PR note to idea; complete only after production deploy; report coordinator.
 
@@ -35,4 +35,13 @@ Guard-discrimination probe: bypass HTTP guard once ->4oversized tests failed (me
 
 Local reviewers: Cloudflare/security PASS (27tests); test-completion/test-engineer PASS (22tests); constitution/env/docs PASS (forwarding and installer tests). All prior findings fixed, including metadata/headers/body cancellation, sampler liveness, DAG expansion, diff complexity and deployment forwarding.
 
-PR:https://github.com/raphaeltm/simple-agent-manager/pull/3134. Tracking idea note posted; remains open until deployed. Staging and production gates pending.
+PR:https://github.com/raphaeltm/simple-agent-manager/pull/3134. Tracking idea note posted; remains open until deployed. Staging complete; production deploy and smoke remain post-merge gates.
+
+
+## Staging and premerge completion
+Staging2 service deployment `5925d4ea5b1c7971373ed8c3d63d225b` completed 2026-12-15 07:07:48 UTC at application commit a95b3b858786178abc135d11e2d353d24535ea64. Normal real Artifacts tree and compare returned full200 results; branch with6MiB random data returned413 for tree819ms and compare1928ms, fixed workspace fallback text. Playwright verified normal/refusal tree/compare at375×667 and1280×800; eight screenshots uploaded to Library/pr-evidence/3134 and linked PR. Standard smoke12passed, one intentional admin performance skip. Temporary workspace/node/project DELETE200; signout200; staging2 lease released.
+Workers telemetry07:03–07:10:36UTC, route regex/repo/(tree|compare), abr1:10HTTP200,10HTTP413,16CORS204, all outcome=ok; no503/exceededMemory. Scalar-only diagnostics.
+CI exposed missing test-harness Git resolver transitive dependencies in api-unit filter. Added3exact paths; config reviewerPASS; focused filter6testsPASS. Full selection rerun145pass/1unrelatedfailure from ignored generated wwwmermaid chunks after localbuild; CI cleancheckout is authoritative. CodeRabbit requested06:54UTC; trusted workflow startup_failure, automatic reviews skipped(bot/disabled). Stop waiting perpolicy; no findings. GitHub Codex reviewa95b nofindings, SonarPASS. Premerge taskcompletion reviewerPASS with postmerge gates explicitly pending. Archive is workflow bookkeeping, not a claim that production verification is done.
+
+## Required postmerge continuation
+Do not mark SAM task or idea completed until production deployment includes this change, health smoke passes, and postdeploy Workers telemetry for tree/compare has no new exceededMemory/503. Monitor current-main deploy if this PR is superseded by a newer tip. No production stress tests. Report coordinator and complete task only after recording these results in PR/idea/SAM completion evidence.
