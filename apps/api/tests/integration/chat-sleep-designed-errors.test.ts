@@ -383,6 +383,68 @@ describe('chat sleep designed outcomes through the combined app', () => {
     );
   });
 
+  it.each(['slow', 'stalled'] as const)(
+    'keeps the interactive VM stop budget for explicit Sleep (%s stop)',
+    async (behavior) => {
+      let stopEntered!: () => void;
+      const stopping = new Promise<void>((resolve) => {
+        stopEntered = resolve;
+      });
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          (_url, init: RequestInit) =>
+            new Promise<Response>((resolve, reject) => {
+              stopEntered();
+              // A real VM stop can take longer than the background probe budget.
+              const timer =
+                behavior === 'slow'
+                  ? setTimeout(() => resolve(Response.json({ success: true })), 6000)
+                  : undefined;
+              init.signal?.addEventListener(
+                'abort',
+                () => {
+                  clearTimeout(timer);
+                  reject(init.signal?.reason);
+                },
+                { once: true }
+              );
+            })
+        )
+      );
+      mocks.stopWorkspaceOnNode.mockImplementation(realNodeAgent.stopWorkspaceOnNode);
+      const response = post();
+      await stopping;
+      expect(fixture.sessionStatus).toBe('active');
+      await vi.advanceTimersByTimeAsync(behavior === 'slow' ? 6001 : 30_001);
+      if (behavior === 'slow') {
+        expect((await response).status).toBe(200);
+        expect(fixture.sessionStatus).toBe('sleeping');
+        expect(sqlite.prepare('SELECT status FROM workspaces').get()).toEqual({
+          status: 'sleeping',
+        });
+        expect(sqlite.prepare('SELECT sleep_status FROM session_snapshots').get()).toEqual({
+          sleep_status: 'sleeping',
+        });
+        expect(mocks.stopComputeTracking).toHaveBeenCalledOnce();
+        expect(errorLog).not.toHaveBeenCalled();
+      } else {
+        expect((await response).status).toBe(500);
+        expect(fixture.sessionStatus).toBe('active');
+        expect(
+          sqlite.prepare('SELECT sleep_status, sleep_error FROM session_snapshots').get()
+        ).toEqual({
+          sleep_status: 'stopping',
+          sleep_error: expect.stringContaining('Request timed out after 30000ms:'),
+        });
+        expect(mocks.stopComputeTracking).not.toHaveBeenCalled();
+        expect(errorLog).toHaveBeenCalledOnce();
+      }
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(mocks.stopWorkspaceOnNode).toHaveBeenCalledOnce();
+    }
+  );
+
   it.each([
     ['RUNTIME_RECOVERING', 503],
     ['RUNTIME_STOPPED', 410],

@@ -3,7 +3,7 @@ import type { NodeLifecycle } from '../durable-objects/node-lifecycle';
 import type { Env } from '../env';
 import { parseJsonRecord } from '../lib/runtime-validation';
 import { AppError } from '../middleware/error';
-import { getNodeAgentBackgroundRequestTimeoutMs } from './node-agent';
+import { getNodeAgentRequestTimeoutMs } from './node-agent';
 import { SessionSleepError, type SessionSleepErrorKind } from './session-sleep-errors';
 import { isSafeSleepDeferral, sleepWorkspaceSession } from './session-sleep-execution';
 import type { SleepWorkspaceSessionResult } from './session-sleep-teardown';
@@ -36,7 +36,9 @@ export function runSessionSleepRequest(
     workspaceId: input.workspaceId,
     userId: input.userId,
     reason: input.reason,
-    stopRequestTimeoutMs: getNodeAgentBackgroundRequestTimeoutMs(env),
+    // A user-requested runtime stop keeps its interactive budget; the DO owns
+    // this work independently of the shorter browser disconnect grace.
+    stopRequestTimeoutMs: getNodeAgentRequestTimeoutMs(env),
   }).then(
     (result): SessionSleepRequestOutcome => ({ status: 'completed', result }),
     (error: unknown): SessionSleepRequestOutcome => {
