@@ -5,9 +5,14 @@ import {
 } from '../src/maintenance-service.generated';
 import { provision } from '../src/provision';
 import { digest, randomSecret } from '../src/security';
-import { artifactsSmoke } from './staging-smoke-artifacts';
+import {
+  GITHUB_TOKEN_SECRET,
+  putGithubTokenSecret,
+  removeGithubTokenSecret,
+} from '../src/service/github-token';
 import { serviceScriptForm, serviceUpdateMetadata } from '../src/service/script-upload';
 import { SERVICE_VERSION_PLACEHOLDER, stampServiceVersion } from './build-service.mjs';
+import { artifactsSmoke } from './staging-smoke-artifacts';
 
 // Pipeline-only test. Never revokes the deployment token, and never runs in production.
 if (process.env.INSTALLER_ENVIRONMENT !== 'staging') throw new Error('Staging only');
@@ -53,9 +58,14 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
   if (!ready) throw new Error(`Bootstrap propagation timed out; ${lastStatus}`);
+  await expectObservability(token, accountId, name, 'first upload');
   // The service's self-update upload (service/self-update.ts) against a real Worker: replace
   // the code with a distinct, correctly stamped bundle using the same metadata, then claim.
   // The claim needs the kept vars (INSTALLER_ORIGIN, CLAIM_EXPIRES) and secret (OWNER_KEY_HASH).
+  const target = { token, accountId, script: name };
+  await putGithubTokenSecret(target, randomSecret());
+  if (!(await secretNames(token, accountId, name)).includes(GITHUB_TOKEN_SECRET))
+    throw new Error('GitHub read token secret was not written');
   const next = stampServiceVersion(
     maintenanceServiceSource.replace(maintenanceServiceVersion, SERVICE_VERSION_PLACEHOLDER) +
       '\n// staging self-update check\n'
@@ -112,6 +122,17 @@ try {
     throw new Error('Self-update upload did not reach the running service');
   }
   console.log(`Self-update observed after ${Math.round((Date.now() - started) / 1000)}s`);
+  await expectObservability(token, accountId, name, 'self-update upload');
+  // The owner's GitHub read token (service/github-token.ts), written before the self-update
+  // above with a random placeholder: it must survive that upload (kept secret bindings), then be
+  // removable. Only binding names are read back, never values.
+  if (!(await secretNames(token, accountId, name)).includes(GITHUB_TOKEN_SECRET))
+    throw new Error('GitHub read token secret did not survive the self-update upload');
+  await removeGithubTokenSecret(target);
+  await removeGithubTokenSecret(target); // already absent: still succeeds
+  if ((await secretNames(token, accountId, name)).includes(GITHUB_TOKEN_SECRET))
+    throw new Error('GitHub read token secret was not removed');
+  console.log('GitHub read token secret write, survival of a self-update and removal verified.');
   const claim = await fetch(`${url}/claim`, {
     signal: AbortSignal.timeout(10000),
     method: 'POST',
@@ -137,4 +158,29 @@ try {
     method: 'DELETE',
   });
   console.log('Temporary staging bootstrap Worker deleted.');
+}
+
+/** Workers Logs must be on after every upload of the service (script-upload.ts). */
+async function expectObservability(
+  token: string,
+  accountId: string,
+  script: string,
+  after: string
+) {
+  const settings = await cloudflare<{ observability?: { enabled?: boolean } }>(
+    token,
+    `/accounts/${accountId}/workers/scripts/${script}/settings`
+  );
+  if (settings.observability?.enabled !== true)
+    throw new Error(`Workers observability is off after the ${after}`);
+  console.log(`Workers observability enabled after the ${after}.`);
+}
+
+/** The names of the script's secrets. Values are never returned by this API or read here. */
+async function secretNames(token: string, accountId: string, script: string): Promise<string[]> {
+  const secrets = await cloudflare<{ name: string }[]>(
+    token,
+    `/accounts/${accountId}/workers/scripts/${script}/secrets`
+  );
+  return secrets.map((secret) => secret.name);
 }

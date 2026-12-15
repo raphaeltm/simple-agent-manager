@@ -13,6 +13,9 @@ import (
 
 const DefaultResponseMaxBytes = 2048
 
+const DefaultSessionDrainTimeout = 5 * time.Second
+const DefaultQuarantineMaxSize = 10000
+
 // DefaultAuthRenewalWait is the default for Config.AuthRenewalWait. A healthy agent
 // renews its workspace token halfway through the token's lifetime, so a rejected
 // token that no renewal or control-plane delivery replaces within this window is
@@ -39,6 +42,12 @@ type Config struct {
 	// OutboxMaxSize is the maximum number of messages retained in the SQLite
 	// outbox. When exceeded, Enqueue returns an error.
 	OutboxMaxSize int
+
+	// SessionDrainTimeout bounds the entire pre-relink drain, across all batches.
+	SessionDrainTimeout time.Duration
+	// QuarantineMaxSize bounds retained undelivered rows. At capacity a switch
+	// fails closed; existing rows are never evicted.
+	QuarantineMaxSize int
 
 	// RetryInitial is the initial backoff delay after a transient HTTP failure.
 	RetryInitial time.Duration
@@ -91,6 +100,8 @@ func DefaultConfig() Config {
 		BatchMaxBytes:          256 * 1024, // API MAX_MESSAGES_PAYLOAD_BYTES default
 		MaxMessageContentBytes: 100 * 1024, // API MESSAGE_SIZE_THRESHOLD default
 		OutboxMaxSize:          10000,
+		SessionDrainTimeout:    DefaultSessionDrainTimeout,
+		QuarantineMaxSize:      DefaultQuarantineMaxSize,
 		RetryInitial:           1 * time.Second,
 		RetryMax:               30 * time.Second,
 		RetryMaxElapsed:        5 * time.Minute,
@@ -109,6 +120,8 @@ func LoadConfigFromEnv() Config {
 	cfg.BatchMaxSize = envInt("MSG_BATCH_MAX_SIZE", cfg.BatchMaxSize)
 	cfg.BatchMaxBytes = envInt("MSG_BATCH_MAX_BYTES", cfg.BatchMaxBytes)
 	cfg.MaxMessageContentBytes = envInt("MSG_MAX_MESSAGE_CONTENT_BYTES", cfg.MaxMessageContentBytes)
+	cfg.SessionDrainTimeout = envDuration("MSG_SESSION_DRAIN_TIMEOUT", cfg.SessionDrainTimeout)
+	cfg.QuarantineMaxSize = envInt("MSG_QUARANTINE_MAX_SIZE", cfg.QuarantineMaxSize)
 	cfg.OutboxMaxSize = envInt("MSG_OUTBOX_MAX_SIZE", cfg.OutboxMaxSize)
 	cfg.RetryInitial = envDuration("MSG_RETRY_INITIAL", cfg.RetryInitial)
 	cfg.RetryMax = envDuration("MSG_RETRY_MAX", cfg.RetryMax)

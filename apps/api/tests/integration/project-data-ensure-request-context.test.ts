@@ -4,20 +4,20 @@
 import { resolve } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { unstable_dev, type Unstable_DevWorker } from 'wrangler';
+import { createTestHarness, type TestHarness } from 'wrangler';
 
-let worker: Unstable_DevWorker;
+let worker: TestHarness;
 beforeAll(async () => {
-  worker = await unstable_dev('tests/fixtures/project-data-ensure-context-worker.ts', {
-    config: resolve('tests/fixtures/project-data-ensure-context.wrangler.json'),
-    local: true,
-    persist: false,
-    logLevel: 'none',
-    experimental: { disableExperimentalWarning: true, disableDevRegistry: true },
+  // The dev server watches dependencies and can reload the isolate between
+  // abandon/release, erasing the fixture's attempt map. The supported test
+  // harness disables watching and still runs separate real workerd requests.
+  worker = createTestHarness({
+    workers: [{ configPath: resolve('tests/fixtures/project-data-ensure-context.wrangler.json') }],
   });
+  await worker.listen();
 }, 60_000);
 afterAll(async () => {
-  await worker?.stop();
+  await worker?.close();
 });
 
 describe('ProjectData initialization across ended HTTP requests', () => {
@@ -25,25 +25,27 @@ describe('ProjectData initialization across ended HTTP requests', () => {
     const projectId = `request-context-${crypto.randomUUID()}`;
     const url = (step: string) =>
       `http://test/__test/project-data-ensure-context/${step}?projectId=${projectId}`;
-    expect(await (await worker.fetch(url('abandon'))).json()).toEqual({
+    const request = async (operation: string) => {
+      const response = await worker.fetch(url(operation));
+      const body = await response.text();
+      expect(response.status, `${operation}: ${body}`).toBe(200);
+      return JSON.parse(body);
+    };
+    expect(await request('abandon')).toEqual({
       abandoned: true,
       ensureCalls: 1,
     });
     // Separate real Workers invocations: resolving the old promise drops its continuation.
-    expect(await (await worker.fetch(url('release'))).json()).toEqual({
+    expect(await request('release')).toEqual({
       released: true,
       ensureCalls: 1,
     });
-    const created = await worker.fetch(url('create'));
-    const result = await created.json();
+    const result = await request('create');
     expect(result).toMatchObject({ persisted: true, ensureCalls: 2, createCalls: 1 });
-    expect(created.status).toBe(200);
     // Completed initialization is still cached, and a second durable session is created.
-    const warm = await worker.fetch(url('create'));
-    const warmResult = await warm.json();
+    const warmResult = await request('create');
     expect(warmResult).toMatchObject({ persisted: true, ensureCalls: 2, createCalls: 2 });
     expect(warmResult.sessionId).not.toBe(result.sessionId);
-    expect(warm.status).toBe(200);
     // Real workerd RPCs share CPU with the full native shard; the fixture still
     // rejects a stranded initialization within its independent one-second deadline.
   }, 20_000);

@@ -1,3 +1,4 @@
+import type { ArtifactsBrowseSettings } from './repo-browse/artifacts-budget';
 /** The Cloudflare Artifacts binding (SAM-native Git repositories). */
 /** Identity of the caller minting a repository credential. Backends may bind it to a runtime. */
 export interface ArtifactsTokenContext {
@@ -55,7 +56,7 @@ export type ArtifactsBinding = {
  * each one. What repo hosting needs from other areas of the worker goes through
  * `RepoHostingPorts`, never through wider env fields.
  */
-export interface RepoHostingEnv {
+export interface RepoHostingEnv extends ArtifactsBrowseSettings {
   DATABASE: D1Database;
   /** Installation-token and tree caches. */
   KV: KVNamespace;

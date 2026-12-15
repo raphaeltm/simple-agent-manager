@@ -28,3 +28,5 @@ propagation timed out").
       recovery value or body).
 - [ ] A unit test in `apps/installer/tests/staging-smoke.test.ts` covers: edge 404 then success
       (passes), service 403 on claim (fails at once), persistent edge 404 (fails at the deadline).
+- [ ] The root cause of `health=500` on a freshly uploaded service (seen on 2026-11-06, deploy run 42205126502) is identified, or is shown to be propagation. Moved here from
+      `2026-11-06-installer-smoke-real-consent-scopes-and-flakes.md` (2026-12-14 reconciliation).

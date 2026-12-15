@@ -58,3 +58,33 @@ alone: the Nov 25 incident proves a billable VM can be missed that way.
 
 Residual scope remains open for non-GCP absence proofs and the original configurable
 generic escalation policy. This file must not be archived as wholly resolved by the GCP slice.
+
+## Related unassigned rows without strict proof (2026-12-15)
+
+During PR #3138, live workspace-create DO diagnostics and primary staging D1 distinguished
+the original four proof exceptions. The Nov19 row has strict host-deletion proof but was later rebound by the staging harness; it is now an identity exception:
+
+| Workspace                    | Original node                | Missing strict proof                               |
+| ---------------------------- | ---------------------------- | -------------------------------------------------- |
+| `01M6J4ZSW767BF322X7Y0NDAJG` | `01M6J4ZSE7XJEZGMXXEWJ8CYDJ` | Only `owner_attested_manual_deletion` audit, Nov7  |
+| `01M73GH6JMCM9TZGNKMT4J2K4J` | `01M73GH65N0542PA0ZV13AW6GN` | Only `owner_attested_manual_deletion` audit, Nov10 |
+| `01M73GRE2TCGNZZWAGK9BM4EGG` | `01M73GRDNT3TF4S3Y8T6110ENW` | Only `owner_attested_manual_deletion` audit, Nov10 |
+| `01M7RMD7HA25QMYFMACB8Q2788` | `01M7RMD7ADHMD443V4QAEQ7S1N` | Saved scope differs from harness-recreated project; live refusal `provisioning_identity_mismatch:project_id` |
+| `01M2CX7BFQ64E1KY2E91148Y5C` | `01M2CX7B90KKPSJFPWJGX0JP6M` | No owner-deletion audit remains                    |
+
+The Nov10 intents are sealed complete; Sep13 and Nov4 are unresolved. None has live
+provisioning or a scheduled provisioning retry. Absence of the node row or an empty provider
+inventory does not supply the missing proof. PR #2497 deliberately rejects manual attestations
+as strict owner-deletion audits. Preserve that rejection: do not launder attestation into a
+strict runtime marker or erase these rows. PR #3138 adds bounded explicit-deletion retry with
+stored named refusal/quarantine and escalation; proof acquisition or a separately designed
+attestation-aware recovery remains tracked here. This note does not authorize that feature.
+
+The coordinator amended acceptance5 again at2026-12-15 10:39UTC (event
+`e351b0db-dc98-4237-85a6-109cee23e564`): preserve all five as named exceptions. The Nov19
+workspace was created00:48:18.239, its node strictly deleted00:57:35.610, and its current
+`voyajapp` project01M7RNCZHNYNHS7W6QQPSQRDF1 created01:05:39.893. This is staging harness
+scope reconstruction, not evidence of a normal production lifecycle writer. Do not widen saved
+project/chat ownership predicates to retire that fixture. PR3138 must prove a fresh real flow
+instead; all five supported DELETEs now persist bounded retry/refusal/escalation state.
+These notes track exceptions, not authorization for scope-drift or attestation recovery.

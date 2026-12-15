@@ -358,7 +358,8 @@ describe('deployment workflow safety wiring', () => {
     // Worker-only deploy does not make every running node ineligible for reuse.
     expect(reusable).toContain('echo "agent_version=$AGENT_RELEASE" >> "$GITHUB_OUTPUT"');
     expect(reusable).toContain('bash scripts/deploy/resolve-vm-agent-release.sh');
-    expect(reusable).toContain('fetch-depth: 0');
+    // The release is a content hash of one tree, so the deploy needs no history.
+    expect(reusable).not.toContain('fetch-depth: 0');
     expect(reusable).toContain(
       'VM_AGENT_REQUIRED_VERSION: ${{ steps.deploy-sha.outputs.agent_version }}'
     );
@@ -690,6 +691,8 @@ describe('deployment workflow safety wiring', () => {
     };
   }
 
+  // Main CI 49488184552 measured 5.697s / 7.063s for these real-shell cases.
+  // Match the release-identity integration budget (>2x its 13.375s maximum).
   it('release.yml creates and pushes the tag when the runner has no git identity', () => {
     // The first release is the no-previous-release case, and GitHub's
     // generated notes for it span the whole history — 200k characters here,
@@ -726,7 +729,7 @@ describe('deployment workflow safety wiring', () => {
     } finally {
       rmSync(run.root, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   it.each([
     { label: 'non-numeric', maxBytes: 'not-a-number' },
@@ -754,7 +757,7 @@ describe('deployment workflow safety wiring', () => {
     } finally {
       rmSync(run.root, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   it('release.yml publishes generated notes bounded by the previous release', () => {
     const run = runReleaseSteps({
@@ -775,7 +778,7 @@ describe('deployment workflow safety wiring', () => {
     } finally {
       rmSync(run.root, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   it('update-self-hosted.yml fast-forwards fork main to upstream release and triggers deploy', () => {
     const update = workflow('update-self-hosted.yml');

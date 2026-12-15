@@ -1,0 +1,23 @@
+{
+  "$comment": "Policy for scripts/quality/check-large-binaries.ts. A binary file added or grown in a PR is a finding when it is larger than maxBytes, or when it sits under an evidencePaths pattern at any size. allowedPaths exempts assets that legitimately need large binaries. Override the threshold for one run with SAM_LARGE_BINARY_MAX_BYTES. See scripts/quality/README.md, 'Large binaries'.",
+  "maxBytes": 512000,
+  "evidencePaths": [
+    "tasks/**",
+    "docs/**",
+    ".pr-evidence/**",
+    "**/evidence/**",
+    "**/playwright-screenshots/**",
+    "apps/installer/review/**"
+  ],
+  "allowedPaths": [
+    "assets/fonts/**",
+    "assets/images/**",
+    "apps/www/public/fonts/**",
+    "apps/www/public/favicon.png",
+    "apps/www/src/assets/**",
+    "apps/web/public/**",
+    "**/testdata/**",
+    "**/fixtures/**",
+    "**/__fixtures__/**"
+  ]
+}

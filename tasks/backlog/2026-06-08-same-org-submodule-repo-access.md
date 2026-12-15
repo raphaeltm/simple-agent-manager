@@ -99,7 +99,7 @@ Add a **project-scoped Repository Access** model for additional same-installatio
 - [ ] UI: Platform Policy copy clarification in `ProfileFormDialog.tsx`
 - [ ] Tests: storage/verification; mint scoping; revoked/unselected fail; policy applies to set;
       no GitHub mint omits repo scoping; VM submodule bootstrap; `.gitmodules` discovery; UI
-- [ ] Staging verification (GitHub Actions Deploy Staging; clear nodes first — VM agent changes)
+- [ ] Staging verification (installation service deploy, rule 13; clear nodes first — VM agent changes)
 - [ ] Draft DO-NOT-MERGE PR stacked on hardening branch w/ evidence + residual risks
 
 ## Notes

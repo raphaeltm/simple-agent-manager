@@ -5,13 +5,15 @@ import { getModelGroupsForAgent, getModelsForAgent, isKnownModel } from '../../s
 const OPENCODE_CONSUMERS = ['opencode'] as const;
 
 const EXPECTED_OPENCODE_MODELS = [
+  'opencode/gpt-6.3-astra',
+  'opencode/muse-ember-1.1-free',
+  'opencode-go/muse-ember-1.1-free',
   'opencode/hy4-flash-free',
   'opencode/gemini-4-hydrogen',
   'opencode/gemini-4-neon',
   'opencode/gpt-6.2-astra',
   'opencode/gpt-6.2-sol',
   'opencode/tidepool-alpha-free',
-  'opencode/tinsel-alpha-free',
   'opencode/gemini-4-carbon',
   'opencode/claude-fable-5-2',
   'opencode/muse-ember-1.0',
@@ -26,11 +28,10 @@ const EXPECTED_OPENCODE_MODELS = [
   'opencode/claude-sonnet-5',
   'opencode/claude-sonnet-5-5',
   'opencode/claude-haiku-5-5',
-  'opencode/seaglass-alpha-free',
   'opencode/iceman-free',
   'opencode-go/hy4',
   'opencode/muse-wonder-1.0',
-  'opencode/flint-40b-free',
+  'opencode/flint-v1.1-free',
   'opencode-go/iceman-contributor-free',
   'opencode-go/minimax-m3.1-flash',
   'opencode/deepseek-v4.1-flash-free',
@@ -92,7 +93,7 @@ describe('OpenCode model catalog entries', () => {
     expect(namesById.get('opencode/deepseek-v4.1-flash')).toBe('DeepSeek V4.1 Flash 1017');
     expect(namesById.get('opencode-go/deepseek-v4.1-flash')).toBe('DeepSeek V4.1 Flash 1017');
     expect(namesById.get('opencode/muse-wonder-1.0')).toBe('Muse Wonder');
-    expect(namesById.get('opencode/flint-40b-free')).toBe('Flint 40B Free');
+    expect(namesById.get('opencode/flint-v1.1-free')).toBe('Flint 1.1 Free');
     expect(namesById.get('opencode-go/iceman-contributor-free')).toBe('Iceman Contributor Free');
     expect(namesById.get('opencode-go/minimax-m3.1-flash')).toBe('MiniMax M3.1 Flash');
     expect(namesById.get('opencode-go/gemini-4-argon')).toBe('Gemini 4 Argon');
@@ -147,6 +148,10 @@ describe('OpenCode model catalog entries', () => {
 
   it('excludes inactive Models.dev records from the static fallback', () => {
     for (const inactiveModelId of [
+      'opencode/claude-sonnet-4-5',
+      'opencode/flint-40b-free',
+      'opencode/tinsel-alpha-free',
+      'opencode/seaglass-alpha-free',
       'opencode/longcat-2.5-free',
       'opencode/minimax-m3.1-flash-free',
       'opencode/inkling-2-small-free',

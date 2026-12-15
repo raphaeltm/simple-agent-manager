@@ -252,7 +252,7 @@ func TestDelivery_LeftoverRowsOfAnEarlierSessionAreSettledWithoutSinkingTheCurre
 			}
 		}
 	}
-	assertOutboxCount(t, db, 0, "outbox after delivery")
+	assertOutboxCount(t, db, 3, "quarantined originals after delivery")
 }
 
 func TestDelivery_ADeclinedSessionIsSettledInOneRequestAndTheReporterKeepsDelivering(t *testing.T) {
@@ -270,7 +270,7 @@ func TestDelivery_ADeclinedSessionIsSettledInOneRequestAndTheReporterKeepsDelive
 	if sent := len(cp.seen().requests); sent != 1 {
 		t.Fatalf("the declined session took %d requests to settle, want 1", sent)
 	}
-	assertOutboxCount(t, db, 0, "outbox after the session was declined")
+	assertOutboxCount(t, db, 5, "quarantined originals after the session was declined")
 
 	cp.link("sess-2")
 	r.SetSessionID("sess-2")
@@ -299,7 +299,7 @@ func TestDelivery_ASessionDeclinedWhileRowsAreSentOneByOneIsSettledAtOnce(t *tes
 	if len(got.requests) != 2 || len(got.requests[1]) != 1 {
 		t.Fatalf("sent %d requests (sizes %v), want the rejected batch and then one row on its own", len(got.requests), got.requestBytes)
 	}
-	assertOutboxCount(t, db, 0, "outbox after the session was declined")
+	assertOutboxCount(t, db, 5, "quarantined originals after the session was declined")
 }
 
 func TestDelivery_ARowTheControlPlaneRefusesDoesNotSinkItsBatch(t *testing.T) {

@@ -190,6 +190,7 @@ export async function handleHostedGitRequest(
     method: request.method,
     headers,
     body: request.method === 'GET' ? null : request.body,
+    signal: request.signal,
   });
   const stub = env.HOSTED_GIT.get(env.HOSTED_GIT.idFromName(parsed.repo));
   return stub.fetch(forwarded);

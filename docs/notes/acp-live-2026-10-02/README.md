@@ -8,13 +8,13 @@ permission text and actions were readable and reachable on both viewports.
 
 | Evidence | Desktop | Mobile |
 | --- | --- | --- |
-| VM live permission, before answer | [image](vm-pending-desktop.png) | [image](vm-pending-mobile.png) |
-| VM final transcript, **after cleanup** | [image](vm-final-after-cleanup-desktop.png) | [image](vm-final-after-cleanup-mobile.png) |
-| Instant cancelled permission during recovery | [image](instant-cancelled-desktop.png) | [image](instant-cancelled-mobile.png) |
+| VM live permission, before answer | [image](https://github.com/raphaeltm/simple-agent-manager/blob/472c847c786a1d11d85ea1be847a86a589e9d48c/docs/notes/acp-live-2026-10-02/vm-pending-desktop.png) | [image](https://github.com/raphaeltm/simple-agent-manager/blob/472c847c786a1d11d85ea1be847a86a589e9d48c/docs/notes/acp-live-2026-10-02/vm-pending-mobile.png) |
+| VM final transcript, **after cleanup** | [image](https://github.com/raphaeltm/simple-agent-manager/blob/472c847c786a1d11d85ea1be847a86a589e9d48c/docs/notes/acp-live-2026-10-02/vm-final-after-cleanup-desktop.png) | [image](https://github.com/raphaeltm/simple-agent-manager/blob/472c847c786a1d11d85ea1be847a86a589e9d48c/docs/notes/acp-live-2026-10-02/vm-final-after-cleanup-mobile.png) |
+| Instant cancelled permission during recovery | [image](https://github.com/raphaeltm/simple-agent-manager/blob/472c847c786a1d11d85ea1be847a86a589e9d48c/docs/notes/acp-live-2026-10-02/instant-cancelled-desktop.png) | [image](https://github.com/raphaeltm/simple-agent-manager/blob/472c847c786a1d11d85ea1be847a86a589e9d48c/docs/notes/acp-live-2026-10-02/instant-cancelled-mobile.png) |
 
-The VM's first pending request survived [reload](vm-reloaded-pending.png).
+The VM's first pending request survived [reload](https://github.com/raphaeltm/simple-agent-manager/blob/472c847c786a1d11d85ea1be847a86a589e9d48c/docs/notes/acp-live-2026-10-02/vm-reloaded-pending.png).
 Selecting `allow-once` through the browser produced the
-[delivered-answer state](vm-delivered-answer.png). The parent also chose
+[delivered-answer state](https://github.com/raphaeltm/simple-agent-manager/blob/472c847c786a1d11d85ea1be847a86a589e9d48c/docs/notes/acp-live-2026-10-02/vm-delivered-answer.png). The parent also chose
 `allow-once` for the exact Python canary request. Cloudflare confirmed both
 answers, then recorded the command stdout and final continuation before cleanup.
 The runbook records the interaction IDs and timestamps.

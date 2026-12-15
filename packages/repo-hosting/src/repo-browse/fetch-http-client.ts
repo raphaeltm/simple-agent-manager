@@ -24,11 +24,17 @@ async function collect(body: AsyncIterableIterator<Uint8Array> | undefined): Pro
 }
 
 async function* streamChunks(
-  stream: ReadableStream<Uint8Array> | null
+  stream: ReadableStream<Uint8Array> | null,
+  signal?: AbortSignal
 ): AsyncGenerator<Uint8Array> {
   if (!stream) return;
   const reader = stream.getReader();
   let finished = false;
+  const abort = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal?.addEventListener('abort', abort, { once: true });
+  if (signal?.aborted) abort();
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -43,15 +49,46 @@ async function* streamChunks(
     // throws) must cancel the response, or its producer, such as a hosted repository's
     // upload slot, stays held until the stream is garbage collected.
     if (!finished) await reader.cancel().catch(() => undefined);
+    signal?.removeEventListener('abort', abort);
     reader.releaseLock();
+  }
+}
+
+/** Stop waiting for headers even when an injected in-process fetch ignores AbortSignal.
+ * A late response is cancelled before any bytes can enter the Git client. */
+async function fetchResponse(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit
+): Promise<Response> {
+  const signal = init.signal;
+  if (!signal) return fetchImpl(url, init);
+  const abortError = () => new DOMException('Repository request aborted', 'AbortError');
+  if (signal.aborted) throw abortError();
+  let rejectAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    rejectAbort = () => reject(abortError());
+    signal.addEventListener('abort', rejectAbort, { once: true });
+  });
+  const pending = fetchImpl(url, init).then((response) => {
+    if (signal.aborted) {
+      void response.body?.cancel().catch(() => undefined);
+      throw abortError();
+    }
+    return response;
+  });
+  try {
+    return await Promise.race([pending, aborted]);
+  } finally {
+    if (rejectAbort) signal.removeEventListener('abort', rejectAbort);
   }
 }
 
 export function createFetchHttpClient(fetchImpl: typeof fetch): HttpClient {
   return {
-    async request({ url, method = 'GET', headers = {}, body }) {
+    async request({ url, method = 'GET', headers = {}, body, signal }) {
       const payload = body ? await collect(body) : undefined;
-      const res = await fetchImpl(url, { method, headers, body: payload });
+      const res = await fetchResponse(fetchImpl, url, { method, headers, body: payload, signal });
       const responseHeaders: Record<string, string> = {};
       res.headers.forEach((value, key) => {
         responseHeaders[key] = value;
@@ -61,7 +98,7 @@ export function createFetchHttpClient(fetchImpl: typeof fetch): HttpClient {
         method,
         statusCode: res.status,
         statusMessage: res.statusText,
-        body: streamChunks(res.body),
+        body: streamChunks(res.body, signal),
         headers: responseHeaders,
       };
     },

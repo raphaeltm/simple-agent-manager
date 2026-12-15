@@ -39,7 +39,7 @@ This is a throwaway measurement harness. It must not be merged to `main` or reac
 - [ ] Add behavioral route tests for non-superadmin 403 and superadmin reachability.
 - [ ] Run local API validation for the changed slice.
 - [ ] Verify the primary staging test user is a superadmin via Cloudflare D1 query.
-- [ ] Deploy the branch to staging through `deploy-staging.yml` and wait for green.
+- [ ] Deploy the branch to staging through an installation service (`node scripts/deploy/staging-service.mjs deploy <staging|staging2> --wait` after `reserve`, rule 13).
 - [ ] Authenticate with `SAM_PLAYWRIGHT_PRIMARY_USER` and run `{ "iterations": 3 }` against staging.
 - [ ] Capture raw JSON and tail-log corroboration.
 - [ ] Create and upload `/benchmarks/tts/2026-06-03-tts-phase-benchmark.json`.

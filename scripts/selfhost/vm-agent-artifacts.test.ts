@@ -22,25 +22,24 @@ const SHA_B = 'b'.repeat(64);
 
 describe('parseVmAgentRelease', () => {
   it('reads the lines resolve-vm-agent-release.sh prints', () => {
-    expect(parseVmAgentRelease(`release=${RELEASE}\nbuild_date=2026-11-10T12:23:48Z\n`)).toEqual({
+    expect(parseVmAgentRelease(`release=${RELEASE}\nbuild_date=unknown\n`)).toEqual({
       release: RELEASE,
-      buildDate: '2026-11-10T12:23:48Z',
+      buildDate: 'unknown',
     });
   });
 
-  it('refuses output without a 40-hex release or a parseable date', () => {
-    expect(() => parseVmAgentRelease('build_date=2026-11-10T12:23:48Z')).toThrow(/release/);
-    expect(() => parseVmAgentRelease('release=abc\nbuild_date=2026-11-10T12:23:48Z')).toThrow(
-      /release/
-    );
-    expect(() => parseVmAgentRelease(`release=${RELEASE}\nbuild_date=never`)).toThrow(/build_date/);
-    // Date.parse accepts this; it would reach a make recipe.
+  it('refuses output without a 40-hex release or the constant build date', () => {
+    expect(() => parseVmAgentRelease('build_date=unknown')).toThrow(/release/);
+    expect(() => parseVmAgentRelease('release=abc\nbuild_date=unknown')).toThrow(/release/);
+    expect(() => parseVmAgentRelease(`release=${RELEASE}`)).toThrow(/build_date/);
+    // A content-addressed release has no date; any other value is a different resolver.
     expect(() =>
-      parseVmAgentRelease(`release=${RELEASE}\nbuild_date=2026-11-10T12:23:48Z ($(id))`)
+      parseVmAgentRelease(`release=${RELEASE}\nbuild_date=2026-11-10T12:23:48Z`)
     ).toThrow(/build_date/);
-    expect(
-      parseVmAgentRelease(`release=${RELEASE}\nbuild_date=2026-11-10T12:23:48+01:00`).buildDate
-    ).toBe('2026-11-10T12:23:48+01:00');
+    // It would reach a make recipe.
+    expect(() => parseVmAgentRelease(`release=${RELEASE}\nbuild_date=unknown ($(id))`)).toThrow(
+      /build_date/
+    );
   });
 });
 
@@ -143,7 +142,7 @@ describe('docker bind mounts', () => {
     expect(() =>
       buildVmAgentBinaries('/nonexistent-repo', cacheDir, {
         release: RELEASE,
-        buildDate: '2026-11-10T12:23:48Z',
+        buildDate: 'unknown',
       })
     ).toThrow(/may not contain a comma/);
     expect(existsSync(cacheDir)).toBe(false);

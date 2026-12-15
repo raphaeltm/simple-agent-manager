@@ -1,8 +1,9 @@
 name = "workspaces-api"
 main = "src/index.ts"
 compatibility_date = "2026-01-01"
+# Keep DO-owned Sleep running after its browser/RPC caller disconnects.
 # Report handled multi-tick stream failures after the microtask checkpoint.
-compatibility_flags = ["nodejs_compat", "unhandled_rejection_after_microtask_checkpoint"]
+compatibility_flags = ["nodejs_compat", "unhandled_rejection_after_microtask_checkpoint", "durable_object_io_tasks_prevent_eviction"]
 port = 8787
 # Preserve pre-4.150 upload behavior: this Worker's generated source maps exceed
 # Cloudflare's 60 MiB upload limit. Runtime logging and traces remain enabled.

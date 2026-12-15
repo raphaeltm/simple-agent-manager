@@ -137,6 +137,43 @@ a database rollback, so rolling back to an older version isn't offered. A releas
 commit on SAM's `main` branch whose full test run succeeded, tagged daily as `vYYYY.MM.DD`
 (`.github/workflows/release.yml`).
 
+### How the update check reads GitHub
+
+GitHub allows few anonymous API calls from Cloudflare's shared network addresses, so the check
+avoids them where it can (`apps/installer/src/service/github-read.ts`):
+
+- **The latest release** comes from git's own protocol (the newest `vYYYY.MM.DD` tag and its
+  commit), which GitHub's API limit does not count.
+- **"Is it newer?"** is answered from the installation's own copy of SAM's code (below) when that
+  copy holds the release, and by GitHub's compare otherwise. GitHub is still asked whether it knows
+  the release commit.
+- **Every GitHub read is retried** when GitHub is rate limiting, failing (5xx) or slow, within
+  about 45 seconds per check. Vars on the service's Worker tune this:
+  `GITHUB_READ_BUDGET_SECONDS` (default 45), `GITHUB_READ_ATTEMPTS` (default 3) and
+  `GITHUB_READ_BACKOFF_MS` (first retry delay, default 1000, doubled per attempt).
+
+If a read still fails, the page names it, for example **GitHub refused the request (rate limited)
+while checking that the release is newer than your installed source. Retry in a few minutes.**
+That is a different message from **This release does not support this installer protocol**, which
+means the release itself cannot be installed this way. Your installation is unchanged either way.
+
+**GitHub read token.** If GitHub keeps rate limiting the check, add a token under **GitHub read
+token** on the service page: a fine-grained personal access token with **Public repositories
+(read-only)** access, or a classic token with no scopes. The service checks the token with GitHub,
+refuses a classic token that carries any scope, and stores it as a secret of the service's Worker
+(`GITHUB_READ_TOKEN`, `apps/installer/src/service/github-token.ts`). It is sent only to GitHub's API
+and file hosts, never shown again and never logged. **Remove the token** deletes it. The service
+cannot see a fine-grained token's permissions, so give it nothing beyond public read access.
+Saving or removing it deploys a new version of the service, so it is refused while a deployment or
+a sync is running.
+
+**Logs.** The service's Worker has Workers Logs on (set when it is created and on every
+self-update). Each failed read logs a `Source read failed` line with the check (`release`,
+`compare`, `commit`, `raw` or `artifacts`), the HTTP status and GitHub's rate-limit headers. See
+them under **Workers & Pages → the `sam-maintenance-…` Worker → Logs** in the Cloudflare dashboard.
+
+### The service updates itself
+
 After every successful install, update or takeover, the installation service also updates itself
 to the version that ships with the SAM it just deployed (`apps/installer/src/service/self-update.ts`).
 Its vars, secrets and stored state stay as they are. If that step fails, your SAM is still
@@ -145,28 +182,43 @@ version, and tries again after the next successful deployment. The service's `/h
 reports its running version. To undo a service update, roll the `sam-maintenance-…` Worker back to
 its previous version under **Workers & Pages → Deployments** in the Cloudflare dashboard.
 
+Services created before this arrived (around 10 December 2026) don't update themselves: if your
+service's `/health` page shows no `version`, updating SAM leaves the service on the code it was
+created with. Updates still work from it, but it doesn't have the newer parts of the page described
+below, such as **Agent access**, **Staging mode** and the **GitHub read token**, and its update
+check uses GitHub's anonymous API: if **Check for an update** fails because GitHub is busy, try
+again later.
+
 ### The installation's own copy of SAM's code
 
 Where your Cloudflare account has [Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/)
 and the service's token was granted it, the installation service keeps its own copy of SAM's code
 in your account: an Artifacts repo named `<service name>-source` (`apps/installer/src/service/internal-repo.ts`).
 
-- **Created once.** The service imports SAM's `main` branch from GitHub, with its full history:
-  builds need the history, and it fits Artifacts' 1 GB repo limit. The import runs in the
-  background; the service page says when it is still importing.
+- **Created once, then filled.** The service creates the repo empty and a short job in your
+  account fills it with SAM's `main` branch from GitHub, with its full history (the builder restores SAM's code from a full clone),
+  in pushes small enough for Artifacts' per-push limits (`apps/installer/src/service/sync-supervisor.ts`).
+  Cloudflare's own import is not used: it refuses repositories over 40 MB. The service page shows
+  **Filling internal repo: N of M commits**; a fill that stops (a time limit, a deployment, a
+  refused push) continues from where it stopped about ten minutes later, or at once with
+  **Check again**. Builds use GitHub until the fill finishes.
 - **Kept current.** Once a day, and whenever you select **Sync now** on the service page, a short
   job in your account fast-forwards the copy to GitHub's `main` (`apps/installer/src/service/sync-supervisor.ts`).
   If the copy's `main` was rewritten (it is not an earlier point of GitHub's, for example because
-  an agent pushed to it), the sync moves it back onto GitHub's `main`; a copy that shares no history
-  with GitHub's is left alone and the page says so. A gap too large for one push is sent as several smaller pushes. The page shows the last
+  an agent pushed to it), the sync moves it back onto GitHub's `main`. If GitHub's history itself was
+  rewritten, so the copy shares no history with it, the copy is refilled from scratch, in pushes,
+  and the page says **GitHub main's history was rewritten; refilling** with its progress. A gap too
+  large for one push is sent as several smaller pushes. The page shows the last
   sync time, the commit and any error. A sync never runs while SAM is being deployed.
 - **Builds use it.** Installs and updates clone the approved commit from this copy with a
   short-lived, read-only token, revoked once the source is ready. A commit the copy does not hold
   yet, such as a release newer than the last sync, is built from GitHub as before, and the
   service starts a sync. The page's installation details say where the last build came from.
 
-Without Artifacts, or if the service's token lacks the Artifacts permission, the page shows
-**Internal repo unavailable** with the reason, and builds take SAM's code from GitHub as before.
+Without Artifacts, if the service's token lacks the Artifacts permission, or if Cloudflare refuses
+to create the repo, the page shows **Internal repo unavailable** with the reason, and builds take
+SAM's code from GitHub meanwhile. The service checks again every six hours, or at once with
+**Check again**.
 Nothing fails because Artifacts is missing. Updates still move forward only, to the latest
 release.
 
@@ -179,9 +231,11 @@ only you can do that, on the service page: no agent and no API can change the se
 project lets its agents deploy to this installation with its Cloudflare credentials, so trust only
 projects whose agents you would let deploy.
 
-**Turn it on.** On the service page, open **Agent access → Trust setting** and save JSON naming the
-SAM installation that issues the tokens and the projects whose agents you trust. Find the issuer,
-project ID and user ID in a chat's **Details → Workload identity (OIDC)** on that installation.
+**Turn it on.** On the service page, open **Agent access → Trust setting**, enter JSON naming the
+SAM installation that issues the tokens and the projects whose agents you trust, and select **Save
+trust setting**. Find the issuer, project ID and user ID in a chat's **Details → Workload identity
+(OIDC)** on that installation. Once saved, the section says **On.** and shows the address agents'
+tokens must name.
 
 ```json
 {
@@ -204,6 +258,12 @@ An unknown field, a missing field or an invalid value is refused and the previou
 Save an empty box to turn agent access off; while it is off, the agent API does not exist. The
 section also lists the last 20 agent calls, and counts calls refused before trust was
 established: an invalid token, or a valid one from a project or user you did not list.
+
+<img
+  src="/images/docs/installer-agent-access-mobile.png"
+  alt="The installation service's Agent access section on a phone. It reads On: agents from the sources below may push to the internal repo, deploy, read job status and sync, and their tokens must name the audience https://sam-maintenance-0123456789abcdef.example.workers.dev. The open Trust setting holds JSON with the issuer https://api.example.com/oidc and one allowed project, above Save trust setting. Deploy queue: held by Fix login redirect until 10:14 UTC, with Add CSV export waiting, and Clear the deploy queue. Recent agent calls lists a queue reservation and a deploy of commit 3f9c2e7a1b64 that was accepted (202) with its job, each with its time, project, user and task, then a note that one call was refused before trust was established, from a source not listed."
+  width="320"
+/>
 
 **The audience** is the service's own address, for example
 `https://sam-maintenance-0123456789abcdef.example.workers.dev`, shown in the section. A token
@@ -236,7 +296,14 @@ audits. Agents run tests and other checks themselves.
 asks you to confirm: trusted agents can then deploy code they wrote, and that code runs with this
 installation's Cloudflare credentials. Use it for test installations only. While it is on, a
 banner at the top of the page says so, and the section lists the last 20 changes. A job keeps the
-mode it was requested under, including when you resume it.
+mode it was requested under, including when you resume it. To turn it on, tick the box and select
+**Turn staging mode on**; **Turn staging mode off** reverses it.
+
+<img
+  src="/images/docs/installer-staging-mode-mobile.png"
+  alt="The Staging mode section while it is off: Off. Agent deploys need a commit on GitHub main that is newer than the deployed one. An unticked box reads Trusted agents may then deploy code they wrote with this installation's Cloudflare credentials. Use it for test installations only. Below it is Turn staging mode on."
+  width="320"
+/>
 
 |                                             | Off (default)                                                                               | On                                                                                                       |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -378,10 +445,14 @@ that check are listed under "What the deploy itself applies" below:
   replaced by the approved source you reviewed.
 - **It stops before changing your deployment or its deploy state** when a preview (with a
   read-only refresh) would create, replace or delete any resource, or change one in place, and
-  lists them under **Technical details** (`refusedTakeoverSteps`). The one in-place change it
-  allows is to the Pages project's deployment records, which change with every web deploy; a
-  change to anything else on it, such as its production branch, stops the takeover. The same
-  check runs again immediately before the change is applied.
+  lists them under **Technical details**, with the names of the settings each change would touch
+  (`refusedTakeoverSteps`, `scripts/deploy/installer-engine-takeover-steps.ts`). The one in-place
+  change it allows is to the Pages project, and only to properties SAM never sets: its deployment
+  records, which change with every web deploy, and its git build settings (`buildConfig`,
+  `buildImageAutoUpgrade`), which a project SAM uploads finished files to never uses, and which
+  older projects report as changed on every deploy. A change to anything else on it, such as its
+  production branch, stops the takeover. The same check runs again immediately before the change
+  is applied.
 - **It never creates** a deploy-state bucket or stack: a missing one stops the takeover.
 - **It writes nothing to your deploy-state bucket until its checks pass.** The takeover run keeps
   no build cache there (`openEngineBuildCache` is off for it), so a takeover that stops leaves the

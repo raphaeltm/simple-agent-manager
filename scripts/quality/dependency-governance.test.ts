@@ -101,16 +101,10 @@ describe('dependency governance', () => {
 
   it('pins Playwright package downloads used outside the project lockfile', () => {
     const postCreate = read('.devcontainer/post-create.sh');
-    const deployStaging = read('.github/workflows/deploy-staging.yml');
 
     expect(postCreate).not.toContain('@playwright/mcp@latest');
     expect(postCreate).toMatch(/SAM_PLAYWRIGHT_MCP_VERSION:=\d+\.\d+\.\d+/);
     expect(postCreate).toMatch(/@playwright\/mcp@\$\{SAM_PLAYWRIGHT_MCP_VERSION\}/);
-
-    expect(deployStaging).toMatch(/PLAYWRIGHT_VERSION:\s+\d+\.\d+\.\d+/);
-    expect(deployStaging).toMatch(
-      /npm install --ignore-scripts "@playwright\/test@\$\{PLAYWRIGHT_VERSION\}"/
-    );
   });
 
   it('includes mixed-case FROM instructions in the digest inventory', () => {

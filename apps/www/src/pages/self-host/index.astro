@@ -82,6 +82,13 @@ const cfPermissions = [
             in the current browser tab — <strong>nothing is ever sent anywhere</strong>, and generated
             secrets are not saved to browser storage.
           </p>
+          <div class="sh-callout sh-callout-warn">
+            <strong>New installation? Use the installer.</strong> Deploying from a GitHub fork through its
+            GitHub Actions workflows (this walkthrough) is being retired, because it runs your installation's
+            deploys in public CI logs. To install a new SAM, follow the
+            <a href="/docs/guides/installer/">installer guide</a>. An instance already deployed this way keeps
+            working until you <a href="/docs/guides/installer/#move-an-existing-sam-to-the-installer">move it to the installer</a>.
+          </div>
           <div class="sh-prereqs">
             <div class="sh-prereq">
               <h3>Cloudflare account</h3>
@@ -837,6 +844,8 @@ const cfPermissions = [
     border: 1px solid;
   }
   .sh-callout strong { color: var(--color-fg-primary); }
+  /* Link colour is close to the callout text, so the underline is what marks a link (WCAG 1.4.1). */
+  .sh-callout a { text-decoration: underline; text-underline-offset: 2px; }
   .sh-callout-info {
     background: rgba(22, 163, 74, 0.07);
     border-color: rgba(22, 163, 74, 0.25);

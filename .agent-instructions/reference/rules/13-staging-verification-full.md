@@ -10,7 +10,7 @@ If staging behavior is wrong, **READ THE LOGS before changing any code** — nev
 
 Every PR that changes code MUST:
 
-1. Deploy successfully to staging (the `Deploy Staging` workflow must be green)
+1. Deploy successfully to staging through its installation service (`scripts/deploy/staging-service.mjs deploy ... --wait` exits 0)
 2. Be verified on the live staging app using Playwright and test credentials
 3. Confirm that the new feature works AND existing workflows are not broken
 
@@ -28,25 +28,25 @@ Every PR that changes code MUST:
 
 ## Two Staging Installations
 
-There are two staging installations. Both run with the `staging` GitHub Environment's
-credentials, in the same Cloudflare account. Each has its own Workers, D1, KV, R2, Pages, DNS
-zone, Pulumi stack, users and data. They share the Pulumi state bucket (separate stacks), the
-account's workers.dev subdomain and the Hetzner account.
+There are two staging installations in the staging Cloudflare account. Each has its own Workers,
+D1, KV, R2, Pages, DNS zone, Pulumi stack, users and data, and its own **installation service**
+(a Cloudflare Worker plus a builder container, in staging mode) that deploys it and keeps its
+deploy queue. They share the account's workers.dev subdomain and the Hetzner account.
 
 | Installation | App                        | API                        | Prefix / stack      |
 | ------------ | -------------------------- | -------------------------- | ------------------- |
 | `staging`    | `https://app.sammy.party`  | `https://api.sammy.party`  | `sam` / `staging`   |
 | `staging2`   | `https://app.sammy2.party` | `https://api.sammy2.party` | `sam2` / `staging2` |
 
-**Choosing one.** Read the queue of both (`node scripts/deploy/staging-lease.mjs status staging`
-and `... status staging2`) and reserve the one that is free or has the shorter queue. Each
-installation has its own lease and queue, its own concurrency groups and its own data, so two
-agents can verify at the same time. Deploy with
-`gh workflow run deploy-staging.yml --ref <branch> -f environment=staging2 -f sam_task_id=<id>`
-(omit `environment` for `staging`). Storage activation and the agent-email DNS audit are
-primary-only, and so is the signed GitHub-trigger audit (staging2 has no GitHub App). The
-shared deployment engine (`use_shared_engine`) is not supported for staging2. A `staging2` GitHub Environment exists only because lease records are kept per
-installation; it holds no secrets and must not get any (staging2's jobs run with `staging`).
+The service origins are in `scripts/deploy/staging-services.json` (`serviceOrigin`). Agents reach
+a service with a SAM workload identity token whose audience is that origin; the service trusts
+SAM's issuer and this project. There is no GitHub Actions path for staging deploys: the
+`Deploy Staging` workflow and its GitHub-deployments lease were retired on 2026-12-14. Never deploy
+an installation by any other route while its service manages it.
+
+**Choosing one.** Run `status` on both (section 1) and reserve the one that is free or has the
+shorter queue. Each has its own queue and data, so two agents can verify at the same time. A
+branch that adds a Durable Object migration must use `staging2` (below).
 
 **The staging2 account to use.** Since 2026-11-17 the working account is
 `test-user@simple-agent-manager.org` (user `staging2-test-user`, superadmin). Raphaël added its
@@ -58,69 +58,43 @@ own credentials by hand: a Claude Code OAuth credential, a GCP cloud credential,
 Audience `https://api.sammy2.party/api/auth/workload-identity-login`; target `staging2-test-user`
 once the trust names it, otherwise `staging2-agent-admin` (superadmin) or `staging2-agent-user`.
 Add the returned cookie for `.sammy2.party`. The issuer and allowed source project/user are the
-same as for `staging`.
+same as for `staging`. The trust is a Worker secret of staging2 that a person sets; agents never
+change it.
 
-The trust comes from the `staging` Environment's GitHub secret `AGENT_SIGN_IN_TRUST_STAGING2`, which
-Raphaël sets by hand: staging's issuer and source, with `allowedTargets`
-`["staging2-agent-admin","staging2-agent-user","staging2-test-user"]`. Deploys pass it straight to
-`configure-secrets.sh` as `SECONDARY_AGENT_SIGN_IN_TRUST`, in the same bulk secret write, and never
-derive it from staging's trust. The first staging2 deploy after the secret is set (and PR #2841 is
-on the deployed ref) applies it. Before that, the Worker value from earlier deploys names only the
-two bootstrap users, so signing in as `staging2-test-user` returns 403. While the secret is unset,
-a deploy leaves staging2's Worker secret as it is (`AGENT_SIGN_IN_TRUST_KEEP_WHEN_UNSET`), so
-staging2 is never left without a trust; revoking it therefore also means deleting the Worker
-secret by hand.
+The staging smoke token works on staging2 only where a registration row already exists (the one
+made before 2026-11-17 does). When an installation refuses the token, `smoke` exits 6 and runs
+nothing.
 
-The staging smoke token works on staging2 only where a registration row already exists (the
-one made before 2026-11-17 does). Deploys no longer register it, because that needs staging2's
-`ENCRYPTION_KEY` in the runner. When staging2 refuses the token, the deploy's smoke tests are
-skipped with a warning.
-
-**What a fresh staging2 has.** The deploy seeds only what needs no secret value
-(`scripts/deploy/bootstrap-staging-installation.ts`, secondary installations only): the two
-bootstrap users above, both opted into the SAM AI proxy for Claude Code (`providerMode: sam`).
-It never reads a Pulumi secret, decrypts a credential, or copies anything from `staging` (policy
-795e72a6, `.claude/rules/83-no-secret-readback-in-ci.md`). A human (Raphaël) sets up the rest by
-hand, once per installation:
-
-1. Sign in as `test-user@simple-agent-manager.org`. On a rebuilt installation, add that user
-   first, as superadmin, in the D1 console. Then add its credentials (Claude Code, GCP) and the
-   Google infrastructure integration.
-2. Admin → Infrastructure: pick the shared pool's machines, at most 2 nodes.
-3. GitHub → Environments → `staging`: the `AGENT_SIGN_IN_TRUST_STAGING2` secret described above.
-
-Earlier deploys copied some rows into staging2 by the old, now removed path: platform
-credentials `staging2-bootstrap-cloud` (Hetzner) and `staging2-bootstrap-agent-claude-code`, the
-smoke token `staging2-bootstrap-smoke-token`, and the pool machines. Those rows are still in
-place; deleting them is Raphaël's call. A teardown removes everything, and the steps above must
-then be repeated: file an inbox item for Raphaël before tearing staging2 down, and do not expect
-a rebuilt staging2 to run VMs or agent sessions on its own. There is no GitHub App: use
-Artifacts-backed projects.
+**Secrets and credentials.** Each installation's Worker secrets, platform credentials, pool
+machines and sign-in trust are set up by a person (Raphaël), by hand, never copied between
+installations (policy 795e72a6, `.claude/rules/83-no-secret-readback-in-ci.md`). Agents do not
+touch a service's owner settings.
 
 **Querying staging2 directly.** Same account and `$CF_TOKEN` as staging. Look the D1 id up by
 name (`sam2-staging2`): `GET /accounts/$CF_ACCOUNT_ID/d1/database?name=sam2-staging2`.
 
-**Teardown.** Actions → Teardown → `staging2` → `DELETE`. It touches only `sam2-*` resources,
-the `staging2` Pulumi stack and the `sammy2.party` zone's workspace and node records. Delete test workspaces and
-nodes first; teardown does not delete VMs. The next deploy rebuilds staging2 with only its two
-users. Credentials, pool and smoke token then need Raphaël's manual setup again (above).
+**Resetting staging2 is a person's job.** Agents cannot tear an installation down through its
+service. The Actions Teardown workflow still exists for a person; a teardown erases staging2's
+manual setup (credentials, pool, sign-in trust), which Raphaël then redoes. A person-only reset on
+the service page is tracked in `tasks/backlog/2026-12-14-staging2-person-only-reset.md`.
 
 **Branches that add a Durable Object migration.** Durable Object migrations only move forward.
-Once a branch deploys a tag that `origin/main` lacks (a new `[[migrations]]` entry in
-`apps/api/wrangler.toml`), every main-based branch fails the migration preflight on that
-installation until the branch merges. So `deploy-staging.yml` refuses such deploys on primary
-`staging` before reserving a place (`scripts/deploy/staging-migration-guard.mjs`, which fails closed
-when it cannot compare the two files; it runs from your branch's workflow copy, so branches must
-include it, and the deploy-time migration preflight stays the backstop). Use `staging2`. Clean-up duty: if your branch has not merged
-when you are done on `staging2`, tear it down (Actions → Teardown → `staging2` → `DELETE`, after
-deleting test workspaces and nodes) and redeploy `main` to it (`gh workflow run deploy-staging.yml
---ref main -f environment=staging2 -f sam_task_id=<id>`) before you release. staging2 rebuilds
-from nothing, so main-based branches can use it again. Teardown erases the manual setup above
-(credentials, pool, sign-in trust Worker value), so file an inbox item asking Raphaël to redo it;
-until he does, staging2 cannot run VMs or agent sessions. Nothing does this automatically.
+Once a commit deploys a tag that `origin/main` lacks (a new `[[migrations]]` entry in
+`apps/api/wrangler.toml`), every main-based deploy to that installation fails the migration
+preflight (`scripts/deploy/durable-object-migrations.ts` refuses a deployed tag that is missing
+from the checked-in history) until that commit merges. Redeploying `origin/main` does **not**
+undo it: it is refused for exactly that reason, and the tag cannot be rolled back.
 
-Adding a third: one entry in `scripts/deploy/staging-installations.mjs` plus a zone in the
-staging Cloudflare account that the staging deploy token can edit.
+- `deploy staging` refuses such a commit with exit 3 (`scripts/deploy/check-staging-do-migrations.mjs`,
+  which fails closed when it cannot compare the two files). Use `staging2`.
+- Use `staging2` for such a branch only when you intend to merge it. Until it merges, staging2
+  takes no main-based deploys, so say so in your PR and in the task's status. After it merges,
+  other branches must update from `origin/main` before they can deploy to staging2.
+- If the branch will not merge after all, file an inbox item asking Raphaël to reset staging2,
+  and release. Do not try to fix it by redeploying `main`.
+
+Adding a third installation: an installation service for it, and an entry in
+`scripts/deploy/staging-services.json`.
 
 ## Why This Exists
 
@@ -136,146 +110,109 @@ GitHub may label some checks as informational, advisory, or not strictly require
 
 ### 1. Staging Deployment Must Be Green
 
-Staging deployment is **manual** — it does NOT run automatically on PRs. You must trigger it yourself:
+Staging deployment is **manual**: nothing deploys a branch automatically. One command,
+`node scripts/deploy/staging-service.mjs`, does every step (`--help` lists them and its exit
+codes).
 
-1. **Read the queue of both installations** (one `gh api` call each):
+**Every call except `smoke` needs a fresh workload identity token.** Run each call through the
+SAM MCP tool `exec_with_secrets` with `oidc: { audience: "<that installation's serviceOrigin>" }`,
+`shell: "bash"`, `secretNames: []` and `cwd` set to your worktree. SAM injects `SAM_OIDC_TOKEN`
+into that one process; the script checks the audience and never prints the token. A token lasts
+about 5 minutes: never reuse one across calls. Example:
 
-   ```bash
-   node scripts/deploy/staging-lease.mjs status staging2   # and: status staging
-   # Raw records, newest first (a `snapshot` plus newer `reservation` events):
-   gh api 'repos/raphaeltm/simple-agent-manager/deployments?environment=staging2&task=staging-lease&per_page=100' \
-     --jq '[.[] | {id, payload}]'
-   ```
+```json
+{
+  "shell": "bash",
+  "secretNames": [],
+  "cwd": "<worktree>",
+  "oidc": { "audience": "<serviceOrigin of staging2 from scripts/deploy/staging-services.json>" },
+  "command": "node scripts/deploy/staging-service.mjs status staging2"
+}
+```
 
-   `status` prints the holder, whether the slot is free, and the ordered queue
-   (branch, SAM task ID, reserved-at, turn window). There are two staging
-   installations, `staging` (`sammy.party`) and `staging2` (`sammy2.party`); pick the
-   one that is free or has the shorter queue and use that name in every command
-   below. They share the `staging` credentials but nothing else. staging2 sign-in is
-   workload identity only; see "Two Staging Installations" in the full reference.
+1. **Pick an installation.** Run `status staging` and `status staging2` (holder, queue, your
+   place) and take the one that is free or has the shorter queue. A branch that adds a Durable
+   Object migration tag `origin/main` lacks must use `staging2` (see "Two Staging Installations";
+   `node scripts/deploy/check-staging-do-migrations.mjs staging --commit HEAD` runs the check on
+   its own).
+2. **Reserve:** `reserve <installation>`. The label defaults to your branch and the task to
+   `SAM_TASK_ID`. The output shows your position and `turnStarts`. If you are not first, schedule
+   a one-time SAM wake (`schedules_write` `create`, `message_session`) for `turnStarts`, persist
+   its ID, and end the turn or do independent work. Do not poll. Reserving again renews your
+   place without losing it. When the slot frees, the head of the queue has a turn of 10 minutes
+   (the service's grace setting) to deploy; after an early release the head's turn lasts until
+   the holder's announced expiry plus grace. A reservation expires after 8 hours unless renewed.
+3. **On your turn, deploy:** `deploy <installation> --wait` (`--hold N`, default 30, capped by
+   the service, 120 by default). The hold is counted from when the service **accepts** the deploy: it
+   ends after a 30-minute build allowance plus N minutes, and the tool prints `slot held until`.
+   A build that runs longer than the allowance eats into your live-check time, so pick N for the
+   whole verification and check the printed expiry before you start. It pushes `HEAD` to
+   `agent/<branch>` in the installation's internal repository, deploys it, and follows the build.
+   - Exit 4: not your turn yet, another job is running, or rate limited. Go back to step 2.
+   - Exit 75: the build is still running and the token is about to expire. Run the printed
+     `job <installation> <jobId> --wait` again, each time with a fresh token, until it exits 0
+     (completed) or 5 (failed: the phase, failure and log tail are printed).
+   - Exit 6: the service refused the commit. Read the message (for example,
+     `SOURCE_UNSUPPORTED` means rebase onto `origin/main`).
+   - Exit 3: the Durable Object migration check refused a deploy to `staging`; use `staging2`.
+     Redeploying your branch while you hold the slot renews the hold from that moment.
+4. **Smoke tests:** through `exec_with_secrets` with `secretNames: ["SAM_PLAYWRIGHT_PRIMARY_USER"]`
+   (no `oidc` needed): `node scripts/deploy/staging-service.mjs smoke <installation>`, optionally
+   followed by `-- <spec file>`. It prepares Playwright and Chromium itself; the first run in a
+   workspace can take a few minutes while it installs system libraries. Exit 0 means the selected tests passed (with no spec file, every
+   smoke test); exit 6 means the installation refuses the smoke token. The opt-in admin/Runtime
+   performance audit is the same command with `env: { "SAM_PERFORMANCE_AUDIT": "true" }` and
+   `-- admin-runtime-performance.spec.ts`.
+5. **Live checks:** verify the feature end to end (section 2, and the infrastructure checks where
+   they apply) **on the installation you deployed**: `app.`/`api.sammy.party` for `staging`,
+   `app.`/`api.sammy2.party` with workload-identity sign-in for `staging2`. Keep the hold for all
+   of them.
+6. **Release:** `release <installation>`, only after every live check and after cleaning up test
+   resources. Release also removes you from the queue if you were waiting. **If you release
+   early, message the next task in the queue** (`send_durable_message` to its SAM task ID from
+   `status`) so it can take its turn before its scheduled wake. A finished deploy is not a release.
 
-2. **Reserve first, then deploy only on your turn.** Reserving takes seconds and
-   deploys nothing:
+The service runs no checks of its own: the Durable Object migration check and the smoke tests are
+yours to run. Two audits need secrets that exist only in the `staging` GitHub Environment, so they
+stay in Actions, deploy nothing, and target primary `staging` only. Run them while you hold the
+`staging` slot:
 
-   ```bash
-   gh workflow run deploy-staging.yml --ref <your-branch> \
-     -f environment=staging2 -f lease_action=reserve -f sam_task_id=<your-task-id>
-   ```
+- **GitHub-trigger audit:** prepare and verify locally (`node scripts/e2e/github-trigger-staging.mjs
+--phase=prepare|verify`); send the prepared fixture (signed webhook, or a real GitHub-originated
+  issue event, `scripts/e2e/github-originated-audit.mjs`) with
+  `gh workflow run staging-github-trigger-audit.yml --ref <branch> -f github_trigger_audit_fixture='<json>'`.
+- **Storage activation:** the `Reliability Storage Activation` workflow with `environment: staging`.
+  It cannot target `staging2`.
 
-   The run summary shows your position and estimated turn. When the slot is free
-   (holder released, or its lease expired), only the head of the queue may take it,
-   for `STAGING_LEASE_GRACE_MINUTES` (default 10); if it does not, the next entry
-   gets its own grace period and the missed one is dropped. If the holder released
-   early, the head's turn still lasts until the holder's announced expiry plus grace.
-   Schedule a one-time SAM wake (`schedules_write`, method `create`,
-   `message_session` for your session) at your turn start, persist the schedule ID,
-   and end the turn or do independent work. Do not poll, and **never dispatch a
-   deploy while another branch holds the lease or it is another branch's turn**: the
-   run is refused (your place is kept). A reservation expires after
-   `STAGING_LEASE_RESERVATION_MINUTES` (default 480) unless renewed by reserving
-   again, which keeps your place. While the holder is a branch whose workflow predates
-   the queue (its lease record is version 1), no reservation is written, because its
-   workflow cannot read queue records and would be locked out of its own lease:
-   schedule a wake at its expiry and reserve then.
-
-   On your turn, deploy (or `-f lease_action=acquire` to hold without deploying):
-
-   ```bash
-   gh workflow run deploy-staging.yml --ref <your-branch> \
-     -f environment=staging2 -f sam_task_id=<your-task-id> -f lease_hold_minutes=30
-   ```
-
-   A deploy dispatch also reserves if you are not queued yet, and goes straight
-   through when the slot is free and nobody is waiting. The `queue` job records
-   places outside any concurrency group, so no later dispatch can cancel your place;
-   only a branch that holds the lease or whose turn it is reaches the serialized
-   `lease` job. Same-branch redeploys renew the lease. Expiry is acquisition time
-   plus expected deployment time (`STAGING_LEASE_EXPECTED_DEPLOY_MINUTES`, default
-   30; zero for `acquire`) plus the live-check hold
-   (`STAGING_LEASE_DEFAULT_HOLD_MINUTES`, default 30, capped by
-   `STAGING_LEASE_MAX_HOLD_MINUTES`, default 120). Failed or cancelled runs keep the
-   lease until release or expiry.
-
-3. **Watch the run.** Keep the lease through every live check (section 2 below, and the
-   infrastructure checks where they apply); then **release** and hand over:
-
-   ```bash
-   gh run list --workflow=deploy-staging.yml --branch=<your-branch> --limit=3 \
-     --json databaseId,status,conclusion,headSha
-   gh run watch <run-id>
-   ```
-
-   After every live check and test-resource cleanup:
-
-   ```bash
-   gh workflow run deploy-staging.yml --ref <your-branch> \
-     -f environment=staging2 -f lease_action=release -f sam_task_id=<your-task-id>
-   ```
-
-   Confirm the release run passed and `status` shows no holder. Release also
-   removes you from the queue if you were waiting. A branch that releases and wants
-   the slot again queues behind everyone already waiting. **If you release early,
-   message the next task in the queue** (`send_durable_message` to its SAM task ID
-   from `status`) so it can take its turn before its scheduled wake. Successful
-   deployment completion is not a release. Release only after your own deploy run
-   has finished: the next holder's deploy waits for an in-flight one in the
-   `staging-apply-<installation>` group, but your live checks are no longer
-   protected once you release.
-
-   Records are GitHub deployments with task `staging-lease`, keyed by installation.
-   A malformed snapshot or an unknown record version fails closed (no one can
-   change the lease until it is fixed through a reviewed change; never delete
-   history to get around another branch); a malformed reservation is skipped and
-   reported in the run. Branches whose workflow copy predates the queue are refused
-   by every queue record ("Malformed lease record"): they cannot reserve, deploy,
-   acquire or release until they update from `origin/main`. Only the `queue` and
-   `lease` jobs receive `deployments: write`; lease writes must go through the
-   workflow.
-
-For container-backed Instant verification, `wrangler deploy` success means the
-rollout started, not that every instance serves the new image. The shared staging
-and production workflow has a separate **Wait for container rollout completion**
-step. It compares rollout identities before/after deploy, pins the single new
-rollout and requires all its steps completed through 100% at the pinned target.
-The application list can retain the previous version after completion; that
-disagreement is diagnostic and does not veto the completed rollout.
-Multiple new rollouts fail as ambiguous. An unchanged or metadata-only deployment
-awaits any existing pending rollout; a first direct creation needs no rollout.
-Application GET can report the old version during rollout, so version equality
-alone cannot prove a no-op. During polling, HTTP 429, 5xx and network errors are logged and retried at the
-configured interval within the deadline; timeout diagnostics include the last read
-error. Other API errors, unreadable status and rollout-state failures fail the step
-immediately. Pre-deploy snapshot errors remain immediate failures. This closes the window where deploy reports success mid-rollout; it does
-not prove every running instance's binary. The unexplained post-rollout version
-transition remains tracked in idea01M7BQJ14BKVMPMKRA2GCSP8MJ. Keep gradual rollouts: even one 100% step has a mixed-image window while
-instances are replaced. After workflow success, verify the new Instant node's
-recorded `agent_version` matches the deployed `VM_AGENT_REQUIRED_VERSION` before
-counting a VM-agent trial as evidence. The authenticated `/ready` callback logs
-`instant_session.agent_version_mismatch` with nodeId, expectedVersion and
-reportedVersion without rejecting readiness; `/health` only reports liveness.
-
-Deploy-only GitHub Environment overrides (not Worker runtime settings):
-`CONTAINER_ROLLOUT_TIMEOUT_MS` defaults to 1200000 (20 minutes), and
-`CONTAINER_ROLLOUT_POLL_INTERVAL_MS` defaults to 10000. Both require positive
-integer milliseconds. Timeout diagnostics include application, rollout and last
-status. These settings do not change the rollout strategy.
+For container-backed Instant verification, a completed service deploy means the container
+rollout **started**, not that it finished: the installer engine has no equivalent of the
+production workflow's **Wait for container rollout completion** step (tracked in
+`tasks/backlog/2026-12-14-installer-engine-container-rollout-wait.md`). Before counting a VM-agent
+or Instant trial as evidence, verify the new Instant node's recorded `agent_version` matches the
+deployed `VM_AGENT_REQUIRED_VERSION`. The authenticated `/ready` callback logs
+`instant_session.agent_version_mismatch` with nodeId, expectedVersion and reportedVersion without
+rejecting readiness; `/health` only reports liveness. The unexplained post-rollout version
+transition remains tracked in idea 01M7BQJ14BKVMPMKRA2GCSP8MJ.
 
 If the deployment fails:
 
-- Inspect the deployment logs: `gh run view <RUN_ID> --log-failed`
+- Read the job: `job <installation> <jobId>` prints the phase, failure and log tail.
 - **Distinguish code failures from configuration failures:**
-  - **Code failure** (build error, type error, test failure): Fix the issue in your branch, push, and re-trigger
-  - **Configuration failure** (missing secrets, missing environment variables, permissions errors): first distinguish manual prerequisites from generated platform secrets. Generated platform secrets should come from Pulumi/configure-secrets and should be fixed in code/config when that path is broken. For true missing user-owned GitHub Environment secrets or Cloudflare credentials, **alert the user immediately** with the exact missing item and action required. Do NOT skip staging verification because of a config failure — do NOT merge without it.
-- **Check for pre-existing deploy failures** before assuming your code broke it:
-  ```bash
-  gh run list --workflow=deploy-staging.yml --limit=5 --json conclusion,createdAt,displayTitle
-  ```
-  If the last several staging deploys have all failed with the same error, this is a systemic issue — **alert the user** that staging deployments are broken and require intervention. Do not rationalize around it ("my code is fine, it's just a config issue") — a broken staging pipeline is a broken merge gate.
-- **A failed staging deployment is the same severity as a failed test — it blocks merge**
+  - **Code failure** (build error, type error, migration preflight): fix it in your branch, push,
+    and deploy again on your turn.
+  - **Configuration failure** (a missing secret, credential or service setting): **alert the user
+    immediately** with the exact missing item. Do not change the service's owner settings, do not
+    skip staging verification, and do not merge without it.
+- **Check for a systemic failure** before assuming your code broke it: if `status` or recent jobs
+  show the same failure for other branches, alert the user that staging deploys are broken.
+- **A failed staging deployment is the same severity as a failed test: it blocks merge.**
 
 ### 2. Log In and Verify Using Playwright
 
-After staging deployment succeeds, use Playwright to test the live app:
+After staging deployment succeeds, use Playwright to test the live app **of the installation you
+deployed**. The examples below use primary `staging` (`sammy.party`); for `staging2` use
+`app.sammy2.party` / `api.sammy2.party` and sign in with your workload identity ("Signing in to
+staging2" above). Checks against the other installation do not test your branch.
 
 1. Authenticate using the smoke test token via the token-login API:
 
@@ -538,7 +475,7 @@ See `.claude/rules/30-never-ship-broken-features.md` for the full anti-rationali
 
 The PR template includes mandatory staging verification checkboxes. These are not ceremonial — they represent actual verification that was performed:
 
-- `Staging deployment green` — the Deploy Staging workflow passed
+- `Staging deployment green` — the installation service deploy of your branch completed (`deploy --wait` or `job --wait` exited 0)
 - `Live app verified via Playwright` — you logged in and tested
 - `Existing workflows confirmed working` — you checked regression items
 - `New feature verified on staging` — your specific changes work live

@@ -1100,7 +1100,7 @@ test('sam-hero-live-session', async ({ page }) => {
 });
 
 // The same session on a phone (the brand guide's imagery uses a crop of it:
-// apps/www/public/images/hero/phone.webp).
+// apps/www/public/images/brand/app-phone.webp, built by apps/www/scripts/build-brand-captures.ts).
 test.describe('hero on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 

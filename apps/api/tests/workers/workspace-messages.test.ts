@@ -11,7 +11,14 @@ import { projectDataPorts } from '@simple-agent-manager/project-data/internal/do
 import { env, runInDurableObject, SELF } from 'cloudflare:test';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { ensureSessionLinked } from '../../src/durable-objects/task-runner/session-linking';
+import type {
+  TaskRunnerContext,
+  TaskRunnerState,
+} from '../../src/durable-objects/task-runner/types';
 import { signCallbackToken } from '../../src/services/jwt';
+import drainFixture from './fixtures/session-switch-drain.json';
+import { seedTask } from './helpers/seed-d1';
 
 // Unique IDs per test to avoid cross-test contamination (isolatedStorage is off)
 const TEST_PREFIX = `msg-test-${Date.now()}`;
@@ -251,6 +258,147 @@ describe('POST /workspaces/:id/messages — behavioral tests', () => {
       const body = await response.json<{ error: string; message: string }>();
       expect(body.message).toContain('Session mismatch');
     });
+  });
+
+  describe('warm session handoff contract', () => {
+    for (const outcome of [
+      'drain',
+      'capacity',
+      'concurrent',
+      'old_agent',
+      'bad_ack',
+      'transient',
+      'unavailable',
+    ] as const) {
+      it(`preserves callback identity during ${outcome} handoff`, async () => {
+        const workspaceId = `${WORKSPACE_ID}-handoff-${outcome}`;
+        const taskId = `${TEST_PREFIX}-handoff-task-${outcome}`;
+        const stub = env.PROJECT_DATA.get(env.PROJECT_DATA.idFromName(PROJECT_ID));
+        const oldSession = await stub.createSession(workspaceId, 'Old chat');
+        const nextSession = await stub.createSession(null, 'Next chat', taskId);
+        await env.DATABASE.prepare(
+          `INSERT INTO workspaces
+          (id,user_id,node_id,project_id,chat_session_id,name,status,vm_size,vm_location,repository,branch,created_at,updated_at)
+          SELECT ?,user_id,node_id,project_id,?,'Warm handoff','running',vm_size,vm_location,repository,branch,created_at,updated_at
+          FROM workspaces WHERE id = ?`
+        )
+          .bind(workspaceId, oldSession, WORKSPACE_ID)
+          .run();
+        await seedTask(taskId, PROJECT_ID, USER_ID, {
+          chatSessionId: nextSession,
+          workspaceId,
+          taskMode: 'conversation',
+        });
+        const token = await signCallbackToken(workspaceId, env as any, {
+          callbackGeneration: null,
+        });
+        const state = {
+          taskId,
+          projectId: PROJECT_ID,
+          userId: USER_ID,
+          stepResults: { chatSessionId: nextSession },
+          config: { taskMode: 'conversation' },
+        } as TaskRunnerState;
+        const rc = { env, ctx: {} } as TaskRunnerContext;
+        const originalFetch = globalThis.fetch.bind(globalThis);
+        let calls = 0;
+        const mock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+          const url = String(input);
+          if (!url.includes(`/workspaces/${workspaceId}/message-session`))
+            return originalFetch(input, init);
+          calls++;
+          expect(new Headers(init?.headers).get('Authorization')).toMatch(/^Bearer /);
+          expect(JSON.parse(String(init?.body))).toEqual({
+            oldSessionId: oldSession,
+            newSessionId: nextSession,
+          });
+          expect(
+            (
+              await env.DATABASE.prepare('SELECT chat_session_id FROM workspaces WHERE id = ?')
+                .bind(workspaceId)
+                .first<{ chat_session_id: string }>()
+            )?.chat_session_id
+          ).toBe(oldSession);
+          if (outcome === 'transient' && calls === 1) throw new Error('VM network unreachable');
+          if (outcome === 'unavailable' && calls === 1)
+            return new Response('VM unavailable', { status: 503 });
+          if (outcome === 'old_agent') return new Response('Not found', { status: 404 });
+          if (outcome === 'capacity')
+            return Response.json({ message: 'quarantine full' }, { status: 409 });
+          // Exact Go SetSessionID wire payload; only fixture session identity is
+          // rebound to this isolated real ProjectData conversation.
+          const messages = drainFixture.messages.map((m) => ({
+            ...m,
+            messageId: `${workspaceId}-${m.messageId}`,
+            sessionId: oldSession,
+          }));
+          const response = await postMessages(workspaceId, messages, token);
+          expect(response.status).toBe(200);
+          expect(
+            (await stub.getMessages(oldSession, 10)).messages.map((m) => m.content).join('')
+          ).toBe(messages.map((m) => m.content).join(''));
+          if (outcome === 'concurrent')
+            await env.DATABASE.prepare('UPDATE workspaces SET chat_session_id = ? WHERE id = ?')
+              .bind('concurrent-owner', workspaceId)
+              .run();
+          return Response.json({
+            sessionId: outcome === 'bad_ack' ? 'wrong-successor' : nextSession,
+          });
+        });
+        try {
+          if (outcome === 'transient' || outcome === 'unavailable') {
+            const failure = await ensureSessionLinked(state, workspaceId, rc).catch(
+              (error) => error
+            );
+            expect(failure).toBeInstanceOf(Error);
+            expect(failure).not.toHaveProperty('permanent', true);
+            expect(
+              (
+                await env.DATABASE.prepare('SELECT chat_session_id FROM workspaces WHERE id = ?')
+                  .bind(workspaceId)
+                  .first<{ chat_session_id: string }>()
+              )?.chat_session_id
+            ).toBe(oldSession);
+            await ensureSessionLinked(state, workspaceId, rc);
+          } else if (outcome === 'drain') await ensureSessionLinked(state, workspaceId, rc);
+          else await expect(ensureSessionLinked(state, workspaceId, rc)).rejects.toThrow();
+        } finally {
+          mock.mockRestore();
+        }
+        expect(calls).toBe(outcome === 'transient' || outcome === 'unavailable' ? 2 : 1);
+        const binding = (
+          await env.DATABASE.prepare('SELECT chat_session_id FROM workspaces WHERE id = ?')
+            .bind(workspaceId)
+            .first<{ chat_session_id: string }>()
+        )?.chat_session_id;
+        expect(binding).toBe(
+          outcome === 'drain' || outcome === 'transient' || outcome === 'unavailable'
+            ? nextSession
+            : outcome === 'capacity' || outcome === 'old_agent' || outcome === 'bad_ack'
+              ? oldSession
+              : 'concurrent-owner'
+        );
+        if (outcome === 'drain') {
+          expect(
+            (await postMessages(workspaceId, [makeMessage({ sessionId: oldSession })], token))
+              .status
+          ).toBe(400);
+          expect(
+            (
+              await postMessages(
+                workspaceId,
+                [makeMessage({ sessionId: 'genuine-mismatch' })],
+                token
+              )
+            ).status
+          ).toBe(400);
+          expect(
+            (await postMessages(workspaceId, [makeMessage({ sessionId: nextSession })], token))
+              .status
+          ).toBe(200);
+        }
+      });
+    }
   });
 
   describe('input validation', () => {

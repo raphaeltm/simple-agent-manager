@@ -7,13 +7,13 @@
  *   - `agents/releases/<release>/vm-agent-linux-<arch>` is immutable. Identical bytes are reused;
  *     different bytes under an existing key fail closed.
  *   - `agents/vm-agent-linux-<arch>` (legacy, unpinned callers) is seeded once, never advanced.
- * The release is the last commit that changed the agent's build inputs
+ * The release is a content hash of the agent's build inputs in HEAD's tree
  * (`scripts/deploy/resolve-vm-agent-release.sh`), and the Worker gets it as
  * `VM_AGENT_REQUIRED_VERSION`, so cloud-init downloads exactly this build.
  *
  * The binaries are built in a pinned Go image because Docker is already a box prerequisite and
  * Go is not. The source is `git archive HEAD -- packages/vm-agent`, never the working tree: the
- * release key names a commit, so a local edit must not be published under it, and the build
+ * release key names HEAD's committed agent tree, so a local edit must not be published under it, and the build
  * container never sees the rest of the checkout (`.state/` holds the platform keys). Modules
  * are fetched in one container; the compile runs in another with no network and no
  * capabilities. `-trimpath -buildvcs=false` (packages/vm-agent/Makefile), `CGO_ENABLED=0` and
@@ -41,8 +41,8 @@ export interface VmAgentRelease {
   buildDate: string;
 }
 
-/** `git show --format=%cI` output: strict ISO-8601 with an offset (it reaches a make recipe). */
-const ISO_COMMIT_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/;
+/** A content-addressed release has no date, so the resolver prints this constant. */
+const RELEASE_BUILD_DATE = 'unknown';
 
 /** Parses the `release=` / `build_date=` lines `resolve-vm-agent-release.sh` prints. */
 export function parseVmAgentRelease(output: string): VmAgentRelease {
@@ -57,8 +57,10 @@ export function parseVmAgentRelease(output: string): VmAgentRelease {
   if (!release || !/^[0-9a-f]{40}$/.test(release)) {
     throw new Error(`resolve-vm-agent-release.sh printed no 40-hex release: ${output.trim()}`);
   }
-  if (!buildDate || !ISO_COMMIT_DATE.test(buildDate)) {
-    throw new Error(`resolve-vm-agent-release.sh printed no ISO build_date: ${output.trim()}`);
+  if (buildDate !== RELEASE_BUILD_DATE) {
+    throw new Error(
+      `resolve-vm-agent-release.sh printed an unexpected build_date: ${output.trim()}`
+    );
   }
   return { release, buildDate };
 }
@@ -145,7 +147,7 @@ function docker(args: string[], what: string): void {
 
 /**
  * Builds vm-agent-linux-{amd64,arm64} from HEAD's packages/vm-agent in the pinned Go image.
- * HEAD's agent tree is the release tree: the release is the last commit that changed it.
+ * HEAD's agent tree is the release tree: the release is a content hash of it.
  * Returns the directory holding the binaries; the caller removes it with `rmSync`.
  */
 export function buildVmAgentBinaries(

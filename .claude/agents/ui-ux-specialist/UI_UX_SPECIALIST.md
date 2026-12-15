@@ -72,7 +72,7 @@ Follow the full Playwright visual testing requirements in `.claude/rules/17-ui-v
 6. Check that long content wraps properly and doesn't break layouts.
 7. Verify interactive elements are reasonably clickable/tappable. Compact, dense controls are preferred — do NOT demand minimum pixel sizes or enlarged touch targets.
 8. If auth-gated, use a mock harness or authenticated flow as applicable.
-9. Store screenshots in `.codex/tmp/playwright-screenshots/` with descriptive names.
+9. Store screenshots in `.codex/tmp/playwright-screenshots/` (gitignored) with descriptive names. Share them through the SAM project Library (`upload_to_library`), never by committing them.
 
 Follow the test file pattern established in `apps/web/tests/playwright/ideas-ui-audit.spec.ts`.
 

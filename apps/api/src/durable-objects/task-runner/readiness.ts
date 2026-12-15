@@ -1,6 +1,11 @@
-import { DEFAULT_TASK_RUNNER_AGENT_READY_FRESHNESS_SKEW_MS } from '@simple-agent-manager/shared';
+import {
+  DEFAULT_NODE_HEARTBEAT_STALE_SECONDS,
+  DEFAULT_TASK_RUNNER_AGENT_READY_FRESHNESS_SKEW_MS,
+} from '@simple-agent-manager/shared';
 
+import { parsePositiveInt } from '../../lib/route-helpers';
 import { isNodeAgentVersionCompatible } from '../../services/node-agent-compatibility';
+import type { TaskRunnerContext } from './types';
 
 export type NodeReadinessRow = {
   health_status: string | null;
@@ -14,7 +19,8 @@ export function getNodeAgentReadinessFailure(
   node: NodeReadinessRow,
   waitStartedAtMs: number,
   freshnessSkewMs = DEFAULT_TASK_RUNNER_AGENT_READY_FRESHNESS_SKEW_MS,
-  requiredAgentVersion?: string | null
+  requiredAgentVersion?: string | null,
+  heartbeatFreshnessFloorMs = Number.NEGATIVE_INFINITY
 ):
   | 'missing_node'
   | 'node_not_running'
@@ -43,7 +49,7 @@ export function getNodeAgentReadinessFailure(
     return 'invalid_readiness_timestamp';
   }
 
-  const freshnessFloor = waitStartedAtMs - freshnessSkewMs;
+  const freshnessFloor = Math.max(waitStartedAtMs - freshnessSkewMs, heartbeatFreshnessFloorMs);
 
   // `/ready` is emitted once during VM agent startup, while heartbeats continue
   // every few seconds after boot. In real provisioning flows, task-runner may
@@ -75,5 +81,26 @@ export function isNodeAgentReadyForWorkspaceDispatch(
   return (
     getNodeAgentReadinessFailure(node, waitStartedAtMs, freshnessSkewMs, requiredAgentVersion) ===
     null
+  );
+}
+
+/** Boot verdict and recovery read the same callback record as readiness/reuse.
+ * Like verifyNodeAgentHealthy, success must still have a current heartbeat when
+ * an alarm arrives late; the wait-start floor alone cannot bound that delay.
+ */
+export function getBootReadinessFailure(
+  node: NodeReadinessRow,
+  waitStartedAtMs: number,
+  rc: TaskRunnerContext
+): ReturnType<typeof getNodeAgentReadinessFailure> {
+  const staleMs =
+    parsePositiveInt(rc.env.NODE_HEARTBEAT_STALE_SECONDS, DEFAULT_NODE_HEARTBEAT_STALE_SECONDS) *
+    1000;
+  return getNodeAgentReadinessFailure(
+    node,
+    waitStartedAtMs,
+    rc.getAgentReadyFreshnessSkewMs(),
+    rc.env.VM_AGENT_REQUIRED_VERSION,
+    Date.now() - staleMs
   );
 }

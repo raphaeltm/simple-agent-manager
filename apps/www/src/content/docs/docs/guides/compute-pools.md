@@ -661,6 +661,10 @@ A node accepts additional work only if **all** of these hold:
   itself (1024 MB); CPU may be committed up to 100% of the machine, and disk is compared
   against the whole disk, unless the deployment configures otherwise.
 - Nothing on the node asked for an exclusive machine, and this work is not asking for one.
+- The node runs the VM agent build your SAM currently expects. That build is named by a hash of
+  the agent's own source (`scripts/deploy/resolve-vm-agent-release.sh`), so updating SAM retires
+  running machines from reuse only when the update changed the VM agent. After such an update,
+  existing work keeps running there, but new work goes to a machine with the new agent.
 - A node that is **already hosting work** is reporting fresh health telemetry, and its disk
   pressure is below its threshold (80% by default). Memory admission checks both declared reservations
   and measured headroom: the host is charged its reserve, or its measured use when that is larger,

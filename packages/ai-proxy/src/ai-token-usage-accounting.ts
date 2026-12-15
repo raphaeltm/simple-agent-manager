@@ -287,7 +287,13 @@ async function incrementExtractedUsage(
       : undefined);
   if (provider) {
     const displayCostUsd = model ? costUsd : 0;
-    const args = [options.env.KV, options.userId, provider, inputTokens, outputTokens] as const;
+    const args = [
+      options.env.KV,
+      options.userId,
+      { ...provider, gatewayRouted: !samRecorded },
+      inputTokens,
+      outputTokens,
+    ] as const;
     // A priced call also records its catalog model (per-model breakdown without a gateway).
     if (model) await incrementProviderUsage(...args, options.env, displayCostUsd, model.id);
     else if (options.costModelId) await incrementProviderUsage(...args, options.env, 0);

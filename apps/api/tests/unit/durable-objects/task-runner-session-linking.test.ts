@@ -16,6 +16,10 @@ vi.mock('../../../src/services/project-data', () => ({
   scheduleIdleCleanup: scheduleIdleCleanupMock,
 }));
 
+vi.mock('../../../src/services/message-session-handoff', () => ({
+  prepareMessageSessionHandoff: vi.fn(async () => null),
+}));
+
 function createState(taskMode: 'task' | 'conversation' = 'task'): TaskRunnerState {
   return {
     taskId: 'task-1',

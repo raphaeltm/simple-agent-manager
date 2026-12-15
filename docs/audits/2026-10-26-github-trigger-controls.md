@@ -56,7 +56,7 @@ production smoke remain required. A is the single integration/staging/PR release
 Initial Playwright audit: 2/2PASS (375x667 and1280x800), native controls, 30 actors and
 30 preview rows, long command text and HTML/Unicode rendered as text. No horizontal
 overflow/clipped content assertions. Six screenshots inspected by implementer; evidence
-under tasks/evidence/2026-10-26-github-trigger-controls. Additional empty/error and
+under [`tasks/evidence/2026-10-26-github-trigger-controls`](https://github.com/raphaeltm/simple-agent-manager/tree/472c847c786a1d11d85ea1be847a86a589e9d48c/tasks/evidence/2026-10-26-github-trigger-controls). Additional empty/error and
 focused context snapshots follow in review. Initial rubric: hierarchy4, clarity4, mobile4,
 accessibility4, consistency4. Actual Opus review still pending.
 

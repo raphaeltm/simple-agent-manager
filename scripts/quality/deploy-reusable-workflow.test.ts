@@ -135,12 +135,12 @@ function buildAgentReleaseRepo(directory: string): AgentReleaseRepo {
 }
 
 /**
- * A repo whose history contains the resolver but no VM-agent build inputs, so the
+ * A repo whose tree contains the resolver but no VM-agent build inputs, so the
  * release cannot resolve. Shared by the script-level and step-level fail-closed
  * tests, which otherwise duplicate the whole fixture.
  */
-function withRepoLackingAgentHistory<T>(body: (directory: string, head: string) => T): T {
-  const directory = mkdtempSync(join(tmpdir(), 'sam-agent-release-empty-'));
+function withRepoLackingAgentInputs<T>(body: (directory: string, head: string) => T): T {
+  const directory = mkdtempSync(join(tmpdir(), 'sam-agent-release-no-inputs-'));
   try {
     const git = (...args: string[]): string =>
       execFileSync('git', args, { cwd: directory, encoding: 'utf8' }).trim();
@@ -182,6 +182,22 @@ function releaseFieldsFrom(stdout: string): Record<string, string> {
         return [line.slice(0, index), line.slice(index + 1)];
       })
   );
+}
+
+/** The release the resolver prints for `sha`, asserting it succeeded. */
+function releaseOf(directory: string, sha: string): Record<string, string> {
+  const result = runReleaseResolver(directory, sha);
+  expect(result.status, result.stderr).toBe(0);
+  const fields = releaseFieldsFrom(result.stdout);
+  expect(fields.release).toMatch(/^[0-9a-f]{40}$/);
+  return fields;
+}
+
+/** Every commit ID in the repo, so a test can assert the release is none of them. */
+function allCommits(directory: string): string[] {
+  return execFileSync('git', ['rev-list', '--all'], { cwd: directory, encoding: 'utf8' })
+    .trim()
+    .split('\n');
 }
 
 function stepBlock(stepName: string): string {
@@ -474,7 +490,9 @@ describe('deploy reusable workflow', () => {
       });
       expect(normal.status).toBe(0);
       expect(readFileSync(normalOutput, 'utf8')).toContain(`value=${head}`);
-      expect(readFileSync(normalOutput, 'utf8')).toContain(`agent_version=${head}`);
+      const release = releaseOf(tmp, head).release;
+      expect(readFileSync(normalOutput, 'utf8')).toContain(`agent_version=${release}`);
+      expect(release).not.toBe(head);
 
       const skippedOutput = join(tmp, 'skipped-output.txt');
       const skipped = spawnSync('bash', ['-c', script], {
@@ -508,17 +526,18 @@ describe('deploy reusable workflow', () => {
     }
   });
 
-  describe('VM-agent release identity', () => {
+  // Main CI 49488184552 measured 8.548s (mode/path) and 13.375s (compiler floor).
+  // These run many real git/shell processes; 30s gives >2x the observed loaded maximum.
+  describe('VM-agent release identity', { timeout: 30_000 }, () => {
     it('keeps the release stable across a deploy that does not touch the agent', () => {
       withAgentReleaseRepo((repo) => {
         // The incident: every deploy rotated VM_AGENT_REQUIRED_VERSION, and
         // isNodeAgentVersionCompatible compares for exact equality, so a
         // Worker-only deploy made every running node ineligible for reuse.
-        const workerOnly = runReleaseResolver(repo.directory, repo.workerOnlyCommit);
-        expect(workerOnly.status).toBe(0);
-        const fields = releaseFieldsFrom(workerOnly.stdout);
-        expect(fields.release).toBe(repo.latestAgentCommit);
-        expect(fields.release).not.toBe(repo.workerOnlyCommit);
+        const workerOnly = releaseOf(repo.directory, repo.workerOnlyCommit).release;
+        expect(workerOnly).toBe(releaseOf(repo.directory, repo.latestAgentCommit).release);
+        // A content hash, never a commit ID: no fallback to the deploy commit or any other.
+        expect(allCommits(repo.directory)).not.toContain(workerOnly);
       });
     });
 
@@ -531,9 +550,9 @@ describe('deploy reusable workflow', () => {
       // and the prefix-only pathspec treated it as a new agent release, which would
       // have evicted the whole pool for a documentation edit.
       withAgentReleaseRepo((repo) => {
-        const result = runReleaseResolver(repo.directory, repo[key]);
-        expect(result.status).toBe(0);
-        expect(releaseFieldsFrom(result.stdout).release).toBe(repo.latestAgentCommit);
+        expect(releaseOf(repo.directory, repo[key]).release).toBe(
+          releaseOf(repo.directory, repo.latestAgentCommit).release
+        );
       });
     });
 
@@ -541,14 +560,26 @@ describe('deploy reusable workflow', () => {
       withAgentReleaseRepo((repo) => {
         // Discriminating control: without this the suite would pass with the
         // release pinned to a constant.
-        const older = runReleaseResolver(repo.directory, repo.firstAgentCommit);
-        expect(older.status).toBe(0);
-        expect(releaseFieldsFrom(older.stdout).release).toBe(repo.firstAgentCommit);
+        expect(releaseOf(repo.directory, repo.firstAgentCommit).release).not.toBe(
+          releaseOf(repo.directory, repo.latestAgentCommit).release
+        );
+      });
+    });
 
-        const newer = runReleaseResolver(repo.directory, repo.latestAgentCommit);
-        expect(newer.status).toBe(0);
-        expect(releaseFieldsFrom(newer.stdout).release).toBe(repo.latestAgentCommit);
-        expect(repo.firstAgentCommit).not.toBe(repo.latestAgentCommit);
+    it('rotates the release when only a file mode or a path changes', () => {
+      withAgentReleaseRepo((repo) => {
+        const git = (...args: string[]) =>
+          execFileSync('git', args, { cwd: repo.directory, encoding: 'utf8' }).trim();
+        const before = releaseOf(repo.directory, repo.workerOnlyCommit).release;
+        // Same bytes, executable bit set: a script the build runs can change behaviour.
+        git('update-index', '--chmod=+x', 'packages/vm-agent/main.go');
+        git('commit', '-m', 'mode only');
+        const modeOnly = releaseOf(repo.directory, git('rev-parse', 'HEAD')).release;
+        expect(modeOnly).not.toBe(before);
+        // Same bytes, new path: Go packages are directories.
+        git('mv', 'packages/vm-agent/main.go', 'packages/vm-agent/cmd.go');
+        git('commit', '-m', 'rename only');
+        expect(releaseOf(repo.directory, git('rev-parse', 'HEAD')).release).not.toBe(modeOnly);
       });
     });
 
@@ -565,35 +596,125 @@ describe('deploy reusable workflow', () => {
         git('add', '.');
         git('commit', '-m', 'security compiler patch');
         const patched = git('rev-parse', 'HEAD');
-        expect(releaseFieldsFrom(runReleaseResolver(repo.directory, previous).stdout).release).toBe(
-          previous
+        expect(releaseOf(repo.directory, patched).release).not.toBe(
+          releaseOf(repo.directory, previous).release
         );
-        expect(releaseFieldsFrom(runReleaseResolver(repo.directory, patched).stdout).release).toBe(
-          patched
-        );
-        expect(patched).not.toBe(previous);
       });
     });
 
-    it('emits a build date from the release commit so identical agents rebuild identically', () => {
+    it('emits a constant build date so identical agents rebuild identically', () => {
       withAgentReleaseRepo((repo) => {
         // publish-vm-agent-artifacts.sh refuses to overwrite an immutable release
-        // key whose bytes differ, and BUILD_DATE is baked into the binary. Two
-        // deploys of one agent release must therefore agree on the build date.
-        const first = releaseFieldsFrom(
-          runReleaseResolver(repo.directory, repo.workerOnlyCommit).stdout
-        );
-        const second = releaseFieldsFrom(
-          runReleaseResolver(repo.directory, repo.latestAgentCommit).stdout
-        );
-        expect(first.release).toBe(second.release);
-        expect(first.build_date).toBe(second.build_date);
-        expect(first.build_date).toBe(
-          execFileSync('git', ['show', '-s', '--format=%cI', repo.latestAgentCommit], {
+        // key whose bytes differ, and BUILD_DATE is baked into the binary. Content
+        // has no date, so every release uses the one the agent reports when unset.
+        for (const sha of [repo.firstAgentCommit, repo.workerOnlyCommit]) {
+          expect(releaseOf(repo.directory, sha).build_date).toBe('unknown');
+        }
+      });
+    });
+
+    it('gives a shallow or blob-less clone the release of a full clone', () => {
+      withAgentReleaseRepo((repo) => {
+        const full = releaseOf(repo.directory, repo.workerOnlyCommit).release;
+        // A file:// server ignores --filter unless it allows filters.
+        execFileSync('git', ['config', 'uploadpack.allowFilter', 'true'], { cwd: repo.directory });
+        for (const flags of [
+          ['--depth', '1'],
+          ['--filter=blob:none', '--no-checkout'],
+        ]) {
+          const clone = mkdtempSync(join(tmpdir(), 'sam-agent-release-clone-'));
+          try {
+            execFileSync('git', ['clone', '-q', ...flags, `file://${repo.directory}`, clone]);
+            const head = execFileSync('git', ['rev-parse', 'HEAD'], {
+              cwd: clone,
+              encoding: 'utf8',
+            }).trim();
+            if (flags[0] !== '--depth') {
+              // Blobs really are absent: the resolver must not need them.
+              expect(
+                execFileSync('git', ['config', 'remote.origin.partialclonefilter'], {
+                  cwd: clone,
+                  encoding: 'utf8',
+                }).trim()
+              ).toBe('blob:none');
+            } else {
+              expect(
+                execFileSync('git', ['rev-parse', '--is-shallow-repository'], {
+                  cwd: clone,
+                  encoding: 'utf8',
+                }).trim()
+              ).toBe('true');
+            }
+            // Run the resolver under test, not the copy committed in the fixture.
+            const result = spawnSync('bash', [resolveVmAgentReleasePath, head], {
+              cwd: clone,
+              encoding: 'utf8',
+            });
+            expect(result.status, `${flags.join(' ')}: ${result.stderr}`).toBe(0);
+            expect(releaseFieldsFrom(result.stdout).release, flags.join(' ')).toBe(full);
+          } finally {
+            rmSync(clone, { recursive: true, force: true });
+          }
+        }
+      });
+    });
+
+    it('keeps the release across a history rewrite with identical content', () => {
+      withAgentReleaseRepo((repo) => {
+        // A fresh root commit holding the same tree, by another author at another
+        // time: every commit ID changes, the agent does not.
+        const git = (...args: string[]) =>
+          execFileSync('git', args, {
             cwd: repo.directory,
             encoding: 'utf8',
-          }).trim()
+            env: {
+              ...process.env,
+              GIT_AUTHOR_NAME: 'Rewriter',
+              GIT_AUTHOR_EMAIL: 'rewriter@example.com',
+              GIT_AUTHOR_DATE: '2030-01-01T00:00:00Z',
+              GIT_COMMITTER_NAME: 'Rewriter',
+              GIT_COMMITTER_EMAIL: 'rewriter@example.com',
+              GIT_COMMITTER_DATE: '2030-01-01T00:00:00Z',
+            },
+          }).trim();
+        const rewritten = git('commit-tree', `${repo.workerOnlyCommit}^{tree}`, '-m', 'new root');
+        expect(rewritten).not.toBe(repo.workerOnlyCommit);
+        expect(releaseOf(repo.directory, rewritten).release).toBe(
+          releaseOf(repo.directory, repo.workerOnlyCommit).release
         );
+      });
+    });
+
+    it('ignores git configuration, including how non-ASCII paths are quoted', () => {
+      withAgentReleaseRepo((repo) => {
+        // core.quotePath changes how plumbing prints a non-ASCII path unless -z is used.
+        writeFileSync(
+          join(repo.directory, 'packages/vm-agent/internal/acp/hôte.go'),
+          'package acp\n'
+        );
+        execFileSync('git', ['add', '.'], { cwd: repo.directory });
+        execFileSync('git', ['commit', '-q', '-m', 'non-ASCII input'], { cwd: repo.directory });
+        const head = execFileSync('git', ['rev-parse', 'HEAD'], {
+          cwd: repo.directory,
+          encoding: 'utf8',
+        }).trim();
+        const plain = releaseOf(repo.directory, head).release;
+        const result = spawnSync('bash', [resolveVmAgentReleasePath, head], {
+          cwd: repo.directory,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            GIT_CONFIG_COUNT: '3',
+            GIT_CONFIG_KEY_0: 'core.quotePath',
+            GIT_CONFIG_VALUE_0: 'false',
+            GIT_CONFIG_KEY_1: 'core.autocrlf',
+            GIT_CONFIG_VALUE_1: 'true',
+            GIT_CONFIG_KEY_2: 'core.abbrev',
+            GIT_CONFIG_VALUE_2: '8',
+          },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        expect(releaseFieldsFrom(result.stdout).release).toBe(plain);
       });
     });
 
@@ -640,6 +761,7 @@ describe('deploy reusable workflow', () => {
         'internal/acp/opencode_install.go://go:embed opencode_install.sh',
       ]);
       withAgentReleaseRepo((repo) => {
+        const seen = [releaseOf(repo.directory, repo.workerOnlyCommit).release];
         for (const installer of [
           'codex_runtime_installer.sh',
           'opencode_install.sh',
@@ -656,43 +778,41 @@ describe('deploy reusable workflow', () => {
             cwd: repo.directory,
             encoding: 'utf8',
           }).trim();
-          const result = runReleaseResolver(repo.directory, head);
-          expect(result.status, installer).toBe(0);
-          expect(releaseFieldsFrom(result.stdout).release, installer).toBe(head);
+          const release = releaseOf(repo.directory, head).release;
+          expect(seen, installer).not.toContain(release);
+          seen.push(release);
         }
       });
     });
 
-    it('fails closed on a shallow clone instead of falling back to the deploy commit', () => {
-      withAgentReleaseRepo((repo) => {
-        const shallow = mkdtempSync(join(tmpdir(), 'sam-agent-release-shallow-'));
-        try {
-          // A shallow clone answers `rev-list -1 -- <path>` with the shallow
-          // boundary, silently reproducing the per-deploy rotation.
-          execFileSync('git', ['clone', '--depth', '1', `file://${repo.directory}`, shallow]);
-          writeFileSync(
-            join(shallow, 'scripts', 'deploy', 'resolve-vm-agent-release.sh'),
-            readFileSync(resolveVmAgentReleasePath, 'utf8')
-          );
-          const head = execFileSync('git', ['rev-parse', 'HEAD'], {
-            cwd: shallow,
-            encoding: 'utf8',
-          }).trim();
-
-          const result = runReleaseResolver(shallow, head);
-          expect(result.status).not.toBe(0);
-          expect(result.stderr).toContain('shallow');
-        } finally {
-          rmSync(shallow, { recursive: true, force: true });
-        }
-      });
-    });
-
-    it('fails closed when no commit in history changed the agent build inputs', () => {
-      withRepoLackingAgentHistory((directory, head) => {
+    it('fails closed when the commit has no agent build inputs', () => {
+      withRepoLackingAgentInputs((directory, head) => {
         const result = runReleaseResolver(directory, head);
         expect(result.status).not.toBe(0);
-        expect(result.stderr).toContain('no commit changing');
+        expect(result.stdout).not.toContain('release=');
+        expect(result.stderr).toContain('has no packages/vm-agent build inputs');
+      });
+    });
+
+    it('fails closed when the deploy commit is not in the repository', () => {
+      withAgentReleaseRepo((repo) => {
+        const result = runReleaseResolver(repo.directory, 'b'.repeat(40));
+        expect(result.status).not.toBe(0);
+        expect(result.stdout).not.toContain('release=');
+        expect(result.stderr).toContain('is not a commit');
+      });
+    });
+
+    it('fails closed when only excluded paths exist', () => {
+      withAgentReleaseRepo((repo) => {
+        const git = (...args: string[]) =>
+          execFileSync('git', args, { cwd: repo.directory, encoding: 'utf8' }).trim();
+        // Leaves only .claude/ and *_test.go under the agent: nothing that builds.
+        git('rm', '-q', 'packages/vm-agent/main.go');
+        git('commit', '-m', 'only excluded paths remain');
+        const result = runReleaseResolver(repo.directory, git('rev-parse', 'HEAD'));
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain('has no packages/vm-agent build inputs');
       });
     });
 
@@ -701,7 +821,7 @@ describe('deploy reusable workflow', () => {
       // — must fail. A step that swallowed the error would fall through with an
       // empty agent_version and silently disable rollout gating.
       const script = stepRunScript('Resolve and Verify Deployment SHA');
-      withRepoLackingAgentHistory((directory, head) => {
+      withRepoLackingAgentInputs((directory, head) => {
         const outputPath = join(directory, 'output.txt');
 
         const result = spawnSync('bash', ['-c', script], {
@@ -744,9 +864,11 @@ describe('deploy reusable workflow', () => {
         });
         expect(normal.status).toBe(0);
         const emitted = releaseFieldsFrom(readFileSync(outputPath, 'utf8'));
+        const agentRelease = releaseOf(repo.directory, repo.latestAgentCommit).release;
         expect(emitted.value).toBe(repo.workerOnlyCommit);
-        expect(emitted.release).toBe(repo.latestAgentCommit);
-        expect(emitted.agent_version).toBe(repo.latestAgentCommit);
+        expect(emitted.release).toBe(agentRelease);
+        expect(emitted.agent_version).toBe(agentRelease);
+        expect(emitted.build_date).toBe('unknown');
 
         const skippedPath = join(repo.directory, 'skip-output.txt');
         const skipped = spawnSync('bash', ['-c', script], {
@@ -764,7 +886,7 @@ describe('deploy reusable workflow', () => {
         // skip_agent publishes no binaries, so gating stays disabled — but the
         // release is still emitted for the container artifact, which always runs.
         expect(skippedFields.agent_version).toBe('');
-        expect(skippedFields.release).toBe(repo.latestAgentCommit);
+        expect(skippedFields.release).toBe(agentRelease);
       });
     });
   });
@@ -1187,13 +1309,13 @@ describe('deploy reusable workflow', () => {
     }
   });
 
-  it('versions the R2 vm-agent binaries with the same release commit as the container binary', () => {
+  it('versions the R2 vm-agent binaries with the same release as the container binary', () => {
     const containerBuild = stepBlock('Prepare Versioned VM Agent Container Artifact');
     const build = stepBlock('Build VM Agent');
 
     // Both the container-baked binary and the R2-uploaded binaries must report the
-    // VM-agent release commit so a running agent can be correlated to its artifact.
-    // BUILD_DATE comes from that same commit: it is baked into the binary, so taking
+    // VM-agent release so a running agent can be correlated to its artifact.
+    // BUILD_DATE comes from the same resolver: it is baked into the binary, so taking
     // it from the deployment commit would give two deploys of identical agent source
     // different bytes under one immutable release key.
     for (const block of [containerBuild, build]) {

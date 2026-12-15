@@ -49,7 +49,7 @@ Variables: `APP_ORIGIN` (exact origin), `SESSION_TTL_SECONDS` (60–3600, defaul
 
 ## Repository deployment
 
-`deploy-installer.yml` only runs in `raphaeltm/simple-agent-manager`. Pushes changing `apps/installer/**`, `packages/ui/src/brand/**` or `packages/ui/src/glass/**`, or the copied www font/favicon/mascot sources on `sam/**` deploy staging; main deploys production. It can also be manually dispatched; production is restricted to main. Workflow-only/docs-only changes do not automatically deploy. It uses existing GitHub `staging`/`production` secrets `CF_API_TOKEN`, `CF_ACCOUNT_ID`, and variable `BASE_DOMAIN`. It does not invoke the main SAM deployment. Both environments create private OAuth clients; public promotion is a separate operator action. Manual dispatch offers `mode: preserve | bootstrap | full`, defaulting to `preserve`. Automatic pushes use the environment variable `INSTALLER_MODE` when it is set and otherwise preserve the deployed mode/scopes; staging sets it to `full` for live full-install proofs, and production leaves it unset. `full` is an explicit staging-proof opt-in and must not be treated as validated hosted availability. Optional environment secret `OAUTH_REGISTRATION_TOKEN` can supply existing managed OAuth registration authority; no new secret is mandatory.
+`deploy-installer.yml` only runs in `raphaeltm/simple-agent-manager`. Pushes changing `apps/installer/**`, `packages/ui/src/brand/**` or `packages/ui/src/glass/**`, or the copied www font/favicon/mascot sources on `main` deploy production; branch pushes deploy nothing (the staging installer's pinned commit is what a new takeover approves). Staging is deployed by manual dispatch from any branch; production dispatch is restricted to main. Workflow-only/docs-only changes do not automatically deploy. It uses existing GitHub `staging`/`production` secrets `CF_API_TOKEN`, `CF_ACCOUNT_ID`, and variable `BASE_DOMAIN`. It does not invoke the main SAM deployment. Both environments create private OAuth clients; public promotion is a separate operator action. Manual dispatch offers `mode: preserve | bootstrap | full`, defaulting to `preserve`. Automatic pushes (main, so production) use the environment variable `INSTALLER_MODE` when it is set and otherwise preserve the deployed mode/scopes; production leaves it unset. A dispatch uses its `mode` input, so a staging full-install proof dispatches with `mode: full`. `full` is an explicit staging-proof opt-in and must not be treated as validated hosted availability. Optional environment secret `OAUTH_REGISTRATION_TOKEN` can supply existing managed OAuth registration authority; no new secret is mandatory.
 
 ## Security and lifecycle
 
@@ -82,7 +82,7 @@ SAM's daily release attaches these artifacts (`.github/workflows/installer-artif
 
 The builder runs on a `standard-4` container (4 vCPU, 12 GiB). `BUILDER_INSTANCE` on the maintenance Worker overrides it with `standard-1` to `standard-4`.
 
-Created resources are retained. No automatic uninstall or database rollback is promised. Application observability is disabled to avoid persisting callback URLs. A hosted operator can change code; separate deployment is not trustlessness.
+Created resources are retained. No automatic uninstall or database rollback is promised. The hosted installer Worker keeps application observability disabled to avoid persisting callback URLs. The installation service in the owner's account has Workers Logs on; it logs structured lines only (failed source reads by check, status and GitHub rate-limit headers), never tokens or response bodies. A hosted operator can change code; separate deployment is not trustlessness.
 
 Maintenance-only variables are `OWNER_SESSION_TTL_SECONDS` (default 86400; accepted 60–2592000), `OWNER_RECOVERY_WINDOW_SECONDS` (default 900; maximum 86400), `OWNER_RECOVERY_MAX_ATTEMPTS` (default 10; maximum 100), and `OWNER_ROTATION_TTL_SECONDS` (default 900; maximum 3600). Real provisioned services require browser-generated recovery through `CLIENT_RECOVERY_REQUIRED=true`. These belong to the user-owned Worker, not the hosted installer. `BOOTSTRAP_OWNER_EMAIL` is an API Worker secret for experimental full installs: only that provider-verified identity can establish the first administrator. Election completion is recorded atomically and survives later owner account changes; ordinary authorization and suspension checks then apply. Preserve it across updates; `SETUP_TOKEN` separately authorizes initial provider configuration.
 
@@ -167,13 +167,23 @@ A configured service keeps its own Cloudflare Artifacts repo,
 its deployment token (`CF_API_TOKEN`; the token plan requests Artifacts Read and
 Write only where the account offers them, `src/credentials.ts`).
 
-- **Creation** (`repo-sync.ts`, `refreshInternalRepo`): a page view or the
+- **Creation and fill** (`repo-sync.ts`, `refreshInternalRepo`): a page view or the
   coordinator alarm probes the repo; only a repo Cloudflare reports missing (404,
-  code 10200) is imported from GitHub `main`. The import has **no depth**: builds
-  refuse a shallow clone (rule 54), and `main` alone packs to about 500 MB (5,530
-  commits, 116k objects on 2026-12-10), inside the 1 GB limit of repos created
-  after 2026-09-29. The import is asynchronous: the record stays `importing` and is
-  re-checked; one unfinished after `INTERNAL_REPO_IMPORT_TIMEOUT_MINUTES` (default 120) is reported failed, and **Retry import** deletes and re-imports it.
+  code 10200) is created, empty (`createInternalRepo`, `POST /repos`), and recorded
+  `filling`. Cloudflare's REST import is not used: it answers HTTP 413, error 10402
+  ("exceeded the 40MB import limit") for SAM `main` at any depth, even `depth: 1`
+  (measured 2026-12-13). The fill is an ordinary sync job (below) whose internal
+  branch is empty, so it pushes GitHub `main`'s whole first-parent history from the
+  root commit: complete and non-shallow, as the builder's source restore requires
+  (`installer-source-cache.mjs`). SAM `main`
+  (3,752 first-parent commits, 117k objects, about 497 MiB packed on 2026-12-13)
+  filled locally in 150 s. A fill that stops (deadline, deployment, refused push)
+  resumes from the internal branch after `INTERNAL_REPO_FILL_RETRY_MINUTES`
+  (default 10) when it moved, or an hour when it did not; **Check again** resumes it
+  at once. The page shows "Filling internal repo: N of M commits" (first-parent
+  commits, reported by the job). The repo becomes `ready` when a sync completes.
+  Records from the import era (`importing`, `failed`, or `unavailable` after an
+  HTTP 413) are re-checked on the next alarm or **Check again** and filled.
 - **Fallback:** a missing token, a 401/403 (no permission) or an unknown route (no
   Artifacts) records `unavailable` with the reason. The page shows "Internal repo
   unavailable: <reason>" and builds use GitHub. Nothing fails because Artifacts is
@@ -181,16 +191,30 @@ Write only where the account offers them, `src/credentials.ts`).
 - **Sync** (`builder-sync.ts`, `sync-supervisor.ts`): daily
   (`SOURCE_SYNC_INTERVAL_HOURS`, default 24, from the coordinator's alarm) and on
   **Sync now**, a container job on the builder's separate `source-sync` instance
-  fetches both `main` branches and fast-forwards the internal one; anything else is
-  refused (`not-fast-forward`). Artifacts caps a push at 64 MiB and 50,000 objects,
-  so a larger gap is **split** into first-parent pushes within
-  `SOURCE_SYNC_MAX_PUSH_BYTES` (default 48 MiB) and `SOURCE_SYNC_MAX_PUSH_OBJECTS`
-  (default 40,000); a single commit over that budget fails `commit-too-large`
-  (delete the repo in the dashboard and the service re-imports it). Each push is
-  kept, so a sync stopped by its deadline (`SOURCE_SYNC_MAX_SECONDS`, default 900)
-  resumes next time. Throughput: one push carries up to 48 MiB, far above SAM's
-  daily change; a year-long gap of about 500 MB needs about 11 pushes, a few
-  minutes. A write token (job deadline + 2 min) is minted per job and revoked when
+  fetches GitHub `main` (the internal branch only when GitHub's history lacks its
+  head) and fast-forwards the internal one. An internal `main` rewritten off GitHub's
+  line is moved back from the last shared commit; one that shares no history with
+  GitHub's is **refilled** in pushes: from the furthest other internal branch still on
+  GitHub's line (git push leaves out what it holds), else from the root. The page says
+  "GitHub main's history was rewritten; refilling" when the internal main was still the
+  last synced commit, and otherwise that the internal main was replaced (recorded as a
+  repair). A fill or refill keeps its own retry schedule: build checks, integrity checks
+  and agents do not restart it early; the alarm and **Check again** do. An attempt that
+  pushed nothing waits an hour, so a fill that cannot advance does not loop. Agent-written
+  objects fetched for this comparison are fsck-checked. Artifacts caps
+  a push at 64 MiB and 50,000 objects, so a larger gap is **split** into first-parent
+  pushes within `SOURCE_SYNC_MAX_PUSH_BYTES` (default 48 MiB) and
+  `SOURCE_SYNC_MAX_PUSH_OBJECTS` (default 40,000). One first-parent step can exceed
+  that by itself (SAM's commit 76ebfeb9 adds 81 MB of screenshots): its blobs are
+  pushed first in batches on a temporary `sam-internal-fill` branch, and the step
+  goes in the same push as a closing commit whose parents are the last batch and
+  the step, so git leaves the batched blobs out; the branch is then deleted. Only a
+  single file over the budget fails `commit-too-large`. Each push is kept, so a sync
+  stopped by its deadline (`SOURCE_SYNC_MAX_SECONDS`, default 900) resumes next time.
+  Throughput: one push carries up to 48 MiB, far above SAM's daily change; a full
+  fill of about 500 MB is 11 to 15 pushes (150 s locally; GitHub download and
+  Artifacts upload dominate in a container, and a fill longer than one job's
+  deadline continues ten minutes later). A write token (job deadline + 2 min) is minted per job and revoked when
   it ends. The coordinator never runs a sync during a deployment and cancels one
   before starting a deployment, so at most one container runs.
 - **Builds** (`selectBuildSource`): when the internal repo holds the approved

@@ -13,7 +13,7 @@ import { type BoxContext, check } from './backup-lib';
  * never built a local image, so the pinned base is pulled before adoption changes anything.
  */
 export const DEFAULT_ADOPTION_HELPER_IMAGE =
-  'alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf';
+  'alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc';
 
 /** Present or pulled before any mutation, so a missing image cannot strand a stopped stack. */
 export function ensureHelperImage(ctx: Pick<BoxContext, 'run'>, image: string): void {

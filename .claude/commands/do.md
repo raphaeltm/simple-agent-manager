@@ -132,7 +132,7 @@ Execute the checklist from the task file. Follow these rules:
 
    Then subscribe to the PR's review and comment events (see the top of this file).
 
-   CI on a draft PR runs only the quick checks: Detect Changes, PR Evidence, Lint, Build and Type Check, Code Quality Checks and Secret Scan. The test suites, browser audits, deploy-script, VM, CLI and Workers jobs start only when the PR is marked ready (Phase 4, step 5), and the required `Durable Object Workers` check is not reported for a draft run, so a draft can never be merged on quick checks. Push as often as you like while it is a draft. PR Evidence is expected to fail until the Specialist Review Evidence table is filled in; after the final body edit, re-run it with `gh run rerun <run-id> --failed` (body edits alone do not start CI, and the check reads the live body).
+   CI on a draft PR runs only the quick checks: Detect Changes, PR Evidence, Lint, Build and Type Check, Code Quality Checks and Secret Scan. The test suites, browser audits, deploy-script, VM, CLI and Workers jobs start only when the PR is marked ready (Phase 4, step 5), and the required `Durable Object Workers` check is not reported for a draft run, so a draft can never be merged on quick checks. Push as often as you like while it is a draft. PR Evidence is expected to fail until the Specialist Review Evidence table is filled in; batch evidence updates into one final body edit: title/body edits start a new CI run and cancel the stale run. For a transient failure, `gh run rerun <run-id> --failed` reads the live body.
 
 4. **Run quality checks regularly** during implementation:
    - `pnpm typecheck` after type-related changes
@@ -142,7 +142,7 @@ Execute the checklist from the task file. Follow these rules:
 5. **Playwright visual audit (MANDATORY for UI changes).** If this PR touches any files in `apps/web/`, `packages/ui/`, or `packages/terminal/`, you MUST run a local Playwright visual audit before proceeding to Phase 4. See `.claude/rules/17-ui-visual-testing.md` for full requirements.
    - Use mock data covering: normal data, long text (200+ char titles), empty states, many items (30+), error states
    - Capture screenshots at both mobile (375x667) and desktop (1280x800) viewports
-   - Store screenshots in `.codex/tmp/playwright-screenshots/`
+   - Store screenshots in `.codex/tmp/playwright-screenshots/` (gitignored); upload the ones reviewers need to the SAM project Library under `/pr-evidence/<pr-number>/` and link them. Never commit screenshots or evidence files.
    - Assert no horizontal overflow (`scrollWidth <= innerWidth`)
    - Fix any issues found before continuing
 
@@ -224,90 +224,50 @@ If this PR includes **any code changes** (not just docs/tasks), deploy to stagin
 
 ### 6a. Standard Verification (All Code Changes)
 
-1. **Read the queue of both installations** (one `gh api` call each):
+Staging deploys go through each installation's **installation service**; there is no GitHub
+Actions staging deploy. There are two installations, `staging` (`sammy.party`) and `staging2`
+(`sammy2.party`), each with its own service, queue and data. Their service origins are in
+`scripts/deploy/staging-services.json`. One command, `node scripts/deploy/staging-service.mjs`,
+does every step (`--help` lists them and the exit codes). Full procedure:
+`.agent-instructions/reference/rules/13-staging-verification-full.md`, section 1.
 
-   ```bash
-   node scripts/deploy/staging-lease.mjs status staging2   # and: status staging
-   # Raw records, newest first (a `snapshot` plus newer `reservation` events):
-   gh api 'repos/raphaeltm/simple-agent-manager/deployments?environment=staging2&task=staging-lease&per_page=100' \
-     --jq '[.[] | {id, payload}]'
-   ```
+**Every call except `smoke` needs a fresh workload identity token.** Run each through
+`exec_with_secrets` with `oidc: { audience: "<that installation's serviceOrigin>" }`,
+`shell: "bash"`, `secretNames: []` and `cwd` set to your worktree. SAM injects `SAM_OIDC_TOKEN`
+into that one process; the script never prints it. A token lasts about 5 minutes: never reuse
+one across calls.
 
-   `status` prints the holder, whether the slot is free, and the ordered queue
-   (branch, SAM task ID, reserved-at, turn window). There are two staging
-   installations, `staging` (`sammy.party`) and `staging2` (`sammy2.party`); pick the
-   one that is free or has the shorter queue and use that name in every command
-   below. They share the `staging` credentials but nothing else. staging2 sign-in is
-   workload identity only; see "Two Staging Installations" in the full reference.
-   A branch that adds a Durable Object migration tag `origin/main` lacks is refused
-   on primary `staging`: use `staging2`, and if the branch has not merged when you
-   are done, tear `staging2` down and redeploy `main` before releasing, then file an
-   inbox item asking Raphaël to redo its manual credential setup, which teardown
-   erases (full reference, "Branches that add a Durable Object migration").
+1. **Pick an installation.** Run `status staging` and `status staging2` and take the one that is
+   free or has the shorter queue. A branch that adds a Durable Object migration tag `origin/main`
+   lacks must use `staging2`, and only if you intend to merge it: until it merges, every
+   main-based deploy to staging2 fails the migration preflight, and redeploying `origin/main`
+   cannot undo that (migration tags cannot be rolled back). If such a branch will not merge after
+   all, file an inbox item asking Raphaël to reset staging2. `deploy staging` refuses such a
+   commit itself (exit 3).
 
-2. **Reserve first, then deploy only on your turn.** Reserving takes seconds and
-   deploys nothing:
+2. **Reserve:** `reserve <installation>` (label defaults to your branch, task to `SAM_TASK_ID`).
+   If you are not first, schedule a one-time SAM wake (`schedules_write`, method `create`,
+   `message_session` for your session) at the printed `turnStarts`, persist the schedule ID, and
+   end the turn or do independent work. Do not poll. Reserving again renews your place. When the
+   slot frees, only the head of the queue may take it, for a 10-minute grace period.
 
-   ```bash
-   gh workflow run deploy-staging.yml --ref <your-branch> \
-     -f environment=staging2 -f lease_action=reserve -f sam_task_id=<your-task-id>
-   ```
+3. **On your turn, deploy:** `deploy <installation> --wait` (`--hold N`, default 30, capped by the service:
+   the hold ends a 30-minute build allowance plus N minutes after the service accepts the deploy,
+   printed as `slot held until`; a longer build eats into it, so size N for all your checks). It pushes `HEAD` to `agent/<branch>` in the
+   installation's internal repository and follows the build. Exit 4: not your turn or a job is
+   running, back to step 2. Exit 75: the build is still running and the token is expiring; run
+   the printed `job <installation> <jobId> --wait` again with a fresh token until it exits 0
+   (completed) or 5 (failed: phase, failure and log tail are printed). Exit 6: the service
+   refused the commit (for example `SOURCE_UNSUPPORTED`: rebase onto `origin/main`).
 
-   The run summary shows your position and estimated turn. When the slot is free
-   (holder released, or its lease expired), only the head of the queue may take it,
-   for `STAGING_LEASE_GRACE_MINUTES` (default 10); if it does not, the next entry
-   gets its own grace period and the missed one is dropped. If the holder released
-   early, the head's turn still lasts until the holder's announced expiry plus grace.
-   Schedule a one-time SAM wake (`schedules_write`, method `create`,
-   `message_session` for your session) at your turn start, persist the schedule ID,
-   and end the turn or do independent work. Do not poll, and **never dispatch a
-   deploy while another branch holds the lease or it is another branch's turn**: the
-   run is refused (your place is kept). A reservation expires after
-   `STAGING_LEASE_RESERVATION_MINUTES` (default 480) unless renewed by reserving
-   again, which keeps your place. While the holder is a branch whose workflow predates
-   the queue (its lease record is version 1), no reservation is written, because its
-   workflow cannot read queue records and would be locked out of its own lease:
-   schedule a wake at its expiry and reserve then.
+4. **Smoke tests:** `node scripts/deploy/staging-service.mjs smoke <installation>` through
+   `exec_with_secrets` with `secretNames: ["SAM_PLAYWRIGHT_PRIMARY_USER"]` (no `oidc`). Exit 0
+   means the selected tests passed (with no spec file, every smoke test).
 
-   On your turn, deploy (or `-f lease_action=acquire` to hold without deploying):
+5. **Open the live app** using Playwright: `app.sammy.party` (staging) or `app.sammy2.party`
+   (staging2).
 
-   ```bash
-   gh workflow run deploy-staging.yml --ref <your-branch> \
-     -f environment=staging2 -f sam_task_id=<your-task-id> -f lease_hold_minutes=30
-   ```
-
-   A deploy dispatch also reserves if you are not queued yet, and goes straight
-   through when the slot is free and nobody is waiting. The `queue` job records
-   places outside any concurrency group, so no later dispatch can cancel your place;
-   only a branch that holds the lease or whose turn it is reaches the serialized
-   `lease` job. Same-branch redeploys renew the lease. Expiry is acquisition time
-   plus expected deployment time (`STAGING_LEASE_EXPECTED_DEPLOY_MINUTES`, default
-   30; zero for `acquire`) plus the live-check hold
-   (`STAGING_LEASE_DEFAULT_HOLD_MINUTES`, default 30, capped by
-   `STAGING_LEASE_MAX_HOLD_MINUTES`, default 120). Failed or cancelled runs keep the
-   lease until release or expiry.
-
-3. **Watch the run.** Keep the lease through every live check below; release comes last (step 9).
-
-   ```bash
-   gh run list --workflow=deploy-staging.yml --branch=<your-branch> --limit=3 \
-     --json databaseId,status,conclusion,headSha
-   gh run watch <run-id>
-   ```
-
-   Records are GitHub deployments with task `staging-lease`, keyed by installation.
-   A malformed snapshot or an unknown record version fails closed (no one can
-   change the lease until it is fixed through a reviewed change; never delete
-   history to get around another branch); a malformed reservation is skipped and
-   reported in the run. Branches whose workflow copy predates the queue are refused
-   by every queue record ("Malformed lease record"): they cannot reserve, deploy,
-   acquire or release until they update from `origin/main`. Only the `queue` and
-   `lease` jobs receive `deployments: write`; lease writes must go through the
-   workflow.
-
-4. **Open the live app** using Playwright — navigate to `app.sammy.party` (staging) or `app.sammy2.party` (staging2).
-
-5. **Authenticate** using the smoke test token via token-login API:
+6. **Authenticate** using the smoke test token via token-login API:
 
    ```
    POST https://api.sammy.party/api/auth/token-login
@@ -322,31 +282,21 @@ If this PR includes **any code changes** (not just docs/tasks), deploy to stagin
    account that holds staging2's credentials, once the trust names it); see "Two Staging
    Installations" in the full reference.
 
-6. **Verify the changed behavior works end-to-end:**
+7. **Verify the changed behavior works end-to-end:**
    - **UI changes**: interact as a real user — click buttons, submit forms, navigate pages
    - **API/backend changes**: verify affected endpoints respond correctly and downstream behavior works through the UI
 
-7. **Report findings** to the user with evidence (screenshots or Playwright observations).
+8. **Report findings** to the user with evidence (screenshots or Playwright observations).
 
-8. **If issues are found**, fix them in the branch, push, re-deploy, and re-verify. Do NOT merge with known staging failures.
+9. **If issues are found**, fix them in the branch, push, re-deploy (step 3, while you hold the
+   slot), and re-verify. Do NOT merge with known staging failures. If the deploy itself fails
+   for a configuration reason (a missing secret or service setting), alert the user; never
+   change a service's owner settings yourself.
 
-9. **Release the lease only after every live check** (steps 4–8, plus Phase 6b
-   where it applies) and test-resource cleanup:
-
-   ```bash
-   gh workflow run deploy-staging.yml --ref <your-branch> \
-     -f environment=staging2 -f lease_action=release -f sam_task_id=<your-task-id>
-   ```
-
-   Confirm the release run passed and `status` shows no holder. Release also
-   removes you from the queue if you were waiting. A branch that releases and wants
-   the slot again queues behind everyone already waiting. **If you release early,
-   message the next task in the queue** (`send_durable_message` to its SAM task ID
-   from `status`) so it can take its turn before its scheduled wake. Successful
-   deployment completion is not a release. Release only after your own deploy run
-   has finished: the next holder's deploy waits for an in-flight one in the
-   `staging-apply-<installation>` group, but your live checks are no longer
-   protected once you release.
+10. **Release only after every live check** (steps 5–9, plus Phase 6b where it applies) and
+    test-resource cleanup: `release <installation>`. Release also removes you from the queue if
+    you were waiting. **If you release early, message the next task in the queue**
+    (`send_durable_message` to its SAM task ID from `status`). A finished deploy is not a release.
 
 ### 6b. Infrastructure Verification (MANDATORY for Infrastructure Changes)
 

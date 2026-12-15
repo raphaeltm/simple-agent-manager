@@ -52,8 +52,8 @@ export interface ServiceEnv {
   SOURCE_SYNC_MAX_PUSH_BYTES?: string;
   /** Most objects one sync push may send (default 40,000; Artifacts caps a push at 50,000). */
   SOURCE_SYNC_MAX_PUSH_OBJECTS?: string;
-  /** Minutes an import may stay unfinished before the page reports it failed (default 120). */
-  INTERNAL_REPO_IMPORT_TIMEOUT_MINUTES?: string;
+  /** Minutes before a fill that stopped after making progress continues (default 10). */
+  INTERNAL_REPO_FILL_RETRY_MINUTES?: string;
   /** Lifetime of an agent's internal repo push token, in seconds (default 1800, 60-7200). */
   AGENT_PUSH_TOKEN_SECONDS?: string;
   /** Agent calls the audit log keeps (default 200, at most 250). */
@@ -72,6 +72,17 @@ export interface ServiceEnv {
   AGENT_QUEUE_MAX_HOLD_MINUTES?: string;
   /** Minutes a deploy is expected to take, added to every hold (default 30; 0 allowed). */
   AGENT_QUEUE_EXPECTED_DEPLOY_MINUTES?: string;
+  /**
+   * The owner's read-only GitHub token (github-token.ts), a Worker secret set and removed from
+   * the service page. Sent only to GitHub's API and raw hosts; never shown or logged.
+   */
+  GITHUB_READ_TOKEN?: string;
+  /** Seconds one action may spend on GitHub reads, retries included (default 45, at most 300). */
+  GITHUB_READ_BUDGET_SECONDS?: string;
+  /** Attempts per GitHub read (default 3, at most 6). */
+  GITHUB_READ_ATTEMPTS?: string;
+  /** First retry delay in ms, doubled per attempt (default 1000; 0 disables waiting). */
+  GITHUB_READ_BACKOFF_MS?: string;
   /** Most entries the queue keeps (default 50, at most 60). */
   AGENT_QUEUE_MAX_ENTRIES?: string;
   /** Places one user (project and user) may hold in the queue, the hold included (default 3). */

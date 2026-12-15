@@ -241,7 +241,10 @@ describe('bounded session reads', () => {
       mocks.settings.mockResolvedValue([{ value: 100 }, { value: 3 }]);
       const lookup = vi
         .fn<DBAdapter['findOne']>()
-        .mockRejectedValueOnce(new Error('D1_ERROR: Network connection lost.'))
+        // The native RPC stream-disconnect form spends the same shared budget as a lost connection.
+        .mockRejectedValueOnce(
+          new Error('D1_ERROR: ReadableStream received over RPC disconnected prematurely.')
+        )
         .mockImplementationOnce(() => new Promise(() => undefined));
       if (outcome === 'success') {
         lookup.mockResolvedValue({ user: { id: 'third-lookup' } });

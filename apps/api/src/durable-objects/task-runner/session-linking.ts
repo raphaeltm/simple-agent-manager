@@ -1,4 +1,5 @@
 import { log } from '../../lib/logger';
+import { prepareMessageSessionHandoff } from '../../services/message-session-handoff';
 import {
   sessionRecoveryAuthorityRevoked,
   SessionRecoveryAuthorityRevokedError,
@@ -36,12 +37,33 @@ export async function ensureSessionLinked(
       : undefined
   );
 
+  // Network failure leaves the old binding intact and remains retryable. Only
+  // database/link conflicts below are classified as permanent failures.
+  const previousSessionId = await prepareMessageSessionHandoff(
+    rc.env,
+    workspaceId,
+    state.projectId,
+    state.userId,
+    chatSessionId
+  );
+
   try {
     const linked = await rc.env.DATABASE.prepare(
-      `UPDATE workspaces SET chat_session_id = ?, updated_at = ? WHERE id = ? ${recoveryFence.sql}`
+      `UPDATE workspaces SET chat_session_id = ?, updated_at = ? WHERE id = ? AND project_id = ? AND user_id = ? AND chat_session_id IS ? ${recoveryFence.sql}`
     )
-      .bind(chatSessionId, now, workspaceId, ...recoveryFence.params)
+      .bind(
+        chatSessionId,
+        now,
+        workspaceId,
+        state.projectId,
+        state.userId,
+        previousSessionId,
+        ...recoveryFence.params
+      )
       .run();
+    if (!linked.meta.changes && !state.config.resumeSnapshotChatSessionId) {
+      throw new Error('Workspace session changed concurrently; handoff refused');
+    }
     if (state.config.resumeSnapshotChatSessionId && !linked.meta.changes) {
       throw await sessionRecoveryAuthorityRevoked(rc.env.DATABASE, {
         check: 'recovery_attempt_not_current',

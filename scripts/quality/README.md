@@ -29,6 +29,20 @@ The `Durable Object Workers` shards split files by measured time
 download several runs' `workers-timings-*` artifacts and run
 `apps/api/tests/workers/support/update-shard-timings.ts` (usage in its header).
 
+PR Evidence fetches only the exact event base commit and compares its tree with the merge
+checkout (`scripts/ci/check-ui-compliance.mjs`). A missing base or failed diff is an error,
+including when a local parent diff would have succeeded. The required Secret Scan job runs
+`check-ci-skip-markers.ts`: it reads the live PR title/body and paginates all branch commits,
+rejecting CI skip directives before they can be inherited by a squash merge. API errors,
+head changes and incomplete listings fail closed. Title/body `edited` events rerun the
+path-selected full suite in the same PR concurrency group: stale metadata must not leave
+a green aggregate gate, and an abbreviated edit-only run must not satisfy that gate. No commit text is printed on rejection.
+
+Smoke specs and helpers under `tests/smoke/` run through root `pnpm lint` and the
+blocking type-boundary ratchet, including specs normally excluded as test code. The
+`repo-quality` filter selects Lint and Code Quality Checks for smoke-only changes on
+PRs and main pushes; `ci-suite-selection.test.ts` pins this routing.
+
 ## Authoritative and advisory layers
 
 - ESLint 9 flat config remains authoritative. `eslint.config.mjs` preserves the captured legacy
@@ -218,6 +232,30 @@ original incident (`runtime.Lightweight = opt.Lightweight`), at every sampled co
 (policy f9ae7f88). There is no TypeScript counterpart: strict null checks reject the
 direct form, and the remaining forms (`patch.x ?? false`, spreads) are also how records
 are created, so a lint would be mostly noise.
+
+## Large binaries
+
+`pnpm quality:large-binaries` (`scripts/quality/check-large-binaries.ts`, policy in
+`scripts/quality/large-binaries.json`) is blocking in the Secret Scan job on pull requests. It
+diffs `merge-base(origin/<base>, HEAD)..HEAD` with rename and copy detection and takes git's own
+binary classification (`--numstat` reports `-`). A binary that the PR adds, or grows, is a finding
+when it is larger than `maxBytes` (500 KB; `SAM_LARGE_BINARY_MAX_BYTES` overrides it for one run and
+an unusable value fails closed), or when it sits under an `evidencePaths` pattern (`tasks/`, `docs/`,
+`.pr-evidence/`, any `evidence/` directory, Playwright screenshot directories, installer review
+captures) at any size. `allowedPaths` (brand assets, fonts, `apps/web/public`, test fixtures) wins
+over both. Moving or shrinking a file is never a finding.
+
+The incident: by 2026-12-13 tasks had committed about 250 MB of verification screenshots
+(`tasks/evidence`, `.pr-evidence`, `docs/evidence`, `docs/notes`), plus 43 MB of PNG fallbacks for
+website screenshots that were already served as WebP. Screenshots now go to the SAM project
+Library (`.claude/rules/17-ui-visual-testing.md`).
+
+Measured 2026-12-13 over the 400 first-parent commits of `main` ending at 472c847c7: 314 binary
+additions or changes examined, 9 commits flagged, 63 findings. 59 were evidence screenshots
+(`tasks/evidence`, `.pr-evidence`, `docs/evidence`, the tunnel experiment) and 4 were website PNGs
+over 1 MB. Every finding is the incident class, so the check started blocking rather than advisory
+(policy f9ae7f88). The test `keeps every legitimate binary in the current tree within policy` keeps
+the tree itself at zero findings.
 
 ## No secret readback in CI code (policy 795e72a6)
 

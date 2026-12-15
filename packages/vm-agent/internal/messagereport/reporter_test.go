@@ -1544,7 +1544,7 @@ func TestFlush_IncludesSequenceFromOutboxID(t *testing.T) {
 // These tests verify that switching session IDs (warm node reuse)
 // does not leak messages from the old session into the new one.
 
-func TestSetSessionID_ClearsStaleOutboxMessages(t *testing.T) {
+func TestSetSessionID_QuarantinesStaleOutboxMessages(t *testing.T) {
 	db := openTestDB(t)
 	cfg := testConfig("http://localhost", "ws-1")
 	r, err := New(db, cfg)
@@ -1575,10 +1575,14 @@ func TestSetSessionID_ClearsStaleOutboxMessages(t *testing.T) {
 	// Simulate warm node reuse — switch to new session
 	r.SetSessionID("sess-2")
 
-	// Stale messages should be cleared
-	db.QueryRow("SELECT COUNT(*) FROM message_outbox").Scan(&count)
+	// Original rows remain in quarantine; active delivery is empty
+	db.QueryRow("SELECT COUNT(*) FROM message_outbox WHERE quarantined_at IS NULL").Scan(&count)
 	if count != 0 {
 		t.Fatalf("expected outbox cleared after session switch, got %d stale messages", count)
+	}
+	page, err := r.ExportQuarantine(0)
+	if err != nil || len(page.Messages) != 5 {
+		t.Fatalf("originals lost: %+v %v", page, err)
 	}
 }
 
@@ -1642,7 +1646,7 @@ func TestSetSessionID_NewMessagesUseNewSession(t *testing.T) {
 	})
 
 	// Verify only the new message exists and has the new session ID
-	rows, err := db.Query("SELECT message_id, session_id FROM message_outbox ORDER BY id ASC")
+	rows, err := db.Query("SELECT message_id, session_id FROM message_outbox WHERE quarantined_at IS NULL ORDER BY id ASC")
 	if err != nil {
 		t.Fatalf("query: %v", err)
 	}
@@ -1702,7 +1706,7 @@ func TestSetSessionID_ConcurrentEnqueueDoesNotLeaveOldSessionRows(t *testing.T) 
 		<-done
 
 		var stale int
-		if err := db.QueryRow("SELECT COUNT(*) FROM message_outbox WHERE session_id = ?", "sess-1").Scan(&stale); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM message_outbox WHERE session_id = ? AND quarantined_at IS NULL", "sess-1").Scan(&stale); err != nil {
 			t.Fatalf("attempt %d count stale: %v", attempt, err)
 		}
 		r.Shutdown()
