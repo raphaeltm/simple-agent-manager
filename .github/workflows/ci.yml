@@ -217,6 +217,8 @@ jobs:
               - 'scripts/deploy/installer-*'
               # Its Artifacts fill smoke runs the VM agent release resolver on the clone.
               - 'scripts/deploy/resolve-vm-agent-release.sh'
+              # The history restart rehearsal runs the cut-over script.
+              - 'scripts/deploy/fresh-root-cutover.sh'
               # The www integrations catalog test checks the app's agent sign-in matrix.
               - 'apps/web/src/components/AgentSettingsCard.tsx'
             vm-agent:

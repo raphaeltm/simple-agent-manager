@@ -1,4 +1,12 @@
+import { readFileSync } from 'node:fs';
+
 import { expect, type Page } from '@playwright/test';
+
+/** The installer protocol a supported release carries. */
+const protocol = readFileSync(
+  new URL('../../../scripts/deploy/installer-protocol.json', import.meta.url),
+  'utf8'
+);
 
 /**
  * The GitHub read surfaces of a completed installation (github-read.ts, github-token.ts): the
@@ -87,6 +95,28 @@ export async function auditGithubReads(
     ).toBeVisible();
     await expect(page.getByText(/rate limited/)).toHaveCount(0);
     screenshots += await captureState(page, 'maintenance-update-unsupported');
+
+    // GitHub history was replaced: the release is on main, the installed commit is known to
+    // GitHub but shares no history with it (compare 404). The owner sees the explanation and a
+    // one-time approval (history-replaced.ts); nothing is approved here.
+    github = (url, init) => {
+      if (url.endsWith('.git/git-upload-pack')) return lsRefs('v2026.12.14.1', 'd'.repeat(40));
+      if (url.includes('/compare/' + 'd'.repeat(40) + '...main'))
+        return Response.json({ status: 'identical', ahead_by: 0, behind_by: 0 });
+      if (url.includes('/compare/'))
+        return Response.json({ message: 'No common ancestor' }, { status: 404 });
+      if (url.endsWith('/installer-protocol.json') && init?.method !== 'HEAD')
+        return new Response(protocol);
+      return new Response(null, { status: 200 });
+    };
+    await page.goto(target);
+    await page.getByRole('button', { name: 'Check for an update', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'GitHub history was replaced' })).toBeVisible();
+    await expect(page.getByText(/Agents can never approve this/)).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Approve this update across the new history' })
+    ).toBeVisible();
+    screenshots += await captureState(page, 'maintenance-update-history-replaced');
 
     // The control once a token is set: never shown back, only "Set" and a remove button.
     env.GITHUB_READ_TOKEN = 'github_pat_' + 'A'.repeat(70);

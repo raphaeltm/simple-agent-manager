@@ -167,8 +167,6 @@ export const LIBRARY_DEFAULTS = {
   MAX_DIRECTORY_DEPTH: 10,
   /** Maximum directory path length in chars (default: 500). Env: LIBRARY_MAX_DIRECTORY_PATH_LENGTH */
   MAX_DIRECTORY_PATH_LENGTH: 500,
-  /** Maximum directories per project (default: 500). Env: LIBRARY_MAX_DIRECTORIES_PER_PROJECT */
-  MAX_DIRECTORIES_PER_PROJECT: 500,
   /** Maximum file size for inline browser preview in bytes (default: 50MB). Env: FILE_PREVIEW_MAX_BYTES */
   FILE_PREVIEW_MAX_BYTES: 50 * 1024 * 1024,
   /** Maximum search query length in characters (default: 200). Env: LIBRARY_MAX_SEARCH_LENGTH */

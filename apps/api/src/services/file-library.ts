@@ -20,7 +20,7 @@ import type {
   UpdateTagsRequest,
 } from '@simple-agent-manager/shared';
 import { buildLibraryR2Key } from '@simple-agent-manager/shared';
-import { and, asc, desc, eq, inArray, like, notLike, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
@@ -40,7 +40,6 @@ import {
 import {
   getKeyVersion,
   getListMaxPageSize,
-  getMaxDirectoriesPerProject,
   getMaxFilesPerProject,
   getMaxTagsPerFile,
   getMaxTotalBytesPerProject,
@@ -50,13 +49,13 @@ import {
   validateFilename,
   validateTag,
 } from './file-library-config';
+import { likeContains, likePrefix, notLikePrefix, startsWith } from './file-library-like';
 
 // Re-export config, validation, and directory functions for consumers
 export {
   getDownloadTimeoutMs,
   getKeyVersion,
   getListMaxPageSize,
-  getMaxDirectoriesPerProject,
   getMaxDirectoryDepth,
   getMaxDirectoryPathLength,
   getMaxFilenameLength,
@@ -232,20 +231,6 @@ export async function uploadFile(
     throw errors.badRequest(
       `Project library would exceed the ${maxTotalMB} MB storage limit (currently using ${usedMB} MB)`
     );
-  }
-
-  // Check directory count limit (only when uploading to a new directory)
-  if (directory !== '/') {
-    const maxDirs = getMaxDirectoriesPerProject(env);
-    const existingDirs = await db
-      .select({ directory: schema.projectFiles.directory })
-      .from(schema.projectFiles)
-      .where(eq(schema.projectFiles.projectId, projectId))
-      .groupBy(schema.projectFiles.directory);
-    const isNewDirectory = !existingDirs.some((d) => d.directory === directory);
-    if (isNewDirectory && existingDirs.length >= maxDirs) {
-      throw errors.badRequest(`Project has reached the maximum of ${maxDirs} directories`);
-    }
   }
 
   // Check for duplicate filename in the same directory
@@ -447,16 +432,14 @@ export async function listFiles(
   // Build conditions
   const conditions = [eq(schema.projectFiles.projectId, projectId)];
   if (options.excludeDirectoryPrefix) {
-    const escaped = options.excludeDirectoryPrefix.replace(/[%_]/g, '\\$&');
-    conditions.push(notLike(schema.projectFiles.directory, `${escaped}%`));
+    conditions.push(notLikePrefix(schema.projectFiles.directory, options.excludeDirectoryPrefix));
   }
 
   // Directory filtering
   if (filters.directory) {
     if (filters.recursive) {
       // Include files in this directory and all subdirectories
-      const escapedDir = filters.directory.replace(/[%_]/g, '\\$&');
-      conditions.push(like(schema.projectFiles.directory, `${escapedDir}%`));
+      conditions.push(startsWith(schema.projectFiles.directory, filters.directory));
     } else {
       // Only files directly in this directory
       conditions.push(eq(schema.projectFiles.directory, filters.directory));
@@ -473,13 +456,10 @@ export async function listFiles(
     conditions.push(eq(schema.projectFiles.uploadSource, filters.uploadSource));
   }
   if (filters.mimeType) {
-    const escapedMime = filters.mimeType.replace(/[%_]/g, '\\$&');
-    conditions.push(like(schema.projectFiles.mimeType, `${escapedMime}%`));
+    conditions.push(likePrefix(schema.projectFiles.mimeType, filters.mimeType));
   }
   if (filters.search) {
-    // Escape LIKE wildcards to prevent pattern abuse
-    const escaped = filters.search.replace(/[%_]/g, '\\$&');
-    conditions.push(like(schema.projectFiles.filename, `%${escaped}%`));
+    conditions.push(likeContains(schema.projectFiles.filename, filters.search));
   }
   if (filters.cursor) {
     // Cursor pagination only works correctly with ID/createdAt ordering (ULIDs are time-sorted)
@@ -560,11 +540,13 @@ export async function listFiles(
 
   // Total count — same filters as main query but without cursor condition
   const countConds = [eq(schema.projectFiles.projectId, projectId)];
+  if (options.excludeDirectoryPrefix) {
+    countConds.push(notLikePrefix(schema.projectFiles.directory, options.excludeDirectoryPrefix));
+  }
   // Mirror directory filtering for count
   if (filters.directory) {
     if (filters.recursive) {
-      const escapedDir = filters.directory.replace(/[%_]/g, '\\$&');
-      countConds.push(like(schema.projectFiles.directory, `${escapedDir}%`));
+      countConds.push(startsWith(schema.projectFiles.directory, filters.directory));
     } else {
       countConds.push(eq(schema.projectFiles.directory, filters.directory));
     }
@@ -575,12 +557,10 @@ export async function listFiles(
   if (filters.uploadSource)
     countConds.push(eq(schema.projectFiles.uploadSource, filters.uploadSource));
   if (filters.mimeType) {
-    const escapedMime = filters.mimeType.replace(/[%_]/g, '\\$&');
-    countConds.push(like(schema.projectFiles.mimeType, `${escapedMime}%`));
+    countConds.push(likePrefix(schema.projectFiles.mimeType, filters.mimeType));
   }
   if (filters.search) {
-    const escaped = filters.search.replace(/[%_]/g, '\\$&');
-    countConds.push(like(schema.projectFiles.filename, `%${escaped}%`));
+    countConds.push(likeContains(schema.projectFiles.filename, filters.search));
   }
   if (filters.tags && filters.tags.length > 0) {
     countConds.push(
