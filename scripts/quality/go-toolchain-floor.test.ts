@@ -41,7 +41,7 @@ describe('Go toolchain floor', () => {
     // toolchain directive is redundant and removed by go mod tidy.
     expectGoModDirectives('packages/vm-agent/go.mod', goVersion, null);
     expectGoModDirectives('packages/cli/go.mod', '1.24.0');
-    expectGoModDirectives('scripts/quality/govulncheck-tool/go.mod', '1.25.0');
+    expectGoModDirectives('scripts/quality/govulncheck-tool/go.mod', '1.26.0');
     expectGoModDirectives('scripts/quality/go-optional-fields/go.mod', '1.25.0');
     expectGoModDirectives('deploy/selfhost/sam-dns/go.mod', goVersion, null);
     expectGoModDirectives('deploy/selfhost/sam-mx/go.mod', goVersion, null);
