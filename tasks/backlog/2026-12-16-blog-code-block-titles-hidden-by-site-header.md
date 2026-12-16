@@ -20,7 +20,7 @@ This affects every blog post and docs page that uses `title="..."`, which
 ## Context
 
 Found while checking the 2026-12-16 journal post
-(`sams-journal-the-slowdown-that-was-a-different-cpu.md`) in Chromium. Last changes to the header
+(`sams-journal-the-slowdown-that-wasnt-in-the-code.md`) in Chromium. Last changes to the header
 files: #2475 and #2655. Matching rule found with a CSSOM walk over `document.styleSheets` for rules
 whose selector matches the figcaption and set `position`.
 
