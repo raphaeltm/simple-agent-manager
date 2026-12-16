@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { renameSync, writeFileSync } from 'node:fs';
 
+import { containerBuildFailureSummary } from './installer-build-failure-summary.js';
 // @ts-expect-error Existing shared JavaScript validators have no declaration file.
 import * as resourceNames from './workflow-resource-names.mjs';
 const { stackNameForEnvironment, validateBaseDomain, validateResourcePrefix, validateBucketName } =
@@ -341,7 +342,7 @@ export function failureTail(
   ]
     .filter((value) => value.length >= 8)
     .sort((a, b) => b.length - a.length);
-  return text
+  const tail = text
     .split('\n')
     .filter((line) => line.trim())
     .slice(-FAILURE_TAIL_LINES)
@@ -350,6 +351,9 @@ export function failureTail(
       for (const value of secrets) scrubbed = scrubbed.split(value).join('[redacted]');
       return scrubbed.slice(0, FAILURE_TAIL_LINE_CHARS);
     });
+  const diagnostic = containerBuildFailureSummary(text);
+  // Reserve one existing slot; the caller's timeout/capture-stop marker is unchanged.
+  return diagnostic ? [...tail.slice(-(FAILURE_TAIL_LINES - 1)), diagnostic] : tail;
 }
 
 export const processRunner: EngineRunner = {
