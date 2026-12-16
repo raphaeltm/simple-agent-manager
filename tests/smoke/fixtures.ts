@@ -7,6 +7,7 @@ import {
   mockSmokeWebSocket,
   smokeOrigins,
 } from './deploy-check';
+import { cleanupSmokeSessions, smokeCleanupBudgetMs } from './helpers/auth';
 
 export { deployCheckConfigured, deployCheckFetch } from './deploy-check';
 export { expect } from '@playwright/test';
@@ -24,7 +25,11 @@ export const test = base.extend({
   // challenged, but the secret never follows it.
   // A failed fetch aborts the request (see `fetchWithDeployCheck`). Fetching buffers the response,
   // which is fine for the smoke tests: none of them stream.
-  context: async ({ context }, use) => {
+  context: async ({ context }, use, info) => {
+    const trace = info.project.use.trace;
+    if (trace && (typeof trace === 'string' ? trace : trace.mode) !== 'off') {
+      throw new Error('Smoke authentication requires traces disabled (--trace=off)');
+    }
     const headers = deployCheckHeaders();
     const origins = smokeOrigins();
     if (Object.keys(headers).length > 0 && origins.size > 0) {
@@ -39,6 +44,13 @@ export const test = base.extend({
         mockSmokeWebSocket
       );
     }
-    await use(context);
+    try {
+      await use(context);
+    } finally {
+      // Fixture teardown has its own Playwright budget after a failed assertion/timeout/stop.
+      // Throwing here appends the cleanup error without replacing the original test error.
+      info.setTimeout(Math.max(info.timeout, smokeCleanupBudgetMs(context)));
+      await cleanupSmokeSessions(context);
+    }
   },
 });
