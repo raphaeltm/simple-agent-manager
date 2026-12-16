@@ -232,6 +232,21 @@ describe('container build failures behind a Dockerfile wrapper', () => {
     expect(failure.tail.join('\n')).not.toContain(fixtureToken);
   });
 
+  it.each([
+    ['plain trace', '#9 + apt-get update', 'apt-update'],
+    ['long whitespace without a trace', '#9 ' + ' '.repeat(32000) + 'untraced', 'unavailable'],
+  ])('handles %s without an ambiguous optional timestamp', async (_name, trace, step) => {
+    const failure = await failedChild([
+      '#9 [5/6] RUN public tools',
+      trace,
+      '#9 ERROR: process failed: exit code: 100',
+      ...wrapper,
+    ]);
+    expect(failure.tail.at(-1)).toBe(
+      `Container build diagnostic: last reported step=${step}; shell exit=100.`
+    );
+  });
+
   it('uses the failing stage instead of another concurrently reported stage', async () => {
     const failure = await failedChild([
       '#8 [3/4] RUN public tools',

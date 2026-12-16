@@ -21,7 +21,10 @@ export function containerBuildFailureSummary(text: string): string | undefined {
     const header = /^#(\d+)\s+\[/.exec(line);
     if (header) steps.delete(header[1]);
 
-    const trace = /^#(\d+)\s+(?:\d+(?:\.\d+)?\s+)?\+\s+(.*)$/.exec(line);
+    // Separate timestamped and plain traces so whitespace cannot backtrack
+    // through an optional timestamp branch.
+    const trace =
+      /^#(\d+)\s+\d+(?:\.\d+)?\s+\+\s+(.*)$/.exec(line) ?? /^#(\d+)\s+\+\s+(.*)$/.exec(line);
     if (trace) {
       const step = PUBLIC_BUILD_STEPS.find(([pattern]) => pattern.test(trace[2]))?.[1];
       if (step) steps.set(trace[1], step);
