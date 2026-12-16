@@ -7,12 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
 import { getBetterAuthSecret } from '../../src/lib/secrets';
+import { DEFAULT_SHARED_FLIGHT_JOIN_GRACE_MS } from '../../src/lib/shared-flight';
 import { handleAppError } from '../../src/middleware/app-error-handler';
 import { githubRoutes } from '../../src/routes/github';
 import {
   __resetAdminSettingsCacheForTest,
   cache,
 } from '../../src/services/admin-settings-resolution';
+import { DEFAULT_CONFIG_READ_TIMEOUT_MS } from '../../src/services/config-read-deadline';
 import { __resetPlatformConfigCacheForTest } from '../../src/services/platform-config';
 import {
   INTEGRATION_CREDENTIAL_TYPE,
@@ -48,11 +50,12 @@ describe('real-route auth configuration bootstrap', () => {
   const app = new Hono<{ Bindings: Env }>();
   app.onError(handleAppError);
   app.route('/api/github', githubRoutes);
-  const request = (sessionCookie = cookie) =>
+  const request = (sessionCookie = cookie, signal?: AbortSignal) =>
     app.request(
       'https://api.example.com/api/github/installations',
       {
         headers: { cookie: sessionCookie, origin: 'https://app.example.com' },
+        signal,
       },
       env
     );
@@ -235,6 +238,142 @@ describe('real-route auth configuration bootstrap', () => {
       if (second) await assertUnavailable(await second);
     }
   });
+
+  it.each(['success', 'failure', 'orphan'] as const)(
+    'keeps an uncancelled route bounded after its shared flight starter is cancelled: %s',
+    async (settlement) => {
+      vi.useFakeTimers();
+      const started = barrier();
+      const settle = barrier();
+      const joined = barrier();
+      const prepare = env.DATABASE.prepare.bind(env.DATABASE);
+      let loads = 0;
+      let sessionReads = 0;
+      const sqlPrepare = sqlite.prepare.bind(sqlite);
+      vi.spyOn(sqlite, 'prepare').mockImplementation((sql) => {
+        const stmt = sqlPrepare(sql);
+        if (/from ["`]?sessions["`]?/i.test(sql)) {
+          const all = stmt.all.bind(stmt);
+          vi.spyOn(stmt, 'all').mockImplementation((...params) => {
+            sessionReads++;
+            return all(...params);
+          });
+          const get = stmt.get.bind(stmt);
+          vi.spyOn(stmt, 'get').mockImplementation((...params) => {
+            sessionReads++;
+            return get(...params);
+          });
+        }
+        return stmt;
+      });
+      // Measure this real route's healthy SQL execution count (including library
+      // account/session joins), rather than equating a prepared statement with a lookup.
+      expect((await request()).status).toBe(200);
+      const healthySessionReads = sessionReads;
+      expect(healthySessionReads).toBeGreaterThan(0);
+      sessionReads = 0;
+      vi.mocked(fetch).mockClear();
+      __resetPlatformConfigCacheForTest();
+      __resetAdminSettingsCacheForTest();
+      settingsIO(async () => {
+        const ordinal = ++loads;
+        if (ordinal === 1) {
+          started.release();
+          await settle.promise;
+        }
+        if (settlement === 'failure') throw nativeFailure();
+        return prepare(
+          'SELECT key,value,updated_at AS updatedAt,updated_by AS updatedBy FROM platform_settings'
+        ).all();
+      });
+      const read = cache.read.bind(cache);
+      let reads = 0;
+      vi.spyOn(cache, 'read').mockImplementation((...args) => {
+        const pending = read(...args);
+        if (++reads === 4) joined.release(); // Both auth and limits joined real flight 1.
+        return pending;
+      });
+      const controller = new AbortController();
+      const starter = request(cookie, controller.signal);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(loads).toBe(1);
+      await started.promise;
+      expect(loads).toBe(1);
+      controller.abort(new Error('Navigation cancelled'));
+      await vi.advanceTimersByTimeAsync(0);
+      await starter;
+      expect(sessionReads).toBe(0);
+      expect(diagnostics()).toEqual([]);
+      if (settlement === 'orphan') {
+        // Explicit runtime simulation: drop ONLY the starter's timers before starting
+        // the surviving request. This does not claim Workers drops operations on abort.
+        vi.clearAllTimers();
+      }
+      let survivor: ReturnType<typeof request> | undefined;
+      try {
+        survivor = request();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(reads).toBe(4);
+        await joined.promise;
+        expect(loads).toBe(1);
+        if (settlement !== 'orphan') settle.release();
+        else {
+          await vi.advanceTimersByTimeAsync(DEFAULT_CONFIG_READ_TIMEOUT_MS - 1);
+          expect(loads).toBe(1);
+          expect(sessionReads).toBe(0);
+          await vi.advanceTimersByTimeAsync(DEFAULT_SHARED_FLIGHT_JOIN_GRACE_MS + 2);
+        }
+        const response = await survivor;
+        if (settlement === 'failure') {
+          await assertUnavailable(response);
+          expect(sessionReads).toBe(0);
+          expect(loads).toBe(2);
+          expect(diagnostics()).toEqual([
+            expect.objectContaining({
+              operation: 'settings_read',
+              reason: 'd1',
+              d1Category: 'd1_transient',
+              attemptsUsed: 2,
+              sessionLookups: 0,
+            }),
+          ]);
+        } else {
+          expect(response.status).toBe(200);
+          expect(sessionReads).toBe(healthySessionReads); // No cancelled-starter SQL.
+          expect(loads).toBe(settlement === 'orphan' ? 2 : 1);
+          expect(diagnostics()).toEqual([]);
+        }
+        assertSafe();
+      } finally {
+        settle.release();
+        await vi.advanceTimersByTimeAsync(0);
+        if (survivor) await survivor;
+        if (settlement === 'failure') {
+          expect(
+            errorLog.mock.calls.some((args) =>
+              args.map(String).join(' ').includes('INTERNAL_SERVER_ERROR')
+            )
+          ).toBe(false); // Neither failed bootstrap enters BetterAuth's session lookup.
+        } else {
+          // BetterAuth logs immediately before rejecting its cancelled lookup.
+          // Observe that late continuation before restoring spies or closing SQLite.
+          await vi.waitFor(() => {
+            expect(
+              errorLog.mock.calls.some((args) => {
+                const line = args.map(String).join(' ');
+                return (
+                  line.includes('INTERNAL_SERVER_ERROR') && line.includes('Navigation cancelled')
+                );
+              })
+            ).toBe(true);
+          });
+          await vi.advanceTimersByTimeAsync(0);
+          expect(sessionReads).toBe(healthySessionReads);
+        }
+        assertSafe();
+      }
+    }
+  );
 
   it.each(['invalid_result', 'invalid_shape', 'unexpected'] as const)(
     'names settings %s without retaining result or exception values',

@@ -279,6 +279,51 @@ the canonical Idea retain the exact evidence and remaining gates. No PR merge,
 cleanup waiver, credential readback or repeat failure capture is authorized by
 this documentation reconciliation. The original503 cause remains unresolved.
 
+## Bounded successor diagnosis — December 16
+
+Fresh paired staging1 evidence reproduces the same pre-session configuration
+bootstrap failure on baseline `fdcd55b10` and human-held candidate `b08b15242`.
+The baseline had one rapid mobile Runtime-to-Integrations navigation503 at
+01:03:49.717UTC; the candidate had five at01:22:06.296–.897UTC plus a session-detail
+503 at01:34:14.802UTC. All seven terminal events report
+`admin_settings_unavailable`, attemptsUsed2, sessionLookups0 and no D1 category.
+One sample per build cannot establish a relative failure rate. Neither build
+contains PR3117's operation/reason/elapsed diagnostic repair.
+
+The candidate owner correlated the retained failures with Worker request IDs:
+Worker wall times160–211ms and HTTP-log duration0–5ms measure different scopes.
+One sampled installations503 root spans163ms, with direct settings D1 children
+140/147ms and an error-persistence child162ms; none records a failed-child reason.
+These measurements do not identify an operation timeout or establish the cause.
+The earlier GitHub OAuth429s remain a separate failure.
+
+Independent local Cloudflare assessment found baseline `fdcd55b10` and current
+main `f06610481` auth/bootstrap/shared-flight sources identical;52 existing focused
+tests passed. Main's shipped native D1 classifier does not replace preservation
+of a cause discarded by a shared-flight waiter. The distinct composition to test
+is cancellation of a flight starter followed by an uncancelled authenticated
+installations request joining the same flight. Direct caller cancellation alone
+rethrows before the intentional AUTH_UNAVAILABLE503 branch.
+
+The successor adds actual-route controls with real settings/BetterAuth and SQLite
+for late success200, native D1 rejection503 on terminal attempt2 with preserved
+safe classification, and explicitly simulated orphaned-flight recovery200. All55
+focused tests pass, including12 real-route cases. A surgical probe removing only
+the existing pre-lookup cancellation fence makes exactly the two new success and
+orphan controls fail (10 other route controls pass); restoring the fence restores
+all55 passes. Native SQLite execution counts match a healthy-route control after
+late cancellation has drained; canary and cookie redaction is checked again then.
+Independent Cloudflare, Security and Completion reviews pass; the Test review
+confirms the healthy token-access session check and late-continuation drain.
+Dropping the starter's timers is a local simulation, not evidence that
+Cloudflare drops D1 operations on browser navigation. Runtime Request.signal/D1
+cancellation behavior and the failed bootstrap boundary's original safe reason
+remain evidence gaps. No cause-specific product repair is justified yet. No new
+live login, VM, deployment or staging reservation was made for this assessment.
+The separate harness owner retains cleanup-helper work; PR3116's human hold and
+PR3117's existing strict cleanup/observed-expiry gate remain binding. The staging
+503 cause remains unresolved.
+
 ## Related
 
 - `2026-12-14-admin-performance-audit-session-verification.md`: reproduced on staging on 2026-12-14
