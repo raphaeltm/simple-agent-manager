@@ -123,8 +123,8 @@ describe('draft pull requests run only the quick checks', () => {
 
   it('a draft that also drops the draft guard from a full-suite job is caught', () => {
     const source = workflowSource('ci.yml').replace(
-      "&& !github.event.pull_request.draft && needs.changes.outputs.deploy-scripts == 'true'",
-      "&& needs.changes.outputs.deploy-scripts == 'true'"
+      "&& !github.event.pull_request.draft && (needs.changes.outputs.deploy-scripts == 'true'",
+      "&& (needs.changes.outputs.deploy-scripts == 'true'"
     );
     const results = simulate(
       { eventName: 'pull_request', draft: true, filters: ALL_FILTERS },
