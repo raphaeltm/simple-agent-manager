@@ -1469,6 +1469,9 @@ describe('signed webhook ingress vertical slice', () => {
     });
 
     it('does not let forged calls use up the automation limit, and records a verified call over it', async () => {
+      // These admissions must share one fixed limiter window.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-16T12:00:30Z'));
       env.WEBHOOK_TRIGGER_RATE_LIMIT_PER_MINUTE = '2';
       for (let n = 0; n < 5; n++) {
         expect((await send(slackRequest(mention('Ev-x'), { secret: 'wrong' }))).status).toBe(401);
@@ -1481,7 +1484,28 @@ describe('signed webhook ingress vertical slice', () => {
       expect(executions()).toHaveLength(2);
     });
 
+    it('starts a new automation rate-limit bucket at the minute boundary', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-16T12:00:59Z'));
+      env.WEBHOOK_TRIGGER_RATE_LIMIT_PER_MINUTE = '2';
+      const event = (id: number) => send(slackRequest(mention(`Ev-window-${id}`)));
+      expect((await event(1)).status).toBe(202);
+      expect((await event(2)).status).toBe(202);
+      expect((await event(3)).status).toBe(429);
+      expect(deliveries().at(-1)).toMatchObject({ outcome: 'rate_limited', http_status: 429 });
+      expect(executions()).toHaveLength(2);
+
+      vi.setSystemTime(new Date('2026-12-16T12:01:00Z'));
+      expect((await event(4)).status).toBe(202);
+      expect((await event(5)).status).toBe(202);
+      expect((await event(6)).status).toBe(429);
+      expect(deliveries().at(-1)).toMatchObject({ outcome: 'rate_limited', http_status: 429 });
+      expect(executions()).toHaveLength(4);
+    });
+
     it('takes a signed event when the rate-limit counters cannot be read, and still refuses forgeries', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-16T12:00:30Z'));
       const kv = env.KV;
       const get = vi.fn(async () => {
         throw new Error('KV GET failed');
@@ -1509,6 +1533,8 @@ describe('signed webhook ingress vertical slice', () => {
     });
 
     it('damps a flood of calls to addresses that do not exist', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-16T12:00:30Z'));
       env.WEBHOOK_INVALID_TOKEN_RATE_LIMIT_PER_MINUTE = '3';
       const unknown = () =>
         send(slackRequest(mention('Ev-1'), { triggerId: '01HZZZZZZZZZZZZZZZZZZZZZZZ' }));
