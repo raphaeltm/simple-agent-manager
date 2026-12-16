@@ -4,7 +4,7 @@ import type { Env } from '../env';
 import { resolveD1BindingIdentity } from '../lib/d1-session';
 import { joinSharedFlight, SharedFlightAbandonedError } from '../lib/shared-flight';
 import type { AdminSettingName } from './admin-settings-registry';
-import { AdminSettingsUnavailableError, settingsUnavailable } from './admin-settings-unavailable';
+import { type AdminSettingsOperation, settingsUnavailable } from './admin-settings-unavailable';
 import { DEFAULT_CONFIG_READ_TIMEOUT_MS } from './config-read-deadline';
 import { withDeadline } from './fetch-timeout';
 export { AdminSettingsUnavailableError } from './admin-settings-unavailable';
@@ -114,13 +114,19 @@ export class AdminSettingsCache {
     const ttlMs =
       Number.isFinite(maxAgeMs) && maxAgeMs >= 0 ? Math.min(maxAgeMs, this.ttlMs) : this.ttlMs;
     const useCache = !fresh && ttlMs > 0;
-    const state = this.state(database);
+    const startedAt = Date.now();
+    let state: BindingCache;
+    let primary: D1Database;
     // A request facade may have anchored before an admin commit. Retrying that session
     // after invalidation cannot prove it has seen the write. Load through the raw primary
     // binding so a new generation never republishes an older session snapshot.
-    const primary = resolveD1BindingIdentity(database);
+    try {
+      state = this.state(database);
+      primary = resolveD1BindingIdentity(database);
+    } catch (error) {
+      throw settingsUnavailable(error, 'settings_cache_init', startedAt);
+    }
     // Bound repeated invalidation races. Never return an obsolete pre-save result to its caller.
-    const startedAt = Date.now();
     const resetGeneration = this.resetGeneration;
     const maxReadAttempts = 3;
     for (let attempt = 0; attempt < maxReadAttempts; attempt += 1) {
@@ -170,13 +176,19 @@ export class AdminSettingsCache {
     ttlMs: number,
     readTimeoutMs: number
   ) {
-    const snapshot = this.liveSnapshot(state, useCache, ttlMs);
-    if (snapshot) return snapshot;
-    const flight = this.flight(primary, state, useCache, readTimeoutMs);
+    const startedAt = Date.now();
+    let operation: AdminSettingsOperation = 'settings_snapshot_clone';
+    let flight: BindingCache['inFlight'];
     try {
+      const snapshot = this.liveSnapshot(state, useCache, ttlMs);
+      if (snapshot) return snapshot;
+      operation = 'settings_flight_start';
+      flight = this.flight(primary, state, useCache, readTimeoutMs);
+      operation = 'settings_flight_join';
       // Joined under this request's own timer: on celld a flight whose starter's client went
       // away never settles (lib/shared-flight.ts).
       const rows = await joinSharedFlight(flight.promise, flight.deadlineAt, this.now());
+      operation = 'settings_snapshot_publish';
       if (state.generation !== flight.generation) return undefined;
       if (useCache && state.inFlight !== flight) {
         if (state.inFlight || state.snapshot) return undefined;
@@ -193,20 +205,20 @@ export class AdminSettingsCache {
         };
       return structuredClone(rows);
     } catch (error) {
-      if (error instanceof SharedFlightAbandonedError) {
+      if (flight && error instanceof SharedFlightAbandonedError) {
         // Drop the dead flight; the bounded outer loop starts this request's own read.
         if (state.inFlight === flight) delete state.inFlight;
         return undefined;
       }
-      if (state.generation !== flight.generation) return undefined;
-      if (useCache && state.inFlight !== flight) {
+      if (flight && state.generation !== flight.generation) return undefined;
+      if (flight && useCache && state.inFlight !== flight) {
         if (state.inFlight || state.snapshot) return undefined;
-        throw new AdminSettingsUnavailableError(error);
+        throw settingsUnavailable(error, operation, startedAt);
       }
-      if (useCache && state.inFlight === flight) delete state.snapshot;
-      throw new AdminSettingsUnavailableError(error);
+      if (flight && useCache && state.inFlight === flight) delete state.snapshot;
+      throw settingsUnavailable(error, operation, startedAt);
     } finally {
-      if (state.inFlight === flight) delete state.inFlight;
+      if (flight && state.inFlight === flight) delete state.inFlight;
     }
   }
 }

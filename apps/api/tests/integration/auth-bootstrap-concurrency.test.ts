@@ -1,3 +1,4 @@
+// FILE SIZE EXCEPTION: Real-route bootstrap fault matrix shares one authenticated SQLite fixture. See .claude/rules/18-file-size-limits.md.
 /** Actual installations -> requireAuth -> real settings/BetterAuth; only D1 I/O is gated. */
 import { symmetricEncrypt } from 'better-auth/crypto';
 import Database from 'better-sqlite3';
@@ -238,6 +239,149 @@ describe('real-route auth configuration bootstrap', () => {
       if (second) await assertUnavailable(await second);
     }
   });
+
+  function expectCacheBoundaryFailure(operation: string, elapsedMs: number, count: number) {
+    expect(diagnostics()).toEqual([
+      expect.objectContaining({
+        failureKind: 'admin_settings_unavailable',
+        operation,
+        reason: 'unexpected',
+        elapsedMs,
+        attemptsUsed: 2,
+        sessionLookups: 0,
+      }),
+    ]);
+    expect(diagnostics()[0]).not.toHaveProperty('d1Category');
+    const events = warn.mock.calls.map(([line]) => JSON.parse(String(line)));
+    const boundaries = events.filter(
+      (entry) => entry.event === 'admin_settings.bootstrap_unavailable'
+    );
+    expect(boundaries).toHaveLength(count);
+    expect(
+      boundaries.every((entry) => entry.operation === operation && entry.reason === 'unexpected')
+    ).toBe(true);
+    expect(events.indexOf(boundaries.at(-1))).toBeLessThan(
+      events.findIndex((entry) => entry.event === 'auth_read.unavailable')
+    );
+    assertSafe();
+  }
+
+  it('identifies a warm snapshot clone failure before availability wrapping and recovers', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    // One ordinary persisted row makes the settings snapshot distinguishable from
+    // unrelated clone calls. This keeps the production timeout at its existing default.
+    sqlite
+      .prepare(
+        'INSERT INTO platform_settings (key,value,updated_at,updated_by) VALUES (?,?,?,NULL)'
+      )
+      .run('performance.configReadTimeoutMs', String(DEFAULT_CONFIG_READ_TIMEOUT_MS), 'fixture');
+    __resetAdminSettingsCacheForTest();
+    expect((await request()).status).toBe(200);
+    vi.mocked(fetch).mockClear();
+    warn.mockClear();
+    errorLog.mockClear();
+    infoLog.mockClear();
+    const clone = globalThis.structuredClone;
+    let cloneFailures = 0;
+    const cloneSpy = vi
+      .spyOn(globalThis, 'structuredClone')
+      .mockImplementation((value, options) => {
+        if (
+          Array.isArray(value) &&
+          value.some((row) => row?.key === 'performance.configReadTimeoutMs')
+        ) {
+          cloneFailures++;
+          vi.setSystemTime(Date.now() + 17);
+          throw new DOMException(CANARY, 'DataCloneError');
+        }
+        return clone(value, options);
+      });
+    try {
+      await assertUnavailable(await request());
+      expect(cloneFailures).toBe(3); // Auth, limit resolution, then the terminal auth attempt.
+      expectCacheBoundaryFailure('settings_snapshot_clone', 17, 3);
+    } finally {
+      cloneSpy.mockRestore();
+    }
+    warn.mockClear();
+    expect((await request()).status).toBe(200);
+    expect(diagnostics()).toEqual([]);
+    assertSafe();
+  });
+
+  it.each(['join_timer', 'load_deadline_timer'] as const)(
+    'identifies %s failure at its real timer boundary without changing auth budgets',
+    async (probe) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const release = barrier();
+      const prepare = env.DATABASE.prepare.bind(env.DATABASE);
+      const pendingLoads: Array<Promise<D1Result<unknown>>> = [];
+      settingsIO(() => {
+        const pending = release.promise.then(() =>
+          prepare(
+            'SELECT key,value,updated_at AS updatedAt,updated_by AS updatedBy FROM platform_settings'
+          ).all<unknown>()
+        );
+        pendingLoads.push(pending);
+        return pending;
+      });
+      const read = cache.read.bind(cache);
+      let inSettingsRead = false;
+      const readSpy = vi.spyOn(cache, 'read').mockImplementation((...args) => {
+        inSettingsRead = true;
+        try {
+          return read(...args);
+        } finally {
+          inSettingsRead = false;
+        }
+      });
+      const timeout = globalThis.setTimeout;
+      let timerFailures = 0;
+      const timerSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+        callback: (...args: unknown[]) => void,
+        delay?: number,
+        ...args: unknown[]
+      ) => {
+        // Observe the synchronous real-cache call only: outer auth deadlines and
+        // credential joins keep their actual timers. Join grace distinguishes the
+        // otherwise adjacent loader deadline; elapsed injection shortens a join's remainder.
+        const selected =
+          probe === 'join_timer'
+            ? Number(delay) > DEFAULT_CONFIG_READ_TIMEOUT_MS &&
+              Number(delay) <= DEFAULT_CONFIG_READ_TIMEOUT_MS + DEFAULT_SHARED_FLIGHT_JOIN_GRACE_MS
+            : delay === DEFAULT_CONFIG_READ_TIMEOUT_MS;
+        if (inSettingsRead && selected) {
+          timerFailures++;
+          vi.setSystemTime(Date.now() + 23);
+          throw new Error(CANARY);
+        }
+        return timeout(callback, delay, ...args);
+      }) as typeof setTimeout);
+      try {
+        await assertUnavailable(await request());
+        if (probe === 'join_timer') {
+          expect(timerFailures).toBe(3);
+          expect(pendingLoads).toHaveLength(2);
+          expectCacheBoundaryFailure('settings_flight_join', 23, 3);
+        } else {
+          expect(timerFailures).toBe(2);
+          expect(pendingLoads).toHaveLength(0);
+          // Negative control: failing the loader's 5s deadline is still a lower
+          // settings read failure, never mislabeled as a shared-flight join.
+          expectCacheBoundaryFailure('settings_read', 23, 2);
+        }
+      } finally {
+        timerSpy.mockRestore();
+        readSpy.mockRestore();
+        release.release();
+        await Promise.all(pendingLoads);
+      }
+      warn.mockClear();
+      expect((await request()).status).toBe(200);
+      expect(diagnostics()).toEqual([]);
+      assertSafe();
+    }
+  );
 
   it.each(['success', 'failure', 'orphan'] as const)(
     'keeps an uncancelled route bounded after its shared flight starter is cancelled: %s',

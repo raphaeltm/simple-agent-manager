@@ -347,8 +347,80 @@ cleanup fixture's original-cookie revocation proof. Preserve all budgets and
 thresholds. A matching safe boundary reason may justify a cause-specific repair;
 another clean capture must end with the exact evidence gap, without repeated
 tails or provisioning. The existing lost-cookie session's December20 observed
-expiry gate still blocks merge. No new live action has been performed for this
-attempt yet; the staging503 cause remains unresolved.
+expiry gate still blocks merge. The bounded attempt and its outcome are recorded below; the staging503 cause
+remains unresolved.
+
+### Matching primary capture — December 16
+
+Candidate `2013e84ccad16efc9ecfc5929e5c31ee46971c2d` incorporated main's merged
+shared smoke-session cleanup normally. Full local lint, typecheck, build and root
+41-task test suite passed, as did full current-head CI49746299053 and E2E49746297936.
+Independent Cloudflare, Security, Test and Completion reviews passed or had their
+findings addressed before the normal owned primary service deployment.
+Worker `33610b74-b85d-4725-812e-98afde6b34cd` served that exact commit at100%.
+The normal bounded dashboard service smoke passed with strict session cleanup.
+
+One capped-session capture ran08:17:29.922–08:17:58.325UTC. At375px the existing
+project chat → Settings → Runtime → Integrations sequence completed, with actual
+installations200 at08:17:41.210. At1280px the next Runtime-to-Integrations
+transition reproduced AUTH_UNAVAILABLE503. No VM, project or resource was created;
+no repeat capture was performed. The new session's canonical teardown passed:
+signout200 at08:17:58.140 and the original cookie's cache/refresh-bypassed
+get-session200 with JSONnull at08:17:58.300. This does not resolve the older
+lost-cookie session's separate strict-cleanup blocker.
+
+Supported telemetry bounded to08:17:25–08:18:04 returned HTTP200/success. One
+terminal event at08:17:42.964 for request `39d97837cd5a1c280555cf341812fc81`
+reports `admin_settings_unavailable`, attemptsUsed2, sessionLookups0,
+operation `setting_resolve`, reason `unexpected`, elapsedMs0 and no D1 category.
+Three preceding bootstrap diagnostics name the same operation/reason; none names
+a lower settings read, credential read or decrypt boundary. Target queries used
+limit100. The positive control requested1 but returned50, which is the disclosed
+control size. A two-second request-specific correlation found no allowlisted
+exception class or cross-request-I/O/clone/native-D1-network signal. This absence
+does not exclude those causes or supply the original exception.
+
+The unchanged canonical primary noise check passed08:22:16UTC:24-hour window,
+threshold10, verified observability database identity, both D1 queries ran with
+no warnings or skips. This gate result does not prove a503 root fix, nor change
+the separate staging2 trial's16-error failure. Primary was normally released
+08:27:26.952, holdernone/queueempty; secondary recheck08:27:43.258 was also free
+with an empty queue. Sanitized capture and boundary/cleanup/noise/release evidence
+are in project Library `/pr-evidence/3117/result.json` and
+`/pr-evidence/3117/captured-boundary-proof.json` (file IDs
+`01M9YZ2MHGXRS1NP42P9P395X6` and `01M9YZKA4D6FT69C1H20YPC603`).
+
+### Cache-local diagnostic discriminator
+
+Three bounded local probes drove the real authenticated installations route,
+settings/BetterAuth and SQLite. A warm snapshot clone canary fault and a fault in
+the settings joiner's own timer each reproduced the captured outer-only
+`setting_resolve/unexpected/0` signature on terminal attempt2 with zero session
+lookups. A load-deadline timer fault instead retained `settings_read/unexpected`.
+All three probes passed, with source unchanged. These synthetic faults prove
+that the captured signature is ambiguous; they do not prove which occurred live.
+
+The cache's warm clone and flight construction precede its existing catch;
+its join/publication catch wraps unexpected failures before recording their local
+origin. This is a confirmed diagnostic coverage defect. The bounded follow-up
+adds fixed cache-operation metadata before wrapping and permanent real-route
+regressions, preserving existing reason classification, auth behavior, retries,
+deadlines, generation fences and abandonment recovery. Operations are allowlisted:
+`settings_cache_init`, `settings_snapshot_clone`, `settings_flight_start`,
+`settings_flight_join` and `settings_snapshot_publish`. Existing lower D1/deadline
+diagnostics retain their original operation/reason/elapsed and are not logged twice.
+
+Before repair, exactly the two new route classifiers failed with13 controls
+passing; the three new unit boundary controls failed with21 controls passing.
+After repair41 tests across three focused files passed. Individually removing
+each of the five operation fences makes exactly its intended regression fail,
+with the other14 route or23 unit controls passing; restoring the fences restores
+passes. Independent Cloudflare56 tests/3 files, Security41/3 and Test97/8 passed,
+with no review findings. New candidate full checks and applicable final staging
+verification remain normal release gates. No cause-specific behavior
+repair or further live capture is justified. The original503 cause remains
+unresolved; native D1 remains possible. The December20 observed-cleanup wake and
+all normal final-candidate release gates still apply.
 
 ## Related
 

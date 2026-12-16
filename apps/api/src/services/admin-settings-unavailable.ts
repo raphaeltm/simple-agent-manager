@@ -2,7 +2,16 @@ import { type D1ErrorCategory, d1ErrorCategory } from '../lib/d1-error-code';
 import { log } from '../lib/logger';
 import { IoTimeoutError } from './fetch-timeout';
 
-type Operation = 'settings_read' | 'credential_read' | 'credential_decrypt' | 'setting_resolve';
+export type AdminSettingsOperation =
+  | 'settings_read'
+  | 'credential_read'
+  | 'credential_decrypt'
+  | 'setting_resolve'
+  | 'settings_cache_init'
+  | 'settings_snapshot_clone'
+  | 'settings_flight_start'
+  | 'settings_flight_join'
+  | 'settings_snapshot_publish';
 type Reason =
   | 'd1'
   | 'deadline'
@@ -16,7 +25,7 @@ type Reason =
   | 'invalid_stored_value'
   | 'decryption_failed';
 interface Diagnostic {
-  operation: Operation;
+  operation: AdminSettingsOperation;
   reason: Reason;
   elapsedMs: number;
 }
@@ -41,7 +50,7 @@ export class AdminSettingsUnavailableError extends Error {
 /** Called at the failing bootstrap boundary before generic availability wrapping. */
 export function settingsUnavailable(
   error: unknown,
-  operation: Operation,
+  operation: AdminSettingsOperation,
   startedAt: number,
   reason?: Reason
 ): AdminSettingsUnavailableError {
