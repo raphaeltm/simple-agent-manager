@@ -56,6 +56,8 @@ export interface AiProviderUsageAttribution {
   providerId: string;
   providerName: string;
   dialect: string;
+  /** This local accounting mirrors a request sent through AI Gateway. */
+  gatewayRouted?: boolean;
 }
 
 export interface AiProviderUsageEntry extends AiProviderUsageAttribution {
@@ -63,6 +65,13 @@ export interface AiProviderUsageEntry extends AiProviderUsageAttribution {
   inputTokens: number;
   outputTokens: number;
   estimatedCostUsd: number;
+  /** Subset already represented by Gateway logs; retained for accounting, excluded from display. */
+  gatewayUsage?: {
+    requests: number;
+    inputTokens: number;
+    outputTokens: number;
+    estimatedCostUsd: number;
+  };
 }
 
 export interface PlatformDailyTokenLimits {
@@ -344,15 +353,27 @@ export async function incrementProviderUsage(
   const existing = (await kv.get<Record<string, AiProviderUsageEntry>>(key, 'json')) ?? {};
   const usageKey = providerUsageKey(attribution.providerId, attribution.dialect);
   const current = existing[usageKey] ?? {
-    ...attribution,
+    providerId: attribution.providerId,
+    providerName: attribution.providerName,
+    dialect: attribution.dialect,
     requests: 0,
     inputTokens: 0,
     outputTokens: 0,
     estimatedCostUsd: 0,
   };
 
+  const gateway = current.gatewayUsage;
+  const gatewayUsage = attribution.gatewayRouted
+    ? {
+        requests: (gateway?.requests ?? 0) + 1,
+        inputTokens: (gateway?.inputTokens ?? 0) + inputTokens,
+        outputTokens: (gateway?.outputTokens ?? 0) + outputTokens,
+        estimatedCostUsd: (gateway?.estimatedCostUsd ?? 0) + estimatedCostUsd,
+      }
+    : gateway;
   existing[usageKey] = {
     ...current,
+    ...(gatewayUsage ? { gatewayUsage } : {}),
     providerName: attribution.providerName,
     requests: current.requests + 1,
     inputTokens: current.inputTokens + inputTokens,
@@ -413,6 +434,15 @@ function mergeProviderUsageEntry(
     existing.inputTokens += entry.inputTokens;
     existing.outputTokens += entry.outputTokens;
     existing.estimatedCostUsd += entry.estimatedCostUsd;
+    if (entry.gatewayUsage) {
+      const previous = existing.gatewayUsage;
+      existing.gatewayUsage = {
+        requests: (previous?.requests ?? 0) + entry.gatewayUsage.requests,
+        inputTokens: (previous?.inputTokens ?? 0) + entry.gatewayUsage.inputTokens,
+        outputTokens: (previous?.outputTokens ?? 0) + entry.gatewayUsage.outputTokens,
+        estimatedCostUsd: (previous?.estimatedCostUsd ?? 0) + entry.gatewayUsage.estimatedCostUsd,
+      };
+    }
   } else {
     map.set(key, { ...entry });
   }

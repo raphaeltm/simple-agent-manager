@@ -1,4 +1,5 @@
 import type { Env } from '../env';
+import { log } from '../lib/logger';
 import { expectJsonRecord, optionalJsonRecord } from '../lib/runtime-validation';
 import { fetchWithTimeout } from './fetch-timeout';
 import { CfApiError, redactSensitiveData } from './observability-cf-support';
@@ -46,10 +47,11 @@ export async function queryCloudflareLogs(input: QueryCloudflarLogsInput): Promi
 
   if (input.levels && input.levels.length > 0) {
     filters.push({
-      key: '$workers.event.level',
+      // Levels are event metadata; `in` accepts a comma-separated scalar, not an array.
+      key: '$metadata.level',
       operation: 'in',
       type: 'string',
-      value: input.levels,
+      value: input.levels.join(','),
     });
   }
 
@@ -116,6 +118,29 @@ export async function queryCloudflareLogs(input: QueryCloudflarLogsInput): Promi
   }
 
   if (!response.ok) {
+    let detail = '';
+    try {
+      // Remove the exact credential even if CF echoes an opaque token with no known prefix.
+      const rawBody = await response.text();
+      const withoutToken = input.cfApiToken
+        ? rawBody.split(input.cfApiToken).join('[REDACTED]')
+        : rawBody;
+      let errorBody: unknown = withoutToken;
+      try {
+        errorBody = JSON.parse(withoutToken) as unknown;
+      } catch {
+        // Non-JSON upstream errors still get secret-pattern redaction.
+      }
+      const safeBody = redactSensitiveData(errorBody);
+      log.error('observability.cloudflare_query_rejected', {
+        status: response.status,
+        responseBody: safeBody,
+      });
+      const safeText = typeof safeBody === 'string' ? safeBody : JSON.stringify(safeBody);
+      if (safeText) detail = `: ${safeText.slice(0, 200)}`;
+    } catch {
+      // An unreadable error body must not hide the upstream status or auth guidance.
+    }
     if (response.status === 403) {
       throw new CfApiError(
         'Cloudflare Observability API returned 403: The CF_API_TOKEN is missing the "Account: Workers Observability (Read)" permission. ' +
@@ -127,13 +152,6 @@ export async function queryCloudflareLogs(input: QueryCloudflarLogsInput): Promi
         'Cloudflare Observability API returned 401: The CF_API_TOKEN is invalid or expired. ' +
           'Regenerate the token in Cloudflare Dashboard.'
       );
-    }
-    let detail = '';
-    try {
-      const errBody = await response.text();
-      if (errBody) detail = `: ${errBody.slice(0, 200)}`;
-    } catch {
-      /* ignore */
     }
     throw new CfApiError(`Cloudflare Observability API returned ${response.status}${detail}`);
   }

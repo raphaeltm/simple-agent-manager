@@ -848,7 +848,6 @@ The existing publish-job events, artifact init/complete and compose release call
 
 `GET /api/projects/:id/deployment-publish-jobs/:jobId/spec` uses this job identity to return the verified context's presigned GET, size, SHA, Compose project name, non-secret build variables and secret key names. Job tokens cannot request another job or environment. Artifact keys use the exact job-and-attempt upload namespace. Release submissions from job tokens must include matching job ID, attempt, environment, profile and task; the legacy unfenced path remains workspace-token-only. Event updates fence the current attempt atomically, and event release metadata must reference the already-linked release.
 
-
 ### Explicit account linking
 
 `POST /api/auth/account-link/request` accepts `{provider: "github" | "gitlab"}` with a human browser session and same-app Origin. A verified stored email and working system email sender are required. It sends a one-time, session/provider-bound email sign-in check (default five minutes) and returns `{success:true}`. The confirmation URL uses a fragment so proof does not enter HTTP referrers or access logs. A new request replaces that session/provider's previous proof.
@@ -876,7 +875,6 @@ Returns `401` for missing authentication, `403` for insufficient capability, and
 the project is absent or does not use this installation's local hosted Git backend. Cloudflare
 Workers do not register this endpoint and return `404`; their Artifacts and forge behavior is unchanged.
 
-
 ### Reply to an inbox item
 
 `POST /api/projects/:projectId/inbox/items/:ref/reply` accepts `{ content: string, attachments?: TaskAttachment[] }` and returns HTTP 202 with `{ ref, sessionId, status: 'queued', messageId, deliveryId }`. Requires an actable item with a source chat and the chat’s ordinary send authorization. The reply is queued durably before a pending permission is rejected; delivery retries the same rejection receipt and reaches the agent only after rejection succeeds. Other store statuses remain unchanged. The canonical transcript carries `inboxRef` in its tool metadata; item list and counts exclude items awaiting agent action, including team items for all members. Item detail adds `conversation: { replies, responses, nextReplyCursor, nextResponseCursor, hasMore }`, with canonical chat messages as replies and `InboxItemCommentThread` values as responses. `item.withAgent` marks an item awaiting agent action; `item.latestReply` is `{ userId, name, messageId, repliedAt }`. `replyCursor` continues earlier chat history; `responseCursor` continues later anchored response history. Both cursors come from the previous `conversation`. A rejected permission stays `status: 'done'` with `canAct: false`; `canReply: true` permits its conversation to continue. An agent response returns that settled conversation as nonblocking, without restoring permission buttons.
@@ -888,3 +886,7 @@ Agent `inbox_write` methods `respond` and `update` accept `replyMessageId`, requ
 Agent responses and updates return `withAgent`. When true, other replies remain outstanding: `inbox_read` method `get` on the item returns the source chat’s canonical `conversation` and `pendingReplyIds` visible on that page. Follow `replyCursor` / `responseCursor` with the returned conversation cursors to read more, including earlier failed deliveries. Reading acknowledges nothing; handle each observed reply explicitly before resolving the ask. Other chats’ existing item reads do not expose the source conversation.
 
 Conversation pagination reads both streams initially. On continuation, supply only non-null returned cursors: `replyCursor` advances replies and `responseCursor` advances responses. An omitted stream is skipped on that continuation, preventing already-exhausted replies or responses from restarting. `hasMore` covers the streams requested in that call.
+
+### GET /api/workspaces/:id/message-quarantine
+
+Owner-authenticated, read-only export of VM-local undelivered message originals. Optional `after` is a nonnegative original outbox sequence (default `0`). Returns `{ messages, nextAfter, hasMore }`; each message retains its original message/session ID, content, metadata, timestamp, origin and sequence, plus `quarantinedAt`, `reason`, and `successorSessionId`. If reporter startup was refused or a rejected session is held at quarantine capacity, export also includes pending originals with an empty `quarantinedAt` and reason `preservation_pending`. Pages respect the reporter batch row/byte limits. Does not wake a sleeping runtime or replay rows. Export remains available for deleted workspaces while their node is reachable; destroying the node disk removes local retention.

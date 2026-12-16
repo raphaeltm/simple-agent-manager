@@ -42,6 +42,9 @@ const D1_MESSAGE_CODES: ReadonlyMap<string, string> = new Map([
   ['D1 DB is overloaded. Too many requests queued.', 'D1_OVERLOADED'],
   ['Network connection lost.', 'D1_NETWORK'],
   ['Replica disconnected from primary.', 'D1_NETWORK'],
+  // Workers RPC transport: the driver's result stream dropped mid-response. Same recovery as a
+  // lost connection: the outcome is unknown, so only idempotent callers may repeat the call.
+  ['ReadableStream received over RPC disconnected prematurely.', 'D1_NETWORK'],
   ['D1 DB storage operation exceeded timeout which caused object to be reset.', 'D1_TIMEOUT'],
 ]);
 
@@ -118,7 +121,7 @@ const D1_CATEGORY_PATTERNS: ReadonlyArray<readonly [RegExp, D1ErrorCategory]> = 
   [/^no such column:|^table \S+ has no column named\b/i, 'no_such_column'],
   [/^not authorized\b/i, 'sqlite_auth'],
   [
-    /^(?:D1 DB.*overloaded|request overloaded|network connection lost|replica disconnected from primary|(?:D1 DB )?storage operation exceeded.*(?:timeout|reset))/i,
+    /^(?:D1 DB.*overloaded|request overloaded|network connection lost|replica disconnected from primary|ReadableStream received over RPC disconnected prematurely|(?:D1 DB )?storage operation exceeded.*(?:timeout|reset))/i,
     'd1_transient',
   ],
 ];

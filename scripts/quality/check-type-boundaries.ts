@@ -95,6 +95,8 @@ function trackedFiles(root: string, scope?: string): string[] {
 }
 
 function isExcluded(file: string): boolean {
+  // Smoke specs and helpers execute against real deployments; retain boundary checks.
+  if (file.startsWith('tests/smoke/')) return file.endsWith('.d.ts');
   return (
     file.includes('/node_modules/') ||
     file.includes('/fixtures/') ||

@@ -143,7 +143,7 @@ describe('sleep-loss inbox item through the real bounded sleep fallback', () => 
   let captureByChat: Map<string, CaptureMode>;
   let captureCount: number;
   let r2Objects: Map<string, { size: number; sha256: string | null }>;
-  let projectData: Map<string, { status: string }>;
+  let projectData: Map<string, { status: string; workspaceId: string }>;
   let notices: Array<{ chatSessionId: string; content: string; messageId: string }>;
 
   function hex(value: string): ArrayBuffer {
@@ -222,7 +222,7 @@ describe('sleep-loss inbox item through the real bounded sleep fallback', () => 
          VALUES (?, ?, 'running', 'claude-code', ?)`
       )
       .run(`agent-${id}`, `ws-${id}`, START.toISOString());
-    projectData.set(`chat-${id}`, { status: 'active' });
+    projectData.set(`chat-${id}`, { status: 'active', workspaceId: `ws-${id}` });
   }
 
   function snapshot(id = 'a') {
@@ -650,7 +650,7 @@ describe('sleep-loss inbox item through the real bounded sleep fallback', () => 
       sqlite.prepare(`UPDATE workspaces SET status = 'running' WHERE id = 'ws-a'`).run();
       sqlite.prepare(`UPDATE nodes SET status = 'running' WHERE id = 'node-a'`).run();
       sqlite.prepare(`UPDATE agent_sessions SET status = 'running' WHERE id = 'agent-a'`).run();
-      projectData.set('chat-a', { status: 'active' });
+      projectData.set('chat-a', { status: 'active', workspaceId: 'ws-a' });
       expect(snapshot()).toMatchObject({ sleep_status: null });
 
       await spendFullBudget(['a'], 10);

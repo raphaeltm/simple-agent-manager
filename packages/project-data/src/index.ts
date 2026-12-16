@@ -120,6 +120,10 @@ export {
 // Shared with the worker's Notification Durable Object, which already read them from here.
 export { parseCountCnt, parseEnabled, parseMigrationName } from './do/row-schemas';
 export { type SessionAccessGrantRecord, type SessionAccessResolution } from './do/session-access';
+export {
+  type SessionSleepRuntimeGuard,
+  sessionSleepRuntimeIsCurrent,
+} from './do/session-sleep-runtime-guard';
 export { type SessionWakeProgressInput } from './do/session-wake-progress';
 export { type SessionWakeReadyInput } from './do/session-wake-ready';
 export { isSessionWakeReadyCurrent } from './do/session-wake-ready-authority';

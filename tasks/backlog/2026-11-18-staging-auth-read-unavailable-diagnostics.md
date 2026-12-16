@@ -324,6 +324,32 @@ The separate harness owner retains cleanup-helper work; PR3116's human hold and
 PR3117's existing strict cleanup/observed-expiry gate remain binding. The staging
 503 cause remains unresolved.
 
+### Additional staging2 control — December 16
+
+The existing dependency owner reported16 persisted AUTH_UNAVAILABLE503s during
+one fresh staging2 trial, dashboard-to-project-chat-to-settings navigation at
+07:30:54–58UTC on candidate `3e341c5`. Its unchanged canonical24-hour/threshold10
+noise gate failed16; the separate scratch binary-upload401 was a harness auth
+mistake and does not identify this503 cause.
+
+An independent, read-only supported Workers telemetry query bounded to
+07:30:50–07:31:05UTC on `sam2-api-staging2` returned HTTP200/success,16 terminal
+events at limit100. All report `admin_settings_unavailable`, attemptsUsed2,
+sessionLookups0, with no D1 category or operation/reason/elapsed detail. Only
+allowlisted fields were emitted. This confirms the same pre-session bootstrap
+signature across installations, not the underlying cause. The retained managed
+query is `sx-9cd49468036b95981db1ec0c303a441b6c6fdb9f936072be7b09fbfd17cb5afd`.
+
+This changed evidence justifies one further diagnostic attempt after normal
+current-main integration, reviews and full checks: one owned staging deployment,
+one bounded navigation capture without VM provisioning, and the merged shared
+cleanup fixture's original-cookie revocation proof. Preserve all budgets and
+thresholds. A matching safe boundary reason may justify a cause-specific repair;
+another clean capture must end with the exact evidence gap, without repeated
+tails or provisioning. The existing lost-cookie session's December20 observed
+expiry gate still blocks merge. No new live action has been performed for this
+attempt yet; the staging503 cause remains unresolved.
+
 ## Related
 
 - `2026-12-14-admin-performance-audit-session-verification.md`: reproduced on staging on 2026-12-14

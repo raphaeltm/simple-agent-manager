@@ -147,7 +147,7 @@ export const SESSION_IDEA_TOOLS = [
     name: 'create_idea',
     description:
       'Create a new idea in the current project. Ideas are lightweight notes for future consideration — they are NOT dispatched for execution. ' +
-      'Use this to capture ideas, feature requests, or anything worth tracking. Returns the idea ID so you can link it to the current session via ideas_write method link_session.',
+      'Oversized titles or content return an error without saving; shorten the title/plan, then post extra content as a note on the created idea. Use this to capture ideas, feature requests, or anything worth tracking. Returns the idea ID so you can link it to the current session via ideas_write method link_session.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -171,7 +171,7 @@ export const SESSION_IDEA_TOOLS = [
   {
     name: 'update_idea',
     description:
-      'Keep content as the current plan; edit it only when the plan changes. Post progress, findings, and decisions as a note. Existing content append behavior remains available.',
+      'Keep content as the current plan; edit it only when the plan changes. Post progress, findings, and decisions as a note. Content appends by default (append=false replaces). Oversized titles, replacements or combined appends return an error without saving any fields; shorten the title/plan or post a note instead. Successful writes return updated=true.',
     inputSchema: {
       type: 'object' as const,
       properties: {

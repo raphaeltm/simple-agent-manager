@@ -85,7 +85,7 @@ test('bounded admin and Runtime performance audit', async ({ context }, info) =>
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push('browser console error');
   });
-  const routes = [
+  const routes: Array<[string, string]> = [
     [`/projects/${projectId}/settings/runtime`, 'Runtime Config'],
     ['/admin/integrations', 'GitHub OAuth'],
     ['/admin/settings', 'Runtime settings'],
@@ -115,9 +115,9 @@ test('bounded admin and Runtime performance audit', async ({ context }, info) =>
           ? page.getByRole('button', { name: 'Refresh machine list' }).first()
           : path === '/admin/analytics'
             ? page.getByRole('heading', { name: 'Analytics', exact: true })
-            : page.getByText(content!, { exact: false }).first();
+            : page.getByText(content, { exact: false }).first();
       await expect(ready).toBeVisible({ timeout: auditTimeoutMs });
-      if (path!.endsWith('/settings/runtime')) {
+      if (path.endsWith('/settings/runtime')) {
         await expect(
           page.getByRole('heading', { name: 'Environment Variables', exact: true })
         ).toBeVisible({ timeout: auditTimeoutMs });
@@ -130,7 +130,7 @@ test('bounded admin and Runtime performance audit', async ({ context }, info) =>
         JSON.stringify({ startedAt, httpCache, timings, browserTimings, errors }, null, 2)
       );
       await page.screenshot({
-        path: `${output}/${width}-${path!.split('/').pop()}.png`,
+        path: `${output}/${width}-${path.split('/').pop()}.png`,
         fullPage: true,
       });
     }

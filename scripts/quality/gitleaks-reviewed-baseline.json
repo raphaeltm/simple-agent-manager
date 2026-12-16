@@ -118,14 +118,14 @@
     },
     {
       "classification": "synthetic-test-fixture",
-      "reason": "PR 2760 registers the pre-migration message fixture Durable Object, shifting three previously reviewed test-only signing/encryption fixtures in apps/api/vitest.workers.config.ts by four lines. Verified full matched spans byte-identical to origin/main and each prior line-specific digest already reviewed; only the exact shifted digests are added. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 3 digest(s) still produced by the current tree at the paths described, content unchanged in kind.",
+      "reason": "PR 2760 registers the pre-migration message fixture Durable Object, shifting three previously reviewed test-only signing/encryption fixtures in apps/api/vitest.workers.config.ts by four lines. Verified full matched spans byte-identical to origin/main and each prior line-specific digest already reviewed; only the exact shifted digests are added. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 3 digest(s) still produced by the current tree at the paths described, content unchanged in kind. Rebound exact existing rule/path/match/secret bytes after line shifts in PR #3136 (2026-12-15); classification and expiry unchanged.",
       "owner": "security",
       "reviewedAt": "2026-12-07T06:20:00.000Z",
       "expiresAt": "2027-01-06T06:20:00.000Z",
       "digests": [
-        "caec4310082d0b8549cf4445c9030ecdb8a23e98613f581e9050228cfe5582dc",
-        "e80c7e20e86a0c09d48491a9ad0f681a161185399834abf689c491cc58404d18",
-        "751da363c1e618b01b169097dbbc341d6dd0e3e2cceef8beaa5092403a04a45d"
+        "3b1a95a5a33c117326fdd737ad4eced4a10a8fe2c8f96eff976d4c93c509005a",
+        "3117794b92f46b2b0f9d7916bf7a0f501f715a8046b87bea781c353fa3afd463",
+        "b94bbde8a597970edceeebd275182344893d643e7bb9c618219105d60157de80"
       ]
     },
     {

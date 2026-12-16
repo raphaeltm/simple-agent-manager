@@ -5,7 +5,119 @@ description: User-facing SAM changes from the latest development cycles, with pr
 
 This page summarizes recent changes that affect how people use SAM. Use it as a quick orientation when returning to the product after a week away, then follow the linked guides for the full workflow.
 
-## This cycle: 1 – 8 December 2026
+## This cycle: 8 – 15 December 2026
+
+### For everyone
+
+- **Stop a chat from its workspace, then carry on.** On a workspace's own page, the chat's row
+  in **Sessions** has a working stop button again (it used to answer "Agent session not found").
+  Closing the chat's tab stops it too. A chat whose agent isn't running shows its state instead,
+  such as **stopped** or **sleeping**, with no stop button. Type your next message as usual: SAM restarts the same agent, with its conversation
+  and files, and then sends it. If the agent can't be restarted, nothing is sent and your message
+  stays in the box with the reason.
+  → [Agent chat in a workspace](/docs/guides/creating-workspaces/#agent-chat-in-a-workspace)
+- **Sleep says why it didn't.** When you select **Sleep** and it can't finish right now, the chat
+  tells you why instead of a generic error: for example, another sleep is already running, the
+  snapshot is still saving, or the files are over the snapshot size limit.
+  → [Sleep didn't finish](/docs/guides/session-troubleshooting/#sleep-didnt-finish)
+- **Chats sleep cleanly more often.** A link a browser leaves in the home directory (Chromium and
+  Playwright create one) no longer stops a chat from saving a complete snapshot, and a large home
+  directory no longer times out while it uploads. Both used to leave chats awake until SAM put them
+  to sleep without their files.
+  → [SAM could not save a complete snapshot](/docs/guides/session-troubleshooting/#sam-could-not-save-a-complete-snapshot)
+- **An Inbox reply that doesn't reach the agent comes back.** A reply still waiting to be delivered
+  after two minutes returns to **Needs you** as **Reply not yet delivered**, so you know to
+  check the chat. Text replies to a working agent join its current turn.
+  → [Reply to an item](/docs/guides/inbox/#reply-to-an-item)
+- **Deleted projects stay deleted.** A project you deleted could come back a few minutes later
+  under the same name, holding its old workspaces. It no longer does, and it leaves the sidebar and
+  the dashboard as soon as you delete it.
+- **An Instant chat whose agent fails to start no longer keeps its container running.** If the
+  agent refuses its first start, for example because its credential expired, the task shows as
+  failed, and SAM saves the workspace's files and releases the container. Fix the credential, then
+  send a message: the chat wakes with its files and a fresh agent.
+  → [Instant sessions](/docs/guides/instant-sessions/#starting-a-chat-is-durable)
+- **Pausing an app deployment finishes in more cases.** **Pause** works after a first deploy that
+  failed, and pausing on Google Cloud waits for the server to be deleted instead of ending in an
+  error. Deleting a node releases only that server's disks, so the environment's saved volumes
+  attach again when you **Start** it.
+  → [Stop and start lifecycle](/docs/guides/app-deployments/#stop-and-start-lifecycle)
+- **Agents' Library uploads are no longer refused** with "Another Library transfer is in progress"
+  when nothing else is transferring.
+
+### Model changes
+
+- **Codex** adds GPT-6.3 Astra, GPT-6.2 Astra and GPT-6.2 Sol, on an upgraded Codex runtime. No
+  profile's model changes by itself; pick one in the profile to use it. The same three models are
+  also available through SAM's own AI proxy, for profiles that use SAM-managed AI.
+  → [AI Agents](/docs/guides/agents/)
+- **OpenCode** adds GPT-6.3 Astra, Muse Ember 1.1 Free (also on OpenCode Go), DeepSeek V4.1 Flash
+  Ultra Fast, Flint 1.1 Free, Amazon Ergo 1.0 and Qwen3.8 Omni Flash. It drops Claude Sonnet 4.5,
+  Flint 40B Free, Tinsel Alpha Free and Seaglass Alpha Free: check any profile that names one of
+  these.
+
+### For self-hosters & admins
+
+**Releases are back.** A release is now the newest commit on `main` whose full test run passed,
+tagged once a day, so it no longer depends on SAM's own production deploy succeeding (which had
+held releases at v2026.11.24 for two weeks). What each one brings:
+
+- **v2026.12.12**: everything listed after v2026.11.24 in the two cycles below, plus, from this
+  cycle: Stop and carry on from a workspace, Sleep's reasons, cleaner sleeps, Inbox replies that
+  come back, deleted projects staying deleted, Instant start failures, app deployment pauses,
+  Library uploads, the Codex models, debugging-agent traces and the GitHub rate-limit fix. For the
+  installation service: it updates itself, keeps its own copy of SAM's code, and has **Agent
+  access** and **Staging mode** (all below). It is also the first release that can
+  [take over a SAM deployed some other way](/docs/guides/installer/#move-an-existing-sam-to-the-installer).
+- **v2026.12.13**: the installation service can create its own copy of SAM's code. On v2026.12.12
+  the page says **Internal repo unavailable** with an HTTP 413 error, because Cloudflare's import
+  refused a repository that large; from v2026.12.13 the service fills the copy itself, in pushes.
+- **v2026.12.14**: the update check reads GitHub reliably, a **GitHub read token**, Workers Logs on
+  the service, and takeovers that no longer stop on unused Pages build settings.
+- **v2026.12.14.1**: VM agent builds identified by their content (see below), the OpenCode model
+  refresh.
+
+What changed in the installer's installation service, the page in your Cloudflare account where
+you update SAM:
+
+- **It updates itself.** After each successful install, update or takeover, the service replaces
+  its own code with the version that ships with the SAM it just deployed. If that fails, your SAM
+  is still deployed and the page says so. A service created before about 11 December 2026 does
+  not have this yet, so updating SAM leaves it as it is.
+  → [The service updates itself](/docs/guides/installer/#the-service-updates-itself)
+- **Check for an update works when GitHub is busy.** The check no longer uses GitHub's anonymous
+  API for the latest release, retries when GitHub rate limits it, and names the read that failed.
+  If GitHub keeps refusing, add a read-only **GitHub read token** on the service page.
+  → [How the update check reads GitHub](/docs/guides/installer/#how-the-update-check-reads-github)
+- **It keeps its own copy of SAM's code** where your Cloudflare account has Artifacts, synced daily
+  from GitHub, and builds from it. Without Artifacts, builds use GitHub as before.
+  → [The installation's own copy of SAM's code](/docs/guides/installer/#the-installations-own-copy-of-sams-code)
+- **SAM agents can deploy to it, if you let them.** Under **Agent access**, trust the projects
+  whose agents may push code, deploy a commit and follow the build, using their workload identity.
+  It is off until you turn it on, and only you can. **Staging mode** lets trusted agents deploy
+  their own branches, for test installations only.
+  → [Let SAM agents use the installation service](/docs/guides/installer/#let-sam-agents-use-the-installation-service)
+
+Also for self-hosters and admins:
+
+- **Expect your machines to be replaced once when you update to v2026.12.14.1.** A machine takes
+  new work only while it runs the VM agent build your SAM expects, and that build is now named by
+  a hash of the agent's own source. The first update to v2026.12.14.1 or later therefore counts as
+  an agent change: busy machines finish their work, idle ones are shut down, and new work starts
+  on fresh machines. After that, only updates that really change the VM agent do this. The node
+  page no longer shows the agent's build date.
+  → [When a machine can be shared](/docs/guides/compute-pools/#when-a-machine-can-be-shared)
+- **The Deploy Staging workflow is gone.** SAM's own staging installations now deploy through their
+  installation services. A staging environment of your own still deploys with `pnpm deploy:staging`.
+  → [Local development](/docs/guides/local-development/)
+- **Every debugging-agent run keeps a full, redacted trace**, successful or failed, for
+  `operations.debugAgentTraceRetentionDays` (180 days by default). A superadmin reads them through
+  `GET /api/admin/observability/debug-agent-traces`; there is no page for them yet.
+  → [Full run traces](/docs/guides/reporting-issues/#full-run-traces)
+- **GitHub sign-in rate limits no longer snowball.** When GitHub rate limits refreshing a user's
+  GitHub token, SAM waits for the time GitHub asks instead of retrying every queued lookup.
+
+## Previous cycle: 1 – 8 December 2026
 
 ### For everyone
 
@@ -33,8 +145,8 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
 
 ### For self-hosters & admins
 
-There is no new release this cycle (the latest is v2026.11.24). Everything here, like the items
-listed after v2026.11.24 below, is on `main` and arrives with the next release.
+There was no new release this cycle. Everything here, like the items listed after v2026.11.24
+below, arrived in v2026.12.12.
 
 - **Deploys no longer fail when your zone blocks GitHub's runners.** **Deploy Production** now ends
   with **Verify deployed commit**: it reads the API Worker's newest deployment from Cloudflare's
@@ -48,7 +160,7 @@ listed after v2026.11.24 below, is on `main` and arrives with the next release.
   `apps/api/wrangler.toml` still wins.
   → [API Worker tracing](/docs/guides/self-hosting/#api-worker-tracing)
 
-## Previous cycle: 17 November – 1 December 2026
+## Earlier: 17 November – 1 December 2026
 
 ### For everyone
 
@@ -129,7 +241,7 @@ Which release brought what, if you update a self-hosted instance:
 - **v2026.11.23**: the agent model refresh, release of deployment servers deleted at the provider,
   DNS cleanup for released deployment nodes, xterm 6.
 - **v2026.11.24**: project chats check access before streaming.
-- **After v2026.11.24** (not in a release when this was written): installer takeover of an existing
+- **v2026.12.12** (the next release after v2026.11.24): installer takeover of an existing
   SAM, installation keys kept only in the API Worker, the AI spending ceiling on AI Gateway
   installations, **AI usage limit reached**, API Worker traces at 10% sampling.
 

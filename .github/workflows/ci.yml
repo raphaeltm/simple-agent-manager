@@ -7,9 +7,9 @@ on:
     branches: [main]
     # Draft pull requests run only the quick checks (see `github.event.pull_request.draft`
     # in the job conditions). Marking a PR ready for review starts the full suite on the
-    # same commit, so `ready_for_review` must trigger a run. `edited` and `labeled` are
-    # deliberately absent: see scripts/quality/pr-evidence-source.ts.
-    types: [opened, synchronize, reopened, ready_for_review]
+    # same commit, so `ready_for_review` must trigger a run. Title/body edits must
+    # recheck squash inputs too; labels do not change them and need no run.
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   workflow_dispatch:
 
 env:
@@ -30,6 +30,9 @@ concurrency:
   # pending one; the gate then deploys the tip itself when the tip's CI is green, and
   # otherwise waits for the tip's own CI completion to trigger its deploy.
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # Metadata edits supersede the old run too: squash inputs changed, so its
+  # result is stale. Run the full selected suite to preserve the single required
+  # aggregate gate; a narrower edit run could falsely satisfy that gate.
   # Keep main CI runs alive so every successful main merge can trigger production deploy.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -134,6 +137,10 @@ jobs:
               - 'apps/web/src/pages/project-chat/lineageUtils.ts'
               - 'apps/web/src/pages/project-chat/useTaskGroups.ts'
               - 'scripts/deploy/deploy-signing-keys.ts'
+              # Real repo-browse memory harness uses the fixed-path Git resolver.
+              - 'scripts/deploy/check-staging-do-migrations.mjs'
+              - 'scripts/deploy/staging-migration-guard.mjs'
+              - 'scripts/deploy/staging-service-lib.mjs'
               # Imported by scripts/selfhost/celld-config.ts (below).
               - 'scripts/deploy/durable-object-migrations.ts'
               - 'scripts/deploy/types.ts'
@@ -292,8 +299,12 @@ jobs:
               - '.github/workflows/codspeed.yml'
               - '.github/workflows/deploy-installer.yml'
               - 'scripts/quality/ci*.test.ts'
+              - 'scripts/ci/check-ui-compliance.mjs'
+              - 'scripts/quality/check-ci-skip-markers.ts'
+              - 'scripts/quality/check-type-boundaries*.ts'
               - 'scripts/ci/run-with-apt-mirror-fallback.sh'
             repo-quality:
+              - 'tests/smoke/**'
               - 'scripts/quality/check-runtime-tunables*'
               - 'scripts/quality/runtime-tunables-baseline.json'
               - 'apps/api/**'
@@ -396,6 +407,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # Fetch only the exact event base tree; no full history or moving base tip.
+      - name: Fetch PR base for UI diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: git fetch --no-tags --depth=1 origin "$BASE_SHA:refs/remotes/origin/$BASE_REF"
+
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -483,6 +501,9 @@ jobs:
 
   secret-scan:
     name: Secret Scan
+    permissions:
+      contents: read
+      pull-requests: read
     if: github.event_name == 'pull_request' || github.repository == 'raphaeltm/simple-agent-manager'
     timeout-minutes: 15
     runs-on: ubuntu-latest
@@ -500,6 +521,13 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
+
+      # Required by the merge gate, unlike waivable PR-body evidence.
+      - name: Reject CI skip markers
+        if: github.event_name == 'pull_request'
+        run: pnpm exec tsx scripts/quality/check-ci-skip-markers.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
       # Policy 795e72a6 / rule 83: no Pulumi secret readback, credential decryption, shell
       # tracing or environment dumps in workflow, deploy, infra or CI-script code. Here, not in a
@@ -903,9 +931,10 @@ jobs:
   deploy-scripts:
     name: Validate Deploy Scripts
     needs: [changes]
-    if: (github.event_name == 'pull_request' || github.repository == 'raphaeltm/simple-agent-manager') && !github.event.pull_request.draft && needs.changes.outputs.deploy-scripts == 'true'
+    if: (github.event_name == 'pull_request' || github.repository == 'raphaeltm/simple-agent-manager') && !github.event.pull_request.draft && (needs.changes.outputs.deploy-scripts == 'true' || needs.changes.outputs.browser-install == 'true')
     timeout-minutes: 15
-    runs-on: ubuntu-latest
+    # Playwright cleanup regressions need a supported browser runner.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -941,6 +970,10 @@ jobs:
 
       # Deploy/quality script behavior — includes the Durable Object migration
       # compatibility regression suite (clean install vs applied history).
+      - name: Install Chromium for smoke lifecycle regressions
+        working-directory: apps/web
+        run: bash ../../scripts/ci/run-with-apt-mirror-fallback.sh pnpm exec playwright install --with-deps chromium
+
       - name: Run deploy and quality script tests
         run: pnpm quality:scripts:test
 
@@ -1053,7 +1086,7 @@ jobs:
         run: pnpm quality:node-pool-boundary
 
       - name: CI workflow wiring tests
-        run: pnpm exec vitest run --config scripts/quality/vitest.config.ts ci-quality-program.test.ts ci-worker-suite.test.ts check-runtime-tunables.test.ts ci-workspace-surfaces.test.ts ci-browser-install.test.ts ci-evidence-token-wiring.test.ts ci-test-shards.test.ts ci-draft-and-gate.test.ts ci-suite-selection.test.ts
+        run: pnpm exec vitest run --config scripts/quality/vitest.config.ts ci-quality-program.test.ts ci-worker-suite.test.ts check-runtime-tunables.test.ts ci-workspace-surfaces.test.ts ci-browser-install.test.ts ci-evidence-token-wiring.test.ts ci-test-shards.test.ts ci-draft-and-gate.test.ts ci-suite-selection.test.ts ci-pr-guards.test.ts ci-skip-markers.test.ts ci-smoke-quality.test.ts check-type-boundaries.test.ts
 
   go-vulnerability-diff:
     name: Go Vulnerability Diff

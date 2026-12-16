@@ -420,20 +420,41 @@ describe('hosted git hardening (security review findings)', () => {
     const token = await mintToken(project, 'read');
     const chunk = new Uint8Array(1024 * 1024);
     let sent = 0;
+    let release!: () => void;
+    const responseReceived = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let ended = false;
     const body = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        if (sent >= 20) return controller.close();
+      async pull(controller) {
+        // The cap is 16 MiB. Stop writes immediately after crossing it; hold EOF
+        // until refusal. Sending 20 eager chunks races the 413 against Undici's
+        // remaining writes and can replace the response with EPIPE.
+        if (sent === 17) {
+          await responseReceived;
+          ended = true;
+          controller.close();
+          return;
+        }
         sent++;
         controller.enqueue(chunk);
       },
     });
-    const res = await runtime.fetch(`/git/${project.artifactsRepoId}.git/git-upload-pack`, {
-      method: 'POST',
-      headers: { authorization: `Basic ${btoa(`x:${token}`)}` },
-      body,
-      duplex: 'half',
-    } as RequestInit);
-    expect(res.status).toBe(413);
+    try {
+      const res = await runtime.fetch(`/git/${project.artifactsRepoId}.git/git-upload-pack`, {
+        method: 'POST',
+        headers: { authorization: `Basic ${btoa(`x:${token}`)}` },
+        body,
+        duplex: 'half',
+      } as RequestInit);
+      expect(res.status).toBe(413);
+      expect(sent).toBe(17);
+      // A server buffering until EOF cannot answer this request.
+      expect(ended).toBe(false);
+      await res.text();
+    } finally {
+      release();
+    }
     expect((await infoRefs(token)).status).toBe(200);
   });
 

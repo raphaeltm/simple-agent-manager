@@ -2,7 +2,7 @@
  * Chat ingest coalesces the idle-cleanup deadline extension (`resetIdleCleanup` with
  * `extendIntervalMs`): a batch whose activity the stored deadline already covers writes no
  * schedule row and re-arms no alarm. Driven through the real `persistMessageBatch` RPC in
- * workerd, with real time, so the deadline arithmetic is the production arithmetic.
+ * workerd, with controlled Date values for deadline boundaries.
  */
 import { projectDataPorts } from '@simple-agent-manager/project-data/internal/do/ports';
 import type {
@@ -68,7 +68,8 @@ async function armedSession() {
       `INSERT INTO idle_cleanup_schedule (session_id, workspace_id, task_id, cleanup_at, created_at, retry_count)
        VALUES (?, 'coalesce-workspace', 'coalesce-task', ?, ?, 0)`,
       session,
-      now + TIMEOUT_MS,
+      // Deliberately uncovered, even if the first batch shares this millisecond.
+      now + TIMEOUT_MS - 1,
       now
     );
   });
@@ -128,8 +129,6 @@ function meter(stub: ReturnType<typeof projectDataStub>): Promise<RowUsageTotals
   });
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 describe('chat ingest idle-cleanup extension coalescing', () => {
   it('skips the schedule write and the alarm re-arm while the deadline covers the batch', async () => {
     // Control: the same sequence with coalescing off, for the per-batch row cost it replaces.
@@ -167,8 +166,8 @@ describe('chat ingest idle-cleanup extension coalescing', () => {
   });
 
   it('extends again once activity passes the covered window', async () => {
-    // Wide enough that the RPCs between the first and the inside batch cannot cross it on a
-    // loaded runner.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = Date.now();
     const interval = 2_000;
     mockIngestConfig(interval);
     const { batch, schedule, cleanup } = await armedSession();
@@ -178,7 +177,7 @@ describe('chat ingest idle-cleanup extension coalescing', () => {
     expect(inside.alarmWrites).toBe(0);
     expect((await schedule()).cleanupAt).toBe(covered.cleanupAt);
 
-    await sleep(interval + 200);
+    vi.setSystemTime(start + interval + 1);
     const outside = await batch('outside');
     expect(outside.alarmWrites).toBe(1);
     const moved = await schedule();
@@ -237,10 +236,10 @@ describe('chat ingest idle-cleanup extension coalescing', () => {
 
   it('drives the real alarm: no cleanup before last activity + timeout, cleanup after the slack', async () => {
     mockIngestConfig(60_000);
+    vi.useFakeTimers({ toFake: ['Date'] });
     const { stub, batch, schedule, cleanup } = await armedSession();
     // A controlled clock spreads the batches across the interval, as a real turn does, so an
     // implementation that let the deadline trail the last batch would be caught below.
-    vi.useFakeTimers({ toFake: ['Date'] });
     const start = Date.now();
     vi.setSystemTime(start);
     await batch('first');

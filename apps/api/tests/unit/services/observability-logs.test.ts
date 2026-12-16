@@ -1,6 +1,6 @@
-import { afterEach,beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { CfApiError,queryCloudflareLogs } from '../../../src/services/observability';
+import { CfApiError, queryCloudflareLogs } from '../../../src/services/observability';
 
 // Mock drizzle-orm for schema import
 vi.mock('drizzle-orm/d1', () => ({
@@ -32,6 +32,7 @@ describe('queryCloudflareLogs()', () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
   });
 
   const baseInput = {
@@ -47,22 +48,27 @@ describe('queryCloudflareLogs()', () => {
   function cfResponse(events: Array<Record<string, unknown>> = [], cursor: string | null = null) {
     return {
       ok: true,
-      json: () => Promise.resolve({
-        result: {
-          events: { events },
-          run: cursor ? { offset: cursor } : {},
-        },
-      }),
+      json: () =>
+        Promise.resolve({
+          result: {
+            events: { events },
+            run: cursor ? { offset: cursor } : {},
+          },
+        }),
     };
   }
 
   /** Helper: build a legacy CF API response (events as a flat array) */
-  function legacyCfResponse(events: Array<Record<string, unknown>> = [], cursor: string | null = null) {
+  function legacyCfResponse(
+    events: Array<Record<string, unknown>> = [],
+    cursor: string | null = null
+  ) {
     return {
       ok: true,
-      json: () => Promise.resolve({
-        result: { events, cursor },
-      }),
+      json: () =>
+        Promise.resolve({
+          result: { events, cursor },
+        }),
     };
   }
 
@@ -178,14 +184,83 @@ describe('queryCloudflareLogs()', () => {
     // Filters should be inside parameters, not at top level
     expect(requestBody.parameters).toBeDefined();
     expect(requestBody.parameters.filters).toContainEqual({
-      key: '$workers.event.level',
+      key: '$metadata.level',
       operation: 'in',
       type: 'string',
-      value: ['error', 'warn'],
+      value: 'error,warn',
     });
     // Should NOT have filters at top level
     expect(requestBody).not.toHaveProperty('filters');
   });
+
+  // Cloudflare telemetry query contract, verified against staging on 2026-12-15:
+  // https://developers.cloudflare.com/api/observability/telemetry/methods/query/
+  // `in` takes a scalar comma-separated string; levels live in $metadata.level.
+  it.each([
+    { levels: ['error'], value: 'error' },
+    { levels: ['error', 'warn'], value: 'error,warn' },
+  ])('sends accepted level membership with other UI filters: $value', async ({ levels, value }) => {
+    const mockFetch = vi.fn().mockResolvedValue(cfResponse());
+    globalThis.fetch = mockFetch;
+    await queryCloudflareLogs({
+      ...baseInput,
+      levels,
+      scriptName: 'sam2-api-staging2',
+      search: 'request',
+      limit: 25,
+      cursor: 'last-event',
+      queryId: 'contract-query',
+    });
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({
+      queryId: 'contract-query',
+      timeframe: {
+        from: Date.parse(baseInput.timeRange.start),
+        to: Date.parse(baseInput.timeRange.end),
+      },
+      view: 'events',
+      limit: 25,
+      offset: 'last-event',
+      parameters: {
+        datasets: [],
+        limit: 25,
+        filters: [
+          { key: '$metadata.level', operation: 'in', type: 'string', value },
+          {
+            key: '$workers.scriptName',
+            operation: 'eq',
+            type: 'string',
+            value: 'sam2-api-staging2',
+          },
+        ],
+        orderBy: { value: 'timestamp', order: 'desc' },
+        needle: { value: 'request', isRegex: false, matchCase: false },
+      },
+    });
+  });
+
+  it.each([undefined, []])(
+    'leaves the unfiltered query unchanged for levels=%j',
+    async (levels) => {
+      const mockFetch = vi.fn().mockResolvedValue(cfResponse());
+      globalThis.fetch = mockFetch;
+      await queryCloudflareLogs({ ...baseInput, levels, queryId: 'unfiltered-control' });
+      expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({
+        queryId: 'unfiltered-control',
+        timeframe: {
+          from: Date.parse(baseInput.timeRange.start),
+          to: Date.parse(baseInput.timeRange.end),
+        },
+        view: 'events',
+        limit: 100,
+        parameters: {
+          datasets: [],
+          filters: [],
+          orderBy: { value: 'timestamp', order: 'desc' },
+          limit: 100,
+        },
+      });
+    }
+  );
 
   it('should use needle for search text instead of filter', async () => {
     const mockFetch = vi.fn().mockResolvedValue(cfResponse());
@@ -247,37 +322,38 @@ describe('queryCloudflareLogs()', () => {
   it('should normalize CF API response with $metadata format', async () => {
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,
-      json: () => Promise.resolve({
-        result: {
-          events: {
-            events: [
-              {
-                $metadata: {
-                  id: 'evt-1',
-                  level: 'error',
-                  message: 'Something failed',
-                  type: 'http.request',
-                  requestId: 'req-123',
-                },
-                $workers: {
-                  scriptName: 'my-worker',
-                  requestId: 'req-123',
-                  eventType: 'fetch',
-                  outcome: 'exception',
-                  event: {
-                    method: 'GET',
-                    path: '/api/health',
+      json: () =>
+        Promise.resolve({
+          result: {
+            events: {
+              events: [
+                {
+                  $metadata: {
+                    id: 'evt-1',
+                    level: 'error',
+                    message: 'Something failed',
+                    type: 'http.request',
+                    requestId: 'req-123',
                   },
+                  $workers: {
+                    scriptName: 'my-worker',
+                    requestId: 'req-123',
+                    eventType: 'fetch',
+                    outcome: 'exception',
+                    event: {
+                      method: 'GET',
+                      path: '/api/health',
+                    },
+                  },
+                  timestamp: 1707912000000,
+                  dataset: 'workers',
+                  source: 'worker',
                 },
-                timestamp: 1707912000000,
-                dataset: 'workers',
-                source: 'worker',
-              },
-            ],
+              ],
+            },
+            run: { offset: 'page-2' },
           },
-          run: { offset: 'page-2' },
-        },
-      }),
+        }),
     });
     globalThis.fetch = mockFetch;
 
@@ -293,21 +369,23 @@ describe('queryCloudflareLogs()', () => {
   });
 
   it('should handle legacy CF API response format (flat events array)', async () => {
-    const mockFetch = vi.fn().mockResolvedValue(legacyCfResponse(
-      [
-        {
-          timestamp: '2026-02-14T12:00:00.000Z',
-          event: {
-            type: 'http.request',
-            level: 'error',
-            message: 'Legacy format',
-            method: 'GET',
+    const mockFetch = vi.fn().mockResolvedValue(
+      legacyCfResponse(
+        [
+          {
+            timestamp: '2026-02-14T12:00:00.000Z',
+            event: {
+              type: 'http.request',
+              level: 'error',
+              message: 'Legacy format',
+              method: 'GET',
+            },
+            invocationId: 'inv-legacy',
           },
-          invocationId: 'inv-legacy',
-        },
-      ],
-      'legacy-cursor',
-    ));
+        ],
+        'legacy-cursor'
+      )
+    );
     globalThis.fetch = mockFetch;
 
     const result = await queryCloudflareLogs(baseInput);
@@ -321,23 +399,24 @@ describe('queryCloudflareLogs()', () => {
   it('should strip sensitive fields from details', async () => {
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,
-      json: () => Promise.resolve({
-        result: {
-          events: [
-            {
-              timestamp: '2026-02-14T12:00:00.000Z',
-              event: {
-                level: 'info',
-                message: 'test',
-                authorization: 'Bearer secret',
-                cookie: 'session=abc',
-                safeField: 'keep this',
+      json: () =>
+        Promise.resolve({
+          result: {
+            events: [
+              {
+                timestamp: '2026-02-14T12:00:00.000Z',
+                event: {
+                  level: 'info',
+                  message: 'test',
+                  authorization: 'Bearer secret',
+                  cookie: 'session=abc',
+                  safeField: 'keep this',
+                },
               },
-            },
-          ],
-          cursor: null,
-        },
-      }),
+            ],
+            cursor: null,
+          },
+        }),
     });
     globalThis.fetch = mockFetch;
 
@@ -386,6 +465,69 @@ describe('queryCloudflareLogs()', () => {
     await expect(queryCloudflareLogs(baseInput)).rejects.toThrow('500: internal server error');
   });
 
+  it('logs the complete redacted CF rejection while keeping client detail bounded', async () => {
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const diagnostic = {
+      padding: 'validation context '.repeat(30),
+      issues: [{ path: ['parameters', 'filters', 0, 'value'], expected: 'string' }],
+      token: 'opaque-upstream-token',
+      nested: { authorization: 'Bearer another-secret', password: 'hidden-password' },
+      echoedCredential: baseInput.cfApiToken,
+    };
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify(diagnostic), { status: 400 }));
+    const error = await queryCloudflareLogs(baseInput).catch((err: Error) => err);
+    expect(error).toBeInstanceOf(CfApiError);
+    expect((error as Error).message.length).toBeLessThan(260);
+    expect(errorLog).toHaveBeenCalledTimes(1);
+    const logged = JSON.parse(errorLog.mock.calls[0][0]);
+    expect(logged).toMatchObject({
+      event: 'observability.cloudflare_query_rejected',
+      status: 400,
+      responseBody: {
+        padding: diagnostic.padding,
+        issues: diagnostic.issues,
+        token: '[REDACTED]',
+        nested: { authorization: '[REDACTED]', password: '[REDACTED]' },
+        echoedCredential: '[REDACTED]',
+      },
+    });
+    const emitted = JSON.stringify([logged, (error as Error).message]);
+    for (const secret of [
+      'opaque-upstream-token',
+      'another-secret',
+      'hidden-password',
+      baseInput.cfApiToken,
+    ]) {
+      expect(emitted).not.toContain(secret);
+    }
+  });
+
+  it('redacts non-JSON rejections and still logs the diagnostic tail', async () => {
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const body = `Bearer abcdefghijklmnopqrstuvwxyz ${baseInput.cfApiToken} ${'x '.repeat(200)} rejected value`;
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(body, { status: 500 }));
+    await expect(queryCloudflareLogs(baseInput)).rejects.toThrow(CfApiError);
+    const logged = JSON.parse(errorLog.mock.calls[0][0]);
+    expect(logged.responseBody).toContain('rejected value');
+    expect(logged.responseBody).not.toContain(baseInput.cfApiToken);
+    expect(logged.responseBody).not.toContain('abcdefghijklmnopqrstuvwxyz');
+  });
+
+  it('preserves the upstream status when reading the rejection body fails', async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue({
+        ok: false,
+        status: 400,
+        text: () => Promise.reject(new Error('read failed')),
+      });
+    await expect(queryCloudflareLogs(baseInput)).rejects.toThrow(
+      'Cloudflare Observability API returned 400'
+    );
+  });
+
   it('should throw CfApiError on invalid JSON response', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
@@ -404,9 +546,10 @@ describe('queryCloudflareLogs()', () => {
 
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
-      json: () => Promise.resolve({
-        result: { events, cursor: 'next-page' },
-      }),
+      json: () =>
+        Promise.resolve({
+          result: { events, cursor: 'next-page' },
+        }),
     });
 
     const result = await queryCloudflareLogs(baseInput);
@@ -473,21 +616,22 @@ describe('queryCloudflareLogs()', () => {
   it('should convert numeric timestamps to ISO strings in response', async () => {
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,
-      json: () => Promise.resolve({
-        result: {
-          events: {
-            events: [
-              {
-                $metadata: { id: 'e1', level: 'info', message: 'test' },
-                timestamp: 1707912000000,
-                dataset: 'workers',
-                source: 'worker',
-              },
-            ],
+      json: () =>
+        Promise.resolve({
+          result: {
+            events: {
+              events: [
+                {
+                  $metadata: { id: 'e1', level: 'info', message: 'test' },
+                  timestamp: 1707912000000,
+                  dataset: 'workers',
+                  source: 'worker',
+                },
+              ],
+            },
+            run: {},
           },
-          run: {},
-        },
-      }),
+        }),
     });
     globalThis.fetch = mockFetch;
 

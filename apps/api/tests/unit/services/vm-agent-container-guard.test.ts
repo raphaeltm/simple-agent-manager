@@ -60,3 +60,25 @@ describe('fetchVmAgentContainer source-task guard', () => {
     expect(stub.proxyHttpGuarded).not.toHaveBeenCalled();
   });
 });
+
+describe('ordinary Instant sleep stop deadline', () => {
+  it('uses the supplied bound and leaves an unconfirmed stop retryable', async () => {
+    vi.useFakeTimers();
+    try {
+      const sleepForUser = vi.fn(() => new Promise<void>(() => {}));
+      const { env } = containerEnv();
+      env.VM_AGENT_CONTAINER.get = vi.fn(() => ({
+        sleepForUser,
+      })) as typeof env.VM_AGENT_CONTAINER.get;
+      const { sleepVmAgentContainer } = await import('../../../src/services/vm-agent-container');
+      const outcome = expect(
+        sleepVmAgentContainer(env, 'node-1', { requestTimeoutMs: 1200 })
+      ).rejects.toThrow('Container sleep stop timed out; release is unconfirmed');
+      await vi.advanceTimersByTimeAsync(1201);
+      await outcome;
+      expect(sleepForUser).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

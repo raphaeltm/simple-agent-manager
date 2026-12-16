@@ -413,7 +413,7 @@ func TestStartAgentSessionSourceValidation(t *testing.T) {
 	// Verify the handler source contains all required validation checks.
 	// Handler-level tests with real HTTP require JWT auth setup, so we verify
 	// the validation logic exists in the source code via contract.
-	content, err := os.ReadFile("workspaces.go")
+	content, err := os.ReadFile("agent_session_start.go")
 	if err != nil {
 		t.Fatalf("read workspaces.go: %v", err)
 	}
@@ -584,7 +584,7 @@ func TestProvisioningFailedDefaultErrorMessage(t *testing.T) {
 func TestContractEndpointRegistration(t *testing.T) {
 	t.Parallel()
 
-	content, err := os.ReadFile("server.go")
+	content, err := os.ReadFile("server_routes.go")
 	if err != nil {
 		t.Fatalf("read server.go: %v", err)
 	}

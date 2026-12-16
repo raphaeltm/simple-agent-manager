@@ -31,6 +31,8 @@ export { deleteNodeResourcesStrict } from './strict-node-deletion';
 
 export interface CreateNodeInput {
   userId: string;
+  /** Historical task-created provenance, stamped at insert; never active ownership. */
+  taskProvisioned?: boolean;
   credentialAttributionUserId?: string | null;
   credentialAttributionProjectId?: string | null;
   credentialAttributionSource?: CredentialSource | null;
@@ -120,6 +122,7 @@ export async function createNodeRecord(env: Env, input: CreateNodeInput): Promis
       credentialAttributionSource: input.credentialAttributionSource ?? 'user',
       name: input.name,
       status: 'creating',
+      taskProvisioned: input.taskProvisioned ?? false,
       vmSize: input.vmSize,
       vmLocation: input.vmLocation,
       cloudProvider: input.cloudProvider ?? null,
