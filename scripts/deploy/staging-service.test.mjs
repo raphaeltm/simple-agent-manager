@@ -624,7 +624,15 @@ function smokeHarness({
     out,
     fetch: async (url, init) => {
       requests.push({ url, init });
-      return new Response(body, { status });
+      if (url.includes('/sign-out')) return new Response('{"success":true}');
+      if (url.includes('/get-session')) return new Response('null');
+      return new Response(body, {
+        status,
+        headers:
+          status === 200
+            ? { 'set-cookie': '__Secure-better-auth.session_token=fake-owned-cookie; Path=/' }
+            : {},
+      });
     },
     preparePlaywright: () => (prepares++, prepared),
     run: (args, childEnv) => (runs.push({ args, env: childEnv }), 0),
@@ -645,7 +653,7 @@ test('smoke: runs tests/smoke against the chosen installation, token only in the
   const h = smokeHarness({
     env: { SAM_PLAYWRIGHT_PRIMARY_USER: SMOKE_TOKEN, SAM_OIDC_TOKEN: TOKEN },
   });
-  assert.equal(await h.smoke('staging2', ['health.spec.ts']), EXIT.OK);
+  assert.equal(await h.smoke('staging2', ['health.spec.ts', '--trace=on']), EXIT.OK);
   assert.equal(h.requests[0].url, 'https://api.sammy2.party/api/auth/token-login');
   assert.equal(h.requests[0].init.redirect, 'error');
   assert.deepEqual(JSON.parse(h.requests[0].init.body), { token: SMOKE_TOKEN });
@@ -654,8 +662,9 @@ test('smoke: runs tests/smoke against the chosen installation, token only in the
     '/pw/cli.js',
     'test',
     `--config=${SMOKE_CONFIG}`,
-    '--trace=off',
     'health.spec.ts',
+    '--trace=on',
+    '--trace=off',
   ]);
   assert.ok(!args.some((arg) => arg.includes(SMOKE_TOKEN)));
   assert.equal(env.SMOKE_TEST_TOKEN, SMOKE_TOKEN);
@@ -679,7 +688,7 @@ test('smoke: SMOKE_TEST_TOKEN wins; a refusal, a placeholder or no token runs no
     body: `{"error":"UNAUTHORIZED","message":"Invalid token ${SMOKE_TOKEN}"}`,
   });
   assert.equal(await refused.smoke('staging2'), EXIT.REFUSED);
-  assert.match(refused.text(), /refuses the smoke token \(HTTP 401: .*UNAUTHORIZED/);
+  assert.match(refused.text(), /refuses the smoke token \(HTTP 401\)/);
   assert.ok(!refused.text().includes(SMOKE_TOKEN));
   assert.equal(refused.runs.length + refused.prepares(), 0);
 
@@ -697,4 +706,116 @@ test('smoke: SMOKE_TEST_TOKEN wins; a refusal, a placeholder or no token runs no
   const noBrowser = smokeHarness({ env: { SMOKE_TEST_TOKEN: SMOKE_TOKEN }, prepared: null });
   assert.equal(await noBrowser.smoke('staging'), EXIT.ERROR);
   assert.equal(noBrowser.runs.length, 0);
+});
+
+test('smoke preflight revokes only its own session before success, prepare failure, or suite failure', async () => {
+  for (const outcome of [
+    'pass',
+    'prepare-null',
+    'prepare-throw',
+    'suite-fail',
+    'suite-throw',
+    'cancel',
+  ]) {
+    const active = new Set(['other-session']);
+    const requests = [];
+    const out = createOutput({ out() {}, err() {} });
+    const deps = {
+      env: { SMOKE_TEST_TOKEN: SMOKE_TOKEN },
+      out,
+      fetch: async (url, init) => {
+        requests.push({ url, init });
+        if (url.endsWith('token-login')) {
+          active.add('owned');
+          if (outcome === 'cancel') process.emit('SIGINT');
+          return new Response('body-with-cookie-and-identity-never-read', {
+            headers: { 'set-cookie': 'better-auth.session_token=owned; Path=/' },
+          });
+        }
+        assert.equal(init.redirect, 'error');
+        assert.equal(init.headers.Cookie, 'better-auth.session_token=owned');
+        if (url.endsWith('sign-out')) {
+          assert.equal(init.headers.Origin, 'https://api.sammy.party');
+          assert.equal(init.headers['Content-Type'], 'application/json');
+          assert.equal(init.body, '{}');
+          active.delete('owned');
+          return new Response('{}', {
+            headers: { 'set-cookie': 'better-auth.session_token=; Max-Age=0' },
+          });
+        }
+        assert.match(url, /get-session\?disableCookieCache=true&disableRefresh=true$/);
+        return new Response(active.has('owned') ? '{"session":{}}' : 'null');
+      },
+      preparePlaywright: () => {
+        assert.deepEqual([...active], ['other-session']);
+        if (outcome === 'prepare-throw') throw new Error('prepare failed');
+        return outcome === 'prepare-null' ? null : '/pw';
+      },
+      run: () => {
+        assert.deepEqual([...active], ['other-session']);
+        if (outcome === 'suite-throw') throw new Error('suite failed');
+        return outcome === 'suite-fail' ? 17 : 0;
+      },
+    };
+    const invoke = () => smoke(resolveInstallation(installations, 'staging'), [], deps);
+    if (outcome.endsWith('throw')) await assert.rejects(invoke, /failed/);
+    else
+      assert.equal(
+        await invoke(),
+        { pass: 0, 'prepare-null': 1, 'suite-fail': 17, cancel: 130 }[outcome]
+      );
+    assert.deepEqual([...active], ['other-session']);
+    assert.equal(requests.length, 3);
+  }
+});
+
+test('smoke cleanup refuses non-2xx, network errors, and a live or unverifiable server session without leaking data', async () => {
+  for (const failure of [
+    'signout-403',
+    'signout-network',
+    'still-live',
+    'verify-503',
+    'verify-malformed',
+  ]) {
+    const printed = [];
+    const out = createOutput({ out: (s) => printed.push(s), err: (s) => printed.push(s) });
+    let verified = false;
+    let ran = false;
+    const result = await smoke(resolveInstallation(installations, 'staging'), [], {
+      env: { SMOKE_TEST_TOKEN: SMOKE_TOKEN },
+      out,
+      fetch: async (url) => {
+        if (url.endsWith('token-login'))
+          return new Response('never read', {
+            headers: { 'set-cookie': 'better-auth.session_token=COOKIE_CANARY; Path=/' },
+          });
+        if (url.endsWith('sign-out')) {
+          if (failure === 'signout-network') throw new Error('COOKIE_CANARY');
+          return new Response('COOKIE_CANARY', { status: failure === 'signout-403' ? 403 : 200 });
+        }
+        verified = true;
+        return new Response(
+          failure === 'still-live'
+            ? '{"session":{}}'
+            : failure === 'verify-malformed'
+              ? 'COOKIE_CANARY'
+              : 'null',
+          {
+            status: failure === 'verify-503' ? 503 : 200,
+          }
+        );
+      },
+      preparePlaywright: () => {
+        ran = true;
+      },
+      run: () => {
+        ran = true;
+      },
+    });
+    assert.equal(result, EXIT.ERROR, failure);
+    assert.equal(verified, true, 'verification runs even after signout refusal');
+    assert.equal(ran, false);
+    assert.match(printed.join(''), /Smoke session cleanup failed/);
+    assert.ok(!printed.join('').includes('COOKIE_CANARY'));
+  }
 });
