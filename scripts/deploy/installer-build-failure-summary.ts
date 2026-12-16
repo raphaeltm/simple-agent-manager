@@ -18,24 +18,25 @@ const PUBLIC_BUILD_STEPS: readonly (readonly [RegExp, string])[] = [
 export function containerBuildFailureSummary(text: string): string | undefined {
   const steps = new Map<string, string>();
   for (const line of stripVTControlCharacters(text).split('\n')) {
-    const header = /^#(\d+)\s+\[/.exec(line);
-    if (header) steps.delete(header[1]);
+    const [stage, ...fields] = line.trim().split(/\s+/);
+    if (!/^#\d+$/.test(stage)) continue;
+    if (fields[0]?.startsWith('[')) steps.delete(stage);
 
-    // Separate timestamped and plain traces so whitespace cannot backtrack
-    // through an optional timestamp branch.
-    const trace =
-      /^#(\d+)\s+\d+(?:\.\d+)?\s+\+\s+(.*)$/.exec(line) ?? /^#(\d+)\s+\+\s+(.*)$/.exec(line);
-    if (trace) {
-      const step = PUBLIC_BUILD_STEPS.find(([pattern]) => pattern.test(trace[2]))?.[1];
-      if (step) steps.set(trace[1], step);
-      else steps.delete(trace[1]);
+    // Tokenize once instead of letting adjacent optional whitespace/timestamp
+    // expressions backtrack over the same input. Matched text stays private.
+    const commandIndex = /^\d+(?:\.\d+)?$/.test(fields[0] ?? '') ? 1 : 0;
+    if (fields[commandIndex] === '+') {
+      const command = fields.slice(commandIndex + 1).join(' ');
+      const step = PUBLIC_BUILD_STEPS.find(([pattern]) => pattern.test(command))?.[1];
+      if (step) steps.set(stage, step);
+      else steps.delete(stage);
     }
 
     const failure = /^#(\d+)\s+ERROR:.*\bexit code:\s*(\d{1,3})\b/.exec(line);
     if (!failure) continue;
     const exitCode = Number(failure[2]);
     if (exitCode < 1 || exitCode > 255) continue;
-    const step = steps.get(failure[1]) ?? 'unavailable';
+    const step = steps.get(stage) ?? 'unavailable';
     return `Container build diagnostic: last reported step=${step}; shell exit=${exitCode}.`;
   }
   return undefined;
