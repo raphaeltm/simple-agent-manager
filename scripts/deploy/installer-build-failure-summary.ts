@@ -10,6 +10,17 @@ const PUBLIC_BUILD_STEPS: readonly (readonly [RegExp, string])[] = [
   [/^npm cache clean(?:\s|$)/, 'npm-cache-clean'],
 ];
 
+function updateReportedStep(steps: Map<string, string>, stage: string, fields: string[]): void {
+  // Tokenize once instead of letting adjacent optional whitespace/timestamp
+  // expressions backtrack over the same input. Matched text stays private.
+  const commandIndex = /^\d+(?:\.\d+)?$/.test(fields[0] ?? '') ? 1 : 0;
+  if (fields[commandIndex] !== '+') return;
+  const command = fields.slice(commandIndex + 1).join(' ');
+  const step = PUBLIC_BUILD_STEPS.find(([pattern]) => pattern.test(command))?.[1];
+  if (step) steps.set(stage, step);
+  else steps.delete(stage);
+}
+
 /**
  * Recover fixed metadata before a Dockerfile wrapper displaces the error from the
  * ordinary tail. The caller supplies its existing bounded recent-output buffer.
@@ -22,15 +33,7 @@ export function containerBuildFailureSummary(text: string): string | undefined {
     if (!/^#\d+$/.test(stage)) continue;
     if (fields[0]?.startsWith('[')) steps.delete(stage);
 
-    // Tokenize once instead of letting adjacent optional whitespace/timestamp
-    // expressions backtrack over the same input. Matched text stays private.
-    const commandIndex = /^\d+(?:\.\d+)?$/.test(fields[0] ?? '') ? 1 : 0;
-    if (fields[commandIndex] === '+') {
-      const command = fields.slice(commandIndex + 1).join(' ');
-      const step = PUBLIC_BUILD_STEPS.find(([pattern]) => pattern.test(command))?.[1];
-      if (step) steps.set(stage, step);
-      else steps.delete(stage);
-    }
+    updateReportedStep(steps, stage, fields);
 
     const failure = /^#(\d+)\s+ERROR:.*\bexit code:\s*(\d{1,3})\b/.exec(line);
     if (!failure) continue;
