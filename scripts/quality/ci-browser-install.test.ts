@@ -496,7 +496,7 @@ function ciPathFilters(): Record<string, string[]> {
   return parse(filters) as Record<string, string[]>;
 }
 
-const CI_BROWSER_JOBS = ['workspace-quality-surfaces', 'playwright-visual'];
+const CI_BROWSER_JOBS = ['workspace-quality-surfaces', 'playwright-visual', 'deploy-scripts'];
 const BROWSER_INSTALL_JOBS = [
   ...CI_BROWSER_JOBS.map((job) => `ci.yml:${job}`),
   'deploy-installer.yml:deploy',
