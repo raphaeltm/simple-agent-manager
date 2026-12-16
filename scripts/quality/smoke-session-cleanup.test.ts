@@ -155,7 +155,7 @@ async function runFixture(mode: string, extra = '') {
     expect(sequence - before, result.output).toBe(
       mode === 'traced' ? 0 : mode === 'multiple' ? 2 : 1
     );
-    expect(verified.length).toBe(sequence - before);
+    expect(verified).toHaveLength(sequence - before);
     expect(verified.every((cookie) => cookie.startsWith(COOKIE))).toBe(true);
     expect(active.get('unrelated')).toBe('preserve');
     expect(active.size).toBe(mode.startsWith('cleanup-error') ? 2 : 1);
