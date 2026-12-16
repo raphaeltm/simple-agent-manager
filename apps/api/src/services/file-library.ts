@@ -49,7 +49,7 @@ import {
   validateFilename,
   validateTag,
 } from './file-library-config';
-import { likeContains, likePrefix, notLikePrefix } from './file-library-like';
+import { likeContains, likePrefix, notLikePrefix, startsWith } from './file-library-like';
 
 // Re-export config, validation, and directory functions for consumers
 export {
@@ -439,7 +439,7 @@ export async function listFiles(
   if (filters.directory) {
     if (filters.recursive) {
       // Include files in this directory and all subdirectories
-      conditions.push(likePrefix(schema.projectFiles.directory, filters.directory));
+      conditions.push(startsWith(schema.projectFiles.directory, filters.directory));
     } else {
       // Only files directly in this directory
       conditions.push(eq(schema.projectFiles.directory, filters.directory));
@@ -546,7 +546,7 @@ export async function listFiles(
   // Mirror directory filtering for count
   if (filters.directory) {
     if (filters.recursive) {
-      countConds.push(likePrefix(schema.projectFiles.directory, filters.directory));
+      countConds.push(startsWith(schema.projectFiles.directory, filters.directory));
     } else {
       countConds.push(eq(schema.projectFiles.directory, filters.directory));
     }

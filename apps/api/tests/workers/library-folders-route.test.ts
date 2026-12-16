@@ -1,6 +1,7 @@
 /**
  * Library folders through the combined app on D1: uploading into folders whose
- * names contain `_`, then listing child folders and searching filenames. Proves the
+ * names contain `_`, listing child folders (including more than 500), and
+ * searching folders and filenames. Proves the
  * folder SQL (substr/instr) and the LIKE ... ESCAPE filters run on D1, not only on
  * better-sqlite3.
  */
@@ -72,4 +73,41 @@ it('lists files recursively under a folder whose name contains an underscore', a
   expect(response.status).toBe(200);
   const body = await response.json<{ files: Array<{ filename: string }> }>();
   expect(body.files.map((f) => f.filename).sort()).toEqual(['readme.txt', 'x_card.txt']);
+});
+
+it('lists every folder past the former 500-folder cap', async () => {
+  const count = 613;
+  const statements = Array.from({ length: count }, (_, i) => {
+    const id = `bulk-${String(i).padStart(4, '0')}`;
+    return env.DATABASE.prepare(
+      `INSERT INTO project_files (id, project_id, filename, mime_type, size_bytes, uploaded_by,
+         upload_source, status, r2_key, directory, created_at, updated_at)
+       VALUES (?, ?, 'x-card.png', 'image/png', 10, 'seed', 'agent', 'ready', ?, ?, ?, ?)`
+    ).bind(
+      id,
+      project,
+      `library/${project}/${id}`,
+      `/bulk/post-${String(i).padStart(4, '0')}/`,
+      '2026-12-16T10:00:00Z',
+      '2026-12-16T10:00:00Z'
+    );
+  });
+  await env.DATABASE.batch(statements);
+
+  const response = await call('/directories?parentDirectory=/bulk/');
+  expect(response.status).toBe(200);
+  const body = await response.json<{ directories: Array<{ path: string; fileCount: number }> }>();
+  expect(body.directories).toHaveLength(count);
+  expect(body.directories.at(-1)).toEqual({
+    path: '/bulk/post-0612/',
+    name: 'post-0612',
+    fileCount: 1,
+  });
+
+  const search = await (
+    await call('/directories?search=post-0612')
+  ).json<{
+    directories: Array<{ path: string }>;
+  }>();
+  expect(search.directories.map((d) => d.path)).toEqual(['/bulk/post-0612/']);
 });

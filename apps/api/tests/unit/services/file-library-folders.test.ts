@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import { listDirectories, listFiles, uploadFile } from '../../../src/services/file-library';
-import { createSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
+import { createDeclaredIndexes, createSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
 
 const PROJECT = 'project-folders';
 const OTHER_PROJECT = 'project-other';
@@ -148,6 +148,48 @@ describe('listDirectories', () => {
     ]);
   });
 
+  it('matches folder names case-sensitively, the way they are stored', async () => {
+    insertFile('/Docs/guides/', 'a.md');
+    insertFile('/docs/notes/', 'b.md');
+
+    expect((await listDirectories(db, PROJECT, '/Docs/')).map((d) => d.path)).toEqual([
+      '/Docs/guides/',
+    ]);
+    expect((await listDirectories(db, PROJECT, '/docs/')).map((d) => d.path)).toEqual([
+      '/docs/notes/',
+    ]);
+  });
+
+  it('reads child folders through an index range on (project_id, directory)', async () => {
+    createDeclaredIndexes(sqlite, [schema.projectFiles]);
+    const issued: Array<{ sql: string; params: unknown[] }> = [];
+    const d1 = createSqliteD1(sqlite);
+    const recording = {
+      ...d1,
+      prepare(query: string) {
+        const statement = d1.prepare(query);
+        return Object.assign(Object.create(statement), {
+          bind(...params: unknown[]) {
+            issued.push({ sql: query, params });
+            return statement.bind(...params);
+          },
+        });
+      },
+    } as unknown as D1Database;
+    insertFile('/drafts/a/', 'x.md');
+
+    await listDirectories(drizzle(recording, { schema }), PROJECT, '/drafts/');
+
+    expect(issued).toHaveLength(1);
+    const [{ sql, params }] = issued;
+    const plan = sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as Array<{
+      detail: string;
+    }>;
+    expect(plan.map((row) => row.detail).join('\n')).toMatch(
+      /USING (COVERING )?INDEX idx_project_files_project_(dir|dir_filename) \(project_id=\? AND directory>\? AND directory<\?\)/
+    );
+  });
+
   it('searches every folder past the old cap, by any path segment, case-insensitively', async () => {
     for (let i = 0; i < FOLDER_COUNT; i++) insertFile(`/drafts/${folderName(i)}/`, 'x-card.png');
     insertFile('/Archive/Post-612-notes/', 'n.md');
@@ -162,7 +204,7 @@ describe('listDirectories', () => {
   });
 });
 
-describe('listFiles LIKE filters', () => {
+describe('listFiles folder and filename filters', () => {
   beforeEach(() => {
     insertFile('/team_docs/', 'x_card.png');
     insertFile('/team_docs/deep/', 'y.md');
@@ -178,6 +220,16 @@ describe('listFiles LIKE filters', () => {
     });
     expect(result.files.map((f) => f.filename).sort()).toEqual(['x_card.png', 'y.md']);
     expect(result.total).toBe(2);
+  });
+
+  it('lists recursively under a folder by its exact, case-sensitive name', async () => {
+    insertFile('/Team_docs/', 'upper.md');
+    const result = await listFiles(db, {} as Env, PROJECT, {
+      directory: '/Team_docs/',
+      recursive: true,
+    });
+    expect(result.files.map((f) => f.filename)).toEqual(['upper.md']);
+    expect(result.total).toBe(1);
   });
 
   it('finds filenames containing an underscore, without treating it as a wildcard', async () => {

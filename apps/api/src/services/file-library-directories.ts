@@ -16,6 +16,7 @@ import { log } from '../lib/logger';
 import { errors } from '../middleware/error';
 import type { AppDb } from '../middleware/project-auth';
 import { validateDirectory, validateFilename } from './file-library-config';
+import { startsWith } from './file-library-like';
 
 // ---------------------------------------------------------------------------
 // Row → API type (duplicated from file-library.ts to avoid circular imports)
@@ -129,9 +130,10 @@ export async function moveFile(
  * List folders for the Library tree, or every folder whose name matches `search`.
  *
  * A folder is not a stored object: it is the `directory` value of the files in it.
- * There is deliberately no cap on the number of folders. The result is bounded by
- * the project's file count (`LIBRARY_MAX_FILES_PER_PROJECT`), since every folder
- * holds at least one file, and a capped read here would silently drop folders.
+ * There is deliberately no cap on the number of folders: a capped read here would
+ * silently drop folders. The result is bounded by the configured per-project file
+ * cap (`LIBRARY_MAX_FILES_PER_PROJECT`, default 10,000), since every folder holds at
+ * least one file. At that default a request reads at most 10,000 index entries.
  */
 export async function listDirectories(
   db: AppDb,
@@ -162,7 +164,8 @@ export async function listDirectories(
  * Immediate child folders of `parent`, computed in SQL so only the children are
  * returned. A child is `parent` plus the next path segment of any descendant
  * folder; `fileCount` counts files directly in that child (not deeper).
- * Prefix matching uses `substr` rather than LIKE, so `_` in folder names is literal.
+ * The prefix is an exact range on the `(project_id, directory)` index, so `_` in
+ * folder names is literal and only the parent's descendants are read.
  */
 async function listChildDirectories(
   db: AppDb,
@@ -181,7 +184,7 @@ async function listChildDirectories(
     .where(
       and(
         eq(schema.projectFiles.projectId, projectId),
-        sql`substr(${directory}, 1, length(${parent})) = ${parent}`,
+        startsWith(directory, parent),
         sql`instr(${rest}, '/') > 0`
       )
     )
