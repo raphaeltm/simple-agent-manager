@@ -58,7 +58,7 @@ const server = createServer(async (req, res) => {
       res.statusCode = 503;
     } else {
       if (active.get(cookie ?? '') === 'slow-teardown')
-        await new Promise((done) => setTimeout(done, 1500));
+        await new Promise((done) => setTimeout(done, 4500));
       active.delete(cookie ?? '');
     }
     // Clear the jar even when server deletion failed: verification must catch the surviving row.
@@ -122,6 +122,7 @@ async function runFixture(mode: string, extra = '') {
           join(smoke, 'playwright.config.ts'),
           '--max-failures=1',
           ...(mode === 'traced' ? ['--trace=on'] : []),
+          ...(mode === 'slow-teardown' ? ['--timeout=3000'] : []),
         ],
         {
           cwd: smoke,

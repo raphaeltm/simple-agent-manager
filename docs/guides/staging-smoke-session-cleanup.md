@@ -9,7 +9,8 @@ Every authenticated spec in `tests/smoke` imports `test` from `fixtures.ts` and 
 `loginWithToken(context)` (`helpers/auth.ts`). The helper registers each issued cookie before
 parsing the login response or navigating. The fixture's `finally` signs out every owned login
 before Playwright closes the context, including failed assertions, timeouts, max-failure stops,
-and ordinary runner interruption. Teardown errors are reported alongside the original failure.
+and ordinary runner interruption. Existing workload-identity clients can immediately call
+`registerSmokeSession(context, apiUrl, setCookie)` for the same cleanup owner. Teardown errors are reported alongside the original failure.
 Use the fixture's context for smoke authentication; closing a context alone does not revoke a
 server session. Abrupt process death/SIGKILL or an unreachable API cannot guarantee cleanup.
 
@@ -18,7 +19,8 @@ own Origin and only that login's cookie. It refuses non-2xx and independently ch
 `/api/auth/get-session?disableCookieCache=true&disableRefresh=true` using the **original** cookie.
 Only a successful JSON `null` proves absence; an empty cookie jar does not. Redirects are refused
 and requests are bounded. Browser cleanup uses `SMOKE_CLEANUP_TIMEOUT_MS` (default 10 seconds per
-request); service preflight uses `STAGING_SERVICE_REQUEST_TIMEOUT_SECONDS` (default 30 seconds).
+request); fixture teardown reserves two request budgets per owned login plus one overhead budget.
+Service preflight uses `STAGING_SERVICE_REQUEST_TIMEOUT_SECONDS` (default 30 seconds).
 Cookies remain in process/browser memory. Never print login bodies, headers, cookies or identity,
 write storage state, enable smoke traces, or upload auth-bearing artifacts. The smoke config keeps
 traces off even without a deploy-check header.

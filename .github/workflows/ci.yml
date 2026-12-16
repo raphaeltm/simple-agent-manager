@@ -393,8 +393,7 @@ jobs:
     name: PR Evidence
     if: github.event_name == 'pull_request'
     timeout-minutes: 15
-    # Playwright cleanup regressions need a supported browser runner.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     # `pull-requests: read` + GITHUB_TOKEN let the checks read the PR's CURRENT
     # body/labels instead of the frozen event payload. Job-level `permissions`
     # REPLACES the top-level block, so `contents: read` must be restated for
@@ -932,9 +931,10 @@ jobs:
   deploy-scripts:
     name: Validate Deploy Scripts
     needs: [changes]
-    if: (github.event_name == 'pull_request' || github.repository == 'raphaeltm/simple-agent-manager') && !github.event.pull_request.draft && needs.changes.outputs.deploy-scripts == 'true'
+    if: (github.event_name == 'pull_request' || github.repository == 'raphaeltm/simple-agent-manager') && !github.event.pull_request.draft && (needs.changes.outputs.deploy-scripts == 'true' || needs.changes.outputs.browser-install == 'true')
     timeout-minutes: 15
-    runs-on: ubuntu-latest
+    # Playwright cleanup regressions need a supported browser runner.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
