@@ -8,19 +8,14 @@ import type {
   FileUploadSource,
   ProjectFile,
 } from '@simple-agent-manager/shared';
-import { LIBRARY_DEFAULTS } from '@simple-agent-manager/shared';
-import { and, eq, like, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { errors } from '../middleware/error';
 import type { AppDb } from '../middleware/project-auth';
-import {
-  getMaxDirectoriesPerProject,
-  validateDirectory,
-  validateFilename,
-} from './file-library-config';
+import { validateDirectory, validateFilename } from './file-library-config';
 
 // ---------------------------------------------------------------------------
 // Row → API type (duplicated from file-library.ts to avoid circular imports)
@@ -130,109 +125,87 @@ export async function moveFile(
 // List directories
 // ---------------------------------------------------------------------------
 
+/**
+ * List folders for the Library tree, or every folder whose name matches `search`.
+ *
+ * A folder is not a stored object: it is the `directory` value of the files in it.
+ * There is deliberately no cap on the number of folders. The result is bounded by
+ * the project's file count (`LIBRARY_MAX_FILES_PER_PROJECT`), since every folder
+ * holds at least one file, and a capped read here would silently drop folders.
+ */
 export async function listDirectories(
   db: AppDb,
   projectId: string,
   parentDirectory: string = '/',
-  env?: Env,
   search?: string
 ): Promise<DirectoryEntry[]> {
-  // When searching, query ALL directories in the project (not just children of parentDirectory)
-  const useParent = search ? '/' : parentDirectory;
-  const escapedParent = useParent.replace(/[%_]/g, '\\$&');
-  const maxDirs = env
-    ? getMaxDirectoriesPerProject(env)
-    : LIBRARY_DEFAULTS.MAX_DIRECTORIES_PER_PROJECT;
-  const allDirs = await db
+  const rows = search
+    ? await listMatchingDirectories(db, projectId, search)
+    : await listChildDirectories(db, projectId, parentDirectory);
+
+  return rows
+    .flatMap(({ path, fileCount }) => {
+      const name = path.split('/').filter(Boolean).at(-1);
+      if (name === undefined) {
+        // Every returned path has at least one non-empty segment (children are
+        // longer than their parent; search matches a non-empty segment), so this
+        // should never happen. Skip defensively rather than surface a corrupt entry.
+        log.warn('file_library_list_directories.invalid_path_skipped', { projectId, path });
+        return [];
+      }
+      return [{ path, name, fileCount: Number(fileCount) }];
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Immediate child folders of `parent`, computed in SQL so only the children are
+ * returned. A child is `parent` plus the next path segment of any descendant
+ * folder; `fileCount` counts files directly in that child (not deeper).
+ * Prefix matching uses `substr` rather than LIKE, so `_` in folder names is literal.
+ */
+async function listChildDirectories(
+  db: AppDb,
+  projectId: string,
+  parent: string
+): Promise<Array<{ path: string; fileCount: number }>> {
+  const directory = schema.projectFiles.directory;
+  const rest = sql`substr(${directory}, length(${parent}) + 1)`;
+  const child = sql<string>`${parent} || substr(${rest}, 1, instr(${rest}, '/'))`;
+  return db
     .select({
-      directory: schema.projectFiles.directory,
-      count: sql<number>`count(*)`,
+      path: child,
+      fileCount: sql<number>`sum(CASE WHEN ${directory} = ${child} THEN 1 ELSE 0 END)`,
     })
     .from(schema.projectFiles)
     .where(
       and(
         eq(schema.projectFiles.projectId, projectId),
-        like(schema.projectFiles.directory, `${escapedParent}%`)
+        sql`substr(${directory}, 1, length(${parent})) = ${parent}`,
+        sql`instr(${rest}, '/') > 0`
       )
     )
-    .groupBy(schema.projectFiles.directory)
-    .limit(maxDirs + 1);
+    .groupBy(child);
+}
 
-  // When searching, collect all unique directory paths and filter by name match
-  if (search) {
-    const searchLower = search.toLowerCase();
-    const matchedDirs = new Map<string, number>();
-
-    for (const row of allDirs) {
-      const segments = row.directory.split('/').filter(Boolean);
-      // Check each segment for a match — include the directory if any segment matches
-      const matches = segments.some((seg) => seg.toLowerCase().includes(searchLower));
-      if (matches) {
-        const current = matchedDirs.get(row.directory) ?? 0;
-        matchedDirs.set(row.directory, current + row.count);
-      }
-    }
-
-    return Array.from(matchedDirs.entries())
-      .flatMap(([path, fileCount]) => {
-        const segments = path.split('/').filter(Boolean);
-        const name = segments.at(-1);
-        if (name === undefined) {
-          // Every path in matchedDirs matched a non-empty segment search, so
-          // this should never happen — skip defensively rather than surface
-          // a corrupt entry.
-          log.warn('file_library_list_directories.invalid_search_path_skipped', {
-            projectId,
-            path,
-          });
-          return [];
-        }
-        return [{ path, name, fileCount }];
-      })
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }
-
-  // Extract immediate children of parentDirectory (non-search path)
-  const childDirs = new Map<string, number>();
-  const parentDepth = useParent === '/' ? 0 : useParent.split('/').filter(Boolean).length;
-
-  for (const row of allDirs) {
-    const segments = row.directory.split('/').filter(Boolean);
-    // Only consider directories that are deeper than parent
-    if (segments.length <= parentDepth) continue;
-
-    // Build the immediate child path
-    const childSegments = segments.slice(0, parentDepth + 1);
-    const childPath = '/' + childSegments.join('/') + '/';
-
-    const current = childDirs.get(childPath) ?? 0;
-    // Only count files directly in this directory (not subdirectories)
-    if (row.directory === childPath) {
-      childDirs.set(childPath, current + row.count);
-    } else {
-      // Ensure the entry exists even if no files are directly in it
-      if (!childDirs.has(childPath)) {
-        childDirs.set(childPath, 0);
-      }
-    }
-  }
-
-  return Array.from(childDirs.entries())
-    .flatMap(([path, fileCount]) => {
-      const segments = path.split('/').filter(Boolean);
-      const name = segments.at(-1);
-      if (name === undefined) {
-        // childPath is always built from at least one non-empty segment
-        // (segments.length > parentDepth >= 0 was checked above), so this
-        // should never happen — skip defensively rather than surface a
-        // corrupt entry.
-        log.warn('file_library_list_directories.invalid_child_path_skipped', {
-          projectId,
-          path,
-        });
-        return [];
-      }
-      return [{ path, name, fileCount }];
-    })
-    .sort((a, b) => a.name.localeCompare(b.name));
+/** Every folder in the project with at least one path segment containing `search`. */
+async function listMatchingDirectories(
+  db: AppDb,
+  projectId: string,
+  search: string
+): Promise<Array<{ path: string; fileCount: number }>> {
+  // Segment matching uses JavaScript case folding, which SQLite's ASCII-only
+  // lower() cannot reproduce for non-ASCII names, so the filter runs here.
+  const rows = await db
+    .select({ path: schema.projectFiles.directory, fileCount: sql<number>`count(*)` })
+    .from(schema.projectFiles)
+    .where(eq(schema.projectFiles.projectId, projectId))
+    .groupBy(schema.projectFiles.directory);
+  const searchLower = search.toLowerCase();
+  return rows.filter((row) =>
+    row.path
+      .split('/')
+      .filter(Boolean)
+      .some((segment) => segment.toLowerCase().includes(searchLower))
+  );
 }

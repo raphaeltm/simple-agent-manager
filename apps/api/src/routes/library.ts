@@ -201,7 +201,7 @@ libraryRoutes.get('/directories', requireAuth(), requireApproved(), async (c) =>
   const parentDirectory = validateDirectory(rawParent, c.env);
   const search = c.req.query('search') || undefined;
   validateSearchLength(search, c.env);
-  const directories = await listDirectories(db, projectId, parentDirectory, c.env, search);
+  const directories = await listDirectories(db, projectId, parentDirectory, search);
   const visible = userMayReadDebugPackages(auth.user.role)
     ? directories
     : directories.filter((d) => !isDebugPackageDirectory(`${d.path.replace(/\/$/, '')}/`));
