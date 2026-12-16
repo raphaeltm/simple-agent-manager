@@ -11,6 +11,10 @@
 // built, backwards and from `agent/*` branches included, so neither the comparison nor GitHub's
 // knowledge of the commit is asked. The installer protocol at the commit is still required.
 //
+// GitHub history replaced (history-replaced.ts): when the order fails because the deployed commit
+// belongs to a history GitHub `main` replaced, the refusal is `history-replaced`, and only a check
+// that carries the owner's approval for it (`historyReplacement`) passes it, as a new baseline.
+//
 // Reads (github-read.ts): the forward-only order comes from the internal repo's log when it holds
 // the commit, else from GitHub's compare. Every GitHub read retries transient refusals inside the
 // action's budget, and a failure names the check that failed (`failure`).
@@ -24,6 +28,7 @@ import {
   ReadFailure,
   type ReadFailureInfo,
 } from './github-read';
+import { historyReplaced } from './history-replaced';
 import { internalAncestry, internalRepoFile, type RepoAccess } from './internal-repo';
 
 const paths: Record<string, string> = {
@@ -36,11 +41,15 @@ export interface SourceProof {
   protocolVersion: 1;
   sourceCommit: string;
   previousSourceCommit?: string;
+  /** The owner approved crossing a replaced GitHub history (history-replaced.ts). */
+  historyReplaced?: true;
 }
 export type SourceVerification =
   | { ok: true; proof: SourceProof }
   | { ok: false; reason: 'unsupported-source' }
   | { ok: false; reason: 'not-forward' }
+  /** The deployed commit's history was replaced on GitHub; only the owner may approve crossing it. */
+  | { ok: false; reason: 'history-replaced' }
   /** `failure`: which read failed and why, when a read failed (absent for other errors). */
   | { ok: false; reason: 'source-unavailable'; failure?: ReadFailureInfo };
 
@@ -61,13 +70,16 @@ interface Protocol {
 // second SAM over the existing one).
 // stagingMode: skip the forward-only comparison and the GitHub-knows-it check (see above).
 // reads: the action's GitHub read budget and token (github-read.ts); a fresh default otherwise.
+// historyReplacement: the owner approved crossing a replaced GitHub history (jobs.ts); never set
+// for an agent. It passes only a `history-replaced` refusal, never any other order refusal.
 export async function verifySource(
   sourceCommit: string,
   previousSourceCommit: string | undefined,
   required: string[] = [],
   internal?: RepoAccess,
   stagingMode = false,
-  reads: GithubReads = githubReads()
+  reads: GithubReads = githubReads(),
+  historyReplacement = false
 ): Promise<SourceVerification> {
   const verified = await verifyAt(
     sourceCommit,
@@ -75,7 +87,8 @@ export async function verifySource(
     required,
     internal,
     stagingMode,
-    reads
+    reads,
+    historyReplacement
   );
   // The internal repo is optional: when it cannot be read, GitHub verifies the same pinned
   // commit (the build's clone falls back the same way, installer-source-cache.mjs).
@@ -87,7 +100,15 @@ export async function verifySource(
     verified.failure?.check !== 'compare' &&
     verified.failure?.check !== 'commit'
   )
-    return verifyAt(sourceCommit, previousSourceCommit, required, undefined, stagingMode, reads);
+    return verifyAt(
+      sourceCommit,
+      previousSourceCommit,
+      required,
+      undefined,
+      stagingMode,
+      reads,
+      historyReplacement
+    );
   return verified;
 }
 
@@ -97,7 +118,8 @@ async function verifyAt(
   required: string[],
   internal: RepoAccess | undefined,
   stagingMode: boolean,
-  reads: GithubReads
+  reads: GithubReads,
+  historyReplacement: boolean
 ): Promise<SourceVerification> {
   if (
     !/^[a-f0-9]{40}$/.test(sourceCommit) ||
@@ -107,6 +129,7 @@ async function verifyAt(
   try {
     // Whether GitHub itself has confirmed this commit (its compare answers only for commits it has).
     let githubConfirmed = false;
+    let replacedHistory = false;
     if (previousSourceCommit !== undefined && !stagingMode) {
       // The internal repo answers first when it holds the commit: no GitHub quota is spent. It
       // gets at most half of the remaining budget, so GitHub can still be asked in time.
@@ -118,26 +141,50 @@ async function verifyAt(
             Date.now() + (reads.deadline - Date.now()) / 2
           )
         : 'unknown';
-      if (order === 'not-ahead') return { ok: false, reason: 'not-forward' };
+      let forward = order === 'ahead';
+      // GitHub's compare answers 404 for an unknown base and for unrelated histories alike: only
+      // then can the history have been replaced. Any other answer proves a shared history.
+      let noCommonHistory = false;
+      if (order === 'not-ahead' && previousSourceCommit !== sourceCommit) {
+        // The internal log cannot tell an older commit from an unrelated one. Asking GitHub may
+        // only turn this refusal into `history-replaced`: any failure keeps it `not-forward`.
+        noCommonHistory = await compareMissing(previousSourceCommit, sourceCommit, reads);
+      }
       if (order === 'unknown') {
-        const compared = await githubJson<Comparison>(
-          'compare',
-          GITHUB_API +
-            '/compare/' +
-            previousSourceCommit +
-            '...' +
-            sourceCommit +
-            '?per_page=1&page=2',
-          reads
-        );
+        let compared: Comparison | undefined;
+        try {
+          compared = await githubJson<Comparison>(
+            'compare',
+            compareUrl(previousSourceCommit, sourceCommit),
+            reads
+          );
+        } catch (error) {
+          if (!(error instanceof ReadFailure && error.info.cause === 'missing')) throw error;
+          noCommonHistory = true;
+        }
         if (
-          compared.status !== 'ahead' ||
-          !Number.isSafeInteger(compared.ahead_by) ||
-          compared.ahead_by < 1 ||
-          compared.behind_by !== 0
-        )
-          return { ok: false, reason: 'not-forward' };
+          compared?.status === 'ahead' &&
+          Number.isSafeInteger(compared.ahead_by) &&
+          compared.ahead_by >= 1 &&
+          compared.behind_by === 0
+        ) {
+          forward = true;
+          githubConfirmed = true;
+        }
+      }
+      if (!forward) {
+        if (!noCommonHistory) return { ok: false, reason: 'not-forward' };
+        const replaced = await historyReplaced(previousSourceCommit, sourceCommit, reads);
+        if (replaced === 'unknown') return { ok: false, reason: 'source-unavailable' };
+        // An unknown base (GitHub's compare 404 from the GitHub path) stays unsupported.
+        if (replaced === 'no')
+          return order === 'unknown'
+            ? { ok: false, reason: 'unsupported-source' }
+            : { ok: false, reason: 'not-forward' };
+        if (!historyReplacement) return { ok: false, reason: 'history-replaced' };
+        // historyReplaced proved the commit is on GitHub main.
         githubConfirmed = true;
+        replacedHistory = true;
       }
     }
     // Outside staging mode the internal repo is a mirror of GitHub: a commit GitHub does not
@@ -182,6 +229,7 @@ async function verifyAt(
         protocolVersion: 1,
         sourceCommit,
         ...(previousSourceCommit ? { previousSourceCommit } : {}),
+        ...(replacedHistory ? { historyReplaced: true as const } : {}),
       },
     };
   } catch (error) {
@@ -197,6 +245,20 @@ async function verifyAt(
   }
 }
 
+function compareUrl(base: string, head: string): string {
+  return GITHUB_API + '/compare/' + base + '...' + head + '?per_page=1&page=2';
+}
+
+/** Whether GitHub's compare answers 404 (no common history, or an unknown commit). Never throws. */
+async function compareMissing(base: string, head: string, reads: GithubReads): Promise<boolean> {
+  try {
+    await githubFetch('compare', compareUrl(base, head), reads, { method: 'HEAD' });
+    return false;
+  } catch (error) {
+    return error instanceof ReadFailure && error.info.cause === 'missing';
+  }
+}
+
 function messageOf(error: unknown): unknown {
   return error !== null && error !== undefined
     ? (error as { message?: unknown }).message
@@ -206,11 +268,12 @@ function messageOf(error: unknown): unknown {
 /** Whether a stored proof was issued for exactly this job's source and predecessor. */
 export function proofMatches(
   proof: SourceProof | undefined,
-  config: { sourceCommit: string; previousSourceCommit?: string }
+  config: { sourceCommit: string; previousSourceCommit?: string; historyReplaced?: true }
 ): boolean {
   return (
     proof?.protocolVersion === 1 &&
     proof.sourceCommit === config.sourceCommit &&
-    proof.previousSourceCommit === config.previousSourceCommit
+    proof.previousSourceCommit === config.previousSourceCommit &&
+    (proof.historyReplaced === true) === (config.historyReplaced === true)
   );
 }

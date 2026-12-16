@@ -209,7 +209,8 @@ export class InstallationBuilder {
       config.adoption ? ['adoption'] : [],
       source.kind === 'internal' ? source.access : undefined,
       config.stagingMode === true,
-      githubReads(this.env)
+      githubReads(this.env),
+      config.historyReplaced === true
     );
     if (!verified.ok)
       return builderJson(

@@ -22,7 +22,7 @@
 // start a first install or a takeover.
 import {
   type AgentAction,
-  type AuditEntry,
+  type AgentAuditEntry,
   countUnverified,
   recordAudit,
   spendRateLimit,
@@ -212,7 +212,7 @@ export async function agentApi(
   } catch {
     // The answer stands without the mode rather than failing an action that has happened.
   }
-  const entry: AuditEntry = {
+  const entry: AgentAuditEntry = {
     at: Date.now(),
     action: target.action,
     result: outcome.status < 400 ? 'ok' : outcome.status >= 500 ? 'error' : 'refused',
