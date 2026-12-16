@@ -33,7 +33,6 @@ vi.mock('../../../src/services/file-library', () => ({
   getDownloadTimeoutMs: () => 60000,
   getListMaxPageSize: () => 200,
   getMaxDirectoryDepth: () => 10,
-  getMaxDirectoriesPerProject: () => 500,
   getMaxDirectoryPathLength: () => 500,
   validateFilename: vi.fn(),
   validateTag: vi.fn(),

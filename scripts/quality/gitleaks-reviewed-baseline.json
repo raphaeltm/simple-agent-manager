@@ -24,7 +24,7 @@
     },
     {
       "classification": "synthetic-test-fixture",
-      "reason": "Fresh pinned current-tree review: deterministic encryption/JWT/RSA test fixtures, mock credential/API responses, and redaction/parity tests in API, web, shared and VM-agent tests. RSA fixtures are shared test signing keys; token and payment-key strings are synthetic test inputs. Includes the deterministic debugging Worker encryption fixture previously classified as an identifier. Exact current findings only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 23 digest(s) still produced by the current tree at the paths described, content unchanged in kind; 6 digest(s) no longer produced were removed.",
+      "reason": "Fresh pinned current-tree review: deterministic encryption/JWT/RSA test fixtures, mock credential/API responses, and redaction/parity tests in API, web, shared and VM-agent tests. RSA fixtures are shared test signing keys; token and payment-key strings are synthetic test inputs. Includes the deterministic debugging Worker encryption fixture previously classified as an identifier. Exact current findings only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 23 digest(s) still produced by the current tree at the paths described, content unchanged in kind; 6 digest(s) no longer produced were removed. Moved 2026-12-16 (PR #3166): the base64 test ENCRYPTION_KEY fixture in apps/api/tests/unit/routes/mcp-library-tools.test.ts went from line 80 to 79 after a stale mock line above it was removed; bytes unchanged, digest swapped.",
       "owner": "security",
       "reviewedAt": "2026-12-07T06:20:00.000Z",
       "expiresAt": "2027-01-06T06:20:00.000Z",
@@ -35,7 +35,7 @@
         "28a56effde34ab107713ed618f3c9a27a53df8899e2490ebe3bc77aea41fafc8",
         "2e6676622a4a6e94ba7bf6de164bfe502d67dca554c389a167ee9692ea19f6d0",
         "34cefde848f0c1c49f44cabb11bcc7d20d84cf9a30d6025488bc6cbd02d21385",
-        "4c9d69a7f1d0c2d6daa664a73d4afb0ca5172a57f60a0b7c22adabfc4ca18125",
+        "03bbab6e57877e401885107aef9d811db2f9b7d73338ce33a3e721d882ed30f6",
         "56829340ae1505987a940275bcce15f0af85b3d9cc75012c8afdf5961b0f5b9e",
         "62856b14639eb5d80d6316e127f70a71fa6050e0ead1dc601ff8f4a179d11778",
         "65065c32e9ba182668d746c2a1bbdd2af0a907fb63d7c7bc43c3ab1ca821da83",
