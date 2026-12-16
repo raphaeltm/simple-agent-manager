@@ -98,13 +98,6 @@ export function getMaxDirectoryPathLength(env: Env): number {
   );
 }
 
-export function getMaxDirectoriesPerProject(env: Env): number {
-  return parsePositiveInt(
-    env.LIBRARY_MAX_DIRECTORIES_PER_PROJECT,
-    LIBRARY_DEFAULTS.MAX_DIRECTORIES_PER_PROJECT
-  );
-}
-
 export function getMaxSearchLength(env: Env): number {
   return parsePositiveInt(env.LIBRARY_MAX_SEARCH_LENGTH, LIBRARY_DEFAULTS.MAX_SEARCH_LENGTH);
 }
