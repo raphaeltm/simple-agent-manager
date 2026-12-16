@@ -130,6 +130,7 @@ function fixture() {
       sha: /^sha=(.*)$/m.exec(outputs)?.[1],
       skip: /^skip=(.*)$/m.exec(outputs)?.[1],
       previousTag: /^previous_tag=(.*)$/m.exec(outputs)?.[1],
+      historyReplaced: /^history_replaced=(.*)$/m.exec(outputs)?.[1],
     };
   }
   return {
@@ -258,6 +259,44 @@ describe('release.yml release commit', () => {
     const covered = f.run({ green: [c], releases: [{ tagName: 'v2026.12.07.1' }] });
     expect(covered.skip).toBe('true');
     expect(covered.previousTag).toBe('v2026.12.07.1');
+  });
+
+  it('releases the first green commit after main’s history was restarted, and says so', () => {
+    const f = fixture();
+    const { d } = f.commits;
+    f.git(['tag', '-a', 'v2026.12.07', d, '-m', 'release']);
+    // The cut-over: one new root commit with main's tree, force-pushed as main
+    // (scripts/deploy/fresh-root-cutover.sh). The old release tag still names the old history.
+    const root = f.git(['commit-tree', `${d}^{tree}`, '-m', 'fresh root']);
+    f.git(['push', '-q', '-f', 'origin', `${root}:refs/heads/main`]);
+    const run = f.run({ green: [root], releases: [{ tagName: 'v2026.12.07' }] });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.sha).toBe(root);
+    expect(run.skip).toBe('false');
+    expect(run.historyReplaced).toBe('true');
+    expect(run.stdout).toContain("::warning::Main's git history was replaced");
+    // The next day is an ordinary forward release again.
+    f.git(['tag', '-a', 'v2026.12.08', root, '-m', 'release']);
+    const next = f.git(['commit-tree', `${d}^{tree}`, '-p', root, '-m', 'next']);
+    f.git(['push', '-q', 'origin', `${next}:refs/heads/main`]);
+    const forward = f.run({ green: [next], releases: [{ tagName: 'v2026.12.08' }] });
+    expect(forward.sha).toBe(next);
+    expect(forward.historyReplaced).toBeUndefined();
+  });
+
+  it('still skips a release that shares any history with main, even when main has a new root', () => {
+    const f = fixture();
+    const { d, side } = f.commits;
+    f.git(['tag', '-a', 'v2026.12.07', d, '-m', 'release']);
+    // main gained a second root but still reaches the old history through a merge of `side`.
+    const root = f.git(['commit-tree', `${d}^{tree}`, '-m', 'other root']);
+    const merged = f.git(['commit-tree', `${d}^{tree}`, '-p', root, '-p', side, '-m', 'merge']);
+    f.git(['push', '-q', '-f', 'origin', `${merged}:refs/heads/main`]);
+    const run = f.run({ green: [merged], releases: [{ tagName: 'v2026.12.07' }] });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.skip).toBe('true');
+    expect(run.sha).toBeUndefined();
+    expect(run.historyReplaced).toBeUndefined();
   });
 
   it('reports no previous release on a first release', () => {

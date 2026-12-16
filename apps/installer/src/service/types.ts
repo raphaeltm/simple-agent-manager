@@ -132,6 +132,12 @@ export interface BuilderJobConfig extends Omit<InstallationConfig, 'adoption'> {
    * code on a takeover. Absent means production behaviour.
    */
   stagingMode?: true;
+  /**
+   * Present (always true) on an owner-approved update across a replaced GitHub history
+   * (history-replaced.ts): the builder re-checks that condition instead of the forward-only
+   * order. Never on an agent's job.
+   */
+  historyReplaced?: true;
 }
 
 export interface RequestedJob {
@@ -155,7 +161,13 @@ export interface InstallationManifest {
   updatedAt?: number;
   requestedJobId?: string;
   requestedJob?: RequestedJob;
-  pendingUpdate?: { sourceCommit: string; approvalHash: string; expires: number };
+  pendingUpdate?: {
+    sourceCommit: string;
+    approvalHash: string;
+    expires: number;
+    /** The deployed commit whose replaced history the owner is shown and asked to cross. */
+    historyReplacedFrom?: string;
+  };
   /** The service's update of its own Worker after the last successful job (self-update.ts). */
   serviceUpdate?: ServiceUpdateRecord;
 }
