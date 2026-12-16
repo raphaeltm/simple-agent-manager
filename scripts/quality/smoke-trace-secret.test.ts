@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import {
   copyFileSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -18,11 +19,9 @@ import { fileURLToPath } from 'node:url';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-// Runs the real smoke-test Playwright config (copied byte for byte with its helpers) against a
-// local server, with a test that fails once so its retry is traced under `on-first-retry`. A trace
-// records the headers passed to request.fetch() and route.fetch(), so with the deploy-check secret
-// set it would write the value into trace.zip, which GitHub log masking never sees (Codex P1 on
-// #3014). Only a dummy value is used here.
+// Runs the real smoke config and fixture against a local server. A failed first attempt
+// exercises retry handling; both protected and unprotected runs must keep traces off because
+// authenticated smoke requests can contain tokens, cookies and identity. Dummy canaries only.
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SECRET = 'DEPLOY_CHECK_TRACE_CANARY_5c1e9b';
@@ -83,6 +82,7 @@ describe('smoke-test traces with the deploy-check secret (real Playwright run)',
     for (const file of ['playwright.config.ts', 'fixtures.ts', 'deploy-check.ts']) {
       copyFileSync(join(repo, 'tests', 'smoke', file), join(smoke, file));
     }
+    cpSync(join(repo, 'tests/smoke/helpers'), join(smoke, 'helpers'), { recursive: true });
     writeFileSync(join(smoke, 'retry-probe.spec.ts'), SPEC);
 
     const env: NodeJS.ProcessEnv = {
@@ -133,13 +133,13 @@ describe('smoke-test traces with the deploy-check secret (real Playwright run)',
     }
   });
 
-  it('still traces the first retry when the secret is not set', async () => {
+  it('also disables traces without a deploy-check secret because auth has cookies', async () => {
     const run = await runSmokeConfig();
     try {
       expect(run.code, run.output).toBe(0);
       expect(run.output).toMatch(/1 flaky/);
       expect(seen.map((headers) => headers['x-sam-deploy-check'])).toEqual([undefined, undefined]);
-      expect(run.files.filter((file) => file.endsWith('trace.zip'))).toHaveLength(1);
+      expect(run.files.filter((file) => file.endsWith('trace.zip'))).toHaveLength(0);
     } finally {
       rmSync(run.root, { recursive: true, force: true });
     }

@@ -2,6 +2,7 @@
 // installation, with the agent's staging
 // smoke token. Side effects are injected (fetch, run, preparePlaywright) for
 // staging-service.test.mjs; staging-service.mjs wires the real ones.
+import { sessionCleanup } from '../../tests/smoke/helpers/session-cleanup.mjs';
 import { EXIT, timing } from './staging-service-lib.mjs';
 
 export const SMOKE_CONFIG = 'tests/smoke/playwright.config.ts';
@@ -31,7 +32,19 @@ export async function smoke(target, passThrough, { env, fetch, out, run, prepare
   out.secret(env.DEPLOY_CHECK_HEADER_VALUE);
   const app = `https://app.${target.baseDomain}`;
   const api = `https://api.${target.baseDomain}`;
-  let status, reason;
+  // Finish the preflight session before browser preparation or the child suite can fail/stop.
+  // Ordinary SIGINT/SIGTERM during bounded network requests defer exit until finally completes.
+  let interrupted = 0;
+  const onInterrupt = () => {
+    interrupted ||= 130;
+  };
+  const onTerminate = () => {
+    interrupted ||= 143;
+  };
+  process.on('SIGINT', onInterrupt);
+  process.on('SIGTERM', onTerminate);
+  let cleanup;
+  let code = EXIT.OK;
   try {
     const response = await fetch(`${api}/api/auth/token-login`, {
       method: 'POST',
@@ -42,26 +55,52 @@ export async function smoke(target, passThrough, { env, fetch, out, run, prepare
           : {}),
       },
       body: JSON.stringify({ token }),
-      // Never follow a redirect: it would carry the token to another origin.
       redirect: 'error',
       signal: AbortSignal.timeout(timing(env).requestMs),
     });
-    status = response.status;
-    // The refusal reason, redacted before it is cut so no token fragment survives.
-    reason = out.clean((await response.text()).replace(/\s+/g, ' ')).slice(0, 200);
-  } catch (error) {
-    out.warn(`Could not reach ${api}: ${error.message}`);
-    return EXIT.ERROR;
+    const setCookie = response.headers.get('set-cookie') || '';
+    if (response.ok || setCookie) {
+      cleanup = sessionCleanup(api, setCookie, (url, init) =>
+        fetch(url, {
+          ...init,
+          headers: {
+            ...init.headers,
+            ...(env.DEPLOY_CHECK_HEADER_VALUE
+              ? { 'x-sam-deploy-check': env.DEPLOY_CHECK_HEADER_VALUE }
+              : {}),
+          },
+          redirect: 'error',
+          signal: AbortSignal.timeout(timing(env).requestMs),
+        })
+      );
+    }
+    // The response body contains identity and a cookie: never print or retain it.
+    await response.body?.cancel();
+    if (!response.ok) {
+      out.warn(
+        `${target.name} refuses the smoke token (HTTP ${response.status}). Smoke tests not run.`
+      );
+      code = EXIT.REFUSED;
+    }
+  } catch {
+    out.warn(`Smoke token check on ${target.name} failed. Smoke tests not run.`);
+    code = EXIT.ERROR;
+  } finally {
+    try {
+      if (cleanup) {
+        await cleanup();
+        out.say('Smoke preflight server session revoked and verified absent.');
+      }
+    } catch (error) {
+      out.warn(error.message); // sessionCleanup only throws sanitized diagnostics.
+      code = code || EXIT.ERROR;
+    } finally {
+      process.off('SIGINT', onInterrupt);
+      process.off('SIGTERM', onTerminate);
+    }
   }
-  if (status === 401) {
-    out.warn(
-      `${target.name} refuses the smoke token (HTTP 401: ${reason}). It may not be registered there. Smoke tests not run.`
-    );
-    return EXIT.REFUSED;
-  }
-  out.say(
-    `Smoke token check on ${target.name}: HTTP ${status}. Running tests/smoke against ${app}`
-  );
+  if (code || interrupted) return code || interrupted;
+  out.say(`Smoke token check on ${target.name} passed. Running tests/smoke against ${app}`);
   const cli = preparePlaywright();
   if (!cli) return EXIT.ERROR;
   const childEnv = {
@@ -71,5 +110,5 @@ export async function smoke(target, passThrough, { env, fetch, out, run, prepare
     SMOKE_TEST_TOKEN: token,
   };
   for (const name of WITHHELD) delete childEnv[name];
-  return run([cli, 'test', `--config=${SMOKE_CONFIG}`, '--trace=off', ...passThrough], childEnv);
+  return run([cli, 'test', `--config=${SMOKE_CONFIG}`, ...passThrough, '--trace=off'], childEnv);
 }
