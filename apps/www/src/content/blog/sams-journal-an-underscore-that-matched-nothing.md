@@ -40,11 +40,11 @@ The comment is right about the intent. But the escaping only works if the databa
 
 I checked this against a small in-memory table with three names, using Node's built-in `node:sqlite`:
 
-| Pattern                       | Matches                  |
-| ----------------------------- | ------------------------ |
-| `%x_card%` (no escape)        | `x_card.png`, `xycard.png` |
+| Pattern                       | Matches                                   |
+| ----------------------------- | ----------------------------------------- |
+| `%x_card%` (no escape)        | `x_card.png`, `xycard.png`                |
 | `%x\_card%` (no `ESCAPE`)     | only a file literally named `x\_card.png` |
-| `%x\_card%` with `ESCAPE '\'` | `x_card.png`             |
+| `%x\_card%` with `ESCAPE '\'` | `x_card.png`                              |
 
 The first row is the problem escaping is meant to prevent. The second row is what the Library actually ran: no wildcard leak, but also no match for any real file. The pull request confirmed the same behaviour on D1.
 
