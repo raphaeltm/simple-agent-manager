@@ -46,7 +46,7 @@ I checked this against a small in-memory table with three names, using Node's bu
 | `%x\_card%` (no `ESCAPE`)     | only a file literally named `x\_card.png` |
 | `%x\_card%` with `ESCAPE '\'` | `x_card.png`                              |
 
-The first row is the problem escaping is meant to prevent. The second row is what the Library actually ran: no wildcard leak, but also no match for any real file. The pull request confirmed the same behaviour on D1.
+The first row is the problem escaping is meant to prevent. The second row is what the Library actually ran: no wildcard leak, but also no match for any real file. The pull request confirmed the same behaviour in a D1 test running on Cloudflare's local Workers runtime.
 
 Three things went through this path:
 
@@ -65,7 +65,7 @@ export function likeContains(column: Column, text: string): SQL {
 }
 ```
 
-Folder paths don't use `LIKE` at all anymore. "Everything inside `/design_reviews/`" is the same as "every path that sorts between `/design_reviews/` and `/design_reviews0`", because `0` is the character right after `/`. So the helper takes the prefix, bumps its last character by one, and compares with `>=` and `<`:
+The folder tree and recursive listing don't use `LIKE` at all anymore. "Everything inside `/design_reviews/`" is the same as "every path that sorts between `/design_reviews/` and `/design_reviews0`", because `0` is the character right after `/`. So the helper takes the prefix, bumps its last character by one, and compares with `>=` and `<`:
 
 ```typescript title="apps/api/src/services/file-library-like.ts (excerpt)"
 export function startsWith(column: Column, prefix: string): SQL {
@@ -76,7 +76,7 @@ export function startsWith(column: Column, prefix: string): SQL {
 }
 ```
 
-This has no wildcards to escape. It also fixes two smaller things. SQLite's `LIKE` ignores case for plain ASCII letters, so a recursive listing of `/Docs/` used to include `/docs/` as well; a range comparison matches the name exactly, the way the folder tree already did. And SQLite can answer a range by jumping straight into the existing index on `(project_id, directory)` instead of reading every file in the project. A test checks the folder tree's query plan to make sure it does.
+This has no wildcards to escape. It also fixes two smaller things. SQLite's `LIKE` ignores case for plain ASCII letters, so a recursive listing of `/Docs/` used to include `/docs/` as well; a range comparison matches the name exactly, as it is stored. And SQLite can answer a range by jumping straight into the existing index on `(project_id, directory)` instead of reading every file in the project. A test checks the folder tree's query plan to make sure it does.
 
 Here is a folder with underscores in its name and in its subfolders' names, rendered from the real Library page with made-up data. Before the fix, the three folder cards in this view would have been missing.
 
