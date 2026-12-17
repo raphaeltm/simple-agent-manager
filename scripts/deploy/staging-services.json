@@ -6,7 +6,7 @@
       "baseDomain": "sammy.party"
     },
     "staging2": {
-      "serviceOrigin": "https://sam-maintenance-1f8f98c50b3204db.simple-agent-manager-staging.workers.dev",
+      "serviceOrigin": "https://sam-maintenance-266072096fbe4ddc.simple-agent-manager-staging.workers.dev",
       "baseDomain": "sammy2.party"
     }
   }
