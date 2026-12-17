@@ -115,9 +115,26 @@ jobs:
               exit 0
             fi
             if ! git merge-base --is-ancestor "$PREVIOUS_SHA" "$RELEASE_SHA"; then
-              echo "::warning::Newest green main commit $RELEASE_SHA does not contain release $PREVIOUS_TAG ($PREVIOUS_SHA). Skipping release."
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              exit 0
+              # The one exception: main's git history was restarted (a new root commit, the old
+              # main kept under an archive tag), so the previous release shares no history with
+              # main at all. Any shared history, an older or a diverged release, still skips.
+              set +e
+              git merge-base "$PREVIOUS_SHA" refs/remotes/origin/main >/dev/null 2>&1
+              shared=$?
+              set -e
+              main_roots=$(git rev-list --max-parents=0 refs/remotes/origin/main | sort)
+              release_roots=$(git rev-list --max-parents=0 "$PREVIOUS_SHA" | sort)
+              if [ "$shared" -eq 1 ] && [ -z "$(comm -12 <(echo "$main_roots") <(echo "$release_roots"))" ]; then
+                echo "::warning::Main's git history was replaced: release $PREVIOUS_TAG ($PREVIOUS_SHA) shares no history with main (main root $(echo "$main_roots" | head -n 1)). Releasing $RELEASE_SHA as the first release of the new history."
+                echo "history_replaced=true" >> "$GITHUB_OUTPUT"
+              elif [ "$shared" -gt 1 ]; then
+                echo "::error::Could not compare release $PREVIOUS_TAG ($PREVIOUS_SHA) with main."
+                exit 1
+              else
+                echo "::warning::Newest green main commit $RELEASE_SHA does not contain release $PREVIOUS_TAG ($PREVIOUS_SHA). Skipping release."
+                echo "skip=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
             fi
           fi
 
@@ -183,6 +200,8 @@ jobs:
           RELEASE_SHA: ${{ steps.source.outputs.sha }}
           # The newest published CalVer release, chosen by "Find the release commit".
           PREVIOUS_TAG: ${{ steps.source.outputs.previous_tag }}
+          # "true" for the first release after main's history was restarted.
+          HISTORY_REPLACED: ${{ steps.source.outputs.history_replaced }}
           # GitHub rejects a release body over 125,000 characters with HTTP 422.
           # Stay under it with headroom for the fallback text below.
           RELEASE_NOTES_MAX_BYTES: ${{ vars.RELEASE_NOTES_MAX_BYTES || '120000' }}
@@ -218,7 +237,9 @@ jobs:
             -f "tag_name=${TAG_NAME}"
             -f "target_commitish=${RELEASE_SHA}"
           )
-          if [ -n "$PREVIOUS_TAG" ]; then
+          # A previous release from a replaced history shares no commits with this one: GitHub
+          # cannot bound notes by it, and the new history is short, so the notes cover all of it.
+          if [ -n "$PREVIOUS_TAG" ] && [ "${HISTORY_REPLACED:-}" != "true" ]; then
             generate_notes_args+=(-f "previous_tag_name=${PREVIOUS_TAG}")
             CHANGELOG_URL="${GH_SERVER_URL}/${GH_REPOSITORY}/compare/${PREVIOUS_TAG}...${TAG_NAME}"
           else
@@ -226,6 +247,14 @@ jobs:
           fi
 
           gh api "${generate_notes_args[@]}" --jq '.body' > "$NOTES_FILE"
+          if [ "${HISTORY_REPLACED:-}" = "true" ]; then
+            {
+              echo "First release after SAM's git history was restarted. The previous release, ${PREVIOUS_TAG}, belongs to the archived history. Installation services ask their owner to approve this update once."
+              echo
+              cat "$NOTES_FILE"
+            } > "${NOTES_FILE}.new"
+            mv "${NOTES_FILE}.new" "$NOTES_FILE"
+          fi
 
           # One rule covers both the first release and any long gap between
           # releases: if the notes do not fit, link to them instead of failing.

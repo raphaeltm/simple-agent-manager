@@ -1,5 +1,6 @@
 // Installation job actions. Every entrypoint is reached only after
 // MaintenanceCoordinator's owner/session and origin checks.
+import { recordAudit } from './agent-audit';
 import {
   type GithubReads,
   githubReads,
@@ -7,6 +8,7 @@ import {
   ReadFailure,
   readFailureSentence,
 } from './github-read';
+import { historyReplacedPreview } from './history-replaced';
 import { escape, hash, page, random, seeHome } from './html';
 import { selectBuildSource } from './internal-repo';
 import { cancelActiveSync, refreshInternalRepo, startSync } from './repo-sync';
@@ -225,13 +227,16 @@ async function setup(
  * Checks a commit the way the builder will build it: from the internal repo when that holds
  * the commit, from GitHub otherwise. A ready internal repo that lacks it starts a sync.
  * `stagingMode` (agent deploys while staging mode is on) drops the forward-only order.
+ * `historyReplacement`: the owner approved crossing a replaced GitHub history (history-replaced.ts).
+ * Only the owner's update path sets it; agent deploys never do.
  */
 export async function checkSource(
   service: ServiceContext,
   manifest: InstallationManifest,
   commit: string,
   stagingMode = false,
-  reads: GithubReads = githubReads(service.env)
+  reads: GithubReads = githubReads(service.env),
+  historyReplacement = false
 ): Promise<SourceVerification> {
   const source = await selectBuildSource(service.env, commit);
   if (source.kind === 'github' && source.lagging) {
@@ -244,7 +249,8 @@ export async function checkSource(
     maintenanceRequiredCapabilities(manifest),
     source.kind === 'internal' ? source.access : undefined,
     stagingMode,
-    reads
+    reads,
+    historyReplacement
   );
 }
 
@@ -293,6 +299,8 @@ async function updatePreview(
   if (commit.sha === manifest.lastSuccessfulCommit)
     return page('<h1>You are up to date</h1><p><a href="/">Return to maintenance</a></p>');
   const verified = await checkSource(service, manifest, commit.sha, false, reads);
+  if (!verified.ok && verified.reason === 'history-replaced' && manifest.lastSuccessfulCommit)
+    return historyReplacedPreview(service, manifest, release);
   if (!verified.ok)
     return page(
       '<h1>Update unavailable</h1><p>' +
@@ -331,33 +339,88 @@ async function startJob(
 ): Promise<Response> {
   if (['starting', 'running'].includes(job.status))
     return page('<h1>A deployment is already running</h1>', 409);
-  let source = manifest.config.sourceCommit;
   if (path === '/deploy' && (body.get('confirmed') !== 'yes' || manifest.lastSuccessfulCommit))
     return page('<h1>Confirm the first installation</h1>', 409);
-  if (path === '/update') {
-    const pending = manifest.pendingUpdate;
-    if (
-      !pending ||
-      pending.expires <= Date.now() ||
-      (await hash(body.get('approval') || '')) !== pending.approvalHash ||
-      manifest.sourceMode !== 'upstream' ||
-      manifest.customSource
-    )
-      return page('<h1>Review the update again</h1>', 409);
-    const verified = await checkSource(service, manifest, pending.sourceCommit);
-    if (!verified.ok)
-      return page(
-        '<h1>Update validation failed</h1><p>' +
-          (verified.reason === 'source-unavailable'
-            ? escape(unavailableText(service, verified))
-            : 'The release must be newer than your installation and support this installer protocol.') +
-          ' Your approval and installation are unchanged.</p>',
-        verified.reason === 'source-unavailable' ? 502 : 409
-      );
-    source = pending.sourceCommit;
-    delete manifest.pendingUpdate;
+  if (path === '/update') return approvedUpdate(service, manifest, body);
+  await requestJob(service, manifest, manifest.config.sourceCommit);
+  return seeHome();
+}
+
+/** The owner's approved update (`/update`): re-checks the pending release, then requests it. */
+async function approvedUpdate(
+  service: ServiceContext,
+  manifest: InstallationManifest,
+  body: URLSearchParams
+): Promise<Response> {
+  const pending = manifest.pendingUpdate;
+  if (
+    !pending ||
+    pending.expires <= Date.now() ||
+    (await hash(body.get('approval') || '')) !== pending.approvalHash ||
+    manifest.sourceMode !== 'upstream' ||
+    manifest.customSource
+  )
+    return page('<h1>Review the update again</h1>', 409);
+  // An approval to cross a replaced history is for exactly the commit it was shown for.
+  const crossing = pending.historyReplacedFrom !== undefined;
+  if (crossing && pending.historyReplacedFrom !== manifest.lastSuccessfulCommit)
+    return page('<h1>Review the update again</h1>', 409);
+  const verified = await checkSource(
+    service,
+    manifest,
+    pending.sourceCommit,
+    false,
+    githubReads(service.env),
+    crossing
+  );
+  if (!verified.ok && verified.reason === 'history-replaced')
+    return page(
+      '<h1>Review the update again</h1><p>GitHub history was replaced since you reviewed this update. Check for updates again to see the explanation. Your installation is unchanged.</p>',
+      409
+    );
+  if (!verified.ok)
+    return page(
+      '<h1>Update validation failed</h1><p>' +
+        (verified.reason === 'source-unavailable'
+          ? escape(unavailableText(service, verified))
+          : 'The release must be newer than your installation and support this installer protocol.') +
+        ' Your approval and installation are unchanged.</p>',
+      verified.reason === 'source-unavailable' ? 502 : 409
+    );
+  const source = pending.sourceCommit;
+  delete manifest.pendingUpdate;
+  if (!verified.proof.historyReplaced) {
+    await requestJob(service, manifest, source);
+    return seeHome();
   }
-  await requestJob(service, manifest, source);
+  // The approval is recorded before anything starts: no audit entry, no update.
+  const previousCommit = manifest.lastSuccessfulCommit ?? '';
+  try {
+    await recordAudit(service, {
+      at: Date.now(),
+      actor: 'owner',
+      action: 'history-replaced-approved',
+      result: 'ok',
+      status: 303,
+      commit: source,
+      previousCommit,
+    });
+  } catch {
+    console.error('History replacement approval not recorded in the audit log', {
+      commit: source,
+      previousCommit,
+    });
+    return page(
+      '<h1>Approval not recorded</h1><p>The approval could not be written to the audit log, so nothing was started. Your installation is unchanged. Check for an update again.</p>',
+      503
+    );
+  }
+  const jobId = await requestJob(service, manifest, source, { historyReplaced: true });
+  console.log('Owner approved an update across replaced GitHub history', {
+    commit: source,
+    previousCommit,
+    jobId,
+  });
   return seeHome();
 }
 
@@ -369,10 +432,11 @@ export async function requestJob(
   service: ServiceContext,
   manifest: InstallationManifest,
   source: string,
-  options: { stagingSource?: boolean } = {}
+  options: { stagingSource?: boolean; historyReplaced?: boolean } = {}
 ): Promise<string> {
   const adopted = manifest.config.adoption,
-    jobId = random().slice(0, 32);
+    jobId = random().slice(0, 32),
+    staging = await stagingModeOn(service);
   const prefix = adopted
     ? adopted.prefix
     : 's' + (await hash(manifest.config.baseDomain)).slice(0, 6);
@@ -393,7 +457,13 @@ export async function requestJob(
       ? { adoption: { stateBucket: adopted.stateBucket, takeover: !manifest.lastSuccessfulCommit } }
       : {}),
     // Every job requested while staging mode is on, the owner's included (staging-mode.ts).
-    ...((await stagingModeOn(service)) ? { stagingMode: true as const } : {}),
+    ...(staging ? { stagingMode: true as const } : {}),
+    // The owner approved crossing a replaced history (approvedUpdate); the builder re-checks it.
+    // Not under staging mode: the builder then checks no order at all, so its proof carries no
+    // crossing, and a flag here would make the job's proof never match it again (no resume).
+    ...(options.historyReplaced && manifest.lastSuccessfulCommit && !staging
+      ? { historyReplaced: true as const }
+      : {}),
   };
   manifest.config.sourceCommit = source;
   manifest.requestedJobId = jobId;

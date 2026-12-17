@@ -1,7 +1,7 @@
 // The owner's "Agent access" section: the workload identity trust setting (agent-trust.ts),
 // edited here and nowhere else, the deploy queue (agent-queue.ts) and the most recent agent
 // calls (agent-audit.ts).
-import { readAudit, readUnverified } from './agent-audit';
+import { type AuditEntry, readAudit, readUnverified } from './agent-audit';
 import { readQueue } from './agent-queue';
 import { activeAgentTrust, storedAgentTrust, TRUST_MAX_LENGTH } from './agent-trust';
 import { escape } from './html';
@@ -12,6 +12,43 @@ const PAGE_ENTRIES = 20;
 
 const when = (time: number) => new Date(time).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 const short = (value: string | undefined) => (value ? escape(value.slice(0, 12)) : '');
+
+function auditItem(entry: AuditEntry): string {
+  if (entry.actor === 'owner')
+    return (
+      '<li><strong>Owner approved an update across replaced GitHub history</strong> <code>' +
+      short(entry.previousCommit) +
+      '</code> → <code>' +
+      short(entry.commit) +
+      '</code><br><span class="muted">' +
+      escape(when(entry.at)) +
+      ' · you</span></li>'
+    );
+  const reason = entry.reason ? ', ' + escape(entry.reason) : '';
+  const commit = entry.commit ? ' <code>' + short(entry.commit) + '</code>' : '';
+  const job = entry.jobId ? ' job <code>' + short(entry.jobId) + '</code>' : '';
+  const task = entry.taskId ? ' · task ' + escape(entry.taskId) : '';
+  return (
+    '<li><strong>' +
+    escape(entry.action) +
+    '</strong> ' +
+    escape(entry.result) +
+    ' (' +
+    escape(entry.status) +
+    reason +
+    ')' +
+    commit +
+    job +
+    '<br><span class="muted">' +
+    escape(when(entry.at)) +
+    ' · project ' +
+    escape(entry.projectId) +
+    ' · user ' +
+    escape(entry.userId) +
+    task +
+    '</span></li>'
+  );
+}
 
 export async function agentAccessSection(service: ServiceContext, origin: string): Promise<string> {
   const stored = await storedAgentTrust(service);
@@ -58,31 +95,7 @@ export async function agentAccessSection(service: ServiceContext, origin: string
       ? '<p class="deployment-status--attention"><strong>Off: the saved setting is not valid.</strong> Fix it below or clear it.</p>'
       : '<p><strong>Off.</strong> No agent can use this service.</p>';
   const calls = entries.length
-    ? '<ul class="agent-calls">' +
-      entries
-        .map(
-          (entry) =>
-            '<li><strong>' +
-            escape(entry.action) +
-            '</strong> ' +
-            escape(entry.result) +
-            ' (' +
-            escape(entry.status) +
-            (entry.reason ? ', ' + escape(entry.reason) : '') +
-            ')' +
-            (entry.commit ? ' <code>' + short(entry.commit) + '</code>' : '') +
-            (entry.jobId ? ' job <code>' + short(entry.jobId) + '</code>' : '') +
-            '<br><span class="muted">' +
-            escape(when(entry.at)) +
-            ' · project ' +
-            escape(entry.projectId) +
-            ' · user ' +
-            escape(entry.userId) +
-            (entry.taskId ? ' · task ' + escape(entry.taskId) : '') +
-            '</span></li>'
-        )
-        .join('') +
-      '</ul>'
+    ? '<ul class="agent-calls">' + entries.map(auditItem).join('') + '</ul>'
     : '<p class="muted">No agent calls yet.</p>';
   const refusedCount = unverified
     ? '<p class="muted">' +
@@ -104,7 +117,7 @@ export async function agentAccessSection(service: ServiceContext, origin: string
     escape(stored?.raw ?? '') +
     '</textarea><button class="quiet">Save trust setting</button></form></details>' +
     queueHtml +
-    '<h3>Recent agent calls</h3>' +
+    '<h3>Recent agent calls and owner approvals</h3>' +
     calls +
     refusedCount +
     '</section>'

@@ -217,6 +217,8 @@ jobs:
               - 'scripts/deploy/installer-*'
               # Its Artifacts fill smoke runs the VM agent release resolver on the clone.
               - 'scripts/deploy/resolve-vm-agent-release.sh'
+              # The history restart rehearsal runs the cut-over script.
+              - 'scripts/deploy/fresh-root-cutover.sh'
               # The www integrations catalog test checks the app's agent sign-in matrix.
               - 'apps/web/src/components/AgentSettingsCard.tsx'
             vm-agent:
@@ -931,9 +933,10 @@ jobs:
   deploy-scripts:
     name: Validate Deploy Scripts
     needs: [changes]
-    if: (github.event_name == 'pull_request' || github.repository == 'raphaeltm/simple-agent-manager') && !github.event.pull_request.draft && needs.changes.outputs.deploy-scripts == 'true'
+    if: (github.event_name == 'pull_request' || github.repository == 'raphaeltm/simple-agent-manager') && !github.event.pull_request.draft && (needs.changes.outputs.deploy-scripts == 'true' || needs.changes.outputs.browser-install == 'true')
     timeout-minutes: 15
-    runs-on: ubuntu-latest
+    # Playwright cleanup regressions need a supported browser runner.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -969,6 +972,10 @@ jobs:
 
       # Deploy/quality script behavior — includes the Durable Object migration
       # compatibility regression suite (clean install vs applied history).
+      - name: Install Chromium for smoke lifecycle regressions
+        working-directory: apps/web
+        run: bash ../../scripts/ci/run-with-apt-mirror-fallback.sh pnpm exec playwright install --with-deps chromium
+
       - name: Run deploy and quality script tests
         run: pnpm quality:scripts:test
 

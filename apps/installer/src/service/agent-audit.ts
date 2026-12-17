@@ -1,5 +1,8 @@
 // The agent API's audit log and rate limits, in the coordinator's storage.
 //
+// The log also records the owner's one-off approvals that agents can never make: crossing a
+// replaced GitHub history (history-replaced.ts, jobs.ts), with the commits on both sides.
+//
 // Every call from a verified principal is recorded: who (issuer, project, user, task), what,
 // which commit or job, the result and when. Tokens, push tokens and other secrets are never
 // passed here, so they can never be stored or shown. Calls refused before a token verified are
@@ -32,7 +35,24 @@ export type AgentAction =
   | 'queue-status'
   | 'queue-release';
 
-export interface AuditEntry {
+/** An entry of the log: an agent call, or an owner approval agents can never make. */
+export type AuditEntry = AgentAuditEntry | OwnerAuditEntry;
+
+/** The owner approved an update across a replaced GitHub history (jobs.ts). */
+export interface OwnerAuditEntry {
+  at: number;
+  actor: 'owner';
+  action: 'history-replaced-approved';
+  result: 'ok';
+  status: number;
+  /** The release commit on GitHub main the owner approved. */
+  commit: string;
+  /** The deployed commit, from the replaced history. */
+  previousCommit: string;
+}
+
+export interface AgentAuditEntry {
+  actor?: undefined;
   at: number;
   action: AgentAction;
   result: 'ok' | 'refused' | 'error';
