@@ -64,32 +64,38 @@ primitive (recent second factor within N seconds) that future surfaces can requi
 
 ## Implementation checklist
 
-- [ ] Migration 0273 + drizzle schema (worker-core) for columns and tables
-- [ ] BetterAuth additional fields (user `twoFactorEnabled`, session verified_at/method)
-- [ ] `services/two-factor/` module: state predicates, TOTP, recovery codes, passkeys, attempts, settings
-- [ ] Admin settings: step-up max age, max failed attempts, lockout seconds
-- [ ] Enforcement: requireAuth/optionalAuth, /me, BetterAuth catch-all gate, device approval,
+- [x] Migration 0273 + drizzle schema (worker-core) for columns and tables
+- [x] BetterAuth additional fields (user `twoFactorEnabled`, session verified_at/method)
+- [x] `services/two-factor/` module: state predicates, TOTP, recovery codes, passkeys, attempts, settings
+- [x] Admin settings: step-up max age, max failed attempts, lockout seconds
+- [x] Enforcement: requireAuth/optionalAuth, /me, BetterAuth catch-all gate, device approval,
       workspace subdomain proxy, account-linking route
-- [ ] `credential` method for token-login, device flow, agent sign-in sessions
-- [ ] Routes `/api/two-factor/*`: challenge info, verify (totp, recovery code, passkey), status,
+- [x] `credential` method for token-login, device flow, agent sign-in sessions
+- [x] Routes `/api/two-factor/*`: challenge info, verify (totp, recovery code, passkey), status,
       TOTP setup/confirm/remove, passkey register/remove, recovery code regenerate
-- [ ] `requireRecentSecondFactor()` step-up middleware, used by 2FA management
-- [ ] Superadmin reset route + Admin → Users control
-- [ ] Web: challenge screen when session pending (AuthProvider), Settings → Security page
+- [x] `requireRecentSecondFactor()` step-up middleware, used by 2FA management
+- [x] Superadmin reset route + Admin → Users control
+- [x] Web: challenge screen when session pending (AuthProvider), Settings → Security page
       (authenticator app with QR, passkeys, recovery codes), reusable step-up dialog
-- [ ] Tests: TOTP vectors/replay, recovery codes single use, lockout, enforcement on every reader,
+- [x] Tests: TOTP vectors/replay, recovery codes single use, lockout, enforcement on every reader,
       step-up, vertical slice (sign in → pending → verify → access), web behavioral tests
-- [ ] Docs: public docs page on two-factor auth; security architecture doc
-- [ ] Playwright visual audit (mobile + desktop) of challenge screen and Security settings
+- [x] Docs: public docs page on two-factor auth; security architecture doc
+- [x] Playwright visual audit (mobile + desktop) of challenge screen and Security settings
+
+## Implementation notes
+
+- BetterAuth's `twoFactor` plugin rejected: only password sign-in paths; see Research.
+- Test harness rejects `?N` numbered SQL params and omits declared indexes; statements use plain `?` and the vertical slice creates the two-factor indexes.
+- Guards proven discriminating (each deletion reddens its own test): requireAuth gate, BetterAuth catch-all gate, TOTP replay CAS, recovery single-use, credential marker, web AuthProvider gate.
 
 ## Acceptance criteria
 
-- [ ] A user can enroll TOTP (QR + manual secret), confirm with a code, and receives recovery codes
-- [ ] A user can register and remove passkeys
-- [ ] After enrolling, a new sign-in (OAuth or email code) cannot reach any API until the second
+- [x] A user can enroll TOTP (QR + manual secret), confirm with a code, and receives recovery codes
+- [x] A user can register and remove passkeys
+- [x] After enrolling, a new sign-in (OAuth or email code) cannot reach any API until the second
       factor is verified with TOTP, passkey, or a recovery code
-- [ ] A pending session cannot use BetterAuth account endpoints (link, list sessions, etc.)
-- [ ] Recovery codes work once; TOTP codes cannot be replayed; repeated failures lock out
-- [ ] Removing the last factor turns 2FA off; managing factors requires a recent second factor
-- [ ] Superadmin can reset a user's 2FA from Admin → Users
-- [ ] Users without 2FA see no change in sign-in
+- [x] A pending session cannot use BetterAuth account endpoints (link, list sessions, etc.)
+- [x] Recovery codes work once; TOTP codes cannot be replayed; repeated failures lock out
+- [x] Removing the last factor turns 2FA off; managing factors requires a recent second factor
+- [x] Superadmin can reset a user's 2FA from Admin → Users
+- [x] Users without 2FA see no change in sign-in
