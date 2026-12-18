@@ -139,12 +139,22 @@ export function overviewSection(service: ServiceContext, state: OverviewState): 
     html,
     refresh: active || state.unreachable ? refresh : refresh * 4,
     attention: retry,
-    status: active
-      ? { label: 'Building · step ' + (position + 1) + ' of ' + order.length, tone: 'busy' }
-      : retry
-        ? { label: attention ? 'Needs attention' : 'Stopped', tone: 'warn' }
-        : { label: adopted ? 'Ready to take over' : 'Not installed', tone: 'neutral' },
+    status: headerStatus(active, retry, attention, adopted, position),
   };
+}
+
+/** The header chip while SAM is not (or no longer) simply live. */
+function headerStatus(
+  active: boolean,
+  retry: boolean,
+  attention: boolean,
+  adopted: boolean,
+  position: number
+): NonNullable<Section['status']> {
+  if (active)
+    return { label: 'Building · step ' + (position + 1) + ' of ' + order.length, tone: 'busy' };
+  if (retry) return { label: attention ? 'Needs attention' : 'Stopped', tone: 'warn' };
+  return { label: adopted ? 'Ready to take over' : 'Not installed', tone: 'neutral' };
 }
 
 function failureText(failure: BuildFailure | undefined): string {

@@ -269,9 +269,6 @@
 .svc-more summary {
   color: var(--color-fg-muted);
 }
-.maintenance-page .svc details.svc-pane--disclosure {
-  margin-top: 0;
-}
 .svc-pane > * + * {
   margin-top: 10px;
 }
@@ -287,6 +284,7 @@
   white-space: nowrap;
 }
 .maintenance-page .svc details.svc-pane--disclosure {
+  margin-top: 0;
   padding-top: 16px;
   padding-bottom: 16px;
 }

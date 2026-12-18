@@ -759,7 +759,9 @@ describe('a GitHub that refuses the update check', () => {
     expect(html).not.toContain('T'.repeat(20));
     const home = await (await f.view()).text();
     expect(home).toContain('GitHub read token');
-    expect(home).toContain('<h2>GitHub read token</h2><span class="svc-chip svc-chip--ok">Set</span>');
+    expect(home).toContain(
+      '<h2>GitHub read token</h2><span class="svc-chip svc-chip--ok">Set</span>'
+    );
     expect(home).not.toContain('T'.repeat(20));
   });
 });

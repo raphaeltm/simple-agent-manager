@@ -66,11 +66,15 @@ export async function serve(baseDomain = LONG_DOMAIN): Promise<World> {
   let alarm: number | null = null;
   const storage = {
     get: async (key: string) => structuredClone(values.get(key)),
-    put: async (key: string, value: unknown) => void values.set(key, structuredClone(value)),
+    put: async (key: string, value: unknown) => {
+      values.set(key, structuredClone(value));
+    },
     delete: async (key: string) => values.delete(key),
     transaction: async (work: (s: unknown) => Promise<unknown>) => work(storage),
     getAlarm: async () => alarm,
-    setAlarm: async (time: number) => void (alarm = time),
+    setAlarm: async (time: number) => {
+      alarm = time;
+    },
   };
   let job: Job = { status: 'idle' };
   const env: Record<string, unknown> = {

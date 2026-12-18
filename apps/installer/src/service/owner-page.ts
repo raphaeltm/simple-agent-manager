@@ -151,7 +151,7 @@ function shell(
     '<div class="svc">' +
     '<header class="svc-head sam-glass sam-glass--slab sam-glass-rim"><p class="svc-kicker">Installation service</p><div class="svc-head-row"><h1>' +
     // A line may break after each dot of a long domain, never inside a label.
-    escape(config?.baseDomain ?? 'Your installation').replace(/\./g, '.<wbr>') +
+    escape(config?.baseDomain ?? 'Your installation').replaceAll('.', '.<wbr>') +
     '</h1><span class="svc-chip svc-chip--neutral" data-svc-status role="status" hidden></span></div>' +
     '<nav class="svc-tabs sam-well" aria-label="Sections">' +
     tabs +
