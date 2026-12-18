@@ -25,6 +25,7 @@
     "@simple-agent-manager/shared": "workspace:*",
     "@simple-agent-manager/terminal": "workspace:*",
     "@simple-agent-manager/ui": "workspace:*",
+    "@simplewebauthn/browser": "14.2.0",
     "@tailwindcss/vite": "4.3.3",
     "@tanstack/query-persist-client-core": "5.104.4",
     "@tanstack/react-query": "5.104.4",
@@ -45,6 +46,7 @@
     "remark-gfm": "catalog:",
     "tailwindcss": "4.3.3",
     "uplot": "1.6.32",
+    "uqr": "0.1.3",
     "valibot": "catalog:"
   },
   "devDependencies": {

@@ -138,6 +138,14 @@ export const D1_LOCATIONS: readonly D1Location[] = [
     pairs: [{ ciphertext: 'signing_secret_encrypted', iv: 'signing_secret_iv' }],
     role: 'credential',
   },
+  {
+    // Authenticator-app secrets (services/two-factor/factors.ts), one row per user.
+    name: 'user_totp_factors',
+    table: 'user_totp_factors',
+    idColumn: 'user_id',
+    pairs: [{ ciphertext: 'secret_ciphertext', iv: 'secret_iv' }],
+    role: 'credential',
+  },
 ];
 
 /** `iv` columns that are deliberately not here, with the reason (checked by the same test). */

@@ -40,6 +40,7 @@ import {
 import { scheduleAccountLinkedAlert } from './services/security-alerts';
 import { withSessionLookupRecovery } from './services/session-lookup-recovery';
 import { isSignupApprovalRequired } from './services/signup-approval';
+import { twoFactorSessionFields, twoFactorUserFields } from './services/two-factor/better-auth-fields';
 
 export { refreshGitHubAccessToken, selectPrimaryGitHubEmail };
 export type { CreateAuthOptions } from './auth-options';
@@ -273,6 +274,7 @@ export async function createAuth(env: Env, options: CreateAuthOptions = {}) {
           required: false,
           input: false,
         },
+        ...twoFactorSessionFields,
       },
     },
     socialProviders,
@@ -305,6 +307,7 @@ export async function createAuth(env: Env, options: CreateAuthOptions = {}) {
           defaultValue: 'active',
           input: false,
         },
+        ...twoFactorUserFields,
       },
     },
     databaseHooks: {
