@@ -92,8 +92,8 @@ export function SettingsSecurity() {
           )}
         </div>
         <p className="text-sm text-fg-secondary">
-          After you sign in, SAM also asks for a code from your authenticator app or a passkey. Add
-          either one to turn it on.
+          After you sign in, SAM also asks for a code from your authenticator app or a passkey.
+          {data && !data.enabled ? ' Add either one to turn it on.' : ''}
         </p>
       </Pane>
 

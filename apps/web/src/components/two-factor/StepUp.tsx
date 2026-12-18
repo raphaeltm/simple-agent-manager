@@ -1,4 +1,4 @@
-import { Dialog, Spinner } from '@simple-agent-manager/ui';
+import { Button, Dialog, Spinner } from '@simple-agent-manager/ui';
 import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 
@@ -44,6 +44,9 @@ export function StepUpDialog({ isOpen, onVerified, onCancel }: StepUpDialogProps
             <Spinner />
           </div>
         )}
+        <Button type="button" variant="ghost" className="w-full" onClick={onCancel}>
+          Cancel
+        </Button>
       </div>
     </Dialog>
   );

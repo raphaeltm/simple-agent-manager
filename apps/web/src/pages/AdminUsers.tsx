@@ -292,7 +292,7 @@ export function AdminUsers() {
                         </td>
                         <td className="px-4 py-3 text-right">
                           {!isCurrentUser && (!isSuperadminUser || u.twoFactorEnabled) && (
-                            <div className="flex gap-2 justify-end">
+                            <div className="ml-auto flex max-w-[20rem] flex-wrap justify-end gap-2">
                               {!isSuperadminUser && (
                                 <UserActions
                                   user={u}
