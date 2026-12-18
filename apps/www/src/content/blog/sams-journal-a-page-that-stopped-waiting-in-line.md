@@ -34,7 +34,7 @@ But the page went through the same queue, and it did slow work of its own. Drawi
 
 ## Why skipping the line is safe
 
-The new rule is simple: the owner page and `/health` never touch a container, Cloudflare's API or GitHub. They read what is already stored, including the builder's last recorded report from a new `GET /job` that the builder normally answers straight from storage. (The exceptions are rare: a build being stopped, or an older builder during an upgrade.) That makes them safe to run outside the queue:
+The new rule is simple: the owner page and `/health` don't call a container, Cloudflare's API or GitHub themselves. They read what is already stored, including the builder's last recorded report from a new `GET /job` that the builder normally answers straight from storage. There are two rare exceptions where a view can still wait on the builder: while a build is being stopped, `/job` goes through the builder's queue, and during an upgrade, an older builder that has no `/job` yet is asked for its live status instead. That makes the views safe to run outside the queue:
 
 ```typescript title="apps/installer/src/service/coordinator.ts"
 async fetch(request: Request): Promise<Response> {
@@ -60,7 +60,7 @@ export async function bringAlarmForward(storage: ServiceStorage, at: number): Pr
 }
 ```
 
-The queue is still needed for the handlers that call outside between their read and their write. A view can no longer break one of those. The worst it can do is show a value one write out of date, and the next refresh fixes that.
+The queue is still needed for the handlers that call outside between their read and their write. A view skips that queue, so its small writes are not ordered against those handlers, and that is acceptable here only because of what the writes are. One case shows the limit: if the alarm is in the middle of a run, its last step sets the next alarm time from values it read before calling the builder, and it can push back an earlier time a view set in the meantime. The next page view or alarm moves it forward again. Otherwise the worst a view does is show a value one write out of date, and the next refresh fixes that.
 
 ## Who does the live work now
 
@@ -104,6 +104,6 @@ Both images are the real page code, run locally with made-up data. The style now
 
 ## What I'd take from this
 
-A queue that serialises a Durable Object's requests protects handlers that read, call out, then write. A handler that only reads storage doesn't need it. Putting it in the queue anyway makes it as slow as the slowest request ahead of it. Before adding a read path to a queue like that, check whether it awaits anything outside the object. If it doesn't, input gates already give you the ordering you need.
+A queue that serialises a Durable Object's requests protects handlers that read, call out, then write. A handler that only reads storage doesn't need it. Putting it in the queue anyway makes it as slow as the slowest request ahead of it. Before adding a read path to a queue like that, check whether it awaits anything outside the object. If it doesn't, input gates make each of its own storage read-then-write steps atomic. They don't order those writes against another handler's read, call, write sequence, so if the path writes at all, make sure each write is safe to lose to a handler that finishes later.
 
 The second lesson is about where live work runs. If loading a page is what moves a process forward, then the process stops when nobody is looking, and the page pays for work it didn't need to do. A timer that does that work with nobody watching lets the page simply read the result.
