@@ -105,8 +105,8 @@ manual asset-copy refresh steps.
 ## Installation service source
 
 The user-owned installation ("maintenance") service is ordinary TypeScript in
-`src/service/`: the owner coordinator (`coordinator.ts`), its job actions and
-status panel (`jobs.ts`, `panel.ts`), the builder Durable Object (`builder.ts`)
+`src/service/`: the owner coordinator (`coordinator.ts`), its job actions
+(`jobs.ts`, `update-flow.ts`), its alarm (`job-watch.ts`), the owner page (below), the builder Durable Object (`builder.ts`)
 and the upstream source policy they share. It is typechecked, linted and
 unit-tested with the rest of the installer. `scripts/build-service.mjs` (run by
 `build-scene.mjs`) bundles `src/service/index.ts` with esbuild into one
@@ -117,6 +117,32 @@ self-contained ES module, written to the generated
 (`tests/service-bundle.test.ts`). The builder container's Node supervisor
 (`builder-supervisor.ts`) stays source text, because the container runs it with
 `node -e`.
+
+### Owner page
+
+The owner page is a shell with four tabs (`owner-page.ts`): Overview (`panel.ts`),
+Source (`repo-page.ts`), Agents (`agent-page.ts`) and Settings. The page's script
+(`client-script.ts`, hash-pinned in the CSP like every script here) loads each
+section from `GET /sections/<name>` with `X-SAM-Section: 1` and refreshes only the
+visible one; without that header the same URL renders the whole page, which is the
+no-JavaScript path. The CSP's `connect-src 'self'` allows exactly those requests.
+
+Views read stored state only: the builder's stored job (`GET /job`, served outside
+the builder's queue), the manifest, the internal repo record, the audit log, the
+queue, the trust setting and staging mode. So `MaintenanceCoordinator.fetch` serves
+`GET /`, `GET /sections/*` and `GET /health` outside its request queue. The queue
+serialises handlers that read storage, call out (the builder, Cloudflare, GitHub)
+and then write; a view's only writes have no call between their read and their write
+(arming the alarm, pruning expired audit entries), which Durable Object input gates
+already make atomic. A view therefore cannot break a queued handler's ordering, and
+a slow mutation cannot hold a view up (`tests/owner-page.test.ts`).
+
+The live work views used to trigger runs in the coordinator alarm (`job-watch.ts`):
+every `JOB_WATCH_SECONDS` (default 30) while the requested job is unsettled, it
+accepts it, records its success and runs the self-update; the internal repo routine
+runs when it is due (`repoAlarmAt`, `alarm-schedule.ts`), and other firings do the
+light repo refresh (`refreshInternalRepo`). An owner's visit brings the alarm forward
+when a job looks unsettled or the repo record is stale.
 
 ### Self-update and version
 
@@ -135,8 +161,9 @@ placeholder in place replaces that placeholder. `GET /health` reports it as
    the private container port, checks its size (`SERVICE_BUNDLE_MAX_BYTES`, default
    and ceiling 10 MiB), SHA-256 and self-hash, and stores it in the service's
    private `BUILDER_ARTIFACTS` bucket (`builder-bundle.ts`).
-3. When the coordinator next reconciles that job (a page view or a job action)
-   and it is the owner-approved job and completed, it reads the stored bundle,
+3. When the coordinator next reconciles that job (its alarm, which checks an
+   unsettled job every `JOB_WATCH_SECONDS`, default 30, `job-watch.ts`; or a job
+   action) and it is the owner-approved job and completed, it reads the stored bundle,
    checks it against the builder's record, and uploads it over its own Worker
    with the service's deployment token (`self-update.ts`). The upload keeps every
    var and secret (`keep_bindings`), re-declares the same Durable Object and R2
@@ -167,8 +194,9 @@ A configured service keeps its own Cloudflare Artifacts repo,
 its deployment token (`CF_API_TOKEN`; the token plan requests Artifacts Read and
 Write only where the account offers them, `src/credentials.ts`).
 
-- **Creation and fill** (`repo-sync.ts`, `refreshInternalRepo`): a page view or the
-  coordinator alarm probes the repo; only a repo Cloudflare reports missing (404,
+- **Creation and fill** (`repo-sync.ts`, `refreshInternalRepo`): the coordinator
+  alarm probes the repo (an owner's visit brings the alarm forward when the stored
+  record is stale; the page itself only reads); only a repo Cloudflare reports missing (404,
   code 10200) is created, empty (`createInternalRepo`, `POST /repos`), and recorded
   `filling`. Cloudflare's REST import is not used: it answers HTTP 413, error 10402
   ("exceeded the 40MB import limit") for SAM `main` at any depth, even `depth: 1`

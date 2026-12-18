@@ -25,7 +25,7 @@ const HOSTILE = '<img src=x onerror=alert(1)>"\'&';
 type Values = Map<string, unknown>;
 type Job = Record<string, unknown>;
 
-interface World {
+export interface World {
   values: Values;
   env: Record<string, unknown>;
   setJob(job: Job): void;
@@ -33,7 +33,8 @@ interface World {
   close(): Promise<void>;
 }
 
-async function serve(): Promise<World> {
+/** The real bundled service over HTTPS, claimed, with a stand-in builder. */
+export async function serve(baseDomain = LONG_DOMAIN): Promise<World> {
   const temp = await mkdtemp(join(tmpdir(), 'sam-dashboard-audit-'));
   execFileSync(
     '/usr/bin/openssl',
@@ -82,7 +83,7 @@ async function serve(): Promise<World> {
       accountId: ACCOUNT,
       zoneId: 'b'.repeat(32),
       zoneName: 'example.com',
-      baseDomain: LONG_DOMAIN,
+      baseDomain,
       ownerEmail: 'owner.with.a.long.mailbox.name@example.com',
       sourceCommit: COMMIT,
     }),
@@ -96,8 +97,10 @@ async function serve(): Promise<World> {
   const server = createServer(tls, async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
+    // A caller may name the origin the service is reached at (the docs images use a workers.dev one).
+    const origin = (req.headers['x-sam-origin'] as string | undefined) ?? target;
     const response = await coordinator.fetch(
-      new Request(target + req.url, {
+      new Request(origin + req.url, {
         method: req.method,
         headers: req.headers as Record<string, string>,
         body: req.method === 'POST' ? Buffer.concat(chunks) : undefined,

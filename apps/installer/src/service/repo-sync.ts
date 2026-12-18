@@ -90,7 +90,7 @@ export interface InternalRepoRecord {
   mainRepairedAt?: number;
 }
 
-// What failed, in the owner's words; internalRepoSection adds what happens next.
+// What failed, in the owner's words; the Source section (repo-page.ts) adds what happens next.
 const SYNC_ERRORS: Record<SyncFailure, string> = {
   tools: 'the sync job could not install git',
   'fetch-internal': 'the internal repo could not be read',
