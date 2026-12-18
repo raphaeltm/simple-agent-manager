@@ -19,6 +19,11 @@ import {
 } from '../services/email-sign-in';
 import { readAuthSession } from '../services/read-auth-session';
 import { assertUserNotSuspended } from '../services/signup-approval';
+import {
+  assertSecondFactorSatisfied,
+  isSecondFactorPending,
+  SECOND_FACTOR_REQUIRED,
+} from '../services/two-factor/session-state';
 import { accountLinkingRoutes } from './account-linking';
 
 const authRoutes = new Hono<{ Bindings: Env }>();
@@ -40,6 +45,7 @@ authRoutes.get('/me', async (c) => {
   }
 
   assertUserNotSuspended(session.user);
+  assertSecondFactorSatisfied(session.user, session.session);
   const user = expectJsonRecord(session.user, 'auth.me.session.user');
   return c.json({
     id: session.user.id,
@@ -128,13 +134,24 @@ authRoutes.on(['GET', 'POST'], '/*', async (c) => {
   }
   try {
     const auth = await createAuth(c.env, { waitUntil: executionWaitUntil(c) });
-    if (await isAgentSessionChangingAccount(auth, c.req.raw)) {
+    const refusal = await restrictedSessionRefusal(auth, c.req.raw);
+    if (refusal === 'agent_sign_in') {
       log.warn('agent_sign_in.auth_action_refused', {
         path: new URL(c.req.url).pathname,
         action: 'rejected',
       });
       return c.json(
         { error: 'FORBIDDEN', message: 'Agent sign-in sessions can only sign out here' },
+        403
+      );
+    }
+    if (refusal === 'second_factor_pending') {
+      log.warn('two_factor.auth_action_refused', {
+        path: new URL(c.req.url).pathname,
+        action: 'rejected',
+      });
+      return c.json(
+        { error: SECOND_FACTOR_REQUIRED, message: 'Verify your second factor to continue' },
         403
       );
     }
@@ -163,9 +180,26 @@ authRoutes.on(['GET', 'POST'], '/*', async (c) => {
 const AGENT_SESSION_AUTH_ENDPOINTS = new Set(['/api/auth/get-session', '/api/auth/sign-out']);
 
 /**
- * Whether this BetterAuth request is made with an agent sign-in session and is not one of the
- * endpoints above. Linking a social account, for one, would give the agent's operator a lasting
- * way into the target account, and listing sessions would expose the account's other sessions.
+ * BetterAuth endpoints a session still waiting for its second factor may use: everything an agent
+ * session may, plus starting a fresh sign-in (so a stale pending cookie never traps someone on the
+ * sign-in page). A sign-in creates a new session, which is itself pending until verified; linking
+ * a provider needs `/link-social`, which stays refused.
+ */
+function pendingSecondFactorMayUse(pathname: string): boolean {
+  return (
+    AGENT_SESSION_AUTH_ENDPOINTS.has(pathname) ||
+    pathname.startsWith('/api/auth/sign-in/') ||
+    pathname.startsWith('/api/auth/callback/') ||
+    pathname === `/api/auth${SEND_CODE_PATH}`
+  );
+}
+
+/**
+ * Whether this BetterAuth request is made with a restricted session and is not one of the
+ * endpoints that session may use. An agent sign-in session (linking a social account, for one,
+ * would give the agent's operator a lasting way into the target account; listing sessions would
+ * expose the account's other sessions) and a session still waiting for its second factor (it has
+ * proved only the first factor) are both restricted.
  *
  * The session is resolved by BetterAuth itself, never by inspecting the Cookie header: BetterAuth's
  * cookie parser accepts forms a substring check would miss (whitespace before `=`, for one), so
@@ -173,16 +207,25 @@ const AGENT_SESSION_AUTH_ENDPOINTS = new Set(['/api/auth/get-session', '/api/aut
  * a session cookie costs nothing extra (BetterAuth returns before touching the database); the app
  * polls GET /get-session, which has its own route above.
  */
-async function isAgentSessionChangingAccount(
+async function restrictedSessionRefusal(
   auth: Awaited<ReturnType<typeof createAuth>>,
   request: Request
-): Promise<boolean> {
-  if (AGENT_SESSION_AUTH_ENDPOINTS.has(new URL(request.url).pathname)) return false;
+): Promise<'agent_sign_in' | 'second_factor_pending' | null> {
+  const pathname = new URL(request.url).pathname;
+  if (AGENT_SESSION_AUTH_ENDPOINTS.has(pathname)) return null;
   const current = await auth.api.getSession({
     headers: request.headers,
     query: { disableCookieCache: true, disableRefresh: true },
   });
-  return isAgentSignInSession(current?.session);
+  if (isAgentSignInSession(current?.session)) return 'agent_sign_in';
+  if (
+    current &&
+    isSecondFactorPending(current.user, current.session) &&
+    !pendingSecondFactorMayUse(pathname)
+  ) {
+    return 'second_factor_pending';
+  }
+  return null;
 }
 
 /** BetterAuth's signed session cache cookie (`session_data`, possibly chunked as `.0`, `.1`). */
@@ -190,7 +233,7 @@ const SESSION_CACHE_COOKIE = /(^|\.)session_data(\.\d+)?$/;
 
 /**
  * The request without BetterAuth's session cache cookie, so the handler reads the session from
- * the database, as `isAgentSessionChangingAccount` does. Otherwise the gate and the handler could
+ * the database, as `restrictedSessionRefusal` does. Otherwise the gate and the handler could
  * disagree: a session deleted by sign-out or the documented revocation is absent for the gate
  * (so it is not refused as an agent session) while the handler still accepts its cached copy for
  * up to the cache's maxAge, long enough to link a social account. These endpoints are rare (the

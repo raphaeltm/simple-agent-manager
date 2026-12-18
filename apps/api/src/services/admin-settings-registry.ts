@@ -1,5 +1,6 @@
 import type { AdminSettingDefinition } from './admin-setting-definitions';
 import { ACCOUNT_LINKING_SETTINGS } from './admin-settings-account-linking-definitions';
+import { TWO_FACTOR_SETTINGS } from './admin-settings-two-factor-definitions';
 import { APP_ROUTE_DNS_SETTINGS } from './admin-settings-app-route-dns-definitions';
 import { CORE_SETTINGS } from './admin-settings-core-definitions';
 import { CREDENTIAL_SETUP_SETTINGS } from './admin-settings-credential-setup-definitions';
@@ -41,6 +42,7 @@ const definitions = [
   ...REPOSITORY_SETTINGS,
   ...LIBRARY_MULTIPART_SETTINGS,
   ...ACCOUNT_LINKING_SETTINGS,
+  ...TWO_FACTOR_SETTINGS,
   ...llmEndpointSettingDefinitions(),
   ...AI_PROXY_SETTINGS,
   ...MESSAGE_MERGE_SETTINGS,

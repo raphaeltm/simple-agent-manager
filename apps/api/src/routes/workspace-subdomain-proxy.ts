@@ -17,6 +17,7 @@ import { log, serializeError } from '../lib/logger';
 import { stripPreviewAuthCookies } from '../lib/preview-cookies';
 import { parseWorkspaceSubdomain } from '../lib/workspace-subdomain';
 import { isPastHardExpiry } from '../services/agent-sign-in/session-cap';
+import { isSecondFactorPending } from '../services/two-factor/session-state';
 import { signTerminalToken, verifyTerminalToken } from '../services/jwt';
 import { getNodeBackendBaseUrl } from '../services/node-agent-readiness';
 import {
@@ -94,7 +95,12 @@ export async function workspaceSubdomainProxy(
       query: { disableCookieCache: true },
     });
     // An agent sign-in session past its hard expiry is no session (agent-sign-in/session-cap.ts).
-    if (session?.user && !isPastHardExpiry(session.session)) {
+    // A session still waiting for its second factor is not signed in (services/two-factor/).
+    if (
+      session?.user &&
+      !isPastHardExpiry(session.session) &&
+      !isSecondFactorPending(session.user, session.session)
+    ) {
       await assertSessionUserApproved(c.env, session.user);
       userId = session.user.id;
     }
