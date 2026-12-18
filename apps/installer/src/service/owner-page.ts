@@ -119,7 +119,7 @@ function shell(
       (name === active ? ' aria-current="page"' : '') +
       '>' +
       LABELS[name] +
-      '<span class="svc-dot" hidden></span></a>'
+      '<span class="svc-dot" hidden><span class="sr-only">needs attention</span></span></a>'
   ).join('');
   const panels = SECTIONS.map((name) => {
     const filled = name === active && inline !== null;
@@ -144,13 +144,13 @@ function shell(
   }).join('');
   return (
     '<div class="svc">' +
-    banner +
     '<header class="svc-head sam-glass sam-glass--slab sam-glass-rim"><div class="svc-head-row"><p class="svc-kicker">Installation service</p><span class="svc-chip svc-chip--neutral" data-svc-status hidden></span></div><h1>' +
     escape(config?.baseDomain ?? 'Your installation') +
     '</h1>' +
     '<nav class="svc-tabs sam-well" aria-label="Sections">' +
     tabs +
     '</nav></header>' +
+    banner +
     panels +
     '<noscript><p class="svc-noscript">Sections load with JavaScript. Without it, open ' +
     SECTIONS.map((name) => '<a href="' + SECTION_PATH + name + '">' + LABELS[name] + '</a>').join(
