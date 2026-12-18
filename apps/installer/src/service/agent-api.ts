@@ -309,7 +309,9 @@ async function jobStatus(service: ServiceContext, id: string): Promise<Outcome> 
   // The builder keeps one job: the most recent one is the only one with a status.
   if (!JOB_ID.test(id) || !manifest || requested?.id !== id)
     return refused(404, 'UNKNOWN_JOB', 'No such job; only the most recent job is kept');
-  const job = await maintenanceReconcile(service, manifest);
+  // The builder's stored job: its own alarm watches the container, so polling agents never wait
+  // on a live container probe.
+  const job = await maintenanceReconcile(service, manifest, { live: false });
   const commit = requested.config.sourceCommit;
   if (job.jobId !== id)
     return {

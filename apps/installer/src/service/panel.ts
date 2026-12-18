@@ -1,7 +1,9 @@
-// The owner's installation controls: build status, stages, and the next action.
+// The dashboard's Overview section: the installation's build status, its next action, the
+// deployed version and the installation details. Rendered from stored state (owner-page.ts).
 import { escape } from './html';
-import { maintenanceManifest, maintenanceReconcile } from './jobs';
-import { internalRepoSection, refreshInternalRepo } from './repo-sync';
+import { maintenanceMatches } from './jobs';
+import type { OverviewState } from './owner-page';
+import type { Section } from './section';
 import { serviceUpdateNotice } from './self-update';
 import type {
   BuilderJobView,
@@ -64,56 +66,83 @@ export function phaseLabel(phase: string): string | null {
   return phase === 'source' ? null : (labels[phase] ?? null);
 }
 
-export async function maintenanceDeploymentPanel(service: ServiceContext): Promise<string> {
-  const manifest = await maintenanceManifest(service);
-  if (!manifest) return '';
-  // Reconciling also records a success and runs the service's own update (jobs.ts).
-  const job = await maintenanceReconcile(service, manifest);
-  const active = ACTIVE.includes(job.status),
-    retry = RETRYABLE.includes(job.status);
+const time = (at: number, seconds = false) =>
+  new Date(at).toISOString().slice(11, seconds ? 19 : 16) + ' UTC';
+const day = (at: number) => new Date(at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+const short = (commit: string | undefined) => (commit ? escape(commit.slice(0, 12)) : '');
+
+function refreshSeconds(service: ServiceContext): number {
+  return Math.min(300, Math.max(5, Number(service.env.PROGRESS_REFRESH_SECONDS) || 15));
+}
+
+export function overviewSection(service: ServiceContext, state: OverviewState): Section {
+  const { manifest, job } = state;
   const config = manifest.config;
   const adopted = !!config.adoption;
+  const active = ACTIVE.includes(job.status),
+    retry = RETRYABLE.includes(job.status);
+  // A matched completed job counts as deployed before the alarm records it.
+  const deployed =
+    manifest.lastSuccessfulCommit ??
+    (job.status === 'completed' && maintenanceMatches(manifest, job)
+      ? job.sourceCommit
+      : undefined);
+  const refresh = refreshSeconds(service);
   const notice = serviceUpdateNotice(manifest.serviceUpdate);
-  const repo = internalRepoSection(await refreshInternalRepo(service));
-  if (!active && !retry && manifest.lastSuccessfulCommit)
-    return readyPanel(config, adopted, notice + repo + detailsBlock(config, adopted, job));
-  const failure = retry ? failureText(job.failure) : '';
-  const detail =
-    failure ||
-    (job.checkpoint?.activePhase
-      ? phaseLabel(job.checkpoint.activePhase) || 'Working on your installation'
-      : '');
-  const idleStatus = adopted ? 'Ready to take over' : 'Ready to install';
-  const status = job.status === 'idle' ? idleStatus : statusLabels[job.status] || 'Checking status';
+  const unreachable = state.unreachable
+    ? '<p class="svc-notice svc-notice--warn" role="status">The builder did not answer just now. This page tries again shortly.</p>'
+    : '';
+  const tail =
+    unreachable +
+    versionPane(deployed, notice, active || retry) +
+    detailsPane(config, adopted, job);
+  if (!active && !retry && deployed)
+    return {
+      html: readyPane(config, adopted) + tail,
+      refresh: refresh * 4,
+      attention: manifest.serviceUpdate?.status === 'failed',
+      status: { label: 'Live', tone: 'ok' },
+    };
   const current = job.checkpoint?.activePhase || (active || retry ? 'source' : '');
   const position = Math.max(0, order.indexOf(conditionalPhases[current]?.after ?? current));
   const attention = job.status === 'failed';
-  const bodyText = active ? '' : idleText(retry, adopted);
-  return (
-    '<section class="deployment"><span class="badge">Your installation</span><h1>' +
-    escape(config.baseDomain) +
-    '</h1><div class="deployment-status' +
-    (attention ? ' deployment-status--attention' : '') +
+  const status =
+    job.status === 'idle'
+      ? adopted
+        ? 'Ready to take over'
+        : 'Ready to install'
+      : statusLabels[job.status] || 'Checking status';
+  const detail = retry ? failureText(job.failure) : '';
+  const body = active ? '' : idleText(retry, adopted);
+  const html =
+    '<section class="svc-pane sam-glass sam-glass-rim deployment"><div class="deployment-status' +
+    (retry ? ' deployment-status--attention' : '') +
     '"><strong>' +
-    (attention ? '⚠ ' : '') +
     escape(status) +
     '</strong>' +
-    (detail && !active && job.status !== 'completed' ? '<p>' + escape(detail) + '</p>' : '') +
-    (active ? progressBlock(service, job, current, position) : '') +
-    (bodyText ? '<p>' + escape(bodyText) + '</p>' : '') +
+    (detail ? '<p>' + escape(detail) + '</p>' : '') +
+    (active ? progressBlock(service, job, current, position, refresh) : '') +
+    (body ? '<p>' + escape(body) + '</p>' : '') +
     '</div>' +
-    notice +
     (active || retry ? stageList(job, current, position, retry) : '') +
-    actions(active, retry, adopted) +
     (retry && job.failure?.tail?.length
-      ? '<details><summary>Technical details</summary><pre class="build-log">' +
+      ? '<details class="svc-log"><summary>Technical details</summary><pre class="build-log">' +
         escape(job.failure.tail.join('\n')) +
         '</pre></details>'
       : '') +
-    repo +
-    detailsBlock(config, adopted, job) +
-    '</section>'
-  );
+    actions(active, retry, adopted) +
+    '</section>' +
+    tail;
+  return {
+    html,
+    refresh: active || state.unreachable ? refresh : refresh * 4,
+    attention: retry,
+    status: active
+      ? { label: 'Building · step ' + (position + 1) + ' of ' + order.length, tone: 'busy' }
+      : retry
+        ? { label: attention ? 'Needs attention' : 'Stopped', tone: 'warn' }
+        : { label: adopted ? 'Ready to take over' : 'Not installed', tone: 'neutral' },
+  };
 }
 
 function failureText(failure: BuildFailure | undefined): string {
@@ -160,16 +189,12 @@ function progressBlock(
   service: ServiceContext,
   job: BuilderJobView,
   current: string,
-  position: number
+  position: number,
+  refresh: number
 ): string {
-  const refresh = Math.min(300, Math.max(5, Number(service.env.PROGRESS_REFRESH_SECONDS) || 15)),
-    estimate = Number(service.env.BUILD_ESTIMATE_MINUTES) || 30,
-    started = job.startedAt ? new Date(job.startedAt).toISOString().slice(11, 16) + ' UTC' : '';
-  const lastChecked = new Date().toISOString().slice(11, 19) + ' UTC';
+  const estimate = Number(service.env.BUILD_ESTIMATE_MINUTES) || 30;
   return (
-    '<p data-auto-refresh="' +
-    String(refresh) +
-    '">Step ' +
+    '<p>Step ' +
     String(position + 1) +
     ' of ' +
     String(order.length) +
@@ -180,67 +205,91 @@ function progressBlock(
     '" max="' +
     String(order.length) +
     '"></progress><p class="muted">' +
-    (started ? 'Started ' + started + '. ' : '') +
+    (job.startedAt ? 'Started ' + time(job.startedAt) + '. ' : '') +
     'Usually takes about ' +
     String(estimate) +
-    ' minutes. Last checked ' +
-    lastChecked +
-    ' &middot; updates every ' +
+    ' minutes. ' +
+    (job.observedAt
+      ? 'Last report from the build ' + time(job.observedAt, true) + ' &middot; '
+      : '') +
+    'updates every ' +
     String(refresh) +
     's.</p>'
   );
 }
 
-function detailsBlock(
+/** The deployed source, the update check and the service's own update. */
+function versionPane(deployed: string | undefined, notice: string, busy: boolean): string {
+  if (!deployed && !notice) return '';
+  return (
+    '<section class="svc-pane sam-glass sam-glass-rim"><div class="svc-pane-head"><h2>Version</h2></div>' +
+    (deployed
+      ? '<div class="svc-row"><div><p class="svc-row-label">Deployed source</p><p class="svc-mono">' +
+        short(deployed) +
+        '</p></div>' +
+        (busy
+          ? ''
+          : '<form method="post" action="/update-preview"><button class="svc-btn sam-raised">Check for an update</button></form>') +
+        '</div>'
+      : '') +
+    notice +
+    '</section>'
+  );
+}
+
+function detailsPane(
   config: ServiceInstallationConfig,
   adopted: boolean,
   job: BuilderJobView
 ): string {
   const origins: Record<string, string> = {
-    internal: '<p>The last build cloned it from the internal repo.</p>',
-    github: '<p>The last build cloned it from GitHub.</p>',
+    internal: 'The last build cloned it from the internal repo.',
+    github: 'The last build cloned it from GitHub.',
   };
-  const origin = job.sourceOrigin ? origins[job.sourceOrigin] : '';
+  const row = (label: string, value: string, mono = false) =>
+    '<div class="svc-row"><p class="svc-row-label">' +
+    label +
+    '</p><p class="svc-row-value' +
+    (mono ? ' svc-mono' : '') +
+    '">' +
+    value +
+    '</p></div>';
   return (
-    '<details><summary>Installation details</summary><p>' +
-    (adopted ? 'Service owner: ' : 'Administrator: ') +
-    escape(config.ownerEmail) +
-    '</p><p>Approved source</p><code>' +
-    escape(config.sourceCommit) +
-    '</code>' +
-    origin +
-    '<p>Account: ' +
-    escape(config.accountId) +
-    '<br>Zone: ' +
-    escape(config.zoneName) +
-    '</p></details>'
+    '<details class="svc-pane svc-pane--disclosure sam-glass sam-glass-rim"><summary>Installation details</summary>' +
+    row(adopted ? 'Service owner' : 'Administrator', escape(config.ownerEmail)) +
+    row(
+      'Approved source',
+      escape(config.sourceCommit) +
+        (job.sourceOrigin
+          ? '<br><span class="muted">' + origins[job.sourceOrigin] + '</span>'
+          : ''),
+      true
+    ) +
+    row('Account', escape(config.accountId), true) +
+    row('Zone', escape(config.zoneName)) +
+    (job.finishedAt ? row('Last build finished', escape(day(job.finishedAt))) : '') +
+    '</details>'
   );
 }
 
-// The finished install gets its own celebratory panel: one action, details tucked away.
-function readyPanel(config: ServiceInstallationConfig, adopted: boolean, footer: string): string {
-  const update =
-    '<div class="quiet-actions"><form method="post" action="/update-preview"><button class="quiet">Check for an update</button></form></div>';
+// The finished install: one action, the rest in the panes below.
+function readyPane(config: ServiceInstallationConfig, adopted: boolean): string {
+  const open =
+    '<a class="sam-btn sam-btn--primary" href="https://app.' +
+    escape(config.baseDomain) +
+    '" rel="noreferrer">Open SAM →</a>';
   if (adopted)
     return (
-      '<section class="deployment ready"><p class="ready-kicker">' +
-      escape(config.baseDomain) +
-      '</p><h1 class="ready-title">Takeover complete</h1><p class="ready-lede">This service now builds and updates the SAM that was already running here. Its data, keys and users are as they were. The settings it ran with were kept, except container limits and web app build settings that your old deployment set in GitHub: those are now SAM defaults.</p><p><a class="primary-link" href="https://app.' +
-      escape(config.baseDomain) +
-      '" rel="noreferrer">Open SAM →</a></p>' +
-      update +
-      footer +
-      '</section>'
+      '<section class="svc-pane sam-glass sam-glass-rim deployment ready"><h2 class="ready-title">Takeover complete</h2><p class="ready-lede">This service now builds and updates the SAM that was already running here. Its data, keys and users are as they were. The settings it ran with were kept, except container limits and web app build settings that your old deployment set in GitHub: those are now SAM defaults.</p><p>' +
+      open +
+      '</p></section>'
     );
   return (
-    '<section class="deployment ready"><div class="ready-orb" aria-hidden="true"><span class="ready-ring"></span><span class="ready-ring ready-ring--late"></span>' +
+    '<section class="svc-pane sam-glass sam-glass-rim deployment ready"><div class="ready-orb" aria-hidden="true"><span class="ready-ring"></span><span class="ready-ring ready-ring--late"></span>' +
     '<i class="spark"></i>'.repeat(8) +
-    '<span class="ready-check">✓</span></div><p class="ready-kicker">' +
+    '<span class="ready-check">✓</span></div><h2 class="ready-title">SAM is live</h2><p class="ready-lede">Built and running in your own Cloudflare account. If you have not yet, finish setting it up.</p><form method="post" action="/setup"><button class="sam-btn sam-btn--primary">Finish setting up SAM →</button></form><p class="ready-open"><a class="sam-link-quiet" href="https://app.' +
     escape(config.baseDomain) +
-    '</p><h1 class="ready-title">SAM is live</h1><p class="ready-lede">Built and running in your own Cloudflare account. One last step and it’s yours.</p><form method="post" action="/setup"><button>Finish setting up SAM →</button></form>' +
-    update +
-    footer +
-    '</section>'
+    '" rel="noreferrer">Open SAM</a></p></section>'
   );
 }
 
@@ -257,10 +306,11 @@ function idleText(retry: boolean, adopted: boolean): string {
 // owner can still untick it; /deploy keeps requiring confirmed==='yes'.
 function actions(active: boolean, retry: boolean, adopted: boolean): string {
   if (active)
-    return '<details class="secondary-actions"><summary>Stop this build</summary><p>Stopping keeps your installation and what has been built so far. You can start the build again.</p><form method="post" action="/cancel"><label><input name="confirmed" type="checkbox" value="yes" required> Stop the running build</label><button class="secondary">Stop build</button></form></details>';
-  if (retry) return '<form method="post" action="/resume"><button>Retry deployment</button></form>';
+    return '<details class="secondary-actions"><summary>Stop this build</summary><p>Stopping keeps your installation and what has been built so far. You can start the build again.</p><form method="post" action="/cancel"><label><input name="confirmed" type="checkbox" value="yes" required> Stop the running build</label><button class="svc-btn svc-btn--danger sam-raised">Stop build</button></form></details>';
+  if (retry)
+    return '<form method="post" action="/resume"><button class="sam-btn sam-btn--primary">Retry deployment</button></form>';
   // A takeover is never pre-checked: the owner confirms it here, on purpose.
   if (adopted)
-    return '<form method="post" action="/deploy"><label><input name="confirmed" type="checkbox" value="yes" required> Check and take over this existing installation.</label><button>Take over SAM</button></form>';
-  return '<form method="post" action="/deploy"><label><input name="confirmed" type="checkbox" value="yes" checked required> Build and deploy this approved installation.</label><button>Install SAM</button></form>';
+    return '<form method="post" action="/deploy"><label><input name="confirmed" type="checkbox" value="yes" required> Check and take over this existing installation.</label><button class="sam-btn sam-btn--primary">Take over SAM</button></form>';
+  return '<form method="post" action="/deploy"><label><input name="confirmed" type="checkbox" value="yes" checked required> Build and deploy this approved installation.</label><button class="sam-btn sam-btn--primary">Install SAM</button></form>';
 }

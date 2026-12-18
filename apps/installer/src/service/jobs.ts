@@ -1,14 +1,7 @@
 // Installation job actions. Every entrypoint is reached only after
 // MaintenanceCoordinator's owner/session and origin checks.
-import { recordAudit } from './agent-audit';
-import {
-  type GithubReads,
-  githubReads,
-  latestRelease,
-  ReadFailure,
-  readFailureSentence,
-} from './github-read';
-import { historyReplacedPreview } from './history-replaced';
+import { armJobWatch } from './alarm-schedule';
+import { type GithubReads, githubReads } from './github-read';
 import { escape, hash, page, random, seeHome } from './html';
 import { selectBuildSource } from './internal-repo';
 import { cancelActiveSync, refreshInternalRepo, startSync } from './repo-sync';
@@ -23,6 +16,7 @@ import type {
   ServiceContext,
   ServiceInstallationConfig,
 } from './types';
+import { approvedUpdate, updatePreview } from './update-flow';
 
 export async function maintenanceBuilder<T = BuilderJobView>(
   service: ServiceContext,
@@ -45,6 +39,18 @@ export async function maintenanceBuilder<T = BuilderJobView>(
   const value = await response.json<T>();
   if (!response.ok) throw new Error('Builder request failed');
   return value;
+}
+/**
+ * The builder's stored job, without a live container probe: its own alarm observes the container
+ * every BUILDER_POLL_SECONDS. A builder from before `/job` existed answers 404 during a rollout:
+ * then the live status stands in.
+ */
+export async function builderSnapshot(service: ServiceContext): Promise<BuilderJobView> {
+  try {
+    return await maintenanceBuilder(service, '/job');
+  } catch {
+    return maintenanceBuilder(service, '/status');
+  }
 }
 export async function maintenanceManifest(
   service: ServiceContext
@@ -88,11 +94,16 @@ export function maintenanceMatches(manifest: InstallationManifest, job: BuilderJ
     job.sourceCommit === manifest.requestedJob.config.sourceCommit
   );
 }
+/**
+ * Accepts a requested job, records a success and runs the self-update. `live: false` (the alarm,
+ * agent job status) reads the builder's stored job; owner mutations read it live.
+ */
 export async function maintenanceReconcile(
   service: ServiceContext,
-  manifest: InstallationManifest
+  manifest: InstallationManifest,
+  { live = true }: { live?: boolean } = {}
 ): Promise<BuilderJobView> {
-  let job = await maintenanceBuilder(service, '/status');
+  let job = live ? await maintenanceBuilder(service, '/status') : await builderSnapshot(service);
   const request = manifest.requestedJob;
   if (request?.cancelledBeforeStart && !request.accepted)
     return { jobId: request.id, sourceCommit: request.config.sourceCommit, status: 'cancelled' };
@@ -160,6 +171,7 @@ export async function maintenanceJobAction(
       return page('<h1>Job does not match this installation approval</h1>', 409);
     await cancelActiveSync(service);
     await maintenanceBuilder(service, '/resume', { jobId: job.jobId });
+    await armJobWatch(service);
     return seeHome();
   }
   if (path === '/update-preview') return updatePreview(service, manifest, job);
@@ -254,82 +266,6 @@ export async function checkSource(
   );
 }
 
-/** The owner-facing sentence for a source check that could not be completed. */
-function unavailableText(service: ServiceContext, verified: SourceVerification): string {
-  return readFailureSentence(
-    !verified.ok && verified.reason === 'source-unavailable' ? verified.failure : undefined,
-    !!service.env.GITHUB_READ_TOKEN
-  );
-}
-
-async function updatePreview(
-  service: ServiceContext,
-  manifest: InstallationManifest,
-  job: BuilderJobView
-): Promise<Response> {
-  if (
-    job.status !== 'completed' ||
-    !maintenanceMatches(manifest, job) ||
-    manifest.sourceMode !== 'upstream' ||
-    manifest.customSource
-  )
-    return page(
-      '<h1>Update unavailable</h1><p>Finish the existing deployment or preserve custom source changes before updating.</p>',
-      409
-    );
-  // One budget for every GitHub read of this check (github-read.ts).
-  const reads = githubReads(service.env);
-  let release: { tag: string; commit: string };
-  try {
-    release = await latestRelease(reads);
-  } catch (error) {
-    return page(
-      '<h1>Could not check releases</h1><p>' +
-        escape(
-          readFailureSentence(
-            error instanceof ReadFailure ? error.info : undefined,
-            !!service.env.GITHUB_READ_TOKEN
-          )
-        ) +
-        ' Your current installation has not changed.</p><p><a href="/">Return to maintenance</a></p>',
-      502
-    );
-  }
-  const commit = { sha: release.commit };
-  if (commit.sha === manifest.lastSuccessfulCommit)
-    return page('<h1>You are up to date</h1><p><a href="/">Return to maintenance</a></p>');
-  const verified = await checkSource(service, manifest, commit.sha, false, reads);
-  if (!verified.ok && verified.reason === 'history-replaced' && manifest.lastSuccessfulCommit)
-    return historyReplacedPreview(service, manifest, release);
-  if (!verified.ok)
-    return page(
-      '<h1>Update unavailable</h1><p>' +
-        (verified.reason === 'not-forward'
-          ? 'This release is older than or diverges from your installed source. Your installation is unchanged.'
-          : verified.reason === 'unsupported-source'
-            ? 'This release does not support this installer protocol. Your installation is unchanged.'
-            : escape(unavailableText(service, verified)) + ' Your installation is unchanged.') +
-        '</p><p><a href="/">Return to maintenance</a></p>',
-      verified.reason === 'source-unavailable' ? 502 : 409
-    );
-  const approval = random();
-  manifest.pendingUpdate = {
-    sourceCommit: commit.sha,
-    approvalHash: await hash(approval),
-    expires: Date.now() + 900000,
-  };
-  await service.state.storage.put('installation', manifest);
-  return page(
-    '<h1>Review your update</h1><p>Release ' +
-      escape(release.tag) +
-      '<code>' +
-      escape(commit.sha) +
-      '</code> will be built in your account. Databases pass the same migration safety checks. This is a code update, not a database rollback.</p><form method="post" action="/update"><input type="hidden" name="approval" value="' +
-      approval +
-      '"><button>Approve and deploy this version</button></form><p><a href="/">Keep current version</a></p>'
-  );
-}
-
 async function startJob(
   service: ServiceContext,
   manifest: InstallationManifest,
@@ -343,84 +279,6 @@ async function startJob(
     return page('<h1>Confirm the first installation</h1>', 409);
   if (path === '/update') return approvedUpdate(service, manifest, body);
   await requestJob(service, manifest, manifest.config.sourceCommit);
-  return seeHome();
-}
-
-/** The owner's approved update (`/update`): re-checks the pending release, then requests it. */
-async function approvedUpdate(
-  service: ServiceContext,
-  manifest: InstallationManifest,
-  body: URLSearchParams
-): Promise<Response> {
-  const pending = manifest.pendingUpdate;
-  if (
-    !pending ||
-    pending.expires <= Date.now() ||
-    (await hash(body.get('approval') || '')) !== pending.approvalHash ||
-    manifest.sourceMode !== 'upstream' ||
-    manifest.customSource
-  )
-    return page('<h1>Review the update again</h1>', 409);
-  // An approval to cross a replaced history is for exactly the commit it was shown for.
-  const crossing = pending.historyReplacedFrom !== undefined;
-  if (crossing && pending.historyReplacedFrom !== manifest.lastSuccessfulCommit)
-    return page('<h1>Review the update again</h1>', 409);
-  const verified = await checkSource(
-    service,
-    manifest,
-    pending.sourceCommit,
-    false,
-    githubReads(service.env),
-    crossing
-  );
-  if (!verified.ok && verified.reason === 'history-replaced')
-    return page(
-      '<h1>Review the update again</h1><p>GitHub history was replaced since you reviewed this update. Check for updates again to see the explanation. Your installation is unchanged.</p>',
-      409
-    );
-  if (!verified.ok)
-    return page(
-      '<h1>Update validation failed</h1><p>' +
-        (verified.reason === 'source-unavailable'
-          ? escape(unavailableText(service, verified))
-          : 'The release must be newer than your installation and support this installer protocol.') +
-        ' Your approval and installation are unchanged.</p>',
-      verified.reason === 'source-unavailable' ? 502 : 409
-    );
-  const source = pending.sourceCommit;
-  delete manifest.pendingUpdate;
-  if (!verified.proof.historyReplaced) {
-    await requestJob(service, manifest, source);
-    return seeHome();
-  }
-  // The approval is recorded before anything starts: no audit entry, no update.
-  const previousCommit = manifest.lastSuccessfulCommit ?? '';
-  try {
-    await recordAudit(service, {
-      at: Date.now(),
-      actor: 'owner',
-      action: 'history-replaced-approved',
-      result: 'ok',
-      status: 303,
-      commit: source,
-      previousCommit,
-    });
-  } catch {
-    console.error('History replacement approval not recorded in the audit log', {
-      commit: source,
-      previousCommit,
-    });
-    return page(
-      '<h1>Approval not recorded</h1><p>The approval could not be written to the audit log, so nothing was started. Your installation is unchanged. Check for an update again.</p>',
-      503
-    );
-  }
-  const jobId = await requestJob(service, manifest, source, { historyReplaced: true });
-  console.log('Owner approved an update across replaced GitHub history', {
-    commit: source,
-    previousCommit,
-    jobId,
-  });
   return seeHome();
 }
 
@@ -474,6 +332,8 @@ export async function requestJob(
     ...(options.stagingSource ? { stagingSource: true as const } : {}),
   };
   await service.state.storage.put('installation', manifest);
+  // The alarm records the outcome and runs the self-update, with or without a page open.
+  await armJobWatch(service);
   await maintenanceReconcile(service, manifest);
   return jobId;
 }

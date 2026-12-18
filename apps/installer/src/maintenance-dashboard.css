@@ -1,0 +1,411 @@
+/* The owner dashboard of the installation service (service/owner-page.ts): a header slab with
+   tabs, then glass panes per section. SAM Glass: surfaces are glass, controls are solid; inputs
+   are wells, secondary buttons are raised, one primary per pane; 14px gutters between panes. */
+.svc-page main {
+  max-width: 960px;
+  padding-top: 96px;
+}
+.svc {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sam-space-gutter, 14px);
+  min-width: 0;
+}
+.svc-head {
+  padding: 18px 20px 16px;
+  border-radius: 22px;
+}
+.svc-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 12px;
+}
+.svc-kicker {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-fg-muted);
+}
+.maintenance-page .svc-head h1 {
+  margin: 6px 0 0;
+  font-size: clamp(1.35rem, 4vw, 1.9rem);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.svc-tabs {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 4px;
+  margin-top: 14px;
+  padding: 4px;
+  border-radius: 12px;
+}
+.svc-tab {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  color: var(--color-fg-muted);
+  font-size: 0.875rem;
+  font-weight: 560;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.svc-tab:hover {
+  color: var(--color-fg-primary);
+}
+.svc-tab[aria-current='page'] {
+  color: var(--color-fg-primary);
+  background: var(--sam-glass-v2-raised);
+  box-shadow:
+    inset 0 1px 0 var(--sam-glass-v2-raised-edge),
+    inset 0 -2px 0 var(--color-accent-strong);
+}
+.svc-tab:focus-visible,
+.svc-btn:focus-visible {
+  outline: 2px solid var(--sam-glass-v2-focus, var(--color-accent));
+  outline-offset: 2px;
+}
+.svc-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-warning);
+  flex-shrink: 0;
+}
+.svc-panel,
+.svc-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sam-space-gutter, 14px);
+  min-width: 0;
+}
+.svc-pane {
+  min-width: 0;
+  padding: 18px 20px;
+  border-radius: 20px;
+}
+.svc-pane-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.maintenance-page .svc-pane-head h2 {
+  margin: 0;
+  font-size: 1.0625rem;
+  line-height: 1.3;
+  min-width: 0;
+}
+.svc-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  color: var(--color-fg-primary);
+  background: var(--color-bg-inset);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+.svc-chip--ok,
+.svc-chip--busy {
+  background: color-mix(in srgb, var(--color-success) 22%, var(--color-bg-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-success) 55%, transparent);
+}
+.svc-chip--busy::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--color-success);
+}
+.svc-chip--warn {
+  background: color-mix(in srgb, var(--color-warning) 24%, var(--color-bg-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-warning) 60%, transparent);
+}
+.svc-chip--neutral {
+  color: var(--color-fg-muted);
+}
+.svc-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 10px 0;
+}
+.svc-row + .svc-row {
+  border-top: 1px solid var(--color-border-subtle);
+}
+.maintenance-page .svc-row p {
+  margin: 0;
+}
+.svc-row-label {
+  font-size: 0.875rem;
+  font-weight: 560;
+  color: var(--color-fg-primary);
+}
+.svc-row-value {
+  flex: 1 1 220px;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.svc-mono {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+.maintenance-page .svc form {
+  margin-top: 12px;
+}
+.maintenance-page .svc-row form,
+.maintenance-page .svc-actions form {
+  margin-top: 0;
+}
+.svc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.maintenance-page .svc form .sam-btn {
+  width: auto;
+}
+.svc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  margin-top: 8px;
+  padding: 9px 16px;
+  border: 0;
+  border-radius: 12px;
+  color: var(--color-fg-primary);
+  font: 560 0.875rem/1.2 var(--font-body);
+  cursor: pointer;
+}
+.svc-btn:hover {
+  filter: brightness(1.12);
+}
+.svc-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  filter: none;
+}
+.svc-row .svc-btn,
+.svc-actions .svc-btn {
+  margin-top: 0;
+}
+.svc-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+.svc-list li {
+  padding: 9px 0;
+  overflow-wrap: anywhere;
+}
+.svc-list li + li {
+  border-top: 1px solid var(--color-border-subtle);
+}
+.maintenance-page .svc-list p {
+  margin: 0;
+  font-size: 0.875rem;
+}
+.maintenance-page .svc-list p.svc-meta,
+.svc-meta {
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--color-fg-dim);
+}
+.svc-call--refused strong {
+  color: var(--color-warning);
+}
+.maintenance-page .svc code {
+  overflow-wrap: anywhere;
+}
+.maintenance-page .svc p code,
+.maintenance-page .svc li code {
+  display: inline;
+  margin: 0;
+  padding: 0.05em 0.35em;
+  border-radius: 6px;
+  font-size: 0.8125rem;
+}
+/* Disclosures inside a pane: no divider of their own, the pane groups them. */
+.maintenance-page .svc details {
+  margin-top: 12px;
+  padding-top: 0;
+  border-top: 0;
+}
+.maintenance-page .svc summary {
+  font-size: 0.875rem;
+  color: var(--color-fg-primary);
+}
+.svc-more summary {
+  color: var(--color-fg-muted);
+}
+.maintenance-page .svc details.svc-pane--disclosure {
+  margin-top: 0;
+}
+.svc-pane > * + * {
+  margin-top: 10px;
+}
+.maintenance-page .svc-pane > .svc-pane-head + * {
+  margin-top: 0;
+}
+.svc-when {
+  float: right;
+  margin-left: 10px;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--color-fg-dim);
+  white-space: nowrap;
+}
+.svc-pane--disclosure > summary {
+  padding: 2px 0;
+}
+.svc-pane--disclosure[open] > summary {
+  margin-bottom: 8px;
+}
+.svc-notice {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  color: var(--color-fg-primary);
+  background: var(--color-bg-inset);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+.svc-notice--warn {
+  background: color-mix(in srgb, var(--color-warning) 12%, var(--color-bg-inset));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-warning) 50%, transparent);
+}
+.maintenance-page .svc-notice .svc-btn {
+  margin: 0 0 0 8px;
+}
+.svc-log pre {
+  max-height: 320px;
+  margin-top: 8px;
+  padding: 12px;
+  overflow: auto;
+  border-radius: 10px;
+  font: 0.75rem/1.5 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--sam-glass-v2-well);
+  box-shadow: inset 0 1px 2px var(--sam-glass-v2-well-shade);
+}
+.svc textarea,
+.svc input[type='password'] {
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  color: inherit;
+}
+.svc textarea {
+  min-height: 8rem;
+  padding: 0.6rem 0.75rem;
+  font: 0.8125rem/1.45 var(--font-mono);
+  resize: vertical;
+}
+.maintenance-page .svc .deployment-status {
+  margin-top: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.maintenance-page .svc .deployment-status--attention {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--color-warning) 12%, var(--color-bg-inset));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-warning) 50%, transparent);
+}
+.maintenance-page .svc .ready-title {
+  font-size: clamp(2rem, 7vw, 2.8rem);
+}
+.ready-open {
+  margin-top: 10px;
+  font-size: 0.875rem;
+}
+.svc-loading {
+  font-size: 0.875rem;
+}
+.svc-bone {
+  display: block;
+  width: 70%;
+  height: 12px;
+  margin-top: 12px;
+  border-radius: 6px;
+  background: var(--color-bg-inset);
+  animation: svc-pulse 1.4s ease-in-out infinite;
+}
+.svc-bone--short {
+  width: 40%;
+}
+@keyframes svc-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+.svc-noscript {
+  padding: 12px 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .svc-bone {
+    animation: none;
+  }
+}
+@media (max-width: 600px) {
+  .svc-page main {
+    padding-top: 88px;
+  }
+  .svc-head {
+    padding: 14px 16px;
+  }
+  .maintenance-page .svc-head h1 {
+    font-size: 1.25rem;
+  }
+  .svc-when {
+    float: none;
+    display: block;
+    margin: 2px 0 0;
+  }
+  .svc-pane {
+    padding: 16px;
+  }
+  .svc-tab,
+  .svc-btn {
+    min-height: 44px;
+  }
+  .svc-tab {
+    padding: 8px 4px;
+    font-size: 0.8125rem;
+  }
+  .svc-row-value {
+    text-align: left;
+  }
+  .maintenance-page .svc form .sam-btn {
+    width: 100%;
+  }
+  .svc input[type='password'],
+  .svc textarea {
+    font-size: 16px;
+  }
+}

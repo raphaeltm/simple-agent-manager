@@ -164,7 +164,17 @@ export async function world(
     }),
   };
   const coordinatorMemory = memoryStorage();
-  const coordinator = new Coordinator({ storage: coordinatorMemory.storage }, env);
+  const real = new Coordinator({ storage: coordinatorMemory.storage }, env);
+  const rawAlarm = () => real.alarm();
+  // `coordinator.alarm()` fires the alarm at its scheduled time: the internal repo routine is due
+  // (job-watch.ts gates it on `repoAlarmAt`, which only the passage of time would reach here).
+  const coordinator = {
+    fetch: (request: Request) => real.fetch(request),
+    alarm: async () => {
+      coordinatorMemory.values.set('repoAlarmAt', 0);
+      await real.alarm();
+    },
+  };
   const claim = await coordinator.fetch(
     new Request(target + '/claim', {
       method: 'POST',
@@ -181,11 +191,35 @@ export async function world(
         body: body ? new URLSearchParams(body) : undefined,
       })
     );
+  /** Every section of the owner dashboard, as the page's script loads them. */
+  const sections = async () => {
+    const parts = await Promise.all(
+      ['overview', 'source', 'agents', 'settings'].map((name) =>
+        coordinator.fetch(
+          new Request(target + '/sections/' + name, {
+            headers: { Cookie: cookie, 'X-SAM-Section': '1' },
+          })
+        )
+      )
+    );
+    return (await Promise.all(parts.map((part) => part.text()))).join('');
+  };
+  /**
+   * Posts `body` to `path` when given, then reads what the owner's dashboard shows once the
+   * coordinator alarm has caught up. Page views read stored state only, so the alarm is the real
+   * trigger of what they used to do live: its job watch and its light repo refresh. The first
+   * read arms the alarm the way an owner's visit does.
+   */
   const page = async (path = '/', body?: Record<string, string>) => {
-    const response = await request(path, body);
-    return body ? (await request('/')).text() : response.text();
+    if (body) await request(path, body);
+    await sections();
+    await rawAlarm();
+    return sections();
   };
   return {
+    cookie,
+    /** The coordinator alarm firing before the internal repo routine is due (a job check). */
+    rawAlarm,
     artifacts,
     githubReads,
     env,

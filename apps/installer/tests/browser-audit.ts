@@ -10,6 +10,7 @@ import { maintenanceServiceSource } from '../src/maintenance-service.generated';
 import { digest } from '../src/security';
 import { InstallerSession } from '../src/session';
 import type { Env, Session } from '../src/types';
+import { auditDashboard } from './browser-audit-dashboard';
 import { auditGithubReads } from './browser-audit-github';
 import { installFixtureRoutes } from './browser-audit-routes';
 import { auditTakeoverPanel } from './browser-audit-takeover';
@@ -735,7 +736,8 @@ async function main() {
   const browser = await chromium.launch({ headless: true });
   const baseUrl = process.env.INSTALLER_AUDIT_URL || 'http://localhost:8787';
   let screenshots = 0;
-  if (!process.env.INSTALLER_AUDIT_MAINTENANCE_ONLY)
+  const dashboardOnly = !!process.env.INSTALLER_AUDIT_DASHBOARD_ONLY;
+  if (!process.env.INSTALLER_AUDIT_MAINTENANCE_ONLY && !dashboardOnly)
     for (const theme of ['light', 'dark'] as const) {
       for (const [device, width, height] of [
         ['mobile', 375, 667],
@@ -745,7 +747,8 @@ async function main() {
         screenshots += await auditViewport(browser, theme, device, width, height, baseUrl);
       }
     }
-  screenshots += await auditMaintenance(browser);
+  if (!dashboardOnly) screenshots += await auditMaintenance(browser);
+  screenshots += await auditDashboard(browser);
   await browser.close();
   console.log(
     `${screenshots} screenshots captured; themes, create/disconnect, errors, cross-site POST/redirect/cookie verified; no overflow.`

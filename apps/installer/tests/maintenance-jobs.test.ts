@@ -7,7 +7,7 @@ import { releaseAt, supportedProtocol, supportedSourceFetch } from './source-pol
 const Coordinator = service.MaintenanceCoordinator as unknown as new (
   state: unknown,
   env: Record<string, unknown>
-) => { fetch(request: Request): Promise<Response> };
+) => { fetch(request: Request): Promise<Response>; alarm(): Promise<void> };
 const target = 'https://owner.example.workers.dev',
   installer = 'https://install.example.com';
 const original = 'a'.repeat(40),
@@ -36,7 +36,7 @@ async function fixture() {
     const body =
       request.method === 'POST' ? ((await request.json()) as Record<string, unknown>) : undefined;
     calls.push({ path, body });
-    if (path === '/status') return Response.json(job);
+    if (path === '/status' || path === '/job') return Response.json(job);
     if (path === '/result')
       return Response.json({
         appUrl: 'https://app.sam.example.com',
@@ -95,7 +95,26 @@ async function fixture() {
         body: body ? new URLSearchParams(body) : undefined,
       })
     );
+  /**
+   * What the owner sees once the alarm has run: the coordinator alarm reconciles the job (the
+   * real trigger since page views stopped doing it), then every section of the dashboard.
+   */
+  const view = async () => {
+    await service.alarm();
+    const parts = await Promise.all(
+      ['overview', 'source', 'agents', 'settings'].map((name) =>
+        service.fetch(
+          new Request(target + '/sections/' + name, {
+            headers: { Cookie: cookie, 'X-SAM-Section': '1' },
+          })
+        )
+      )
+    );
+    const html = (await Promise.all(parts.map((part) => part.text()))).join('');
+    return new Response(html, { status: Math.max(...parts.map((part) => part.status)) });
+  };
   return {
+    view,
     values,
     claimHtml,
     recovery,
@@ -128,7 +147,7 @@ describe('authenticated maintenance deployment jobs', () => {
   });
   it('pins owner identity from the durable manifest rather than changed environment config', async () => {
     const f = await fixture();
-    await f.request('/');
+    await f.view();
     const config = JSON.parse(f.env.INSTALLATION_CONFIG as string);
     f.env.INSTALLATION_CONFIG = JSON.stringify({ ...config, ownerEmail: 'other@example.com' });
     await f.request('/deploy', { confirmed: 'yes' });
@@ -143,7 +162,7 @@ describe('authenticated maintenance deployment jobs', () => {
     await f.request('/deploy', { confirmed: 'yes' });
     const initialJobId = f.calls.find((call) => call.path === '/start')!.body!.jobId;
     f.setJob({ status: 'completed', sourceCommit: original, jobId: initialJobId });
-    const page = await f.request('/');
+    const page = await f.view();
     const ready = await page.text();
     expect(ready).not.toContain('private-setup-token-for-owner');
     expect(ready).toContain('SAM is live');
@@ -162,7 +181,7 @@ describe('authenticated maintenance deployment jobs', () => {
     await f.request('/deploy', { confirmed: 'yes' });
     const initialJobId = f.calls.find((call) => call.path === '/start')!.body!.jobId;
     f.setJob({ status: 'completed', sourceCommit: original, jobId: initialJobId });
-    await f.request('/');
+    await f.view();
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -185,7 +204,7 @@ describe('authenticated maintenance deployment jobs', () => {
   });
   it('does not resume an old builder job after a newer approved request was durably recorded', async () => {
     const f = await fixture();
-    await f.request('/');
+    await f.view();
     const manifest = f.values.get('installation') as Record<string, unknown>;
     manifest.requestedJobId = 'f'.repeat(32);
     (manifest.config as Record<string, unknown>).sourceCommit = updated;
@@ -196,12 +215,12 @@ describe('authenticated maintenance deployment jobs', () => {
   });
   it('does not promote unrelated completed builder output into the installation manifest', async () => {
     const f = await fixture();
-    await f.request('/');
+    await f.view();
     const manifest = f.values.get('installation') as Record<string, unknown>;
     manifest.requestedJobId = 'f'.repeat(32);
     f.values.set('installation', manifest);
     f.setJob({ status: 'completed', sourceCommit: updated, jobId: 'e'.repeat(32) });
-    await f.request('/');
+    await f.view();
     expect(
       (f.values.get('installation') as Record<string, unknown>).lastSuccessfulCommit
     ).toBeUndefined();
@@ -217,7 +236,7 @@ it('reconciles a lost start response against the exact durably approved job with
   };
   const approvedId = manifest.requestedJob.id;
   expect(manifest.requestedJob.config.sourceCommit).toBe(original);
-  expect((await f.request('/')).status).toBe(200);
+  expect((await f.view()).status).toBe(200);
   expect(f.calls.filter((call) => call.path === '/start')).toHaveLength(1);
   const recovered = f.values.get('installation') as typeof manifest;
   expect(recovered.requestedJob.id).toBe(approvedId);
@@ -255,7 +274,7 @@ it('does not send cancellation to a completed approved job', async () => {
 
 it('cancels a crash-persisted approval before starting compute and resumes exactly that approved job', async () => {
   const f = await fixture();
-  await f.request('/');
+  await f.view();
   const manifest = f.values.get('installation') as Record<string, unknown>;
   const id = 'f'.repeat(32);
   const config = {
@@ -275,7 +294,7 @@ it('cancels a crash-persisted approval before starting compute and resumes exact
   };
   expect(cancelled.requestedJob.cancelledBeforeStart).toBe(true);
   expect(cancelled.requestedJob.config).toEqual(config);
-  const panel = await f.request('/');
+  const panel = await f.view();
   expect(await panel.text()).toContain('Build cancelled');
   expect(f.calls.filter((call) => call.path === '/start')).toHaveLength(0);
   expect((await f.request('/resume', {})).status).toBe(303);
@@ -305,7 +324,7 @@ it('cancels a matching accepted job despite losing its start response without la
 
 it('never cancels an unrelated active builder while cancelling an unaccepted queued approval', async () => {
   const f = await fixture();
-  await f.request('/');
+  await f.view();
   const manifest = f.values.get('installation') as Record<string, unknown>;
   const id = 'f'.repeat(32);
   manifest.requestedJob = {
@@ -317,7 +336,7 @@ it('never cancels an unrelated active builder while cancelling an unaccepted que
   f.setJob({ status: 'running', sourceCommit: updated, jobId: 'e'.repeat(32) });
   expect((await f.request('/cancel', {})).status).toBe(303);
   expect(f.calls.filter((call) => ['/cancel', '/start'].includes(call.path))).toHaveLength(0);
-  await f.request('/');
+  await f.view();
   expect(f.calls.filter((call) => ['/cancel', '/start'].includes(call.path))).toHaveLength(0);
 });
 
@@ -328,7 +347,7 @@ it.each(['behind', 'diverged', 'manifest', 'protocol', 'capability', 'engine', '
     await f.request('/deploy', { confirmed: 'yes' });
     const id = f.calls.find((call) => call.path === '/start')!.body!.jobId;
     f.setJob({ status: 'completed', sourceCommit: original, jobId: id });
-    await f.request('/');
+    await f.view();
     const before = structuredClone(f.values.get('installation'));
     vi.stubGlobal(
       'fetch',
@@ -368,7 +387,7 @@ it('revalidates immutable update source before consuming approval and preserves 
   await f.request('/deploy', { confirmed: 'yes' });
   const id = f.calls.find((call) => call.path === '/start')!.body!.jobId;
   f.setJob({ status: 'completed', sourceCommit: original, jobId: id });
-  await f.request('/');
+  await f.view();
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -400,7 +419,7 @@ it('tells the owner which setup step stopped a failed build', async () => {
     jobId: manifest.requestedJob.id,
     failure: { step: 'source', reason: 'Source storage request failed (HTTP 403)' },
   });
-  const html = await (await f.request('/')).text();
+  const html = await (await f.view()).text();
   expect(html).toContain('Installation needs attention');
   expect(html).toContain(
     'Stopped while preparing the approved source: Source storage request failed (HTTP 403).'
@@ -411,9 +430,7 @@ it('tells the owner which setup step stopped a failed build', async () => {
     jobId: manifest.requestedJob.id,
     failure: { step: 'bootstrap', code: 2 },
   });
-  expect(await (await f.request('/')).text()).toContain(
-    'Stopped while setting up the build (exit 2).'
-  );
+  expect(await (await f.view()).text()).toContain('Stopped while setting up the build (exit 2).');
 });
 
 it('shows build progress as ordered stages that refresh themselves', async () => {
@@ -433,14 +450,14 @@ it('shows build progress as ordered stages that refresh themselves', async () =>
       activePhase: 'codex-source-build',
     },
   });
-  const response = await f.request('/');
+  const response = await f.view();
   const html = await response.text();
-  // Reload timing lives client-side (in the CSP-hashed script) so an open
+  // Refresh timing lives client-side (in the CSP-hashed script) so an open
   // disclosure or an in-progress edit can suppress it; the server only ever
-  // advertises the interval via the data attribute, never an HTTP header that
-  // would force a full navigation regardless of in-page state.
+  // advertises the interval via the section's data attribute, never an HTTP header
+  // that would force a full navigation regardless of in-page state.
   expect(response.headers.get('Refresh')).toBeNull();
-  expect(html).toContain('data-auto-refresh="15"');
+  expect(html).toContain('<div class="svc-section" data-refresh="15"');
   expect(html).toContain('Step 3 of 13: <strong>Building the agent runtime</strong>');
   expect(html).toContain('Started 23:39 UTC.');
   expect(html).toContain('build-step--done');
@@ -454,10 +471,11 @@ it('shows build progress as ordered stages that refresh themselves', async () =>
     jobId: manifest.requestedJob.id,
     failure: { step: 'bootstrap', code: 2 },
   });
-  const failed = await f.request('/');
+  const failed = await f.view();
   const failedHtml = await failed.text();
   expect(failed.headers.get('Refresh')).toBeNull();
-  expect(failedHtml).not.toContain('data-auto-refresh="');
+  // A stopped build refreshes slowly: nothing moves until the owner acts.
+  expect(failedHtml).toContain('<div class="svc-section" data-refresh="60" data-attention="1"');
   expect(failedHtml).toContain('build-step--stopped');
 });
 
@@ -471,7 +489,7 @@ it('shows the escaped engine output tail for a failed build under technical deta
     jobId: manifest.requestedJob.id,
     failure: { step: 'bootstrap', code: 1, tail: ['<script>route already exists</script>'] },
   });
-  const html = await (await f.request('/')).text();
+  const html = await (await f.view()).text();
   expect(html).toContain('<summary>Technical details</summary>');
   expect(html).toContain('&lt;script&gt;route already exists&lt;/script&gt;');
   expect(html).not.toContain('<script>route already exists');
@@ -488,7 +506,7 @@ describe('an installation service that took over an existing deployment', () => 
 
   it('starts the takeover with the deployment’s own names, only after an unticked confirmation', async () => {
     const f = await adopted();
-    const page = await (await f.request('/')).text();
+    const page = await (await f.view()).text();
     expect(page).toContain('Ready to take over');
     // Friction at the decision point: the takeover box is never pre-checked.
     expect(page).toContain(
@@ -511,7 +529,7 @@ describe('an installation service that took over an existing deployment', () => 
     await f.request('/deploy', { confirmed: 'yes' });
     const initial = f.calls.find((call) => call.path === '/start')!.body!;
     f.setJob({ status: 'completed', sourceCommit: original, jobId: initial.jobId });
-    const ready = await (await f.request('/')).text();
+    const ready = await (await f.view()).text();
     expect(ready).toContain('Takeover complete');
     // It confirms only what a takeover keeps, and repeats what it reset.
     expect(ready).toContain('Its data, keys and users are as they were.');
@@ -595,7 +613,7 @@ describe('a GitHub that refuses the update check', () => {
     await f.request('/deploy', { confirmed: 'yes' });
     const id = f.calls.find((call) => call.path === '/start')!.body!.jobId;
     f.setJob({ status: 'completed', sourceCommit: original, jobId: id });
-    await f.request('/');
+    await f.view();
     return f;
   }
   function logged() {
@@ -739,7 +757,7 @@ describe('a GitHub that refuses the update check', () => {
     expect(authorized).toContain('api.github.com');
     expect(JSON.stringify(lines)).not.toContain('T'.repeat(20));
     expect(html).not.toContain('T'.repeat(20));
-    const home = await (await f.request('/')).text();
+    const home = await (await f.view()).text();
     expect(home).toContain('GitHub read token');
     expect(home).toContain('<strong>Set.</strong>');
     expect(home).not.toContain('T'.repeat(20));
@@ -782,14 +800,14 @@ describe("the owner's GitHub read token", () => {
         throw new Error('Unexpected request ' + url);
       })
     );
-    await f.request('/');
+    await f.view();
     return { f, requests, lines };
   }
   const secretsUrl = `https://api.cloudflare.com/client/v4/accounts/${'c'.repeat(32)}/workers/scripts/sam-maintenance-test/secrets`;
 
   it('offers the control while no token is set', async () => {
     const { f } = await withCloudflare();
-    const home = await (await f.request('/')).text();
+    const home = await (await f.view()).text();
     expect(home).toContain('<strong>Not set.</strong>');
     expect(home).toContain('action="/github-token"');
     expect(home).toContain('type="password" name="token"');

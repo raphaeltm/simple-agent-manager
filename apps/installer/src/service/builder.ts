@@ -59,6 +59,8 @@ export interface BuilderJob {
   startedAt: number;
   /** When the job reached a terminal status; set by persist(). */
   finishedAt?: number;
+  /** When the container last answered a status read (observe). */
+  observedAt?: number;
   deadline: number;
   nonce: string;
   pollSeconds: number;
@@ -125,6 +127,12 @@ export class InstallationBuilder {
     return pending;
   }
   async fetch(request: Request): Promise<Response> {
+    // The stored job, read without the queue: a pure storage read cannot interleave with a
+    // reconcile's read-modify-write, and must not wait behind a 5 s container observe.
+    if (new URL(request.url).pathname === '/job' && request.method === 'GET')
+      return this.authorized(request)
+        ? builderJson(this.publicJob(await this.ctx.storage.get<BuilderJob>('job')))
+        : builderJson({ error: 'FORBIDDEN' }, 403);
     return this.serialized(async () => {
       try {
         return await this.handle(request);
@@ -133,12 +141,14 @@ export class InstallationBuilder {
       }
     });
   }
+  authorized(request: Request): boolean {
+    return (
+      !!this.env.BUILDER_CONTROL_SECRET &&
+      request.headers.get('Authorization') === 'Bearer ' + this.env.BUILDER_CONTROL_SECRET
+    );
+  }
   async handle(request: Request): Promise<Response> {
-    if (
-      !this.env.BUILDER_CONTROL_SECRET ||
-      request.headers.get('Authorization') !== 'Bearer ' + this.env.BUILDER_CONTROL_SECRET
-    )
-      return builderJson({ error: 'FORBIDDEN' }, 403);
+    if (!this.authorized(request)) return builderJson({ error: 'FORBIDDEN' }, 403);
     const path = new URL(request.url).pathname;
     // Source sync runs on its own Durable Object instance (repo-sync.ts names it), so it
     // never shares a container slot or job record with a deployment.
@@ -236,6 +246,7 @@ export class InstallationBuilder {
           deadline: job.deadline,
           ...(job.startedAt ? { startedAt: job.startedAt } : {}),
           ...(job.finishedAt ? { finishedAt: job.finishedAt } : {}),
+          ...(job.observedAt ? { observedAt: job.observedAt } : {}),
           checkpoint: job.checkpoint,
           ...(job.failure ? { failure: job.failure } : {}),
           ...(job.serviceBundle ? { serviceBundle: job.serviceBundle } : {}),
@@ -416,6 +427,7 @@ export class InstallationBuilder {
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) return;
+    job.observedAt = Date.now();
     const text = await response.text();
     if (text.length > 65536) {
       await this.stop(job, 'failed');
