@@ -58,13 +58,21 @@ export async function recordFailedAttempt(
 ): Promise<void> {
   await env.DATABASE.prepare(
     `INSERT INTO user_two_factor_attempts (user_id, failed_count, locked_until, updated_at)
-     VALUES (?1, 1, CASE WHEN 1 >= ?2 THEN ?3 ELSE NULL END, ?4)
+     VALUES (?, 1, CASE WHEN 1 >= ? THEN ? ELSE NULL END, ?)
      ON CONFLICT(user_id) DO UPDATE SET
-       locked_until = CASE WHEN failed_count + 1 >= ?2 THEN ?3 ELSE locked_until END,
-       failed_count = CASE WHEN failed_count + 1 >= ?2 THEN 0 ELSE failed_count + 1 END,
-       updated_at = ?4`
+       locked_until = CASE WHEN failed_count + 1 >= ? THEN ? ELSE locked_until END,
+       failed_count = CASE WHEN failed_count + 1 >= ? THEN 0 ELSE failed_count + 1 END,
+       updated_at = excluded.updated_at`
   )
-    .bind(userId, limits.maxFailedAttempts, nowMs + limits.lockoutMs, nowMs)
+    .bind(
+      userId,
+      limits.maxFailedAttempts,
+      nowMs + limits.lockoutMs,
+      nowMs,
+      limits.maxFailedAttempts,
+      nowMs + limits.lockoutMs,
+      limits.maxFailedAttempts
+    )
     .run();
 }
 

@@ -12,17 +12,17 @@ import {
 } from '../services/agent-sign-in/session-cap';
 import { withAuthReadDeadline } from '../services/read-auth-session';
 import {
+  assertUserAllowedBySignupApproval,
+  assertUserNotSuspended,
+  isSignupApprovalRequired,
+} from '../services/signup-approval';
+import {
   isSecondFactorPending,
   secondFactorRequiredError,
   type SessionSecondFactor,
   sessionSecondFactor,
   userHasTwoFactor,
 } from '../services/two-factor/session-state';
-import {
-  assertUserAllowedBySignupApproval,
-  assertUserNotSuspended,
-  isSignupApprovalRequired,
-} from '../services/signup-approval';
 import { errors } from './error';
 
 /**

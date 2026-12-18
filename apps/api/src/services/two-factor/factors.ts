@@ -9,10 +9,10 @@ import { getCredentialEncryptionKey } from '../../lib/secrets';
 import { ulid } from '../../lib/ulid';
 import { errors } from '../../middleware/error';
 import { decrypt, encrypt } from '../encryption';
+import { twoFactorIssuer } from './config';
 import { generateRecoveryCodes, hashRecoveryCode } from './recovery-codes';
 import type { SecondFactorMethod } from './session-state';
 import { generateTotpSecret, matchTotpStep, totpUri } from './totp';
-import { twoFactorIssuer } from './config';
 
 export interface PasskeySummary {
   id: string;
@@ -83,14 +83,14 @@ export async function refreshTwoFactorEnabled(env: Env, userId: string): Promise
   const [, , state] = await env.DATABASE.batch([
     env.DATABASE.prepare(
       `UPDATE users SET two_factor_enabled = (
-         EXISTS (SELECT 1 FROM user_totp_factors WHERE user_id = ?1 AND confirmed_at IS NOT NULL)
-         OR EXISTS (SELECT 1 FROM user_passkeys WHERE user_id = ?1)
-       ) WHERE id = ?1`
-    ).bind(userId),
+         EXISTS (SELECT 1 FROM user_totp_factors WHERE user_id = ? AND confirmed_at IS NOT NULL)
+         OR EXISTS (SELECT 1 FROM user_passkeys WHERE user_id = ?)
+       ) WHERE id = ?`
+    ).bind(userId, userId, userId),
     env.DATABASE.prepare(
-      `DELETE FROM user_recovery_codes WHERE user_id = ?1
-       AND (SELECT two_factor_enabled FROM users WHERE id = ?1) = 0`
-    ).bind(userId),
+      `DELETE FROM user_recovery_codes WHERE user_id = ?
+       AND (SELECT two_factor_enabled FROM users WHERE id = ?) = 0`
+    ).bind(userId, userId),
     env.DATABASE.prepare('SELECT two_factor_enabled FROM users WHERE id = ?').bind(userId),
   ]);
   const value = (state?.results?.[0] as { two_factor_enabled?: unknown } | undefined)
@@ -224,9 +224,10 @@ export async function startTotpSetup(
   const sealed = await encrypt(secret, getCredentialEncryptionKey(env));
   const result = await env.DATABASE.prepare(
     `INSERT INTO user_totp_factors (user_id, secret_ciphertext, secret_iv, created_at)
-     VALUES (?1, ?2, ?3, ?4)
+     VALUES (?, ?, ?, ?)
      ON CONFLICT(user_id) DO UPDATE SET
-       secret_ciphertext = ?2, secret_iv = ?3, created_at = ?4, last_used_step = NULL
+       secret_ciphertext = excluded.secret_ciphertext, secret_iv = excluded.secret_iv,
+       created_at = excluded.created_at, last_used_step = NULL
      WHERE user_totp_factors.confirmed_at IS NULL`
   )
     .bind(user.id, sealed.ciphertext, sealed.iv, Date.now())
@@ -268,11 +269,11 @@ export async function verifyTotpCode(env: Env, userId: string, code: string): Pr
   const step = await matchTotpStep(secret, code);
   if (step === null) return false;
   const result = await env.DATABASE.prepare(
-    `UPDATE user_totp_factors SET last_used_step = ?1
-     WHERE user_id = ?2 AND confirmed_at IS NOT NULL
-       AND (last_used_step IS NULL OR last_used_step < ?1)`
+    `UPDATE user_totp_factors SET last_used_step = ?
+     WHERE user_id = ? AND confirmed_at IS NOT NULL
+       AND (last_used_step IS NULL OR last_used_step < ?)`
   )
-    .bind(step, userId)
+    .bind(step, userId, step)
     .run();
   return result.meta.changes === 1;
 }

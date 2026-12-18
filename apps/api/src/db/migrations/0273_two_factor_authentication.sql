@@ -35,7 +35,7 @@ CREATE TABLE user_totp_factors (
 CREATE TABLE user_passkeys (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  credential_id TEXT NOT NULL UNIQUE,
+  credential_id TEXT NOT NULL,
   public_key TEXT NOT NULL,
   counter INTEGER NOT NULL DEFAULT 0,
   transports TEXT,
@@ -46,6 +46,8 @@ CREATE TABLE user_passkeys (
   last_used_at INTEGER
 );
 CREATE INDEX idx_user_passkeys_user_id ON user_passkeys(user_id);
+-- A credential can belong to one account only.
+CREATE UNIQUE INDEX idx_user_passkeys_credential_id ON user_passkeys(credential_id);
 
 -- Single-use recovery codes, stored only as keyed hashes.
 CREATE TABLE user_recovery_codes (

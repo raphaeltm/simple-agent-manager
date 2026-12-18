@@ -76,7 +76,9 @@ function parseTransports(raw: unknown): string[] | undefined {
   if (typeof raw !== 'string' || !raw) return undefined;
   try {
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((t): t is string => typeof t === 'string') : undefined;
+    return Array.isArray(parsed)
+      ? parsed.filter((t): t is string => typeof t === 'string')
+      : undefined;
   } catch {
     return undefined;
   }
@@ -280,7 +282,9 @@ export async function verifyPasskeyAssertion(
 }
 
 export async function deletePasskey(env: Env, userId: string, passkeyId: string): Promise<void> {
-  const result = await env.DATABASE.prepare('DELETE FROM user_passkeys WHERE id = ? AND user_id = ?')
+  const result = await env.DATABASE.prepare(
+    'DELETE FROM user_passkeys WHERE id = ? AND user_id = ?'
+  )
     .bind(passkeyId, userId)
     .run();
   if (result.meta.changes !== 1) throw errors.notFound('Passkey');

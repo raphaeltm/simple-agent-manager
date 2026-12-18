@@ -1,6 +1,5 @@
 import type { AdminSettingDefinition } from './admin-setting-definitions';
 import { ACCOUNT_LINKING_SETTINGS } from './admin-settings-account-linking-definitions';
-import { TWO_FACTOR_SETTINGS } from './admin-settings-two-factor-definitions';
 import { APP_ROUTE_DNS_SETTINGS } from './admin-settings-app-route-dns-definitions';
 import { CORE_SETTINGS } from './admin-settings-core-definitions';
 import { CREDENTIAL_SETUP_SETTINGS } from './admin-settings-credential-setup-definitions';
@@ -20,6 +19,7 @@ import { ORCHESTRATOR_SETTINGS } from './admin-settings-orchestrator-definitions
 import { OUTBOUND_SETTINGS } from './admin-settings-outbound-definitions';
 import { OVERVIEW_BRIEF_SETTINGS } from './admin-settings-overview-brief-definitions';
 import { PROJECT_EVENT_SETTINGS } from './admin-settings-project-event-definitions';
+import { TWO_FACTOR_SETTINGS } from './admin-settings-two-factor-definitions';
 import { AI_PROXY_SETTINGS } from './ai-proxy-settings';
 import { REPOSITORY_SETTINGS } from './artifacts/settings';
 import { llmEndpointSettingDefinitions } from './llm-endpoint-settings';

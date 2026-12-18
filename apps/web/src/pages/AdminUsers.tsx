@@ -4,6 +4,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { useAuth } from '../components/AuthProvider';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { StepUpCancelledError, useStepUp } from '../components/two-factor/StepUp';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useQueryScope } from '../hooks/useQueryScope';
 import {
@@ -13,6 +15,7 @@ import {
   listAdminUsers,
   updateSignupApprovalConfig,
 } from '../lib/api';
+import { adminResetTwoFactor } from '../lib/api/two-factor';
 
 type StatusFilter = 'all' | UserStatus;
 
@@ -56,6 +59,25 @@ export function AdminUsers() {
       await fetchUsers();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Action failed');
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const { withStepUp, stepUpDialog } = useStepUp();
+  const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
+  const handleTwoFactorReset = async () => {
+    const target = resetTarget;
+    setResetTarget(null);
+    if (!target) return;
+    setActionLoading(target.id);
+    try {
+      await withStepUp(() => adminResetTwoFactor(target.id));
+      await fetchUsers();
+    } catch (err) {
+      if (!(err instanceof StepUpCancelledError)) {
+        setError(err instanceof Error ? err.message : 'Two-factor reset failed');
+      }
     } finally {
       setActionLoading(null);
     }
@@ -181,19 +203,28 @@ export function AdminUsers() {
                     <div className="flex items-center gap-2 mt-2 flex-wrap">
                       <UserRoleBadge role={u.role} />
                       <UserStatusBadge status={u.status} />
+                      {u.twoFactorEnabled && <TwoFactorBadge />}
                       <span className="text-fg-muted text-xs ml-auto">
                         {new Date(u.createdAt).toLocaleDateString()}
                       </span>
                     </div>
                     {/* Actions row */}
-                    {!isSuperadminUser && !isCurrentUser && (
+                    {!isCurrentUser && (!isSuperadminUser || u.twoFactorEnabled) && (
                       <div className="flex gap-2 mt-2 flex-wrap">
-                        <UserActions
-                          user={u}
-                          isLoading={isLoading}
-                          onAction={handleAction}
-                          onRoleChange={handleRoleChange}
-                        />
+                        {!isSuperadminUser && (
+                          <UserActions
+                            user={u}
+                            isLoading={isLoading}
+                            onAction={handleAction}
+                            onRoleChange={handleRoleChange}
+                          />
+                        )}
+                        {u.twoFactorEnabled && (
+                          <ResetTwoFactorButton
+                            disabled={isLoading}
+                            onClick={() => setResetTarget(u)}
+                          />
+                        )}
                       </div>
                     )}
                   </div>
@@ -249,7 +280,10 @@ export function AdminUsers() {
                           <UserRoleBadge role={u.role} />
                         </td>
                         <td className="px-4 py-3">
-                          <UserStatusBadge status={u.status} />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <UserStatusBadge status={u.status} />
+                            {u.twoFactorEnabled && <TwoFactorBadge />}
+                          </div>
                         </td>
                         <td className="px-4 py-3">
                           <span className="text-fg-muted">
@@ -257,14 +291,22 @@ export function AdminUsers() {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right">
-                          {!isSuperadminUser && !isCurrentUser && (
+                          {!isCurrentUser && (!isSuperadminUser || u.twoFactorEnabled) && (
                             <div className="flex gap-2 justify-end">
-                              <UserActions
-                                user={u}
-                                isLoading={isLoading}
-                                onAction={handleAction}
-                                onRoleChange={handleRoleChange}
-                              />
+                              {!isSuperadminUser && (
+                                <UserActions
+                                  user={u}
+                                  isLoading={isLoading}
+                                  onAction={handleAction}
+                                  onRoleChange={handleRoleChange}
+                                />
+                              )}
+                              {u.twoFactorEnabled && (
+                                <ResetTwoFactorButton
+                                  disabled={isLoading}
+                                  onClick={() => setResetTarget(u)}
+                                />
+                              )}
                             </div>
                           )}
                         </td>
@@ -277,6 +319,18 @@ export function AdminUsers() {
           )}
         </Card>
       )}
+      {stepUpDialog}
+      <ConfirmDialog
+        isOpen={resetTarget !== null}
+        onClose={() => setResetTarget(null)}
+        onConfirm={() => void handleTwoFactorReset()}
+        title="Reset two-factor authentication?"
+        message={`This removes every authenticator app, passkey and recovery code for ${
+          resetTarget?.email ?? 'this user'
+        }. They can then sign in without a second factor and set it up again. Do this only when you have confirmed who is asking.`}
+        confirmLabel="Reset two-factor"
+        variant="danger"
+      />
     </div>
   );
 }
@@ -430,5 +484,17 @@ function UserActions({
         </Button>
       )}
     </>
+  );
+}
+
+function TwoFactorBadge() {
+  return <StatusBadge status="running" label="2FA" />;
+}
+
+function ResetTwoFactorButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+  return (
+    <Button size="sm" variant="ghost" onClick={onClick} disabled={disabled}>
+      Reset 2FA
+    </Button>
   );
 }
