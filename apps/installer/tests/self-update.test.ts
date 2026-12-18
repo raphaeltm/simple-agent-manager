@@ -27,7 +27,7 @@ const runningVersion =
 const Coordinator = service.MaintenanceCoordinator as unknown as new (
   state: unknown,
   env: Record<string, unknown>
-) => { fetch(request: Request): Promise<Response> };
+) => { fetch(request: Request): Promise<Response>; alarm(): Promise<void> };
 const Builder = service.InstallationBuilder as unknown as new (
   ctx: unknown,
   env: Record<string, unknown>
@@ -164,8 +164,28 @@ async function world(options: { upload?: () => Response | Promise<Response> } = 
         body: body ? new URLSearchParams(body) : undefined,
       })
     );
+  /**
+   * What the owner sees once both alarms have run: the builder's observes the container, the
+   * coordinator's records the outcome and runs the self-update (page views only read).
+   */
+  const view = async () => {
+    await (builder as unknown as { alarm(): Promise<void> }).alarm();
+    await coordinator.alarm();
+    const parts = await Promise.all(
+      ['overview', 'source', 'agents', 'settings'].map((name) =>
+        coordinator.fetch(
+          new Request(target + '/sections/' + name, {
+            headers: { Cookie: cookie, 'X-SAM-Section': '1' },
+          })
+        )
+      )
+    );
+    const html = (await Promise.all(parts.map((part) => part.text()))).join('');
+    return new Response(html, { status: Math.max(...parts.map((part) => part.status)) });
+  };
   return {
     request,
+    view,
     artifacts,
     objects,
     uploads,
@@ -194,7 +214,7 @@ async function deployToCompletion(
 ) {
   expect((await w.request('/deploy', { confirmed: 'yes' })).status).toBe(303);
   w.finish('completed', served, report);
-  return w.request('/');
+  return w.view();
 }
 async function uploadForm(upload: { init: RequestInit }) {
   const form = upload.init.body as FormData;
@@ -253,9 +273,9 @@ describe('the installation service updating itself', () => {
     // The stored bundle is removed once the outcome is final.
     expect([...w.objects.keys()]).toEqual([]);
     // Later page views and a Durable Object restart do not upload again.
-    await w.request('/');
+    await w.view();
     w.restart();
-    await w.request('/');
+    await w.view();
     expect(w.uploads).toHaveLength(1);
   });
 
@@ -270,7 +290,7 @@ describe('the installation service updating itself', () => {
     expect(html).toContain('This service could not update itself');
     expect(html).toContain('Cloudflare refused the upload (400, code 10021)');
     expect(w.manifest().serviceUpdate).toMatchObject({ status: 'failed', attempts: 1 });
-    await w.request('/');
+    await w.view();
     expect(w.uploads).toHaveLength(1);
   });
 
@@ -287,7 +307,7 @@ describe('the installation service updating itself', () => {
     expect(w.manifest().serviceUpdate).toMatchObject({ status: 'uploading', attempts: 1 });
     expect(html).not.toContain('could not update itself');
     // The next reconcile retries, since this version is not the one running.
-    await w.request('/');
+    await w.view();
     expect(w.uploads).toHaveLength(2);
     expect(w.manifest().serviceUpdate).toMatchObject({ status: 'updated', attempts: 2 });
   });
@@ -297,7 +317,7 @@ describe('the installation service updating itself', () => {
     const next = deployedBundle();
     expect((await w.request('/deploy', { confirmed: 'yes' })).status).toBe(303);
     w.finish('failed', next.bytes, next.report);
-    const html = await (await w.request('/')).text();
+    const html = await (await w.view()).text();
     expect(html).toContain('Installation needs attention');
     expect(w.uploads).toHaveLength(0);
     expect(w.containerFetch.mock.calls.some(([url]) => url.endsWith('/service-bundle'))).toBe(
@@ -348,7 +368,7 @@ describe('the installation service updating itself', () => {
       serviceUpdate: { ...manifest.serviceUpdate, status: 'uploading', version: runningVersion },
     });
     w.restart();
-    await w.request('/');
+    await w.view();
     expect(w.uploads).toHaveLength(1);
     expect(w.manifest().serviceUpdate).toMatchObject({
       status: 'updated',
@@ -364,11 +384,11 @@ describe('the installation service updating itself', () => {
     });
     const next = deployedBundle();
     await deployToCompletion(w, next.bytes, next.report);
-    await w.request('/');
-    await w.request('/');
+    await w.view();
+    await w.view();
     expect(w.uploads).toHaveLength(3);
     expect(w.manifest().serviceUpdate).toMatchObject({ status: 'uploading', attempts: 3 });
-    const html = await (await w.request('/')).text();
+    const html = await (await w.view()).text();
     expect(w.uploads).toHaveLength(3);
     expect(w.manifest().serviceUpdate).toMatchObject({ status: 'failed', attempts: 3 });
     expect(html).toContain('The upload was not confirmed');

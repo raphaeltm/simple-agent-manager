@@ -105,7 +105,11 @@ export async function recordAudit(service: ServiceContext, entry: AuditEntry): P
   await service.state.storage.put(AUDIT_KEY, kept);
 }
 
-/** The newest audit entries first. */
+/**
+ * The newest audit entries first. Owner page views call this outside the coordinator's queue
+ * (owner-page.ts): keep its prune a storage read then write with no other await between them,
+ * which Durable Object input gates run atomically against a queued recordAudit.
+ */
 export async function readAudit(service: ServiceContext, limit: number): Promise<AuditEntry[]> {
   const log = (await service.state.storage.get<AuditEntry[]>(AUDIT_KEY)) ?? [];
   // Retention holds without new calls too: expired entries are dropped when the log is read.

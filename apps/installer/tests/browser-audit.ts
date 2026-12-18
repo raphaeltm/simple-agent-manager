@@ -10,6 +10,7 @@ import { maintenanceServiceSource } from '../src/maintenance-service.generated';
 import { digest } from '../src/security';
 import { InstallerSession } from '../src/session';
 import type { Env, Session } from '../src/types';
+import { auditDashboard } from './browser-audit-dashboard';
 import { auditGithubReads } from './browser-audit-github';
 import { installFixtureRoutes } from './browser-audit-routes';
 import { auditTakeoverPanel } from './browser-audit-takeover';
@@ -61,7 +62,7 @@ async function captureMaintenanceControls(page: Page, target: string) {
       ['narrow', 320, 700],
     ] as const) {
       await page.setViewportSize({ width, height });
-      await page.goto(target);
+      await page.goto(target + '/?tab=overview');
       await page
         .getByRole('button', {
           name: theme === 'light' ? 'Light theme' : 'Dark theme',
@@ -595,7 +596,10 @@ async function auditMaintenance(browser: Browser) {
               appUrl: 'https://app.sam.example.com',
               setupToken: 'synthetic-private-setup-token-for-audit',
             });
-          return Response.json(builderJob);
+          // The builder's own alarm stamps each container report; the page shows its time.
+          return Response.json(
+            builderJob.status === 'running' ? { ...builderJob, observedAt: Date.now() } : builderJob
+          );
         },
       }),
     },
@@ -603,7 +607,7 @@ async function auditMaintenance(browser: Browser) {
   screenshots += await auditTakeoverPanel(page, target, env, values, captureState);
   screenshots += await captureMaintenanceControls(page, target);
   await page.setViewportSize({ width: 375, height: 667 });
-  await page.goto(target);
+  await page.goto(target + '/?tab=overview');
   // The first-install consent checkbox is pre-checked (the installer's Review
   // screen already captured consent); the shared script keeps the primary
   // button in sync with it rather than requiring a second identical click.
@@ -623,10 +627,10 @@ async function auditMaintenance(browser: Browser) {
         ' origins ' +
         JSON.stringify(received)
     );
-  // Running builds show the current stage, a live "last checked" signal and a
+  // Running builds show the current stage, when the build last reported and a
   // progress bar; the full 13-stage list stays collapsed until asked for.
   await expect(page.getByText(/^Step \d+ of \d+:/)).toBeVisible();
-  await expect(page.getByText(/Last checked \d{2}:\d{2}:\d{2} UTC/)).toBeVisible();
+  await expect(page.getByText(/Last report from the build \d{2}:\d{2}:\d{2} UTC/)).toBeVisible();
   await expect(page.getByText(/updates every \d+s/)).toBeVisible();
   await expect(page.locator('progress.build-progress')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refresh progress' })).toHaveCount(0);
@@ -635,10 +639,16 @@ async function auditMaintenance(browser: Browser) {
   await expect(page.locator('.build-steps li').first()).toBeHidden();
   await showStages.click();
   await expect(page.locator('.build-steps li').first()).toBeVisible();
-  // An open stage list must not freeze the page (staging, 2026-11-07): the page
-  // still reloads on its interval and the list comes back open afterwards.
-  await page.waitForEvent('load', { timeout: 25_000 });
+  // An open stage list must not freeze the page (staging, 2026-11-07): the section
+  // still refreshes on its interval, without a reload, and the list stays open.
+  let reloads = 0;
+  page.on('load', () => reloads++);
+  await page.waitForResponse((response) => response.url() === target + '/sections/overview', {
+    timeout: 25_000,
+  });
+  await page.waitForTimeout(200);
   await expect(page.locator('.build-steps li').first()).toBeVisible();
+  if (reloads) throw new Error('The dashboard reloaded instead of refreshing its section');
   const stop = page.locator('summary', { hasText: 'Stop this build' });
   await expect(stop).toBeVisible();
   await expect(page.getByRole('button', { name: 'Stop build', exact: true })).toBeHidden();
@@ -656,7 +666,7 @@ async function auditMaintenance(browser: Browser) {
     checkpoint: { activePhase: 'publish-application' },
     failure: { step: 'bootstrap', tail: ['<script>route already exists</script>', 'exit 1'] },
   };
-  await page.goto(target);
+  await page.goto(target + '/?tab=overview');
   await page.evaluate(() => document.fonts.ready);
   await expect(page.locator('.deployment-status--attention')).toBeVisible();
   await expect(page.locator('.deployment-status')).toContainText('Installation needs attention');
@@ -674,7 +684,7 @@ async function auditMaintenance(browser: Browser) {
       checkpoint: { activePhase: 'publish-application' },
       failure: undefined,
     };
-    await page.goto(target);
+    await page.goto(target + '/?tab=overview');
     await page.evaluate(() => document.fonts.ready);
     screenshots += await captureState(page, 'maintenance-' + state);
   }
@@ -689,7 +699,7 @@ async function auditMaintenance(browser: Browser) {
       reason: 'Cloudflare refused the upload (400)',
     },
   });
-  await page.goto(target);
+  await page.goto(target + '/?tab=overview');
   await expect(page.getByRole('heading', { name: 'SAM is live' })).toBeVisible();
   await expect(page.getByText('This service could not update itself')).toBeVisible();
   screenshots += await captureState(page, 'maintenance-self-update-failed');
@@ -697,11 +707,11 @@ async function auditMaintenance(browser: Browser) {
     ...manifest,
     serviceUpdate: { ...manifest.serviceUpdate, status: 'updated' },
   });
-  await page.goto(target);
+  await page.goto(target + '/?tab=overview');
   await expect(page.getByText('This service updated itself')).toBeVisible();
   screenshots += await captureState(page, 'maintenance-self-updated');
   screenshots += await auditGithubReads(page, target, env, captureState);
-  await page.goto(target);
+  await page.goto(target + '/?tab=overview');
   // Completed: one primary action; "Check for an update" is a quiet text
   // link, not a second competing button.
   await expect(page.getByRole('heading', { name: 'SAM is live' })).toBeVisible();
@@ -735,7 +745,8 @@ async function main() {
   const browser = await chromium.launch({ headless: true });
   const baseUrl = process.env.INSTALLER_AUDIT_URL || 'http://localhost:8787';
   let screenshots = 0;
-  if (!process.env.INSTALLER_AUDIT_MAINTENANCE_ONLY)
+  const dashboardOnly = !!process.env.INSTALLER_AUDIT_DASHBOARD_ONLY;
+  if (!process.env.INSTALLER_AUDIT_MAINTENANCE_ONLY && !dashboardOnly)
     for (const theme of ['light', 'dark'] as const) {
       for (const [device, width, height] of [
         ['mobile', 375, 667],
@@ -745,7 +756,8 @@ async function main() {
         screenshots += await auditViewport(browser, theme, device, width, height, baseUrl);
       }
     }
-  screenshots += await auditMaintenance(browser);
+  if (!dashboardOnly) screenshots += await auditMaintenance(browser);
+  screenshots += await auditDashboard(browser);
   await browser.close();
   console.log(
     `${screenshots} screenshots captured; themes, create/disconnect, errors, cross-site POST/redirect/cookie verified; no overflow.`

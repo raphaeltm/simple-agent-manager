@@ -312,7 +312,7 @@ describe('the internal repo', () => {
     expect(w.repo()).toMatchObject({ status: 'filling', fill: { done: 10 } });
   });
 
-  it('starts the fill within a minute when a page view finds an old record’s repo empty', async () => {
+  it('starts the fill soon when an owner’s visit finds an old record’s repo empty', async () => {
     const w = await world();
     w.artifacts.state.repos.set(repoName, { commits: new Set(), files: new Map() });
     w.coordinatorMemory.values.set('internalRepo', {
@@ -322,9 +322,13 @@ describe('the internal repo', () => {
       checkedAt: 0,
     });
     await w.coordinatorMemory.storage.setAlarm(Date.now() + 6 * 3600000);
+    // The visit only reads, but brings the alarm forward from six hours to seconds.
+    expect((await w.request('/')).status).toBe(200);
+    expect(w.coordinatorMemory.alarm()).toBeLessThanOrEqual(Date.now() + 5000);
+    expect(w.artifacts.state.creates).toHaveLength(0);
     await w.page();
     expect(w.repo()).toMatchObject({ status: 'filling' });
-    expect(w.coordinatorMemory.alarm()).toBeLessThanOrEqual(Date.now() + 60000);
+    expect(w.sync.starts).toHaveLength(1);
   });
 
   for (const [permission, reason] of [

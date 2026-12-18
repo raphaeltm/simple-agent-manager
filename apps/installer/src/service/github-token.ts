@@ -15,6 +15,7 @@ import { cloudflare, CloudflareError } from '../cloudflare';
 import { SOURCE_SYNC_INSTANCE_NAME } from './builder-sync';
 import { escape, page, seeHome } from './html';
 import { maintenanceBuilder } from './jobs';
+import { chip } from './section';
 import type { ServiceContext } from './types';
 
 export const GITHUB_TOKEN_SECRET = 'GITHUB_READ_TOKEN';
@@ -169,10 +170,12 @@ function refusal(reason: string, status: number): Response {
 export function githubTokenSection(service: ServiceContext): string {
   const set = !!service.env.GITHUB_READ_TOKEN;
   return (
-    '<section class="github-token"><h2>GitHub read token</h2>' +
+    '<section class="svc-pane sam-glass sam-glass-rim github-token"><div class="svc-pane-head"><h2>GitHub read token</h2>' +
+    chip(set ? 'Set' : 'Not set', set ? 'ok' : 'neutral') +
+    '</div>' +
     (set
-      ? '<p><strong>Set.</strong> Update checks read GitHub with your token. It is stored as a secret of this service and is never shown again.</p><p class="muted">Changing it restarts this service; if the page does not load, reload it.</p><form method="post" action="/github-token"><input type="hidden" name="action" value="remove"><button class="quiet">Remove the token</button></form>'
-      : '<p><strong>Not set.</strong> Update checks read GitHub anonymously, and GitHub limits anonymous reads from Cloudflare. If a check says GitHub rate-limited it, add a token: a fine-grained token with <em>Public repositories (read-only)</em> access, or a classic token with no scopes. The service refuses a classic token with scopes, but cannot see a fine-grained token&#39;s permissions: give it nothing beyond public read access. Saving it restarts this service; if the page does not load, reload it.</p><form method="post" action="/github-token"><input type="hidden" name="action" value="set"><label>Token <input type="password" name="token" autocomplete="off" spellcheck="false" required maxlength="255"></label><button class="quiet">Save token</button></form>') +
+      ? '<p>Update checks read GitHub with your token. It is stored as a secret of this service and is never shown again.</p><p class="muted">Changing it restarts this service; if the page does not load, reload it.</p><form method="post" action="/github-token"><input type="hidden" name="action" value="remove"><button class="svc-btn sam-raised">Remove the token</button></form>'
+      : '<p>Update checks read GitHub anonymously, and GitHub limits anonymous reads from Cloudflare. If a check says GitHub rate-limited it, add a token.</p><details><summary>Which token to create</summary><p>A fine-grained token with <em>Public repositories (read-only)</em> access, or a classic token with no scopes. The service refuses a classic token with scopes, but cannot see a fine-grained token&#39;s permissions: give it nothing beyond public read access. Saving it restarts this service; if the page does not load, reload it.</p></details><form method="post" action="/github-token"><input type="hidden" name="action" value="set"><label>Token <input class="sam-well" type="password" name="token" autocomplete="off" spellcheck="false" required maxlength="255"></label><button class="svc-btn sam-raised">Save token</button></form>') +
     '</section>'
   );
 }

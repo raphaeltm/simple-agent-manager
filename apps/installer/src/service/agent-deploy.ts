@@ -129,7 +129,7 @@ export async function agentDeploy(
     // A staging-policy job never replaces this service's own code (self-update.ts).
     jobId = await requestJob(service, manifest, commit, { stagingSource: staging });
   } catch {
-    // The job is recorded; the next reconcile (any page view or status call) retries the start.
+    // The job is recorded; the next reconcile (the alarm's job watch or a status call) retries the start.
     const recorded = (await maintenanceManifest(service))?.requestedJob?.id;
     if (recorded) await holdSlot(service, identity, holdMs);
     return {

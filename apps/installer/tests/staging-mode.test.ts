@@ -197,13 +197,17 @@ describe('staging mode: the setting', () => {
 
   it('is shown prominently, and every change is recorded', async () => {
     const w = await staging(false);
+    const shell = async () => flat(await (await w.request('/')).text());
     const off = flat(await w.page());
-    expect(off).not.toContain('Staging mode is on.');
+    expect(await shell()).not.toContain('Staging mode is on.');
     expect(off).toContain('Turn staging mode on');
     await w.request('/staging-mode', { mode: 'on', understood: 'yes' });
     const on = flat(await w.page());
-    // The banner leads the page.
-    expect(on.indexOf('Staging mode is on.')).toBeLessThan(on.indexOf('Agent access'));
+    // The banner is on every tab, right under the header and before any section.
+    const banner = await shell();
+    expect(banner).toContain('Staging mode is on.');
+    expect(banner.indexOf('Staging mode is on.')).toBeGreaterThan(banner.indexOf('Settings'));
+    expect(banner.indexOf('Staging mode is on.')).toBeLessThan(banner.indexOf('Loading'));
     expect(on).toContain('Turn staging mode off');
     await w.request('/staging-mode', { mode: 'off' });
     expect(w.coordinatorMemory.values.get('stagingModeLog')).toEqual([

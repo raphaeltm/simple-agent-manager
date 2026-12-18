@@ -24,6 +24,11 @@ export interface ServiceEnv {
   SAM_ARTIFACTS_BUCKET?: string;
   ARTIFACT_BASE_URL?: string;
   PROGRESS_REFRESH_SECONDS?: string;
+  /**
+   * Seconds between the coordinator alarm's checks of an unsettled job (accept, record success,
+   * self-update) (default 30, 5-300). The builder's own alarm watches the container.
+   */
+  JOB_WATCH_SECONDS?: string;
   BUILD_ESTIMATE_MINUTES?: string;
   BUILDER_CONTROL_SECRET?: string;
   BUILDER_MAX_SECONDS?: string;
@@ -198,6 +203,8 @@ export interface BuilderJobView {
   deadline?: number;
   startedAt?: number;
   finishedAt?: number;
+  /** When the build container last reported its status. */
+  observedAt?: number;
   checkpoint?: BuildCheckpoint;
   failure?: BuildFailure;
   serviceBundle?: ServiceBundleRecord;
