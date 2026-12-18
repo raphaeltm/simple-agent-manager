@@ -173,13 +173,14 @@ Project event pull loop: create a subscription with the narrowest useful filter,
 Sessions of a user with a second factor are *pending* until verified; every route except these challenge routes, `GET /api/auth/get-session`, sign-out and sign-in answers 403 `SECOND_FACTOR_REQUIRED` (`services/two-factor/session-state.ts`). Routes marked *step-up* answer 403 `SECOND_FACTOR_STEP_UP_REQUIRED` unless the session proved a real factor within `security.twoFactorStepUpMaxAgeSeconds` (`requireRecentSecondFactor`, `middleware/two-factor.ts`).
 
 - `GET /api/two-factor/challenge` — Pending sessions allowed. `{ pending, methods: { totp, passkey, recoveryCode } }`
-- `POST /api/two-factor/verify/totp` `{ code }`, `POST /api/two-factor/verify/recovery-code` `{ code }` — Pending sessions allowed. Marks the session verified; 400 `INVALID_SECOND_FACTOR`, 429 `SECOND_FACTOR_LOCKED` after `security.twoFactorMaxFailedAttempts` consecutive failures per account
-- `POST /api/two-factor/verify/passkey/options` → `{ options }`; `POST /api/two-factor/verify/passkey` `{ response }` — WebAuthn assertion against the user's own passkeys
+- `POST /api/two-factor/verify/totp` `{ code }`, `POST /api/two-factor/verify/recovery-code` `{ code }` — Pending sessions allowed. → `{ verified: true, method }` and marks the session verified; 400 `INVALID_SECOND_FACTOR`; 429 `SECOND_FACTOR_LOCKED` once `security.twoFactorMaxFailedAttempts` attempts are spent without a success (reserved atomically before checking)
+- `POST /api/two-factor/verify/passkey/options` → `{ options }`; `POST /api/two-factor/verify/passkey` `{ response }` → `{ verified: true, method }` — WebAuthn assertion against the user's own passkeys; not subject to the guessing budget
+- All verify and management writes require the app origin (`requireTrustedWriteOrigin`); IP limit `DEFAULT_RATE_LIMIT_TWO_FACTOR_VERIFY` (60/hour) on verify
 - `GET /api/two-factor` — Status: `{ enabled, totp, passkeys[], recoveryCodesRemaining, session }`
-- `POST /api/two-factor/totp/setup` → `{ secret, uri }`; `POST /api/two-factor/totp/confirm` `{ code }` → `{ recoveryCodes | null }`; `DELETE /api/two-factor/totp` — step-up
-- `POST /api/two-factor/passkeys/registration-options` → `{ options }`; `POST /api/two-factor/passkeys` `{ name, response }` → `{ id, recoveryCodes | null }`; `DELETE /api/two-factor/passkeys/:passkeyId` — step-up
+- `POST /api/two-factor/totp/setup` → `{ secret, uri }` (step-up, `no-store`); `POST /api/two-factor/totp/confirm` `{ code }` → `{ recoveryCodes | null }` (no step-up; spends the guessing budget; setup expires after 10 min); `DELETE /api/two-factor/totp` — step-up
+- `POST /api/two-factor/passkeys/registration-options` → `{ options }`; `POST /api/two-factor/passkeys` `{ name, response }` → 201 `{ id, recoveryCodes | null }` (codes only when none unused existed); `DELETE /api/two-factor/passkeys/:passkeyId` (404 for another user's id) — step-up
 - `POST /api/two-factor/recovery-codes` → `{ recoveryCodes }` — step-up; replaces every code
-- `POST /api/admin/two-factor/users/:userId/reset` — Superadmin, step-up, no agent sign-in sessions. Removes every factor and recovery code
+- `POST /api/admin/two-factor/users/:userId/reset` — Superadmin, step-up, no agent sign-in sessions. Removes every factor and recovery code and deletes the account's sessions; 404 for an unknown or system user. Factor changes and resets email the account owner
 
 ## Administration (Superadmin Only)
 
