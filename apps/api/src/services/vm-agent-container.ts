@@ -155,7 +155,11 @@ export async function sleepVmAgentContainer(
 ): Promise<void> {
   const container = getVmAgentContainer(env, nodeId);
   if (!options?.startupScope) {
-    await container.sleepForUser();
+    await withTimeout(
+      container.sleepForUser(),
+      options?.requestTimeoutMs ?? getNodeAgentBackgroundRequestTimeoutMs(env),
+      'Container sleep stop timed out; release is unconfirmed'
+    );
     return;
   }
   const timeoutMs = options.requestTimeoutMs ?? getNodeAgentBackgroundRequestTimeoutMs(env);

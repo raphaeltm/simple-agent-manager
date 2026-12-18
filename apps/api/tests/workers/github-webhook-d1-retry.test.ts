@@ -12,6 +12,14 @@ import { seedInstallation, seedProject, seedUser } from './helpers/seed-d1';
 
 const SECRET = 'synthetic-webhook-test-secret';
 const nativeFailure = () => new Error('D1_ERROR: Network connection lost.');
+// Production form (2026-12-15): the native driver's result stream dropped mid-response.
+const RPC_DISCONNECT = 'ReadableStream received over RPC disconnected prematurely.';
+const rpcDisconnect = () => new Error(`D1_ERROR: ${RPC_DISCONNECT}`);
+// Native transport interruptions with an unknown outcome; every one must take the same recovery.
+const TRANSIENT_FORMS = [
+  { form: 'lost connection', error: nativeFailure },
+  { form: 'RPC stream disconnect', error: rpcDisconnect },
+];
 
 // Keep real D1 SQL, transactions and DO admission; inject only the storage transport failure.
 function failingD1(
@@ -158,13 +166,15 @@ async function counts(projectId: string, deliveryId: string, testEnv: Env) {
 }
 
 describe('real GitHub webhook D1 recovery', () => {
-  it.each([
-    { sql: 'platform_settings', afterCommit: false, remaining: 1 },
-    { sql: 'platform_credentials', afterCommit: false, remaining: 1 },
-    { sql: 'from "projects"', afterCommit: false, remaining: 1 },
-    { sql: 'INSERT INTO pull_requests', afterCommit: true, remaining: 2 },
-    { sql: 'INSERT OR IGNORE INTO github_trigger_inbox', afterCommit: true, remaining: 2 },
-  ])('fully ingests exactly once after $remaining failures at $sql', async (fault) => {
+  it.each(
+    [
+      { sql: 'platform_settings', afterCommit: false, remaining: 1 },
+      { sql: 'platform_credentials', afterCommit: false, remaining: 1 },
+      { sql: 'from "projects"', afterCommit: false, remaining: 1 },
+      { sql: 'INSERT INTO pull_requests', afterCommit: true, remaining: 2 },
+      { sql: 'INSERT OR IGNORE INTO github_trigger_inbox', afterCommit: true, remaining: 2 },
+    ].flatMap((fault) => TRANSIENT_FORMS.map((form) => ({ ...fault, ...form })))
+  )('fully ingests exactly once after $remaining $form failures at $sql', async (fault) => {
     const { testEnv, projectId, repository } = await fixture();
     const binding = failingD1(env.DATABASE, { ...fault });
     testEnv.DATABASE = binding.database;
@@ -176,6 +186,7 @@ describe('real GitHub webhook D1 recovery', () => {
       'pull_request',
       true,
       async () => {
+        // Durable before the acknowledgment is handed back to GitHub.
         expect(await counts(projectId, deliveryId, testEnv)).toEqual({
           pr: 1,
           intake: 1,
@@ -190,36 +201,71 @@ describe('real GitHub webhook D1 recovery', () => {
     expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 1, intake: 1, events: 1 });
   });
 
-  it('exhausts the shared budget visibly without duplicating partially committed rows', async () => {
-    const { testEnv, projectId, repository } = await fixture();
-    const binding = failingD1(env.DATABASE, {
-      sql: 'INSERT OR IGNORE INTO github_trigger_inbox',
-      remaining: 9,
-      afterCommit: true,
-    });
-    testEnv.DATABASE = binding.database;
-    const deliveryId = crypto.randomUUID();
-    const { response, caught } = await deliver(testEnv, payload(repository), deliveryId);
-    expect(response.status).toBe(500);
-    expect(d1ErrorCategory(caught)).toBe('d1_transient');
-    expect(binding.failures()).toBe(3);
-    expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 1, intake: 1, events: 1 });
-  });
+  it.each(TRANSIENT_FORMS)(
+    'exhausts the shared budget visibly on a persistent $form without duplicating rows',
+    async ({ error }) => {
+      const { testEnv, projectId, repository } = await fixture();
+      const binding = failingD1(env.DATABASE, {
+        sql: 'INSERT OR IGNORE INTO github_trigger_inbox',
+        remaining: 9,
+        afterCommit: true,
+        error,
+      });
+      testEnv.DATABASE = binding.database;
+      const deliveryId = crypto.randomUUID();
+      const { response, caught } = await deliver(testEnv, payload(repository), deliveryId);
+      expect(response.status).toBe(500);
+      expect(d1ErrorCategory(caught)).toBe('d1_transient');
+      expect(binding.failures()).toBe(3);
+      expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 1, intake: 1, events: 1 });
+    }
+  );
 
-  it('does not retry non-transient D1 errors', async () => {
+  it.each([
+    ['a missing table', 'D1_ERROR: no such table: synthetic_missing', 'no_such_table'],
+    ['an unrelated application error', 'synthetic application failure', undefined],
+    ['disconnect words without the native driver prefix', RPC_DISCONNECT, undefined],
+    [
+      'a unique constraint',
+      'D1_ERROR: UNIQUE constraint failed: synthetic.id: SQLITE_CONSTRAINT',
+      'constraint_unique',
+    ],
+    ['an authorization failure', 'D1_ERROR: not authorized: SQLITE_AUTH', 'sqlite_auth'],
+    [
+      'disconnect text spoofed through query parameters',
+      `Failed query: select ?\nparams: D1_ERROR: ${RPC_DISCONNECT}`,
+      undefined,
+    ],
+  ])('does not retry %s', async (_name, message, category) => {
     const { testEnv, projectId, repository } = await fixture();
     const binding = failingD1(env.DATABASE, {
       sql: 'from "projects"',
       remaining: 9,
-      error: () => new Error('D1_ERROR: no such table: synthetic_missing'),
+      error: () => new Error(message),
     });
     testEnv.DATABASE = binding.database;
     const deliveryId = crypto.randomUUID();
     const { response, caught } = await deliver(testEnv, payload(repository), deliveryId);
     expect(response.status).toBe(500);
-    expect(d1ErrorCategory(caught)).toBe('no_such_table');
+    expect(d1ErrorCategory(caught)).toBe(category);
     expect(binding.failures()).toBe(1);
     expect(await counts(projectId, deliveryId, testEnv)).toEqual({ pr: 0, intake: 0, events: 0 });
+  });
+
+  it('does not retry a unique constraint raised at an intake write', async () => {
+    const { testEnv, projectId, repository } = await fixture();
+    const binding = failingD1(env.DATABASE, {
+      sql: 'INSERT INTO pull_requests',
+      remaining: 9,
+      error: () => new Error('D1_ERROR: UNIQUE constraint failed: synthetic.id: SQLITE_CONSTRAINT'),
+    });
+    testEnv.DATABASE = binding.database;
+    const deliveryId = crypto.randomUUID();
+    const { response, caught } = await deliver(testEnv, payload(repository), deliveryId);
+    expect(response.status).toBe(500);
+    expect(d1ErrorCategory(caught)).toBe('constraint_unique');
+    expect(binding.failures()).toBe(1);
+    expect((await counts(projectId, deliveryId, testEnv)).pr).toBe(0);
   });
 
   it('keeps invalid signature and malformed JSON responses', async () => {

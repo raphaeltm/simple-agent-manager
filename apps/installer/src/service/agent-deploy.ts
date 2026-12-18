@@ -23,6 +23,7 @@ import { type GithubReads, githubReads, readFailureSentence } from './github-rea
 import { commitInInternalRepo, internalRepoAccess } from './internal-repo';
 import { checkSource, maintenanceManifest, maintenanceReconcile, requestJob } from './jobs';
 import { checkInternalMain, onUpstreamMain } from './main-integrity';
+import type { SourceVerification } from './source-policy';
 import { stagingModeOn } from './staging-mode';
 import type { ServiceContext } from './types';
 
@@ -119,20 +120,7 @@ export async function agentDeploy(
   }
   const verified = await checkSource(service, manifest, commit, staging, reads);
   if (!verified.ok) {
-    const refusal =
-      verified.reason === 'not-forward'
-        ? refused(409, 'SOURCE_NOT_FORWARD', 'The commit must be ahead of the deployed commit')
-        : verified.reason === 'unsupported-source'
-          ? refused(
-              409,
-              'SOURCE_UNSUPPORTED',
-              'The commit does not support this installer protocol'
-            )
-          : refused(
-              503,
-              'SOURCE_UNAVAILABLE',
-              readFailureSentence(verified.failure, !!service.env.GITHUB_READ_TOKEN)
-            );
+    const refusal = sourceRefusal(service, verified);
     return { ...refusal, commit };
   }
   const holdMs = timing.expectedDeployMs + holdMinutes * 60000;
@@ -141,7 +129,7 @@ export async function agentDeploy(
     // A staging-policy job never replaces this service's own code (self-update.ts).
     jobId = await requestJob(service, manifest, commit, { stagingSource: staging });
   } catch {
-    // The job is recorded; the next reconcile (any page view or status call) retries the start.
+    // The job is recorded; the next reconcile (the alarm's job watch or a status call) retries the start.
     const recorded = (await maintenanceManifest(service))?.requestedJob?.id;
     if (recorded) await holdSlot(service, identity, holdMs);
     return {
@@ -164,6 +152,36 @@ export async function agentDeploy(
     commit,
     jobId,
   };
+}
+
+/** The refusal an agent gets for a source check that failed. */
+function sourceRefusal(
+  service: ServiceContext,
+  verified: Exclude<SourceVerification, { ok: true }>
+): Outcome {
+  switch (verified.reason) {
+    case 'not-forward':
+      return refused(409, 'SOURCE_NOT_FORWARD', 'The commit must be ahead of the deployed commit');
+    case 'history-replaced':
+      // Never crossed for an agent: only the owner can approve it, on the service page.
+      return refused(
+        409,
+        'HISTORY_REPLACED',
+        'GitHub history was replaced since the deployed commit; the owner must approve the first update on the service page'
+      );
+    case 'unsupported-source':
+      return refused(
+        409,
+        'SOURCE_UNSUPPORTED',
+        'The commit does not support this installer protocol'
+      );
+    default:
+      return refused(
+        503,
+        'SOURCE_UNAVAILABLE',
+        readFailureSentence(verified.failure, !!service.env.GITHUB_READ_TOKEN)
+      );
+  }
 }
 
 /** Makes the caller the queue's holder; returns the hold's expiry. */

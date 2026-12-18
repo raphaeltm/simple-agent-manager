@@ -43,6 +43,7 @@ import {
   scopedConfig as scopedArchiveCoordinatorConfig,
 } from '@simple-agent-manager/project-data/internal/scheduled/project-data-archive-sharding';
 import { configFromEnv as storageReliefPreflightConfig } from '@simple-agent-manager/project-data/internal/scheduled/project-data-storage-relief-preflight';
+import { ArtifactsBudget } from '@simple-agent-manager/repo-hosting/internal/repo-browse/artifacts-budget';
 import { resolveOrchestratorConfig, resolveSamConfig } from '@simple-agent-manager/shared';
 
 import { resolveD1SessionMode } from '../../../src/lib/d1-session';
@@ -101,6 +102,31 @@ const asEnv = <T>(env: WorkerVars): T => env as unknown as T;
 const API = 'apps/api/src';
 
 export const READ_PATHS: readonly ReadPath[] = [
+  {
+    label: 'Artifacts repository browse budgets',
+    sources: [
+      'packages/repo-hosting/src/repo-browse/artifacts-budget.ts',
+      'packages/repo-hosting/src/repo-browse/artifacts.ts',
+    ],
+    read: (env) => {
+      const budget = new ArtifactsBudget(env);
+      try {
+        return [
+          budget.limit('ARTIFACTS_BROWSE_MAX_TRANSFER_BYTES'),
+          budget.limit('ARTIFACTS_BROWSE_MAX_EXPANDED_BYTES'),
+          budget.limit('ARTIFACTS_BROWSE_MAX_OBJECT_BYTES'),
+          budget.limit('ARTIFACTS_BROWSE_MAX_OBJECTS'),
+          budget.limit('ARTIFACTS_BROWSE_MAX_DIFF_BYTES'),
+          budget.limit('ARTIFACTS_BROWSE_MAX_DIFF_EDITS'),
+          budget.limit('ARTIFACTS_BROWSE_MAX_CONCURRENT'),
+          budget.limit('ARTIFACTS_BROWSE_TIMEOUT_MS'),
+        ];
+      } finally {
+        budget.close();
+      }
+    },
+  },
+
   {
     label: 'SAM assistant model default',
     sources: ['packages/shared/src/constants/sam.ts'],

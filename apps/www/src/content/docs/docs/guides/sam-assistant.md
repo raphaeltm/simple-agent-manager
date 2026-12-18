@@ -87,6 +87,19 @@ items that need attention or have new updates. Expand it for a card per task wit
 **Mark seen** clears the "new" marker; it doesn't answer anything. After 24 hours the card says
 "Automatic updates expired. Open project work for current status."
 
+## Usage totals
+
+**Settings → Usage** counts each new SAM model request once, including requests sent through AI
+Gateway. A turn can make several model requests. Direct provider requests also count. Daily token
+budgets and monthly cost caps still apply to SAM answers.
+
+Older usage recorded before this correction can still include duplicate requests and tokens: those
+records do not identify which local entries also went through AI Gateway, so SAM cannot safely
+correct them automatically.
+
+<!-- Verified: routes/usage.ts GET /ai; operator/model.ts recordOperatorStepUsage;
+     ai-token-budget-counter.ts incrementProviderUsage (Gateway provenance). -->
+
 ## When SAM stops before answering
 
 A reply marked **SAM · interrupted** reads "SAM could not finish this turn. Review recorded actions

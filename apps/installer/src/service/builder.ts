@@ -23,6 +23,7 @@ import {
   type SourceIdentity,
 } from './builder-validate';
 import { githubReads } from './github-read';
+import { equal } from './html';
 import {
   type BuildSource,
   internalRemote,
@@ -59,6 +60,8 @@ export interface BuilderJob {
   startedAt: number;
   /** When the job reached a terminal status; set by persist(). */
   finishedAt?: number;
+  /** When the container last answered a status read (observe). */
+  observedAt?: number;
   deadline: number;
   nonce: string;
   pollSeconds: number;
@@ -125,6 +128,14 @@ export class InstallationBuilder {
     return pending;
   }
   async fetch(request: Request): Promise<Response> {
+    // The stored job, read without the queue: a pure storage read cannot interleave with a
+    // reconcile's read-modify-write, and must not wait behind a 5 s container observe.
+    // A job mid-stop (destroying its container) is answered after the stop, through the queue.
+    if (new URL(request.url).pathname === '/job' && request.method === 'GET') {
+      if (!this.authorized(request)) return builderJson({ error: 'FORBIDDEN' }, 403);
+      const job = await this.ctx.storage.get<BuilderJob>('job');
+      if (!job?.stopping) return builderJson(this.publicJob(job));
+    }
     return this.serialized(async () => {
       try {
         return await this.handle(request);
@@ -133,16 +144,20 @@ export class InstallationBuilder {
       }
     });
   }
+  authorized(request: Request): boolean {
+    return (
+      !!this.env.BUILDER_CONTROL_SECRET &&
+      equal(request.headers.get('Authorization'), 'Bearer ' + this.env.BUILDER_CONTROL_SECRET)
+    );
+  }
   async handle(request: Request): Promise<Response> {
-    if (
-      !this.env.BUILDER_CONTROL_SECRET ||
-      request.headers.get('Authorization') !== 'Bearer ' + this.env.BUILDER_CONTROL_SECRET
-    )
-      return builderJson({ error: 'FORBIDDEN' }, 403);
+    if (!this.authorized(request)) return builderJson({ error: 'FORBIDDEN' }, 403);
     const path = new URL(request.url).pathname;
     // Source sync runs on its own Durable Object instance (repo-sync.ts names it), so it
     // never shares a container slot or job record with a deployment.
     if (path.startsWith('/sync/')) return handleSync(this.ctx, this.env, path, request);
+    if (path === '/job' && request.method === 'GET')
+      return builderJson(this.publicJob(await this.ctx.storage.get<BuilderJob>('job')));
     if (path === '/status' && request.method === 'GET') {
       await this.reconcile();
       return builderJson(this.publicJob(await this.ctx.storage.get<BuilderJob>('job')));
@@ -209,7 +224,8 @@ export class InstallationBuilder {
       config.adoption ? ['adoption'] : [],
       source.kind === 'internal' ? source.access : undefined,
       config.stagingMode === true,
-      githubReads(this.env)
+      githubReads(this.env),
+      config.historyReplaced === true
     );
     if (!verified.ok)
       return builderJson(
@@ -235,6 +251,7 @@ export class InstallationBuilder {
           deadline: job.deadline,
           ...(job.startedAt ? { startedAt: job.startedAt } : {}),
           ...(job.finishedAt ? { finishedAt: job.finishedAt } : {}),
+          ...(job.observedAt ? { observedAt: job.observedAt } : {}),
           checkpoint: job.checkpoint,
           ...(job.failure ? { failure: job.failure } : {}),
           ...(job.serviceBundle ? { serviceBundle: job.serviceBundle } : {}),
@@ -357,6 +374,7 @@ export class InstallationBuilder {
     await this.ctx.container.destroy('SAM builder ' + status);
     await this.releaseSourceToken(job);
     delete job.stopping;
+    job.finishedAt ??= Date.now();
     await this.ctx.storage.put('job', job);
     await this.ctx.storage.deleteAlarm();
     await this.persist(job);
@@ -415,6 +433,7 @@ export class InstallationBuilder {
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) return;
+    job.observedAt = Date.now();
     const text = await response.text();
     if (text.length > 65536) {
       await this.stop(job, 'failed');

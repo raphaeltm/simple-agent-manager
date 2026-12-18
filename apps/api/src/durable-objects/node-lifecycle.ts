@@ -31,7 +31,6 @@ import type { NodeLifecycleState } from '@simple-agent-manager/shared';
 import {
   DEFAULT_NODE_LIFECYCLE_ALARM_RETRY_MS,
   DEFAULT_NODE_LIFECYCLE_MAX_DESTROYING_AGE_MS,
-  DEFAULT_NODE_WARM_TIMEOUT_MS,
   DEFAULT_NODE_WORKSPACE_IDLE_TIMEOUT_MS,
 } from '@simple-agent-manager/shared';
 import { DurableObject } from 'cloudflare:workers';
@@ -40,13 +39,12 @@ import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
 import type { DirectProvisioningInput } from '../services/direct-provisioning';
-import {
-  type NodeLifecycleDecision,
-  type NodeLifecycleDecisionDetail,
-  recordNodeLifecycleDecision,
-} from '../services/node-lifecycle-decisions';
 import { deferAlarmWhenDisabled } from '../services/operational-kill-switch';
 import { type SessionRecoverySourceTaskGuard } from '../services/session-recovery-authority';
+import {
+  runSessionSleepRequest,
+  type SessionSleepRequest,
+} from '../services/session-sleep-request';
 import { boundedWarmPlacementClaimGuardSql } from '../services/warm-placement-claims';
 import type { WorkspaceDeletionIdentity } from '../services/workspace-deletion';
 import {
@@ -56,15 +54,9 @@ import {
   type WorkspaceStopIdentity,
 } from '../services/workspace-eviction-lifecycle';
 import { ACTIVE_WORKSPACE_RESERVATION_STATUS_SQL } from '../services/workspace-reservation-usage';
-import {
-  hasActiveWorkspace,
-  hasRecentPlacementClaim,
-  isUserOwnedLifecycleNode,
-  runNodeLifecycleTransition,
-} from './node-lifecycle-occupancy';
 import { NodeLifecycleProvisioning } from './node-lifecycle-provisioning';
 import type { NodeLifecycleEnv, StoredState, WarmNodeClaimResult } from './node-lifecycle-types';
-import { clearWarmNodeClaim, persistWarmNodeClaim } from './node-lifecycle-warm-claims';
+import { NodeLifecycleWarmPool } from './node-lifecycle-warm-pool';
 import {
   NodeLifecycleWorkspaceDeletionQueue,
   type WorkspaceDeletionClaimResult,
@@ -72,6 +64,14 @@ import {
 } from './node-lifecycle-workspace-deletion';
 
 export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
+  private warmPoolController?: NodeLifecycleWarmPool;
+  private warmPool(): NodeLifecycleWarmPool {
+    this.warmPoolController ??= new NodeLifecycleWarmPool(this.env, this.ctx, (time) =>
+      this.recalculateAlarm(time)
+    );
+    return this.warmPoolController;
+  }
+
   private provisioningController?: NodeLifecycleProvisioning;
   private provisioning(): NodeLifecycleProvisioning {
     return (this.provisioningController ??= new NodeLifecycleProvisioning(
@@ -79,12 +79,23 @@ export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
       this.env as Env
     ));
   }
+  /** Own the operation independently of the browser HTTP/RPC caller. */
+  async sleepWorkspaceSession(input: SessionSleepRequest) {
+    if (!this.ctx.id.equals((this.env as Env).NODE_LIFECYCLE.idFromName(input.nodeId)))
+      throw new Error('Session sleep node identity mismatch');
+    return runSessionSleepRequest(this.env as Env, this.ctx, input);
+  }
+
   async startProvisioning(input: DirectProvisioningInput): Promise<void> {
     await this.provisioning().start(input);
   }
 
   async confirmUnassignedWorkspaceDeletion(identity: WorkspaceDeletionIdentity): Promise<boolean> {
     return this.provisioning().confirmUnassignedDeletion(identity);
+  }
+
+  async unassignedWorkspaceDeletionDiagnostic(): Promise<string> {
+    return this.provisioning().unassignedDeletionDiagnostic();
   }
 
   /** Internal D1/ProjectData cleanup only; serialize duplicates before restart is released. */
@@ -99,242 +110,29 @@ export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
       finalizeWorkspaceStopInNode(this.env as Env, identity)
     );
   }
-
-  /**
-   * Mark a node as idle (warm). Called after the last workspace on the node
-   * is destroyed. Schedules an alarm at now + warm_timeout.
-   *
-   * If already warm, resets the alarm to a new timeout.
-   * Throws if the node is currently being destroyed.
-   */
   async markIdle(
     nodeId: string,
     userId: string,
     warmTimeoutOverrideMs?: number | null
   ): Promise<NodeLifecycleState> {
-    return runNodeLifecycleTransition(this.ctx, () =>
-      this.markIdleSerialized(nodeId, userId, warmTimeoutOverrideMs)
-    );
+    return this.warmPool().markIdle(nodeId, userId, warmTimeoutOverrideMs);
   }
 
-  private async markIdleSerialized(
-    nodeId: string,
-    userId: string,
-    warmTimeoutOverrideMs?: number | null
-  ): Promise<NodeLifecycleState> {
-    // Serialize the D1 checks and state write with tryClaim: D1 I/O otherwise opens the
-    // input gate while an admission has persisted its claim but not its workspace yet.
-    const userOwned = await this.isUserOwnedNode(nodeId);
-    const occupied = await hasActiveWorkspace(this.env, nodeId);
-    const placementClaim = await hasRecentPlacementClaim(this.env, nodeId);
-
-    const state = await this.getStoredState();
-    const previousClaim = state?.claimedByTask ?? null;
-    const now = Date.now();
-
-    // User-owned (BYO) machines must NEVER enter the warm → destroying teardown pipeline: SAM does
-    // not own the hardware and must not schedule its destruction. Keep the node active (no warm
-    // alarm) instead. BYO nodes are never auto-provisioned so markIdle should not reach them, but
-    // this is the DO chokepoint guard. See architecture-critique #2.
-    if (userOwned || occupied || placementClaim) {
-      log.info('node_lifecycle.mark_idle_preserved', {
-        nodeId,
-        userOwned,
-        occupied,
-        placementClaim,
-      });
-      const activeState: StoredState = {
-        nodeId,
-        userId,
-        status: 'active',
-        warmSince: null,
-        claimedByTask: previousClaim,
-        warmTimeoutOverrideMs: null,
-      };
-      await this.ctx.storage.put('state', activeState);
-      // No warm alarm; preserve any pending workspace-deletion alarms.
-      await this.recalculateAlarm(null);
-      await this.updateD1WarmSince(nodeId, null);
-      await this.recordDecision(
-        nodeId,
-        'kept_active',
-        userOwned ? 'user_owned' : occupied ? 'active_workspace' : 'placement_claim',
-        { userOwned, occupied, placementClaim }
-      );
-      return this.toPublicState(activeState);
-    }
-
-    if (state && state.status === 'destroying') {
-      throw new Error('node_lifecycle_conflict: node is being destroyed');
-    }
-
-    const warmTimeout = warmTimeoutOverrideMs ?? this.getWarmTimeoutMs();
-
-    const newState: StoredState = {
-      nodeId,
-      userId,
-      status: 'warm',
-      warmSince: now,
-      claimedByTask: null,
-      warmTimeoutOverrideMs: warmTimeoutOverrideMs ?? null,
-    };
-    await this.ctx.storage.put('state', newState);
-
-    // Recalculate alarm considering both warm timeout and pending workspace deletions
-    await this.recalculateAlarm(now + warmTimeout);
-
-    // Update D1 warm_since column
-    await this.updateD1WarmSince(nodeId, new Date(now).toISOString());
-    if (previousClaim) await clearWarmNodeClaim(this.env, previousClaim, nodeId);
-    await this.recordDecision(nodeId, 'marked_warm', 'last_workspace_left', {
-      warmTimeoutMs: warmTimeout,
-      teardownDueAt: new Date(now + warmTimeout).toISOString(),
-    });
-
-    return this.toPublicState(newState);
-  }
-
-  /**
-   * Mark a node as active. Called when a workspace starts on the node.
-   * Cancels any pending warm timeout alarm but preserves workspace deletion alarms.
-   */
   async markActive(): Promise<NodeLifecycleState> {
-    const state = await this.getStoredState();
-    if (!state) {
-      throw new Error('node_lifecycle_not_found: no state stored');
-    }
-
-    const previousClaim = state.claimedByTask;
-    state.status = 'active';
-    state.claimedByTask = null;
-    state.warmSince = null;
-    await this.ctx.storage.put('state', state);
-
-    // Recalculate alarm — pending workspace deletions still need to fire
-    await this.recalculateAlarm(null);
-
-    // Clear D1 warm_since
-    await this.updateD1WarmSince(state.nodeId, null);
-    if (previousClaim) await clearWarmNodeClaim(this.env, previousClaim, state.nodeId);
-    await this.recordDecision(state.nodeId, 'marked_active', 'workspace_started', {
-      previousClaim,
-    });
-
-    return this.toPublicState(state);
+    return this.warmPool().markActive();
   }
-
-  /**
-   * Try to claim a warm node for a new task. Only succeeds on `warm` nodes.
-   *
-   * Returns `{ claimed: true, state }` if the node was warm and is now active,
-   * or `{ claimed: false, state }` if the node was already active or destroying.
-   */
   async tryClaim(
     taskId: string,
     sourceTaskGuard?: SessionRecoverySourceTaskGuard
   ): Promise<WarmNodeClaimResult> {
-    return runNodeLifecycleTransition(this.ctx, () =>
-      this.tryClaimSerialized(taskId, sourceTaskGuard)
-    );
+    return this.warmPool().tryClaim(taskId, sourceTaskGuard);
   }
 
-  private async tryClaimSerialized(
-    taskId: string,
-    sourceTaskGuard?: SessionRecoverySourceTaskGuard
-  ): Promise<WarmNodeClaimResult> {
-    const state = await this.getStoredState();
-    if (!state) {
-      return {
-        claimed: false,
-        state: { nodeId: '', status: 'active', warmSince: null, claimedByTask: null },
-      };
-    }
-
-    if (state.status === 'active' && state.claimedByTask === taskId) {
-      const claimResult = await persistWarmNodeClaim(
-        this.env,
-        state.nodeId,
-        taskId,
-        sourceTaskGuard
-      );
-      return claimResult === 'claimed'
-        ? { claimed: true, state: this.toPublicState(state) }
-        : {
-            claimed: false,
-            state: this.toPublicState(state),
-            ...(claimResult === 'source_task_revoked'
-              ? { reason: 'source_task_revoked' as const }
-              : {}),
-          };
-    }
-
-    if (state.status !== 'warm') {
-      return { claimed: false, state: this.toPublicState(state) };
-    }
-
-    // This single conditional D1 write both proves live recovery authority and
-    // records the exact node claim before the DO cancels its teardown alarm.
-    const claimResult = await persistWarmNodeClaim(this.env, state.nodeId, taskId, sourceTaskGuard);
-    if (claimResult !== 'claimed') {
-      return {
-        claimed: false,
-        state: this.toPublicState(state),
-        ...(claimResult === 'source_task_revoked'
-          ? { reason: 'source_task_revoked' as const }
-          : {}),
-      };
-    }
-
-    // Claim it
-    state.status = 'active';
-    state.claimedByTask = taskId;
-    state.warmSince = null;
-    await this.ctx.storage.put('state', state);
-
-    // Recalculate alarm — pending workspace deletions still need to fire
-    await this.recalculateAlarm(null);
-
-    // Clear D1 warm_since
-    await this.updateD1WarmSince(state.nodeId, null);
-    await this.recordDecision(state.nodeId, 'claimed', 'warm_node_reused', { taskId });
-
-    return { claimed: true, state: this.toPublicState(state) };
-  }
-
-  /** Release only the exact task's still-unconsumed warm-node claim. */
   async releaseClaim(taskId: string): Promise<{ released: boolean; state: NodeLifecycleState }> {
-    const state = await this.getStoredState();
-    if (!state) {
-      return {
-        released: false,
-        state: { nodeId: '', status: 'active', warmSince: null, claimedByTask: null },
-      };
-    }
-    if (state.status !== 'active' || state.claimedByTask !== taskId) {
-      return { released: false, state: this.toPublicState(state) };
-    }
-
-    const now = Date.now();
-    state.status = 'warm';
-    state.claimedByTask = null;
-    state.warmSince = now;
-    await this.ctx.storage.put('state', state);
-    await this.recalculateAlarm(now + (state.warmTimeoutOverrideMs ?? this.getWarmTimeoutMs()));
-    await this.updateD1WarmSince(state.nodeId, new Date(now).toISOString());
-    await clearWarmNodeClaim(this.env, taskId, state.nodeId);
-    await this.recordDecision(state.nodeId, 'claim_released', 'claim_unused', { taskId });
-    return { released: true, state: this.toPublicState(state) };
+    return this.warmPool().releaseClaim(taskId);
   }
-
-  /**
-   * Get current lifecycle state.
-   */
   async getStatus(): Promise<NodeLifecycleState> {
-    const state = await this.getStoredState();
-    if (!state) {
-      return { nodeId: '', status: 'active', warmSince: null, claimedByTask: null };
-    }
-    return this.toPublicState(state);
+    return this.warmPool().getStatus();
   }
 
   /**
@@ -346,7 +144,7 @@ export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
    * leaving an orphaned Durable Object alarm behind.
    */
   async finalizeDeletion(nodeId: string, userId: string): Promise<void> {
-    const previous = await this.getStoredState();
+    const previous = await this.warmPool().getStoredState();
     const state: StoredState = {
       nodeId,
       userId,
@@ -457,7 +255,7 @@ export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
     // initialized the per-node state record.
     await this.workspaceDeletionQueue().processExpired((attempt) => this.ctx.waitUntil(attempt));
 
-    const state = await this.getStoredState();
+    const state = await this.warmPool().getStoredState();
     if (!state) {
       await this.recalculateAlarm(null);
       return;
@@ -477,7 +275,7 @@ export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
 
     // status === 'warm' → check if warm timeout has actually expired
     if (state.warmSince) {
-      const warmTimeout = state.warmTimeoutOverrideMs ?? this.getWarmTimeoutMs();
+      const warmTimeout = state.warmTimeoutOverrideMs ?? this.warmPool().getWarmTimeoutMs();
       const warmExpiry = state.warmSince + warmTimeout;
       if (Date.now() < warmExpiry) {
         // Warm timeout hasn't expired yet — alarm fired for workspace deletion only
@@ -488,33 +286,9 @@ export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
 
     await this.ctx.blockConcurrencyWhile(async () => {
       // Re-read after acquiring the input gate: a claim may have won during D1 I/O.
-      const current = await this.getStoredState();
+      const current = await this.warmPool().getStoredState();
       if (!current || current.status !== 'warm') return;
       await this.handoffIdleNode(current);
-    });
-  }
-
-  // =========================================================================
-  // Private helpers
-  // =========================================================================
-
-  private async getStoredState(): Promise<StoredState | null> {
-    return (await this.ctx.storage.get<StoredState>('state')) ?? null;
-  }
-
-  /** Best-effort decision log row; never fails the transition (see node-lifecycle-decisions). */
-  private async recordDecision(
-    nodeId: string,
-    decision: NodeLifecycleDecision,
-    reason: string | null,
-    detail?: NodeLifecycleDecisionDetail
-  ): Promise<void> {
-    await recordNodeLifecycleDecision(this.env.DATABASE, {
-      nodeId,
-      source: 'node_lifecycle',
-      decision,
-      reason,
-      detail,
     });
   }
 
@@ -548,7 +322,7 @@ export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
 
       // Legacy destroying records also need the final occupancy fence.
       await this.ctx.blockConcurrencyWhile(async () => {
-        const current = await this.getStoredState();
+        const current = await this.warmPool().getStoredState();
         if (current?.status === 'destroying') await this.handoffIdleNode(current);
       });
       return;
@@ -607,10 +381,10 @@ export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
         state.warmSince = null;
         delete state.destroyingSince;
         await this.ctx.storage.put('state', state);
-        await this.updateD1WarmSince(state.nodeId, null);
+        await this.warmPool().updateD1WarmSince(state.nodeId, null);
         await this.recalculateAlarm(null);
         log.info('node_lifecycle.warm_handoff_preserved', { nodeId: state.nodeId });
-        await this.recordDecision(
+        await this.warmPool().recordDecision(
           state.nodeId,
           'warm_handoff_preserved',
           'reservation_or_claim_won',
@@ -628,9 +402,14 @@ export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
         userId: state.userId,
         warmSince: state.warmSince ? new Date(state.warmSince).toISOString() : null,
       });
-      await this.recordDecision(state.nodeId, 'warm_expired_destroying', 'warm_timeout_elapsed', {
-        warmSince: state.warmSince ? new Date(state.warmSince).toISOString() : null,
-      });
+      await this.warmPool().recordDecision(
+        state.nodeId,
+        'warm_expired_destroying',
+        'warm_timeout_elapsed',
+        {
+          warmSince: state.warmSince ? new Date(state.warmSince).toISOString() : null,
+        }
+      );
     } catch (err) {
       log.error('node_lifecycle.alarm.d1_update_failed', {
         nodeId: state.nodeId,
@@ -645,7 +424,7 @@ export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
     reason: string,
     terminalProof: boolean
   ): Promise<void> {
-    await this.recordDecision(
+    await this.warmPool().recordDecision(
       nodeId,
       terminalProof ? 'deletion_finalized' : 'destroying_state_retired',
       reason
@@ -670,58 +449,11 @@ export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
     await this.recalculateAlarm(null);
   }
 
-  private async isUserOwnedNode(nodeId: string): Promise<boolean> {
-    return isUserOwnedLifecycleNode(this.env, nodeId);
-  }
-
-  private getWarmTimeoutMs(): number {
-    const envValue = this.env.NODE_WARM_TIMEOUT_MS;
-    if (envValue) {
-      const parsed = parseInt(envValue, 10);
-      if (Number.isFinite(parsed) && parsed > 0) return parsed;
-    }
-    return DEFAULT_NODE_WARM_TIMEOUT_MS;
-  }
-
   private getMaxDestroyingAgeMs(): number {
     const parsed = Number.parseInt(this.env.NODE_LIFECYCLE_MAX_DESTROYING_AGE_MS ?? '', 10);
     return Number.isFinite(parsed) && parsed > 0
       ? parsed
       : DEFAULT_NODE_LIFECYCLE_MAX_DESTROYING_AGE_MS;
-  }
-
-  private toPublicState(state: StoredState): NodeLifecycleState {
-    return {
-      nodeId: state.nodeId,
-      status: state.status,
-      warmSince: state.warmSince ? new Date(state.warmSince).toISOString() : null,
-      claimedByTask: state.claimedByTask,
-    };
-  }
-
-  private async updateD1WarmSince(nodeId: string, value: string | null): Promise<void> {
-    try {
-      await this.env.DATABASE.prepare(
-        `UPDATE nodes SET warm_since = ?, updated_at = ? WHERE id = ?`
-      )
-        .bind(value, new Date().toISOString(), nodeId)
-        .run();
-    } catch (err) {
-      log.error('node_lifecycle.d1_warm_since_update_failed', {
-        nodeId,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
-
-  /**
-   * Get the warm alarm time if the node is in warm state.
-   */
-  private async getWarmAlarmTime(): Promise<number | null> {
-    const state = await this.getStoredState();
-    if (!state || state.status !== 'warm' || !state.warmSince) return null;
-    const warmTimeout = state.warmTimeoutOverrideMs ?? this.getWarmTimeoutMs();
-    return state.warmSince + warmTimeout;
   }
 
   /**
@@ -738,8 +470,8 @@ export class NodeLifecycle extends DurableObject<NodeLifecycleEnv> {
     return new NodeLifecycleWorkspaceDeletionQueue(
       this.env,
       this.ctx.storage,
-      () => this.getWarmAlarmTime(),
-      async () => (await this.getStoredState())?.nodeId
+      () => this.warmPool().getWarmAlarmTime(),
+      async () => (await this.warmPool().getStoredState())?.nodeId
     );
   }
 }

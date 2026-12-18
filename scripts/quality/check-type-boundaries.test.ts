@@ -160,3 +160,19 @@ describe('type-boundary ratchet audit', () => {
     expect(auditTypeBoundaries(root).blockingCounts['local-record-guard']).toBe(2);
   });
 });
+
+describe('deployment smoke boundary coverage', () => {
+  it('audits helpers and specs under tests/smoke while ordinary unit fixtures remain exempt', () => {
+    const root = fixtureRepo({
+      'tests/smoke/deploy-check.ts': "const parsed = JSON.parse('{}') as { type: string };",
+      'tests/smoke/example.spec.ts': "const parsed = JSON.parse('{}') as { ok: boolean };",
+      'src/tests/unit.ts': "const parsed = JSON.parse('{}') as { ok: boolean };",
+    });
+    const result = auditTypeBoundaries(root);
+    expect(result.blockingCounts['typed-json-parse']).toBe(2);
+    expect(result.findings.map((f) => f.file)).toEqual([
+      'tests/smoke/deploy-check.ts',
+      'tests/smoke/example.spec.ts',
+    ]);
+  });
+});

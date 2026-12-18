@@ -56,6 +56,10 @@ vi.mock('../../../src/services/project-data', () => ({
   },
 }));
 
+vi.mock('../../../src/services/session-sleep-request', () => ({
+  sleepWorkspaceSessionForRequest: mocks.sleepWorkspaceSession,
+}));
+
 vi.mock('../../../src/services/session-sleep', async (importOriginal) => ({
   // The real deferral classifier: the 409 mapping under test depends on it.
   isSafeSleepDeferral: (
@@ -110,7 +114,8 @@ describe('session-scoped sleep and resume', () => {
     return app().request(
       `/api/projects/project-1/sessions/session-1${path}`,
       { method: 'POST' },
-      env
+      env,
+      { waitUntil: vi.fn(), passThroughOnException: vi.fn(), props: {} }
     );
   }
 
@@ -156,6 +161,7 @@ describe('session-scoped sleep and resume', () => {
       workspaceId: 'ws-owner',
       userId: 'owner-1',
       reason: 'Explicit session sleep API request',
+      nodeId: 'node-1',
     });
   });
 
@@ -169,6 +175,7 @@ describe('session-scoped sleep and resume', () => {
       workspaceId: 'ws-owner',
       userId: 'owner-1',
       reason: 'Explicit session sleep by a shared-access member',
+      nodeId: 'node-1',
     });
   });
 

@@ -2,18 +2,18 @@
 // of the hosted bootstrap grant and claim lifetime. Every owner action passes its
 // origin, size, form and session checks before reaching the job module.
 import { AGENT_API_PREFIX, agentApi } from './agent-api';
-import { agentAccessSection } from './agent-page';
 import { clearQueue } from './agent-queue';
 import { saveAgentTrust, TRUST_MAX_LENGTH } from './agent-trust';
-import { githubTokenSection, saveGithubToken } from './github-token';
+import { bringAlarmForward } from './alarm-schedule';
+import { saveGithubToken } from './github-token';
 import {
-  accessRecovery,
   bootstrapNext,
   configuredNext,
   COOKIE,
   cookie,
   equal,
   escape,
+  fragment,
   hash,
   ownerPage,
   page,
@@ -23,10 +23,11 @@ import {
   seeHome,
   sessionTtl,
 } from './html';
+import { maintenanceAlarm } from './job-watch';
 import { maintenanceJobAction } from './jobs';
-import { maintenanceDeploymentPanel } from './panel';
-import { ensureInternalRepoAlarm, internalRepoAlarm, ownerSync } from './repo-sync';
-import { saveStagingMode, stagingModeBanner, stagingModeSection } from './staging-mode';
+import { ownerRead, SECTION_PATH, sectionName } from './owner-page';
+import { ensureInternalRepoAlarm, ownerSync } from './repo-sync';
+import { saveStagingMode } from './staging-mode';
 import type { OwnerRecord, ServiceEnv, ServiceState } from './types';
 import { SERVICE_BUNDLE_VERSION } from './version';
 
@@ -64,8 +65,16 @@ export class MaintenanceCoordinator {
     this.queue = Promise.resolve();
   }
   async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    // Read-only owner views skip the queue: they write nothing (owner-page.ts), so they cannot
+    // interleave with a queued read-modify-write, and a slow mutation cannot hold them up.
+    if (request.method === 'GET' && isReadPath(url.pathname))
+      return this.guard(this.read(request, url));
     const run = this.queue.then(() => this.handle(request));
     this.queue = run.catch(() => undefined);
+    return this.guard(run);
+  }
+  async guard(run: Promise<Response>): Promise<Response> {
     try {
       return await run;
     } catch {
@@ -75,16 +84,38 @@ export class MaintenanceCoordinator {
       );
     }
   }
-  /** Daily internal repo sync and import follow-up (repo-sync.ts). */
+  /** The coordinator alarm: job watch and internal repo routine (job-watch.ts). */
   async alarm(): Promise<void> {
-    const run = this.queue.then(() => internalRepoAlarm(this));
+    const run = this.queue.then(() => maintenanceAlarm(this));
     this.queue = run.catch(() => undefined);
     try {
       await run;
-    } catch {
-      // Never leave the schedule unarmed after a failed check.
-      await this.state.storage.setAlarm?.(Date.now() + 3600000);
+    } catch (error) {
+      console.error('Coordinator alarm failed', {
+        error: error instanceof Error ? error.message : 'unknown',
+      });
+      // Never leave the schedule unarmed after a failed check, nor push back an earlier one.
+      await bringAlarmForward(this.state.storage, Date.now() + 3600000);
     }
+  }
+  /** `GET /`, `GET /sections/<name>` and `GET /health`, outside the queue. */
+  async read(request: Request, url: URL): Promise<Response> {
+    if (url.pathname === '/health') return this.health();
+    const refused = refuseRequest(request, url, this.env.INSTALLER_ORIGIN);
+    if (refused) return refused;
+    const owner = await this.state.storage.get<OwnerRecord>('owner');
+    if (!owner)
+      return page(
+        '<h1>Not claimed</h1><p>Open this service using the installer handoff. Public recovery is unavailable until ownership is established.</p>',
+        401
+      );
+    if (!(await hasOwnerSession(request, owner, Date.now())))
+      return request.headers.get('X-SAM-Section') === '1'
+        ? fragment('<p>Sign in again.</p>', 401)
+        : page(recoveryForm(), 401);
+    if (!this.env.INSTALLATION_CONFIG)
+      return page(ownerPage('', bootstrapNext(this.env.INSTALLER_ORIGIN)));
+    return ownerRead(this, request, url);
   }
   async handle(request: Request): Promise<Response> {
     const url = new URL(request.url),
@@ -171,16 +202,7 @@ export class MaintenanceCoordinator {
       await clearQueue(this);
       return seeHome();
     }
-    if (this.env.INSTALLATION_CONFIG)
-      return page(
-        (await stagingModeBanner(this)) +
-          (await maintenanceDeploymentPanel(this)) +
-          (await agentAccessSection(this, origin)) +
-          (await stagingModeSection(this)) +
-          githubTokenSection(this) +
-          accessRecovery()
-      );
-    return page(ownerPage('', bootstrapNext(this.env.INSTALLER_ORIGIN)));
+    return page('<h1>Not found</h1>', 404);
   }
   /** The owner's trust setting for SAM agents; the only writer of it (agent-trust.ts). */
   async saveTrust(body: URLSearchParams, origin: string): Promise<Response> {
@@ -345,6 +367,11 @@ export class MaintenanceCoordinator {
   }
 }
 
+/** The owner views and `/health`, served outside the request queue. */
+function isReadPath(path: string): boolean {
+  return path === '/' || path === '/health' || path.startsWith(SECTION_PATH);
+}
+
 /** The rejection page for an unknown route, method or cross-origin mutation, else null. */
 function refuseRequest(
   request: Request,
@@ -352,14 +379,18 @@ function refuseRequest(
   installerOrigin: string | undefined
 ): Response | null {
   const path = url.pathname;
-  if (!ROUTES.includes(path)) return page('<h1>Not found</h1>', 404);
+  const section = path.startsWith(SECTION_PATH);
+  if (!ROUTES.includes(path) && !(section && sectionName(path.slice(SECTION_PATH.length))))
+    return page('<h1>Not found</h1>', 404);
   if (request.method !== 'GET' && request.method !== 'POST')
     return page('<h1>Method not allowed</h1>', 405);
   if (request.method === 'POST') {
     const expected = path === '/claim' ? installerOrigin : url.origin;
     if (request.headers.get('Origin') !== expected) return page('<h1>Forbidden</h1>', 403);
   }
-  if (path !== '/' && request.method !== 'POST') return page('<h1>Method not allowed</h1>', 405);
+  if (path !== '/' && !section && request.method !== 'POST')
+    return page('<h1>Method not allowed</h1>', 405);
+  if (section && request.method !== 'GET') return page('<h1>Method not allowed</h1>', 405);
   return null;
 }
 

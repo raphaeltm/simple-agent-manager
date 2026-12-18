@@ -61,6 +61,7 @@ describe('safe D1 failure categories', () => {
     ['D1_ERROR: storage operation exceeded its timeout and reset the object', 'd1_transient'],
     ['D1_ERROR: request overloaded: SQLITE_ERROR', 'd1_transient'],
     ['D1_ERROR: Network connection lost.', 'd1_transient'],
+    ['D1_ERROR: ReadableStream received over RPC disconnected prematurely.', 'd1_transient'],
     ['D1_ERROR: D1 DB is overloaded. Too many requests queued.', 'd1_transient'],
     [
       'D1_ERROR: D1 DB storage operation exceeded timeout which caused object to be reset.',
@@ -93,5 +94,27 @@ describe('safe D1 failure categories', () => {
     const cycle = new Error('D1_ERROR: private');
     cycle.cause = cycle;
     expect(d1ErrorCategory(cycle)).toBe('other');
+  });
+
+  it('treats a native RPC stream disconnect as a transient network interruption only', () => {
+    const disconnect = 'ReadableStream received over RPC disconnected prematurely.';
+    expect(d1CauseCode(new Error(`D1_ERROR: ${disconnect}`))).toBe('D1_NETWORK');
+    expect(
+      d1ErrorCategory(
+        new Error('Failed query: SELECT ?', { cause: new Error(`D1_ERROR: ${disconnect}`) })
+      )
+    ).toBe('d1_transient');
+    // Not native: a plain runtime/application error with the same words is never retried.
+    expect(d1ErrorCategory(new Error(disconnect))).toBeUndefined();
+    // Spoofed through Drizzle's parameter echo: only the driver cause below is inspected.
+    expect(
+      d1ErrorCategory(new Error(`Failed query: SELECT ?\nparams: D1_ERROR: ${disconnect}`))
+    ).toBeUndefined();
+    const spoofed = new Error(`Failed query: SELECT ?\nparams: D1_ERROR: ${disconnect}`);
+    expect(d1CauseCode(spoofed)).toBeUndefined();
+    // Embedded in another native reason: anchored to the reason start, so it stays `other`.
+    expect(
+      d1ErrorCategory(new Error(`D1_ERROR: syntax error near "${disconnect}": SQLITE_ERROR`))
+    ).toBe('other');
   });
 });

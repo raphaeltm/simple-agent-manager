@@ -200,7 +200,18 @@ usageRoutes.get('/ai', requireAuth(), requireApproved(), async (c) => {
     new Date(periodBounds.startDate),
     c.env
   );
-  for (const entry of localProviderUsage) {
+  for (const recorded of localProviderUsage) {
+    // Provider meters retain budget accounting for Gateway calls. Add only their direct subset:
+    // a direct call may use the very same provider and model as a Gateway-routed request.
+    const gateway = recorded.gatewayUsage;
+    const entry = {
+      ...recorded,
+      requests: recorded.requests - (gateway?.requests ?? 0),
+      inputTokens: recorded.inputTokens - (gateway?.inputTokens ?? 0),
+      outputTokens: recorded.outputTokens - (gateway?.outputTokens ?? 0),
+      estimatedCostUsd: recorded.estimatedCostUsd - (gateway?.estimatedCostUsd ?? 0),
+    };
+    if (entry.requests === 0) continue;
     mergeLocalProviderUsage(providerMap, entry);
     totalRequests += entry.requests;
     totalInputTokens += entry.inputTokens;

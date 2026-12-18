@@ -782,3 +782,14 @@ describe('runner budget (jobs a ready PR starts)', () => {
     expect(started(results)).toHaveLength(6);
   });
 });
+
+describe('smoke quality selection', () => {
+  it.each(['pull_request', 'push'] as const)(
+    'a smoke-only %s runs lint and code quality',
+    (eventName) => {
+      const results = simulate({ eventName, filters: filtersFor(['tests/smoke/deploy-check.ts']) });
+      expect(results.get('lint')).toBe('success');
+      expect(results.get('code-quality')).toBe('success');
+    }
+  );
+});

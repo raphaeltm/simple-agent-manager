@@ -12,7 +12,12 @@ import { formatOperationCursor, readOperationCursor } from './cursors';
 import { OperationError } from './errors';
 import { ideaTaskPredicateSql, isIdeaRow } from './idea-identity';
 import { isIdeaStatus, validateIdeaStatusTransition } from './idea-transitions';
-import { appendIdeaContentUpdate, prepareIdeaNoteUpdate } from './idea-update-parts';
+import {
+  appendIdeaContentUpdate,
+  prepareIdeaNoteUpdate,
+  validateIdeaTextLength,
+} from './idea-update-parts';
+import { markRejectedBeforeEffects } from './operation-effect-boundary';
 import { sanitizeUserInput } from './sanitize-user-input';
 import { UNTRUSTED_TEXT_GUIDANCE, untrustedTextBlock } from './untrusted-text';
 export { ideaTaskPredicateSql, isIdeaRow } from './idea-identity';
@@ -285,16 +290,12 @@ export async function getIdea(
 
 export function prepareIdeaCreate(ctx: OperationContext, input: IdeaCreateInput) {
   const limits = getPlatformOperationLimits(ctx.env);
-  const title =
-    typeof input.title === 'string'
-      ? sanitizeUserInput(input.title.trim()).slice(0, limits.ideaTitleMaxLength)
-      : '';
+  const title = typeof input.title === 'string' ? sanitizeUserInput(input.title.trim()) : '';
   if (!title)
     throw new OperationError('invalid_input', 'title is required and must be a non-empty string');
-  const content =
-    typeof input.content === 'string'
-      ? sanitizeUserInput(input.content).slice(0, limits.ideaContentMaxLength)
-      : null;
+  validateIdeaTextLength(title, limits.ideaTitleMaxLength, 'title');
+  const content = typeof input.content === 'string' ? sanitizeUserInput(input.content) : null;
+  if (content !== null) validateIdeaTextLength(content, limits.ideaContentMaxLength, 'content');
   const priority =
     typeof input.priority === 'number'
       ? clampOperationNumber(input.priority, 0, limits.dispatchMaxPriority, 'priority')
@@ -386,13 +387,20 @@ export async function prepareIdeaUpdate(
     statusTransition = { from: existing.status, to: nextStatus };
   }
   if (typeof input.title === 'string') {
-    const title = sanitizeUserInput(input.title.trim()).slice(0, limits.ideaTitleMaxLength);
+    const title = sanitizeUserInput(input.title.trim());
+    validateIdeaTextLength(title, limits.ideaTitleMaxLength, 'title');
     if (title) {
       updates.push('title = ?');
       bindValues.push(title);
     }
   }
-  appendIdeaContentUpdate(input, limits.ideaContentMaxLength, updates, bindValues);
+  appendIdeaContentUpdate(
+    input,
+    limits.ideaContentMaxLength,
+    existing.description,
+    updates,
+    bindValues
+  );
   if (typeof input.priority === 'number') {
     updates.push('priority = ?');
     bindValues.push(
@@ -408,13 +416,18 @@ export async function prepareIdeaUpdate(
     updates.push('updated_at = ?');
     const now = new Date().toISOString();
     bindValues.push(now, ideaId, input.projectId);
+    // Fence the validated append against every other content writer, including replace-mode
+    // updates. Otherwise two individually fitting appends can overflow after preparation.
+    const append = typeof input.content === 'string' && input.append !== false;
+    if (append) bindValues.push(existing.description);
     const statement = ctx.env.DATABASE.prepare(
-      `UPDATE tasks SET ${updates.join(', ')} WHERE id = ? AND project_id = ? AND ${ideaTaskPredicateSql()}`
+      `UPDATE tasks SET ${updates.join(', ')} WHERE id = ? AND project_id = ? AND ${ideaTaskPredicateSql()}${append ? ' AND description IS ?' : ''}`
     ).bind(...bindValues);
+    let changed: number | undefined;
     if (statusTransition) {
       const event = ctx.env.DATABASE.prepare(
         `INSERT INTO task_status_events (id, task_id, from_status, to_status, actor_type, actor_id, reason, created_at)
-       VALUES (?, ?, ?, ?, 'user', ?, ?, ?)`
+       SELECT ?, ?, ?, ?, 'user', ?, ?, ? WHERE changes() = 1`
       ).bind(
         ulid(),
         ideaId,
@@ -424,10 +437,18 @@ export async function prepareIdeaUpdate(
         null,
         now
       );
-      await ctx.env.DATABASE.batch([statement, event]);
+      const results = await ctx.env.DATABASE.batch([statement, event]);
+      changed = results[0]?.meta.changes;
     } else {
-      await statement.run();
+      changed = (await statement.run()).meta.changes;
     }
+    if (changed === 0)
+      throw markRejectedBeforeEffects(
+        new OperationError(
+          'conflict',
+          'Idea changed before this update was saved. Nothing was saved. Read it and retry; if the content is full, post a note instead.'
+        )
+      );
     const updatedFields = updates
       .filter((update) => !update.startsWith('updated_at'))
       .map((update) => update.slice(0, update.indexOf(' = ')));

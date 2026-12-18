@@ -148,14 +148,14 @@ async function updateOwnScript(
 export function serviceUpdateNotice(record: ServiceUpdateRecord | undefined): string {
   if (record?.status === 'failed')
     return (
-      '<div class="deployment-status deployment-status--attention" role="status"><strong>⚠ This service could not update itself</strong><p>Your SAM deployment succeeded. ' +
+      '<p class="svc-notice svc-notice--warn" role="status"><strong>This service could not update itself.</strong> Your SAM deployment succeeded. ' +
       escape(record.reason || 'The update failed') +
-      '. This service keeps running its current version, and the next successful deployment tries again.</p></div>'
+      '. This service keeps running its current version, and the next successful deployment tries again.</p>'
     );
   if (record?.status === 'updated')
     return (
       '<p class="muted">This service updated itself to match this deployment (source ' +
-      escape(record.sourceCommit.slice(0, 12)) +
+      escape(String(record.sourceCommit ?? '').slice(0, 12)) +
       ').</p>'
     );
   return '';

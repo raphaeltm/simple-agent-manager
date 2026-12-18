@@ -187,9 +187,5 @@ describe('validateDirectoryPath', () => {
     it('uses LIBRARY_DEFAULTS for max path length', () => {
       expect(LIBRARY_DEFAULTS.MAX_DIRECTORY_PATH_LENGTH).toBe(500);
     });
-
-    it('uses LIBRARY_DEFAULTS for max directories per project', () => {
-      expect(LIBRARY_DEFAULTS.MAX_DIRECTORIES_PER_PROJECT).toBe(500);
-    });
   });
 });

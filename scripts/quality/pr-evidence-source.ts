@@ -5,21 +5,15 @@
  * That file is the event payload captured when the run was TRIGGERED, so it is a
  * snapshot, not current state. Two consequences bit us repeatedly:
  *
- *   1. Editing a PR body to add missing evidence changed nothing, because
- *      `.github/workflows/ci.yml` runs on `pull_request` types [opened,
- *      synchronize, reopened, ready_for_review] — `edited` and `labeled` never
- *      fire it.
- *   2. `gh run rerun`, the obvious operator response to a failed evidence check,
- *      replays the SAME stale payload and fails identically on a body that was
- *      already fixed.
+ *   1. Editing a PR body originally started no CI run, so fixed evidence was
+ *      not observed until another push.
+ *   2. `gh run rerun` replays the SAME stale event payload and used to fail
+ *      identically even after the body had been fixed.
  *
- * The result was that fixing evidence required pushing a throwaway empty commit.
- *
- * Adding `edited` or `labeled` to those types would be worse: pull request runs
- * share one concurrency group per PR with
- * `cancel-in-progress: github.event_name == 'pull_request'`, so applying the
- * routine `coderabbit-review` label would cancel and restart the whole in-flight
- * suite. So the fix belongs here, at the source of truth, not in the trigger.
+ * CI now triggers on `edited` to revalidate mutable squash inputs (the skip-marker
+ * guard), superseding the old run whose metadata is stale. `labeled` remains
+ * absent: routine review labels must not restart CI. Live reads are still
+ * necessary for reruns and for edits made while a run is in flight.
  *
  * Live state is also the semantically correct input: these gates assert "does this
  * PR carry its evidence now", and body/labels are mutable PR metadata rather than

@@ -51,23 +51,29 @@ func NewManager() *Manager {
 }
 
 func (m *Manager) Create(workspaceID, sessionID, label, idempotencyKey string) (Session, bool, error) {
-	return m.create(workspaceID, sessionID, label, idempotencyKey, nil, false)
+	return m.create(workspaceID, sessionID, label, idempotencyKey, nil, false, false)
 }
 
 // CreateRouted converges same-process retries with matching original routing.
 // Legacy/reloaded sessions without that provenance fail closed.
 func (m *Manager) CreateRouted(workspaceID, sessionID, label, idempotencyKey, projectID, chatSessionID string) (Session, bool, error) {
-	return m.create(workspaceID, sessionID, label, idempotencyKey, &creationIdentity{label, projectID, chatSessionID}, false)
+	return m.create(workspaceID, sessionID, label, idempotencyKey, &creationIdentity{label, projectID, chatSessionID}, false, false)
 }
 
 // CreateRoutedOnEmptyWorkspace atomically admits a fresh standalone restore,
 // excluding concurrent normal session creation and other restore claims.
 func (m *Manager) CreateRoutedOnEmptyWorkspace(workspaceID, sessionID, projectID, chatSessionID string) (Session, bool, error) {
 	identity := &creationIdentity{"Restored session", projectID, chatSessionID}
-	return m.create(workspaceID, sessionID, identity.Label, "", identity, true)
+	return m.create(workspaceID, sessionID, identity.Label, "", identity, true, false)
 }
 
-func (m *Manager) create(workspaceID, sessionID, label, idempotencyKey string, identity *creationIdentity, requireEmpty bool) (Session, bool, error) {
+// ValidateRoutedCreation checks retry identity without publishing a new session.
+// A caller that will perform a message handoff must validate before side effects.
+func (m *Manager) ValidateRoutedCreation(workspaceID, sessionID, label, key, projectID, chatSessionID string) (Session, bool, error) {
+	return m.create(workspaceID, sessionID, label, key, &creationIdentity{label, projectID, chatSessionID}, false, true)
+}
+
+func (m *Manager) create(workspaceID, sessionID, label, idempotencyKey string, identity *creationIdentity, requireEmpty, validateOnly bool) (Session, bool, error) {
 	if workspaceID == "" {
 		return Session{}, false, fmt.Errorf("workspace ID is required")
 	}
@@ -91,10 +97,6 @@ func (m *Manager) create(workspaceID, sessionID, label, idempotencyKey string, i
 		}
 	}
 
-	if _, ok := m.workspaceSessions[workspaceID]; !ok {
-		m.workspaceSessions[workspaceID] = make(map[string]Session)
-	}
-
 	if existing, exists := m.workspaceSessions[workspaceID][sessionID]; exists {
 		if identity != nil && existing.matchesCreation(identity) {
 			return existing, true, nil
@@ -104,6 +106,12 @@ func (m *Manager) create(workspaceID, sessionID, label, idempotencyKey string, i
 
 	if requireEmpty && len(m.workspaceSessions[workspaceID]) != 0 {
 		return Session{}, false, fmt.Errorf("standalone restore requires an empty workspace session registry")
+	}
+	if validateOnly {
+		return Session{}, false, nil
+	}
+	if m.workspaceSessions[workspaceID] == nil {
+		m.workspaceSessions[workspaceID] = make(map[string]Session)
 	}
 	now := time.Now().UTC()
 	session := Session{

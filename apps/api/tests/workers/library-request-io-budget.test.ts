@@ -106,8 +106,8 @@ it('bounds full-metadata upload/replacement to twelve D1 plus one R2 operation',
   }
   expect(totals).toMatchInlineSnapshot(`
     [
-      13,
-      10,
+      12,
+      9,
       8,
     ]
   `);

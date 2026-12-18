@@ -46,8 +46,8 @@ export const SELFHOST_ONLY_PACKAGES: readonly string[] = ['pako'];
 export interface ImportGraph {
   /** Repository-relative paths of every source file reached, the entry included. */
   files: string[];
-  /** Bare package specifiers reached, mapped to the first file that imports each one. */
-  packages: Map<string, string>;
+  /** Bare package specifiers reached, with every importing file (exceptions must not hide another importer). */
+  packages: Map<string, Set<string>>;
 }
 
 function isFile(path: string): boolean {
@@ -72,7 +72,7 @@ function packageName(specifier: string): string {
 
 export function collectImportGraph(entry: string): ImportGraph {
   const seen = new Set<string>();
-  const packages = new Map<string, string>();
+  const packages = new Map<string, Set<string>>();
   const pending = [resolve(entry)];
   while (pending.length > 0) {
     const file = pending.pop() as string;
@@ -85,7 +85,9 @@ export function collectImportGraph(entry: string): ImportGraph {
         pending.push(resolveRelative(file, specifier));
       } else {
         const name = packageName(specifier);
-        if (!packages.has(name)) packages.set(name, relative(REPO_ROOT, file));
+        const importers = packages.get(name) ?? new Set<string>();
+        importers.add(relative(REPO_ROOT, file));
+        packages.set(name, importers);
         if (name.startsWith('@simple-agent-manager/')) {
           const packageDir = resolve(REPO_ROOT, 'packages', name.split('/')[1]!);
           const manifestPath = resolve(packageDir, 'package.json');
@@ -125,8 +127,15 @@ export function selfhostOnlyFindings(
   paths: readonly string[] = SELFHOST_ONLY_PATHS
 ): string[] {
   const files = graph.files.filter((file) => paths.some((p) => file.startsWith(p)));
-  const packages = SELFHOST_ONLY_PACKAGES.filter((name) => graph.packages.has(name)).map(
-    (name) => `package ${name} (imported by ${graph.packages.get(name)})`
+  const packages = SELFHOST_ONLY_PACKAGES.flatMap((name) =>
+    [...(graph.packages.get(name) ?? [])]
+      // Pako 1 already powers isomorphic-git. This bounded discard-output scanner
+      // is shared; vendored dgit/Pako 2 and every other direct import stay forbidden.
+      .filter(
+        (file) =>
+          !(name === 'pako' && file === 'packages/repo-hosting/src/repo-browse/artifacts-budget.ts')
+      )
+      .map((file) => `package ${name} (imported by ${file})`)
   );
   return [...files, ...packages];
 }

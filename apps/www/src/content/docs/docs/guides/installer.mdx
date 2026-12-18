@@ -121,14 +121,15 @@ create it, or [use your own domain](#use-your-own-domain-for-the-installer).
    **I saved it.**, and select **Open my installation service**. You need this credential to come
    back later. Bookmark the page that opens too: it is your installation service, and you return
    there to update SAM.
-5. **Start the build.** **Continue to installation controls →**, then **Install SAM**. The page
-   shows each stage as it runs (**Step 3 of 13**, with **Show all stages**) and refreshes itself.
+5. **Start the build.** **Continue to installation controls →**, then **Install SAM**. The
+   **Overview** tab shows each stage as it runs (**Step 3 of 13**, with **Show all stages**) and
+   when the build last reported, and updates itself without reloading the page.
    It usually takes about 30 minutes, because your account builds every part of SAM from the
    source you checked out. You can close the tab and come back. **Stop this build** cancels it.
 
    <img
      src="/images/docs/installer-build-progress-mobile.png"
-     alt="The installation service for sam.example.com while it builds: Installation in progress, Step 11 of 13: Publishing SAM, with a progress bar and the note that it usually takes about 30 minutes and refreshes every 15 seconds. The expanded stage list ticks off ten stages from Preparing the approved source to Starting the control plane, marks Publishing SAM in progress, and leaves Publishing the CLI and Checking your installation to come. Stop this build, Installation details and Access & recovery are collapsed below."
+     alt="The installation service for sam.example.com while it builds. The header shows the domain, a Building · step 11 of 13 status and the tabs Overview, Source, Agents and Settings. The Overview tab reads Installation in progress, Step 11 of 13: Publishing SAM, with a progress bar and the note that it usually takes about 30 minutes, when the build last reported and that it updates every 15 seconds. The expanded stage list ticks off ten stages from Preparing the approved source to Starting the control plane, marks Publishing SAM in progress, and leaves Publishing the CLI and Checking your installation to come. Stop this build and Installation details are collapsed below."
      width="320"
    />
 
@@ -141,7 +142,7 @@ create it, or [use your own domain](#use-your-own-domain-for-the-installer).
 
    <img
      src="/images/docs/installer-sam-is-live-mobile.png"
-     alt="The installation service once the build has finished: a green check over sam.example.com, the heading SAM is live, the line Built and running in your own Cloudflare account, one last step and it's yours, a Finish setting up SAM button and a Check for an update link."
+     alt="The installation service once the build has finished: the header with sam.example.com and a Live status above the Overview, Source, Agents and Settings tabs, then a green check, the heading SAM is live, the line Built and running in your own Cloudflare account, a Finish setting up SAM button and an Open SAM link. Below, the Version pane shows the deployed source with a Check for an update button, and Installation details is collapsed."
      width="320"
    />
    <img
@@ -184,7 +185,17 @@ The installation service is a Worker in your account named `sam-maintenance-…`
 `workers.dev` address. Bookmark it when you first open it; you can also find it under **Workers &
 Pages** in the Cloudflare dashboard. Opening it asks for your **Recovery credential** (**Open your
 installation service**).
-Under **Access & recovery** you can **Replace recovery credential** (save the new one before you
+The page has four tabs (`apps/installer/src/service/owner-page.ts`): **Overview** (the build, the
+deployed version, **Check for an update** and the installation details), **Source** (the
+installation's own copy of SAM's code), **Agents** (agent access, the deploy queue and recent agent
+calls) and **Settings** (staging mode, the GitHub read token, and access and recovery). A tab with
+something that needs you carries a dot. The page appears at once and fills each tab in from what
+the service last recorded; it never waits for a running build or a check of GitHub. The service
+itself checks the build every 30 seconds while one is unsettled, records its outcome and updates
+itself, with or without the page open (`apps/installer/src/service/job-watch.ts`). Long lists
+show their newest entries, with the rest behind **Show N older**.
+
+Under **Settings → Access & recovery** you can **Replace recovery credential** (save the new one before you
 confirm; the old one keeps working until then) and **Sign out**. A session lasts 24 hours.
 
 ## Update your SAM
@@ -195,6 +206,24 @@ Updates only move forward to newer releases. An update changes SAM's code, not i
 a database rollback, so rolling back to an older version isn't offered. A release is the newest
 commit on SAM's `main` branch whose full test run succeeded, tagged daily as `vYYYY.MM.DD`
 (`.github/workflows/release.yml`).
+
+### If SAM's GitHub history was replaced
+
+SAM's maintainers may restart the repository's git history: a new first commit becomes `main`,
+and the old history stays on GitHub under an archive tag. Your installation then runs a commit
+that shares no history with the new `main`, so no release can be shown to be newer than it.
+**Check for an update** then shows **GitHub history was replaced** instead of refusing
+(`apps/installer/src/service/history-replaced.ts`). It is offered only when:
+
+- the release is on GitHub `main`;
+- GitHub still knows your installed commit (the archive tag keeps it);
+- GitHub finds no common history between the two.
+
+Approve it once if you expected the restart. That release becomes your new starting point, and
+later updates must be newer than it again. Agents can never approve it: an agent deploy across a
+replaced history is refused with `HISTORY_REPLACED`. Your approval is listed under **Agent
+access → Recent agent calls and owner approvals**, and the build re-checks the same conditions
+before it starts.
 
 ### How the update check reads GitHub
 
@@ -216,7 +245,7 @@ while checking that the release is newer than your installed source. Retry in a 
 That is a different message from **This release does not support this installer protocol**, which
 means the release itself cannot be installed this way. Your installation is unchanged either way.
 
-**GitHub read token.** If GitHub keeps rate limiting the check, add a token under **GitHub read
+**GitHub read token.** If GitHub keeps rate limiting the check, add a token under **Settings → GitHub read
 token** on the service page: a fine-grained personal access token with **Public repositories
 (read-only)** access, or a classic token with no scopes. The service checks the token with GitHub,
 refuses a classic token that carries any scope, and stores it as a secret of the service's Worker
@@ -261,7 +290,7 @@ in your account: an Artifacts repo named `<service name>-source` (`apps/installe
   **Filling internal repo: N of M commits**; a fill that stops (a time limit, a deployment, a
   refused push) continues from where it stopped about ten minutes later, or at once with
   **Check again**. Builds use GitHub until the fill finishes.
-- **Kept current.** Once a day, and whenever you select **Sync now** on the service page, a short
+- **Kept current.** Once a day, and whenever you select **Sync now** on the service page's **Source** tab, a short
   job in your account fast-forwards the copy to GitHub's `main` (`apps/installer/src/service/sync-supervisor.ts`).
   If the copy's `main` was rewritten (it is not an earlier point of GitHub's, for example because
   an agent pushed to it), the sync moves it back onto GitHub's `main`. If GitHub's history itself was
@@ -286,14 +315,14 @@ release.
 SAM agents can push to the internal repo, deploy a commit, follow the build and sync the repo,
 using the [workload identity token](/docs/guides/workload-identity/) their own SAM installation
 issues (`apps/installer/src/service/agent-api.ts`). Nothing is allowed until you trust them, and
-only you can do that, on the service page: no agent and no API can change the setting. Trusting a
+only you can do that, on the service page's **Agents** tab: no agent and no API can change the setting. Trusting a
 project lets its agents deploy to this installation with its Cloudflare credentials, so trust only
 projects whose agents you would let deploy.
 
-**Turn it on.** On the service page, open **Agent access → Trust setting**, enter JSON naming the
+**Turn it on.** On the service page, open **Agents → Agent access → Trust setting**, enter JSON naming the
 SAM installation that issues the tokens and the projects whose agents you trust, and select **Save
 trust setting**. Find the issuer, project ID and user ID in a chat's **Details → Workload identity
-(OIDC)** on that installation. Once saved, the section says **On.** and shows the address agents'
+(OIDC)** on that installation. Once saved, the section is marked **On** and shows the address agents'
 tokens must name.
 
 ```json
@@ -315,12 +344,13 @@ tokens must name.
 
 An unknown field, a missing field or an invalid value is refused and the previous setting stays.
 Save an empty box to turn agent access off; while it is off, the agent API does not exist. The
-section also lists the last 20 agent calls, and counts calls refused before trust was
-established: an invalid token, or a valid one from a project or user you did not list.
+tab also lists the last 50 agent calls (the newest eight in view, the rest behind **Show N
+older**), and counts calls refused before trust was established: an invalid token, or a valid one
+from a project or user you did not list.
 
 <img
   src="/images/docs/installer-agent-access-mobile.png"
-  alt="The installation service's Agent access section on a phone. It reads On: agents from the sources below may push to the internal repo, deploy, read job status and sync, and their tokens must name the audience https://sam-maintenance-0123456789abcdef.example.workers.dev. The open Trust setting holds JSON with the issuer https://api.example.com/oidc and one allowed project, above Save trust setting. Deploy queue: held by Fix login redirect until 10:14 UTC, with Add CSV export waiting, and Clear the deploy queue. Recent agent calls lists a queue reservation and a deploy of commit 3f9c2e7a1b64 that was accepted (202) with its job, each with its time, project, user and task, then a note that one call was refused before trust was established, from a source not listed."
+  alt="The installation service's Agents tab on a phone. Agent access is marked On: agents from the sources below may push to the internal repo, deploy, read job status and sync, and their tokens must name the audience https://sam-maintenance-0123456789abcdef.example.workers.dev. The open Trust setting holds JSON with the issuer https://api.example.com/oidc and one allowed project, above Save trust setting. The Deploy queue pane is held by Fix login redirect until 10:14 UTC, with Add CSV export waiting, and Clear the deploy queue. Recent agent calls and owner approvals lists a queue reservation and a deploy of commit 3f9c2e7a1b64 that was accepted (202) with its job, each with its time, project, user and task, then a note that one call was refused before trust was established, from a source not listed."
   width="320"
 />
 
@@ -350,17 +380,18 @@ Agents never start a first install or a takeover: a deploy needs a finished firs
 The service adds no other checks to a deploy: no smoke tests, Durable Object migration guards or
 audits. Agents run tests and other checks themselves.
 
-**Staging mode.** A setting on the service page, under **Staging mode**, that only you can change
+**Staging mode.** A setting on the service page, under **Settings → Staging mode**, that only you can change
 (`apps/installer/src/service/staging-mode.ts`). No agent route reads or writes it. Turning it on
 asks you to confirm: trusted agents can then deploy code they wrote, and that code runs with this
 installation's Cloudflare credentials. Use it for test installations only. While it is on, a
-banner at the top of the page says so, and the section lists the last 20 changes. A job keeps the
+banner under the page's header says so on every tab, and **Change history** lists the last 20
+changes. A job keeps the
 mode it was requested under, including when you resume it. To turn it on, tick the box and select
 **Turn staging mode on**; **Turn staging mode off** reverses it.
 
 <img
   src="/images/docs/installer-staging-mode-mobile.png"
-  alt="The Staging mode section while it is off: Off. Agent deploys need a commit on GitHub main that is newer than the deployed one. An unticked box reads Trusted agents may then deploy code they wrote with this installation's Cloudflare credentials. Use it for test installations only. Below it is Turn staging mode on."
+  alt="The Staging mode section while it is off, marked Off: agent deploys need a commit on GitHub main that is newer than the deployed one. An unticked box reads Trusted agents may then deploy code they wrote with this installation's Cloudflare credentials. Use it for test installations only. Below it is Turn staging mode on."
   width="320"
 />
 
@@ -392,8 +423,8 @@ workflow used:
 - A place belongs to the verified token's issuer, project, user and task (or workspace, for a
   token without a task). The `taskId` and `label` an agent sends are shown, never trusted.
 
-The page's **Agent access** section shows the holder and the queue, with **Clear the deploy
-queue** to drop the holder and every reservation.
+The page's **Agents** tab shows the holder and the queue (the first five waiting in view), with
+**Clear the deploy queue** to drop the holder and every reservation.
 
 **Push to `agent/...` branches.** Artifacts tokens cannot be limited to some branches, so a push
 token could also move `main`. Agents push to `refs/heads/agent/<name>` by convention, and the

@@ -67,7 +67,8 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroup[] = [
     name: 'ideas_write',
     kind: 'write',
     destructive: true,
-    summary: 'Create and edit project ideas, post progress notes, and manage idea links.',
+    summary:
+      'Create and edit project ideas, post progress notes, and manage idea links. Oversized titles/content (including combined appends) return an error without saving any fields; shorten the title/plan or post a note instead.',
     methods: {
       create: {
         tool: 'create_idea',

@@ -24,6 +24,11 @@ export interface ServiceEnv {
   SAM_ARTIFACTS_BUCKET?: string;
   ARTIFACT_BASE_URL?: string;
   PROGRESS_REFRESH_SECONDS?: string;
+  /**
+   * Seconds between the coordinator alarm's checks of an unsettled job (accept, record success,
+   * self-update) (default 30, 5-300). The builder's own alarm watches the container.
+   */
+  JOB_WATCH_SECONDS?: string;
   BUILD_ESTIMATE_MINUTES?: string;
   BUILDER_CONTROL_SECRET?: string;
   BUILDER_MAX_SECONDS?: string;
@@ -132,6 +137,12 @@ export interface BuilderJobConfig extends Omit<InstallationConfig, 'adoption'> {
    * code on a takeover. Absent means production behaviour.
    */
   stagingMode?: true;
+  /**
+   * Present (always true) on an owner-approved update across a replaced GitHub history
+   * (history-replaced.ts): the builder re-checks that condition instead of the forward-only
+   * order. Never on an agent's job.
+   */
+  historyReplaced?: true;
 }
 
 export interface RequestedJob {
@@ -155,7 +166,13 @@ export interface InstallationManifest {
   updatedAt?: number;
   requestedJobId?: string;
   requestedJob?: RequestedJob;
-  pendingUpdate?: { sourceCommit: string; approvalHash: string; expires: number };
+  pendingUpdate?: {
+    sourceCommit: string;
+    approvalHash: string;
+    expires: number;
+    /** The deployed commit whose replaced history the owner is shown and asked to cross. */
+    historyReplacedFrom?: string;
+  };
   /** The service's update of its own Worker after the last successful job (self-update.ts). */
   serviceUpdate?: ServiceUpdateRecord;
 }
@@ -186,6 +203,8 @@ export interface BuilderJobView {
   deadline?: number;
   startedAt?: number;
   finishedAt?: number;
+  /** When the build container last reported its status. */
+  observedAt?: number;
   checkpoint?: BuildCheckpoint;
   failure?: BuildFailure;
   serviceBundle?: ServiceBundleRecord;

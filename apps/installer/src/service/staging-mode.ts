@@ -11,6 +11,7 @@
 // session and the same-origin check. No agent route writes it; agent answers report it as `mode`.
 // Every change is kept in a bounded change log shown on the page.
 import { escape } from './html';
+import { chip } from './section';
 import type { ServiceContext } from './types';
 
 const KEY = 'stagingMode';
@@ -56,40 +57,44 @@ const when = (time: number) => new Date(time).toISOString().slice(0, 16).replace
 /** A banner for the top of the owner page while staging mode is on, else empty. */
 export async function stagingModeBanner(service: ServiceContext): Promise<string> {
   return (await stagingModeOn(service))
-    ? '<p class="deployment-status--attention staging-mode-banner"><strong>Staging mode is on.</strong> Trusted agents may deploy any commit in the internal repo, including their own branches and older commits, without your approval. That code runs with this installation&#39;s Cloudflare credentials.</p>'
+    ? '<p class="svc-notice svc-notice--warn svc-banner staging-mode-banner" role="status"><strong>Staging mode is on.</strong> Trusted agents may deploy any commit in the internal repo without your approval, with this installation&#39;s Cloudflare credentials.</p>'
     : '';
 }
 
-/** The owner's staging mode control, next to the agent trust setting. */
+/** The owner's staging mode control (the Settings section). */
 export async function stagingModeSection(service: ServiceContext): Promise<string> {
   const on = await stagingModeOn(service);
   const log = (await service.state.storage.get<StagingModeChange[]>(LOG_KEY)) ?? [];
   const changes = log.length
-    ? '<ul class="agent-calls">' +
+    ? '<details class="svc-more"><summary>Change history (' +
+      String(log.length) +
+      ')</summary><ul class="svc-list">' +
       log
         .map(
           (change) =>
-            '<li>Turned ' +
+            '<li><p>Turned ' +
             (change.enabled ? 'on' : 'off') +
-            ' <span class="muted">' +
+            ' <span class="svc-meta">' +
             escape(when(change.at)) +
-            '</span></li>'
+            '</span></p></li>'
         )
         .join('') +
-      '</ul>'
+      '</ul></details>'
     : '';
   return (
-    '<section class="staging-mode"><h2>Staging mode</h2>' +
+    '<section class="svc-pane sam-glass sam-glass-rim staging-mode"><div class="svc-pane-head"><h2>Staging mode</h2>' +
+    chip(on ? 'On' : 'Off', on ? 'warn' : 'neutral') +
+    '</div>' +
     (on
-      ? '<p><strong>On.</strong> Agent deploys may build any commit in the internal repo, in any order, and a database ahead of the code is accepted. Migration safety checks still run.</p>'
-      : '<p><strong>Off.</strong> Agent deploys need a commit on GitHub main that is newer than the deployed one.</p>') +
+      ? '<p>Agent deploys may build any commit in the internal repo, in any order, and a database ahead of the code is accepted. Migration safety checks still run.</p>'
+      : '<p>Agent deploys need a commit on GitHub main that is newer than the deployed one.</p>') +
     '<form method="post" action="/staging-mode"><input type="hidden" name="mode" value="' +
     (on ? 'off' : 'on') +
     '">' +
     (on
       ? ''
       : '<label><input type="checkbox" name="understood" value="yes" required> Trusted agents may then deploy code they wrote with this installation&#39;s Cloudflare credentials. Use it for test installations only.</label>') +
-    '<button class="quiet">' +
+    '<button class="svc-btn sam-raised">' +
     (on ? 'Turn staging mode off' : 'Turn staging mode on') +
     '</button></form>' +
     changes +

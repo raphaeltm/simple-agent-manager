@@ -19,8 +19,9 @@ import { getUserId } from '../middleware/auth';
 import { AppError, errors } from '../middleware/error';
 import { requireProjectCapability } from '../middleware/project-auth';
 import { requireSessionWriter } from '../services/session-access';
-import { isSafeSleepDeferral, sleepWorkspaceSession } from '../services/session-sleep';
+import { isSafeSleepDeferral } from '../services/session-sleep';
 import { SessionSleepError } from '../services/session-sleep-errors';
+import { sleepWorkspaceSessionForRequest } from '../services/session-sleep-request';
 import { resolveLiveWorkspaceForSession } from './chat-workspace-resolver';
 import { resumeOwnedAgentSession } from './workspaces/agent-session-suspend-resume';
 
@@ -41,10 +42,11 @@ export function registerChatSessionControlRoutes(chatRoutes: Hono<{ Bindings: En
       sessionId,
       userId: writer.ownerUserId,
     });
-    if (!workspace) throw errors.notFound('No active workspace found for this session');
+    if (!workspace?.nodeId) throw errors.notFound('No active workspace found for this session');
 
-    const result = await sleepWorkspaceSession(c.env, {
+    const result = await sleepWorkspaceSessionForRequest(c.env, {
       workspaceId: workspace.id,
+      nodeId: workspace.nodeId,
       userId: writer.ownerUserId,
       reason:
         writer.role === 'grantee'

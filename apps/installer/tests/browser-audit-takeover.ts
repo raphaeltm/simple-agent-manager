@@ -23,8 +23,8 @@ export async function auditTakeoverPanel(
       stateBucket: `team-${'deploy-state-'.repeat(4)}bucket`,
     },
   });
-  await page.goto(target);
-  await expect(page.locator('.deployment-status strong')).toHaveText('Ready to take over');
+  await page.goto(target + '/?tab=overview');
+  await expect(page.locator('.deployment-status h2')).toHaveText('Ready to take over');
   await expect(page.getByText('the build deploys the approved source over it')).toBeVisible();
   // The approval states what is checked, and the settings the deploy applies outside that check.
   await expect(
@@ -61,7 +61,7 @@ export async function auditTakeoverPanel(
     createdAt: Date.now(),
     lastSuccessfulCommit: config.sourceCommit,
   });
-  await page.goto(target);
+  await page.goto(target + '/?tab=overview');
   await expect(page.getByRole('heading', { name: 'Takeover complete' })).toBeVisible();
   await expect(page.locator('.ready-lede')).toHaveText(
     'This service now builds and updates the SAM that was already running here. Its data, keys and users are as they were. The settings it ran with were kept, except container limits and web app build settings that your old deployment set in GitHub: those are now SAM defaults.'

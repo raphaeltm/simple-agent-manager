@@ -6,7 +6,7 @@ import {
 } from '../../services/vm-admission-control';
 import { recoverNodeBoot } from './boot-recovery';
 import { assertClaimedNodeAvailable } from './claimed-node-availability';
-import { getNodeAgentReadinessFailure } from './readiness';
+import { getBootReadinessFailure } from './readiness';
 import type { TaskRunnerContext, TaskRunnerState } from './types';
 
 const DEFAULT_FIRST_HEARTBEAT_TIMEOUT_MS = 360_000;
@@ -75,12 +75,25 @@ export async function handleNodeAgentReady(
       DEFAULT_FIRST_HEARTBEAT_TIMEOUT_MS
     )
   );
-  const readinessFailure = getNodeAgentReadinessFailure(
-    node,
-    agentReadyStartedAt,
-    rc.getAgentReadyFreshnessSkewMs(),
-    rc.env.VM_AGENT_REQUIRED_VERSION
-  );
+  const readinessFailure = getBootReadinessFailure(node, agentReadyStartedAt, rc);
+  // The callback's durable readiness record wins over elapsed poll time. A delayed
+  // alarm is not proof of failed boot; workspace dispatch uses this same predicate.
+  if (readinessFailure === null) {
+    log.info('task_runner_do.step.node_agent_ready', {
+      taskId: state.taskId,
+      nodeId: state.stepResults.nodeId,
+      elapsedMs: elapsed,
+      lastHeartbeatAt: node?.last_heartbeat_at,
+      agentReadyAt: node?.agent_ready_at,
+    });
+    await markVmAdmissionNodeReady(rc.env, {
+      taskId: state.taskId,
+      nodeId: state.stepResults.nodeId,
+    });
+    await rc.advanceToStep(state, 'workspace_creation');
+    return;
+  }
+
   let reason: string | null = null;
   if (
     !node?.last_heartbeat_at &&
@@ -111,22 +124,6 @@ export async function handleNodeAgentReady(
       requiredVersion: rc.env.VM_AGENT_REQUIRED_VERSION,
     });
     await recoverNodeBoot(state, rc, reason);
-    return;
-  }
-
-  if (readinessFailure === null) {
-    log.info('task_runner_do.step.node_agent_ready', {
-      taskId: state.taskId,
-      nodeId: state.stepResults.nodeId,
-      elapsedMs: elapsed,
-      lastHeartbeatAt: node?.last_heartbeat_at,
-      agentReadyAt: node?.agent_ready_at,
-    });
-    await markVmAdmissionNodeReady(rc.env, {
-      taskId: state.taskId,
-      nodeId: state.stepResults.nodeId,
-    });
-    await rc.advanceToStep(state, 'workspace_creation');
     return;
   }
 
