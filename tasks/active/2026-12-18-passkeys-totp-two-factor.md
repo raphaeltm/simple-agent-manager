@@ -2,6 +2,10 @@
 
 SAM task: `01MA5GWHCPRY4G78RKQDA2HYZ2`. Branch: `sam/wanna-add-passkeys-totp-a2hyz2`.
 
+## Constraint
+
+Raphaël (mid-task): do not ship. Keep the PR a draft, verify locally with good UX, and send screenshots of the flow (and a short video) to his inbox. No staging deploy, no merge.
+
 ## Problem
 
 Raphaël: "I wanna add passkeys and totp so the user can 2fa. Later on we'll choose surfaces where

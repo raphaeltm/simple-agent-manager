@@ -15,6 +15,7 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
 } from '@simplewebauthn/server';
+import { isoBase64URL } from '@simplewebauthn/server/helpers';
 
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
@@ -84,20 +85,6 @@ function parseTransports(raw: unknown): string[] | undefined {
   }
 }
 
-function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
-  const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
-  const binary = atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4));
-  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-function bytesToBase64Url(bytes: Uint8Array): string {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
 /** The user's passkeys; a malformed row is skipped and logged, never fatal (rule 50). */
 async function listStoredPasskeys(env: Env, userId: string): Promise<StoredPasskey[]> {
   const { results } = await env.DATABASE.prepare(
@@ -119,7 +106,7 @@ async function listStoredPasskeys(env: Env, userId: string): Promise<StoredPassk
       out.push({
         id: row.id,
         credentialId: row.credential_id,
-        publicKey: base64UrlToBytes(row.public_key),
+        publicKey: isoBase64URL.toBuffer(row.public_key),
         counter: typeof row.counter === 'number' ? row.counter : 0,
         transports: parseTransports(row.transports),
       });
@@ -197,7 +184,7 @@ export async function registerPasskey(
       id,
       input.userId,
       credential.id,
-      bytesToBase64Url(credential.publicKey),
+      isoBase64URL.fromBuffer(credential.publicKey),
       credential.counter,
       credential.transports ? JSON.stringify(credential.transports) : null,
       credentialDeviceType,
