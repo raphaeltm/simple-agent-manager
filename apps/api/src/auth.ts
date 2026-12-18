@@ -22,6 +22,13 @@ import {
 import { emailSignInPlugins } from './services/email-sign-in';
 import { establishFirstSuperadmin, FIRST_SUPERADMIN_SETTING } from './services/first-superadmin';
 import { refreshGitHubAccessToken } from './services/github-oauth-refresh';
+import {
+  githubApiHeaders,
+  githubEmailSchema,
+  githubUserSchema,
+  normalizeEmail,
+  selectPrimaryGitHubEmail,
+} from './services/github-sign-in-profile';
 import { gitLabLoginProvider } from './services/gitlab-login-provider';
 import { keepLinkedAccountEmail } from './services/linked-account-identity';
 import {
@@ -34,7 +41,7 @@ import { scheduleAccountLinkedAlert } from './services/security-alerts';
 import { withSessionLookupRecovery } from './services/session-lookup-recovery';
 import { isSignupApprovalRequired } from './services/signup-approval';
 
-export { refreshGitHubAccessToken };
+export { refreshGitHubAccessToken, selectPrimaryGitHubEmail };
 export type { CreateAuthOptions } from './auth-options';
 
 const log = createModuleLogger('auth');
@@ -82,74 +89,6 @@ WHERE id = ?1
     WHERE election.key = ?3
   )
 `;
-
-interface GitHubEmailResponse {
-  email: string;
-  primary: boolean;
-  verified: boolean;
-}
-
-const GITHUB_API_VERSION = '2022-11-28';
-
-const githubUserSchema = v.object({
-  // GitHub sends a number; normalised to the string stored in `accounts.account_id`.
-  id: v.pipe(v.union([v.number(), v.string()]), v.transform(String)),
-  login: v.optional(v.nullable(v.string())),
-  name: v.optional(v.nullable(v.string())),
-  email: v.optional(v.nullable(v.string())),
-  avatar_url: v.optional(v.nullable(v.string())),
-});
-
-const githubEmailSchema = v.object({
-  email: v.string(),
-  primary: v.boolean(),
-  verified: v.boolean(),
-});
-
-function githubApiHeaders(accessToken: string): HeadersInit {
-  return {
-    Authorization: `Bearer ${accessToken}`,
-    Accept: 'application/vnd.github+json',
-    'User-Agent': 'SAM-Auth',
-    'X-GitHub-Api-Version': GITHUB_API_VERSION,
-  };
-}
-
-function normalizeEmail(email: string | null | undefined): string | null {
-  if (!email) {
-    return null;
-  }
-  const trimmed = email.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-export function selectPrimaryGitHubEmail(
-  userEmail: string | null | undefined,
-  emails: GitHubEmailResponse[] | null | undefined
-): string | null {
-  const normalizedUserEmail = normalizeEmail(userEmail);
-  const normalizedEmails = (emails || [])
-    .map((entry) => ({
-      email: normalizeEmail(entry.email),
-      primary: Boolean(entry.primary),
-      verified: Boolean(entry.verified),
-    }))
-    .filter((entry): entry is { email: string; primary: boolean; verified: boolean } =>
-      Boolean(entry.email)
-    );
-
-  const verifiedPrimary = normalizedEmails.find((entry) => entry.primary && entry.verified);
-  if (verifiedPrimary) {
-    return verifiedPrimary.email;
-  }
-
-  const primary = normalizedEmails.find((entry) => entry.primary);
-  if (primary) {
-    return primary.email;
-  }
-
-  return normalizedUserEmail;
-}
 
 export async function createAuth(env: Env, options: CreateAuthOptions = {}) {
   const db = drizzle(env.DATABASE, { schema });
