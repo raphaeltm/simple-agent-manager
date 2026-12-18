@@ -106,26 +106,36 @@ Old CalVer tags keep naming old commits. Nothing is deleted.
 ## Roll back
 
 Use this if the new `main` cannot be made to build or deploy in the same window. The old history
-is intact under the archive tag, so a rollback is the cut-over in reverse:
+is intact under the archive tag, so a rollback is the cut-over in reverse. Run it from the clone
+that ran the cut-over, or pass the same `--state-dir` to both ruleset commands:
 
 ```bash
-scripts/deploy/fresh-root-cutover.sh ruleset-open
+scripts/deploy/fresh-root-cutover.sh ruleset-open --state-dir <cut-over state dir>
+# Keep the new root known to GitHub, so services can still detect the reverse replacement.
+git push origin "<new-root-sha>:refs/tags/archive/fresh-root-attempt-YYYY-MM-DD"
 git fetch origin "refs/tags/archive/pre-fresh-root-YYYY-MM:refs/tags/archive/pre-fresh-root-YYYY-MM"
 git push --force-with-lease=main:<new-root-sha> origin "archive/pre-fresh-root-YYYY-MM^{commit}:refs/heads/main"
-scripts/deploy/fresh-root-cutover.sh ruleset-restore
+scripts/deploy/fresh-root-cutover.sh ruleset-restore --state-dir <cut-over state dir>
+# Publish a release on the restored tip whose CalVer tag is higher than the cut-over's tag.
+gh release create vYYYY.MM.DD.<N+1> --target "<restored main sha>" --latest --notes "Rollback of the history restart"
 ```
 
 - **Use the lease.** `--force-with-lease` on the new root makes the push fail if anything landed
   on the new `main` in the meantime. Decide about that commit before retrying.
-- **The release.** The release the cut-over published (`vYYYY.MM.DD[.N]` on the new root) stays
-  marked latest until a newer one exists. Mark the previous release as latest again
-  (`gh release edit <previous-tag> --latest`) so services offer a release on the restored line.
+- **The release must be a higher tag.** Installation services pick the highest CalVer **tag**
+  (`latestRelease` in `apps/installer/src/service/github-read.ts` reads tags over git and ignores
+  GitHub's "latest" marker). Re-marking the previous release as latest does nothing: the cut-over's
+  tag on the new root would stay the highest. Leave that tag in place, since it and the
+  `archive/fresh-root-attempt-*` tag keep the new root known to GitHub.
 - **Services.** An installation service that already approved the update across the replaced
   history now sees the same situation in reverse: its deployed commit (the new root) shares no
   history with the restored `main`. Its owner approves the one "GitHub history was replaced"
-  update again. Services that never updated after the cut-over are unaffected.
-- **Production on Actions.** The restored `main`'s next green CI run deploys it as usual. If you
-  need the old tip deployed at once, run Deploy Production on `main`.
+  update to the rollback release. Services that never updated after the cut-over see an ordinary
+  forward update.
+- **Production on Actions.** Run **Deploy Production** on `main` by hand after the restore. Do not
+  wait for the next green CI run: if a deploy of the new root failed partway, it wrote no success
+  marker, so the automatic gate (`scripts/deploy/validate-production-dispatch.ts`) can treat the
+  old tip as already deployed and skip it, leaving production partly on the new root.
 
 ## Live rehearsal on staging 2 (required)
 
