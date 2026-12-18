@@ -155,7 +155,7 @@ export function serviceUpdateNotice(record: ServiceUpdateRecord | undefined): st
   if (record?.status === 'updated')
     return (
       '<p class="muted">This service updated itself to match this deployment (source ' +
-      escape(record.sourceCommit.slice(0, 12)) +
+      escape(String(record.sourceCommit ?? '').slice(0, 12)) +
       ').</p>'
     );
   return '';

@@ -35,7 +35,7 @@ export async function auditGithubReads(
   Object.assign(env, { GITHUB_READ_ATTEMPTS: '2', GITHUB_READ_BACKOFF_MS: '0' });
   try {
     // The token control as an owner first sees it.
-    await page.goto(target);
+    await page.goto(target + '/?tab=settings');
     const section = page.locator('section.github-token');
     await expect(section.getByRole('heading', { name: 'GitHub read token' })).toBeVisible();
     await expect(section).toContainText('Not set.');
@@ -57,7 +57,7 @@ export async function auditGithubReads(
         },
       });
     };
-    await page.goto(target);
+    await page.goto(target + '/?tab=overview');
     await page.getByRole('button', { name: 'Check for an update', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Update unavailable' })).toBeVisible();
     await expect(
@@ -72,7 +72,7 @@ export async function auditGithubReads(
 
     // The release lookup itself rate-limited: no token advice (github.com never receives it).
     github = () => new Response('', { status: 429, headers: { 'retry-after': '0' } });
-    await page.goto(target);
+    await page.goto(target + '/?tab=overview');
     await page.getByRole('button', { name: 'Check for an update', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Could not check releases' })).toBeVisible();
     await expect(page.getByText(/while looking up the latest release/)).toBeVisible();
@@ -88,7 +88,7 @@ export async function auditGithubReads(
         return Response.json({ schemaVersion: 1, protocolVersion: 999 });
       return new Response(null, { status: 200 });
     };
-    await page.goto(target);
+    await page.goto(target + '/?tab=overview');
     await page.getByRole('button', { name: 'Check for an update', exact: true }).click();
     await expect(
       page.getByText('This release does not support this installer protocol.')
@@ -109,7 +109,7 @@ export async function auditGithubReads(
         return new Response(protocol);
       return new Response(null, { status: 200 });
     };
-    await page.goto(target);
+    await page.goto(target + '/?tab=overview');
     await page.getByRole('button', { name: 'Check for an update', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'GitHub history was replaced' })).toBeVisible();
     await expect(page.getByText(/Agents can never approve this/)).toBeVisible();
@@ -120,7 +120,7 @@ export async function auditGithubReads(
 
     // The control once a token is set: never shown back, only "Set" and a remove button.
     env.GITHUB_READ_TOKEN = 'github_pat_' + 'A'.repeat(70);
-    await page.goto(target);
+    await page.goto(target + '/?tab=settings');
     await expect(section).toContainText('Set.');
     await expect(section.getByRole('button', { name: 'Remove the token' })).toBeVisible();
     await expect(page.locator('body')).not.toContainText('A'.repeat(20));
