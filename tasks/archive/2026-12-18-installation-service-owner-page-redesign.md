@@ -56,33 +56,57 @@ Measured on staging 2's service (2026-12-17, Workers observability): page GET p5
 
 ## Implementation checklist
 
-- [ ] Builder: `observedAt` on each successful container report; unserialised `GET /job`
-- [ ] jobs.ts: `builderSnapshot` + `maintenanceReconcile(..., { live })`
-- [ ] job-watch.ts: alarm composition (job watch + repo when due), `armJobWatch`
-- [ ] Coordinator: unqueued read path for `GET /`, `/sections/*`, `/health`; alarm via job-watch
-- [ ] requestJob arms the job watch; agent job-status uses stored state
-- [ ] Split repo page rendering out of repo-sync.ts
-- [ ] New owner page: shell + sections (overview, source, agents, settings), bounded lists
-- [ ] Client script: tabs, async section loading, refresh of the visible section, details state
-- [ ] CSP: `connect-src 'self'`; escaping kept for all account/GitHub data
-- [ ] CSS: SAM Glass panes, wells, raised controls, tabs, chips; mobile 375 px
-- [ ] Tests: unit/integration updated to drive the alarm; latency test (page GET while a build's
+- [x] Builder: `observedAt` on each successful container report; unserialised `GET /job`
+- [x] jobs.ts: `builderSnapshot` + `maintenanceReconcile(..., { live })`
+- [x] job-watch.ts: alarm composition (job watch + repo when due), `armJobWatch`
+- [x] Coordinator: unqueued read path for `GET /`, `/sections/*`, `/health`; alarm via job-watch
+- [x] requestJob arms the job watch; agent job-status uses stored state
+- [x] Split repo page rendering out of repo-sync.ts
+- [x] New owner page: shell + sections (overview, source, agents, settings), bounded lists
+- [x] Client script: tabs, async section loading, refresh of the visible section, details state
+- [x] CSP: `connect-src 'self'`; escaping kept for all account/GitHub data
+- [x] CSS: SAM Glass panes, wells, raised controls, tabs, chips; mobile 375 px
+- [x] Tests: unit/integration updated to drive the alarm; latency test (page GET while a build's
       container status hangs); queue-bypass test; fragment and no-JS fallback tests
-- [ ] Browser audit: stress data (hundreds of agent calls, long names/messages, failed/running
+- [x] Browser audit: stress data (hundreds of agent calls, long names/messages, failed/running
       jobs, replaced history, repo filling/failed/rewritten, staging on/off), 375/1280, both themes
-- [ ] Docs: installer.mdx page description
-- [ ] Before/after screenshots to the Library
+- [x] Docs: installer.mdx page description
+- [x] Before/after screenshots to the Library
 
 ## Acceptance criteria
 
-- [ ] A page GET returns without waiting on the container or a queued mutation (test)
-- [ ] Job success, self-update and repo sync still happen with nobody viewing the page (alarm tests)
-- [ ] Owner-only security unchanged: session cookie, agents never reach owner routes, strict CSP
+- [x] A page GET returns without waiting on the container or a queued mutation (test)
+- [x] Job success, self-update and repo sync still happen with nobody viewing the page (alarm tests)
+- [x] Owner-only security unchanged: session cookie, agents never reach owner routes, strict CSP
       with hash-pinned scripts only, all account/GitHub text escaped (tests)
-- [ ] `/health`, agent API and self-update unchanged in contract (existing tests green)
-- [ ] Browser audit passes at 375 and 1280 px with stress data, no overflow
-- [ ] Live: after a release, one owner update on staging 2's service, then page timings measured
+- [x] `/health`, agent API and self-update unchanged in contract (existing tests green)
+- [x] Browser audit passes at 375 and 1280 px with stress data, no overflow
+- [ ] Live: after a release, one owner update on staging 2's service, then page timings measured (post-merge: see Deferred)
 
 ## References
 
 - `.claude/rules/17`, `18`, `56`, `62`; `sam-glass` skill; `docs/guides/sam-glass-design-system.md`
+
+## Implementation notes
+
+- Coordinator ordering proof: `apps/installer/README.md` "Owner page" and the header of
+  `src/service/owner-page.ts`. Discrimination: reverting the queue bypass, the unserialised
+  builder `/job`, agent stored-state status, the alarm job watch, repo-routine gating, sync
+  follow-up scheduling and the alarm's `repoAlarmAt` re-read each reddened its test in
+  `tests/owner-page.test.ts`; removing the mobile full-width rule reddened the browser audit.
+- Worst case (rule 81): a sync started by the owner, an agent or a build is polled every
+  `SYNC_POLL_MS` (2 min) by the alarm until it ends (its own deadline, `SOURCE_SYNC_MAX_SECONDS`,
+  default 15 min). A requested job is checked every `JOB_WATCH_SECONDS` (30 s) until settled,
+  backing off to 1 h on consecutive failures. A deploy-deferred sync retries at 30 min.
+- Reviews: task-completion-validator WARN (bookkeeping, fixed), security-auditor PASS (2 LOW
+  fixed), cloudflare-specialist 1 HIGH + mediums fixed, re-check PASS; ui-ux-specialist 1 HIGH +
+  mediums fixed, one regression found on re-check and fixed; constitution-validator 2 LOW fixed
+  or carried over.
+
+## Deferred
+
+- Live verification on a real service needs a SAM release containing the merge and one owner
+  update on staging 2's service (`sam-maintenance-f527641966b5e77c`), by Raphaël. Requested in
+  his inbox after merge; page and `/sections/overview` timings then measured from Workers
+  observability and reported to the parent task.
+- Not built: a confirmation for "Clear the deploy queue" (an unchanged existing control).
