@@ -4,6 +4,7 @@
 import { AGENT_API_PREFIX, agentApi } from './agent-api';
 import { clearQueue } from './agent-queue';
 import { saveAgentTrust, TRUST_MAX_LENGTH } from './agent-trust';
+import { bringAlarmForward } from './alarm-schedule';
 import { saveGithubToken } from './github-token';
 import {
   bootstrapNext,
@@ -22,7 +23,6 @@ import {
   seeHome,
   sessionTtl,
 } from './html';
-import { bringAlarmForward } from './alarm-schedule';
 import { maintenanceAlarm } from './job-watch';
 import { maintenanceJobAction } from './jobs';
 import { ownerRead, SECTION_PATH, sectionName } from './owner-page';
