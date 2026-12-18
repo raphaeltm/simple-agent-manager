@@ -5,6 +5,7 @@
  */
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
+import { maybeJsonRecord } from '../../lib/runtime-validation';
 import { getCredentialEncryptionKey } from '../../lib/secrets';
 import { ulid } from '../../lib/ulid';
 import { errors } from '../../middleware/error';
@@ -49,7 +50,7 @@ export async function getTwoFactorStatus(env: Env, userId: string): Promise<TwoF
   ]);
   const passkeyRows: PasskeySummary[] = [];
   for (const raw of passkeys?.results ?? []) {
-    const row = raw as Record<string, unknown>;
+    const row = maybeJsonRecord(raw) ?? {};
     const createdAt = num(row.created_at);
     if (typeof row.id !== 'string' || typeof row.name !== 'string' || createdAt === null) {
       log.warn('two_factor.passkey_row_skipped', { userId, rowId: String(row.id) });
@@ -63,14 +64,12 @@ export async function getTwoFactorStatus(env: Env, userId: string): Promise<TwoF
       backedUp: row.backed_up === 1 || row.backed_up === true,
     });
   }
-  const enabled = (user?.results?.[0] as { two_factor_enabled?: unknown } | undefined)
-    ?.two_factor_enabled;
+  const enabled = maybeJsonRecord(user?.results?.[0])?.two_factor_enabled;
   return {
     enabled: enabled === 1 || enabled === true,
     totp: { enabled: (totp?.results?.length ?? 0) > 0 },
     passkeys: passkeyRows,
-    recoveryCodesRemaining:
-      num((codes?.results?.[0] as { remaining?: unknown } | undefined)?.remaining) ?? 0,
+    recoveryCodesRemaining: num(maybeJsonRecord(codes?.results?.[0])?.remaining) ?? 0,
   };
 }
 
