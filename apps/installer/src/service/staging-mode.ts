@@ -57,7 +57,7 @@ const when = (time: number) => new Date(time).toISOString().slice(0, 16).replace
 /** A banner for the top of the owner page while staging mode is on, else empty. */
 export async function stagingModeBanner(service: ServiceContext): Promise<string> {
   return (await stagingModeOn(service))
-    ? '<p class="svc-notice svc-notice--warn svc-banner staging-mode-banner" role="status"><strong>Staging mode is on.</strong> Trusted agents may deploy any commit in the internal repo without your approval, with this installation&#39;s Cloudflare credentials. <a href="/?tab=settings">Settings</a></p>'
+    ? '<p class="svc-notice svc-notice--warn svc-banner staging-mode-banner" role="status"><strong>Staging mode is on.</strong> Trusted agents may deploy any commit in the internal repo without your approval, with this installation&#39;s Cloudflare credentials.</p>'
     : '';
 }
 

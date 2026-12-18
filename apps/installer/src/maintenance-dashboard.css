@@ -354,6 +354,9 @@
   font-size: 1rem;
   font-weight: 650;
 }
+.svc-pane > .svc-notice + .svc-notice {
+  margin-top: 8px;
+}
 .svc-notice > p + * {
   margin-top: 8px;
 }
@@ -443,6 +446,16 @@
     padding: 8px 6px;
     font-size: 0.8125rem;
   }
+  .svc-row-value {
+    text-align: left;
+  }
+  .maintenance-page .svc form .sam-btn {
+    width: 100%;
+  }
+  .svc input[type='password'],
+  .svc textarea {
+    font-size: 16px;
+  }
 }
 @media (max-width: 360px) {
   /* Labels stay whole: each tab is at least as wide as its label, and they still fit at 320. */
@@ -453,4 +466,3 @@
     font-size: 0.75rem;
   }
 }
-

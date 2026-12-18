@@ -374,6 +374,7 @@ export class InstallationBuilder {
     await this.ctx.container.destroy('SAM builder ' + status);
     await this.releaseSourceToken(job);
     delete job.stopping;
+    job.finishedAt ??= Date.now();
     await this.ctx.storage.put('job', job);
     await this.ctx.storage.deleteAlarm();
     await this.persist(job);

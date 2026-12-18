@@ -557,6 +557,7 @@ export async function auditDashboard(browser: Browser): Promise<number> {
           await page.evaluate(() => document.fonts.ready);
           const label = 'dashboard-' + scenario.name + '-' + device + '-' + theme;
           await assertInsidePanes(page, label);
+          if (width <= 375) await assertMobileControls(page, label);
           await page.screenshot({ path: output + '/installer-' + label + '.png', fullPage: true });
           screenshots++;
         }
@@ -634,4 +635,28 @@ async function auditBehaviour(page: Page, world: World): Promise<number> {
   });
   await context.close();
   return 1;
+}
+
+/** On phones the primary action spans its form, and inputs are large enough not to zoom. */
+async function assertMobileControls(page: Page, label: string) {
+  const problems = await page.evaluate(() => {
+    const bad: string[] = [];
+    document
+      .querySelectorAll<HTMLElement>('.svc-panel:not([hidden]) form .sam-btn')
+      .forEach((button) => {
+        const form = button.closest('form')!.getBoundingClientRect();
+        if (button.getBoundingClientRect().width < form.width - 1)
+          bad.push('narrow ' + button.textContent);
+      });
+    document
+      .querySelectorAll<HTMLElement>(
+        '.svc-panel:not([hidden]) textarea, .svc-panel:not([hidden]) input[type="password"]'
+      )
+      .forEach((input) => {
+        if (parseFloat(getComputedStyle(input).fontSize) < 16)
+          bad.push('small input ' + input.getAttribute('name'));
+      });
+    return bad;
+  });
+  if (problems.length) throw new Error(label + ' mobile controls: ' + problems.join(', '));
 }

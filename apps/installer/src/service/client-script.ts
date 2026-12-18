@@ -60,7 +60,7 @@ export const maintenanceClientScript = `(function () {
     if (tab) tab.hidden = section.getAttribute("data-attention") !== "1";
     var status = section.getAttribute("data-status");
     var chip = document.querySelector("[data-svc-status]");
-    if (status && chip) {
+    if (status && chip && chip.textContent !== status) {
       chip.textContent = status;
       chip.className = "svc-chip svc-chip--" + (section.getAttribute("data-tone") || "neutral");
       chip.hidden = false;
@@ -92,11 +92,14 @@ export const maintenanceClientScript = `(function () {
       var html = await response.text();
       if (quiet && busy(panel)) return;
       var open = plain(panel).map(function (d) { return d.open; });
-      var focused = panel.contains(document.activeElement) ? focusable(panel).indexOf(document.activeElement) : -1;
+      var active = document.activeElement;
+      var focused = panel.contains(active) ? focusable(panel).indexOf(active) : -1;
+      var focusedText = focused >= 0 ? active.tagName + active.textContent : "";
       panel.innerHTML = html;
       plain(panel).forEach(function (d, i) { if (open[i]) d.open = true; });
       var again = focused >= 0 && focusable(panel)[focused];
-      if (again) again.focus({ preventScroll: true });
+      if (again && again.tagName + again.textContent === focusedText) again.focus({ preventScroll: true });
+      else if (focused >= 0) { panel.tabIndex = -1; panel.focus({ preventScroll: true }); }
       panel.setAttribute("data-loaded", "1");
       dirty[name] = false;
       gate(panel);

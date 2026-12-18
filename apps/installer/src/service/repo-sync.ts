@@ -365,6 +365,7 @@ export async function startSync(
   if (ACTIVE.includes(build.status)) {
     record.nextSyncAt = now + DEPLOY_DEFER_MS;
     await saveInternalRepo(service, record);
+    await scheduleRepo(service, record.nextSyncAt);
     return 'a deployment is running; the sync starts after it';
   }
   const jobId = random().slice(0, 32);
