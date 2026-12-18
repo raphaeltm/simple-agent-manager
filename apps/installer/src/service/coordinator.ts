@@ -22,6 +22,7 @@ import {
   seeHome,
   sessionTtl,
 } from './html';
+import { bringAlarmForward } from './alarm-schedule';
 import { maintenanceAlarm } from './job-watch';
 import { maintenanceJobAction } from './jobs';
 import { ownerRead, SECTION_PATH, sectionName } from './owner-page';
@@ -89,9 +90,12 @@ export class MaintenanceCoordinator {
     this.queue = run.catch(() => undefined);
     try {
       await run;
-    } catch {
-      // Never leave the schedule unarmed after a failed check.
-      await this.state.storage.setAlarm?.(Date.now() + 3600000);
+    } catch (error) {
+      console.error('Coordinator alarm failed', {
+        error: error instanceof Error ? error.message : 'unknown',
+      });
+      // Never leave the schedule unarmed after a failed check, nor push back an earlier one.
+      await bringAlarmForward(this.state.storage, Date.now() + 3600000);
     }
   }
   /** `GET /`, `GET /sections/<name>` and `GET /health`, outside the queue. */

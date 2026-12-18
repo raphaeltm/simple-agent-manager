@@ -21,6 +21,7 @@
   justify-content: space-between;
   align-items: center;
   gap: 6px 12px;
+  margin-top: 4px;
 }
 .svc-kicker {
   font-family: var(--font-mono);
@@ -30,7 +31,8 @@
   color: var(--color-fg-muted);
 }
 .maintenance-page .svc-head h1 {
-  margin: 6px 0 0;
+  margin: 0;
+  min-width: 0;
   font-size: clamp(1.35rem, 4vw, 1.9rem);
   line-height: 1.2;
   overflow-wrap: anywhere;
@@ -45,6 +47,7 @@
   border-radius: 12px;
 }
 .svc-tab {
+  position: relative;
   flex: 1 1 0;
   display: inline-flex;
   align-items: center;
@@ -76,6 +79,10 @@
   outline-offset: 2px;
 }
 .svc-dot {
+  /* Out of flow, so a marked tab is as wide as an unmarked one. */
+  position: absolute;
+  top: 6px;
+  right: 6px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -295,7 +302,7 @@
   box-shadow: inset 0 0 0 1px var(--color-border);
 }
 .svc-notice--warn {
-  background: color-mix(in srgb, var(--color-warning) 12%, var(--color-bg-inset));
+  background: color-mix(in srgb, var(--color-warning) 14%, var(--color-bg-surface));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-warning) 50%, transparent);
 }
 .maintenance-page .svc-notice .svc-btn {
@@ -335,15 +342,32 @@
 .maintenance-page .svc .deployment-status--attention {
   padding: 14px 16px;
   border-radius: 14px;
-  background: color-mix(in srgb, var(--color-warning) 12%, var(--color-bg-inset));
+  background: color-mix(in srgb, var(--color-warning) 14%, var(--color-bg-surface));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-warning) 50%, transparent);
 }
 .maintenance-page .svc .ready-title {
   font-size: clamp(2rem, 7vw, 2.8rem);
 }
-.ready-open {
-  margin-top: 10px;
+.maintenance-page .svc-status-title {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 1rem;
+  font-weight: 650;
+}
+.svc-notice > p + * {
+  margin-top: 8px;
+}
+.maintenance-page .ready-setup {
   font-size: 0.875rem;
+}
+.ready-setup .sam-link-quiet {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--color-fg-primary);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
 .svc-loading {
   font-size: 0.875rem;
@@ -377,6 +401,26 @@
   .svc-page main {
     padding-top: 88px;
   }
+  .svc-kicker {
+    display: none;
+  }
+  .svc-head-row {
+    margin-top: 0;
+  }
+  .maintenance-page .svc summary {
+    padding-block: 10px;
+  }
+  .svc .ready-orb {
+    width: 72px;
+    height: 72px;
+    margin-bottom: 8px;
+  }
+  .svc .ready-check {
+    font-size: 1.8rem;
+  }
+  .svc .spark {
+    display: none;
+  }
   .svc-head {
     padding: 14px 16px;
   }
@@ -396,17 +440,17 @@
     min-height: 44px;
   }
   .svc-tab {
-    padding: 8px 4px;
+    padding: 8px 6px;
     font-size: 0.8125rem;
   }
-  .svc-row-value {
-    text-align: left;
-  }
-  .maintenance-page .svc form .sam-btn {
-    width: 100%;
-  }
-  .svc input[type='password'],
-  .svc textarea {
-    font-size: 16px;
+}
+@media (max-width: 360px) {
+  /* Labels stay whole: each tab is at least as wide as its label, and they still fit at 320. */
+  .svc-tab {
+    flex: 1 1 auto;
+    min-width: auto;
+    padding: 8px 4px;
+    font-size: 0.75rem;
   }
 }
+

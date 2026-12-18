@@ -263,7 +263,7 @@ projects whose agents you would let deploy.
 **Turn it on.** On the service page, open **Agents → Agent access → Trust setting**, enter JSON naming the
 SAM installation that issues the tokens and the projects whose agents you trust, and select **Save
 trust setting**. Find the issuer, project ID and user ID in a chat's **Details → Workload identity
-(OIDC)** on that installation. Once saved, the section says **On.** and shows the address agents'
+(OIDC)** on that installation. Once saved, the section is marked **On** and shows the address agents'
 tokens must name.
 
 ```json
@@ -291,7 +291,7 @@ from a project or user you did not list.
 
 <img
   src="/images/docs/installer-agent-access-mobile.png"
-  alt="The installation service's Agents tab on a phone. Agent access reads On: agents from the sources below may push to the internal repo, deploy, read job status and sync, and their tokens must name the audience https://sam-maintenance-0123456789abcdef.example.workers.dev. The open Trust setting holds JSON with the issuer https://api.example.com/oidc and one allowed project, above Save trust setting. The Deploy queue pane is held by Fix login redirect until 10:14 UTC, with Add CSV export waiting, and Clear the deploy queue. Recent agent calls and owner approvals lists a queue reservation and a deploy of commit 3f9c2e7a1b64 that was accepted (202) with its job, each with its time, project, user and task, then a note that one call was refused before trust was established, from a source not listed."
+  alt="The installation service's Agents tab on a phone. Agent access is marked On: agents from the sources below may push to the internal repo, deploy, read job status and sync, and their tokens must name the audience https://sam-maintenance-0123456789abcdef.example.workers.dev. The open Trust setting holds JSON with the issuer https://api.example.com/oidc and one allowed project, above Save trust setting. The Deploy queue pane is held by Fix login redirect until 10:14 UTC, with Add CSV export waiting, and Clear the deploy queue. Recent agent calls and owner approvals lists a queue reservation and a deploy of commit 3f9c2e7a1b64 that was accepted (202) with its job, each with its time, project, user and task, then a note that one call was refused before trust was established, from a source not listed."
   width="320"
 />
 
@@ -332,7 +332,7 @@ mode it was requested under, including when you resume it. To turn it on, tick t
 
 <img
   src="/images/docs/installer-staging-mode-mobile.png"
-  alt="The Staging mode section while it is off: Off. Agent deploys need a commit on GitHub main that is newer than the deployed one. An unticked box reads Trusted agents may then deploy code they wrote with this installation's Cloudflare credentials. Use it for test installations only. Below it is Turn staging mode on."
+  alt="The Staging mode section while it is off, marked Off: agent deploys need a commit on GitHub main that is newer than the deployed one. An unticked box reads Trusted agents may then deploy code they wrote with this installation's Cloudflare credentials. Use it for test installations only. Below it is Turn staging mode on."
   width="320"
 />
 

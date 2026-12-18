@@ -43,7 +43,7 @@ const RECHECK_MS: Record<string, number> = {
 const SYNC_POLL_MS = 2 * MINUTE;
 const DEPLOY_DEFER_MS = 30 * MINUTE;
 // A sync that could not start, or a fill attempt that moved nothing, is retried after this.
-const FAILED_START_RETRY_MS = HOUR;
+export const FAILED_START_RETRY_MS = HOUR;
 export const UNAVAILABLE_RECHECK_MS = 6 * HOUR;
 const STATUSES = new Set(['unavailable', 'filling', 'ready']);
 
@@ -239,8 +239,13 @@ export async function refreshInternalRepo(
     if (force || now - record.checkedAt >= (RECHECK_MS[record.status] ?? MINUTE))
       await checkRepo(service, access, record, now);
     if (record.sync && ACTIVE.includes(record.sync.status)) await reconcileSync(service, record);
-  } catch {
-    /* Recorded state stands; the page and builds carry on. */
+  } catch (error) {
+    // Recorded state stands; the page and builds carry on. The attempt counts as a check, so a
+    // probe that keeps failing is retried on its state's interval, not on every view.
+    record.checkedAt = now;
+    console.error('Internal repo check failed', {
+      error: error instanceof Error ? error.message : 'unknown',
+    });
   }
   await saveInternalRepo(service, record);
   return record;
@@ -379,6 +384,8 @@ export async function startSync(
   record.nextSyncAt =
     now + (record.sync.status === 'failed' ? FAILED_START_RETRY_MS : syncInterval(service));
   await saveInternalRepo(service, record);
+  // Whoever started it (the owner, an agent, a build), the alarm follows the job to its end.
+  if (record.sync.status !== 'failed') await scheduleRepo(service, now + SYNC_POLL_MS);
   return record.sync.status === 'failed' ? (record.sync.error ?? null) : null;
 }
 

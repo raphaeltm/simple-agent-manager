@@ -28,7 +28,7 @@ function fillBar(record: InternalRepoRecord): string {
   const fill = record.fill;
   if (!fill || !(fill.total > 0)) return '';
   return (
-    '<progress class="build-progress" value="' +
+    '<progress class="build-progress" aria-label="Fill progress" value="' +
     String(Math.min(fill.done, fill.total)) +
     '" max="' +
     String(fill.total) +
@@ -95,20 +95,21 @@ export function sourceSection(stored: InternalRepoRecord | undefined): Section {
       (running ? '' : button('Check again'));
   else {
     body =
-      (record.refilling
-        ? '<p class="svc-notice svc-notice--warn"><strong>' +
-          REFILL_CAUSE[record.refilling] +
-          progress(record, 'Refilled so far') +
-          '</strong> Builds of commits the internal repo does not hold yet use GitHub.</p>' +
-          fillBar(record) +
-          fillStopped(record, running)
-        : '') +
       (record.mainRewritten
         ? '<p class="svc-notice svc-notice--warn"><strong>The internal main was rewritten.</strong> Since ' +
           escape(when(record.mainRewritten.detectedAt)) +
           ' it points at <code>' +
           escape(record.mainRewritten.head.slice(0, 12)) +
           '</code>, which GitHub main does not contain. Agent deploys are refused until the next sync moves it back onto GitHub main.</p>'
+        : '') +
+      (record.refilling
+        ? '<div class="svc-notice svc-notice--warn"><p><strong>' +
+          REFILL_CAUSE[record.refilling] +
+          progress(record, 'Refilled so far') +
+          '</strong> Builds of commits the internal repo does not hold yet use GitHub.</p>' +
+          fillBar(record) +
+          '</div>' +
+          fillStopped(record, running)
         : '') +
       (record.mainRepairedAt && !record.mainRewritten
         ? '<p>A sync on ' +

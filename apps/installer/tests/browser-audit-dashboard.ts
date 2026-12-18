@@ -147,9 +147,18 @@ const STAGES = [
 /** Hundreds of agent calls, long task names and a hostile label, as a busy staging service has. */
 function busyAgents(values: Values, now = Date.now()) {
   const actions = ['deploy', 'push-token', 'job-status', 'sync', 'queue-reserve', 'queue-release'];
-  values.set(
-    'agentAudit',
-    Array.from({ length: 240 }, (_, i) => ({
+  values.set('agentAudit', [
+    // The owner's own approval row, with long commits, leads the list.
+    {
+      at: now,
+      actor: 'owner',
+      action: 'history-replaced-approved',
+      result: 'ok',
+      status: 303,
+      commit: 'e'.repeat(40),
+      previousCommit: 'f'.repeat(40),
+    },
+    ...Array.from({ length: 239 }, (_, i) => ({
       at: now - i * 90000,
       action: actions[i % actions.length],
       result: i % 7 === 3 ? 'refused' : 'ok',
@@ -160,8 +169,8 @@ function busyAgents(values: Values, now = Date.now()) {
       userId: 'user-' + (i % 3) + '-with-a-long-identifier-that-wraps',
       taskId: '01MA3958041BRWPDJNXTH29FQV' + (i % 5),
       ...(i % 6 === 0 ? { commit: (i % 2 ? 'e' : 'f').repeat(40), jobId: 'f'.repeat(32) } : {}),
-    }))
-  );
+    })),
+  ]);
   values.set('agentUnverified', { count: 1873, lastAt: now - 60000, lastReason: 'unknown-source' });
   values.set('agentTrust', {
     raw: JSON.stringify(
@@ -488,6 +497,17 @@ async function assertInsidePanes(page: Page, label: string) {
   });
   if (escaped.length)
     throw new Error(label + ' content outside its pane: ' + escaped.slice(0, 3).join(' | '));
+  // Tabs never overlap, and no label is cut short (320 px is the tightest).
+  const tabs = await page.evaluate(() =>
+    [...document.querySelectorAll('.svc-tab')].map((tab) => {
+      const r = tab.getBoundingClientRect();
+      return { left: r.left, right: r.right, clipped: tab.scrollWidth > tab.clientWidth + 1 };
+    })
+  );
+  tabs.forEach((tab, i) => {
+    if (tab.clipped) throw new Error(label + ' tab label cut short');
+    if (i && tab.left < tabs[i - 1]!.right - 1) throw new Error(label + ' tabs overlap');
+  });
   const wide = await page.evaluate(() => {
     if (document.documentElement.scrollWidth <= innerWidth) return null;
     const offenders = [...document.querySelectorAll('body *')]
@@ -542,10 +562,76 @@ export async function auditDashboard(browser: Browser): Promise<number> {
         }
       }
     }
+    screenshots += await auditBehaviour(page, world);
     if (errors.length) throw new Error('Browser errors on the dashboard: ' + errors.join(' | '));
   } finally {
     await context.close();
     await world.close();
   }
   return screenshots;
+}
+
+/** What a person does with the page: keyboard focus across refreshes, tab switches, no JavaScript. */
+async function auditBehaviour(page: Page, world: World): Promise<number> {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // A running build refreshes its section; a focused control keeps focus through it.
+  SCENARIOS[0]!.seed(world);
+  world.env.PROGRESS_REFRESH_SECONDS = '5';
+  await page.goto(world.target + '/?tab=overview');
+  const stages = page.locator('#svc-overview summary', { hasText: 'Show all stages' });
+  await stages.focus();
+  await page.keyboard.press('Enter');
+  await page.waitForResponse((r) => r.url() === world.target + '/sections/overview', {
+    timeout: 15000,
+  });
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Show all stages');
+  await expect(page.locator('.build-steps li').first()).toBeVisible();
+  delete world.env.PROGRESS_REFRESH_SECONDS;
+  // Switching to a tab shows what is stored now, not what it loaded first.
+  world.values.set('agentAudit', [
+    {
+      at: Date.now(),
+      action: 'sync',
+      result: 'ok',
+      status: 202,
+      issuer: 'i',
+      projectId: 'P-fresh',
+      userId: 'U',
+    },
+  ]);
+  await page.locator('[data-tab="agents"]').click();
+  await expect(page.locator('#svc-agents')).toContainText('project P-fresh');
+  await expect(page).toHaveURL(/\?tab=agents$/);
+  // Without JavaScript the tabs are links to whole pages.
+  const context = await page
+    .context()
+    .browser()!
+    .newContext({ ignoreHTTPSErrors: true, javaScriptEnabled: false });
+  const [name, value] = String(world.env.SESSION_COOKIE).split('=');
+  await context.addCookies([
+    {
+      name: name!,
+      value: value!,
+      url: world.target,
+      secure: true,
+      httpOnly: true,
+      sameSite: 'Lax',
+    },
+  ]);
+  const plain = await context.newPage();
+  await plain.goto(world.target + '/');
+  // Playwright's text locators skip <noscript>; the rendered text does not.
+  expect(await plain.evaluate(() => document.body.innerText)).toContain(
+    'Choose a tab above to open that section.'
+  );
+  await expect(plain.locator('.svc-pane--loading').first()).toBeHidden();
+  await plain.locator('.svc-tab', { hasText: 'Agents' }).click();
+  await expect(plain.getByRole('heading', { name: 'Agent access' })).toBeVisible();
+  await plain.screenshot({
+    path: output + '/installer-dashboard-no-javascript-desktop-dark.png',
+    fullPage: true,
+  });
+  await context.close();
+  return 1;
 }

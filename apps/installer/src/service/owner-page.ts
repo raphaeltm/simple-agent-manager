@@ -15,7 +15,7 @@ import { agentAccessSection } from './agent-page';
 import { bringAlarmForward, jobWatchMs } from './alarm-schedule';
 import { githubTokenSection } from './github-token';
 import { accessPane, dashboardPage, escape, fragment } from './html';
-import { jobUnsettled } from './job-watch';
+import { JOB_WATCH_FAILURES_KEY, jobUnsettled } from './job-watch';
 import { builderSnapshot, maintenanceMatches } from './jobs';
 import { overviewSection } from './panel';
 import { sourceSection } from './repo-page';
@@ -81,7 +81,11 @@ async function overviewState(service: ServiceContext): Promise<OverviewState | n
       ? { jobId: request.id, sourceCommit: request.config.sourceCommit, status: 'cancelled' }
       : { jobId: request.id, sourceCommit: request.config.sourceCommit, status: 'starting' };
   // An outcome the alarm has not recorded yet is checked within seconds, not at the next alarm.
-  if (jobUnsettled(manifest, job))
+  // Not while the job watch backs off from failures: an open tab must not undo the backoff.
+  if (
+    jobUnsettled(manifest, job) &&
+    !(await service.state.storage.get<number>(JOB_WATCH_FAILURES_KEY))
+  )
     await bringAlarmForward(service.state.storage, Date.now() + jobWatchMs(service));
   return { manifest, job, unreachable };
 }
@@ -111,7 +115,8 @@ function shell(
 ): string {
   const tabs = SECTIONS.map(
     (name) =>
-      '<a class="svc-tab" href="/?tab=' +
+      '<a class="svc-tab" href="' +
+      SECTION_PATH +
       name +
       '" data-tab="' +
       name +
@@ -119,7 +124,7 @@ function shell(
       (name === active ? ' aria-current="page"' : '') +
       '>' +
       LABELS[name] +
-      '<span class="svc-dot" hidden><span class="sr-only">needs attention</span></span></a>'
+      '<span class="svc-dot" title="Needs attention" hidden><span class="sr-only">needs attention</span></span></a>'
   ).join('');
   const panels = SECTIONS.map((name) => {
     const filled = name === active && inline !== null;
@@ -133,7 +138,7 @@ function shell(
       name +
       '"' +
       (filled ? ' data-loaded="1"' : '') +
-      ' aria-label="' +
+      ' role="region" aria-label="' +
       LABELS[name] +
       '"' +
       (name === active ? '' : ' hidden') +
@@ -144,25 +149,26 @@ function shell(
   }).join('');
   return (
     '<div class="svc">' +
-    '<header class="svc-head sam-glass sam-glass--slab sam-glass-rim"><div class="svc-head-row"><p class="svc-kicker">Installation service</p><span class="svc-chip svc-chip--neutral" data-svc-status hidden></span></div><h1>' +
-    escape(config?.baseDomain ?? 'Your installation') +
-    '</h1>' +
+    '<header class="svc-head sam-glass sam-glass--slab sam-glass-rim"><p class="svc-kicker">Installation service</p><div class="svc-head-row"><h1>' +
+    // A line may break after each dot of a long domain, never inside a label.
+    escape(config?.baseDomain ?? 'Your installation').replace(/\./g, '.<wbr>') +
+    '</h1><span class="svc-chip svc-chip--neutral" data-svc-status role="status" hidden></span></div>' +
     '<nav class="svc-tabs sam-well" aria-label="Sections">' +
     tabs +
     '</nav></header>' +
     banner +
+    // Without JavaScript the tabs are links to whole pages; the skeletons would never fill.
+    (inline === null
+      ? '<noscript><style>.svc-pane--loading{display:none}</style><p class="svc-notice">Choose a tab above to open that section.</p></noscript>'
+      : '') +
     panels +
-    '<noscript><p class="svc-noscript">Sections load with JavaScript. Without it, open ' +
-    SECTIONS.map((name) => '<a href="' + SECTION_PATH + name + '">' + LABELS[name] + '</a>').join(
-      ', '
-    ) +
-    '.</p></noscript></div>'
+    '</div>'
   );
 }
 
 function skeleton(): string {
   return (
-    '<section class="svc-pane svc-pane--loading sam-glass sam-glass-rim" aria-busy="true"><p class="svc-loading">Loading…</p>' +
+    '<section class="svc-pane svc-pane--loading sam-glass sam-glass-rim" aria-busy="true"><p class="svc-loading" role="status">Loading…</p>' +
     '<span class="svc-bone"></span><span class="svc-bone svc-bone--short"></span></section>'
   );
 }

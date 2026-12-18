@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { installed, json } from './agent-world';
-import { commit, flat, later, target, world } from './service-world';
+import { commit, flat, later, repoName, target, world } from './service-world';
 
 /** A promise and the function that settles it. */
 function deferred() {
@@ -137,6 +137,19 @@ describe('the owner dashboard', () => {
     expect(flat(await (await section(w, 'agents')).text())).toContain('Agent access');
   });
 
+  it('serves the builder’s stored job only to the coordinator', async () => {
+    const w = await world();
+    const ask = (authorization?: string) =>
+      w.deploy.builder.fetch(
+        new Request('https://builder/job', {
+          headers: authorization ? { Authorization: authorization } : {},
+        })
+      );
+    expect((await ask()).status).toBe(403);
+    expect((await ask('Bearer wrong')).status).toBe(403);
+    expect((await ask('Bearer builder-control')).status).toBe(200);
+  });
+
   it('pins scripts by hash and lets the page fetch only its own origin', async () => {
     const w = await world();
     for (const response of [await w.request('/'), await section(w, 'overview')]) {
@@ -216,6 +229,37 @@ describe('the coordinator alarm', () => {
     expect(w.coordinatorMemory.alarm()).toBeGreaterThan(Date.now() + 50000);
   });
 
+  it('backs off a job check that keeps failing, and returns to its interval once it succeeds', async () => {
+    // No Artifacts: the internal repo routine schedules nothing that would mask the job's delay.
+    const w = await world({ permission: 'no-product' });
+    expect((await w.request('/deploy', { confirmed: 'yes' })).status).toBe(303);
+    w.coordinatorMemory.values.set('repoAlarmAt', Date.now() + 10 * 3600000);
+    const builder = w.env.BUILDER;
+    w.env.BUILDER = {
+      idFromName: (name: string) => name,
+      get: () => ({
+        fetch: async () => Response.json({ error: 'BUILDER_UNAVAILABLE' }, { status: 503 }),
+      }),
+    };
+    const delays: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const before = Date.now();
+      await w.rawAlarm();
+      delays.push(w.coordinatorMemory.alarm()! - before);
+    }
+    // 30 s doubled per consecutive failure: about 60, 120 and 240 seconds.
+    expect(delays[0]).toBeGreaterThan(55000);
+    expect(delays[1]).toBeGreaterThan(delays[0]! * 1.8);
+    expect(delays[2]).toBeGreaterThan(delays[1]! * 1.8);
+    expect(w.coordinatorMemory.values.get('jobWatchFailures')).toBe(3);
+    // Control: once the builder answers, the next check is back at the watch interval.
+    w.env.BUILDER = builder;
+    const before = Date.now();
+    await w.rawAlarm();
+    expect(w.coordinatorMemory.alarm()! - before).toBeLessThanOrEqual(31000);
+    expect(w.coordinatorMemory.values.has('jobWatchFailures')).toBe(false);
+  });
+
   it('runs the internal repo routine only when it is due, not on every job check', async () => {
     let artifactRequests = 0;
     const w = await world({
@@ -237,6 +281,43 @@ describe('the coordinator alarm', () => {
     // Control: once due, the routine checks the repo.
     await w.coordinator.alarm();
     expect(artifactRequests).toBeGreaterThan(before);
+  });
+
+  it('follows an owner-started sync to its end with nobody viewing the page', async () => {
+    const w = await world();
+    w.makeReady();
+    await w.page();
+    w.sync.report({
+      state: 'completed',
+      result: { before: commit, after: later, upToDate: false, pushes: 1 },
+    });
+    // A ready repo's routine is a day away; the owner's Sync now must not wait for it.
+    w.coordinatorMemory.values.set('repoAlarmAt', Date.now() + 24 * 3600000);
+    await w.coordinatorMemory.storage.setAlarm(Date.now() + 24 * 3600000);
+    await w.request('/sync', { go: '1' });
+    expect(w.repo()).toMatchObject({ sync: { status: 'running', trigger: 'owner' } });
+    expect(w.coordinatorMemory.values.get('repoAlarmAt')).toBeLessThanOrEqual(Date.now() + 120000);
+    expect(w.coordinatorMemory.alarm()).toBeLessThanOrEqual(Date.now() + 120000);
+    await w.sync.builder.alarm();
+    await w.coordinator.alarm();
+    expect(w.repo()).toMatchObject({ sync: { status: 'completed' }, lastSyncedCommit: later });
+  });
+
+  it('keeps a repo routine that a light refresh brought forward', async () => {
+    const w = await world();
+    // An unavailable repo, rechecked in six hours, that Cloudflare now reports empty.
+    w.artifacts.state.repos.set(repoName, { commits: new Set(), files: new Map() });
+    w.coordinatorMemory.values.set('internalRepo', {
+      name: repoName,
+      status: 'unavailable',
+      reason: 'Cloudflare answered HTTP 413',
+      checkedAt: 0,
+    });
+    w.coordinatorMemory.values.set('repoAlarmAt', Date.now() + 6 * 3600000);
+    await w.rawAlarm();
+    expect(w.repo()).toMatchObject({ status: 'filling' });
+    // The fill starts within a minute: the alarm's tail must not restore the six hours.
+    expect(w.coordinatorMemory.alarm()).toBeLessThanOrEqual(Date.now() + 60000);
   });
 
   it('answers agent job status from stored state while the container is busy', async () => {

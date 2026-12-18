@@ -117,20 +117,22 @@ export function overviewSection(service: ServiceContext, state: OverviewState): 
   const html =
     '<section class="svc-pane sam-glass sam-glass-rim deployment"><div class="deployment-status' +
     (retry ? ' deployment-status--attention' : '') +
-    '"><strong>' +
+    '"><h2 class="svc-status-title">' +
     escape(status) +
-    '</strong>' +
+    '</h2>' +
     (detail ? '<p>' + escape(detail) + '</p>' : '') +
     (active ? progressBlock(service, job, current, position, refresh) : '') +
     (body ? '<p>' + escape(body) + '</p>' : '') +
     '</div>' +
+    // A stopped build's one action comes before its details, which can be long.
+    (retry ? actions(active, retry, adopted) : '') +
     (active || retry ? stageList(job, current, position, retry) : '') +
     (retry && job.failure?.tail?.length
       ? '<details class="svc-log"><summary>Technical details</summary><pre class="build-log">' +
         escape(job.failure.tail.join('\n')) +
         '</pre></details>'
       : '') +
-    actions(active, retry, adopted) +
+    (retry ? '' : actions(active, retry, adopted)) +
     '</section>' +
     tail;
   return {
@@ -200,7 +202,7 @@ function progressBlock(
     String(order.length) +
     ': <strong>' +
     escape(labels[current] || 'Starting') +
-    '</strong></p><progress class="build-progress" value="' +
+    '</strong></p><progress class="build-progress" aria-label="Build progress" value="' +
     String(position + 1) +
     '" max="' +
     String(order.length) +
@@ -287,9 +289,9 @@ function readyPane(config: ServiceInstallationConfig, adopted: boolean): string 
   return (
     '<section class="svc-pane sam-glass sam-glass-rim deployment ready"><div class="ready-orb" aria-hidden="true"><span class="ready-ring"></span><span class="ready-ring ready-ring--late"></span>' +
     '<i class="spark"></i>'.repeat(8) +
-    '<span class="ready-check">✓</span></div><h2 class="ready-title">SAM is live</h2><p class="ready-lede">Built and running in your own Cloudflare account. If you have not yet, finish setting it up.</p><form method="post" action="/setup"><button class="sam-btn sam-btn--primary">Finish setting up SAM →</button></form><p class="ready-open"><a class="sam-link-quiet" href="https://app.' +
-    escape(config.baseDomain) +
-    '" rel="noreferrer">Open SAM</a></p></section>'
+    '<span class="ready-check">✓</span></div><h2 class="ready-title">SAM is live</h2><p class="ready-lede">Built and running in your own Cloudflare account.</p><p>' +
+    open +
+    '</p><form method="post" action="/setup" class="ready-setup"><button class="sam-link-quiet">Finish setting up SAM →</button><span class="muted"> shows your setup token again.</span></form></section>'
   );
 }
 

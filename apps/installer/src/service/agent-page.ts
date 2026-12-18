@@ -84,7 +84,7 @@ export async function agentAccessSection(
     escape(item.label ?? (item.taskId ? 'task ' + item.taskId : 'user ' + item.userId));
   const elsewhere = !!active && active.audience !== origin;
   const state = active
-    ? '<p><strong>On.</strong> Agents from the sources below may push to the internal repo, deploy, read job status and sync. Their tokens must name the audience <code>' +
+    ? '<p>Agents from the sources below may push to the internal repo, deploy, read job status and sync. Their tokens must name the audience <code>' +
       escape(active.audience) +
       '</code>.</p>' +
       (elsewhere
@@ -92,7 +92,7 @@ export async function agentAccessSection(
         : '')
     : stored
       ? '<p class="svc-notice svc-notice--warn"><strong>Off: the saved setting is not valid.</strong> Fix it below or clear it.</p>'
-      : '<p><strong>Off.</strong> No agent can use this service.</p>';
+      : '<p>No agent can use this service.</p>';
   const access =
     '<section class="svc-pane sam-glass sam-glass-rim agent-access"><div class="svc-pane-head"><h2>Agent access</h2>' +
     chip(active ? 'On' : stored ? 'Invalid' : 'Off', active ? 'ok' : stored ? 'warn' : 'neutral') +

@@ -311,7 +311,9 @@ async function jobStatus(service: ServiceContext, id: string): Promise<Outcome> 
     return refused(404, 'UNKNOWN_JOB', 'No such job; only the most recent job is kept');
   // The builder's stored job: its own alarm watches the container, so polling agents never wait
   // on a live container probe.
-  const job = await maintenanceReconcile(service, manifest, { live: false });
+  // No self-update here: its upload restarts this object, which would drop the agent's answer.
+  // The alarm's job watch runs it.
+  const job = await maintenanceReconcile(service, manifest, { live: false, selfUpdate: false });
   const commit = requested.config.sourceCommit;
   if (job.jobId !== id)
     return {

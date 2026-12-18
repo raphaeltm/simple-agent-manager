@@ -24,7 +24,7 @@ export async function auditTakeoverPanel(
     },
   });
   await page.goto(target + '/?tab=overview');
-  await expect(page.locator('.deployment-status strong')).toHaveText('Ready to take over');
+  await expect(page.locator('.deployment-status h2')).toHaveText('Ready to take over');
   await expect(page.getByText('the build deploys the approved source over it')).toBeVisible();
   // The approval states what is checked, and the settings the deploy applies outside that check.
   await expect(

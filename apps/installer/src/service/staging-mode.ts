@@ -86,8 +86,8 @@ export async function stagingModeSection(service: ServiceContext): Promise<strin
     chip(on ? 'On' : 'Off', on ? 'warn' : 'neutral') +
     '</div>' +
     (on
-      ? '<p><strong>On.</strong> Agent deploys may build any commit in the internal repo, in any order, and a database ahead of the code is accepted. Migration safety checks still run.</p>'
-      : '<p><strong>Off.</strong> Agent deploys need a commit on GitHub main that is newer than the deployed one.</p>') +
+      ? '<p>Agent deploys may build any commit in the internal repo, in any order, and a database ahead of the code is accepted. Migration safety checks still run.</p>'
+      : '<p>Agent deploys need a commit on GitHub main that is newer than the deployed one.</p>') +
     '<form method="post" action="/staging-mode"><input type="hidden" name="mode" value="' +
     (on ? 'off' : 'on') +
     '">' +

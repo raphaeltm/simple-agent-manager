@@ -23,6 +23,7 @@ import {
   type SourceIdentity,
 } from './builder-validate';
 import { githubReads } from './github-read';
+import { equal } from './html';
 import {
   type BuildSource,
   internalRemote,
@@ -129,10 +130,12 @@ export class InstallationBuilder {
   async fetch(request: Request): Promise<Response> {
     // The stored job, read without the queue: a pure storage read cannot interleave with a
     // reconcile's read-modify-write, and must not wait behind a 5 s container observe.
-    if (new URL(request.url).pathname === '/job' && request.method === 'GET')
-      return this.authorized(request)
-        ? builderJson(this.publicJob(await this.ctx.storage.get<BuilderJob>('job')))
-        : builderJson({ error: 'FORBIDDEN' }, 403);
+    // A job mid-stop (destroying its container) is answered after the stop, through the queue.
+    if (new URL(request.url).pathname === '/job' && request.method === 'GET') {
+      if (!this.authorized(request)) return builderJson({ error: 'FORBIDDEN' }, 403);
+      const job = await this.ctx.storage.get<BuilderJob>('job');
+      if (!job?.stopping) return builderJson(this.publicJob(job));
+    }
     return this.serialized(async () => {
       try {
         return await this.handle(request);
@@ -144,7 +147,7 @@ export class InstallationBuilder {
   authorized(request: Request): boolean {
     return (
       !!this.env.BUILDER_CONTROL_SECRET &&
-      request.headers.get('Authorization') === 'Bearer ' + this.env.BUILDER_CONTROL_SECRET
+      equal(request.headers.get('Authorization'), 'Bearer ' + this.env.BUILDER_CONTROL_SECRET)
     );
   }
   async handle(request: Request): Promise<Response> {
@@ -153,6 +156,8 @@ export class InstallationBuilder {
     // Source sync runs on its own Durable Object instance (repo-sync.ts names it), so it
     // never shares a container slot or job record with a deployment.
     if (path.startsWith('/sync/')) return handleSync(this.ctx, this.env, path, request);
+    if (path === '/job' && request.method === 'GET')
+      return builderJson(this.publicJob(await this.ctx.storage.get<BuilderJob>('job')));
     if (path === '/status' && request.method === 'GET') {
       await this.reconcile();
       return builderJson(this.publicJob(await this.ctx.storage.get<BuilderJob>('job')));

@@ -759,7 +759,7 @@ describe('a GitHub that refuses the update check', () => {
     expect(html).not.toContain('T'.repeat(20));
     const home = await (await f.view()).text();
     expect(home).toContain('GitHub read token');
-    expect(home).toContain('<strong>Set.</strong>');
+    expect(home).toContain('<h2>GitHub read token</h2><span class="svc-chip svc-chip--ok">Set</span>');
     expect(home).not.toContain('T'.repeat(20));
   });
 });
@@ -808,7 +808,9 @@ describe("the owner's GitHub read token", () => {
   it('offers the control while no token is set', async () => {
     const { f } = await withCloudflare();
     const home = await (await f.view()).text();
-    expect(home).toContain('<strong>Not set.</strong>');
+    expect(home).toContain(
+      '<h2>GitHub read token</h2><span class="svc-chip svc-chip--neutral">Not set</span>'
+    );
     expect(home).toContain('action="/github-token"');
     expect(home).toContain('type="password" name="token"');
   });

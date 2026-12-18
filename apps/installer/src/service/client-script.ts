@@ -47,11 +47,11 @@ export const maintenanceClientScript = `(function () {
   var tabs = document.querySelectorAll("[data-tab]");
   if (!tabs.length) return;
   var key = "sam-service-tab";
-  var panels = {};
+  var panels = Object.create(null);
   document.querySelectorAll("[data-section]").forEach(function (panel) {
     panels[panel.getAttribute("data-section")] = panel;
   });
-  var timer = null, current = null, dirty = {};
+  var timer = null, current = null, dirty = Object.create(null);
   function wrapper(panel) { return panel.querySelector(".svc-section"); }
   function apply(name) {
     var panel = panels[name], section = panel && wrapper(panel);
@@ -75,6 +75,9 @@ export const maintenanceClientScript = `(function () {
     var active = document.activeElement;
     return !!(active && panel.contains(active) && active.closest("form"));
   }
+  function focusable(panel) {
+    return [].slice.call(panel.querySelectorAll("summary, a[href], button, input, textarea, select"));
+  }
   async function load(name, quiet) {
     var panel = panels[name];
     if (!panel) return;
@@ -89,8 +92,11 @@ export const maintenanceClientScript = `(function () {
       var html = await response.text();
       if (quiet && busy(panel)) return;
       var open = plain(panel).map(function (d) { return d.open; });
+      var focused = panel.contains(document.activeElement) ? focusable(panel).indexOf(document.activeElement) : -1;
       panel.innerHTML = html;
       plain(panel).forEach(function (d, i) { if (open[i]) d.open = true; });
+      var again = focused >= 0 && focusable(panel)[focused];
+      if (again) again.focus({ preventScroll: true });
       panel.setAttribute("data-loaded", "1");
       dirty[name] = false;
       gate(panel);
@@ -121,7 +127,10 @@ export const maintenanceClientScript = `(function () {
     Object.keys(panels).forEach(function (other) { panels[other].hidden = other !== name; });
     if (push) history.replaceState(null, "", "/?tab=" + name);
     if (!panels[name].getAttribute("data-loaded")) await load(name, false);
-    else apply(name);
+    else {
+      apply(name);
+      await load(name, true);
+    }
     schedule();
   }
   tabs.forEach(function (tab) {
@@ -142,7 +151,9 @@ export const maintenanceClientScript = `(function () {
     });
   });
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible" && current) load(current, true).then(schedule);
+    if (document.visibilityState !== "visible" || !current) return;
+    Object.keys(panels).forEach(function (name) { if (name !== current) load(name, true); });
+    load(current, true).then(schedule);
   });
   var asked = new URLSearchParams(location.search).get("tab");
   var saved = null;

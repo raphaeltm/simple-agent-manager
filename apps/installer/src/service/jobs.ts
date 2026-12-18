@@ -46,11 +46,20 @@ export async function maintenanceBuilder<T = BuilderJobView>(
  * then the live status stands in.
  */
 export async function builderSnapshot(service: ServiceContext): Promise<BuilderJobView> {
-  try {
-    return await maintenanceBuilder(service, '/job');
-  } catch {
+  const stub = service.env.BUILDER.get(service.env.BUILDER.idFromName('installation'));
+  const response = await stub.fetch(
+    new Request('https://builder/job', {
+      headers: { Authorization: 'Bearer ' + String(service.env.BUILDER_CONTROL_SECRET) },
+    })
+  );
+  // Only an older builder (404) gets the live read; any other failure is the caller's to show.
+  if (response.status === 404) {
+    await response.body?.cancel();
     return maintenanceBuilder(service, '/status');
   }
+  const value = await response.json<BuilderJobView>();
+  if (!response.ok) throw new Error('Builder request failed');
+  return value;
 }
 export async function maintenanceManifest(
   service: ServiceContext
@@ -101,9 +110,17 @@ export function maintenanceMatches(manifest: InstallationManifest, job: BuilderJ
 export async function maintenanceReconcile(
   service: ServiceContext,
   manifest: InstallationManifest,
-  { live = true }: { live?: boolean } = {}
+  { live = true, selfUpdate = true }: { live?: boolean; selfUpdate?: boolean } = {}
 ): Promise<BuilderJobView> {
   let job = live ? await maintenanceBuilder(service, '/status') : await builderSnapshot(service);
+  // A stored job past its deadline means the builder's own alarm stopped advancing it: ask live.
+  if (
+    !live &&
+    ['starting', 'running'].includes(job.status) &&
+    job.deadline &&
+    Date.now() > job.deadline
+  )
+    job = await maintenanceBuilder(service, '/status');
   const request = manifest.requestedJob;
   if (request?.cancelledBeforeStart && !request.accepted)
     return { jobId: request.id, sourceCommit: request.config.sourceCommit, status: 'cancelled' };
@@ -122,7 +139,7 @@ export async function maintenanceReconcile(
   await recordSuccess(service, manifest, job);
   // A matched completed job is one the owner approved and the builder ran to success.
   // The deploy has already succeeded: a self-update problem must never fail this request.
-  if (job.status === 'completed' && maintenanceMatches(manifest, job))
+  if (selfUpdate && job.status === 'completed' && maintenanceMatches(manifest, job))
     await maintenanceSelfUpdate(service, manifest, job).catch(() =>
       console.error('Service self-update could not record its outcome', { jobId: job.jobId })
     );

@@ -38,7 +38,7 @@ export async function auditGithubReads(
     await page.goto(target + '/?tab=settings');
     const section = page.locator('section.github-token');
     await expect(section.getByRole('heading', { name: 'GitHub read token' })).toBeVisible();
-    await expect(section).toContainText('Not set.');
+    await expect(section.locator('.svc-chip')).toHaveText('Not set');
     await expect(section.locator('input[type="password"][name="token"]')).toBeVisible();
     await section.scrollIntoViewIfNeeded();
     screenshots += await captureState(page, 'maintenance-github-token-unset');
@@ -121,7 +121,7 @@ export async function auditGithubReads(
     // The control once a token is set: never shown back, only "Set" and a remove button.
     env.GITHUB_READ_TOKEN = 'github_pat_' + 'A'.repeat(70);
     await page.goto(target + '/?tab=settings');
-    await expect(section).toContainText('Set.');
+    await expect(section.locator('.svc-chip')).toHaveText('Set');
     await expect(section.getByRole('button', { name: 'Remove the token' })).toBeVisible();
     await expect(page.locator('body')).not.toContainText('A'.repeat(20));
     await section.scrollIntoViewIfNeeded();
