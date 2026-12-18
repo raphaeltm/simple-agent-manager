@@ -103,11 +103,8 @@ async function verifyCode(
   return c.json({ verified: true, method });
 }
 
-twoFactorChallengeRoutes.post(
-  '/verify/totp',
-  verifyRateLimit,
-  jsonValidator(CodeSchema),
-  (c) => verifyCode(c, 'totp', (userId) => verifyTotpCode(c.env, userId, c.req.valid('json').code))
+twoFactorChallengeRoutes.post('/verify/totp', verifyRateLimit, jsonValidator(CodeSchema), (c) =>
+  verifyCode(c, 'totp', (userId) => verifyTotpCode(c.env, userId, c.req.valid('json').code))
 );
 
 twoFactorChallengeRoutes.post(
@@ -122,10 +119,10 @@ twoFactorChallengeRoutes.post(
 
 twoFactorChallengeRoutes.post('/verify/passkey/options', verifyRateLimit, async (c) => {
   const { sessionId, userId } = sessionIdentity(c);
-  const options: PublicKeyCredentialRequestOptionsJSON = await passkeyAuthenticationOptions(
-    c.env,
-    { sessionId, userId }
-  );
+  const options: PublicKeyCredentialRequestOptionsJSON = await passkeyAuthenticationOptions(c.env, {
+    sessionId,
+    userId,
+  });
   return c.json({ options });
 });
 

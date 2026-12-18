@@ -240,7 +240,7 @@ export const userPasskeys = sqliteTable(
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    credentialId: text('credential_id').notNull().unique(),
+    credentialId: text('credential_id').notNull(),
     publicKey: text('public_key').notNull(),
     counter: integer('counter').notNull().default(0),
     transports: text('transports'),
@@ -252,6 +252,7 @@ export const userPasskeys = sqliteTable(
   },
   (table) => ({
     userIdIdx: index('idx_user_passkeys_user_id').on(table.userId),
+    credentialIdIdx: uniqueIndex('idx_user_passkeys_credential_id').on(table.credentialId),
   })
 );
 

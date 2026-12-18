@@ -38,7 +38,9 @@ export function credentialSessionFields(now = new Date()): Record<string, unknow
 }
 
 function field(record: unknown, name: string): unknown {
-  return record && typeof record === 'object' ? (record as Record<string, unknown>)[name] : undefined;
+  return record && typeof record === 'object'
+    ? (record as Record<string, unknown>)[name]
+    : undefined;
 }
 
 function toEpochMs(value: unknown): number | null {

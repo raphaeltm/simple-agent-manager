@@ -40,7 +40,10 @@ import {
 import { scheduleAccountLinkedAlert } from './services/security-alerts';
 import { withSessionLookupRecovery } from './services/session-lookup-recovery';
 import { isSignupApprovalRequired } from './services/signup-approval';
-import { twoFactorSessionFields, twoFactorUserFields } from './services/two-factor/better-auth-fields';
+import {
+  twoFactorSessionFields,
+  twoFactorUserFields,
+} from './services/two-factor/better-auth-fields';
 
 export { refreshGitHubAccessToken, selectPrimaryGitHubEmail };
 export type { CreateAuthOptions } from './auth-options';

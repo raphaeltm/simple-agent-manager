@@ -17,7 +17,6 @@ import { log, serializeError } from '../lib/logger';
 import { stripPreviewAuthCookies } from '../lib/preview-cookies';
 import { parseWorkspaceSubdomain } from '../lib/workspace-subdomain';
 import { isPastHardExpiry } from '../services/agent-sign-in/session-cap';
-import { isSecondFactorPending } from '../services/two-factor/session-state';
 import { signTerminalToken, verifyTerminalToken } from '../services/jwt';
 import { getNodeBackendBaseUrl } from '../services/node-agent-readiness';
 import {
@@ -33,6 +32,7 @@ import {
 import { assertSessionUserApproved } from '../services/signup-approval';
 import { recordNodeRoutingMetric } from '../services/telemetry';
 import { assertTerminalTokenSessionLive } from '../services/terminal-token-liveness';
+import { isSecondFactorPending } from '../services/two-factor/session-state';
 import {
   fetchVmAgentContainer,
   getVmAgentContainerConfig,
