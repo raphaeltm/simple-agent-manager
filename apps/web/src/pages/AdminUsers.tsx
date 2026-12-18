@@ -1,9 +1,19 @@
 import type { AdminUser, SignupApprovalConfig, UserStatus } from '@simple-agent-manager/shared';
-import { Body, Button, Card, Spinner, StatusBadge } from '@simple-agent-manager/ui';
+import { Body, Card, Spinner } from '@simple-agent-manager/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import {
+  ResetTwoFactorButton,
+  TwoFactorBadge,
+  UserActions,
+  UserAvatar,
+  UserRoleBadge,
+  UserStatusBadge,
+} from '../components/admin/AdminUserRowParts';
 import { useAuth } from '../components/AuthProvider';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { StepUpCancelledError, useStepUp } from '../components/two-factor/StepUp';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useQueryScope } from '../hooks/useQueryScope';
 import {
@@ -13,6 +23,7 @@ import {
   listAdminUsers,
   updateSignupApprovalConfig,
 } from '../lib/api';
+import { adminResetTwoFactor } from '../lib/api/two-factor';
 
 type StatusFilter = 'all' | UserStatus;
 
@@ -56,6 +67,25 @@ export function AdminUsers() {
       await fetchUsers();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Action failed');
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const { withStepUp, stepUpDialog } = useStepUp();
+  const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
+  const handleTwoFactorReset = async () => {
+    const target = resetTarget;
+    setResetTarget(null);
+    if (!target) return;
+    setActionLoading(target.id);
+    try {
+      await withStepUp(() => adminResetTwoFactor(target.id));
+      await fetchUsers();
+    } catch (err) {
+      if (!(err instanceof StepUpCancelledError)) {
+        setError(err instanceof Error ? err.message : 'Two-factor reset failed');
+      }
     } finally {
       setActionLoading(null);
     }
@@ -181,19 +211,29 @@ export function AdminUsers() {
                     <div className="flex items-center gap-2 mt-2 flex-wrap">
                       <UserRoleBadge role={u.role} />
                       <UserStatusBadge status={u.status} />
+                      {u.twoFactorEnabled && <TwoFactorBadge />}
                       <span className="text-fg-muted text-xs ml-auto">
                         {new Date(u.createdAt).toLocaleDateString()}
                       </span>
                     </div>
                     {/* Actions row */}
-                    {!isSuperadminUser && !isCurrentUser && (
+                    {!isCurrentUser && (!isSuperadminUser || u.twoFactorEnabled) && (
                       <div className="flex gap-2 mt-2 flex-wrap">
-                        <UserActions
-                          user={u}
-                          isLoading={isLoading}
-                          onAction={handleAction}
-                          onRoleChange={handleRoleChange}
-                        />
+                        {!isSuperadminUser && (
+                          <UserActions
+                            user={u}
+                            isLoading={isLoading}
+                            onAction={handleAction}
+                            onRoleChange={handleRoleChange}
+                          />
+                        )}
+                        {u.twoFactorEnabled && (
+                          <ResetTwoFactorButton
+                            email={u.email}
+                            disabled={isLoading}
+                            onClick={() => setResetTarget(u)}
+                          />
+                        )}
                       </div>
                     )}
                   </div>
@@ -249,7 +289,10 @@ export function AdminUsers() {
                           <UserRoleBadge role={u.role} />
                         </td>
                         <td className="px-4 py-3">
-                          <UserStatusBadge status={u.status} />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <UserStatusBadge status={u.status} />
+                            {u.twoFactorEnabled && <TwoFactorBadge />}
+                          </div>
                         </td>
                         <td className="px-4 py-3">
                           <span className="text-fg-muted">
@@ -257,14 +300,23 @@ export function AdminUsers() {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right">
-                          {!isSuperadminUser && !isCurrentUser && (
-                            <div className="flex gap-2 justify-end">
-                              <UserActions
-                                user={u}
-                                isLoading={isLoading}
-                                onAction={handleAction}
-                                onRoleChange={handleRoleChange}
-                              />
+                          {!isCurrentUser && (!isSuperadminUser || u.twoFactorEnabled) && (
+                            <div className="ml-auto flex max-w-[20rem] flex-wrap justify-end gap-2">
+                              {!isSuperadminUser && (
+                                <UserActions
+                                  user={u}
+                                  isLoading={isLoading}
+                                  onAction={handleAction}
+                                  onRoleChange={handleRoleChange}
+                                />
+                              )}
+                              {u.twoFactorEnabled && (
+                                <ResetTwoFactorButton
+                                  email={u.email}
+                                  disabled={isLoading}
+                                  onClick={() => setResetTarget(u)}
+                                />
+                              )}
                             </div>
                           )}
                         </td>
@@ -277,6 +329,18 @@ export function AdminUsers() {
           )}
         </Card>
       )}
+      {stepUpDialog}
+      <ConfirmDialog
+        isOpen={resetTarget !== null}
+        onClose={() => setResetTarget(null)}
+        onConfirm={() => void handleTwoFactorReset()}
+        title="Reset two-factor authentication?"
+        message={`This removes every authenticator app, passkey and recovery code for ${
+          resetTarget?.email ?? 'this user'
+        }. They can then sign in without a second factor and set it up again. Do this only when you have confirmed who is asking.`}
+        confirmLabel="Reset two-factor"
+        variant="danger"
+      />
     </div>
   );
 }
@@ -340,95 +404,5 @@ function SignupApprovalPanel({
         </div>
       </div>
     </Card>
-  );
-}
-
-function UserAvatar({ user }: { user: AdminUser }) {
-  if (user.avatarUrl) {
-    return <img src={user.avatarUrl} alt="" className="w-8 h-8 rounded-full shrink-0" />;
-  }
-  return (
-    <div className="w-8 h-8 rounded-full bg-surface-hover flex items-center justify-center text-xs font-semibold text-fg-muted shrink-0">
-      {(user.name || user.email)[0]?.toUpperCase()}
-    </div>
-  );
-}
-
-function UserRoleBadge({ role }: { role: string }) {
-  if (role === 'superadmin') return <StatusBadge status="running" label="Superadmin" />;
-  if (role === 'admin') return <StatusBadge status="creating" label="Admin" />;
-  return <span className="text-fg-muted text-sm">User</span>;
-}
-
-function UserStatusBadge({ status }: { status: string }) {
-  if (status === 'active') return <StatusBadge status="running" label="Active" />;
-  if (status === 'pending') return <StatusBadge status="pending" label="Pending" />;
-  return <StatusBadge status="error" label="Suspended" />;
-}
-
-function UserActions({
-  user,
-  isLoading,
-  onAction,
-  onRoleChange,
-}: {
-  user: AdminUser;
-  isLoading: boolean;
-  onAction: (id: string, action: 'approve' | 'suspend') => void;
-  onRoleChange: (id: string, role: 'admin' | 'user') => void;
-}) {
-  return (
-    <>
-      {user.status === 'pending' && (
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={() => onAction(user.id, 'approve')}
-          disabled={isLoading}
-        >
-          {isLoading ? 'Approving...' : 'Approve'}
-        </Button>
-      )}
-      {user.status === 'active' && (
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => onAction(user.id, 'suspend')}
-          disabled={isLoading}
-        >
-          Suspend
-        </Button>
-      )}
-      {user.status === 'suspended' && (
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={() => onAction(user.id, 'approve')}
-          disabled={isLoading}
-        >
-          {isLoading ? 'Restoring...' : 'Restore'}
-        </Button>
-      )}
-      {user.status === 'active' && user.role === 'user' && (
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => onRoleChange(user.id, 'admin')}
-          disabled={isLoading}
-        >
-          Make Admin
-        </Button>
-      )}
-      {user.status === 'active' && user.role === 'admin' && (
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => onRoleChange(user.id, 'user')}
-          disabled={isLoading}
-        >
-          Remove Admin
-        </Button>
-      )}
-    </>
   );
 }
