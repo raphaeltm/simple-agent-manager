@@ -145,7 +145,9 @@ export const maintenanceClientScript = `(function () {
   });
   document.addEventListener("click", function (event) {
     var retry = event.target.closest("[data-retry]");
-    if (retry) load(retry.getAttribute("data-retry"), false);
+    if (!retry) return;
+    var name = retry.getAttribute("data-retry");
+    load(name, false).then(function () { if (name === current) schedule(); });
   });
   ["input", "change"].forEach(function (type) {
     document.addEventListener(type, function (event) {

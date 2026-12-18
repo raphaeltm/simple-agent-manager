@@ -567,7 +567,7 @@ export async function auditDashboard(browser: Browser): Promise<number> {
         }
       }
     }
-    screenshots += await auditBehaviour(page, world);
+    screenshots += await auditBehaviour(page, world, errors);
     if (errors.length) throw new Error('Browser errors on the dashboard: ' + errors.join(' | '));
   } finally {
     await context.close();
@@ -577,7 +577,7 @@ export async function auditDashboard(browser: Browser): Promise<number> {
 }
 
 /** What a person does with the page: keyboard focus across refreshes, tab switches, no JavaScript. */
-async function auditBehaviour(page: Page, world: World): Promise<number> {
+async function auditBehaviour(page: Page, world: World, errors: string[]): Promise<number> {
   await page.setViewportSize({ width: 1280, height: 800 });
   // A running build refreshes its section; a focused control keeps focus through it.
   SCENARIOS[0]!.seed(world);
@@ -608,6 +608,25 @@ async function auditBehaviour(page: Page, world: World): Promise<number> {
   await page.locator('[data-tab="agents"]').click();
   await expect(page.locator('#svc-agents')).toContainText('project P-fresh');
   await expect(page).toHaveURL(/\?tab=agents$/);
+  // A section that failed to load recovers on Try again, and refreshes on its interval after.
+  world.env.PROGRESS_REFRESH_SECONDS = '5';
+  SCENARIOS[0]!.seed(world);
+  let failNext = true;
+  await page.route(world.target + '/sections/overview', (route) =>
+    failNext ? ((failNext = false), route.abort()) : route.continue()
+  );
+  const before = errors.length;
+  await page.goto(world.target + '/?tab=overview');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  // The one aborted request logs a load error; nothing else may.
+  expect(errors.slice(before)).toEqual(['Failed to load resource: net::ERR_FAILED']);
+  errors.length = before;
+  await expect(page.locator('#svc-overview .svc-section')).toBeVisible();
+  await page.waitForResponse((r) => r.url() === world.target + '/sections/overview', {
+    timeout: 15000,
+  });
+  await page.unroute(world.target + '/sections/overview');
+  delete world.env.PROGRESS_REFRESH_SECONDS;
   // Without JavaScript the tabs are links to whole pages.
   const context = await page
     .context()
