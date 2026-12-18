@@ -254,6 +254,8 @@ test.describe('Settings → Security', () => {
     });
     await page.goto('/settings/security');
     await page.getByRole('button', { name: 'Generate new codes' }).click();
+    // Regenerating invalidates the saved set, so it is confirmed first.
+    await page.getByRole('dialog').getByRole('button', { name: 'Generate new codes' }).click();
     const dialog = page.getByRole('dialog', { name: 'Save your recovery codes' });
     await expect(
       dialog.getByRole('list', { name: 'Recovery codes' }).getByRole('listitem')

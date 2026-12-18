@@ -49,6 +49,7 @@ export function SettingsSecurity() {
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [removal, setRemoval] = useState<PendingRemoval | null>(null);
   const [addingPasskey, setAddingPasskey] = useState(false);
+  const [confirmRegenerate, setConfirmRegenerate] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
   const refresh = useCallback(
@@ -113,9 +114,12 @@ export function SettingsSecurity() {
       {data && (
         <>
           <Pane className="p-4" aria-labelledby="totp-heading">
-            <div className="flex flex-wrap items-center gap-3">
-              <Smartphone className="h-5 w-5 shrink-0 text-fg-secondary" aria-hidden="true" />
-              <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-start gap-3">
+              <Smartphone
+                className="mt-0.5 h-5 w-5 shrink-0 text-fg-secondary"
+                aria-hidden="true"
+              />
+              <div className="min-w-[12rem] flex-1">
                 <h3 id="totp-heading" className="font-semibold text-fg-primary">
                   Authenticator app
                 </h3>
@@ -129,6 +133,7 @@ export function SettingsSecurity() {
                 <Button
                   variant="raised"
                   size="sm"
+                  className="ml-auto"
                   disabled={busy !== null}
                   onClick={() => setRemoval({ kind: 'totp' })}
                 >
@@ -138,6 +143,7 @@ export function SettingsSecurity() {
                 <Button
                   variant="accent"
                   size="sm"
+                  className="ml-auto"
                   loading={busy === 'totp-setup'}
                   disabled={busy !== null}
                   onClick={() =>
@@ -153,9 +159,9 @@ export function SettingsSecurity() {
           </Pane>
 
           <Pane className="p-4" aria-labelledby="passkeys-heading">
-            <div className="flex flex-wrap items-center gap-3">
-              <KeyRound className="h-5 w-5 shrink-0 text-fg-secondary" aria-hidden="true" />
-              <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-start gap-3">
+              <KeyRound className="mt-0.5 h-5 w-5 shrink-0 text-fg-secondary" aria-hidden="true" />
+              <div className="min-w-[12rem] flex-1">
                 <h3 id="passkeys-heading" className="font-semibold text-fg-primary">
                   Passkeys
                 </h3>
@@ -166,6 +172,7 @@ export function SettingsSecurity() {
               <Button
                 variant={data.passkeys.length === 0 && !data.totp.enabled ? 'accent' : 'raised'}
                 size="sm"
+                className="ml-auto"
                 loading={busy === 'passkey-add'}
                 disabled={busy !== null || !passkeysSupported()}
                 onClick={() => setAddingPasskey(true)}
@@ -211,8 +218,8 @@ export function SettingsSecurity() {
 
           {data.enabled && (
             <Pane className="p-4" aria-labelledby="recovery-heading">
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-start gap-3">
+                <div className="min-w-[12rem] flex-1">
                   <h3 id="recovery-heading" className="font-semibold text-fg-primary">
                     Recovery codes
                   </h3>
@@ -224,14 +231,10 @@ export function SettingsSecurity() {
                 <Button
                   variant="raised"
                   size="sm"
+                  className="ml-auto"
                   loading={busy === 'recovery'}
                   disabled={busy !== null}
-                  onClick={() =>
-                    void change('recovery', async () => {
-                      const result = await withStepUp(regenerateRecoveryCodes);
-                      setRecoveryCodes(result.recoveryCodes);
-                    })
-                  }
+                  onClick={() => setConfirmRegenerate(true)}
                 >
                   Generate new codes
                 </Button>
@@ -248,7 +251,6 @@ export function SettingsSecurity() {
 
       <TotpSetupDialog
         setup={totpSetup}
-        withStepUp={withStepUp}
         onClose={() => setTotpSetup(null)}
         onConfirmed={(codes) => {
           setTotpSetup(null);
@@ -272,20 +274,44 @@ export function SettingsSecurity() {
         }}
       />
 
-      <RecoveryCodesDialog codes={recoveryCodes} onClose={() => setRecoveryCodes(null)} />
+      {/* Keyed by the set shown, so a new set never inherits the last one's "Copied" state. */}
+      <RecoveryCodesDialog
+        key={recoveryCodes?.[0] ?? 'closed'}
+        codes={recoveryCodes}
+        onClose={() => setRecoveryCodes(null)}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmRegenerate}
+        onClose={() => setConfirmRegenerate(false)}
+        title="Generate new recovery codes?"
+        message="Your current recovery codes stop working as soon as the new ones are made."
+        confirmLabel="Generate new codes"
+        variant="warning"
+        onConfirm={() => {
+          setConfirmRegenerate(false);
+          void change('recovery', async () => {
+            const result = await withStepUp(regenerateRecoveryCodes);
+            setRecoveryCodes(result.recoveryCodes);
+          });
+        }}
+      />
 
       <ConfirmDialog
         isOpen={removal !== null}
         onClose={() => setRemoval(null)}
-        title={removal?.kind === 'passkey' ? 'Remove this passkey?' : 'Remove authenticator app?'}
+        title={
+          removal?.kind === 'passkey'
+            ? `Remove the passkey “${removal.passkey.name}”?`
+            : 'Remove the authenticator app?'
+        }
         message={
           isLastFactor
-            ? 'This is your last second factor: two-factor authentication will turn off and your recovery codes will be deleted.'
-            : 'You will no longer be able to use it to sign in.'
+            ? 'This is your last second factor: two-factor authentication will turn off, your recovery codes will be deleted, and sessions still waiting for a second factor will be signed out.'
+            : 'It will no longer work as your second factor.'
         }
         confirmLabel="Remove"
         variant="danger"
-        loading={busy === 'remove'}
         onConfirm={() => {
           const target = removal;
           setRemoval(null);
@@ -308,10 +334,10 @@ function AddPasskeyDialog({
   onClose,
   onSubmit,
 }: {
-  isOpen: boolean;
-  defaultName: string;
-  onClose: () => void;
-  onSubmit: (name: string) => void;
+  readonly isOpen: boolean;
+  readonly defaultName: string;
+  readonly onClose: () => void;
+  readonly onSubmit: (name: string) => void;
 }) {
   const [name, setName] = useState('');
   const inputId = useId();

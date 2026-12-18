@@ -1,8 +1,16 @@
 import type { AdminUser, SignupApprovalConfig, UserStatus } from '@simple-agent-manager/shared';
-import { Body, Button, Card, Spinner, StatusBadge } from '@simple-agent-manager/ui';
+import { Body, Card, Spinner } from '@simple-agent-manager/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import {
+  ResetTwoFactorButton,
+  TwoFactorBadge,
+  UserActions,
+  UserAvatar,
+  UserRoleBadge,
+  UserStatusBadge,
+} from '../components/admin/AdminUserRowParts';
 import { useAuth } from '../components/AuthProvider';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { StepUpCancelledError, useStepUp } from '../components/two-factor/StepUp';
@@ -221,6 +229,7 @@ export function AdminUsers() {
                         )}
                         {u.twoFactorEnabled && (
                           <ResetTwoFactorButton
+                            email={u.email}
                             disabled={isLoading}
                             onClick={() => setResetTarget(u)}
                           />
@@ -303,6 +312,7 @@ export function AdminUsers() {
                               )}
                               {u.twoFactorEnabled && (
                                 <ResetTwoFactorButton
+                                  email={u.email}
                                   disabled={isLoading}
                                   onClick={() => setResetTarget(u)}
                                 />
@@ -394,107 +404,5 @@ function SignupApprovalPanel({
         </div>
       </div>
     </Card>
-  );
-}
-
-function UserAvatar({ user }: { user: AdminUser }) {
-  if (user.avatarUrl) {
-    return <img src={user.avatarUrl} alt="" className="w-8 h-8 rounded-full shrink-0" />;
-  }
-  return (
-    <div className="w-8 h-8 rounded-full bg-surface-hover flex items-center justify-center text-xs font-semibold text-fg-muted shrink-0">
-      {(user.name || user.email)[0]?.toUpperCase()}
-    </div>
-  );
-}
-
-function UserRoleBadge({ role }: { role: string }) {
-  if (role === 'superadmin') return <StatusBadge status="running" label="Superadmin" />;
-  if (role === 'admin') return <StatusBadge status="creating" label="Admin" />;
-  return <span className="text-fg-muted text-sm">User</span>;
-}
-
-function UserStatusBadge({ status }: { status: string }) {
-  if (status === 'active') return <StatusBadge status="running" label="Active" />;
-  if (status === 'pending') return <StatusBadge status="pending" label="Pending" />;
-  return <StatusBadge status="error" label="Suspended" />;
-}
-
-function UserActions({
-  user,
-  isLoading,
-  onAction,
-  onRoleChange,
-}: {
-  user: AdminUser;
-  isLoading: boolean;
-  onAction: (id: string, action: 'approve' | 'suspend') => void;
-  onRoleChange: (id: string, role: 'admin' | 'user') => void;
-}) {
-  return (
-    <>
-      {user.status === 'pending' && (
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={() => onAction(user.id, 'approve')}
-          disabled={isLoading}
-        >
-          {isLoading ? 'Approving...' : 'Approve'}
-        </Button>
-      )}
-      {user.status === 'active' && (
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => onAction(user.id, 'suspend')}
-          disabled={isLoading}
-        >
-          Suspend
-        </Button>
-      )}
-      {user.status === 'suspended' && (
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={() => onAction(user.id, 'approve')}
-          disabled={isLoading}
-        >
-          {isLoading ? 'Restoring...' : 'Restore'}
-        </Button>
-      )}
-      {user.status === 'active' && user.role === 'user' && (
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => onRoleChange(user.id, 'admin')}
-          disabled={isLoading}
-        >
-          Make Admin
-        </Button>
-      )}
-      {user.status === 'active' && user.role === 'admin' && (
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => onRoleChange(user.id, 'user')}
-          disabled={isLoading}
-        >
-          Remove Admin
-        </Button>
-      )}
-    </>
-  );
-}
-
-function TwoFactorBadge() {
-  return <StatusBadge status="running" label="2FA" />;
-}
-
-function ResetTwoFactorButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
-  return (
-    <Button size="sm" variant="ghost" onClick={onClick} disabled={disabled}>
-      Reset 2FA
-    </Button>
   );
 }

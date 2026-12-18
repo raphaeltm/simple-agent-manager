@@ -3,9 +3,12 @@ import { Check, Copy, Download } from 'lucide-react';
 import { useState } from 'react';
 
 interface RecoveryCodesDialogProps {
-  codes: string[] | null;
-  onClose: () => void;
+  readonly codes: string[] | null;
+  readonly onClose: () => void;
 }
+
+/** Escape and a tap outside do nothing: these codes are shown once, so only the button closes. */
+const ignoreDismiss = () => undefined;
 
 /** Shows freshly issued recovery codes once; SAM keeps only their hashes. */
 export function RecoveryCodesDialog({ codes, onClose }: RecoveryCodesDialogProps) {
@@ -35,7 +38,7 @@ export function RecoveryCodesDialog({ codes, onClose }: RecoveryCodesDialogProps
   return (
     <Dialog
       isOpen={codes !== null}
-      onClose={onClose}
+      onClose={ignoreDismiss}
       maxWidth="sm"
       aria-labelledby="recovery-codes-title"
     >
@@ -62,6 +65,9 @@ export function RecoveryCodesDialog({ codes, onClose }: RecoveryCodesDialogProps
         {copyFailed && (
           <Alert variant="warning">Copy failed. Select the codes and copy them manually.</Alert>
         )}
+        <span className="sr-only" role="status">
+          {copied ? 'Recovery codes copied' : ''}
+        </span>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="raised" onClick={() => void copy()}>
             {copied ? (
