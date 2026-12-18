@@ -10,6 +10,7 @@ import * as schema from './db/schema';
 import type { Env } from './env';
 import { betterAuthSecretOptions } from './lib/better-auth-secrets';
 import { CLIENT_IP_HEADER } from './lib/client-ip';
+import { isLocalDevelopmentDomain, LOCAL_APP_ORIGINS } from './lib/local-app-origins';
 import { createModuleLogger } from './lib/logger';
 import { readResponseJson } from './lib/runtime-validation';
 import { accountLinkingPlugin, validateLinkUserInfo } from './services/account-linking';
@@ -247,9 +248,7 @@ export async function createAuth(env: Env, options: CreateAuthOptions = {}) {
       `https://app.${env.BASE_DOMAIN}`,
       `https://api.${env.BASE_DOMAIN}`,
       // Allow localhost only in development (BASE_DOMAIN contains 'localhost' or is empty)
-      ...(!env.BASE_DOMAIN || env.BASE_DOMAIN.includes('localhost')
-        ? ['http://localhost:5173', 'http://localhost:3000']
-        : []),
+      ...(isLocalDevelopmentDomain(env.BASE_DOMAIN) ? LOCAL_APP_ORIGINS : []),
     ],
     session: {
       // The signed session-cookie cache stays configured, but every SAM call site reads sessions
