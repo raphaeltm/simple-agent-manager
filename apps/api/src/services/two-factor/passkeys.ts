@@ -4,18 +4,16 @@
  * Ceremony challenges live in BetterAuth's `verifications` table (D1, strongly consistent; KV
  * could serve a stale read between the two halves of a ceremony), keyed by purpose and session
  * id, single use (deleted by the read that consumes them), and short-lived.
+ *
+ * The library (with its X.509/ASN.1 dependencies) is loaded on first use, not at Worker start,
+ * so requests that never touch a passkey do not pay its startup cost.
  */
-import {
-  type AuthenticationResponseJSON,
-  generateAuthenticationOptions,
-  generateRegistrationOptions,
-  type PublicKeyCredentialCreationOptionsJSON,
-  type PublicKeyCredentialRequestOptionsJSON,
-  type RegistrationResponseJSON,
-  verifyAuthenticationResponse,
-  verifyRegistrationResponse,
+import type {
+  AuthenticationResponseJSON,
+  PublicKeyCredentialCreationOptionsJSON,
+  PublicKeyCredentialRequestOptionsJSON,
+  RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import { isoBase64URL } from '@simplewebauthn/server/helpers';
 
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
@@ -29,6 +27,9 @@ export const PASSKEY_CEREMONY_TIMEOUT_MS = 5 * 60 * 1000;
 export const MAX_PASSKEYS_PER_USER = 20;
 
 type CeremonyPurpose = 'register' | 'authenticate';
+
+const webauthn = () => import('@simplewebauthn/server');
+const webauthnHelpers = () => import('@simplewebauthn/server/helpers');
 
 function challengeIdentifier(purpose: CeremonyPurpose, sessionId: string): string {
   return `two-factor:passkey:${purpose}:${sessionId}`;
@@ -87,6 +88,7 @@ function parseTransports(raw: unknown): string[] | undefined {
 
 /** The user's passkeys; a malformed row is skipped and logged, never fatal (rule 50). */
 async function listStoredPasskeys(env: Env, userId: string): Promise<StoredPasskey[]> {
+  const { isoBase64URL } = await webauthnHelpers();
   const { results } = await env.DATABASE.prepare(
     `SELECT id, credential_id, public_key, counter, transports FROM user_passkeys
      WHERE user_id = ? ORDER BY created_at, id`
@@ -130,6 +132,7 @@ export async function passkeyRegistrationOptions(
     throw errors.badRequest(`You can register up to ${MAX_PASSKEYS_PER_USER} passkeys`);
   }
   const rp = webAuthnRelyingParty(env);
+  const { generateRegistrationOptions } = await webauthn();
   const options = await generateRegistrationOptions({
     rpName: rp.rpName,
     rpID: rp.rpID,
@@ -153,6 +156,7 @@ export async function registerPasskey(
   const challenge = await takeChallenge(env, 'register', input.sessionId);
   if (!challenge) throw errors.badRequest('Passkey setup expired. Try again.');
   const rp = webAuthnRelyingParty(env);
+  const { verifyRegistrationResponse } = await webauthn();
   let verification;
   try {
     verification = await verifyRegistrationResponse({
@@ -171,6 +175,7 @@ export async function registerPasskey(
   }
   if (!verification.verified) throw errors.badRequest('The passkey could not be verified');
   const { credential, credentialDeviceType, credentialBackedUp } = verification.registrationInfo;
+  const { isoBase64URL } = await webauthnHelpers();
   const id = ulid();
   const result = await env.DATABASE.prepare(
     `INSERT INTO user_passkeys
@@ -208,6 +213,7 @@ export async function passkeyAuthenticationOptions(
   const passkeys = await listStoredPasskeys(env, input.userId);
   if (passkeys.length === 0) throw errors.badRequest('No passkeys are registered');
   const rp = webAuthnRelyingParty(env);
+  const { generateAuthenticationOptions } = await webauthn();
   const options = await generateAuthenticationOptions({
     rpID: rp.rpID,
     timeout: PASSKEY_CEREMONY_TIMEOUT_MS,
@@ -236,6 +242,7 @@ export async function verifyPasskeyAssertion(
     return false;
   }
   const rp = webAuthnRelyingParty(env);
+  const { verifyAuthenticationResponse } = await webauthn();
   let verification;
   try {
     verification = await verifyAuthenticationResponse({
@@ -266,13 +273,4 @@ export async function verifyPasskeyAssertion(
     .bind(verification.authenticationInfo.newCounter, Date.now(), passkey.id, input.userId)
     .run();
   return true;
-}
-
-export async function deletePasskey(env: Env, userId: string, passkeyId: string): Promise<void> {
-  const result = await env.DATABASE.prepare(
-    'DELETE FROM user_passkeys WHERE id = ? AND user_id = ?'
-  )
-    .bind(passkeyId, userId)
-    .run();
-  if (result.meta.changes !== 1) throw errors.notFound('Passkey');
 }

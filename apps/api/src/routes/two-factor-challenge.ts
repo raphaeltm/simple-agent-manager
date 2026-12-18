@@ -5,7 +5,8 @@
  * (`requireAuth({ allowPendingSecondFactor: true })`). The same routes serve step-up: a verified
  * session that proves a factor again refreshes `two_factor_verified_at`.
  *
- * Guessing is bounded per account across sessions (`attempts.ts`, atomic D1 counter and lockout)
+ * Guessing is bounded per account across sessions (`attempts.ts`: an attempt is reserved in one
+ * atomic upsert before the code is checked)
  * and per IP (KV rate limit, supplementary).
  */
 import type {
@@ -16,15 +17,15 @@ import { type Context, Hono } from 'hono';
 import * as v from 'valibot';
 
 import type { Env } from '../env';
+import { requireTrustedWriteOrigin } from '../lib/browser-write-origin';
 import { log } from '../lib/logger';
 import { getAuth, requireAuth } from '../middleware/auth';
 import { AppError, errors } from '../middleware/error';
 import { rateLimit } from '../middleware/rate-limit';
 import { jsonValidator } from '../schemas/_validator';
 import {
-  assertNotLockedOut,
   clearFailedAttempts,
-  recordFailedAttempt,
+  reserveAttempt,
   resolveAttemptLimits,
 } from '../services/two-factor/attempts';
 import {
@@ -63,6 +64,8 @@ const verifyRateLimit = rateLimit({
 const twoFactorChallengeRoutes = new Hono<{ Bindings: Env }>();
 twoFactorChallengeRoutes.use('/challenge', requireAuth({ allowPendingSecondFactor: true }));
 twoFactorChallengeRoutes.use('/verify/*', requireAuth({ allowPendingSecondFactor: true }));
+// Verification posts change session state: only the app's own pages may send them.
+twoFactorChallengeRoutes.use('/verify/*', requireTrustedWriteOrigin('two-factor verification'));
 
 /** The session's identity, required for every write here. */
 function sessionIdentity(c: Context<{ Bindings: Env }>): { sessionId: string; userId: string } {
@@ -91,9 +94,8 @@ async function verifyCode(
   check: (userId: string) => Promise<boolean>
 ): Promise<Response> {
   const { sessionId, userId } = sessionIdentity(c);
-  await assertNotLockedOut(c.env, userId);
+  await reserveAttempt(c.env, userId, await resolveAttemptLimits(c.env));
   if (!(await check(userId))) {
-    await recordFailedAttempt(c.env, userId, await resolveAttemptLimits(c.env));
     log.warn('two_factor.verify_failed', { userId, sessionId, method, action: 'rejected' });
     throw new AppError(400, INVALID_SECOND_FACTOR, 'That code did not work');
   }
@@ -132,7 +134,8 @@ twoFactorChallengeRoutes.post(
   jsonValidator(v.object({ response: PasskeyResponseSchema })),
   async (c) => {
     const { sessionId, userId } = sessionIdentity(c);
-    await assertNotLockedOut(c.env, userId);
+    // No guessing budget: a passkey assertion cannot be guessed, and a lock run up by someone
+    // holding only the first factor must not stop the owner signing in with their passkey.
     const verified = await verifyPasskeyAssertion(c.env, {
       sessionId,
       userId,

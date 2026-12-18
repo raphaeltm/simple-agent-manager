@@ -12,14 +12,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
 import { handleAppError } from '../../src/middleware/app-error-handler';
+import { optionalAuth } from '../../src/middleware/auth';
 import { adminTwoFactorRoutes } from '../../src/routes/admin-two-factor';
 import { apiTokenRoutes } from '../../src/routes/api-tokens';
 import { authRoutes } from '../../src/routes/auth';
 import { deviceFlowRoutes } from '../../src/routes/device-flow';
-import { workspaceSubdomainProxy } from '../../src/routes/workspace-subdomain-proxy';
-import { optionalAuth } from '../../src/middleware/auth';
 import { twoFactorChallengeRoutes } from '../../src/routes/two-factor-challenge';
 import { twoFactorSettingsRoutes } from '../../src/routes/two-factor-settings';
+import { workspaceSubdomainProxy } from '../../src/routes/workspace-subdomain-proxy';
 import { __resetPlatformConfigCacheForTest } from '../../src/services/platform-config';
 import { createSoftPasskey } from '../helpers/soft-webauthn';
 import {
@@ -54,6 +54,42 @@ function buildApp() {
   app.route('/api/two-factor', twoFactorSettingsRoutes);
   app.route('/api/admin/two-factor', adminTwoFactorRoutes);
   return app;
+}
+
+/** A D1 binding whose `.first()` waits for `gate` on statements containing `match`. */
+function holdReads(db: D1Database, match: string, gate: Promise<void>): D1Database {
+  const passThrough = <T extends object>(target: T, wrap: (key: PropertyKey) => unknown) =>
+    new Proxy(target, {
+      get(obj, key) {
+        const wrapped = wrap(key);
+        if (wrapped !== undefined) return wrapped;
+        const value = Reflect.get(obj, key) as unknown;
+        return typeof value === 'function' ? value.bind(obj) : value;
+      },
+    });
+  return passThrough(db, (key) =>
+    key === 'prepare'
+      ? (sql: string) => {
+          const statement = db.prepare(sql);
+          if (!sql.includes(match)) return statement;
+          return passThrough(statement, (k) =>
+            k === 'bind'
+              ? (...values: unknown[]) => {
+                  const bound = statement.bind(...values);
+                  return passThrough(bound, (kk) =>
+                    kk === 'first'
+                      ? async (...args: []) => {
+                          await gate;
+                          return bound.first(...args);
+                        }
+                      : undefined
+                  );
+                }
+              : undefined
+          );
+        }
+      : undefined
+  );
 }
 
 async function totpCode(secret: string, atMs: number): Promise<string> {
@@ -287,7 +323,7 @@ describe('two-factor sign-in (vertical slice)', () => {
   });
 
   it('registers a passkey and accepts it as the second factor', async () => {
-    const passkey = await createSoftPasskey({ rpId: 'example.com', origin: APP_ORIGIN });
+    const passkey = await createSoftPasskey({ rpId: 'app.example.com', origin: APP_ORIGIN });
     const first = await signIn();
     const options = await call(first, 'POST', '/api/two-factor/passkeys/registration-options');
     expect(options.status).toBe(200);
@@ -319,7 +355,7 @@ describe('two-factor sign-in (vertical slice)', () => {
   });
 
   it("refuses another account's passkey", async () => {
-    const intruderKey = await createSoftPasskey({ rpId: 'example.com', origin: APP_ORIGIN });
+    const intruderKey = await createSoftPasskey({ rpId: 'app.example.com', origin: APP_ORIGIN });
     const owner = await signIn();
     await enrollTotp(owner);
     // Register the intruder key on a second account.
@@ -414,7 +450,11 @@ describe('two-factor sign-in (vertical slice)', () => {
     );
     const reset = await call(admin, 'POST', '/api/admin/two-factor/users/member/reset');
     expect(reset.status).toBe(200);
-    expect((await call(lockedOut, 'GET', '/api/auth/me')).status).toBe(200);
+    // The pending session is signed out, never promoted: the person signs in again.
+    expect((await call(lockedOut, 'GET', '/api/auth/me')).status).toBe(401);
+    expect((await call(await signIn('member@example.com'), 'GET', '/api/auth/me')).status).toBe(
+      200
+    );
   });
 
   describe('every session reader refuses a pending session', () => {
@@ -505,8 +545,8 @@ describe('two-factor sign-in (vertical slice)', () => {
   });
 
   it("refuses another account's passkey signing this account's real challenge", async () => {
-    const ownerKey = await createSoftPasskey({ rpId: 'example.com', origin: APP_ORIGIN });
-    const intruderKey = await createSoftPasskey({ rpId: 'example.com', origin: APP_ORIGIN });
+    const ownerKey = await createSoftPasskey({ rpId: 'app.example.com', origin: APP_ORIGIN });
+    const intruderKey = await createSoftPasskey({ rpId: 'app.example.com', origin: APP_ORIGIN });
     const register = async (cookie: string, key: typeof ownerKey, name: string) => {
       const options = await call(cookie, 'POST', '/api/two-factor/passkeys/registration-options');
       const created = await call(cookie, 'POST', '/api/two-factor/passkeys', {
@@ -569,5 +609,122 @@ describe('two-factor sign-in (vertical slice)', () => {
       expect(response.status, `${method} ${path}`).toBe(403);
       expect(response.body.error).toBe('SECOND_FACTOR_STEP_UP_REQUIRED');
     }
+  });
+
+  it('parallel wrong codes cannot spend more than the attempt budget', async () => {
+    const first = await signIn();
+    await enrollTotp(first);
+    const pending = await signIn();
+    // Own the ordering (rule 62): every request that gets as far as reading the TOTP secret waits
+    // there until all 15 have been dispatched. A check-then-act lockout lets all 15 through the
+    // "not locked" read before any failure is recorded; a reservation refuses the extra 5 first.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    env = {
+      ...env,
+      DATABASE: holdReads(env.DATABASE, 'FROM user_totp_factors WHERE user_id', gate),
+    };
+    const inFlight = Promise.all(
+      Array.from({ length: 15 }, () =>
+        call(pending, 'POST', '/api/two-factor/verify/totp', { code: '111111' })
+      )
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    release();
+    const statuses = (await inFlight).map((r) => r.status);
+    expect(statuses.filter((s) => s === 400)).toHaveLength(10);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(5);
+  });
+
+  it('two enrollments at once issue one set of recovery codes', async () => {
+    const passkey = await createSoftPasskey({ rpId: 'app.example.com', origin: APP_ORIGIN });
+    const cookie = await signIn();
+    const setup = await call(cookie, 'POST', '/api/two-factor/totp/setup');
+    const options = await call(cookie, 'POST', '/api/two-factor/passkeys/registration-options');
+    const [totp, key] = await Promise.all([
+      call(cookie, 'POST', '/api/two-factor/totp/confirm', {
+        code: await totpCode(String(setup.body.secret), now),
+      }),
+      call(cookie, 'POST', '/api/two-factor/passkeys', {
+        name: 'Laptop',
+        response: await passkey.register(options.body.options as { challenge: string }),
+      }),
+    ]);
+    expect(totp.status).toBe(200);
+    expect(key.status).toBe(201);
+    const issued = [totp.body.recoveryCodes, key.body.recoveryCodes].filter(Boolean);
+    expect(issued).toHaveLength(1);
+    const status = await call(cookie, 'GET', '/api/two-factor');
+    expect(status.body).toMatchObject({ enabled: true, recoveryCodesRemaining: 10 });
+  });
+
+  it('refuses a passkey made for the bare domain instead of the app host', async () => {
+    const wrongRp = await createSoftPasskey({ rpId: 'example.com', origin: APP_ORIGIN });
+    const cookie = await signIn();
+    const options = await call(cookie, 'POST', '/api/two-factor/passkeys/registration-options');
+    const created = await call(cookie, 'POST', '/api/two-factor/passkeys', {
+      name: 'Wrong relying party',
+      response: await wrongRp.register(options.body.options as { challenge: string }),
+    });
+    expect(created.status).toBe(400);
+  });
+
+  it('removing the last factor signs out sessions still waiting for it', async () => {
+    const first = await signIn();
+    await enrollTotp(first);
+    const pending = await signIn();
+    expect((await call(pending, 'GET', '/api/auth/me')).status).toBe(403);
+    expect((await call(first, 'DELETE', '/api/two-factor/totp')).status).toBe(200);
+    // Not promoted to signed in by two-factor turning off.
+    expect((await call(pending, 'GET', '/api/auth/me')).status).toBe(401);
+    // Liveness: the session that removed it is still signed in.
+    expect((await call(first, 'GET', '/api/auth/me')).status).toBe(200);
+  });
+
+  it('refuses two-factor writes from another origin, such as a workspace page', async () => {
+    const cookie = await signIn();
+    const foreign = await app.request(
+      `${API_ORIGIN}/api/two-factor/totp/setup`,
+      { method: 'POST', headers: { cookie, origin: 'https://ws-01abc--3000.example.com' } },
+      env
+    );
+    expect(foreign.status).toBe(403);
+    expect((await call(cookie, 'POST', '/api/two-factor/totp/setup')).status).toBe(200);
+  });
+
+  it('a lockout does not block signing in with a passkey', async () => {
+    const passkey = await createSoftPasskey({ rpId: 'app.example.com', origin: APP_ORIGIN });
+    const first = await signIn();
+    const options = await call(first, 'POST', '/api/two-factor/passkeys/registration-options');
+    await call(first, 'POST', '/api/two-factor/passkeys', {
+      name: 'Laptop',
+      response: await passkey.register(options.body.options as { challenge: string }),
+    });
+    const pending = await signIn();
+    for (let i = 0; i < 10; i++) {
+      await call(pending, 'POST', '/api/two-factor/verify/recovery-code', { code: 'wrong-guess' });
+    }
+    const locked = await call(pending, 'POST', '/api/two-factor/verify/recovery-code', {
+      code: 'wrong-guess',
+    });
+    expect(locked.status).toBe(429);
+    const auth = await call(pending, 'POST', '/api/two-factor/verify/passkey/options');
+    const ok = await call(pending, 'POST', '/api/two-factor/verify/passkey', {
+      response: await passkey.authenticate(auth.body.options as { challenge: string }),
+    });
+    expect(ok.status).toBe(200);
+  });
+
+  it('an authenticator setup expires if not confirmed in one sitting', async () => {
+    const cookie = await signIn();
+    const setup = await call(cookie, 'POST', '/api/two-factor/totp/setup');
+    advance(11 * 60_000);
+    const late = await call(cookie, 'POST', '/api/two-factor/totp/confirm', {
+      code: await totpCode(String(setup.body.secret), now),
+    });
+    expect(late.status).toBe(400);
+    expect((await call(cookie, 'GET', '/api/two-factor')).body.enabled).toBe(false);
   });
 });
