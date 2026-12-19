@@ -843,7 +843,7 @@ failing come in v2026.10.20.
 - **Plan to update forward, not roll back.** Once v2026.10.18 or later has deployed, deploying an
   older release fails with "Deployed Durable Object migration tag "v22" is not present…". If a
   release misbehaves, update to a newer one.
-  → [Update forward, not back](/docs/guides/self-hosting/#option-a-update-self-hosted-instance-workflow)
+  → [Update forward, not back](/docs/guides/self-hosting/#update-forward-not-back)
 - **Admin → Settings** (from v2026.10.17) lets superadmins change sign-in providers, Connector
   limits, trials, and background jobs without redeploying, and collaboration limits from
   v2026.10.20. A value saved
@@ -1431,7 +1431,7 @@ If a model you want isn't in the list yet, type its ID — see
 
 | Change                               | What it enables                                                                                                                                                              | Where to configure it                      |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| **One-click instance updates**       | An **Update Self-Hosted Instance** workflow fetches the latest upstream release, fast-forwards your fork, and deploys. Deploy Production's commit SHA input is now optional. | Actions → **Update Self-Hosted Instance**  |
+| **One-click instance updates**       | An **Update Self-Hosted Instance** workflow fetches the latest upstream release, fast-forwards your fork, and deploys. Deploy Production's commit SHA input is now optional. (Removed with the 19 December 2026 history restart: [Forks can no longer sync with SAM](/docs/guides/self-hosting/#forks-can-no-longer-sync-with-sam).) | Actions → **Update Self-Hosted Instance**  |
 | **Dated releases to update to**      | Upstream tags the latest successful production deploy daily as `vYYYY.MM.DD`, so "update to a known release" is a real option.                                               | GitHub releases on the upstream repository |
 | **Storage controls in the admin UI** | **Admin → Storage** lists per-project storage telemetry and archive circuit breakers, with a **Close breaker** button that works from a phone.                               | **Admin → Storage**                        |
 | **Errored deployments recover**      | An environment parked in `error` is visible to agent deploy tools again, so a new release can bring it back without manual database surgery.                                 | Deployment environments                    |
@@ -1551,6 +1551,9 @@ loudly rather than doing something surprising — merge manually and use Deploy 
 `target_commit_sha` input is now optional and defaults to your current `main` tip.
 
 See [Self-Hosting → Updating an Existing Self-Hosted Instance](/docs/guides/self-hosting/#updating-an-existing-self-hosted-instance).
+
+> This workflow was removed when SAM's git history restarted on 19 December 2026: see
+> [Forks can no longer sync with SAM](/docs/guides/self-hosting/#forks-can-no-longer-sync-with-sam).
 
 ### Admins get a Storage page
 

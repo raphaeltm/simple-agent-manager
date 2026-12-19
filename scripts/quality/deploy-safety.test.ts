@@ -780,23 +780,6 @@ describe('deployment workflow safety wiring', () => {
     }
   }, 30_000);
 
-  it('update-self-hosted.yml fast-forwards fork main to upstream release and triggers deploy', () => {
-    const update = workflow('update-self-hosted.yml');
-
-    expect(update).toContain(
-      "github.repository != 'raphaeltm/simple-agent-manager' && github.ref == 'refs/heads/main'"
-    );
-    expect(update).toContain('git remote add upstream');
-    expect(update).toContain('gh release view');
-    expect(update).toContain('git merge --ff-only');
-    expect(update).toContain(
-      'gh workflow run deploy.yml --ref main -f target_commit_sha="$TAG_SHA"'
-    );
-    expect(update).toContain("default: 'latest'");
-    expect(update).toContain('contents: write');
-    expect(update).toContain('actions: write');
-  });
-
   it('rejects sensitive fields inside Pulumi stackSummary', () => {
     const outputs = {
       d1DatabaseId: 'db-123',

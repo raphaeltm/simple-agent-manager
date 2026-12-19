@@ -413,9 +413,11 @@ status call. Without staging mode, agents can deploy only commits already on Git
 If your SAM was deployed some other way, for example from a GitHub fork by its **Deploy Production**
 workflow, an installation service can take it over. From then on you update it from the service.
 Your fork's workflows are no longer needed, and they must not run again: a later **Deploy
-Production** or **Update Self-Hosted Instance** run would deploy the fork's code and its GitHub
-Environment settings over your SAM (`.github/workflows/deploy-reusable.yml`), undoing updates made
-through the service.
+Production** run would deploy the fork's code and its GitHub Environment settings over your SAM
+(`.github/workflows/deploy-reusable.yml`), undoing updates made through the service. This is also
+how a fork created before SAM's 19 December 2026 history restart keeps updating, since it can no
+longer sync with SAM's `main`
+([Forks can no longer sync with SAM](/docs/guides/self-hosting/#forks-can-no-longer-sync-with-sam)).
 
 1. In the installer, choose the account and the domain your SAM runs on.
 2. Open **This domain already runs SAM**, tick **Take over the SAM already running here** and enter
