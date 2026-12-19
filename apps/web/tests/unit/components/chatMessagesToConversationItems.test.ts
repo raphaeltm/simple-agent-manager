@@ -193,13 +193,15 @@ describe('chatMessagesToConversationItems', () => {
       { content: 'New step B', priority: 'medium', status: 'in_progress' },
     ];
     const input = [
-      msg({ role: 'plan', content: JSON.stringify(firstPlan) }),
+      msg({ id: 'initial', role: 'plan', content: JSON.stringify(firstPlan) }),
+      msg({ role: 'assistant', content: 'working' }),
       msg({ role: 'plan', content: JSON.stringify(secondPlan) }),
     ];
     const items = chatMessagesToConversationItems(input);
 
-    // Both plans collapsed into one item
-    expect(items).toHaveLength(1);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ kind: 'plan', id: 'initial' });
+    expect(items[1]).toMatchObject({ kind: 'agent_message', text: 'working' });
     const planItem = items[0] as { kind: 'plan'; entries: unknown[] };
     expect(planItem.entries).toHaveLength(2);
     expect(planItem.entries[0]).toMatchObject({ content: 'New step A' });

@@ -4,7 +4,7 @@ import {
   type ProjectFile,
   type ProjectFileTag,
 } from '@simple-agent-manager/shared';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -289,6 +289,23 @@ describe('ProjectLibrary (client-side index)', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Upload files' }));
     expect(screen.getByText('Drop files here or click to browse')).toBeInTheDocument();
+  });
+
+  it('skips existing names only in the open folder after checking file size', async () => {
+    mocks.listLibraryFiles.mockResolvedValue(page([
+      makeFile({ id: 'existing', filename: 'here.txt' }),
+      makeFile({ id: 'other', filename: 'there.txt', directory: '/docs/' }),
+    ]));
+    mocks.uploadLibraryFile.mockResolvedValue({});
+    renderLibrary();
+    await screen.findByText('here.txt');
+    await userEvent.click(screen.getByRole('button', { name: 'Upload files' }));
+    const oversized = new File([], 'here.txt');
+    Object.defineProperty(oversized, 'size', { value: LIBRARY_DEFAULTS.UPLOAD_MAX_BYTES + 1 });
+    const files = [oversized, new File([], 'here.txt'), new File(['a'], 'there.txt'), new File(['b'], 'there.txt')];
+    fireEvent.drop(screen.getByRole('button', { name: /Drop files here/ }), { dataTransfer: { files } });
+    expect(await screen.findByTitle(/Exceeds .* limit/)).toBeInTheDocument();
+    expect(mocks.uploadLibraryFile.mock.calls.map((call) => call[1])).toEqual(files.slice(2));
   });
 
   it('toggles the filter panel', async () => {

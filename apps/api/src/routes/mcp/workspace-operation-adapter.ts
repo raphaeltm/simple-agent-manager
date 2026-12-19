@@ -23,8 +23,8 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
   type McpTokenData,
+  prettyJsonTextResult,
 } from './_helpers';
 
 /** Workspace `sam-mcp` adapter: maps workspace tool names onto shared operations. */
@@ -69,9 +69,7 @@ export async function runWorkspaceOperation(
     // Workspace schemas are kept in the existing MCP tool catalog. Validation there
     // preserves its historical error messages; operation schemas serve other adapters.
     const result = await operation.run(ctx, input as never);
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-    });
+    return prettyJsonTextResult(requestId, result);
   } catch (error) {
     if (error instanceof OperationError) return operationErrorToWorkspaceJsonRpc(requestId, error);
     throw error;

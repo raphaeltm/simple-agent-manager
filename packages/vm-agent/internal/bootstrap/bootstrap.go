@@ -3012,50 +3012,22 @@ func ensureGitIdentity(ctx context.Context, cfg *config.Config, state *bootstrap
 // GitHub credentials are intentionally resolved on demand via the credential
 // helper/gh wrapper rather than persisted as static GH_TOKEN exports.
 func buildSAMEnvScript(cfg *config.Config, _ string) string {
-	baseDomain := config.DeriveBaseDomain(cfg.ControlPlaneURL)
-
-	type envEntry struct {
-		key, value string
-	}
-	entries := []envEntry{
-		{"SAM_API_URL", strings.TrimRight(cfg.ControlPlaneURL, "/")},
-		{"SAM_BRANCH", cfg.Branch},
-		{"SAM_NODE_ID", cfg.NodeID},
-		{"SAM_PROJECT_ID", cfg.ProjectID},
-		{"SAM_CHAT_SESSION_ID", cfg.ChatSessionID},
-		{"SAM_TASK_ID", cfg.TaskID},
-		{"SAM_REPOSITORY", cfg.Repository},
-		{"SAM_WORKSPACE_ID", cfg.WorkspaceID},
-	}
-	if baseDomain != "" && cfg.WorkspaceID != "" {
-		entries = append(entries, envEntry{"SAM_WORKSPACE_URL", fmt.Sprintf("https://ws-%s.%s", cfg.WorkspaceID, baseDomain)})
+	static := buildSAMStaticEnv(cfg, "")
+	if !gitrepo.IsGitHubRepo(cfg.Repository) {
+		return static
 	}
 
 	var sb strings.Builder
-	sb.WriteString("# SAM workspace environment variables (auto-generated)\n")
-	for _, e := range entries {
-		if e.value != "" {
-			// Use single-quoted values to prevent shell expansion of $(), backticks, etc.
-			// See INJ-VULN-02 in Shannon security assessment: %q (double-quote) allows
-			// POSIX shell command substitution inside the quoted string.
-			sb.WriteString(fmt.Sprintf("export %s=%s\n", e.key, shellSingleQuote(e.value)))
-		}
-	}
-
-	if gitrepo.IsGitHubRepo(cfg.Repository) {
-		// Dynamic GH_TOKEN fallback: if the static value was empty (e.g. token
-		// wasn't available at provisioning time), fetch a fresh one from the git
-		// credential helper on shell startup. This ensures PTY sessions always
-		// have a working GH_TOKEN for GitHub-backed projects.
-		sb.WriteString("\n# Dynamic GH_TOKEN fallback — fetch from credential helper if not set\n")
-		sb.WriteString("if [ -z \"$GH_TOKEN\" ] && command -v git >/dev/null 2>&1; then\n")
-		sb.WriteString("  _gh_token=$(printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill 2>/dev/null | sed -n 's/^password=//p')\n")
-		sb.WriteString("  if [ -n \"$_gh_token\" ]; then\n")
-		sb.WriteString("    export GH_TOKEN=\"$_gh_token\"\n")
-		sb.WriteString("  fi\n")
-		sb.WriteString("  unset _gh_token\n")
-		sb.WriteString("fi\n")
-	}
+	sb.WriteString(static)
+	// Resolve credentials only at shell startup. A caller-supplied token wins.
+	sb.WriteString("\n# Dynamic GH_TOKEN fallback — fetch from credential helper if not set\n")
+	sb.WriteString("if [ -z \"$GH_TOKEN\" ] && command -v git >/dev/null 2>&1; then\n")
+	sb.WriteString("  _gh_token=$(printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill 2>/dev/null | sed -n 's/^password=//p')\n")
+	sb.WriteString("  if [ -n \"$_gh_token\" ]; then\n")
+	sb.WriteString("    export GH_TOKEN=\"$_gh_token\"\n")
+	sb.WriteString("  fi\n")
+	sb.WriteString("  unset _gh_token\n")
+	sb.WriteString("fi\n")
 
 	return sb.String()
 }
@@ -3089,7 +3061,7 @@ func buildSAMStaticEnv(cfg *config.Config, _ string) string {
 	for _, e := range entries {
 		if e.value != "" {
 			// Use single-quoted values to prevent shell expansion of $(), backticks, etc.
-			// Matches the safer pattern used by buildSAMEnvScript. See INJ-VULN-02.
+			// This also feeds the login script. See INJ-VULN-02.
 			sb.WriteString(fmt.Sprintf("export %s=%s\n", e.key, shellSingleQuote(e.value)))
 		}
 	}

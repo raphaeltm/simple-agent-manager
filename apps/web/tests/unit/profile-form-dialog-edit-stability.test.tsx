@@ -1,5 +1,5 @@
 import type { AgentProfile } from '@simple-agent-manager/shared';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ProfileFormDialog } from '../../src/components/agent-profiles/ProfileFormDialog';
@@ -88,6 +88,32 @@ describe('ProfileFormDialog edit stability', () => {
     expect(name).toBeInTheDocument();
 
     expect(name.value).toBe('My Renamed Profile');
+  });
+
+  it('clears VM settings for Instant and submits the edited draft after a refetch', async () => {
+    const onSave = vi.fn();
+    const onClose = vi.fn();
+    const dialog = (profile: AgentProfile) => (
+      <ProfileFormDialog isOpen onClose={onClose} profile={profile} onSave={onSave} projectId="proj_1" />
+    );
+    const profile = makeProfile({
+      vmSizeOverride: 'medium', devcontainerConfigName: 'node', maxTurns: 0,
+      resourceRequirementsJson: '{"minMemoryGb":4}', agentModels: ['test'],
+    });
+    const { rerender } = render(dialog(profile));
+    fireEvent.click(screen.getByRole('button', { name: /Infrastructure/ }));
+    fireEvent.change(screen.getByLabelText('Runtime'), { target: { value: 'cf-container' } });
+    fireEvent.change(screen.getByLabelText('Timeout (minutes)'), { target: { value: '18' } });
+    rerender(dialog({ ...profile, timeoutMinutes: 45 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(onSave.mock.calls[0]?.[0]).toStrictEqual({
+      name: profile.name, description: profile.description, agentType: profile.agentType,
+      model: null, effort: profile.effort, permissionMode: null, systemPromptAppend: null,
+      maxTurns: 0, timeoutMinutes: 18, runtime: 'cf-container', vmSizeOverride: null,
+      resourceRequirementsJson: null, workspaceProfile: 'lightweight', devcontainerConfigName: null,
+      taskMode: 'conversation', githubCliPolicy: null, agentModels: ['test'],
+    });
   });
 
   it('CONTROL: still repopulates when the dialog is pointed at a different profile', () => {

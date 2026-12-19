@@ -16,6 +16,7 @@ import { getUserId, requireApproved, requireAuth } from '../middleware/auth';
 import { errors } from '../middleware/error';
 import { requireProjectAccess, requireProjectCapability } from '../middleware/project-auth';
 import { collectSecretNames, renderCompose } from '../services/compose-renderer';
+import { requireDeploymentEnvironment } from '../services/deployment-environment';
 import { parseReleaseSubmittedByJson } from '../services/deployment-environment-summary';
 import { listDeploymentReleaseEvents } from '../services/deployment-release-events';
 import { buildDeploymentRouteTargets } from '../services/deployment-routing';
@@ -30,31 +31,6 @@ import { createDeploymentReleaseFromManifest } from './deployment-release-submis
 // =============================================================================
 // Helpers
 // =============================================================================
-
-/**
- * Load an environment row and verify it belongs to the project.
- */
-async function requireOwnedEnvironment(
-  db: ReturnType<typeof drizzle>,
-  envId: string,
-  projectId: string
-) {
-  const rows = await db
-    .select()
-    .from(schema.deploymentEnvironments)
-    .where(
-      and(
-        eq(schema.deploymentEnvironments.id, envId),
-        eq(schema.deploymentEnvironments.projectId, projectId)
-      )
-    )
-    .limit(1);
-
-  if (rows.length === 0) {
-    throw errors.notFound('Deployment environment');
-  }
-  return rows[0];
-}
 
 /**
  * Load a release row and verify it belongs to the environment.
@@ -167,7 +143,7 @@ deploymentReleaseRoutes.post(
     const userId = getUserId(c);
     const db = drizzle(c.env.DATABASE, { schema });
     await requireProjectCapability(db, projectId, userId, 'deployment:deploy');
-    await requireOwnedEnvironment(db, envId, projectId);
+    await requireDeploymentEnvironment(db, projectId, envId);
 
     const contentType = c.req.header('Content-Type') ?? '';
     let manifest;
@@ -300,7 +276,7 @@ deploymentReleaseRoutes.get(
     const userId = getUserId(c);
     const db = drizzle(c.env.DATABASE, { schema });
     await requireProjectAccess(db, projectId, userId);
-    await requireOwnedEnvironment(db, envId, projectId);
+    await requireDeploymentEnvironment(db, projectId, envId);
 
     const rows = await db
       .select({
@@ -343,7 +319,7 @@ deploymentReleaseRoutes.get(
     const userId = getUserId(c);
     const db = drizzle(c.env.DATABASE, { schema });
     await requireProjectAccess(db, projectId, userId);
-    await requireOwnedEnvironment(db, envId, projectId);
+    await requireDeploymentEnvironment(db, projectId, envId);
     const row = await requireOwnedRelease(db, releaseId, envId);
 
     return c.json({
@@ -369,7 +345,7 @@ deploymentReleaseRoutes.get(
     const userId = getUserId(c);
     const db = drizzle(c.env.DATABASE, { schema });
     await requireProjectAccess(db, projectId, userId);
-    await requireOwnedEnvironment(db, envId, projectId);
+    await requireDeploymentEnvironment(db, projectId, envId);
     // Only the version is needed: don't load the manifest.
     const [release] = await db
       .select({ id: schema.deploymentReleases.id, version: schema.deploymentReleases.version })
@@ -421,7 +397,7 @@ deploymentReleaseRoutes.get(
     const userId = getUserId(c);
     const db = drizzle(c.env.DATABASE, { schema });
     await requireProjectAccess(db, projectId, userId);
-    await requireOwnedEnvironment(db, envId, projectId);
+    await requireDeploymentEnvironment(db, projectId, envId);
     const row = await requireOwnedRelease(db, releaseId, envId);
 
     const manifest = JSON.parse(row.manifest);

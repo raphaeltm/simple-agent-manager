@@ -276,19 +276,7 @@ export function persistMessageBatch(
       if (metrics && tool.inserted) countIngestRole(metrics.inserted, 'tool');
       else if (metrics) metrics.toolUpdatedRows++;
     } else if (stream) {
-      canonicalId = stream.stage(
-        {
-          id: msg.messageId,
-          role: msg.role,
-          content: msg.content,
-          toolMetadata: storedToolMetadata ? JSON.parse(storedToolMetadata) : null,
-          createdAt,
-          sequence,
-          origin,
-        },
-        msg.sequence,
-        storedToolMetadata
-      );
+      canonicalId = stream.stage(input, msg.sequence, storedToolMetadata);
       stream.consume(msg.messageId, msg.sequence);
     } else
       sql.exec(

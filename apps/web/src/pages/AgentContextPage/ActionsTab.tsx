@@ -1,5 +1,5 @@
 import type { ActivityEventResponse } from '../../lib/api';
-import { Badge, GLASS_CARD, SectionHeader } from './index';
+import { Badge, GLASS_CARD, SectionHeader } from './shared';
 
 function formatDate(ts: number): string {
   return new Date(ts).toLocaleDateString(undefined, {

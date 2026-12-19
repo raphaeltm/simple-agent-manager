@@ -12,13 +12,7 @@ import type { MessageCommentThreadStatus } from '@simple-agent-manager/shared';
 
 import { log } from '../../lib/logger';
 import { isMessageCommentServiceError } from '../../services/message-comments';
-import {
-  INTERNAL_ERROR,
-  INVALID_PARAMS,
-  jsonRpcError,
-  type JsonRpcResponse,
-  jsonRpcSuccess,
-} from './_helpers';
+import { INTERNAL_ERROR, INVALID_PARAMS, jsonRpcError, type JsonRpcResponse } from './_helpers';
 
 /**
  * Fields the server derives from the verified MCP token. An agent supplying any
@@ -35,14 +29,10 @@ const CALLER_DERIVED_FIELDS = [
   'provenance',
 ];
 
-export function toolSuccess(requestId: string | number | null, value: unknown): JsonRpcResponse {
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(value) }],
-  });
-}
+export { jsonTextResult as toolSuccess } from './_helpers';
 
 export function rejectCallerDerivedFields(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   params: Record<string, unknown>
 ): JsonRpcResponse | null {
   for (const field of CALLER_DERIVED_FIELDS) {
@@ -63,7 +53,7 @@ export function optionalString(params: Record<string, unknown>, field: string): 
 }
 
 export function requiredString(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   params: Record<string, unknown>,
   field: string
 ): string | JsonRpcResponse {
@@ -73,7 +63,7 @@ export function requiredString(
 }
 
 export function parseStatusFilter(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   params: Record<string, unknown>
 ): MessageCommentThreadStatus | 'all' | JsonRpcResponse {
   const raw = optionalString(params, 'status') ?? 'open';
@@ -82,7 +72,7 @@ export function parseStatusFilter(
 }
 
 export function mapCommentError(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   err: unknown,
   logTag: string,
   logContext: Record<string, unknown>

@@ -12,6 +12,7 @@ import {
   rethrowIfProviderRequestAborted,
   throwIfProviderRequestAborted,
 } from './provider-fetch';
+import { SCALEWAY_SIZE_CONFIGS } from './scaleway-metadata';
 import { labelsToScalewayTags, scalewayTagsToLabels } from './scaleway-tags';
 import { SCALEWAY_VOLUME_CAPABILITIES, ScalewayVolumeClient } from './scaleway-volumes';
 import type {
@@ -120,29 +121,7 @@ const SCALEWAY_LOCATION_META: Record<string, LocationMeta> = {
   'pl-waw-2': { name: 'Warsaw 2', country: 'PL' },
 };
 
-export const SCALEWAY_SIZE_CONFIGS: Record<VMSize, SizeConfig> = {
-  small: {
-    type: 'DEV1-M',
-    price: '~€0.024/hr',
-    vcpu: 3,
-    ramGb: 4,
-    storageGb: 40,
-  },
-  medium: {
-    type: 'DEV1-XL',
-    price: '~€0.048/hr',
-    vcpu: 4,
-    ramGb: 12,
-    storageGb: 120,
-  },
-  large: {
-    type: 'GP1-S',
-    price: '~€0.084/hr',
-    vcpu: 8,
-    ramGb: 32,
-    storageGb: 600,
-  },
-};
+export { SCALEWAY_SIZE_CONFIGS };
 
 export class ScalewayProvider implements Provider {
   readonly name = 'scaleway';

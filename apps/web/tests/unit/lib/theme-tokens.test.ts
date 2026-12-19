@@ -51,6 +51,7 @@ describe('Slice E theme token coverage', () => {
   const repoRoot = resolve(__dirname, '../../../../..');
   const sliceEFiles = [
     'apps/web/src/pages/AgentContextPage/index.tsx',
+    'apps/web/src/pages/AgentContextPage/shared.tsx',
     'apps/web/src/pages/AgentContextPage/MemoryTab.tsx',
     'apps/web/src/pages/AgentContextPage/PoliciesTab.tsx',
     'apps/web/src/pages/AgentContextPage/ActionsTab.tsx',
@@ -72,7 +73,6 @@ describe('Slice E theme token coverage', () => {
     'apps/web/src/components/library/LibraryToolbar.tsx',
     'apps/web/src/components/library/TagEditor.tsx',
     'apps/web/src/components/library/UploadProgressChips.tsx',
-    'apps/web/src/components/project/TaskDelegateDialog.tsx',
     'apps/web/src/pages/automation/editor/when-schedule.tsx',
     'apps/web/src/components/inbox/InboxQuickView.tsx',
     'apps/web/src/components/inbox/InboxRow.tsx',
