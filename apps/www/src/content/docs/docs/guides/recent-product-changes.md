@@ -76,6 +76,8 @@ held releases at v2026.11.24 for two weeks). What each one brings:
   the service, and takeovers that no longer stop on unused Pages build settings.
 - **v2026.12.14.1**: VM agent builds identified by their content (see below), the OpenCode model
   refresh.
+- **After v2026.12.14.1** (not in a release when this was written): a one-command deploy of the
+  installer into your own Cloudflare account.
 
 What changed in the installer's installation service, the page in your Cloudflare account where
 you update SAM:
@@ -259,10 +261,9 @@ What to do when you update:
   → [Updating an existing self-hosted instance](/docs/guides/self-hosting/#updating-an-existing-self-hosted-instance)
 - **Moving off a GitHub fork.** Installing and updating through a fork's GitHub Actions is being
   retired. An installer from 27 November 2026 or later can take over the SAM a fork deployed, so it
-  is updated from an installation service in your Cloudflare account. The hosted installer's sign-in
-  is still private, so for now most people [host the installer
-  themselves](/docs/guides/installer/#host-the-installer-yourself) first. Afterwards, disable the
-  fork's workflows and retire its credentials. The fork keeps working until you move.
+  is updated from an installation service in your Cloudflare account. You put the installer in that
+  account first, with [one command](/docs/guides/installer/#put-the-installer-in-your-account).
+  Afterwards, disable the fork's workflows and retire its credentials. The fork keeps working until you move.
   → [Move an existing SAM to the installer](/docs/guides/installer/#move-an-existing-sam-to-the-installer)
 - **Google Cloud workload identity.** A workload identity pool now has one owner: saving a
   credential for a pool someone else owns is refused. Setup now scopes access to your user; to narrow
@@ -467,8 +468,8 @@ Nothing needs doing when you update: every new permission and setting above is o
   update run a Claude Code version that supports it. → [Agent profiles](/docs/guides/agents/#agent-profiles)
 - **Install your own SAM from the browser.** The installer signs in with Cloudflare, builds a
   complete SAM in your account in about half an hour, then hands you a setup link, and later offers
-  updates. No GitHub fork or secrets to copy. The hosted installer's Cloudflare sign-in isn't open
-  to everyone yet, so check the guide first.
+  updates. No GitHub fork or secrets to copy. You run the installer in your own Cloudflare account:
+  one command puts it there.
   → [Install SAM with the installer](/docs/guides/installer/)
 - **SAM sets you up on your first visit.** It asks only what your instance leaves open (where agents
   should work, where your code should live), connects your agent, creates your first project and
