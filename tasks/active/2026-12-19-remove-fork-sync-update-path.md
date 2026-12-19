@@ -32,16 +32,16 @@ to retire fork sync: self-hosters update through the installer and their install
 
 ## Checklist
 
-- [ ] Delete `.github/workflows/update-self-hosted.yml`
-- [ ] Remove its test case in `deploy-safety.test.ts`; reword the comment in `deployment-workflow-hardening.test.ts`
-- [ ] Rewrite the self-hosting update section around the installer, with the pre-2026-12-19 fork note
-- [ ] Fix every `#option-a-update-self-hosted-instance-workflow` link (admin-settings, self-hosting, recent-product-changes)
-- [ ] Update `installer.mdx` takeover section
-- [ ] Add a one-line history note to the historical changelog / blog mentions
-- [ ] Update `local-development.md` and `architecture/overview.md` fork wording
-- [ ] Update `CLAUDE.md` (item 5 and Deployment list); `pnpm quality:agent-context-budget --check`
-- [ ] Update `docs/guides/history-restart.md` "After" step 2 with the PR number
-- [ ] www build / link check, deploy-safety tests
+- [x] Delete `.github/workflows/update-self-hosted.yml`
+- [x] Remove its test case in `deploy-safety.test.ts`; reword the comment in `deployment-workflow-hardening.test.ts`
+- [x] Rewrite the self-hosting update section around the installer, with the pre-2026-12-19 fork note
+- [x] Fix every `#option-a-update-self-hosted-instance-workflow` link (admin-settings, self-hosting, recent-product-changes)
+- [x] Update `installer.mdx` takeover section
+- [x] Add a one-line history note to the historical changelog / blog mentions
+- [x] Update `local-development.md` and `architecture/overview.md` fork wording
+- [x] Update `CLAUDE.md` (item 5 and Deployment list); `pnpm quality:agent-context-budget --check`
+- [x] Update `docs/guides/history-restart.md` "After" step 2 with the PR number
+- [x] www build / link check, deploy-safety tests (PR #3177)
 
 ## Acceptance criteria
 

@@ -88,9 +88,10 @@ Old CalVer tags keep naming old commits. Nothing is deleted.
 ## After
 
 1. Restore the ruleset (above).
-2. In the same day, open a PR that deletes `.github/workflows/update-self-hosted.yml` and the
-   fork-sync documentation in `apps/www/src/content/docs/docs/guides/self-hosting.mdx`. Not
-   before: one self-hoster still uses them until he moves to the installer.
+2. **Done (PR #3177).** In the same day, open a PR that deletes
+   `.github/workflows/update-self-hosted.yml` and the fork-sync documentation in
+   `apps/www/src/content/docs/docs/guides/self-hosting.mdx`. Not before: one self-hoster still
+   uses them until he moves to the installer.
 3. Each installation service's owner selects **Check for an update** and approves the one update
    across the replaced history. Staging services in staging mode keep taking agent deploys without
    it, but their owner updates use the same forward check, so approve it on them too. This is also the
