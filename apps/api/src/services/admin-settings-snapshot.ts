@@ -2,6 +2,7 @@
 import * as v from 'valibot';
 
 import { AdminSettingsUnavailableError } from './admin-settings-cache';
+import { credentialRowSchema } from './admin-settings-credential-read';
 import { INTEGRATION_CREDENTIAL_TYPE } from './platform-config-store';
 
 const overrides = v.array(
@@ -12,16 +13,7 @@ const overrides = v.array(
     updatedBy: v.nullable(v.string()),
   })
 );
-const credentials = v.array(
-  v.object({
-    provider: v.string(),
-    kind: v.string(),
-    ciphertext: v.string(),
-    iv: v.string(),
-    updatedAt: v.string(),
-    updatedBy: v.nullable(v.string()),
-  })
-);
+const credentials = v.array(credentialRowSchema);
 const history = v.array(
   v.object({
     name: v.string(),
