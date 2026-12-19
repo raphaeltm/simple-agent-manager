@@ -1407,6 +1407,11 @@ jobs:
       - name: Type check the live tests
         run: pnpm exec tsc --project scripts/selfhost/live/tsconfig.json --noEmit
 
+      - name: Configure Docker Hub cache
+        run: |
+          sudo node scripts/deploy/configure-docker-mirror.mjs /etc/docker/daemon.json https://mirror.gcr.io
+          sudo systemctl restart docker
+
       - name: Run self-host live tests
         run: pnpm selfhost:live-test
 
