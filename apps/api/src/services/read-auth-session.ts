@@ -112,6 +112,7 @@ export async function withAuthReadDeadline<T>(
           ...(error instanceof AdminSettingsUnavailableError && error.d1Category
             ? { d1Category: error.d1Category }
             : {}),
+          ...(error instanceof AdminSettingsUnavailableError ? error.diagnostic : {}),
           attemptsUsed: attempt + 1,
           sessionLookups: lookupBudget.used,
         });
