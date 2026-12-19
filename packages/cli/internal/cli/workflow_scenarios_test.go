@@ -611,3 +611,20 @@ func assertSafeMetadataBody(t *testing.T, family, action string, body map[string
 		}
 	}
 }
+
+func TestOversizeDownloadRemovesPartialFileAndKeepsBytesPrivate(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "artifact")
+	h := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return jsonResponse("private", http.StatusOK), nil
+	})
+	args := []string{"library", "download", "file", "--project", workflowProject, "--output", output}
+	r, out, stderr := testRuntime(t, args, h, map[string]string{
+		"SAM_API_URL": "https://api.example.com", "SAM_SESSION_COOKIE": "cookie=value", "SAM_CLI_MAX_DOWNLOAD_BYTES": "3",
+	})
+	if Run(context.Background(), r) == 0 || !strings.Contains(stderr.String(), "download byte limit") || strings.Contains(out.String()+stderr.String(), "priv") {
+		t.Fatal("expected a byte-limit error without artifact contents")
+	}
+	if _, err := os.Stat(output); !os.IsNotExist(err) {
+		t.Fatal("partial artifact retained")
+	}
+}

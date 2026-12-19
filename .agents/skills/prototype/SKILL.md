@@ -32,7 +32,7 @@ apps/web/src/pages/<name>-prototype/
 
 **Critical requirements:**
 - Wrap content in a scrollable container: `<div style={{ height: '100vh', overflow: 'auto' }}>`
-- Use existing components (`VmSizeCard`, `@simple-agent-manager/ui`, etc.) wherever possible
+- Reuse components from `@simple-agent-manager/ui` and the app where possible
 - Match the app's design tokens and dark theme
 - Design mobile-first (375px), then enhance for desktop (1280px)
 - Include mock data that pushes UI boundaries — this is how we find where it breaks

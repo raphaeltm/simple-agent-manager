@@ -6,9 +6,9 @@ import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
-import { DEFAULT_CF_CONTAINER_SLEEP_AFTER } from '../durable-objects/vm-agent-container';
 import type { Env } from '../env';
 import { parsePositiveInt } from '../lib/route-helpers';
+import { DEFAULT_CF_CONTAINER_SLEEP_AFTER } from './cf-container-timeouts';
 import { startupFailureSleepSnapshotOwnershipSql } from './instant-startup-sleep-ownership';
 import { DEFAULT_SESSION_SLEEP_AFTER_MS } from './session-snapshot-artifacts';
 

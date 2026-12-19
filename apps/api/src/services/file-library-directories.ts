@@ -2,12 +2,7 @@
  * File Library directory operations — move files and list directories.
  */
 
-import type {
-  DirectoryEntry,
-  FileStatus,
-  FileUploadSource,
-  ProjectFile,
-} from '@simple-agent-manager/shared';
+import type { DirectoryEntry, ProjectFile } from '@simple-agent-manager/shared';
 import { and, eq, sql } from 'drizzle-orm';
 
 import * as schema from '../db/schema';
@@ -17,32 +12,7 @@ import { errors } from '../middleware/error';
 import type { AppDb } from '../middleware/project-auth';
 import { validateDirectory, validateFilename } from './file-library-config';
 import { startsWith } from './file-library-like';
-
-// ---------------------------------------------------------------------------
-// Row → API type (duplicated from file-library.ts to avoid circular imports)
-// ---------------------------------------------------------------------------
-
-function rowToProjectFile(row: schema.ProjectFileRow): ProjectFile {
-  return {
-    id: row.id,
-    projectId: row.projectId,
-    filename: row.filename,
-    directory: row.directory,
-    mimeType: row.mimeType,
-    sizeBytes: row.sizeBytes,
-    description: row.description,
-    uploadedBy: row.uploadedBy,
-    uploadSource: row.uploadSource as FileUploadSource,
-    uploadSessionId: row.uploadSessionId,
-    uploadTaskId: row.uploadTaskId,
-    replacedAt: row.replacedAt,
-    replacedBy: row.replacedBy,
-    status: row.status as FileStatus,
-    extractedTextPreview: row.extractedTextPreview,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
+import { rowToProjectFile } from './file-library-mapper';
 
 // ---------------------------------------------------------------------------
 // Move file (change directory and/or filename)

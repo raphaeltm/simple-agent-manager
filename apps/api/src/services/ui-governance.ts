@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
@@ -26,15 +26,6 @@ export interface UIStandardUpsert {
   mobileFirstRulesRef: string;
   accessibilityRulesRef: string;
   ownerRole: string;
-}
-
-export interface ThemeTokenUpsertInput {
-  tokenNamespace: string;
-  tokenName: string;
-  tokenValue: string;
-  mode: string;
-  isDeprecated?: boolean;
-  replacementToken?: string;
 }
 
 export interface ComponentDefinitionCreateInput {
@@ -185,64 +176,6 @@ export class UiGovernanceService {
       .returning();
 
     return expectReturnedRow(inserted, 'UI standard insert');
-  }
-
-  async listThemeTokens(standardId: string) {
-    return this.db
-      .select()
-      .from(schema.themeTokens)
-      .where(eq(schema.themeTokens.standardId, standardId))
-      .orderBy(schema.themeTokens.tokenNamespace, schema.themeTokens.tokenName);
-  }
-
-  async upsertThemeTokens(standardId: string, tokens: ThemeTokenUpsertInput[]) {
-    const now = new Date().toISOString();
-    const inserted = [];
-    for (const token of tokens) {
-      const existing = await this.db
-        .select()
-        .from(schema.themeTokens)
-        .where(
-          and(
-            eq(schema.themeTokens.standardId, standardId),
-            eq(schema.themeTokens.tokenNamespace, token.tokenNamespace),
-            eq(schema.themeTokens.tokenName, token.tokenName),
-            eq(schema.themeTokens.mode, token.mode)
-          )
-        )
-        .limit(1);
-
-      const found = existing[0];
-      if (found) {
-        const updated = await this.db
-          .update(schema.themeTokens)
-          .set({
-            tokenValue: token.tokenValue,
-            isDeprecated: token.isDeprecated ?? false,
-            replacementToken: token.replacementToken ?? null,
-          })
-          .where(eq(schema.themeTokens.id, found.id))
-          .returning();
-        inserted.push(expectReturnedRow(updated, 'theme token update'));
-      } else {
-        const created = await this.db
-          .insert(schema.themeTokens)
-          .values({
-            id: ulid(),
-            standardId,
-            tokenNamespace: token.tokenNamespace,
-            tokenName: token.tokenName,
-            tokenValue: token.tokenValue,
-            mode: token.mode,
-            isDeprecated: token.isDeprecated ?? false,
-            replacementToken: token.replacementToken ?? null,
-            createdAt: now,
-          })
-          .returning();
-        inserted.push(expectReturnedRow(created, 'theme token insert'));
-      }
-    }
-    return inserted;
   }
 
   async listComponentDefinitions(surface?: string, status?: string) {
@@ -436,53 +369,6 @@ export class UiGovernanceService {
     return {
       ...row,
       instructionBlocks: parseJsonStringArray(row.instructionBlocksJson),
-    };
-  }
-
-  async createChecklist(
-    standardId: string,
-    version: string,
-    items: string[],
-    appliesTo: string[],
-    isActive: boolean
-  ) {
-    const inserted = await this.db
-      .insert(schema.complianceChecklists)
-      .values({
-        id: ulid(),
-        standardId,
-        version,
-        itemsJson: serializeJsonStringArray(items),
-        appliesToJson: serializeJsonStringArray(appliesTo),
-        isActive,
-        publishedAt: new Date().toISOString(),
-      })
-      .returning();
-
-    return expectReturnedRow(inserted, 'checklist insert');
-  }
-
-  async getChecklist(standardId: string, version: string) {
-    const rows = await this.db
-      .select()
-      .from(schema.complianceChecklists)
-      .where(
-        and(
-          eq(schema.complianceChecklists.standardId, standardId),
-          eq(schema.complianceChecklists.version, version)
-        )
-      )
-      .limit(1);
-
-    const row = rows[0];
-    if (!row) {
-      return null;
-    }
-
-    return {
-      ...row,
-      items: parseJsonStringArray(row.itemsJson),
-      appliesTo: parseJsonStringArray(row.appliesToJson),
     };
   }
 }

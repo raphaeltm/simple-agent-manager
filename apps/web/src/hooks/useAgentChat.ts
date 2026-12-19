@@ -19,6 +19,20 @@ export interface ChatMessage {
   isStreaming?: boolean;
 }
 
+function parseToolCalls(json: unknown): ChatMessage['toolCalls'] {
+  if (typeof json !== 'string' || !json) return;
+  try {
+    const calls = JSON.parse(json);
+    if (!Array.isArray(calls)) return;
+    return calls.flatMap((call, index) => {
+      const record = expectJsonRecord(call, `agent-chat.tool_calls[${index}]`);
+      return typeof record.name === 'string' ? [{ name: record.name }] : [];
+    });
+  } catch {
+    return undefined;
+  }
+}
+
 function formatTimestamp(isoOrDatetime: string): string {
   try {
     const d = new Date(isoOrDatetime);
@@ -95,60 +109,44 @@ export function useAgentChat({ apiBase }: UseAgentChatOptions): UseAgentChatRetu
         if (cancelled) return;
 
         const mapped: ChatMessage[] = [];
+        let latestCalls: ChatMessage['toolCalls'];
+        let nextCall = 0;
         const rows = Array.isArray(msgData.messages) ? msgData.messages : [];
         for (const rawRow of rows) {
           const row = expectJsonRecord(rawRow, 'agent_chat.message');
           if (
             typeof row.id !== 'string' ||
-            typeof row.role !== 'string' ||
             typeof row.content !== 'string' ||
             typeof row.created_at !== 'string'
           ) {
             continue;
           }
-          if (row.role === 'user') {
-            mapped.push({
+          if (row.role === 'tool_result' && typeof row.tool_call_id === 'string') {
+            const pending = latestCalls?.[nextCall];
+            if (!pending) continue;
+            try {
+              pending.result = JSON.parse(row.content);
+            } catch {
+              pending.result = row.content;
+            }
+            // History pairs results in order and treats falsy results as still pending.
+            if (pending.result) nextCall++;
+          } else if (row.role === 'user' || row.role === 'assistant') {
+            const message: ChatMessage = {
               id: row.id,
-              role: 'user',
+              role: row.role === 'user' ? 'user' : 'agent',
               content: row.content,
               timestamp: formatTimestamp(row.created_at),
-            });
-          } else if (row.role === 'assistant') {
-            let toolCalls: Array<{ name: string; result?: unknown }> | undefined;
-            const toolCallsJson =
-              typeof row.tool_calls_json === 'string' ? row.tool_calls_json : null;
-            if (toolCallsJson) {
-              try {
-                const parsed = JSON.parse(toolCallsJson);
-                if (Array.isArray(parsed)) {
-                  toolCalls = parsed.flatMap((tc, index) => {
-                    const record = expectJsonRecord(tc, `agent-chat.tool_calls[${index}]`);
-                    return typeof record.name === 'string' ? [{ name: record.name }] : [];
-                  });
-                }
-              } catch {
-                // ignore parse errors
+            };
+            if (row.role === 'assistant') {
+              message.toolCalls = parseToolCalls(row.tool_calls_json);
+              // An empty array starts a new group. A missing/malformed list does not.
+              if (message.toolCalls) {
+                latestCalls = message.toolCalls;
+                nextCall = 0;
               }
             }
-            mapped.push({
-              id: row.id,
-              role: 'agent',
-              content: row.content,
-              timestamp: formatTimestamp(row.created_at),
-              toolCalls,
-            });
-          } else if (row.role === 'tool_result' && typeof row.tool_call_id === 'string') {
-            const lastAgent = [...mapped].reverse().find((m) => m.role === 'agent' && m.toolCalls);
-            if (lastAgent?.toolCalls) {
-              const pendingCall = lastAgent.toolCalls.find((tc) => !tc.result);
-              if (pendingCall) {
-                try {
-                  pendingCall.result = JSON.parse(row.content);
-                } catch {
-                  pendingCall.result = row.content;
-                }
-              }
-            }
+            mapped.push(message);
           }
         }
 

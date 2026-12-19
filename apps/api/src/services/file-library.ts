@@ -10,7 +10,6 @@
 
 import type {
   FileEncryptionMetadata,
-  FileStatus,
   FileTagSource,
   FileUploadSource,
   ListFilesRequest,
@@ -50,6 +49,7 @@ import {
   validateTag,
 } from './file-library-config';
 import { likeContains, likePrefix, notLikePrefix, startsWith } from './file-library-like';
+import { rowToProjectFile } from './file-library-mapper';
 
 // Re-export config, validation, and directory functions for consumers
 export {
@@ -139,32 +139,6 @@ export async function deleteProjectLibraryObjects(
   } while (cursor);
 
   return stats;
-}
-
-// ---------------------------------------------------------------------------
-// Row → API type mapping
-// ---------------------------------------------------------------------------
-
-function rowToProjectFile(row: schema.ProjectFileRow): ProjectFile {
-  return {
-    id: row.id,
-    projectId: row.projectId,
-    filename: row.filename,
-    directory: row.directory,
-    mimeType: row.mimeType,
-    sizeBytes: row.sizeBytes,
-    description: row.description,
-    uploadedBy: row.uploadedBy,
-    uploadSource: row.uploadSource as FileUploadSource,
-    uploadSessionId: row.uploadSessionId,
-    uploadTaskId: row.uploadTaskId,
-    replacedAt: row.replacedAt,
-    replacedBy: row.replacedBy,
-    status: row.status as FileStatus,
-    extractedTextPreview: row.extractedTextPreview,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
 }
 
 function rowToTag(row: schema.ProjectFileTagRow): ProjectFileTag {
