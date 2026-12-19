@@ -1144,7 +1144,7 @@ New installations keep their defaults.
 
 Releases before v2026.10.17 ignore values saved here: they read cron sweeps and alarms only
 from KV, and the stalled-turn check only from its variable. Those releases can no longer be deployed
-anyway ([Update forward, not back](/docs/guides/self-hosting/#option-a-update-self-hosted-instance-workflow)),
+anyway ([Update forward, not back](/docs/guides/self-hosting/#update-forward-not-back)),
 but if you run one, set the KV switches to the values you want and check them. Rolling back the
 Worker doesn't roll back saved settings, and the tables that hold them must stay.
 
