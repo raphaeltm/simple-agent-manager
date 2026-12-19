@@ -98,8 +98,8 @@ deploy forwards it: `scripts/deploy/sync-wrangler-config.ts` must read it, and t
 Config** steps in `.github/workflows/deploy-reusable.yml` must pass it from `vars`. After a deploy,
 the Worker's **Settings → Variables and Secrets** page in the Cloudflare dashboard shows the value it
 got. To change any other variable, edit
-`wrangler.toml` in your fork, which then no longer matches the code an installation service
-deploys (see
+`wrangler.toml` in your fork. That edit is not kept when you move to the installer, which deploys
+SAM's own source, so use an [Admin setting](/docs/guides/admin-settings/) where one exists (see
 [Updating an Existing Self-Hosted Instance](/docs/guides/self-hosting/#updating-an-existing-self-hosted-instance)).
 
 | Variable                                           | Default               | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

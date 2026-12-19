@@ -88,7 +88,7 @@ Old CalVer tags keep naming old commits. Nothing is deleted.
 ## After
 
 1. Restore the ruleset (above).
-2. **Done (PR #3177).** In the same day, open a PR that deletes
+2. **Done in PR #3177.** In the same day, open a PR that deletes
    `.github/workflows/update-self-hosted.yml` and the fork-sync documentation in
    `apps/www/src/content/docs/docs/guides/self-hosting.mdx`. Not before: one self-hoster still
    uses them until he moves to the installer.

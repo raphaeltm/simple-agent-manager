@@ -440,8 +440,9 @@ longer sync with SAM's `main`
    neither.
 5. Create the installation service, open it, then tick **Check and take over this existing
    installation** and select **Take over SAM**.
-6. When the takeover has finished, disable both workflows in the fork (**Actions**, select the
-   workflow, **Disable workflow**), or archive the fork.
+6. When the takeover has finished, disable **Deploy Production** and, in a fork from before 19
+   December 2026, **Update Self-Hosted Instance** (**Actions**, select the workflow, **Disable
+   workflow**), or archive the fork.
 7. Retire the fork's credentials once you have checked that your SAM works. Your SAM no longer uses
    the Cloudflare API token and R2 access key the fork deployed with: the takeover gave its API
    Worker the installation service's own token and storage key (`CF_API_TOKEN`, `R2_ACCESS_KEY_ID`

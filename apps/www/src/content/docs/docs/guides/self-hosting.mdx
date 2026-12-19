@@ -506,7 +506,7 @@ After reviewing the preview, repeat the command with `-f dry_run=false`. Each su
 If deployment stops with a Durable Object migration-state error:
 
 - **Errors mentioning listing lag or a Worker "created moments ago" are transient.** The workflow already retries the state probe a few times (tune with the `DO_MIGRATION_STATE_PROBE_ATTEMPTS` and `DO_MIGRATION_STATE_PROBE_RETRY_DELAY_MS` GitHub repository variables); re-running the deployment is safe and resumes cleanly.
-- **"tag is not present in the checked-in history"** means `apps/api/wrangler.toml` lacks migration entries that were already applied to your Worker. Usually an upgrade merge dropped fork-local `[[migrations]]` entries: restore them so the deployed tag appears in the history, then redeploy. If instead you deployed an older release than the one already running (a rollback), don't edit `[[migrations]]`: put `main` back on the newer release and deploy it (see [Update forward, not back](#update-forward-not-back)).
+- **"tag is not present in the checked-in history"** means `apps/api/wrangler.toml` lacks migration entries that were already applied to your Worker. Usually a hand-edited or reverted `wrangler.toml` dropped `[[migrations]]` entries: restore them so the deployed tag appears in the history, then redeploy. If instead you deployed an older release than the one already running (a rollback), don't edit `[[migrations]]`: put `main` back on the newer release and deploy it (see [Update forward, not back](#update-forward-not-back)).
 - **Never delete the API Worker to recover.** Deleting a Worker destroys every Durable Object namespace behind it — all chat sessions, messages, and task state. There is no undo.
 
 VM diagnostic evidence, ProjectData archived tool payloads, and terminal-session archive chunks/manifests use the existing application R2 bucket; there is no separate bucket or manually generated secret to configure. Pulumi creates an independent lifecycle rule for the private diagnostic prefix and the deployment sync binds the same bucket as `PROJECT_DATA_ARCHIVE_R2` for ProjectData archival. Optional stack settings are `diagnosticIncidentPrefix` (default `diagnostic-incidents`) and `diagnosticIncidentTtlDays` (default `7`, any positive integer). Keep the diagnostic prefix private and distinct from the reserved application namespaces `agents`, `cli`, `compose-image-artifacts`, `library`, `project-data`, `resource-history`, `session-snapshots`, `temp-uploads`, and `tts`; Pulumi rejects overrides whose top-level segment would expire objects owned by one of those features.
@@ -566,12 +566,14 @@ Before you update, read the **For self-hosters & admins** notes in [Recent Produ
 On 19 December 2026 SAM restarted its git history: `main` became one new first commit with the same
 files, and the old history stays on GitHub under the tag `archive/pre-fresh-root-2026-12`. A fork
 created before then shares no history with the new `main`, so it cannot fast-forward or merge to a
-newer release: GitHub's **Sync fork** and `git merge` refuse unrelated histories. The **Update
-Self-Hosted Instance** workflow that synced forks was removed with that restart.
+newer release: `git merge` refuses unrelated histories, and GitHub's **Sync fork** can only offer
+to discard your fork's commits (don't). The **Update Self-Hosted Instance** workflow that synced
+forks was removed with that restart (PR #3177).
 
 To keep updating such an installation, move it to the installer with a
-[takeover](/docs/guides/installer/#move-an-existing-sam-to-the-installer). The installation service
-can update across the replaced history once you approve it
+[takeover](/docs/guides/installer/#move-an-existing-sam-to-the-installer), which deploys the
+installer's approved SAM source. An installation that already ran from an installation service
+before the restart updates across it once its owner approves
 ([If SAM's GitHub history was replaced](/docs/guides/installer/#if-sams-github-history-was-replaced)).
 
 Until you move, you can redeploy the code your fork already has, for example after you change
@@ -591,7 +593,8 @@ never change installation keys.
 Releases up to v2026.10.16 can no longer deploy: Cloudflare now rejects their R2 CORS request, so
 Deploy Production stops at **Configure R2 CORS** (see
 [Troubleshooting](#deploy-fails-at-configure-r2-cors-http-400-code-10029)). Update to v2026.10.17 or
-later.
+later: from your installation service, or for a fork by
+[moving it to the installer](/docs/guides/installer/#move-an-existing-sam-to-the-installer).
 
 There's no rollback. If a release misbehaves, update to a newer one that fixes it:
 
