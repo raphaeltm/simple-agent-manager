@@ -1,0 +1,264 @@
+name: D1 Time Travel Restore
+
+# This workflow restores D1 databases to a point-in-time using Cloudflare's
+# 30-day time-travel feature. It works for both the upstream repo AND forks.
+#
+# FORK SETUP:
+#   1. Create a GitHub Environment matching your deployment (e.g., "production")
+#   2. Add these secrets to the environment:
+#      - CF_API_TOKEN: Cloudflare API token with D1 edit permissions
+#      - CF_ACCOUNT_ID: Your Cloudflare account ID
+#      - R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY: For Pulumi state access
+#      - PULUMI_CONFIG_PASSPHRASE: Your Pulumi stack passphrase
+#   3. Optionally set PULUMI_STATE_BUCKET variable (defaults to {prefix}-pulumi-state)
+#
+# USAGE:
+#   gh workflow run d1-restore.yml --ref main \
+#     -f environment=production \
+#     -f timestamp=2026-04-25T12:30:00Z \
+#     -f database=both \
+#     -f dry_run=true
+#
+# Always run with dry_run=true first to preview the restore.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment (staging or production)'
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      timestamp:
+        description: 'Restore point: Unix seconds, RFC3339 date-time with timezone, or D1 bookmark. Must be within the configured recovery window.'
+        required: true
+        type: string
+      database:
+        description: 'Which database to restore'
+        required: true
+        type: choice
+        options:
+          - main
+          - observability
+          - both
+        default: main
+      dry_run:
+        description: 'Preview only — show what would be restored without actually restoring'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# Only one restore at a time
+concurrency:
+  group: d1-restore-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  restore:
+    name: Restore D1 (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate restore input
+        id: restore_input
+        run: pnpm exec tsx scripts/deploy/d1-restore-input.ts validate
+        env:
+          D1_RESTORE_POINT: ${{ inputs.timestamp }}
+          D1_RESTORE_ENVIRONMENT: ${{ inputs.environment }}
+          D1_RESTORE_DATABASE: ${{ inputs.database }}
+          D1_RESTORE_DRY_RUN: ${{ inputs.dry_run }}
+          D1_RESTORE_RECOVERY_WINDOW_DAYS: ${{ vars.D1_RESTORE_RECOVERY_WINDOW_DAYS || '30' }}
+
+      - name: Install Pulumi CLI
+        uses: pulumi/actions@0ce33695f880624d4f27bd6db25e680c7df4d551 # v7.2.0
+
+      - name: Validate Deployment Resource Names
+        id: deploy_resources
+        env:
+          DEPLOY_ENVIRONMENT: ${{ steps.restore_input.outputs.environment }}
+          RESOURCE_PREFIX: ${{ vars.RESOURCE_PREFIX }}
+          BASE_DOMAIN: ${{ vars.BASE_DOMAIN }}
+          PULUMI_STATE_BUCKET: ${{ vars.PULUMI_STATE_BUCKET }}
+        run: node scripts/deploy/workflow-resource-names.mjs pulumi
+
+      - name: Login to Pulumi R2 Backend
+        run: |
+          BUCKET_NAME="$PULUMI_STATE_BUCKET"
+          R2_ENDPOINT="${CF_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          # Pulumi >=3.244 (AWS SDK v2) requires an explicit URL scheme on the S3 endpoint;
+          # a scheme-less endpoint fails with 'unsupported protocol scheme ""'.
+          pulumi login "s3://${BUCKET_NAME}?endpoint=https://${R2_ENDPOINT}&region=auto"
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          PULUMI_STATE_BUCKET: ${{ steps.deploy_resources.outputs.pulumi_state_bucket }}
+
+      - name: Select Pulumi stack
+        working-directory: infra
+        run: pulumi stack select "$STACK_NAME" --non-interactive
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          STACK_NAME: ${{ steps.deploy_resources.outputs.stack }}
+
+      - name: Resolve database names
+        id: db
+        working-directory: infra
+        run: |
+          DB_NAME=$(pulumi stack output d1DatabaseName)
+          OBS_DB_NAME=$(pulumi stack output observabilityD1DatabaseName)
+          echo "db_name=$DB_NAME" >> "$GITHUB_OUTPUT"
+          echo "obs_db_name=$OBS_DB_NAME" >> "$GITHUB_OUTPUT"
+          echo "Main database: $DB_NAME"
+          echo "Observability database: $OBS_DB_NAME"
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+
+      - name: Pre-restore verification
+        working-directory: apps/api
+        run: |
+          echo "=== Pre-Restore State ==="
+          echo "Environment: $D1_RESTORE_ENVIRONMENT"
+          echo "Restore point kind: $D1_RESTORE_KIND"
+          echo "Restore point: $D1_RESTORE_VALUE"
+          echo "Target database(s): $D1_RESTORE_DATABASE"
+          echo "Dry run: $D1_RESTORE_DRY_RUN"
+          echo ""
+
+          if [[ "$D1_RESTORE_DATABASE" == "main" || "$D1_RESTORE_DATABASE" == "both" ]]; then
+            echo "--- Main DB row counts (BEFORE restore) ---"
+            for table in projects users tasks triggers trigger_executions agent_profiles credentials nodes workspaces sessions project_deployment_credentials project_runtime_env_vars project_runtime_files; do
+              COUNT=$(pnpm exec wrangler d1 execute "$D1_MAIN_DATABASE_NAME" \
+                --remote --env "$D1_RESTORE_ENVIRONMENT" \
+                --command="SELECT COUNT(*) as count FROM $table" \
+                --json 2>/dev/null | node -e "
+                  const data = JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));
+                  console.log(data[0]?.results?.[0]?.count ?? 'ERROR');
+                " 2>/dev/null || echo "ERROR")
+              echo "  $table: $COUNT rows"
+            done
+          fi
+        env:
+          D1_RESTORE_KIND: ${{ steps.restore_input.outputs.kind }}
+          D1_RESTORE_VALUE: ${{ steps.restore_input.outputs.value }}
+          D1_RESTORE_ENVIRONMENT: ${{ steps.restore_input.outputs.environment }}
+          D1_RESTORE_DATABASE: ${{ steps.restore_input.outputs.database }}
+          D1_RESTORE_DRY_RUN: ${{ steps.restore_input.outputs.dry_run }}
+          D1_MAIN_DATABASE_NAME: ${{ steps.db.outputs.db_name }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+
+      - name: Time Travel info
+        run: pnpm exec tsx scripts/deploy/d1-restore-input.ts preflight
+        env:
+          D1_RESTORE_KIND: ${{ steps.restore_input.outputs.kind }}
+          D1_RESTORE_VALUE: ${{ steps.restore_input.outputs.value }}
+          D1_RESTORE_ENVIRONMENT: ${{ steps.restore_input.outputs.environment }}
+          D1_RESTORE_DATABASE: ${{ steps.restore_input.outputs.database }}
+          D1_RESTORE_DRY_RUN: ${{ steps.restore_input.outputs.dry_run }}
+          D1_RESTORE_RECOVERY_WINDOW_DAYS: ${{ steps.restore_input.outputs.recovery_window_days }}
+          D1_MAIN_DATABASE_NAME: ${{ steps.db.outputs.db_name }}
+          D1_OBSERVABILITY_DATABASE_NAME: ${{ steps.db.outputs.obs_db_name }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+
+      - name: Restore main database
+        if: ${{ inputs.dry_run != true && (inputs.database == 'main' || inputs.database == 'both') }}
+        run: pnpm exec tsx scripts/deploy/d1-restore-input.ts restore
+        env:
+          D1_RESTORE_KIND: ${{ steps.restore_input.outputs.kind }}
+          D1_RESTORE_VALUE: ${{ steps.restore_input.outputs.value }}
+          D1_RESTORE_ENVIRONMENT: ${{ steps.restore_input.outputs.environment }}
+          D1_RESTORE_DATABASE: main
+          D1_RESTORE_DRY_RUN: ${{ steps.restore_input.outputs.dry_run }}
+          D1_RESTORE_RECOVERY_WINDOW_DAYS: ${{ steps.restore_input.outputs.recovery_window_days }}
+          D1_MAIN_DATABASE_NAME: ${{ steps.db.outputs.db_name }}
+          D1_OBSERVABILITY_DATABASE_NAME: ${{ steps.db.outputs.obs_db_name }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+
+      - name: Restore observability database
+        if: ${{ inputs.dry_run != true && (inputs.database == 'observability' || inputs.database == 'both') }}
+        run: pnpm exec tsx scripts/deploy/d1-restore-input.ts restore
+        env:
+          D1_RESTORE_KIND: ${{ steps.restore_input.outputs.kind }}
+          D1_RESTORE_VALUE: ${{ steps.restore_input.outputs.value }}
+          D1_RESTORE_ENVIRONMENT: ${{ steps.restore_input.outputs.environment }}
+          D1_RESTORE_DATABASE: observability
+          D1_RESTORE_DRY_RUN: ${{ steps.restore_input.outputs.dry_run }}
+          D1_RESTORE_RECOVERY_WINDOW_DAYS: ${{ steps.restore_input.outputs.recovery_window_days }}
+          D1_MAIN_DATABASE_NAME: ${{ steps.db.outputs.db_name }}
+          D1_OBSERVABILITY_DATABASE_NAME: ${{ steps.db.outputs.obs_db_name }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+
+      - name: Post-restore verification
+        if: ${{ inputs.dry_run != true }}
+        working-directory: apps/api
+        run: |
+          echo "=== Post-Restore Verification ==="
+          if [[ "$D1_RESTORE_DATABASE" == "main" || "$D1_RESTORE_DATABASE" == "both" ]]; then
+            echo "--- Main DB row counts (AFTER restore) ---"
+            for table in projects users tasks triggers trigger_executions agent_profiles credentials nodes workspaces sessions project_deployment_credentials project_runtime_env_vars project_runtime_files; do
+              COUNT=$(pnpm exec wrangler d1 execute "$D1_MAIN_DATABASE_NAME" \
+                --remote --env "$D1_RESTORE_ENVIRONMENT" \
+                --command="SELECT COUNT(*) as count FROM $table" \
+                --json 2>/dev/null | node -e "
+                  const data = JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));
+                  console.log(data[0]?.results?.[0]?.count ?? 'ERROR');
+                " 2>/dev/null || echo "ERROR")
+              echo "  $table: $COUNT rows"
+            done
+          fi
+          echo ""
+          echo "Restore complete. Verify the application works before re-deploying."
+          echo ""
+          echo "NEXT STEPS:"
+          echo "  1. Verify the restored data looks correct (check row counts above)"
+          echo "  2. Re-deploy to apply any migrations that should run after the restore point"
+          echo "  3. Verify the application works end-to-end"
+        env:
+          D1_RESTORE_ENVIRONMENT: ${{ steps.restore_input.outputs.environment }}
+          D1_RESTORE_DATABASE: ${{ steps.restore_input.outputs.database }}
+          D1_MAIN_DATABASE_NAME: ${{ steps.db.outputs.db_name }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+
+      - name: Dry run summary
+        if: ${{ inputs.dry_run == true }}
+        run: |
+          echo "=== DRY RUN COMPLETE ==="
+          echo "No changes were made."
+          echo ""
+          echo "To perform the actual restore, re-run this workflow with dry_run=false."
+          echo ""
+          echo "Target: $D1_RESTORE_ENVIRONMENT"
+          echo "Restore point kind: $D1_RESTORE_KIND"
+          echo "Restore point: $D1_RESTORE_VALUE"
+          echo "Database: $D1_RESTORE_DATABASE"
+        env:
+          D1_RESTORE_KIND: ${{ steps.restore_input.outputs.kind }}
+          D1_RESTORE_VALUE: ${{ steps.restore_input.outputs.value }}
+          D1_RESTORE_ENVIRONMENT: ${{ steps.restore_input.outputs.environment }}
+          D1_RESTORE_DATABASE: ${{ steps.restore_input.outputs.database }}

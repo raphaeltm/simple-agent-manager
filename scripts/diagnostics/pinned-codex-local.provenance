@@ -1,0 +1,5 @@
+cli rust-v0.177.3 58a34cdec07973026e933ce8ee6d436df11d22b9 74baa87ea3fd13d0e885a2edc2163da2a2af890b62167fe3f00ad2683f152e42
+adapter v2.14.0 4cbb1beb6f8daf675c4b79fb79123994db70b593 9ef99bf81998988c620f8a53b2fe449d74ce2ea5721506b957a31338123e055f
+official-code-mode-host rust-v0.177.3 58a34cdec07973026e933ce8ee6d436df11d22b9 unpatched-upstream
+official-host-archive codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz f3a06d6cbb093796a7bb05e4fd5bf49830f4f4f7c1ad1370bf3d6a19132512ce 3ce2ec422fe8b673d2ca02e5248c317429c8366bd85fa7f279c89a6d4612412a
+official-host-sigstore codex-code-mode-host-x86_64-unknown-linux-musl.sigstore ca065a43f3193d032112acf2a63fd63ae0c1ac440fb83034229d86c0b1f16dfb https://github.com/openai/codex/.github/workflows/rust-release.yml@refs/tags/rust-v0.177.3

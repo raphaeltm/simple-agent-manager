@@ -1,0 +1,68 @@
+{
+  "name": "@simple-agent-manager/ui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Shared UI tokens, primitives, and components for SAM interfaces",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./hooks/useModalInteraction": "./src/hooks/useModalInteraction.ts",
+    "./styles.css": "./src/styles.css",
+    "./tokens/theme.css": "./src/tokens/theme.css",
+    "./tokens/sam-glass.css": "./src/tokens/sam-glass.css",
+    "./glass.css": "./src/glass/glass.css",
+    "./glass/node-field": "./src/glass/node-field.ts",
+    "./brand.css": "./src/brand/brand.css",
+    "./brand/*": "./src/brand/*"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit && tsc --project tsconfig.storybook.json --noEmit && astro check --tsconfig tsconfig.astro.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "storybook": "storybook dev --port 6006",
+    "build-storybook": "storybook build",
+    "test:storybook": "playwright test --config playwright.storybook.config.ts",
+    "lint": "eslint 'src/**/*.{ts,tsx,astro}' '.storybook/**/*.{ts,tsx}' 'tests/playwright/**/*.{ts,tsx}' 'playwright.storybook.config.ts'"
+  },
+  "peerDependencies": {
+    "lucide-react": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "react-router": "catalog:",
+    "tailwindcss": "^4.0.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@playwright/test": "1.65.0",
+    "@storybook/addon-a11y": "10.6.7",
+    "@storybook/addon-docs": "10.6.7",
+    "@storybook/react": "10.6.7",
+    "@storybook/react-vite": "10.6.7",
+    "@tailwindcss/vite": "4.3.3",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/jest-dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "jsdom": "catalog:",
+    "lucide-react": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "react-router": "catalog:",
+    "storybook": "10.6.7",
+    "tailwindcss": "4.3.3",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:",
+    "@astrojs/check": "catalog:",
+    "astro": "7.4.12"
+  }
+}

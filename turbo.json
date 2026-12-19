@@ -1,0 +1,42 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  // turbo 2.11.7 injects a managed block into AGENTS.md whenever it detects an agent.
+  // SAM owns that file by hand, so the injection only ever arrives as accidental diff noise.
+  "agentGuidance": false,
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"]
+    },
+    "test": {
+      "dependsOn": ["build"]
+    },
+    "test:coverage": {
+      "dependsOn": ["build"]
+    },
+    "lint": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/eslint.config.mjs",
+        "$TURBO_ROOT$/packages/eslint-plugin-sam/**"
+      ]
+    },
+    "typecheck": {
+      "dependsOn": ["^build"]
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true
+    },
+    "dev:mock": {
+      "cache": false,
+      "persistent": true
+    },
+    "deploy": {
+      "dependsOn": ["build", "test"]
+    },
+    "deploy:staging": {
+      "dependsOn": ["build", "test"]
+    }
+  }
+}

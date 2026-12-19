@@ -1,0 +1,1438 @@
+import { Container } from '@cloudflare/containers';
+/**
+ * Vertical slice for idea 01M3JFFC8R6J1YE0HX0J3PS4TN: an Instant (cf-container)
+ * session that slept must wake when the user sends a follow-up.
+ *
+ * Real: the D1 lifecycle rows (SQLite), both sleep writers — the container's own idle
+ * trigger (`VmAgentContainer.onActivityExpired` → `persistRuntimeSleeping`) and
+ * `sleepWorkspaceSession`, which the scheduled sweep and the Sleep button call — the
+ * snapshot lifecycle, ProjectData's durable delivery alarm and inbox (on ProjectData's
+ * own migrated SQLite), the delivery adapter and its target resolver, the node-agent
+ * transport, and the container Durable Object's in-place wake (`ensureAwake` →
+ * `loadRuntimeRecoveryContext` → `persistRuntimeRecovering` → restore →
+ * `persistRuntimeRecovered`).
+ *
+ * Substituted: the vm-agent process inside the container, R2, token signing, and the
+ * ProjectData RPC hop — whose session transitions still run ProjectData's real
+ * functions against the same SQLite.
+ */
+import * as attention from '@simple-agent-manager/project-data/internal/do/attention';
+import { processPromptDeliveryAlarm } from '@simple-agent-manager/project-data/internal/do/durability-foundation';
+import * as mailbox from '@simple-agent-manager/project-data/internal/do/mailbox';
+import { runMigrations } from '@simple-agent-manager/project-data/internal/do/migrations';
+import {
+  acceptPromptDelivery,
+  nudgePromptDeliveriesForTarget,
+} from '@simple-agent-manager/project-data/internal/do/prompt-delivery';
+import { cancelUnissuedSessionPrompts } from '@simple-agent-manager/project-data/internal/do/prompt-delivery-cancellation';
+import { resolveSessionAccess } from '@simple-agent-manager/project-data/internal/do/session-access';
+import { getSession } from '@simple-agent-manager/project-data/internal/do/session-reads';
+import {
+  applySessionWakeReady,
+  isSessionWakeReadyCurrent,
+  type SessionWakeReadyInput,
+} from '@simple-agent-manager/project-data/internal/do/session-wake-ready';
+import * as sessions from '@simple-agent-manager/project-data/internal/do/sessions';
+import { buildVmPromptDeliveryCapabilitiesPath } from '@simple-agent-manager/shared';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/d1';
+import { Hono } from 'hono';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import * as schema from '../../src/db/schema';
+import { VmAgentContainer } from '../../src/durable-objects/vm-agent-container';
+import type { Env } from '../../src/env';
+import { AppError } from '../../src/middleware/error';
+import { chatRoutes } from '../../src/routes/chat';
+import { agentSessionSuspendResumeRoutes } from '../../src/routes/workspaces/agent-session-suspend-resume';
+import { agentSessionRoutes } from '../../src/routes/workspaces/agent-sessions';
+import { emptyResult, resolveCleanupConfig } from '../../src/scheduled/node-cleanup/shared';
+import { sweepStaleStoppedWorkspaces } from '../../src/scheduled/node-cleanup/workspace-phases';
+import { storeMcpToken, validateMcpToken } from '../../src/services/mcp-token';
+import { validateActiveWorkspaceMcpToken } from '../../src/services/mcp-token-lifecycle';
+import { resolveSessionRuntimeContract } from '../../src/services/session-runtime-contract';
+import { sleepWorkspaceSession } from '../../src/services/session-sleep-execution';
+import { endSessionSleepEpisodeBlocked } from '../../src/services/session-sleep-fallback';
+import {
+  completeSessionSnapshot,
+  prepareSessionSnapshot,
+  type SessionSnapshotManifest,
+} from '../../src/services/session-snapshots';
+import { markVmAgentContainerActiveWorkEndedBestEffort } from '../../src/services/vm-agent-container';
+import { applySqliteMigration, createAllSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
+import {
+  acceptedPromptResponse,
+  versionedPromptCapabilities,
+} from '../helpers/vm-prompt-delivery-fixtures';
+import { createSqlStorage } from '../unit/durable-objects/sql-storage-test-utils';
+
+const projectData = vi.hoisted(() => ({ sql: null as SqlStorage | null, idleSince: 0 }));
+
+function projectDataSql(): SqlStorage {
+  if (!projectData.sql) throw new Error('ProjectData SQLite is not initialised');
+  return projectData.sql;
+}
+
+// Only the ProjectData calls these flows make; any other call fails loudly.
+vi.mock('../../src/services/project-data', () => ({
+  getSession: async (_env: unknown, _projectId: string, sessionId: string) =>
+    getSession(projectDataSql(), sessionId),
+  // Session-writer checks resolve against the real grant rows, as the ProjectData RPC does.
+  getSessionAccess: async (
+    _env: unknown,
+    _projectId: string,
+    sessionId: string,
+    userId: string
+  ) => {
+    const access = resolveSessionAccess(projectDataSql(), sessionId, userId);
+    return { session: access.found ? getSession(projectDataSql(), sessionId) : null, access };
+  },
+  sleepSession: async (_env: unknown, _projectId: string, sessionId: string) =>
+    sessions.sleepSession(projectDataSql(), sessionId),
+  wakeSession: async (
+    _env: unknown,
+    _projectId: string,
+    sessionId: string,
+    workspaceId: string,
+    taskId: string
+  ) => sessions.wakeSession(projectDataSql(), sessionId, workspaceId, taskId),
+  // The agent handed control back and nothing it started is still running.
+  getSessionState: async () => ({ activity: 'idle', activityAt: projectData.idleSince }),
+  getAcpSession: async () => null,
+  cancelUnissuedSessionPrompts: async (
+    _env: unknown,
+    projectId: string,
+    sessionId: string,
+    taskId: string
+  ) => cancelUnissuedSessionPrompts(projectDataSql(), sessionId, taskId, projectId),
+  linkSessionToTask: async (_env: unknown, _projectId: string, sessionId: string, taskId: string) =>
+    sessions.linkSessionToTask(projectDataSql(), sessionId, taskId),
+  // The stop and cancel routes, and the teardown behind the stop route.
+  stopSession: async (
+    _env: unknown,
+    _projectId: string,
+    sessionId: string,
+    options?: { guard?: { taskId: string } }
+  ) => sessions.stopSession(projectDataSql(), sessionId, options?.guard) !== null,
+  recordSessionTurnEnd: async () => {},
+  cleanupWorkspaceActivity: async () => {},
+  // The attention-answer route.
+  prepareAttentionAnswer: async (
+    _env: unknown,
+    _projectId: string,
+    sessionId: string,
+    markerId: string,
+    answer: string
+  ) => attention.prepareAttentionAnswer(projectDataSql(), sessionId, markerId, answer),
+  releaseAttentionAnswer: async (
+    _env: unknown,
+    _projectId: string,
+    sessionId: string,
+    markerId: string,
+    answer: string
+  ) => attention.releaseAttentionAnswer(projectDataSql(), sessionId, markerId, answer),
+  completeAttentionAnswer: async (
+    _env: unknown,
+    _projectId: string,
+    sessionId: string,
+    markerId: string,
+    answer: string
+  ) => attention.completeAttentionAnswer(projectDataSql(), sessionId, markerId, answer),
+}));
+
+vi.mock('../../src/middleware/auth', () => ({
+  requireAuth: () => async (_c: unknown, next: () => Promise<void>) => next(),
+  requireApproved: () => async (_c: unknown, next: () => Promise<void>) => next(),
+  getUserId: () => 'user-1',
+}));
+
+/** The credential generation each callback token was minted for, in mint order. */
+const mintedGenerations = vi.hoisted(() => ({
+  node: [] as Array<string | null>,
+  workspace: [] as Array<string | null>,
+}));
+
+vi.mock('../../src/services/jwt', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/services/jwt')>()),
+  signNodeManagementToken: async () => ({ token: 'node-management-token' }),
+  signNodeCallbackToken: async (
+    _nodeId: string,
+    _env: unknown,
+    options: { callbackGeneration: string | null }
+  ) => {
+    mintedGenerations.node.push(options.callbackGeneration);
+    return 'node-callback-token';
+  },
+  signCurrentNodeCallbackToken: async () => 'node-callback-token',
+  signCallbackToken: async (
+    _workspaceId: string,
+    _env: unknown,
+    options: { callbackGeneration: string | null }
+  ) => {
+    mintedGenerations.workspace.push(options.callbackGeneration);
+    return 'workspace-callback-token';
+  },
+  signCurrentWorkspaceCallbackToken: async () => 'workspace-callback-token',
+}));
+
+const PROJECT_ID = 'project-1';
+const USER_ID = 'user-1';
+const NODE_ID = 'node-1';
+const WORKSPACE_ID = 'workspace-1';
+const CHAT_SESSION_ID = 'chat-1';
+const AGENT_SESSION_ID = 'agent-1';
+const TASK_ID = 'task-1';
+const HOME_BYTES = 4;
+const HOME_SHA256 = 'ab'.repeat(32);
+const AGENT_PATH = `/workspaces/${WORKSPACE_ID}/agent-sessions/${AGENT_SESSION_ID}`;
+const CAPABILITIES_PATH = buildVmPromptDeliveryCapabilitiesPath(WORKSPACE_ID);
+
+/**
+ * The vm-agent process inside the Instant container. It answers only while the
+ * container runs, so a prompt can be accepted only after a real wake.
+ */
+class ContainerVmAgent {
+  running = true;
+  starts = 0;
+  readonly prompts: string[] = [];
+  /** Cancel/stop signals the agent received, by path. */
+  readonly signals: string[] = [];
+  readonly requests: { method: string; path: string }[] = [];
+  readonly creations: {
+    sessionId: string;
+    label: string;
+    chatSessionId: string;
+    projectId: string;
+    mcpServers: { name: string; url: string; token: string }[];
+  }[] = [];
+  createStatus = 201;
+  workspaceStatus = 201;
+  readonly hydratedWorkspaces: {
+    workspaceId: string;
+    branch: string;
+    defaultBranch: string;
+    baseBranch: string;
+    callbackToken: string;
+  }[] = [];
+  /** Holds a restore open so a test can observe the wake mid-flight. */
+  restoreGate: Promise<void> | null = null;
+  private notifyRestoreStarted: (() => void) | null = null;
+  readonly restoreStarted = new Promise<void>((resolve) => {
+    this.notifyRestoreStarted = resolve;
+  });
+
+  constructor(private readonly captureSnapshot: () => Promise<void>) {}
+
+  get runtimeIdentity(): string {
+    return `runtime-${this.starts}`;
+  }
+
+  start(): void {
+    this.running = true;
+    this.starts += 1;
+  }
+
+  stop(): void {
+    this.running = false;
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    if (!this.running) throw new TypeError('Network connection lost.');
+    const { pathname } = new URL(request.url);
+    this.requests.push({ method: request.method, path: pathname });
+    if (pathname === '/workspaces' && request.method === 'POST') {
+      if (
+        request.headers.get('Authorization') !== 'Bearer node-management-token' ||
+        request.headers.get('X-SAM-Workspace-Id') !== WORKSPACE_ID ||
+        request.headers.get('X-SAM-Node-Id') !== NODE_ID
+      )
+        return Response.json({ error: 'UNAUTHORIZED' }, { status: 401 });
+      const metadata = (await request.json()) as ContainerVmAgent['hydratedWorkspaces'][number];
+      this.hydratedWorkspaces.push(metadata);
+      return this.workspaceStatus === 201
+        ? Response.json({ id: metadata.workspaceId, status: 'running' }, { status: 201 })
+        : Response.json({ error: 'HYDRATION_REFUSED' }, { status: this.workspaceStatus });
+    }
+    if (pathname === `/workspaces/${WORKSPACE_ID}/agent-sessions` && request.method === 'POST') {
+      if (
+        request.headers.get('Authorization') !== 'Bearer node-management-token' ||
+        request.headers.get('X-SAM-Workspace-Id') !== WORKSPACE_ID ||
+        request.headers.get('X-SAM-Node-Id') !== NODE_ID
+      )
+        return Response.json({ error: 'UNAUTHORIZED' }, { status: 401 });
+      const body = (await request.json()) as ContainerVmAgent['creations'][number];
+      this.creations.push(body);
+      return this.createStatus === 201
+        ? Response.json({ sessionId: body.sessionId }, { status: 201 })
+        : Response.json({ error: 'CREATE_REFUSED' }, { status: this.createStatus });
+    }
+    if (pathname === CAPABILITIES_PATH) {
+      return Response.json({
+        ...versionedPromptCapabilities(this.runtimeIdentity),
+        sessionRuntimeContract: { supported: true, version: 1 },
+      });
+    }
+    if (pathname === `${AGENT_PATH}/restore`) {
+      this.notifyRestoreStarted?.();
+      await this.restoreGate;
+      return Response.json({ status: 'restored', degradation: 'none', skipped: [] });
+    }
+    if (pathname === `${AGENT_PATH}/hibernate`) {
+      await this.captureSnapshot();
+      return Response.json({ status: 'pending', accepted: true });
+    }
+    if (pathname === `${AGENT_PATH}/cancel`) {
+      this.signals.push(pathname);
+      return Response.json({ error: 'no prompt in flight' }, { status: 409 });
+    }
+    if (pathname === `${AGENT_PATH}/stop`) {
+      this.signals.push(pathname);
+      return Response.json({ status: 'stopped' });
+    }
+    if (pathname === `${AGENT_PATH}/suspend`) {
+      this.signals.push(pathname);
+      return Response.json({ status: 'suspended' });
+    }
+    if (pathname === `${AGENT_PATH}/prompt`) {
+      const body = (await request.json()) as { prompt: string; deliveryId: string };
+      this.prompts.push(body.prompt);
+      return Response.json(
+        acceptedPromptResponse(AGENT_SESSION_ID, body.deliveryId, this.runtimeIdentity, Date.now())
+      );
+    }
+    return Response.json({ error: `unexpected ${request.method} ${pathname}` }, { status: 404 });
+  }
+}
+
+describe('Instant session wake after idle sleep', () => {
+  let d1: Database.Database;
+  let projectDataDb: Database.Database;
+  let env: Env;
+  let container: VmAgentContainer;
+  let vmAgent: ContainerVmAgent;
+  let deliveries = 0;
+  let background: Promise<unknown>[] = [];
+  let kvValues: Map<string, { value: string; expiresAt: number | null }>;
+
+  /** What the vm-agent does to capture a snapshot: prepare, upload HOME, complete. */
+  async function captureSnapshot(): Promise<void> {
+    const db = drizzle(env.DATABASE, { schema });
+    const prepared = await prepareSessionSnapshot(db, env, {
+      workspaceId: WORKSPACE_ID,
+      nodeId: NODE_ID,
+      projectId: PROJECT_ID,
+      userId: USER_ID,
+      chatSessionId: CHAT_SESSION_ID,
+      agentSessionId: AGENT_SESSION_ID,
+      runtime: 'cf-container',
+    });
+    await env.R2.put(prepared.keys.home, 'home');
+    const manifest: SessionSnapshotManifest = {
+      version: 1,
+      chatSessionId: CHAT_SESSION_ID,
+      workspaceId: WORKSPACE_ID,
+      status: 'available',
+      degradation: 'none',
+      skipped: [],
+      artifacts: { home: { sizeBytes: HOME_BYTES, sha256: HOME_SHA256 } },
+      createdAt: new Date().toISOString(),
+    };
+    await completeSessionSnapshot(db, env, {
+      workspaceId: WORKSPACE_ID,
+      chatSessionId: CHAT_SESSION_ID,
+      agentSessionId: AGENT_SESSION_ID,
+      runtime: 'cf-container',
+      baseCommit: null,
+      status: 'available',
+      degradation: 'none',
+      captureGeneration: prepared.generation,
+      artifactSha256: { homeSha256: HOME_SHA256 },
+      manifest,
+      artifactSizes: { homeBytes: HOME_BYTES },
+    });
+  }
+
+  function r2Bucket(): R2Bucket {
+    const objects = new Map<string, number>();
+    return {
+      put: async (key: string, value: string) => {
+        objects.set(key, value.length);
+      },
+      head: async (key: string) => {
+        const size = objects.get(key);
+        return size === undefined ? null : { size, checksums: {} };
+      },
+      delete: async (keys: string | string[]) => {
+        for (const key of [keys].flat()) objects.delete(key);
+      },
+    } as unknown as R2Bucket;
+  }
+
+  function newContainer(branch = 'main'): VmAgentContainer {
+    const values = new Map<string, unknown>([
+      ['lifecycleStatus', 'running'],
+      [
+        'launchConfig',
+        {
+          nodeId: NODE_ID,
+          workspaceId: WORKSPACE_ID,
+          projectId: PROJECT_ID,
+          chatSessionId: CHAT_SESSION_ID,
+          repository: 'owner/repo',
+          branch,
+          workspaceDir: '/workspaces/repo',
+          controlPlaneUrl: 'https://api.example.test',
+          vmAgentPort: 8080,
+        },
+      ],
+    ]);
+    const storage = {
+      get: async (key: string) => values.get(key),
+      put: async (key: string, value: unknown) => {
+        values.set(key, value);
+      },
+      delete: async (key: string) => values.delete(key),
+    };
+    const instance = new VmAgentContainer(
+      {
+        storage,
+        container: {
+          get running() {
+            return vmAgent.running;
+          },
+        },
+        waitUntil: (promise: Promise<unknown>) => background.push(promise),
+      } as unknown as DurableObjectState<Record<string, never>>,
+      env
+    );
+    // The container runtime the Durable Object drives.
+    Object.assign(instance, {
+      stop: async () => vmAgent.stop(),
+      destroy: async () => vmAgent.stop(),
+      getState: async () => ({ status: vmAgent.running ? 'running' : 'stopped' }),
+      containerFetch: (request: Request) => vmAgent.fetch(request),
+    });
+    return instance;
+  }
+
+  function seedLiveInstantSession(): void {
+    const now = new Date().toISOString();
+    d1.prepare(
+      `INSERT INTO users (id, name, email) VALUES (?, 'Developer', 'developer@example.com')`
+    ).run(USER_ID);
+    d1.prepare(
+      `INSERT INTO projects (id, user_id, name, repository, default_branch) VALUES (?, ?, 'SAM', 'owner/repo', 'main')`
+    ).run(PROJECT_ID, USER_ID);
+    d1.prepare(
+      `INSERT INTO project_members (project_id, user_id, role, status) VALUES (?, ?, 'owner', 'active')`
+    ).run(PROJECT_ID, USER_ID);
+    d1.prepare(
+      `INSERT INTO nodes (id, user_id, name, status, health_status, runtime, node_role,
+                          runtime_incarnation_id, created_at, updated_at)
+       VALUES (?, ?, 'instant', 'running', 'healthy', 'cf-container', 'workspace',
+               'incarnation-1', ?, ?)`
+    ).run(NODE_ID, USER_ID, now, now);
+    d1.prepare(
+      `INSERT INTO workspaces (id, user_id, node_id, project_id, chat_session_id, name,
+                               repository, branch, status, eviction_generation, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'instant', 'owner/repo', 'main', 'running', NULL, ?, ?)`
+    ).run(WORKSPACE_ID, USER_ID, NODE_ID, PROJECT_ID, CHAT_SESSION_ID, now, now);
+    d1.prepare(
+      `INSERT INTO agent_sessions (id, workspace_id, user_id, status, agent_type, created_at, updated_at)
+       VALUES (?, ?, ?, 'running', 'claude-code', ?, ?)`
+    ).run(AGENT_SESSION_ID, WORKSPACE_ID, USER_ID, now, now);
+    d1.prepare(
+      `INSERT INTO tasks (id, project_id, user_id, workspace_id, chat_session_id, status,
+                          task_mode, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'in_progress', 'conversation', ?, ?)`
+    ).run(TASK_ID, PROJECT_ID, USER_ID, WORKSPACE_ID, CHAT_SESSION_ID, now, now);
+    d1.prepare(
+      `INSERT INTO session_summaries (id, project_id, user_id, status, task_id, workspace_id,
+                                      message_count, started_at, updated_at)
+       VALUES (?, ?, ?, 'active', ?, ?, 2, ?, ?)`
+    ).run(CHAT_SESSION_ID, PROJECT_ID, USER_ID, TASK_ID, WORKSPACE_ID, Date.now(), Date.now());
+    projectDataSql().exec(
+      `INSERT INTO chat_sessions
+         (id, workspace_id, task_id, created_by_user_id, topic, status, message_count,
+          started_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'Instant', 'active', 2, ?, ?, ?)`,
+      CHAT_SESSION_ID,
+      WORKSPACE_ID,
+      TASK_ID,
+      USER_ID,
+      Date.now(),
+      Date.now(),
+      Date.now()
+    );
+  }
+
+  /** The user's follow-up, as the prompt route accepts it into ProjectData's inbox. */
+  function acceptFollowUp(content: string): string {
+    deliveries += 1;
+    const deliveryId = `delivery-${deliveries}`;
+    acceptPromptDelivery(
+      projectDataSql(),
+      {},
+      {
+        deliveryId,
+        targetSessionId: CHAT_SESSION_ID,
+        displayContent: content,
+        senderType: 'human',
+        senderId: USER_ID,
+        messageClass: 'deliver',
+        sourceKind: 'user_followup',
+        ttlMs: 60 * 60 * 1000,
+      }
+    );
+    return deliveryId;
+  }
+
+  async function sendFollowUp(content: string): Promise<string> {
+    const deliveryId = acceptFollowUp(content);
+    await runDeliveryAlarm();
+    return deliveryId;
+  }
+
+  async function runDeliveryAlarm(): Promise<void> {
+    const claims: Promise<unknown>[] = [];
+    processPromptDeliveryAlarm(projectDataSql(), env, {
+      getProjectId: () => PROJECT_ID,
+      transactionSync: <T>(callback: () => T) => callback(),
+      waitUntil: (promise: Promise<unknown>) => void claims.push(promise),
+      recalculateAlarm: async () => {},
+      scheduleSummarySync: () => {},
+      broadcastEvent: () => {},
+      armIdleCleanup: () => {},
+      nudgeDeliveries: (sessionId: string) =>
+        nudgePromptDeliveriesForTarget(projectDataSql(), sessionId),
+    });
+    await Promise.all(claims);
+    await Promise.all(background.splice(0));
+  }
+
+  function runtimeRows() {
+    return {
+      node: d1.prepare(`SELECT status, health_status FROM nodes WHERE id = ?`).get(NODE_ID),
+      workspace: d1.prepare(`SELECT status FROM workspaces WHERE id = ?`).get(WORKSPACE_ID),
+      agentSession: d1
+        .prepare(`SELECT status FROM agent_sessions WHERE id = ?`)
+        .get(AGENT_SESSION_ID),
+      snapshot: d1
+        .prepare(
+          `SELECT sleep_status, sleeping_at IS NOT NULL AS asleep
+             FROM session_snapshots WHERE chat_session_id = ?`
+        )
+        .get(CHAT_SESSION_ID),
+    };
+  }
+
+  const SLEPT_ROWS = {
+    node: { status: 'sleeping', health_status: 'unhealthy' },
+    workspace: { status: 'sleeping' },
+    agentSession: { status: 'sleeping' },
+    snapshot: { sleep_status: 'sleeping', asleep: 1 },
+  };
+
+  /** A committed in-place wake: the runtime rows are running and the snapshot is awake. */
+  const AWAKE_ROWS = {
+    node: { status: 'running', health_status: 'healthy' },
+    workspace: { status: 'running' },
+    agentSession: { status: 'running' },
+    snapshot: { sleep_status: null, asleep: 0 },
+  };
+
+  function wakeFailures() {
+    return {
+      // A failed wake is one open inbox error item in D1 (slice E), never a marker.
+      markers: [
+        ...projectDataSql()
+          .exec(
+            `SELECT kind, reason FROM session_attention_markers
+              WHERE session_id = ? AND resolved_at IS NULL`,
+            CHAT_SESSION_ID
+          )
+          .toArray(),
+        ...d1
+          .prepare(
+            `SELECT kind, assignee_user_id AS assignee, answer_spec_json AS spec FROM asks
+              WHERE dedupe_key = ? AND status = 'open'`
+          )
+          .all(`error:wake:${CHAT_SESSION_ID}`),
+      ],
+      messages: projectDataSql()
+        .exec(
+          `SELECT content FROM chat_messages
+            WHERE session_id = ? AND role = 'system' AND content LIKE 'Wake failed:%'`,
+          CHAT_SESSION_ID
+        )
+        .toArray(),
+    };
+  }
+
+  function routesApp(): Hono<{ Bindings: Env }> {
+    const app = new Hono<{ Bindings: Env }>();
+    app.onError((err, c) =>
+      err instanceof AppError
+        ? c.json(err.toJSON(), err.statusCode as never)
+        : c.json({ error: 'INTERNAL_ERROR', message: err.message }, 500)
+    );
+    app.route('/api/projects/:projectId/sessions', chatRoutes);
+    app.route('/api/workspaces', agentSessionRoutes);
+    app.route('/api/workspaces', agentSessionSuspendResumeRoutes);
+    return app;
+  }
+
+  /** A chat action as the browser sends it, through the real chat routes. */
+  async function postChatAction(action: 'stop' | 'cancel'): Promise<Response> {
+    return routesApp().request(
+      `/api/projects/${PROJECT_ID}/sessions/${CHAT_SESSION_ID}/${action}`,
+      { method: 'POST' },
+      env
+    );
+  }
+
+  /** The workspace page's stop or suspend button for one agent session. */
+  async function postWorkspaceAgentAction(
+    action: 'stop' | 'suspend',
+    agentSessionId = AGENT_SESSION_ID
+  ): Promise<Response> {
+    return routesApp().request(
+      `/api/workspaces/${WORKSPACE_ID}/agent-sessions/${agentSessionId}/${action}`,
+      { method: 'POST' },
+      env
+    );
+  }
+
+  /**
+   * A second agent session, older than the chat's. The session sleep marks only the newest
+   * one `sleeping` (`completeSleepTeardown`), so this row stays `running` on a slept node.
+   */
+  function seedOlderRunningAgentSession(): string {
+    const id = 'agent-0';
+    const earlier = new Date(Date.now() - 60_000).toISOString();
+    d1.prepare(
+      `INSERT INTO agent_sessions (id, workspace_id, user_id, status, agent_type, created_at, updated_at)
+       VALUES (?, ?, ?, 'running', 'claude-code', ?, ?)`
+    ).run(id, WORKSPACE_ID, USER_ID, earlier, earlier);
+    return id;
+  }
+
+  function agentSessionStatus(id: string): unknown {
+    return d1.prepare(`SELECT status FROM agent_sessions WHERE id = ?`).pluck().get(id);
+  }
+
+  /** The agent asked a question before it slept; the user picks an answer in the chat. */
+  async function answerAttentionRequest(): Promise<Response> {
+    const marker = attention.createAttentionMarker(projectDataSql(), {
+      sessionId: CHAT_SESSION_ID,
+      taskId: TASK_ID,
+      workspaceId: WORKSPACE_ID,
+      kind: 'needs_input',
+      source: 'agent',
+      metadata: JSON.stringify({ options: ['Ship it', 'Hold'] }),
+    });
+    return routesApp().request(
+      `/api/projects/${PROJECT_ID}/sessions/${CHAT_SESSION_ID}/attention/${marker.id}/resolve`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ answer: 'Ship it' }),
+      },
+      env
+    );
+  }
+
+  /** The workspace page's resume button for one agent session. */
+  async function postWorkspaceAgentResume(): Promise<Response> {
+    return routesApp().request(
+      `/api/workspaces/${WORKSPACE_ID}/agent-sessions/${AGENT_SESSION_ID}/resume`,
+      { method: 'POST' },
+      env
+    );
+  }
+
+  /** The snapshot generation the next wake would restore. */
+  function restorableGeneration(): unknown {
+    return d1
+      .prepare(`SELECT snapshot_generation FROM session_snapshots WHERE chat_session_id = ?`)
+      .pluck()
+      .get(CHAT_SESSION_ID);
+  }
+
+  /** The container's own idle timeout (`sleepAfter`) — the trigger in the incident. */
+  async function sleepOnContainerIdleTimeout(): Promise<void> {
+    await container.onActivityExpired();
+  }
+
+  /** The scheduled sweep and the Sleep button both run `sleepWorkspaceSession`. */
+  async function sleepThroughSessionSleep(): Promise<void> {
+    await sleepWorkspaceSession(env, {
+      workspaceId: WORKSPACE_ID,
+      userId: USER_ID,
+      reason: 'idle',
+    });
+  }
+
+  beforeEach(async () => {
+    d1 = new Database(':memory:');
+    createAllSchemaTables(d1, schema);
+    // The shipped inbox migrations: a failed wake files an `asks` row on its dedupe index.
+    d1.exec('DROP TABLE asks');
+    for (const file of ['0245_asks.sql', '0247_asks_questions.sql', '0248_asks_system_errors.sql'])
+      applySqliteMigration(d1, new URL(`../../src/db/migrations/${file}`, import.meta.url));
+    d1.exec(
+      'CREATE UNIQUE INDEX idx_session_snapshots_chat_session_id ON session_snapshots(chat_session_id)'
+    );
+    projectDataDb = new Database(':memory:');
+    projectData.sql = createSqlStorage(projectDataDb);
+    projectData.idleSince = Date.now() - 60_000;
+    runMigrations(projectData.sql);
+    kvValues = new Map();
+    const kv = {
+      put: async (key: string, value: string, options?: { expirationTtl?: number }) => {
+        kvValues.set(key, {
+          value,
+          expiresAt: options?.expirationTtl ? Date.now() + options.expirationTtl * 1000 : null,
+        });
+      },
+      get: async (key: string, options?: { type?: string } | string) => {
+        const row = kvValues.get(key);
+        if (!row || (row.expiresAt !== null && row.expiresAt <= Date.now())) return null;
+        return (typeof options === 'string' ? options : options?.type) === 'json'
+          ? JSON.parse(row.value)
+          : row.value;
+      },
+      delete: async (key: string) => {
+        kvValues.delete(key);
+      },
+    };
+    env = {
+      KV: kv,
+      ENCRYPTION_KEY: Buffer.alloc(32, 5).toString('base64'),
+      DATABASE: createSqliteD1(d1),
+      R2: r2Bucket(),
+      BASE_DOMAIN: 'example.test',
+      CF_CONTAINER_ENABLED: 'true',
+      SESSION_SNAPSHOT_POLL_INTERVAL_MS: '1',
+      TASK_RUN_CLEANUP_DELAY_MS: '0',
+    } as unknown as Env;
+    background = [];
+    Object.assign(env, {
+      // NodeLifecycle is an external scheduling boundary in this vertical slice.
+      // The real workspace deletion identity/proof SQL and container teardown execute.
+      NODE_LIFECYCLE: {
+        idFromName: (name: string) => name,
+        get: () => ({
+          claimWorkspaceDeletionAttempt: async (
+            _node: string,
+            _workspace: string,
+            _user: string,
+            expected: { nodeRuntimeIncarnationId: string; workspaceGeneration: string | null }
+          ) => {
+            // An Instant workspace is never evicted: production rows carry a NULL generation
+            // (staging 2026-11-08: every cf-container workspace since October). A string here
+            // hid that every slept Instant deletion threw.
+            expect(expected).toMatchObject({
+              nodeRuntimeIncarnationId: 'incarnation-1',
+              workspaceGeneration: null,
+            });
+            return 'claimed';
+          },
+          confirmWorkspaceDeletion: async () => {},
+          scheduleWorkspaceDeletion: async () => {},
+        }),
+      },
+      PROJECT_DATA: {
+        idFromName: (name: string) => name,
+        get: () => ({
+          async signalSessionWakeReady(input: SessionWakeReadyInput) {
+            if (!(await isSessionWakeReadyCurrent(env, input))) return 0;
+            return applySessionWakeReady(projectDataSql(), input, Date.now());
+          },
+        }),
+      },
+    });
+    vmAgent = new ContainerVmAgent(captureSnapshot);
+    // Substitute only the SDK compute boundary; keep the real guarded startup admission.
+    vi.spyOn(Container.prototype, 'startAndWaitForPorts').mockImplementation(async () =>
+      vmAgent.start()
+    );
+    container = newContainer();
+    Object.assign(env, {
+      VM_AGENT_CONTAINER: { idFromName: (name: string) => name, get: () => container },
+    });
+    deliveries = 0;
+    seedLiveInstantSession();
+    // The turn-end checkpoint the agent captured after answering its first prompt.
+    await captureSnapshot();
+  });
+
+  afterEach(async () => {
+    await Promise.all(background.splice(0));
+    projectData.sql = null;
+    d1.close();
+    projectDataDb.close();
+    vi.restoreAllMocks();
+  });
+
+  // The third sleep writer, `persistRuntimeSleepingAfterRevokedWake`, leaves the same rows;
+  // its round trip into the resumer runs on real D1 in
+  // `tests/workers/instant-runtime-recovery-persistence.test.ts`.
+  describe.each([
+    ['the container idle timeout', sleepOnContainerIdleTimeout],
+    ['the session sleep', sleepThroughSessionSleep],
+  ])('after %s', (_trigger, sleep) => {
+    it('wakes the container in place and delivers the follow-up', async () => {
+      await sleep();
+      expect(vmAgent.running).toBe(false);
+      expect(runtimeRows()).toEqual(SLEPT_ROWS);
+      expect(d1.prepare('SELECT status FROM tasks WHERE id = ?').get(TASK_ID)).toEqual({
+        status: 'in_progress',
+      });
+
+      const deliveryId = await sendFollowUp('Pick up where you left off.');
+
+      expect(wakeFailures()).toEqual({ markers: [], messages: [] });
+      expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
+        deliveryState: 'acked',
+      });
+      expect(vmAgent.starts).toBe(1);
+      expect(vmAgent.prompts).toEqual(['Pick up where you left off.']);
+      expect(vmAgent.creations).toHaveLength(1);
+      const recreated = vmAgent.creations[0]!;
+      expect(recreated).toMatchObject({
+        sessionId: AGENT_SESSION_ID,
+        label: 'Restored session',
+        chatSessionId: CHAT_SESSION_ID,
+        projectId: PROJECT_ID,
+      });
+      expect(recreated.mcpServers).toHaveLength(1);
+      const server = recreated.mcpServers[0]!;
+      expect(server).toMatchObject({ name: 'sam-mcp', url: 'https://api.example.test/mcp' });
+      expect(await validateMcpToken(env.KV, server.token, env)).toMatchObject({
+        userId: USER_ID,
+        projectId: PROJECT_ID,
+        workspaceId: WORKSPACE_ID,
+        chatSessionId: CHAT_SESSION_ID,
+        agentSessionId: AGENT_SESSION_ID,
+        taskId: TASK_ID,
+        taskMode: 'conversation',
+      });
+      const createIndex = vmAgent.requests.findIndex(
+        (request) =>
+          request.method === 'POST' && request.path === `/workspaces/${WORKSPACE_ID}/agent-sessions`
+      );
+      const restoreIndex = vmAgent.requests.findIndex(
+        (request) => request.path === `${AGENT_PATH}/restore`
+      );
+      expect(createIndex).toBeGreaterThanOrEqual(0);
+      expect(restoreIndex).toBeGreaterThan(createIndex);
+
+      expect(d1.prepare('SELECT status FROM tasks WHERE id = ?').get(TASK_ID)).toEqual({
+        status: 'in_progress',
+      });
+      expect(runtimeRows()).toEqual(AWAKE_ROWS);
+      expect(getSession(projectDataSql(), CHAT_SESSION_ID)).toMatchObject({
+        status: 'active',
+      });
+    });
+
+    // Staging 2026-11-03..08: the stale-workspace safety net queued slept Instant workspaces
+    // for deletion, each attempt moved the row to `stopping`, and the next follow-up was
+    // refused with "The sleeping container runtime is gone". The sleeping VM control lives in
+    // `tests/workers/instant-sleeping-deletion-guard.test.ts`.
+    it('is not queued for deletion by the stale-workspace safety net, and still wakes', async () => {
+      await sleep();
+      // The fixture helper applies no column defaults; the sweep skips user-owned nodes.
+      d1.prepare(`UPDATE nodes SET node_class = 'managed' WHERE id = ?`).run(NODE_ID);
+      const lifecycle = env.NODE_LIFECYCLE.get(env.NODE_LIFECYCLE.idFromName(NODE_ID));
+      const queued: string[] = [];
+      Object.assign(env, {
+        NODE_LIFECYCLE: {
+          idFromName: (name: string) => name,
+          get: () => ({
+            ...lifecycle,
+            scheduleWorkspaceDeletion: async (_node: string, workspaceId: string) => {
+              queued.push(workspaceId);
+              return true;
+            },
+          }),
+        },
+      });
+      const result = emptyResult();
+
+      await sweepStaleStoppedWorkspaces(
+        drizzle(env.DATABASE, { schema }),
+        env,
+        new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+        resolveCleanupConfig(env),
+        result
+      );
+
+      expect(queued).toEqual([]);
+      expect(result.errors).toBe(0);
+      expect(runtimeRows()).toEqual(SLEPT_ROWS);
+
+      const deliveryId = await sendFollowUp('Still there?');
+
+      expect(wakeFailures()).toEqual({ markers: [], messages: [] });
+      expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
+        deliveryState: 'acked',
+      });
+      expect(vmAgent.prompts).toEqual(['Still there?']);
+      expect(runtimeRows()).toEqual(AWAKE_ROWS);
+    });
+  });
+
+  it('hydrates the canonical project default branch rather than the task checkout branch', async () => {
+    d1.prepare(
+      "UPDATE projects SET default_branch = 'develop', repository = 'owner/repo' WHERE id = ?"
+    ).run(PROJECT_ID);
+    d1.prepare("UPDATE workspaces SET branch = 'sam/task-change' WHERE id = ?").run(WORKSPACE_ID);
+    container = newContainer('sam/task-change');
+    await sleepOnContainerIdleTimeout();
+    expect((await postWorkspaceAgentResume()).status).toBe(200);
+    expect(vmAgent.hydratedWorkspaces).toHaveLength(1);
+    expect(vmAgent.hydratedWorkspaces[0]).toMatchObject({
+      workspaceId: WORKSPACE_ID,
+      repository: 'owner/repo',
+      branch: 'sam/task-change',
+      defaultBranch: 'develop',
+      baseBranch: 'develop',
+      projectId: PROJECT_ID,
+      taskId: TASK_ID,
+      callbackToken: 'workspace-callback-token',
+    });
+    const workspaceIndex = vmAgent.requests.findIndex(
+      (request) => request.method === 'POST' && request.path === '/workspaces'
+    );
+    const sessionIndex = vmAgent.requests.findIndex(
+      (request) =>
+        request.method === 'POST' && request.path === `/workspaces/${WORKSPACE_ID}/agent-sessions`
+    );
+    const restoreIndex = vmAgent.requests.findIndex(
+      (request) => request.path === `${AGENT_PATH}/restore`
+    );
+    expect(workspaceIndex).toBeGreaterThanOrEqual(0);
+    expect(sessionIndex).toBeGreaterThan(workspaceIndex);
+    expect(restoreIndex).toBeGreaterThan(sessionIndex);
+    expect(runtimeRows()).toEqual(AWAKE_ROWS);
+  });
+  it('retires the slept container credentials and mints the woken runtime its own', async () => {
+    const generationsBeforeWake = () =>
+      d1
+        .prepare(
+          `SELECT w.callback_generation AS workspaceGeneration,
+                  n.callback_generation AS nodeGeneration,
+                  n.runtime_incarnation_id AS incarnation
+             FROM workspaces w JOIN nodes n ON n.id = w.node_id WHERE w.id = ?`
+        )
+        .get(WORKSPACE_ID) as {
+        workspaceGeneration: string | null;
+        nodeGeneration: string | null;
+        incarnation: string | null;
+      };
+    await sleepOnContainerIdleTimeout();
+    const slept = generationsBeforeWake();
+    // The slept runtime's agent session holds an MCP token for the slept generation.
+    await storeMcpToken(env.KV, 'mcp-token-of-slept-runtime', {
+      taskId: TASK_ID,
+      contextType: 'task',
+      taskMode: 'task',
+      projectId: PROJECT_ID,
+      userId: USER_ID,
+      workspaceId: WORKSPACE_ID,
+      chatSessionId: CHAT_SESSION_ID,
+      agentSessionId: AGENT_SESSION_ID,
+      callbackGeneration: slept.workspaceGeneration,
+      createdAt: new Date().toISOString(),
+    });
+    mintedGenerations.node.length = 0;
+    mintedGenerations.workspace.length = 0;
+
+    expect((await postWorkspaceAgentResume()).status).toBe(200);
+    expect(runtimeRows()).toEqual(AWAKE_ROWS);
+
+    // The wake rotated both rows to the new runtime incarnation, in the write that woke it.
+    const woken = generationsBeforeWake();
+    expect(woken.incarnation).not.toBe(slept.incarnation);
+    expect(woken.workspaceGeneration).toBe(woken.incarnation);
+    expect(woken.nodeGeneration).toBe(woken.incarnation);
+    expect(woken.workspaceGeneration).not.toBe(slept.workspaceGeneration);
+    // Every callback token handed to the new container carries the new generation.
+    expect(mintedGenerations.node).toEqual([woken.incarnation]);
+    expect(mintedGenerations.workspace).toEqual([woken.incarnation]);
+    // The restored agent session got a fresh MCP token for the new generation ...
+    const samToken = vmAgent.creations.at(-1)?.mcpServers[0]?.token;
+    expect(samToken).toEqual(expect.any(String));
+    expect(await validateActiveWorkspaceMcpToken(env, samToken!)).toMatchObject({
+      agentSessionId: AGENT_SESSION_ID,
+      callbackGeneration: woken.incarnation,
+    });
+    // ... and the slept runtime's token is refused and revoked although the workspace runs.
+    expect(await validateActiveWorkspaceMcpToken(env, 'mcp-token-of-slept-runtime')).toBeNull();
+    expect(await validateMcpToken(env.KV, 'mcp-token-of-slept-runtime')).toBeNull();
+  });
+
+  it('preserves snapshot and creates no session or MCP token if workspace hydration is refused', async () => {
+    await sleepOnContainerIdleTimeout();
+    const generation = restorableGeneration();
+    vmAgent.workspaceStatus = 403;
+    expect((await postWorkspaceAgentResume()).status).toBeGreaterThanOrEqual(400);
+    expect(vmAgent.hydratedWorkspaces).toHaveLength(1);
+    expect(vmAgent.creations).toHaveLength(0);
+    expect(vmAgent.requests.filter((request) => request.path === `${AGENT_PATH}/restore`)).toEqual(
+      []
+    );
+    expect(kvValues.size).toBe(0);
+    expect(vmAgent.running).toBe(false);
+    expect(restorableGeneration()).toBe(generation);
+    expect(runtimeRows().snapshot).toEqual(SLEPT_ROWS.snapshot);
+  });
+
+  it.each(['task', 'conversation'] as const)(
+    'retains saved %s MCP context through real KV and session recreation',
+    async (taskMode) => {
+      const db = drizzle(env.DATABASE, { schema });
+      const contract = await resolveSessionRuntimeContract(db, env, {
+        userId: USER_ID,
+        projectId: PROJECT_ID,
+        agentType: 'codex',
+        promptKind: taskMode,
+        taskContext: { taskId: TASK_ID, taskMode },
+        overrides: { permissionMode: 'default', model: 'gpt-6.1-sol', effort: 'xhigh' },
+      });
+      d1.prepare('UPDATE agent_sessions SET runtime_contract_json = ? WHERE id = ?').run(
+        JSON.stringify(contract),
+        AGENT_SESSION_ID
+      );
+      await captureSnapshot();
+      await sleepOnContainerIdleTimeout();
+      // Current task mode changed after the original session launched.
+      d1.prepare("UPDATE tasks SET task_mode = 'conversation' WHERE id = ?").run(TASK_ID);
+      const deliveryId = await sendFollowUp('Continue the original session.');
+      expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
+        deliveryState: 'acked',
+      });
+      expect(vmAgent.creations).toHaveLength(1);
+      const token = vmAgent.creations[0]!.mcpServers[0]!.token;
+      expect(await validateMcpToken(env.KV, token, env)).toMatchObject({
+        taskId: TASK_ID,
+        taskMode,
+        contextType: taskMode,
+        workspaceId: WORKSPACE_ID,
+        chatSessionId: CHAT_SESSION_ID,
+        agentSessionId: AGENT_SESSION_ID,
+        userId: USER_ID,
+        projectId: PROJECT_ID,
+      });
+      expect(runtimeRows()).toEqual(AWAKE_ROWS);
+    }
+  );
+
+  it('revokes freshly minted MCP token and preserves snapshot when session recreation is refused', async () => {
+    await sleepOnContainerIdleTimeout();
+    const generation = restorableGeneration();
+    vmAgent.createStatus = 403;
+    const response = await postWorkspaceAgentResume();
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(vmAgent.creations).toHaveLength(1);
+    const token = vmAgent.creations[0]!.mcpServers[0]!.token;
+    expect(await validateMcpToken(env.KV, token, env)).toBeNull();
+    expect(kvValues.size).toBe(0);
+    expect(vmAgent.requests.filter((request) => request.path === `${AGENT_PATH}/restore`)).toEqual(
+      []
+    );
+    expect(vmAgent.running).toBe(false);
+    expect(restorableGeneration()).toBe(generation);
+    expect(runtimeRows().snapshot).toEqual(SLEPT_ROWS.snapshot);
+    expect(runtimeRows().node).not.toEqual(AWAKE_ROWS.node);
+    expect(vmAgent.prompts).toEqual([]);
+  });
+
+  // Durable delivery commits the wake it starts. These requests wake the container outside it,
+  // and until the session's sleep markers clear, every checkpoint the woken agent takes is
+  // discarded and the next sleep reuses the old snapshot: the work would be gone at the
+  // following wake.
+  describe.each([
+    ['an attention answer', answerAttentionRequest, ['Ship it']],
+    ['the workspace page resume', postWorkspaceAgentResume, []],
+  ])('when %s wakes the slept container', (_trigger, wake, prompts) => {
+    it('commits the wake, so the next checkpoint survives the next sleep', async () => {
+      await sleepOnContainerIdleTimeout();
+      const sleptGeneration = restorableGeneration();
+
+      const response = await wake();
+
+      expect(response.status).toBe(200);
+      expect(vmAgent.starts).toBe(1);
+      expect(vmAgent.prompts).toEqual(prompts);
+      expect(runtimeRows()).toEqual(AWAKE_ROWS);
+      expect(getSession(projectDataSql(), CHAT_SESSION_ID)).toMatchObject({
+        status: 'active',
+      });
+
+      // The woken agent's turn ends: its checkpoint completes, which releases the prompt's
+      // keepalive (the snapshot-complete route), and the container later idles into sleep.
+      await captureSnapshot();
+      await markVmAgentContainerActiveWorkEndedBestEffort(
+        env,
+        NODE_ID,
+        'session_snapshot_complete'
+      );
+      const checkpoint = restorableGeneration();
+      expect(checkpoint).not.toBe(sleptGeneration);
+      await sleepOnContainerIdleTimeout();
+
+      expect(runtimeRows()).toEqual(SLEPT_ROWS);
+      expect(restorableGeneration()).toBe(checkpoint);
+    });
+  });
+
+  // Control: only a wake from sleep is committed. A crash recovery of a session that never slept
+  // leaves the session's status alone, since `wakeSession` would also revive a failed one.
+  describe('a sleep episode that ended blocked', () => {
+    // An Instant session has no transcript-and-Git fallback, so a bounded episode whose
+    // snapshots kept failing ends blocked (`session-sleep-fallback.ts`). The container's
+    // own idle timeout holds a complete checkpoint here, yet must leave the episode to the
+    // person: reopening it would start another bounded episode on every idle timeout.
+    async function endEpisodeBlocked(): Promise<void> {
+      // The sweep ends an episode against the row state it observed.
+      const observed = d1
+        .prepare(
+          `SELECT sleep_status AS sleepStatus, sleep_episode_failures AS failures
+             FROM session_snapshots WHERE chat_session_id = ?`
+        )
+        .get(CHAT_SESSION_ID) as { sleepStatus: string | null; failures: number | null };
+      await expect(
+        endSessionSleepEpisodeBlocked(env, {
+          chatSessionId: CHAT_SESSION_ID,
+          reason: 'unsupported_runtime',
+          trigger: 'attempt_budget',
+          lastError: 'Workspace snapshot completion was not durably verified',
+          expected: {
+            kind: 'observed',
+            sleepStatus: observed.sleepStatus,
+            sleepEpisodeFailures: observed.failures ?? 0,
+          },
+        })
+      ).resolves.toBe(true);
+    }
+
+    function episode() {
+      return d1
+        .prepare(
+          `SELECT sleep_status, sleeping_at IS NOT NULL AS asleep,
+                  json_extract(sleep_fallback_json, '$.outcome') AS outcome
+             FROM session_snapshots WHERE chat_session_id = ?`
+        )
+        .get(CHAT_SESSION_ID);
+    }
+
+    it('is left for the person by the container idle timeout', async () => {
+      await endEpisodeBlocked();
+      const renewActivityTimeout = vi.fn(async () => {});
+      Object.assign(container, { renewActivityTimeout });
+
+      await sleepOnContainerIdleTimeout();
+
+      // The container stayed up and re-armed its idle timer instead of sleeping.
+      expect(vmAgent.running).toBe(true);
+      expect(renewActivityTimeout).toHaveBeenCalledOnce();
+      expect(runtimeRows().workspace).toEqual({ status: 'running' });
+      expect(episode()).toEqual({ sleep_status: 'terminal_failed', asleep: 0, outcome: 'blocked' });
+    });
+
+    it('is reopened when the person asks to sleep', async () => {
+      await endEpisodeBlocked();
+
+      await sleepThroughSessionSleep();
+
+      expect(vmAgent.running).toBe(false);
+      expect(runtimeRows()).toEqual(SLEPT_ROWS);
+      expect(episode()).toEqual({ sleep_status: 'sleeping', asleep: 1, outcome: null });
+    });
+  });
+
+  it('leaves a never-slept session alone when its crashed container recovers', async () => {
+    sessions.failSession(projectDataSql(), CHAT_SESSION_ID);
+    vmAgent.stop();
+    await container.onStop({ exitCode: 1, reason: 'exit' });
+
+    const response = await postWorkspaceAgentResume();
+
+    expect(response.status).toBe(200);
+    // Liveness: the crashed container did recover.
+    expect(vmAgent.starts).toBe(1);
+    expect(runtimeRows().node).toEqual(AWAKE_ROWS.node);
+    expect(getSession(projectDataSql(), CHAT_SESSION_ID)).toMatchObject({
+      status: 'failed',
+    });
+  });
+
+  it('does not refuse a follow-up that resolves its target while the wake is in flight', async () => {
+    await sleepOnContainerIdleTimeout();
+    let releaseRestore!: () => void;
+    vmAgent.restoreGate = new Promise<void>((resolve) => {
+      releaseRestore = resolve;
+    });
+    // The first follow-up starts the in-place wake; its restore is held open.
+    const first = acceptFollowUp('First follow-up');
+    const firstAttempt = runDeliveryAlarm();
+    await Promise.race([
+      vmAgent.restoreStarted,
+      firstAttempt.then(() => {
+        throw new Error(
+          `The first follow-up ended before any wake began: ${JSON.stringify(
+            mailbox.getMessage(projectDataSql(), first)
+          )}`
+        );
+      }),
+    ]);
+    // Midpoint: the wake writer has claimed the rows, and it marks the node unhealthy too.
+    expect(runtimeRows()).toMatchObject({
+      node: { status: 'recovery', health_status: 'unhealthy' },
+      workspace: { status: 'recovery' },
+      agentSession: { status: 'recovery' },
+      snapshot: { sleep_status: 'sleeping', asleep: 1 },
+    });
+
+    // Admission keeps the second original prompt queued behind the first preparing
+    // attempt while its runtime wakes. It cannot overtake or submit concurrently.
+    const second = acceptFollowUp('Second follow-up');
+    await runDeliveryAlarm();
+    expect(mailbox.getMessage(projectDataSql(), second)).toMatchObject({
+      deliveryState: 'queued',
+      deliveryAttempts: 0,
+    });
+    releaseRestore();
+    await firstAttempt;
+    await runDeliveryAlarm();
+
+    expect(wakeFailures()).toEqual({ markers: [], messages: [] });
+    expect(vmAgent.starts).toBe(1);
+    expect(vmAgent.prompts).toEqual(['First follow-up', 'Second follow-up']);
+    for (const deliveryId of [first, second]) {
+      expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
+        deliveryState: 'acked',
+      });
+    }
+  });
+
+  // Control: the wake must still be refused, visibly, when the runtime is really gone —
+  // otherwise the suite passes with the refusal deleted outright.
+  it.each([
+    ['its node row was removed', () => d1.prepare(`DELETE FROM nodes WHERE id = ?`).run(NODE_ID)],
+    [
+      'node cleanup is tearing its container down',
+      () =>
+        d1
+          .prepare(`UPDATE nodes SET status = 'destroying', health_status = 'stale' WHERE id = ?`)
+          .run(NODE_ID),
+    ],
+    [
+      'node cleanup destroyed its container',
+      () =>
+        d1
+          .prepare(`UPDATE nodes SET status = 'deleted', health_status = 'stale' WHERE id = ?`)
+          .run(NODE_ID),
+    ],
+    [
+      'its workspace deletion was confirmed',
+      () =>
+        d1
+          .prepare(`UPDATE workspaces SET runtime_deletion_confirmed_at = ? WHERE id = ?`)
+          .run(new Date().toISOString(), WORKSPACE_ID),
+    ],
+  ])('still reports a slept container as unavailable when %s', async (_gone, destroy) => {
+    await sleepOnContainerIdleTimeout();
+    destroy();
+
+    const deliveryId = await sendFollowUp('Are you still there?');
+
+    expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
+      deliveryState: 'failed',
+      terminalReason: 'wake_refused',
+    });
+    expect(wakeFailures()).toEqual({
+      markers: [
+        {
+          kind: 'error',
+          assignee: USER_ID,
+          // An Instant chat wakes when it gets a message: no Wake button.
+          spec: JSON.stringify({
+            type: 'actions',
+            actions: [{ id: 'open_chat', label: 'Open chat' }],
+          }),
+        },
+      ],
+      messages: [
+        {
+          content:
+            'Wake failed: The sleeping container runtime is gone and cannot wake in place. Your message and this conversation are saved: fork this chat or start a new one to continue. (container_runtime_unavailable)',
+        },
+      ],
+    });
+    expect(vmAgent.starts).toBe(0);
+    expect(vmAgent.prompts).toEqual([]);
+  });
+
+  // The stop and cancel routes only signal a live agent. A request to a slept container
+  // would restore it from its snapshot first: on staging, archiving a slept Instant session
+  // woke it, and the wake raced the stop's own teardown into a 500.
+  describe('stop and cancel on a slept session', () => {
+    /** What the stop route's teardown leaves; the snapshot row goes with the session. */
+    const ARCHIVED_ROWS = {
+      node: { status: 'deleted', health_status: 'stale' },
+      workspace: undefined,
+      agentSession: { status: 'stopped' },
+      snapshot: undefined,
+    };
+
+    it('archives the session without waking its container', async () => {
+      await sleepOnContainerIdleTimeout();
+      expect(runtimeRows()).toEqual(SLEPT_ROWS);
+
+      const response = await postChatAction('stop');
+
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(await response.json()).toEqual({ status: 'stopped', workspaceDeleted: true });
+      expect(vmAgent.starts).toBe(0);
+      expect(vmAgent.signals).toEqual([]);
+      // Liveness: the real teardown ran to the end.
+      expect(runtimeRows(), JSON.stringify(runtimeRows())).toEqual(ARCHIVED_ROWS);
+      expect(getSession(projectDataSql(), CHAT_SESSION_ID)).toMatchObject({
+        status: 'stopped',
+      });
+    });
+
+    it('archives the conversation without destroying another project member’s compute or backups', async () => {
+      await sleepOnContainerIdleTimeout();
+      d1.prepare(
+        `INSERT INTO users(id, name, email) VALUES ('other-owner', 'Other', 'other@example.test')`
+      ).run();
+      d1.prepare(`UPDATE nodes SET user_id='other-owner' WHERE id=?`).run(NODE_ID);
+      d1.prepare(`UPDATE workspaces SET user_id='other-owner' WHERE id=?`).run(WORKSPACE_ID);
+      d1.prepare(`UPDATE tasks SET user_id='other-owner' WHERE id=?`).run(TASK_ID);
+      d1.prepare(`UPDATE session_snapshots SET user_id='other-owner' WHERE chat_session_id=?`).run(
+        CHAT_SESSION_ID
+      );
+      const before = runtimeRows();
+      const backup = d1.prepare('SELECT * FROM session_snapshots').get();
+      const removeBackup = vi.spyOn(env.R2, 'delete');
+      const response = await postChatAction('stop');
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(getSession(projectDataSql(), CHAT_SESSION_ID)).toMatchObject({ status: 'stopped' });
+      expect(runtimeRows()).toEqual(before);
+      expect(d1.prepare('SELECT * FROM session_snapshots').get()).toEqual(backup);
+      expect(removeBackup).not.toHaveBeenCalled();
+      expect(vmAgent.starts).toBe(0);
+      expect(vmAgent.signals).toEqual([]);
+    });
+
+    it('answers a cancel with nothing in flight without waking its container', async () => {
+      await sleepOnContainerIdleTimeout();
+
+      const response = await postChatAction('cancel');
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        status: 'idle',
+        message: 'No prompt in flight to cancel',
+      });
+      expect(vmAgent.starts).toBe(0);
+      expect(vmAgent.signals).toEqual([]);
+      expect(runtimeRows()).toEqual(SLEPT_ROWS);
+    });
+
+    // Controls: a live agent is still signalled, or these pass with the signals deleted.
+    it('still signals a live agent before archiving it', async () => {
+      const response = await postChatAction('stop');
+
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(vmAgent.signals).toEqual([`${AGENT_PATH}/cancel`, `${AGENT_PATH}/stop`]);
+      // The container DO destroys it. The in-container physical-deletion route cannot prove
+      // ownership (the standalone agent has no node identity env) and answered 409 on staging,
+      // so the deletion must not depend on it.
+      expect(vmAgent.requests.map((request) => request.path)).not.toContain(
+        `/workspaces/${WORKSPACE_ID}/physical-deletion`
+      );
+      expect(vmAgent.running).toBe(false);
+      expect(runtimeRows(), JSON.stringify(runtimeRows())).toEqual(ARCHIVED_ROWS);
+    });
+
+    it('still forwards a cancel to a live agent', async () => {
+      const response = await postChatAction('cancel');
+
+      expect(response.status).toBe(200);
+      expect(vmAgent.signals).toEqual([`${AGENT_PATH}/cancel`]);
+    });
+
+    it('leaves the container asleep when the workspace page stops the slept agent', async () => {
+      await sleepOnContainerIdleTimeout();
+
+      const response = await postWorkspaceAgentAction('stop');
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ status: 'sleeping' });
+      expect(vmAgent.starts).toBe(0);
+      expect(vmAgent.signals).toEqual([]);
+      expect(runtimeRows()).toEqual(SLEPT_ROWS);
+    });
+
+    // Controls for the workspace page: a live agent is stopped, and an orphaned agent
+    // session that is merely not `running` still gets the stop its process may need.
+    it('still stops a live agent from the workspace page', async () => {
+      const response = await postWorkspaceAgentAction('stop');
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ status: 'stopped' });
+      expect(vmAgent.signals).toEqual([`${AGENT_PATH}/stop`]);
+    });
+
+    // The session sleep leaves an older agent session `running` on the slept node, so a check
+    // on the agent session's status alone would wake the container to stop or suspend it.
+    it.each([
+      ['stops', 'stop', 'stopped'],
+      ['suspends', 'suspend', 'suspended'],
+    ] as const)(
+      'leaves the container asleep when the workspace page %s a session the sleep left running',
+      async (_verb, action, status) => {
+        const leftRunning = seedOlderRunningAgentSession();
+        await sleepThroughSessionSleep();
+        expect(runtimeRows().node).toEqual(SLEPT_ROWS.node);
+        expect(agentSessionStatus(leftRunning)).toBe('running');
+        // The person's Sleep asked the awake agent to cancel before teardown (required sleep);
+        // only what the workspace page does afterwards is under test here.
+        const signalsBeforeAction = vmAgent.signals.length;
+
+        const response = await postWorkspaceAgentAction(action, leftRunning);
+
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ status });
+        expect(vmAgent.starts).toBe(0);
+        expect(vmAgent.signals.slice(signalsBeforeAction)).toEqual([]);
+        // Liveness: the route still recorded the transition it was asked for.
+        expect(agentSessionStatus(leftRunning)).toBe(status);
+      }
+    );
+
+    it('still suspends a live agent from the workspace page', async () => {
+      const response = await postWorkspaceAgentAction('suspend');
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ status: 'suspended' });
+      expect(vmAgent.signals).toEqual([`${AGENT_PATH}/suspend`]);
+    });
+
+    it('still stops an orphaned agent that is not running from the workspace page', async () => {
+      d1.prepare(`UPDATE agent_sessions SET status = 'error' WHERE id = ?`).run(AGENT_SESSION_ID);
+
+      const response = await postWorkspaceAgentAction('stop');
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ status: 'error' });
+      expect(vmAgent.signals).toEqual([`${AGENT_PATH}/stop`]);
+    });
+  });
+});

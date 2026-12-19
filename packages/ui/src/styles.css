@@ -1,0 +1,31 @@
+@import './tokens/theme.css';
+@import './tokens/sam-glass.css';
+
+:root {
+  color-scheme: light dark;
+}
+
+[data-ui-theme='sam'],
+[data-ui-theme='sam-light'] {
+  background:
+    radial-gradient(ellipse 80% 50% at 10% 15%, var(--sam-bg-gradient-1) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 40% at 90% 80%, var(--sam-bg-gradient-2) 0%, transparent 55%),
+    radial-gradient(ellipse 70% 50% at 50% 50%, var(--sam-bg-gradient-3) 0%, transparent 50%),
+    var(--sam-color-bg-canvas);
+  color: var(--sam-color-fg-primary);
+}
+
+@keyframes sam-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes sam-skeleton-pulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 0.15; }
+}
+
+@keyframes sam-toast-slide-in {
+  from { transform: translateY(-10px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}

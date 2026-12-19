@@ -1,0 +1,49 @@
+import { and, eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/d1';
+import type { Context } from 'hono';
+
+import { type Node, type Workspace, workspaces } from '../db/schema';
+import type { Env } from '../env';
+import { findAccessibleNode, ownerNodeAccess } from '../services/node-diagnostics-access';
+import { getUserId } from './auth';
+
+/**
+ * Validates that the authenticated user owns a node.
+ * Returns null if node does not exist or is not owned by the user.
+ */
+export async function requireNodeOwnership(
+  c: Context<{ Bindings: Env }>,
+  nodeId: string
+): Promise<Node | null> {
+  return findAccessibleNode(c.env, nodeId, ownerNodeAccess(getUserId(c)));
+}
+
+/**
+ * Validates that the authenticated user owns a workspace that belongs to a node.
+ * If nodeId is provided, the workspace must be attached to that same node.
+ */
+export async function requireNodeScopedWorkspaceOwnership(
+  c: Context<{ Bindings: Env }>,
+  workspaceId: string,
+  nodeId?: string
+): Promise<Workspace | null> {
+  const userId = getUserId(c);
+  const db = drizzle(c.env.DATABASE);
+
+  const result = await db
+    .select()
+    .from(workspaces)
+    .where(and(eq(workspaces.id, workspaceId), eq(workspaces.userId, userId)))
+    .limit(1);
+
+  const workspace = result[0];
+  if (!workspace) {
+    return null;
+  }
+
+  if (nodeId && workspace.nodeId !== nodeId) {
+    return null;
+  }
+
+  return workspace;
+}

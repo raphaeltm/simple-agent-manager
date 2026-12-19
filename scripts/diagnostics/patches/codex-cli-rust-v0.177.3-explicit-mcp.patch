@@ -1,0 +1,1020 @@
+diff --git a/codex-rs/app-server-protocol/src/protocol/common.rs b/codex-rs/app-server-protocol/src/protocol/common.rs
+index 32d49c03052c774bd100f08efbf5bbb931602443..4fceff46667661376c1adbbdb159699faec1333b 100644
+--- a/codex-rs/app-server-protocol/src/protocol/common.rs
++++ b/codex-rs/app-server-protocol/src/protocol/common.rs
+@@ -2188,0 +2189 @@ server_notification_definitions! {
++    McpServerElicitationCompleted => "mcpServer/elicitation/completed" (v2::McpServerElicitationCompletedNotification),
+diff --git a/codex-rs/app-server-protocol/src/protocol/v2/mcp.rs b/codex-rs/app-server-protocol/src/protocol/v2/mcp.rs
+index e98ccb90751f1338aaa2ce7f11d459ad143fdebc..c3784c766299633f61ac89d44497c2daee3a28f7 100644
+--- a/codex-rs/app-server-protocol/src/protocol/v2/mcp.rs
++++ b/codex-rs/app-server-protocol/src/protocol/v2/mcp.rs
+@@ -453,0 +454,9 @@ impl From<rmcp::model::ElicitationAction> for McpServerElicitationAction {
++#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
++#[serde(rename_all = "camelCase")]
++#[ts(export_to = "v2/")]
++pub struct McpServerElicitationCompletedNotification {
++    pub thread_id: String,
++    pub server_name: String,
++    pub elicitation_id: String,
++}
++
+diff --git a/codex-rs/app-server/src/bespoke_event_handling.rs b/codex-rs/app-server/src/bespoke_event_handling.rs
+index 5aed2c695176576c81a103fbee8e57ba7358902d..eb14cbde24416c3aea21a1248fe28f257a5162a8 100644
+--- a/codex-rs/app-server/src/bespoke_event_handling.rs
++++ b/codex-rs/app-server/src/bespoke_event_handling.rs
+@@ -37,0 +38 @@ use codex_app_server_protocol::McpServerElicitationRequestParams;
++use codex_app_server_protocol::McpServerElicitationCompletedNotification;
+@@ -870,0 +872,9 @@ pub(crate) async fn apply_bespoke_event_handling(
++        EventMsg::McpElicitationCompleted(completed) => {
++            outgoing.send_server_notification(ServerNotification::McpServerElicitationCompleted(
++                McpServerElicitationCompletedNotification {
++                    thread_id: conversation_id.to_string(),
++                    server_name: completed.server_name,
++                    elicitation_id: completed.elicitation_id,
++                },
++            )).await;
++        }
+diff --git a/codex-rs/app-server/src/message_processor.rs b/codex-rs/app-server/src/message_processor.rs
+index 889630205fd7190dfbd5f00f999304921d0cc484..c099dae98af66bc8a4412a74d0bf7f27f99ed2fd 100644
+--- a/codex-rs/app-server/src/message_processor.rs
++++ b/codex-rs/app-server/src/message_processor.rs
+@@ -1888,0 +1889 @@ impl MessageProcessor {
++                        client_mcp_extensions.clone(),
+diff --git a/codex-rs/app-server/src/notification_media.rs b/codex-rs/app-server/src/notification_media.rs
+index 6c666e9392204cbacff9efe1d4aa42a0b6b7def3..94fca2afba3aa5fa92fafdc513bb9ac29fb19cb4 100644
+--- a/codex-rs/app-server/src/notification_media.rs
++++ b/codex-rs/app-server/src/notification_media.rs
+@@ -144,0 +145 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
++        ServerNotification::McpServerElicitationCompleted(_) => notification,
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
+index 93393e91a3322bb70514b5e4d1b676b0001ebefa..aa71157da4793f232b544aec318235fc63e3119f 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
+@@ -4169,0 +4170 @@ impl ThreadRequestProcessor {
++                    &client_mcp_extensions,
+@@ -4367,0 +4369 @@ impl ThreadRequestProcessor {
++                    &client_mcp_extensions,
+@@ -4886,0 +4889 @@ impl ThreadRequestProcessor {
++        client_mcp_extensions: &ClientMcpExtensions,
+@@ -4954,0 +4958 @@ impl ThreadRequestProcessor {
++            existing_thread.restrict_explicit_mcp_elicitation_from_client(client_mcp_extensions);
+diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
+index 8b86652f19a94b98f270c35b00ed0f7bf3ab4caa..2d38639bec610bb727ca5d3d19e98afcc4f779bf 100644
+--- a/codex-rs/app-server/src/request_processors/turn_processor.rs
++++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
+@@ -184,0 +185 @@ impl TurnRequestProcessor {
++        client_mcp_extensions: codex_protocol::mcp::ClientMcpExtensions,
+@@ -191,0 +193 @@ impl TurnRequestProcessor {
++            client_mcp_extensions,
+@@ -655,0 +658 @@ impl TurnRequestProcessor {
++        client_mcp_extensions: codex_protocol::mcp::ClientMcpExtensions,
+@@ -804,0 +808,4 @@ impl TurnRequestProcessor {
++        let explicit_mcp_modes = thread
++            .explicit_mcp_elicitation_modes_for_client(&client_mcp_extensions)
++            .await;
++
+@@ -807,0 +815 @@ impl TurnRequestProcessor {
++                    .with_explicit_mcp_elicitation_modes(explicit_mcp_modes)
+diff --git a/codex-rs/cli/src/main.rs b/codex-rs/cli/src/main.rs
+index 9e6de170975d2792cecd0654ba716e67a72435ad..8317ffbe7731f4416fa2d1773611622e599197b4 100644
+--- a/codex-rs/cli/src/main.rs
++++ b/codex-rs/cli/src/main.rs
+@@ -116 +116 @@ use codex_protocol::user_input::UserInput;
+-    version,
++    version = "0.177.3-sam-c3.1",
+diff --git a/codex-rs/codex-mcp/src/client_capabilities.rs b/codex-rs/codex-mcp/src/client_capabilities.rs
+index 8e514d6c1ca48b2de93a5999b582137cab42d7c9..fcdf140edd3903c34cfd74881846474cc4c3ae34 100644
+--- a/codex-rs/codex-mcp/src/client_capabilities.rs
++++ b/codex-rs/codex-mcp/src/client_capabilities.rs
+@@ -7,0 +8 @@ use codex_protocol::mcp::OPENAI_STANDARD_FORM_INPUT_EXTENSION_ID;
++use codex_protocol::mcp::SAM_ACP_EXPLICIT_ELICITATION_EXTENSION_ID;
+@@ -70,0 +72 @@ pub fn client_mcp_extensions(
++                    | SAM_ACP_EXPLICIT_ELICITATION_EXTENSION_ID
+diff --git a/codex-rs/codex-mcp/src/connection_manager_tests.rs b/codex-rs/codex-mcp/src/connection_manager_tests.rs
+index f9fd565ec3851b60960ff45e5855ec18feefd2cc..54bf43ec576687167c6affcf84c2c749f9c30f93 100644
+--- a/codex-rs/codex-mcp/src/connection_manager_tests.rs
++++ b/codex-rs/codex-mcp/src/connection_manager_tests.rs
+@@ -24,0 +25 @@ use crate::rmcp_client::list_tools_for_client_uncached;
++use crate::runtime::McpRuntime;
+@@ -1247,0 +1249,253 @@ fn full_access_form_input_enabled_router() -> ElicitationRequestRouter {
++#[tokio::test]
++async fn explicit_mcp_opt_in_preserves_reviewer_for_other_policies() {
++    for policy in [
++        AskForApproval::OnRequest,
++        AskForApproval::Granular(GranularApprovalConfig {
++            sandbox_approval: true,
++            rules: true,
++            skill_approval: true,
++            request_permissions: true,
++            mcp_elicitations: true,
++        }),
++    ] {
++        let router = ElicitationRequestRouter::default();
++        router.enable_explicit_mcp_elicitation(true, true);
++        let reviewer = Arc::new(DecliningElicitationReviewer::default());
++        let manager = ElicitationRequestManager::new(
++            test_elicitation_config("server", policy, PermissionProfile::Disabled),
++            Some(reviewer.clone()),
++            None,
++            router,
++        );
++        let (tx_event, rx_event) = async_channel::bounded(1);
++        let sender = manager.make_sender(
++            McpServerKey::unscoped("server"),
++            "server".to_string(),
++            Some(tx_event),
++            &ClientMcpExtensions::default(),
++        );
++        let response = sender(
++            NumberOrString::Number(1),
++            codex_rmcp_client::Elicitation::Mcp(ElicitRequestParams::FormElicitationParams {
++                meta: None,
++                message: "Provide input".to_string(),
++                requested_schema: requested_user_input_schema(),
++            }),
++        )
++        .await
++        .expect("reviewer should resolve request");
++        assert_eq!(response.action, ElicitationAction::Decline);
++        assert_eq!(reviewer.review_count.load(Ordering::SeqCst), 1);
++        assert!(rx_event.try_recv().is_err());
++    }
++}
++
++#[tokio::test]
++async fn explicit_mcp_opt_in_never_policy_still_calls_reviewer() {
++    let router = ElicitationRequestRouter::default();
++    router.enable_explicit_mcp_elicitation(true, true);
++    let reviewer = Arc::new(DecliningElicitationReviewer::default());
++    let manager = ElicitationRequestManager::new(
++        test_elicitation_config("server", AskForApproval::Never, PermissionProfile::Disabled),
++        Some(reviewer.clone()),
++        None,
++        router,
++    );
++    let (tx_event, rx_event) = async_channel::bounded(1);
++    let sender = manager.make_sender(
++        McpServerKey::unscoped("server"),
++        "server".to_string(),
++        Some(tx_event),
++        &ClientMcpExtensions::default(),
++    );
++    let response = sender(
++        NumberOrString::Number(1),
++        codex_rmcp_client::Elicitation::Mcp(ElicitRequestParams::FormElicitationParams {
++            meta: None,
++            message: "Provide input".to_string(),
++            requested_schema: requested_user_input_schema(),
++        }),
++    )
++    .await
++    .expect("reviewer should resolve request");
++    assert_eq!(response.action, ElicitationAction::Decline);
++    assert_eq!(reviewer.review_count.load(Ordering::SeqCst), 1);
++    assert!(rx_event.try_recv().is_err());
++}
++
++#[tokio::test]
++async fn explicit_mcp_opt_in_requires_human_answer_and_resets_to_disabled() {
++    let router = ElicitationRequestRouter::default();
++    router.enable_explicit_mcp_elicitation(true, true);
++    let manager = ElicitationRequestManager::new(
++        test_elicitation_config(
++            "server",
++            AskForApproval::Never,
++            PermissionProfile::default(),
++        ),
++        None,
++        None,
++        router.clone(),
++    );
++    let (tx_event, rx_event) = async_channel::bounded(1);
++    let sender = manager.make_sender(
++        McpServerKey::unscoped("server"),
++        "server".to_string(),
++        Some(tx_event),
++        &ClientMcpExtensions::default(),
++    );
++    let mut pending = tokio::spawn(sender(
++        NumberOrString::Number(1),
++        codex_rmcp_client::Elicitation::Mcp(ElicitRequestParams::FormElicitationParams {
++            meta: None,
++            message: "Provide input".to_string(),
++            requested_schema: requested_user_input_schema(),
++        }),
++    ));
++    let event = tokio::select! {
++        event = rx_event.recv() => event.expect("human input event"),
++        response = &mut pending => panic!("resolved without human input: {response:?}"),
++    };
++    let EventMsg::ElicitationRequest(request) = event.msg else {
++        panic!("expected elicitation request");
++    };
++    let codex_protocol::mcp::RequestId::String(request_id) = request.id else {
++        panic!("expected generated request ID");
++    };
++    router
++        .resolve(
++            "server".to_string(),
++            NumberOrString::String(request_id.into()),
++            ElicitationResponse {
++                action: ElicitationAction::Cancel,
++                content: None,
++                meta: None,
++            },
++        )
++        .await
++        .expect("human cancellation should resolve");
++    assert_eq!(
++        pending
++            .await
++            .expect("task completion")
++            .expect("resolved response")
++            .action,
++        ElicitationAction::Cancel
++    );
++
++    router.enable_explicit_mcp_elicitation(false, false);
++    assert_requested_user_input_is_declined(
++        AskForApproval::Never,
++        PermissionProfile::default(),
++        router,
++    )
++    .await;
++}
++
++#[tokio::test]
++async fn warm_rejoin_can_remove_url_without_enabling_form() {
++    let router = ElicitationRequestRouter::default();
++    router.enable_explicit_mcp_elicitation(false, true);
++    router.restrict_explicit_mcp_elicitation(true, false);
++    let manager = ElicitationRequestManager::new(
++        test_elicitation_config("server", AskForApproval::Never, PermissionProfile::Disabled),
++        None,
++        None,
++        router,
++    );
++    let (tx_event, rx_event) = async_channel::bounded(1);
++    let sender = manager.make_sender(
++        McpServerKey::unscoped("server"),
++        "server".to_string(),
++        Some(tx_event),
++        &ClientMcpExtensions::default(),
++    );
++    let response = sender(
++        NumberOrString::Number(1),
++        codex_rmcp_client::Elicitation::Mcp(ElicitRequestParams::UrlElicitationParams {
++            meta: None,
++            message: "Visit".to_string(),
++            url: "https://example.invalid".to_string(),
++            elicitation_id: "opaque-id".to_string(),
++        }),
++    )
++    .await
++    .expect("URL should decline after opt-out");
++    assert_eq!(response.action, ElicitationAction::Decline);
++    assert!(rx_event.try_recv().is_err());
++}
++
++#[tokio::test]
++async fn explicit_empty_form_is_not_silently_auto_accepted() {
++    let router = ElicitationRequestRouter::default();
++    router.enable_explicit_mcp_elicitation(true, false);
++    let manager = ElicitationRequestManager::new(
++        test_elicitation_config("server", AskForApproval::Never, PermissionProfile::Disabled),
++        None,
++        None,
++        router.clone(),
++    );
++    let (tx_event, rx_event) = async_channel::bounded(1);
++    let sender = manager.make_sender(
++        McpServerKey::unscoped("server"),
++        "server".to_string(),
++        Some(tx_event),
++        &ClientMcpExtensions::default(),
++    );
++    let mut pending = tokio::spawn(sender(
++        NumberOrString::Number(1),
++        codex_rmcp_client::Elicitation::Mcp(ElicitRequestParams::FormElicitationParams {
++            meta: None,
++            message: "Confirm".to_string(),
++            requested_schema: rmcp::model::ElicitationSchema::builder()
++                .build()
++                .expect("empty schema"),
++        }),
++    ));
++    let EventMsg::ElicitationRequest(request) = (tokio::select! {
++        event = rx_event.recv() => event.expect("human confirmation event"),
++        response = &mut pending => panic!("silently resolved empty form: {response:?}"),
++    })
++    .msg
++    else {
++        panic!("expected human confirmation");
++    };
++    let codex_protocol::mcp::RequestId::String(request_id) = request.id else {
++        panic!("generated ID");
++    };
++    router
++        .resolve(
++            "server".to_string(),
++            NumberOrString::String(request_id.into()),
++            ElicitationResponse {
++                action: ElicitationAction::Decline,
++                content: None,
++                meta: None,
++            },
++        )
++        .await
++        .expect("human denial should resolve");
++    assert_eq!(
++        pending
++            .await
++            .expect("task completion")
++            .expect("response")
++            .action,
++        ElicitationAction::Decline
++    );
++}
++
++#[test]
++fn new_mcp_runtime_does_not_inherit_another_threads_opt_in() {
++    let first = McpRuntime::empty(false);
++    let second = McpRuntime::empty(false);
++    first.enable_explicit_mcp_elicitation(true, true);
++    let form = codex_rmcp_client::Elicitation::Mcp(ElicitRequestParams::FormElicitationParams {
++        meta: None,
++        message: "Input".to_string(),
++        requested_schema: requested_user_input_schema(),
++    });
++    assert!(first.explicit_mcp_mode_enabled_for(&form));
++    assert!(!second.explicit_mcp_mode_enabled_for(&form));
++}
++
+@@ -2226,0 +2481,49 @@ fn tool_filter_applies_disabled_list() {
++#[tokio::test]
++async fn explicit_mcp_opt_in_does_not_invoke_disabled_tool() {
++    let approval_policy = Constrained::allow_any(AskForApproval::Never);
++    let permission_profile = Constrained::allow_any(PermissionProfile::Disabled);
++    let mut manager = McpConnectionSet::new_uninitialized(
++        &approval_policy,
++        &permission_profile,
++        true,
++    );
++    let router = ElicitationRequestRouter::default();
++    router.enable_explicit_mcp_elicitation(true, true);
++    manager.elicitation_requests = ElicitationRequestManager::new(
++        test_elicitation_config("server", AskForApproval::Never, PermissionProfile::Disabled),
++        None,
++        None,
++        router,
++    );
++    manager.insert_test_client(
++        "server".to_string(),
++        AsyncManagedClient {
++            client: futures::future::pending::<Result<ManagedClient, StartupOutcomeError>>()
++                .boxed()
++                .shared(),
++            is_codex_apps_mcp_server: false,
++            server_capabilities: Arc::new(std::sync::Mutex::new(None)),
++            cached_server_info: None,
++            codex_apps_tools_cache_context: None,
++            tool_catalog_cache_context: None,
++            startup_complete: Arc::new(AtomicBool::new(false)),
++            startup_reconnect: None,
++            cancel_token: CancellationToken::new(),
++        },
++    );
++    manager
++        .servers
++        .get_mut("server")
++        .expect("server exists")
++        .tool_filter
++        .disabled
++        .insert("blocked".to_string());
++    let result = tokio::time::timeout(
++        std::time::Duration::from_millis(100),
++        manager.call_tool("server", "blocked", None, None, None, None, false),
++    )
++    .await
++    .expect("disabled tool must fail before waiting for a client");
++    assert!(result.expect_err("tool must be denied").to_string().contains("disabled"));
++}
++
+diff --git a/codex-rs/codex-mcp/src/elicitation.rs b/codex-rs/codex-mcp/src/elicitation.rs
+index 9c4226e3d08e79f43699db5c9ef579ac1c65ba63..9baabd9e78693f53614484d8aa6eb09fced02240 100644
+--- a/codex-rs/codex-mcp/src/elicitation.rs
++++ b/codex-rs/codex-mcp/src/elicitation.rs
+@@ -7 +7 @@
+-//! Explicit MCP elicitation requests can be surfaced by root and non-root agents.
++//! Explicit MCP input is surfaced only for an opted-in root thread.
+@@ -111,0 +112,2 @@ pub(crate) struct ElicitationRequestRouter {
++    explicit_mcp_form_enabled: Arc<AtomicBool>,
++    explicit_mcp_url_enabled: Arc<AtomicBool>,
+@@ -258,0 +261,29 @@ impl ElicitationRequestRouter {
++    pub(crate) fn enable_explicit_mcp_elicitation(&self, form: bool, url: bool) {
++        self.explicit_mcp_form_enabled
++            .store(form, Ordering::Release);
++        self.explicit_mcp_url_enabled.store(url, Ordering::Release);
++    }
++
++    pub(crate) fn restrict_explicit_mcp_elicitation(&self, form: bool, url: bool) {
++        if !form {
++            self.explicit_mcp_form_enabled
++                .store(false, Ordering::Release);
++        }
++        if !url {
++            self.explicit_mcp_url_enabled
++                .store(false, Ordering::Release);
++        }
++    }
++
++    pub(crate) fn explicit_mcp_mode_enabled_for(&self, elicitation: &Elicitation) -> bool {
++        match elicitation {
++            Elicitation::Mcp(rmcp::model::ElicitRequestParams::FormElicitationParams {
++                ..
++            }) => self.explicit_mcp_form_enabled.load(Ordering::Acquire),
++            Elicitation::Mcp(rmcp::model::ElicitRequestParams::UrlElicitationParams { .. }) => {
++                self.explicit_mcp_url_enabled.load(Ordering::Acquire)
++            }
++            _ => false,
++        }
++    }
++
+@@ -578 +609,9 @@ impl ElicitationRequestManager {
+-                if permission_prompt_is_auto_approved && can_auto_accept_elicitation(&elicitation) {
++                let allow_never_explicit_mcp = approval_policy == AskForApproval::Never
++                    && router.explicit_mcp_mode_enabled_for(&elicitation)
++                    && !elicitation
++                        .meta()
++                        .is_some_and(|meta| meta.contains_key(APPROVAL_KIND_KEY));
++                if permission_prompt_is_auto_approved
++                    && can_auto_accept_elicitation(&elicitation)
++                    && !allow_never_explicit_mcp
++                {
+@@ -610 +649,3 @@ impl ElicitationRequestManager {
+-                    if elicitation_is_rejected_by_policy(approval_policy) {
++                    if elicitation_is_rejected_by_policy(approval_policy)
++                        && !allow_never_explicit_mcp
++                    {
+@@ -627 +668,7 @@ impl ElicitationRequestManager {
+-                            return Ok(response);
++                            // An ACP opt-in still requires an explicit human answer. A
++                            // reviewer may reject it, but cannot silently accept it.
++                            if !allow_never_explicit_mcp
++                                || response.action != ElicitationAction::Accept
++                            {
++                                return Ok(response);
++                            }
+diff --git a/codex-rs/codex-mcp/src/rmcp_client.rs b/codex-rs/codex-mcp/src/rmcp_client.rs
+index 81e40fa02d8100f487b661477f7115d27bb3f837..71ec436c296185211a589d9f2886f11ce32d06a6 100644
+--- a/codex-rs/codex-mcp/src/rmcp_client.rs
++++ b/codex-rs/codex-mcp/src/rmcp_client.rs
+@@ -1256,0 +1257,2 @@ async fn start_server_task(
++    let completion_events = tx_event.clone();
++    let completion_server_name = server_name.clone();
+@@ -1270,0 +1273,17 @@ async fn start_server_task(
++    let send_elicitation_complete: codex_rmcp_client::SendElicitationComplete = Box::new(move |elicitation_id| {
++        let tx_event = completion_events.clone();
++        let server_name = completion_server_name.clone();
++        async move {
++            if let Some(tx_event) = tx_event {
++                let _ = tx_event.send(Event {
++                    id: String::new(),
++                    msg: EventMsg::McpElicitationCompleted(
++                        codex_protocol::protocol::McpElicitationCompletedEvent {
++                            server_name,
++                            elicitation_id,
++                        },
++                    ),
++                }).await;
++            }
++        }.boxed()
++    });
+@@ -1294 +1313 @@ async fn start_server_task(
+-        .initialize(params, Some(startup_timeout), send_elicitation)
++        .initialize_with_completion(params, Some(startup_timeout), send_elicitation, Some(send_elicitation_complete))
+diff --git a/codex-rs/codex-mcp/src/runtime.rs b/codex-rs/codex-mcp/src/runtime.rs
+index e6e4af798859ae1944243f6a2192453601d430a3..e7885a07f4b27e773294b00242b886a3a9b42724 100644
+--- a/codex-rs/codex-mcp/src/runtime.rs
++++ b/codex-rs/codex-mcp/src/runtime.rs
+@@ -801,0 +802,18 @@ impl McpRuntime {
++    pub fn enable_explicit_mcp_elicitation(&self, form: bool, url: bool) {
++        self.elicitation_router
++            .enable_explicit_mcp_elicitation(form, url);
++    }
++
++    pub fn restrict_explicit_mcp_elicitation(&self, form: bool, url: bool) {
++        self.elicitation_router
++            .restrict_explicit_mcp_elicitation(form, url);
++    }
++
++    pub fn explicit_mcp_mode_enabled_for(
++        &self,
++        elicitation: &codex_rmcp_client::Elicitation,
++    ) -> bool {
++        self.elicitation_router
++            .explicit_mcp_mode_enabled_for(elicitation)
++    }
++
+diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
+index dc317d5c64f7ec9af433baa3f3954d639d5940c6..fca459780f0abee43a8da1f5e8b8dc93f1ce5170 100644
+--- a/codex-rs/core/src/codex_thread.rs
++++ b/codex-rs/core/src/codex_thread.rs
+@@ -311,0 +312 @@ pub(crate) async fn resolve_client_turn_input(
++        explicit_mcp_elicitation_modes: request.explicit_mcp_elicitation_modes,
+@@ -1594,0 +1596,24 @@ impl CodexThread {
++    /// Bind the explicit human MCP input opt-in to the current owning client.
++    /// Resolve the submitting client's modes without mutating an active turn.
++    pub async fn explicit_mcp_elicitation_modes_for_client(&self, extensions: &ClientMcpExtensions) -> (bool, bool) {
++        let source = self.config_snapshot().await.thread_source;
++        let (form, url) = if self.session_source.is_non_root_agent()
++            || !matches!(source, None | Some(ThreadSource::User))
++        {
++            (false, false)
++        } else {
++            extensions.explicit_mcp_elicitation_modes()
++        };
++        (form, url)
++    }
++
++    /// A warm rejoin may only remove modes from an active thread. Enabling a
++    /// mode waits for the next authorized direct-input turn.
++    pub fn restrict_explicit_mcp_elicitation_from_client(&self, extensions: &ClientMcpExtensions) {
++        let (form, url) = extensions.explicit_mcp_elicitation_modes();
++        self.session
++            .services
++            .mcp_runtime
++            .restrict_explicit_mcp_elicitation(form, url);
++    }
++
+diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
+index 120ceda57f80bcd451560c3154e3d46656c90de5..6244dd1a81c9c97d1e6d9f84c2ca965d2f0c0557 100644
+--- a/codex-rs/core/src/session/mcp.rs
++++ b/codex-rs/core/src/session/mcp.rs
+@@ -1003,0 +1004,36 @@ impl Session {
++fn guardian_explicit_human_mcp(
++    approval_policy: AskForApproval,
++    mode_enabled: bool,
++    elicitation: &Elicitation,
++) -> bool {
++    approval_policy == AskForApproval::Never
++        && mode_enabled
++        && !elicitation
++            .meta()
++            .is_some_and(|meta| meta.contains_key(MCP_ELICITATION_APPROVAL_KIND_KEY))
++}
++
++fn guardian_empty_form_shortcut_decision(
++    explicit_human_mcp: bool,
++    full_access_or_cua: bool,
++    elicitation: &Elicitation,
++    cancelled: bool,
++) -> Option<ReviewDecision> {
++    if explicit_human_mcp
++        || !full_access_or_cua
++        || !matches!(
++            elicitation,
++            Elicitation::Mcp(rmcp::model::ElicitRequestParams::FormElicitationParams {
++                requested_schema, ..
++            }) if requested_schema.properties.is_empty()
++        )
++    {
++        return None;
++    }
++    Some(if cancelled {
++        ReviewDecision::Abort
++    } else {
++        ReviewDecision::Approved
++    })
++}
++
+@@ -1037,0 +1074,8 @@ async fn review_guardian_mcp_elicitation(
++    let explicit_human_mcp = guardian_explicit_human_mcp(
++        mcp_config.approval_policy.value(),
++        session
++            .services
++            .mcp_runtime
++            .explicit_mcp_mode_enabled_for(&request.elicitation),
++        &request.elicitation,
++    );
+@@ -1184,14 +1228,6 @@ async fn review_guardian_mcp_elicitation(
+-    if !encrypted_review
+-        && (user_cua_execution || full_access)
+-        && matches!(
+-            &request.elicitation,
+-            Elicitation::Mcp(rmcp::model::ElicitRequestParams::FormElicitationParams {
+-                requested_schema, ..
+-            }) if requested_schema.properties.is_empty()
+-        )
+-    {
+-        let decision = if cancellation_token.is_cancelled() {
+-            ReviewDecision::Abort
+-        } else {
+-            ReviewDecision::Approved
+-        };
++    if let Some(decision) = guardian_empty_form_shortcut_decision(
++        explicit_human_mcp || encrypted_review,
++        user_cua_execution || full_access,
++        &request.elicitation,
++        cancellation_token.is_cancelled(),
++    ) {
+@@ -1275,0 +1312,6 @@ async fn review_guardian_mcp_elicitation(
++                // The MCP tool call has already been admitted. With an opted-in
++                // human input host, preserve the explicit answer path instead
++                // of treating the command Never policy as a user denial.
++                if explicit_human_mcp {
++                    return Ok(None);
++                }
+diff --git a/codex-rs/core/src/session/mcp_tests.rs b/codex-rs/core/src/session/mcp_tests.rs
+index fc355451947901812ee3f42dff34fd71ae0b355a..5262edd68dd1be19ce6829e7062cbb7e17d318bf 100644
+--- a/codex-rs/core/src/session/mcp_tests.rs
++++ b/codex-rs/core/src/session/mcp_tests.rs
+@@ -4,0 +5,71 @@ use serde_json::json;
++fn meta(value: Value) -> Option<RequestMetaObject> {
++    let Value::Object(map) = value else {
++        panic!("metadata must be an object");
++    };
++    Some(RequestMetaObject::from(map))
++}
++
++fn guardian_meta(tool_params: Option<Value>) -> Option<RequestMetaObject> {
++    let mut value = json!({
++        "codex_approval_kind": "mcp_tool_call",
++        "codex_request_type": "approval_request",
++        "connector_id": "browser-use",
++        "connector_name": "Browser Use",
++        "tool_name": "access_browser_origin",
++        "tool_title": "Access browser origin",
++    });
++    if let Some(tool_params) = tool_params {
++        value["tool_params"] = tool_params;
++    }
++    meta(value)
++}
++
++fn form_request(meta: Option<RequestMetaObject>) -> ElicitationReviewRequest {
++    ElicitationReviewRequest {
++        server_key: codex_mcp::McpServerKey::unscoped("browser-use"),
++        traceparent: None,
++        server_name: "browser-use".to_string(),
++        request_id: rmcp::model::NumberOrString::Number(7),
++        elicitation: Elicitation::Mcp(rmcp::model::ElicitRequestParams::FormElicitationParams {
++            meta,
++            message: "Allow origin?".to_string(),
++            requested_schema: ElicitationSchema::builder()
++                .build()
++                .expect("schema should build"),
++        }),
++    }
++}
++
++#[test]
++fn guardian_explicit_input_is_never_only_and_keeps_empty_form_cancellation() {
++    let request = form_request(None);
++    for policy in [AskForApproval::OnRequest, AskForApproval::UnlessTrusted] {
++        assert!(!guardian_explicit_human_mcp(policy, true, &request.elicitation));
++        assert!(matches!(
++            guardian_empty_form_shortcut_decision(false, true, &request.elicitation, false),
++            Some(ReviewDecision::Approved)
++        ));
++        assert!(matches!(
++            guardian_empty_form_shortcut_decision(false, true, &request.elicitation, true),
++            Some(ReviewDecision::Abort)
++        ));
++    }
++    assert!(guardian_explicit_human_mcp(
++        AskForApproval::Never,
++        true,
++        &request.elicitation
++    ));
++    assert!(guardian_empty_form_shortcut_decision(
++        true,
++        true,
++        &request.elicitation,
++        false
++    )
++    .is_none());
++    assert!(!guardian_explicit_human_mcp(
++        AskForApproval::Never,
++        true,
++        &form_request(guardian_meta(None)).elicitation
++    ));
++}
++
+diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
+index 9502dd26e33f9fcc8cf52ed6bfeadf51def96960..ae524b2a694529ebce5e5e0c0584bb9c9df5dd7a 100644
+--- a/codex-rs/core/src/session/turn.rs
++++ b/codex-rs/core/src/session/turn.rs
+@@ -2920,0 +2921 @@ pub(super) fn realtime_text_for_event(msg: &EventMsg) -> Option<RealtimeEventTex
++        EventMsg::McpElicitationCompleted(_) => None,
+diff --git a/codex-rs/core/src/session/turn_input.rs b/codex-rs/core/src/session/turn_input.rs
+index abcc1b54aaa1eaf47128f4c736792574b9c776f9..cfeddbb7a6733d5c5be47548417e59c62ff8e680 100644
+--- a/codex-rs/core/src/session/turn_input.rs
++++ b/codex-rs/core/src/session/turn_input.rs
+@@ -528,0 +529 @@ async fn start_or_steer(
++        explicit_mcp_elicitation_modes,
+@@ -606,0 +608,3 @@ async fn start_or_steer(
++            if let Some((form, url)) = explicit_mcp_elicitation_modes {
++                session.services.mcp_runtime.enable_explicit_mcp_elicitation(form, url);
++            }
+diff --git a/codex-rs/core/src/session/turn_input_tests.rs b/codex-rs/core/src/session/turn_input_tests.rs
+index a0c76485319d5799ba946cbde0fe7ab18ac456f9..424807a0f16965b8297cefa45e836426af0d721e 100644
+--- a/codex-rs/core/src/session/turn_input_tests.rs
++++ b/codex-rs/core/src/session/turn_input_tests.rs
+@@ -97,0 +98,56 @@ async fn submit_start_only(
++#[tokio::test]
++async fn active_turn_steer_and_rejected_input_cannot_grant_mcp_modes() {
++    let (session, turn_context, _rx) = make_session_and_context_with_rx().await;
++    session
++        .spawn_task(
++            turn_context,
++            Vec::new(),
++            NeverEndingTask {
++                kind: TaskKind::Regular,
++                listen_to_cancellation_token: true,
++            },
++        )
++        .await;
++    let router = &session.services.mcp_runtime;
++    assert!(!router.explicit_mcp_mode_enabled_for(&codex_rmcp_client::Elicitation::Mcp(
++        rmcp::model::ElicitRequestParams::UrlElicitationParams {
++            meta: None,
++            message: "authorize".to_string(),
++            url: "https://example.test".to_string(),
++            elicitation_id: "test".to_string(),
++        }
++    )));
++    let steer = handle(
++        &session,
++        TurnInputRequest::user_input(vec![UserInput::Text {
++            text: "steer".to_string(),
++            text_elements: Vec::new(),
++        }])
++        .with_explicit_mcp_elicitation_modes((true, true)),
++        TurnInputMode::StartOrSteer,
++        "steer-opt-in".to_string(),
++    )
++    .await
++    .expect("steer submission");
++    assert!(matches!(steer, TurnInputSubmission::Steered { .. }));
++    let rejected = handle(
++        &session,
++        TurnInputRequest::user_input(Vec::new())
++            .with_explicit_mcp_elicitation_modes((true, true)),
++        TurnInputMode::StartOrSteer,
++        "rejected-opt-in".to_string(),
++    )
++    .await
++    .expect("rejected submission");
++    assert!(matches!(rejected, TurnInputSubmission::NotSubmitted { .. }));
++    assert!(!router.explicit_mcp_mode_enabled_for(&codex_rmcp_client::Elicitation::Mcp(
++        rmcp::model::ElicitRequestParams::UrlElicitationParams {
++            meta: None,
++            message: "authorize".to_string(),
++            url: "https://example.test".to_string(),
++            elicitation_id: "test".to_string(),
++        }
++    )));
++    session.abort_all_tasks(TurnAbortReason::Interrupted).await;
++}
++
+diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
+index 952997868fa30f6d83358347cb1a894b31ae90d5..97c3e509b8cdf12c108f18145a0d7aa066b77f65 100644
+--- a/codex-rs/core/src/thread_manager.rs
++++ b/codex-rs/core/src/thread_manager.rs
+@@ -3232,0 +3233 @@ impl ThreadManagerState {
++        let explicit_mcp_root = matches!(thread_source.as_ref(), None | Some(ThreadSource::User));
+@@ -3329,0 +3331,8 @@ impl ThreadManagerState {
++        let (form, url) = if tracked_session_source.is_non_root_agent()
++            || !explicit_mcp_root
++        {
++            (false, false)
++        } else {
++            session.services.client_mcp_extensions.explicit_mcp_elicitation_modes()
++        };
++        session.services.mcp_runtime.enable_explicit_mcp_elicitation(form, url);
+diff --git a/codex-rs/protocol/src/mcp.rs b/codex-rs/protocol/src/mcp.rs
+index 7a7acb8c83039bd9092726bc3130eaf7d57e0789..e885e3946d4e01948faf88e0992ed30b013fcd05 100644
+--- a/codex-rs/protocol/src/mcp.rs
++++ b/codex-rs/protocol/src/mcp.rs
+@@ -31,0 +32,2 @@ pub const OPENAI_STANDARD_FORM_INPUT_EXTENSION_ID: &str = "openai/standard-form-
++/// App-server-only opt-in for explicit MCP elicitation under Never approval.
++pub const SAM_ACP_EXPLICIT_ELICITATION_EXTENSION_ID: &str = "sam/acp-explicit-elicitation";
+@@ -91 +93,4 @@ pub struct McpResourceOrigin {
+-const MCP_CLIENT_ONLY_EXTENSION_IDS: [&str; 1] = [OPENAI_STANDARD_FORM_INPUT_EXTENSION_ID];
++const MCP_CLIENT_ONLY_EXTENSION_IDS: [&str; 2] = [
++    OPENAI_STANDARD_FORM_INPUT_EXTENSION_ID,
++    SAM_ACP_EXPLICIT_ELICITATION_EXTENSION_ID,
++];
+@@ -99,0 +105,13 @@ impl ClientMcpExtensions {
++    /// Only explicit true values opt a host into human MCP input. Missing or false resets it.
++    pub fn explicit_mcp_elicitation_modes(&self) -> (bool, bool) {
++        let settings = self
++            .get(SAM_ACP_EXPLICIT_ELICITATION_EXTENSION_ID)
++            .and_then(serde_json::Value::as_object);
++        let enabled = |key| {
++            settings
++                .and_then(|settings| settings.get(key))
++                .and_then(serde_json::Value::as_bool)
++                == Some(true)
++        };
++        (enabled("form"), enabled("url"))
++    }
+@@ -528,0 +547,4 @@ mod tests {
++            (
++                SAM_ACP_EXPLICIT_ELICITATION_EXTENSION_ID.to_string(),
++                serde_json::json!({"form": true, "url": true}),
++            ),
+@@ -547,0 +570,18 @@ mod tests {
++    #[test]
++    fn explicit_mcp_modes_require_true_and_are_session_local() {
++        let enabled = ClientMcpExtensions::new([(
++            SAM_ACP_EXPLICIT_ELICITATION_EXTENSION_ID.to_string(),
++            serde_json::json!({"form": true, "url": true}),
++        )]);
++        let disabled = ClientMcpExtensions::new([(
++            SAM_ACP_EXPLICIT_ELICITATION_EXTENSION_ID.to_string(),
++            serde_json::json!({"form": false, "url": "true"}),
++        )]);
++        assert_eq!(enabled.explicit_mcp_elicitation_modes(), (true, true));
++        assert_eq!(disabled.explicit_mcp_elicitation_modes(), (false, false));
++        assert_eq!(
++            ClientMcpExtensions::default().explicit_mcp_elicitation_modes(),
++            (false, false)
++        );
++    }
++
+diff --git a/codex-rs/protocol/src/protocol.rs b/codex-rs/protocol/src/protocol.rs
+index d650018dc98dcc6289479f8f37649818849dbf7c..95e6bbdf5a38cf008d24af3d002f91423d2b8e52 100644
+--- a/codex-rs/protocol/src/protocol.rs
++++ b/codex-rs/protocol/src/protocol.rs
+@@ -1536,0 +1537,7 @@ pub struct EnvironmentConnectionEvent {
++/// Response event from the agent
++#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, TS)]
++pub struct McpElicitationCompletedEvent {
++    pub server_name: String,
++    pub elicitation_id: String,
++}
++
+@@ -1700,0 +1708,2 @@ pub enum EventMsg {
++    /// MCP URL service completed independently of the human elicitation answer.
++    McpElicitationCompleted(McpElicitationCompletedEvent),
+diff --git a/codex-rs/protocol/src/turn_input.rs b/codex-rs/protocol/src/turn_input.rs
+index 959b965af1a70847b18ba82a08f20085832578eb..fef8eea8d9aed824cd2bd5d5897d39652d403633 100644
+--- a/codex-rs/protocol/src/turn_input.rs
++++ b/codex-rs/protocol/src/turn_input.rs
+@@ -128,0 +129,2 @@ pub struct TurnInputRequest<I = UserInput> {
++    /// Applied only when this input starts a new user turn, before its task runs.
++    pub explicit_mcp_elicitation_modes: Option<(bool, bool)>,
+@@ -193,0 +196 @@ impl<I> TurnInputRequest<I> {
++            explicit_mcp_elicitation_modes: None,
+@@ -253,0 +257,5 @@ impl<I> TurnInputRequest<I> {
++
++    pub fn with_explicit_mcp_elicitation_modes(mut self, modes: (bool, bool)) -> Self {
++        self.explicit_mcp_elicitation_modes = Some(modes);
++        self
++    }
+diff --git a/codex-rs/rmcp-client/src/elicitation_client_service.rs b/codex-rs/rmcp-client/src/elicitation_client_service.rs
+index 8a54bc93679bd735cd5cf5f1319e0953fa9da5f7..0ba12f104b86bf7f6d61e7e35ba44343da5c7fd5 100644
+--- a/codex-rs/rmcp-client/src/elicitation_client_service.rs
++++ b/codex-rs/rmcp-client/src/elicitation_client_service.rs
+@@ -36,0 +37 @@ use crate::rmcp_client::SendElicitation;
++use crate::rmcp_client::SendElicitationComplete;
+@@ -65,0 +67,2 @@ pub(crate) struct ElicitationClientService {
++    send_elicitation_complete: Option<Arc<SendElicitationComplete>>,
++    supports_url_completion: bool,
+@@ -114,0 +118,2 @@ impl ElicitationClientService {
++        let supports_url_completion = client_info.capabilities.elicitation.as_ref()
++            .is_some_and(|capability| capability.url.is_some());
+@@ -143,0 +149,2 @@ impl ElicitationClientService {
++            send_elicitation_complete: None,
++            supports_url_completion,
+@@ -148,0 +156,5 @@ impl ElicitationClientService {
++    pub(crate) fn with_completion_sender(mut self, sender: Option<Arc<SendElicitationComplete>>) -> Self {
++        self.send_elicitation_complete = sender;
++        self
++    }
++
+@@ -322,0 +335,15 @@ impl Service<RoleClient> for ElicitationClientService {
++        if let ServerNotification::CustomNotification(custom) = &notification
++            && custom.method == "notifications/elicitation/complete"
++        {
++            if self.supports_url_completion
++                && let Some(sender) = &self.send_elicitation_complete
++                && let Some(elicitation_id) = custom.params.as_ref()
++                    .and_then(|params| params.get("elicitationId"))
++                    .and_then(Value::as_str)
++                && !elicitation_id.is_empty()
++                && elicitation_id.len() <= 256
++            {
++                sender(elicitation_id.to_string()).await;
++            }
++            return Ok(());
++        }
+diff --git a/codex-rs/rmcp-client/src/lib.rs b/codex-rs/rmcp-client/src/lib.rs
+index b711cbce59a5bf9354a4f56daecbd123df0a56f3..c34e0977effcd15072be070ee39115ef9bd1eb10 100644
+--- a/codex-rs/rmcp-client/src/lib.rs
++++ b/codex-rs/rmcp-client/src/lib.rs
+@@ -114,0 +115 @@ pub use rmcp_client::SendElicitation;
++pub use rmcp_client::SendElicitationComplete;
+diff --git a/codex-rs/rmcp-client/src/rmcp_client.rs b/codex-rs/rmcp-client/src/rmcp_client.rs
+index a1a42c932b3adb3e430efc77f9f2121b79b86442..aaad2475ea414a6b29bc5a2ca48d7dbf711f1cd0 100644
+--- a/codex-rs/rmcp-client/src/rmcp_client.rs
++++ b/codex-rs/rmcp-client/src/rmcp_client.rs
+@@ -255,0 +256 @@ struct InitializeContext {
++    send_elicitation_complete: Option<Arc<SendElicitationComplete>>,
+@@ -469,0 +471 @@ pub type SendElicitation = Box<
++pub type SendElicitationComplete = Box<dyn Fn(String) -> BoxFuture<'static, ()> + Send + Sync>;
+@@ -815,0 +818,10 @@ impl RmcpClient {
++    ) -> Result<ServerPeerInfo> {
++        self.initialize_with_completion(params, timeout, send_elicitation, None).await
++    }
++
++    pub async fn initialize_with_completion(
++        &self,
++        params: InitializeRequestParams,
++        timeout: Option<Duration>,
++        send_elicitation: SendElicitation,
++        send_elicitation_complete: Option<SendElicitationComplete>,
+@@ -820,0 +833 @@ impl RmcpClient {
++            send_elicitation_complete: send_elicitation_complete.map(Arc::new),
+@@ -1841 +1854 @@ impl RmcpClient {
+-            )
++            ).with_completion_sender(initialize_context.send_elicitation_complete.clone())
+diff --git a/codex-rs/rmcp-client/src/user_verification_cancellation_tests.rs b/codex-rs/rmcp-client/src/user_verification_cancellation_tests.rs
+index 27e112f5185143717d41b0855ce9faff8915973d..9b7134595db1c82d6270436444da64ba90bdadb4 100644
+--- a/codex-rs/rmcp-client/src/user_verification_cancellation_tests.rs
++++ b/codex-rs/rmcp-client/src/user_verification_cancellation_tests.rs
+@@ -30,0 +31,2 @@ use rmcp::model::DiscoverResult;
++use rmcp::model::CustomNotification;
++use rmcp::model::ElicitationCapability;
+@@ -39,0 +42 @@ use rmcp::model::ServerResult;
++use rmcp::model::UrlElicitationCapability;
+@@ -57,0 +61,41 @@ struct ElicitationTestServer;
++#[tokio::test]
++async fn url_completion_notification_requires_capability_and_valid_id() -> anyhow::Result<()> {
++    for url_enabled in [false, true] {
++        let (completed_tx, mut completed_rx) = mpsc::unbounded_channel();
++        let mut info = ClientInfo::default();
++        if url_enabled {
++            info.capabilities.elicitation = Some(
++                ElicitationCapability::new().with_url(UrlElicitationCapability::new()),
++            );
++        }
++        let service = ElicitationClientService::new(
++            info,
++            Box::new(|_, _| Box::pin(async { anyhow::bail!("unexpected elicitation") })),
++            ElicitationPauseState::new(),
++        )
++        .with_completion_sender(Some(Arc::new(Box::new(move |id| {
++            let tx = completed_tx.clone();
++            Box::pin(async move { let _ = tx.send(id); })
++        }))));
++        let (client_transport, server_transport) = tokio::io::duplex(4096);
++        let client = serve_directly(service, client_transport, None);
++        let mut server = IntoTransport::<RoleServer, _, _>::into_transport(server_transport);
++        for (method, params) in [
++            ("notifications/elicitation/complete", json!({"elicitationId": "valid-id"})),
++            ("notifications/elicitation/complete", json!({"elicitationId": ""})),
++            ("notifications/other", json!({"elicitationId": "wrong-method"})),
++        ] {
++            server.send(ServerJsonRpcMessage::notification(
++                ServerNotification::CustomNotification(CustomNotification::new(method, Some(params))),
++            )).await?;
++        }
++        if url_enabled {
++            assert_eq!(timeout(Duration::from_secs(5), completed_rx.recv()).await?, Some("valid-id".to_string()));
++        }
++        tokio::task::yield_now().await;
++        assert!(completed_rx.try_recv().is_err());
++        client.cancel().await?;
++    }
++    Ok(())
++}
++
+diff --git a/codex-rs/rollout-trace/src/protocol_event.rs b/codex-rs/rollout-trace/src/protocol_event.rs
+index 9df39993c36d074d68a4e4242132ef646d0a54e6..18c852706ac153f91e78c98a7dc52a12440b4ad8 100644
+--- a/codex-rs/rollout-trace/src/protocol_event.rs
++++ b/codex-rs/rollout-trace/src/protocol_event.rs
+@@ -438,0 +439 @@ pub(crate) fn tool_runtime_trace_event(event: &EventMsg) -> Option<ToolRuntimeTr
++        EventMsg::McpElicitationCompleted(_) => None,
+@@ -530,0 +532 @@ pub(crate) fn wrapped_protocol_event_type(event: &EventMsg) -> Option<&'static s
++        EventMsg::McpElicitationCompleted(_) => None,
+diff --git a/codex-rs/rollout/src/policy.rs b/codex-rs/rollout/src/policy.rs
+index 0a8f45b32292156172554b24b0a6734536b8b0ab..64ffab5a98bb89f8c303bc91c56e2cb4c2ec1978 100644
+--- a/codex-rs/rollout/src/policy.rs
++++ b/codex-rs/rollout/src/policy.rs
+@@ -225,0 +226 @@ fn persisted_event_msg(
++        | EventMsg::McpElicitationCompleted(_)
+diff --git a/codex-rs/tui/src/app/app_server_event_targets.rs b/codex-rs/tui/src/app/app_server_event_targets.rs
+index 0316f1a967768ee68bfdef40dfc6f530efcaa482..683010ed2b0b597b71da357a777378a601eb4a2d 100644
+--- a/codex-rs/tui/src/app/app_server_event_targets.rs
++++ b/codex-rs/tui/src/app/app_server_event_targets.rs
+@@ -46,0 +47 @@ pub(super) fn server_notification_thread_target(
++        ServerNotification::McpServerElicitationCompleted(notification) => Some(notification.thread_id.as_str()),
+diff --git a/codex-rs/tui/src/chatwidget/protocol.rs b/codex-rs/tui/src/chatwidget/protocol.rs
+index 6de1df22c5d6e9e5f21a484088df8bb21102bd68..70abce60df6396d2bbc1eef6976b8911614a3036 100644
+--- a/codex-rs/tui/src/chatwidget/protocol.rs
++++ b/codex-rs/tui/src/chatwidget/protocol.rs
+@@ -501,0 +502 @@ impl ChatWidget {
++            ServerNotification::McpServerElicitationCompleted(_) => {}

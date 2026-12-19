@@ -1,0 +1,31 @@
+---
+import { getCollection, render } from 'astro:content';
+import BlogPost from '../../layouts/BlogPost.astro';
+import SchedulerExplorer from '../../components/scheduler/SchedulerExplorer.astro';
+import PlacementExplorer from '../../components/placement/PlacementExplorer.astro';
+
+export async function getStaticPaths() {
+  const posts = await getCollection('blog', ({ data }) => !data.draft);
+  return posts.map((post) => ({
+    params: { slug: post.id },
+    props: { post },
+  }));
+}
+
+const { post } = Astro.props;
+const { Content } = await render(post);
+---
+
+<BlogPost
+  title={post.data.title}
+  description={post.data.excerpt}
+  date={post.data.date}
+  author={post.data.author}
+  category={post.data.category}
+  tags={post.data.tags}
+  socialImage={post.data.socialImage}
+>
+  {post.data.interactive === 'scheduler' && <SchedulerExplorer />}
+  {post.data.interactive === 'placement' && <PlacementExplorer />}
+  <Content />
+</BlogPost>

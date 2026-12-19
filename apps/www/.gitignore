@@ -1,0 +1,11 @@
+dist/
+node_modules/
+.astro/
+
+# Compiled from src/scripts/tracker.ts by build:tracker script
+public/scripts/tracker.js
+
+# Compiled from src/scripts/blog-mermaid.ts and docs-mermaid.ts by the build:mermaid script
+public/scripts/blog-mermaid.js
+public/scripts/docs-mermaid.js
+public/scripts/mermaid-chunks/

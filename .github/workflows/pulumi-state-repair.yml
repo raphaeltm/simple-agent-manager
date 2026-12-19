@@ -1,0 +1,394 @@
+name: Pulumi State Repair
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        type: choice
+        options:
+          - production
+          - staging
+        default: production
+      action:
+        description: 'Action to perform'
+        required: true
+        type: choice
+        options:
+          - list-resources
+          - remove-broken-resources
+          - refresh-and-preview
+          - full-repair
+          - import-and-up
+        default: list-resources
+      dry_run:
+        description: 'Show what would happen without making changes'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pulumi-state-repair-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  repair:
+    name: Repair Pulumi State (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install Pulumi CLI
+        uses: pulumi/actions@0ce33695f880624d4f27bd6db25e680c7df4d551 # v7.2.0
+
+      - name: Validate Deployment Resource Names
+        id: deploy_resources
+        env:
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+          RESOURCE_PREFIX: ${{ vars.RESOURCE_PREFIX }}
+          BASE_DOMAIN: ${{ vars.BASE_DOMAIN }}
+          PULUMI_STATE_BUCKET: ${{ vars.PULUMI_STATE_BUCKET }}
+        run: node scripts/deploy/workflow-resource-names.mjs pulumi
+
+      - name: Login to Pulumi R2 Backend
+        run: |
+          BUCKET_NAME="$PULUMI_STATE_BUCKET"
+          R2_ENDPOINT="${CF_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          # Pulumi >=3.244 (AWS SDK v2) requires an explicit URL scheme on the S3 endpoint;
+          # a scheme-less endpoint fails with 'unsupported protocol scheme ""'.
+          pulumi login "s3://${BUCKET_NAME}?endpoint=https://${R2_ENDPOINT}&region=auto"
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          PULUMI_STATE_BUCKET: ${{ steps.deploy_resources.outputs.pulumi_state_bucket }}
+
+      - name: Select Pulumi Stack
+        working-directory: infra
+        run: pulumi stack select "$STACK_NAME"
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          STACK_NAME: ${{ steps.deploy_resources.outputs.stack }}
+
+      - name: Set Pulumi Configuration
+        working-directory: infra
+        run: |
+          pulumi config set cloudflareAccountId "$CF_ACCOUNT_ID"
+          pulumi config set cloudflareZoneId "$CF_ZONE_ID"
+          pulumi config set baseDomain "$BASE_DOMAIN"
+          pulumi config set resourcePrefix "$RESOURCE_PREFIX"
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+          BASE_DOMAIN: ${{ steps.deploy_resources.outputs.base_domain }}
+          RESOURCE_PREFIX: ${{ steps.deploy_resources.outputs.prefix }}
+
+      # ---- Action: List Resources ----
+      - name: 'List current resources'
+        if: inputs.action == 'list-resources' || inputs.action == 'full-repair'
+        working-directory: infra
+        run: |
+          # URNs only. Never `pulumi stack export`: a random.RandomId's id is its raw generated
+          # bytes, so the full state holds key material GitHub cannot mask (policy 795e72a6).
+          URNS="$(bash ../scripts/deploy/pulumi-stack-urns.sh)"
+
+          echo "## Current Pulumi Resources" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Resource Counts by Type" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          # urn:pulumi:<stack>::<project>::<type>::<name>
+          printf '%s\n' "$URNS" | awk -F'::' 'NF >= 4 { print $3 }' | sort | uniq -c | sort -nr >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+          echo ""
+          echo "=== Resource URNs ==="
+          printf '%s\n' "$URNS"
+
+          echo ""
+          echo "=== Broken resources (D1 + PagesDomain) ==="
+          printf '%s\n' "$URNS" | grep -E 'D1Database|PagesDomain' || echo "None"
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+
+      # ---- Action: Remove Broken Resources ----
+      - name: 'Remove broken resources from state'
+        if: inputs.action == 'remove-broken-resources' || inputs.action == 'full-repair'
+        working-directory: infra
+        run: |
+          echo "## Removing broken resources from Pulumi state" >> $GITHUB_STEP_SUMMARY
+
+          # The state backend keeps its own checkpoint backups; no export is taken here.
+
+          # List the resources we're removing
+          RESOURCES_TO_REMOVE=(
+            "urn:pulumi:${STACK}::sam-infra::cloudflare:index/d1Database:D1Database::${PREFIX}-database"
+            "urn:pulumi:${STACK}::sam-infra::cloudflare:index/d1Database:D1Database::${PREFIX}-observability"
+            "urn:pulumi:${STACK}::sam-infra::cloudflare:index/pagesDomain:PagesDomain::${PREFIX}-pages-domain"
+            "urn:pulumi:${STACK}::sam-infra::cloudflare:index/workerRoute:WorkerRoute::${PREFIX}-route-vm-exclusion"
+          )
+
+          for URN in "${RESOURCES_TO_REMOVE[@]}"; do
+            echo "Removing: $URN"
+            if [ "$PULUMI_REPAIR_DRY_RUN" = "true" ]; then
+              echo "  [DRY RUN] Would remove $URN"
+              echo "- \`$URN\` — would remove (dry run)" >> $GITHUB_STEP_SUMMARY
+            else
+              if pulumi state delete "$URN" --yes 2>&1; then
+                echo "  Removed successfully"
+                echo "- \`$URN\` — removed" >> $GITHUB_STEP_SUMMARY
+              else
+                echo "  Not found or already removed (continuing)"
+                echo "- \`$URN\` — not found (skipped)" >> $GITHUB_STEP_SUMMARY
+              fi
+            fi
+          done
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          PREFIX: ${{ steps.deploy_resources.outputs.prefix }}
+          STACK: ${{ steps.deploy_resources.outputs.stack }}
+          PULUMI_REPAIR_DRY_RUN: ${{ inputs.dry_run }}
+
+      # ---- Action: Refresh and Preview ----
+      - name: 'Refresh (re-discover resources)'
+        if: (inputs.action == 'refresh-and-preview' || inputs.action == 'full-repair') && inputs.dry_run == false
+        working-directory: infra
+        run: |
+          echo "## Pulumi Refresh" >> $GITHUB_STEP_SUMMARY
+          echo "Re-discovering resources from Cloudflare..." >> $GITHUB_STEP_SUMMARY
+          pulumi refresh --yes 2>&1 | tee /tmp/refresh-output.txt
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          tail -30 /tmp/refresh-output.txt >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+
+      - name: 'Preview (show what Pulumi would do)'
+        if: inputs.action == 'refresh-and-preview' || inputs.action == 'full-repair'
+        working-directory: infra
+        run: |
+          echo "## Pulumi Preview" >> $GITHUB_STEP_SUMMARY
+          # No --diff: a diff of a deleted or replaced random.RandomId prints its raw id (the key).
+          pulumi preview 2>&1 | tee /tmp/preview-output.txt || true
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          tail -50 /tmp/preview-output.txt >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+
+      # ---- Full Repair: Apply ----
+      - name: 'Apply (pulumi up)'
+        if: inputs.action == 'full-repair' && inputs.dry_run == false
+        working-directory: infra
+        run: |
+          echo "## Pulumi Up" >> $GITHUB_STEP_SUMMARY
+          pulumi up --yes --skip-preview 2>&1 | tee /tmp/up-output.txt
+          EXIT_CODE=$?
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          tail -50 /tmp/up-output.txt >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          exit $EXIT_CODE
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+
+      # ---- Import Existing Resources & Apply ----
+      - name: 'Cancel stale Pulumi locks'
+        if: inputs.action == 'import-and-up'
+        working-directory: infra
+        run: |
+          echo "Cancelling any stale Pulumi locks..."
+          pulumi cancel --yes 2>&1 || echo "No locks to cancel"
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+
+      - name: 'Import existing resources into Pulumi state'
+        if: inputs.action == 'import-and-up' && inputs.dry_run == false
+        working-directory: infra
+        run: |
+          echo "## Import Existing Resources" >> $GITHUB_STEP_SUMMARY
+
+          # 1. Find D1 database IDs from Cloudflare API
+          echo "Looking up D1 databases..."
+          D1_LIST=$(curl -sf -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database?per_page=50")
+
+          MAIN_DB_ID=$(echo "$D1_LIST" | jq -r ".result[] | select(.name == \"${PREFIX}-${STACK}\") | .uuid")
+          OBS_DB_ID=$(echo "$D1_LIST" | jq -r ".result[] | select(.name == \"${PREFIX}-observability-${STACK}\") | .uuid")
+
+          echo "Main DB (${PREFIX}-${STACK}): $MAIN_DB_ID"
+          echo "Observability DB (${PREFIX}-observability-${STACK}): $OBS_DB_ID"
+
+          # 2. Find WorkersRoute ID from Cloudflare API
+          echo "Looking up Workers routes..."
+          ROUTES_LIST=$(curl -sf -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/zones/${CF_ZONE_ID}/workers/routes")
+
+          VM_ROUTE_ID=$(echo "$ROUTES_LIST" | jq -r ".result[] | select(.pattern == \"*.vm.${BASE_DOMAIN}/*\") | .id")
+
+          echo "VM Route Exclusion (*.vm.${BASE_DOMAIN}/*): $VM_ROUTE_ID"
+
+          # 3. Import each resource. State checks read URNs only, never the full state export, and
+          # re-read them each time because the steps below remove resources from state.
+          in_state() {
+            local urns
+            urns="$(bash ../scripts/deploy/pulumi-stack-urns.sh)" || exit 1
+            printf '%s\n' "$urns" | grep -qxF -- "$1"
+          }
+          name_in_state() {
+            local urns
+            urns="$(bash ../scripts/deploy/pulumi-stack-urns.sh)" || exit 1
+            printf '%s\n' "$urns" |
+              awk -v suffix="::$1" 'substr($0, length($0) - length(suffix) + 1) == suffix { found = 1 } END { exit !found }'
+          }
+
+          import_resource() {
+            local TYPE="$1" NAME="$2" ID="$3"
+            if [ -z "$ID" ] || [ "$ID" = "null" ]; then
+              echo "SKIP: $NAME — ID not found"
+              echo "- \`$NAME\` — **skipped** (not found in Cloudflare)" >> $GITHUB_STEP_SUMMARY
+              return 1
+            fi
+
+            # Check if already in state
+            if name_in_state "$NAME"; then
+              echo "SKIP: $NAME — already in state"
+              echo "- \`$NAME\` — already in state" >> $GITHUB_STEP_SUMMARY
+              return 0
+            fi
+
+            echo "Importing: $TYPE $NAME = $ID"
+            if pulumi import "$TYPE" "$NAME" "$ID" --yes --skip-preview 2>&1; then
+              echo "  Imported successfully"
+              echo "- \`$NAME\` — imported ($ID)" >> $GITHUB_STEP_SUMMARY
+            else
+              echo "  Import failed"
+              echo "- \`$NAME\` — **import failed**" >> $GITHUB_STEP_SUMMARY
+              return 1
+            fi
+          }
+
+          # Remove old v5-typed WorkerRoute if it still exists in state (v6 uses WorkersRoute)
+          OLD_WORKER_ROUTE_URN="urn:pulumi:${STACK}::sam-infra::cloudflare:index/workerRoute:WorkerRoute::${PREFIX}-route-vm-exclusion"
+          if in_state "$OLD_WORKER_ROUTE_URN"; then
+            echo "Removing old v5 WorkerRoute from state..."
+            pulumi state delete "${OLD_WORKER_ROUTE_URN}" --yes 2>&1 || echo "  Failed to remove (continuing)"
+            echo "- Old v5 WorkerRoute removed from state" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # Remove old v5 provider if it exists
+          OLD_PROVIDER_URN="urn:pulumi:${STACK}::sam-infra::pulumi:providers:cloudflare::default_5_49_1"
+          if in_state "$OLD_PROVIDER_URN"; then
+            echo "Removing old v5 provider from state..."
+            pulumi state delete "${OLD_PROVIDER_URN}" --yes --force 2>&1 || echo "  Failed to remove (continuing)"
+            echo "- Old v5 provider removed from state" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # Cloudflare v6 import IDs use format: <account_id>/<resource_id> or <zone_id>/<resource_id>
+          import_resource "cloudflare:index/d1Database:D1Database" "${PREFIX}-database" "${CF_ACCOUNT_ID}/${MAIN_DB_ID}"
+          import_resource "cloudflare:index/d1Database:D1Database" "${PREFIX}-observability" "${CF_ACCOUNT_ID}/${OBS_DB_ID}"
+          import_resource "cloudflare:index/workersRoute:WorkersRoute" "${PREFIX}-route-vm-exclusion" "${CF_ZONE_ID}/${VM_ROUTE_ID}"
+
+          # 4. Import PagesDomain (custom domain for Pages project)
+          PAGES_PROJECT_NAME="${PREFIX}-web-${STACK}"
+          PAGES_DOMAIN="app.${BASE_DOMAIN}"
+          import_resource "cloudflare:index/pagesDomain:PagesDomain" "${PREFIX}-pages-domain" "${CF_ACCOUNT_ID}/${PAGES_PROJECT_NAME}/${PAGES_DOMAIN}"
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+          PREFIX: ${{ steps.deploy_resources.outputs.prefix }}
+          STACK: ${{ steps.deploy_resources.outputs.stack }}
+          BASE_DOMAIN: ${{ steps.deploy_resources.outputs.base_domain }}
+
+      - name: 'Refresh after import'
+        if: inputs.action == 'import-and-up' && inputs.dry_run == false
+        working-directory: infra
+        run: |
+          echo "## Pulumi Refresh (post-import)" >> $GITHUB_STEP_SUMMARY
+          echo "Syncing imported state with Cloudflare reality..." >> $GITHUB_STEP_SUMMARY
+          pulumi refresh --yes 2>&1 | tee /tmp/refresh-output.txt
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          tail -30 /tmp/refresh-output.txt >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+
+      - name: 'Apply after import (pulumi up)'
+        if: inputs.action == 'import-and-up' && inputs.dry_run == false
+        working-directory: infra
+        run: |
+          echo "## Pulumi Up (post-import)" >> $GITHUB_STEP_SUMMARY
+          pulumi up --yes --skip-preview 2>&1 | tee /tmp/up-output.txt
+          EXIT_CODE=$?
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          tail -50 /tmp/up-output.txt >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          exit $EXIT_CODE
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+
+      - name: 'Post-repair state summary'
+        if: (inputs.action == 'full-repair' || inputs.action == 'import-and-up') && inputs.dry_run == false
+        working-directory: infra
+        run: |
+          echo "## Post-Repair State" >> $GITHUB_STEP_SUMMARY
+          echo "### Resource Count" >> $GITHUB_STEP_SUMMARY
+          URNS="$(bash ../scripts/deploy/pulumi-stack-urns.sh)"
+          RESOURCE_COUNT=$(printf '%s\n' "$URNS" | grep -c '^urn:' || true)
+          echo "Total resources: $RESOURCE_COUNT" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Stack Outputs" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          # Names only: an output's value never goes to the summary.
+          pulumi stack output --json | jq -r 'keys[]' >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}

@@ -1,0 +1,28 @@
+{
+  "messages": [
+    {
+      "messageId": "drain-1",
+      "sessionId": "sess-1",
+      "role": "assistant",
+      "content": "pending assistant",
+      "timestamp": "2026-12-15T00:00:00Z",
+      "sequence": 1
+    },
+    {
+      "messageId": "drain-2",
+      "sessionId": "sess-1",
+      "role": "tool",
+      "content": "pending tool",
+      "timestamp": "2026-12-15T00:00:00Z",
+      "sequence": 2
+    },
+    {
+      "messageId": "drain-3",
+      "sessionId": "sess-1",
+      "role": "assistant",
+      "content": "pending assistant",
+      "timestamp": "2026-12-15T00:00:00Z",
+      "sequence": 3
+    }
+  ]
+}

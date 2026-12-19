@@ -1,0 +1,39 @@
+{
+  "name": "@simple-agent-manager/shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Shared types and utilities for Simple Agent Manager",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "test:pinned-acp-forms": "node scripts/verify-pinned-acp-form-fixtures.mjs",
+    "test:pinned-acp-urls": "node scripts/verify-pinned-acp-url-paths.mjs",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint 'src/**/*.ts' 'tests/**/*.ts'"
+  },
+  "devDependencies": {
+    "@codspeed/vitest-plugin": "6.1.0",
+    "@typescript-eslint/eslint-plugin": "catalog:",
+    "@typescript-eslint/parser": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "dependencies": {
+    "valibot": "catalog:",
+    "yaml": "2.9.1",
+    "zod": "catalog:"
+  }
+}

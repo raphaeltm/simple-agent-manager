@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "formatter": "prettier@3.10.1",
+  "baseCommit": "3baa59a1c3b7701652c468c9d46a679f228a16c0",
+  "extensions": [".ts", ".tsx", ".js", ".jsx", ".json", ".md"],
+  "unformattedFileCount": 2168,
+  "reviewedAt": "2026-12-07T06:30:00.000Z",
+  "reviewBy": "2027-01-06T00:00:00.000Z"
+}

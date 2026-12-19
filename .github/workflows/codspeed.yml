@@ -1,0 +1,93 @@
+name: CodSpeed
+
+on:
+  # Every main commit can become the comparison base for a PR.
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - '.github/workflows/codspeed.yml'
+      - 'scripts/benchmarks/**'
+      - 'packages/shared/**'
+      - 'packages/ai-proxy/src/**'
+      - 'packages/worker-core/src/**'
+      - 'apps/web/src/lib/merge-messages.ts'
+      - 'apps/api/src/scheduled/stuck-tasks.ts'
+      - 'apps/api/src/db/migrations/**'
+      - 'apps/api/vitest.config.ts'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+  # Allow CodSpeed to trigger backtest performance analysis to generate baseline data.
+  workflow_dispatch:
+    inputs:
+      vm_agent:
+        description: Include experimental VM agent wall-time benchmarks (main only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codspeed-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  benchmarks:
+    name: Run benchmarks
+    permissions:
+      contents: read
+      id-token: write # CodSpeed OIDC
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace dependencies for the production task selector
+        run: pnpm --filter '@simple-agent-manager/api^...' build
+
+      # The action installs apt dependencies internally. Prepare the same signed
+      # indexes through the bounded fallback first; keep the upstream action intact.
+      - name: Prepare apt indexes for benchmark dependencies
+        run: bash scripts/ci/run-with-apt-mirror-fallback.sh sudo apt-get update -o APT::Update::Error-Mode=any
+
+      - name: Run benchmarks
+        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+        with:
+          mode: simulation
+          run: pnpm exec vitest bench --config scripts/benchmarks/vitest.config.ts --run
+
+  vm-agent:
+    name: VM agent wall time
+    permissions:
+      contents: read
+      id-token: write # CodSpeed OIDC
+    # A manual upload on a PR head replaces its simulation check with noisy wall times.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.vm_agent
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: packages/vm-agent/go.mod
+          cache-dependency-path: packages/vm-agent/go.sum
+      - name: Prepare apt indexes for benchmark dependencies
+        run: bash scripts/ci/run-with-apt-mirror-fallback.sh sudo apt-get update -o APT::Update::Error-Mode=any
+      - name: Run VM agent benchmarks
+        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+        with:
+          mode: walltime
+          working-directory: packages/vm-agent
+          run: go test -bench=. ./internal/acp ./internal/messagereport ./internal/resourcehistory

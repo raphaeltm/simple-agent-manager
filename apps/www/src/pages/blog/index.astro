@@ -1,0 +1,280 @@
+---
+import { getCollection } from 'astro:content';
+import Base from '../../layouts/Base.astro';
+import Header from '../../components/Header.astro';
+import CtaFooter from '../../components/CtaFooter.astro';
+import { categoryColors, isPinnedAt, isSecurityPost } from '../../lib/blog-utils';
+
+const byDate = (await getCollection('blog', ({ data }) => !data.draft))
+  .sort((a, b) => b.data.date.getTime() - a.data.date.getTime());
+// Pinned posts lead the page; everything else stays in date order below them. A pin with a
+// `pinnedUntil` date stops at that date (checked at build time; deploy-www.yml rebuilds daily).
+const builtAt = new Date();
+const pinned = byDate.filter((post) => isPinnedAt(post.data, builtAt));
+const posts = byDate.filter((post) => !isPinnedAt(post.data, builtAt));
+---
+
+<Base
+  title="Blog | Simple Agent Manager"
+  description="Engineering updates, tutorials, and announcements from the SAM team."
+>
+  <Header />
+  <main class="blog-index">
+    <div class="container">
+      <div class="page-header animate-on-scroll">
+        <p class="section-label">Blog</p>
+        <h1 class="section-title">Engineering updates, tutorials, and announcements</h1>
+      </div>
+
+      {pinned.map((post) => (
+        <a
+          href={`/blog/${post.id}/`}
+          class:list={['pinned-card', 'animate-on-scroll', { 'pinned-card--security': isSecurityPost(post.data.tags) }]}
+        >
+          <div class="pinned-label">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 15 14H1L8 1.5Z" /><path class="mark" d="M8 6v3.5M8 11.6v.1" /></svg>
+            <span>{isSecurityPost(post.data.tags) ? 'Pinned · Security advisory' : 'Pinned'}</span>
+          </div>
+          <div class="pinned-body">
+            <div>
+              <div class="card-meta">
+                <time datetime={post.data.date.toISOString().split('T')[0]}>
+                  {post.data.date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}
+                </time>
+              </div>
+              <h2 class="pinned-title">{post.data.title}</h2>
+              <p class="pinned-excerpt">{post.data.excerpt}</p>
+            </div>
+            <span class="pinned-cta">
+              {isSecurityPost(post.data.tags) ? 'Read the advisory' : 'Read the post'} <span aria-hidden="true">→</span>
+            </span>
+          </div>
+        </a>
+      ))}
+
+      {posts.length === 0 && pinned.length === 0 && (
+        <p class="empty">No posts yet. Check back soon!</p>
+      )}
+
+      <div class="post-grid">
+        {posts.map((post) => (
+          <a href={`/blog/${post.id}/`} class="post-card animate-on-scroll">
+            <div class="card-meta">
+              <span class="category" style={`color: ${categoryColors[post.data.category] ?? 'var(--color-fg-dim)'}`}>
+                {post.data.category}
+              </span>
+              <span class="dot">&middot;</span>
+              <time datetime={post.data.date.toISOString().split('T')[0]}>
+                {post.data.date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}
+              </time>
+            </div>
+            <h2 class="card-title">{post.data.title}</h2>
+            <p class="card-excerpt">{post.data.excerpt}</p>
+            <div class="card-tags">
+              {post.data.tags.map((tag) => (
+                <span class="tag">{tag}</span>
+              ))}
+            </div>
+          </a>
+        ))}
+      </div>
+    </div>
+  </main>
+  <CtaFooter />
+</Base>
+
+<style>
+  .blog-index {
+    padding-top: calc(var(--header-height) + 48px);
+    padding-bottom: 80px;
+  }
+
+  .page-header {
+    margin-bottom: 48px;
+  }
+
+  .empty {
+    text-align: center;
+    color: var(--color-fg-muted);
+    padding: 80px 0;
+  }
+
+  .pinned-card {
+    --pin: var(--color-accent);
+    --pin-ink: var(--color-accent);
+    display: grid;
+    gap: 14px;
+    margin-bottom: 32px;
+    padding: 28px;
+    border-radius: var(--radius-lg);
+    border: 1px solid color-mix(in srgb, var(--pin) 55%, transparent);
+    border-left: 4px solid var(--pin);
+    background:
+      linear-gradient(100deg, color-mix(in srgb, var(--pin) 14%, transparent), transparent 70%),
+      var(--color-bg-surface);
+    color: inherit;
+    transition: border-color 0.2s, transform 0.2s;
+  }
+
+  .pinned-card--security {
+    --pin: var(--color-warning);
+    --pin-ink: var(--color-warning-ink);
+  }
+
+  .pinned-card:hover {
+    border-color: var(--pin);
+    transform: translateY(-2px);
+    color: inherit;
+  }
+
+  .pinned-card:focus-visible {
+    outline: 2px solid var(--pin);
+    outline-offset: 3px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .pinned-card:hover {
+      transform: none;
+    }
+  }
+
+  .pinned-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--pin-ink);
+  }
+
+  .pinned-label svg {
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+  }
+
+  .pinned-label .mark {
+    fill: none;
+    stroke: var(--color-bg-body);
+    stroke-width: 1.8;
+    stroke-linecap: round;
+  }
+
+  .pinned-body {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 24px;
+  }
+
+  .pinned-title {
+    font-family: var(--font-display);
+    font-size: clamp(1.375rem, 2.4vw, 1.75rem);
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--color-fg-primary);
+    margin-bottom: 8px;
+  }
+
+  .pinned-excerpt {
+    max-width: 68ch;
+    font-size: 1rem;
+    line-height: 1.55;
+    color: var(--color-fg-muted);
+  }
+
+  .pinned-cta {
+    flex: none;
+    font-weight: 600;
+    color: var(--pin-ink);
+    white-space: nowrap;
+  }
+
+  @media (max-width: 640px) {
+    .pinned-card {
+      padding: 22px 20px;
+    }
+
+    .pinned-body {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 14px;
+    }
+  }
+
+  .post-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 24px;
+  }
+
+  .post-card {
+    display: block;
+    padding: 24px;
+    background: var(--color-bg-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    transition: border-color 0.2s, transform 0.2s;
+    color: inherit;
+  }
+
+  .post-card:hover {
+    border-color: var(--color-fg-dim);
+    transform: translateY(-2px);
+    color: inherit;
+  }
+
+  .card-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.8125rem;
+    margin-bottom: 12px;
+  }
+
+  .category {
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .dot {
+    color: var(--color-fg-dim);
+  }
+
+  time {
+    color: var(--color-fg-muted);
+  }
+
+  .card-title {
+    font-family: var(--font-display);
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--color-fg-primary);
+    margin-bottom: 8px;
+  }
+
+  .card-excerpt {
+    font-size: 0.9375rem;
+    color: var(--color-fg-muted);
+    line-height: 1.5;
+    margin-bottom: 16px;
+  }
+
+  .card-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .tag {
+    font-size: 0.6875rem;
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--color-bg-inset);
+    color: var(--color-fg-dim);
+  }
+</style>

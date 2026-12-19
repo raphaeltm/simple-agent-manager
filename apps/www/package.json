@@ -1,0 +1,43 @@
+{
+  "name": "@simple-agent-manager/www",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm build:assets && astro dev",
+    "build:assets": "pnpm build:tracker && pnpm build:mermaid",
+    "build:mermaid": "node -e \"require('node:fs').rmSync('public/scripts/mermaid-chunks',{recursive:true,force:true})\" && pnpm exec esbuild src/scripts/blog-mermaid.ts src/scripts/docs-mermaid.ts --bundle --splitting --format=esm --platform=browser --target=es2022 --outdir=public/scripts --chunk-names=mermaid-chunks/[name]-[hash]",
+    "build:tracker": "npx tsx scripts/build-tracker.ts",
+    "test": "pnpm build:tracker && vitest run --exclude=tests/playwright/**",
+    "test:coverage": "pnpm build:tracker && vitest run --coverage --exclude=tests/playwright/**",
+    "test:browser": "playwright test",
+    "lint": "eslint 'astro.config.ts' 'playwright.config.ts' 'scripts/**/*.ts' 'src/**/*.{ts,astro}' 'tests/**/*.ts' --rule 'simple-import-sort/imports: off' --rule 'simple-import-sort/exports: off'",
+    "typecheck": "tsx ../../scripts/quality/check-astro-templates.ts",
+    "build": "pnpm build:assets && astro build",
+    "preview": "astro preview",
+    "check:links": "python3 scripts/check-doc-links.py",
+    "optimize:features": "tsx scripts/optimize-feature-images.ts",
+    "compress:screenshots": "tsx scripts/compress-screenshots.ts",
+    "build:brand-lockups": "tsx scripts/build-brand-lockups.ts",
+    "build:brand-captures": "tsx scripts/build-brand-captures.ts"
+  },
+  "dependencies": {
+    "@astrojs/sitemap": "3.7.8",
+    "@astrojs/starlight": "0.43.1",
+    "@expressive-code/plugin-line-numbers": "0.44.4",
+    "@simple-agent-manager/ui": "workspace:*",
+    "astro": "7.4.12",
+    "mermaid": "12.4.0"
+  },
+  "devDependencies": {
+    "@astrojs/check": "catalog:",
+    "@axe-core/playwright": "4.14.0",
+    "@playwright/test": "1.65.0",
+    "@vitest/coverage-v8": "catalog:",
+    "esbuild": "0.28.2",
+    "sharp": "0.35.5",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "wrangler": "catalog:"
+  }
+}

@@ -1,0 +1,71 @@
+name: E2E Smoke
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/api/**'
+      - 'packages/vm-agent/**'
+      - 'packages/shared/**'
+      - 'packages/task-runner/**'
+      - 'packages/scheduler-core/**'
+      - 'packages/agent-email/**'
+      - 'packages/cron/**'
+      - 'packages/operations/**'
+      - 'packages/ai-proxy/**'
+      - 'scripts/e2e/**'
+      - 'scripts/deploy/configure-docker-mirror.mjs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: '1.26.12'
+
+jobs:
+  vm-agent-smoke:
+    name: VM Agent Smoke (${{ matrix.control_plane }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - control_plane: mock
+            command: pnpm test:e2e:vm-agent-smoke
+          - control_plane: worker
+            command: pnpm test:e2e:vm-agent-smoke:worker
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Assert Go version
+        run: go version | grep -E '^go version go1\.26\.12 '
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Configure Docker Hub cache
+        run: |
+          sudo node scripts/deploy/configure-docker-mirror.mjs /etc/docker/daemon.json https://mirror.gcr.io
+          sudo systemctl restart docker
+          docker info --format '{{json .RegistryConfig.Mirrors}}'
+
+      - name: Run smoke test
+        run: bash -lc "$SMOKE_COMMAND"
+        env:
+          SMOKE_COMMAND: ${{ matrix.command }}

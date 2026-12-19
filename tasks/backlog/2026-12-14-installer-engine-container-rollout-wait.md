@@ -1,0 +1,29 @@
+# Installer engine: wait for the container rollout before reporting a deploy complete
+
+## Problem
+
+Staging installations deploy through their installation services (the installer engine,
+`scripts/deploy/installer-engine.ts`) since 2026-12-14. The production Actions deploy
+(`.github/workflows/deploy-reusable.yml`) snapshots container rollout identities before the
+deploy and runs `scripts/deploy/wait-container-rollout.ts wait` after it, so "deploy green" means
+the new container image is rolled out to 100%. The engine has no such phase: a completed staging
+job only means `wrangler deploy` returned, and a Cloudflare container rollout may still be in
+progress. Agents verifying Instant (cf-container) behaviour right after a staging deploy can hit
+the old image.
+
+## Context
+
+- Found while retiring `deploy-staging.yml` (task
+  `tasks/archive/2026-12-14-staging-deploys-via-installation-services.md`).
+- `grep -n rollout scripts/deploy/installer-engine*.ts` finds nothing.
+- Interim guidance in `.agent-instructions/reference/rules/13-staging-verification-full.md`:
+  check the Instant node's `agent_version` before counting a trial.
+
+## Acceptance Criteria
+
+- [ ] The engine snapshots rollout identities before deploying the API Worker and waits for the
+      rollout afterwards, with the same semantics and settings (`CONTAINER_ROLLOUT_TIMEOUT_MS`,
+      `CONTAINER_ROLLOUT_POLL_INTERVAL_MS`) as `wait-container-rollout.ts`.
+- [ ] An engine test drives a deploy whose rollout is still in progress and asserts the job does
+      not complete until it finishes (and fails on timeout).
+- [ ] Rule 13's full reference drops the interim caveat.

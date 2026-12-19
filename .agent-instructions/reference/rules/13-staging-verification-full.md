@@ -1,0 +1,481 @@
+# Staging Deployment and Live Verification (Hard Merge Gate)
+
+## Read First: Local-First Development Applies
+
+Before you reach this rule, you should already have exhausted local verification per `.claude/rules/29-local-first-debugging.md`. Staging is the **final integration gate**, not the development environment. If you're about to deploy to staging for the first time, ask yourself: "Have I proven every piece of this locally that CAN be proven locally?" If not, go back.
+
+If staging behavior is wrong, **READ THE LOGS before changing any code** — never guess-and-redeploy. See Rule 29 for the log location matrix (wrangler tail, `/admin/logs`, node `LogsSection`, `journalctl`, `docker logs`).
+
+## This Is a Merge-Blocking Requirement
+
+Every PR that changes code MUST:
+
+1. Deploy successfully to staging through its installation service (`scripts/deploy/staging-service.mjs deploy ... --wait` exits 0)
+2. Be verified on the live staging app using Playwright and test credentials
+3. Confirm that the new feature works AND existing workflows are not broken
+
+**No exceptions. No self-exemptions. No "it's just a small change."** If you write code, you deploy it and test it live before merge.
+
+## Staging vs Production Domains
+
+| Environment    | Base Domain                | App URL                                | API URL                                |
+| -------------- | -------------------------- | -------------------------------------- | -------------------------------------- |
+| **Staging**    | `sammy.party`              | `https://app.sammy.party`              | `https://api.sammy.party`              |
+| **Staging 2**  | `sammy2.party`             | `https://app.sammy2.party`             | `https://api.sammy2.party`             |
+| **Production** | `simple-agent-manager.org` | `https://app.simple-agent-manager.org` | `https://api.simple-agent-manager.org` |
+
+**Staging is `sammy.party`, NOT `simple-agent-manager.org`.** When verifying PRs, always test against the staging domain.
+
+## Two Staging Installations
+
+There are two staging installations in the staging Cloudflare account. Each has its own Workers,
+D1, KV, R2, Pages, DNS zone, Pulumi stack, users and data, and its own **installation service**
+(a Cloudflare Worker plus a builder container, in staging mode) that deploys it and keeps its
+deploy queue. They share the account's workers.dev subdomain and the Hetzner account.
+
+| Installation | App                        | API                        | Prefix / stack      |
+| ------------ | -------------------------- | -------------------------- | ------------------- |
+| `staging`    | `https://app.sammy.party`  | `https://api.sammy.party`  | `sam` / `staging`   |
+| `staging2`   | `https://app.sammy2.party` | `https://api.sammy2.party` | `sam2` / `staging2` |
+
+The service origins are in `scripts/deploy/staging-services.json` (`serviceOrigin`). Agents reach
+a service with a SAM workload identity token whose audience is that origin; the service trusts
+SAM's issuer and this project. There is no GitHub Actions path for staging deploys: the
+`Deploy Staging` workflow and its GitHub-deployments lease were retired on 2026-12-14. Never deploy
+an installation by any other route while its service manages it.
+
+**Choosing one.** Run `status` on both (section 1) and reserve the one that is free or has the
+shorter queue. Each has its own queue and data, so two agents can verify at the same time. A
+branch that adds a Durable Object migration must use `staging2` (below).
+
+**The staging2 account to use.** Since 2026-11-17 the working account is
+`test-user@simple-agent-manager.org` (user `staging2-test-user`, superadmin). Raphaël added its
+own credentials by hand: a Claude Code OAuth credential, a GCP cloud credential, and a platform
+`google-infrastructure` integration. Run sessions and VMs as that user. The two bootstrap users
+(`staging2-agent-admin`, `staging2-agent-user`) have no credentials of their own.
+
+**Signing in to staging2.** Use workload identity; no separate token exists for staging2.
+Audience `https://api.sammy2.party/api/auth/workload-identity-login`; target `staging2-test-user`
+once the trust names it, otherwise `staging2-agent-admin` (superadmin) or `staging2-agent-user`.
+Add the returned cookie for `.sammy2.party`. The issuer and allowed source project/user are the
+same as for `staging`. The trust is a Worker secret of staging2 that a person sets; agents never
+change it.
+
+The staging smoke token works on staging2 only where a registration row already exists (the one
+made before 2026-11-17 does). When an installation refuses the token, `smoke` exits 6 and runs
+nothing.
+
+**Secrets and credentials.** Each installation's Worker secrets, platform credentials, pool
+machines and sign-in trust are set up by a person (Raphaël), by hand, never copied between
+installations (policy 795e72a6, `.claude/rules/83-no-secret-readback-in-ci.md`). Agents do not
+touch a service's owner settings.
+
+**Querying staging2 directly.** Same account and `$CF_TOKEN` as staging. Look the D1 id up by
+name (`sam2-staging2`): `GET /accounts/$CF_ACCOUNT_ID/d1/database?name=sam2-staging2`.
+
+**Resetting staging2 is a person's job.** Agents cannot tear an installation down through its
+service. The Actions Teardown workflow still exists for a person; a teardown erases staging2's
+manual setup (credentials, pool, sign-in trust), which Raphaël then redoes. A person-only reset on
+the service page is tracked in `tasks/backlog/2026-12-14-staging2-person-only-reset.md`.
+
+**Branches that add a Durable Object migration.** Durable Object migrations only move forward.
+Once a commit deploys a tag that `origin/main` lacks (a new `[[migrations]]` entry in
+`apps/api/wrangler.toml`), every main-based deploy to that installation fails the migration
+preflight (`scripts/deploy/durable-object-migrations.ts` refuses a deployed tag that is missing
+from the checked-in history) until that commit merges. Redeploying `origin/main` does **not**
+undo it: it is refused for exactly that reason, and the tag cannot be rolled back.
+
+- `deploy staging` refuses such a commit with exit 3 (`scripts/deploy/check-staging-do-migrations.mjs`,
+  which fails closed when it cannot compare the two files). Use `staging2`.
+- Use `staging2` for such a branch only when you intend to merge it. Until it merges, staging2
+  takes no main-based deploys, so say so in your PR and in the task's status. After it merges,
+  other branches must update from `origin/main` before they can deploy to staging2.
+- If the branch will not merge after all, file an inbox item asking Raphaël to reset staging2,
+  and release. Do not try to fix it by redeploying `main`.
+
+Adding a third installation: an installation service for it, and an entry in
+`scripts/deploy/staging-services.json`.
+
+## Why This Exists
+
+Local tests run against Miniflare mocks. CI runs unit tests in isolation. Neither environment has real OAuth, real DNS, real D1/KV/DO persistence, or real VM infrastructure. Bugs that only manifest in the real Cloudflare environment have shipped to production repeatedly because agents treated staging verification as optional.
+
+## Step-by-Step Procedure
+
+### All CI Checks Must Pass
+
+All checks — including **SonarCloud Code Analysis** — MUST pass before merge. SonarCloud provides valuable feedback on code quality, duplication, and potential bugs. Treat its findings the same as any other CI failure: investigate, fix, and only merge when green.
+
+GitHub may label some checks as informational, advisory, or not strictly required by branch protection. If the check is red or reports failure, agents must still treat it as a real merge blocker. Failed PR Evidence, SonarCloud, lint-adjacent, quality, or evidence checks must be inspected and resolved before merge. Do not summarize them away as "non-blocking" unless the repository explicitly documents that exact check as non-blocking or a human explicitly approves the exception in the PR.
+
+### 1. Staging Deployment Must Be Green
+
+Staging deployment is **manual**: nothing deploys a branch automatically. One command,
+`node scripts/deploy/staging-service.mjs`, does every step (`--help` lists them and its exit
+codes).
+
+**Every call except `smoke` needs a fresh workload identity token.** Run each call through the
+SAM MCP tool `exec_with_secrets` with `oidc: { audience: "<that installation's serviceOrigin>" }`,
+`shell: "bash"`, `secretNames: []` and `cwd` set to your worktree. SAM injects `SAM_OIDC_TOKEN`
+into that one process; the script checks the audience and never prints the token. A token lasts
+about 5 minutes: never reuse one across calls. Example:
+
+```json
+{
+  "shell": "bash",
+  "secretNames": [],
+  "cwd": "<worktree>",
+  "oidc": { "audience": "<serviceOrigin of staging2 from scripts/deploy/staging-services.json>" },
+  "command": "node scripts/deploy/staging-service.mjs status staging2"
+}
+```
+
+1. **Pick an installation.** Run `status staging` and `status staging2` (holder, queue, your
+   place) and take the one that is free or has the shorter queue. A branch that adds a Durable
+   Object migration tag `origin/main` lacks must use `staging2` (see "Two Staging Installations";
+   `node scripts/deploy/check-staging-do-migrations.mjs staging --commit HEAD` runs the check on
+   its own).
+2. **Reserve:** `reserve <installation>`. The label defaults to your branch and the task to
+   `SAM_TASK_ID`. The output shows your position and `turnStarts`. If you are not first, schedule
+   a one-time SAM wake (`schedules_write` `create`, `message_session`) for `turnStarts`, persist
+   its ID, and end the turn or do independent work. Do not poll. Reserving again renews your
+   place without losing it. When the slot frees, the head of the queue has a turn of 10 minutes
+   (the service's grace setting) to deploy; after an early release the head's turn lasts until
+   the holder's announced expiry plus grace. A reservation expires after 8 hours unless renewed.
+3. **On your turn, deploy:** `deploy <installation> --wait` (`--hold N`, default 30, capped by
+   the service, 120 by default). The hold is counted from when the service **accepts** the deploy: it
+   ends after a 30-minute build allowance plus N minutes, and the tool prints `slot held until`.
+   A build that runs longer than the allowance eats into your live-check time, so pick N for the
+   whole verification and check the printed expiry before you start. It pushes `HEAD` to
+   `agent/<branch>` in the installation's internal repository, deploys it, and follows the build.
+   - Exit 4: not your turn yet, another job is running, or rate limited. Go back to step 2.
+   - Exit 75: the build is still running and the token is about to expire. Run the printed
+     `job <installation> <jobId> --wait` again, each time with a fresh token, until it exits 0
+     (completed) or 5 (failed: the phase, failure and log tail are printed).
+   - Exit 6: the service refused the commit. Read the message (for example,
+     `SOURCE_UNSUPPORTED` means rebase onto `origin/main`).
+   - Exit 3: the Durable Object migration check refused a deploy to `staging`; use `staging2`.
+     Redeploying your branch while you hold the slot renews the hold from that moment.
+4. **Smoke tests:** through `exec_with_secrets` with `secretNames: ["SAM_PLAYWRIGHT_PRIMARY_USER"]`
+   (no `oidc` needed): `node scripts/deploy/staging-service.mjs smoke <installation>`, optionally
+   followed by `-- <spec file>`. It prepares Playwright and Chromium itself; the first run in a
+   workspace can take a few minutes while it installs system libraries. Exit 0 means the selected tests passed (with no spec file, every
+   smoke test); exit 6 means the installation refuses the smoke token. The opt-in admin/Runtime
+   performance audit is the same command with `env: { "SAM_PERFORMANCE_AUDIT": "true" }` and
+   `-- admin-runtime-performance.spec.ts`.
+5. **Live checks:** verify the feature end to end (section 2, and the infrastructure checks where
+   they apply) **on the installation you deployed**: `app.`/`api.sammy.party` for `staging`,
+   `app.`/`api.sammy2.party` with workload-identity sign-in for `staging2`. Keep the hold for all
+   of them.
+6. **Release:** `release <installation>`, only after every live check and after cleaning up test
+   resources. Release also removes you from the queue if you were waiting. **If you release
+   early, message the next task in the queue** (`send_durable_message` to its SAM task ID from
+   `status`) so it can take its turn before its scheduled wake. A finished deploy is not a release.
+
+The service runs no checks of its own: the Durable Object migration check and the smoke tests are
+yours to run. Two audits need secrets that exist only in the `staging` GitHub Environment, so they
+stay in Actions, deploy nothing, and target primary `staging` only. Run them while you hold the
+`staging` slot:
+
+- **GitHub-trigger audit:** prepare and verify locally (`node scripts/e2e/github-trigger-staging.mjs
+--phase=prepare|verify`); send the prepared fixture (signed webhook, or a real GitHub-originated
+  issue event, `scripts/e2e/github-originated-audit.mjs`) with
+  `gh workflow run staging-github-trigger-audit.yml --ref <branch> -f github_trigger_audit_fixture='<json>'`.
+- **Storage activation:** the `Reliability Storage Activation` workflow with `environment: staging`.
+  It cannot target `staging2`.
+
+For container-backed Instant verification, a completed service deploy means the container
+rollout **started**, not that it finished: the installer engine has no equivalent of the
+production workflow's **Wait for container rollout completion** step (tracked in
+`tasks/backlog/2026-12-14-installer-engine-container-rollout-wait.md`). Before counting a VM-agent
+or Instant trial as evidence, verify the new Instant node's recorded `agent_version` matches the
+deployed `VM_AGENT_REQUIRED_VERSION`. The authenticated `/ready` callback logs
+`instant_session.agent_version_mismatch` with nodeId, expectedVersion and reportedVersion without
+rejecting readiness; `/health` only reports liveness. The unexplained post-rollout version
+transition remains tracked in idea 01M7BQJ14BKVMPMKRA2GCSP8MJ.
+
+If the deployment fails:
+
+- Read the job: `job <installation> <jobId>` prints the phase, failure and log tail.
+- **Distinguish code failures from configuration failures:**
+  - **Code failure** (build error, type error, migration preflight): fix it in your branch, push,
+    and deploy again on your turn.
+  - **Configuration failure** (a missing secret, credential or service setting): **alert the user
+    immediately** with the exact missing item. Do not change the service's owner settings, do not
+    skip staging verification, and do not merge without it.
+- **Check for a systemic failure** before assuming your code broke it: if `status` or recent jobs
+  show the same failure for other branches, alert the user that staging deploys are broken.
+- **A failed staging deployment is the same severity as a failed test: it blocks merge.**
+
+### 2. Log In and Verify Using Playwright
+
+After staging deployment succeeds, use Playwright to test the live app **of the installation you
+deployed**. The examples below use primary `staging` (`sammy.party`); for `staging2` use
+`app.sammy2.party` / `api.sammy2.party` and sign in with your workload identity ("Signing in to
+staging2" above). Checks against the other installation do not test your branch.
+
+1. Authenticate using the smoke test token via the token-login API:
+
+   ```typescript
+   // In Playwright, use page.request to POST to the token-login endpoint.
+   // This sets the session cookie on the browser context automatically.
+   const loginResp = await page.request.post('https://api.sammy.party/api/auth/token-login', {
+     data: { token: process.env.SAM_PLAYWRIGHT_PRIMARY_USER },
+     headers: { 'Content-Type': 'application/json' },
+   });
+   // Verify login succeeded (status 200, response has success: true)
+   ```
+
+   - The `SAM_PLAYWRIGHT_PRIMARY_USER` env var contains the smoke test token
+   - The `SAM_PLAYWRIGHT_*` tokens are staging tokens. They must be exchanged by Playwright against `https://api.sammy.party`, not `SAM_API_URL`.
+   - Do not use SAM CLI login as the normal staging verification path. The required flow is browser auth through Playwright, then browser navigation to `https://app.sammy.party`.
+   - If the env var is not set, ask the human — do NOT skip this step
+
+   **Alternative: sign in with your workload identity (no stored token).** When staging is
+   configured to trust production (`AGENT_SIGN_IN_TRUST` in the `staging` GitHub Environment),
+   an agent running in the SAM project on production can sign in as the staging smoke-test user
+   without `SAM_PLAYWRIGHT_PRIMARY_USER`. Guide: `apps/www/src/content/docs/docs/guides/agent-sign-in.md`.
+
+   Staging trusts:
+
+   | Value          |                                                                  |
+   | -------------- | ---------------------------------------------------------------- |
+   | Issuer         | `https://api.simple-agent-manager.org/oidc`                      |
+   | Source project | `01KHRJGANBBWGDY1NZ0KVF0D4J` (SAM)                               |
+   | Source user    | `4bw1FJlXCOgSGq0TsQgpiMAhQKjGOSXx` (chats owned by this user)    |
+   | Target         | `toWzGjNW3IyUkCVItRQv3qSn0wI8c22y` (the staging smoke-test user) |
+   | Audience       | `https://api.sammy.party/api/auth/workload-identity-login`       |
+
+   a. Exchange a token (one `exec_with_secrets` call; the token never appears in output):
+
+   ```json
+   {
+     "shell": "bash",
+     "secretNames": [],
+     "oidc": { "audience": "https://api.sammy.party/api/auth/workload-identity-login" },
+     "command": "printf '{\"token\":\"%s\",\"target\":\"%s\"}' \"$SAM_OIDC_TOKEN\" toWzGjNW3IyUkCVItRQv3qSn0wI8c22y | curl -sS --fail-with-body https://api.sammy.party/api/auth/workload-identity-login -H 'content-type: application/json' --data-binary @-"
+   }
+   ```
+
+   b. In Playwright, add the returned `sessionCookie` (`__Secure-better-auth.session_token=VALUE`)
+   for `.sammy.party` and open the app:
+
+   ```js
+   await page.context().addCookies([
+     {
+       name: '__Secure-better-auth.session_token',
+       value: 'VALUE',
+       domain: '.sammy.party',
+       path: '/',
+       httpOnly: true,
+       secure: true,
+       sameSite: 'Lax',
+     },
+   ]);
+   await page.goto('https://app.sammy.party');
+   ```
+
+   c. Clean up before signing out: stop and delete deployments, workspaces and nodes you created for the test, unless the person who asked wants to look at them (then say they are still running).
+   d. Sign out when finished (`POST https://api.sammy.party/api/auth/sign-out` from the browser context, with `origin: https://app.sammy.party`). Each token works once (request a new one per
+   sign-in); the session lasts one hour. A `404` means staging is not configured for it; fall
+   back to the stored smoke token. Production must never carry `AGENT_SIGN_IN_TRUST`.
+
+2. Navigate to `https://app.sammy.party` (staging) — the session cookie from step 1 authenticates you
+3. Verify your changes work as intended (see verification checklists below)
+4. Verify existing core workflows still work (see regression checklist below)
+
+### 3. Report Evidence
+
+Include verification evidence in the PR description or as a comment:
+
+- Screenshots from Playwright for UI changes
+- API response verification for backend changes
+- Console error checks (no new errors in browser console)
+- Specific flows tested and their outcomes
+
+## Verification Checklists
+
+### For ALL Code Changes (Regression Check)
+
+Every PR must verify these existing workflows are not broken:
+
+- [ ] App loads without errors at `https://app.sammy.party`
+- [ ] Dashboard renders with project cards visible
+- [ ] Can navigate to a project page
+- [ ] Settings page loads and displays current configuration
+- [ ] No new console errors in the browser developer tools
+- [ ] API health endpoint responds: `https://api.sammy.party/health`
+- [ ] Observability noise check passes: `pnpm quality:observability-noise` (requires `CF_TOKEN`, `CF_ACCOUNT_ID`; optionally `OBSERVABILITY_DB_ID`)
+
+### For UI Changes (Additional)
+
+- [ ] Changed pages/components render correctly
+- [ ] Interactive elements respond to clicks, form submissions, navigation
+- [ ] Data displays accurately (lists, details, status indicators)
+- [ ] Mobile/responsive layout is acceptable
+- [ ] No layout breaks on pages adjacent to the changed components
+
+### For API/Backend Changes (Additional)
+
+- [ ] Affected API endpoints respond correctly
+- [ ] Data persists and loads correctly through the UI
+- [ ] Background processes (DOs, cron jobs) function as expected
+- [ ] Error handling returns appropriate responses (not 500s or raw errors)
+
+### For Infrastructure/Agent Changes (Additional)
+
+- [ ] Workspace creation and lifecycle operations work
+- [ ] VM agent heartbeats arrive at the control plane
+- [ ] WebSocket connections establish and maintain
+- [ ] Agent sessions start and communicate correctly
+
+## What "Verify Existing Workflows" Means
+
+It is NOT enough to only test the feature you changed. You must also actively use the product to confirm you haven't broken something else. This means:
+
+1. **Navigate the app** — click through dashboard, projects, settings
+2. **Check data loading** — do lists populate? Do details pages show data?
+3. **Test interactions** — can you still create things, navigate, use forms?
+4. **Watch for errors** — browser console, network failures, blank pages
+
+If you find a bug unrelated to your PR, file it as a backlog task (`tasks/backlog/YYYY-MM-DD-descriptive-name.md`) and continue — but do NOT ignore it.
+
+## Failures Block Merge
+
+- **Staging deployment fails** → fix the deployment, do not merge
+- **App doesn't load** → fix the issue, do not merge
+- **Your feature doesn't work on staging** → fix the issue, do not merge
+- **Existing workflow is broken** → investigate whether your PR caused it; if yes, fix it; if pre-existing, file a backlog task but still do not merge with NEW regressions
+- **Cannot authenticate** → check that `SAM_PLAYWRIGHT_PRIMARY_USER` env var is set and that Playwright is posting to `https://api.sammy.party/api/auth/token-login`; if you accidentally use production (`api.simple-agent-manager.org`) the staging token will fail with `401 Invalid token`. If the env var is missing, ask the human — do not skip verification.
+
+## Feature-Specific Verification Is Mandatory (Not Just Page Loads)
+
+Staging verification means **exercising the actual functionality the PR changed**, not just confirming pages render. Checking that the dashboard loads after a provider fix is useless — it proves nothing about whether the fix works.
+
+### What "Verify Your Feature" Actually Means
+
+Match the verification to what the PR actually changes:
+
+| PR Changes             | Required Verification                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------ |
+| Provider/node creation | Create a node using that provider on staging, confirm it provisions and gets healthy |
+| IP allocation/backfill | Create a node, confirm it gets a real IP address, confirm DNS resolves               |
+| Workspace creation     | Create a workspace on a node, confirm it's accessible via `ws-*` subdomain           |
+| Agent installation     | Submit a task with that agent type, confirm the agent installs and runs              |
+| Chat/messaging         | Send messages in a project chat, confirm they persist and display                    |
+| Task execution         | Submit a task, confirm it progresses through the lifecycle                           |
+| Auth changes           | Log out and log back in, confirm the auth flow works end-to-end                      |
+| API endpoint changes   | Call the affected endpoints and verify responses                                     |
+
+### What Is NOT Acceptable as Feature Verification
+
+- Confirming pages load (this is a regression check, not feature verification)
+- Checking that navigation works
+- Verifying no console errors
+- "The code changes look correct"
+- "Unit tests pass"
+- **For browser-consumed streams (SSE / WebSocket): using `curl` to verify that
+  bytes arrive on the wire.** Curl confirms the _byte stream_; only a real
+  browser confirms _dispatch_ to the client-side handler (`EventSource.onmessage`
+  or `WebSocket.onmessage`). A server can emit perfectly valid SSE that the
+  browser parses and then silently drops because nothing is listening for the
+  specific event name. See
+  the retained incident lesson in this rule.
+- **For browser-consumed streams that update React/query-cache state: confirming
+  that a browser received a frame, but not that the receiving browser's visible
+  UI converged.** If the production path can deliver the same domain event over
+  multiple client sockets or hooks, tests and staging verification must exercise
+  the exact socket/hook that receives the production frame and assert the
+  downstream cache or DOM changes. At minimum, cover create/update/status-only
+  event variants in the receiving browser without a reload.
+
+These are baseline regression checks. They do NOT verify that the specific fix or feature works on the live environment.
+
+### If You Cannot Verify the Feature (Credential / Config Blocker)
+
+If the feature genuinely cannot be tested on staging (e.g., requires credentials, secrets, or infrastructure that aren't configured), you MUST:
+
+1. **Do NOT merge.** A feature that cannot be verified cannot ship.
+2. **Add a comment on the PR** explaining exactly what is missing (credential name, secret, service) and what needs to be configured.
+3. **Notify the human via `request_human_input`** (SAM MCP tool) with a clear description of the blocker and what action is needed.
+4. **Label the PR `needs-human-review`** so it is visible in the PR list.
+5. **Stop.** The human decides whether to configure the missing piece and retry, or defer the feature.
+6. Do NOT substitute page-load checks as if they verify the feature.
+
+"Missing credentials" is never a valid reason to skip feature verification — it means the feature is **untestable**, which means it is **unshippable**. This applies even if the UI renders correctly, API endpoints respond, and unit tests pass.
+
+#### Incident Reference
+
+On 2026-04-26, PR #823 (SAM Agent Phase A) was merged after the agent rationalized: "End-to-end chat requires a configured Anthropic platform credential... the chat would return a graceful error." The agent verified page loads and API responses but never sent a chat message. The feature was completely broken in production (TransformStream deadlock, zero bytes streaming). The correct action was to stop and ask the human to configure the credential.
+
+### Testing Platform-Funded AI Without a Real AI Key
+
+A missing platform AI key is not a reason to skip verifying AI metering, daily token budgets or
+monthly spending limits. On an installation without an AI Gateway (the self-host box), turn on the
+test-only fake upstream (`apps/api/src/services/ai-test-upstream.ts`; reference:
+`apps/www/src/content/docs/docs/reference/configuration.md`, "Test-only fake AI upstream"):
+
+1. Deploy with the Worker var `AI_TEST_UPSTREAM_ENABLED=true`: on the box, a line in
+   `deploy/selfhost/.state/secrets.env` (mode 0600, created with a NORMAL umask in a separate
+   shell from any upgrade: a restrictive umask leaks into `selfhost:upgrade`'s checkout and breaks
+   the key agent), then `pnpm selfhost:deploy`. Only staging/test/self-host `ENVIRONMENT`s honour it.
+2. In Admin settings, set `aiProxy.directUpstreamEnabled=true`, add your **test user's id** to
+   `aiProxy.testUpstreamUserIds`, and set `aiProxy.testUpstreamCostPerCallCents` (default 40).
+   Only listed users are faked; everyone else keeps the real model.
+3. Drive real `sam`-mode calls from a workspace of that user (or with its callback token against
+   `/ai/v1/chat/completions`, `/ai/v1/responses`, `/ai/anthropic/v1/messages`). Use a catalog model
+   whose output price keeps the test under the daily output budget (an Opus model: $0.40 is about
+   16k output tokens). Replies contain `SAM test upstream: canned reply`.
+4. The check runs before each call against spend so far: with a $1 cap, $0.40 calls make the 4th
+   call return 429 `rate_limit_error` ("Administrator monthly AI spending limit reached" when the
+   admin ceiling binds). $0.30 calls make the 5th the refused one.
+5. Read the spend from `GET /api/usage/ai/budget` or Settings > Usage (`monthCostUsd`).
+6. Clean up: reset `aiProxy.testUpstreamUserIds` and the ceiling, then delete the `secrets.env`
+   line and run `pnpm selfhost:deploy --unset AI_TEST_UPSTREAM_ENABLED` (on a sealed box, deleting
+   the line alone keeps the sealed value). The listed user's fake spend stays in their counters for
+   the month.
+
+An installation with an AI Gateway (staging, production) does not use the in-process fake: its
+spend comes from gateway logs, which an in-process answer never reaches. Real agents make several
+calls per turn, some concurrently; concurrent calls admitted before earlier spend is recorded can
+each overshoot the cap by their own cost (documented behaviour), so count by spend, not by turns.
+
+## Zero Errors During Feature Verification (ABSOLUTE)
+
+When you exercise the feature on staging, **any error is a merge blocker**. This includes:
+
+- API errors (4xx, 5xx) during the feature flow
+- Error toasts, error banners, or error states in the UI
+- Console errors related to the feature
+- "Not configured" or "not available" messages
+- The feature silently doing nothing when it should do something
+
+**You do NOT get to decide that an error is "expected" or "not relevant."** If the feature errors when a user tries to use it, the feature is broken. Period.
+
+### Banned Rationalizations
+
+If you catch yourself thinking any of these during staging verification, STOP — you are about to ship broken code:
+
+- "The error is expected because [infrastructure/config/tooling] isn't set up yet" → The feature isn't ready. Don't merge.
+- "The config endpoint returns the right value, which is the main change" → The main change is the FEATURE. Verify the feature.
+- "This will work once [X] is upgraded/configured separately" → It doesn't work NOW. Don't ship NOW.
+- "I verified the components work individually" → Components working individually ≠ feature working end-to-end.
+
+See `.claude/rules/30-never-ship-broken-features.md` for the full anti-rationalization rule and the incident that created it.
+
+## No Self-Exemptions
+
+- "It's just a docs change" → if you changed ANY `.ts`, `.tsx`, `.go`, or other runtime code, you verify
+- "It's just a refactor with no behavior change" → prove it by verifying on staging
+- "The tests pass" → tests passed for the TLS YAML bug too; staging is the real gate
+- "Staging is currently broken by something else" → distinguish your changes from pre-existing issues; your PR must not make it worse
+- "This is the fix for the broken staging" → that's the STRONGEST reason to verify — confirm your fix actually works
+
+## PR Template Checkboxes
+
+The PR template includes mandatory staging verification checkboxes. These are not ceremonial — they represent actual verification that was performed:
+
+- `Staging deployment green` — the installation service deploy of your branch completed (`deploy --wait` or `job --wait` exited 0)
+- `Live app verified via Playwright` — you logged in and tested
+- `Existing workflows confirmed working` — you checked regression items
+- `New feature verified on staging` — your specific changes work live

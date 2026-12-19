@@ -1,0 +1,265 @@
+name: Provision Marketing Site Infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 'Plan the apex redirect, apply it only, or provision the complete marketing site'
+        type: choice
+        default: plan-redirect
+        options:
+          - plan-redirect
+          - apply-redirect
+          - provision
+
+concurrency:
+  group: www-infra
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  provision:
+    name: Provision Cloudflare Pages + DNS
+    # Guard: only run on the canonical repository, not on forks. Provisions
+    # DNS records and Cloudflare Pages project for simple-agent-manager.org;
+    # forks should not provision marketing site infrastructure.
+    if: github.repository == 'raphaeltm/simple-agent-manager'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          # Only provision installs dependencies; caching a store that plan/apply
+          # never create fails the post-step ("Path Validation Error").
+          cache: ${{ inputs.operation == 'provision' && 'pnpm' || '' }}
+
+      - name: Install dependencies
+        if: inputs.operation == 'provision'
+        run: pnpm install --frozen-lockfile
+
+      - name: Resolve Domain
+        id: domain
+        env:
+          BASE_DOMAIN: ${{ vars.BASE_DOMAIN }}
+          RESOURCE_PREFIX: ${{ vars.RESOURCE_PREFIX }}
+        run: node scripts/deploy/workflow-resource-names.mjs marketing
+
+      # ========================================
+      # Phase 1: Cloudflare Pages Project
+      # ========================================
+      - name: Create Pages Project
+        if: inputs.operation == 'provision'
+        run: |
+          set -euo pipefail
+          echo "Creating Cloudflare Pages project: $PAGES_PROJECT"
+          PROJECTS_JSON=$(pnpm --filter @simple-agent-manager/www exec wrangler pages project list --json)
+
+          if ! printf '%s\n' "$PROJECTS_JSON" | jq -e 'type == "array"' > /dev/null; then
+            echo "::error::Wrangler returned an unexpected Pages project list response."
+            exit 1
+          fi
+
+          if printf '%s\n' "$PROJECTS_JSON" | jq -e --arg project_name "$PAGES_PROJECT" 'any(.[]; .["Project Name"] == $project_name)' > /dev/null; then
+            echo "Pages project already exists: $PAGES_PROJECT"
+          else
+            pnpm --filter @simple-agent-manager/www exec wrangler pages project create "$PAGES_PROJECT" --production-branch main
+          fi
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          PAGES_PROJECT: ${{ steps.domain.outputs.pages_project }}
+
+      # ========================================
+      # Phase 2: DNS Records
+      # ========================================
+      - name: Create DNS Records
+        if: inputs.operation == 'provision'
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+          PAGES_PROJECT: ${{ steps.domain.outputs.pages_project }}
+          BASE_DOMAIN: ${{ steps.domain.outputs.base }}
+        run: |
+          API="https://api.cloudflare.com/client/v4"
+          AUTH="Authorization: Bearer $CF_API_TOKEN"
+
+          # --- www CNAME → ${PAGES_PROJECT}.pages.dev (proxied) ---
+          echo "=== Creating CNAME record for www.$BASE_DOMAIN ==="
+          EXISTING=$(curl -sf "$API/zones/$CF_ZONE_ID/dns_records?type=CNAME&name=www.$BASE_DOMAIN" \
+            -H "$AUTH" | jq '.result | length')
+
+          if [ "$EXISTING" -gt 0 ]; then
+            echo "CNAME record for www.$BASE_DOMAIN already exists, updating..."
+            RECORD_ID=$(curl -sf "$API/zones/$CF_ZONE_ID/dns_records?type=CNAME&name=www.$BASE_DOMAIN" \
+              -H "$AUTH" | jq -r '.result[0].id')
+            curl -sf "$API/zones/$CF_ZONE_ID/dns_records/$RECORD_ID" \
+              -X PUT \
+              -H "$AUTH" \
+              -H "Content-Type: application/json" \
+              -d "{
+                \"type\": \"CNAME\",
+                \"name\": \"www\",
+                \"content\": \"${PAGES_PROJECT}.pages.dev\",
+                \"ttl\": 1,
+                \"proxied\": true,
+                \"comment\": \"Marketing site (Cloudflare Pages) - managed by provision-www workflow\"
+              }" | jq '.success'
+          else
+            echo "Creating CNAME: www.$BASE_DOMAIN -> ${PAGES_PROJECT}.pages.dev"
+            curl -sf "$API/zones/$CF_ZONE_ID/dns_records" \
+              -H "$AUTH" \
+              -H "Content-Type: application/json" \
+              -d "{
+                \"type\": \"CNAME\",
+                \"name\": \"www\",
+                \"content\": \"${PAGES_PROJECT}.pages.dev\",
+                \"ttl\": 1,
+                \"proxied\": true,
+                \"comment\": \"Marketing site (Cloudflare Pages) - managed by provision-www workflow\"
+              }" | jq '.success'
+          fi
+
+          # --- Apex A record → 192.0.2.1 (proxied, for redirect interception) ---
+          echo ""
+          echo "=== Creating A record for $BASE_DOMAIN (apex redirect target) ==="
+          EXISTING=$(curl -sf "$API/zones/$CF_ZONE_ID/dns_records?type=A&name=$BASE_DOMAIN" \
+            -H "$AUTH" | jq '.result | length')
+
+          if [ "$EXISTING" -gt 0 ]; then
+            echo "A record for $BASE_DOMAIN already exists, updating..."
+            RECORD_ID=$(curl -sf "$API/zones/$CF_ZONE_ID/dns_records?type=A&name=$BASE_DOMAIN" \
+              -H "$AUTH" | jq -r '.result[0].id')
+            curl -sf "$API/zones/$CF_ZONE_ID/dns_records/$RECORD_ID" \
+              -X PUT \
+              -H "$AUTH" \
+              -H "Content-Type: application/json" \
+              -d "{
+                \"type\": \"A\",
+                \"name\": \"@\",
+                \"content\": \"192.0.2.1\",
+                \"ttl\": 1,
+                \"proxied\": true,
+                \"comment\": \"Apex redirect to www - managed by provision-www workflow\"
+              }" | jq '.success'
+          else
+            echo "Creating A record: $BASE_DOMAIN -> 192.0.2.1 (proxied, for redirect)"
+            curl -sf "$API/zones/$CF_ZONE_ID/dns_records" \
+              -H "$AUTH" \
+              -H "Content-Type: application/json" \
+              -d "{
+                \"type\": \"A\",
+                \"name\": \"@\",
+                \"content\": \"192.0.2.1\",
+                \"ttl\": 1,
+                \"proxied\": true,
+                \"comment\": \"Apex redirect to www - managed by provision-www workflow\"
+              }" | jq '.success'
+          fi
+
+      # ========================================
+      # Phase 3: Custom Domain on Pages Project
+      # ========================================
+      - name: Add Custom Domain to Pages Project
+        if: inputs.operation == 'provision'
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          PAGES_PROJECT: ${{ steps.domain.outputs.pages_project }}
+          WWW_DOMAIN: ${{ steps.domain.outputs.www }}
+        run: |
+          API="https://api.cloudflare.com/client/v4"
+          AUTH="Authorization: Bearer $CF_API_TOKEN"
+
+          echo "Adding custom domain $WWW_DOMAIN to Pages project $PAGES_PROJECT..."
+
+          RESPONSE=$(curl -s -w "\n%{http_code}" "$API/accounts/$CF_ACCOUNT_ID/pages/projects/$PAGES_PROJECT/domains" \
+            -H "$AUTH" \
+            -H "Content-Type: application/json" \
+            -d "{\"name\": \"$WWW_DOMAIN\"}")
+
+          HTTP_CODE=$(echo "$RESPONSE" | tail -1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+
+          if echo "$BODY" | jq -e '.success == true' > /dev/null 2>&1; then
+            echo "Custom domain $WWW_DOMAIN added successfully."
+          elif echo "$BODY" | jq -e '.errors[0].code == 8000040' > /dev/null 2>&1; then
+            echo "Custom domain $WWW_DOMAIN already exists on project (OK)."
+          else
+            echo "::warning::Custom domain response (HTTP $HTTP_CODE): $BODY"
+            echo "This may resolve after DNS propagation. Check Cloudflare dashboard if needed."
+          fi
+
+      # ========================================
+      # Phase 4: Apex → www Single Redirect (account-token compatible)
+      # ========================================
+      - name: Create Apex Redirect Rule
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+          BASE_DOMAIN: ${{ steps.domain.outputs.base }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          if [ "$OPERATION" = "apply-redirect" ] || [ "$OPERATION" = "provision" ]; then
+            node scripts/deploy/apex-redirect.mjs --apply
+          else
+            node scripts/deploy/apex-redirect.mjs
+          fi
+
+      # ========================================
+      # Summary
+      # ========================================
+      - name: Write Job Summary
+        if: always() && inputs.operation == 'provision'
+        run: |
+          if [ "$PROVISION_JOB_STATUS" = "success" ]; then
+            cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Marketing Site Infrastructure Provisioned
+
+          ### DNS Records (Cloudflare)
+          | Type | Name | Content | Proxied |
+          |------|------|---------|---------|
+          | CNAME | \`www.${BASE_DOMAIN}\` | \`${PAGES_PROJECT}.pages.dev\` | Yes |
+          | A | \`${BASE_DOMAIN}\` | \`192.0.2.1\` | Yes (redirect target) |
+
+          ### Cloudflare Pages
+          - **Project:** \`${PAGES_PROJECT}\`
+          - **Custom domain:** \`${WWW_DOMAIN}\`
+          - **Pages URL:** \`${PAGES_PROJECT}.pages.dev\`
+
+          ### Redirect
+          - \`${BASE_DOMAIN}\` → \`https://${WWW_DOMAIN}\` (301, path and query retained)
+
+          ### Next Steps
+          1. Run the **Deploy Marketing Site** workflow to publish the site
+          2. Verify \`https://${WWW_DOMAIN}\` loads after deployment
+          3. Verify \`https://${BASE_DOMAIN}\` redirects to \`https://${WWW_DOMAIN}\`
+          EOF
+          else
+            cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Provisioning Failed
+
+          Check the logs above for error details.
+
+          ### Troubleshooting
+          - Verify \`CF_API_TOKEN\` has DNS and Pages edit permissions
+          - Verify \`CF_ZONE_ID\` is correct for \`${BASE_DOMAIN}\`
+          - Verify \`BASE_DOMAIN\` is set in environment variables
+          EOF
+          fi
+        env:
+          PROVISION_JOB_STATUS: ${{ job.status }}
+          BASE_DOMAIN: ${{ steps.domain.outputs.base }}
+          WWW_DOMAIN: ${{ steps.domain.outputs.www }}
+          PAGES_PROJECT: ${{ steps.domain.outputs.pages_project }}

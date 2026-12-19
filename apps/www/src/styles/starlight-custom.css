@@ -1,0 +1,68 @@
+/* SAM Starlight Theme Customization
+   Green design system for both dark and light modes */
+
+@font-face {
+  font-family: 'Chillax';
+  src:
+    url('/fonts/Chillax-Variable.woff2') format('woff2'),
+    url('/fonts/Chillax-Variable.woff') format('woff');
+  font-weight: 200 700;
+  font-display: swap;
+  font-style: normal;
+}
+
+:root {
+  /* Dark theme colors — SAM brand */
+  --sl-color-accent-low: #0e2a1e;
+  --sl-color-accent: #16a34a;
+  --sl-color-accent-high: #bbf7d0;
+
+  --sl-color-white: #e6f2ee;
+  --sl-color-gray-1: #c8ddd6;
+  --sl-color-gray-2: #9fb7ae;
+  --sl-color-gray-3: #6b8a7f;
+  --sl-color-gray-4: #29423b;
+  --sl-color-gray-5: #1e332d;
+  --sl-color-gray-6: #13201d;
+  --sl-color-black: #0b1110;
+
+  --sl-font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
+    Arial, sans-serif;
+  --sl-font-system-mono: 'SF Mono', 'Fira Code', 'Cascadia Code', Consolas,
+    monospace;
+
+  /* Use Chillax for headings */
+  --sl-font-heading: 'Chillax', var(--sl-font);
+}
+
+/* Light theme colors — SAM brand (inverted gray scale, green accents) */
+:root[data-theme='light'] {
+  --sl-color-accent-low: #dcfce7;
+  /* Darker than the dark-mode accent so inline links and the active TOC entry
+     (Starlight maps both to --sl-color-text-accent → --sl-color-accent) clear
+     WCAG AA on the near-white docs body. #16a34a was only 3.16:1; #166534 (the
+     marketing --color-accent) is 6.84:1 on --sl-color-black #f8fbfa. */
+  --sl-color-accent: #166534;
+  --sl-color-accent-high: #14532d;
+
+  --sl-color-white: #1a2e29;
+  --sl-color-gray-1: #29423b;
+  --sl-color-gray-2: #3d5a52;
+  --sl-color-gray-3: #4f6e63;
+  --sl-color-gray-4: #9fb7ae;
+  --sl-color-gray-5: #d4e4de;
+  --sl-color-gray-6: #eef5f2;
+  --sl-color-black: #f8fbfa;
+}
+
+/* Subtle refinements */
+.site-title {
+  font-family: 'Chillax', var(--sl-font) !important;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+/* Improve code block appearance */
+.expressive-code {
+  --ec-brdCol: var(--sl-color-gray-4) !important;
+}

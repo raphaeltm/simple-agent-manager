@@ -1,0 +1,61 @@
+{
+  "slug": "compute-pools",
+  "label": "Cloud & Costs",
+  "title": "Pick your clouds.\nSee what they cost.",
+  "subtitle": "Connect Hetzner, Scaleway, GCP, or four other providers. You pay them directly at their prices, and SAM shows how many server hours each person used.",
+  "summary": "Real multi-cloud machines with a placement strategy, plus per-user token and compute usage reporting.",
+  "highlights": [
+    "Add machine types by region from each connected account, with vCPU, memory, disk, and a monthly price in the provider’s own currency. Nothing joins a pool on its own",
+    "Project, user, and installation scopes, resolved in that order",
+    "How agents are placed (Balanced, Pack, Spread, Smallest fit) and what happens when a provider is out of capacity (wait and retry, try other allowed machines, or stop with an error), per pool",
+    "Nodes are reused when they fit and stay warm for 30 minutes",
+    "Settings → Usage tracks token spend by model and day against a monthly budget; Admin → Costs and Admin → Usage cover the whole installation"
+  ],
+  "docsHref": "/docs/guides/compute-pools/",
+  "group": "run",
+  "screenshots": [
+    {
+      "src": "/images/features/sam-compute-pool-editor.webp",
+      "alt": "Project compute pool editor marked Ready with 7 machines in the pool. Hetzner, Scaleway and Vultr accounts each have an on switch and list their machines with region and monthly price: cx23 in Falkenstein for €5.49, PLAY2-MICRO in Paris for €7.99, and five Vultr machines in Frankfurt, Chicago and New Jersey from $24.00. Below, Available machines starts with search, account and continent filters, and a maximum price per currency",
+      "caption": "Choose exactly which machines SAM may rent, account by account"
+    }
+  ],
+  "details": [
+    {
+      "headline": "Choose exact machine types and regions",
+      "body": "Available machines lists one row per account, machine type and region, such as cx33 at Hetzner in Nuremberg or PRO2-S at Scaleway in Paris, with vCPU, memory, disk, and a monthly price in the provider’s own currency. Add the ones SAM may rent: nothing joins a pool on its own. Search, filter by account, continent, size or price, sort any column, and switch a whole account off without losing its machines. You also choose how agents are placed on servers (Balanced, Pack, Spread, or Smallest fit) and what SAM does when a provider is out of capacity: wait and retry, try other allowed machines, or stop with an error.",
+      "screenshot": {
+        "src": "/images/features/sam-compute-offerings-manager.webp",
+        "alt": "The Available machines table: search, account and continent filters, minimum vCPU and memory, a maximum price for dollars and one for euros, and Hide unavailable. Rows list each machine with its account, vCPU, memory, disk, region and monthly price, with Remove on machines in the pool (cx23 in Falkenstein, PLAY2-MICRO in Paris, Vultr machines in Chicago and Frankfurt) and Add on the rest (cpx31 in Helsinki, cx33 in Nuremberg, PRO2-S in Amsterdam and Paris)",
+        "caption": "One row per machine and region, in each provider’s own currency"
+      }
+    },
+    {
+      "headline": "See why a node was chosen",
+      "body": "Resource requirements resolve from task, trigger, skill, and agent profile down to project and platform defaults. The chat’s infrastructure panel shows the resolved requirement alongside the placement decision — which node won, and why.",
+      "screenshot": {
+        "src": "/images/features/sam-compute-placement-decision.webp",
+        "alt": "Chat session details showing the requested vCPU, memory, and disk, the observed and configured hardware, the current compute pool with its strategy, and a saved placement decision explaining why a warm Hetzner node was reused",
+        "caption": "Every placement decision is explained, not just made"
+      }
+    },
+    {
+      "headline": "One fleet, every provider",
+      "body": "The Nodes page lists every machine across every connected provider side by side, with health, CPU/memory/disk usage, and price. Follow-up work reuses a warm node instead of waiting on a fresh boot.",
+      "screenshot": {
+        "src": "/images/features/sam-nodes-multi-provider.webp",
+        "alt": "Nodes page listing Hetzner, Scaleway, and Vultr machines side by side with status, health, observed and configured hardware, offering price, CPU, memory, and disk usage, and the workspaces on each",
+        "caption": "One fleet view across every connected cloud provider"
+      }
+    },
+    {
+      "headline": "Token and compute usage, per user",
+      "body": "Settings → Usage shows your AI usage by model and by day, against a monthly budget, for traffic routed through the SAM AI proxy. It also tracks compute in vCPU-hours against your quota, for machines on installation-provided cloud accounts. Admins get the installation-wide view — LLM spend by model, day, and user with a projection, plus per-user node usage — in Admin → Costs and Admin → Usage.",
+      "screenshot": {
+        "src": "/images/features/sam-usage-tokens.webp",
+        "alt": "Settings → Usage page showing total cost, requests, and input and output tokens, a per-model breakdown, a daily cost trend, and budget controls with daily token limits and a monthly cost cap",
+        "caption": "Token usage by model and by day, against a monthly budget"
+      }
+    }
+  ]
+}

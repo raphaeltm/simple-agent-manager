@@ -1,0 +1,612 @@
+---
+title: Install SAM with the installer
+description: Install your own SAM in your Cloudflare account from the browser, finish its setup, update it, and host the installer yourself.
+---
+
+The installer puts a complete SAM in your own Cloudflare account from your browser: you sign in
+with Cloudflare, pick a domain, approve, and about half an hour later your SAM is live. With the
+hosted installer you need no GitHub fork, no terminal and no secrets, but read the note below
+first: for now most people have to host the installer themselves, which takes a terminal and a
+Cloudflare API token. Your agents' machines then run on the cloud account you
+connect in SAM, as with any [self-hosted](/docs/guides/self-hosting/) instance.
+
+:::caution[Who can use the hosted installer today]
+At the time of writing, the hosted installer at
+[install.simple-agent-manager.org](https://install.simple-agent-manager.org) signs you in through a
+Cloudflare OAuth client that is still private, and Cloudflare only lets members of the account that
+owns a private client authorize it. Until it is made public, either
+[host the installer yourself](#host-the-installer-yourself) in full mode, where its sign-in works
+for your own account and the steps below are the same. Installing from a GitHub fork through
+GitHub Actions is being retired, so it is no longer an alternative for a new installation. The
+installer also
+still labels a full installation as experimental: it first shipped on 8 November 2026.
+:::
+
+## Before you start
+
+- A Cloudflare account with **Workers Paid** (SAM uses Cloudflare Containers, which need it).
+  Cloudflare bills your account for what SAM uses.
+- A domain that is active in that Cloudflare account. SAM lives at `app.` and `api.` on it, and
+  each workspace gets its own `ws-…` address.
+- An email address for the administrator account.
+
+You don't need GitHub to install. Where your Cloudflare account has Cloudflare Artifacts, SAM can
+keep your projects' code itself; otherwise you connect GitHub after setup.
+
+## Install
+
+1. Open the installer and select **Set up your cloud**, then **Sign in with Cloudflare**. On
+   Cloudflare, pick the account to install into and approve the permissions. **What will SAM be
+   allowed to do?** lists them first. Your password stays with Cloudflare.
+2. **Choose your account.** Pick the **Cloudflare account** and the **Cloudflare domain**; the line
+   below shows the address SAM will live at. To put SAM under a subdomain such as
+   `sam.example.com`, open **Use a subdomain instead** and fill in **Install under**. A subdomain
+   needs a Cloudflare Advanced Certificate for HTTPS; the domain itself is covered automatically.
+   Enter **Your administrator email**: this is the only email that can create the first account on
+   your SAM. Select **Review installation →**.
+3. **Review your installation.** The summary says where SAM will live, and **What will be created**
+   lists the hostnames, the address sign-in codes are emailed from (`agents.` on your domain), your
+   account's `workers.dev` address, and the exact SAM version (source commit) that will be built.
+   Tick the box to confirm, then select **Install SAM in my account →**.
+
+   <img
+     src="/images/docs/installer-review-mobile.png"
+     alt="The installer's Review your installation step, step 3 of Connect, Choose, Review and Handoff. It says SAM will live at app.sam.example.com and that Cloudflare usage charges apply. What will be created lists the hostnames api, app, preview and a wildcard under sam.example.com, that sign-in codes come from agents.sam.example.com, a new workers.dev address and the source commit. A ticked box confirms the build in your account, above the Install SAM in my account button."
+     width="320"
+   />
+
+4. **Save your recovery credential.** The installer hands over to an installation service that now
+   runs in your account and that only you control (**Over to you.** → **Continue to my service →**).
+   It shows a recovery credential once: select **Copy**, save it in your password manager, tick
+   **I saved it.**, and select **Open my installation service**. You need this credential to come
+   back later. Bookmark the page that opens too: it is your installation service, and you return
+   there to update SAM.
+5. **Start the build.** **Continue to installation controls →**, then **Install SAM**. The
+   **Overview** tab shows each stage as it runs (**Step 3 of 13**, with **Show all stages**) and
+   when the build last reported, and updates itself without reloading the page.
+   It usually takes about 30 minutes; when SAM's latest release has prebuilt parts that match the
+   version being installed, the installation service downloads and checks them instead of building
+   them, which is quicker. You can close the tab and come back. **Stop this build** cancels it.
+
+   <img
+     src="/images/docs/installer-build-progress-mobile.png"
+     alt="The installation service for sam.example.com while it builds. The header shows the domain, a Building · step 11 of 13 status and the tabs Overview, Source, Agents and Settings. The Overview tab reads Installation in progress, Step 11 of 13: Publishing SAM, with a progress bar and the note that it usually takes about 30 minutes, when the build last reported and that it updates every 15 seconds. The expanded stage list ticks off ten stages from Preparing the approved source to Starting the control plane, marks Publishing SAM in progress, and leaves Publishing the CLI and Checking your installation to come. Stop this build and Installation details are collapsed below."
+     width="320"
+   />
+
+6. **Finish setting up SAM.** When the page says **SAM is live**, select **Finish setting up SAM →**.
+   The next page shows your setup token; select **Open SAM setup →**, and your new SAM opens with
+   the token filled in. Select **Let's go**. If email sending is ready, SAM emails a sign-in code
+   to your administrator email straight away; enter it to sign in, and SAM
+   [walks you through](/docs/quickstart/#2-let-sam-set-you-up) connecting an agent and creating
+   your first project.
+
+   <img
+     src="/images/docs/installer-sam-is-live-mobile.png"
+     alt="The installation service once the build has finished: the header with sam.example.com and a Live status above the Overview, Source, Agents and Settings tabs, then a green check, the heading SAM is live, the line Built and running in your own Cloudflare account, a Finish setting up SAM button and an Open SAM link. Below, the Version pane shows the deployed source with a Check for an update button, and Installation details is collapsed."
+     width="320"
+   />
+   <img
+     src="/images/docs/setup-welcome-mobile.png"
+     alt="The new SAM's setup page: Welcome to your SAM, sam.example.com is live, one step and you're in. A row reads Setup token filled in from your installer, with a Change link, above a Let's go button."
+     width="320"
+   />
+
+If Cloudflare is still verifying the address SAM emails from, setup says so: try again a few
+minutes later. If email couldn't be set up at all, setup asks you to choose how you'll sign in
+instead, with a GitHub, Google or GitLab OAuth app whose **Client ID** and **Client secret** you
+enter, then **Finish setup**. [Platform integrations after deploy](/docs/guides/self-hosting/#platform-integrations-after-deploy)
+in the self-hosting guide explains how to create each app. For Google sign-in, register the redirect
+address `https://api.<your domain>/api/auth/callback/google`.
+
+**Let other people in.** An emailed code only creates the administrator's account: everyone else
+needs another way to sign in the first time. Once you're in, add GitHub, Google or GitLab sign-in
+in **Admin → Integrations** (see [Platform integrations after deploy](/docs/guides/self-hosting/#platform-integrations-after-deploy)),
+then invite people to your projects. Signup approval is on by default (`envRequiresApproval` in
+`apps/api/src/services/signup-approval.ts`), so approve them in **Admin → Users**, or turn approval
+off there.
+
+### If the review is blocked
+
+Review stops before anything is created when something on the domain is in the way: existing DNS
+records or Workers routes on the hostnames SAM needs, or no active certificate for a subdomain.
+The message names what it found. Select **Use a different domain**, or remove what is in the way in
+the Cloudflare dashboard and select **I've removed them — check again**. An earlier installation
+you deleted can leave routes behind that block a new one on the same domain.
+
+### If the build fails
+
+The page says **Installation needs attention** and which stage it stopped in. Select **Retry
+deployment** to resume; work that already finished is reused. **Technical details** has the error
+to include if you report it.
+
+## Come back later
+
+The installation service is a Worker in your account named `sam-maintenance-…`, at its
+`workers.dev` address. Bookmark it when you first open it; you can also find it under **Workers &
+Pages** in the Cloudflare dashboard. Opening it asks for your **Recovery credential** (**Open your
+installation service**).
+The page has four tabs (`apps/installer/src/service/owner-page.ts`): **Overview** (the build, the
+deployed version, **Check for an update** and the installation details), **Source** (the
+installation's own copy of SAM's code), **Agents** (agent access, the deploy queue and recent agent
+calls) and **Settings** (staging mode, the GitHub read token, and access and recovery). A tab with
+something that needs you carries a dot. The page appears at once and fills each tab in from what
+the service last recorded; it never waits for a running build or a check of GitHub. The service
+itself checks the build every 30 seconds while one is unsettled, records its outcome and updates
+itself, with or without the page open (`apps/installer/src/service/job-watch.ts`). Long lists
+show their newest entries, with the rest behind **Show N older**.
+
+Under **Settings → Access & recovery** you can **Replace recovery credential** (save the new one before you
+confirm; the old one keeps working until then) and **Sign out**. A session lasts 24 hours.
+
+## Update your SAM
+
+In the installation service, select **Check for an update**. If a newer SAM release exists, **Review
+your update** shows which version it would install; select **Approve and deploy this version**.
+Updates only move forward to newer releases. An update changes SAM's code, not its data: it is not
+a database rollback, so rolling back to an older version isn't offered. A release is the newest
+commit on SAM's `main` branch whose full test run succeeded, tagged daily as `vYYYY.MM.DD`
+(`.github/workflows/release.yml`).
+
+### If SAM's GitHub history was replaced
+
+SAM's maintainers may restart the repository's git history: a new first commit becomes `main`,
+and the old history stays on GitHub under an archive tag. Your installation then runs a commit
+that shares no history with the new `main`, so no release can be shown to be newer than it.
+**Check for an update** then shows **GitHub history was replaced** instead of refusing
+(`apps/installer/src/service/history-replaced.ts`). It is offered only when:
+
+- the release is on GitHub `main`;
+- GitHub still knows your installed commit (the archive tag keeps it);
+- GitHub finds no common history between the two.
+
+Approve it once if you expected the restart. That release becomes your new starting point, and
+later updates must be newer than it again. Agents can never approve it: an agent deploy across a
+replaced history is refused with `HISTORY_REPLACED`. Your approval is listed under **Agent
+access → Recent agent calls and owner approvals**, and the build re-checks the same conditions
+before it starts.
+
+### How the update check reads GitHub
+
+GitHub allows few anonymous API calls from Cloudflare's shared network addresses, so the check
+avoids them where it can (`apps/installer/src/service/github-read.ts`):
+
+- **The latest release** comes from git's own protocol (the newest `vYYYY.MM.DD` tag and its
+  commit), which GitHub's API limit does not count.
+- **"Is it newer?"** is answered from the installation's own copy of SAM's code (below) when that
+  copy holds the release, and by GitHub's compare otherwise. GitHub is still asked whether it knows
+  the release commit.
+- **Every GitHub read is retried** when GitHub is rate limiting, failing (5xx) or slow, within
+  about 45 seconds per check. Vars on the service's Worker tune this:
+  `GITHUB_READ_BUDGET_SECONDS` (default 45), `GITHUB_READ_ATTEMPTS` (default 3) and
+  `GITHUB_READ_BACKOFF_MS` (first retry delay, default 1000, doubled per attempt).
+
+If a read still fails, the page names it, for example **GitHub refused the request (rate limited)
+while checking that the release is newer than your installed source. Retry in a few minutes.**
+That is a different message from **This release does not support this installer protocol**, which
+means the release itself cannot be installed this way. Your installation is unchanged either way.
+
+**GitHub read token.** If GitHub keeps rate limiting the check, add a token under **Settings → GitHub read
+token** on the service page: a fine-grained personal access token with **Public repositories
+(read-only)** access, or a classic token with no scopes. The service checks the token with GitHub,
+refuses a classic token that carries any scope, and stores it as a secret of the service's Worker
+(`GITHUB_READ_TOKEN`, `apps/installer/src/service/github-token.ts`). It is sent only to GitHub's API
+and file hosts, never shown again and never logged. **Remove the token** deletes it. The service
+cannot see a fine-grained token's permissions, so give it nothing beyond public read access.
+Saving or removing it deploys a new version of the service, so it is refused while a deployment or
+a sync is running.
+
+**Logs.** The service's Worker has Workers Logs on (set when it is created and on every
+self-update). Each failed read logs a `Source read failed` line with the check (`release`,
+`compare`, `commit`, `raw` or `artifacts`), the HTTP status and GitHub's rate-limit headers. See
+them under **Workers & Pages → the `sam-maintenance-…` Worker → Logs** in the Cloudflare dashboard.
+
+### The service updates itself
+
+After every successful install, update or takeover, the installation service also updates itself
+to the version that ships with the SAM it just deployed (`apps/installer/src/service/self-update.ts`).
+Its vars, secrets and stored state stay as they are. If that step fails, your SAM is still
+deployed: the service page says the service could not update itself, keeps running its current
+version, and tries again after the next successful deployment. The service's `/health` page
+reports its running version. To undo a service update, roll the `sam-maintenance-…` Worker back to
+its previous version under **Workers & Pages → Deployments** in the Cloudflare dashboard.
+
+Services created before this arrived (around 10 December 2026) don't update themselves: if your
+service's `/health` page shows no `version`, updating SAM leaves the service on the code it was
+created with. Updates still work from it, but it doesn't have the newer parts of the page described
+below, such as **Agent access**, **Staging mode** and the **GitHub read token**, and its update
+check uses GitHub's anonymous API: if **Check for an update** fails because GitHub is busy, try
+again later.
+
+### The installation's own copy of SAM's code
+
+Where your Cloudflare account has [Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/)
+and the service's token was granted it, the installation service keeps its own copy of SAM's code
+in your account: an Artifacts repo named `<service name>-source` (`apps/installer/src/service/internal-repo.ts`).
+
+- **Created once, then filled.** The service creates the repo empty and a short job in your
+  account fills it with SAM's `main` branch from GitHub, with its full history (the builder restores SAM's code from a full clone),
+  in pushes small enough for Artifacts' per-push limits (`apps/installer/src/service/sync-supervisor.ts`).
+  Cloudflare's own import is not used: it refuses repositories over 40 MB. The service page shows
+  **Filling internal repo: N of M commits**; a fill that stops (a time limit, a deployment, a
+  refused push) continues from where it stopped about ten minutes later, or at once with
+  **Check again**. Builds use GitHub until the fill finishes.
+- **Kept current.** Once a day, and whenever you select **Sync now** on the service page's **Source** tab, a short
+  job in your account fast-forwards the copy to GitHub's `main` (`apps/installer/src/service/sync-supervisor.ts`).
+  If the copy's `main` was rewritten (it is not an earlier point of GitHub's, for example because
+  an agent pushed to it), the sync moves it back onto GitHub's `main`. If GitHub's history itself was
+  rewritten, so the copy shares no history with it, the copy is refilled from scratch, in pushes,
+  and the page says **GitHub main's history was rewritten; refilling** with its progress. A gap too
+  large for one push is sent as several smaller pushes. The page shows the last
+  sync time, the commit and any error. A sync never runs while SAM is being deployed.
+- **Builds use it.** Installs and updates clone the approved commit from this copy with a
+  short-lived, read-only token, revoked once the source is ready. A commit the copy does not hold
+  yet, such as a release newer than the last sync, is built from GitHub as before, and the
+  service starts a sync. The page's installation details say where the last build came from.
+
+Without Artifacts, if the service's token lacks the Artifacts permission, or if Cloudflare refuses
+to create the repo, the page shows **Internal repo unavailable** with the reason, and builds take
+SAM's code from GitHub meanwhile. The service checks again every six hours, or at once with
+**Check again**.
+Nothing fails because Artifacts is missing. Updates still move forward only, to the latest
+release.
+
+### Let SAM agents use the installation service
+
+SAM agents can push to the internal repo, deploy a commit, follow the build and sync the repo,
+using the [workload identity token](/docs/guides/workload-identity/) their own SAM installation
+issues (`apps/installer/src/service/agent-api.ts`). Nothing is allowed until you trust them, and
+only you can do that, on the service page's **Agents** tab: no agent and no API can change the setting. Trusting a
+project lets its agents deploy to this installation with its Cloudflare credentials, so trust only
+projects whose agents you would let deploy.
+
+**Turn it on.** On the service page, open **Agents → Agent access → Trust setting**, enter JSON naming the
+SAM installation that issues the tokens and the projects whose agents you trust, and select **Save
+trust setting**. Find the issuer, project ID and user ID in a chat's **Details → Workload identity
+(OIDC)** on that installation. Once saved, the section is marked **On** and shows the address agents'
+tokens must name.
+
+```json
+{
+  "issuer": "https://api.example.com/oidc",
+  "allowedSources": [{ "projectId": "TRUSTED_PROJECT_ID", "userId": "TRUSTED_USER_ID" }]
+}
+```
+
+| Field                     | Required | Meaning                                                                                                                      |
+| ------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `issuer`                  | yes      | The issuing installation's issuer, exactly as shown. `https`, a public host, no trailing slash.                              |
+| `allowedSources`          | yes      | Up to 50 entries. Each names a `projectId`; add `userId` to trust only that user's agents, `agentProfileId` for one profile. |
+| `maxCallsPerHour`         | no       | Calls per issuer, project and user in each hour, `1`–`10000`. Default `240`.                                                 |
+| `maxAttemptsPerIpPerHour` | no       | Calls per client IP in each hour, counted before the token is checked, `1`–`100000`. Default `600`.                          |
+| `jwksCacheSeconds`        | no       | How long the issuer's public keys are cached, `30`–`3600`. Default `600`.                                                    |
+| `jwksTimeoutSeconds`      | no       | Timeout for fetching those keys, `1`–`30`. Default `5`.                                                                      |
+| `clockToleranceSeconds`   | no       | Allowed clock difference, `0`–`300`. Default `30`.                                                                           |
+
+An unknown field, a missing field or an invalid value is refused and the previous setting stays.
+Save an empty box to turn agent access off; while it is off, the agent API does not exist. The
+tab also lists the last 50 agent calls (the newest eight in view, the rest behind **Show N
+older**), and counts calls refused before trust was established: an invalid token, or a valid one
+from a project or user you did not list.
+
+<img
+  src="/images/docs/installer-agent-access-mobile.png"
+  alt="The installation service's Agents tab on a phone. Agent access is marked On: agents from the sources below may push to the internal repo, deploy, read job status and sync, and their tokens must name the audience https://sam-maintenance-0123456789abcdef.example.workers.dev. The open Trust setting holds JSON with the issuer https://api.example.com/oidc and one allowed project, above Save trust setting. The Deploy queue pane is held by Fix login redirect until 10:14 UTC, with Add CSV export waiting, and Clear the deploy queue. Recent agent calls and owner approvals lists a queue reservation and a deploy of commit 3f9c2e7a1b64 that was accepted (202) with its job, each with its time, project, user and task, then a note that one call was refused before trust was established, from a source not listed."
+  width="320"
+/>
+
+**The audience** is the service's own address, for example
+`https://sam-maintenance-0123456789abcdef.example.workers.dev`, shown in the section. A token
+requested for any other audience is refused, and so is one that is expired, signed by another key,
+from another issuer, or from a project or user you did not list. The service checks the token
+itself (`apps/installer/src/service/agent-identity.ts`): RS256 signature against the issuer's
+published keys, issuer, audience, expiry and issue time, as SAM's [agent sign-in](/docs/guides/agent-sign-in/)
+does. A token can be used for several calls until it expires (at most 10 minutes).
+
+**What agents can do.** Every call sends `Authorization: Bearer <token>` and gets JSON back.
+
+| Call                            | What it does                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /api/agent/push-token`    | Returns `{ remote, token, expiresAt, branchPrefix }`: a token that can write to the internal repo, for 30 minutes by default (`AGENT_PUSH_TOKEN_SECONDS`, 60–7200).                                                                                                                                                                                                                                                |
+| `POST /api/agent/deploy`        | Body `{ "commit": "<40-character SHA>" }`, optionally `"holdMinutes"`. Builds and deploys a commit the internal repo holds, through the same path as your updates. The caller must hold the deploy queue's turn (below). Which commits are allowed depends on staging mode (below). Answers `202` with `jobId` and `holdExpiresAt`, `409` `NOT_YOUR_TURN` with the queue, or `409` with the running job's `jobId`. |
+| `GET /api/agent/jobs/{id}`      | Status, current phase, start and end times, the failure reason, and the last log lines of a stopped job (the same lines as the page's **Technical details**). Only the most recent job is kept.                                                                                                                                                                                                                    |
+| `POST /api/agent/sync`          | Starts a sync of the internal repo from GitHub `main`.                                                                                                                                                                                                                                                                                                                                                             |
+| `POST /api/agent/queue/reserve` | Body `{ "taskId"?, "label"? }`, for display only. Takes or renews a place in the deploy queue. Answers `reservation` (`reserved`, `renewed` or `holds`) and the queue.                                                                                                                                                                                                                                             |
+| `GET /api/agent/queue`          | The holder, the queue with each entry's estimated turn, and `you`: `holds`, `mayDeploy`, `position`, `turnStarts`, `turnEnds`.                                                                                                                                                                                                                                                                                     |
+| `POST /api/agent/queue/release` | Gives up the hold or the place. Answers `released` (`holder`, `queue` or `nothing`) and the queue.                                                                                                                                                                                                                                                                                                                 |
+
+Every answer to a trusted agent carries `mode`: `staging` or `production`.
+
+Agents never start a first install or a takeover: a deploy needs a finished first deployment.
+The service adds no other checks to a deploy: no smoke tests, Durable Object migration guards or
+audits. Agents run tests and other checks themselves.
+
+**Staging mode.** A setting on the service page, under **Settings → Staging mode**, that only you can change
+(`apps/installer/src/service/staging-mode.ts`). No agent route reads or writes it. Turning it on
+asks you to confirm: trusted agents can then deploy code they wrote, and that code runs with this
+installation's Cloudflare credentials. Use it for test installations only. While it is on, a
+banner under the page's header says so on every tab, and **Change history** lists the last 20
+changes. A job keeps the
+mode it was requested under, including when you resume it. To turn it on, tick the box and select
+**Turn staging mode on**; **Turn staging mode off** reverses it.
+
+<img
+  src="/images/docs/installer-staging-mode-mobile.png"
+  alt="The Staging mode section while it is off, marked Off: agent deploys need a commit on GitHub main that is newer than the deployed one. An unticked box reads Trusted agents may then deploy code they wrote with this installation's Cloudflare credentials. Use it for test installations only. Below it is Turn staging mode on."
+  width="320"
+/>
+
+|                                             | Off (default)                                                                               | On                                                                                                       |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Commits an agent may deploy                 | On GitHub `main`, newer than the deployed commit, with the internal `main` following GitHub | Any commit the internal repo holds: `agent/...` branches, older commits and the deployed commit included |
+| Always required                             | A full 40-character SHA, in the internal repo, supporting the installer                     | The same                                                                                                 |
+| A database ahead of the code                | A takeover refuses it                                                                       | Accepted (a takeover still needs an administrator)                                                       |
+| Migration safety checks for destructive SQL | Run                                                                                         | Run                                                                                                      |
+| This service's own code                     | Updates itself from the deployed commit                                                     | An agent deploy never replaces it; your updates still do                                                 |
+| Your updates                                | Latest release, forward only, with your approval                                            | The same                                                                                                 |
+
+**Deploy queue.** One agent at a time may deploy, in reservation order
+(`apps/installer/src/service/agent-queue.ts`). It follows the same rules the staging GitHub
+workflow used:
+
+- The **holder** may deploy again until its hold expires. A deploy holds the slot for the expected
+  deploy time (`AGENT_QUEUE_EXPECTED_DEPLOY_MINUTES`, default 30) plus `holdMinutes` of live checks
+  (`AGENT_QUEUE_DEFAULT_HOLD_MINUTES`, default 30, at most `AGENT_QUEUE_MAX_HOLD_MINUTES`, default 120).
+- When the slot is free, the first in the queue has a **turn** of `AGENT_QUEUE_GRACE_MINUTES`
+  (default 10) to deploy. After an early release the turn lasts until the holder's announced expiry
+  plus that grace. A missed turn drops the entry and the next one gets its own. A turn end already
+  reported is never moved earlier.
+- A deploy into a free slot that nobody waits for goes straight through.
+- A reservation expires after `AGENT_QUEUE_RESERVATION_MINUTES` (default 480) unless renewed by
+  reserving again, which keeps the place. The queue holds at most `AGENT_QUEUE_MAX_ENTRIES`
+  entries (default 50, at most 60), and one user at most `AGENT_QUEUE_MAX_ENTRIES_PER_USER`
+  places, the hold included (default 3).
+- A place belongs to the verified token's issuer, project, user and task (or workspace, for a
+  token without a task). The `taskId` and `label` an agent sends are shown, never trusted.
+
+The page's **Agents** tab shows the holder and the queue (the first five waiting in view), with
+**Clear the deploy queue** to drop the holder and every reservation.
+
+**Push to `agent/...` branches.** Artifacts tokens cannot be limited to some branches, so a push
+token could also move `main`. Agents push to `refs/heads/agent/<name>` by convention, and the
+service does not rely on that: before every agent deploy it checks that the internal `main` is
+GitHub's `main` or an earlier point of it (`apps/installer/src/service/main-integrity.ts`). If it is
+not, the deploy is refused, the page shows **The internal main was rewritten**, and a sync moves
+it back onto GitHub's `main`.
+
+**Audit log.** Each call from a verified agent is recorded in the service: issuer, project, user
+and task, the call, the commit or job, the result and the time. The log keeps the last 200 calls
+(`AGENT_AUDIT_MAX_ENTRIES`, at most 250) from the last 30 days (`AGENT_AUDIT_RETENTION_DAYS`).
+Tokens are never recorded or logged.
+
+An agent run from a SAM chat, with `exec_with_secrets` and `oidc: { audience: "<service address>" }`
+so the command receives `SAM_OIDC_TOKEN`:
+
+```bash
+SERVICE=https://sam-maintenance-0123456789abcdef.example.workers.dev
+auth=(-H "Authorization: Bearer $SAM_OIDC_TOKEN")
+json=(-H 'content-type: application/json')
+# 1. Reserve; repeat (with a fresh token) until .queue.you.mayDeploy is true.
+curl -sS --fail-with-body -X POST "${auth[@]}" "${json[@]}" -d '{"label":"my-change"}' \
+  "$SERVICE/api/agent/queue/reserve" | jq .queue.you
+# 2. Push.
+push=$(curl -sS --fail-with-body -X POST "${auth[@]}" "$SERVICE/api/agent/push-token")
+remote=$(jq -r .remote <<<"$push"); token=$(jq -r .token <<<"$push")
+# The push token reaches git through its environment, never a URL or the command line.
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$remote.extraHeader" \
+  GIT_CONFIG_VALUE_0="Authorization: Bearer $token" \
+  git push "$remote" "HEAD:refs/heads/agent/my-change"
+# 3. Deploy, holding the slot for 30 minutes of checks after the build.
+job=$(curl -sS --fail-with-body -X POST "${auth[@]}" "${json[@]}" \
+  -d "{\"commit\":\"$(git rev-parse HEAD)\",\"holdMinutes\":30}" "$SERVICE/api/agent/deploy" | jq -r .jobId)
+# 4. Follow the build until .status is completed (or failed).
+curl -sS "${auth[@]}" "$SERVICE/api/agent/jobs/$job"
+# 5. After your checks, release.
+curl -sS -X POST "${auth[@]}" "${json[@]}" -d '{}' "$SERVICE/api/agent/queue/release"
+```
+
+Workload identity tokens live a few minutes, so follow a long build with a fresh token on each
+status call. Without staging mode, agents can deploy only commits already on GitHub `main`.
+
+## Move an existing SAM to the installer
+
+If your SAM was deployed some other way, for example from a GitHub fork by its **Deploy Production**
+workflow, an installation service can take it over. From then on you update it from the service.
+Your fork's workflows are no longer needed, and they must not run again: a later **Deploy
+Production** or **Update Self-Hosted Instance** run would deploy the fork's code and its GitHub
+Environment settings over your SAM (`.github/workflows/deploy-reusable.yml`), undoing updates made
+through the service.
+
+1. In the installer, choose the account and the domain your SAM runs on.
+2. Open **This domain already runs SAM**, tick **Take over the SAM already running here** and enter
+   its deploy-state passphrase: the `PULUMI_CONFIG_PASSPHRASE` the deployment was set up with. It
+   passes through the installer, which drops its copy at handoff, and is then kept only as a secret
+   of the installation service in your account. A wrong passphrase stops the takeover at its first
+   check, before it reads or changes your deployment (`refuseUnopenableState`). The passphrase
+   opens your deploy state, which may still hold copies of your keys, so enter it only at an
+   installer you trust: check the address, or
+   [host the installer yourself](#host-the-installer-yourself). The administrator email on the form
+   is not used to change who administers your SAM; it is only shown on your installation service.
+3. Only if your deployment sets `PULUMI_STATE_BUCKET`: enter that bucket's name under **Its
+   deploy-state bucket**. Otherwise leave it empty.
+4. **Review** finds the deployment from its API Worker route (`<prefix>-api-<stack>`) and its assets
+   bucket (`<prefix>-<stack>-assets`), and its deploy state in the bucket you named or else in
+   `<prefix>-pulumi-state` or `<prefix>-pulumi-state-<environment>`
+   (`previewAdoption`, `apps/installer/src/adoption-plan.ts`). It shows what it will take over. If
+   it can't identify exactly one deployment and one deploy-state bucket, it stops there: for
+   example when the bucket you named does not exist, or when both usual names exist and you named
+   neither.
+5. Create the installation service, open it, then tick **Check and take over this existing
+   installation** and select **Take over SAM**.
+6. When the takeover has finished, disable both workflows in the fork (**Actions**, select the
+   workflow, **Disable workflow**), or archive the fork.
+7. Retire the fork's credentials once you have checked that your SAM works. Your SAM no longer uses
+   the Cloudflare API token and R2 access key the fork deployed with: the takeover gave its API
+   Worker the installation service's own token and storage key (`CF_API_TOKEN`, `R2_ACCESS_KEY_ID`
+   and `R2_SECRET_ACCESS_KEY` in `scripts/deploy/configure-secrets.sh`). Revoke the old ones in
+   Cloudflare and delete the secrets from the fork's GitHub Environment, including its copy of the
+   passphrase. One exception: other Worker secrets are left as they are, so if the same token was
+   also set as `DEVCONTAINER_CACHE_CLOUDFLARE_API_TOKEN` or `CF_AIG_TOKEN`, replace those first.
+   Keep your own copy of the passphrase somewhere safe; the service cannot show it back to you.
+
+The takeover deploys the installer's approved source over your deployment. It first checks that
+this creates, replaces or deletes none of your resources, and it keeps your keys, settings and
+users (`scripts/deploy/installer-engine-adoption.ts`). The few settings the deploy applies outside
+that check are listed under "What the deploy itself applies" below:
+
+- **It stops before reading or changing your deployment** when the passphrase does not open the
+  deploy state (`refuseUnopenableState`). Start the takeover again from the installer with the right
+  one.
+- **It stops before changing your deployment** while forced setup is switched on
+  (`SETUP_FORCE=true`, `refuseForcedSetup`). That switch reopens the setup page for account
+  recovery. A takeover would switch it off under you, and keeping it on would leave an emergency
+  switch on for good. Finish the recovery and remove it first.
+- **It stops before changing your deployment** when your SAM still keeps `AI_PROXY_ENABLED` or
+  `AI_PROXY_DEFAULT_MODEL` as a Worker secret, as releases from before those became ordinary
+  settings did (`refuseShadowedSettings`). Every deploy deletes those secrets, and the service
+  cannot read one to keep its value. Update your SAM once the way it was deployed, then take over.
+- **It stops before changing your deployment** when your SAM has no active administrator, which
+  means its first-run setup was never finished (`refuseWithoutOwner`). A takeover binds no owner
+  and hands over no setup token. Finish setup on the existing deployment first, or install a new
+  SAM instead.
+- **It stops before changing your deployment** when one of your SAM's two databases (the main one
+  or the observability one) is newer than the approved source (it has migrations the source lacks,
+  `refuseRollback`), because the older code could not run on it. Update your SAM the way it was deployed first, or wait for the next SAM release. This
+  check is on the database, not on the code: a SAM that runs newer code on the same database is
+  replaced by the approved source you reviewed.
+- **It stops before changing your deployment or its deploy state** when a preview (with a
+  read-only refresh) would create, replace or delete any resource, or change one in place, and
+  lists them under **Technical details**, with the names of the settings each change would touch
+  (`refusedTakeoverSteps`, `scripts/deploy/installer-engine-takeover-steps.ts`). The one in-place
+  change it allows is to the Pages project, and only to properties SAM never sets: its deployment
+  records, which change with every web deploy, and its git build settings (`buildConfig`,
+  `buildImageAutoUpgrade`), which a project SAM uploads finished files to never uses, and which
+  older projects report as changed on every deploy. A change to anything else on it, such as its
+  production branch, stops the takeover. The same check runs again immediately before the change
+  is applied.
+- **It never creates** a deploy-state bucket or stack: a missing one stops the takeover.
+- **It writes nothing to your deploy-state bucket until its checks pass.** The takeover run keeps
+  no build cache there (`openEngineBuildCache` is off for it), so a takeover that stops leaves the
+  bucket as it found it. Later updates do keep their build cache in that bucket.
+- **Your keys stay**: the installation keys the API Worker holds (`ENCRYPTION_KEY`, the JWT, signing
+  and VAPID keys) are never read, replaced or created by a takeover or by any later update; a
+  deploy only checks, by name, that they are there (`scripts/deploy/installation-keys.ts`). If
+  your deploy state still holds old copies of them, the takeover removes those copies from the
+  state once the Worker is shown to have every key (`retireKeyResources`), and both resource
+  checks leave them out, since they exist only in the state. A `VAPID_SUBJECT` you set yourself is
+  kept as it is.
+- **Your settings stay**: Worker settings your deployment runs with that differ from SAM's defaults,
+  such as `REQUIRE_APPROVAL=false`, are read back from the deployed Worker and kept, on the takeover
+  and on every update (`carryDeployedVars`). A setting equal to the default is not kept. One limit:
+  the service cannot tell a setting you chose from a default that a later release has since
+  changed, so a setting whose default changes keeps its old value on your SAM. Agent sign-in trust
+  and other Worker secrets, such as your GitHub App credentials, are left untouched. The databases
+  keep their read-replication mode, on the takeover and on every update, because a fork that set
+  `D1_READ_REPLICATION_MODE` did so in a GitHub Environment the service cannot see.
+- **Your users stay**: no owner email is set and no setup token is handed out, because the
+  deployment already has its administrators.
+
+- **Your email setup stays**: a SAM that sends email (its API Worker has the `AGENT_EMAIL` binding,
+  `deployedAgentEmail`) keeps it, using the sending subdomain that exists. A SAM without it is not
+  given it: the takeover and later updates never onboard `agents.<your domain>` for sending or
+  write its DNS records, as a new installation would. The service has no way to turn email on for
+  such a SAM yet.
+
+**What the deploy itself applies.** Besides the Worker code, the web app and any new database
+migrations, deploying the approved source applies the service configuration that source needs,
+outside the resource check above: the upload CORS rule on the assets bucket
+(`configure-r2-cors.sh`), the AI Gateway if your account does not have it yet
+(`configure-ai-gateway.sh`), and the tail Worker. A fork's own deploy applies the same.
+
+**What is not carried.** The service reads your settings from the deployed Worker, so it cannot
+see settings that live only in your fork's GitHub Environment and never reach the Worker as a
+readable value. These return to SAM's defaults on the takeover:
+
+- `SANDBOX_CONTAINER_MAX_INSTANCES`, `VM_AGENT_CONTAINER_MAX_INSTANCES` and
+  `DEPLOY_BUILDER_INSTANCE_TYPE` (container limits and the builder's instance type;
+  `DEPLOY_BUILDER_MAX_INSTANCES` is carried);
+- the web app's build-time `VITE_*` variables;
+- an explicit `ARTIFACTS_BINDING_ENABLED`, which goes back to automatic detection.
+
+Pulumi stack options you set, such as storage retention periods or the Pages production branch,
+are not reset: the takeover stops and names the resource instead.
+
+The check covers your infrastructure and your database, not your code: the takeover deploys SAM's
+approved source, so changes you made to the code in a fork are not kept.
+
+Takeover needs a SAM release that supports it: the service refuses a source whose installer
+protocol does not declare `adoption`, so an older engine can never install a second SAM over yours.
+The installation service's storage credential covers the whole deploy-state bucket. A deployment
+whose deploy state lives in another installation's bucket (such as a secondary staging
+installation) is not found under the bucket names the takeover looks for, so it is not taken over
+by default. Naming that shared bucket yourself does allow it, and the service then holds the key
+to the other installation's state as well: give each deployment its own bucket first.
+
+## Remove an installation
+
+There is no automatic uninstall. To remove SAM, delete its Workers, storage and DNS records in the
+Cloudflare dashboard, then the `sam-maintenance-…` installation service, and revoke the
+installer's authorization in your Cloudflare profile. Keep any data you want first. Leftover
+Workers routes block a new installation on the same domain until you remove them.
+
+## What the installer can access
+
+The hosted installer receives a short-lived Cloudflare OAuth token with the permissions you approve,
+for 15 minutes by default. At handoff it passes the work to the installation service in your
+account and drops its own copies. Deployment permissions can cover existing Workers in that
+account, not only SAM's. You can revoke the authorization from your Cloudflare profile at any time;
+that doesn't delete what was already created in your account. The installation service stores a
+hash of your recovery credential, not the credential itself.
+
+## Host the installer yourself
+
+Self-hosting lets you review and pin the installer source, then run it in an account you control. You do not need to deploy the main SAM application to host the installer.
+
+### Before you start
+
+You need:
+
+- A Cloudflare account with Workers Paid enabled, and a domain active in that account.
+- Node.js 22.23.4 or newer (or any Node.js 24+) and pnpm 9.15.9.
+- The [SAM repository](https://github.com/raphaeltm/simple-agent-manager), checked out at the version you want to trust.
+- A Cloudflare API token scoped to that account and zone, with Account Settings Read, Workers Scripts Edit, OAuth Client Read/Write, and permissions for Workers Custom Domains and Workers Routes. Review Cloudflare's current permission names before granting access.
+
+### Deploy
+
+Install the repository dependencies, then supply your account credentials through your shell or secret manager. Do not commit the token or paste it into an issue or chat. `INSTALLER_MODE=full` is what lets the installer install SAM; without it, a new installer starts in bootstrap mode and only creates the installation service.
+
+```sh
+pnpm install --frozen-lockfile
+export CLOUDFLARE_API_TOKEN
+export CLOUDFLARE_ACCOUNT_ID
+export BASE_DOMAIN=example.com
+export INSTALLER_MODE=full
+pnpm --filter @simple-agent-manager/installer run deploy
+```
+
+The deployment creates the installer at `https://install.example.com`, provisions its private OAuth client, and stores the client credentials as Worker secrets. It uses its own session storage and does not share marketing analytics or SAM login sessions.
+
+Open that address and sign in with Cloudflare. Private clients can only be authorized by members of the owning Cloudflare account. Public promotion is self-serve: supply a name, logo, client URL and scopes, verify the client URL's domain with a DNS TXT record, then change visibility to public. There is no approval queue, and promotion is permanent. See Cloudflare's [domain verification and public-client setup](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/).
+
+### What full mode asks for
+
+In full mode the installer's OAuth client asks for the broader permissions an installation needs: Workers, KV, R2, D1,
+Containers, DNS, certificates, Workers routes, AI Gateway, API tokens, email sending and routing,
+and Cloudflare Artifacts (the full list is `FULL_SCOPES` in `apps/installer/scripts/deploy.mjs`).
+Redeploying without `INSTALLER_MODE` keeps the deployed mode. The deployment publishes the installer
+before it creates or updates the OAuth client, so a token without OAuth Client write permission
+leaves an installer whose health check never reports `oauthConfigured`.
+
+### Use an existing OAuth client
+
+Set `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET` before running the deployment command. The client must use Authorization Code with `client_secret_post`, the callback `https://install.example.com/oauth/callback`, and, for bootstrap mode, the scopes `account-settings.read workers-scripts.write`. A full-mode installer's client needs every scope in `FULL_SCOPES` (see [What full mode asks for](#what-full-mode-asks-for)). Do not use `workers-scripts.edit`: it is the Workers Editor role, which cannot create the installation service Worker. Refresh tokens are not requested.
+
+If initial client creation succeeds but saving its secret fails, rotate the secret in Cloudflare and supply it through these variables before retrying. Rerunning deployment normally preserves the existing client and secrets.
+
+### Remove your installer
+
+Delete the `sam-installer-self-hosted` Worker and its OAuth client in your Cloudflare dashboard. Remove only the `sam-maintenance-…` services and durable state belonging to installations you no longer need, and revoke outstanding installer authorizations. Installations it made are separate: they live on in the accounts they were installed into (see [Remove an installation](#remove-an-installation)). Review the installation's recorded resource identities and retain needed data or backups before deleting them; there is no automatic uninstall.
+
+## Inspect the code
+
+The standalone app, deployment configuration, tests, and developer README live in [`apps/installer`](https://github.com/raphaeltm/simple-agent-manager/tree/main/apps/installer). The hosted and self-hosted versions use this same app. Source visibility helps you audit it; it does not prevent a hosted operator from changing the running code.

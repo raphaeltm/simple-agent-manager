@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "matcherVersion": "gitleaks-finding-v2-unredacted",
+  "baseCommit": "32dd147d8802a93f9802752e0ebe9d0de0e926a0",
+  "groups": [
+    {
+      "classification": "code-identifier",
+      "reason": "Fresh pinned current-tree review: analytics-forward.ts reads an environment-variable identifier (same bytes at line 339, and at line 343 after PR #2889 added four lines above it); github-app-tokens.ts findings span PEM delimiter comments and parser/encoder code, with no embedded key body. Exact current rule/path/line/bytes only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 1 digest(s) still produced by the current tree at the paths described, content unchanged in kind; 4 digest(s) no longer produced were removed.",
+      "owner": "security",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
+      "digests": ["ecc456aef877ed66b358ddeca553c9a7ae1f9cf5aa429fb514335a9b0942de31"]
+    },
+    {
+      "classification": "documented-example",
+      "reason": "Fresh pinned current-tree review: local mock quickstart uses a bearer placeholder; browser-terminal quickstart shows PEM wrappers with explicit placeholder bodies. Public documentation examples contain no usable credential. Exact current findings only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 2 digest(s) still produced by the current tree at the paths described, content unchanged in kind.",
+      "owner": "security",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
+      "digests": [
+        "21b2baa363c78a8d2fbbf78ddd5eecca2b70b37963a71df4a550215d58b53259",
+        "8dd3a631fc752a17596f955300a74f538d73d9deea3588b16b5bfdd08ca562d8"
+      ]
+    },
+    {
+      "classification": "synthetic-test-fixture",
+      "reason": "Fresh pinned current-tree review: deterministic encryption/JWT/RSA test fixtures, mock credential/API responses, and redaction/parity tests in API, web, shared and VM-agent tests. RSA fixtures are shared test signing keys; token and payment-key strings are synthetic test inputs. Includes the deterministic debugging Worker encryption fixture previously classified as an identifier. Exact current findings only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 23 digest(s) still produced by the current tree at the paths described, content unchanged in kind; 6 digest(s) no longer produced were removed. Moved 2026-12-16 (PR #3166): the base64 test ENCRYPTION_KEY fixture in apps/api/tests/unit/routes/mcp-library-tools.test.ts went from line 80 to 79 after a stale mock line above it was removed; bytes unchanged, digest swapped.",
+      "owner": "security",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
+      "digests": [
+        "08b6973beb0309ed23f7288fa1a81b5e4d8186dd2259960aa8d2fff7710d105a",
+        "110a101b7443fd2b7bdaeade081aeffd784ee639475a2f770ab53c3befb8ed17",
+        "1890267ac0262af98886e14e4f70d5d8d5c9294deccb78d5d6ad686b8d9f3b68",
+        "28a56effde34ab107713ed618f3c9a27a53df8899e2490ebe3bc77aea41fafc8",
+        "2e6676622a4a6e94ba7bf6de164bfe502d67dca554c389a167ee9692ea19f6d0",
+        "34cefde848f0c1c49f44cabb11bcc7d20d84cf9a30d6025488bc6cbd02d21385",
+        "03bbab6e57877e401885107aef9d811db2f9b7d73338ce33a3e721d882ed30f6",
+        "56829340ae1505987a940275bcce15f0af85b3d9cc75012c8afdf5961b0f5b9e",
+        "62856b14639eb5d80d6316e127f70a71fa6050e0ead1dc601ff8f4a179d11778",
+        "65065c32e9ba182668d746c2a1bbdd2af0a907fb63d7c7bc43c3ab1ca821da83",
+        "8009176958a550f96020124cae059ef1d34dee7131f3603cee39787a4ae38146",
+        "88698eceb54eb6fd1933a663b1842bd3e52e0766bafceffa5d2769df72cb45ae",
+        "8aac78085d75ef3930f5a144559771548aeda1b931a533b69bcc8e1655d77ca2",
+        "9e7fb998333cc94b17aedf775be2e8d203d2e27a348feddc79427c19b0fe9ea2",
+        "a3bfb2168fbf3c197263b1921502632fc3b1a6415a4c740efabe5bedd8eecc6d",
+        "b50f9b586a3498492c93826306367d25795cfba4d3852b2ec12a2650c19d56b4",
+        "c4d8a64d82cf39d956a885a828d716ce960fd13c0cec8e359556b427200255b8",
+        "b55c5634a135cf75d1b25da87eedc3d81566ac67a961db06685d3433110c1ffc",
+        "cd372c5591f22da97528170ccaafdcaa070378522bfb8757a108d7935d335a68",
+        "eb874737e51d373527bec3648c9b802c5f2d5d00b108588fc62ba19dee2eedfb",
+        "f2e7c7af178ea8c025dd158f595741b249a114e7052bf8df9237d927ee97db0d",
+        "27dec585063a35af3eaf5eb006860600cdb7c79545706f6c3cc8ba60f335b63b",
+        "5df62a0d499038d1b76cc34e61c556cb7a0e8710c8845445576cb4e79b89be4b"
+      ]
+    },
+    {
+      "classification": "code-identifier",
+      "reason": "Fresh pinned current-tree review: scripts/deploy/types.ts lists a VAPID environment secret name in the Worker secret inventory; the scanner matches the configuration identifier, not a secret value. Exact current finding only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 1 digest(s) still produced by the current tree at the paths described, content unchanged in kind.",
+      "owner": "security",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
+      "digests": ["eb95f7cd4b658cb44cbce7fbf945705166d8af057ddf8f65475f8f7f69bdc028"]
+    },
+    {
+      "classification": "synthetic-test-fixture",
+      "reason": "Fresh pinned current-tree review: web-push unit and notification Durable Object tests use the public RFC 8291 section 5 known-answer authentication secret and sender private-key vector. These deterministic published protocol inputs are not deployment credentials. Exact current findings only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 4 digest(s) still produced by the current tree at the paths described, content unchanged in kind.",
+      "owner": "security",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
+      "digests": [
+        "0107cbaea77a574305b0138d8f7d0f0aaf940ba45e27dbeddb63cea14661bb82",
+        "79f6810f927733e7390adee75db901c182c7702f69a884f4d29b890fab25a6ea",
+        "cbbeacf82046a0817af9b778e6219609dacfc042c9c56b16dff06b92e6ebf6e0",
+        "ec5b29cf74fdbe649a4684e969fd39b019fd080b12db278ac37b9336241898d3"
+      ]
+    },
+    {
+      "classification": "documented-example",
+      "reason": "Fresh pinned current-tree review: archived node-pool completion checklist prose describes administrator credential visibility, queue, fallback, empty-pool and migration states. The detector spans ordinary prose, with no credential assignment. Exact current finding only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 1 digest(s) still produced by the current tree at the paths described, content unchanged in kind.",
+      "owner": "security",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
+      "digests": ["9677b1effbe286eaf5f4a5217b92e8956d54f96d8550b6956ebda0446285d24b"]
+    },
+    {
+      "classification": "code-identifier",
+      "reason": "Re-reviewed 2026-11-12 after expiry: the single finding is apps/www/src/components/GitHubAppSetup.astro line 689, a display row mapping GH_APP_PRIVATE_KEY to a truncated variable expression (code identifier, no key material). Digest unchanged against current tree. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 1 digest(s) still produced by the current tree at the paths described, content unchanged in kind.",
+      "owner": "security",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
+      "digests": ["15613fa56910bf18e53abb4161fda7fda6689b25010a23bd1e30d254ccc8ade5"]
+    },
+    {
+      "classification": "synthetic-test-fixture",
+      "reason": "Worker modularization W4 (PR #2686) re-pin, no new bytes: the same already-reviewed synthetic fixtures moved or shifted lines. The JWT-format fixture in deployment-publish-jobs.test.ts and the placeholder API key in compose-preview-parity.test.ts moved from apps/api/tests/unit/services/ to packages/app-deployment/tests/unit/; the deterministic encryption key and the Stripe-format env value in apps/api/tests/workers/deployment-environment-config.test.ts shifted lines after an import and the cipher constant were added. Each digest's match bytes equal a digest already reviewed in group 2 at the old path or line. Exact current rule/path/line/bytes only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 4 digest(s) still produced by the current tree at the paths described, content unchanged in kind.",
+      "owner": "security",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
+      "digests": [
+        "0668540266fe1a84120dbf112dd614e4d5f0289442c7687e1b80ea641bbf00b5",
+        "a795774a2e28631c0e44d5de0b4b1c2fe44f1fc637e733cdf52e83801de9f297",
+        "c196b6737c7dc269f948016c7d9cdd5139343de3e91d66c0c9ec1afe288ff5ad",
+        "d8ff780285cb598d5429e26548db28ee4472f397f5aa15b14c624c2a1e67e3ca"
+      ]
+    },
+    {
+      "classification": "code-identifier",
+      "reason": "Reviewed 2026-11-12 for worker modularization W7: the PEM header/footer string literals in convertPkcs1ToPkcs8() moved unchanged from apps/api/src/services/github-app-tokens.ts to packages/repo-hosting/src/github-app-tokens.ts. Delimiter references only, no key body. Exact current rule/path/line/bytes only. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 3 digest(s) still produced by the current tree at the paths described, content unchanged in kind.",
+      "owner": "security",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
+      "digests": [
+        "b050c606ef9d5554f41019a04b6037b9e7222d429a3e5a6c21c03a7414f7a740",
+        "e29d9f39d5d508901ff20c3a7d881fb4a7e1e47fb2d68a4b7afcb424b48c105c",
+        "ec04d32901800dd03b4c2dfae3064a8c5889b9cfd76f0b75e1d717d14034bf32"
+      ]
+    },
+    {
+      "classification": "synthetic-test-fixture",
+      "reason": "PR 2760 registers the pre-migration message fixture Durable Object, shifting three previously reviewed test-only signing/encryption fixtures in apps/api/vitest.workers.config.ts by four lines. Verified full matched spans byte-identical to origin/main and each prior line-specific digest already reviewed; only the exact shifted digests are added. Re-reviewed 2026-12-07 (weekly reconciliation, PR #3053) with pinned Gitleaks 8.30.1: 3 digest(s) still produced by the current tree at the paths described, content unchanged in kind. Rebound exact existing rule/path/match/secret bytes after line shifts in PR #3136 (2026-12-15); classification and expiry unchanged.",
+      "owner": "security",
+      "reviewedAt": "2026-12-07T06:20:00.000Z",
+      "expiresAt": "2027-01-06T06:20:00.000Z",
+      "digests": [
+        "3b1a95a5a33c117326fdd737ad4eced4a10a8fe2c8f96eff976d4c93c509005a",
+        "3117794b92f46b2b0f9d7916bf7a0f501f715a8046b87bea781c353fa3afd463",
+        "b94bbde8a597970edceeebd275182344893d643e7bb9c618219105d60157de80"
+      ]
+    },
+    {
+      "classification": "code-identifier",
+      "reason": "Self-host inbound email (L21, #2887): deploy/selfhost/sam-mx config.go agentAddressKeyChars is the public agent-address alphabet (Crockford-style base32 characters), not key material. Exact findings only: the current line and the same line at its earlier position in the port commit 1c023420a. 2026-12-07: 1 digest(s) no longer produced by the current tree or any open PR range were removed. 2026-12-14 weekly re-review with pinned Gitleaks 8.30.1: the tree still produces exactly these findings at the same paths and content; renewed for 30 days.",
+      "owner": "security",
+      "reviewedAt": "2026-12-14T06:11:00.000Z",
+      "expiresAt": "2027-01-13T06:11:00.000Z",
+      "digests": ["9129fd74cffbdc8442feed3af75699051839080524f42afdafdcbaedc227ef56"]
+    },
+    {
+      "classification": "synthetic-test-fixture",
+      "reason": "Self-host inbound email (L21, #2887) tests: a fixed agent address key (a routing identifier inside a public email address) in selfhost-inbound-email.test.ts, and a literal gateway shared secret ending in -test used only by the sam-mx receiver test against an httptest server. Exact current findings only. 2026-12-14 weekly re-review with pinned Gitleaks 8.30.1: the tree still produces exactly these findings at the same paths and content; renewed for 30 days.",
+      "owner": "security",
+      "reviewedAt": "2026-12-14T06:11:00.000Z",
+      "expiresAt": "2027-01-13T06:11:00.000Z",
+      "digests": [
+        "3ea24e85ceb78d673fcb02e42f5d44dfabe7a97fa680f090d0fcf1e79c0eff74",
+        "e2345bc2c8f9744b9067ec77eebb1d7baa52999404834bfb429fb63579062263"
+      ]
+    },
+    {
+      "classification": "documented-example",
+      "reason": "Self-host AWS KMS provider (sealed secrets): scripts/selfhost/testdata/aws-sigv4/get-vanilla-with-session-token holds AWS's published SigV4 test-suite example session token (awslabs/aws-c-auth, AKIDEXAMPLE credentials), copied byte-exact so the signer is checked against AWS's own vectors. Not a credential. Exact current findings only. 2026-12-14 weekly re-review with pinned Gitleaks 8.30.1: the tree still produces exactly these findings at the same paths and content; renewed for 30 days.",
+      "owner": "security",
+      "reviewedAt": "2026-12-14T06:11:00.000Z",
+      "expiresAt": "2027-01-13T06:11:00.000Z",
+      "digests": [
+        "2f680fbf092613edf6d693f56b9f6935342a3210f0d3bc2f14c5c4a6f68aefb2",
+        "89e46bd75a609cb349a30aa5488628928ae95c50aa7f3c8f1161f1857f539762"
+      ]
+    },
+    {
+      "classification": "code-identifier",
+      "reason": "PR #3081 aligned Vitest migration task line 5 contains the original public Git commit identifier, independently verified against GitHub by the local security reviewer with pinned Gitleaks 8.30.1. A code-search keyword elsewhere in the task activates the detector for this ordinary 40-character hexadecimal commit identifier. Exact rule, task path, line and match bytes only; no credential and no scanner or broad-ignore change. 2026-12-14: the weekly reconciliation moved the task file from tasks/active/ to tasks/archive/ with line 5 byte-identical; the digest was re-pinned to the archive path and the old path digest removed.",
+      "owner": "security",
+      "reviewedAt": "2026-12-14T06:11:00.000Z",
+      "expiresAt": "2027-01-13T06:11:00.000Z",
+      "digests": ["7128faa25e4bf7b1171e8bbca5f458c319beab707ad71b4b086ff612e16d82f4"]
+    }
+  ]
+}

@@ -1,0 +1,955 @@
+name: Teardown
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Installation to tear down (staging2 uses the staging credentials; see scripts/deploy/staging-installations.mjs)'
+        required: true
+        type: choice
+        options:
+          - staging
+          - staging2
+          - production
+      confirm:
+        description: 'Type DELETE to confirm teardown'
+        required: true
+        type: string
+      keep_data:
+        description: 'Preserve D1 databases, installation identity, and generated keys during teardown'
+        required: false
+        type: boolean
+        default: false
+      dry_run:
+        description: 'List resources without deleting (preview mode)'
+        required: false
+        type: boolean
+        default: false
+      include_marketing:
+        description: 'Also tear down marketing site (www) resources — shared across environments, use with care'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '22'
+  # Inputs are assigned to env vars to avoid shell injection from ${{ inputs.* }}
+  # interpolation. See: https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions#understanding-the-risk-of-script-injections
+  INPUT_DRY_RUN: ${{ inputs.dry_run }}
+  INPUT_KEEP_DATA: ${{ inputs.keep_data }}
+  INPUT_INCLUDE_MARKETING: ${{ inputs.include_marketing }}
+  INPUT_ENVIRONMENT: ${{ inputs.environment }}
+
+jobs:
+  # Maps the requested installation to the GitHub Environment that holds its credentials.
+  # A secondary installation (staging2) runs with another environment's secrets and differs
+  # only in target; the checked-in allowlist refuses anything else. No secrets in this job.
+  resolve:
+    name: Resolve Installation
+    runs-on: ubuntu-latest
+    if: ${{ github.event.inputs.confirm == 'DELETE' }}
+    outputs:
+      credential_environment: ${{ steps.resolve.outputs.credential_environment }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Resolve credential environment
+        id: resolve
+        env:
+          INSTALLATION: ${{ inputs.environment }}
+        run: node scripts/deploy/staging-installations.mjs credential-environment
+
+  teardown:
+    name: Teardown Cloudflare Resources (${{ inputs.environment }}${{ inputs.dry_run && ' — DRY RUN' || '' }})
+    runs-on: ubuntu-latest
+    needs: resolve
+    environment: ${{ needs.resolve.outputs.credential_environment }}
+    if: ${{ github.event.inputs.confirm == 'DELETE' }}
+
+    steps:
+      # ================================================================
+      # Phase 0: Setup
+      # ================================================================
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+
+      - name: Resolve Resource Names
+        id: names
+        env:
+          INPUT_ENVIRONMENT: ${{ needs.resolve.outputs.credential_environment }}
+          INSTALLATION: ${{ inputs.environment }}
+          RESOURCE_PREFIX: ${{ vars.RESOURCE_PREFIX }}
+          BASE_DOMAIN: ${{ vars.BASE_DOMAIN }}
+          AI_GATEWAY_ID: ${{ vars.AI_GATEWAY_ID }}
+          PULUMI_STATE_BUCKET: ${{ vars.PULUMI_STATE_BUCKET }}
+        run: node scripts/deploy/workflow-resource-names.mjs teardown
+
+      # A secondary installation has its own zone, found by name with the environment's token.
+      # The step fails closed; nothing falls back to the primary's CF_ZONE_ID.
+      - name: Resolve Installation Zone
+        id: zone
+        if: ${{ steps.names.outputs.secondary == 'true' }}
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          ZONE_NAME: ${{ steps.names.outputs.zone_name }}
+        run: node scripts/deploy/resolve-installation-zone.mjs
+
+      - name: Refuse shared marketing teardown for a secondary installation
+        if: ${{ steps.names.outputs.secondary == 'true' && inputs.include_marketing }}
+        run: |
+          echo "::error::include_marketing is shared across installations and cannot be used with a secondary installation."
+          exit 1
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Pulumi CLI
+        uses: pulumi/actions@0ce33695f880624d4f27bd6db25e680c7df4d551 # v7.2.0
+
+      - name: Login to Pulumi R2 Backend
+        id: pulumi_login
+        continue-on-error: true
+        run: |
+          BUCKET_NAME="$PULUMI_STATE_BUCKET"
+          R2_ENDPOINT="${CF_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          # Pulumi >=3.244 (AWS SDK v2) requires an explicit URL scheme on the S3 endpoint;
+          # a scheme-less endpoint fails with 'unsupported protocol scheme ""'.
+          pulumi login "s3://${BUCKET_NAME}?endpoint=https://${R2_ENDPOINT}&region=auto"
+          echo "status=ok" >> "$GITHUB_OUTPUT"
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          PULUMI_STATE_BUCKET: ${{ steps.names.outputs.pulumi_state_bucket }}
+
+      - name: Select Pulumi Stack
+        id: pulumi_stack
+        continue-on-error: true
+        working-directory: infra
+        run: |
+          if pulumi stack select "$STACK" 2>/dev/null; then
+            echo "status=ok" >> "$GITHUB_OUTPUT"
+            echo "Pulumi stack '$STACK' selected."
+          else
+            echo "status=not_found" >> "$GITHUB_OUTPUT"
+            echo "::warning::Pulumi stack '$STACK' not found. Pulumi phases will be skipped."
+          fi
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          STACK: ${{ steps.names.outputs.stack }}
+
+      # ================================================================
+      # Phase 1: Delete Workers (not managed by Pulumi)
+      # Cloudflare Workers Scripts API: DELETE /accounts/{id}/workers/scripts/{name}
+      # ================================================================
+      - name: Delete Tail Worker
+        id: delete_tail_worker
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          WORKER_NAME: ${{ steps.names.outputs.tail_worker }}
+        run: |
+          API="https://api.cloudflare.com/client/v4"
+
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+              "$API/accounts/$CF_ACCOUNT_ID/workers/scripts/$WORKER_NAME" \
+              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
+            if [ "$HTTP_CODE" = "200" ]; then
+              echo "DRY RUN: Would delete Tail Worker '$WORKER_NAME' (exists)"
+              echo "status=dry_run_exists" >> "$GITHUB_OUTPUT"
+            else
+              echo "DRY RUN: Tail Worker '$WORKER_NAME' not found (HTTP $HTTP_CODE)"
+              echo "status=dry_run_not_found" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          echo "Deleting Tail Worker: $WORKER_NAME"
+          RESPONSE=$(curl -s -w "\n%{http_code}" \
+            "$API/accounts/$CF_ACCOUNT_ID/workers/scripts/$WORKER_NAME?force=true" \
+            -X DELETE \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
+          HTTP_CODE=$(echo "$RESPONSE" | tail -1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+
+          if echo "$BODY" | jq -e '.success == true' > /dev/null 2>&1; then
+            echo "Tail Worker deleted."
+            echo "status=deleted" >> "$GITHUB_OUTPUT"
+          elif [ "$HTTP_CODE" = "404" ]; then
+            echo "Tail Worker not found (already deleted)."
+            echo "status=not_found" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Failed to delete Tail Worker (HTTP $HTTP_CODE): $(echo "$BODY" | jq -r '[.errors[]?.message] | join("; ")' 2>/dev/null | tr -d '\r\n:' | cut -c1-200)"
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Delete API Worker
+        id: delete_api_worker
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          WORKER_NAME: ${{ steps.names.outputs.api_worker }}
+        run: |
+          API="https://api.cloudflare.com/client/v4"
+
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+              "$API/accounts/$CF_ACCOUNT_ID/workers/scripts/$WORKER_NAME" \
+              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
+            if [ "$HTTP_CODE" = "200" ]; then
+              echo "DRY RUN: Would delete API Worker '$WORKER_NAME' (exists)"
+              echo "status=dry_run_exists" >> "$GITHUB_OUTPUT"
+            else
+              echo "DRY RUN: API Worker '$WORKER_NAME' not found (HTTP $HTTP_CODE)"
+              echo "status=dry_run_not_found" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          # force=true also deletes the Worker's Durable Object namespaces and their data, so it
+          # is used only on a full teardown; keep_data leaves a Worker with Durable Objects.
+          FORCE_QUERY=""
+          if [ "$INPUT_KEEP_DATA" != "true" ]; then FORCE_QUERY="?force=true"; fi
+          echo "Deleting API Worker: $WORKER_NAME"
+          RESPONSE=$(curl -s -w "\n%{http_code}" \
+            "$API/accounts/$CF_ACCOUNT_ID/workers/scripts/$WORKER_NAME$FORCE_QUERY" \
+            -X DELETE \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
+          HTTP_CODE=$(echo "$RESPONSE" | tail -1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+
+          if echo "$BODY" | jq -e '.success == true' > /dev/null 2>&1; then
+            echo "API Worker deleted."
+            echo "status=deleted" >> "$GITHUB_OUTPUT"
+          elif [ "$HTTP_CODE" = "404" ]; then
+            echo "API Worker not found (already deleted)."
+            echo "status=not_found" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Failed to delete API Worker (HTTP $HTTP_CODE): $(echo "$BODY" | jq -r '[.errors[]?.message] | join("; ")' 2>/dev/null | tr -d '\r\n:' | cut -c1-200)"
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Container applications outlive their Worker and stay bound to the deleted Durable
+      # Object namespace; a later deploy of the same installation then fails. Full teardown only.
+      - name: Delete Container Applications
+        id: delete_container_apps
+        if: ${{ !inputs.keep_data }}
+        continue-on-error: true
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          API_WORKER: ${{ steps.names.outputs.api_worker }}
+          STACK: ${{ steps.names.outputs.stack }}
+        run: node scripts/deploy/delete-container-applications.mjs
+
+      # ================================================================
+      # Phase 2: Clean Up Workspace and Node DNS Records (runtime-created ws-* and *.vm)
+      # Searches all record types (A, AAAA, CNAME) matching ws-*.{domain}
+      # ================================================================
+      - name: Delete Workspace DNS Records
+        id: delete_ws_dns
+        continue-on-error: true
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ZONE_ID: ${{ steps.names.outputs.secondary == 'true' && (steps.zone.outputs.zone_id || 'unresolved-zone') || secrets.CF_ZONE_ID }}
+          BASE_DOMAIN: ${{ steps.names.outputs.base_domain }}
+        run: |
+          API="https://api.cloudflare.com/client/v4"
+          DELETED=0
+          FAILED=0
+          PAGE=1
+
+          echo "Searching for workspace and node DNS records (ws-*.${BASE_DOMAIN}, *.vm.${BASE_DOMAIN})..."
+
+          while true; do
+            RESPONSE=$(curl -sf "$API/zones/$CF_ZONE_ID/dns_records?per_page=100&page=$PAGE" \
+              -H "Authorization: Bearer $CF_API_TOKEN")
+
+            if [ $? -ne 0 ]; then
+              echo "::warning::Failed to list DNS records (page $PAGE)"
+              echo "status=failed" >> "$GITHUB_OUTPUT"
+              echo "count=0" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            # Workspace (ws-*.<domain>) and node backend (<node>.vm.<domain>) records, matched
+            # as literal suffixes of this installation's domain. No type filter so we catch A,
+            # AAAA, and CNAME.
+            WS_IDS=$(echo "$RESPONSE" | jq -r --arg d ".${BASE_DOMAIN}" '.result[] | select((.name | endswith($d)) and ((.name | startswith("ws-")) or (.name | endswith(".vm" + $d)))) | .id + " " + .name')
+
+            if [ -n "$WS_IDS" ]; then
+              echo "$WS_IDS" | while IFS=' ' read -r RECORD_ID RECORD_NAME; do
+                if [ "$INPUT_DRY_RUN" = "true" ]; then
+                  echo "  DRY RUN: Would delete $RECORD_NAME ($RECORD_ID)"
+                else
+                  DEL_RESP=$(curl -s -w "\n%{http_code}" \
+                    "$API/zones/$CF_ZONE_ID/dns_records/$RECORD_ID" \
+                    -X DELETE \
+                    -H "Authorization: Bearer $CF_API_TOKEN")
+                  DEL_CODE=$(echo "$DEL_RESP" | tail -1)
+                  DEL_BODY=$(echo "$DEL_RESP" | sed '$d')
+                  if echo "$DEL_BODY" | jq -e '.success == true' > /dev/null 2>&1 || [ "$DEL_CODE" = "404" ]; then
+                    echo "  Deleted: $RECORD_NAME"
+                    DELETED=$((DELETED + 1))
+                  else
+                    echo "  Failed: $RECORD_NAME (HTTP $DEL_CODE)"
+                    FAILED=$((FAILED + 1))
+                  fi
+                fi
+              done
+            fi
+
+            # Check if there are more pages
+            TOTAL_PAGES=$(echo "$RESPONSE" | jq -r '.result_info.total_pages // 1')
+            if [ "$PAGE" -ge "$TOTAL_PAGES" ]; then
+              break
+            fi
+            PAGE=$((PAGE + 1))
+          done
+
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            echo "DRY RUN: Found workspace DNS records to delete"
+            echo "status=dry_run" >> "$GITHUB_OUTPUT"
+          elif [ "$FAILED" -gt 0 ]; then
+            echo "Deleted $DELETED, failed $FAILED workspace DNS records."
+            echo "status=partial" >> "$GITHUB_OUTPUT"
+          elif [ "$DELETED" -gt 0 ]; then
+            echo "Deleted $DELETED workspace DNS records."
+            echo "status=deleted" >> "$GITHUB_OUTPUT"
+          else
+            echo "No workspace DNS records found."
+            echo "status=not_found" >> "$GITHUB_OUTPUT"
+          fi
+          echo "count=$DELETED" >> "$GITHUB_OUTPUT"
+
+      # ================================================================
+      # Phase 3: Delete Marketing Site Resources
+      # The www Pages project ({prefix}-www) is shared across environments.
+      # This phase is opt-in (include_marketing defaults to false).
+      # ================================================================
+      - name: Delete Managed Apex Single Redirect
+        if: ${{ inputs.include_marketing }}
+        # Like the Page Rule cleanup: a missing token scope must not stop the
+        # Pages and DNS teardown that follows. The step still shows as failed.
+        continue-on-error: true
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ZONE_ID: ${{ steps.names.outputs.secondary == 'true' && (steps.zone.outputs.zone_id || 'unresolved-zone') || secrets.CF_ZONE_ID }}
+          BASE_DOMAIN: ${{ steps.names.outputs.base_domain }}
+        run: |
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            node scripts/deploy/apex-redirect.mjs --remove
+          else
+            node scripts/deploy/apex-redirect.mjs --remove --apply
+          fi
+
+      - name: Delete Apex Redirect Page Rule
+        id: delete_page_rule
+        if: ${{ inputs.include_marketing }}
+        continue-on-error: true
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ZONE_ID: ${{ steps.names.outputs.secondary == 'true' && (steps.zone.outputs.zone_id || 'unresolved-zone') || secrets.CF_ZONE_ID }}
+          BASE_DOMAIN: ${{ steps.names.outputs.base_domain }}
+        run: |
+          API="https://api.cloudflare.com/client/v4"
+
+          echo "Looking for Page Rule matching ${BASE_DOMAIN}/*..."
+          RULE_ID=$(curl -sf "$API/zones/$CF_ZONE_ID/pagerules?status=active" \
+            -H "Authorization: Bearer $CF_API_TOKEN" | jq -r --arg pattern "${BASE_DOMAIN}/*" \
+            '.result[] | select(.targets[0].constraint.value == $pattern) | .id' 2>/dev/null)
+
+          if [ -z "$RULE_ID" ] || [ "$RULE_ID" = "null" ]; then
+            echo "No matching Page Rule found."
+            echo "status=not_found" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            echo "DRY RUN: Would delete Page Rule $RULE_ID (${BASE_DOMAIN}/*)"
+            echo "status=dry_run_exists" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Deleting Page Rule: $RULE_ID"
+          RESPONSE=$(curl -s -w "\n%{http_code}" \
+            "$API/zones/$CF_ZONE_ID/pagerules/$RULE_ID" \
+            -X DELETE \
+            -H "Authorization: Bearer $CF_API_TOKEN")
+          HTTP_CODE=$(echo "$RESPONSE" | tail -1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+
+          if echo "$BODY" | jq -e '.success == true' > /dev/null 2>&1; then
+            echo "Page Rule deleted."
+            echo "status=deleted" >> "$GITHUB_OUTPUT"
+          elif [ "$HTTP_CODE" = "404" ]; then
+            echo "Page Rule not found (already deleted)."
+            echo "status=not_found" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Failed to delete Page Rule (HTTP $HTTP_CODE)"
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Remove WWW Custom Domain from Pages
+        id: delete_www_domain
+        if: ${{ inputs.include_marketing }}
+        continue-on-error: true
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          WWW_DOMAIN: ${{ steps.names.outputs.www_domain }}
+          WWW_PROJECT: ${{ steps.names.outputs.www_project }}
+        run: |
+          API="https://api.cloudflare.com/client/v4"
+
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+              "$API/accounts/$CF_ACCOUNT_ID/pages/projects/$WWW_PROJECT/domains/$WWW_DOMAIN" \
+              -H "Authorization: Bearer $CF_API_TOKEN")
+            if [ "$HTTP_CODE" = "200" ]; then
+              echo "DRY RUN: Would remove custom domain $WWW_DOMAIN from $WWW_PROJECT"
+              echo "status=dry_run_exists" >> "$GITHUB_OUTPUT"
+            else
+              echo "DRY RUN: Custom domain $WWW_DOMAIN not found (HTTP $HTTP_CODE)"
+              echo "status=dry_run_not_found" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          echo "Removing custom domain $WWW_DOMAIN from $WWW_PROJECT..."
+          RESPONSE=$(curl -s -w "\n%{http_code}" \
+            "$API/accounts/$CF_ACCOUNT_ID/pages/projects/$WWW_PROJECT/domains/$WWW_DOMAIN" \
+            -X DELETE \
+            -H "Authorization: Bearer $CF_API_TOKEN")
+          HTTP_CODE=$(echo "$RESPONSE" | tail -1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+
+          if echo "$BODY" | jq -e '.success == true' > /dev/null 2>&1; then
+            echo "Custom domain removed."
+            echo "status=deleted" >> "$GITHUB_OUTPUT"
+          elif [ "$HTTP_CODE" = "404" ]; then
+            echo "Custom domain not found (already removed)."
+            echo "status=not_found" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Failed to remove custom domain (HTTP $HTTP_CODE)"
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Delete Marketing DNS Records
+        id: delete_www_dns
+        if: ${{ inputs.include_marketing }}
+        continue-on-error: true
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ZONE_ID: ${{ steps.names.outputs.secondary == 'true' && (steps.zone.outputs.zone_id || 'unresolved-zone') || secrets.CF_ZONE_ID }}
+          BASE_DOMAIN: ${{ steps.names.outputs.base_domain }}
+        run: |
+          API="https://api.cloudflare.com/client/v4"
+          WWW_STATUS="not_found"
+          APEX_STATUS="not_found"
+
+          # --- Remove www CNAME ---
+          echo "=== Checking CNAME record for www.$BASE_DOMAIN ==="
+          RECORD_ID=$(curl -sf "$API/zones/$CF_ZONE_ID/dns_records?type=CNAME&name=www.$BASE_DOMAIN" \
+            -H "Authorization: Bearer $CF_API_TOKEN" | jq -r '.result[0].id // empty' 2>/dev/null)
+
+          if [ -n "$RECORD_ID" ]; then
+            if [ "$INPUT_DRY_RUN" = "true" ]; then
+              echo "DRY RUN: Would delete www CNAME ($RECORD_ID)"
+              WWW_STATUS="dry_run_exists"
+            else
+              echo "Deleting www CNAME: $RECORD_ID"
+              DEL_RESP=$(curl -s -w "\n%{http_code}" \
+                "$API/zones/$CF_ZONE_ID/dns_records/$RECORD_ID" \
+                -X DELETE -H "Authorization: Bearer $CF_API_TOKEN")
+              DEL_CODE=$(echo "$DEL_RESP" | tail -1)
+              DEL_BODY=$(echo "$DEL_RESP" | sed '$d')
+              if echo "$DEL_BODY" | jq -e '.success == true' > /dev/null 2>&1 || [ "$DEL_CODE" = "404" ]; then
+                echo "www CNAME deleted."
+                WWW_STATUS="deleted"
+              else
+                echo "::warning::Failed to delete www CNAME (HTTP $DEL_CODE)"
+                WWW_STATUS="failed"
+              fi
+            fi
+          else
+            echo "No www CNAME record found."
+          fi
+
+          # --- Remove apex A record ---
+          echo ""
+          echo "=== Checking A record for $BASE_DOMAIN ==="
+          RECORD_ID=$(curl -sf "$API/zones/$CF_ZONE_ID/dns_records?type=A&name=$BASE_DOMAIN" \
+            -H "Authorization: Bearer $CF_API_TOKEN" | jq -r '.result[] | select(.content == "192.0.2.1") | .id' 2>/dev/null)
+
+          if [ -n "$RECORD_ID" ] && [ "$RECORD_ID" != "null" ]; then
+            if [ "$INPUT_DRY_RUN" = "true" ]; then
+              echo "DRY RUN: Would delete apex A record ($RECORD_ID)"
+              APEX_STATUS="dry_run_exists"
+            else
+              echo "Deleting apex A record: $RECORD_ID"
+              DEL_RESP=$(curl -s -w "\n%{http_code}" \
+                "$API/zones/$CF_ZONE_ID/dns_records/$RECORD_ID" \
+                -X DELETE -H "Authorization: Bearer $CF_API_TOKEN")
+              DEL_CODE=$(echo "$DEL_RESP" | tail -1)
+              DEL_BODY=$(echo "$DEL_RESP" | sed '$d')
+              if echo "$DEL_BODY" | jq -e '.success == true' > /dev/null 2>&1 || [ "$DEL_CODE" = "404" ]; then
+                echo "Apex A record deleted."
+                APEX_STATUS="deleted"
+              else
+                echo "::warning::Failed to delete apex A record (HTTP $DEL_CODE)"
+                APEX_STATUS="failed"
+              fi
+            fi
+          else
+            echo "No apex A record found (or not pointing to 192.0.2.1)."
+          fi
+
+          echo "www_status=$WWW_STATUS" >> "$GITHUB_OUTPUT"
+          echo "apex_status=$APEX_STATUS" >> "$GITHUB_OUTPUT"
+
+      - name: Delete Marketing Pages Project
+        id: delete_www_pages
+        if: ${{ inputs.include_marketing }}
+        continue-on-error: true
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          WWW_PROJECT: ${{ steps.names.outputs.www_project }}
+        run: |
+          API="https://api.cloudflare.com/client/v4"
+
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+              "$API/accounts/$CF_ACCOUNT_ID/pages/projects/$WWW_PROJECT" \
+              -H "Authorization: Bearer $CF_API_TOKEN")
+            if [ "$HTTP_CODE" = "200" ]; then
+              echo "DRY RUN: Would delete Pages project '$WWW_PROJECT'"
+              echo "status=dry_run_exists" >> "$GITHUB_OUTPUT"
+            else
+              echo "DRY RUN: Pages project '$WWW_PROJECT' not found (HTTP $HTTP_CODE)"
+              echo "status=dry_run_not_found" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          echo "Deleting Pages project: $WWW_PROJECT"
+          RESPONSE=$(curl -s -w "\n%{http_code}" \
+            "$API/accounts/$CF_ACCOUNT_ID/pages/projects/$WWW_PROJECT" \
+            -X DELETE \
+            -H "Authorization: Bearer $CF_API_TOKEN")
+          HTTP_CODE=$(echo "$RESPONSE" | tail -1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+
+          if echo "$BODY" | jq -e '.success == true' > /dev/null 2>&1; then
+            echo "Pages project deleted."
+            echo "status=deleted" >> "$GITHUB_OUTPUT"
+          elif [ "$HTTP_CODE" = "404" ]; then
+            echo "Pages project not found (already deleted)."
+            echo "status=not_found" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Failed to delete Pages project (HTTP $HTTP_CODE)"
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+          fi
+
+      # ================================================================
+      # Phase 4: Delete AI Gateway
+      # ================================================================
+      - name: Delete AI Gateway
+        id: delete_ai_gateway
+        continue-on-error: true
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          GATEWAY_ID: ${{ steps.names.outputs.ai_gateway }}
+        run: |
+          API="https://api.cloudflare.com/client/v4"
+
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+              "$API/accounts/$CF_ACCOUNT_ID/ai-gateway/gateways/$GATEWAY_ID" \
+              -H "Authorization: Bearer $CF_API_TOKEN")
+            if [ "$HTTP_CODE" = "200" ]; then
+              echo "DRY RUN: Would delete AI Gateway '$GATEWAY_ID'"
+              echo "status=dry_run_exists" >> "$GITHUB_OUTPUT"
+            else
+              echo "DRY RUN: AI Gateway '$GATEWAY_ID' not found (HTTP $HTTP_CODE)"
+              echo "status=dry_run_not_found" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          echo "Deleting AI Gateway: $GATEWAY_ID"
+          RESPONSE=$(curl -s -w "\n%{http_code}" \
+            "$API/accounts/$CF_ACCOUNT_ID/ai-gateway/gateways/$GATEWAY_ID" \
+            -X DELETE \
+            -H "Authorization: Bearer $CF_API_TOKEN")
+          HTTP_CODE=$(echo "$RESPONSE" | tail -1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+
+          if echo "$BODY" | jq -e '.success == true' > /dev/null 2>&1; then
+            echo "AI Gateway deleted."
+            echo "status=deleted" >> "$GITHUB_OUTPUT"
+          elif [ "$HTTP_CODE" = "404" ]; then
+            echo "AI Gateway not found (already deleted)."
+            echo "status=not_found" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Failed to delete AI Gateway (HTTP $HTTP_CODE)"
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+          fi
+
+      # ================================================================
+      # Phase 5: Pulumi Destroy
+      # ================================================================
+      # An R2 bucket must be empty before it can be deleted (HTTP 409), so a full teardown
+      # empties the installation's assets bucket first. Deadline-bounded; anything left makes
+      # the bucket deletion fail as before and is reported.
+      - name: Empty Assets Bucket
+        id: empty_assets_bucket
+        if: ${{ steps.pulumi_stack.outputs.status == 'ok' && inputs.dry_run != true && !inputs.keep_data }}
+        continue-on-error: true
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          BUCKET_NAME: ${{ steps.names.outputs.assets_bucket }}
+          STACK: ${{ steps.names.outputs.stack }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          R2_EMPTY_DEADLINE_SECONDS: ${{ vars.TEARDOWN_R2_EMPTY_DEADLINE_SECONDS }}
+        working-directory: infra
+        run: |
+          # Empty only the bucket the selected stack itself owns.
+          STACK_BUCKET="$(pulumi stack output r2Name --stack "$STACK" 2>/dev/null || true)"
+          if [ -z "$STACK_BUCKET" ] || [ "$STACK_BUCKET" != "$BUCKET_NAME" ]; then
+            echo "::warning::Stack $STACK owns bucket '$STACK_BUCKET', not '$BUCKET_NAME'; not emptying."
+            exit 0
+          fi
+          node ../scripts/deploy/empty-r2-bucket.mjs
+
+      - name: Unprotect Pulumi Resources
+        id: unprotect
+        if: ${{ steps.pulumi_stack.outputs.status == 'ok' && inputs.dry_run != true }}
+        continue-on-error: true
+        working-directory: infra
+        run: |
+          # The Pulumi backend can hold several installations' stacks; act only on this one.
+          if [ "$(pulumi stack --show-name)" != "$STACK" ]; then
+            echo "::error::Selected Pulumi stack is not $STACK; refusing."
+            exit 1
+          fi
+          echo "Scanning for protected Pulumi resources..."
+
+          # URNs only: a full `pulumi stack export` would put raw key material in the runner.
+          URNS=$(bash ../scripts/deploy/pulumi-stack-urns.sh)
+
+          if [ -z "$URNS" ]; then
+            echo "No URNs found in stack."
+            echo "status=skipped" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          UNPROTECTED=0
+
+          # Unprotect RandomId (installation identity and generated keys) and
+          # PrivateKey (JWT, Origin CA) resources only during a full teardown.
+          for URN in $URNS; do
+            if echo "$URN" | grep -qE 'RandomId|PrivateKey'; then
+              if [ "$INPUT_KEEP_DATA" = "true" ]; then
+                # When keeping data, also keep the encryption/JWT/Origin CA keys (needed for re-deploy)
+                echo "  Keeping protected: $URN (keep_data=true)"
+                continue
+              fi
+              echo "  Unprotecting: $URN"
+              pulumi state unprotect "$URN" --yes 2>/dev/null || true
+              UNPROTECTED=$((UNPROTECTED + 1))
+            fi
+          done
+
+          echo "Unprotected $UNPROTECTED resources."
+          echo "status=ok" >> "$GITHUB_OUTPUT"
+          echo "count=$UNPROTECTED" >> "$GITHUB_OUTPUT"
+        env:
+          STACK: ${{ steps.names.outputs.stack }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+
+      - name: Pulumi Destroy
+        id: pulumi_destroy
+        if: ${{ steps.pulumi_stack.outputs.status == 'ok' }}
+        continue-on-error: true
+        working-directory: infra
+        run: |
+          # The Pulumi backend can hold several installations' stacks; act only on this one.
+          if [ "$(pulumi stack --show-name)" != "$STACK" ]; then
+            echo "::error::Selected Pulumi stack is not $STACK; refusing."
+            exit 1
+          fi
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            echo "DRY RUN: Listing Pulumi-managed resources..."
+            echo ""
+            # Show resources that would be destroyed
+            bash ../scripts/deploy/pulumi-stack-urns.sh | grep -v '::pulumi:pulumi:Stack::' | sed 's/^/  /' || true
+            echo ""
+            echo "Run without dry_run to destroy these resources."
+            echo "status=dry_run" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$INPUT_KEEP_DATA" = "true" ]; then
+            echo "keep_data=true: Preserving D1 databases, installation identity, and security keys."
+
+            # Get all URNs (never the full state export), filter out preserved resources
+            ALL_URNS=$(bash ../scripts/deploy/pulumi-stack-urns.sh)
+            TARGET_ARGS=()
+
+            for URN in $ALL_URNS; do
+              # Skip D1 databases
+              if echo "$URN" | grep -q 'D1Database'; then
+                echo "  Preserving: $URN"
+                continue
+              fi
+              # Skip installation identity and security keys (still protected)
+              if echo "$URN" | grep -qE 'RandomId|PrivateKey'; then
+                echo "  Preserving: $URN"
+                continue
+              fi
+              # Skip the Pulumi stack resource itself
+              if echo "$URN" | grep -q 'pulumi:pulumi:Stack'; then
+                continue
+              fi
+              TARGET_ARGS+=(--target "$URN")
+            done
+
+            if [ ${#TARGET_ARGS[@]} -eq 0 ]; then
+              echo "No resources to destroy (all preserved)."
+              echo "status=skipped" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            echo "Destroying ${#TARGET_ARGS[@]} targeted resources..."
+            pulumi destroy --yes --target-dependents "${TARGET_ARGS[@]}"
+            echo "status=deleted" >> "$GITHUB_OUTPUT"
+          else
+            echo "Full destroy..."
+            pulumi destroy --yes
+            echo "status=deleted" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          STACK: ${{ steps.names.outputs.stack }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+
+      # ================================================================
+      # Phase 5b: Fallback — delete web Pages project via CF API
+      # If Pulumi destroy failed or was skipped, directly delete the
+      # web UI Pages project so it doesn't become an orphan.
+      # ================================================================
+      - name: Delete Web Pages Project (fallback)
+        id: delete_web_pages_fallback
+        if: ${{ steps.pulumi_destroy.outputs.status != 'deleted' && steps.pulumi_destroy.outputs.status != 'dry_run' && inputs.dry_run != true }}
+        continue-on-error: true
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          PAGES_PROJECT: ${{ steps.names.outputs.pages_project }}
+        run: |
+          API="https://api.cloudflare.com/client/v4"
+
+          echo "Fallback: Deleting web Pages project '$PAGES_PROJECT' via CF API..."
+          RESPONSE=$(curl -s -w "\n%{http_code}" \
+            "$API/accounts/$CF_ACCOUNT_ID/pages/projects/$PAGES_PROJECT" \
+            -X DELETE \
+            -H "Authorization: Bearer $CF_API_TOKEN")
+          HTTP_CODE=$(echo "$RESPONSE" | tail -1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+
+          if echo "$BODY" | jq -e '.success == true' > /dev/null 2>&1; then
+            echo "Web Pages project deleted (fallback)."
+            echo "status=deleted" >> "$GITHUB_OUTPUT"
+          elif [ "$HTTP_CODE" = "404" ]; then
+            echo "Web Pages project not found (already deleted)."
+            echo "status=not_found" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Failed to delete web Pages project (HTTP $HTTP_CODE)"
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+          fi
+
+      # ================================================================
+      # Phase 6: Stack Cleanup
+      # ================================================================
+      - name: Remove Pulumi Stack
+        id: remove_stack
+        if: ${{ !inputs.keep_data && !inputs.dry_run && steps.pulumi_stack.outputs.status == 'ok' && steps.pulumi_destroy.outputs.status == 'deleted' }}
+        continue-on-error: true
+        working-directory: infra
+        run: |
+          echo "Removing Pulumi stack: $STACK"
+          pulumi stack rm "$STACK" --yes --force 2>/dev/null || true
+          echo "status=removed" >> "$GITHUB_OUTPUT"
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          STACK: ${{ steps.names.outputs.stack }}
+
+      # ================================================================
+      # Phase 7: Job Summary
+      # ================================================================
+      - name: Write Job Summary
+        if: always()
+        run: |
+          BUCKET_NAME="$PULUMI_STATE_BUCKET"
+
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            echo "## Teardown Preview (Dry Run) — $INPUT_ENVIRONMENT" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## Teardown Results — $INPUT_ENVIRONMENT" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Category | Resource | Status |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|----------|----------|--------|" >> "$GITHUB_STEP_SUMMARY"
+
+          # Helper to format status
+          fmt() {
+            case "$1" in
+              deleted) echo "Deleted" ;;
+              not_found) echo "Not Found" ;;
+              failed) echo "**FAILED**" ;;
+              skipped) echo "Skipped" ;;
+              partial) echo "Partial" ;;
+              removed) echo "Removed" ;;
+              dry_run*) echo "Would Delete" ;;
+              preserved) echo "Preserved" ;;
+              *) echo "$1" ;;
+            esac
+          }
+
+          # Workers
+          echo "| Workers | Tail Worker (\`$TAIL_WORKER\`) | $(fmt "$TAIL_WORKER_STATUS") |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Workers | API Worker (\`$API_WORKER\`) | $(fmt "$API_WORKER_STATUS") |" >> "$GITHUB_STEP_SUMMARY"
+
+          # Workspace DNS
+          echo "| DNS | Workspace and node records (\`ws-*\`, \`*.vm\`) | $(fmt "$WS_DNS_STATUS") |" >> "$GITHUB_STEP_SUMMARY"
+
+          # Marketing site
+          if [ "$INPUT_INCLUDE_MARKETING" = "true" ]; then
+            echo "| Marketing | Page Rule (\`$BASE_DOMAIN/*\`) | $(fmt "$PAGE_RULE_STATUS") |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Marketing | Custom Domain (\`$WWW_DOMAIN\`) | $(fmt "$WWW_DOMAIN_STATUS") |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Marketing | DNS (www CNAME) | $(fmt "$WWW_DNS_STATUS") |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Marketing | DNS (apex A) | $(fmt "$APEX_DNS_STATUS") |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Marketing | Pages Project (\`$WWW_PROJECT\`) | $(fmt "$WWW_PAGES_STATUS") |" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "| Marketing | *(skipped — include_marketing=false)* | Skipped |" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          # AI Gateway
+          echo "| AI | Gateway (\`$AI_GATEWAY\`) | $(fmt "$AI_GATEWAY_STATUS") |" >> "$GITHUB_STEP_SUMMARY"
+
+          # Pulumi
+          PULUMI_STATUS="$PULUMI_STACK_STATUS"
+          if [ "$PULUMI_STATUS" = "not_found" ]; then
+            echo "| Pulumi | All Pulumi-managed resources | Stack Not Found (skipped) |" >> "$GITHUB_STEP_SUMMARY"
+          else
+            DESTROY_STATUS="$PULUMI_DESTROY_STATUS"
+            if [ "$INPUT_KEEP_DATA" = "true" ]; then
+              echo "| Pulumi | D1 Databases | Preserved |" >> "$GITHUB_STEP_SUMMARY"
+              echo "| Pulumi | Security Keys (encryption, JWT, Origin CA) | Preserved |" >> "$GITHUB_STEP_SUMMARY"
+              echo "| Pulumi | Other resources (KV, R2, DNS, Pages, Origin CA cert) | $(fmt "$DESTROY_STATUS") |" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "| Pulumi | All resources (D1, KV, R2, DNS, Pages, Origin CA, Keys) | $(fmt "$DESTROY_STATUS") |" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            STACK_STATUS="$REMOVE_STACK_STATUS"
+            if [ -n "$STACK_STATUS" ]; then
+              echo "| Pulumi | Stack (\`$STACK\`) | $(fmt "$STACK_STATUS") |" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
+          # Web Pages fallback
+          FALLBACK_STATUS="$WEB_PAGES_FALLBACK_STATUS"
+          if [ -n "$FALLBACK_STATUS" ]; then
+            echo "| Fallback | Web Pages Project (\`$PAGES_PROJECT\`) | $(fmt "$FALLBACK_STATUS") |" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Not Removed (manual cleanup if needed)" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Pulumi state R2 bucket** (\`${BUCKET_NAME}\`) — contains encrypted state for re-deploys. Delete manually in Cloudflare dashboard if no longer needed." >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Hetzner VMs** — user-provisioned VMs are not managed by this workflow. Delete via Hetzner console or your cloud provider." >> "$GITHUB_STEP_SUMMARY"
+          echo "- **GitHub environment secrets** — stored in GitHub Settings, not Cloudflare. Remove via Settings > Environments." >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Cloudflare account and zone** — the DNS zone, account, and subscription are not deleted." >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Workers.dev subdomain** — account-level setting shared across all Workers. Remove manually in Cloudflare dashboard only when decommissioning the entire account." >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Analytics Engine data** — \`$ANALYTICS_DATASET\` dataset data persists for up to 90 days per Cloudflare retention policy." >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+
+          # Troubleshooting section if any failures
+          if echo "$TAIL_WORKER_STATUS $API_WORKER_STATUS $WS_DNS_STATUS $PAGE_RULE_STATUS $WWW_DOMAIN_STATUS $WWW_PAGES_STATUS $AI_GATEWAY_STATUS $PULUMI_DESTROY_STATUS" | grep -q "failed"; then
+            echo "### Troubleshooting" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "Some resources failed to delete. Check the step logs above for details." >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Verify \`CF_API_TOKEN\` has sufficient permissions (Workers, Pages, DNS, AI Gateway)" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Verify \`PULUMI_CONFIG_PASSPHRASE\` matches the one used during deployment" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Check that R2 credentials (\`R2_ACCESS_KEY_ID\`, \`R2_SECRET_ACCESS_KEY\`) are correct" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Some resources may need manual deletion in the Cloudflare dashboard" >> "$GITHUB_STEP_SUMMARY"
+          fi
+        env:
+          PULUMI_STATE_BUCKET: ${{ steps.names.outputs.pulumi_state_bucket }}
+          BASE_DOMAIN: ${{ steps.names.outputs.base_domain }}
+          WWW_DOMAIN: ${{ steps.names.outputs.www_domain }}
+          STACK: ${{ steps.names.outputs.stack }}
+          TAIL_WORKER: ${{ steps.names.outputs.tail_worker }}
+          API_WORKER: ${{ steps.names.outputs.api_worker }}
+          PAGES_PROJECT: ${{ steps.names.outputs.pages_project }}
+          WWW_PROJECT: ${{ steps.names.outputs.www_project }}
+          AI_GATEWAY: ${{ steps.names.outputs.ai_gateway }}
+          ANALYTICS_DATASET: ${{ steps.names.outputs.analytics_dataset }}
+          TAIL_WORKER_STATUS: ${{ steps.delete_tail_worker.outputs.status }}
+          API_WORKER_STATUS: ${{ steps.delete_api_worker.outputs.status }}
+          WS_DNS_STATUS: ${{ steps.delete_ws_dns.outputs.status }}
+          PAGE_RULE_STATUS: ${{ steps.delete_page_rule.outputs.status }}
+          WWW_DOMAIN_STATUS: ${{ steps.delete_www_domain.outputs.status }}
+          WWW_DNS_STATUS: ${{ steps.delete_www_dns.outputs.www_status }}
+          APEX_DNS_STATUS: ${{ steps.delete_www_dns.outputs.apex_status }}
+          WWW_PAGES_STATUS: ${{ steps.delete_www_pages.outputs.status }}
+          AI_GATEWAY_STATUS: ${{ steps.delete_ai_gateway.outputs.status }}
+          PULUMI_STACK_STATUS: ${{ steps.pulumi_stack.outputs.status }}
+          PULUMI_DESTROY_STATUS: ${{ steps.pulumi_destroy.outputs.status }}
+          REMOVE_STACK_STATUS: ${{ steps.remove_stack.outputs.status }}
+          WEB_PAGES_FALLBACK_STATUS: ${{ steps.delete_web_pages_fallback.outputs.status }}
+
+  # Confirmation job that runs first if confirm != DELETE
+  validate:
+    name: Validate Confirmation
+    runs-on: ubuntu-latest
+    if: ${{ github.event.inputs.confirm != 'DELETE' }}
+    steps:
+      - name: Confirmation Required
+        run: |
+          echo "::error::Teardown requires confirmation. Type 'DELETE' in the confirm field."
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "## Teardown Cancelled" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "You must type \`DELETE\` in the confirmation field to proceed with teardown." >> "$GITHUB_STEP_SUMMARY"
+          exit 1

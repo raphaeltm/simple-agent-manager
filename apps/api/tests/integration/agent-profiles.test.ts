@@ -1,0 +1,65 @@
+/**
+ * Integration tests for agent profiles — verifying cross-module wiring.
+ *
+ * Validates that the service, routes, schema, and shared types are properly
+ * connected. Service-level behavior is covered by unit tests in
+ * tests/unit/services/agent-profiles.test.ts.
+ */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+import { describe, expect,it } from 'vitest';
+
+const indexFile = readFileSync(resolve(process.cwd(), 'src/index.ts'), 'utf8');
+const routeFile = readFileSync(resolve(process.cwd(), 'src/routes/agent-profiles.ts'), 'utf8');
+const serviceFile = readFileSync(resolve(process.cwd(), 'src/services/agent-profiles.ts'), 'utf8');
+const schemaFile = readFileSync(resolve(process.cwd(), '../../packages/worker-core/src/schema.ts'), 'utf8');
+
+describe('agent profiles integration wiring', () => {
+  it('registers agent-profiles route under /api/projects/:projectId/', () => {
+    expect(indexFile).toContain(
+      "app.route('/api/projects/:projectId/agent-profiles', agentProfileRoutes)"
+    );
+  });
+
+  it('imports agent profile routes in index', () => {
+    expect(indexFile).toContain("import { agentProfileRoutes }");
+  });
+
+  it('route handler delegates all operations to the service layer', () => {
+    expect(routeFile).toContain('agentProfileService.listProfiles');
+    expect(routeFile).toContain('agentProfileService.createProfile');
+    expect(routeFile).toContain('agentProfileService.getProfile');
+    expect(routeFile).toContain('agentProfileService.updateProfile');
+    expect(routeFile).toContain('agentProfileService.deleteProfile');
+    expect(routeFile).toContain('agentProfileService.resolveAgentProfile');
+  });
+
+  it('service uses agentProfiles schema table for all queries', () => {
+    expect(serviceFile).toContain('schema.agentProfiles');
+  });
+
+  it('schema defines agentProfiles table with required columns', () => {
+    expect(schemaFile).toContain("'agent_profiles'");
+    expect(schemaFile).toContain("text('project_id')");
+    expect(schemaFile).toContain("text('user_id')");
+    expect(schemaFile).toContain("text('agent_type')");
+    expect(schemaFile).toContain("text('system_prompt_append')");
+    expect(schemaFile).toContain("integer('is_builtin')");
+    expect(schemaFile).toContain("text('vm_size_override')");
+    expect(schemaFile).toContain("text('provider')");
+    expect(schemaFile).toContain("text('vm_location')");
+    expect(schemaFile).toContain("text('workspace_profile')");
+    expect(schemaFile).toContain("text('task_mode')");
+  });
+
+  it('service does not seed built-in profiles during listing or resolution', () => {
+    expect(serviceFile).not.toContain('seedBuiltinProfiles');
+    expect(serviceFile).not.toContain('BUILTIN_PROFILE_SONNET_MODEL');
+    expect(serviceFile).not.toContain('BUILTIN_PROFILE_OPUS_MODEL');
+  });
+
+  it('resolve endpoint passes env to service for resolution', () => {
+    expect(routeFile).toContain('c.env');
+  });
+});

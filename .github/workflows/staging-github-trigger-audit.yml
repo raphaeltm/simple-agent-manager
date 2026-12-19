@@ -1,0 +1,45 @@
+name: Staging GitHub trigger audit
+
+# Sends a prepared GitHub-trigger audit fixture to primary staging (sammy.party): the signed
+# webhook fixture, or a real GitHub-originated issue event (scripts/e2e/github-originated-audit.mjs).
+# Both need the staging GitHub App key or webhook secret, which exist only in the `staging`
+# Environment, so this one step stays in Actions. It deploys nothing: deploy the branch first
+# through the installation service and hold its slot while the audit runs (rule 13). Prepare and
+# verify run locally (`node scripts/e2e/github-trigger-staging.mjs --phase=prepare|verify`).
+on:
+  workflow_dispatch:
+    inputs:
+      github_trigger_audit_fixture:
+        description: 'Nonsecret prepared fixture JSON; no tokens or signatures'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    name: Send prepared staging GitHub audit fixture
+    if: ${{ github.repository == 'raphaeltm/simple-agent-manager' }}
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      # Secrets go straight from the Environment to the script through env (rule 83).
+      - name: Send prepared fixture
+        env:
+          GH_WEBHOOK_SECRET: ${{ secrets.GH_WEBHOOK_SECRET }}
+          DEPLOY_CHECK_HEADER_VALUE: ${{ secrets.DEPLOY_CHECK_HEADER_VALUE }}
+          GH_APP_ID: ${{ secrets.GH_APP_ID }}
+          GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          GITHUB_TRIGGER_AUDIT_FIXTURE: ${{ inputs.github_trigger_audit_fixture }}
+          SMOKE_TEST_API_URL: https://api.${{ vars.BASE_DOMAIN }}
+        run: node scripts/e2e/github-trigger-staging.mjs --phase=send

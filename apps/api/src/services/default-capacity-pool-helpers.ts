@@ -1,0 +1,79 @@
+import type { CapacityPoolScope, CredentialProvider } from '@simple-agent-manager/shared';
+
+export interface DefaultPoolScopeIdentity {
+  scope: CapacityPoolScope;
+  ownerUserId: string | null;
+  ownerProjectId: string | null;
+}
+
+export interface DefaultCapacitySourceReference {
+  scope: CapacityPoolScope;
+  credentialId: string | null;
+  platformCredentialId: string | null;
+  externalSourceRef?: string | null;
+}
+
+export const CAPACITY_SOURCE_EXTERNAL_CREDENTIAL_TYPE = 'capacity-source-external-ref';
+
+export function defaultPoolId(scope: DefaultPoolScopeIdentity): string {
+  switch (scope.scope) {
+    case 'installation':
+      return 'cap-pool-default:installation';
+    case 'user':
+      return `cap-pool-default:user:${scope.ownerUserId}`;
+    case 'project':
+      return `cap-pool-default:project:${scope.ownerProjectId}`;
+  }
+}
+
+export function defaultCapacitySourceId(seed: DefaultCapacitySourceReference): string {
+  if (seed.platformCredentialId) {
+    return `cap-source-default:platform:${seed.platformCredentialId}`;
+  }
+  if (seed.externalSourceRef) {
+    return `cap-source-default:${seed.scope}:external:${encodeURIComponent(seed.externalSourceRef)}`;
+  }
+  if (seed.credentialId) {
+    return `cap-source-default:${seed.scope}:${seed.credentialId}`;
+  }
+  return `cap-source-default:${seed.scope}:unknown`;
+}
+
+export function externalCapacitySourceCredentialId(
+  externalSourceRef: string,
+  credentialVersion?: number | null
+): string {
+  const versionSuffix =
+    typeof credentialVersion === 'number' && Number.isSafeInteger(credentialVersion)
+      ? `:${credentialVersion}`
+      : '';
+  return `cap-source-external-credential:${encodeURIComponent(externalSourceRef)}${versionSuffix}`;
+}
+
+export function defaultCandidateId(
+  poolId: string,
+  sourceId: string,
+  provider: CredentialProvider,
+  location: string,
+  instanceType: string,
+  instanceSku?: string | null
+): string {
+  const offeringKey = encodeURIComponent(instanceSku ?? instanceType);
+  return `cap-candidate-default:${poolId}:${sourceId}:${provider}:${location}:${offeringKey}`;
+}
+
+export function legacyCredentialReference(credentialId: string): string {
+  return `credentials:${credentialId}`;
+}
+
+export function platformCredentialReference(credentialId: string): string {
+  return `platform_credentials:${credentialId}`;
+}
+
+export function composableCredentialReference(credentialId: string): string {
+  return `cc_credentials:${credentialId}`;
+}
+
+export function composableAttachmentReference(attachmentId: string): string {
+  return `cc_attachments:${attachmentId}`;
+}

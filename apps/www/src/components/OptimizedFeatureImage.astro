@@ -1,0 +1,73 @@
+---
+import { existsSync, openSync, readSync, closeSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+interface Props {
+  src: string;
+  alt: string;
+  loading?: 'eager' | 'lazy';
+}
+
+const { src, alt, loading = 'lazy' } = Astro.props;
+
+// Screenshots are served as WebP only (`<name>.webp` and `<name>-light.webp`, produced from
+// Playwright PNGs by scripts/optimize-feature-images.ts, which then deletes the PNG). When a
+// light sibling exists we render both and let the site theme pick one, so a visitor in light
+// mode never sees a dark screenshot.
+const publicDir = resolve(process.cwd(), 'public');
+const lightSrc = src.replace(/\.webp$/, '-light.webp');
+const hasLight = lightSrc !== src && existsSync(resolve(publicDir, `.${lightSrc}`));
+
+// Intrinsic size from the WebP header, so the browser reserves the right box before the image
+// loads. A 30-byte synchronous read keeps this component synchronous.
+const webpSize = (webpSrc: string): { width: number; height: number } | null => {
+  const path = resolve(publicDir, `.${webpSrc}`);
+  if (!existsSync(path)) return null;
+  const header = Buffer.alloc(30);
+  const fd = openSync(path, 'r');
+  try {
+    readSync(fd, header, 0, 30, 0);
+  } finally {
+    closeSync(fd);
+  }
+  if (header.toString('ascii', 0, 4) !== 'RIFF' || header.toString('ascii', 8, 12) !== 'WEBP') {
+    return null;
+  }
+  const chunk = header.toString('ascii', 12, 16);
+  if (chunk === 'VP8X') {
+    return { width: 1 + header.readUIntLE(24, 3), height: 1 + header.readUIntLE(27, 3) };
+  }
+  if (chunk === 'VP8 ') {
+    return { width: header.readUInt16LE(26) & 0x3fff, height: header.readUInt16LE(28) & 0x3fff };
+  }
+  if (chunk === 'VP8L' && header[20] === 0x2f) {
+    const b0 = header.readUInt8(21);
+    const b1 = header.readUInt8(22);
+    const b2 = header.readUInt8(23);
+    const b3 = header.readUInt8(24);
+    return {
+      width: 1 + (((b1 & 0x3f) << 8) | b0),
+      height: 1 + (((b3 & 0x0f) << 10) | (b2 << 2) | ((b1 & 0xc0) >> 6)),
+    };
+  }
+  return null;
+};
+
+const escapeAttribute = (value: string) =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+const image = (webpSrc: string, className?: string) => {
+  const classAttr = className ? ` class="${className}"` : '';
+  const size = webpSize(webpSrc);
+  const sizeAttr = size ? ` width="${size.width}" height="${size.height}"` : '';
+  return `<img${classAttr} src="${escapeAttribute(webpSrc)}" alt="${escapeAttribute(alt)}"${sizeAttr} loading="${loading}" decoding="async">`;
+};
+
+const imageHtml = hasLight ? image(src, 'shot-dark') + image(lightSrc, 'shot-light') : image(src);
+---
+
+<Fragment set:html={imageHtml} />

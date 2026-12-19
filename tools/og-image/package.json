@@ -1,0 +1,20 @@
+{
+  "name": "@simple-agent-manager/og-image",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "tsx generate.ts",
+    "generate:default": "tsx generate.ts --template default",
+    "typecheck": "tsc --project tsconfig.json --noEmit",
+    "lint": "eslint '*.ts' 'templates/**/*.ts' --rule 'simple-import-sort/imports: off' --rule 'simple-import-sort/exports: off'"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "2.6.2",
+    "satori": "0.65.0"
+  },
+  "devDependencies": {
+    "tsx": "catalog:",
+    "typescript": "catalog:"
+  }
+}

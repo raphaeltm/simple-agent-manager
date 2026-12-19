@@ -1,0 +1,37 @@
+{
+  "description": "VM agent -> control plane snapshot contract (2026-12-10). The Go test asserts the agent encodes exactly these documents (packages/vm-agent/internal/server/session_snapshot_contract_test.go); the API tests send them through the real schema and routes (apps/api/tests/integration/session-snapshot-sleep-causes.test.ts).",
+  "completeManifestWithOmittedEntries": {
+    "version": 1,
+    "chatSessionId": "chat-1",
+    "workspaceId": "ws-1",
+    "agentSessionId": "agent-session-1",
+    "acpSessionId": "acp-session-1",
+    "agentType": "claude-code",
+    "status": "available",
+    "degradation": "none",
+    "skipped": [],
+    "omitted": [
+      { "path": "~/.config/pulse/ce960fee8a1f471facc0c2387d33d865-runtime", "kind": "symlink" },
+      { "path": "~/agent.sock", "kind": "socket" },
+      { "path": "~/agent.fifo", "kind": "fifo" }
+    ],
+    "omittedCount": 3,
+    "artifacts": {
+      "home": { "sizeBytes": 4, "sha256": "4ea140588150773ce3aace786aeef7f4049ce100fa649c94fbbddb960f1da942" },
+      "wip": { "sizeBytes": 3, "sha256": "32e4caaf6344aea2380a7f150312f351897e2dc23de446b4e9c418298d1cbc97" }
+    },
+    "createdAt": "2026-12-10T00:00:00Z"
+  },
+  "degradedCheckpointTrace": {
+    "chatSessionId": "chat-1",
+    "errorTail": "snapshot degraded (home-skipped): $HOME: Put \"https://acct.r2.cloudflarestorage.com/session-snapshots/chat-1/gen/home.tar?[REDACTED]\": net/http: timeout awaiting response headers",
+    "failedPhase": "home_upload",
+    "operation": "checkpoint",
+    "outcome": "degraded",
+    "phases": [
+      { "phase": "prepare", "durationMs": 800 },
+      { "phase": "home_capture", "durationMs": 500 },
+      { "phase": "home_upload", "durationMs": 120000 }
+    ]
+  }
+}

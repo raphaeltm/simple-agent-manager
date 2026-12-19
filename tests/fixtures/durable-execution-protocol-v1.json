@@ -1,0 +1,138 @@
+{
+  "capabilities": {
+    "protocolVersion": 1,
+    "runtimeIdentity": "runtime-vm-01",
+    "promptReceipts": {
+      "supported": true,
+      "lookup": true,
+      "states": ["accepted", "in_flight", "completed", "ambiguous"]
+    },
+    "interactions": {
+      "supported": true,
+      "version": 1,
+      "answerEndpoint": true,
+      "permissionBridge": true,
+      "urlBridge": true,
+      "formBridge": true,
+      "deliverySemantics": "best_effort_no_wake",
+      "noWaiterStatus": "no_waiter",
+      "staleStatus": "stale_generation"
+    },
+    "steering": {
+      "supported": true,
+      "interruptionSafe": true,
+      "version": 1,
+      "lookup": true,
+      "states": ["accepted", "in_flight", "injected", "not_consumed", "ambiguous"]
+    },
+    "checkpointRollover": {
+      "supported": true,
+      "automatic": false,
+      "states": ["accepted", "in_progress", "completed", "superseded", "failed"],
+      "defaultGraceMs": 30000,
+      "maxGraceMs": 120000,
+      "operationTimeoutMs": 120000
+    },
+    "sessionRuntimeContract": {
+      "supported": true,
+      "version": 1
+    },
+    "callbackTokenRotation": true
+  },
+  "newPrompt": {
+    "status": "accepted",
+    "sessionId": "session-01",
+    "receipt": {
+      "deliveryId": "delivery-01",
+      "state": "in_flight",
+      "runtimeIdentity": "runtime-vm-01",
+      "acceptedAt": 1786312800123,
+      "completedAt": null
+    }
+  },
+  "duplicatePrompt": {
+    "status": "duplicate",
+    "sessionId": "session-01",
+    "receipt": {
+      "deliveryId": "delivery-01",
+      "state": "in_flight",
+      "runtimeIdentity": "runtime-vm-01",
+      "acceptedAt": 1786312800123,
+      "completedAt": null
+    }
+  },
+  "notReadyPrompt": {
+    "status": "not_ready",
+    "sessionId": "session-01",
+    "receipt": {
+      "deliveryId": "delivery-01",
+      "state": "accepted",
+      "runtimeIdentity": "runtime-vm-01",
+      "acceptedAt": 1786312800123,
+      "completedAt": null
+    }
+  },
+  "conflictPrompt": {
+    "status": "conflict",
+    "sessionId": "session-01",
+    "receipt": {
+      "deliveryId": "delivery-01",
+      "state": "in_flight",
+      "runtimeIdentity": "runtime-vm-01",
+      "acceptedAt": 1786312800123,
+      "completedAt": null
+    }
+  },
+  "ambiguousReceipt": {
+    "deliveryId": "delivery-01",
+    "state": "ambiguous",
+    "runtimeIdentity": "runtime-vm-01",
+    "acceptedAt": 1786312800123,
+    "completedAt": 1786312801123
+  },
+  "notFoundReceipt": {
+    "deliveryId": "delivery-01",
+    "state": "not_found",
+    "runtimeIdentity": "runtime-vm-01",
+    "acceptedAt": null,
+    "completedAt": null
+  },
+  "injectedSteer": {
+    "status": "injected",
+    "sessionId": "session-01",
+    "receipt": {
+      "deliveryId": "delivery-01",
+      "state": "injected",
+      "runtimeIdentity": "runtime-vm-01",
+      "promptEpoch": 1786312790000,
+      "acceptedAt": 1786312800123,
+      "completedAt": 1786312800456
+    }
+  },
+  "notConsumedSteer": {
+    "status": "not_consumed",
+    "sessionId": "session-01",
+    "receipt": {
+      "deliveryId": "delivery-01",
+      "state": "not_consumed",
+      "reason": "no_running_turn",
+      "runtimeIdentity": "runtime-vm-01",
+      "promptEpoch": null,
+      "acceptedAt": 1786312800123,
+      "completedAt": 1786312800456
+    }
+  },
+  "ambiguousSteer": {
+    "status": "ambiguous",
+    "sessionId": "session-01",
+    "receipt": {
+      "deliveryId": "delivery-01",
+      "state": "ambiguous",
+      "reason": "runtime_changed_after_invocation_claim",
+      "runtimeIdentity": "runtime-vm-01",
+      "promptEpoch": 1786312790000,
+      "acceptedAt": 1786312800123,
+      "completedAt": 1786312801123
+    }
+  }
+}
