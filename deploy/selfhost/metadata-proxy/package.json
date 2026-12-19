@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "gaxios": "7.3.1",
-    "google-auth-library": "10.9.1"
+    "gaxios": "8.4.0",
+    "google-auth-library": "11.4.0"
   }
 }
