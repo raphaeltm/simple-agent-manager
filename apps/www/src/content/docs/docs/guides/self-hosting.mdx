@@ -14,9 +14,11 @@ To install a new SAM, use the [installer](/docs/guides/installer/): it builds an
 Cloudflare account and updates it later, from an installation service you control. For now most
 people [host the installer themselves](/docs/guides/installer/#host-the-installer-yourself).
 
-Installing and updating from a GitHub fork through its GitHub Actions workflows (Steps 2 to 7 below)
-is being retired, because it runs your installation's deploys in public CI logs. If your SAM was
-deployed that way, it keeps working as described here until you
+Installing from a GitHub fork through its GitHub Actions workflows (Steps 2 to 7 below) is being
+retired, because it runs your installation's deploys in public CI logs. Updating a fork from SAM's
+releases already ended with the 19 December 2026 history restart
+([Forks can no longer sync with SAM](#forks-can-no-longer-sync-with-sam)). A SAM deployed that way
+keeps running, and to update it you
 [move it to the installer](/docs/guides/installer/#move-an-existing-sam-to-the-installer).
 :::
 
@@ -504,7 +506,7 @@ After reviewing the preview, repeat the command with `-f dry_run=false`. Each su
 If deployment stops with a Durable Object migration-state error:
 
 - **Errors mentioning listing lag or a Worker "created moments ago" are transient.** The workflow already retries the state probe a few times (tune with the `DO_MIGRATION_STATE_PROBE_ATTEMPTS` and `DO_MIGRATION_STATE_PROBE_RETRY_DELAY_MS` GitHub repository variables); re-running the deployment is safe and resumes cleanly.
-- **"tag is not present in the checked-in history"** means `apps/api/wrangler.toml` lacks migration entries that were already applied to your Worker. Usually an upgrade merge dropped fork-local `[[migrations]]` entries: restore them so the deployed tag appears in the history, then redeploy. If instead you deployed an older release than the one already running (a rollback), don't edit `[[migrations]]`: put `main` back on the newer release and deploy it (see [Update forward, not back](#option-a-update-self-hosted-instance-workflow)).
+- **"tag is not present in the checked-in history"** means `apps/api/wrangler.toml` lacks migration entries that were already applied to your Worker. Usually a hand-edited or reverted `wrangler.toml` dropped `[[migrations]]` entries: restore them so the deployed tag appears in the history, then redeploy. If instead you deployed an older release than the one already running (a rollback), don't edit `[[migrations]]`: put `main` back on the newer release and deploy it (see [Update forward, not back](#update-forward-not-back)).
 - **Never delete the API Worker to recover.** Deleting a Worker destroys every Durable Object namespace behind it — all chat sessions, messages, and task state. There is no undo.
 
 VM diagnostic evidence, ProjectData archived tool payloads, and terminal-session archive chunks/manifests use the existing application R2 bucket; there is no separate bucket or manually generated secret to configure. Pulumi creates an independent lifecycle rule for the private diagnostic prefix and the deployment sync binds the same bucket as `PROJECT_DATA_ARCHIVE_R2` for ProjectData archival. Optional stack settings are `diagnosticIncidentPrefix` (default `diagnostic-incidents`) and `diagnosticIncidentTtlDays` (default `7`, any positive integer). Keep the diagnostic prefix private and distinct from the reserved application namespaces `agents`, `cli`, `compose-image-artifacts`, `library`, `project-data`, `resource-history`, `session-snapshots`, `temp-uploads`, and `tts`; Pulumi rejects overrides whose top-level segment would expire objects owned by one of those features.
@@ -541,10 +543,12 @@ If you enabled GitLab in platform configuration, create a test project from a Gi
 
 ## Updating an Existing Self-Hosted Instance
 
-**Recommended: move to the installer.** An installation service in your Cloudflare account can
-take over this instance and update it from then on, so its deploys no longer run in your fork's
-GitHub Actions: see [Move an existing SAM to the installer](/docs/guides/installer/#move-an-existing-sam-to-the-installer).
-Updating through the fork (Options A and B below) is being retired, and keeps working until you move.
+Update SAM from its installation service: select **Check for an update**, then approve the release
+it offers (see [Update your SAM](/docs/guides/installer/#update-your-sam)). If your SAM was
+deployed from a GitHub fork, first
+[move it to the installer](/docs/guides/installer/#move-an-existing-sam-to-the-installer): the
+installation service takes over the existing installation, keeps its data, keys and users, and
+updates it from then on.
 
 If your instance was deployed before 26 November 2026, its first deploy of a release that includes
 this change (any release after v2026.11.24) removes the copies of its installation keys from its
@@ -555,52 +559,52 @@ and SAM works, delete those objects. That leaves the keys only in your API Worke
 intent; if that Worker is ever deleted, the credentials stored in SAM can no longer be decrypted.
 Never delete `.pulumi/stacks/`: that is the current state your next deploy needs.
 
-Pushing upstream changes to your fork's `main` branch does **not** update the running instance by itself. Self-host forks skip the canonical repository's full `main`-push CI path, so the automatic `workflow_run` production deploy is not the update mechanism for forks.
-
 Before you update, read the **For self-hosters & admins** notes in [Recent Product Changes](/docs/guides/recent-product-changes/) for every cycle since your last update. They list new and changed settings, and from the 23–29 September 2026 cycle on, they also say whether updating needs any action from you.
 
-### Option A: Update Self-Hosted Instance workflow
+### Forks can no longer sync with SAM
 
-The **Update Self-Hosted Instance** workflow (`update-self-hosted.yml`) automates the entire update process. It fetches the upstream release, fast-forwards your fork's `main` branch, and triggers a production deploy automatically.
+On 19 December 2026 SAM restarted its git history: `main` became one new first commit with the same
+files, and the old history stays on GitHub under the tag `archive/pre-fresh-root-2026-12`. A fork
+created before then shares no history with the new `main`, so it cannot fast-forward or merge to a
+newer release: `git merge` refuses unrelated histories, and GitHub's **Sync fork** can only offer
+to discard your fork's commits (don't). The **Update Self-Hosted Instance** workflow that synced
+forks was removed with that restart (PR #3177).
 
-An upstream release is the newest commit on SAM's `main` branch whose full test run succeeded,
-tagged daily as `vYYYY.MM.DD` (`.github/workflows/release.yml`, "Find the release commit").
-Releases only move forward: each one contains the one before it. A release does not mean the
-commit has already been deployed to any installation.
+To keep updating such an installation, move it to the installer with a
+[takeover](/docs/guides/installer/#move-an-existing-sam-to-the-installer), which deploys the
+installer's approved SAM source. An installation that already ran from an installation service
+before the restart updates across it once its owner approves
+([If SAM's GitHub history was replaced](/docs/guides/installer/#if-sams-github-history-was-replaced)).
 
-1. Open **Actions → Update Self-Hosted Instance → Run workflow** in your fork.
-2. Leave `release` as `latest` to use the most recent upstream release, or enter a specific CalVer tag (e.g. `v2026.09.20`).
-3. The workflow fast-forwards `main` to the release commit and triggers Deploy Production.
-4. Wait for the Deploy Production workflow to finish, then re-run the health check above.
+Until you move, you can redeploy the code your fork already has, for example after you change
+GitHub Environment variables or deployment credentials, or to re-apply Pulumi-managed
+infrastructure:
 
-If your fork has local commits that are not in the upstream release, the workflow will fail with a fast-forward error. In that case, merge manually and use Option B.
+1. Open **Actions → Deploy Production → Run workflow** in your fork.
+2. Choose the `main` branch and leave `target_commit_sha` empty (it defaults to the current `main` tip). Optionally paste the current `main` tip's exact 40-character SHA. Historical commits are rejected. Leave `dry_run` disabled.
+3. Wait for the workflow to finish, then re-run the health check above.
 
-:::caution[Update forward, not back]
+Pushing to your fork's `main` branch does **not** deploy by itself: self-host forks skip the
+canonical repository's `main`-push CI, so its automatic production deploy never runs there. Deploys
+never change installation keys.
+
+### Update forward, not back
+
 Releases up to v2026.10.16 can no longer deploy: Cloudflare now rejects their R2 CORS request, so
 Deploy Production stops at **Configure R2 CORS** (see
 [Troubleshooting](#deploy-fails-at-configure-r2-cors-http-400-code-10029)). Update to v2026.10.17 or
-later.
+later: from your installation service, or for a fork by
+[moving it to the installer](/docs/guides/installer/#move-an-existing-sam-to-the-installer).
 
 There's no rollback. If a release misbehaves, update to a newer one that fixes it:
 
-- **Update Self-Hosted Instance** only moves `main` forward. Pick a release older than the one you
-  run and it stops with "Cannot fast-forward main to …", even if your fork has no commits of its own.
+- The installation service only offers releases newer than the one you run.
 - **Deploy Production** only deploys the current tip of `main`.
 - If you move `main` back by hand, the deploy fails once the older release lacks a Durable Object
   migration that has already run. After v2026.10.18 or later has deployed, that's every release
   before v2026.10.18: "Deployed Durable Object migration tag "v22" is not present in the checked-in
   history…". Don't edit `[[migrations]]` to get past it. Put `main` back on the newer release and
   deploy that.
-  :::
-
-### Option B: Manual deploy
-
-1. Sync your fork's `main` branch with upstream (e.g. via GitHub's "Sync fork" button or `git fetch upstream && git merge upstream/main`).
-2. Open **Actions → Deploy Production → Run workflow** in your fork.
-3. Choose the `main` branch and leave `target_commit_sha` empty (it defaults to the current `main` tip). Optionally paste the current `main` tip's exact 40-character SHA. Historical commits are rejected. Leave `dry_run` disabled.
-4. Wait for the workflow to finish, then re-run the health check above.
-
-Use the manual workflow when you change GitHub Environment variables or deployment credentials, or want to re-apply Pulumi-managed infrastructure. Deploys never change installation keys.
 
 ### Deploy checks behind Cloudflare bot protection
 
@@ -1004,9 +1008,9 @@ Your API token is missing the **Account → Containers → Edit** permission. SA
 Deploy Production stops at the **Configure R2 CORS** step because Cloudflare rejected the request:
 since October 2026 its API refuses the field names that releases up to v2026.10.16 send. The deploy
 stops before database migrations run or anything new is published, so your running instance keeps
-working. Update to v2026.10.17 or later with the
-[Update Self-Hosted Instance workflow](#option-a-update-self-hosted-instance-workflow),
-which sends the fields Cloudflare expects, then re-run the deploy if it doesn't start on its own.
+working. Update to v2026.10.17 or later, which sends the fields Cloudflare expects: from your installation
+service, or for a fork by [moving it to the installer](/docs/guides/installer/#move-an-existing-sam-to-the-installer)
+(see [Forks can no longer sync with SAM](#forks-can-no-longer-sync-with-sam)).
 
 ### SSL Handshake Failure
 

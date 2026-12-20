@@ -413,9 +413,11 @@ status call. Without staging mode, agents can deploy only commits already on Git
 If your SAM was deployed some other way, for example from a GitHub fork by its **Deploy Production**
 workflow, an installation service can take it over. From then on you update it from the service.
 Your fork's workflows are no longer needed, and they must not run again: a later **Deploy
-Production** or **Update Self-Hosted Instance** run would deploy the fork's code and its GitHub
-Environment settings over your SAM (`.github/workflows/deploy-reusable.yml`), undoing updates made
-through the service.
+Production** run would deploy the fork's code and its GitHub Environment settings over your SAM
+(`.github/workflows/deploy-reusable.yml`), undoing updates made through the service. This is also
+how a fork created before SAM's 19 December 2026 history restart keeps updating, since it can no
+longer sync with SAM's `main`
+([Forks can no longer sync with SAM](/docs/guides/self-hosting/#forks-can-no-longer-sync-with-sam)).
 
 1. In the installer, choose the account and the domain your SAM runs on.
 2. Open **This domain already runs SAM**, tick **Take over the SAM already running here** and enter
@@ -438,8 +440,9 @@ through the service.
    neither.
 5. Create the installation service, open it, then tick **Check and take over this existing
    installation** and select **Take over SAM**.
-6. When the takeover has finished, disable both workflows in the fork (**Actions**, select the
-   workflow, **Disable workflow**), or archive the fork.
+6. When the takeover has finished, disable **Deploy Production** and, in a fork from before 19
+   December 2026, **Update Self-Hosted Instance** (**Actions**, select the workflow, **Disable
+   workflow**), or archive the fork.
 7. Retire the fork's credentials once you have checked that your SAM works. Your SAM no longer uses
    the Cloudflare API token and R2 access key the fork deployed with: the takeover gave its API
    Worker the installation service's own token and storage key (`CF_API_TOKEN`, `R2_ACCESS_KEY_ID`
