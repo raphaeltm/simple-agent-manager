@@ -422,6 +422,33 @@ repair or further live capture is justified. The original503 cause remains
 unresolved; native D1 remains possible. The December20 observed-cleanup wake and
 all normal final-candidate release gates still apply.
 
+## December20 observed cleanup and release constraints
+
+The single passive cleanup wake actually resumed at19:02UTC, after its18:56:09.505
+scheduled time. At19:04:38.903UTC, one read-only managed check verified the primary
+`sam-staging` database identity and queried only aggregate counts for the original
+December13 test-session creation window. HTTP200/success: one matching row,
+zero active sessions, one expired session and zero invalid expiry values.
+Effective cleanup is now **observed PASS**; physical deletion is not claimed.
+No token, cookie, identity or credential values were read back, no D1 mutation
+or unrelated session revocation occurred, and no new session or VM was created.
+Managed receipt: `sx-d3fdea5bf2ccda00d5f8cf34a3e2f343b2d2179288f074e76e910128ec0b494e`.
+The existing wake was consumed; no replacement cleanup timer is needed.
+
+This observation does not identify or fix the live503 cause. The diagnostic
+implementation and actual-route regressions remain unchanged. The final candidate
+still requires current-main integration, normally leased staging deployment,
+service smoke, authenticated installations regression, strict new-session cleanup
+and an actual canonical24-hour/threshold10 noise PASS.
+
+A separate production-takeover freeze was announced by the retained owner on the
+coordination channel (sequences865/867). The earlier history-restart freeze lift
+does not clear it. GitHub independently reports Deploy Production disabled.
+No merge/push to main or production workflow run is allowed until that owner
+explicitly lifts the new freeze. The authorized production path must be reconciled
+after takeover; the former automatic or emergency path cannot bypass this hold.
+The live503 cause remains **unresolved**, including the possible native-D1 cause.
+
 ## Related
 
 - `2026-12-14-admin-performance-audit-session-verification.md`: reproduced on staging on 2026-12-14
