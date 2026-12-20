@@ -43,7 +43,7 @@ Phase 1: Research & Task Creation
 - [ ] Phase 4: Pre-PR Validation
 - [ ] Phase 5: Review
 - [ ] Phase 6: Staging Verification
-- [ ] Phase 7: Pull Request, CodeRabbit Review & Post-Merge Deploy Monitoring
+- [ ] Phase 7: Pull Request, CodeRabbit Review & Post-Merge Monitoring
 
 ## Phase 5: Review Tracker
 
@@ -108,22 +108,22 @@ fallback bounded and record it in the workflow state file.
 
 ## What the State File Prevents
 
-| Failure Mode                                          | How the State File Helps                                                                                     |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Forgetting which phase you're in                      | "Current Phase" field is always current                                                                      |
-| Skipping review phase                                 | Checklist shows Phase 5 unchecked                                                                            |
-| Losing track of implementation items                  | "Implementation Progress" mirrors the task file                                                              |
-| Forgetting the branch/worktree path                   | Recorded at creation time                                                                                    |
-| Repeating already-done work                           | Checked items + notes show what's been accomplished                                                          |
-| Merging before Phases 5 and 6 complete                | Phase checklist enforces ordering                                                                            |
-| Merging before reviewers finish                       | Review Tracker blocks Phase 5 completion until all reviewers report back                                     |
-| Forgetting unresolved CodeRabbit feedback             | Phase 7 CodeRabbit Review Tracker records the request, the wait outcome, and any findings with fix commits   |
-| Silently failing production deploy                    | Phase 7 checklist includes deploy monitoring — task is not complete until deploy succeeds or user is alerted |
-| Harness poller disappears after ACP prompt completion | Durable wait subscription wakes the parent through SAM-owned delivery                                        |
+| Failure Mode                                          | How the State File Helps                                                                                   |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Forgetting which phase you're in                      | "Current Phase" field is always current                                                                    |
+| Skipping review phase                                 | Checklist shows Phase 5 unchecked                                                                          |
+| Losing track of implementation items                  | "Implementation Progress" mirrors the task file                                                            |
+| Forgetting the branch/worktree path                   | Recorded at creation time                                                                                  |
+| Repeating already-done work                           | Checked items + notes show what's been accomplished                                                        |
+| Merging before Phases 5 and 6 complete                | Phase checklist enforces ordering                                                                          |
+| Merging before reviewers finish                       | Review Tracker blocks Phase 5 completion until all reviewers report back                                   |
+| Forgetting unresolved CodeRabbit feedback             | Phase 7 CodeRabbit Review Tracker records the request, the wait outcome, and any findings with fix commits |
+| Silently red `main` CI (blocks every release)         | Phase 7 checklist includes `main` CI monitoring — not complete until it is green or the user is alerted    |
+| Harness poller disappears after ACP prompt completion | Durable wait subscription wakes the parent through SAM-owned delivery                                      |
 
 ## Cleanup
 
-Delete `.do-state.md` at the end of Phase 7 (after the CodeRabbit request-and-wait step, PR merge, deploy monitoring, and worktree cleanup). It is untracked; `quality:runtime-state-files` rejects accidental staging or tracking.
+Delete `.do-state.md` at the end of Phase 7 (after the CodeRabbit request-and-wait step, PR merge, `main` CI monitoring, and worktree cleanup). It is untracked; `quality:runtime-state-files` rejects accidental staging or tracking.
 
 ## Phase 5 → Phase 6 Transition Guard
 

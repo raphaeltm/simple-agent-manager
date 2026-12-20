@@ -10,7 +10,7 @@ SAM uses a **Cloudflare-first development approach**. Local development has sign
 1. **Make changes locally** — edit code, run lint and typecheck
 2. **Deploy to staging** — SAM's own staging installations deploy through their installation services (`scripts/deploy/staging-service.mjs`); a staging of your own deploys with `pnpm deploy:staging`
 3. **Test on Cloudflare** — real D1, KV, Workers, DNS
-4. **Merge to main** — in the canonical repository, successful `main` CI triggers production deployment; a self-hosted installation updates from its installation service (see [Updating an Existing Self-Hosted Instance](/docs/guides/self-hosting/#updating-an-existing-self-hosted-instance))
+4. **Merge to main** — this does not deploy anything: every installation, SAM's own production included, updates to a daily release from its installation service (see [Updating an Existing Self-Hosted Instance](/docs/guides/self-hosting/#updating-an-existing-self-hosted-instance))
 
 ## What Works Locally
 

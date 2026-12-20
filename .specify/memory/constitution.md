@@ -1,10 +1,13 @@
 <!--
 SYNC IMPACT REPORT
 ==================
-Version Change: 1.9.0 → 1.10.0
-Bump Rationale: MINOR - Add Principle XV reserving plain agent messages for human-written text.
-Added Principles: XV. Human Voice Is Reserved
-Modified Sections: None
+Version Change: 1.10.0 → 1.10.1
+Bump Rationale: PATCH - Development Workflow now records that a merge to main no longer deploys
+production: installations, production included, update to releases through their installation
+service, and Deploy Production is a manual emergency path (owner decision 2026-12-08).
+Added Principles: None
+Modified Sections: Development Workflow (Direct Infrastructure Testing, Continuous Deployment,
+Release Process)
 Templates Status:
   - plan-template.md: Compatible (existing Constitution Check covers the new principle)
   - spec-template.md: Compatible (requirements can specify scope and inheritance)
@@ -856,19 +859,20 @@ a realistic local environment is impractical. Instead, we deploy frequently and 
 **Rules:**
 
 - `pnpm dev` starts local development servers (Workers miniflare, Vite) for rapid iteration
-- Merge to `main` triggers automatic deployment to production
-- Manual deployment available via workflow_dispatch
+- Merge to `main` does not deploy production; installations update to releases (see Continuous Deployment)
+- Manual production deployment remains available via workflow_dispatch as an audited emergency path
 
 ### Continuous Deployment
 
-**Philosophy:** Merge to main = deploy to production. User-supplied configuration lives in GitHub, visible and editable; platform-owned generated secrets live in encrypted Pulumi state.
+**Philosophy:** Green main = releasable. A daily release tags the newest `main` commit with green CI, and every installation, production included, updates to a release through its installation service when its operator approves. User-supplied configuration lives in GitHub, visible and editable; platform-owned generated secrets live in encrypted Pulumi state.
 
-**Rationale:** Deployment should be automatic and predictable. User-provided credentials should be visible in the GitHub UI,
+**Rationale:** Deployment should be predictable, and one deployer per installation must own its state. User-provided credentials should be visible in the GitHub UI,
 while generated signing/encryption material should not become manual setup work. This enables easy auditing and modification without making users paste values SAM can create itself.
 
 **Rules:**
 
-- Push/merge to `main` automatically deploys to production
+- Push/merge to `main` runs CI and makes the commit eligible for the next daily release; it does not deploy
+- Production updates through its installation service; Deploy Production (`deploy.yml`) runs only on a manual dispatch from `main`
 - User-supplied configuration lives in **GitHub Environments** (Settings → Environments → production)
 - Platform-owned generated secrets live in encrypted Pulumi state and are copied to Worker secrets during deployment
 - Environment **variables** (visible) for non-sensitive config: `BASE_DOMAIN`, `RESOURCE_PREFIX`, optional `PULUMI_STATE_BUCKET`
@@ -961,7 +965,7 @@ Examples:
 2. Update CHANGELOG.md with release notes
 3. Bump version in package.json files
 4. Create GitHub Release with changelog excerpt
-5. CI deploys to production on release tag
+5. Installations, production included, update to the release through their installation service
 
 ## Governance
 
@@ -993,4 +997,4 @@ and other project documentation, this Constitution takes precedence.
 - Violations should be addressed constructively with reference to specific principles
 - Repeated violations may result in contribution restrictions per Code of Conduct
 
-**Version**: 1.10.0 | **Ratified**: 2026-01-24 | **Last Amended**: 2026-11-07
+**Version**: 1.10.1 | **Ratified**: 2026-01-24 | **Last Amended**: 2026-12-20
