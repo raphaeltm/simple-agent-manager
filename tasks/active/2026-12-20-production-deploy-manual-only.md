@@ -58,7 +58,8 @@ properly so the workflow can be re-enabled for manual, audited emergency use.
       constitution, ci.yml comments, history-restart runbook, skip-marker message
 - [x] Update public docs (overview, security, local-development, self-hosting)
 - [x] `pnpm quality:agent-context-budget --check` passes
-- [ ] PR ready, reviewers, CI green
+- [x] Local reviewers: task-completion-validator PASS, doc-sync-validator ADDRESSED (Phase 7b retry/tag wording, constitution Pulumi wording), security-auditor ADDRESSED (non-empty deploy_sha guard on the deploy job)
+- [ ] PR ready, CI green
 - [ ] Merge only after the parent task confirms the takeover and "freeze lifted" on
       `maintenance.pr-shepherd`; report back to the parent
 
@@ -73,5 +74,10 @@ properly so the workflow can be re-enabled for manual, audited emergency use.
 - Staging: not required (CI workflow, docs and tests only, per the task brief).
 
 ## Notes
+
+- Discrimination proof (2026-12-20): with the `workflow_run` trigger restored in deploy.yml,
+  `deploy-safety.test.ts > never deploys production on its own` and
+  `installer-engine-workflow.test.ts > never deploys from branch pushes, and leaves production
+  manual-only` failed; with it removed again both passed.
 
 - The task file was not pushed to `main` first: `main` is under the production takeover freeze.

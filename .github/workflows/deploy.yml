@@ -73,8 +73,11 @@ jobs:
 
   # Gate only on the GitHub Actions CI workflow result. SonarCloud is a
   # separate GitHub App check and must not suppress production deploys.
+  # No status function in `if:`, so success() is implied: a failed or skipped validation
+  # skips the deploy. The non-empty check guards deploy-reusable.yml's github.sha fallback.
   deploy:
     needs: [validate-manual-dispatch]
+    if: ${{ needs.validate-manual-dispatch.outputs.deploy_sha != '' }}
     uses: ./.github/workflows/deploy-reusable.yml
     with:
       environment: production

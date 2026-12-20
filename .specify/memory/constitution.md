@@ -4,7 +4,9 @@ SYNC IMPACT REPORT
 Version Change: 1.10.0 → 1.10.1
 Bump Rationale: PATCH - Development Workflow now records that a merge to main no longer deploys
 production: installations, production included, update to releases through their installation
-service, and Deploy Production is a manual emergency path (owner decision 2026-12-08).
+service, and Deploy Production is a manual emergency path (owner decision 2026-12-08). Also
+corrects the stale claim that generated secrets live in Pulumi state (installation keys live only
+in the API Worker's secrets).
 Added Principles: None
 Modified Sections: Development Workflow (Direct Infrastructure Testing, Continuous Deployment,
 Release Process)
@@ -864,7 +866,7 @@ a realistic local environment is impractical. Instead, we deploy frequently and 
 
 ### Continuous Deployment
 
-**Philosophy:** Green main = releasable. A daily release tags the newest `main` commit with green CI, and every installation, production included, updates to a release through its installation service when its operator approves. User-supplied configuration lives in GitHub, visible and editable; platform-owned generated secrets live in encrypted Pulumi state.
+**Philosophy:** Green main = releasable. A daily release tags the newest `main` commit with green CI, and every installation, production included, updates to a release through its installation service when its operator approves. User-supplied configuration lives in GitHub, visible and editable; installation keys are created once, straight into the API Worker's secrets.
 
 **Rationale:** Deployment should be predictable, and one deployer per installation must own its state. User-provided credentials should be visible in the GitHub UI,
 while generated signing/encryption material should not become manual setup work. This enables easy auditing and modification without making users paste values SAM can create itself.
@@ -874,7 +876,7 @@ while generated signing/encryption material should not become manual setup work.
 - Push/merge to `main` runs CI and makes the commit eligible for the next daily release; it does not deploy
 - Production updates through its installation service; Deploy Production (`deploy.yml`) runs only on a manual dispatch from `main`
 - User-supplied configuration lives in **GitHub Environments** (Settings → Environments → production)
-- Platform-owned generated secrets live in encrypted Pulumi state and are copied to Worker secrets during deployment
+- Installation keys are created once into the API Worker's secrets (`scripts/deploy/installation-keys.ts`), never stored in Pulumi state or CI, and never read back
 - Environment **variables** (visible) for non-sensitive config: `BASE_DOMAIN`, `RESOURCE_PREFIX`, optional `PULUMI_STATE_BUCKET`
 - Environment **secrets** (hidden) for sensitive values: API tokens, keys, credentials
 - Do not add a manual GitHub Environment prerequisite when the deployment can generate and persist the value safely

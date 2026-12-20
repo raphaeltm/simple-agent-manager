@@ -330,14 +330,16 @@ describe('deployment workflow safety wiring', () => {
       'PRODUCTION_DEPLOY_OVERRIDE_REASON_MIN_LENGTH: ${{ vars.PRODUCTION_DEPLOY_OVERRIDE_REASON_MIN_LENGTH }}'
     );
 
-    // No always(): when validation fails or is skipped (a non-main ref), the deploy is skipped
-    // too, because deploy-reusable.yml would otherwise fall back to github.sha.
+    // No always() or other status function: when validation fails or is skipped (a non-main
+    // ref), the deploy is skipped too. An empty deploy_sha must also skip it, because
+    // deploy-reusable.yml would otherwise fall back to github.sha.
     const jobs = parse(deploy).jobs as Record<
       string,
       { if?: string; needs?: string[]; with?: Record<string, unknown> }
     >;
     expect(jobs.deploy.needs).toEqual(['validate-manual-dispatch']);
-    expect(jobs.deploy.if).toBeUndefined();
+    expect(jobs.deploy.if).toBe("${{ needs.validate-manual-dispatch.outputs.deploy_sha != '' }}");
+    expect(jobs.deploy.if).not.toMatch(/always\(\)|failure\(\)|cancelled\(\)/);
     expect(jobs.deploy.with?.target_commit_sha).toBe(
       '${{ needs.validate-manual-dispatch.outputs.deploy_sha }}'
     );

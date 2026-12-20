@@ -393,7 +393,7 @@ Merging to `main` does not deploy production. Production, like every installatio
    gh run watch <run-id>
    ```
 
-   Prefer a durable wait (`workflow_run.completed` / `check_suite.completed` on the full merge SHA) over a foreground watch when the run is long.
+   The run can take a few seconds to appear after the merge: if the list is empty, check again about 30 seconds later. Record `MERGE_SHA` in `.do-state.md`, since shell variables do not survive between tool calls. Prefer a durable wait (`workflow_run.completed` / `check_suite.completed` on the full merge SHA) over a foreground watch when the run is long.
 
 3. **If `main` CI succeeds**: report that the change is merged with green `main` CI and will ship in the next release (the next 06:00 UTC `vYYYY.MM.DD` tag at or after the merge), once Raphaël approves that update on production's installation service. Do not describe it as live in production.
 
@@ -404,7 +404,7 @@ Merging to `main` does not deploy production. Production, like every installatio
    - If it requires human intervention: **tell the user explicitly what action they need to take** and do NOT silently move on
    - A flaky failure blocks the release just the same: rerun it (`gh run rerun <run-id> --failed`) and report it if it repeats
 
-5. **Check the next release.** After the next 06:00 UTC run, confirm a release carries your commit: `gh release list --limit 3`, then `git fetch --tags && git merge-base --is-ancestor "$MERGE_SHA" <tag>`. If no new release was cut although `main` CI was green, alert the user: `release.yml` failed or found no green commit. If your task ends before that run, say which release is expected to carry the change instead of waiting a day for it.
+5. **Check the next release.** After the next 06:00 UTC run, confirm a release carries your commit: take the newest tag from `gh release list --limit 3`, then `git fetch --tags && git merge-base --is-ancestor <merge-sha> <tag>`. If no new release was cut although `main` CI was green, alert the user: `release.yml` failed or found no green commit. If your task ends before that run, say which release is expected to carry the change instead of waiting a day for it.
 
 > **Why this is mandatory**: On 2026-04-23, production deploys failed silently for 2 days due to a missing `GH_WEBHOOK_SECRET`, and 6+ changes accumulated undeployed with no one aware. With releases, the same silent failure is a red `main` CI: the release workflow tags only a commit whose own CI run succeeded, so a broken `main` quietly keeps every later change out of every installation's updates.
 
