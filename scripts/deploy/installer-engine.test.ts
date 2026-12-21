@@ -2125,6 +2125,22 @@ describe('installation engine: adopting an existing deployment', () => {
     expect(events.find((event) => event.status === 'failed')?.tail?.[1]).toBe(legacy);
   });
 
+  it('accepts a ledger that holds both the legacy and the current name of a renamed migration', async () => {
+    // Production's ledger: 0138 applied, then the renumbered 0143 applied again as a no-op.
+    const legacy = '0138_project_data_storage_relief_preflight.sql';
+    const current = '0143_project_data_storage_relief_preflight.sql';
+    const applied = ['0001_init.sql', legacy, current];
+    const f = adoptionFixture({ applied, sourceMigrations: [current] });
+    expect((await run(adopted, f)).error).toBeUndefined();
+    // Control: without the current file in the source, the legacy name is newer than it.
+    const { events } = await run(adopted, adoptionFixture({ applied, sourceMigrations: [] }));
+    expect(events.find((event) => event.status === 'failed')?.tail).toEqual([
+      'This SAM runs a newer version than the approved source. Its database has migrations the source does not contain:',
+      legacy,
+      current,
+    ]);
+  });
+
   it.each([
     ['state bucket', { bucketStatus: 404 }, 'r2 bucket create'],
     ['stack', { stacks: '[{"name":"staging"}]' }, 'stack init'],
