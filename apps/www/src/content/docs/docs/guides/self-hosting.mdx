@@ -584,9 +584,9 @@ infrastructure:
 2. Choose the `main` branch and leave `target_commit_sha` empty (it defaults to the current `main` tip). Optionally paste the current `main` tip's exact 40-character SHA. Historical commits are rejected. Leave `dry_run` disabled.
 3. Wait for the workflow to finish, then re-run the health check above.
 
-Pushing to your fork's `main` branch does **not** deploy by itself: self-host forks skip the
-canonical repository's `main`-push CI, so its automatic production deploy never runs there. Deploys
-never change installation keys.
+Pushing to your fork's `main` branch does **not** deploy by itself: **Deploy Production** runs only
+when you start it by hand (`.github/workflows/deploy.yml` has no other trigger). Deploys never
+change installation keys.
 
 ### Update forward, not back
 

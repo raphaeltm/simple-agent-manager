@@ -350,12 +350,10 @@ After every push, check GitHub Actions runs for the pushed commit/branch. If ANY
 
 For pull requests, keep the PR template filled (including Agent Preflight block and Staging Verification section) so quality gates can pass.
 
-## Post-Merge Production Verification (Required)
+## Post-Merge Monitoring (Required)
 
-After ANY merge to main, the production deployment triggers automatically. You MUST verify the deployed feature works using Playwright against the live app.
+A merge to main does not deploy production. Production updates through its installation service to a daily release (`release.yml`), and Raphaël approves each update. Deploy Production (`deploy.yml`) is a manual emergency path for a human; agents do not run it.
 
-1. Wait for the Deploy Production workflow to complete successfully in GitHub Actions.
-2. Use Playwright to navigate to `app.simple-agent-manager.org` (production) and test the deployed feature end-to-end.
-3. Authenticate using GitHub OAuth credentials at `/workspaces/.tmp/secure/demo-credentials.md` (production uses GitHub OAuth, not smoke test tokens). If the file is missing, ask the human for credentials.
-4. If the feature cannot be tested via Playwright, document why and what was verified manually.
-5. Report results to the user — do not assume deployment success just because CI passed.
+1. Watch the `main` CI run for the merge commit to completion. A red `main` CI keeps the change out of every release: alert the user immediately with the failure reason (see the `/do` workflow Phase 7b).
+2. Report which release will carry the change: the next daily `vYYYY.MM.DD` tag cut from a green `main` at or after the merge. Do not describe the change as live in production until Raphaël has approved that update.
+3. When asked to check production after an update, keep it to a basic smoke (project policy cb81ef20): use Playwright against `app.simple-agent-manager.org`, authenticating with the GitHub OAuth credentials at `/workspaces/.tmp/secure/demo-credentials.md` (production uses GitHub OAuth, not smoke test tokens). If the file is missing, ask the human for credentials. Full user-flow tests belong on staging.

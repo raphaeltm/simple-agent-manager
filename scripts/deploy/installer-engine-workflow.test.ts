@@ -206,7 +206,7 @@ describe('shared deployment workflow routing', () => {
       active(steps.find((step) => step.name === 'Setup Go for Shared Engine') ?? {}, true, true)
     ).toBe(false);
   });
-  it('preserves existing automatic production trust checks', () => {
+  it('never deploys from branch pushes, and leaves production manual-only', () => {
     // Staging deploys go through each installation's own service, never through Actions.
     expect(() => load('deploy-staging.yml')).toThrow();
     // Branch pushes must not redeploy the staging installer: its pinned commit is what a new
@@ -216,12 +216,8 @@ describe('shared deployment workflow routing', () => {
     };
     expect(installer.on.push.branches).toEqual(['main']);
     expect(installer.on.workflow_dispatch).toBeDefined();
+    // Production updates through its installation service; Deploy Production is manual only.
     const production = load('deploy.yml');
-    const automatic = production.jobs['validate-automatic-dispatch'];
-    expect(automatic?.if).toContain(
-      'github.event.workflow_run.head_repository.full_name == github.repository'
-    );
-    expect(automatic?.if).toContain("github.event.workflow_run.event == 'push'");
-    expect(automatic?.if).toContain("github.event.workflow_run.head_branch == 'main'");
+    expect(Object.keys(production.on)).toEqual(['workflow_dispatch']);
   });
 });
