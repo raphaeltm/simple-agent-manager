@@ -8,8 +8,8 @@
 >   A `--single-branch` bare clone of `main` measured on 2026-12-21 packs to 61.9 MiB
 >   (12,876 objects).
 > - **Blob guard:** `pnpm quality:large-binaries` (`scripts/quality/check-large-binaries.ts`, from
->   #3122) rejects new blobs over `maxBytes` in `scripts/quality/large-binaries.json` and runs in
->   CI (`.github/workflows/ci.yml`, "large-binaries" step).
+>   #3122) rejects new blobs over `maxBytes` in `scripts/quality/large-binaries.json` and runs on
+>   every pull request (`.github/workflows/ci.yml`, "large-binaries" step). Only PRs reach `main`.
 > - **Auto-commit:** removed by #2363 (see the 2026-10-26 note below).
 
 > **Reconciliation 2026-10-26:** The auto-commit is gone. #2363 (`bde4f9821`, source #2355)
