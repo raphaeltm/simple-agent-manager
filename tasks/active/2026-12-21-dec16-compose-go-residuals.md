@@ -23,7 +23,7 @@ At candidate preparation, main f2ed70a6 still used compose-go 2.17.0 and lacks t
 - [x] Independent Go/security reviewers accepted prior identical-component VM proof without another paid trial. Current exact candidate deployment, full smoke and canonical noise passed separately; coverage limits and cleanup are recorded below.
 - [x] Auth merge/main CI passed; candidate edfc full ready CI 50877033779 passed all jobs. Current feedback pages are exhausted, with no review threads or findings.
 - [x] Final candidate completion review passed A/B/C/F, D/E N/A. One stale Library current-summary finding was addressed and reread; no remaining findings.
-- [ ] Final evidence-only head CI must pass before serial merge. Then verify actual merged-main CI and preserve original branches. These release steps are intentionally pending; the broader cohort is not complete. Production release remains separately owner approved.
+- [x] Final evidence-only head CI 50880987593 passed; #3185 merged as 3d4d3400b7776cdf5541900aefda9d9003985d35. Exact merged-main CI 50883552407 and CodSpeed 50883552422 passed, all 37 reported checks terminal without failures. Original branches/history preserved; original #3151 supersession comment 7924718506 posted once after duplicate check. Cohort14/17; #3155/#3161 and #3156 remain unshipped. Production was not deployed and remains separately owner approved.
 
 ## Preflight and documentation
 
