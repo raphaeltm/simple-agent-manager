@@ -10,13 +10,13 @@ import { pathToFileURL } from 'node:url';
 
 const claudeDir = process.env.CLAUDE_ACP_PACKAGE_DIR;
 const codexDir = process.env.CODEX_ACP_PACKAGE_DIR;
-for (const [dir, version] of [[claudeDir, '0.102.0'], [codexDir, '2.1.1']]) {
+for (const [dir, version] of [[claudeDir, '0.119.0'], [codexDir, '2.1.1']]) {
   assert.ok(dir && isAbsolute(dir) && statSync(dir).isDirectory(), 'installed adapter path required');
   assert.equal(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).version, version);
 }
 
-const { ClaudeAcpAgent } = await import(pathToFileURL(join(claudeDir, 'dist/lib.js')).href);
-const { SessionBackgroundWork } = await import(pathToFileURL(join(claudeDir, 'dist/background-work.js')).href);
+const { ClaudeAcpAgent } = await import(pathToFileURL(join(claudeDir, 'dist/v1/acp-agent.js')).href);
+const { SessionBackgroundWork } = await import(pathToFileURL(join(claudeDir, 'dist/v1/background-work.js')).href);
 const requests = [];
 const agent = new ClaudeAcpAgent({
   createElicitation: async (request) => { requests.push(request); return { action: 'accept' }; },
@@ -38,9 +38,10 @@ const cancelledResult = await agent.handleMcpElicitation('pinned-session', { for
   remoteRequest, { signal: cancelled.signal });
 assert.equal(cancelledResult.action, 'cancel');
 
-const claudeSource = readFileSync(join(claudeDir, 'dist/acp-agent.js'), 'utf8');
+const claudeSource = readFileSync(join(claudeDir, 'dist/v1/acp-agent.js'), 'utf8');
 assert.match(claudeSource, /case "elicitation_complete": \{[\s\S]*?this\.client\.completeElicitation\(\{[\s\S]*?elicitationId: message\.elicitation_id/);
-assert.match(claudeSource, /async function authenticateMcpServer\([\s\S]*?mcpAuthenticate\(serverName\)/);
+const claudeOAuthSource = readFileSync(join(claudeDir, 'dist/mcp-oauth.js'), 'utf8');
+assert.match(claudeOAuthSource, /async function authenticateMcpServer\([\s\S]*?mcpAuthenticate\(serverName\)/);
 const codexSource = readFileSync(join(codexDir, 'dist/index.js'), 'utf8');
 assert.match(codexSource, /if \(params\.mode === "url" && result2\.action === "accept"\) \{\s*this\.trackUrlElicitation/);
 assert.match(codexSource, /case "serverRequest\/resolved":\s*await this\.completeUrlElicitations/);

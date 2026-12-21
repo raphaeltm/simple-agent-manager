@@ -3,11 +3,7 @@
  * Accounts tab) and project-scoped model / permission mode overrides, which fall
  * through to your Settings → Agents defaults when empty.
  */
-import type {
-  AgentInfo,
-  AgentPermissionMode,
-  AgentType,
-} from '@simple-agent-manager/shared';
+import type { AgentInfo, AgentPermissionMode, AgentType } from '@simple-agent-manager/shared';
 import {
   AGENT_PERMISSION_MODE_LABELS,
   DEFAULT_OPENCODE_ZEN_MODEL,
@@ -31,7 +27,7 @@ const FORM_CONTROL =
 function modelPlaceholderFor(agentId: string): string {
   switch (agentId) {
     case 'claude-code':
-      return 'e.g. claude-opus-5, claude-sonnet-5';
+      return 'e.g. claude-opus-5-6, claude-sonnet-5-6';
     case 'openai-codex':
       return 'e.g. gpt-5-codex, o3';
     case 'google-gemini':

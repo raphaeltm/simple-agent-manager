@@ -203,7 +203,7 @@ export const DEFAULT_AI_PROXY_MODEL = '@cf/google/gemma-4-26b-a4b-it';
 
 /** Default model for Anthropic proxy fallback (Claude Code agent).
  * Override via AI_PROXY_DEFAULT_ANTHROPIC_MODEL env var. */
-export const DEFAULT_AI_PROXY_ANTHROPIC_MODEL = 'claude-sonnet-5';
+export const DEFAULT_AI_PROXY_ANTHROPIC_MODEL = 'claude-sonnet-5-6';
 
 /** Default model for OpenAI proxy fallback (Codex agent).
  * Override via AI_PROXY_DEFAULT_OPENAI_MODEL env var. */
@@ -466,6 +466,17 @@ export const PLATFORM_AI_MODELS: PlatformAIModel[] = [
     ...ANTHROPIC_OPUS_PREMIUM_PROFILE,
   }),
   anthropicModel({
+    id: 'claude-sonnet-5-6',
+    label: 'Claude Sonnet 5.6',
+    tier: 'standard',
+    costPer1kInputTokens: 0.002,
+    costPer1kOutputTokens: 0.01,
+    contextWindow: 1000000,
+    toolCallSupport: 'excellent',
+    intendedRole: 'any',
+    fallbackGroup: 'anthropic-standard',
+  }),
+  anthropicModel({
     id: 'claude-sonnet-5-5',
     label: 'Claude Sonnet 5.5',
     tier: 'standard',
@@ -480,8 +491,8 @@ export const PLATFORM_AI_MODELS: PlatformAIModel[] = [
     id: 'claude-sonnet-5',
     label: 'Claude Sonnet 5',
     tier: 'standard',
-    costPer1kInputTokens: 0.003,
-    costPer1kOutputTokens: 0.015,
+    costPer1kInputTokens: 0.002,
+    costPer1kOutputTokens: 0.01,
     contextWindow: 1000000,
     toolCallSupport: 'excellent',
     intendedRole: 'any',
@@ -521,9 +532,20 @@ export const PLATFORM_AI_MODELS: PlatformAIModel[] = [
     fallbackGroup: 'anthropic-premium',
   }),
   anthropicModel({
+    id: 'claude-opus-5-6',
+    label: 'Claude Opus 5.6',
+    ...ANTHROPIC_OPUS_PREMIUM_PROFILE,
+    // Opus 5.5 and later list at $4 / $20 per MTok (the shared profile is the $5 / $25 tier).
+    costPer1kInputTokens: 0.004,
+    costPer1kOutputTokens: 0.02,
+  }),
+  anthropicModel({
     id: 'claude-opus-5-5',
     label: 'Claude Opus 5.5',
     ...ANTHROPIC_OPUS_PREMIUM_PROFILE,
+    // Opus 5.5 and later list at $4 / $20 per MTok (the shared profile is the $5 / $25 tier).
+    costPer1kInputTokens: 0.004,
+    costPer1kOutputTokens: 0.02,
   }),
   anthropicModel({
     id: 'claude-opus-5',

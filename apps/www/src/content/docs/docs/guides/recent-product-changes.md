@@ -5,7 +5,23 @@ description: User-facing SAM changes from the latest development cycles, with pr
 
 This page summarizes recent changes that affect how people use SAM. Use it as a quick orientation when returning to the product after a week away, then follow the linked guides for the full workflow.
 
-## This cycle: 8 – 15 December 2026
+## This cycle: 15 – 22 December 2026
+
+### Model changes
+
+- **Claude Opus 5.6 and Claude Sonnet 5.6.** Anthropic's newest Opus and Sonnet (1M-token context)
+  are selectable for Claude Code in an agent profile and through the SAM AI proxy. Sessions that
+  start after the update run Claude Code 2.1.354, which both models need. No profile's model
+  changes by itself. Opus 5.6 needs an Anthropic organization with 30-day data retention.
+  → [Choosing a model](/docs/guides/agents/#choosing-a-model)
+- **Claude Code under SAM-managed AI** now defaults to Claude Sonnet 5.6 (was Sonnet 5) when a
+  profile names no model. → [AI Provider Modes](/docs/guides/agents/#ai-provider-modes)
+- **Live steering on Claude Code** now uses the stock Claude ACP adapter, which delivers your
+  message between tool calls without cancelling queued work, the same behaviour SAM previously
+  patched in.
+  → [Sending a message while the agent works](/docs/guides/chat-features/#sending-a-message-while-the-agent-works)
+
+## Previous cycle: 8 – 15 December 2026
 
 ### For everyone
 
@@ -117,7 +133,7 @@ Also for self-hosters and admins:
 - **GitHub sign-in rate limits no longer snowball.** When GitHub rate limits refreshing a user's
   GitHub token, SAM waits for the time GitHub asks instead of retrying every queued lookup.
 
-## Previous cycle: 1 – 8 December 2026
+## Earlier: 1 – 8 December 2026
 
 ### For everyone
 

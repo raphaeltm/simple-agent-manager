@@ -1,0 +1,87 @@
+# Add Claude Opus 5.6 and Sonnet 5.6, and bring the Claude Code harness up to date
+
+## Problem
+
+Raphaël (task `01MADE0F3HE08AX0BCMFKTP2MG`): "Looks like there are new models from anthropic. Please
+update all the Claude tooling as required. Just get everything to the latest. Ship it when ready
+(I'll deploy manually with our new system)."
+
+Anthropic released Claude Opus 5.6 (`claude-opus-5-6`) and Claude Sonnet 5.6 (`claude-sonnet-5-6`)
+on 2026-12-21. SAM's catalogs do not list them, and SAM's Claude Code harness (ACP adapter 0.102.0,
+bundled Claude Code 2.1.321) is older than the 2.1.354 that Anthropic documents as the minimum for
+both models. The same day's model refresh (#3183) predates the release.
+
+## Research Findings
+
+- Anthropic models overview and deprecations (checked 2026-12-21 23:15Z): `claude-opus-5-6` $4/$20
+  per MTok, cache read 5% ($0.20); `claude-sonnet-5-6` $2/$10, cache read $0.10. Both 1M context,
+  128K output, adaptive thinking always on, default effort `medium`, retirement not sooner than
+  2027-12-21. No new retirements since Opus 4.5's notice (already labelled). Restricted Mythos
+  excluded as before.
+- Opus 5.6 requires 30-day data retention (400 for ZDR orgs); Sonnet 5.6 has no such requirement.
+  Opus 5.6 rejects edited earlier turns with thinking blocks; the SAM AI proxy re-serialises the
+  parsed body unchanged (`apps/api/src/routes/ai-proxy-anthropic.ts`), so it does not edit history.
+- `PLATFORM_AI_MODELS` prices `claude-sonnet-5` at $3/$15; Anthropic publishes $2/$10. Fix.
+- Claude Code docs (`code.claude.com/docs/en/model-config`): "Opus 5.6 and Sonnet 5.6: Claude Code
+  v2.1.354 or later". `opus`/`sonnet` aliases now resolve to 5.6. Native 1M: no `[1m]` variants.
+- SAM chat ran the Claude binary bundled in the ACP adapter's Agent SDK (SAM never set
+  `CLAUDE_CODE_EXECUTABLE`), while the installed-check verified the companion `claude` CLI: the
+  check and the running binary disagreed (rule 74; the Fable 5.2 incident). Latest adapter 0.119.0
+  bundles SDK 0.3.353 (CLI 2.1.353), one below the floor; upstream PR
+  agentclientprotocol/claude-agent-acp#1892 (SDK 0.3.354) was open with CI awaiting maintainer
+  approval at 23:30Z. Decision: set `CLAUDE_CODE_EXECUTABLE=claude` (adapter-supported, minimum
+  CLI 2.1.327) so the adapter runs the verified companion CLI 2.1.354. Proven by
+  `TestShippedClaudeAdapterRunsCompanionCLI` (User-Agent 2.1.354 with SAM's env, 2.1.353 without;
+  red with the hook removed).
+- Adapter 0.119.0 steers at priority `next` natively (`dist/steering-priority.js`: `later` while a
+  permission/elicitation is open, `now` only on explicit interrupt). That is what SAM's checksum
+  patch (`claude_acp_patch.sh`, `0.102.0-sam-s1`) existed to do, and the patch is checksum-locked
+  to 0.102.0. Remove the patch and gate steering on the stock adapter version instead.
+- Patch consumers: `gateway.go` (`patchCmd`, version check accepts patched version),
+  `agent_install.go` (`patchAgentBinary`), `session_host_steering.go` gate,
+  `Makefile prepare-container`, `Dockerfile.vm-agent-container`, container-image input lists
+  (`scripts/deploy/container-image-*.ts`, `installer-build-cache.mjs`, installer-engine test),
+  `scripts/quality/check-agent-install-manifest.ts`, deploy-reusable test, provider-limit fixture
+  test, steering tests, API reference doc.
+- `anthropics/claude-code-action` is pinned to v1.0.298, its latest release tag. Its `main` bumped
+  Claude Code to 2.1.354 but is untagged; stay on the release channel.
+- Proxy default `DEFAULT_AI_PROXY_ANTHROPIC_MODEL` is `claude-sonnet-5`; move to `claude-sonnet-5-6`
+  (same price, no retention requirement). Check GitHub Environment overrides (rule 70).
+
+## Implementation Checklist
+
+- [x] Add `claude-opus-5-6` and `claude-sonnet-5-6` to `CLAUDE_MODELS` and `PLATFORM_AI_MODELS`
+- [x] Correct `claude-sonnet-5` pricing to $2/$10
+- [x] Move `DEFAULT_AI_PROXY_ANTHROPIC_MODEL` to `claude-sonnet-5-6`; env.ts, .env.example, docs
+- [x] UI placeholder examples reference current models
+- [x] Shared tests: catalog presence, no `[1m]`, platform metadata, default registered
+- [x] Adapter 0.102.0 -> 0.119.0; companion CLI -> 2.1.354; `claudeCodeMinVersion` -> 2.1.354
+      across manifest, `gateway.go`, Instant image, sandbox image, e2e mocks, image-input tests
+- [x] Adapter runs the companion CLI (`CLAUDE_CODE_EXECUTABLE=claude`) with a real-adapter test
+- [x] Remove the 0.102.0 steering patch and its build/deploy/quality plumbing; steering gate keys on
+      the stock adapter version
+- [x] Re-verify adapter contracts SAM depends on (auth `errorKind`, `_meta.steering`, idle
+      `promptRequired`, `_claude/sdkMessage`, AskUserQuestion forms fixture, URL verifier)
+- [x] Docs: integrations/agents pages, API reference steering note, changelog skill
+- [ ] Local review, CI, staging with a real Opus 5.6 and Sonnet 5.6 prompt
+
+## Acceptance Criteria
+
+- [ ] A Claude Code session on `claude-opus-5-6` and one on `claude-sonnet-5-6` answer a prompt on staging
+- [ ] Both models are selectable and accepted by the AI proxy allowlist
+- [ ] A runtime with the old adapter fails the installed check and reinstalls
+- [ ] Live steering still works on the new stock adapter (queued tools are not cancelled)
+
+## Implementation Notes
+
+- Steering: stock Claude ACP returns `next` for client steers from 0.117.0 (bisected: 0.103.0-0.116.0
+  return `now` or `later`/`now`). Gate is `semverAtLeast(version, 0, 117, 0)`; previews and the
+  retired `0.102.0-sam-s1` fail closed to the queue.
+- Real-adapter tests with 0.119.0 + CLI 2.1.354 (fake model server, no credentials):
+  `TestShippedClaudeSteerPreservesStopSemantics` (steer joins turn, both queued tools finish, no
+  human-stop text; genuine stop control interrupts), `TestShippedClaudeAdapterSteersRunningTurn`,
+  `TestLiveClaudeAdapterSAMUsageLimit` (wire shapes unchanged), `TestShippedClaudeAdapterRunsCompanionCLI`.
+- `verify-pinned-acp-form-fixtures.mjs` and `verify-pinned-acp-url-paths.mjs` pass against 0.119.0
+  (URL verifier updated for the `dist/v1/` layout and `mcp-oauth.js`). Form builder output unchanged.
+- Pricing fixes: Opus 5.5 was $5/$25 (profile), Anthropic lists $4/$20; Sonnet 5 was $3/$15, lists $2/$10.
+- No GitHub Environment overrides of `AI_PROXY_*` or `*MODEL*` vars in staging or production.

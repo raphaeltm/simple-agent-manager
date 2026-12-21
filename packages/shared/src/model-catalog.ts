@@ -68,8 +68,14 @@ const CLAUDE_MODELS: ModelGroup[] = [
         group: 'Claude 5 (Frontier)',
       },
       { id: 'claude-fable-5', name: 'Claude Fable 5 (1M context)', group: 'Claude 5 (Frontier)' },
+      { id: 'claude-opus-5-6', name: 'Claude Opus 5.6 (1M context)', group: 'Claude 5 (Frontier)' },
       { id: 'claude-opus-5-5', name: 'Claude Opus 5.5 (1M context)', group: 'Claude 5 (Frontier)' },
       { id: 'claude-opus-5', name: 'Claude Opus 5 (1M context)', group: 'Claude 5 (Frontier)' },
+      {
+        id: 'claude-sonnet-5-6',
+        name: 'Claude Sonnet 5.6 (1M context)',
+        group: 'Claude 5 (Frontier)',
+      },
       {
         id: 'claude-sonnet-5-5',
         name: 'Claude Sonnet 5.5 (1M context)',

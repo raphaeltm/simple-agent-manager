@@ -23,9 +23,13 @@ const geminiInstallPackage = "@google/gemini-cli@0.61.0"
 const vibeInstallPackage = "mistral-vibe==2.25.8"
 const ampCLIInstallPackage = "@ampcode/cli@0.0.1790261352-g2ab14a"
 
-const claudeACPInstallPackage = "@agentclientprotocol/claude-agent-acp@0.102.0"
-const claudeCodeMinVersion = "2.1.321"
-const claudeCodeInstallPackage = "@anthropic-ai/claude-code@2.1.321"
+const claudeACPAdapterName = "@agentclientprotocol/claude-agent-acp"
+const claudeACPInstallPackage = "@agentclientprotocol/claude-agent-acp@0.119.0"
+const claudeCodeMinVersion = "2.1.354"
+const claudeCodeInstallPackage = "@anthropic-ai/claude-code@2.1.354"
+
+// claudeCodeExecutableEnv tells claude-agent-acp which Claude Code binary to run.
+const claudeCodeExecutableEnv = "CLAUDE_CODE_EXECUTABLE"
 const claudeCodeInstallCommand = "npm install -g " + claudeACPInstallPackage + " " + claudeCodeInstallPackage
 
 // Bumping either Codex pin: rerun TestCodexRunsRepositoryHooksWithSAMConfig with the new
@@ -959,17 +963,15 @@ func agentInstallScript(info agentCommandInfo) string {
 
 // The ACP adapter bundles its own Claude SDK. Checking only the companion CLI
 // accepts obsolete SDKs even after `claude update`; validate both install surfaces.
-// Stock and SAM-patched adapters both run; patchAgentBinary upgrades a stock one
-// in place without a reinstall, so this check decides only "runnable".
+// Only the pinned adapter build passes, so an older install is reinstalled.
 func claudeCodeVersionCheckCommand() string {
 	minParts := strings.Split(claudeCodeMinVersion, ".")
 	if len(minParts) != 3 {
 		panic("claudeCodeMinVersion must use major.minor.patch")
 	}
 	return fmt.Sprintf(
-		`{ adapter="$(claude-agent-acp --version 2>/dev/null)"; [ "$adapter" = "%s" ] || [ "$adapter" = "%s" ]; } && command -v claude >/dev/null 2>&1 && version="$(claude --version 2>/dev/null | sed -n 's/.*\([0-9][0-9]*\)\.\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2 \3/p' | head -n 1)" && set -- $version && [ "$#" -eq 3 ] && { [ "$1" -gt %s ] || { [ "$1" -eq %s ] && { [ "$2" -gt %s ] || { [ "$2" -eq %s ] && [ "$3" -ge %s ]; }; }; }; }`,
-		strings.TrimPrefix(claudeACPInstallPackage, "@agentclientprotocol/claude-agent-acp@"),
-		claudeACPSteerSafeVersion,
+		`[ "$(claude-agent-acp --version 2>/dev/null)" = "%s" ] && command -v claude >/dev/null 2>&1 && version="$(claude --version 2>/dev/null | sed -n 's/.*\([0-9][0-9]*\)\.\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2 \3/p' | head -n 1)" && set -- $version && [ "$#" -eq 3 ] && { [ "$1" -gt %s ] || { [ "$1" -eq %s ] && { [ "$2" -gt %s ] || { [ "$2" -eq %s ] && [ "$3" -ge %s ]; }; }; }; }`,
+		strings.TrimPrefix(claudeACPInstallPackage, claudeACPAdapterName+"@"),
 		minParts[0],
 		minParts[0],
 		minParts[1],
@@ -1012,7 +1014,6 @@ type agentCommandInfo struct {
 	installCmd    string // shell command to run if binary is missing (npm, pip, etc.)
 	isNpmBased    bool   // true for agents installed via npm; controls prerequisite injection and cleanup
 	validationCmd string // optional shell check for underlying companion CLI/version requirements
-	patchCmd      string // optional best-effort in-place patch run once the adapter is runnable (patchAgentBinary)
 	verifyOnly    bool   // explicit staged release: fail closed instead of installing stock packages
 	injectionMode string // "env" (default) or "auth-file" — how the credential is injected
 	authFilePath  string // relative to home dir, e.g. ".codex/auth.json" (only when injectionMode == "auth-file")
@@ -1031,7 +1032,6 @@ func getAgentCommandInfo(agentType string, credentialKind string) agentCommandIn
 				installCmd:    claudeCodeInstallCommand,
 				isNpmBased:    true,
 				validationCmd: claudeCodeVersionCheckCommand(),
-				patchCmd:      claudeACPPatchScript,
 			}
 		}
 		return agentCommandInfo{
@@ -1040,7 +1040,6 @@ func getAgentCommandInfo(agentType string, credentialKind string) agentCommandIn
 			installCmd:    claudeCodeInstallCommand,
 			isNpmBased:    true,
 			validationCmd: claudeCodeVersionCheckCommand(),
-			patchCmd:      claudeACPPatchScript,
 		}
 	case "openai-codex":
 		// Sandbox and approval overrides are injected through CODEX_CONFIG by
@@ -1191,6 +1190,14 @@ func getModelEnvVar(agentType string) string {
 // specific agent types. These are always injected regardless of user settings.
 func getAgentExtraEnvVars(agentType string) []string {
 	switch agentType {
+	case "claude-code":
+		// Run the companion Claude Code CLI that claudeCodeVersionCheckCommand
+		// verifies (claudeCodeInstallPackage), not the copy bundled in the ACP
+		// adapter's Agent SDK, which trails new Claude Code releases. New models
+		// name a minimum Claude Code version; the bundled copy once ran a model
+		// the checked CLI supported and failed every turn. The adapter resolves
+		// the name through PATH, where the installed-check found it.
+		return []string{claudeCodeExecutableEnv + "=claude"}
 	case "mistral-vibe":
 		// vibe-acp v2.4.2 sends empty client_name and client_version in API
 		// request metadata when running in ACP (headless) mode. Mistral's API

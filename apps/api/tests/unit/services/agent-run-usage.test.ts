@@ -381,8 +381,8 @@ describe('agent_run_usage writers and reads', () => {
     });
     if (keyed.state !== 'reported' || keyed.spend.state !== 'estimate')
       throw new Error('expected estimate');
-    // Opus 5.5 catalog prices: $0.005 / 1K input, $0.025 / 1K output.
-    expect(keyed.spend.usd).toBeCloseTo(5 + 2.5, 6);
+    // Opus 5.5 catalog prices (Anthropic list): $0.004 / 1K input, $0.02 / 1K output.
+    expect(keyed.spend.usd).toBeCloseTo(4 + 2, 6);
 
     expect(summarizeRunTokens(await read('project-a', 'chat-max'))).toMatchObject({
       spend: { state: 'not_applicable' },

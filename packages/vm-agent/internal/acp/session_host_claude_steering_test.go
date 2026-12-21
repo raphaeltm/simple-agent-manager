@@ -17,18 +17,19 @@ import (
 // Run with the pinned install-manifest Claude ACP and CLI binaries. Only the
 // model is substituted, so the real SDK's queued-tool cancellation text reaches
 // the assertions. A text-only mock response cannot expose this defect.
-func TestShippedClaudeQueuedNoticesPreserveStopSemantics(t *testing.T) {
+//
+// From Claude ACP 0.117.0 a steer is delivered at SDK priority "next". Through
+// the real SessionHost, steer while the first of two queued Bash tools runs:
+// both tools must complete, the steer must reach the model inside the same
+// turn, and no human-stop text may appear anywhere. The control is a genuine
+// stop, which must still produce the user-interruption signal.
+func TestShippedClaudeSteerPreservesStopSemantics(t *testing.T) {
 	adapter, cli := os.Getenv("SAM_STEER_CLAUDE_ACP"), os.Getenv("SAM_STEER_CLAUDE_CODE")
 	if adapter == "" || cli == "" {
-		t.Skip("set SAM_STEER_CLAUDE_ACP and SAM_STEER_CLAUDE_CODE to pinned binaries")
+		t.Skip("set SAM_STEER_CLAUDE_ACP and SAM_STEER_CLAUDE_CODE to the pinned claude-agent-acp and claude binaries")
 	}
-	for _, cancelTurn := range []bool{false, true} {
-		name := "system_notice"
-		if cancelTurn {
-			name = "genuine_user_stop"
-		}
-		t.Run(name, func(t *testing.T) { testClaudeQueuedToolNotice(t, adapter, cli, cancelTurn) })
-	}
+	t.Run("steer_joins_turn", func(t *testing.T) { testClaudeSteerJoinsTurn(t, adapter, cli) })
+	t.Run("genuine_user_stop", func(t *testing.T) { testClaudeGenuineStop(t, adapter, cli) })
 }
 
 // claudeToolHarness runs a real Claude ACP and CLI behind a real SessionHost,
@@ -112,35 +113,21 @@ func (h *claudeToolHarness) interrupted() bool {
 	return strings.Contains(h.modelText(), "[Request interrupted by user") || claudeTranscriptInterrupted(h.home)
 }
 
-func testClaudeQueuedToolNotice(t *testing.T, adapter, cli string, cancelTurn bool) {
+func testClaudeGenuineStop(t *testing.T, adapter, cli string) {
 	h := startClaudeToolHarness(t, adapter, cli)
 	h.startTools(t)
-	var steerResult SteerResult
-	claimed := false
-	if cancelTurn {
-		h.host.CancelPromptFromControlPlane()
-	} else {
-		steerResult = h.host.Steer(steerProbeText, "system-event", func(int64) error { claimed = true; return nil })
-	}
-	if c := h.finishTools(t); !cancelTurn && c.err != nil {
-		t.Fatalf("notice ended work: %+v", c)
-	}
-	// This is the ordinary queue continuation after an unsupported steer. SAM's
-	// real API/ProjectData queue path is covered by the delivery integration test.
+	h.host.CancelPromptFromControlPlane()
+	h.finishTools(t)
 	h.prompt(steerProbeText, "queued-notice")
-	if c := waitForClaudeCompletion(t, h.ctx, h.completions, "queued notice never completed"); c.err != nil {
+	if c := waitForClaudeCompletion(t, h.ctx, h.completions, "next prompt after stop never completed"); c.err != nil {
 		t.Fatal(c.err)
 	}
 	if !strings.Contains(h.modelText(), "STEER-PROBE") {
-		t.Fatal("notice did not reach the model in the next prompt")
+		t.Fatal("prompt after stop did not reach the model")
 	}
-	if cancelTurn {
-		if !h.interrupted() {
-			t.Fatal("genuine stop did not produce the user-interruption signal")
-		}
-		return
+	if !h.interrupted() {
+		t.Fatal("genuine stop did not produce the user-interruption signal")
 	}
-	assertClaudeNoticePreservesWork(t, h.host, h.modelText(), h.interrupted(), steerResult, claimed)
 }
 
 func newClaudeQueuedToolModel(t *testing.T, ready, release string) (*steerModel, string) {
@@ -199,22 +186,6 @@ func claudeTranscriptInterrupted(home string) bool {
 	return interrupted
 }
 
-func assertClaudeNoticePreservesWork(t *testing.T, host *SessionHost, all string, interrupted bool, steerResult SteerResult, claimed bool) {
-	t.Helper()
-	if interrupted || strings.Contains(all, "The user doesn't want") || strings.Contains(all, "STOP what you are doing") {
-		t.Fatal("system notice manufactured a human-stop signal")
-	}
-	if steerResult.Outcome != SteerUnsupported || steerResult.Consumed() || claimed {
-		t.Fatalf("notice should stay unclaimed in queue: %+v claimed=%v", steerResult, claimed)
-	}
-	if host.SteeringSupported() {
-		t.Fatal("unsafe Claude steering advertised")
-	}
-	if !strings.Contains(all, "TOOL_DONE") || !strings.Contains(all, "QUEUED_DONE") {
-		t.Fatal("original queued tools did not both complete")
-	}
-}
-
 func anthropicQueuedBash(w http.ResponseWriter, t *testing.T, command string) {
 	t.Helper()
 	events := []map[string]any{{"type": "message_start", "message": map[string]any{"id": "msg_tools", "type": "message", "role": "assistant", "model": "claude-probe", "content": []any{}, "stop_reason": nil, "stop_sequence": nil, "usage": map[string]any{"input_tokens": 1, "output_tokens": 1}}}}
@@ -225,19 +196,10 @@ func anthropicQueuedBash(w http.ResponseWriter, t *testing.T, command string) {
 	sseEvents(w, events...)
 }
 
-// SAM's patched Claude ACP (claude_acp_patch.sh) steers at priority "next".
-// Through the real SessionHost, steer while the first of two queued Bash tools
-// runs: both tools must complete, the steer must reach the model inside the
-// same turn, and no human-stop text may appear anywhere. Run with the pinned
-// CLI and an adapter install that claude_acp_patch.sh has patched.
-func TestPatchedClaudeSteerJoinsTurnWithoutFalseStop(t *testing.T) {
-	adapter, cli := os.Getenv("SAM_STEER_CLAUDE_ACP_PATCHED"), os.Getenv("SAM_STEER_CLAUDE_CODE")
-	if adapter == "" || cli == "" {
-		t.Skip("set SAM_STEER_CLAUDE_ACP_PATCHED (patched claude-agent-acp bin) and SAM_STEER_CLAUDE_CODE")
-	}
+func testClaudeSteerJoinsTurn(t *testing.T, adapter, cli string) {
 	h := startClaudeToolHarness(t, adapter, cli)
 	if !h.host.SteeringSupported() {
-		t.Fatalf("patched adapter not recognised as steerable: %+v", h.host.steering)
+		t.Fatalf("pinned adapter not recognised as steerable: %+v", h.host.steering)
 	}
 	h.startTools(t)
 	claimed := false

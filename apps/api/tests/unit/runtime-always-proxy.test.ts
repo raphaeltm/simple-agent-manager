@@ -541,7 +541,7 @@ describe('runtime.ts always-proxy', () => {
         "claude-code": {
           "apiKeySource": "callback-token",
           "baseURL": "https://api.example.com/ai/proxy/{wstoken}/anthropic",
-          "model": "claude-sonnet-5",
+          "model": "claude-sonnet-5-6",
           "provider": "anthropic-passthrough",
         },
         "openai-codex": {
@@ -580,7 +580,7 @@ describe('runtime.ts always-proxy', () => {
         "claude-code": {
           "apiKeySource": "callback-token",
           "baseURL": "https://api.example.com/ai/anthropic",
-          "model": "claude-sonnet-5",
+          "model": "claude-sonnet-5-6",
           "provider": "anthropic-proxy",
         },
         "openai-codex": {
