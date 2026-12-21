@@ -550,6 +550,64 @@ describe('useTerminalSessions', () => {
       const parsed = JSON.parse(raw);
       expect(parsed.wsUrl).toBe(wsUrl);
     });
+
+    it('never writes the terminal token to storage', () => {
+      const wsUrl = 'wss://ws-abc.example.com/terminal/ws/multi?token=secret-token-value';
+      const { result } = renderHook(() => useTerminalSessions(10, PERSISTENCE_KEY, wsUrl));
+
+      act(() => {
+        result.current.createSession('Tab 1');
+      });
+
+      const raw = sessionStorage.getItem(PERSISTENCE_KEY);
+      assert(raw !== null, 'expected persisted state');
+      expect(raw).not.toContain('secret-token-value');
+      expect(JSON.parse(raw).wsUrl).toBe('wss://ws-abc.example.com/terminal/ws/multi');
+    });
+
+    it('keeps persisted sessions when only the token changes', () => {
+      const persisted = {
+        sessions: [{ name: 'Tab 1', order: 0, serverSessionId: 'srv-1' }],
+        counter: 2,
+        // A value written before tokens were stripped still matches by scope.
+        wsUrl: 'wss://ws-abc.example.com/terminal/ws/multi?token=old-token',
+      };
+      sessionStorage.setItem(PERSISTENCE_KEY, JSON.stringify(persisted));
+
+      const { result } = renderHook(() =>
+        useTerminalSessions(
+          10,
+          PERSISTENCE_KEY,
+          'wss://ws-abc.example.com/terminal/ws/multi?token=new-token'
+        )
+      );
+
+      const loaded = result.current.getPersistedSessions();
+      assert(loaded !== null, 'expected loaded sessions');
+      expect(loaded[0]?.serverSessionId).toBe('srv-1');
+    });
+
+    it('still rejects persisted sessions from another workspace host', () => {
+      sessionStorage.setItem(
+        PERSISTENCE_KEY,
+        JSON.stringify({
+          sessions: [{ name: 'Tab 1', order: 0, serverSessionId: 'srv-1' }],
+          counter: 2,
+          wsUrl: 'wss://ws-other.example.com/terminal/ws/multi',
+        })
+      );
+
+      const { result } = renderHook(() =>
+        useTerminalSessions(
+          10,
+          PERSISTENCE_KEY,
+          'wss://ws-abc.example.com/terminal/ws/multi?token=t'
+        )
+      );
+
+      expect(result.current.getPersistedSessions()).toBeNull();
+      expect(sessionStorage.getItem(PERSISTENCE_KEY)).toBeNull();
+    });
   });
 
   describe('immutable updates', () => {
