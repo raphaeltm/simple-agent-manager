@@ -150,18 +150,25 @@ const CODEX_MODELS: ModelGroup[] = [
 // OpenCode models
 // ---------------------------------------------------------------------------
 
-// Active models.dev opencode/opencode-go snapshot checked 2026-12-14.
+// Active models.dev opencode/opencode-go snapshot checked 2026-12-21.
 const OPENCODE_MODELS: ModelGroup[] = [
   modelGroup('OpenCode', [
+    { id: 'opencode/kimi-k3.1-pro-fast', name: 'Kimi K3.1 Pro Fast' },
+    { id: 'opencode/hy4', name: 'Hy4' },
+    { id: 'opencode/glm-5.3-fast', name: 'GLM-5.3 Fast' },
+    { id: 'opencode/deepseek-v4.1-flash-fast', name: 'DeepSeek V4.1 Flash 1214 Fast' },
+    { id: 'opencode/minimax-m3.1-flash', name: 'MiniMax M3.1 Flash' },
+    { id: 'opencode/gemini-helium', name: 'Gemini Helium' },
+    { id: 'opencode/nemotron-3.5-super-vl', name: 'Nemotron 3.5 Super VL' },
+    { id: 'opencode/muse-ember-1.1', name: 'Muse Ember 1.1' },
     { id: 'opencode/gpt-6.3-astra', name: 'GPT-6.3 Astra' },
     { id: 'opencode/muse-ember-1.1-free', name: 'Muse Ember 1.1 Free' },
-    { id: 'opencode/deepseek-v4.1-flash-ultra-fast', name: 'DeepSeek V4.1 Flash Ultra Fast' },
+    { id: 'opencode/deepseek-v4.1-flash-ultra-fast', name: 'DeepSeek V4.1 Flash 1214 Ultra Fast' },
     { id: 'opencode/flint-v1.1-free', name: 'Flint 1.1 Free' },
     { id: 'opencode/amazon-ergo-1.0', name: 'Amazon Ergo 1.0' },
     { id: 'opencode/qwen3.8-omni-flash', name: 'Qwen3.8 Omni Flash' },
     { id: 'opencode/gemini-4-neon', name: 'Gemini 4 Neon' },
     { id: 'opencode/gpt-6.2-astra', name: 'GPT-6.2 Astra' },
-    { id: 'opencode/tidepool-alpha-free', name: 'Tidepool Alpha Free' },
     { id: 'opencode/gpt-6.2-sol', name: 'GPT-6.2 Sol' },
     { id: 'opencode/hy4-flash-free', name: 'Hy4 flash Free' },
     { id: 'opencode/gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
@@ -169,7 +176,7 @@ const OPENCODE_MODELS: ModelGroup[] = [
     { id: 'opencode/claude-fable-5-2', name: 'Claude Fable 5.2' },
     { id: 'opencode/muse-ember-1.0', name: 'Muse Ember 1.0' },
     { id: 'opencode/muse-wonder-1.0', name: 'Muse Wonder' },
-    { id: 'opencode/deepseek-v4.1-flash-free', name: 'DeepSeek V4.1 Flash Free' },
+    { id: 'opencode/deepseek-v4.1-flash-free', name: 'DeepSeek V4.1 Flash 1214 Free' },
     { id: 'opencode/mistral-large-4', name: 'Mistral Large 4' },
     { id: 'opencode/claude-haiku-5-5', name: 'Claude Haiku 5.5' },
     { id: 'opencode/gemini-4-argon', name: 'Gemini 4 Argon' },
@@ -188,7 +195,7 @@ const OPENCODE_MODELS: ModelGroup[] = [
     { id: 'opencode/gpt-5-codex', name: 'GPT-5 Codex' },
     { id: 'opencode/qwen3.5-plus', name: 'Qwen3.5 Plus' },
     { id: 'opencode/claude-opus-4-5', name: 'Claude Opus 4.5' },
-    { id: 'opencode/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash 1017' },
+    { id: 'opencode/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash 1214' },
     { id: 'opencode/gpt-5.3-codex', name: 'GPT-5.3 Codex' },
     { id: 'opencode/minimax-m2.5', name: 'MiniMax-M2.5' },
     { id: 'opencode/gpt-5-nano', name: 'GPT-5 Nano' },
@@ -241,7 +248,10 @@ const OPENCODE_MODELS: ModelGroup[] = [
     { id: 'opencode/kimi-k3.1-pro', name: 'Kimi K3.1 Pro' },
   ]),
   modelGroup('OpenCode Go', [
-    { id: 'opencode-go/muse-ember-1.1-free', name: 'Muse Ember 1.1 Free' },
+    { id: 'opencode-go/kimi-k3.1-pro-fast', name: 'Kimi K3.1 Pro Fast' },
+    { id: 'opencode-go/glm-5.3-fast', name: 'GLM-5.3 Fast' },
+    { id: 'opencode-go/deepseek-v4.1-flash-fast', name: 'DeepSeek V4.1 Flash 1214 Fast' },
+    { id: 'opencode-go/muse-ember-1.1', name: 'Muse Ember 1.1' },
     { id: 'opencode-go/longcat-2.5', name: 'LongCat-2.5' },
     { id: 'opencode-go/qwen4-max', name: 'Qwen4 Max' },
     { id: 'opencode-go/iceman-contributor-free', name: 'Iceman Contributor Free' },
@@ -253,16 +263,14 @@ const OPENCODE_MODELS: ModelGroup[] = [
     { id: 'opencode-go/glm-5.3-flash', name: 'GLM-5.3-Flash' },
     { id: 'opencode-go/qwen3.8-max', name: 'Qwen3.8 Max' },
     { id: 'opencode-go/kimi-k3', name: 'Kimi K3' },
-    { id: 'opencode-go/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash 1017' },
+    { id: 'opencode-go/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash 1214' },
     { id: 'opencode-go/claude-haiku-5-5', name: 'Claude Haiku 5.5' },
     { id: 'opencode-go/mimo-v2.6-flash', name: 'MiMo-V2.6-Flash' },
     { id: 'opencode-go/minimax-m3', name: 'MiniMax-M3' },
     { id: 'opencode-go/gpt-5.6-luna', name: 'GPT-5.6 Luna' },
     { id: 'opencode-go/qwen3.8-flash', name: 'Qwen3.8 Flash' },
-    { id: 'opencode-go/muse-spark-1.2-contributor', name: 'Muse Spark 1.2 Contributor' },
     { id: 'opencode-go/gpt-6-luna', name: 'GPT-6 Luna' },
     { id: 'opencode-go/deepseek-v4-pro', name: 'DeepSeek V4 Pro' },
-    { id: 'opencode-go/muse-spark-1.3-contributor', name: 'Muse Spark 1.3 Contributor' },
     { id: 'opencode-go/glm-5.3', name: 'GLM-5.3' },
     { id: 'opencode-go/qwen3.7-plus', name: 'Qwen3.7 Plus' },
     { id: 'opencode-go/hy4', name: 'Hy4' },
@@ -284,6 +292,8 @@ const MISTRAL_MODELS: ModelGroup[] = [
   {
     label: 'Frontier (Latest)',
     models: [
+      { id: 'mistral-5-0-flash', name: 'Mistral 5 Flash (Preview)', group: 'Frontier (Latest)' },
+      { id: 'mistral-5-0-nano', name: 'Mistral 5 Nano (Preview)', group: 'Frontier (Latest)' },
       {
         id: 'deepseek-v4-1-flash-1017',
         name: 'DeepSeek V4.1 Flash 1017 (Preview)',
@@ -321,6 +331,7 @@ const MISTRAL_MODELS: ModelGroup[] = [
 const GEMINI_MODELS: ModelGroup[] = [
   modelGroupFromTuples('Gemini 4 (Latest)', [
     ['gemini-4-carbon', 'Gemini 4 Carbon'],
+    ['gemini-helium', 'Gemini Helium'],
     ['gemini-4-neon', 'Gemini 4 Neon'],
     ['gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
     ['gemini-4-argon', 'Gemini 4 Argon (Deprecated; routes to Carbon 2026-12-15)'],

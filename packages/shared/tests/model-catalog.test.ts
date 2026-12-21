@@ -94,6 +94,8 @@ describe('model-catalog', () => {
       const allModels = groups.flatMap((g) => g.models);
       expect(allModels.map((model) => model.id)).toEqual(
         expect.arrayContaining([
+          'mistral-5-0-flash',
+          'mistral-5-0-nano',
           'deepseek-v4-1-flash-1017',
           'mistral-medium-latest',
           'zai-glm-5-4',
@@ -108,6 +110,15 @@ describe('model-catalog', () => {
           'ministral-3b-latest',
         ])
       );
+      for (const [id, name] of [
+        ['mistral-5-0-flash', 'Mistral 5 Flash (Preview)'],
+        ['mistral-5-0-nano', 'Mistral 5 Nano (Preview)'],
+      ]) {
+        expect(allModels.find((model) => model.id === id)).toMatchObject({
+          name,
+          group: 'Frontier (Latest)',
+        });
+      }
       expect(allModels.find((model) => model.id === 'mistral-large-latest')?.name).toBe(
         'Mistral Large (latest)'
       );
@@ -139,6 +150,7 @@ describe('model-catalog', () => {
       const allModels = groups.flatMap((g) => g.models);
       expect(groups[0]?.models).toEqual([
         { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon', group: 'Gemini 4 (Latest)' },
+        { id: 'gemini-helium', name: 'Gemini Helium', group: 'Gemini 4 (Latest)' },
         { id: 'gemini-4-neon', name: 'Gemini 4 Neon', group: 'Gemini 4 (Latest)' },
         { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', group: 'Gemini 4 (Latest)' },
         {
@@ -203,19 +215,32 @@ describe('model-catalog', () => {
       const groups = getModelGroupsForAgent('opencode');
       expect(groups.length).toBeGreaterThanOrEqual(2);
       const allModels = groups.flatMap((g) => g.models);
-      expect(allModels).toHaveLength(117);
+      expect(allModels).toHaveLength(125);
       for (const [id, name] of [
+        ['opencode/gemini-helium', 'Gemini Helium'],
+        ['opencode/muse-ember-1.1', 'Muse Ember 1.1'],
+        ['opencode/deepseek-v4.1-flash-fast', 'DeepSeek V4.1 Flash 1214 Fast'],
+        ['opencode/minimax-m3.1-flash', 'MiniMax M3.1 Flash'],
+        ['opencode/nemotron-3.5-super-vl', 'Nemotron 3.5 Super VL'],
+        ['opencode/glm-5.3-fast', 'GLM-5.3 Fast'],
+        ['opencode/kimi-k3.1-pro-fast', 'Kimi K3.1 Pro Fast'],
+        ['opencode/hy4', 'Hy4'],
+        ['opencode/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash 1214'],
+        ['opencode/deepseek-v4.1-flash-free', 'DeepSeek V4.1 Flash 1214 Free'],
+        ['opencode-go/muse-ember-1.1', 'Muse Ember 1.1'],
+        ['opencode-go/deepseek-v4.1-flash-fast', 'DeepSeek V4.1 Flash 1214 Fast'],
+        ['opencode-go/glm-5.3-fast', 'GLM-5.3 Fast'],
+        ['opencode-go/kimi-k3.1-pro-fast', 'Kimi K3.1 Pro Fast'],
+        ['opencode-go/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash 1214'],
         ['opencode/gemini-4-neon', 'Gemini 4 Neon'],
         ['opencode/gpt-6.3-astra', 'GPT-6.3 Astra'],
         ['opencode/muse-ember-1.1-free', 'Muse Ember 1.1 Free'],
-        ['opencode/deepseek-v4.1-flash-ultra-fast', 'DeepSeek V4.1 Flash Ultra Fast'],
+        ['opencode/deepseek-v4.1-flash-ultra-fast', 'DeepSeek V4.1 Flash 1214 Ultra Fast'],
         ['opencode/flint-v1.1-free', 'Flint 1.1 Free'],
         ['opencode/amazon-ergo-1.0', 'Amazon Ergo 1.0'],
         ['opencode/qwen3.8-omni-flash', 'Qwen3.8 Omni Flash'],
-        ['opencode-go/muse-ember-1.1-free', 'Muse Ember 1.1 Free'],
         ['opencode/gpt-6.2-astra', 'GPT-6.2 Astra'],
         ['opencode/gpt-6.2-sol', 'GPT-6.2 Sol'],
-        ['opencode/tidepool-alpha-free', 'Tidepool Alpha Free'],
         ['opencode/subq-savant-1.4-free', 'SubQ Savant 1.4 Free'],
         ['opencode/kimi-k3.1-pro', 'Kimi K3.1 Pro'],
         ['opencode-go/step-5', 'Step 5'],
@@ -229,6 +254,10 @@ describe('model-catalog', () => {
         expect(allModels.find((model) => model.id === id)?.name, id).toBe(name);
       }
       for (const id of [
+        'opencode/tidepool-alpha-free',
+        'opencode-go/muse-ember-1.1-free',
+        'opencode-go/muse-spark-1.2-contributor',
+        'opencode-go/muse-spark-1.3-contributor',
         'opencode/claude-sonnet-4-5',
         'opencode/flint-40b-free',
         'opencode/tinsel-alpha-free',
@@ -298,7 +327,7 @@ describe('model-catalog', () => {
       expect(allModels.some((m) => m.id === 'opencode-go/glm-5.1')).toBe(false);
       expect(allModels.some((m) => m.id === 'opencode-go/qwen3.6-plus')).toBe(false);
       expect(allModels.some((m) => m.id === 'opencode-go/gemini-4-argon')).toBe(true);
-      expect(allModels.some((m) => m.id === 'opencode-go/muse-spark-1.3-contributor')).toBe(true);
+      expect(allModels.some((m) => m.id === 'opencode-go/muse-spark-1.3-contributor')).toBe(false);
       expect(allModels.some((m) => m.id === 'opencode-go/ox-alpha-free')).toBe(false);
     });
   });
