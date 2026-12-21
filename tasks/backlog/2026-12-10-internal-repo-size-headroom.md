@@ -23,7 +23,10 @@ depth limit buys little and breaks builds.
 - [ ] Record the size on the service page or in the sync result so growth is visible.
 - [x] Decide the remedy before 800 MB: VM-agent release resolution that tolerates a bounded
       shallow history (a non-boundary `rev-list` result is exact), or a request to raise the cap.
-      (Done: the fresh git history of 2026-12-19, see the 2026-12-21 reconciliation.)
+      (Decided and applied: the fresh git history of 2026-12-19, see the 2026-12-21 reconciliation.)
+- [ ] Confirm the remedy: re-run `deploy-installer.yml` `artifacts_full_fill` on the new history and
+      record the packed size. That job fills a throwaway repository, so it measures what a fresh
+      fill of `main` costs, not the storage an existing installation repository already holds.
 
 ## Reconciliation (2026-12-14)
 
@@ -38,12 +41,13 @@ Still open: making the size visible (criterion 2), and confirming the remedy onc
 
 ## Reconciliation (2026-12-21)
 
-Still open, narrowed to criterion 2. Lower priority now.
+Still open: criteria 2 and 4. Lower priority now.
 
 - The remedy landed. `main` restarted on a fresh history on 2026-12-19 (root `1e9c7ba71`).
   A `--single-branch` bare clone of `main` taken 2026-12-21 packs to 61.9 MiB (12,876 objects),
-  down from about 497 MB. That is about 6% of the 1 GB cap.
-- Not re-measured: a full fill of an installation service's Artifacts repository on the new
-  history. The next `deploy-installer.yml` `artifacts_full_fill` run gives that number.
+  down from about 497 MB. That is the size of that clone, not a measurement of an installation's
+  Artifacts repository.
+- Not yet confirmed: a full fill on the new history (criterion 4, added after CodeRabbit's review of
+  #3182).
 - Still open: criterion 2, recording the size on the service page or in the sync result so growth
   stays visible.

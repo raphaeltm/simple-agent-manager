@@ -33,19 +33,25 @@ Check the work-tracking surfaces against what actually shipped, so the queue sho
     workspaces, the squash `[skip ci]` marker, CI flakes, Admin Logs filters, D1 RPC stream
     disconnects, oversized idea writes, CodSpeed, smoke session revocation, the installation
     service owner page, fork-sync, the 0138 alias and the history restart.
-  - The keywords found two shipped entries and two partly shipped ones (below). The other hits
-    were incidental wording.
-- **Shipped backlog entries:**
-  - `2026-04-24-library-like-escape-clause.md`: #3166 added `ESCAPE '\'` to every Library LIKE
-    (`apps/api/src/services/file-library-like.ts`), with real-SQLite tests.
-  - `2026-07-19-repo-history-bloat-cleanup.md`: all three criteria are met.
-    - Decision: Raphaël approved the fresh history on 2026-12-13, and it ran on 2026-12-19.
-    - Blob guard: `pnpm quality:large-binaries`, from #3122, runs in CI.
-    - Auto-commit: removed by #2363.
-- **Partly shipped:**
+  - The keywords found four partly shipped entries (below). The other hits were incidental
+    wording.
+- **Partly shipped, narrowed and kept in the backlog.** I first archived the first two as
+  shipped. CodeRabbit's review of #3182 showed that each still has an unmet criterion, so both
+  went back to the backlog, narrowed:
+  - `2026-04-24-library-like-escape-clause.md`. #3166 added `ESCAPE '\'` to every Library LIKE
+    (`apps/api/src/services/file-library-like.ts`), with real-SQLite tests for `_`. Still open: a
+    Library search test that matches a literal `%`.
+  - `2026-07-19-repo-history-bloat-cleanup.md`. Done:
+    - the decision: Raphaël approved the fresh history on 2026-12-13, and it ran on 2026-12-19;
+    - the auto-commit removal: #2363.
+
+    Still open: `pnpm quality:large-binaries` (#3122) sizes only files git classifies as binary,
+    so a large text blob, like this incident's JSON catalogs, still passes.
+
   - `2026-12-10-internal-repo-size-headroom.md`. The remedy landed: `main` now packs to
-    61.9 MiB (single-branch bare clone, 2026-12-21), down from about 497 MB. Making the size
-    visible is still open.
+    61.9 MiB (single-branch bare clone, 2026-12-21), down from about 497 MB. Still open:
+    - confirming the remedy with a full Artifacts fill on the new history;
+    - making the size visible.
   - `2026-10-24-codspeed-parsecompose-noise-and-stale-baseline.md`. #3145 fixed the stale
     baseline: every `main` push now runs CodSpeed. The noise floor and the docs note are still
     open.
@@ -73,10 +79,12 @@ Check the work-tracking surfaces against what actually shipped, so the queue sho
 ## Checklist
 
 - [x] Archive the 2 merged active records, each with a dated reconciliation note
-- [x] Archive the 2 shipped backlog entries with evidence, and tick their met criteria
+- [x] Narrow the 2 partly shipped Library-escape and history-bloat entries (first archived, then
+      returned to the backlog after CodeRabbit's review)
 - [x] Narrow `2026-12-10-internal-repo-size-headroom.md` and
       `2026-10-24-codspeed-parsecompose-noise-and-stale-baseline.md`
-- [x] Repoint references to moved paths (two archive notes that named the history-bloat backlog path)
+- [x] Repoint references to moved paths (none needed in the final state: both backlog entries
+      stay at their paths)
 - [x] Confirm no Gitleaks reviewed-baseline group expires before the next weekly run
 - [x] Status comment on #3176, #3175 and #3174 (re-homed work older than 7 days)
 - [x] SAM memory hygiene (knowledge, ideas, policies): see the task digest
@@ -94,9 +102,14 @@ Check the work-tracking surfaces against what actually shipped, so the queue sho
 
 - task-completion-validator: PASS. No CRITICAL or HIGH findings. Its notes and what was done:
   - **MEDIUM:** stale boxes. Ticked.
-  - **LOW:** `%` has no direct test. The archived note already discloses this.
-  - **LOW:** the blob guard runs on pull requests. The archived note now says so.
+  - **LOW:** `%` has no direct test. CodeRabbit made the same point; the criterion is now open.
+  - **LOW:** the blob guard runs on pull requests. The note now says so.
   - **LOW:** the 61.9 MiB figure comes from a separate clone. The object count matches.
+- CodeRabbit: CHANGES_REQUESTED with 3 minor findings, all valid and all fixed by narrowing:
+  - `%` test still missing: the Library-escape entry returned to the backlog, criterion reopened.
+  - The blob guard covers binary files only: the history-bloat entry returned to the backlog,
+    narrowed to text blobs.
+  - Full-fill re-measurement not done: kept open as a new criterion in the repo-size entry.
 
 ## Memory hygiene (done 2026-12-21)
 

@@ -78,13 +78,13 @@ Two surgical changes:
 - **Timeline**: Bloat commits 07-17 11:57 → 07-18 07:30; `.codex` tracking stopped (not purged) 07-17 15:14 (#1622); first observed failure 07-18 20:49; reported 07-19 00:47; diagnosed and fixed 07-19.
 - **Why not caught**: (1) The 30s ceiling was invisible — no test or alert models clone duration vs. repo size; staging validates against small repos, production runs a 371 MiB repo. (2) `chore: save agent work` auto-commits pushed large binaries straight to main with no size gate. (3) The stuck-`queued` shape hid the error from task records.
 - **Class of bug**: Fixed interactive deadline bounding work whose cost scales with unmonitored data growth (rule 43's class, on the instant-session boot path).
-- **Process fix (in this PR)**: rule 43 amended with the instant-session clone incident lesson. A repo large-file guard is deferred (with the history purge decision) to `tasks/archive/2026-07-19-repo-history-bloat-cleanup.md` — it is NOT yet in place.
+- **Process fix (in this PR)**: rule 43 amended with the instant-session clone incident lesson. A repo large-file guard is deferred (with the history purge decision) to `tasks/backlog/2026-07-19-repo-history-bloat-cleanup.md` — it is NOT yet in place.
 
 ## References
 
 - `.claude/rules/43-long-running-mcp-tools.md` (deadline vs. progress-watchdog rule)
 - `.claude/rules/47-control-loop-io-budget.md` (tiered timeouts: interactive vs background)
 - `tasks/backlog/2026-07-19-instant-launch-stuck-queued-on-disconnect.md` (companion bug)
-- `tasks/archive/2026-07-19-repo-history-bloat-cleanup.md` (history purge decision for Raphaël)
+- `tasks/backlog/2026-07-19-repo-history-bloat-cleanup.md` (history purge decision for Raphaël)
 - `tasks/backlog/2026-07-19-instant-session-capacity-controls.md` (security-review follow-up: per-user instant quota + request cancellation)
 - SAM task `01KXVXG90E6TEY6ADDAHP29HX9` (this incident)
