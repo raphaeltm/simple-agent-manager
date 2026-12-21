@@ -292,8 +292,6 @@ const MISTRAL_MODELS: ModelGroup[] = [
   {
     label: 'Frontier (Latest)',
     models: [
-      { id: 'mistral-5-0-flash', name: 'Mistral 5 Flash (Preview)', group: 'Frontier (Latest)' },
-      { id: 'mistral-5-0-nano', name: 'Mistral 5 Nano (Preview)', group: 'Frontier (Latest)' },
       {
         id: 'deepseek-v4-1-flash-1017',
         name: 'DeepSeek V4.1 Flash 1017 (Preview)',
@@ -331,7 +329,6 @@ const MISTRAL_MODELS: ModelGroup[] = [
 const GEMINI_MODELS: ModelGroup[] = [
   modelGroupFromTuples('Gemini 4 (Latest)', [
     ['gemini-4-carbon', 'Gemini 4 Carbon'],
-    ['gemini-helium', 'Gemini Helium'],
     ['gemini-4-neon', 'Gemini 4 Neon'],
     ['gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
     ['gemini-4-argon', 'Gemini 4 Argon (Deprecated; routes to Carbon 2026-12-15)'],

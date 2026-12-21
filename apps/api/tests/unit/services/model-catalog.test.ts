@@ -86,22 +86,6 @@ describe('model catalog service', () => {
       name: 'Codestral (Deprecated; retires 2026-12-31)',
       group: 'Legacy (Deprecated)',
     });
-    for (const [id, name] of [
-      ['mistral-5-0-flash', 'Mistral 5 Flash (Preview)'],
-      ['mistral-5-0-nano', 'Mistral 5 Nano (Preview)'],
-    ]) {
-      expect(vibe.groups.flatMap((group) => group.models)).toContainEqual({
-        id,
-        name,
-        group: 'Frontier (Latest)',
-      });
-    }
-    const gemini = await getModelCatalogForAgent(makeEnv(), 'google-gemini');
-    expect(gemini.groups.flatMap((group) => group.models)).toContainEqual({
-      id: 'gemini-helium',
-      name: 'Gemini Helium',
-      group: 'Gemini 4 (Latest)',
-    });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

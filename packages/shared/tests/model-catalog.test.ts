@@ -94,8 +94,6 @@ describe('model-catalog', () => {
       const allModels = groups.flatMap((g) => g.models);
       expect(allModels.map((model) => model.id)).toEqual(
         expect.arrayContaining([
-          'mistral-5-0-flash',
-          'mistral-5-0-nano',
           'deepseek-v4-1-flash-1017',
           'mistral-medium-latest',
           'zai-glm-5-4',
@@ -110,15 +108,6 @@ describe('model-catalog', () => {
           'ministral-3b-latest',
         ])
       );
-      for (const [id, name] of [
-        ['mistral-5-0-flash', 'Mistral 5 Flash (Preview)'],
-        ['mistral-5-0-nano', 'Mistral 5 Nano (Preview)'],
-      ]) {
-        expect(allModels.find((model) => model.id === id)).toMatchObject({
-          name,
-          group: 'Frontier (Latest)',
-        });
-      }
       expect(allModels.find((model) => model.id === 'mistral-large-latest')?.name).toBe(
         'Mistral Large (latest)'
       );
@@ -144,13 +133,20 @@ describe('model-catalog', () => {
       expect(allModels.some((model) => model.id.startsWith('ministral-3-'))).toBe(false);
     });
 
+    it('does not advertise new native models before pinned-harness verification', () => {
+      // December 21 live probes: Vibe rejected the new model config; Gemini's
+      // prepaid account could not complete its prompt. See the compatibility task.
+      expect(isKnownModel('google-gemini', 'gemini-helium')).toBe(false);
+      expect(isKnownModel('mistral-vibe', 'mistral-5-0-flash')).toBe(false);
+      expect(isKnownModel('mistral-vibe', 'mistral-5-0-nano')).toBe(false);
+    });
+
     it('returns grouped models for google-gemini', () => {
       const groups = getModelGroupsForAgent('google-gemini');
       expect(groups.length).toBeGreaterThanOrEqual(1);
       const allModels = groups.flatMap((g) => g.models);
       expect(groups[0]?.models).toEqual([
         { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon', group: 'Gemini 4 (Latest)' },
-        { id: 'gemini-helium', name: 'Gemini Helium', group: 'Gemini 4 (Latest)' },
         { id: 'gemini-4-neon', name: 'Gemini 4 Neon', group: 'Gemini 4 (Latest)' },
         { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', group: 'Gemini 4 (Latest)' },
         {
