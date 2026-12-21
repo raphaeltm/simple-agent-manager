@@ -1,5 +1,17 @@
 # Repo History Bloat: Purge Accidentally-Committed Agent State + Add Size Guard
 
+> **Reconciliation 2026-12-21 (weekly queue audit): SHIPPED, archived.** All three criteria are met.
+>
+> - **Decision:** on 2026-12-13 Raphaël chose a fresh history in the same GitHub repository, not
+>   `filter-repo` (idea `01M9R56G5VCK40K2P9037Y13NC`). PR #3127 prepared the deploy paths.
+>   `main` restarted on 2026-12-19 at root commit `1e9c7ba71` ("SAM: new history from 2026.12.19").
+>   A `--single-branch` bare clone of `main` measured on 2026-12-21 packs to 61.9 MiB
+>   (12,876 objects).
+> - **Blob guard:** `pnpm quality:large-binaries` (`scripts/quality/check-large-binaries.ts`, from
+>   #3122) rejects new blobs over `maxBytes` in `scripts/quality/large-binaries.json` and runs in
+>   CI (`.github/workflows/ci.yml`, "large-binaries" step).
+> - **Auto-commit:** removed by #2363 (see the 2026-10-26 note below).
+
 > **Reconciliation 2026-10-26:** The auto-commit is gone. #2363 (`bde4f9821`, source #2355)
 > removed the completion stage/commit/push/PR path from
 > `packages/vm-agent/internal/server/server.go`, so the "chore: save agent work" commits that
@@ -48,12 +60,12 @@ This bloat broke all production instant-container sessions (full clone crossed t
 
 1. **Decision (Raphaël)**: rewrite `main` history with `git filter-repo` (or BFG) to strip `.codex/**`, `packages/vm-agent/vm-agent`, and blobs > ~5 MB that are not intentional assets. Requires a coordinated force-push, re-clone by all agents/workspaces, and invalidates open PR bases. GitHub support may need to run GC to actually shrink the server pack.
 2. **Guard rails (no sign-off needed, can ship anytime)**:
-   - [ ] Pre-push/CI check that rejects blobs over a configurable size (e.g. 2 MB) outside an allowlist (fonts, og-images).
-   - [ ] Fix the "chore: save agent work" auto-commit path to respect gitignore semantics before staging (it committed `.codex/` state that was meant to be untracked) and to never commit compiled binaries (`packages/vm-agent/vm-agent`).
+   - [x] Pre-push/CI check that rejects blobs over a configurable size (e.g. 2 MB) outside an allowlist (fonts, og-images).
+   - [x] Fix the "chore: save agent work" auto-commit path to respect gitignore semantics before staging (it committed `.codex/` state that was meant to be untracked) and to never commit compiled binaries (`packages/vm-agent/vm-agent`).
 3. **Not in scope**: the instant-session partial-clone fix already shipped separately and removes the operational urgency.
 
 ## Acceptance Criteria
 
-- [ ] Raphaël has explicitly decided for/against the history rewrite (do NOT execute without sign-off)
-- [ ] Large-blob CI guard in place and green on main
-- [ ] Auto-commit path can no longer commit ignored runtime state or build artifacts
+- [x] Raphaël has explicitly decided for/against the history rewrite (do NOT execute without sign-off)
+- [x] Large-blob CI guard in place and green on main
+- [x] Auto-commit path can no longer commit ignored runtime state or build artifacts

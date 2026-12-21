@@ -513,7 +513,7 @@ Recorded here so the next weekly run can see what changed.
 9. **Agent auto-commits rewrite the tracked `.codex/config.toml`.** One silently reverted
    `model_reasoning_effort` to `"low"` on `main` (via #2217). Decide the intended value and stop
    the vm-agent writing SAM-managed config into a tracked file.
-   (`tasks/backlog/2026-07-19-repo-history-bloat-cleanup.md`)
+   (`tasks/archive/2026-07-19-repo-history-bloat-cleanup.md`)
 10. **Five parked PRs need Raphaël's call.** #1817 close or commit (799 behind), #1788 OSV intake,
     #2020 Sonar account actions, #2062 moon asset, #2160 Codex app-server spike.
 
