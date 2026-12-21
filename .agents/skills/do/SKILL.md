@@ -19,7 +19,7 @@ When you open the PR, also subscribe to `source: github`, `subjectType: pull_req
 `subjectId: <PR number>` (no eventType) so Codex, CodeRabbit and human reviews/comments
 wake you; address or reply to every finding before merge.
 
-Never use `[skip ci]`, `[ci skip]`, `[skip actions]`, `[no ci]`, `[actions skip]` or `skip-checks: true` in commit messages, PR titles or bodies: squash merges can inherit them and silently skip main CI and deployment.
+Never use `[skip ci]`, `[ci skip]`, `[skip actions]`, `[no ci]`, `[actions skip]` or `skip-checks: true` in commit messages, PR titles or bodies: squash merges can inherit them and silently skip main CI, which keeps the change out of every release.
 
 ## Quick Summary
 
