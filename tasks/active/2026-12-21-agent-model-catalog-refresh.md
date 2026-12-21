@@ -2,7 +2,7 @@
 
 ## Request and final scope
 
-Recurring `/do` maintenance authorized through green CI, merge and production smoke, subject to the verified active production takeover freeze. Use SAM checkout/output branch `sam/weekly-model-catalog-update-ae35c3`; preserve unrelated `.codex/config.toml` edit. Main is protected (prior refresh records rejected task-only pushes).
+Recurring `/do` maintenance authorized through green CI, merge and production smoke, subject to the production takeover freeze, lifted by its owner at12:35UTC on December21. Use SAM checkout/output branch `sam/weekly-model-catalog-update-ae35c3`; preserve unrelated `.codex/config.toml` edit. Main is protected (prior refresh records rejected task-only pushes).
 
 Audit every supported agent from code. Final runtime change refreshes only the independently verified OpenCode fallback. Do not advertise newly announced native models before real pinned-harness proof: live tests found provider/configuration blockers, now tracked in [native compatibility follow-up](../backlog/2026-12-21-native-model-harness-compatibility.md).
 
@@ -31,9 +31,10 @@ Rule52 retired-default outage reviewed. `PLATFORM_AI_MODELS` supports native Cla
 - [x] Shared lint/typecheck/test/build and focused API/web contracts pass.
 - [x] Final independent completion/test/constitution/docs reviews pass after native deferral.
 - [x] Draft PR3183 -> ready; initial full CI50768700867 green; CodeRabbit requested/skipped; Codex no findings.
-- [ ] Final-head CI green and all review feedback resolved.
-- [ ] Final-candidate staging deploy, smoke and live catalog/selector checks pass; release lease.
-- [ ] Owner lifts production freeze; reconcile authorized deployment path, merge green PR, production deployment/smoke and SAM completion.
+- [x] Final-head CI green and all review feedback resolved (CI50774653276 on2c8e08dd).
+- [x] Final-candidate staging deploy, smoke and live catalog/selector checks pass; release lease.
+- [x] Owner lifts production freeze and confirms authorized deployment path: merges allowed; production is a separate owner-approved installation-service update.
+- [ ] Merge green PR and report SAM completion; do not claim the catalog is live before an owner-approved production update.
 
 ## Validation and live findings
 
@@ -43,8 +44,12 @@ Owned staging service deploy511223672a9a2a27e0fca8464a194165 completed09:31:43 o
 
 Gemini probe09:30 and Vibe probe09:33 used temporary artifacts project01MABZ02NSQSC1END94YN768SA, one Instant container at a time, maxTurns1/timeout3min. No credential values extracted. Gemini failed provider HTTP402 depleted prepaid credits, proving no successful prompt. Vibe rejected requested Flash config and used default model, then invalid key; no false successful-selected-model claim. Exact reproduction/IDs and acceptance live in the compatibility follow-up. Both sessions stopped with workspaceDeleted=true; subsequent workspace/node deletes404. Nano not retried against invalid credentials. No VM provisioned.
 
-## Verified release hold
+## Release path after takeover
 
-Production takeover owner `01M9R5S2AD655MDN47RRP0EBKX` keeps the Raphaël-approved no-main-merge/push/DeployProduction freeze active (maintenance.pr-shepherd865/867, reaffirmed881 at06Z). Direct GitHub confirms `deploy.yml` disabled_manually. Wait for owner "freeze lifted" and reconcile authorized post-takeover deployment path. Existing takeover Retry inbox covers human action; no duplicate ask. Routine recurring merge authorization remains valid after clearance.
+The production takeover owner explicitly posted "FREEZE LIFTED" at12:35UTC December21 (ProjectData event `c08b5a30-b4f9-444f-8ca8-f0c31964fbb3`). Its task output independently confirms production health and that merges are allowed again. The earlier freeze865/867, reaffirmed881, is superseded. Routine recurring merge authorization applies. Production no longer deploys on merge: updates require owner approval on the installation service. Do not dispatch or re-enable GitHub deployment/repair/teardown workflows. PR3181 is designated the first production update after takeover; this catalog can ship with a subsequent approved release. No automatic production deployment is expected from this merge and no live-release claim is made.
 
 Final candidate local results: shared1004/53; API12/2; selector4/1; shared lint/typecheck/build pass. Independent final runtime/source and completion/test reviews PASS; separate final bookkeeping review PASS. Temporary profiles and project deletion200; test resources fully cleaned.
+
+## Final candidate evidence
+
+Full final CI50774653276 passed on2c8e08dd, as did E2E/CodSpeed/Sonar and Codex review (zero findings); CodeRabbit explicitly skipped. Final deployment1a8a033ef4e0c5e8cbb74edddab8cdb4 completed09:50:30UTC. Normal smoke12passed/1intentional opt-in performance skip; all7 catalogs and actual OpenCode model selection passed at desktop1280/mobile375. Reviewed Library screenshots are linked in PR3183. All owned probe nodes/workspaces and scratch project returned404, temporary profiles deleted, browser signed out with original session null, and private auth removed. Staging lease released09:53:56UTC (holder none, queue empty). Only this task bookkeeping changes after the verified runtime head; no runtime re-deployment is needed.
