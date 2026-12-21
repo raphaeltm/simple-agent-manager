@@ -17,9 +17,9 @@ Original #3156 was administratively closed unmerged during the repository histor
 
 ## Implementation and acceptance
 
-- [ ] Port only the original Node digest and verify byte identity against retained50a0 and qualified manifest.
-- [ ] Frozen install, existing targeted key-agent/selfhost tests and type checking; normal full local quality suite.
-- [ ] Independent security/constitution and test-engineer review, including proof applicability; source/local completion review.
+- [x] Port only the original Node digest and verify byte identity against retained50a0 and qualified manifest.
+- [x] Frozen install, existing targeted key-agent/selfhost tests and type checking; normal full local quality suite.
+- [x] Independent security/constitution and test-engineer review, including proof applicability; source/local completion review.
 - [ ] Draft PR, exact head and PR feedback subscriptions; first complete candidate ready and one CodeRabbit request with observed outcome.
 - [ ] Current normal installation-service staging deployment, exact deployment/agent verification, full standard smoke, canonical24h/10noise and strict own cleanup/release last. No additional VM.
 - [ ] Final completion review PASS/ADDRESSED; all current-head CI and actual feedback resolved before normal squash merge with explicit clean body.
@@ -28,3 +28,5 @@ Original #3156 was administratively closed unmerged during the repository histor
 ## Evidence
 
 Retained receipts: [prior cohort Library](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01M9Z544Z21VYN78JCS9MVXZP1), cohortCandidates3156. Runtime identity and historical failures remain separate from this candidate's new validation. Evidence files stay in the Library, never committed. Exact filesystem restoration is unverified.
+
+Local verification: build19/19cached, lint23fresh(existing warnings/0errors), typecheck38/38cached, root41/41cached(API19302PASS8SKIP cached), fresh selfhost74files1349PASS6SKIP and selfhostTSC. All source/security/constitution/test/component-applicability reviewers PASS0; source completion ADDRESSED/PASS (13TS plusDockerfile count corrected before source commit). Current source83d5191bfc0ba5ff5a04f89b87176e061e62bffe has normal primary service job deb1051e5a8a40403f2edbf56d5deec5 running; full current runtime and final completion still pending. [Current evidence](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MAD6WZK15ZE8NZBXYSNS12VK).
