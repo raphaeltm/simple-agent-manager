@@ -189,3 +189,139 @@ describe('stopping a command', () => {
     expect(output).toBe('');
   });
 });
+
+describe('container build failures behind a Dockerfile wrapper', () => {
+  const wrapper = Array.from({ length: 45 }, (_, index) => `  ${index} | Dockerfile context`);
+  const fixtureToken = 'synthetic-private-token-for-build-test';
+  const failedChild = async (lines: string[], privateOutput = false) => {
+    const error: unknown = await processRunner
+      .run(
+        {
+          executable: process.execPath,
+          args: [
+            '-e',
+            `process.stderr.write(${JSON.stringify(lines.join('\n') + '\n')}); process.exit(1)`,
+          ],
+        },
+        {
+          cwd: process.cwd(),
+          env: { FIXTURE_TOKEN: fixtureToken },
+          timeoutMs: 10000,
+          privateOutput,
+        }
+      )
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(EngineCommandFailure);
+    return error as EngineCommandFailure;
+  };
+
+  it('retains the reported public step and inner shell exit after the wrapper displaces them', async () => {
+    const failure = await failedChild([
+      '#9 [5/6] RUN set -eux; public tools',
+      '\u001b[2m#9 1.0 + wget -qO- https://cli.github.com/packages/githubcli-archive-keyring.gpg\u001b[0m',
+      `#9 1.1 upstream refused ${fixtureToken}`,
+      '\u001b[31m#9 ERROR: process "/bin/sh -c public tools" did not complete successfully: exit code: 8\u001b[0m',
+      ...wrapper,
+    ]);
+    expect(failure.exitCode).toBe(1);
+    expect(failure.tail.at(-1)).toBe(
+      'Container build diagnostic: last reported step=github-cli-key-download; shell exit=8.'
+    );
+    expect(failure.tail).toHaveLength(30);
+    expect(failure.tail.every((line) => line.length <= 300)).toBe(true);
+    expect(failure.tail.join('\n')).not.toContain(fixtureToken);
+  });
+
+  it.each([
+    ['plain trace', '#9 + apt-get update', 'apt-update'],
+    ['long whitespace without a trace', '#9 ' + ' '.repeat(32000) + 'untraced', 'unavailable'],
+  ])('handles %s without an ambiguous optional timestamp', async (_name, trace, step) => {
+    const failure = await failedChild([
+      '#9 [5/6] RUN public tools',
+      trace,
+      '#9 ERROR: process failed: exit code: 100',
+      ...wrapper,
+    ]);
+    expect(failure.tail.at(-1)).toBe(
+      `Container build diagnostic: last reported step=${step}; shell exit=100.`
+    );
+  });
+
+  it('uses the failing stage instead of another concurrently reported stage', async () => {
+    const failure = await failedChild([
+      '#8 [3/4] RUN public tools',
+      '#8 1.0 + apt-get update',
+      '#9 [4/4] RUN other public tools',
+      '#9 1.1 + wget -qO- https://cli.github.com/packages/githubcli-archive-keyring.gpg',
+      '#8 ERROR: process "/bin/sh -c public tools" did not complete successfully: exit code: 100',
+      ...wrapper,
+    ]);
+    expect(failure.tail.at(-1)).toBe(
+      'Container build diagnostic: last reported step=apt-update; shell exit=100.'
+    );
+  });
+
+  it('does not attribute an unrecognized later command to an earlier public step', async () => {
+    const failure = await failedChild([
+      '#9 [5/6] RUN public tools',
+      '#9 1.0 + apt-get update',
+      `#9 1.1 + unrecognized-tool ${fixtureToken}`,
+      '#9 ERROR: process "/bin/sh -c tools" did not complete successfully: exit code: 1',
+      ...wrapper,
+    ]);
+    expect(failure.tail.at(-1)).toBe(
+      'Container build diagnostic: last reported step=unavailable; shell exit=1.'
+    );
+    expect(failure.tail.join('\n')).not.toContain(fixtureToken);
+  });
+
+  it('does not reuse a completed build step when a later build reuses its number', async () => {
+    const failure = await failedChild([
+      '#9 [5/6] RUN public tools',
+      '#9 1.0 + apt-get update',
+      '#9 DONE 1.1s',
+      '#9 [2/2] RUN untraced later build',
+      '#9 ERROR: process "/bin/sh -c later build" did not complete successfully: exit code: 2',
+      ...wrapper,
+    ]);
+    expect(failure.tail.at(-1)).toBe(
+      'Container build diagnostic: last reported step=unavailable; shell exit=2.'
+    );
+  });
+
+  it('still withholds private command output including build diagnostics', async () => {
+    const failure = await failedChild(
+      [
+        '#9 [5/6] RUN public tools',
+        '#9 1.0 + apt-get update',
+        `#9 1.1 ${fixtureToken}`,
+        '#9 ERROR: process "/bin/sh -c tools" did not complete successfully: exit code: 100',
+        ...wrapper,
+      ],
+      true
+    );
+    expect(failure.tail).toEqual(['Output withheld: it may contain credentials.']);
+    expect(JSON.stringify(failure)).not.toContain(fixtureToken);
+  });
+
+  it('reports an unavailable step when no shell trace was retained', async () => {
+    const failure = await failedChild([
+      '#9 ERROR: process "/bin/sh -c tools" did not complete successfully: exit code: 8',
+      ...wrapper,
+    ]);
+    expect(failure.tail.at(-1)).toBe(
+      'Container build diagnostic: last reported step=unavailable; shell exit=8.'
+    );
+  });
+
+  it('does not add failure metadata to a successful command', async () => {
+    const output = await processRunner.run(
+      {
+        executable: process.execPath,
+        args: ['-e', "console.log('ok'); console.error('#9 ERROR: process failed: exit code: 8')"],
+      },
+      { cwd: process.cwd(), env: {}, timeoutMs: 10000 }
+    );
+    expect(output).toBe('ok\n');
+  });
+});
