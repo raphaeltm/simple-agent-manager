@@ -16,7 +16,7 @@ const commitsSchema = v.array(v.object({ commit: v.object({ message: v.string() 
 function rejectMarker(text: string, source: string): void {
   if (marker.test(text)) {
     throw new Error(
-      `CI skip marker in ${source}. Remove it before merging; squash messages inherit these markers and silently prevent main CI and production deployment.`
+      `CI skip marker in ${source}. Remove it before merging; squash messages inherit these markers and silently prevent main CI, which keeps the commit out of every release.`
     );
   }
 }

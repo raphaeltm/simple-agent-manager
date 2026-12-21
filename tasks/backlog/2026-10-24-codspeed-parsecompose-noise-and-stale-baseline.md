@@ -1,5 +1,13 @@
 # CodSpeed fails PRs on `parseCompose` noise, against a stale baseline
 
+> **Reconciliation 2026-12-21:** Narrowed. The stale baseline is fixed: #3145 (merged 2026-12-15)
+> removed the `on.push.paths` filter, so every `main` push now runs CodSpeed
+> (`.github/workflows/codspeed.yml:3-6`) and each main commit can be a comparison base. PRs stay
+> path-filtered. Still open: the `parseCompose - minimal single service` noise floor, and the
+> CI-docs note on telling a real regression from noise. #3145's task record
+> (`tasks/archive/2026-12-15-codspeed-coverage.md`) also found that a hosted Go wall-time run on a
+> different CPU reported a regression on unchanged workloads.
+
 > **Reconciliation 2026-10-26:** The stale base comes from the `on.push.paths` filter in
 > `.github/workflows/codspeed.yml:4-10`, not from failing runs. A main commit that touches nothing
 > under `packages/shared/`, `package.json` or the pnpm lock/workspace files gets no run, which is why
@@ -59,8 +67,9 @@ unchanged, and the second normalises acknowledging regressions, which defeats th
       diffs, or is excluded from the gate with a written reason. Do NOT simply widen the
       threshold without establishing the noise floor first — measure repeated runs of identical
       code and state the spread.
-- [ ] Identify why `codspeed.yml` stops producing successful `main` runs, so the comparison base
+- [x] Identify why `codspeed.yml` stops producing successful `main` runs, so the comparison base
       tracks `main` rather than drifting. A gate whose baseline is hours stale is not a gate.
+      (Done in #3145, see the 2026-12-21 reconciliation.)
 - [ ] A short note in the contributing or CI docs telling agents how to distinguish a real
       CodSpeed regression from this one: check the check's conclusion across heads that contain
       the same benchmarked code, and read the `unexpected-base` footnote.

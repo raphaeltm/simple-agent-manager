@@ -7,13 +7,13 @@ is the cut-over procedure. It has **not** been run; it needs Raphaël's timing.
 
 ## What already handles a new root
 
-| Path                                            | How it copes                                                                                                                                                                                                              |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Installation service updates (owner)            | The forward-only check answers `history-replaced`; the owner approves one update to a release on GitHub `main` (`apps/installer/src/service/history-replaced.ts`, `jobs.ts`). It is audited and becomes the new baseline. |
-| Installation service deploys (agents)           | Refused with `HISTORY_REPLACED` in production mode; staging mode never checks order (`agent-deploy.ts`).                                                                                                                  |
-| Installation service internal repo              | The sync refills unrelated history (`sync-supervisor.ts`, "No history in common").                                                                                                                                        |
-| Daily release (`.github/workflows/release.yml`) | Releases the first green commit of the new history when the previous CalVer release shares no history with `main`, and logs it. Shared history still skips.                                                               |
-| Production deploy (`deploy.yml`)                | Deploys the tip after its own CI; no ancestry check. The VM agent release is a content hash of the agent's build inputs (#3121), the same on any history; the script refuses to run on a main without it.                 |
+| Path                                            | How it copes                                                                                                                                                                                                                                                                       |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Installation service updates (owner)            | The forward-only check answers `history-replaced`; the owner approves one update to a release on GitHub `main` (`apps/installer/src/service/history-replaced.ts`, `jobs.ts`). It is audited and becomes the new baseline.                                                          |
+| Installation service deploys (agents)           | Refused with `HISTORY_REPLACED` in production mode; staging mode never checks order (`agent-deploy.ts`).                                                                                                                                                                           |
+| Installation service internal repo              | The sync refills unrelated history (`sync-supervisor.ts`, "No history in common").                                                                                                                                                                                                 |
+| Daily release (`.github/workflows/release.yml`) | Releases the first green commit of the new history when the previous CalVer release shares no history with `main`, and logs it. Shared history still skips.                                                                                                                        |
+| Production deploy (`deploy.yml`)                | Manual dispatch only since production moved to its installation service; deploys the tip after its own CI, no ancestry check. The VM agent release is a content hash of the agent's build inputs (#3121), the same on any history; the script refuses to run on a main without it. |
 
 Every other git-ancestry or full-history dependency found in deploy, release, CI and installer code
 is listed with its verdict (fixed, fine or moot) in PR #3127's description. Notably
@@ -88,9 +88,10 @@ Old CalVer tags keep naming old commits. Nothing is deleted.
 ## After
 
 1. Restore the ruleset (above).
-2. In the same day, open a PR that deletes `.github/workflows/update-self-hosted.yml` and the
-   fork-sync documentation in `apps/www/src/content/docs/docs/guides/self-hosting.mdx`. Not
-   before: one self-hoster still uses them until he moves to the installer.
+2. **Done in PR #3177.** In the same day, open a PR that deletes
+   `.github/workflows/update-self-hosted.yml` and the fork-sync documentation in
+   `apps/www/src/content/docs/docs/guides/self-hosting.mdx`. Not before: one self-hoster still
+   uses them until he moves to the installer.
 3. Each installation service's owner selects **Check for an update** and approves the one update
    across the replaced history. Staging services in staging mode keep taking agent deploys without
    it, but their owner updates use the same forward check, so approve it on them too. This is also the
@@ -132,10 +133,9 @@ gh release create vYYYY.MM.DD.<N+1> --target "<restored main sha>" --latest --no
   history with the restored `main`. Its owner approves the one "GitHub history was replaced"
   update to the rollback release. Services that never updated after the cut-over see an ordinary
   forward update.
-- **Production on Actions.** Run **Deploy Production** on `main` by hand after the restore. Do not
-  wait for the next green CI run: if a deploy of the new root failed partway, it wrote no success
-  marker, so the automatic gate (`scripts/deploy/validate-production-dispatch.ts`) can treat the
-  old tip as already deployed and skip it, leaving production partly on the new root.
+- **Production.** Production updates through its installation service, so the **Services** step
+  above covers it. Do not run **Deploy Production** as part of a rollback: it would deploy over the
+  same state the service owns.
 
 ## Live rehearsal on staging 2 (required)
 

@@ -113,19 +113,18 @@ When the user mentions **app, dashboard, projects, settings, or UI** → look in
    Before repeated, concurrent, or long-running staging tests that may materially increase the Cloudflare or VM bill, estimate the incremental cost or a conservative upper bound and check with Raphaël before starting. Keep routine verification bounded and clean up test resources promptly.
 3. **Query staging directly via Cloudflare API** — use `$CF_TOKEN` to query D1 (SQL), read/write KV, check DNS records, and inspect Workers. This is the fastest way to verify deploys, debug issues, and understand staging state. **Always check infrastructure state via CF API before guessing at fixes.** See `.claude/rules/32-cf-api-debugging.md` for the full cheat sheet.
 4. **When something fails on staging, QUERY THEN READ LOGS before changing any code** — first query D1/KV/DNS via CF API to understand the data state, then use `wrangler tail`, `/admin/logs`, `/admin/errors`, the Node detail page's log stream, `journalctl -u vm-agent` via SSH, `docker logs` for containers. Never guess-and-redeploy. See `.claude/rules/29-local-first-debugging.md` for the log location matrix.
-5. Merge to main — in this canonical repository, successful `main` CI triggers production deployment. Self-host forks update by running the **Update Self-Hosted Instance** workflow (which syncs the latest upstream release and triggers Deploy Production), or by manually running Deploy Production on `main` (the SHA input is optional and defaults to the current `main` tip).
+5. Merge to main — this does not deploy production. Production, like every installation, updates to a daily release through its installation service when Raphaël approves. A self-host fork can also manually run Deploy Production on its own `main` (the SHA input is optional and defaults to the current `main` tip).
 
 Full local-development guide: `apps/www/src/content/docs/docs/guides/local-development.md`.
 
 ## Deployment
 
-Merging to `main` in the canonical repository automatically deploys to production after CI succeeds. The **Create Release** workflow (`release.yml`) tags the newest green `main` commit with a daily CalVer tag (`vYYYY.MM.DD`). Self-host forks do not update from a push alone; operators run the **Update Self-Hosted Instance** workflow to sync the latest upstream release and deploy, or manually run **Deploy Production** on `main` (the `target_commit_sha` input is optional and defaults to the current `main` tip).
+Merging to `main` does not deploy production. The **Create Release** workflow (`release.yml`) tags the newest green `main` commit with a daily CalVer tag (`vYYYY.MM.DD`). Every installation, production included, updates to a release through its installation service (**Check for an update**); Raphaël approves each production update. Self-host forks do not deploy from a push alone and cannot sync upstream; they move to the installer by takeover, or manually run **Deploy Production** on their own `main` (the `target_commit_sha` input is optional and defaults to the current `main` tip).
 
 - **CI** (`ci.yml`): lint, typecheck, test, build on pull requests and canonical `main` pushes; fork `main` pushes are intentionally skipped. Draft PRs run only quick checks; marking a PR ready (`ready_for_review`) starts the full suite, in which each test suite runs only if its package or a dependency changed (main pushes run every suite; see `scripts/quality/README.md`). The one required check, `Durable Object Workers`, gates the whole suite
 - **Staging** has no Actions deploy: each installation's own service deploys it (`scripts/deploy/staging-service.mjs`, `/do` Phase 6)
-- **Deploy Production** (`deploy.yml`): full Pulumi + Wrangler deployment after successful canonical `main` CI, or manual `workflow_dispatch` for self-host forks (`target_commit_sha` is optional; defaults to current `main` tip)
+- **Deploy Production** (`deploy.yml`): manual `workflow_dispatch` only — the audited emergency path for production, and the update path for self-host forks. Deploys the current `main` tip, which needs green CI unless an audited emergency override is given (`target_commit_sha` is optional; defaults to the tip). Never run it while production's service is updating
 - **Create Release** (`release.yml`): daily CalVer tagging of the newest green `main` commit (canonical repo only)
-- **Update Self-Hosted Instance** (`update-self-hosted.yml`): syncs a fork to an upstream release and triggers Deploy Production (fork repos only)
 - **Production Environment branch policy**: GitHub's `production` Environment must allow deployments from the selected `main` branch only. This external secret boundary is required because a workflow dispatched from another ref could remove in-repository branch checks.
 - **Teardown** (`teardown.yml`): manual only — destroys all resources
 - **Installation keys** (encryption, JWT, VAPID, deploy- and preview-signing keys) live only in the API Worker's secrets: created once for a new installation (`scripts/deploy/installation-keys.ts`), never in Pulumi state or CI, never read back. Deploys check names only and fail if one is missing. No manual GitHub prerequisites for values SAM can create itself.
@@ -138,9 +137,9 @@ Staging deployment is manual: reserve and deploy your branch through the install
 
 Staging verification means the feature WORKS — not that pages load, not that config endpoints respond, not that the UI renders. The actual feature, exercised as an end user would, must complete successfully with ZERO errors. If the feature errors on staging for ANY reason (missing binding, wrong toolchain version, unconfigured service), **do NOT merge — alert the user immediately.** Never rationalize a staging error as "expected." See `.claude/rules/30-never-ship-broken-features.md`.
 
-### Post-Merge Production Deploy Monitoring (MANDATORY)
+### Post-Merge Monitoring (MANDATORY)
 
-After merging ANY PR to main in this canonical repository, agents MUST monitor the Deploy Production workflow to completion. If the deploy fails, **alert the user immediately** with the failure reason and whether it requires human intervention. Do NOT silently finish the task when the deploy fails — a merged PR is not shipped until the deploy succeeds. See the `/do` workflow Phase 7b for the full procedure.
+After merging ANY PR to main in this canonical repository, agents MUST watch the merge commit's `main` CI run to completion. A red `main` blocks the next release: **alert the user immediately** with the reason and whether it needs human intervention. It reaches production only in a release Raphaël approves. Agents never run Deploy Production. See the `/do` workflow Phase 7b.
 
 ### Data Integrity Safeguards (CRITICAL)
 

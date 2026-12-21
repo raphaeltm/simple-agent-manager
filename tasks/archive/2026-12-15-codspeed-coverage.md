@@ -1,5 +1,11 @@
 # Expand CodSpeed coverage
 
+> **Reconciliation 2026-12-21 (weekly queue audit): SHIPPED, archived.** PR #3145 merged
+> 2026-12-15 (`ci: benchmark chat reconnects, task recovery and streaming with CodSpeed`).
+> `.github/workflows/codspeed.yml` now runs on every `main` push (no path filter) and path-filters
+> PRs, as planned. Every checklist item was already ticked. The parseCompose noise item stays in
+> `tasks/backlog/2026-10-24-codspeed-parsecompose-noise-and-stale-baseline.md`.
+
 Preflight (CI config, cross-component tests and docs). The existing workflow
 runs five shared benchmarks. Eight recent PR reports used a fallback base.
 Use every main push for baselines and keep PRs path-filtered. No runtime,
