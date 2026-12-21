@@ -1,5 +1,12 @@
 # Remove the Library's 500-folder limit and fix LIKE escaping
 
+> **Reconciliation 2026-12-21 (weekly queue audit): SHIPPED, archived.** PR #3166 merged
+> 2026-12-16 (`fix(library): remove the 500-folder cap and match underscores literally`).
+> `getMaxDirectoriesPerProject` and `LIBRARY_MAX_DIRECTORIES_PER_PROJECT` no longer appear in
+> `apps/` or `packages/`. Library LIKE filters go through `apps/api/src/services/file-library-like.ts`
+> with `ESCAPE '\'`. Every checklist item and criterion was already ticked. Staging was waived
+> for this task by Raphaël (quoted below).
+
 ## Problem
 
 The project Library refuses uploads into a new folder once a project has 500 distinct folders
