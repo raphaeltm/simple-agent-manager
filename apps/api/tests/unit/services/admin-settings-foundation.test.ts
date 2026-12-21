@@ -1,3 +1,4 @@
+// FILE SIZE EXCEPTION: Existing settings-registry/cache coverage plus boundary fault controls.
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -6,6 +7,7 @@ import {
   ADMIN_SETTINGS_CACHE_MAX_MS,
   type AdminSettingOverrideRow,
   AdminSettingsCache,
+  AdminSettingsUnavailableError,
 } from '../../../src/services/admin-settings-cache';
 import {
   ADMIN_SETTINGS_REGISTRY,
@@ -423,6 +425,10 @@ it('evicts a timed-out shared load, recovers, and ignores its late stale result'
     ]);
     await vi.advanceTimersByTimeAsync(101);
     await failures;
+    await expect(first).rejects.toMatchObject({
+      diagnostic: { operation: 'settings_read', reason: 'deadline' },
+      d1Category: undefined,
+    });
     expect(load).toHaveBeenCalledOnce();
     expect(await cache.read(database, false, 60_000, 100)).toEqual(rows(false));
     release(rows(true));
@@ -432,4 +438,80 @@ it('evicts a timed-out shared load, recovers, and ignores its late stale result'
   } finally {
     vi.useRealTimers();
   }
+});
+
+describe('settings cache diagnostic boundary controls', () => {
+  const canary = 'secret-cache-boundary-canary';
+  afterEach(() => vi.restoreAllMocks());
+
+  function assertSafeFailure(error: unknown, operation: string, logged: unknown) {
+    expect(error).toBeInstanceOf(AdminSettingsUnavailableError);
+    expect(error).toMatchObject({
+      diagnostic: { operation, reason: 'unexpected', elapsedMs: expect.any(Number) },
+    });
+    expect(error).not.toHaveProperty('cause');
+    expect(error).not.toHaveProperty('d1Category', expect.anything());
+    expect(String(error) + JSON.stringify(error) + JSON.stringify(logged)).not.toContain(canary);
+    const diagnostic = (error as AdminSettingsUnavailableError).diagnostic!;
+    expect(Number.isFinite(diagnostic.elapsedMs)).toBe(true);
+    expect(diagnostic.elapsedMs).toBeGreaterThanOrEqual(0);
+  }
+
+  it('classifies invalid binding initialization without echoing the binding value', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const cache = new AdminSettingsCache();
+    // WeakMap.set really rejects this primitive; no cache or resolver is mocked.
+    const failure = await cache
+      .read(canary as unknown as D1Database)
+      .catch((error: unknown) => error);
+    assertSafeFailure(failure, 'settings_cache_init', warn.mock.calls);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(await cache.read(fixture().database)).toEqual(
+      rows(true).map((row) => ({
+        ...row,
+        updatedAt: '2026-10-11T11:20:00Z',
+      }))
+    );
+  });
+
+  it('classifies a flight-start exception and still permits a fresh read', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { database } = fixture();
+    const now = vi
+      .fn<() => number>()
+      .mockImplementationOnce(() => {
+        throw new Error(canary, { cause: new Error(`${canary}-nested`) });
+      })
+      .mockReturnValue(0);
+    const prepare = vi.spyOn(database, 'prepare');
+    const cache = new AdminSettingsCache(undefined, now);
+    // Fresh reads miss the snapshot without consulting now; the fault occurs in flight().
+    const failure = await cache.read(database, true).catch((error: unknown) => error);
+    assertSafeFailure(failure, 'settings_flight_start', warn.mock.calls);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledOnce();
+    expect((await cache.read(database, true))[0]?.value).toBe('true');
+    expect(prepare).toHaveBeenCalledOnce();
+  });
+
+  it('classifies publication cloning failure and preserves healthy warm-cache behavior', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { database } = fixture();
+    const prepare = vi.spyOn(database, 'prepare');
+    const clone = vi.spyOn(globalThis, 'structuredClone').mockImplementationOnce(() => {
+      throw new Error(canary, { cause: new Error(`${canary}-nested`) });
+    });
+    const cache = new AdminSettingsCache();
+    // Real SQLite loader succeeds; its first clone is the unpublished snapshot's rows.
+    const failure = await cache.read(database).catch((error: unknown) => error);
+    assertSafeFailure(failure, 'settings_snapshot_publish', warn.mock.calls);
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(clone).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledOnce();
+    clone.mockRestore();
+    const recovered = await cache.read(database);
+    expect(recovered[0]?.value).toBe('true');
+    expect(await cache.read(database)).toEqual(recovered);
+    expect(prepare).toHaveBeenCalledTimes(2);
+  });
 });
