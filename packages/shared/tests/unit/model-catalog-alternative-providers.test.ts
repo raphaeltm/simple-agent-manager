@@ -7,13 +7,12 @@ const OPENCODE_CONSUMERS = ['opencode'] as const;
 const EXPECTED_OPENCODE_MODELS = [
   'opencode/gpt-6.3-astra',
   'opencode/muse-ember-1.1-free',
-  'opencode-go/muse-ember-1.1-free',
+  'opencode-go/muse-ember-1.1',
   'opencode/hy4-flash-free',
   'opencode/gemini-4-hydrogen',
   'opencode/gemini-4-neon',
   'opencode/gpt-6.2-astra',
   'opencode/gpt-6.2-sol',
-  'opencode/tidepool-alpha-free',
   'opencode/gemini-4-carbon',
   'opencode/claude-fable-5-2',
   'opencode/muse-ember-1.0',
@@ -55,7 +54,6 @@ const EXPECTED_OPENCODE_MODELS = [
   'opencode-go/grok-4.7',
   'opencode-go/gpt-5.6-luna',
   'opencode-go/kimi-k3',
-  'opencode-go/muse-spark-1.3-contributor',
   'opencode-go/qwen3.8-max',
   'opencode-go/claude-haiku-5-5',
   'opencode-go/kimi-k3.1-pro',
@@ -90,8 +88,8 @@ describe('OpenCode model catalog entries', () => {
     expect(namesById.get('opencode-go/hy4-flash')).toBe('Hy4 flash');
     expect(namesById.get('opencode-go/qwen4-max')).toBe('Qwen4 Max');
     expect(namesById.get('opencode-go/longcat-2.5')).toBe('LongCat-2.5');
-    expect(namesById.get('opencode/deepseek-v4.1-flash')).toBe('DeepSeek V4.1 Flash 1017');
-    expect(namesById.get('opencode-go/deepseek-v4.1-flash')).toBe('DeepSeek V4.1 Flash 1017');
+    expect(namesById.get('opencode/deepseek-v4.1-flash')).toBe('DeepSeek V4.1 Flash 1214');
+    expect(namesById.get('opencode-go/deepseek-v4.1-flash')).toBe('DeepSeek V4.1 Flash 1214');
     expect(namesById.get('opencode/muse-wonder-1.0')).toBe('Muse Wonder');
     expect(namesById.get('opencode/flint-v1.1-free')).toBe('Flint 1.1 Free');
     expect(namesById.get('opencode-go/iceman-contributor-free')).toBe('Iceman Contributor Free');
@@ -148,6 +146,10 @@ describe('OpenCode model catalog entries', () => {
 
   it('excludes inactive Models.dev records from the static fallback', () => {
     for (const inactiveModelId of [
+      'opencode/tidepool-alpha-free',
+      'opencode-go/muse-ember-1.1-free',
+      'opencode-go/muse-spark-1.2-contributor',
+      'opencode-go/muse-spark-1.3-contributor',
       'opencode/claude-sonnet-4-5',
       'opencode/flint-40b-free',
       'opencode/tinsel-alpha-free',

@@ -175,12 +175,20 @@ describe('model catalog service', () => {
         .some((model) => model.id === 'opencode-go/glm-5.4')
     ).toBe(true);
     const fallbackIds = catalog.groups.flatMap((group) => group.models).map((model) => model.id);
-    expect(fallbackIds).toHaveLength(117);
+    expect(fallbackIds).toHaveLength(125);
+    expect(catalog.groups.flatMap((group) => group.models)).toContainEqual({
+      id: 'opencode/deepseek-v4.1-flash',
+      name: 'DeepSeek V4.1 Flash 1214',
+      group: 'OpenCode',
+    });
     expect(fallbackIds).toEqual(
       expect.arrayContaining([
         'opencode/gpt-6.3-astra',
         'opencode/muse-ember-1.1-free',
-        'opencode-go/muse-ember-1.1-free',
+        'opencode-go/muse-ember-1.1',
+        'opencode/gemini-helium',
+        'opencode/kimi-k3.1-pro-fast',
+        'opencode-go/deepseek-v4.1-flash-fast',
         'opencode/deepseek-v4.1-flash-ultra-fast',
         'opencode/flint-v1.1-free',
         'opencode/amazon-ergo-1.0',
@@ -188,6 +196,10 @@ describe('model catalog service', () => {
       ])
     );
     for (const id of [
+      'opencode/tidepool-alpha-free',
+      'opencode-go/muse-ember-1.1-free',
+      'opencode-go/muse-spark-1.2-contributor',
+      'opencode-go/muse-spark-1.3-contributor',
       'opencode/claude-sonnet-4-5',
       'opencode/flint-40b-free',
       'opencode/tinsel-alpha-free',
