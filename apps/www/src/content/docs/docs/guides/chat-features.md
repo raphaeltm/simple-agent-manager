@@ -556,7 +556,7 @@ is a debugging aid rather than a setting, and it is not remembered between visit
 
 ## Document Cards
 
-When an agent adds a file to the project library or surfaces an existing one, the
+When an agent adds a file to the [project Library](/docs/guides/library/) or surfaces an existing one, the
 chat renders a rich **document card** in the timeline instead of a plain tool
 row. Cards appear for three agent tools:
 

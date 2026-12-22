@@ -58,6 +58,7 @@ export default defineConfig({
             { slug: 'docs/guides/collaboration' },
             { slug: 'docs/guides/account-map' },
             { slug: 'docs/guides/project-files' },
+            { slug: 'docs/guides/library' },
             { slug: 'docs/guides/creating-workspaces' },
             { slug: 'docs/guides/compute-pools' },
             { slug: 'docs/guides/google-cloud' },
