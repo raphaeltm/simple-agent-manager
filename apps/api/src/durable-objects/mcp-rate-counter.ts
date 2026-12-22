@@ -24,14 +24,15 @@ export class McpRateCounter extends DurableObject<Env> {
     ) {
       throw new Error('Invalid MCP counter window');
     }
-    // A primary lookup can outlive the caller-pinned window. Deny normally
-    // rather than throwing or recreating already-pruned quota for that window.
+    // Configuration reads or RPC transit can outlive the caller-pinned window.
+    // Charge the current window instead of refusing or recreating expired quota.
     if (resetAt <= now) {
-      return { allowed: false, remaining: 0, resetAt, retryAfter: 1 };
+      const windowSeconds = resetAt - windowStart;
+      windowStart = Math.floor(now / windowSeconds) * windowSeconds;
+      resetAt = windowStart + windowSeconds;
     }
-    // Persist cleanup before acknowledging admission. Failure never falls back to KV.
-    await this.ctx.storage.setAlarm(resetAt * 1000);
-    return this.ctx.storage.transactionSync(() => {
+    // No await between choosing the window and the atomic quota decision.
+    const result = this.ctx.storage.transactionSync<McpRateResult>(() => {
       this.ctx.storage.sql.exec('DELETE FROM counters WHERE reset_at <= ?', now);
       const row = this.ctx.storage.sql
         .exec<{ count: number }>('SELECT count FROM counters WHERE window_start = ?', windowStart)
@@ -49,6 +50,9 @@ export class McpRateCounter extends DurableObject<Env> {
       );
       return { allowed: true, remaining: limit - count - 1, resetAt };
     });
+    // Persist cleanup before acknowledging admission. Failure never falls back to KV.
+    await this.ctx.storage.setAlarm(resetAt * 1000);
+    return result;
   }
 
   async alarm(): Promise<void> {
