@@ -40,7 +40,7 @@ confirmed by grep.
 - [x] Real-provider tests mint fresh responses and pin message/code, conflicting signals, auth/quota/rate/config controls and caller cancellation.
 - [x] Action-layer tests drive real Scaleway create errors through fallback and fail-fast controls.
 - [x] Surgical revert validates wiring (17 provider / 2 action failures), unsafe 503 (4 / 2), and post-create quota (2 / 1). All restored.
-- [ ] Provider suite, action suite, lint/typecheck/build and local specialist review.
+- [x] Provider suite, action suite, lint/typecheck/build and local specialist review.
 - [ ] Staging status both installs; deploy freer one, inspect enabled credential metadata only, smoke; bounded create/delete only if configured and cost estimated.
 - [ ] Archive task, merge after gates, monitor main CI, document next-release verification. Never run Deploy Production.
 
@@ -97,3 +97,13 @@ After the next owner-approved production release: check deployed version include
 health/version smoke, and inspect normal Scaleway placement diagnostics for explicit stockout
 fallback versus ambiguous-create refusal. Full lifecycle tests belong on staging. No production
 provisioning or Deploy Production command is authorized or needed.
+
+Final full validation: root lint/typecheck/build passed. Root test completed 40/41 tasks; API
+19313 passed, 8 skipped, 1 unrelated 5000ms deployment-error-recovery timeout. Complete isolated
+rerun of that file: 34/34 passed. Web5658, provider988, website66 all passed. No source change
+for the load-sensitive timeout; PR CI must still pass before merge.
+Staging choice changed at07:58: both occupied, staging2 earlier turn. Reserved staging2; its
+holder released early07:59:48. Staging2 credential metadata also platform0/legacy0/composable0.
+Same installation-service deployment job35d747122e5f2824a40ecb1cf021eef9 is publishing runtime
+head087d4558c1732be82a639a3a4c494bab0a63d620. Later validation-only task-file commits do not
+change that runtime. Follow the PR body for final staging, CI, review and merge evidence.
