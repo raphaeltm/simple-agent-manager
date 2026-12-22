@@ -433,6 +433,20 @@ describe('AI Model Registry', () => {
       expect(DEFAULT_AI_PROXY_ANTHROPIC_MODEL).toBe('claude-sonnet-5-6');
     });
 
+    it('prices Haiku 5.5 at the short-prompt rate through 100K input tokens', () => {
+      expect(PLATFORM_AI_MODELS.find((model) => model.id === 'claude-haiku-5-5')).toMatchObject({
+        costPer1kInputTokens: 0.0001,
+        costPer1kOutputTokens: 0.0005,
+        costPer1kCachedInputTokens: 0.00001,
+        longContextPricing: {
+          inputTokenThreshold: 100000,
+          costPer1kInputTokens: 0.0005,
+          costPer1kOutputTokens: 0.0025,
+          costPer1kCachedInputTokens: 0.00005,
+        },
+      });
+    });
+
     it.each([
       ['gpt-6.3-astra', 0.008, 0.04],
       ['gpt-6.2-astra', 0.008, 0.04],
@@ -451,6 +465,24 @@ describe('AI Model Registry', () => {
           costPer1kInputTokens: input * 2,
           costPer1kOutputTokens: output * 1.5,
           costPer1kCachedInputTokens: input / 10,
+        },
+      });
+    });
+
+    // OpenAI model pages, checked 2026-12-22; USD per 1K tokens.
+    it.each([
+      ['gpt-5.6-luna', 0.0002, 0.0012, 0.00002],
+      ['gpt-6-luna', 0.0001, 0.0005, 0.00001],
+    ])('prices %s at published input, output and cached-input rates', (id, input, output, cached) => {
+      expect(PLATFORM_AI_MODELS.find((model) => model.id === id)).toMatchObject({
+        costPer1kInputTokens: input,
+        costPer1kOutputTokens: output,
+        costPer1kCachedInputTokens: cached,
+        longContextPricing: {
+          inputTokenThreshold: 272000,
+          costPer1kInputTokens: input * 2,
+          costPer1kOutputTokens: output * 1.5,
+          costPer1kCachedInputTokens: cached * 2,
         },
       });
     });
