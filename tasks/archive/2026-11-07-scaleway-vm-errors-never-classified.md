@@ -41,8 +41,8 @@ confirmed by grep.
 - [x] Action-layer tests drive real Scaleway create errors through fallback and fail-fast controls.
 - [x] Surgical revert validates wiring (17 provider / 2 action failures), unsafe 503 (4 / 2), and post-create quota (2 / 1). All restored.
 - [x] Provider suite, action suite, lint/typecheck/build and local specialist review.
-- [ ] Staging status both installs; deploy freer one, inspect enabled credential metadata only, smoke; bounded create/delete only if configured and cost estimated.
-- [ ] Archive task, merge after gates, monitor main CI, document next-release verification. Never run Deploy Production.
+- [x] Staging status both installs; deploy freer one, inspect enabled credential metadata only, smoke; bounded create/delete only if configured and cost estimated.
+- [x] Archive task and document next-release verification. Merge and main-CI monitoring are tracked in the PR and local workflow state; never run Deploy Production.
 
 ## Consumer inventory (rules 67/72)
 
@@ -107,3 +107,11 @@ holder released early07:59:48. Staging2 credential metadata also platform0/legac
 Same installation-service deployment job35d747122e5f2824a40ecb1cf021eef9 is publishing runtime
 head087d4558c1732be82a639a3a4c494bab0a63d620. Later validation-only task-file commits do not
 change that runtime. Follow the PR body for final staging, CI, review and merge evidence.
+
+Staging result: installation-service job35d747122e5f2824a40ecb1cf021eef9 completed08:12:34Z
+with runtime commit087d4558c1732be82a639a3a4c494bab0a63d620. Normal Playwright smoke:12 passed,
+1 opt-in performance audit skipped. Dashboard/projects/settings/navigation/auth/health/CORS pass;
+owned smoke sessions revoked. Initial runner output-dir EACCES recovered by writing under .tmp/.
+No test VM or credentials added; releasing staging2 for next queued task.
+Independent GitHub Codex review11995c0: no findings. CodeRabbit requested at ready08:14; its
+trusted workflow startup_failure and bot Review skipped end the best-effort wait per rule25.
