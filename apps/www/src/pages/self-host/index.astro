@@ -198,9 +198,9 @@ const cfPermissions = [
                 and the data end to end.
               </p>
               <p>
-                Forking (rather than cloning) keeps the link to upstream, so you can pull in new SAM
-                releases on your own schedule, then deploy them by running the workflow instead of
-                being upgraded out from under you.
+                Updating a fork from SAM's releases ended with the 19 December 2026 history restart.
+                To take new releases, <a href="/docs/guides/installer/#move-an-existing-sam-to-the-installer">move
+                your SAM to the installer</a>, which updates it only when you approve.
               </p>
             </div>
           </details>
@@ -845,7 +845,8 @@ const cfPermissions = [
   }
   .sh-callout strong { color: var(--color-fg-primary); }
   /* Link colour is close to the callout text, so the underline is what marks a link (WCAG 1.4.1). */
-  .sh-callout a { text-decoration: underline; text-underline-offset: 2px; }
+  .sh-callout a,
+  .sh-why-body a { text-decoration: underline; text-underline-offset: 2px; }
   .sh-callout-info {
     background: rgba(22, 163, 74, 0.07);
     border-color: rgba(22, 163, 74, 0.25);
