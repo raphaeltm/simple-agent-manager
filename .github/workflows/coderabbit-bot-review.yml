@@ -1,11 +1,11 @@
 name: CodeRabbit Bot PR Review
 
+# Dispatch-only. Agents run it by hand for each PR:
+#   gh workflow run coderabbit-bot-review.yml --ref main -f pr_number=<n>
+# A pull_request_target trigger used to run it on the `coderabbit-review` label, but
+# every one of those runs (249 by 2026-12-22) failed at startup, so it was removed.
+# See .claude/rules/25-review-merge-gate.md.
 on:
-  pull_request_target:
-    types:
-      - labeled
-      - ready_for_review
-      - reopened
   workflow_dispatch:
     inputs:
       pr_number:
@@ -16,33 +16,21 @@ on:
 permissions: {}
 
 concurrency:
-  group: coderabbit-review-${{ github.event.pull_request.number || inputs.pr_number }}
+  group: coderabbit-review-${{ inputs.pr_number }}
   cancel-in-progress: true
 
 jobs:
   request-review:
     name: Request CodeRabbit review
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.user.login == 'simple-agent-manager[bot]' &&
-       github.event.pull_request.draft == false &&
-       contains(github.event.pull_request.labels.*.name, 'coderabbit-review') &&
-       (github.event.action != 'labeled' || github.event.label.name == 'coderabbit-review'))
     runs-on: ubuntu-24.04
     steps:
       - name: Resolve pull request
         id: pr
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_PR_NUMBER: ${{ github.event.pull_request.number }}
           INPUT_PR_NUMBER: ${{ inputs.pr_number }}
         run: |
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            pr_number="$INPUT_PR_NUMBER"
-          else
-            pr_number="$EVENT_PR_NUMBER"
-          fi
+          pr_number="$INPUT_PR_NUMBER"
 
           gh pr view "$pr_number" --repo "$GITHUB_REPOSITORY" --json number,state --jq '
             if .state != "OPEN" then error("PR is not open") else .number end
