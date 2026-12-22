@@ -18,7 +18,7 @@ import {
 } from '../hooks/useQueryCachePersistence';
 import { setUserId } from '../lib/analytics';
 import { GITHUB_REAUTH_REQUIRED_EVENT } from '../lib/api/client';
-import { authClient, signOut, useSession } from '../lib/auth';
+import { signOut, useSession } from '../lib/auth';
 import {
   buildLibraryCacheNamespace,
   clearLegacyLibraryCache,
@@ -220,11 +220,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
     setUserId(identityId ?? null);
   }, [identityId]);
 
-  // After the second factor is verified, read the session past BetterAuth's signed cookie cache
-  // (which still holds the pending copy for up to its maxAge), then refresh the shared atom.
+  // After the second factor is verified, refresh the shared session atom past BetterAuth's signed
+  // cookie cache (which still holds the pending copy for up to its maxAge). One read, the atom's
+  // own: a separate uncached read followed by a cached refetch could succeed and then be thrown
+  // away. If this read fails, the atom keeps the pending copy and reports `error`, and the
+  // challenge offers to retry the read (the factor is already spent).
   const handleSecondFactorVerified = useCallback(async () => {
-    await authClient.getSession({ query: { disableCookieCache: true } });
-    await refetch();
+    await refetch({ query: { disableCookieCache: true } });
   }, [refetch]);
 
   useEffect(() => {
@@ -298,7 +300,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
   return (
     <AuthContext.Provider value={value}>
       {secondFactorPending && enrichedUser ? (
-        <SecondFactorChallenge email={enrichedUser.email} onVerified={handleSecondFactorVerified} />
+        <SecondFactorChallenge
+          email={enrichedUser.email}
+          onVerified={handleSecondFactorVerified}
+          refreshFailed={Boolean(error)}
+        />
       ) : isCacheNamespaceTransitioning || isRestoringPersistedQueryCache ? (
         // Keep the SAME affordance ProtectedRoute was already showing while the
         // session resolved, so restoring the persisted cache continues one

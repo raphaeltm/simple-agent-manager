@@ -10,14 +10,21 @@ import { SecondFactorForm } from './SecondFactorForm';
 interface SecondFactorChallengeProps {
   /** The account being signed in to, shown so the person knows which one is asking. */
   email: string;
+  /** Re-reads the session after the server accepted the second factor. */
   onVerified: () => void | Promise<void>;
+  /** The last session read failed. After a verified factor this offers a retry, not a new code. */
+  refreshFailed: boolean;
 }
 
 /**
  * Shown instead of the app while this session has proved only its first factor
  * (`AuthProvider`). The API refuses every other request until the second factor is verified.
  */
-export function SecondFactorChallenge({ email, onVerified }: SecondFactorChallengeProps) {
+export function SecondFactorChallenge({
+  email,
+  onVerified,
+  refreshFailed,
+}: SecondFactorChallengeProps) {
   // Keyed by email: this screen only exists before the account's data is unlocked, and the key
   // must not be shared with a later account on the same browser.
   const challenge = useQuery({
@@ -26,6 +33,27 @@ export function SecondFactorChallenge({ email, onVerified }: SecondFactorChallen
     staleTime: 0,
   });
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+  // Set once the server accepted the factor. The code (or recovery code) is spent by then, so if
+  // reading the verified session fails, the person retries the read rather than proving again.
+  const [verified, setVerified] = useState(false);
+
+  const handleVerified = async () => {
+    setVerified(true);
+    await onVerified();
+  };
+
+  const handleSignOut = async () => {
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      await signOut();
+    } catch (err) {
+      setSignOutError(err instanceof Error ? err.message : 'Could not sign out. Try again.');
+    } finally {
+      setSigningOut(false);
+    }
+  };
 
   return (
     <main className="sam-void relative isolate h-[var(--sam-app-height)] overflow-y-auto overflow-x-hidden">
@@ -41,8 +69,27 @@ export function SecondFactorChallenge({ email, onVerified }: SecondFactorChallen
             </p>
           </div>
 
-          {challenge.data ? (
-            <SecondFactorForm methods={challenge.data.methods} onVerified={onVerified} />
+          {verified ? (
+            refreshFailed ? (
+              <div className="space-y-3">
+                <Alert variant="error">
+                  You’re verified, but your session could not be loaded.
+                </Alert>
+                <Button type="button" className="w-full" onClick={() => void onVerified()}>
+                  Try again
+                </Button>
+              </div>
+            ) : (
+              <div
+                className="flex justify-center py-6"
+                role="status"
+                aria-label="Finishing sign-in"
+              >
+                <Spinner />
+              </div>
+            )
+          ) : challenge.data ? (
+            <SecondFactorForm methods={challenge.data.methods} onVerified={handleVerified} />
           ) : challenge.error ? (
             <Alert variant="error">
               {challenge.error instanceof Error
@@ -55,15 +102,17 @@ export function SecondFactorChallenge({ email, onVerified }: SecondFactorChallen
             </div>
           )}
 
+          {signOutError && (
+            <Alert variant="error" className="mt-6">
+              {signOutError}
+            </Alert>
+          )}
           <Button
             type="button"
             variant="ghost"
             className="mt-6 w-full"
             loading={signingOut}
-            onClick={() => {
-              setSigningOut(true);
-              void signOut().catch(() => setSigningOut(false));
-            }}
+            onClick={() => void handleSignOut()}
           >
             Sign out
           </Button>

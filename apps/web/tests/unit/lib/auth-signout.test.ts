@@ -87,6 +87,19 @@ describe('signOut', () => {
     expect(mockClearLegacyLibraryCache).toHaveBeenCalledOnce();
   });
 
+  it('rejects, without redirecting, when the server refuses the sign-out', async () => {
+    // BetterAuth returns an HTTP failure as `{ error }` instead of throwing.
+    mockSignOut.mockResolvedValueOnce({
+      data: null,
+      error: { status: 500, message: 'Unavailable' },
+    });
+    const { signOut } = await import('../../../src/lib/auth');
+
+    await expect(signOut()).rejects.toThrow('Unavailable');
+    expect(window.location.href).toBe('');
+    expect(mockClearLibraryCache).toHaveBeenCalledOnce();
+  });
+
   it('revokes an active origin-level push endpoint before ending the account session', async () => {
     const unsubscribe = vi.fn().mockResolvedValue(true);
     Object.defineProperty(navigator, 'serviceWorker', {

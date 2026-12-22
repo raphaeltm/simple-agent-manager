@@ -57,7 +57,12 @@ export function SettingsSecurity() {
     [queryClient, scope]
   );
 
-  /** Run a change; a cancelled step-up prompt is not an error. */
+  /**
+   * Run a change; a cancelled step-up prompt is not an error. The controls stay disabled until the
+   * fresh status has arrived: removing a factor changes which one is the last, and the removal
+   * warning must not be computed from the factor count before the change (the page stays visible
+   * meanwhile; a refetch never unmounts it).
+   */
   async function change(label: string, action: () => Promise<void>) {
     setBusy(label);
     try {
@@ -65,8 +70,11 @@ export function SettingsSecurity() {
     } catch (err) {
       if (!(err instanceof StepUpCancelledError)) toast.error(describeTwoFactorError(err));
     } finally {
-      setBusy(null);
-      void refresh();
+      try {
+        await refresh();
+      } finally {
+        setBusy(null);
+      }
     }
   }
 

@@ -7,15 +7,14 @@ import { AuthProvider, useAuth } from '../../../src/components/AuthProvider';
 import { useStepUp } from '../../../src/components/two-factor/StepUp';
 import { ApiClientError } from '../../../src/lib/api/client';
 
-const { mockUseSession, mockGetSession, mockRefetch } = vi.hoisted(() => ({
+const { mockUseSession, mockRefetch, mockSignOut } = vi.hoisted(() => ({
   mockUseSession: vi.fn(),
-  mockGetSession: vi.fn(),
   mockRefetch: vi.fn(),
+  mockSignOut: vi.fn(),
 }));
 
 vi.mock('../../../src/lib/auth', () => ({
-  authClient: { getSession: (...args: unknown[]) => mockGetSession(...args) },
-  signOut: vi.fn(),
+  signOut: () => mockSignOut(),
   useSession: () => mockUseSession(),
 }));
 
@@ -41,8 +40,8 @@ const verified = {
   session: { id: 's1', twoFactorVerifiedAt: new Date().toISOString(), twoFactorMethod: 'totp' },
 };
 
-function sessionState(data: unknown) {
-  return { data, isPending: false, error: null, isRefetching: false, refetch: mockRefetch };
+function sessionState(data: unknown, error: Error | null = null) {
+  return { data, isPending: false, error, isRefetching: false, refetch: mockRefetch };
 }
 
 function json(body: unknown, status = 200) {
@@ -70,8 +69,8 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   mockUseSession.mockReset();
-  mockGetSession.mockReset().mockResolvedValue({ data: verified });
   mockRefetch.mockReset().mockResolvedValue(undefined);
+  mockSignOut.mockReset().mockResolvedValue(undefined);
   fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith('/api/two-factor/challenge')) {
@@ -137,11 +136,13 @@ describe('AuthProvider two-factor gate', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
 
     await waitFor(() => expect(mockRefetch).toHaveBeenCalled());
+    // One read, the shared atom's own, past BetterAuth's cookie cache.
+    expect(mockRefetch).toHaveBeenCalledTimes(1);
+    expect(mockRefetch).toHaveBeenCalledWith({ query: { disableCookieCache: true } });
     const verifyCall = fetchMock.mock.calls.find(([url]) =>
       String(url).endsWith('/api/two-factor/verify/totp')
     );
     expect(JSON.parse(String((verifyCall?.[1] as RequestInit).body))).toEqual({ code: '123 456' });
-    expect(mockGetSession).toHaveBeenCalledWith({ query: { disableCookieCache: true } });
     // The session atom changed: the next render shows the app.
     view.rerender(
       <QueryClientProvider client={new QueryClient()}>
@@ -168,6 +169,60 @@ describe('AuthProvider two-factor gate', () => {
     expect(await screen.findByText('That code did not work')).toBeInTheDocument();
     expect(mockRefetch).not.toHaveBeenCalled();
     expect(screen.queryByText(/App content/)).not.toBeInTheDocument();
+  });
+
+  it('after a verified code, a failed session read offers a retry, not another code', async () => {
+    let current = sessionState(pending);
+    mockUseSession.mockImplementation(() => current);
+    // The first read fails: the atom keeps the pending copy and reports the error.
+    mockRefetch.mockImplementationOnce(async () => {
+      current = sessionState(pending, new Error('network'));
+    });
+    const view = renderApp();
+    fireEvent.change(await screen.findByLabelText('Code from your authenticator app'), {
+      target: { value: '123456' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(mockRefetch).toHaveBeenCalledTimes(1));
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <AuthProvider>
+          <Protected />
+        </AuthProvider>
+      </QueryClientProvider>
+    );
+    expect(
+      await screen.findByText('You’re verified, but your session could not be loaded.')
+    ).toBeInTheDocument();
+    // The code is spent: no second code is asked for.
+    expect(screen.queryByLabelText('Code from your authenticator app')).toBeNull();
+
+    mockRefetch.mockImplementationOnce(async () => {
+      current = sessionState(verified);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(mockRefetch).toHaveBeenCalledTimes(2));
+    expect(mockRefetch).toHaveBeenLastCalledWith({ query: { disableCookieCache: true } });
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <AuthProvider>
+          <Protected />
+        </AuthProvider>
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText('App content (authenticated: true)')).toBeInTheDocument();
+  });
+
+  it('shows a failed sign-out and lets the person try again', async () => {
+    mockUseSession.mockReturnValue(sessionState(pending));
+    mockSignOut.mockRejectedValueOnce(new Error('Could not sign out. Try again.'));
+    renderApp();
+    const button = await screen.findByRole('button', { name: 'Sign out' });
+    fireEvent.click(button);
+    expect(await screen.findByText('Could not sign out. Try again.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Sign out' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(mockSignOut).toHaveBeenCalledTimes(2));
   });
 });
 

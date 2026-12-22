@@ -131,7 +131,15 @@ export function ConnectedAccountsSection() {
         <Alert variant="error" onDismiss={() => setConnectError(null)}>
           {connectError}
           {needsFreshSignIn && (
-            <Button variant="raised" size="sm" onClick={() => void signOut()}>
+            <Button
+              variant="raised"
+              size="sm"
+              onClick={() =>
+                void signOut().catch((error: unknown) => {
+                  console.error('Failed to sign out:', error);
+                })
+              }
+            >
               Sign out to verify again
             </Button>
           )}
