@@ -1,0 +1,58 @@
+# Mission cancellation during a scheduler cycle leaves an empty active chat session
+
+## Problem
+
+When a mission is cancelled while the ProjectOrchestrator scheduling cycle is creating the chat
+session for a task (`autoDispatchSchedulableTasks`,
+`apps/api/src/durable-objects/project-orchestrator/auto-dispatch.ts`), the cycle sees the
+cancelling marker and returns before claiming the task. The task is correctly cancelled and no
+TaskRunner starts, but the chat session the cycle already created stays `active` with no task
+bound to it and no agent. It shows as an idle session in the project chat list.
+
+## Context
+
+Found 2026-11-18 by SAM task `01M7PX499FF397BR3VWYTD3HQT` while confirming Codex Security PR
+#2868 against main. The draft's race test `cancellation wins while an in-flight cycle is creating
+its dispatch session` (adapted to main's serialized cancellation: cancel issued without awaiting,
+cycle released, then cancel awaited) passed its security assertions on main (task `cancelled`,
+`scheduler_state='cancelled'`, `chat_session_id` NULL, no TaskRunner) and failed only on
+`getSession(...).status` being `active` instead of `stopped`. Not a security issue.
+
+## Acceptance Criteria
+
+- [x] An early return after `createSession` in the dispatch cycle stops the session it created
+- [x] A worker test holds the cycle inside `createSession`, cancels the mission, releases the
+      cycle, and asserts the session is `stopped` while the task is cancelled with no runner
+- [x] When `persistMessage` rejects after `createSession`, the dispatch cycle's `catch`
+      (`auto-dispatch.ts`) also stops the session it created; a worker test rejects
+      `persistMessage` after `createSession` and asserts the session is `stopped`, with or without
+      cancellation
+- [x] Control: an uncancelled cycle still binds the session and starts the runner
+
+## Implementation plan and findings
+
+- [x] Reproduce cancellation while `createSession` is suspended with a deferred promise
+- [x] Reproduce `persistMessage` rejection with and without cancellation
+- [x] Verify the regression assertions fail on the original code (three `active` versus
+      `stopped` failures; successful-dispatch control passes)
+- [x] Reuse `projectDataService.stopSession` for cycle-owned sessions in awaited `finally`
+- [ ] Validate cleanup remains inside `ProjectOrchestrator.cycleLock` across await
+- [ ] Run relevant checks and local specialist reviews
+- [ ] Verify on the freer staging install, clean up, and document live race coverage honestly
+- [ ] Archive this task in the PR and document next-release verification
+
+Trace: `ProjectOrchestrator.alarm` queues `runSchedulingCycle` on `cycleLock`;
+`autoDispatchSchedulableTasks` resolves placement, creates a ProjectData session, persists the
+prompt, checks the cancellation marker, claims D1 task identity, checks the marker again, and
+starts TaskRunner. `cancelTrackedMission` publishes `cancelling` before queuing task retirement
+on the same lock. Both marker returns and the error handler previously abandoned the session.
+The cycle now retains cleanup ownership until successful TaskRunner acceptance. No happy-path
+RPCs, selection changes, config, schema, dependencies, or public API changes are needed.
+
+## Regression evidence
+
+`mission-dispatch-session-cleanup.test.ts` drives the real scheduling alarm, D1, ProjectData,
+and held real TaskRunner. Final pre-fix run collected four tests: the three cleanup cases failed
+only on persisted session `status: active` instead of `stopped`; the success control passed.
+Cancellation was issued without awaiting, the real `cancelling` marker was observed, then the
+deferred create/message operation was released and the cycle and cancellation were drained.
