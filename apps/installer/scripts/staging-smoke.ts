@@ -194,14 +194,15 @@ try {
     throw new Error(
       `Owner handoff failed; claim=${claim.status}, cookie=${claim.headers.has('set-cookie')}; cf-ray=${claim.headers.get('cf-ray')}`
     );
-  const cookie = claim.headers.get('set-cookie')!.split(';')[0]!;
+  const ownerCookie = claim.headers.get('set-cookie')!.split(';')[0]!;
   const landing = await settled('landing', (timeoutMs) =>
-    fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Cookie: cookie } })
+    fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Cookie: ownerCookie } })
   );
   if (!landing.ok || !(await landing.text()).includes('Ownership handoff verified.'))
     throw new Error(
       `Authenticated bootstrap landing failed; landing=${landing.status}; cf-ray=${landing.headers.get('cf-ray')}`
     );
+  await channelSmoke(url, ownerCookie);
   // The internal repo's Artifacts calls (service/internal-repo.ts) against the real API.
   console.log(await artifactsSmoke(token, accountId, name));
   console.log(
@@ -237,4 +238,31 @@ async function secretNames(token: string, accountId: string, script: string): Pr
     `/accounts/${accountId}/workers/scripts/${script}/secrets`
   );
   return secrets.map((secret) => secret.name);
+}
+
+/**
+ * The owner's update channel route (service/release-channels.ts) on the real Worker: behind the
+ * owner session and same-origin check it accepts a known channel and refuses an unknown one,
+ * ending on Daily. This throwaway service has no installation, so it renders no Settings section;
+ * the stored value and its rendering are covered through the real coordinator in
+ * tests/release-channels.test.ts.
+ */
+async function channelSmoke(url: string, cookie: string) {
+  const choose = (
+    channel: string,
+    headers: Record<string, string> = { Cookie: cookie, Origin: url }
+  ) =>
+    fetch(`${url}/update-channel`, {
+      signal: AbortSignal.timeout(10000),
+      method: 'POST',
+      headers,
+      body: new URLSearchParams({ channel }),
+      redirect: 'manual',
+    });
+  if ((await choose('edge', { Origin: url })).status === 303)
+    throw new Error('The update channel changed without an owner session');
+  if ((await choose('edge')).status !== 303) throw new Error('Choosing Edge was refused');
+  if ((await choose('nightly')).status !== 400) throw new Error('An unknown channel was accepted');
+  if ((await choose('daily')).status !== 303) throw new Error('Returning to Daily failed');
+  console.log('Update channel route: owner-only, known channels accepted, unknown refused.');
 }

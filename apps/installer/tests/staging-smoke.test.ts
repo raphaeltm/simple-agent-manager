@@ -90,6 +90,14 @@ function setup(
           headers: status === 200 ? { 'set-cookie': '__Host-test=synthetic; Path=/' } : {},
         });
       }
+      // The owner's update channel route on the throwaway service (channelSmoke).
+      if (input.endsWith('/update-channel')) {
+        if (!(init?.headers && 'Cookie' in init.headers)) return new Response('', { status: 401 });
+        const chosen = (init.body as URLSearchParams).get('channel')!;
+        return new Response(null, {
+          status: ['edge', 'daily', 'versioned'].includes(chosen) ? 303 : 400,
+        });
+      }
       if (init?.headers && 'Cookie' in init.headers) {
         const status = landings.shift() ?? 200;
         return new Response(status === 200 ? 'Ownership handoff verified.' : '', { status });

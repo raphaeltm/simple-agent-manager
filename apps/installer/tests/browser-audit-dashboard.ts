@@ -346,6 +346,7 @@ const SCENARIOS: Scenario[] = [
       await expect(page.getByRole('heading', { name: 'SAM is live' })).toBeVisible();
       await expect(page.getByText('This service could not update itself')).toBeVisible();
       await expect(page.getByRole('button', { name: 'Check for an update' })).toBeVisible();
+      await expect(page.getByText('Daily channel')).toBeVisible();
     },
   },
   {
@@ -461,6 +462,22 @@ const SCENARIOS: Scenario[] = [
     },
     async check(page) {
       await expect(page.getByRole('button', { name: 'Turn staging mode on' })).toBeDisabled();
+      // No stored channel: Daily, the default.
+      await expect(page.getByRole('radio', { name: /^Daily/ })).toBeChecked();
+    },
+  },
+  {
+    name: 'settings-channel-edge',
+    tab: 'settings',
+    seed(w) {
+      w.values.set('installation', manifest({ lastSuccessfulCommit: COMMIT }));
+      w.values.set('updateChannel', { channel: 'edge', changedAt: Date.now() });
+    },
+    async check(page) {
+      await expect(page.getByRole('radio', { name: /^Edge/ })).toBeChecked();
+      await expect(page.locator('.update-channel .svc-chip')).toHaveText('Edge');
+      await expect(page.getByRole('button', { name: 'Save channel' })).toBeVisible();
+      await expect(page.locator('#svc-overview')).toContainText('Edge channel');
     },
   },
   {

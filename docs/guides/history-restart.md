@@ -7,13 +7,15 @@ is the cut-over procedure. It has **not** been run; it needs Raphaël's timing.
 
 ## What already handles a new root
 
-| Path                                            | How it copes                                                                                                                                                                                                                                                                       |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Installation service updates (owner)            | The forward-only check answers `history-replaced`; the owner approves one update to a release on GitHub `main` (`apps/installer/src/service/history-replaced.ts`, `jobs.ts`). It is audited and becomes the new baseline.                                                          |
-| Installation service deploys (agents)           | Refused with `HISTORY_REPLACED` in production mode; staging mode never checks order (`agent-deploy.ts`).                                                                                                                                                                           |
-| Installation service internal repo              | The sync refills unrelated history (`sync-supervisor.ts`, "No history in common").                                                                                                                                                                                                 |
-| Daily release (`.github/workflows/release.yml`) | Releases the first green commit of the new history when the previous CalVer release shares no history with `main`, and logs it. Shared history still skips.                                                                                                                        |
-| Production deploy (`deploy.yml`)                | Manual dispatch only since production moved to its installation service; deploys the tip after its own CI, no ancestry check. The VM agent release is a content hash of the agent's build inputs (#3121), the same on any history; the script refuses to run on a main without it. |
+| Path                                                     | How it copes                                                                                                                                                                                                                                                                       |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Installation service updates (owner)                     | The forward-only check answers `history-replaced`; the owner approves one update to a release on GitHub `main` (`apps/installer/src/service/history-replaced.ts`, `jobs.ts`). It is audited and becomes the new baseline.                                                          |
+| Installation service deploys (agents)                    | Refused with `HISTORY_REPLACED` in production mode; staging mode never checks order (`agent-deploy.ts`).                                                                                                                                                                           |
+| Installation service internal repo                       | The sync refills unrelated history (`sync-supervisor.ts`, "No history in common").                                                                                                                                                                                                 |
+| Daily release (`.github/workflows/release.yml`)          | Releases the first green commit of the new history when the previous CalVer release shares no history with `main`, and logs it. Shared history still skips.                                                                                                                        |
+| Edge channel (`.github/workflows/edge.yml`)              | Cannot fast-forward `edge` into the new history and fails with an error naming this guide. Delete the `edge` branch once the restart is done; the next green `main` CI run recreates it on the new history.                                                                        |
+| Versioned releases (`.github/workflows/cut-version.yml`) | A new version must contain the previous version's commit, so **Cut Version** refuses every version while the newest version tag belongs to the old history. There is no override: decide by hand what to do with the old version tags before cutting one on the new history.       |
+| Production deploy (`deploy.yml`)                         | Manual dispatch only since production moved to its installation service; deploys the tip after its own CI, no ancestry check. The VM agent release is a content hash of the agent's build inputs (#3121), the same on any history; the script refuses to run on a main without it. |
 
 Every other git-ancestry or full-history dependency found in deploy, release, CI and installer code
 is listed with its verdict (fixed, fine or moot) in PR #3127's description. Notably
@@ -123,9 +125,10 @@ gh release create vYYYY.MM.DD.<N+1> --target "<restored main sha>" --latest --no
 
 - **Use the lease.** `--force-with-lease` on the new root makes the push fail if anything landed
   on the new `main` in the meantime. Decide about that commit before retrying.
-- **The release must be a higher tag.** Installation services pick the highest CalVer **tag**
-  (`latestRelease` in `apps/installer/src/service/github-read.ts` reads tags over git and ignores
-  GitHub's "latest" marker). Re-marking the previous release as latest does nothing: the cut-over's
+- **The release must be a higher tag.** Installation services on the Daily channel pick the highest
+  CalVer **tag** (`pickRelease` in `apps/installer/src/service/release-channels.ts` reads tags over
+  git and ignores GitHub's "latest" marker). Edge and Versioned follow other refs and are not
+  affected by the cut-over's tag. Re-marking the previous release as latest does nothing: the cut-over's
   tag on the new root would stay the highest. Leave that tag in place, since it and the
   `archive/fresh-root-attempt-*` tag keep the new root known to GitHub.
 - **Services.** An installation service that already approved the update across the replaced

@@ -82,6 +82,13 @@ The Claude changes below arrive in the first release after v2026.12.21.2.
 **Updating needs no action this cycle** beyond approving the update across the history restart
 below: no new secrets, settings or database migrations.
 
+- **Choose an update channel.** Under **Settings → Update channel** in your installation service,
+  pick **Edge** (the newest `main` commit whose checks passed), **Daily** (unchanged, and still the
+  default) or **Versioned** (numbered versions such as `v1.2.0`). Every update still moves forward
+  only and needs your approval; moving to a slower channel waits for it to catch up instead of
+  going back. Your service gets the control with its next update.
+  → [Choose an update channel](/docs/guides/installer/#choose-an-update-channel)
+
 **SAM's git history restarted on 19 December 2026.** `main` became one new first commit with the
 same files; the old history is kept under the tag `archive/pre-fresh-root-2026-12`.
 
@@ -1547,12 +1554,12 @@ If a model you want isn't in the list yet, type its ID — see
 
 ### For self-hosters & admins
 
-| Change                               | What it enables                                                                                                                                                              | Where to configure it                      |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| Change                               | What it enables                                                                                                                                                                                                                                                                                                                      | Where to configure it                      |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
 | **One-click instance updates**       | An **Update Self-Hosted Instance** workflow fetches the latest upstream release, fast-forwards your fork, and deploys. Deploy Production's commit SHA input is now optional. (Removed with the 19 December 2026 history restart: [Forks can no longer sync with SAM](/docs/guides/self-hosting/#forks-can-no-longer-sync-with-sam).) | Actions → **Update Self-Hosted Instance**  |
-| **Dated releases to update to**      | Upstream tags the latest successful production deploy daily as `vYYYY.MM.DD`, so "update to a known release" is a real option.                                               | GitHub releases on the upstream repository |
-| **Storage controls in the admin UI** | **Admin → Storage** lists per-project storage telemetry and archive circuit breakers, with a **Close breaker** button that works from a phone.                               | **Admin → Storage**                        |
-| **Errored deployments recover**      | An environment parked in `error` is visible to agent deploy tools again, so a new release can bring it back without manual database surgery.                                 | Deployment environments                    |
+| **Dated releases to update to**      | Upstream tags the latest successful production deploy daily as `vYYYY.MM.DD`, so "update to a known release" is a real option.                                                                                                                                                                                                       | GitHub releases on the upstream repository |
+| **Storage controls in the admin UI** | **Admin → Storage** lists per-project storage telemetry and archive circuit breakers, with a **Close breaker** button that works from a phone.                                                                                                                                                                                       | **Admin → Storage**                        |
+| **Errored deployments recover**      | An environment parked in `error` is visible to agent deploy tools again, so a new release can bring it back without manual database surgery.                                                                                                                                                                                         | Deployment environments                    |
 
 ### A session can now tell you what it used
 
