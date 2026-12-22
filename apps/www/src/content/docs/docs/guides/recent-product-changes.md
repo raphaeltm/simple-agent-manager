@@ -9,17 +9,19 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
 
 ### For everyone
 
-- **Terminal tabs everywhere.** A workspace's page shows its shells and agent chats as tabs: open
-  another shell from **+**, rename a tab by double-clicking it, and close a shell from its **×**.
-  Installations deployed by the installer used to show a single shell with no tabs; from
-  v2026.12.21.2 they get tabs too. Each shell's tab shows its branch, which can crowd out the tab's
-  name: hover the tab, or look under **Sessions** in the sidebar, to see which shell is which.
+Most of these arrived in v2026.12.16; the release is named where it's later.
+
+- **Terminal tabs everywhere** (v2026.12.21.2). A workspace's page shows its shells as tabs beside
+  the agent chat: open another shell with **+** → **Terminal**, rename a shell's tab by
+  double-clicking it, and close a shell from its **×**. Installations deployed by the installer
+  used to show a single shell with no tabs. Each shell's tab shows its branch, which can crowd out
+  the shell's name: hover the tab, or look under **Sessions** in the sidebar, to see which is which.
   → [Terminal](/docs/guides/creating-workspaces/#terminal)
-- **The Library has no folder limit, and `_` works in search.** A project could hold at most 500
-  Library folders; now it holds as many as its files need (up to 10,000 files and 2 GB). In
-  libraries of 300 files or more, and in agents' Library searches, a search containing `_` found
-  nothing, and folders inside a folder whose name contained `_` did not show. Both now work. The
-  Library also has its own guide now.
+- **The Library has no folder limit, and `_` works** (v2026.12.16.2). A project could hold at most
+  500 Library folders; now it holds as many as its files need (up to 10,000 files and 2 GB). In a
+  Library of 300 files or more, a search containing `_` found nothing; listing a folder whose name
+  contains `_` together with its subfolders, as agents do, returned nothing; and folders inside
+  such a folder did not show. All three work now. The Library also has its own guide.
   → [Project Library](/docs/guides/library/)
 - **Sleep finishes after you close the tab.** Once you select **Sleep** on a chat, you can close the
   tab or lock your phone: SAM finishes saving the snapshot and putting the chat to sleep without
@@ -29,7 +31,8 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
   warm workspace for a new chat, it first delivers what the previous chat's agent was still
   sending. Anything it cannot deliver stays on the machine for recovery instead of being dropped.
   → [Recover undelivered messages](/docs/reference/vm-agent/#recover-undelivered-messages-after-a-session-switch)
-- **A task no longer fails while its new machine is ready.** A machine that finished booting just
+- **A task no longer fails when its machine finishes booting right at the timeout.** A machine
+  that finished booting just
   as SAM's boot timeout ran out was declared failed, and then sat empty, counting against your
   machine limit and holding back later tasks until someone deleted it. SAM now uses the machine,
   or hands an empty one back to the warm pool.
@@ -50,6 +53,8 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
 
 ### Model changes
 
+The three Claude changes arrive in the first release after v2026.12.21.2.
+
 - **Claude Opus 5.6 and Claude Sonnet 5.6.** Anthropic's newest Opus and Sonnet (1M-token context)
   are selectable for Claude Code in an agent profile and through the SAM AI proxy. Sessions that
   start after the update run Claude Code 2.1.354, which both models need. No profile's model
@@ -61,8 +66,9 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
   message between tool calls without cancelling queued work, the same behaviour SAM previously
   patched in.
   → [Sending a message while the agent works](/docs/guides/chat-features/#sending-a-message-while-the-agent-works)
-
-  The Claude 5.6 models arrive in the first release after v2026.12.21.2.
+- **SAM-managed AI prices for Claude Opus 5.5 and Sonnet 5 now match Anthropic's list prices**:
+  $4 / $20 per million input / output tokens for Opus 5.5 (was $5 / $25), and $2 / $10 for Sonnet 5
+  (was $3 / $15). Usage costs and spending caps count new requests at the lower prices.
 - **OpenCode** adds Kimi K3.1 Pro Fast, Hy4, GLM-5.3 Fast, DeepSeek V4.1 Flash 1214 Fast, MiniMax
   M3.1 Flash, Gemini Helium, Nemotron 3.5 Super VL and Muse Ember 1.1 (several also on OpenCode
   Go), and renames the DeepSeek V4.1 Flash models to their 1214 versions. It drops Tidepool Alpha
@@ -70,6 +76,9 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
   profile that names one of these. From v2026.12.21.1.
 
 ### For self-hosters & admins
+
+**Updating needs no action this cycle** beyond approving the update across the history restart
+below: no new secrets, settings or database migrations.
 
 **SAM's git history restarted on 19 December 2026.** `main` became one new first commit with the
 same files; the old history is kept under the tag `archive/pre-fresh-root-2026-12`.
@@ -80,7 +89,9 @@ same files; the old history is kept under the tag `archive/pre-fresh-root-2026-1
   → [Forks can no longer sync with SAM](/docs/guides/self-hosting/#forks-can-no-longer-sync-with-sam)
 - **An installation service updates across the restart** once you approve it: **Check for an
   update** shows **GitHub history was replaced** instead of refusing. Agents cannot start that
-  update. Services need v2026.12.16.2 or later for this.
+  update. This needs a service that updated itself to v2026.12.16.2 or later before the restart:
+  the version on the service's **Overview** tab shows where yours is. An older service refuses
+  every update after the restart and cannot fix itself: open an issue on GitHub for help moving it.
   → [If SAM's GitHub history was replaced](/docs/guides/installer/#if-sams-github-history-was-replaced)
 - **Releases continue on the new history**, starting with v2026.12.19.1 (the same files as
   v2026.12.19).
@@ -97,12 +108,16 @@ Also for self-hosters and admins:
   → [Move an existing SAM to the installer](/docs/guides/installer/#move-an-existing-sam-to-the-installer)
 - **Admin → Logs filters by level again.** Choosing a level such as **error** failed with a
   Cloudflare API error; it now returns the matching logs (v2026.12.16).
-- **Deploy Production runs only when you start it.** It never deployed a self-host fork by itself,
-  and now has no automatic trigger at all.
-  → [Forks can no longer sync with SAM](/docs/guides/self-hosting/#forks-can-no-longer-sync-with-sam)
-- **Installer-built web apps show terminal tabs** (v2026.12.21.2; see **For everyone**). A web app
-  built with `VITE_FEATURE_MULTI_TERMINAL=false` still shows one shell.
+- **Deploy Production runs only when you start it**: it has no automatic trigger at all. No action
+  needed.
+- **Terminal tabs are on in every deploy** (v2026.12.21.2; see **For everyone**). Only a web app
+  you build yourself with `VITE_FEATURE_MULTI_TERMINAL=false` shows one shell.
   → [Web UI (Build-Time)](/docs/reference/configuration/#web-ui-build-time)
+- **`LIBRARY_MAX_DIRECTORIES_PER_PROJECT` is gone** with the folder limit; a value you set is
+  ignored.
+- **New Worker variables bound Files browsing of SAM-native repositories**
+  (`ARTIFACTS_BROWSE_*`), with defaults that need no change.
+  → [Project Files configuration](/docs/guides/project-files/#configuration-self-hosting)
 
 ## Previous cycle: 8 – 15 December 2026
 

@@ -1,7 +1,7 @@
 /**
- * Documentation screenshots for the workspace terminal tabs (Creating Workspaces guide,
- * "Terminal"): a workspace with an agent chat tab and two terminal tabs, one renamed, and
- * the + menu that opens a new terminal or chat.
+ * Documentation screenshot for the workspace terminal tabs (Creating Workspaces guide,
+ * "Terminal"): a workspace started from a project chat, so it shows that chat's single Chat
+ * tab, beside two terminal tabs, one renamed.
  *
  * Renders the real workspace page and the real MultiTerminal. The terminal WebSocket is
  * routed to a small fake VM agent (same protocol handling as `terminal-geometry-audit.spec.ts`)
@@ -19,6 +19,10 @@ import { docsShot } from './docs-shot';
 
 const WS_ID = 'ws-docs-terminal-1';
 const USER_ID = 'user-docs-terminal-1';
+const PROJECT_ID = 'proj-docs-terminal-1';
+const CHAT_SESSION_ID = 'chat-docs-terminal-1';
+const AGENT_SESSION_ID = 'agent-docs-terminal-1';
+const NODE_ID = 'node-payments-1';
 
 const MOCK_USER = makeMockUser({
   email: 'dana@example.com',
@@ -34,21 +38,31 @@ const MOCK_WORKSPACE = {
   repository: 'northwind/payments-api',
   branch: 'fix/flaky-checkout-tests',
   status: 'running',
-  nodeId: 'node-docs-terminal-1',
-  projectId: null,
+  nodeId: NODE_ID,
+  projectId: PROJECT_ID,
   userId: USER_ID,
   vmSize: 'medium',
   vmLocation: 'nbg1',
   workspaceProfile: 'full',
   url: 'http://localhost:4173',
   portsPublic: false,
-  chatSessionId: null,
+  chatSessionId: CHAT_SESSION_ID,
+  cloudProvider: 'hetzner',
+  providerInstanceType: 'cx33',
+  providerInstanceVcpuCount: 4,
+  providerInstanceMemoryMb: 8192,
+  providerInstanceDiskGb: 80,
+  observedProviderInstanceType: 'cx33',
+  observedProviderInstanceVcpuCount: 4,
+  observedProviderInstanceMemoryMb: 8192,
+  observedProviderInstanceDiskGb: 80,
+  resourceRequirementsJson: JSON.stringify({ minVcpu: 2, minMemoryGb: 3, exclusiveNode: false }),
   createdAt: '2026-12-21T09:00:00.000Z',
   updatedAt: '2026-12-21T09:05:00.000Z',
 };
 
 const MOCK_NODE = {
-  id: 'node-docs-terminal-1',
+  id: NODE_ID,
   name: 'node-payments-1',
   status: 'running',
   healthStatus: 'healthy',
@@ -90,7 +104,7 @@ const MOCK_SYSTEM_INFO = {
 
 const AGENT_SESSIONS = [
   {
-    id: 'agent-docs-terminal-1',
+    id: AGENT_SESSION_ID,
     workspaceId: WS_ID,
     status: 'running',
     label: 'Claude Code',
@@ -254,6 +268,39 @@ async function setupMocks(page: Page, agent: FakeAgent) {
       return json({ events: [], entries: [], nextCursor: null });
     }
     if (path === '/api/projects') return json({ projects: [], nextCursor: null });
+    if (path === `/api/projects/${PROJECT_ID}/capacity-pools/defaults`) {
+      return json({
+        effectiveSummary: {
+          scope: 'installation',
+          state: 'configured-ready',
+          strategy: null,
+          exhaustionPolicy: null,
+          availableCandidateCount: 4,
+        },
+      });
+    }
+    // The project chat this workspace serves: its agent session is the running one.
+    if (path === `/api/projects/${PROJECT_ID}/sessions/${CHAT_SESSION_ID}/state`) {
+      return json({ state: null, agentSessionId: AGENT_SESSION_ID, agentType: 'claude-code' });
+    }
+    if (path.startsWith(`/api/projects/${PROJECT_ID}/sessions/${CHAT_SESSION_ID}`)) {
+      return json({
+        session: {
+          id: CHAT_SESSION_ID,
+          workspaceId: WS_ID,
+          topic: 'Fix the flaky checkout tests',
+          status: 'active',
+          viewerAccess: 'owner',
+          messageCount: 0,
+          startedAt: 0,
+          endedAt: null,
+          createdAt: 0,
+        },
+        messages: [],
+        hasMore: false,
+        state: null,
+      });
+    }
     if (path === '/api/agents') {
       return json({
         agents: [
@@ -319,7 +366,7 @@ async function openWorkspace(page: Page) {
   await expect(page.getByRole('button', { name: 'Create terminal or chat session' })).toBeVisible({
     timeout: 15_000,
   });
-  // A running agent chat opens first; switch to the workspace's first shell.
+  // The chat tab opens first; switch to the workspace's first shell.
   await page.getByRole('tab', { name: 'Terminal tab: Terminal 1' }).click();
   await expect(page.locator('.xterm-rows').filter({ visible: true })).toContainText('payments-api');
   return agent;
@@ -361,27 +408,10 @@ test.describe('Docs: workspace terminal tabs', () => {
 
     await runInVisibleTerminal(page, 'pnpm test checkout');
     await expect(page.locator('.xterm-rows').filter({ visible: true })).toContainText('62 passed');
-    await expect(page.getByRole('tab', { name: /Chat tab:/ })).toHaveCount(1);
+    // A workspace started from a project chat shows that chat as one tab named Chat.
+    await expect(page.getByRole('tab', { name: 'Chat tab: Chat' })).toHaveCount(1);
 
     await assertNoOverflow(page);
     await docsShot(page, isMobile ? 'workspace-terminal-tabs-mobile' : 'workspace-terminal-tabs');
-  });
-
-  test('the + menu opens a terminal or a chat', async ({ page }) => {
-    await openWorkspace(page);
-    await page.getByRole('button', { name: 'Create terminal or chat session' }).click();
-    // The menu is portaled to <body> as a glass surface (WorkspaceCreateMenu).
-    const menu = page.locator('body > .glass-surface');
-    await expect(menu.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible();
-    await expect(menu.getByRole('button', { name: 'Claude Code', exact: true })).toBeVisible();
-    await expect(menu.getByRole('button', { name: 'Codex', exact: true })).toBeVisible();
-
-    await assertNoOverflow(page);
-    // Only the tab strip and the open menu: the rest of the page is the previous image.
-    const width = page.viewportSize()?.width ?? 1280;
-    const isMobile = width < 768;
-    await docsShot(page, isMobile ? 'workspace-new-tab-menu-mobile' : 'workspace-new-tab-menu', {
-      clip: { x: 0, y: 0, width, height: isMobile ? 250 : 260 },
-    });
   });
 });
