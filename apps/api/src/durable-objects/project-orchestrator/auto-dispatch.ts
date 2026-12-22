@@ -152,6 +152,9 @@ export async function autoDispatchSchedulableTasks(
   let dispatched = 0;
 
   for (const task of toDispatch) {
+    // The cycle owns the new session until the runner accepts it. Its finally
+    // stays inside the orchestrator's cycleLock, including the stop RPC await.
+    let undispatchedSessionId: string | null = null;
     try {
       // Resolve user info for git config
       const userRow = await env.DATABASE.prepare(
@@ -213,6 +216,8 @@ export async function autoDispatchSchedulableTasks(
         task.id,
         task.user_id
       );
+
+      undispatchedSessionId = sessionId;
 
       if (task.description) {
         await projectDataService.persistMessage(
@@ -321,6 +326,8 @@ export async function autoDispatchSchedulableTasks(
         vmSizeSource,
       });
 
+      undispatchedSessionId = null;
+
       // Record in scheduling_queue
       sql.exec(
         `INSERT INTO scheduling_queue (id, mission_id, task_id, scheduled_at, dispatched_at, reason)
@@ -366,6 +373,20 @@ export async function autoDispatchSchedulableTasks(
         `Auto-dispatch failed: ${err instanceof Error ? err.message : String(err)}`,
         now
       );
+    } finally {
+      if (undispatchedSessionId !== null) {
+        try {
+          await projectDataService.stopSession(env, projectId, undispatchedSessionId);
+        } catch (error) {
+          log.error('orchestrator.dispatch_session_cleanup_failed', {
+            projectId,
+            missionId,
+            taskId: task.id,
+            sessionId: undispatchedSessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
     }
   }
 
