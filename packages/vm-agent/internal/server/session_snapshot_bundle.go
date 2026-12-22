@@ -151,7 +151,7 @@ func refreshSnapshotPublishedHistory(ctx context.Context, input snapshotGitInput
 // fetched tip itself would make pack-objects lazily fetch its trees/blobs.
 func snapshotPublishedBoundary(ctx context.Context, input snapshotGitInputCommand, snapshotRef string, basis []string) ([]string, bool, error) {
 	revisions := append([]string{snapshotRef}, basis...)
-	output, err := input(ctx, []string{"GIT_NO_LAZY_FETCH=1"}, []byte(strings.Join(revisions, "\n")+"\n"), "rev-list", "--parents", "--boundary", "--stdin")
+	output, err := input(ctx, []string{"GIT_NO_LAZY_FETCH=1"}, []byte(strings.Join(revisions, "\n")+"\n"), "-c", "protocol.allow=never", "rev-list", "--parents", "--boundary", "--stdin")
 	if err != nil {
 		return nil, false, fmt.Errorf("resolve snapshot published boundary: %w", err)
 	}
@@ -174,7 +174,7 @@ func snapshotPublishedBoundary(ctx context.Context, input snapshotGitInputComman
 // snapshotLocalPublishedTips checks all advertised tips with one process, including
 // after a metadata refresh; tag count must not turn into one docker exec per tip.
 func snapshotLocalPublishedTips(ctx context.Context, input snapshotGitInputCommand, commits []string) (basis, missing []string, err error) {
-	checked, err := input(ctx, []string{"GIT_NO_LAZY_FETCH=1"}, []byte(strings.Join(commits, "\n")+"\n"), "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	checked, err := input(ctx, []string{"GIT_NO_LAZY_FETCH=1"}, []byte(strings.Join(commits, "\n")+"\n"), "-c", "protocol.allow=never", "cat-file", "--batch-check=%(objectname) %(objecttype)")
 	if err != nil {
 		return nil, nil, fmt.Errorf("check snapshot remote tips: %w", err)
 	}

@@ -334,3 +334,56 @@ func TestWIPBundleSurvivesTemporaryTagDeletionAfterCapture(t *testing.T) {
 		})
 	}
 }
+
+// Model an old Git that ignores GIT_NO_LAZY_FETCH. Local object probes must
+// still refuse network access, without disabling the deliberate metadata fetch.
+func TestSnapshotLocalPublishedProbeBlocksLegacyLazyFetch(t *testing.T) {
+	for _, runtime := range []string{"standalone", "container"} {
+		t.Run(runtime, func(t *testing.T) {
+			seed, remote := initSnapshotRemoteRepo(t)
+			runGit(t, remote, "symbolic-ref", "HEAD", "refs/heads/main")
+			runGit(t, remote, "config", "uploadpack.allowFilter", "true")
+			blob := gitOutput(t, seed, "rev-parse", "HEAD:README.md")
+			partial := filepath.Join(t.TempDir(), "partial")
+			runGit(t, filepath.Dir(partial), "clone", "--filter=blob:none", "--no-checkout", "--no-tags", "--single-branch", "--branch=main", "file://"+remote, partial)
+			t.Setenv("GIT_NO_LAZY_FETCH", "0")
+			// This modern-Git-only precondition read cannot materialize the fixture.
+			if _, err := runStandaloneGitCommand(context.Background(), partial, []string{"GIT_NO_LAZY_FETCH=1"}, "cat-file", "-e", blob); err == nil {
+				t.Fatal("precondition: partial clone already contains the README blob")
+			}
+			raw := standaloneSnapshotGitWithInput(partial)
+			if runtime == "container" {
+				server := &Server{config: &config.Config{Role: config.RoleStandalone}}
+				raw = server.containerSnapshotGitWithInput(&containerSnapshotTarget{workDir: partial})
+			}
+			withoutNoLazyEnv := func(ctx context.Context, env []string, input []byte, args ...string) (string, error) {
+				filtered := make([]string, 0, len(env))
+				for _, entry := range env {
+					if !strings.HasPrefix(entry, "GIT_NO_LAZY_FETCH=") {
+						filtered = append(filtered, entry)
+					}
+				}
+				return raw(ctx, filtered, input, args...)
+			}
+			basis, missing, err := snapshotLocalPublishedTips(context.Background(), withoutNoLazyEnv, []string{blob})
+			// Git without the environment support may fail closed when its attempted
+			// lazy fetch is denied, rather than returning a normal missing-object row.
+			if err != nil {
+				if !strings.Contains(err.Error(), "not allowed") {
+					t.Fatalf("unexpected probe failure: %v", err)
+				}
+			} else if len(basis) != 0 || len(missing) != 1 || missing[0] != blob {
+				t.Fatalf("local-only probe fetched a missing blob: basis=%v missing=%v", basis, missing)
+			}
+			if _, err := runStandaloneGitCommand(context.Background(), partial, []string{"GIT_NO_LAZY_FETCH=1"}, "cat-file", "-e", blob); err == nil {
+				t.Fatal("local-only probe materialized the missing blob")
+			}
+			// The remote is reachable and would provide the object without the command
+			// guard, so this test cannot pass just because the fixture is disconnected.
+			control, err := raw(context.Background(), nil, []byte(blob+"\n"), "cat-file", "--batch-check=%(objectname) %(objecttype)")
+			if err != nil || !strings.Contains(control, blob+" blob") {
+				t.Fatalf("unguarded control did not lazily fetch: output=%q err=%v", control, err)
+			}
+		})
+	}
+}
