@@ -17,11 +17,11 @@ const snapshotBundleHeaderMaxBytes = 1024 * 1024
 
 // snapshotWIPBundleBasis excludes only commits advertised by origin right now.
 // A cached origin/HEAD can be missing, behind, or unrelated after a history
-// restart. Default and tag tips cover published history without trusting
-// deleted remote-tracking refs. Missing default ancestry uses a commit-only
-// fetch; repository trees and blobs never travel during capture. Tags cover
-// deliberately retained history after a default-branch restart. Feature branch
-// tips are not bases: they may disappear as soon as their PR is closed.
+// restart. The default and retained commit archives cover published history
+// without trusting deleted remote-tracking refs. A capability-verified filtered
+// refresh obtains missing commit ancestry. The archive/* namespace must contain
+// retained commit tags; malformed blob/tree archives violate that contract and
+// can bypass Git filtering. Feature branches and ordinary tags are not bases.
 func snapshotWIPBundleBasis(ctx context.Context, git snapshotGitCommand, input snapshotGitInputCommand, snapshotRef string, advertise func(context.Context) (string, error)) ([]string, error) {
 	remotes, err := git(ctx, nil, "remote")
 	if err != nil {
