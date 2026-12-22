@@ -77,6 +77,7 @@ adminRoutes.get('/users', async (c) => {
       avatarUrl: schema.users.avatarUrl,
       role: schema.users.role,
       status: schema.users.status,
+      twoFactorEnabled: schema.users.twoFactorEnabled,
       createdAt: schema.users.createdAt,
     })
     .from(schema.users);

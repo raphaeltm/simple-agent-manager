@@ -7,6 +7,7 @@ import {
   KeyRound,
   LineChart,
   Server,
+  ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react';
 import { NavLink, Outlet } from 'react-router';
@@ -27,6 +28,7 @@ const SETTINGS_SECTIONS = [
   { id: 'notifications', label: 'Notifications', path: 'notifications', Icon: Bell },
   { id: 'usage', label: 'Usage', path: 'usage', Icon: LineChart },
   { id: 'access', label: 'Access', path: 'access', Icon: KeyRound },
+  { id: 'security', label: 'Security', path: 'security', Icon: ShieldCheck },
   { id: 'advanced', label: 'Advanced', path: 'advanced', Icon: SlidersHorizontal },
 ] as const;
 

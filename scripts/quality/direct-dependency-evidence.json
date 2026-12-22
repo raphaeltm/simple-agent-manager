@@ -22,6 +22,11 @@
       "registryUrl": "https://www.npmjs.com/package/@axe-core/playwright",
       "necessity": "Runs accessibility assertions in browser evidence tests."
     },
+    "@better-auth/utils": {
+      "registryUrl": "https://www.npmjs.com/package/@better-auth/utils",
+      "homepageUrl": "https://github.com/better-auth/utils",
+      "necessity": "HOTP/TOTP math, otpauth URI and base32 for two-factor authenticator apps (services/two-factor/totp.ts). Already resolved transitively by better-auth at the same 0.5.1 version; no new code in the bundle."
+    },
     "@cloudflare/vitest-plugin": {
       "registryUrl": "https://www.npmjs.com/package/@cloudflare/vitest-plugin",
       "homepageUrl": "https://developers.cloudflare.com/workers/testing/vitest-integration/",
@@ -64,6 +69,16 @@
       "registryUrl": "https://www.npmjs.com/package/@remix-run/multipart-parser",
       "homepageUrl": "https://github.com/remix-run/remix/tree/main/packages/multipart-parser",
       "necessity": "Stable incremental multipart parsing bounds Library request bytes, parts and headers without Hono's full-body cache; preserves existing whole-file encryption and storage. Native formData materializes the full multipart body before application limits can run."
+    },
+    "@simplewebauthn/browser": {
+      "registryUrl": "https://www.npmjs.com/package/@simplewebauthn/browser",
+      "homepageUrl": "https://simplewebauthn.dev",
+      "necessity": "Runs the browser side of passkey registration and authentication (navigator.credentials) for two-factor; dynamically imported only when a passkey is used."
+    },
+    "@simplewebauthn/server": {
+      "registryUrl": "https://www.npmjs.com/package/@simplewebauthn/server",
+      "homepageUrl": "https://simplewebauthn.dev",
+      "necessity": "Verifies WebAuthn registration and assertion responses for passkey second factors (services/two-factor/passkeys.ts); the library BetterAuth's own passkey plugin uses. Loaded lazily so requests that do not touch passkeys pay no startup cost."
     },
     "@storybook/addon-a11y": {
       "registryUrl": "https://www.npmjs.com/package/@storybook/addon-a11y",
@@ -234,6 +249,11 @@
       "registryUrl": "https://www.npmjs.com/package/uplot",
       "homepageUrl": "https://github.com/leeoniya/uPlot",
       "necessity": "Canvas time-series charts for the session resource timeline; handles tens of thousands of points with zoom and synced cursors in ~23 KB gzipped, loaded only when Resources opens."
+    },
+    "uqr": {
+      "registryUrl": "https://www.npmjs.com/package/uqr",
+      "homepageUrl": "https://github.com/unjs/uqr",
+      "necessity": "Encodes the authenticator-app setup QR code client-side (components/two-factor/QrCode.tsx), so the TOTP secret never goes to a third-party QR service. Zero dependencies; rendered as SVG rects, no HTML injection."
     },
     "valibot": {
       "registryUrl": "https://www.npmjs.com/package/valibot",

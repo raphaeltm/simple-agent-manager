@@ -220,6 +220,7 @@ const Settings = lazyNamed(() => import('./pages/Settings'), 'Settings');
 const SettingsAgents = lazyNamed(() => import('./pages/SettingsAgents'), 'SettingsAgents');
 const ConnectorConsent = lazyNamed(() => import('./pages/ConnectorConsent'), 'ConnectorConsent');
 const SettingsApiTokens = lazyNamed(() => import('./pages/SettingsApiTokens'), 'SettingsApiTokens');
+const SettingsSecurity = lazyNamed(() => import('./pages/SettingsSecurity'), 'SettingsSecurity');
 const SettingsComputeUsage = lazyNamed(
   () => import('./pages/SettingsComputeUsage'),
   'SettingsComputeUsage'
@@ -472,6 +473,7 @@ export default function App() {
                         <Route path="notifications" element={page(<SettingsNotifications />)} />
                         <Route path="usage" element={page(<SettingsComputeUsage />)} />
                         <Route path="access" element={page(<SettingsApiTokens />)} />
+                        <Route path="security" element={page(<SettingsSecurity />)} />
                         <Route path="api-tokens" element={<Navigate to="../access" replace />} />
                         <Route path="advanced" element={page(<SettingsCredentials />)} />
                         <Route path="credentials" element={<Navigate to="../advanced" replace />} />

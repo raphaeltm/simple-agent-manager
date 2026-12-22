@@ -11,6 +11,7 @@ import { resolveAdminSetting } from '../services/admin-settings-resolution';
 import { resolveSystemEmailTransport } from '../services/agent-email/system-email';
 import { rateLimitSignInCodes, withinEmailBudget } from '../services/email-sign-in';
 import { SECURITY_ALERT_LOCAL_PART } from '../services/security-alerts';
+import { assertSecondFactorSatisfied } from '../services/two-factor/session-state';
 
 export const accountLinkingRoutes = new Hono<{ Bindings: Env }>();
 
@@ -27,6 +28,7 @@ accountLinkingRoutes.post(
       headers: c.req.raw.headers,
       query: { disableCookieCache: true, disableRefresh: true },
     });
+    if (session) assertSecondFactorSatisfied(session.user, session.session);
     let current;
     try {
       current = assertLinkSession(session);

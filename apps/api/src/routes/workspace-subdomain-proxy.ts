@@ -32,6 +32,7 @@ import {
 import { assertSessionUserApproved } from '../services/signup-approval';
 import { recordNodeRoutingMetric } from '../services/telemetry';
 import { assertTerminalTokenSessionLive } from '../services/terminal-token-liveness';
+import { isSecondFactorPending } from '../services/two-factor/session-state';
 import {
   fetchVmAgentContainer,
   getVmAgentContainerConfig,
@@ -94,7 +95,12 @@ export async function workspaceSubdomainProxy(
       query: { disableCookieCache: true },
     });
     // An agent sign-in session past its hard expiry is no session (agent-sign-in/session-cap.ts).
-    if (session?.user && !isPastHardExpiry(session.session)) {
+    // A session still waiting for its second factor is not signed in (services/two-factor/).
+    if (
+      session?.user &&
+      !isPastHardExpiry(session.session) &&
+      !isSecondFactorPending(session.user, session.session)
+    ) {
       await assertSessionUserApproved(c.env, session.user);
       userId = session.user.id;
     }
