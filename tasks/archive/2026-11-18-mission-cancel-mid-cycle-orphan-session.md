@@ -36,10 +36,10 @@ cycle released, then cancel awaited) passed its security assertions on main (tas
 - [x] Verify the regression assertions fail on the original code (three `active` versus
       `stopped` failures; successful-dispatch control passes)
 - [x] Reuse `projectDataService.stopSession` for cycle-owned sessions in awaited `finally`
-- [ ] Validate cleanup remains inside `ProjectOrchestrator.cycleLock` across await
-- [ ] Run relevant checks and local specialist reviews
+- [x] Validate cleanup remains inside `ProjectOrchestrator.cycleLock` across await
+- [x] Run relevant checks and local specialist reviews
 - [ ] Verify on the freer staging install, clean up, and document live race coverage honestly
-- [ ] Archive this task in the PR and document next-release verification
+- [x] Archive this task in the PR and document next-release verification
 
 Trace: `ProjectOrchestrator.alarm` queues `runSchedulingCycle` on `cycleLock`;
 `autoDispatchSchedulableTasks` resolves placement, creates a ProjectData session, persists the
@@ -56,3 +56,38 @@ and held real TaskRunner. Final pre-fix run collected four tests: the three clea
 only on persisted session `status: active` instead of `stopped`; the success control passed.
 Cancellation was issued without awaiting, the real `cancelling` marker was observed, then the
 deferred create/message operation was released and the cycle and cancellation were drained.
+
+## Local specialist review
+
+All reviewers completed on 2026-12-22 against `666e2bf52`:
+
+| Reviewer                  | Result                | Evidence                                                                                   |
+| ------------------------- | --------------------- | ------------------------------------------------------------------------------------------ |
+| cloudflare-specialist     | PASS                  | Cleanup awaits within `cycleLock`; ownership transfers immediately after runner acceptance |
+| test-engineer             | PASS                  | Final red/green proof discriminates; real Workers persistence exercised                    |
+| constitution-validator    | PASS                  | Principles II, X, XI, XIII; no new runtime tunables                                        |
+| doc-sync-validator        | ADDRESSED             | Checked the completed mutex validation item; no public contract drift                      |
+| task-completion-validator | PASS (implementation) | Checks A/B/C/F pass; D/E not applicable; staging and release workflow tracked in PR        |
+
+Optional additional coverage (not missing acceptance criteria): hold the post-binding CAS,
+hold the stop RPC to observe mutex retention, or reject runner start. Both cancellation exits
+share the same finally; lock retention was checked by tracing the awaited promise chain.
+
+## Verification
+
+- Relevant Workers: three suites, ten tests collected and passed (cleanup, planning
+  auto-dispatch, terminalization race).
+- Changed-file ESLint and API typecheck pass.
+- Broad serial lint/typecheck/test/build: 87/87 tasks pass, including API 19,308 passed
+  with 8 skipped and web 5,658 passed. After syncing main, affected build/type checks and
+  Workers regressions are being repeated. Staging verification remains pending in PR #3197.
+- Staging queue: checked both; staging2 reserved for 09:12 UTC. A canonical-chat wake is
+  registered. No test resources created yet.
+
+## After the next release
+
+Merging does not deploy production. Watch main CI on the merge commit. After a daily release
+includes the commit and the owner approves production's update on its installation service,
+verify health/version and observe normal mission cancellation in the project chat list for
+idle orphan active sessions. Full mission lifecycle/race reproduction belongs on staging.
+Never run Deploy Production.
