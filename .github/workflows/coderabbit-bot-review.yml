@@ -1,5 +1,5 @@
 name: CodeRabbit Bot PR Review
-run-name: CodeRabbit review request for PR #${{ inputs.pr_number }}
+run-name: "CodeRabbit review request for PR #${{ inputs.pr_number }}"
 
 # Dispatch-only. Agents run it by hand for each PR:
 #   gh workflow run coderabbit-bot-review.yml --ref main -f pr_number=<n>
