@@ -265,7 +265,7 @@ describe('cf-container runtime spike contracts', () => {
       'COPY container-artifacts/vm-agent-linux-amd64 /usr/local/bin/vm-agent'
     );
     expect(dockerfile).toContain(
-      'COPY container-artifacts/vm-agent-version.json /etc/sam/vm-agent-version.json'
+      'COPY --chmod=0644 container-artifacts/vm-agent-version.json /etc/sam/vm-agent-version.json'
     );
     expect(dockerfile).toContain('githubcli-archive-keyring.gpg');
     expect(dockerfile).toContain('apt-get install -y --no-install-recommends gh');

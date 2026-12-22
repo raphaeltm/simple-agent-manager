@@ -1,9 +1,4 @@
-import {
-  createProvider,
-  type Provider,
-  type ProviderRequestContext,
-  type VMInstance,
-} from '@simple-agent-manager/providers';
+import { createProvider, type Provider, type VMInstance } from '@simple-agent-manager/providers';
 import {
   DEFAULT_PROVIDER_ORPHAN_DESTROY_LIMIT,
   DEFAULT_PROVIDER_ORPHAN_MIN_AGE_MS,
@@ -13,6 +8,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { getCredentialEncryptionKey } from '../lib/secrets';
+import { resolveAdminSetting } from '../services/admin-settings';
 import { createGcpProviderForEnv } from '../services/gcp-provider-factory';
 import { createGcpTokenProvider } from '../services/gcp-token-provider';
 import {
@@ -30,6 +26,7 @@ import {
   markInventoryCredentialAttempted,
   resolveInventoryProvider,
 } from './provider-orphan-credentials';
+import { DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS } from './provider-orphan-defaults';
 import {
   deletionsStarted,
   type DestroyBounds,
@@ -37,6 +34,12 @@ import {
   hasAmbiguousOwnershipLabels,
   type ProviderErrorKey,
 } from './provider-orphan-destroy';
+import {
+  INFRASTRUCTURE_ACCOUNT,
+  isRetryableInventoryFailure,
+  type OrphanAccount,
+  recordOrphanFailure,
+} from './provider-orphan-failures';
 import {
   type ClaimingNode,
   loadClaimingNodeStatuses,
@@ -107,8 +110,10 @@ export interface Candidate {
   createdAt: string;
 }
 
-type ProviderResolution = { provider: Provider } | { result: ProviderOrphanResult };
+type ProviderResolution =
+  { provider: Provider; account: OrphanAccount } | { result: ProviderOrphanResult };
 type Discovery = { servers: VMInstance[] } | { result: ProviderOrphanResult };
+type OrphanBounds = DestroyBounds & { listMaxAttempts: number };
 
 export async function reconcileProviderOrphans(
   env: Env,
@@ -122,7 +127,9 @@ export async function reconcileProviderOrphans(
     DEFAULT_PROVIDER_ORPHAN_DESTROY_LIMIT
   );
   const cleanupConfig = resolveCleanupConfig(env);
-  const bounds: DestroyBounds = {
+  const listMaxAttempts = await getProviderOrphanListMaxAttempts(env);
+  const bounds: OrphanBounds = {
+    listMaxAttempts,
     requestTimeoutMs: cleanupConfig.stoppedHandoffRequestTimeoutMs,
     deadline: Date.now() + cleanupConfig.stoppedHandoffSweepBudgetMs,
   };
@@ -137,7 +144,8 @@ export async function reconcileProviderOrphans(
       destroyLimit,
       result,
       bounds,
-      'errors'
+      'errors',
+      resolution.account
     );
   } else {
     Object.assign(result, resolution.result);
@@ -161,24 +169,33 @@ export async function reconcileProviderOrphans(
             destroyLimit,
             result,
             bounds,
-            'accountErrors'
+            'accountErrors',
+            inventoryAccount(credential)
           );
         }
       } catch (error) {
         // Resolving this account's credential failed: that account's failure.
         result.accountErrors++;
-        log.warn('provider_orphan.account_inventory_failed', {
-          error: error instanceof Error ? error.message : String(error),
-        });
+        await recordOrphanFailure(env, inventoryAccount(credential), 'resolveCredential', error);
       }
       lastAttempted = credential;
     }
-    if (lastAttempted) await markInventoryCredentialAttempted(env, lastAttempted);
+    if (lastAttempted) {
+      try {
+        await markInventoryCredentialAttempted(env, lastAttempted);
+      } catch (error) {
+        result.errors++;
+        await recordOrphanFailure(
+          env,
+          inventoryAccount(lastAttempted),
+          'advanceCredentialCursor',
+          error
+        );
+      }
+    }
   } catch (error) {
     result.errors++;
-    log.warn('provider_orphan.credential_inventory_failed', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    await recordOrphanFailure(env, INFRASTRUCTURE_ACCOUNT, 'listCredentials', error);
   }
   return result;
 }
@@ -191,12 +208,11 @@ async function reconcileInventory(
   minAgeMs: number,
   destroyLimit: number,
   result: ProviderOrphanResult,
-  bounds: DestroyBounds,
-  providerErrors: ProviderErrorKey
+  bounds: OrphanBounds,
+  providerErrors: ProviderErrorKey,
+  account: OrphanAccount
 ): Promise<void> {
-  const discovery = await discoverServers(provider, scope, {
-    signal: AbortSignal.timeout(bounds.requestTimeoutMs),
-  });
+  const discovery = await discoverServers(env, provider, scope, bounds, account);
   if ('result' in discovery) {
     result[providerErrors] += discovery.result.errors;
     result.skipped = true;
@@ -209,7 +225,7 @@ async function reconcileInventory(
   if (candidates.length === 0) return;
   // A failed D1 claim lookup is shared infrastructure: it stays in `errors` (failed sweep) even
   // inside a user/project account.
-  const claims = await loadClaimsOrAbort(env, candidates, result);
+  const claims = await loadClaimsOrAbort(env, candidates, result, account);
   if ('result' in claims) {
     Object.assign(result, claims.result);
     return;
@@ -224,15 +240,29 @@ async function reconcileInventory(
     destroyLimit,
     result,
     bounds,
-    providerErrors
+    providerErrors,
+    account
   );
 }
 
 async function resolveProvider(env: Env): Promise<ProviderResolution> {
+  let account: OrphanAccount = {
+    credentialSource: 'platform',
+    credentialReference: null,
+    provider: null,
+  };
   try {
     const credential = await getPlatformCloudCredential(
       drizzle(env.DATABASE),
-      getCredentialEncryptionKey(env)
+      getCredentialEncryptionKey(env),
+      undefined,
+      (selected) => {
+        account = {
+          credentialSource: 'platform',
+          credentialReference: `platform_credentials:${selected.credentialId}`,
+          provider: selected.provider,
+        };
+      }
     );
     if (!credential) {
       return {
@@ -242,6 +272,13 @@ async function resolveProvider(env: Env): Promise<ProviderResolution> {
         }),
       };
     }
+    account = {
+      credentialSource: 'platform',
+      credentialReference: credential.credentialId
+        ? `platform_credentials:${credential.credentialId}`
+        : null,
+      provider: credential.provider,
+    };
     if (credential.provider === 'gcp') {
       const gcpCredential = parseGcpCredential(credential.decryptedToken);
       // Match installation catalog reads: platform credentials act as their creator,
@@ -255,17 +292,19 @@ async function resolveProvider(env: Env): Promise<ProviderResolution> {
         },
         env
       );
-      return { provider: await createGcpProviderForEnv(env, gcpCredential, tokenProvider) };
+      return {
+        provider: await createGcpProviderForEnv(env, gcpCredential, tokenProvider),
+        account,
+      };
     }
     return {
+      account,
       provider: createProvider(
         buildProviderConfig(credential.provider, credential.decryptedToken, env)
       ),
     };
   } catch (err) {
-    log.error('provider_orphan.credential_resolution_failed', {
-      error: err instanceof Error ? err.message : String(err),
-    });
+    await recordOrphanFailure(env, account, 'resolveCredential', err);
     return {
       result: emptyProviderOrphanResult({
         skipped: true,
@@ -277,33 +316,60 @@ async function resolveProvider(env: Env): Promise<ProviderResolution> {
 }
 
 async function discoverServers(
+  env: Env,
   provider: Provider,
   scope: OwnershipScope,
-  context: ProviderRequestContext
+  bounds: OrphanBounds,
+  account: OrphanAccount
 ): Promise<Discovery> {
-  try {
-    return {
-      servers: await provider.listVMs(
-        {
-          [SAM_MANAGED_LABEL_KEY]: SAM_MANAGED_LABEL_VALUE,
-          [SAM_ENVIRONMENT_LABEL_KEY]: scope.environmentLabel,
-          [SAM_INSTALLATION_LABEL_KEY]: scope.installationId,
-        },
-        context
-      ),
-    };
-  } catch (err) {
-    log.error('provider_orphan.list_failed', {
-      error: err instanceof Error ? err.message : String(err),
-    });
-    return {
-      result: emptyProviderOrphanResult({
-        skipped: true,
-        skipReason: 'provider-list-failed',
-        errors: 1,
-      }),
-    };
+  // One idempotent read replay only; reserve a full request budget before starting it.
+  // Mutating operations are never replayed here. Exhaustion leaves the sweep failed and
+  // eligible for the next cron tick, rather than hiding a real platform outage.
+  const maxAttempts = bounds.listMaxAttempts;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return {
+        servers: await provider.listVMs(
+          {
+            [SAM_MANAGED_LABEL_KEY]: SAM_MANAGED_LABEL_VALUE,
+            [SAM_ENVIRONMENT_LABEL_KEY]: scope.environmentLabel,
+            [SAM_INSTALLATION_LABEL_KEY]: scope.installationId,
+          },
+          {
+            signal: AbortSignal.timeout(
+              Math.max(1, Math.min(bounds.requestTimeoutMs, bounds.deadline - Date.now()))
+            ),
+          }
+        ),
+      };
+    } catch (error) {
+      const retrying =
+        attempt < maxAttempts &&
+        isRetryableInventoryFailure(error) &&
+        Date.now() + bounds.requestTimeoutMs < bounds.deadline;
+      await recordOrphanFailure(env, account, 'listVMs', error, { attempt, retrying });
+      if (!retrying || Date.now() + bounds.requestTimeoutMs >= bounds.deadline) break;
+    }
   }
+  return {
+    result: emptyProviderOrphanResult({
+      skipped: true,
+      skipReason: 'provider-list-failed',
+      errors: 1,
+    }),
+  };
+}
+
+function inventoryAccount(
+  credential: Awaited<ReturnType<typeof listInventoryCredentials>>[number]
+): OrphanAccount {
+  return {
+    credentialSource: credential.projectId ? 'project' : 'user',
+    credentialReference: `credentials:${credential.id}`,
+    provider: credential.provider,
+    userId: credential.userId,
+    projectId: credential.projectId,
+  };
 }
 
 function classifyCandidates(
@@ -388,7 +454,8 @@ function logOwnershipSkips(result: ProviderOrphanResult): void {
 async function loadClaimsOrAbort(
   env: Env,
   candidates: Candidate[],
-  result: ProviderOrphanResult
+  result: ProviderOrphanResult,
+  account: OrphanAccount
 ): Promise<{ rows: Map<string, ClaimingNode> } | { result: ProviderOrphanResult }> {
   try {
     return {
@@ -397,10 +464,7 @@ async function loadClaimsOrAbort(
       ]),
     };
   } catch (err) {
-    log.error('provider_orphan.claim_lookup_failed', {
-      error: err instanceof Error ? err.message : String(err),
-      candidates: candidates.length,
-    });
+    await recordOrphanFailure(env, account, 'loadClaims', err);
     return {
       result: {
         ...result,
@@ -410,4 +474,9 @@ async function loadClaimsOrAbort(
       },
     };
   }
+}
+
+export async function getProviderOrphanListMaxAttempts(env: Env): Promise<number> {
+  const value = await resolveAdminSetting(env, 'operations.providerOrphanListMaxAttempts');
+  return value === 1 ? 1 : DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS;
 }

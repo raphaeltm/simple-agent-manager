@@ -14,6 +14,13 @@ func createWIPBundle(ctx context.Context, workDir string, entryThreshold int64) 
 }
 
 func createWIPBundleWithGitState(ctx context.Context, workDir string, entryThreshold int64, capturedState *snapshotGitState) (string, string, []snapshotSkippedEntry, error) {
+	return (*Server)(nil).createWIPBundleWithGitState(ctx, workDir, entryThreshold, capturedState)
+}
+
+func (s *Server) createWIPBundleWithGitState(ctx context.Context, workDir string, entryThreshold int64, capturedState *snapshotGitState) (string, string, []snapshotSkippedEntry, error) {
+	git := s.standaloneSnapshotGit(workDir)
+	input := s.standaloneSnapshotGitWithInput(workDir)
+
 	if ok, err := standaloneRepositoryPresent(workDir); err != nil || !ok {
 		if err != nil {
 			return "", "", nil, err
@@ -23,7 +30,7 @@ func createWIPBundleWithGitState(ctx context.Context, workDir string, entryThres
 	if gitOperationInProgress(workDir) {
 		return "", "", []snapshotSkippedEntry{{Path: workDir, Reason: "git operation in progress"}}, nil
 	}
-	gitState, err := captureStandaloneSnapshotGitState(ctx, workDir)
+	gitState, err := captureSnapshotGitState(ctx, git)
 	if err != nil {
 		return "", "", nil, fmt.Errorf("resolve base commit: %w", err)
 	}
@@ -31,7 +38,7 @@ func createWIPBundleWithGitState(ctx context.Context, workDir string, entryThres
 		*capturedState = gitState
 	}
 	base := gitState.BaseCommit
-	if _, err := runStandaloneGitCommand(ctx, workDir, nil, "status", "--porcelain"); err != nil {
+	if _, err := git(ctx, nil, "status", "--porcelain"); err != nil {
 		return base, "", nil, fmt.Errorf("git status: %w", err)
 	}
 	home, err := os.UserHomeDir()
@@ -52,36 +59,36 @@ func createWIPBundleWithGitState(ctx context.Context, workDir string, entryThres
 	_ = os.Remove(indexPath)
 	defer os.Remove(indexPath)
 	gitEnv := []string{"GIT_INDEX_FILE=" + indexPath}
-	if _, err := runStandaloneGitCommand(ctx, workDir, gitEnv, "read-tree", "HEAD"); err != nil {
+	if _, err := git(ctx, gitEnv, "read-tree", "HEAD"); err != nil {
 		return base, "", nil, fmt.Errorf("initialize snapshot index: %w", err)
 	}
-	if _, err := runStandaloneGitCommand(ctx, workDir, gitEnv, "add", "-A"); err != nil {
+	if _, err := git(ctx, gitEnv, "add", "-A"); err != nil {
 		return base, "", nil, fmt.Errorf("stage snapshot index: %w", err)
 	}
-	if err := resetStandaloneSnapshotIndexPaths(ctx, workDir, gitEnv, excludedPaths); err != nil {
+	if err := s.resetStandaloneSnapshotIndexPaths(ctx, workDir, gitEnv, excludedPaths); err != nil {
 		return base, "", nil, fmt.Errorf("filter regenerated harness state from snapshot worktree: %w", err)
 	}
 	skipped := skipOversizedUntracked(workDir, entryThreshold, excludedPaths)
 	for _, entry := range skipped {
 		if entry.Path != "" {
-			_, _ = runStandaloneGitCommand(ctx, workDir, gitEnv, "reset", "--", entry.Path)
+			_, _ = git(ctx, gitEnv, "reset", "--", entry.Path)
 		}
 	}
-	worktreeTree, err := runStandaloneGitCommand(ctx, workDir, gitEnv, "write-tree")
+	worktreeTree, err := git(ctx, gitEnv, "write-tree")
 	if err != nil {
 		return base, "", skipped, fmt.Errorf("write snapshot tree: %w", err)
 	}
-	indexTree, indexSkipped, err := writeFilteredIndexTree(ctx, workDir, entryThreshold, excludedPaths)
+	indexTree, indexSkipped, err := s.writeFilteredIndexTree(ctx, workDir, entryThreshold, excludedPaths)
 	skipped = append(skipped, indexSkipped...)
 	if err != nil {
 		return base, "", skipped, fmt.Errorf("write snapshot index tree: %w", err)
 	}
 	commitEnv := append(gitEnv, "GIT_AUTHOR_NAME=SAM Snapshot", "GIT_AUTHOR_EMAIL=snapshot@localhost", "GIT_COMMITTER_NAME=SAM Snapshot", "GIT_COMMITTER_EMAIL=snapshot@localhost")
-	worktreeCommit, err := runStandaloneGitCommand(ctx, workDir, commitEnv, "commit-tree", worktreeTree, "-p", base, "-m", "SAM session worktree snapshot")
+	worktreeCommit, err := git(ctx, commitEnv, "commit-tree", worktreeTree, "-p", base, "-m", "SAM session worktree snapshot")
 	if err != nil {
 		return base, "", skipped, fmt.Errorf("create snapshot worktree commit: %w", err)
 	}
-	indexCommit, err := runStandaloneGitCommand(ctx, workDir, commitEnv, "commit-tree", indexTree, "-p", base, "-m", "SAM session index snapshot")
+	indexCommit, err := git(ctx, commitEnv, "commit-tree", indexTree, "-p", base, "-m", "SAM session index snapshot")
 	if err != nil {
 		return base, "", skipped, fmt.Errorf("create snapshot index commit: %w", err)
 	}
@@ -94,21 +101,26 @@ func createWIPBundleWithGitState(ctx context.Context, workDir string, entryThres
 	snapshotRefPrefix := "refs/sam/session-snapshot/" + strings.TrimSuffix(filepath.Base(bundlePath), ".bundle")
 	worktreeRef := snapshotRefPrefix + "/worktree"
 	indexRef := snapshotRefPrefix + "/index"
-	if _, err := runStandaloneGitCommand(ctx, workDir, nil, "update-ref", worktreeRef, worktreeCommit); err != nil {
+	if _, err := git(ctx, nil, "update-ref", worktreeRef, worktreeCommit); err != nil {
 		_ = os.Remove(bundlePath)
 		return base, "", skipped, fmt.Errorf("create snapshot worktree ref: %w", err)
 	}
-	if _, err := runStandaloneGitCommand(ctx, workDir, nil, "update-ref", indexRef, indexCommit); err != nil {
-		_, _ = runStandaloneGitCommand(context.Background(), workDir, nil, "update-ref", "-d", worktreeRef)
+	if _, err := git(ctx, nil, "update-ref", indexRef, indexCommit); err != nil {
+		_, _ = git(context.Background(), nil, "update-ref", "-d", worktreeRef)
 		_ = os.Remove(bundlePath)
 		return base, "", skipped, fmt.Errorf("create snapshot index ref: %w", err)
 	}
 	defer func() {
-		_, _ = runStandaloneGitCommand(context.Background(), workDir, nil, "update-ref", "-d", worktreeRef)
-		_, _ = runStandaloneGitCommand(context.Background(), workDir, nil, "update-ref", "-d", indexRef)
+		_, _ = git(context.Background(), nil, "update-ref", "-d", worktreeRef)
+		_, _ = git(context.Background(), nil, "update-ref", "-d", indexRef)
 	}()
-	bundleArgs := append([]string{"bundle", "create", bundlePath, worktreeRef, indexRef}, snapshotWIPBundleBasis(ctx, standaloneSnapshotGit(workDir))...)
-	if _, err := runStandaloneGitCommand(ctx, workDir, nil, bundleArgs...); err != nil {
+	basis, err := snapshotWIPBundleBasis(ctx, git, input, worktreeRef, func(ctx context.Context) (string, error) { return snapshotRemoteAdvertisement(ctx, workDir, s, nil) })
+	if err != nil {
+		_ = os.Remove(bundlePath)
+		return base, "", skipped, err
+	}
+	revisions := append([]string{worktreeRef, indexRef}, basis...)
+	if _, err := input(ctx, nil, []byte(strings.Join(revisions, "\n")+"\n"), "bundle", "create", bundlePath, "--stdin"); err != nil {
 		_ = os.Remove(bundlePath)
 		return base, "", skipped, fmt.Errorf("create git bundle: %w", err)
 	}
@@ -165,9 +177,13 @@ func skipOversizedUntracked(workDir string, threshold int64, excludedPaths []str
 // staged entries are returned so the manifest records the degradation; their
 // staged-ness is lost on restore, mirroring the worktree oversized-skip.
 func writeFilteredIndexTree(ctx context.Context, workDir string, threshold int64, excludedPaths []string) (string, []snapshotSkippedEntry, error) {
-	skipped := skipOversizedStagedIndexEntries(ctx, workDir, threshold, excludedPaths)
+	return (*Server)(nil).writeFilteredIndexTree(ctx, workDir, threshold, excludedPaths)
+}
+
+func (s *Server) writeFilteredIndexTree(ctx context.Context, workDir string, threshold int64, excludedPaths []string) (string, []snapshotSkippedEntry, error) {
+	skipped := s.skipOversizedStagedIndexEntries(ctx, workDir, threshold, excludedPaths)
 	if len(skipped) == 0 && len(excludedPaths) == 0 {
-		tree, err := runStandaloneGitCommand(ctx, workDir, nil, "write-tree")
+		tree, err := s.standaloneSnapshotGit(workDir)(ctx, nil, "write-tree")
 		return tree, nil, err
 	}
 	copyPath, err := copyRepositoryIndex(ctx, workDir)
@@ -178,13 +194,13 @@ func writeFilteredIndexTree(ctx context.Context, workDir string, threshold int64
 	env := []string{"GIT_INDEX_FILE=" + copyPath}
 	for _, entry := range skipped {
 		if entry.Path != "" {
-			_, _ = runStandaloneGitCommand(ctx, workDir, env, "reset", "--", entry.Path)
+			_, _ = s.standaloneSnapshotGit(workDir)(ctx, env, "reset", "--", entry.Path)
 		}
 	}
-	if err := resetStandaloneSnapshotIndexPaths(ctx, workDir, env, excludedPaths); err != nil {
+	if err := s.resetStandaloneSnapshotIndexPaths(ctx, workDir, env, excludedPaths); err != nil {
 		return "", skipped, err
 	}
-	tree, err := runStandaloneGitCommand(ctx, workDir, env, "write-tree")
+	tree, err := s.standaloneSnapshotGit(workDir)(ctx, env, "write-tree")
 	return tree, skipped, err
 }
 
@@ -193,13 +209,17 @@ func writeFilteredIndexTree(ctx context.Context, workDir string, threshold int64
 // (git cat-file -s) rather than the worktree, so it catches staged content even
 // when the worktree copy is absent or a different size.
 func skipOversizedStagedIndexEntries(ctx context.Context, workDir string, threshold int64, excludedPaths []string) []snapshotSkippedEntry {
-	out, err := runStandaloneGitCommand(ctx, workDir, nil, "ls-files", "-s", "-z")
+	return (*Server)(nil).skipOversizedStagedIndexEntries(ctx, workDir, threshold, excludedPaths)
+}
+
+func (s *Server) skipOversizedStagedIndexEntries(ctx context.Context, workDir string, threshold int64, excludedPaths []string) []snapshotSkippedEntry {
+	out, err := s.standaloneSnapshotGit(workDir)(ctx, nil, "ls-files", "-s", "-z")
 	if err != nil || out == "" {
 		return nil
 	}
 	// CombinedOutput's TrimSpace leaves the NUL record separators intact.
 	entries := parseSnapshotIndexEntries(out, snapshotPathSet(excludedPaths))
-	skipped, err := oversizedSnapshotIndexEntries(ctx, standaloneSnapshotGitWithInput(workDir), entries, threshold, "staged entry exceeds size threshold")
+	skipped, err := oversizedSnapshotIndexEntries(ctx, s.standaloneSnapshotGitWithInput(workDir), entries, threshold, "staged entry exceeds size threshold")
 	if err != nil {
 		slog.Warn("Snapshot staged-entry size check failed; capturing the index unfiltered", "workDir", workDir, "error", err)
 		return nil
@@ -238,8 +258,12 @@ func snapshotWIPExcludedPaths(workDir, home string, getenv func(string) string) 
 }
 
 func resetStandaloneSnapshotIndexPaths(ctx context.Context, workDir string, env, paths []string) error {
+	return (*Server)(nil).resetStandaloneSnapshotIndexPaths(ctx, workDir, env, paths)
+}
+
+func (s *Server) resetStandaloneSnapshotIndexPaths(ctx context.Context, workDir string, env, paths []string) error {
 	for _, path := range paths {
-		if _, err := runStandaloneGitCommand(ctx, workDir, env, "reset", "--", path); err != nil {
+		if _, err := s.standaloneSnapshotGit(workDir)(ctx, env, "reset", "--", path); err != nil {
 			return fmt.Errorf("reset %q in temporary snapshot index: %w", path, err)
 		}
 	}

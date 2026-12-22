@@ -124,6 +124,8 @@ export const users = sqliteTable('users', {
   status: text('status').notNull().default('active'), // 'active' | 'pending' | 'suspended'
   /** Start of the current suspension; null unless suspended (migration 0270). */
   suspendedAt: integer('suspended_at', { mode: 'timestamp_ms' }),
+  /** At least one confirmed second factor (migration 0273). Read with every session. */
+  twoFactorEnabled: integer('two_factor_enabled', { mode: 'boolean' }).notNull().default(false),
   createdAt: integer('created_at', { mode: 'timestamp_ms' })
     .notNull()
     .default(sql`(cast(unixepoch() * 1000 as integer))`),
@@ -201,11 +203,85 @@ export const sessions = sqliteTable(
      * NULL for every other session. Enforced by `session.update.before` in auth.ts.
      */
     hardExpiresAt: integer('hard_expires_at', { mode: 'timestamp_ms' }),
+    /**
+     * When and how this session proved a second factor (migration 0273). NULL for a user with
+     * two-factor on means the session is still waiting for it (`services/two-factor/`).
+     */
+    twoFactorVerifiedAt: integer('two_factor_verified_at', { mode: 'timestamp_ms' }),
+    twoFactorMethod: text('two_factor_method'),
   },
   (table) => ({
     userIdIdx: index('idx_sessions_user_id').on(table.userId),
   })
 );
+
+// =============================================================================
+// Two-factor authentication (migration 0273, services/two-factor/). Times are ms.
+// =============================================================================
+/** One authenticator app per user; the secret is AES-GCM encrypted with ENCRYPTION_KEY. */
+export const userTotpFactors = sqliteTable('user_totp_factors', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  secretCiphertext: text('secret_ciphertext').notNull(),
+  secretIv: text('secret_iv').notNull(),
+  /** NULL while setup is unconfirmed; such a row is not a factor. */
+  confirmedAt: integer('confirmed_at'),
+  /** Last accepted TOTP time step: a code for this step or earlier is a replay. */
+  lastUsedStep: integer('last_used_step'),
+  createdAt: integer('created_at').notNull(),
+});
+
+/** WebAuthn credentials registered as a second factor (base64url ids and keys). */
+export const userPasskeys = sqliteTable(
+  'user_passkeys',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    credentialId: text('credential_id').notNull(),
+    publicKey: text('public_key').notNull(),
+    counter: integer('counter').notNull().default(0),
+    transports: text('transports'),
+    deviceType: text('device_type'),
+    backedUp: integer('backed_up', { mode: 'boolean' }).notNull().default(false),
+    name: text('name').notNull(),
+    createdAt: integer('created_at').notNull(),
+    lastUsedAt: integer('last_used_at'),
+  },
+  (table) => ({
+    userIdIdx: index('idx_user_passkeys_user_id').on(table.userId),
+    credentialIdIdx: uniqueIndex('idx_user_passkeys_credential_id').on(table.credentialId),
+  })
+);
+
+/** Single-use recovery codes, stored only as keyed hashes. */
+export const userRecoveryCodes = sqliteTable(
+  'user_recovery_codes',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').notNull(),
+    usedAt: integer('used_at'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => ({
+    userHashIdx: uniqueIndex('idx_user_recovery_codes_user_hash').on(table.userId, table.codeHash),
+  })
+);
+
+/** Consecutive failed second-factor attempts per user, across sessions. */
+export const userTwoFactorAttempts = sqliteTable('user_two_factor_attempts', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  failedCount: integer('failed_count').notNull().default(0),
+  lockedUntil: integer('locked_until'),
+  updatedAt: integer('updated_at').notNull(),
+});
 
 /**
  * Accepted agent sign-ins through workload identity (`services/agent-sign-in/`). Each row is

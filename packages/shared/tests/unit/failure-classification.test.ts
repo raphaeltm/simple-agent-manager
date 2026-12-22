@@ -3,6 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { classifyFailure } from '../../src/failure-classification';
 
 describe('classifyFailure', () => {
+  it('explains an Instant baked-artifact startup failure without changing generic exits', () => {
+    expect(classifyFailure('Instant container bootstrap failed: baked_artifact_missing (vm-agent is not executable or version metadata is unreadable). Retry after the update completes.')).toMatchObject({
+      code: 'provisioning', label: 'Instant startup failed', retryable: true,
+      explanation: expect.stringContaining('baked_artifact_missing'),
+      guidance: expect.stringContaining('update'),
+    });
+    expect(classifyFailure('Container exited with unexpected exit code: 1').code).toBe('runtime-lost');
+  });
   it('keeps an unclassified prompt failure generic even when step metadata looks like auth', () => {
     expect(classifyFailure('agent_prompt_failed', 'model_provider_credential_missing')).toMatchObject({
       code: 'agent-prompt-failed',

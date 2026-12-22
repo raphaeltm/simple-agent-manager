@@ -120,6 +120,12 @@ The API Worker (`apps/api/`) is a Hono application handling:
 | `/api/tts/*`            | Text-to-speech synthesis                                                       |
 | `/api/transcribe`       | Voice-to-text transcription                                                    |
 
+Instant images bake the agent and a version manifest readable by the image's `node` user
+(`apps/api/Dockerfile.vm-agent-container`). A failed baked-artifact check returns `baked_artifact_missing`
+with the failed checks; startup retries once only after the same container has stopped, then
+surfaces the reason to the task (`vm-agent-bootstrap.sh`, `startWithBootstrapRetry`). Installation
+updates wait for the container rollout before reporting completion (`deployEngineApi`).
+
 ## Data Layer — Hybrid D1 + Durable Objects
 
 SAM uses a hybrid storage model: **D1** for cross-project queries and **Durable Objects** for write-heavy, project-scoped data.

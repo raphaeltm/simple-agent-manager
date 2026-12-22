@@ -14,8 +14,14 @@ bootstrap_started_ms="$(date +%s%3N)"
 mkdir -p "${state_dir}" "${WORKSPACE_DIR:-/workspaces/workspace}"
 
 if [ ! -x "${agent_bin}" ] || [ ! -r "${version_file}" ]; then
-  echo '{"event":"vm_agent_container_bootstrap_error","reason":"baked_artifact_missing"}' >&2
-  exit 1
+  binary_executable=false
+  version_readable=false
+  [ ! -x "${agent_bin}" ] || binary_executable=true
+  [ ! -r "${version_file}" ] || version_readable=true
+  printf '{"event":"vm_agent_container_bootstrap_error","reason":"baked_artifact_missing","binaryExecutable":%s,"versionReadable":%s}\n' \
+    "${binary_executable}" "${version_readable}" >&2
+  # Reserved pre-agent exit contract: vm-agent-container-bootstrap.ts classifies it.
+  exit 78
 fi
 
 bootstrap_ready_ms="$(date +%s%3N)"

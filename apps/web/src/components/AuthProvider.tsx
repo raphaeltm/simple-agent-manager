@@ -3,6 +3,7 @@ import { Spinner } from '@simple-agent-manager/ui';
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -31,6 +32,7 @@ import {
   resetAuthRevoked,
   teardownAuthBroadcastListener,
 } from '../lib/terminal-cleanup';
+import { SecondFactorChallenge } from './two-factor/SecondFactorChallenge';
 
 interface User {
   id: string;
@@ -49,11 +51,31 @@ interface AuthContextValue {
   isApproved: boolean;
   /** True when BetterAuth is re-checking the session (e.g. after tab regains focus) */
   isRefetching: boolean;
+  /**
+   * Signed in with the first factor only: the account has two-factor on and this session has
+   * not verified it. The API refuses everything but the challenge until it does.
+   */
+  secondFactorPending: boolean;
   sessionError?: string | null;
   retrySession?: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+/**
+ * The account has two-factor on and this session has not proved it (mirrors
+ * `isSecondFactorPending` in apps/api/src/services/two-factor/session-state.ts). UI only: the
+ * API enforces the same rule on every request.
+ */
+export function isSecondFactorPending(
+  session: { user?: unknown; session?: unknown } | null | undefined
+): boolean {
+  const user = session?.user as { twoFactorEnabled?: unknown } | undefined;
+  if (user?.twoFactorEnabled !== true) return false;
+  const record = session?.session as
+    { twoFactorVerifiedAt?: unknown; twoFactorMethod?: unknown } | undefined;
+  return !record?.twoFactorVerifiedAt || typeof record.twoFactorMethod !== 'string';
+}
 
 interface AuthProviderProps {
   children: ReactNode;
@@ -121,6 +143,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
     () => (user ? { ...user, role, status } : null),
     [user, role, status]
   );
+  const secondFactorPending = isSecondFactorPending(effectiveSession);
+  // Until the second factor is verified, nothing of the account's is unlocked: caches,
+  // analytics and terminal secrets treat the browser as signed out.
+  const identityId = secondFactorPending ? undefined : enrichedUser?.id;
 
   // Initialize BroadcastChannel listener for cross-tab auth revocation
   useEffect(() => {
@@ -128,11 +154,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
     return () => teardownAuthBroadcastListener();
   }, []);
 
-  const nextCacheNamespace = buildLibraryCacheNamespace(enrichedUser?.id);
+  const nextCacheNamespace = buildLibraryCacheNamespace(identityId);
   // A failed cold verification is unknown, not a confirmed signed-out identity.
-  const canResolveCacheNamespace = Boolean(enrichedUser?.id) || (!isPending && !error);
+  const canResolveCacheNamespace = Boolean(identityId) || (!isPending && !error);
   const canShowSignedOutVerificationError =
-    activeCacheNamespace === null && !isPending && Boolean(error) && !enrichedUser?.id;
+    activeCacheNamespace === null && !isPending && Boolean(error) && !identityId;
   const isCacheNamespaceTransitioning =
     activeCacheNamespace === undefined
       ? canResolveCacheNamespace
@@ -146,7 +172,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // session never waits at all.
   const isRestoringPersistedQueryCache = useQueryCachePersistence(
     activeCacheNamespace,
-    enrichedUser?.id ?? ''
+    identityId ?? ''
   );
 
   useLayoutEffect(() => {
@@ -182,17 +208,26 @@ export function AuthProvider({ children }: AuthProviderProps) {
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
         cleanupTerminalSecrets();
-        if (enrichedUser?.id) resetAuthRevoked();
+        if (identityId) resetAuthRevoked();
       }
     };
     window.addEventListener('pageshow', handlePageShow);
     return () => window.removeEventListener('pageshow', handlePageShow);
-  }, [enrichedUser?.id]);
+  }, [identityId]);
 
   // Sync authenticated userId to analytics tracker
   useEffect(() => {
-    setUserId(enrichedUser?.id ?? null);
-  }, [enrichedUser?.id]);
+    setUserId(identityId ?? null);
+  }, [identityId]);
+
+  // After the second factor is verified, refresh the shared session atom past BetterAuth's signed
+  // cookie cache (which still holds the pending copy for up to its maxAge). One read, the atom's
+  // own: a separate uncached read followed by a cached refetch could succeed and then be thrown
+  // away. If this read fails, the atom keeps the pending copy and reports `error`, and the
+  // challenge offers to retry the read (the factor is already spent).
+  const handleSecondFactorVerified = useCallback(async () => {
+    await refetch({ query: { disableCookieCache: true } });
+  }, [refetch]);
 
   useEffect(() => {
     const onGitHubReauthRequired = (event: Event) => {
@@ -230,7 +265,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     await signOut();
   };
 
-  const isAuthenticated = !!user;
+  const isAuthenticated = !!user && !secondFactorPending;
   const isSuperadmin = role === 'superadmin';
   const isApproved = status === 'active' || role === 'superadmin' || role === 'admin';
   const effectiveIsRefetching = isRefetching ?? false;
@@ -243,6 +278,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       isSuperadmin,
       isApproved,
       isRefetching: effectiveIsRefetching,
+      secondFactorPending,
       sessionError: error ? 'Session verification is temporarily unavailable.' : null,
       retrySession: () => {
         void refetch();
@@ -255,6 +291,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       isSuperadmin,
       isApproved,
       effectiveIsRefetching,
+      secondFactorPending,
       error,
       refetch,
     ]
@@ -262,7 +299,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   return (
     <AuthContext.Provider value={value}>
-      {isCacheNamespaceTransitioning || isRestoringPersistedQueryCache ? (
+      {secondFactorPending && enrichedUser ? (
+        <SecondFactorChallenge
+          email={enrichedUser.email}
+          onVerified={handleSecondFactorVerified}
+          refreshFailed={Boolean(error)}
+        />
+      ) : isCacheNamespaceTransitioning || isRestoringPersistedQueryCache ? (
         // Keep the SAME affordance ProtectedRoute was already showing while the
         // session resolved, so restoring the persisted cache continues one
         // uninterrupted spinner instead of unmounting it into a silent blank

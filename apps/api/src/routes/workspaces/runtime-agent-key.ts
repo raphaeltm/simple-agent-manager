@@ -265,7 +265,8 @@ runtimeRoutes.post('/:id/agent-key', jsonValidator(AgentTypeBodySchema), async (
       return explicitProviderMode;
     };
 
-    // Resolve default model: KV (admin-set) > env var > shared constant
+    // Resolve default model. Claude Code and Codex: env var > shared constant.
+    // Other agents: KV (admin-set) > env var > shared constant.
     let defaultModel: string;
     if (isClaudeCode) {
       defaultModel = c.env.AI_PROXY_DEFAULT_ANTHROPIC_MODEL ?? DEFAULT_AI_PROXY_ANTHROPIC_MODEL;

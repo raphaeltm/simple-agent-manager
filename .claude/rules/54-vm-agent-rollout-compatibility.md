@@ -37,3 +37,8 @@ Tests for scheduling-affecting VM-agent changes should include a stale-but-other
 Tests for callback-storm fixes should include old-agent-compatible control-plane assertions for terminal status/severity, plus new-agent assertions that heartbeat, ACP heartbeat, and message-outbox callbacks terminate or exhaust a bounded retry budget after terminal responses. For the message outbox, `403`/`404`/`410` are terminal, while a `401` must send nothing more on the rejected token and keep the queued rows until a new token arrives.
 
 Deployment tests should assert deterministic same-SHA builds, digest-checked reuse without immutable-key overwrites, immutable R2 key construction from the verified VM-agent release hash, required-version propagation into the download URL, first-install-only bootstrap deployment, and final code publication after the single bulk secret revision.
+
+Baked runtime artifacts must have explicit image permissions for the final non-root user;
+never inherit a build host's umask. Verify fresh compilation and cache restoration independently.
+Guard the Docker COPY modes in CI and exercise bootstrap exit classification through the installed
+Container SDK, including terminal-only bounded retries before provisioning.

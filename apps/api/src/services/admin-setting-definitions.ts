@@ -18,6 +18,7 @@ import type { LibraryMultipartSettingName } from './admin-settings-library-defin
 import type { NodeTunnelSettingName } from './admin-settings-node-tunnel-definitions';
 import type { OrchestratorSettingName } from './admin-settings-orchestrator-definitions';
 import { type OutboundSettingName } from './admin-settings-outbound-definitions';
+import type { TwoFactorSettingName } from './admin-settings-two-factor-definitions';
 import { type AgentEmailSettingName } from './agent-email/setting-definitions';
 import { type AgentModelSettingKey } from './agent-models/settings-definition';
 import type { AiProxySettingName } from './ai-proxy-settings';
@@ -41,10 +42,12 @@ export type AdminSettingValue = boolean | number | string | readonly string[] | 
 export type AdminSettingType = 'boolean' | 'integer' | 'string' | 'string-list' | 'enum';
 
 export type AdminSettingName =
+  | 'operations.providerOrphanListMaxAttempts'
   | 'operations.githubWebhookD1Attempts'
   | 'operations.githubWebhookD1RetryWindowMs'
   | LibraryMultipartSettingName
   | 'security.accountLinkProofTtlSeconds'
+  | TwoFactorSettingName
   | LlmEndpointSettingName
   | AiProxySettingName
   | DeploymentPublishJobSettingName
@@ -196,7 +199,14 @@ export interface AdminSettingDefinition {
   readonly type: AdminSettingType;
   readonly defaultValue: AdminSettingValue;
   readonly category:
-    'OAuth' | 'Connector' | 'Operations' | 'Collaboration' | 'Chat' | 'AI models' | 'Email';
+    | 'OAuth'
+    | 'Connector'
+    | 'Operations'
+    | 'Collaboration'
+    | 'Chat'
+    | 'AI models'
+    | 'Email'
+    | 'Security';
   readonly description: string;
   readonly secret: boolean;
   readonly risky: boolean;

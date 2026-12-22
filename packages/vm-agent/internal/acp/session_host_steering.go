@@ -84,7 +84,7 @@ type steeringSupport struct {
 // 2.1.1-sam-c2.3 (scripts/diagnostics/patches/codex-acp-v2.1.1-sam-c2.3.patch).
 // Adapters that advertise `idleBehaviors` (SAM's OpenCode build) need no entry.
 var promptRequiredAdapters = map[string]func(version string) bool{
-	claudeACPAdapterName: func(v string) bool { return v == claudeACPSteerSafeVersion || semverAtLeast(v, 0, 81, 2) },
+	claudeACPAdapterName: func(v string) bool { return semverAtLeast(v, 0, 81, 2) },
 	"@agentclientprotocol/codex-acp": func(v string) bool {
 		return v == "2.1.1-sam-c2.3" || v == "2.14.0-sam-c3.1" || semverAtLeast(v, 2, 4, 0)
 	},
@@ -95,20 +95,21 @@ func (s steeringSupport) Supported() bool {
 	return s.unsupportedReason() == ""
 }
 
-// Stock Claude ACP steers at SDK priority "now". When the model has queued
-// tool calls, that aborts them and Claude Code writes a canned tool result
-// telling the model "The user doesn't want to take this action right now.
-// STOP ..." (ACP 0.102.0 / CLI 2.1.321): a stop the person never asked for.
-// SAM's build (claude_acp_patch.sh) steers at priority "next", which Claude
-// Code delivers between tool calls without cancelling any. Only that build is
-// steered; any other Claude ACP stays on SAM's durable next-turn queue. A
-// person who wants the agent to stop uses the stop button, a real cancel.
-// This gate covers VM and Instant hosts and direct steer admission.
+// Claude ACP before 0.117.0 steers at SDK priority "now". When the model has
+// queued tool calls, that aborts them and Claude Code writes a canned tool
+// result telling the model "The user doesn't want to take this action right
+// now. STOP ...": a stop the person never asked for. From 0.117.0 a client
+// steer is delivered at priority "next" (between tool calls, cancelling none),
+// or "later" while a permission or question is open (steering-priority.js;
+// "now" only for the adapter's own interrupting commands). Older Claude ACP
+// builds stay on SAM's durable next-turn queue. A person who wants the agent to stop uses the stop
+// button, a real cancel. This gate covers VM and Instant hosts and direct
+// steer admission.
 func (s steeringSupport) unsupportedReason() string {
 	if !s.Advertised {
 		return "adapter_does_not_advertise_steering"
 	}
-	if s.Adapter == claudeACPAdapterName && s.Version != claudeACPSteerSafeVersion {
+	if s.Adapter == claudeACPAdapterName && !semverAtLeast(s.Version, 0, 117, 0) {
 		return "adapter_steering_interrupts_queued_tools"
 	}
 	if !s.PromptRequired {

@@ -39,7 +39,8 @@ vi.mock('../../../src/services/platform-credentials', () => ({
 vi.mock('../../../src/services/provider-credentials', () => ({
   buildProviderConfig: vi.fn().mockReturnValue({ provider: 'hetzner', apiToken: 'test-token' }),
 }));
-vi.mock('@simple-agent-manager/providers', () => ({
+vi.mock('@simple-agent-manager/providers', async (original) => ({
+  ProviderError: (await original<typeof import('@simple-agent-manager/providers')>()).ProviderError,
   hasAmbiguousLabel: (labels: Record<string, string>, key: string) =>
     labels[`__sam_internal_ambiguous_label__${key}`] === 'true',
   createProvider: vi.fn(() => ({

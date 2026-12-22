@@ -113,7 +113,10 @@ agent install manifest, Go installer, Instant image and sandbox companion pins
 in the same change. Run `pnpm quality:agent-install-manifest`, execute installed
 version checks against stale adapter/current CLI pairs, and verify a real model
 prompt before shipping. A successful ACP initialization alone does not prove that
-the provider accepts the bundled SDK version.
+the provider accepts the bundled SDK version. Claude Code is the exception to the
+bundled-SDK check: SAM points its adapter at the verified companion CLI
+(`CLAUDE_CODE_EXECUTABLE`, `getAgentExtraEnvVars`), so the companion pin is the
+version that must support the model.
 
 ## Durable Deletion Records
 

@@ -223,7 +223,13 @@ describe('API token routes', () => {
     expect(mockCreateSession).toHaveBeenCalledWith(
       'user-1',
       false,
-      { ipAddress: '203.0.113.7' },
+      {
+        ipAddress: '203.0.113.7',
+        // Created from an already-verified credential: passes the two-factor sign-in gate,
+        // never counts as a recent second factor (services/two-factor/session-state.ts).
+        twoFactorMethod: 'credential',
+        twoFactorVerifiedAt: expect.any(Date),
+      },
       false
     );
     const body = await res.json();

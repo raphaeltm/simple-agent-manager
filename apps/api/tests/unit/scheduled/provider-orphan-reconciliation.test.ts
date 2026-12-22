@@ -37,7 +37,8 @@ vi.mock('../../../src/services/platform-credentials', () => ({
 vi.mock('../../../src/services/provider-credentials', () => ({
   buildProviderConfig: vi.fn().mockReturnValue({ provider: 'hetzner', apiToken: 'test-token' }),
 }));
-vi.mock('@simple-agent-manager/providers', () => ({
+vi.mock('@simple-agent-manager/providers', async (original) => ({
+  ProviderError: (await original<typeof import('@simple-agent-manager/providers')>()).ProviderError,
   hasAmbiguousLabel: (labels: Record<string, string>, key: string) =>
     labels[`__sam_internal_ambiguous_label__${key}`] === 'true',
   createProvider: vi.fn(() => ({
@@ -769,9 +770,8 @@ describe('provider orphan reconciliation — bounded (rule 47)', () => {
       });
 
       const first = await runProviderOrphanReconciliation(retryEnv);
-      const gated = await runProviderOrphanReconciliation(retryEnv);
-      vi.advanceTimersByTime(HOUR);
       const second = await runProviderOrphanReconciliation(retryEnv);
+      const gated = await runProviderOrphanReconciliation(retryEnv);
 
       expect(first.destroyed).toBe(0);
       expect(first.errors).toBe(1);

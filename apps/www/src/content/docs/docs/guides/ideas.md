@@ -180,7 +180,7 @@ SAM records links as agents work, so there's nothing to keep up to date by hand:
 - A chat started with **Start work** is linked to the idea before its agent starts.
 - When an agent creates, edits or reads an idea with its tools, the chat is linked to it as
   **Created**, **Edited** or **Read**.
-- When an agent uploads, replaces or opens a [library file](/docs/guides/project-files/), the file
+- When an agent uploads, replaces or opens a [library file](/docs/guides/library/), the file
   is linked to the chat. Files from a chat that works on an idea also show on the idea.
 - When a chat reports a pull request in the project's GitHub repository, SAM keeps its state and
   checks up to date from GitHub.

@@ -1,4 +1,3 @@
-/** Shared Phase 1 resolver and atomic, value-free audit boundary. */
 import type { Env } from '../env';
 import { resolveD1BindingIdentity } from '../lib/d1-session';
 import { getCredentialEncryptionKey } from '../lib/secrets';
@@ -10,10 +9,16 @@ import {
   AdminSettingsUnavailableError,
   LEGACY_KV_CACHE_MAX_MS,
 } from './admin-settings-cache';
+import {
+  type CredentialRow,
+  readIntegrationCredentialRows,
+} from './admin-settings-credential-read';
 import { DecryptedCredentialValues } from './admin-settings-credential-values';
 import {
   InvalidStoredAdminSettingError,
   invalidStoredSettingDetails,
+  parseValue,
+  validStoredValue,
 } from './admin-settings-invalid-stored';
 import {
   type AdminSettingDefinition,
@@ -24,9 +29,10 @@ import {
   publicAdminSettingDefinition,
 } from './admin-settings-registry';
 import { readAdminSettingsSnapshot } from './admin-settings-snapshot';
+import { settingsUnavailable } from './admin-settings-unavailable';
 import { DEFAULT_CONFIG_READ_TIMEOUT_MS } from './config-read-deadline';
 import { withDeadline } from './fetch-timeout';
-import { INTEGRATION_CREDENTIAL_TYPE } from './platform-config-store';
+export type { CredentialRow } from './admin-settings-credential-read';
 export function requiredDefinition(name: string): AdminSettingDefinition {
   const def = findAdminSetting(name);
   if (!def) throw errors.badRequest('Unknown admin setting');
@@ -39,17 +45,6 @@ let resetGeneration = 0;
 export function adminSettingsGeneration(db: D1Database): number {
   return generations.get(db) ?? resetGeneration;
 }
-function assertGeneration(db: D1Database, generation: number): void {
-  if (adminSettingsGeneration(db) !== generation) throw new AdminSettingsUnavailableError();
-}
-export type CredentialRow = {
-  provider: string;
-  kind: string;
-  ciphertext: string;
-  iv: string;
-  updatedAt: string;
-  updatedBy: string | null;
-};
 const decryptedCredentials = new DecryptedCredentialValues();
 let credentialCache = new WeakMap<
   D1Database,
@@ -66,7 +61,8 @@ export async function credentialRows(
   fresh = false,
   attempt = 0
 ): Promise<CredentialRow[]> {
-  if (attempt >= 3) throw new AdminSettingsUnavailableError();
+  if (attempt >= 3)
+    throw settingsUnavailable(undefined, 'credential_read', Date.now(), 'attempts_exhausted');
   const db = resolveD1BindingIdentity(env.DATABASE);
   if (!db || typeof db.prepare !== 'function') throw new AdminSettingsUnavailableError();
   const generation = adminSettingsGeneration(db);
@@ -85,42 +81,44 @@ export async function credentialRows(
     if (joined.abandoned) return credentialRows(env, false, attempt + 1);
     const rows = joined.value;
     if (credentialCache.get(db) !== existing) return credentialRows(env, false, attempt + 1);
-    assertGeneration(db, generation);
+    if (adminSettingsGeneration(db) !== generation)
+      throw settingsUnavailable(
+        undefined,
+        'credential_read',
+        existing.startedAt,
+        'generation_changed'
+      );
     if (Date.now() >= Math.min(existing.expiresAt, existing.startedAt + ttlMs))
-      throw new AdminSettingsUnavailableError();
+      throw settingsUnavailable(
+        undefined,
+        'credential_read',
+        existing.startedAt,
+        'snapshot_expired'
+      );
     return rows;
   }
+  const startedAt = Date.now();
   const entry = {
-    startedAt: Date.now(),
+    startedAt,
     expiresAt: Date.now() + ttlMs,
     deadlineAt: Date.now() + DEFAULT_CONFIG_READ_TIMEOUT_MS,
     pending: true,
-    promise: withDeadline(
-      () =>
-        db
-          .prepare(
-            'SELECT provider,credential_kind AS kind,encrypted_token AS ciphertext,iv,updated_at AS updatedAt,COALESCE(updated_by,created_by) AS updatedBy FROM platform_credentials WHERE credential_type=? AND is_enabled=1 ORDER BY updated_at DESC,created_at DESC'
-          )
-          .bind(INTEGRATION_CREDENTIAL_TYPE)
-          .all<CredentialRow>()
-          .then((result) => {
-            if (!result.success) throw new AdminSettingsUnavailableError();
-            return result.results;
-          }),
-      DEFAULT_CONFIG_READ_TIMEOUT_MS
-    ),
+    promise: readIntegrationCredentialRows(db),
   };
   if (useCache) credentialCache.set(db, entry);
   try {
     const rows = await entry.promise;
     if (useCache && credentialCache.get(db) !== entry)
       return credentialRows(env, false, attempt + 1);
-    if (
-      adminSettingsGeneration(db) !== generation ||
-      Date.now() >= entry.deadlineAt ||
-      (ttlMs > 0 && Date.now() >= entry.expiresAt)
-    )
-      throw new AdminSettingsUnavailableError();
+    if (adminSettingsGeneration(db) !== generation)
+      throw settingsUnavailable(
+        undefined,
+        'credential_read',
+        entry.startedAt,
+        'generation_changed'
+      );
+    if (Date.now() >= entry.deadlineAt || (ttlMs > 0 && Date.now() >= entry.expiresAt))
+      throw settingsUnavailable(undefined, 'credential_read', entry.startedAt, 'snapshot_expired');
     entry.pending = false;
     return rows;
   } catch (error) {
@@ -236,14 +234,6 @@ function observe(env: Env, name: string, value: AdminSettingValue): void {
   if (value === false) values.add(name);
   else values.delete(name);
 }
-function parseValue(def: AdminSettingDefinition, raw: string): unknown {
-  if (def.type === 'string') return raw;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return def.type === 'string-list' ? raw.split(',').map((x) => x.trim()) : raw;
-  }
-}
 function operationalKvKey(env: Env, def: AdminSettingDefinition): string | null {
   if (def.legacyKv === 'cron')
     return env.CRON_SWEEPS_ENABLED_KV_KEY ?? 'control-loops:cron-enabled';
@@ -263,11 +253,6 @@ async function hasEmergencyVeto(
   return value === 'false' || value === 'disabled';
 }
 export type OverrideRows = Awaited<ReturnType<AdminSettingsCache['read']>>;
-function validStoredValue(def: AdminSettingDefinition, value: unknown): boolean {
-  // Preserve legacy nonempty OAuth values; stricter validation applies to new edits.
-  if (def.category === 'OAuth') return typeof value === 'string' && Boolean(value.trim());
-  return def.validate(value);
-}
 async function credentialDetails(
   env: Env,
   def: AdminSettingDefinition,
@@ -379,6 +364,7 @@ export async function resolveAdminSettingDetailsMany(
   const definitions = names.map(requiredDefinition);
   const primary = resolveD1BindingIdentity(env.DATABASE);
   const maxAge = Math.min(...names.map((name) => adminSettingCacheMs(env, name)));
+  const startedAt = Date.now();
   for (let attempt = 0; attempt < 3; attempt++) {
     const generation = adminSettingsGeneration(primary);
     try {
@@ -395,10 +381,15 @@ export async function resolveAdminSettingDetailsMany(
       return values;
     } catch (error) {
       if (adminSettingsGeneration(primary) !== generation) continue;
-      throw new AdminSettingsUnavailableError(error);
+      throw settingsUnavailable(
+        error,
+        'setting_resolve',
+        startedAt,
+        error instanceof InvalidStoredAdminSettingError ? 'invalid_stored_value' : undefined
+      );
     }
   }
-  throw new AdminSettingsUnavailableError();
+  throw settingsUnavailable(undefined, 'setting_resolve', startedAt, 'attempts_exhausted');
 }
 export async function resolveAdminSettingDetails(env: Env, name: AdminSettingName) {
   const [setting] = await resolveAdminSettingDetailsMany(env, [name]);

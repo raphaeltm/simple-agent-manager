@@ -649,6 +649,7 @@ func initSnapshotRemoteRepo(t *testing.T) (string, string) {
 	runGit(t, repo, "branch", "-M", "main")
 	runGit(t, repo, "remote", "add", "origin", remote)
 	runGit(t, repo, "push", "-u", "origin", "main")
+	runGit(t, remote, "symbolic-ref", "HEAD", "refs/heads/main")
 	return repo, remote
 }
 

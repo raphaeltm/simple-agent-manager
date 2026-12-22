@@ -46,3 +46,18 @@ export function invalidStoredSettingDetails(
     updatedBy: row.updatedBy,
   };
 }
+
+export function parseValue(def: AdminSettingDefinition, raw: string): unknown {
+  if (def.type === 'string') return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return def.type === 'string-list' ? raw.split(',').map((x) => x.trim()) : raw;
+  }
+}
+
+export function validStoredValue(def: AdminSettingDefinition, value: unknown): boolean {
+  // Preserve legacy nonempty OAuth values; stricter validation applies to new edits.
+  if (def.category === 'OAuth') return typeof value === 'string' && Boolean(value.trim());
+  return def.validate(value);
+}

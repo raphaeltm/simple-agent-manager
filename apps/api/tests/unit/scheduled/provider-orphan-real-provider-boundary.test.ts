@@ -33,6 +33,12 @@ import {
 import type { Env } from '../../../src/env';
 import { runProviderOrphanReconciliation } from '../../../src/scheduled/provider-orphan-reconciliation';
 
+vi.mock('../../../src/scheduled/provider-orphan-credentials', () => ({
+  listInventoryCredentials: vi.fn(async () => []),
+  markInventoryCredentialAttempted: vi.fn(),
+  resolveInventoryProvider: vi.fn(),
+}));
+
 const providerState = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock('@simple-agent-manager/providers', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@simple-agent-manager/providers')>();
@@ -257,7 +263,7 @@ describe('provider orphan reconciliation — real provider delete boundaries', (
     // GCP deletes are sent and not awaited: requested, never counted as destroyed.
     expect(result.deletionRequested, JSON.stringify({ result, calls: methods(fetchMock) })).toBe(2);
     expect(result.destroyed).toBe(0);
-    // (result.errors here comes from this harness's unmocked account inventory, not deletion.)
+    expect(result.errors).toBe(0);
     const { log } = await import('../../../src/lib/logger');
     expect(vi.mocked(log.error)).not.toHaveBeenCalledWith(
       'provider_orphan.destroy_failed',

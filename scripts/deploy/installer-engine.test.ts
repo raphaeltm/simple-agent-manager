@@ -116,7 +116,6 @@ const BUILT_FILES: Record<string, string[]> = {
     'apps/api/container-artifacts/vm-agent-linux-amd64',
     'apps/api/container-artifacts/sam-builder-linux-amd64',
     'apps/api/container-artifacts/install-opencode.sh',
-    'apps/api/container-artifacts/patch-claude-acp.sh',
   ],
   'vm-agent build-all': [
     'packages/vm-agent/bin/vm-agent-linux-amd64',
@@ -167,6 +166,10 @@ function fixture(failOn?: string) {
   writeFileSync(join(root, '.wrangler/api-worker-first-deploy'), 'true');
   writeFileSync(join(root, '.wrangler/tail-worker-first-deploy'), 'true');
   stageSourcePins(root);
+  writeFileSync(
+    join(root, 'apps/api/wrangler.toml'),
+    '[[containers]]\nclass_name = "SandboxDO"\nimage = "./Dockerfile.sandbox"\n'
+  );
   let dirty = '';
   const commands: Array<{
     executable: string;
@@ -207,6 +210,23 @@ function fixture(failOn?: string) {
       return '';
     },
     async request(url, init) {
+      if (url.endsWith('/containers/applications'))
+        return Response.json({
+          success: true,
+          result: [
+            (() => {
+              const env = commands.at(-1)!.env;
+              const stack = env.PULUMI_STACK;
+              return {
+                id: 'container-app',
+                name: `${env.RESOURCE_PREFIX}-api-${stack}-sandboxdo-${stack === 'prod' ? 'production' : stack}`,
+                version: 1,
+              };
+            })(),
+          ],
+        });
+      if (url.endsWith('/containers/applications/container-app/rollouts'))
+        return Response.json({ success: true, result: [] });
       if (/\/workers\/scripts\/[^/]+\/secrets$/.test(url))
         return Response.json({
           success: true,
@@ -999,7 +1019,7 @@ describe('installation engine', () => {
     const f = fixture();
     writeFileSync(
       join(f.root, 'apps/api/wrangler.toml'),
-      '[env.production.vars]\nSETUP_TOKEN = "secret-owner-handoff"\n'
+      '[[containers]]\nclass_name = "SandboxDO"\nimage = "./Dockerfile.sandbox"\n[env.production.vars]\nSETUP_TOKEN = "secret-owner-handoff"\n'
     );
     let result: unknown;
     const events: unknown[] = [];
@@ -1378,7 +1398,10 @@ describe('installation engine: adopting an existing deployment', () => {
     writeFileSync(join(f.root, 'apps/api/src/db/migrations/observability/0000_init.sql'), '');
     // The approved source's own defaults: CONNECTOR_ENABLED in [vars], VM_AGENT_TRANSPORT as a
     // recorded code default (worker-var-defaults.ts).
-    writeFileSync(join(f.root, 'apps/api/wrangler.toml'), '[vars]\nCONNECTOR_ENABLED = "false"\n');
+    writeFileSync(
+      join(f.root, 'apps/api/wrangler.toml'),
+      '[vars]\nCONNECTOR_ENABLED = "false"\n[[containers]]\nclass_name = "SandboxDO"\nimage = "./Dockerfile.sandbox"\n'
+    );
     // State as Pulumi changes it: a targeted update adds the marker, `state delete` removes.
     let urns = [...(world.urns ?? [])];
     const requests: string[] = [];

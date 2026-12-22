@@ -40,7 +40,9 @@ export function buildActionItems({
       id: 'action-sign-out',
       label: 'Sign Out',
       action: () => {
-        void signOut();
+        void signOut().catch((error: unknown) => {
+          console.error('Failed to sign out:', error);
+        });
       },
       icon: <LogOut size={14} />,
     },

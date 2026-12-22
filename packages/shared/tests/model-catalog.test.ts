@@ -335,6 +335,8 @@ describe('model-catalog', () => {
       expect(models.some((m) => m.id === 'claude-fable-5-2')).toBe(true);
       expect(models.some((m) => m.id === 'claude-fable-5-1')).toBe(true);
       expect(models.some((m) => m.id === 'claude-fable-5')).toBe(true);
+      expect(models.some((m) => m.id === 'claude-opus-5-6')).toBe(true);
+      expect(models.some((m) => m.id === 'claude-sonnet-5-6')).toBe(true);
       expect(models.some((m) => m.id === 'claude-opus-5-5')).toBe(true);
       expect(models.some((m) => m.id === 'claude-sonnet-5-5')).toBe(true);
       expect(models.some((m) => m.id === 'claude-haiku-5-5')).toBe(true);
@@ -355,8 +357,10 @@ describe('model-catalog', () => {
         'claude-fable-5-2',
         'claude-fable-5-1',
         'claude-fable-5',
+        'claude-opus-5-6',
         'claude-opus-5-5',
         'claude-opus-5',
+        'claude-sonnet-5-6',
         'claude-sonnet-5-5',
         'claude-sonnet-5',
         'claude-haiku-5-5',
@@ -369,6 +373,8 @@ describe('model-catalog', () => {
       );
       // Native 1M models (Claude 5 family) are base IDs — no [1m] selector variants.
       expect(models.some((model) => model.id === 'claude-sonnet-5[1m]')).toBe(false);
+      expect(models.some((model) => model.id === 'claude-opus-5-6[1m]')).toBe(false);
+      expect(models.some((model) => model.id === 'claude-sonnet-5-6[1m]')).toBe(false);
       expect(models.some((model) => model.id === 'claude-opus-5-5[1m]')).toBe(false);
       expect(models.some((model) => model.id === 'claude-opus-5[1m]')).toBe(false);
       expect(models.some((model) => model.id === 'claude-fable-5-2[1m]')).toBe(false);
@@ -436,6 +442,8 @@ describe('model-catalog', () => {
     it('returns true for a known claude model', () => {
       expect(isKnownModel('claude-code', 'claude-fable-5-2')).toBe(true);
       expect(isKnownModel('claude-code', 'claude-fable-5-1')).toBe(true);
+      expect(isKnownModel('claude-code', 'claude-opus-5-6')).toBe(true);
+      expect(isKnownModel('claude-code', 'claude-sonnet-5-6')).toBe(true);
       expect(isKnownModel('claude-code', 'claude-opus-5-5')).toBe(true);
       expect(isKnownModel('claude-code', 'claude-sonnet-5-5')).toBe(true);
       expect(isKnownModel('claude-code', 'claude-opus-5')).toBe(true);
