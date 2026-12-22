@@ -38,7 +38,7 @@ cycle released, then cancel awaited) passed its security assertions on main (tas
 - [x] Reuse `projectDataService.stopSession` for cycle-owned sessions in awaited `finally`
 - [x] Validate cleanup remains inside `ProjectOrchestrator.cycleLock` across await
 - [x] Run relevant checks and local specialist reviews
-- [ ] Verify on the freer staging install, clean up, and document live race coverage honestly
+- [x] Verify on the freer staging install, clean up, and document live race coverage honestly
 - [x] Archive this task in the PR and document next-release verification
 
 Trace: `ProjectOrchestrator.alarm` queues `runSchedulingCycle` on `cycleLock`;
@@ -80,9 +80,24 @@ share the same finally; lock retention was checked by tracing the awaited promis
 - Changed-file ESLint and API typecheck pass.
 - Broad serial lint/typecheck/test/build: 87/87 tasks pass, including API 19,308 passed
   with 8 skipped and web 5,658 passed. After syncing main, affected build/type checks
-  pass (26/26 tasks), and the Workers regressions pass again (three suites, ten tests). Staging verification remains pending in PR #3197.
-- Staging queue: checked both; staging2 reserved for 09:12 UTC. A canonical-chat wake is
-  registered. No test resources created yet.
+  pass (26/26 tasks), and the Workers regressions pass again (three suites, ten tests).
+- Full ready CI [51015499315](https://github.com/raphaeltm/simple-agent-manager/actions/runs/51015499315)
+  passed on `7237efa083245f1fe2d0cb8b6c03a4de75338094`; all seven Workers shards passed.
+- Checked both staging installations and used the shorter staging2 queue. Installation-service
+  job `77efcbbae78e152d2bd740e23e1feb49` deployed that exact commit successfully at
+  2026-12-22 09:23:50 UTC. Standard smoke: 12 passed, one optional audit skipped. Workload-identity
+  Playwright checks loaded dashboard, settings and project with zero page errors or server failures.
+- Normal VM smoke used one GCP VM with omitted sizing. Mission
+  `23a2fa89-d243-4318-aa1a-f5e038399330` had queued child `01MAEHMGXR70CYXSQYA2CMHZEV`
+  when cancellation was issued at 09:34:37 UTC. The cancel returned 200; mission and child became
+  `cancelled`, and D1 `scheduler_state` was `cancelled` with no child workspace. Its reserved
+  chat `fc48c555-1be1-4f63-a748-019f82879f68` read `stopped` without manual child-session cleanup.
+  The only active chat before cleanup was the fixture coordinator, bound to its task and workspace.
+- The exact ProjectOrchestrator mid-create race was not observed live. This is normal
+  create/cancel smoke; deterministic Workers regressions provide the race and rejection proof.
+- Cleanup stopped the coordinator, verified its workspace absent, deleted the sole test node and
+  temporary profile, and confirmed zero remaining owned nodes. Both fixture sessions read `stopped`.
+  Auth sessions were signed out. No production deployment was run.
 
 ## After the next release
 
