@@ -24,10 +24,7 @@ import (
 // turn, and no human-stop text may appear anywhere. The control is a genuine
 // stop, which must still produce the user-interruption signal.
 func TestShippedClaudeSteerPreservesStopSemantics(t *testing.T) {
-	adapter, cli := os.Getenv("SAM_STEER_CLAUDE_ACP"), os.Getenv("SAM_STEER_CLAUDE_CODE")
-	if adapter == "" || cli == "" {
-		t.Skip("set SAM_STEER_CLAUDE_ACP and SAM_STEER_CLAUDE_CODE to the pinned claude-agent-acp and claude binaries")
-	}
+	adapter, cli := realClaudeAdapterBinaries(t)
 	t.Run("steer_joins_turn", func(t *testing.T) { testClaudeSteerJoinsTurn(t, adapter, cli) })
 	t.Run("genuine_user_stop", func(t *testing.T) { testClaudeGenuineStop(t, adapter, cli) })
 }

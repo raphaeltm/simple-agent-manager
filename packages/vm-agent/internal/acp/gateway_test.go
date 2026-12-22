@@ -598,11 +598,9 @@ func TestGetAgentExtraEnvVars_ClaudeRunsVerifiedCompanionCLI(t *testing.T) {
 	// The installed-check verifies `claude --version`, so the adapter must run
 	// that binary (claude_companion_cli_test.go proves it through the adapter).
 	got := getAgentExtraEnvVars("claude-code")
-	if len(got) != 1 || got[0] != "CLAUDE_CODE_EXECUTABLE=claude" {
-		t.Fatalf("getAgentExtraEnvVars(claude-code) = %v, want [CLAUDE_CODE_EXECUTABLE=claude]", got)
-	}
-	if !strings.Contains(claudeCodeVersionCheckCommand(), "claude --version") {
-		t.Fatal("installed-check no longer verifies the companion CLI the adapter runs")
+	want := []string{"CLAUDE_CODE_EXECUTABLE=claude", "DISABLE_AUTOUPDATER=1"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("getAgentExtraEnvVars(claude-code) = %v, want %v", got, want)
 	}
 }
 

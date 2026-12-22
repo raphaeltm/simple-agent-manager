@@ -101,9 +101,8 @@ func (s steeringSupport) Supported() bool {
 // now. STOP ...": a stop the person never asked for. From 0.117.0 a client
 // steer is delivered at priority "next" (between tool calls, cancelling none),
 // or "later" while a permission or question is open (steering-priority.js;
-// "now" only for the adapter's own interrupting commands). SAM patched 0.102.0
-// to do the same until upstream did. Older Claude ACP builds stay on SAM's
-// durable next-turn queue. A person who wants the agent to stop uses the stop
+// "now" only for the adapter's own interrupting commands). Older Claude ACP
+// builds stay on SAM's durable next-turn queue. A person who wants the agent to stop uses the stop
 // button, a real cancel. This gate covers VM and Instant hosts and direct
 // steer admission.
 func (s steeringSupport) unsupportedReason() string {

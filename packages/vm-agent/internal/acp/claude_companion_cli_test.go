@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -15,46 +16,108 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 )
 
-// The adapter bundles its own Claude Code inside its Agent SDK, which can trail
-// the companion CLI that SAM installs and version-checks. Run the pinned
-// adapter with the environment production adds for Claude Code and assert the
-// model request comes from the companion CLI's version. The control runs the
-// same adapter without that environment and must reach the model from a
-// different (bundled) version, so the assertion cannot pass by coincidence.
-//
-//	SAM_STEER_CLAUDE_ACP=$(command -v claude-agent-acp) go test ./internal/acp -run CompanionCLI -v
-func TestShippedClaudeAdapterRunsCompanionCLI(t *testing.T) {
-	adapter := os.Getenv("SAM_STEER_CLAUDE_ACP")
-	if adapter == "" {
-		t.Skip("set SAM_STEER_CLAUDE_ACP to the pinned claude-agent-acp binary; the companion claude must be on PATH")
+// requireRealClaudeAdapterEnv names the switch CI sets (VM Agent Test) so the
+// real-adapter Claude tests fail instead of skipping when their binaries are
+// missing.
+const requireRealClaudeAdapterEnv = "SAM_REQUIRE_REAL_CLAUDE_ADAPTER_TESTS"
+
+// realClaudeAdapterBinaries returns the pinned claude-agent-acp and Claude Code
+// binaries for the real-adapter tests, skipping locally when they are not set.
+func realClaudeAdapterBinaries(t *testing.T) (adapter, cli string) {
+	t.Helper()
+	adapter, cli = os.Getenv("SAM_STEER_CLAUDE_ACP"), os.Getenv("SAM_STEER_CLAUDE_CODE")
+	if adapter == "" || cli == "" {
+		if os.Getenv(requireRealClaudeAdapterEnv) == "1" {
+			t.Fatalf("%s=1 but SAM_STEER_CLAUDE_ACP or SAM_STEER_CLAUDE_CODE is unset", requireRealClaudeAdapterEnv)
+		}
+		t.Skip("set SAM_STEER_CLAUDE_ACP and SAM_STEER_CLAUDE_CODE to the pinned claude-agent-acp and claude binaries")
 	}
-	out, err := exec.Command("claude", "--version").Output()
+	return adapter, cli
+}
+
+func TestClaudeStartupRunsVerifiedCompanionCLI(t *testing.T) {
+	// A value inherited from the profile must not point the adapter elsewhere.
+	host := NewSessionHost(SessionHostConfig{
+		GatewayConfig: GatewayConfig{ContainerWorkDir: t.TempDir(), ProcessLauncher: LocalLauncher{}},
+		RuntimeAssetsProvider: func(context.Context) (RuntimeAssets, error) {
+			return RuntimeAssets{EnvVars: []RuntimeEnvVar{{Key: claudeCodeExecutableEnv, Value: "/opt/other/claude"}}}, nil
+		},
+	})
+	defer host.Stop()
+	startup, err := host.prepareAgentStartup(context.Background(), "claude-code", &agentCredential{credential: "probe-only", credentialKind: "api-key"}, nil)
 	if err != nil {
-		t.Fatalf("companion claude not on PATH: %v", err)
+		t.Fatal(err)
+	}
+	var executables []string
+	for _, entry := range startup.envVars {
+		if strings.HasPrefix(entry, claudeCodeExecutableEnv+"=") {
+			executables = append(executables, entry)
+		}
+	}
+	if len(executables) != 1 || executables[0] != claudeCodeExecutableEnv+"=claude" {
+		t.Fatalf("Claude startup %s entries = %v, want exactly the companion claude", claudeCodeExecutableEnv, executables)
+	}
+	if !hasEnvVar(startup.envVars, "DISABLE_AUTOUPDATER") {
+		t.Fatal("Claude startup env lets the companion CLI update itself away from the pin")
+	}
+	if !strings.Contains(startup.info.validationCmd, "claude --version") {
+		t.Fatal("installed-check no longer verifies the companion CLI the adapter runs")
+	}
+}
+
+// The adapter bundles its own Claude Code inside its Agent SDK, which can trail
+// the companion CLI that SAM installs and version-checks. Start the pinned
+// adapter with the environment SessionHost startup builds and prove it ran the
+// companion CLI: a recording shim named `claude` first on PATH is invoked, and
+// the model request names the companion's version. The control starts the same
+// adapter without SAM's environment and must not touch the shim.
+//
+//	SAM_STEER_CLAUDE_ACP=$(command -v claude-agent-acp) SAM_STEER_CLAUDE_CODE=$(command -v claude) \
+//	  go test ./internal/acp -run CompanionCLI -v
+func TestShippedClaudeAdapterRunsCompanionCLI(t *testing.T) {
+	adapter, cli := realClaudeAdapterBinaries(t)
+	out, err := exec.Command(cli, "--version").Output()
+	if err != nil {
+		t.Fatalf("companion claude: %v", err)
 	}
 	companion := regexp.MustCompile(`\d+\.\d+\.\d+`).FindString(string(out))
 	if companion == "" {
 		t.Fatalf("unparseable claude --version %q", out)
 	}
+	shimDir, marker := t.TempDir(), filepath.Join(t.TempDir(), "invoked")
+	shim := "#!/bin/sh\necho invoked >> '" + marker + "'\nexec '" + cli + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(shimDir, "claude"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	host := newTestSessionHost(t)
+	host := NewSessionHost(SessionHostConfig{GatewayConfig: GatewayConfig{ContainerWorkDir: t.TempDir(), ProcessLauncher: LocalLauncher{}}})
 	defer host.Stop()
-	// The environment SessionHost startup adds for Claude Code (prepareAgentStartup).
-	productionEnv, _ := host.applyModelAndExtraEnv("claude-code", nil, nil)
-	production := claudeUserAgentVersion(t, host, adapter, productionEnv)
+	startup, err := host.prepareAgentStartup(context.Background(), "claude-code", &agentCredential{credential: "probe-only", credentialKind: "api-key"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	production := claudeUserAgentVersion(t, host, adapter, startup.envVars)
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("SAM's startup env did not run the companion claude on PATH (model request from %s)", production)
+	}
 	if production != companion {
 		t.Fatalf("model request came from Claude Code %s, want the companion CLI %s", production, companion)
 	}
-	bundled := claudeUserAgentVersion(t, host, adapter, nil)
-	if bundled == companion {
-		t.Skipf("bundled Claude Code equals the companion (%s); the control cannot discriminate", companion)
+
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
 	}
-	t.Logf("production env ran companion Claude Code %s; without it the adapter ran bundled %s", production, bundled)
+	bundled := claudeUserAgentVersion(t, host, adapter, nil)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("control: the adapter ran the companion claude without SAM's env, so the test cannot discriminate")
+	}
+	t.Logf("SAM's env ran companion Claude Code %s; without it the adapter ran bundled %s", production, bundled)
 }
 
 // claudeUserAgentVersion prompts the adapter once against a local model server
 // and returns the Claude Code version named in the model request's User-Agent.
-func claudeUserAgentVersion(t *testing.T, host *SessionHost, adapter string, extraEnv []string) string {
+func claudeUserAgentVersion(t *testing.T, host *SessionHost, adapter string, startupEnv []string) string {
 	t.Helper()
 	var mu sync.Mutex
 	var agents []string
@@ -87,9 +150,9 @@ func claudeUserAgentVersion(t *testing.T, host *SessionHost, adapter string, ext
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	home := t.TempDir()
-	env := append([]string{"HOME=" + home, "ANTHROPIC_BASE_URL=" + server.URL, "ANTHROPIC_API_KEY=probe-only",
-		"DISABLE_TELEMETRY=1", "DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
-		"DISABLE_ERROR_REPORTING=1"}, extraEnv...)
+	env := append(append([]string{}, startupEnv...), "HOME="+home, "ANTHROPIC_BASE_URL="+server.URL,
+		"ANTHROPIC_API_KEY=probe-only", "DISABLE_TELEMETRY=1", "DISABLE_AUTOUPDATER=1",
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_ERROR_REPORTING=1")
 	stdin, stdout, stop := startACPAdapterProcess(ctx, t, home, env, adapter)
 	defer stop()
 	client := acpsdk.NewClientSideConnection(&sessionHostClient{host: host}, stdin, stdout)

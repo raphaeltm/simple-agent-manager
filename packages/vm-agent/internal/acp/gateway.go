@@ -24,6 +24,11 @@ const vibeInstallPackage = "mistral-vibe==2.25.8"
 const ampCLIInstallPackage = "@ampcode/cli@0.0.1790261352-g2ab14a"
 
 const claudeACPAdapterName = "@agentclientprotocol/claude-agent-acp"
+
+// Bumping the Claude ACP pin: steering trusts the adapter's version
+// (unsupportedReason), so rerun the real-adapter tests against the new build
+// before shipping it: SAM_STEER_CLAUDE_ACP=<bin> SAM_STEER_CLAUDE_CODE=claude
+// go test ./internal/acp -run 'TestShippedClaude' (they skip without the binaries).
 const claudeACPInstallPackage = "@agentclientprotocol/claude-agent-acp@0.119.0"
 const claudeCodeMinVersion = "2.1.354"
 const claudeCodeInstallPackage = "@anthropic-ai/claude-code@2.1.354"
@@ -1196,8 +1201,9 @@ func getAgentExtraEnvVars(agentType string) []string {
 		// adapter's Agent SDK, which trails new Claude Code releases. New models
 		// name a minimum Claude Code version; the bundled copy once ran a model
 		// the checked CLI supported and failed every turn. The adapter resolves
-		// the name through PATH, where the installed-check found it.
-		return []string{claudeCodeExecutableEnv + "=claude"}
+		// the name through PATH, where the installed-check found it. Updates stay
+		// off so the running CLI is the pinned one the check accepted.
+		return []string{claudeCodeExecutableEnv + "=claude", "DISABLE_AUTOUPDATER=1"}
 	case "mistral-vibe":
 		// vibe-acp v2.4.2 sends empty client_name and client_version in API
 		// request metadata when running in ACP (headless) mode. Mistral's API

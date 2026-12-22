@@ -367,10 +367,7 @@ func anthropicMessage(w http.ResponseWriter, text string) {
 // is generating (no tool queued) must still reach a later model call of the
 // same turn, which completes exactly once.
 func TestShippedClaudeAdapterSteersRunningTurn(t *testing.T) {
-	adapter, claude := os.Getenv("SAM_STEER_CLAUDE_ACP"), os.Getenv("SAM_STEER_CLAUDE_CODE")
-	if adapter == "" || claude == "" {
-		t.Skip("set SAM_STEER_CLAUDE_ACP and SAM_STEER_CLAUDE_CODE to the pinned claude-agent-acp and claude binaries")
-	}
+	adapter, claude := realClaudeAdapterBinaries(t)
 	const turnMarker = "Create a todo file for the project."
 	model, server := newSteerModel(t, func(p string) bool { return strings.HasSuffix(p, "/v1/messages") },
 		func(w http.ResponseWriter, _ int, body string) {

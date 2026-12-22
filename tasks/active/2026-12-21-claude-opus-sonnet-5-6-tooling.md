@@ -85,3 +85,26 @@ both models. The same day's model refresh (#3183) predates the release.
   (URL verifier updated for the `dist/v1/` layout and `mcp-oauth.js`). Form builder output unchanged.
 - Pricing fixes: Opus 5.5 was $5/$25 (profile), Anthropic lists $4/$20; Sonnet 5 was $3/$15, lists $2/$10.
 - No GitHub Environment overrides of `AI_PROXY_*` or `*MODEL*` vars in staging or production.
+
+## Review Round 1 (2026-12-21/22)
+
+- task-completion-validator: WARN, no CRITICAL/HIGH. M1 real-adapter tests not in CI (fixed: VM
+  Agent Test installs the manifest pins and runs `TestShippedClaude*` with
+  `SAM_REQUIRE_REAL_CLAUDE_ADAPTER_TESTS=1`, which fails instead of skipping); M2 note at the
+  pin (added); L1 fixture source label (updated); L2 OpenCode Zen entries are a gateway catalog
+  refreshed from models.dev, not by analogy (rule 52); L3 allowlist is derived from
+  `PLATFORM_AI_MODELS`.
+- test-engineer: HIGH same as M1 (fixed). Companion test now uses a recording `claude` shim so
+  its control never depends on versions differing, and enters through `prepareAgentStartup`;
+  steering rows added for 0.116.9, 1.0.0, `0.117.0-rc.1`, `0.117.0+build`, 0.117.0 with idle
+  behaviour; installed-check rows for a newer adapter, next-major CLI, derived stale companion.
+- go-specialist: no CRITICAL/HIGH. M1 fixed (startup test). L3 SAM's extra env now replaces
+  inherited values (`applyModelAndExtraEnv` uses `removeEnvVar`), tested with a profile
+  override. L4 `DISABLE_AUTOUPDATER=1` keeps the companion CLI on its pin. M2 accepted: a
+  profile PATH override that drops SAM's agent bin dir already breaks the adapter launch on VMs;
+  the companion CLI shares that directory.
+- doc-sync-validator: no HIGH. Fable 5.2 retention note is sourced from Anthropic's models
+  overview ("check the data retention requirements before you choose Claude Opus 5.6 or Claude
+  Fable 5.2"); rule 06 updated for the companion CLI; route comment and steering comment fixed.
+- Codex review: no findings. CodeRabbit: "Review skipped: Bot user detected"; request workflow
+  startup_failure (no review, rule 25).
