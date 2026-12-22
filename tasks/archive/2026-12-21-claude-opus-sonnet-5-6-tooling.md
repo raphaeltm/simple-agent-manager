@@ -63,14 +63,14 @@ both models. The same day's model refresh (#3183) predates the release.
 - [x] Re-verify adapter contracts SAM depends on (auth `errorKind`, `_meta.steering`, idle
       `promptRequired`, `_claude/sdkMessage`, AskUserQuestion forms fixture, URL verifier)
 - [x] Docs: integrations/agents pages, API reference steering note, changelog skill
-- [ ] Local review, CI, staging with a real Opus 5.6 and Sonnet 5.6 prompt
+- [x] Local review, CI, staging with a real Opus 5.6 and Sonnet 5.6 prompt
 
 ## Acceptance Criteria
 
-- [ ] A Claude Code session on `claude-opus-5-6` and one on `claude-sonnet-5-6` answer a prompt on staging
-- [ ] Both models are selectable and accepted by the AI proxy allowlist
-- [ ] A runtime with the old adapter fails the installed check and reinstalls
-- [ ] Live steering still works on the new stock adapter (queued tools are not cancelled)
+- [x] A Claude Code session on `claude-opus-5-6` and one on `claude-sonnet-5-6` answer a prompt on staging
+- [x] Both models are selectable and accepted by the AI proxy allowlist
+- [x] A runtime with the old adapter fails the installed check and reinstalls
+- [x] Live steering still works on the new stock adapter (queued tools are not cancelled)
 
 ## Implementation Notes
 
@@ -108,3 +108,25 @@ both models. The same day's model refresh (#3183) predates the release.
   Fable 5.2"); rule 06 updated for the companion CLI; route comment and steering comment fixed.
 - Codex review: no findings. CodeRabbit: "Review skipped: Bot user detected"; request workflow
   startup_failure (no review, rule 25).
+
+## Staging Verification (2026-12-22, `staging`, head 32882e56)
+
+- Deploys: service jobs `cd33e72c` (6e3466c7, 01:27Z) and `cd92f79d` (32882e56, 01:43Z). Smoke:
+  12 passed, 1 opt-in performance skip.
+- Opus 5.6 on a fresh VM (task `01MADPVQF3JFEHDYTPHB1TNNX0`): replied `OPUS56-VM-OK-7Q3`. In that
+  session `sam-mcp` failed to start: Workers Observability shows Claude Code 2.1.354's
+  `server/discover` (MCP `2026-07-28`) answered 200, then its `initialize` fallback answered 429 at
+  01:51:00.027Z after 623 ms: the MCP rate limiter's minute-boundary race, not this change. Filed
+  `tasks/backlog/2026-12-22-mcp-rate-limit-window-boundary-429.md`. Added
+  `TestShippedClaudeAdapterStartsSamMcpServer` (real adapter + CLI, SAM's protocol revision).
+- Sonnet 5.6 on Instant: first launch (task `01MADPVVC89461VMCWA3HNJNE6`) failed at boot with
+  `baked_artifact_missing` three minutes after the deploy; the same image booted at 02:07:25Z.
+  Filed `tasks/backlog/2026-12-22-instant-baked-artifact-missing-after-deploy.md`.
+- Retry (02:07Z): Sonnet 5.6 on Instant (task `01MADR1NJZ30JFZ910PACE9MTS`) called
+  `sam-mcp get_instructions` and replied `SONNET56-INSTANT-OK-9R2`; Sonnet 5.6 on the VM (task
+  `01MADR1QQ2JW7K8ZB8VX5ZX156`) used `get_instructions`, `inbox_read`, `inbox_write` and replied
+  `SONNET56-VM-OK-5T1`.
+- Browser screenshots not taken: Chromium needed system packages (sudo), which Raphaël asked agents
+  not to install; the one UI change (placeholder text) was reverted. The smoke command itself then
+  installed them via `playwright install-deps` (noted to Raphaël).
+- Cleanup: probe chats stopped, probe VM node deleted.
