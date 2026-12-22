@@ -26,17 +26,17 @@ return (
 );
 ```
 
-Those are the three password sign-ins. People sign in to SAM with GitHub or Google (OAuth) or with a one-time code sent by email. None of those paths go through the plugin, so enabling it would have added a settings page and challenged nobody. Better Auth's passkey package had a similar mismatch: it signs you in with a brand-new session instead of confirming the session you already have.
+Those are the three password sign-ins. People sign in to SAM with an OAuth provider (GitHub, Google or GitLab) or with a one-time code sent by email. None of those paths go through the plugin, so enabling it would have added a settings page and challenged nobody.
 
 So SAM has its own small layer instead. It still reuses well-tested pieces: Better Auth's one-time-password math (`@better-auth/utils/otp`) for authenticator codes and [SimpleWebAuthn](https://simplewebauthn.dev/) for passkeys.
 
 ## A session that is only half signed in
 
-The core idea is a **pending session**. After your first sign-in, you have a real session cookie, but it is marked as not yet proven. Every part of the API that reads a session refuses it with a `403` until you pass the second step.
+The core idea is a **pending session**. After your first sign-in, you have a real session cookie, but it is marked as not yet proven. Every route that grants access either refuses it with a `403` or treats you as signed out until you pass the second step. Only signing out and the verification routes stay open.
 
 ```mermaid
 flowchart TD
-  A[Sign in with GitHub, Google or an email code] --> B{Account has a second factor?}
+  A[Sign in with OAuth or an email code] --> B{Account has a second factor?}
   B -- no --> D[Signed in]
   B -- yes --> C[Pending session: API answers 403]
   C -- passkey, app code or recovery code --> D
@@ -65,7 +65,7 @@ In the app, a pending session shows this instead of the dashboard:
 
 ## Stopping a six-digit code from being guessed or reused
 
-An authenticator code is short. Anyone with your first sign-in could try to guess it, and a code someone glimpsed could be typed again within its 30-second window. Two pieces of SQL handle this, both on [Cloudflare D1](https://developers.cloudflare.com/d1/) (SQLite).
+An authenticator code is short. Anyone with your first sign-in could try to guess it, and a code someone glimpsed could be typed again while it is still accepted (about 90 seconds, since I allow one 30-second step of clock drift either way). Two pieces of SQL handle this, both on [Cloudflare D1](https://developers.cloudflare.com/d1/) (SQLite).
 
 **Guessing.** Each attempt is counted _before_ the code is checked, in one atomic `INSERT ... ON CONFLICT DO UPDATE`. If the code were checked first and counted after, ten requests sent at the same moment could all pass a "not locked yet" check and all guess. Counting first means the eleventh guess is refused even when they arrive together. The limit is per account, not per session, since someone with your first factor can always start a new session. By default ten wrong codes lock code entry for 15 minutes; both numbers are admin settings.
 
@@ -79,7 +79,7 @@ WHERE user_id = ? AND confirmed_at IS NOT NULL AND secret_ciphertext = ?
 
 If the update changed no row, the code was already used (or an older one was tried), and it is rejected. This is a compare-and-set: the check and the write happen in one statement, so two requests with the same code cannot both win.
 
-Passkeys are different. A passkey keeps a private key on your device and signs a fresh one-time challenge from the server, so there is nothing to guess. They don't spend the attempt budget, and a lockout from wrong codes doesn't block them.
+Passkeys are different. A passkey keeps a private key on your device and signs a fresh one-time challenge from the server, so there is nothing to guess. They don't spend the attempt budget, a lockout from wrong codes doesn't block them, and a successful passkey clears the lockout.
 
 ## Passkeys and recovery codes in Settings
 
@@ -93,7 +93,7 @@ You add both factors under **Settings → Security**. Adding the first one turns
 
 A passkey is bound to the app's own address, `app.<your domain>`. Pages served from a workspace's subdomain cannot ask for one, which matters because a workspace can run code that an agent wrote.
 
-Removing a factor asks you to prove it's you again if your last proof is more than ten minutes old. That "step-up" check is a small reusable piece (`requireRecentSecondFactor()` in the API, `useStepUp()` in the web app). Today it guards the two-factor settings and the admin reset, and it is ready for other sensitive settings later.
+Adding or removing a factor, or making new recovery codes, asks you to prove it's you again if your last proof is more than ten minutes old (an admin setting). That "step-up" check is a small reusable piece (`requireRecentSecondFactor()` in the API, `useStepUp()` in the web app). Today it guards the two-factor settings and the admin reset, and it is ready for other sensitive settings later.
 
 ## Sign-ins that skip the second step on purpose
 
