@@ -11,6 +11,7 @@ export const ADMIN_SETTING_CATEGORIES = [
   'Chat',
   'AI models',
   'Email',
+  'Security',
 ] as const;
 export type AdminSettingCategory = (typeof ADMIN_SETTING_CATEGORIES)[number];
 

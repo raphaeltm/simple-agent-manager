@@ -19,6 +19,10 @@ installation, and anyone who can run commands in the allowed project as the allo
 sign in as the target users you list.
 :::
 
+The agent session does not answer a second factor, even when the target user has
+[two-factor authentication](/docs/guides/two-factor-authentication/) on: the trust you configure
+here stands in for it. Such a session never counts as a fresh second-factor check.
+
 ## How it works
 
 1. The agent runs a command with `exec_with_secrets` and `oidc: { audience }`. Its own SAM

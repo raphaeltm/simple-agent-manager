@@ -77,6 +77,7 @@ export default defineConfig({
             { slug: 'docs/guides/secret-execution' },
             { slug: 'docs/guides/workload-identity' },
             { slug: 'docs/guides/agent-sign-in' },
+            { slug: 'docs/guides/two-factor-authentication' },
             { slug: 'docs/guides/ai-models-for-agents' },
             { slug: 'docs/guides/sam-assistant' },
             { slug: 'docs/guides/sam-connector' },

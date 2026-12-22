@@ -31,6 +31,8 @@ export interface AdminUser {
   avatarUrl: string | null;
   role: UserRole;
   status: UserStatus;
+  /** The user has a confirmed second factor (authenticator app or passkey). */
+  twoFactorEnabled: boolean;
   createdAt: string;
 }
 

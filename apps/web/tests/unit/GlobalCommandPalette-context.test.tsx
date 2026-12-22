@@ -24,7 +24,8 @@ vi.mock('react-router', async () => {
 let mockIsSuperadmin = false;
 const mockSetTheme = vi.fn();
 let mockIsDark = true;
-const mockSignOut = vi.fn();
+// Async like the real `signOut` (callers chain `.catch` on it).
+const mockSignOut = vi.fn().mockResolvedValue(undefined);
 
 vi.mock('../../src/components/AuthProvider', () => ({
   useAuth: () => ({ isSuperadmin: mockIsSuperadmin }),

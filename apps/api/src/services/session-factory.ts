@@ -11,6 +11,7 @@ import {
   isPastHardExpiry,
 } from './agent-sign-in/session-cap';
 import { assertSessionUserApproved, assertUserNotSuspended } from './signup-approval';
+import { assertSecondFactorSatisfied, credentialSessionFields } from './two-factor/session-state';
 
 const DEFAULT_SESSION_DURATION_SECONDS = 7 * 24 * 60 * 60;
 
@@ -55,10 +56,19 @@ export async function createSessionCookieForUser(
     : {};
   // No endpoint context exists here, so BetterAuth cannot discover the request headers itself.
   // Only the bounded lifetime needs overrideAll to replace its default expiry.
+  //
+  // Every caller exchanges a credential minted or configured under a session that already passed
+  // two-factor (token-login: a personal access token; device flow: approval from a verified
+  // browser session; agent sign-in: the operator's AGENT_SIGN_IN_TRUST). The session is marked
+  // `credential`: it passes the sign-in gate and never counts as a recent second factor.
   const session = await ctx.internalAdapter.createSession(
     userId,
     false,
-    { ...address, ...(expiresAt ? { expiresAt, [HARD_EXPIRES_AT_FIELD]: expiresAt } : {}) },
+    {
+      ...address,
+      ...credentialSessionFields(),
+      ...(expiresAt ? { expiresAt, [HARD_EXPIRES_AT_FIELD]: expiresAt } : {}),
+    },
     expiresAt !== undefined
   );
 
@@ -115,6 +125,7 @@ export async function getAuthenticatedUser(
     throw errors.unauthorized('Not authenticated');
   }
   assertUserNotSuspended(session.user);
+  assertSecondFactorSatisfied(session.user, session.session);
   if (isAgentSignInSession(session.session)) {
     throw errors.forbidden('Agent sign-in sessions cannot create credentials');
   }
