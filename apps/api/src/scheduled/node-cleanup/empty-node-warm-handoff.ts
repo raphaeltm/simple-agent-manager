@@ -29,21 +29,28 @@ import type { Env } from '../../env';
 import { log } from '../../lib/logger';
 import { handOffEmptyWorkspaceNode } from '../../services/node-warm-handoff';
 import { persistError } from '../../services/observability';
-import {
-  ACTIVE_WORKSPACE_RESERVATION_STATUS_SQL,
-} from '../../services/workspace-reservation-usage';
+import { ACTIVE_WORKSPACE_RESERVATION_STATUS_SQL } from '../../services/workspace-reservation-usage';
 import {
   boundedWarmPlacementClaimGuardSql,
   type CleanupConfig,
   type CleanupDb,
   cleanupNodeProvenanceSql,
   getNodeWorkspaceIdleThresholdIso,
-  LAST_WORKSPACE_ACTIVITY_SQL,
   markNodeCleanupBackoff,
   type NodeCleanupResult,
 } from './shared';
 
 const RECOVERY_TYPE = 'empty_node_warm_handoff';
+
+/**
+ * Deletion claims and failure diagnostics refresh stopping rows' updated_at on every retry.
+ * For this handoff only, use the actual stop acknowledgement, readiness, or creation instead
+ * (the same fallback clocks as preservedVmRetirementActivitySql). None is written by deletion
+ * retries. Keep LAST_WORKSPACE_ACTIVITY_SQL unchanged: its other callers can destroy nodes.
+ */
+const LAST_HANDOFF_ACTIVITY_SQL = `strftime('%Y-%m-%dT%H:%M:%fZ', COALESCE(MAX(julianday(CASE WHEN w.status = 'stopping'
+  THEN COALESCE(w.stop_runtime_confirmed_at, w.last_activity_at, w.created_at)
+  ELSE w.updated_at END)), julianday(n.created_at)))`;
 
 type Candidate = {
   id: string;
@@ -60,7 +67,7 @@ async function loadCandidates(env: Env, now: Date, config: CleanupConfig): Promi
   const graceThreshold = new Date(now.getTime() - config.emptyNodeWarmHandoffGraceMs).toISOString();
   const claimWindowThreshold = getNodeWorkspaceIdleThresholdIso(now, config);
   const rows = await env.DATABASE.prepare(
-    `SELECT n.id, n.user_id, n.created_at, ${LAST_WORKSPACE_ACTIVITY_SQL} AS last_activity
+    `SELECT n.id, n.user_id, n.created_at, ${LAST_HANDOFF_ACTIVITY_SQL} AS last_activity
      FROM nodes n
      LEFT JOIN workspaces w ON w.node_id = n.id
      WHERE n.status = 'running'
@@ -78,7 +85,7 @@ async function loadCandidates(env: Env, now: Date, config: CleanupConfig): Promi
        )
        ${boundedWarmPlacementClaimGuardSql('n.id')}
      GROUP BY n.id, n.user_id, n.created_at
-     HAVING ${LAST_WORKSPACE_ACTIVITY_SQL} < ?
+     HAVING ${LAST_HANDOFF_ACTIVITY_SQL} < ?
      ORDER BY last_activity ASC
      LIMIT ?`
   )

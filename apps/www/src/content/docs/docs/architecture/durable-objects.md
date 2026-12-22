@@ -227,6 +227,8 @@ A running, healthy, managed workspace VM with no live workspace, no `warm_since`
 warm-node claim and no workspace activity for `NODE_EMPTY_WARM_HANDOFF_GRACE_MS` is handed to
 `markIdle()`, so the normal warm timeout, warm reuse and stopped-node teardown apply. Each
 handoff is recorded in observability with `recoveryType: 'empty_node_warm_handoff'`.
+For `stopping` workspaces, this backstop uses the confirmed runtime stop, last readiness,
+or creation time instead of the `updated_at` clock refreshed by deletion retries.
 
 A VM timeout, transport error, or unknown response is never deletion proof. The queue keeps
 the workspace quarantined in `stopping` and retries with bounded exponential backoff. Every
