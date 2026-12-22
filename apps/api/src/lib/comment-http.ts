@@ -1,13 +1,7 @@
 /**
- * HTTP-boundary helpers shared by the message-comment and library-file-comment
- * routes.
- *
- * These were duplicated across `routes/chat-comments.ts` and
- * `routes/library-comments.ts`. The copies drifted: only the chat one handled
- * errors that had crossed the Durable Object RPC boundary, where the error class
- * is lost and only `name`/`message`/`code` survive — so the library routes turned
- * an expected 404 into a 500. One implementation, used by both
- * (.claude/rules/24-no-duplicate-ui-controls.md).
+ * HTTP helpers shared by message and library-file comment routes. ProjectData's
+ * RPC client restores typed comment errors after custom identity is lost across
+ * isolates; both route families map those errors here so they cannot drift.
  */
 
 import type { CommentStatus } from '@simple-agent-manager/shared';
