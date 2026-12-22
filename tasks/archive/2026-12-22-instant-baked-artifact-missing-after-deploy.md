@@ -1,4 +1,4 @@
-# Instant container reported `baked_artifact_missing` once, shortly after a staging deploy
+# Instant container baked artifacts unreadable after staging deploys
 
 ## Problem
 
@@ -25,11 +25,11 @@ documented to wait for container rollouts (`scripts/deploy/wait-container-rollou
 
 ## Acceptance Criteria
 
-- [ ] Determine which image the failed container ran (rollout state and image digest at 01:46Z)
+- [x] Determine which image the failed container ran (rollout state and image digest at 01:46Z)
       and why it lacked the baked artifacts
-- [ ] If a launch can reach a not-yet-rolled-out or partial image, make the deploy wait cover it,
+- [x] If a launch can reach a not-yet-rolled-out or partial image, make the deploy wait cover it,
       or make the launch path retry `baked_artifact_missing` once instead of failing the task
-- [ ] Surface the container's bootstrap error reason in the task's error message, not only
+- [x] Surface the container's bootstrap error reason in the task's error message, not only
       "Container exited with unexpected exit code: 1"
 
 ## Investigation and implementation (2026-12-22)
@@ -71,11 +71,14 @@ Evidence collected read-only from Cloudflare API and OCI manifests/config/layer 
 - [x] Wire shared snapshot/wait gate around installation-engine API publication, including clean creation.
 - [x] Regression tests first: original code failed 5/12 bootstrap tests and 3/3 deploy-gate tests.
 - [x] Installed SDK slice executes actual bootstrap shell and verifies [78,0] and [78,78] outcomes.
-- [ ] Specialist reviews and task-completion validation.
-- [ ] Staging deploy, immediately launch <=5 Instant sessions total, including an injected failure;
+- [x] Specialist reviews (Cloudflare/security/constitution/test/docs/UI) passed or findings addressed.
+- [x] Final task-completion validation before archive (PASS).
+- [x] Staging deploy, immediately launch <=5 Instant sessions total, including an injected failure;
       max concurrency three, clean resources and release the slot.
-- [ ] Real VM provisioning/heartbeat/access regression verification for deployment changes.
-- [ ] Archive this task, merge after gates, monitor main CI.
+- [x] Real VM provisioning/heartbeat/access regression verification for deployment changes.
+- [x] Archive this task after task-completion validation.
+
+Merge and main CI monitoring remain tracked in the PR and `.do-state.md` after pre-merge archival.
 
 ### Trace and impact
 
@@ -84,7 +87,7 @@ Image build → bootstrap file checks → platform exit → Container SDK startu
 `launchInstantSession` catch persists the message through `failSession` and
 `finalizeWorkspaceLifecycleClosure`. Startup retry occurs before vm-agent workspace provisioning/prompting; the D1 workspace row
 already exists.
-it neither allocates another node/workspace nor retries an ambiguous provisioning operation.
+The retry neither allocates another node/workspace nor retries an ambiguous provisioning operation.
 Launch, wake and SDK implicit starts share the guarded startup; VM provisioning is unchanged.
 Installer publication now pays bounded rollout reads (default every 10 seconds, maximum 20 minutes)
 per API publication; no request-path database reads or infrastructure are added.
@@ -103,3 +106,48 @@ Merging does not deploy production. After the owner approves the next release th
 production installation service, start an Instant chat soon after the update completes and
 confirm it reaches a ready agent. Check bootstrap readiness and absence of named artifact errors.
 Never run Deploy Production.
+
+
+### Completed staging evidence (PR #3198)
+
+- Injected fixture job `f9ddc67f9e37abb3bae8a422d50d42df` completed 09:47:06.220Z,
+  after rollout 1824 reached 100% at 09:46:09.007Z. One session accepted 19.8 seconds later;
+  binaryExecutable=true/versionReadable=false twice, exactly one retry on the same deployment
+  and placement. Its persisted task error names `baked_artifact_missing`.
+- Normal image job `1705397ac55df4668024578f56cb047b` completed 10:06:19.676Z,
+  after rollout 1825 reached 100% at 10:05:35.397Z. First normal session accepted 38 seconds later.
+- Final integrated head `8376808de80928bf98eafe4a0382fd8c92b9fc32` (latest main merged cleanly):
+  job `b3557a3030928d0b43b19e815c737342` completed 10:24:20.414Z, after rollout 1826 reached
+  100% at 10:23:15.949Z. Three sequential sessions began 27,57 and84 seconds after completion.
+  Each reached running/error=null and reported release `2e5201c52d0dce5cba8165573bd60898ce825c6e`.
+  Published image `sha256:989055388af5237b33dfe434c15acb7d1f32c3d1464a37a21c6b6524f470a147`
+  independently inspected: USER node, metadata root:root0644, binary0755.
+
+| Trial | Accepted UTC | Task | Boot result before explicit teardown |
+| --- | --- | --- | --- |
+| 1 | 09:47:25.993 | `01MAEJC4APK0AC1ZWY7RGXM5YQ` | Expected named artifact failure after two attempts |
+| 2 | 10:06:57.608 | `01MAEKFX70RF65VXB4S6YA3BR4` | Running; no error |
+| 3 | 10:24:47.467 | `01MAEMGJW2HJFY3Y610BYSK08C` | Running; no error |
+| 4 | 10:25:17.778 | `01MAEMHESTYQJF47WZCAM8G6ST` | Running; no error |
+| 5 | 10:25:44.313 | `01MAEMJ8HGQG3KQ5A69T4EF43V` | Running; no error |
+
+Exactly five Instant sessions total; concurrency one. All test workspaces were removed and container
+nodes terminalized. Results above were sampled before explicit teardown, which terminalizes tasks.
+The VM was strictly deleted after reconciling one transport timeout; all six test chats were archived.
+
+Live injected failure card confirmed after the final deploy at 375×667 and1280×800, with no browser
+page errors. Library [mobile evidence](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MAEMNE75VBYRBSYXKNDA57W1)
+and [desktop evidence](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MAEMRSFBGZR13J0CQGGAK4VC).
+The actual FailureCard/production-CSS local harness passed18 stress/keyboard/overflow cases at
+375,1280 and320px; UI specialist rubric4/4/4/4/5. No component styles or handlers changed.
+
+Fresh VM task `01MAEMMR5TGCRSVK4ZDCQG610W`, node `01MAEMMZP6TYCXDF14V8NNS9PK`:
+provider create requested10:27:23.641Z, returned10:27:46.576Z, first heartbeat10:29:22.744Z
+(119 seconds from request,96 from response). Two CPUs, expected agent release; system-info and
+real terminal printf round trip at `https://ws-01MAEMTVZVWSRNHP0SZKK4V29T.sammy.party`
+verified10:31:18Z. Strict node removal confirmed10:36:04Z; workspace absent and chats archived.
+Standard smoke:12 passed/1 optional audit skipped. Full integrated checks:41 test tasks
+(API19,371/web5,671),38 typecheck tasks,23 lint tasks,19 build tasks. Source contracts and agent
+instruction budget checks passed. No production deployment was run.
+
+Final task-completion/doc-sync validator: PASS for this task and the related rollout-wait task. Primary staging released10:39:57Z; next queued task notified. Merge and main-CI monitoring remain Phase7 obligations.
