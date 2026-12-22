@@ -411,6 +411,15 @@ test.describe('Docs: workspace terminal tabs', () => {
     // A workspace started from a project chat shows that chat as one tab named Chat.
     await expect(page.getByRole('tab', { name: 'Chat tab: Chat' })).toHaveCount(1);
 
+    // On a phone the strip scrolls to the selected (last) tab; bring the Chat tab back into
+    // view so the image shows every tab the guide describes.
+    await page.getByRole('tablist', { name: 'Workspace sessions' }).evaluate((list) => {
+      for (let el: HTMLElement | null = list as HTMLElement; el; el = el.parentElement) {
+        el.scrollLeft = 0;
+      }
+    });
+    await expect(page.getByRole('tab', { name: 'Chat tab: Chat' })).toBeInViewport();
+
     await assertNoOverflow(page);
     await docsShot(page, isMobile ? 'workspace-terminal-tabs-mobile' : 'workspace-terminal-tabs');
   });

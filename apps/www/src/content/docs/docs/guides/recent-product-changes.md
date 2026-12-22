@@ -53,7 +53,7 @@ Most of these arrived in v2026.12.16; the release is named where it's later.
 
 ### Model changes
 
-The three Claude changes arrive in the first release after v2026.12.21.2.
+The Claude changes below arrive in the first release after v2026.12.21.2.
 
 - **Claude Opus 5.6 and Claude Sonnet 5.6.** Anthropic's newest Opus and Sonnet (1M-token context)
   are selectable for Claude Code in an agent profile and through the SAM AI proxy. Sessions that
@@ -68,7 +68,9 @@ The three Claude changes arrive in the first release after v2026.12.21.2.
   → [Sending a message while the agent works](/docs/guides/chat-features/#sending-a-message-while-the-agent-works)
 - **SAM-managed AI prices for Claude Opus 5.5 and Sonnet 5 now match Anthropic's list prices**:
   $4 / $20 per million input / output tokens for Opus 5.5 (was $5 / $25), and $2 / $10 for Sonnet 5
-  (was $3 / $15). Usage costs and spending caps count new requests at the lower prices.
+  (was $3 / $15). Where SAM prices usage itself (an installation without Cloudflare AI Gateway,
+  and the SAM assistant), Usage and spending caps count new requests at these prices; with AI
+  Gateway, Cloudflare's own figures still decide.
 - **OpenCode** adds Kimi K3.1 Pro Fast, Hy4, GLM-5.3 Fast, DeepSeek V4.1 Flash 1214 Fast, MiniMax
   M3.1 Flash, Gemini Helium, Nemotron 3.5 Super VL and Muse Ember 1.1 (several also on OpenCode
   Go), and renames the DeepSeek V4.1 Flash models to their 1214 versions. It drops Tidepool Alpha
@@ -89,9 +91,10 @@ same files; the old history is kept under the tag `archive/pre-fresh-root-2026-1
   → [Forks can no longer sync with SAM](/docs/guides/self-hosting/#forks-can-no-longer-sync-with-sam)
 - **An installation service updates across the restart** once you approve it: **Check for an
   update** shows **GitHub history was replaced** instead of refusing. Agents cannot start that
-  update. This needs a service that updated itself to v2026.12.16.2 or later before the restart:
-  the version on the service's **Overview** tab shows where yours is. An older service refuses
-  every update after the restart and cannot fix itself: open an issue on GitHub for help moving it.
+  update. This needs a service whose own code is new enough: its **Overview** tab shows v2026.12.16.2
+  or later, it does not say **This service could not update itself**, and its `/health` page shows
+  a `version`. A service that fails any of these refuses every update after the restart and cannot
+  fix itself: open an issue on GitHub for help moving it.
   → [If SAM's GitHub history was replaced](/docs/guides/installer/#if-sams-github-history-was-replaced)
 - **Releases continue on the new history**, starting with v2026.12.19.1 (the same files as
   v2026.12.19).

@@ -13,8 +13,8 @@ from the browser at all; only agents can replace (`replace_library_file`).
 
 Related gaps in a Library of 300 files or more (the server path in `loadServerFiles`): each folder
 view and search shows at most `LIST_DEFAULT_PAGE_SIZE` (50) files with no way to load more, and
-search covers only the current folder and its subfolders. Search results never say which folder a
-file is in.
+search covers only the current folder and its subfolders. Neither search results nor the file
+preview say which folder a file is in.
 
 ## Context
 
@@ -25,6 +25,6 @@ which documents the current behavior: rename the file or delete the old one firs
 
 - [ ] Uploading a same-name file tells the user, and offers to replace the existing file
 - [ ] Replace and move/rename use the existing routes, or the unused client functions are removed
-- [ ] Large libraries can page past 50 files, and search results show each file's folder
+- [ ] Large libraries can page past 50 files, and search results and the preview show each file's folder
 - [ ] Behavioral test through the real upload handler for the duplicate case
 - [ ] The Library guide's Upload files section is updated

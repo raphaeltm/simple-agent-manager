@@ -84,8 +84,8 @@ Claude Code, Codex, Gemini CLI, OpenCode, and Amp are installed with npm and nee
 ## Using a Workspace Directly
 
 Most work happens through chat, but every workspace also has a direct view for hands-on control.
-From a project chat, press **⌘K** (**Ctrl+K** on Windows and Linux) and choose **Go to Workspace**
-to open the workspace behind that chat.
+From a project chat, press **⌘K** (**Ctrl+K** on Windows and Linux; on a phone, open the menu and
+choose **Search**), then choose **Go to Workspace** to open the workspace behind that chat.
 
 To browse every workspace instead, select **Infrastructure** in the main navigation (between
 **Tools** and **Settings**; on a phone, in the menu). It opens the **Nodes** page, which lists each
@@ -115,7 +115,8 @@ server in another, and switch back to the conversation.
 - **Rename a shell's tab** by double-clicking it (long-press on a phone), typing a name, and
   pressing Enter. **Drag** a tab to reorder it.
 - **Close a shell** with the **×** on its tab (on a computer, hover the tab to show it). This ends
-  that shell and anything still running in it.
+  that shell and anything still running in it. The **×** on the **Chat** tab stops the agent
+  instead; see [Agent chat in a workspace](#agent-chat-in-a-workspace).
 - **Find a shell by name.** Each shell's tab shows the branch of the worktree it opened in (or its
   folder, outside a worktree), so shells in the same checkout all show the same branch and their
   names can be crowded out. Hover a tab to see its name, or open the sidebar (**⋮** on a phone):

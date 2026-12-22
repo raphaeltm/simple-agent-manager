@@ -166,8 +166,10 @@ replaced history is refused with `HISTORY_REPLACED`. Your approval is listed und
 access → Recent agent calls and owner approvals**, and the build re-checks the same conditions
 before it starts.
 
-This needs a service that knows about replaced histories: one that updated itself to v2026.12.16.2
-or later before the restart (the version on its **Overview** tab tells you). An older service
+This needs a service whose own code knows about replaced histories. Check three things: the
+deployed version on its **Overview** tab is v2026.12.16.2 or later, the page does not say **This
+service could not update itself**, and its `/health` page shows a `version` (see
+[The service updates itself](#the-service-updates-itself)). A service that fails any of these
 refuses every update after the restart and has no way to fix that itself:
 [open an issue](https://github.com/raphaeltm/simple-agent-manager/issues) and the maintainers will
 help you move it.

@@ -40,10 +40,11 @@ instead; see [Project Files](/docs/guides/project-files/).
 
 ## Search
 
-Type in the search box to find files in every folder, not only the one you are in. Search matches
+Type in the search box to find files in every folder, not only the one you are in (in a Library
+of fewer than 300 files; see below). Search matches
 part of a name, so `payout_` finds `payout_report_2026-12.md` and `payout_retry_runbook.md`
 wherever they are. Folders are hidden while you search, and the count above the results says how
-many matched. Results don't show which folder a file is in: open it to see.
+many matched. Neither the results nor the preview show which folder a file is in.
 
 <picture>
   <source media="(max-width: 40em)" srcset="/images/docs/library-search-mobile.png 2x" />
