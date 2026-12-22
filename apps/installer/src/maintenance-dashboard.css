@@ -464,3 +464,20 @@
     font-size: 0.75rem;
   }
 }
+/* The update channel choice (release-channels.ts): one radio per channel, text wrapping beside it. */
+.update-channel fieldset {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 0;
+  border: 0;
+}
+.update-channel .svc-choice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.update-channel .svc-choice input {
+  flex: none;
+  margin-top: 4px;
+}

@@ -5,8 +5,8 @@
 // anonymous REST calls per hour per address. Those addresses are shared with everyone else's
 // Workers, so anonymous REST calls fail intermittently. Updates are the only way a service gets
 // new code, so a service that cannot read GitHub can never be fixed by an update. Therefore:
-// - the latest release is resolved over git's smart-HTTP protocol (`latestRelease`), which the
-//   REST quota does not count;
+// - the latest release of the owner's channel is resolved over git's smart-HTTP protocol
+//   (release-channels.ts `latestOnChannel`), which the REST quota does not count;
 // - every read retries transient refusals (rate limits, 5xx, timeouts, lost connections) with
 //   bounded backoff inside one time budget per owner action (`githubReads`);
 // - an owner may add a read-only GitHub token (github-token.ts), sent only to GitHub's API and
@@ -19,7 +19,8 @@ import { positive } from './html';
 export const UPSTREAM_REPOSITORY = 'raphaeltm/simple-agent-manager';
 export const GITHUB_API = 'https://api.github.com/repos/' + UPSTREAM_REPOSITORY;
 export const GITHUB_RAW = 'https://raw.githubusercontent.com/' + UPSTREAM_REPOSITORY + '/';
-const GIT_UPLOAD_PACK = 'https://github.com/' + UPSTREAM_REPOSITORY + '.git/git-upload-pack';
+/** git's smart-HTTP endpoint for the release lookup (release-channels.ts). */
+export const GIT_UPLOAD_PACK = 'https://github.com/' + UPSTREAM_REPOSITORY + '.git/git-upload-pack';
 const USER_AGENT = 'SAM-owner-maintenance';
 /** Hosts the owner's token may be sent to. Never github.com, an Artifacts or any other host. */
 const TOKEN_HOSTS = ['api.github.com', 'raw.githubusercontent.com'];
@@ -329,83 +330,6 @@ export async function githubJson<T>(
   } catch {
     throw new ReadFailure({ check, cause: 'invalid' });
   }
-}
-
-// --- The latest release, over git's smart-HTTP protocol (v2 `ls-refs`) ---
-//
-// One POST lists every release tag with its peeled commit (about 8 KB in December 2026, growing
-// by about 40 KB a year). git's protocol is not counted by the REST quota.
-// Condition: "the newest published release". Signal: "the newest vYYYY.MM.DD[.N] tag", which
-// release.yml pushes immediately before creating the release. They differ only between that push
-// and `gh release create`, or when a release is deleted and its tag kept. Either way the commit
-// is pinned, shown to the owner for approval, and passes the same forward-only and protocol checks.
-
-const RELEASE_TAG = /^refs\/tags\/(v(\d{4})\.(\d{2})\.(\d{2})(?:\.(\d{1,4}))?)$/;
-/** Largest ls-refs answer read: decades of daily tags. */
-const LS_REFS_LIMIT = 4 * 1024 * 1024;
-
-function pktLine(text: string): string {
-  return (new TextEncoder().encode(text).byteLength + 4).toString(16).padStart(4, '0') + text;
-}
-const LS_REFS_REQUEST =
-  pktLine('command=ls-refs\n') +
-  pktLine('object-format=sha1\n') +
-  '0001' +
-  pktLine('peel\n') +
-  pktLine('ref-prefix refs/tags/v\n') +
-  '0000';
-
-/** Parses a protocol v2 ls-refs answer into ref -> commit (peeled when the tag is annotated). */
-export function parseLsRefs(bytes: Uint8Array): Map<string, string> {
-  // Packet lengths count bytes, so the cursor moves over bytes and each payload is decoded on
-  // its own: a ref name with non-ASCII characters must not shift the next packet.
-  const decoder = new TextDecoder();
-  const invalid = () => new ReadFailure({ check: 'release', cause: 'invalid' });
-  const refs = new Map<string, string>();
-  let at = 0;
-  for (;;) {
-    if (at + 4 > bytes.byteLength) throw invalid();
-    const header = decoder.decode(bytes.subarray(at, at + 4));
-    if (!/^[0-9a-f]{4}$/.test(header)) throw invalid();
-    const length = Number.parseInt(header, 16);
-    if (length === 0) return refs; // flush-pkt: the end of the list
-    if (length < 4 || at + length > bytes.byteLength) throw invalid();
-    const line = decoder.decode(bytes.subarray(at + 4, at + length)).replace(/\n$/, '');
-    at += length;
-    const match = /^([0-9a-f]{40}) (\S+)(?: peeled:([0-9a-f]{40}))?$/.exec(line);
-    const [, sha, ref, peeled] = match ?? [];
-    if (sha && ref) refs.set(ref, peeled ?? sha);
-  }
-}
-
-/** Whether release key `a` (year, month, day, suffix) sorts after `b`. */
-function newer(a: number[], b: number[]): boolean {
-  for (let index = 0; index < a.length; index++)
-    if (a[index] !== b[index]) return (a[index] ?? 0) > (b[index] ?? 0);
-  return false;
-}
-
-/** The newest release tag and its commit, or throws ReadFailure('release'). */
-export async function latestRelease(reads: GithubReads): Promise<{ tag: string; commit: string }> {
-  const answer = await githubBytes('release', GIT_UPLOAD_PACK, reads, LS_REFS_LIMIT, {
-    method: 'POST',
-    headers: {
-      'Git-Protocol': 'version=2',
-      'Content-Type': 'application/x-git-upload-pack-request',
-      Accept: 'application/x-git-upload-pack-result',
-    },
-    body: LS_REFS_REQUEST,
-  });
-  const refs = parseLsRefs(answer);
-  let best: { tag: string; commit: string; key: number[] } | undefined;
-  for (const [ref, commit] of refs) {
-    const [, tag, year, month, day, suffix] = RELEASE_TAG.exec(ref) ?? [];
-    if (!tag) continue;
-    const key = [year, month, day, suffix ?? '0'].map(Number);
-    if (!best || newer(key, best.key)) best = { tag, commit, key };
-  }
-  if (!best) throw new ReadFailure({ check: 'release', cause: 'invalid' });
-  return { tag: best.tag, commit: best.commit };
 }
 
 // --- What the owner reads ---

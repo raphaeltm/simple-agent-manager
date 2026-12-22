@@ -3,6 +3,7 @@
 import { escape } from './html';
 import { maintenanceMatches } from './jobs';
 import type { OverviewState } from './owner-page';
+import { CHANNEL_NAMES, type UpdateChannel } from './release-channels';
 import type { Section } from './section';
 import { serviceUpdateNotice } from './self-update';
 import type {
@@ -94,7 +95,7 @@ export function overviewSection(service: ServiceContext, state: OverviewState): 
     : '';
   const tail =
     unreachable +
-    versionPane(deployed, notice, active || retry) +
+    versionPane(deployed, notice, active || retry, state.channel) +
     detailsPane(config, adopted, job);
   if (!active && !retry && deployed)
     return {
@@ -231,14 +232,21 @@ function progressBlock(
 }
 
 /** The deployed source, the update check and the service's own update. */
-function versionPane(deployed: string | undefined, notice: string, busy: boolean): string {
+function versionPane(
+  deployed: string | undefined,
+  notice: string,
+  busy: boolean,
+  channel: UpdateChannel
+): string {
   if (!deployed && !notice) return '';
   return (
     '<section class="svc-pane sam-glass sam-glass-rim"><div class="svc-pane-head"><h2>Version</h2></div>' +
     (deployed
       ? '<div class="svc-row"><div><p class="svc-row-label">Deployed source</p><p class="svc-mono">' +
         short(deployed) +
-        '</p></div>' +
+        '</p><p class="svc-meta">' +
+        CHANNEL_NAMES[channel] +
+        ' channel &middot; <a href="/?tab=settings">change</a></p></div>' +
         (busy
           ? ''
           : '<form method="post" action="/update-preview"><button class="svc-btn sam-raised">Check for an update</button></form>') +

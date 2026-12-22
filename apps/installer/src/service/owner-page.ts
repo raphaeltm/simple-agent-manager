@@ -18,6 +18,7 @@ import { accessPane, dashboardPage, escape, fragment } from './html';
 import { JOB_WATCH_FAILURES_KEY, jobUnsettled } from './job-watch';
 import { builderSnapshot, maintenanceMatches } from './jobs';
 import { overviewSection } from './panel';
+import { type UpdateChannel, updateChannel, updateChannelSection } from './release-channels';
 import { sourceSection } from './repo-page';
 import type { InternalRepoRecord } from './repo-sync';
 import { ensureInternalRepoAlarm, internalRepoStale } from './repo-sync';
@@ -62,6 +63,8 @@ export interface OverviewState {
   job: BuilderJobView;
   /** The builder could not be read; the page says so and keeps refreshing. */
   unreachable: boolean;
+  /** The owner's update channel (release-channels.ts), shown with the update check. */
+  channel: UpdateChannel;
 }
 
 async function overviewState(service: ServiceContext): Promise<OverviewState | null> {
@@ -87,7 +90,7 @@ async function overviewState(service: ServiceContext): Promise<OverviewState | n
     !(await service.state.storage.get<number>(JOB_WATCH_FAILURES_KEY))
   )
     await bringAlarmForward(service.state.storage, Date.now() + jobWatchMs(service));
-  return { manifest, job, unreachable };
+  return { manifest, job, unreachable, channel: await updateChannel(service) };
 }
 
 async function renderSection(
@@ -103,7 +106,11 @@ async function renderSection(
     return sourceSection(await service.state.storage.get<InternalRepoRecord>('internalRepo'));
   if (name === 'agents') return agentAccessSection(service, origin);
   return {
-    html: (await stagingModeSection(service)) + githubTokenSection(service) + accessPane(),
+    html:
+      (await updateChannelSection(service)) +
+      (await stagingModeSection(service)) +
+      githubTokenSection(service) +
+      accessPane(),
   };
 }
 

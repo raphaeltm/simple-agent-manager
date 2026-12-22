@@ -6,12 +6,9 @@ import {
   githubFetch,
   githubJson,
   githubReads,
-  latestRelease,
-  parseLsRefs,
   ReadFailure,
   readFailureSentence,
 } from '../src/service/github-read';
-import { lsRefsResponse } from './source-policy-fixture';
 
 const token = 'github_pat_' + 'S'.repeat(40);
 const compare = GITHUB_API + '/compare/' + 'a'.repeat(40) + '...' + 'b'.repeat(40);
@@ -54,80 +51,6 @@ const limited = (reset = Math.floor(Date.now() / 1000) + 3600) =>
   });
 const noWait = (extra: Record<string, string> = {}) =>
   githubReads({ GITHUB_READ_BACKOFF_MS: '0', ...extra });
-
-describe('the latest release over git smart-HTTP', () => {
-  it('asks git ls-refs for release tags and picks the newest, suffixes included', async () => {
-    const seen = answers(
-      lsRefsResponse({
-        'v2026.09.21': '1'.repeat(40),
-        'v2026.12.11': '2'.repeat(40),
-        'v2026.12.11.2': '3'.repeat(40),
-        'v2026.12.11.10': '4'.repeat(40),
-        'v2026.12.10': '5'.repeat(40),
-        // Not release tags: never chosen, however they sort.
-        'vendor-snapshot': '6'.repeat(40),
-        'v2099.01.01-rc': '7'.repeat(40),
-      })
-    );
-    await expect(latestRelease(noWait({ GITHUB_READ_TOKEN: token }))).resolves.toEqual({
-      tag: 'v2026.12.11.10',
-      commit: '4'.repeat(40),
-    });
-    expect(seen).toHaveLength(1);
-    expect(seen[0]!.url).toBe(
-      'https://github.com/raphaeltm/simple-agent-manager.git/git-upload-pack'
-    );
-    // Protocol v2 commands are POSTed; a GET with a body would be refused before it is sent.
-    expect(seen[0]!.init!.method).toBe('POST');
-    const headers = seen[0]!.init!.headers as Record<string, string>;
-    expect(headers['Git-Protocol']).toBe('version=2');
-    expect(String(seen[0]!.init!.body)).toContain('command=ls-refs');
-    expect(String(seen[0]!.init!.body)).toContain('ref-prefix refs/tags/v');
-    // The owner's token goes to GitHub's API and raw hosts only, never github.com.
-    expect(headers.Authorization).toBeUndefined();
-    // No REST call at all.
-    expect(seen.some(({ url }) => url.includes('api.github.com'))).toBe(false);
-  });
-
-  it('reads packet lengths as bytes: a non-ASCII ref before a release does not break the list', async () => {
-    // A 2-byte character makes the packet one byte longer than its UTF-16 length.
-    answers(
-      lsRefsResponse({
-        'vendor-café': '6'.repeat(40),
-        'v2026.12.13': '8'.repeat(40),
-      })
-    );
-    await expect(latestRelease(noWait())).resolves.toEqual({
-      tag: 'v2026.12.13',
-      commit: '8'.repeat(40),
-    });
-  });
-
-  it('uses the peeled commit of an annotated tag and the object of a lightweight one', () => {
-    const encode = (text: string) => new TextEncoder().encode(text);
-    const pkt = (line: string) => (line.length + 4).toString(16).padStart(4, '0') + line;
-    const refs = parseLsRefs(
-      encode(
-        pkt(`${'a'.repeat(40)} refs/tags/v2026.12.12 peeled:${'b'.repeat(40)}\n`) +
-          pkt(`${'c'.repeat(40)} refs/tags/v2026.12.13\n`) +
-          '0000'
-      )
-    );
-    expect(refs.get('refs/tags/v2026.12.12')).toBe('b'.repeat(40));
-    expect(refs.get('refs/tags/v2026.12.13')).toBe('c'.repeat(40));
-  });
-
-  it('refuses a malformed or truncated answer, and an answer without release tags', async () => {
-    expect(() => parseLsRefs(new TextEncoder().encode('zzzz'))).toThrow(ReadFailure);
-    expect(() => parseLsRefs(new TextEncoder().encode('00ff' + 'x'.repeat(10)))).toThrow(
-      ReadFailure
-    );
-    answers(lsRefsResponse({ 'vendor-snapshot': '6'.repeat(40) }));
-    await expect(latestRelease(noWait())).rejects.toMatchObject({
-      info: { check: 'release', cause: 'invalid' },
-    });
-  });
-});
 
 describe('retries and precise failures', () => {
   it('retries a rate-limited read and succeeds when GitHub allows it again', async () => {

@@ -1,10 +1,19 @@
-// The owner's update flow: `/update-preview` checks the latest release and asks for approval,
-// `/update` re-checks the approved release and requests the job (jobs.ts requestJob).
+// The owner's update flow: `/update-preview` checks the newest release on the owner's channel
+// (release-channels.ts) and asks for approval, `/update` re-checks the approved release and
+// requests the job (jobs.ts requestJob). Every channel passes the same checks.
 import { recordAudit } from './agent-audit';
-import { githubReads, latestRelease, ReadFailure, readFailureSentence } from './github-read';
+import { githubReads, ReadFailure, readFailureSentence } from './github-read';
 import { historyReplacedPreview } from './history-replaced';
 import { escape, hash, page, random, seeHome } from './html';
 import { checkSource, maintenanceMatches, requestJob } from './jobs';
+import {
+  CHANNEL_NAMES,
+  type ChannelRelease,
+  installedAhead,
+  latestOnChannel,
+  releaseLabel,
+  updateChannel,
+} from './release-channels';
 import type { SourceVerification } from './source-policy';
 import type { BuilderJobView, InstallationManifest, ServiceContext } from './types';
 
@@ -33,9 +42,11 @@ export async function updatePreview(
     );
   // One budget for every GitHub read of this check (github-read.ts).
   const reads = githubReads(service.env);
-  let release: { tag: string; commit: string };
+  const channel = await updateChannel(service);
+  const name = CHANNEL_NAMES[channel];
+  let release: ChannelRelease | undefined;
   try {
-    release = await latestRelease(reads);
+    release = await latestOnChannel(reads, channel);
   } catch (error) {
     return page(
       '<h1>Could not check releases</h1><p>' +
@@ -49,12 +60,42 @@ export async function updatePreview(
       502
     );
   }
+  if (!release)
+    return page(
+      '<h1>No ' +
+        name +
+        ' release yet</h1><p>The ' +
+        name +
+        ' channel has no release yet. Your installation is unchanged. Check again later, or choose another channel under Settings.</p><p><a href="/">Return to maintenance</a></p>'
+    );
   const commit = { sha: release.commit };
   if (commit.sha === manifest.lastSuccessfulCommit)
-    return page('<h1>You are up to date</h1><p><a href="/">Return to maintenance</a></p>');
+    return page(
+      '<h1>You are up to date</h1><p>You run the newest ' +
+        name +
+        ' release.</p><p><a href="/">Return to maintenance</a></p>'
+    );
   const verified = await checkSource(service, manifest, commit.sha, false, reads);
   if (!verified.ok && verified.reason === 'history-replaced' && manifest.lastSuccessfulCommit)
     return historyReplacedPreview(service, manifest, release);
+  // A slower channel than the one the installation was updated from: never a step back.
+  if (
+    !verified.ok &&
+    verified.reason === 'not-forward' &&
+    manifest.lastSuccessfulCommit &&
+    (await installedAhead(commit.sha, manifest.lastSuccessfulCommit, reads))
+  )
+    return page(
+      '<h1>You are ahead of ' +
+        name +
+        '</h1><p>Your installation runs a newer version than the newest ' +
+        name +
+        ' release (' +
+        escape(releaseLabel(release)) +
+        '). Updates never move backwards, so nothing is offered now: you will be offered the next ' +
+        name +
+        ' release that contains your current version. Your installation is unchanged.</p><p><a href="/">Return to maintenance</a></p>'
+    );
   if (!verified.ok)
     return page(
       '<h1>Update unavailable</h1><p>' +
@@ -74,9 +115,11 @@ export async function updatePreview(
   };
   await service.state.storage.put('installation', manifest);
   return page(
-    '<h1>Review your update</h1><p>Release ' +
-      escape(release.tag) +
-      '<code>' +
+    '<h1>Review your update</h1><p>' +
+      escape(releaseLabel(release)) +
+      ' on the ' +
+      name +
+      ' channel <code>' +
       escape(commit.sha) +
       '</code> will be built in your account. Databases pass the same migration safety checks. This is a code update, not a database rollback.</p><form method="post" action="/update"><input type="hidden" name="approval" value="' +
       approval +
