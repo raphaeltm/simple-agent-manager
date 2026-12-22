@@ -79,7 +79,7 @@ describe('provider orphan failure recovery through real provider HTTP', () => {
           operation: 'listVMs',
           statusCode: 503,
           attempt: 1,
-          recoveryAction: 'retry-once',
+          recoveryAction: 'retry-if-budget',
         }),
       }),
     ]);
@@ -188,6 +188,7 @@ describe('provider orphan failure recovery through real provider HTTP', () => {
     });
     expect((await runProviderOrphanReconciliation(testEnv)).errors).toBe(1);
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(diagnostics()[0]?.context?.recoveryAction).toBe('retry-if-budget');
   });
 
   it('defers throttling to the next tick without immediately replaying the request', async () => {
@@ -218,7 +219,7 @@ describe('provider orphan failure recovery through real provider HTTP', () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(2);
     expect(diagnostics()[0]?.context).toMatchObject({
       failureCategory: 'transient',
-      recoveryAction: 'retry-once',
+      recoveryAction: 'retry-if-budget',
     });
   });
 
@@ -351,6 +352,17 @@ describe('provider orphan failure recovery through real provider HTTP', () => {
       expect(JSON.stringify(diagnostics())).not.toContain('private-fixture-token');
     }
   );
+
+  it('can disable immediate inventory replay through configuration', async () => {
+    globalThis.fetch = vi.fn(async () =>
+      json({ error: { code: 'service_unavailable', message: 'synthetic outage' } }, 503)
+    );
+    const testEnv = env();
+    testEnv.PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS = '1';
+    expect((await runProviderOrphanReconciliation(testEnv)).errors).toBe(1);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(diagnostics()[0]?.context?.recoveryAction).toBe('retry-next-tick');
+  });
 
   it('pins real provider error status, code and message fidelity', async () => {
     globalThis.fetch = vi.fn(async () =>

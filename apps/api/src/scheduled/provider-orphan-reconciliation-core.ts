@@ -33,6 +33,7 @@ import {
   type ProviderErrorKey,
 } from './provider-orphan-destroy';
 import {
+  DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS,
   INFRASTRUCTURE_ACCOUNT,
   isRetryableInventoryFailure,
   type OrphanAccount,
@@ -249,7 +250,15 @@ async function resolveProvider(env: Env): Promise<ProviderResolution> {
   try {
     const credential = await getPlatformCloudCredential(
       drizzle(env.DATABASE),
-      getCredentialEncryptionKey(env)
+      getCredentialEncryptionKey(env),
+      undefined,
+      (selected) => {
+        account = {
+          credentialSource: 'platform',
+          credentialReference: `platform_credentials:${selected.credentialId}`,
+          provider: selected.provider,
+        };
+      }
     );
     if (!credential) {
       return {
@@ -312,7 +321,14 @@ async function discoverServers(
   // One idempotent read replay only; reserve a full request budget before starting it.
   // Mutating operations are never replayed here. Exhaustion leaves the sweep failed and
   // eligible for the next cron tick, rather than hiding a real platform outage.
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  const maxAttempts = Math.min(
+    DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS,
+    parsePositiveInt(
+      env.PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS,
+      DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS
+    )
+  );
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       return {
         servers: await provider.listVMs(
@@ -330,7 +346,7 @@ async function discoverServers(
       };
     } catch (error) {
       const retrying =
-        attempt === 1 &&
+        attempt < maxAttempts &&
         isRetryableInventoryFailure(error) &&
         Date.now() + bounds.requestTimeoutMs < bounds.deadline;
       await recordOrphanFailure(env, account, 'listVMs', error, { attempt, retrying });

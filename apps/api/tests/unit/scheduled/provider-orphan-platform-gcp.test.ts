@@ -247,3 +247,24 @@ describe('platform GCP orphan sweep configuration and authentication', () => {
     expect(deleteVM).not.toHaveBeenCalled();
   });
 });
+
+it('attributes a selected platform row even when its ciphertext cannot be decrypted', async () => {
+  const { env, fetchMock } = await setup();
+  state.rows[0]!.encryptedToken = 'invalid-ciphertext';
+  const result = await runProviderOrphanReconciliation(env);
+  expect(result.errors).toBe(1);
+  expect(fetchMock).not.toHaveBeenCalled();
+  const { persistError } = await import('../../../src/services/observability');
+  expect(persistError).toHaveBeenCalledWith(
+    env.OBSERVABILITY_DATABASE,
+    expect.objectContaining({
+      context: expect.objectContaining({
+        credentialReference: 'platform_credentials:platform-gcp',
+        provider: 'gcp',
+        operation: 'resolveCredential',
+      }),
+    }),
+    env
+  );
+  expect(JSON.stringify(vi.mocked(persistError).mock.calls)).not.toContain('invalid-ciphertext');
+});

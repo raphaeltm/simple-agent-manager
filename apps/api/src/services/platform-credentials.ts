@@ -13,7 +13,8 @@ import { fingerprintEncryptedProviderCredential } from './provider-credential-ex
 export async function getPlatformCloudCredential(
   db: ReturnType<typeof drizzle>,
   encryptionKey: string,
-  targetProvider?: CredentialProvider
+  targetProvider?: CredentialProvider,
+  onSelected?: (credential: { credentialId: string; provider: string }) => void
 ): Promise<{
   decryptedToken: string;
   provider: CredentialProvider;
@@ -41,6 +42,8 @@ export async function getPlatformCloudCredential(
     return null;
   }
 
+  // Let callers retain safe account attribution if decryption/fingerprinting fails.
+  onSelected?.({ credentialId: row.id, provider: row.provider });
   const decryptedToken = await decrypt(row.encryptedToken, row.iv, encryptionKey);
   const credentialFingerprint = await fingerprintEncryptedProviderCredential(
     row.encryptedToken,
