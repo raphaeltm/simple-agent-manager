@@ -69,6 +69,22 @@ WebSocket echo can replace the optimistic row without duplicating it.
 
 All endpoints require normal project/session authorization.
 
+### Mutation replay and errors (current runtime)
+
+Create, reply, resolve and reopen mutations accept an optional `clientMutationId`.
+An identical replay succeeds idempotently: create/reply return `200` with the
+original thread or reply, and status mutations remain `200`. The thread version
+does not advance for an identical replay. Reusing the key with different mutation
+content returns `409 CONFLICT`; content includes the body, quote, actor and, for
+message comments, the resolved mentions list as applicable to the mutation.
+
+Invalid comment content returns `400 BAD_REQUEST`, missing anchors or threads
+return `404 NOT_FOUND`, and configured thread/reply count limits return
+`422 UNPROCESSABLE_ENTITY`. These domain errors retain their HTTP status after
+crossing the ProjectData Durable Object RPC boundary. Unrelated internal failures
+remain server errors. The MCP comment tools report expected comment domain
+rejections as JSON-RPC `-32602` (invalid params).
+
 ### List session message comments
 
 `GET /api/projects/:projectId/sessions/:sessionId/comments?anchorKind=message`

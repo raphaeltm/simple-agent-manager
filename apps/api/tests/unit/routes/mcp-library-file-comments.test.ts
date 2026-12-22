@@ -10,7 +10,8 @@ import type { JsonRpcResponse, McpTokenData } from '../../../src/routes/mcp/_hel
 
 const findFirstMock = vi.fn();
 
-vi.mock('../../../src/services/project-data', () => ({
+vi.mock('../../../src/services/project-data', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/services/project-data')>()),
   createFileCommentThread: vi.fn(),
   listFileCommentThreads: vi.fn(),
 }));
