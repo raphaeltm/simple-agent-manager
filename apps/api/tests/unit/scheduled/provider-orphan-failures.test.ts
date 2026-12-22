@@ -364,6 +364,105 @@ describe('provider orphan failure recovery through real provider HTTP', () => {
     expect(diagnostics()[0]?.context?.recoveryAction).toBe('retry-next-tick');
   });
 
+  it.each(['resolveCredential', 'advanceCredentialCursor', 'writeLastRun'])(
+    'records the %s diagnostic contract',
+    async (operation) => {
+      const testEnv = env();
+      const {
+        listInventoryCredentials,
+        resolveInventoryProvider,
+        markInventoryCredentialAttempted,
+      } = await import('../../../src/scheduled/provider-orphan-credentials');
+      globalThis.fetch = vi.fn(async () => json({ servers: [] }));
+      if (operation === 'writeLastRun')
+        vi.mocked(testEnv.KV.put).mockRejectedValueOnce(new Error('private-fixture-token'));
+      else {
+        vi.mocked(listInventoryCredentials).mockResolvedValue([
+          { id: 'account-fixture', userId: 'owner-fixture', projectId: null, provider: 'hetzner' },
+        ] as never);
+        if (operation === 'resolveCredential')
+          vi.mocked(resolveInventoryProvider).mockRejectedValueOnce(
+            new Error('private-fixture-token')
+          );
+        else {
+          vi.mocked(resolveInventoryProvider).mockResolvedValueOnce({
+            provider: new HetznerProvider('account-token', 'fsn1'),
+          } as never);
+          vi.mocked(markInventoryCredentialAttempted).mockRejectedValueOnce(
+            new Error('private-fixture-token')
+          );
+        }
+      }
+      const result = await runProviderOrphanReconciliation(testEnv);
+      expect(result.accountErrors).toBe(operation === 'resolveCredential' ? 1 : 0);
+      expect(result.errors).toBe(operation === 'advanceCredentialCursor' ? 1 : 0);
+      expect(diagnostics()[0]?.context).toMatchObject({
+        operation,
+        recoveryAction:
+          operation === 'resolveCredential'
+            ? 'inspect-account-operation'
+            : 'inspect-infrastructure',
+      });
+      expect(JSON.stringify(diagnostics())).not.toContain('private-fixture-token');
+    }
+  );
+
+  it('reclaims only the proven owned orphan after a transient list failure', async () => {
+    const testEnv = env();
+    const nodeId = '01kx84mcg1yn1tqvwr60b3g70a';
+    const owned = {
+      id: 101,
+      name: 'synthetic',
+      created: '2026-01-01T00:00:00Z',
+      status: 'running',
+      labels: {
+        managed: 'simple-agent-manager',
+        env: 'staging',
+        installation: testEnv.SAM_INSTALLATION_ID,
+        node: nodeId,
+      },
+      public_net: { ipv4: { ip: '192.0.2.1' }, ipv6: null },
+      server_type: { name: 'cx23' },
+      datacenter: { location: { name: 'fsn1' } },
+    };
+    testEnv.DATABASE = {
+      prepare: () => ({
+        bind: () => ({
+          all: async () => ({
+            success: true,
+            results: [{ requested_id: nodeId, id: null, status: null, provider_instance_id: null }],
+          }),
+        }),
+      }),
+    } as never;
+    let listingAttempts = 0;
+    const fetchMock = vi.fn(async (input, init) => {
+      if (init?.method === 'DELETE') return json({ action: { status: 'success' } });
+      if (new URL(String(input)).pathname.endsWith('/101')) return json({ server: owned });
+      if (++listingAttempts === 1)
+        return json({ error: { code: 'service_unavailable', message: 'synthetic outage' } }, 503);
+      return json({
+        servers: [
+          owned,
+          { ...owned, id: 102, labels: { ...owned.labels, installation: 'f'.repeat(32) } },
+        ],
+      });
+    });
+    globalThis.fetch = fetchMock;
+    expect(await runProviderOrphanReconciliation(testEnv)).toMatchObject({
+      errors: 0,
+      destroyed: 1,
+      skippedForeignInstallation: 1,
+    });
+    expect(
+      fetchMock.mock.calls
+        .filter(([, init]) => init?.method === 'DELETE')
+        .map(([input]) => new URL(String(input)).pathname)
+    ).toEqual(['/v1/servers/101']);
+    expect(listingAttempts).toBe(2);
+    expect(diagnostics()[0]?.context?.operation).toBe('listVMs');
+  });
+
   it('pins real provider error status, code and message fidelity', async () => {
     globalThis.fetch = vi.fn(async () =>
       json({ error: { code: 'service_unavailable', message: 'synthetic outage' } }, 503)

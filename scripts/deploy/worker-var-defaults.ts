@@ -30,6 +30,7 @@
  * `_RATE_LIMIT_WINDOW_SECONDS`), which the proof test cannot call.
  */
 export const OMITTED_WORKER_VAR_DEFAULTS: Readonly<Record<string, string>> = {
+  PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS: '2',
   SAM_MODEL: '@cf/deepseek-ai/deepseek-v4.1-flash-1017',
   AI_PROXY_DEFAULT_MODEL: '@cf/google/gemma-4-26b-a4b-it',
   // Managed VM tunnel transport, connector startup, and owned-resource cleanup

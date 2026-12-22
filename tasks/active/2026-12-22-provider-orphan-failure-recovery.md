@@ -14,8 +14,8 @@ Business logic and security sensitive change in the API scheduled path. No new e
 
 - [x] Trace existing reconciliation and evidence; preserve uncertainty where history is unavailable.
 - [x] Write real-provider regression and platform-failure control; prove red before implementation.
-- [ ] Add bounded inventory read retry and safe durable failure diagnostics for all operations.
-- [ ] Cover isolation, timeout/budget, persistence failure, deletion failure and infrastructure controls.
+- [x] Add bounded inventory read retry and safe durable failure diagnostics for all operations.
+- [x] Cover isolation, timeout/budget, persistence failure, deletion failure and infrastructure controls.
 - [ ] Run relevant tests, lint, typecheck, build and specialist reviews.
 - [ ] Deploy through the freer staging service; verify clean run and simulated failure without provisioning.
 - [ ] Complete review/CI gates, merge and watch main CI.
@@ -24,3 +24,9 @@ Business logic and security sensitive change in the API scheduled path. No new e
 ## Acceptance
 
 Transient listing can recover within one bounded retry. Exhausted transient failures retry on a subsequent eligible tick. Platform credential failures still count as sweep errors. Every failure records credential scope/reference, provider, operation, attempt, safe classification/status and recovery action. No unproven resource is deleted. Staging and main CI evidence recorded in PR.
+
+## Implementation validation
+
+112 tests pass across all seven orphan suites, including actual provider 503 recovery followed by ownership-proven reclamation, retained platform decryption attribution, every failure-operation diagnostic contract, cursor/infrastructure controls, retry disablement and deadline exhaustion during diagnostic persistence. Five existing configuration-default tests cover the new setting through its real resolver. API build/typecheck and scoped ESLint pass. Full API suite and staging/PR gates remain pending.
+
+Local reviews: security finding addressed with selected-row metadata callback; Cloudflare/constitution findings addressed with configurable replay, conditional retry wording and omitted-default registration/proof. No ownership guard changes.

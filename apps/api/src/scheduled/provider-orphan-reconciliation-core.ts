@@ -321,13 +321,7 @@ async function discoverServers(
   // One idempotent read replay only; reserve a full request budget before starting it.
   // Mutating operations are never replayed here. Exhaustion leaves the sweep failed and
   // eligible for the next cron tick, rather than hiding a real platform outage.
-  const maxAttempts = Math.min(
-    DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS,
-    parsePositiveInt(
-      env.PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS,
-      DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS
-    )
-  );
+  const maxAttempts = getProviderOrphanListMaxAttempts(env);
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       return {
@@ -476,4 +470,16 @@ async function loadClaimsOrAbort(
       },
     };
   }
+}
+
+export function getProviderOrphanListMaxAttempts(
+  env: Pick<Env, 'PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS'>
+): number {
+  return Math.min(
+    DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS,
+    parsePositiveInt(
+      env.PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS,
+      DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS
+    )
+  );
 }

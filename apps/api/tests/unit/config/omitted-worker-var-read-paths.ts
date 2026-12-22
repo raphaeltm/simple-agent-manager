@@ -55,6 +55,7 @@ import { resolveMaxMessageBytes } from '../../../src/routes/workspaces/runtime';
 import { throttleKey } from '../../../src/scheduled/failed-sweep-notifications';
 import { resolveCleanupConfig } from '../../../src/scheduled/node-cleanup/config';
 import { resolveOperatorNotificationThrottleMs } from '../../../src/scheduled/operator-notifications';
+import { getProviderOrphanListMaxAttempts } from '../../../src/scheduled/provider-orphan-reconciliation-core';
 import { isReverseTunnelInstallation } from '../../../src/selfhost/reverse-tunnel/env';
 import { getAcpInteractionConfig } from '../../../src/services/acp-interaction-config';
 import { buildAcpInteractionRuntimeConfig } from '../../../src/services/acp-interaction-runtime-config';
@@ -102,6 +103,11 @@ const asEnv = <T>(env: WorkerVars): T => env as unknown as T;
 const API = 'apps/api/src';
 
 export const READ_PATHS: readonly ReadPath[] = [
+  {
+    label: 'provider orphan inventory replay',
+    sources: ['apps/api/src/scheduled/provider-orphan-reconciliation-core.ts'],
+    read: (env) => getProviderOrphanListMaxAttempts(env),
+  },
   {
     label: 'Artifacts repository browse budgets',
     sources: [
