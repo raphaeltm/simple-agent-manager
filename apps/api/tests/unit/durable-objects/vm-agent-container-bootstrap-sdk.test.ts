@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { classifyFailure } from '@simple-agent-manager/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // Exercise the installed SDK, substituting only the platform container primitive.
@@ -114,7 +115,12 @@ describe('bootstrap shell → platform exit → installed SDK → launch outcome
   });
   it('surfaces the bootstrap reason after two actual shell failures', async () => {
     const f = fixture(false);
-    await expect(f.launch()).rejects.toThrow('baked_artifact_missing');
+    const error = await f.launch().catch((err: Error) => err);
+    expect(error).toBeInstanceOf(Error);
+    expect(classifyFailure((error as Error).message)).toMatchObject({
+      code: 'provisioning', label: 'Instant startup failed',
+      explanation: expect.stringContaining('baked_artifact_missing'),
+    });
     expect(f.statuses).toEqual([78, 78]);
     expect(f.values.get('lifecycleStatus')).toBe('error');
   });
