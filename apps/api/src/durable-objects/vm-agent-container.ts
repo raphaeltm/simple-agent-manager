@@ -32,6 +32,7 @@ import {
   startActiveWork,
 } from './vm-agent-container-active-work';
 import { loadLiveAgentResumeAuthority } from './vm-agent-container-agent-resume';
+import { startWithBootstrapRetry } from './vm-agent-container-bootstrap';
 import {
   inspectStoredVmAgentContainerLifecycle,
   type VmAgentContainerLifecycleInspection,
@@ -1316,7 +1317,14 @@ export class VmAgentContainer extends Container<Env> {
   ): Promise<void> {
     this.guardedSdkStart = true;
     try {
-      await super.startAndWaitForPorts(...args);
+      await startWithBootstrapRetry({
+        start: () => super.startAndWaitForPorts(...args),
+        isStopped: () => this.ctx.container?.running === false,
+        onRetry: () =>
+          log.warn('vm_agent_container_bootstrap_retry', {
+            reason: 'baked_artifact_missing',
+          }),
+      });
       if (!this.ctx.container?.running) throw new Error('Container exited during guarded startup');
     } finally {
       this.guardedSdkStart = false;

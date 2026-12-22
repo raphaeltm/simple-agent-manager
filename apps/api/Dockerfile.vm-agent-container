@@ -62,7 +62,9 @@ ENV SAM_AGENT_HOME=/var/lib/vm-agent/agents \
 # fetched and checksum-verified during preparation, then verified again at install.
 COPY container-entrypoints/vm-agent-bootstrap.sh /usr/local/bin/vm-agent-bootstrap
 COPY container-artifacts/vm-agent-linux-amd64 /usr/local/bin/vm-agent
-COPY container-artifacts/vm-agent-version.json /etc/sam/vm-agent-version.json
+# The installer builder uses umask 077; image readability must not depend on
+# whether artifacts were compiled (0600) or restored from cache (0644).
+COPY --chmod=0644 container-artifacts/vm-agent-version.json /etc/sam/vm-agent-version.json
 COPY --from=codex-runtime /opt/sam-codex-c2 /opt/sam-codex-c2
 RUN chmod +x /usr/local/bin/vm-agent-bootstrap /usr/local/bin/vm-agent && \
     mkdir -p /workspaces /var/lib/vm-agent/agents/bin /var/lib/vm-agent/agents/npm /var/lib/vm-agent/agents/uv-tools /var/lib/vm-agent/agents/uv-python && \
