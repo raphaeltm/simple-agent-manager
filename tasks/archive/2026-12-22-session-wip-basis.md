@@ -18,9 +18,21 @@ Trace: hibernateSessionSnapshot → snapshotArtifactCapture → standalone/conta
 - [x] Preserve HOME before allocating remaining budget to WIP; reject oversized WIP before upload in both runtimes.
 - [x] Prove exact staged/unstaged/untracked/local-commit round trips in both runtimes, including deleted remote and absent/changed default refs.
 - [x] Verify budget rejection through real hibernation entry point and honest degradation.
-- [ ] Run Go tests, race/coverage, build and applicable quality checks; local specialist reviews.
-- [ ] Staging fresh VM: substantial-history session sleeps/wakes without degraded snapshot; heartbeat/access/cleanup verified.
+- [x] Run Go tests, race/coverage, build and applicable quality checks; local specialist reviews.
+- [x] Staging fresh VM: substantial-history session sleeps/wakes without degraded snapshot; heartbeat/access/cleanup verified.
 - [ ] PR, CI, CodeRabbit, merge, main CI; production release verification instructions. No production deploy.
+
+## Verification and delivery
+
+All 31 Go packages passed locally; final affected race suite passed. Root lint, typecheck and all 19 build tasks passed. Local aggregate TypeScript tests had load-sensitive failures; isolated affected web tests passed, and GitHub CI run 51001727835 passed every applicable API, package, Go and quality job on the complete candidate. Local Go, test, constitution, documentation and completion reviewers passed; the external Codex cancellation finding was fixed, tested and resolved. CodeRabbit skipped review after terminal request startup failures; its best-effort gate is complete.
+
+Staging2 installation job 954a13acfbf66bd3c9305a32fccfed18 deployed commit 7d354fcd0cb3e4eb466b4a419cac25c762d759bc. A fresh 2-vCPU/4-GB VM reported the exact required agent release 869227e2ea3001f886df0a4fa593dc56e39f91dd and a current heartbeat. The isolated test repository held 64 MiB of deleted published history, an absent cached default ref, a local commit, staged and unstaged edits, an untracked file and a HOME marker. Sleep produced available/none with a 1,110-byte WIP artifact and 542,720-byte HOME archive. Wake created a replacement workspace and reported restored; exact branch, HEAD, local-commit content, index diff, worktree diff, status, untracked bytes and HOME marker matched the recorded state. The browser displayed AWAKE and both terminal connections succeeded.
+
+Dashboard, project and settings pages rendered without page exceptions. The test account's preexisting GitHub-not-connected lookups produced unrelated 403 console noise, tracked separately in SAM idea 01MAEBN8KWFFAY8CX5H4Q69H19. Staging2 persisted-error noise checks passed; Workers telemetry was unavailable to the credential. No blanket clean-console or telemetry claim is made.
+
+Cleanup stopped the test chat and removed its replacement workspace, deleted the VM and isolated project/profile/repository, and confirmed an empty node list and absent test project. The browser test session was signed out and the installation slot released after verification.
+
+The remaining unchecked delivery item is the final workflow gate, intentionally tracked in PR #3192 and local workflow state: current-head Sonar result, final CI after task archival/evidence, merge, and main CI. Production remains owner-approved only. Both requested private follow-up ideas have the PR link and remain open until production verification. After the next release, identify nodes reporting its exact agent release, observe completed snapshot traffic, and check privately for recurrence of the two supplied degradation signatures; do not infer success from zero errors without actual captures. Never run Deploy Production.
 
 Public-history measurement: excluding the new default from a synthetic old-history session selects 5,610 commits and a 529,875,430-byte bundle with two snapshot refs. Excluding the retained archive instead selects three synthetic commits and 599 bytes. The two lineages have no common ancestor. This is a local public-repository reproduction, independent of private incident artifacts.
 
