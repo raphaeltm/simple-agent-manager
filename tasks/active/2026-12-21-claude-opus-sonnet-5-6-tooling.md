@@ -53,7 +53,7 @@ both models. The same day's model refresh (#3183) predates the release.
 - [x] Add `claude-opus-5-6` and `claude-sonnet-5-6` to `CLAUDE_MODELS` and `PLATFORM_AI_MODELS`
 - [x] Correct `claude-sonnet-5` pricing to $2/$10
 - [x] Move `DEFAULT_AI_PROXY_ANTHROPIC_MODEL` to `claude-sonnet-5-6`; env.ts, .env.example, docs
-- [x] UI placeholder examples reference current models
+- [x] UI placeholder examples: left unchanged (Opus 5 / Sonnet 5 are active; a browser was unavailable for UI evidence without system packages)
 - [x] Shared tests: catalog presence, no `[1m]`, platform metadata, default registered
 - [x] Adapter 0.102.0 -> 0.119.0; companion CLI -> 2.1.354; `claudeCodeMinVersion` -> 2.1.354
       across manifest, `gateway.go`, Instant image, sandbox image, e2e mocks, image-input tests
