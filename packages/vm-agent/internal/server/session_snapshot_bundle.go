@@ -5,8 +5,8 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
+	"sort"
 	"strings"
 )
 
@@ -15,32 +15,184 @@ import (
 // at most a few prerequisite lines and two refs: a few hundred bytes.
 const snapshotBundleHeaderMaxBytes = 1024 * 1024
 
-// snapshotWIPBundleBasis returns the rev-list exclusion that keeps a WIP bundle
-// down to the work a woken session cannot fetch for itself.
-//
-// Without a basis, `git bundle create` packs every commit reachable from the
-// snapshot commits. For the SAM repository that is 246.6 MiB, leaving about
-// 9 MiB of the 256 MiB snapshot budget for HOME, so every capture overflowed
-// and none completed (2026-10-03).
-//
-// Only history reachable from the default branch (`refs/remotes/origin/HEAD`)
-// is excluded. A fresh wake clone already has it, and origin can serve it
-// otherwise. Other remote-tracking refs are deliberately not used: a branch
-// that was pushed and then deleted leaves a stale remote-tracking ref, and a
-// commit reachable only from it would become an unfetchable prerequisite
-// (TestCreateWIPBundlePreservesHeadWhenRemoteTrackingRefIsStale). Without a
-// default-branch ref the bundle stays self-contained, as it was before.
-func snapshotWIPBundleBasis(ctx context.Context, git snapshotGitCommand) []string {
-	commit, err := git(ctx, nil, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD^{commit}")
-	commit = strings.TrimSpace(commit)
-	if err != nil || !isSnapshotObjectID(commit) {
-		// Visible on purpose: without a basis the bundle silently grows back to
-		// the full branch history that kept idle sessions awake.
-		slog.Warn("Snapshot WIP bundle basis unavailable; bundling full branch history",
-			"ref", "refs/remotes/origin/HEAD", "resolved", commit, "error", err)
-		return nil
+// snapshotWIPBundleBasis excludes only commits advertised by origin right now.
+// A cached origin/HEAD can be missing, behind, or unrelated after a history
+// restart. Default and tag tips cover published history without trusting
+// deleted remote-tracking refs. Missing default ancestry uses a commit-only
+// fetch; repository trees and blobs never travel during capture. Tags cover
+// deliberately retained history after a default-branch restart. Feature branch
+// tips are not bases: they may disappear as soon as their PR is closed.
+func snapshotWIPBundleBasis(ctx context.Context, git snapshotGitCommand, input snapshotGitInputCommand, snapshotRef string, advertise func(context.Context) (string, error)) ([]string, error) {
+	remotes, err := git(ctx, nil, "remote")
+	if err != nil {
+		return nil, fmt.Errorf("list snapshot remotes: %w", err)
 	}
-	return []string{"^" + commit}
+	hasOrigin := false
+	for _, remote := range strings.Fields(remotes) {
+		if remote == "origin" {
+			hasOrigin = true
+		}
+	}
+	if !hasOrigin {
+		return nil, nil
+	} // A local-only repository has no fetchable history.
+	advertised, err := advertise(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("verify snapshot remote history: %w", err)
+	}
+	refs, filterSupported := snapshotPublishedAdvertisements(advertised)
+	tips := make(map[string]bool)
+	for ref, tip := range refs {
+		if _, peeled := refs[ref+"^{}"]; !peeled {
+			tips[tip] = true
+		}
+	}
+	commits := make([]string, 0, len(tips))
+	for tip := range tips {
+		commits = append(commits, tip)
+	}
+	sort.Strings(commits)
+	if len(commits) == 0 {
+		return nil, nil
+	}
+	basis, missing, err := snapshotLocalPublishedTips(ctx, input, commits)
+	if err != nil {
+		return nil, err
+	}
+	defaultMissing := false
+	for _, tip := range missing {
+		if tip == refs["HEAD"] {
+			defaultMissing = true
+		}
+	}
+	if defaultMissing && filterSupported {
+		if err := refreshSnapshotPublishedHistory(ctx, input, []string{refs["HEAD"]}); err != nil {
+			return nil, err
+		}
+		basis, missing, err = snapshotLocalPublishedTips(ctx, input, commits)
+		if err != nil {
+			return nil, err
+		}
+	}
+	boundary, uncoveredRoot, err := snapshotPublishedBoundary(ctx, input, snapshotRef, basis)
+	if err != nil {
+		return nil, err
+	}
+	if !uncoveredRoot {
+		return boundary, nil
+	}
+	// An archive is needed only for a checkout whose lineage is no longer covered
+	// by the default branch. Never refresh unrelated archives for ordinary sleeps.
+	// Request annotated tag objects, not unknown-type peeled/lightweight tips: an
+	// explicit wanted blob bypasses even tree:0 filtering.
+	var archiveObjects []string
+	missingSet := make(map[string]bool, len(missing))
+	for _, tip := range missing {
+		missingSet[tip] = true
+	}
+	for ref, tagObject := range refs {
+		if peeled, ok := refs[ref+"^{}"]; ok && missingSet[peeled] {
+			archiveObjects = append(archiveObjects, tagObject)
+		}
+	}
+	if len(archiveObjects) > 0 && filterSupported {
+		sort.Strings(archiveObjects)
+		if err := refreshSnapshotPublishedHistory(ctx, input, archiveObjects); err != nil {
+			return nil, err
+		}
+		basis, _, err = snapshotLocalPublishedTips(ctx, input, commits)
+		if err != nil {
+			return nil, err
+		}
+		boundary, _, err = snapshotPublishedBoundary(ctx, input, snapshotRef, basis)
+		return boundary, err
+	}
+	if defaultMissing && !filterSupported {
+		return nil, fmt.Errorf("snapshot published history is unavailable locally and origin does not advertise commit-only fetch support")
+	}
+	return boundary, nil
+}
+
+// Only the remote default and history archives have a retention contract.
+// Installations retain refs/tags/archive/* until dependent snapshots expire;
+// arbitrary tags and feature branches can be deleted as soon as a PR closes.
+func snapshotPublishedAdvertisements(advertised string) (map[string]string, bool) {
+	refs := make(map[string]string)
+	filterSupported := false
+	for _, line := range strings.Split(advertised, "\n") {
+		if _, caps, ok := strings.Cut(line, "< fetch="); ok {
+			for _, capability := range strings.Fields(caps) {
+				if capability == "filter" {
+					filterSupported = true
+				}
+			}
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 2 && (fields[1] == "HEAD" || strings.HasPrefix(fields[1], "refs/tags/archive/")) && isSnapshotObjectID(fields[0]) {
+			refs[fields[1]] = fields[0]
+		}
+	}
+	return refs, filterSupported
+}
+
+func refreshSnapshotPublishedHistory(ctx context.Context, input snapshotGitInputCommand, tips []string) error {
+	// Command-scoped promisor settings prevent fetch from converting the caller's
+	// repository to a partial clone or changing future user fetch defaults.
+	_, err := input(ctx, nil, []byte(strings.Join(tips, "\n")+"\n"), "-c", "protocol.version=2", "-c", "remote.origin.promisor=true", "-c", "remote.origin.partialclonefilter=tree:0", "fetch", "--filter=tree:0", "--no-tags", "--no-write-fetch-head", "--stdin", "--", "origin")
+	if err != nil {
+		return fmt.Errorf("refresh snapshot published commit ancestry: %w", err)
+	}
+	return nil
+}
+
+// Choose existing local boundaries using commit ancestry only. Excluding a
+// fetched tip itself would make pack-objects lazily fetch its trees/blobs.
+func snapshotPublishedBoundary(ctx context.Context, input snapshotGitInputCommand, snapshotRef string, basis []string) ([]string, bool, error) {
+	revisions := append([]string{snapshotRef}, basis...)
+	output, err := input(ctx, []string{"GIT_NO_LAZY_FETCH=1"}, []byte(strings.Join(revisions, "\n")+"\n"), "rev-list", "--parents", "--boundary", "--stdin")
+	if err != nil {
+		return nil, false, fmt.Errorf("resolve snapshot published boundary: %w", err)
+	}
+	var boundary []string
+	uncoveredRoot := false
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if strings.HasPrefix(fields[0], "-") && isSnapshotObjectID(fields[0][1:]) {
+			boundary = append(boundary, "^"+fields[0][1:])
+		} else if len(fields) == 1 && isSnapshotObjectID(fields[0]) {
+			uncoveredRoot = true
+		}
+	}
+	return boundary, uncoveredRoot, nil
+}
+
+// snapshotLocalPublishedTips checks all advertised tips with one process, including
+// after a metadata refresh; tag count must not turn into one docker exec per tip.
+func snapshotLocalPublishedTips(ctx context.Context, input snapshotGitInputCommand, commits []string) (basis, missing []string, err error) {
+	checked, err := input(ctx, []string{"GIT_NO_LAZY_FETCH=1"}, []byte(strings.Join(commits, "\n")+"\n"), "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return nil, nil, fmt.Errorf("check snapshot remote tips: %w", err)
+	}
+	wanted := make(map[string]bool, len(commits))
+	for _, commit := range commits {
+		wanted[commit] = true
+	}
+	for _, line := range strings.Split(checked, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 || !wanted[fields[0]] {
+			continue
+		}
+		if fields[1] == "missing" {
+			missing = append(missing, fields[0])
+		}
+		if fields[1] == "commit" {
+			basis = append(basis, "^"+fields[0])
+		}
+	}
+	return basis, missing, nil
 }
 
 // snapshotBundlePrerequisites lists the commits a Git bundle requires the

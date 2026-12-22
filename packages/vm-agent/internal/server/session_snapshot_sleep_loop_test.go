@@ -152,8 +152,9 @@ func TestWIPBundleExcludesDefaultBranchHistory(t *testing.T) {
 	assertRestoredLocalTaskWork(t, restored, wantHead, "sam/basis-task")
 }
 
-func TestWIPBundleWithoutDefaultBranchRefStaysSelfContained(t *testing.T) {
+func TestWIPBundleWithoutCachedDefaultRefUsesRemoteBasis(t *testing.T) {
 	repo, _ := initSnapshotRemoteRepo(t)
+	tip := gitOutput(t, repo, "rev-parse", "HEAD")
 	if out, err := runStandaloneGitCommand(context.Background(), repo, nil, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD"); err == nil {
 		t.Fatalf("precondition: repository unexpectedly has origin/HEAD (%s)", out)
 	}
@@ -169,8 +170,8 @@ func TestWIPBundleWithoutDefaultBranchRefStaysSelfContained(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(prerequisites) != 0 {
-		t.Fatalf("bundle without a default-branch ref has prerequisites %v, want a self-contained bundle", prerequisites)
+	if !reflect.DeepEqual(prerequisites, []string{tip}) {
+		t.Fatalf("bundle without a cached default ref has prerequisites %v, want remote tip %s", prerequisites, tip)
 	}
 }
 
@@ -852,11 +853,10 @@ func TestRestoreFailsVisiblyWhenBundlePrerequisiteIsUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, bundlePath, _, err := createWIPBundle(context.Background(), repo, 1<<20)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.Remove(bundlePath)
+	// Construct a deliberately broken legacy bundle. Current capture no longer
+	// trusts the poisoned cached default ref used by this regression.
+	bundlePath := filepath.Join(t.TempDir(), "unfetchable.bundle")
+	runGit(t, repo, "bundle", "create", bundlePath, "HEAD", "^"+ghost)
 	if prerequisites, _ := snapshotBundlePrerequisites(bundlePath); !reflect.DeepEqual(prerequisites, []string{ghost}) {
 		t.Fatalf("precondition: prerequisites = %v, want the unpushed commit %s", prerequisites, ghost)
 	}
@@ -918,17 +918,20 @@ func TestSnapshotBundlePrerequisitesParsesHeaders(t *testing.T) {
 // the bundle basis carry self-contained full-history bundles, and they must
 // keep waking in both runtimes after this agent ships.
 func TestSelfContainedLegacyBundleRestoresWithCurrentAgent(t *testing.T) {
-	repo, remote := initSnapshotRemoteRepo(t) // no origin/HEAD: the pre-basis bundle shape
+	repo, remote := initSnapshotRemoteRepo(t)
 	wantHead := writeLocalTaskWork(t, repo, "sam/legacy-bundle")
 	state, err := captureStandaloneSnapshotGitState(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A local-only capture deliberately produces the legacy full-history shape.
+	runGit(t, repo, "remote", "remove", "origin")
 	_, bundlePath, _, err := createWIPBundle(context.Background(), repo, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.Remove(bundlePath)
+	runGit(t, repo, "remote", "add", "origin", remote)
 	if prerequisites, _ := snapshotBundlePrerequisites(bundlePath); len(prerequisites) != 0 {
 		t.Fatalf("precondition: legacy-shaped bundle has prerequisites %v", prerequisites)
 	}

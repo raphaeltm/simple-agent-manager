@@ -107,8 +107,13 @@ func createWIPBundleWithGitState(ctx context.Context, workDir string, entryThres
 		_, _ = runStandaloneGitCommand(context.Background(), workDir, nil, "update-ref", "-d", worktreeRef)
 		_, _ = runStandaloneGitCommand(context.Background(), workDir, nil, "update-ref", "-d", indexRef)
 	}()
-	bundleArgs := append([]string{"bundle", "create", bundlePath, worktreeRef, indexRef}, snapshotWIPBundleBasis(ctx, standaloneSnapshotGit(workDir))...)
-	if _, err := runStandaloneGitCommand(ctx, workDir, nil, bundleArgs...); err != nil {
+	basis, err := snapshotWIPBundleBasis(ctx, standaloneSnapshotGit(workDir), standaloneSnapshotGitWithInput(workDir), worktreeRef, func(ctx context.Context) (string, error) { return snapshotRemoteAdvertisement(ctx, workDir, nil, nil) })
+	if err != nil {
+		_ = os.Remove(bundlePath)
+		return base, "", skipped, err
+	}
+	revisions := append([]string{worktreeRef, indexRef}, basis...)
+	if _, err := standaloneSnapshotGitWithInput(workDir)(ctx, nil, []byte(strings.Join(revisions, "\n")+"\n"), "bundle", "create", bundlePath, "--stdin"); err != nil {
 		_ = os.Remove(bundlePath)
 		return base, "", skipped, fmt.Errorf("create git bundle: %w", err)
 	}

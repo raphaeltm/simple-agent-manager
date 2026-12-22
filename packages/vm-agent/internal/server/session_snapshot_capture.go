@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"time"
 )
@@ -37,6 +38,8 @@ func (c *snapshotArtifactCapture) uploadArtifact(ctx context.Context, legacyPath
 
 func (c *snapshotArtifactCapture) captureWIP(ctx context.Context) bool {
 	nextLifecyclePhase(ctx, "wip_capture")
+	stop := c.progress.heartbeat(ctx, "wip-capturing")
+	defer stop()
 	var err error
 	var baseCommit, wipPath string
 	var wipSkipped []snapshotSkippedEntry
@@ -71,6 +74,17 @@ func (c *snapshotArtifactCapture) captureWIP(ctx context.Context) bool {
 	}
 
 	if wipPath != "" {
+		info, statErr := os.Stat(wipPath)
+		if statErr != nil || info.Size() > c.budget {
+			reason := fmt.Sprintf("snapshot WIP artifact exceeds remaining budget: %d", c.budget)
+			if statErr != nil {
+				reason = statErr.Error()
+			}
+			c.noteFailure("wip_capture")
+			c.manifest.Skipped = append(c.manifest.Skipped, snapshotSkippedEntry{Path: c.workDir, Reason: reason})
+			_ = os.Remove(wipPath)
+			return true
+		}
 		nextLifecyclePhase(ctx, "wip_upload")
 		size, sha, uploadErr := c.uploadArtifact(ctx, c.prepare.Upload.WIP, c.prepare.DirectUpload.WIP, wipPath, "wip-uploading")
 		_ = os.Remove(wipPath)
@@ -105,6 +119,17 @@ func (c *snapshotArtifactCapture) captureHome(ctx context.Context) bool {
 		c.manifest.Skipped = append(c.manifest.Skipped, snapshotSkippedEntry{Path: "$HOME", Reason: err.Error()})
 	}
 	if homePath != "" {
+		info, statErr := os.Stat(homePath)
+		if statErr != nil || info.Size() > c.budget {
+			reason := fmt.Sprintf("snapshot HOME artifact exceeds remaining budget: %d", c.budget)
+			if statErr != nil {
+				reason = statErr.Error()
+			}
+			c.noteFailure("home_capture")
+			c.manifest.Skipped = append(c.manifest.Skipped, snapshotSkippedEntry{Path: "$HOME", Reason: reason})
+			_ = os.Remove(homePath)
+			return true
+		}
 		nextLifecyclePhase(ctx, "home_upload")
 		size, sha, uploadErr := c.uploadArtifact(ctx, c.prepare.Upload.Home, c.prepare.DirectUpload.Home, homePath, "home-uploading")
 		_ = os.Remove(homePath)
@@ -114,6 +139,7 @@ func (c *snapshotArtifactCapture) captureHome(ctx context.Context) bool {
 			c.manifest.Skipped = append(c.manifest.Skipped, snapshotSkippedEntry{Path: "$HOME", Reason: uploadErr.Error()})
 		} else {
 			c.manifest.Artifacts["home"] = snapshotArtifact{SizeBytes: size, SHA256: sha}
+			c.budget -= size
 		}
 		c.progress.Report(ctx, "home-upload")
 	}

@@ -24,7 +24,7 @@ Trace: hibernateSessionSnapshot → snapshotArtifactCapture → standalone/conta
 
 ## Bounds and rollout
 
-No increased budget or retry count. Capture must not fetch historical objects; only remote ref metadata and one batched object check. Existing operation deadline and progress heartbeat remain authoritative. Measure at 512 MiB remote history and at the configured 256 MiB artifact limit; document throughput and the lifecycle budget in PR evidence. Agent source changes rotate the content-addressed release through existing version-aware placement; busy old nodes drain normally. Existing bounded fallback remains their exit.
+No increased budget or retry count. Capture must not fetch repository trees or blobs; only ref metadata and batched commit-object checks; missing default ancestry may use capability-verified commit-only refresh, and missing annotated archive ancestry is refreshed only when default history leaves a root uncovered. Existing operation deadline and progress heartbeat remain authoritative. Measure at 512 MiB remote history and at the configured 256 MiB artifact limit; document throughput and the lifecycle budget in PR evidence. Agent source changes rotate the content-addressed release through existing version-aware placement; busy old nodes drain normally. Existing bounded fallback remains their exit.
 
 ## Post-mortem
 
