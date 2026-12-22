@@ -175,9 +175,10 @@ Before marking the PR ready for review, ensure everything is solid:
    ```
    gh pr ready <pr-number>
    gh pr edit <pr-number> --add-label coderabbit-review
+   gh workflow run coderabbit-bot-review.yml --ref main -f pr_number=<pr-number>
    ```
 
-   `ready_for_review` starts the full CI suite on the current commit. Every later push to the ready PR re-runs the full suite and cancels the superseded run, so batch review and staging fixes into as few pushes as practical. If the label run did not fire, dispatch `gh workflow run coderabbit-bot-review.yml --ref main -f pr_number=<pr-number>` once (see Phase 7, steps 4 and 5, for the wait rules).
+   `ready_for_review` starts the full CI suite on the current commit. Every later push to the ready PR re-runs the full suite and cancels the superseded run, so batch review and staging fixes into as few pushes as practical. The dispatch is what requests the review; the label alone triggers nothing. Confirm the run for your PR succeeded with `gh run list --workflow coderabbit-bot-review.yml --limit 3` (each run's title names its PR) (see Phase 7, steps 4 and 5, for the retry and wait rules).
 
    If the user asked for a draft PR or "do not merge", do not mark it ready. Get the full suite with `gh workflow run ci.yml --ref <branch-name>` instead (it runs the path-filtered jobs your change triggers, minus the PR-only Playwright visual audit and PR Evidence, and does not report the required merge check), and stop at the draft PR.
 
@@ -335,25 +336,23 @@ The PR is open as a draft from Phase 3 and ready from Phase 4, so CI and CodeRab
 
 3. **If CI fails:** inspect logs, fix issues, commit, push, repeat.
 
-4. **CodeRabbit is requested when the PR is marked ready (Phase 4, step 5)**, in parallel with CI, local reviewers and staging, not after them. If that did not happen (for example the PR was created late), request it now. Use the repository's trusted GitHub Actions path, not a `@coderabbitai review` comment of your own. Apply the opt-in label first:
+4. **CodeRabbit is requested when the PR is marked ready (Phase 4, step 5)**, in parallel with CI, local reviewers and staging, not after them. If that did not happen (for example the PR was created late), request it now. Always request it by hand through the repository's trusted GitHub Action, dispatched from `main`, and add the opt-in label:
 
    ```
    gh pr edit <pr-number> --add-label coderabbit-review
-   ```
-
-   If the label-triggered run did not fire (the label path never fires on a draft PR), dispatch the same workflow from `main`:
-
-   ```
    gh workflow run coderabbit-bot-review.yml --ref main -f pr_number=<pr-number>
+   gh run list --workflow coderabbit-bot-review.yml --limit 3
    ```
+
+   The workflow has no label trigger, so only the dispatch reaches CodeRabbit. Confirm the run titled with your PR number succeeded. If it failed, read its log and retry once; if it still fails, record that and treat CodeRabbit as not reviewing.
 
    Agents MUST NOT post `@coderabbitai review` directly with their own GitHub App token; CodeRabbit ignores bot-authored review commands. The workflow is the human-identity bridge.
 
-5. **Wait about 15 minutes from the request for CodeRabbit, then follow whichever case applies.** The wait ends at once when CodeRabbit replies with a rate-limit, quota or `Review skipped` notice, or the request workflow fails. If you have nothing else to do while waiting, end your turn on the PR subscription from Phase 3 instead of sleeping in a loop (it expires after the MCP token lifetime, about 8 hours: list your subscriptions with `state: "any"` first; if it has expired, create a replacement with a new `idempotencyKey`, because the original key returns the expired record). Before ending the turn, make sure your single bounded fallback schedule is due at or after this wait's deadline: extend the existing one, or create one if none is active, and confirm it was accepted; only PR comment wakes of a live chat are verified so far, so still check the PR once when the wait ends and say if eventing did not wake you. If CodeRabbit has visibly started a review that is still in progress, let it finish, up to about 45 minutes in total. A CodeRabbit review is not required; requesting one and waiting is. See `.claude/rules/25-review-merge-gate.md`.
+5. **Wait about 15 minutes from the request for CodeRabbit, then follow whichever case applies.** The wait ends at once when CodeRabbit replies with a rate-limit, quota or `Review skipped` notice, or the dispatched request still fails after its one retry. If you have nothing else to do while waiting, end your turn on the PR subscription from Phase 3 instead of sleeping in a loop (it expires after the MCP token lifetime, about 8 hours: list your subscriptions with `state: "any"` first; if it has expired, create a replacement with a new `idempotencyKey`, because the original key returns the expired record). Before ending the turn, make sure your single bounded fallback schedule is due at or after this wait's deadline: extend the existing one, or create one if none is active, and confirm it was accepted; only PR comment wakes of a live chat are verified so far, so still check the PR once when the wait ends and say if eventing did not wake you. If CodeRabbit has visibly started a review that is still in progress, let it finish, up to about 45 minutes in total. A CodeRabbit review is not required; requesting one and waiting is. See `.claude/rules/25-review-merge-gate.md`.
    - **A review arrived: it blocks merge until its feedback is resolved.** Read every CodeRabbit review comment, thread, and summary. Implement valid feedback, push fixes, and re-run the affected validation/CI checks. For feedback you believe is not applicable, explicitly review it, document the reason, and resolve the thread. Keep the `coderabbit-review` label on the PR so pushed fixes get incremental reviews, and give each one the same wait. You are done when no CodeRabbit feedback is unresolved and you independently agree the PR is ready. CodeRabbit not re-reviewing your fixes within the wait does not block.
-   - **No review arrived: skip CodeRabbit and continue.** This covers silence after the wait, a `Review skipped` status (for example `bot user not eligible for review`), a rate-limit or quota notice, and a failed request workflow. Record what you observed in the PR's "CodeRabbit Review Evidence" section. **Do NOT add `needs-human-review`, call `request_human_input`, or wait for a waiver because CodeRabbit is silent.**
+   - **No review arrived: skip CodeRabbit and continue.** This covers silence after the wait, a `Review skipped` status (for example `bot user not eligible for review`), a rate-limit or quota notice, and a request workflow that still failed after its one retry. Record what you observed in the PR's "CodeRabbit Review Evidence" section. **Do NOT add `needs-human-review`, call `request_human_input`, or wait for a waiver because CodeRabbit is silent.**
 
-   Do not re-trigger CodeRabbit in a loop; request again only for a materially new ready state. A review that lands after you stopped waiting but before merge is binding. One that lands after merge goes through a follow-up PR.
+   Do not re-trigger CodeRabbit in a loop (the one retry of a failed request run is not a re-trigger); request again only for a materially new ready state. A review that lands after you stopped waiting but before merge is binding. One that lands after merge goes through a follow-up PR.
 
 6. **Once CI is fully green and the CodeRabbit step is complete** (its feedback resolved, or no review arrived within the wait), merge the PR:
 
