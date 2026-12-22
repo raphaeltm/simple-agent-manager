@@ -1,0 +1,99 @@
+# Scaleway VM-path errors never reach `classifyScalewayError`
+
+## Problem
+
+`classifyScalewayError` (`packages/providers/src/scaleway.ts`) is called only from
+`ScalewayProvider.mapProviderError`, and that mapper is wired only into `ScalewayVolumeClient`
+(`scaleway.ts:168`, `scaleway-volumes.ts:104`). `createVM`, `deleteVM`, `listVMs` and the power
+operations never call it. Every Scaleway VM error therefore reaches the TaskRunner as
+`category: 'unknown'`, so a Scaleway out-of-stock error fails the task on its first offering
+instead of descending the pool's fallback chain. GCP had the same bug, fixed in
+`tasks/active/2026-11-07-gcp-create-error-classification.md`.
+
+The classifier also maps a bare HTTP 503 to `transient_capacity` (`scaleway.ts:88`). On a create
+POST, a 503 does not prove that no server was created. `transient_capacity` makes the TaskRunner
+delete the node row and create on another offering, which can leave a ghost VM and bill twice
+(TLA+ path P2, idea `01M6NXTF2RQ5QXHM7YZ4ZF0XBK`).
+
+## Context
+
+Found by the architecture reviewer during PR 1 of the provider-priority work (2026-11-07), and
+confirmed by grep.
+
+## Acceptance criteria
+
+- [x] Scaleway VM create errors carry a category assigned at construction (rule 72).
+- [x] A bare 503 on create is not `transient_capacity` unless Scaleway's body proves an
+      out-of-stock condition.
+- [x] Provider tests drive the real `ScalewayProvider.createVM` with fresh responses per call and
+      assert the parsed message and code.
+- [x] An action-layer test shows a Scaleway out-of-stock error descending the fallback chain, plus
+      a control showing an auth failure fails fast.
+
+## Research and implementation plan
+
+- [x] Trace real HTTP producer and all category consumers; follow archived GCP fix.
+- [x] Split Scaleway metadata, image lookup and existing cleanup helper before adding behavior (721 lines).
+- [x] Classify every VM HTTP failure through one boundary mapper, preserving message, code, cause and context.
+- [x] Require explicit stockout evidence; generic transient/503 stays unknown.
+- [x] After allocation, prevent capacity/quota fallback even when terminate acknowledges cleanup; no new destructive discovery.
+- [x] Real-provider tests mint fresh responses and pin message/code, conflicting signals, auth/quota/rate/config controls and caller cancellation.
+- [x] Action-layer tests drive real Scaleway create errors through fallback and fail-fast controls.
+- [x] Surgical revert validates wiring (17 provider / 2 action failures), unsafe 503 (4 / 2), and post-create quota (2 / 1). All restored.
+- [ ] Provider suite, action suite, lint/typecheck/build and local specialist review.
+- [ ] Staging status both installs; deploy freer one, inspect enabled credential metadata only, smoke; bounded create/delete only if configured and cost estimated.
+- [ ] Archive task, merge after gates, monitor main CI, document next-release verification. Never run Deploy Production.
+
+## Consumer inventory (rules 67/72)
+
+| Consumer                                                              | Effect                                                                                              |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| TaskRunner handleProvisioningAttemptFailure                           | Explicit stockout descends; unknown/auth fail fast without second create.                           |
+| node-provisioning-failure finalizeNodeProvisioningFailure             | Explicit pre-allocation capacity allows descent-loop row deletion; ambiguous 503 retains error row. |
+| node-provisioning-predicates isProviderCreateRejectedBeforeVmIdentity | Hetzner only, unchanged; durable Scaleway outcomes retain exact reconciliation.                     |
+| hetzner-server-create retry loop                                      | Hetzner only, unchanged.                                                                            |
+| node-manual-deletion / node-teardown-credential-rejection             | Scaleway HTTP auth errors now recognized as credential rejection; no ownership changes.             |
+| deployment-node-provider-existence-probe                              | Lookup auth/rate errors retain appropriate refusal behavior; no ownership changes.                  |
+| ScalewayVolumeClient mapper                                           | Same mapper; bare/generic transient 503 is now conservative unknown, no new retry behavior.         |
+| deployment-provisioning                                               | Existing provisionNode error and rollback flow; no capacity fallback on ambiguous creates.          |
+
+## Preflight and risk
+
+Classes: external-api-change, business-logic-change, cross-component-change.
+Data flow: ScalewayProvider.createVM -> scalewayFetch/providerFetch -> ProviderError ->
+provisionNode -> handleProvisioningAttemptFailure. Durable provisionNode wraps non-Hetzner
+uncertain outcomes in NodeAllocationUncertainError before exposing a capacity category.
+No destructive ownership rules are widened. Known-server cleanup remains existing behavior.
+Billable resource: provider server; the invariant is no second allocation after uncertain POST.
+Official reference: https://www.scaleway.com/en/developers/api (5xx means server error, not proof
+of non-allocation), plus Instance API and official stockout troubleshooting. Search cost $0.
+Public compute-pool guide already documents unclear 503 refusal; add Scaleway stockout wording.
+Constitution: correctness/reliability, no new settings/dependencies or speculative infrastructure.
+
+## Post-mortem
+
+What broke: Scaleway stockouts stopped on the first permitted offering; classifying bare 503
+as capacity could abandon a possibly created billed server.
+Root cause: VM calls went straight to providerFetch without the volume-only mapper, and the
+classifier equated provider transient vocabulary with safe recovery. See rule 72 and the GCP
+predecessor. Existing tests covered success/cleanup but not real producer -> fallback composition.
+Process fix: regression tests exercise the real producer and action, including ambiguous controls;
+existing rules 72, 62 and 56 already prescribe this and need no duplicate standing guidance.
+
+## Review and staging evidence
+
+All three local reviewers identified the post-allocation quota replacement hazard. Fixed by
+normalizing both capacity and quota to unknown after allocation; a pre-allocation quota positive
+control and a post-allocation quota control exercise ranked-provider fallback. Test fixture
+cleanup errors have a distinct code/message so original-error preservation is observable.
+Provider suite: 988/988; action suite: 42/42; website suite: 66/66. Root lint and typecheck pass;
+root build passes. Full root test rerun follows the website fixture source-path adjustment.
+Staging status at 07:43 UTC: staging free, staging2 held until 09:01. D1 read-only metadata at
+07:52 UTC: enabled Scaleway platform credentials=0, active legacy credentials=0, active joined
+composable cloud configurations=0. No credentials added. No live Scaleway VM run; estimated
+incremental Scaleway VM cost €0. Provider/action tests plus ordinary staging smoke are required.
+
+After the next owner-approved production release: check deployed version includes PR3194, basic
+health/version smoke, and inspect normal Scaleway placement diagnostics for explicit stockout
+fallback versus ambiguous-create refusal. Full lifecycle tests belong on staging. No production
+provisioning or Deploy Production command is authorized or needed.

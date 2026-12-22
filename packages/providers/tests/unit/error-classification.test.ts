@@ -163,9 +163,9 @@ describe('isTransientCapacityError (updated)', () => {
 });
 
 describe('classifyScalewayError', () => {
-  it('transient type → transient_capacity', () => {
+  it('generic transient type leaves create outcome unknown', () => {
     expect(classifyScalewayError(503, 'transient', 'service temporarily unavailable')).toBe(
-      'transient_capacity'
+      'unknown'
     );
   });
 
@@ -187,8 +187,8 @@ describe('classifyScalewayError', () => {
     expect(classifyScalewayError(403, 'denied', 'access denied')).toBe('auth_error');
   });
 
-  it('503 without type → transient_capacity', () => {
-    expect(classifyScalewayError(503, undefined, 'service unavailable')).toBe('transient_capacity');
+  it('503 without type leaves create outcome unknown', () => {
+    expect(classifyScalewayError(503, undefined, 'service unavailable')).toBe('unknown');
   });
 
   it('401 without type → auth_error', () => {

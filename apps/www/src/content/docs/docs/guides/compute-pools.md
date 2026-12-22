@@ -559,10 +559,11 @@ So **Fail** is not a guarantee of an immediate error in every capacity situation
 
 **What counts as "sold out".** On Hetzner, a placement or resource-unavailable error for that
 machine type and location. On Google Cloud, a zone that "does not have enough resources available"
-(`ZONE_RESOURCE_POOL_EXHAUSTED`). Some failures are not sold out and stop the work at once whatever
+(`ZONE_RESOURCE_POOL_EXHAUSTED`). On Scaleway, an explicit out-of-stock or insufficient-capacity
+response before a server was created. Some failures are not sold out and stop the work at once whatever
 the policy: a rejected credential or missing permission, an invalid request, and on Google Cloud a
 project quota (for example regional CPUs) once no Google Cloud offering outside that quota remains,
-unless the pool's provider order has a source ranked after this one, in which case SAM moves to it. A Google Cloud create request that fails with a plain
+unless the pool's provider order has a source ranked after this one, in which case SAM moves to it. A Google Cloud or Scaleway create request that fails with a plain
 "service unavailable" also stops the work, because SAM cannot tell whether the machine was created
 anyway, and trying another one could leave you paying for two.
 

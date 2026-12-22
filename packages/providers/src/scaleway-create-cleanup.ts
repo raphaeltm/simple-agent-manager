@@ -20,16 +20,19 @@ export class ScalewayCreateCleanup {
   ): Promise<Error> {
     try {
       await this.cleanupKnownServer(zone, serverId, context);
-      return this.normalizeCreateFailure(original);
+      return this.normalizeCreateFailure(original, zone, serverId);
     } catch (cleanupErr) {
       rethrowIfProviderRequestAborted(cleanupErr, context);
-      const originalError = this.normalizeCreateFailure(original);
+      const originalError = this.normalizeCreateFailure(original, zone, serverId);
       return new ProviderError(
         this.name,
         originalError instanceof ProviderError ? originalError.statusCode : undefined,
         originalError.message,
         {
           cause: originalError,
+          providerCode:
+            originalError instanceof ProviderError ? originalError.providerCode : undefined,
+          category: originalError instanceof ProviderError ? originalError.category : 'unknown',
           context: {
             failedStep,
             cleanup: this.cleanupContext(zone, serverId, cleanupErr),
@@ -73,7 +76,20 @@ export class ScalewayCreateCleanup {
     };
   }
 
-  private normalizeCreateFailure(err: unknown): Error {
+  private normalizeCreateFailure(err: unknown, zone: string, serverId: string): Error {
+    if (
+      err instanceof ProviderError &&
+      (err.category === 'transient_capacity' || err.category === 'quota_exceeded')
+    ) {
+      // Creation already succeeded. Even a terminate acknowledgement is not absence proof;
+      // never let a later capacity or quota error authorize a second VM through offering fallback.
+      return new ProviderError(this.name, err.statusCode, err.message, {
+        cause: err,
+        providerCode: err.providerCode,
+        category: 'unknown',
+        context: { ...err.context, zone, serverId },
+      });
+    }
     if (err instanceof Error) return err;
     return new ProviderError(this.name, undefined, `Scaleway createVM failed: ${String(err)}`);
   }

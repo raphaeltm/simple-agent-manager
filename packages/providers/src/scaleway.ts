@@ -1,14 +1,14 @@
-import { resolveScalewayImageId } from './scaleway-image';
 import type { CredentialProvider, VMSize } from '@simple-agent-manager/shared';
 import { DEFAULT_SCALEWAY_IMAGE_NAME, DEFAULT_SCALEWAY_ZONE } from '@simple-agent-manager/shared';
 
+import { mapScalewayProviderError, scalewayFetch } from './scaleway-api';
 import { ScalewayCreateCleanup } from './scaleway-create-cleanup';
+import { resolveScalewayImageId } from './scaleway-image';
 import {
-  classifyScalewayError,
-  SCALEWAY_LOCATIONS,
-  SCALEWAY_LOCATION_META,
-  SCALEWAY_SIZE_CONFIGS,
   mapScalewayServer,
+  SCALEWAY_LOCATION_META,
+  SCALEWAY_LOCATIONS,
+  SCALEWAY_SIZE_CONFIGS,
 } from './scaleway-metadata';
 export {
   classifyScalewayError,
@@ -20,18 +20,14 @@ import {
   assertIncludedBootDiskCapacity,
   resolveVMConfigWithLegacySizeAdapter,
 } from './native-vm-config';
-import {
-  providerFetch,
-  rethrowIfProviderRequestAborted,
-  throwIfProviderRequestAborted,
-} from './provider-fetch';
+import { rethrowIfProviderRequestAborted, throwIfProviderRequestAborted } from './provider-fetch';
 import { labelsToScalewayTags } from './scaleway-tags';
 import { SCALEWAY_VOLUME_CAPABILITIES, ScalewayVolumeClient } from './scaleway-volumes';
 import type {
+  LocationMeta,
   Provider,
   ProviderOfferingListOptions,
   ProviderRequestContext,
-  LocationMeta,
   SizeConfig,
   VMConfig,
   VMInstance,
@@ -78,7 +74,7 @@ export class ScalewayProvider implements Provider {
     this.defaultLocation = this.zone;
     this.imageName = imageName || DEFAULT_SCALEWAY_IMAGE_NAME;
     this.volumeClient = new ScalewayVolumeClient(this.secretKey, this.projectId, (err) =>
-      this.mapProviderError(err)
+      mapScalewayProviderError(err)
     );
   }
 
@@ -116,7 +112,7 @@ export class ScalewayProvider implements Provider {
     const tags = labelsToScalewayTags(nativeConfig.labels);
 
     // Step 1: Create server (stopped)
-    const createResponse = await providerFetch(
+    const createResponse = await scalewayFetch(
       this.name,
       `${SCALEWAY_INSTANCE_API_URL}/${nativeConfig.location}/servers`,
       {
@@ -149,7 +145,7 @@ export class ScalewayProvider implements Provider {
 
     try {
       // Step 2: Set cloud-init user data
-      await providerFetch(
+      await scalewayFetch(
         this.name,
         `${SCALEWAY_INSTANCE_API_URL}/${nativeConfig.location}/servers/${serverId}/user_data/cloud-init`,
         {
@@ -223,7 +219,7 @@ export class ScalewayProvider implements Provider {
       // If terminate fails (e.g., server already stopped), try direct DELETE
       if (err instanceof ProviderError && err.statusCode === 400) {
         try {
-          await providerFetch(
+          await scalewayFetch(
             this.name,
             `${SCALEWAY_INSTANCE_API_URL}/${zone}/servers/${serverId}`,
             {
@@ -277,7 +273,7 @@ export class ScalewayProvider implements Provider {
         : `${SCALEWAY_INSTANCE_API_URL}/${zone}/servers`;
 
       try {
-        const response = await providerFetch(
+        const response = await scalewayFetch(
           this.name,
           url,
           { headers: { 'X-Auth-Token': this.secretKey } },
@@ -326,7 +322,7 @@ export class ScalewayProvider implements Provider {
     // The Account API v3 requires organization_id which we don't collect,
     // so we use the Instance API instead — this also validates that the
     // credentials work for the API we actually need.
-    await providerFetch(
+    await scalewayFetch(
       this.name,
       `${SCALEWAY_INSTANCE_API_URL}/${this.zone}/servers?per_page=1&project=${this.projectId}`,
       {
@@ -405,7 +401,7 @@ export class ScalewayProvider implements Provider {
     context?: ProviderRequestContext
   ): Promise<void> {
     throwIfProviderRequestAborted(context);
-    await providerFetch(
+    await scalewayFetch(
       this.name,
       `${SCALEWAY_INSTANCE_API_URL}/${zone}/servers/${serverId}/action`,
       {
@@ -430,7 +426,7 @@ export class ScalewayProvider implements Provider {
     for (const zone of this.scalewayZones()) {
       throwIfProviderRequestAborted(context);
       try {
-        const response = await providerFetch(
+        const response = await scalewayFetch(
           this.name,
           `${SCALEWAY_INSTANCE_API_URL}/${zone}/servers/${id}`,
           {
@@ -459,14 +455,5 @@ export class ScalewayProvider implements Provider {
 
   private scalewayZones(): readonly string[] {
     return [this.zone, ...SCALEWAY_LOCATIONS.filter((zone) => zone !== this.zone)];
-  }
-
-  private mapProviderError(err: unknown): unknown {
-    if (!(err instanceof ProviderError)) return err;
-    return new ProviderError(this.name, err.statusCode, err.message, {
-      cause: err,
-      providerCode: err.providerCode,
-      category: classifyScalewayError(err.statusCode, err.providerCode, err.message),
-    });
   }
 }

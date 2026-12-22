@@ -6,13 +6,10 @@
  * render a teaching widget would be the wrong trade. `catalog.ts` is therefore a snapshot, and
  * this test is what stops the snapshot going stale silently.
  *
- * It reads the provider SOURCE as text rather than importing it. Importing would work for the
- * `*-metadata.ts` files (type-only imports) but not for `scaleway.ts`, which imports a runtime
- * value from `@simple-agent-manager/shared` and so needs that package built first. Making a
- * marketing-site test depend on a build of two other packages is worse than parsing four
- * well-known literal blocks — and text extraction cannot be broken by a future provider adding
- * an import.
+ * It reads provider source as text to avoid importing/building other packages. The known
+ * literal blocks are checked directly, so adding a runtime import cannot break this test.
  *
+
  * Every extraction asserts a non-trivial match count, so a regex that silently matches nothing
  * fails loudly instead of reporting "no drift" (rule 02: the absence of results and the absence
  * of failures are not the same thing).
@@ -41,7 +38,7 @@ const SOURCES: Record<ProviderId, SourceSpec> = {
     locationSymbol: 'HETZNER_LOCATIONS',
   },
   scaleway: {
-    file: 'scaleway.ts',
+    file: 'scaleway-metadata.ts',
     sizeSymbol: 'SCALEWAY_SIZE_CONFIGS',
     locationSymbol: 'SCALEWAY_LOCATIONS',
   },
@@ -184,7 +181,9 @@ describe('placement catalog snapshot matches packages/providers', () => {
 describe('real SAM default mirrored by the explorer', () => {
   function readNumericConst(relativePath: string, symbol: string): number {
     const source = readFileSync(join(REPO_ROOT, relativePath), 'utf8');
-    const match = new RegExp(`export const ${symbol}\\s*(?::\\s*\\w+\\s*)?=\\s*([\\d_]+)`).exec(source);
+    const match = new RegExp(`export const ${symbol}\\s*(?::\\s*\\w+\\s*)?=\\s*([\\d_]+)`).exec(
+      source
+    );
     expect(
       match,
       `${symbol} not found in ${relativePath} — moved, renamed, or no longer a plain numeric literal`
@@ -200,5 +199,4 @@ describe('real SAM default mirrored by the explorer', () => {
     expect(upstream).toBeGreaterThan(0);
     expect(HOST_MEMORY_RESERVE_MB).toBe(upstream);
   });
-
 });

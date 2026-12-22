@@ -1,63 +1,48 @@
 import type { VMSize } from '@simple-agent-manager/shared';
+
 import { observedHardware } from './native-vm-config';
+import { scalewayTagsToLabels } from './scaleway-tags';
 import type {
   LocationMeta,
-  SizeConfig,
   ProviderErrorCategory,
+  SizeConfig,
   VMInstance,
   VMStatus,
 } from './types';
 import type { ScalewayServerPayload } from './validation';
-import { scalewayTagsToLabels } from './scaleway-tags';
 
-/**
- * Classify a Scaleway API error into a normalized ProviderErrorCategory.
- *
- * Scaleway error responses use `{ message, type }` where `type` is the structured signal.
- * The `providerCode` in ProviderError corresponds to the `type` field.
- *
- * Scaleway error types (from API docs):
- * - transient → transient_capacity (503 with transient type)
- * - not_found → invalid_config
- * - invalid_request_error → invalid_config
- * - quota_exceeded → quota_exceeded
- * - permission_denied → auth_error
- * - denied → auth_error
- *
- * HTTP status heuristics:
- * - 503 without recognized type → transient_capacity
- * - 429 → rate_limited
- * - 401/403 → auth_error
+/** Categories name recovery actions: stockout -> another offering; quota/rate ->
+ * their bounded policy; auth/config -> stop; unknown -> reconcile before replacement.
+ * A 503 or generic `transient` type proves neither stockout nor absence of a created VM.
  */
 export function classifyScalewayError(
   statusCode: number | undefined,
   providerCode: string | undefined,
   message: string
 ): ProviderErrorCategory {
-  if (providerCode) {
-    switch (providerCode) {
-      case 'transient':
-        return 'transient_capacity';
-      case 'quota_exceeded':
-        return 'quota_exceeded';
-      case 'invalid_request_error':
-      case 'not_found':
-        return 'invalid_config';
-      case 'permission_denied':
-      case 'denied':
-        return 'auth_error';
-    }
-  }
-
-  if (statusCode === 401 || statusCode === 403) return 'auth_error';
+  // Explicit refusals win over conflicting free-text capacity hints.
+  if (providerCode === 'quota_exceeded') return 'quota_exceeded';
+  if (
+    providerCode === 'permission_denied' ||
+    providerCode === 'denied' ||
+    statusCode === 401 ||
+    statusCode === 403
+  )
+    return 'auth_error';
   if (statusCode === 429) return 'rate_limited';
-  if (statusCode === 503) return 'transient_capacity';
 
-  // Message-based fallback for capacity-related errors
-  if (statusCode === 400 || statusCode === 409) {
-    if (/insufficient capacity|no available|resource.*unavailable/i.test(message)) {
-      return 'transient_capacity';
-    }
+  // Only an explicit stockout on a rejected request authorizes offering fallback.
+  // Generic "unavailable" / "transient" can mean an ambiguous POST outcome.
+  if (
+    (statusCode === 400 || statusCode === 409 || statusCode === 503) &&
+    /out[ _-]of[ _-]stock|insufficient capacity|no available (?:server|instance)|no (?:server|instance).*available/i.test(
+      message
+    )
+  ) {
+    return 'transient_capacity';
+  }
+  if (providerCode === 'invalid_request_error' || providerCode === 'not_found') {
+    return 'invalid_config';
   }
 
   return 'unknown';

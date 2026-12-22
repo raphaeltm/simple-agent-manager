@@ -1,4 +1,5 @@
-import { providerFetch, throwIfProviderRequestAborted } from './provider-fetch';
+import { throwIfProviderRequestAborted } from './provider-fetch';
+import { scalewayFetch } from './scaleway-api';
 import { ProviderError, type ProviderRequestContext } from './types';
 import { parseProviderJson, validateScalewayImageResponse } from './validation';
 const SCALEWAY_INSTANCE_API_URL = 'https://api.scaleway.com/instance/v1/zones';
@@ -23,7 +24,7 @@ export async function resolveScalewayImageId(
 
   const imageName = image || defaultImageName;
   const imageArchitecture = architecture === 'arm64' ? 'arm64' : 'x86_64';
-  const response = await providerFetch(
+  const response = await scalewayFetch(
     'scaleway',
     `${SCALEWAY_INSTANCE_API_URL}/${zone}/images?name=${encodeURIComponent(imageName)}&arch=${imageArchitecture}`,
     {
