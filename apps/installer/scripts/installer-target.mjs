@@ -80,6 +80,27 @@ export const apiTimeoutMs = () => delayFromEnv('INSTALLER_API_TIMEOUT_MS', DEFAU
 export const probeTimeoutMs = () =>
   delayFromEnv('INSTALLER_PROBE_TIMEOUT_MS', DEFAULT_PROBE_TIMEOUT_MS);
 
+/** `BASE_DOMAIN` from the environment: '' when unset; anything but a domain stops the command. */
+export function baseDomainFromEnv(env = process.env) {
+  const domain = env.BASE_DOMAIN || '';
+  if (domain && !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(domain))
+    throw new Error('BASE_DOMAIN is not a valid domain.');
+  return domain;
+}
+
+/** The account's workers.dev subdomain, or '' when the account has none yet. */
+export async function workersSubdomain(api, base) {
+  let subdomain;
+  try {
+    subdomain = (await api(`${base}/workers/subdomain`))?.subdomain;
+  } catch (error) {
+    if (!(error instanceof ApiFailure) || error.status !== 404) throw error;
+  }
+  return typeof subdomain === 'string' && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(subdomain)
+    ? subdomain
+    : '';
+}
+
 /** OAuth client endpoints use `registrationToken` when one is supplied. */
 export function createApi({ token, base, registrationToken }) {
   const timeoutMs = apiTimeoutMs();
@@ -98,7 +119,16 @@ export function createApi({ token, base, registrationToken }) {
       throw new Error('Cloudflare request could not complete. Private response omitted.');
     }
     // A refusal can arrive with an empty or non-JSON body; its status still decides.
-    data = await response.json().catch(() => undefined);
+    let unreadable = false;
+    data = await response.json().catch(() => {
+      unreadable = true;
+      return undefined;
+    });
+    // A success whose body cannot be read is not a refusal: the call may have taken effect
+    // (a created OAuth client, for example) while its result was lost on the way. It is
+    // reported like a request that never completed, which callers retry and clean up after.
+    if (response.ok && unreadable)
+      throw new Error('Cloudflare request could not complete. Private response omitted.');
     if (!response.ok || !data || data.success === false)
       throw new ApiFailure(
         response.status,

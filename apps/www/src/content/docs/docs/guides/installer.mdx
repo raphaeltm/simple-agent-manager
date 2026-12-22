@@ -626,7 +626,10 @@ on your own domain, check the domain's **Workers Routes** in the dashboard for a
 The command leaves the installer's OAuth client in place. Without the installer Worker, which held
 its only secret, the client can't be used. Setting `REMOVE_OAUTH_CLIENT=true` deletes it as well,
 but we have not yet confirmed how Cloudflare then treats the access your installation received
-through that client's sign-in, so leave it unless you are also removing the installation.
+through that client's sign-in, so leave it unless you are also removing the installation. The
+command only deletes the client registered for this installer's address. If the installer once
+lived at another address, a client with the same name can remain; the command lists it and you
+can delete it under **Manage Account → OAuth clients**.
 
 ## Remove an installation
 

@@ -31,6 +31,10 @@ interface Options {
   environment?: string;
   oauthDenied?: boolean;
   wranglerStatus?: number;
+  /** BASE_DOMAIN in the environment of the removal. */
+  baseDomain?: string;
+  /** The account's workers.dev subdomain; null when the account has none. */
+  subdomain?: string | null;
 }
 const ours: Client = {
   client_id: 'ours',
@@ -47,6 +51,7 @@ async function remove(options: Options = {}) {
   vi.stubEnv('INSTALLER_ENVIRONMENT', options.environment ?? '');
   vi.stubEnv('REMOVE_OAUTH_CLIENT', options.removeClient ?? '');
   vi.stubEnv('OAUTH_REGISTRATION_TOKEN', '');
+  vi.stubEnv('BASE_DOMAIN', options.baseDomain ?? '');
   capture.run.mockImplementation(() => ({ status: options.wranglerStatus ?? 0 }));
   let clients = options.clients ?? [ours];
   vi.stubGlobal(
@@ -71,6 +76,10 @@ async function remove(options: Options = {}) {
           result: { bindings: [{ name: 'APP_ORIGIN', type: 'plain_text', text: ORIGIN }] },
         });
       }
+      if (path.endsWith('/workers/subdomain'))
+        return options.subdomain === null
+          ? Response.json({ success: false }, { status: 404 })
+          : Response.json({ success: true, result: { subdomain: options.subdomain ?? 'acme' } });
       if (path.includes('/oauth_clients')) {
         if (options.oauthDenied)
           return Response.json(
@@ -139,19 +148,51 @@ describe('removing an own-account installer', () => {
       'No installer Worker named sam-installer-self-hosted'
     );
   });
-  it('still removes the leftover client by name after the Worker is gone', async () => {
+  const elsewhere: Client = {
+    client_id: 'elsewhere',
+    client_name: 'sam-installer-self-hosted',
+    client_uri: 'https://install.example.com',
+  };
+  it('still removes the leftover client after the Worker is gone, by the address a deploy would use', async () => {
     await remove({ worker: false, removeClient: 'true' });
     expect(deleted()).toEqual([`/client/v4/accounts/${ACCOUNT}/oauth_clients/ours`]);
   });
-  it('refuses to guess between several same-named clients once the address is unknown', async () => {
-    await expect(
-      remove({
-        worker: false,
-        removeClient: 'true',
-        clients: [ours, { ...ours, client_id: 'other', client_uri: 'https://install.example.com' }],
-      })
-    ).rejects.toThrow('Several OAuth clients');
+  it('a repeat run never deletes a same-named client registered for another address', async () => {
+    // The first run deleted the Worker and its own client and left this one alone. Run
+    // again, the name is all that is left to go by, and the name is not enough.
+    await remove({ worker: false, removeClient: 'true', clients: [elsewhere] });
     expect(deleted()).toEqual([]);
+    expect(capture.logs.join('\n')).toContain('No OAuth client named sam-installer-self-hosted');
+    expect(capture.logs.join('\n')).toContain(
+      'Left 1 OAuth client(s) named sam-installer-self-hosted registered for another address (https://install.example.com)'
+    );
+  });
+  it('control: with the Worker gone, the client at the address a deploy would use is still removed', async () => {
+    await remove({ worker: false, removeClient: 'true', clients: [ours, elsewhere] });
+    expect(deleted()).toEqual([`/client/v4/accounts/${ACCOUNT}/oauth_clients/ours`]);
+    expect(capture.logs.join('\n')).toContain('Left 1 OAuth client(s)');
+  });
+  it('with BASE_DOMAIN and no Worker, removes only the client at install.<domain>', async () => {
+    await remove({
+      worker: false,
+      removeClient: 'true',
+      baseDomain: 'example.com',
+      clients: [ours, elsewhere],
+    });
+    expect(deleted()).toEqual([`/client/v4/accounts/${ACCOUNT}/oauth_clients/elsewhere`]);
+    // The account's workers.dev subdomain is not needed, so it is not asked for.
+    expect(capture.calls.some((call) => call.path.endsWith('/workers/subdomain'))).toBe(false);
+  });
+  it('with no Worker and no way to know its address, deletes no client and says which remain', async () => {
+    await remove({ worker: false, removeClient: 'true', subdomain: null, clients: [ours] });
+    expect(deleted()).toEqual([]);
+    expect(capture.logs.join('\n')).toContain(`registered for another address (${ORIGIN})`);
+  });
+  it('refuses a BASE_DOMAIN that is not a domain before touching the account', async () => {
+    await expect(remove({ baseDomain: 'https://example.com' })).rejects.toThrow(
+      'BASE_DOMAIN is not a valid domain'
+    );
+    expect(capture.calls).toEqual([]);
   });
   it('checks OAuth access before deleting the Worker, and names the permission', async () => {
     await expect(remove({ removeClient: 'true', oauthDenied: true })).rejects.toThrow(

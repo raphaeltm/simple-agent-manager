@@ -44,6 +44,14 @@ interface Options {
   startLocation?: string | null;
   /** INSTALLER_EXPECTED_MODE; unset means the default, full. */
   expectedMode?: string;
+  /** INSTALLER_EXPECTED_ORIGIN; unset means the address recorded on the Worker is followed. */
+  expectedOrigin?: string;
+  /** INSTALLER_REQUIRE_PUBLIC_CHECK. */
+  requirePublicCheck?: string;
+  /** Called with each request to the installer's own address as it starts and ends. */
+  trace?: (event: string) => void;
+  /** How long /health takes to answer, in ms. */
+  healthDelayMs?: number;
 }
 async function check(options: Options = {}) {
   const logs: string[] = [];
@@ -57,6 +65,8 @@ async function check(options: Options = {}) {
   vi.stubEnv('INSTALLER_READY_TIMEOUT_MS', options.timeoutMs ?? '0');
   vi.stubEnv('INSTALLER_READY_POLL_MS', options.pollMs ?? '1');
   vi.stubEnv('INSTALLER_EXPECTED_MODE', options.expectedMode ?? '');
+  vi.stubEnv('INSTALLER_EXPECTED_ORIGIN', options.expectedOrigin ?? '');
+  vi.stubEnv('INSTALLER_REQUIRE_PUBLIC_CHECK', options.requirePublicCheck ?? '');
   let staleHealthChecks = options.staleHealthChecks ?? 0;
   let unconfiguredStarts = options.unconfiguredStarts ?? 0;
   let failingStarts = options.failingStarts ?? 0;
@@ -147,6 +157,11 @@ async function check(options: Options = {}) {
             ...(options.challenged ? { 'cf-mitigated': 'challenge' } : {}),
           },
         });
+      options.trace?.(`${url.pathname} start`);
+      if (url.pathname === '/health' && options.healthDelayMs) {
+        await new Promise((resolve) => setTimeout(resolve, options.healthDelayMs));
+        options.trace?.('/health end');
+      }
       if (url.pathname === '/health')
         return Response.json({
           sha: staleHealthChecks-- > 0 ? 'c'.repeat(40) : (options.sha ?? 'd'.repeat(40)),
@@ -223,6 +238,20 @@ describe('live check of a deployed installer', () => {
       .mocked(fetch)
       .mock.calls.filter(([input]) => String(input).endsWith('/health'));
     expect(probes).toHaveLength(2);
+  });
+  it('starts both requests of a probe together, so none starts after the window', async () => {
+    // /health takes longer than the whole window. Its companion request must already be
+    // on its way: started after it, it would be a new request once the window had ended.
+    const events: string[] = [];
+    await expect(
+      check({
+        sha: 'c'.repeat(40),
+        timeoutMs: '5',
+        healthDelayMs: 40,
+        trace: (event) => events.push(event),
+      })
+    ).rejects.toThrow('is not ready');
+    expect(events).toEqual(['/health start', '/api/config start', '/health end']);
   });
   it('starts no sign-in request once its window has ended', async () => {
     await expect(
@@ -363,6 +392,18 @@ describe('the mode a deployment is expected to be in', () => {
     );
   });
 });
+describe('an installer that must be served at a given address', () => {
+  it('fails when the Worker records another address, before any public request', async () => {
+    await expect(check({ expectedOrigin: 'https://install.example.com' })).rejects.toThrow(
+      `is deployed at ${ORIGIN}, not at the expected https://install.example.com`
+    );
+    const calls = vi.mocked(fetch).mock.calls.map(([input]) => new URL(String(input)).hostname);
+    expect(calls).toEqual(['api.cloudflare.com']);
+  });
+  it('control: passes when the recorded address is the expected one', async () => {
+    expect(await check({ expectedOrigin: ORIGIN })).toContain('Installer live');
+  });
+});
 describe('an installer address that answers this client with a Cloudflare challenge', () => {
   const publicRequests = () =>
     vi.mocked(fetch).mock.calls.filter(([input]) => String(input).startsWith(ORIGIN));
@@ -372,7 +413,20 @@ describe('an installer address that answers this client with a Cloudflare challe
     expect(output).toContain('Sign-in was not exercised');
     expect(output).toContain('its workers.dev address is enabled');
     expect(output).not.toContain('Installer live');
-    expect(publicRequests()).toHaveLength(1);
+    // One probe: the health and config requests, started together. Nothing after it.
+    expect(publicRequests().map(([input]) => new URL(String(input)).pathname)).toEqual([
+      '/health',
+      '/api/config',
+    ]);
+  });
+  it('fails instead when the caller requires the public check', async () => {
+    // The staging recipe: an API-only pass would not have exercised sign-in.
+    await expect(check({ challenged: true, requirePublicCheck: 'true' })).rejects.toThrow(
+      'INSTALLER_REQUIRE_PUBLIC_CHECK is set'
+    );
+  });
+  it('control: requiring the public check changes nothing for an installer that answers', async () => {
+    expect(await check({ requirePublicCheck: 'true' })).toContain('Installer live');
   });
   it.each([
     ['another commit', { apiBuildSha: 'c'.repeat(40) }, `BUILD_SHA=${'c'.repeat(40)}`],

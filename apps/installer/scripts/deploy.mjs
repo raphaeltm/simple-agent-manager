@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { checkedOutCommit } from './git-head.mjs';
 import {
   ApiFailure,
+  baseDomainFromEnv,
   createApi,
   delayFromEnv,
   intFromEnv,
@@ -12,6 +13,7 @@ import {
   readTarget,
   SECRET_NAMES,
   sleepWithin,
+  workersSubdomain,
   wrangler,
 } from './installer-target.mjs';
 
@@ -54,10 +56,8 @@ const FULL_SCOPES = [
 const UPSTREAM_REPOSITORY = 'raphaeltm/simple-agent-manager';
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 const { token, account, name, base, worker } = readTarget();
-const domain = process.env.BASE_DOMAIN || '';
+const domain = baseDomainFromEnv();
 const mode = process.env.INSTALLER_MODE || 'preserve';
-if (domain && !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(domain))
-  throw new Error('BASE_DOMAIN is not a valid domain.');
 if (!['preserve', 'bootstrap', 'full'].includes(mode)) throw new Error('Invalid installer mode');
 const api = createApi({ token, base, registrationToken: process.env.OAUTH_REGISTRATION_TOKEN });
 // Read every timing setting first, so a mistyped one stops the command before it changes
@@ -136,13 +136,8 @@ async function resolveOrigin() {
       ? currentVars.APP_ORIGIN
       : undefined;
   if (stored && !new URL(stored).hostname.endsWith('.workers.dev')) return stored;
-  let subdomain;
-  try {
-    subdomain = (await api(`${base}/workers/subdomain`))?.subdomain;
-  } catch (error) {
-    if (!(error instanceof ApiFailure) || error.status !== 404) throw error;
-  }
-  if (typeof subdomain !== 'string' || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(subdomain))
+  const subdomain = await workersSubdomain(api, base);
+  if (!subdomain)
     throw new Error(
       'This account has no workers.dev address yet. Open Workers & Pages in the Cloudflare dashboard once to create it, or set BASE_DOMAIN to serve the installer at install.<your domain>.'
     );

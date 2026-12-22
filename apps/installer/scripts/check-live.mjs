@@ -24,6 +24,17 @@ const deployed = (variable) =>
 const origin = deployed('APP_ORIGIN');
 if (typeof origin !== 'string' || !/^https:\/\/[a-z0-9.-]+$/.test(origin))
   throw new Error(`Installer ${name} has no deployed address.`);
+// A caller that knows where its installer must be served says so. Without this the check
+// follows the address recorded on the Worker, which would also be satisfied by an installer
+// that was rebuilt at another address, such as workers.dev instead of install.<domain>.
+const expectedOrigin = process.env.INSTALLER_EXPECTED_ORIGIN;
+if (expectedOrigin && expectedOrigin !== origin)
+  throw new Error(
+    `Installer ${name} is deployed at ${origin}, not at the expected ${expectedOrigin}.`
+  );
+// A caller that must see the public pages and sign-in checked says so. The Cloudflare API
+// check below is then not accepted in their place.
+const requirePublicCheck = process.env.INSTALLER_REQUIRE_PUBLIC_CHECK === 'true';
 // The mode this deployment is meant to be in, in the words the deploy command uses for
 // INSTALLER_MODE. `full` (the default) is what the documented recipe must produce.
 // `bootstrap` is for a deploy that asked for bootstrap mode. `preserve` is for a deploy
@@ -106,7 +117,9 @@ let last = 'no response';
 let challenged = false;
 for (;;) {
   try {
-    const answer = await read('/health');
+    // One probe is two requests, started together: the window can then never end between
+    // them, and no request of a probe starts after it.
+    const [answer, configAnswer] = await Promise.all([read('/health'), read('/api/config')]);
     // Recorded before parsing, so an edge error page is reported by status and type.
     last = `status=${answer.status} type=${answer.headers.get('content-type')} cf-ray=${answer.headers.get('cf-ray')}`;
     if (answer.headers.get('cf-mitigated') === 'challenge') {
@@ -114,7 +127,7 @@ for (;;) {
       break;
     }
     const health = JSON.parse(await answer.text());
-    const config = await (await read('/api/config')).json();
+    const config = await configAnswer.json();
     last = `expected=${expected} mode=${modeName} sha=${health.sha} oauthConfigured=${health.oauthConfigured} fullInstaller=${config.fullInstaller}`;
     if (
       health.sha === expected &&
@@ -187,5 +200,9 @@ async function checkSignIn() {
     `Installer live at ${origin}: commit ${expected}, ${modeName} mode, Cloudflare accepts its sign-in client and callback.`
   );
 }
+if (challenged && requirePublicCheck)
+  throw new Error(
+    `Installer at ${origin} answers this client with a Cloudflare challenge, so its public pages and sign-in could not be checked, and INSTALLER_REQUIRE_PUBLIC_CHECK is set.`
+  );
 if (challenged) await verifyThroughApi();
 else await checkSignIn();

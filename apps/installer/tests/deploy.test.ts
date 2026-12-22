@@ -109,9 +109,9 @@ interface Options {
   /** After this run creates its client, the list shows a second one for the same installer. */
   secondClientAfterCreation?: boolean;
   failedCreationLeavesClient?: boolean;
-  /** How a failed creation fails: an HTTP status (default 500), a dropped connection, or a
-   * refusal with no JSON body. */
-  creationFailure?: number | 'offline' | 'empty-403';
+  /** How a failed creation fails: an HTTP status (default 500), a dropped connection, a
+   * refusal with no JSON body, or a 200 whose body is lost while it is read. */
+  creationFailure?: number | 'offline' | 'empty-403' | 'lost-body';
   /** Freeze the clock and advance it by this much on each failed creation. */
   clockStepMs?: number;
   createTimeoutMs?: string;
@@ -226,6 +226,15 @@ async function deploy(options: Options = {}) {
         clock += options.clockStepMs ?? 0;
         if (options.creationFailure === 'offline') throw new Error('socket hang up');
         if (options.creationFailure === 'empty-403') return new Response('', { status: 403 });
+        if (options.creationFailure === 'lost-body')
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.error(new Error('socket hang up'));
+              },
+            }),
+            { status: 200 }
+          );
         return Response.json(
           { success: false, errors: [{ code: 1001 }] },
           { status: options.creationFailure ?? 500 }
@@ -785,6 +794,18 @@ describe('creating the OAuth client after a first publish', () => {
       ...selfHosted,
       failedClientCreations: 1,
       creationFailure: 'offline',
+      failedCreationLeavesClient: true,
+    });
+    expect(creations()).toHaveLength(2);
+    expect(clientDeletions()).toEqual([`/client/v4/accounts/${ACCOUNT}/oauth_clients/half-made`]);
+    expect(logged()).toContain(`Installer ready: ${SELF_ORIGIN}`);
+  });
+  it('treats a 200 whose body was lost as a lost response, and replaces the client it made', async () => {
+    // The status says the client was created; its secret went with the body.
+    await deploy({
+      ...selfHosted,
+      failedClientCreations: 1,
+      creationFailure: 'lost-body',
       failedCreationLeavesClient: true,
     });
     expect(creations()).toHaveLength(2);

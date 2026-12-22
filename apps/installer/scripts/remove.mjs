@@ -1,11 +1,19 @@
 import { fileURLToPath } from 'node:url';
 
-import { ApiFailure, createApi, readTarget, wrangler } from './installer-target.mjs';
+import {
+  ApiFailure,
+  baseDomainFromEnv,
+  createApi,
+  readTarget,
+  workersSubdomain,
+  wrangler,
+} from './installer-target.mjs';
 
 // Removes an installer from the account. Installations it made are separate: their
 // sam-maintenance-… services and everything they created are never touched here.
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 const { token, name, base, worker } = readTarget();
+const domain = baseDomainFromEnv();
 const api = createApi({ token, base, registrationToken: process.env.OAUTH_REGISTRATION_TOKEN });
 
 let settings;
@@ -24,16 +32,25 @@ const origin = (Array.isArray(settings?.bindings) ? settings.bindings : []).find
 // without the installer Worker, which held its only secret, the client cannot be used.
 const removeClient = process.env.REMOVE_OAUTH_CLIENT === 'true';
 let clients = [];
+let others = [];
 if (removeClient) {
   const listed = await api(`${base}/oauth_clients`);
   if (!Array.isArray(listed)) throw new Error('Invalid OAuth client list');
-  clients = listed.filter(
-    (candidate) => candidate.client_name === name && (!origin || candidate.client_uri === origin)
-  );
-  if (!origin && clients.length > 1)
-    throw new Error(
-      `Several OAuth clients are named ${name}. Delete the one you mean under Manage Account → OAuth clients.`
-    );
+  // A client is this installer's when it carries its name and is registered for its
+  // address. The name alone is not enough: an installer that once lived at another address
+  // leaves a client with the same name, and it is not this run's to delete. With the Worker
+  // gone (a second run, or one that was interrupted after deleting it) there is no recorded
+  // address, so the address is the one a deploy with these settings would use.
+  let address = origin;
+  if (!address) {
+    const subdomain = domain ? '' : await workersSubdomain(api, base);
+    address = domain
+      ? `https://install.${domain}`
+      : subdomain && `https://${name}.${subdomain}.workers.dev`;
+  }
+  const named = listed.filter((candidate) => candidate.client_name === name);
+  clients = address ? named.filter((candidate) => candidate.client_uri === address) : [];
+  others = named.filter((candidate) => !clients.includes(candidate));
 }
 
 if (settings) {
@@ -49,6 +66,14 @@ if (removeClient) {
       ? `Removed the OAuth client ${name}.`
       : `No OAuth client named ${name} for this installer.`
   );
+  if (others.length)
+    console.log(
+      `Left ${others.length} OAuth client(s) named ${name} registered for another address (${others
+        .map((client) => client.client_uri)
+        .join(
+          ', '
+        )}). If one of them is a leftover of this installer, delete it under Manage Account → OAuth clients.`
+    );
 } else
   console.log(
     `Kept the OAuth client ${name}; it cannot be used without the installer. To delete it too, run again with REMOVE_OAUTH_CLIENT=true or delete it under Manage Account → OAuth clients.`

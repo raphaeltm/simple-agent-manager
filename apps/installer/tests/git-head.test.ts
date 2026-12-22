@@ -37,6 +37,51 @@ describe('reading the checked-out commit without running git', () => {
     });
     expect(checkedOutCommit(from(root))).toBe(A);
   });
+  it('follows a branch that is itself a symbolic ref to another branch', () => {
+    // git symbolic-ref refs/heads/alias refs/heads/main; git checkout alias
+    const root = repository({
+      '.git/HEAD': 'ref: refs/heads/alias\n',
+      '.git/refs/heads/alias': 'ref: refs/heads/main\n',
+      '.git/refs/heads/main': `${A}\n`,
+    });
+    expect(checkedOutCommit(from(root))).toBe(A);
+  });
+  it('follows a symbolic ref to a branch that is only in packed-refs', () => {
+    const root = repository({
+      '.git/HEAD': 'ref: refs/heads/alias\n',
+      '.git/refs/heads/alias': 'ref: refs/heads/main\n',
+      '.git/packed-refs': `${A} refs/heads/main\n`,
+    });
+    expect(checkedOutCommit(from(root))).toBe(A);
+  });
+  it('gives up on symbolic refs that point at each other', () => {
+    const root = repository({
+      '.git/HEAD': 'ref: refs/heads/one\n',
+      '.git/refs/heads/one': 'ref: refs/heads/two\n',
+      '.git/refs/heads/two': 'ref: refs/heads/one\n',
+    });
+    expect(checkedOutCommit(from(root))).toBe('');
+  });
+  it('gives up on a chain of symbolic refs longer than Git follows', () => {
+    const root = repository({
+      '.git/HEAD': 'ref: refs/heads/r0\n',
+      '.git/refs/heads/r0': 'ref: refs/heads/r1\n',
+      '.git/refs/heads/r1': 'ref: refs/heads/r2\n',
+      '.git/refs/heads/r2': 'ref: refs/heads/r3\n',
+      '.git/refs/heads/r3': 'ref: refs/heads/r4\n',
+      '.git/refs/heads/r4': 'ref: refs/heads/r5\n',
+      '.git/refs/heads/r5': `${A}\n`,
+    });
+    expect(checkedOutCommit(from(root))).toBe('');
+  });
+  it('does not follow a symbolic ref that climbs out of refs/', () => {
+    const root = repository({
+      '.git/HEAD': 'ref: refs/heads/alias\n',
+      '.git/refs/heads/alias': 'ref: refs/../secret\n',
+      '.git/secret': `${A}\n`,
+    });
+    expect(checkedOutCommit(from(root))).toBe('');
+  });
   it('falls back to a packed ref', () => {
     const root = repository({
       '.git/HEAD': 'ref: refs/heads/main\n',
