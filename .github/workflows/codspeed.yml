@@ -63,7 +63,7 @@ jobs:
         run: bash scripts/ci/run-with-apt-mirror-fallback.sh sudo apt-get update -o APT::Update::Error-Mode=any
 
       - name: Run benchmarks
-        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+        uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5.8.3
         with:
           mode: simulation
           run: pnpm exec vitest bench --config scripts/benchmarks/vitest.config.ts --run
@@ -86,7 +86,7 @@ jobs:
       - name: Prepare apt indexes for benchmark dependencies
         run: bash scripts/ci/run-with-apt-mirror-fallback.sh sudo apt-get update -o APT::Update::Error-Mode=any
       - name: Run VM agent benchmarks
-        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+        uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5.8.3
         with:
           mode: walltime
           working-directory: packages/vm-agent
