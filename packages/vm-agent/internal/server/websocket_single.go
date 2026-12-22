@@ -2,11 +2,12 @@ package server
 
 import (
 	"encoding/json"
-	"github.com/gorilla/websocket"
 	"log/slog"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
@@ -62,15 +63,16 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		_ = conn.WriteJSON(wsMessage{Type: "error", Data: json.RawMessage(`"Failed to create terminal session"`)})
 		return
 	}
-	var closeSessionOnce sync.Once
-	closeSession := func() {
-		closeSessionOnce.Do(func() {
-			if err := runtime.PTY.CloseSession(ptySession.ID); err != nil {
-				slog.Warn("Failed to close single-terminal PTY session", "sessionID", ptySession.ID, "error", err)
-			}
-		})
+	var writeMu sync.Mutex
+	_, attachment, err := runtime.PTY.AttachSession(ptySession.ID, &wsWriter{conn: conn, writeMu: &writeMu})
+	if err != nil {
+		return
 	}
-	defer closeSession()
+	defer func() {
+		if err := runtime.PTY.CloseAttachment(attachment); err != nil {
+			slog.Warn("Failed to close single-terminal PTY session", "sessionID", ptySession.ID, "error", err)
+		}
+	}()
 
 	s.appendNodeEvent(workspaceID, "info", "terminal.session_open", "Terminal session opened", map[string]interface{}{"sessionId": ptySession.ID})
 
@@ -81,34 +83,10 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = conn.WriteJSON(wsMessage{Type: "session", Data: sessionData})
 
-	var writeMu sync.Mutex
 	stopHeartbeat := s.configureTerminalWebSocket(conn, &writeMu)
 	defer stopHeartbeat()
 	limiter := newTerminalWSLimiter(s.config.TerminalWSMessageRate, s.config.TerminalWSMessageBurst)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		buf := make([]byte, 4096)
-		for {
-			n, readErr := ptySession.Read(buf)
-			if readErr != nil {
-				return
-			}
-			if n > 0 {
-				outputData, marshalErr := json.Marshal(map[string]string{"data": string(buf[:n])})
-				if marshalErr != nil {
-					slog.Error("Failed to marshal terminal output", "error", marshalErr)
-					return
-				}
-				writeMu.Lock()
-				writeErr := conn.WriteJSON(wsMessage{Type: "output", Data: outputData})
-				writeMu.Unlock()
-				if writeErr != nil {
-					return
-				}
-			}
-		}
-	}()
+	ptySession.StartAttachedOutputReader()
 
 	for {
 		_, message, err := conn.ReadMessage()
@@ -149,6 +127,4 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	closeSession()
-	<-done
 }

@@ -2,13 +2,15 @@ package server
 
 import (
 	"encoding/json"
-	"github.com/gorilla/websocket"
-	"github.com/workspace/vm-agent/internal/persistence"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/workspace/vm-agent/internal/persistence"
+	"github.com/workspace/vm-agent/internal/pty"
 )
 
 func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
@@ -36,7 +38,7 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 
-	attachedSessions := make(map[string]struct{})
+	attachedSessions := make(map[string]*pty.Attachment)
 	var asMu sync.Mutex
 	var writeMu sync.Mutex
 	stopHeartbeat := s.configureTerminalWebSocket(conn, &writeMu)
@@ -45,29 +47,11 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 
 	defer func() {
 		asMu.Lock()
-		ids := make([]string, 0, len(attachedSessions))
-		for id := range attachedSessions {
-			ids = append(ids, id)
-		}
-		asMu.Unlock()
-
-		if len(ids) > 0 {
-			for _, id := range ids {
-				if sess := runtime.PTY.GetSession(id); sess != nil {
-					sess.SetAttachedWriter(nil)
-				}
-			}
-			runtime.PTY.OrphanSessions(ids)
+		defer asMu.Unlock()
+		for _, attachment := range attachedSessions {
+			runtime.PTY.OrphanAttachment(attachment)
 		}
 	}()
-
-	attachWriter := func(sessionID string) {
-		sess := runtime.PTY.GetSession(sessionID)
-		if sess == nil {
-			return
-		}
-		sess.SetAttachedWriter(&wsWriter{conn: conn, writeMu: &writeMu, sessionID: sessionID})
-	}
 
 	sendSessionError := func(sessionID, errMsg string) {
 		errorData, marshalErr := json.Marshal(map[string]string{"error": errMsg})
@@ -135,7 +119,7 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			ptySession, err := runtime.PTY.ReattachSession(data.SessionID)
+			ptySession, attachment, err := runtime.PTY.AttachSession(data.SessionID, nil)
 			if err != nil {
 				sendSessionError(data.SessionID, err.Error())
 				continue
@@ -147,7 +131,7 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 			}
 
 			asMu.Lock()
-			attachedSessions[data.SessionID] = struct{}{}
+			attachedSessions[data.SessionID] = attachment
 			asMu.Unlock()
 
 			dir := ""
@@ -164,7 +148,10 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 				_ = conn.WriteMessage(websocket.TextMessage, NewScrollbackMessage(data.SessionID, string(scrollback)))
 				writeMu.Unlock()
 			}
-			attachWriter(data.SessionID)
+
+			// Replay precedes live output. Another view may have attached during replay,
+			// so enabling this writer must also compare attachment ownership.
+			attachment.SetWriter(&wsWriter{conn: conn, writeMu: &writeMu, sessionID: data.SessionID})
 
 		case "create_session":
 			var data wsCreateSessionData
@@ -227,25 +214,17 @@ func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 
+			_, attachment, err := runtime.PTY.AttachSession(data.SessionID, &wsWriter{conn: conn, writeMu: &writeMu, sessionID: data.SessionID})
+			if err != nil {
+				sendSessionError(data.SessionID, err.Error())
+				continue
+			}
+
 			asMu.Lock()
-			attachedSessions[data.SessionID] = struct{}{}
+			attachedSessions[data.SessionID] = attachment
 			asMu.Unlock()
 
-			attachWriter(data.SessionID)
-
-			ptySession.StartOutputReader(
-				func(sessionID string, payload []byte) {
-					sess := runtime.PTY.GetSession(sessionID)
-					if sess == nil {
-						return
-					}
-					writer := sess.GetAttachedWriter()
-					if writer != nil {
-						_, _ = writer.Write(payload)
-					}
-				},
-				func(sessionID string) {},
-			)
+			ptySession.StartAttachedOutputReader()
 
 			createdData, marshalErr := json.Marshal(map[string]interface{}{
 				"sessionId":        data.SessionID,

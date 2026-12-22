@@ -11,11 +11,11 @@ Two views can own historical references to one PTY. Closing the first clears the
 - Existing release resolver hashes agent inputs; this change rotates the required agent version automatically, preserving busy stale VMs. No manual version pin.
 
 ## Checklist and acceptance
-- [ ] Socket regression: A creates, B reattaches, A disconnects; prove red before fix, then output and no orphan after grace.
-- [ ] Sole owner disconnect still orphans and reaps after grace.
-- [ ] Cover single-terminal to multi-terminal takeover; sole single disconnect still closes.
-- [ ] Atomic attachment ownership and cleanup; timer state cannot race reattach.
-- [ ] Keep changed source files below size ceiling by separating attachment lifecycle / handlers as needed.
+- [x] Socket regression: A creates, B reattaches, A disconnects; prove red before fix, then output and no orphan after grace.
+- [x] Sole owner disconnect still orphans and reaps after grace.
+- [x] Cover single-terminal to multi-terminal takeover; sole single disconnect still closes.
+- [x] Atomic attachment ownership and cleanup; timer state cannot race reattach.
+- [x] Keep changed source files below size ceiling by separating attachment lifecycle / handlers as needed.
 - [ ] Run Go race tests, vet/build and repo validation; review with local specialists.
 - [ ] Deploy via available staging service; fresh VM heartbeat; two browser contexts and output beyond grace; clean up.
 - [ ] PR, CodeRabbit request/wait, CI, merge, main CI; no production deploy.
@@ -23,3 +23,19 @@ Two views can own historical references to one PTY. Closing the first clears the
 
 ## References
 `specs/012-pty-session-persistence/spec.md`, rules 54 and 62, idea 01MACBQP6BX9PGS2QBHGN3023G.
+
+## Implementation and regression evidence
+- Each attach receives an opaque token bound to the exact Session. Manager locks make writer replacement, orphan state and timer cancellation atomic. Stale cleanup is a no-op; current multi owner disconnect orphans, current single owner closes.
+- Reattach claims with a nil writer, replays scrollback, then compare-installs live output. This preserves existing replay order and prevents delayed replay from reclaiming ownership. Existing buffer-snapshot-to-writer-enable gap is unchanged.
+- `TestTerminalWS_StaleDisconnectPreservesNewAttachment`: real sockets and shell. Before fix, multi failed with orphan count 1; single failed because PTY was closed. Final test asserts output before/after grace, then current-owner orphan and actual process reaping.
+- `TestAttachmentOwnershipGuardsOrphanTimer`: explicitly checks timer nil after stale disconnect; stale writer, orphan and timer guards were individually removed and each test failed as expected, then restored.
+- Local go-specialist and test-engineer reviews ADDRESSED replay-order finding; constitution PASS. Completion/doc-sync local implementation checks pass; live gates remain pending.
+- No wire, auth, environment or API changes; no spec edits outside spec context. Existing multi-view/persistence contract is repaired.
+- Workflow deviation: protected main rejected task-only push (required Durable Object Workers); task planning commit is on the assigned SAM feature branch. Existing workspace used; unrelated `.codex/config.toml` edit is excluded.
+
+## Post-mortem
+What broke: closing an old view silenced the new view and could reap its shell.
+Root cause: session-ID-based cleanup outlived writer ownership; legacy single-terminal close had the same stale-owner assumption.
+Class: stale cleanup after ownership handoff.
+Why missed: reconnect tests disconnected A before attaching B, so none exercised overlapping views.
+Process fix: actual WebSocket takeover/disconnect regression plus guard-deletion discrimination under rule 62. Preserve this interleaving in CI rather than testing only helpers.
