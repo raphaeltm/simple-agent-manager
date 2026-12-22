@@ -16,6 +16,13 @@ import {
   assertUserNotSuspended,
   isSignupApprovalRequired,
 } from '../services/signup-approval';
+import {
+  isSecondFactorPending,
+  secondFactorRequiredError,
+  type SessionSecondFactor,
+  sessionSecondFactor,
+  userHasTwoFactor,
+} from '../services/two-factor/session-state';
 import { errors } from './error';
 
 /**
@@ -29,6 +36,8 @@ export interface AuthContext {
     avatarUrl: string | null;
     role: UserRole;
     status: UserStatus;
+    /** The account has a confirmed second factor (`users.two_factor_enabled`). */
+    twoFactorEnabled: boolean;
   };
   session: {
     id: string | null;
@@ -42,6 +51,10 @@ export interface AuthContext {
     agentSignIn: boolean;
     /** The agent sign-in session's hard expiry; null for an ordinary session. */
     hardExpiresAt: Date | null;
+    /** When and how this session proved a second factor (services/two-factor/). */
+    secondFactor: SessionSecondFactor;
+    /** The user has two-factor on and this session has not proved it yet. */
+    secondFactorPending: boolean;
   };
 }
 
@@ -104,6 +117,7 @@ function buildAuthContext(session: AuthSession): AuthContext {
       avatarUrl: session.user.image ?? null,
       role: (typeof sessionUser.role === 'string' ? sessionUser.role : 'user') as UserRole,
       status: resolveSessionStatus(sessionUser.status, session.user.id),
+      twoFactorEnabled: userHasTwoFactor(sessionUser),
     },
     session: {
       id:
@@ -117,8 +131,19 @@ function buildAuthContext(session: AuthSession): AuthContext {
       expiresAt: session.session.expiresAt,
       agentSignIn: isAgentSignInSession(sessionRecord),
       hardExpiresAt: hardExpiryDate(sessionRecord),
+      secondFactor: sessionSecondFactor(sessionRecord),
+      secondFactorPending: isSecondFactorPending(sessionUser, sessionRecord),
     },
   };
+}
+
+export interface RequireAuthOptions {
+  /**
+   * Admit a session that is still waiting for its second factor. Only the two-factor challenge
+   * routes (`routes/two-factor-challenge.ts`) set this: every other route refuses such a session
+   * with 403 SECOND_FACTOR_REQUIRED.
+   */
+  allowPendingSecondFactor?: boolean;
 }
 
 /**
@@ -141,7 +166,9 @@ function buildAuthContext(session: AuthSession): AuthContext {
  * mounting order here is what keeps VM-agent callback routes on callback-JWT auth
  * (`.claude/rules/34`). Memoising leaves the set of authenticated routes byte-identical.
  */
-export function requireAuth(): MiddlewareHandler<{ Bindings: Env }> {
+export function requireAuth(
+  options: RequireAuthOptions = {}
+): MiddlewareHandler<{ Bindings: Env }> {
   return async (c: Context<{ Bindings: Env }>, next: Next) => {
     if (!c.get('auth')) {
       // One fresh approval read overlaps auth configuration and session lookup. Nested
@@ -163,6 +190,11 @@ export function requireAuth(): MiddlewareHandler<{ Bindings: Env }> {
       assertUserNotSuspended(authContext.user);
       c.set('auth', authContext);
       c.set('signupApprovalRead', approval);
+    }
+    // Checked on every pass, outside the memo: a nested registration that admits pending sessions
+    // must not let a later one that does not skip the check. Pure, no I/O.
+    if (c.get('auth').session.secondFactorPending && !options.allowPendingSecondFactor) {
+      throw secondFactorRequiredError();
     }
 
     await next();
@@ -187,7 +219,8 @@ export function optionalAuth(): MiddlewareHandler<{ Bindings: Env }> {
       if (session?.user && !isPastHardExpiry(session.session)) {
         const authContext = buildAuthContext(session);
         assertUserNotSuspended(authContext.user);
-        c.set('auth', authContext);
+        // A session still waiting for its second factor is not signed in yet.
+        if (!authContext.session.secondFactorPending) c.set('auth', authContext);
       }
     } catch (e) {
       log.warn('optional_auth.check_failed', { error: String(e) });
