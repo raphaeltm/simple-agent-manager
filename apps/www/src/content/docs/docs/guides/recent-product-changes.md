@@ -82,6 +82,13 @@ The Claude changes below arrive in the first release after v2026.12.21.2.
 **Updating needs no action this cycle** beyond approving the update across the history restart
 below: no new secrets, settings or database migrations.
 
+- **Choose an update channel.** Under **Settings → Update channel** in your installation service,
+  pick **Edge** (every `main` commit whose checks passed), **Daily** (unchanged, and still the
+  default) or **Versioned** (numbered versions such as `v1.2.0`). Every update still moves forward
+  only and needs your approval; moving to a slower channel waits for it to catch up instead of
+  going back. Your service gets the control with its next update.
+  → [Choose an update channel](/docs/guides/installer/#choose-an-update-channel)
+
 **SAM's git history restarted on 19 December 2026.** `main` became one new first commit with the
 same files; the old history is kept under the tag `archive/pre-fresh-root-2026-12`.
 

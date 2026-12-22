@@ -1,0 +1,120 @@
+name: Advance Edge
+
+# The Edge release channel (apps/installer/src/service/release-channels.ts): the branch `edge`
+# points at the newest main commit whose own CI run succeeded. It only ever fast-forwards, so an
+# installation following Edge never sees it move backwards. Safe to re-run: a run that finds edge
+# already at (or ahead of) the newest green commit changes nothing.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  # Catches up after a missed or failed run.
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  # One writer of `edge` at a time; queued runs each re-read the newest green commit.
+  group: advance-edge
+  cancel-in-progress: false
+
+jobs:
+  advance:
+    name: Fast-forward edge to the newest green main commit
+    if: >-
+      github.repository == 'raphaeltm/simple-agent-manager' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Advance edge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          # The commit whose CI run woke this workflow (empty for a dispatch).
+          TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
+          # How many of the most recent successful main CI runs to consider.
+          EDGE_CI_RUN_LOOKBACK: ${{ vars.EDGE_CI_RUN_LOOKBACK || '30' }}
+        run: |
+          case "$EDGE_CI_RUN_LOOKBACK" in
+            '' | *[!0-9]*)
+              echo "::error::EDGE_CI_RUN_LOOKBACK must be a whole number from 1 to 100 (got: '$EDGE_CI_RUN_LOOKBACK')"
+              exit 1
+              ;;
+          esac
+          if [ "$EDGE_CI_RUN_LOOKBACK" -lt 1 ] || [ "$EDGE_CI_RUN_LOOKBACK" -gt 100 ]; then
+            echo "::error::EDGE_CI_RUN_LOOKBACK must be a whole number from 1 to 100 (got: '$EDGE_CI_RUN_LOOKBACK')"
+            exit 1
+          fi
+
+          # A dispatch from another ref runs that ref's copy of this workflow.
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Edge is advanced from main only."
+            exit 1
+          fi
+
+          git fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main'
+
+          # The triggering run succeeded (the job condition); the list also covers runs whose
+          # event was missed. The API orders runs by creation, and a re-run keeps its place, so
+          # pick by position on main: the green commit closest to the tip.
+          candidates=$(
+            gh api "repos/${GH_REPOSITORY}/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=${EDGE_CI_RUN_LOOKBACK}" \
+              --jq '.workflow_runs[].head_sha'
+          )
+          candidates=$(printf '%s\n%s\n' "${TRIGGER_SHA:-}" "$candidates")
+
+          EDGE_SHA=""
+          closest=""
+          while IFS= read -r sha; do
+            case "$sha" in '' | *[!0-9a-f]*) continue ;; esac
+            [ "${#sha}" -eq 40 ] || continue
+            git cat-file -e "${sha}^{commit}" 2>/dev/null || continue
+            git merge-base --is-ancestor "$sha" refs/remotes/origin/main || continue
+            behind=$(git rev-list --count "${sha}..refs/remotes/origin/main")
+            if [ -z "$closest" ] || [ "$behind" -lt "$closest" ]; then
+              closest="$behind"
+              EDGE_SHA="$sha"
+            fi
+          done <<< "$candidates"
+
+          if [ -z "$EDGE_SHA" ]; then
+            echo "No main commit with a successful CI run found. Edge is unchanged."
+            exit 0
+          fi
+
+          if git ls-remote --exit-code --heads origin edge >/dev/null; then
+            git fetch --quiet origin '+refs/heads/edge:refs/remotes/origin/edge'
+            CURRENT=$(git rev-parse refs/remotes/origin/edge)
+            if [ "$CURRENT" = "$EDGE_SHA" ]; then
+              echo "Edge is already at $EDGE_SHA."
+              exit 0
+            fi
+            # Never backwards: an older green commit (a late or re-run CI) leaves edge alone.
+            if git merge-base --is-ancestor "$EDGE_SHA" "$CURRENT"; then
+              echo "Edge ($CURRENT) already contains $EDGE_SHA. Edge is unchanged."
+              exit 0
+            fi
+            if ! git merge-base --is-ancestor "$CURRENT" "$EDGE_SHA"; then
+              echo "::error::Edge ($CURRENT) is not an ancestor of $EDGE_SHA, so it cannot be fast-forwarded. This happens only after main's history was restarted: see docs/guides/history-restart.md."
+              exit 1
+            fi
+          fi
+
+          # No --force: the server refuses anything but a fast-forward of the ref it holds, so a
+          # concurrent writer can only make this run fail, never move edge back.
+          git push --quiet origin "${EDGE_SHA}:refs/heads/edge"
+          echo "Edge advanced to $EDGE_SHA ($closest behind main)."
+          echo "Edge advanced to \`$EDGE_SHA\`." >> "$GITHUB_STEP_SUMMARY"
