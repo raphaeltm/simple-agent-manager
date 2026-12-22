@@ -343,20 +343,20 @@ installations must add this policy before their next production deployment.
 
 **Environment variables:**
 
-| Variable                                           | Description                                                                                                                                                               | Example                                  |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| `BASE_DOMAIN`                                      | Your domain                                                                                                                                                               | `example.com`                            |
-| `PREVIEW_BASE_DOMAIN`                              | Optional full preview hostname override; defaults to `preview.BASE_DOMAIN`. Currently ignored: the deploy doesn't pass it to the Worker                                   | `usercontent.example.com`                |
-| `PREVIEW_URL_TTL_SECONDS`                          | Optional lifetime for signed interactive-preview URLs. Currently ignored: the deploy doesn't pass it to the Worker                                                        | `300`                                    |
-| `RESOURCE_PREFIX`                                  | Domain-derived Cloudflare resource prefix                                                                                                                                 | `sa379a6`                                |
-| `CF_CONTAINER_ENABLED`                             | Optional instant-session runtime toggle. Generated deploys set `true`; set `false` to force VM runtime.                                                                   | `false`                                  |
-| `D1_READ_REPLICATION_MODE`                         | Optional D1 read-replication mode applied on every deploy. Defaults to `auto`; set `disabled` to remove replicas.                                                         | `disabled`                               |
-| `D1_SESSION_MODE`                                  | Optional Worker D1 Sessions anchor. Defaults to `first-primary`; set `disabled` to send every query to the primary.                                                       | `disabled`                               |
-| `D1_RESTORE_RECOVERY_WINDOW_DAYS`                  | Optional D1 restore window for accounts with narrower retention. Defaults to `30`; range `1`–`30`.                                                                        | `7`                                      |
-| `D1_MIGRATION_CHURNING_TABLES`                     | Optional comma-separated `<binding>.<table>` subset of the reviewed retention/expiry table list. May narrow the built-in list but cannot expand it.                       | `OBSERVABILITY_DATABASE.platform_errors` |
-| `D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_PERCENT` | Maximum allowed decrease for reviewed churning tables. Defaults to `50`; range `0`–`100`. A decrease exactly at the limit is accepted.                                    | `25`                                     |
-| `D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_ROWS` | Absolute row allowance for reviewed churning tables, in addition to the percentage allowance. Defaults to `1`; non-negative safe integer. Set `0` to disable the absolute allowance. Business tables retain zero tolerance. | `1` |
-| `ACP_INTERACTIONS_ENABLED`                         | Optional. `true` lets agents ask users for permission in chat; off unless set. See [Let agents ask in chat](#let-agents-ask-in-chat) for it and the two related switches. | `true`                                   |
+| Variable                                           | Description                                                                                                                                                                                                                 | Example                                  |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `BASE_DOMAIN`                                      | Your domain                                                                                                                                                                                                                 | `example.com`                            |
+| `PREVIEW_BASE_DOMAIN`                              | Optional full preview hostname override; defaults to `preview.BASE_DOMAIN`. Currently ignored: the deploy doesn't pass it to the Worker                                                                                     | `usercontent.example.com`                |
+| `PREVIEW_URL_TTL_SECONDS`                          | Optional lifetime for signed interactive-preview URLs. Currently ignored: the deploy doesn't pass it to the Worker                                                                                                          | `300`                                    |
+| `RESOURCE_PREFIX`                                  | Domain-derived Cloudflare resource prefix                                                                                                                                                                                   | `sa379a6`                                |
+| `CF_CONTAINER_ENABLED`                             | Optional instant-session runtime toggle. Generated deploys set `true`; set `false` to force VM runtime.                                                                                                                     | `false`                                  |
+| `D1_READ_REPLICATION_MODE`                         | Optional D1 read-replication mode applied on every deploy. Defaults to `auto`; set `disabled` to remove replicas.                                                                                                           | `disabled`                               |
+| `D1_SESSION_MODE`                                  | Optional Worker D1 Sessions anchor. Defaults to `first-primary`; set `disabled` to send every query to the primary.                                                                                                         | `disabled`                               |
+| `D1_RESTORE_RECOVERY_WINDOW_DAYS`                  | Optional D1 restore window for accounts with narrower retention. Defaults to `30`; range `1`–`30`.                                                                                                                          | `7`                                      |
+| `D1_MIGRATION_CHURNING_TABLES`                     | Optional comma-separated `<binding>.<table>` subset of the reviewed retention/expiry table list. May narrow the built-in list but cannot expand it.                                                                         | `OBSERVABILITY_DATABASE.platform_errors` |
+| `D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_PERCENT` | Maximum allowed decrease for reviewed churning tables. Defaults to `50`; range `0`–`100`. A decrease exactly at the limit is accepted.                                                                                      | `25`                                     |
+| `D1_MIGRATION_CHURNING_TABLE_MAX_DECREASE_ROWS`    | Absolute row allowance for reviewed churning tables, in addition to the percentage allowance. Defaults to `1`; non-negative safe integer. Set `0` to disable the absolute allowance. Business tables retain zero tolerance. | `1`                                      |
+| `ACP_INTERACTIONS_ENABLED`                         | Optional. `true` lets agents ask users for permission in chat; off unless set. See [Let agents ask in chat](#let-agents-ask-in-chat) for it and the two related switches.                                                   | `true`                                   |
 
 By default, each deploy enables D1 read replication (`read_replication.mode = "auto"`) on the
 main and observability databases, and the API Worker runs each request against a single D1 session so its
@@ -412,7 +412,7 @@ compute credential configured by an administrator.
 | `CF_AIG_TOKEN`                             | Optional narrower Cloudflare AI Gateway Unified Billing token                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `DEVCONTAINER_CACHE_CLOUDFLARE_API_TOKEN`  | Optional narrower Cloudflare token for managed devcontainer registry credentials                                                                                                                                                                                                                                                                                                                                                                                         |
 | `DEVCONTAINER_CACHE_CLOUDFLARE_ACCOUNT_ID` | Optional Cloudflare account override for managed devcontainer registry credentials                                                                                                                                                                                                                                                                                                                                                                                       |
-| `DEPLOY_CHECK_HEADER_VALUE`                | Optional. Lets the signed GitHub-trigger audit through Cloudflare bot protection. Use a separate random value per environment, and add the matching skip rule: see [Deploy checks behind Cloudflare bot protection](#deploy-checks-behind-cloudflare-bot-protection)                                                                                                                                                                                   |
+| `DEPLOY_CHECK_HEADER_VALUE`                | Optional. Lets the signed GitHub-trigger audit through Cloudflare bot protection. Use a separate random value per environment, and add the matching skip rule: see [Deploy checks behind Cloudflare bot protection](#deploy-checks-behind-cloudflare-bot-protection)                                                                                                                                                                                                     |
 
 :::note
 GitHub App secrets use `GH_*` prefix because GitHub Actions secret names cannot start with `GITHUB_*`. When present, the deployment workflow maps those `GH_*` secrets to `GITHUB_*` Worker secrets and SAM uses them as environment fallbacks. Values saved in `/setup`, **Admin → Integrations**, or [**Admin → Settings**](/docs/guides/admin-settings/) take precedence.
@@ -544,7 +544,10 @@ If you enabled GitLab in platform configuration, create a test project from a Gi
 ## Updating an Existing Self-Hosted Instance
 
 Update SAM from its installation service: select **Check for an update**, then approve the release
-it offers (see [Update your SAM](/docs/guides/installer/#update-your-sam)). If your SAM was
+it offers (see [Update your SAM](/docs/guides/installer/#update-your-sam)). It offers releases
+from the installation's update channel, **Daily** unless you choose **Edge** (the newest green
+`main` commit) or **Versioned** (numbered versions) under **Settings → Update channel**
+([Choose an update channel](/docs/guides/installer/#choose-an-update-channel)). If your SAM was
 deployed from a GitHub fork, first
 [move it to the installer](/docs/guides/installer/#move-an-existing-sam-to-the-installer): the
 installation service takes over the existing installation, keeps its data, keys and users, and
@@ -598,7 +601,8 @@ later: from your installation service, or for a fork by
 
 There's no rollback. If a release misbehaves, update to a newer one that fixes it:
 
-- The installation service only offers releases newer than the one you run.
+- The installation service only offers releases newer than the one you run, on every update
+  channel. Moving to a slower channel waits for that channel to catch up rather than going back.
 - **Deploy Production** only deploys the current tip of `main`.
 - If you move `main` back by hand, the deploy fails once the older release lacks a Durable Object
   migration that has already run. After v2026.10.18 or later has deployed, that's every release
@@ -640,9 +644,10 @@ To let only these checks through:
    skip managed rules or rate limiting: the header is only meant to get past bot detection. If one
    GitHub Environment deploys several installations (each with its own `BASE_DOMAIN`), add the same
    rule, with that environment's value, to every one of their zones.
+
 4. Under **Security → Bots**, turn off the simple **Bot Fight Mode** toggle if it is on. No rule
    can skip it; Super Bot Fight Mode is fine. If **I'm Under Attack** mode is on, also add a
-   Configuration Rule with the same expression that sets Security Level to *Essentially Off*.
+   Configuration Rule with the same expression that sets Security Level to _Essentially Off_.
 
 Without the secret, the workflows send no header and behave exactly as before. If a value leaks,
 replace it in both the GitHub Environment secret and the matching Cloudflare rule.

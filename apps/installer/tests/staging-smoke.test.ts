@@ -77,6 +77,14 @@ function setup(
           status: 200,
           headers: { 'set-cookie': '__Host-test=synthetic; Path=/' },
         });
+      // The owner's update channel route on the throwaway service (channelSmoke).
+      if (input.endsWith('/update-channel')) {
+        if (!(init?.headers && 'Cookie' in init.headers)) return new Response('', { status: 401 });
+        const chosen = (init.body as URLSearchParams).get('channel')!;
+        return new Response(null, {
+          status: ['edge', 'daily', 'versioned'].includes(chosen) ? 303 : 400,
+        });
+      }
       if (init?.headers && 'Cookie' in init.headers)
         return new Response('Ownership handoff verified.');
       return new Response('', { status: statuses[Math.min(rootRequests++, statuses.length - 1)] });

@@ -292,6 +292,11 @@ jobs:
               - '.github/workflows/claude.yml'
               - '.github/workflows/provision*.yml'
               - '.github/workflows/teardown*.yml'
+              # Release channels: Daily (release.yml), Edge and Versioned, and their step tests.
+              - '.github/workflows/release.yml'
+              - '.github/workflows/edge.yml'
+              - '.github/workflows/cut-version.yml'
+              - 'scripts/quality/release*.test.ts'
             ci-workflow:
               - '.github/workflows/ci.yml'
               - '.github/workflows/codspeed.yml'

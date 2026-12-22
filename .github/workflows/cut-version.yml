@@ -1,0 +1,217 @@
+name: Cut Version
+
+# The Versioned release channel (apps/installer/src/service/release-channels.ts): a numbered
+# version `vMAJOR.MINOR.PATCH` with a GitHub Release, cut by hand from a commit that already
+# passed main CI (by default the newest Daily release). Versions only move forward: a new
+# version must be higher than every existing one and contain the previous version's commit.
+# Safe to re-run: an existing tag at the same commit is reused, and an existing release skips.
+#
+# A version's major is at most three digits, so a version tag can never match the Daily
+# `vYYYY.MM.DD[.N]` shape that installation services deployed before channels still read.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to cut, MAJOR.MINOR.PATCH (for example 1.2.0; a leading v is allowed)'
+        required: true
+        type: string
+      commit:
+        description: 'Full 40-character main commit to release (default: the newest Daily release)'
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: 'Report the version and commit that would be released, without creating anything'
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: cut-version
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Tag and release a numbered version
+    if: github.repository == 'raphaeltm/simple-agent-manager'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Resolve the version
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          VERSION_INPUT: ${{ inputs.version }}
+          COMMIT_INPUT: ${{ inputs.commit }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          # A major of at most three digits keeps every version tag out of the Daily shape.
+          VERSION="${VERSION_INPUT#v}"
+          if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
+            echo "::error::The version must be MAJOR.MINOR.PATCH, each 0-999 without leading zeros (got: '$VERSION_INPUT')."
+            exit 1
+          fi
+          TAG="v${VERSION}"
+
+          # A dispatch from another ref runs that ref's copy of this workflow.
+          if [ "$DRY_RUN" != "true" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Versions are cut from main only. Dispatch from another ref with dry_run enabled."
+            exit 1
+          fi
+
+          git fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main'
+          git fetch --quiet --force origin '+refs/tags/*:refs/tags/*'
+
+          if [ -z "$COMMIT_INPUT" ]; then
+            DAILY=$(git tag --list 'v*' | grep -E '^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]{1,4})?$' | sort -V | tail -n 1 || true)
+            if [ -z "$DAILY" ]; then
+              echo "::error::There is no Daily release to cut a version from. Name a commit."
+              exit 1
+            fi
+            SHA=$(git rev-list -n 1 "refs/tags/${DAILY}")
+            echo "Using the newest Daily release, $DAILY ($SHA)."
+          else
+            SHA="$COMMIT_INPUT"
+            if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::The commit must be a full 40-character lowercase SHA (got: '$COMMIT_INPUT')."
+              exit 1
+            fi
+            if ! git cat-file -e "${SHA}^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$SHA" refs/remotes/origin/main; then
+              echo "::error::Commit $SHA is not on main."
+              exit 1
+            fi
+            green=$(
+              gh api "repos/${GH_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${SHA}&event=push&status=success&per_page=1" \
+                --jq '.total_count'
+            )
+            if ! [[ "$green" =~ ^[0-9]+$ ]] || [ "$green" -lt 1 ]; then
+              echo "::error::Commit $SHA has no successful main CI run."
+              exit 1
+            fi
+          fi
+
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            TAG_SHA=$(git rev-list -n 1 "refs/tags/${TAG}")
+            if [ "$TAG_SHA" != "$SHA" ]; then
+              echo "::error::$TAG already exists at $TAG_SHA, not $SHA. Choose another version."
+              exit 1
+            fi
+            if gh release view "$TAG" --repo "$GH_REPOSITORY" >/dev/null 2>&1; then
+              echo "$TAG is already released at $SHA. Nothing to do."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          # Forward only: higher than every other version, and containing the previous one.
+          PREVIOUS=$(git tag --list 'v*' | grep -E '^v(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$' | grep -vxF "$TAG" | sort -V | tail -n 1 || true)
+          if [ -n "$PREVIOUS" ]; then
+            if [ "$(printf '%s\n%s\n' "$PREVIOUS" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; then
+              echo "::error::$TAG is not higher than the newest version, $PREVIOUS."
+              exit 1
+            fi
+            PREVIOUS_SHA=$(git rev-list -n 1 "refs/tags/${PREVIOUS}")
+            if ! git merge-base --is-ancestor "$PREVIOUS_SHA" "$SHA"; then
+              echo "::error::$SHA does not contain $PREVIOUS ($PREVIOUS_SHA): versions only move forward."
+              exit 1
+            fi
+          fi
+
+          {
+            echo "tag=$TAG"
+            echo "sha=$SHA"
+            echo "previous_tag=$PREVIOUS"
+            echo "skip=false"
+          } >> "$GITHUB_OUTPUT"
+          echo "Version $TAG at $SHA${PREVIOUS:+ (previous version $PREVIOUS)}."
+
+      - name: Report dry run
+        if: steps.resolve.outputs.skip != 'true' && inputs.dry_run == true
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          echo "Dry run: would release $SHA as $TAG. Nothing was created."
+          echo "Dry run: would release \`$SHA\` as \`$TAG\`. Nothing was created." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create tag and release
+        if: steps.resolve.outputs.skip != 'true' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_SERVER_URL: ${{ github.server_url }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+          TAG_EXISTS: ${{ steps.resolve.outputs.tag_exists }}
+          PREVIOUS_TAG: ${{ steps.resolve.outputs.previous_tag }}
+          # GitHub rejects a release body over 125,000 characters with HTTP 422.
+          RELEASE_NOTES_MAX_BYTES: ${{ vars.RELEASE_NOTES_MAX_BYTES || '120000' }}
+        run: |
+          case "$RELEASE_NOTES_MAX_BYTES" in
+            '' | *[!0-9]*)
+              echo "::error::RELEASE_NOTES_MAX_BYTES must be a positive integer (got: '$RELEASE_NOTES_MAX_BYTES')"
+              exit 1
+              ;;
+            *) ;;
+          esac
+          if [ "$RELEASE_NOTES_MAX_BYTES" -le 0 ]; then
+            echo "::error::RELEASE_NOTES_MAX_BYTES must be greater than zero (got: '$RELEASE_NOTES_MAX_BYTES')"
+            exit 1
+          fi
+
+          if [ "$TAG_EXISTS" != "true" ]; then
+            git tag -a "$TAG" "$SHA" -m "SAM $TAG"
+            git push origin "refs/tags/${TAG}"
+          fi
+
+          NOTES_FILE="${RUNNER_TEMP:-/tmp}/version-notes.md"
+          notes_args=(--method POST "repos/${GH_REPOSITORY}/releases/generate-notes" -f "tag_name=${TAG}" -f "target_commitish=${SHA}")
+          # Bounded by the previous version when there is one; the first version links instead
+          # when its notes do not fit.
+          if [ -n "$PREVIOUS_TAG" ]; then
+            notes_args+=(-f "previous_tag_name=${PREVIOUS_TAG}")
+            CHANGELOG_URL="${GH_SERVER_URL}/${GH_REPOSITORY}/compare/${PREVIOUS_TAG}...${TAG}"
+          else
+            CHANGELOG_URL="${GH_SERVER_URL}/${GH_REPOSITORY}/commits/${TAG}"
+          fi
+          gh api "${notes_args[@]}" --jq '.body' > "$NOTES_FILE"
+          if [ "$(wc -c < "$NOTES_FILE")" -gt "$RELEASE_NOTES_MAX_BYTES" ]; then
+            {
+              echo "Version commit \`${SHA}\`."
+              echo
+              echo "Generated release notes exceeded GitHub's release body limit and were omitted."
+              echo
+              echo "Full changelog: ${CHANGELOG_URL}"
+            } > "$NOTES_FILE"
+          fi
+
+          # Never marked latest: installations read prebuilt artifacts from the latest release,
+          # which stays the newest Daily one (release.yml).
+          gh release create "$TAG" \
+            --repo "$GH_REPOSITORY" \
+            --target "$SHA" \
+            --verify-tag \
+            --notes-file "$NOTES_FILE" \
+            --latest=false \
+            --title "SAM $TAG"
+          echo "Released $TAG at $SHA."
+          echo "Released \`$TAG\` at \`$SHA\`." >> "$GITHUB_STEP_SUMMARY"

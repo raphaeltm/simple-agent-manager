@@ -129,7 +129,7 @@ installation service**).
 The page has four tabs (`apps/installer/src/service/owner-page.ts`): **Overview** (the build, the
 deployed version, **Check for an update** and the installation details), **Source** (the
 installation's own copy of SAM's code), **Agents** (agent access, the deploy queue and recent agent
-calls) and **Settings** (staging mode, the GitHub read token, and access and recovery). A tab with
+calls) and **Settings** (the update channel, staging mode, the GitHub read token, and access and recovery). A tab with
 something that needs you carries a dot. The page appears at once and fills each tab in from what
 the service last recorded; it never waits for a running build or a check of GitHub. The service
 itself checks the build every 30 seconds while one is unsettled, records its outcome and updates
@@ -141,12 +141,43 @@ confirm; the old one keeps working until then) and **Sign out**. A session lasts
 
 ## Update your SAM
 
-In the installation service, select **Check for an update**. If a newer SAM release exists, **Review
-your update** shows which version it would install; select **Approve and deploy this version**.
-Updates only move forward to newer releases. An update changes SAM's code, not its data: it is not
-a database rollback, so rolling back to an older version isn't offered. A release is the newest
-commit on SAM's `main` branch whose full test run succeeded, tagged daily as `vYYYY.MM.DD`
-(`.github/workflows/release.yml`).
+In the installation service, select **Check for an update**. If a newer SAM release exists on
+your update channel, **Review your update** shows which version it would install; select **Approve
+and deploy this version**. Updates only move forward to newer releases. An update changes SAM's
+code, not its data: it is not a database rollback, so rolling back to an older version isn't
+offered.
+
+### Choose an update channel
+
+**Settings → Update channel** chooses which releases **Check for an update** offers
+(`apps/installer/src/service/release-channels.ts`). The **Overview** tab names the channel next to
+the deployed version.
+
+| Channel                 | What it offers                                                                                                                     | Published by                                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| **Edge**                | The newest commit on SAM's `main` branch whose full test run passed, often several a day                                           | The `edge` branch, fast-forwarded after each green `main` run (`.github/workflows/edge.yml`) |
+| **Daily** (the default) | Once a day, the newest `main` commit whose full test run passed, tagged `vYYYY.MM.DD` (a second one that day gets `.1`, and so on) | `.github/workflows/release.yml`                                                              |
+| **Versioned**           | Numbered versions such as `v1.2.0` with release notes, cut by hand from a Daily release (or another green `main` commit)           | `.github/workflows/cut-version.yml`                                                          |
+
+Every installation follows **Daily** until its owner chooses another channel, so nothing changes
+until you opt in. Any installation may choose **Edge**; it gets changes first and gives problems
+the least time to show up before they reach you.
+
+The channel only chooses which release is offered. Every update, on every channel, still has to be
+newer than what you run, support this service's installer protocol, and be approved by you.
+An Edge or Versioned release is offered only when its commit is on SAM's `main` branch (a release
+that is not shows **Update unavailable**). Moving to a slower channel never takes your installation back: if you run something newer than
+that channel's newest release, **Check for an update** says **You are ahead of Daily** (or
+Versioned) and offers nothing until that channel publishes a release that contains your current
+version. Changing the channel drops an update you reviewed but did not approve yet; check again.
+A channel with nothing published says so, for example **No Versioned release yet**.
+
+Prebuilt parts come from SAM's latest Daily release and are reused only when the code they were
+built from is unchanged, so an Edge or Versioned update may build a few more parts itself and take
+a little longer.
+
+Services created before channels arrived (around 22 December 2026) have no **Update channel**
+control and follow Daily, as before; they get the control with their next update.
 
 ### If SAM's GitHub history was replaced
 
@@ -179,8 +210,10 @@ help you move it.
 GitHub allows few anonymous API calls from Cloudflare's shared network addresses, so the check
 avoids them where it can (`apps/installer/src/service/github-read.ts`):
 
-- **The latest release** comes from git's own protocol (the newest `vYYYY.MM.DD` tag and its
-  commit), which GitHub's API limit does not count.
+- **The latest release** of your channel comes from git's own protocol (the newest `vYYYY.MM.DD`
+  tag, `vMAJOR.MINOR.PATCH` tag or `edge` branch, and its commit), which GitHub's API limit does
+  not count. When it refuses a release as not newer, one more compare tells whether you are ahead
+  of the channel.
 - **"Is it newer?"** is answered from the installation's own copy of SAM's code (below) when that
   copy holds the release, and by GitHub's compare otherwise. GitHub is still asked whether it knows
   the release commit.
@@ -351,7 +384,7 @@ mode it was requested under, including when you resume it. To turn it on, tick t
 | A database ahead of the code                | A takeover refuses it                                                                       | Accepted (a takeover still needs an administrator)                                                       |
 | Migration safety checks for destructive SQL | Run                                                                                         | Run                                                                                                      |
 | This service's own code                     | Updates itself from the deployed commit                                                     | An agent deploy never replaces it; your updates still do                                                 |
-| Your updates                                | Latest release, forward only, with your approval                                            | The same                                                                                                 |
+| Your updates                                | Latest release on your update channel, forward only, with your approval                     | The same                                                                                                 |
 
 **Deploy queue.** One agent at a time may deploy, in reservation order
 (`apps/installer/src/service/agent-queue.ts`). It follows the same rules the staging GitHub

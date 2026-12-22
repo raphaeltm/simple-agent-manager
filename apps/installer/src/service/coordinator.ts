@@ -26,6 +26,7 @@ import {
 import { maintenanceAlarm } from './job-watch';
 import { maintenanceJobAction } from './jobs';
 import { ownerRead, SECTION_PATH, sectionName } from './owner-page';
+import { saveUpdateChannel } from './release-channels';
 import { ensureInternalRepoAlarm, ownerSync } from './repo-sync';
 import { saveStagingMode } from './staging-mode';
 import type { OwnerRecord, ServiceEnv, ServiceState } from './types';
@@ -49,6 +50,7 @@ const ROUTES = [
   '/staging-mode',
   '/agent-queue-clear',
   '/github-token',
+  '/update-channel',
 ];
 const JOB_ROUTES = ['/deploy', '/resume', '/cancel', '/setup', '/update-preview', '/update'];
 const FORM_LIMIT = 4096;
@@ -191,6 +193,15 @@ export class MaintenanceCoordinator {
           400
         );
       await saveStagingMode(this, mode === 'on');
+      return seeHome();
+    }
+    if (path === '/update-channel') {
+      // The only writer of the update channel (release-channels.ts); agent routes never reach here.
+      if (!(await saveUpdateChannel(this, body.get('channel'))))
+        return page(
+          '<h1>Unknown update channel</h1><p>Your channel is unchanged.</p><p><a href="/">Back to your installation service</a></p>',
+          400
+        );
       return seeHome();
     }
     if (path === '/github-token') {
