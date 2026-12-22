@@ -45,14 +45,14 @@ func (c *snapshotArtifactCapture) captureWIP(ctx context.Context) bool {
 	var wipSkipped []snapshotSkippedEntry
 	var gitState snapshotGitState
 	if c.target == nil {
-		baseCommit, wipPath, wipSkipped, err = createWIPBundleWithGitState(ctx, c.workDir, c.threshold, &gitState)
+		baseCommit, wipPath, wipSkipped, err = c.server.createWIPBundleWithGitState(ctx, c.workDir, c.threshold, &gitState)
 	} else {
 		baseCommit, wipPath, wipSkipped, err = c.server.createContainerWIPBundleWithGitState(ctx, c.target, c.threshold, c.budget, c.progress.Report, &gitState)
 	}
 	c.manifest.BaseCommit = baseCommit
 	if baseCommit != "" && err == nil {
 		if c.target == nil {
-			err = validateCapturedSnapshotGitState(ctx, standaloneSnapshotGit(c.workDir), gitState)
+			err = validateCapturedSnapshotGitState(ctx, c.server.standaloneSnapshotGit(c.workDir), gitState)
 		} else {
 			err = validateCapturedSnapshotGitState(ctx, func(ctx context.Context, env []string, args ...string) (string, error) {
 				return c.server.containerGit(ctx, c.target, env, args...)

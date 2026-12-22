@@ -14,6 +14,7 @@ func (s *Server) downloadAndRestoreWIP(ctx context.Context, downloadPath, token 
 }
 
 func (s *Server) downloadAndRestoreWIPWithGitState(ctx context.Context, downloadPath, token string, idleTimeout time.Duration, workDir string, gitState snapshotGitState) error {
+	git := s.standaloneSnapshotGit(workDir)
 	res, err := s.snapshotDownload(ctx, downloadPath, token)
 	if err != nil {
 		return err
@@ -35,7 +36,7 @@ func (s *Server) downloadAndRestoreWIPWithGitState(ctx context.Context, download
 		return closeErr
 	}
 	defer os.Remove(tmpPath)
-	heads, err := runStandaloneGitCommand(ctx, workDir, nil, "bundle", "list-heads", tmpPath)
+	heads, err := git(ctx, nil, "bundle", "list-heads", tmpPath)
 	if err != nil {
 		return fmt.Errorf("list snapshot bundle heads: %w: %s", err, heads)
 	}
@@ -49,27 +50,27 @@ func (s *Server) downloadAndRestoreWIPWithGitState(ctx context.Context, download
 	if len(bundleRefs) == 0 {
 		return fmt.Errorf("snapshot bundle has no restorable ref")
 	}
-	if err := ensureSnapshotBundlePrerequisites(ctx, standaloneSnapshotGit(workDir), tmpPath, gitState); err != nil {
+	if err := ensureSnapshotBundlePrerequisites(ctx, git, tmpPath, gitState); err != nil {
 		return err
 	}
 	worktreeRef, worktreeCommit := snapshotBundleRef(bundleRefs, "/worktree")
 	indexRef, indexCommit := snapshotBundleRef(bundleRefs, "/index")
 	if worktreeRef != "" && indexRef != "" {
-		if output, err := runStandaloneGitCommand(ctx, workDir, nil, "fetch", "--", tmpPath, worktreeRef, indexRef); err != nil {
+		if output, err := git(ctx, nil, "fetch", "--", tmpPath, worktreeRef, indexRef); err != nil {
 			return fmt.Errorf("fetch snapshot bundle: %w: %s", err, output)
 		}
-		if err := restoreStandaloneSnapshotGitState(ctx, workDir, gitState); err != nil {
+		if err := restoreSnapshotGitState(ctx, git, gitState); err != nil {
 			return err
 		}
-		if output, err := runStandaloneGitCommand(ctx, workDir, nil, "read-tree", "--reset", "-u", worktreeCommit); err != nil {
+		if output, err := git(ctx, nil, "read-tree", "--reset", "-u", worktreeCommit); err != nil {
 			return fmt.Errorf("materialize snapshot worktree: %w: %s", err, output)
 		}
 		if strings.TrimSpace(gitState.BaseCommit) != "" {
-			if output, err := runStandaloneGitCommand(ctx, workDir, nil, "reset", "--soft", gitState.BaseCommit); err != nil {
+			if output, err := git(ctx, nil, "reset", "--soft", gitState.BaseCommit); err != nil {
 				return fmt.Errorf("restore snapshot base commit: %w: %s", err, output)
 			}
 		}
-		if output, err := runStandaloneGitCommand(ctx, workDir, nil, "read-tree", indexCommit); err != nil {
+		if output, err := git(ctx, nil, "read-tree", indexCommit); err != nil {
 			return fmt.Errorf("restore snapshot index: %w: %s", err, output)
 		}
 		return nil
@@ -83,17 +84,17 @@ func (s *Server) downloadAndRestoreWIPWithGitState(ctx context.Context, download
 		legacyRef = ref
 		break
 	}
-	if output, err := runStandaloneGitCommand(ctx, workDir, nil, "fetch", "--", tmpPath, legacyRef); err != nil {
+	if output, err := git(ctx, nil, "fetch", "--", tmpPath, legacyRef); err != nil {
 		return fmt.Errorf("fetch snapshot bundle: %w: %s", err, output)
 	}
-	if err := restoreStandaloneSnapshotGitState(ctx, workDir, gitState); err != nil {
+	if err := restoreSnapshotGitState(ctx, git, gitState); err != nil {
 		return err
 	}
-	if output, err := runStandaloneGitCommand(ctx, workDir, nil, "read-tree", "--reset", "-u", "FETCH_HEAD"); err != nil {
+	if output, err := git(ctx, nil, "read-tree", "--reset", "-u", "FETCH_HEAD"); err != nil {
 		return fmt.Errorf("materialize snapshot tree: %w: %s", err, output)
 	}
 	if strings.TrimSpace(gitState.BaseCommit) != "" {
-		if output, err := runStandaloneGitCommand(ctx, workDir, nil, "reset", "--mixed", gitState.BaseCommit); err != nil {
+		if output, err := git(ctx, nil, "reset", "--mixed", gitState.BaseCommit); err != nil {
 			return fmt.Errorf("restore snapshot base commit: %w: %s", err, output)
 		}
 	}

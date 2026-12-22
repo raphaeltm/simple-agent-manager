@@ -15,6 +15,9 @@ import (
 func snapshotRemoteAdvertisement(ctx context.Context, workDir string, server *Server, target *containerSnapshotTarget) (string, error) {
 	args := []string{"-c", "protocol.version=2", "ls-remote", "--symref", "--", "origin", "HEAD", "refs/tags/archive/*"}
 	var cmd *exec.Cmd
+	if target == nil && server.isStandaloneWorkspaceExec() {
+		target = &containerSnapshotTarget{workDir: workDir}
+	}
 	if target == nil {
 		cmd = exec.CommandContext(ctx, standaloneGitBinaryPath, args...)
 		cmd.Dir = workDir
