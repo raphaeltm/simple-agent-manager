@@ -125,9 +125,10 @@ gh release create vYYYY.MM.DD.<N+1> --target "<restored main sha>" --latest --no
 
 - **Use the lease.** `--force-with-lease` on the new root makes the push fail if anything landed
   on the new `main` in the meantime. Decide about that commit before retrying.
-- **The release must be a higher tag.** Installation services pick the highest CalVer **tag**
-  (`latestRelease` in `apps/installer/src/service/github-read.ts` reads tags over git and ignores
-  GitHub's "latest" marker). Re-marking the previous release as latest does nothing: the cut-over's
+- **The release must be a higher tag.** Installation services on the Daily channel pick the highest
+  CalVer **tag** (`pickRelease` in `apps/installer/src/service/release-channels.ts` reads tags over
+  git and ignores GitHub's "latest" marker). Edge and Versioned follow other refs and are not
+  affected by the cut-over's tag. Re-marking the previous release as latest does nothing: the cut-over's
   tag on the new root would stay the highest. Leave that tag in place, since it and the
   `archive/fresh-root-attempt-*` tag keep the new root known to GitHub.
 - **Services.** An installation service that already approved the update across the replaced

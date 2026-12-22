@@ -157,7 +157,7 @@ the deployed version.
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | **Edge**                | The newest commit on SAM's `main` branch whose full test run passed, often several a day                                           | The `edge` branch, fast-forwarded after each green `main` run (`.github/workflows/edge.yml`) |
 | **Daily** (the default) | Once a day, the newest `main` commit whose full test run passed, tagged `vYYYY.MM.DD` (a second one that day gets `.1`, and so on) | `.github/workflows/release.yml`                                                              |
-| **Versioned**           | Numbered versions such as `v1.2.0`, cut by hand from a Daily release, with release notes                                           | `.github/workflows/cut-version.yml`                                                          |
+| **Versioned**           | Numbered versions such as `v1.2.0` with release notes, cut by hand from a Daily release (or another green `main` commit)           | `.github/workflows/cut-version.yml`                                                          |
 
 Every installation follows **Daily** until its owner chooses another channel, so nothing changes
 until you opt in. Any installation may choose **Edge**; it gets changes first and gives problems
@@ -165,7 +165,8 @@ the least time to show up before they reach you.
 
 The channel only chooses which release is offered. Every update, on every channel, still has to be
 newer than what you run, support this service's installer protocol, and be approved by you.
-Moving to a slower channel never takes your installation back: if you run something newer than
+An Edge or Versioned release is offered only when its commit is on SAM's `main` branch (a release
+that is not shows **Update unavailable**). Moving to a slower channel never takes your installation back: if you run something newer than
 that channel's newest release, **Check for an update** says **You are ahead of Daily** (or
 Versioned) and offers nothing until that channel publishes a release that contains your current
 version. Changing the channel drops an update you reviewed but did not approve yet; check again.
@@ -383,7 +384,7 @@ mode it was requested under, including when you resume it. To turn it on, tick t
 | A database ahead of the code                | A takeover refuses it                                                                       | Accepted (a takeover still needs an administrator)                                                       |
 | Migration safety checks for destructive SQL | Run                                                                                         | Run                                                                                                      |
 | This service's own code                     | Updates itself from the deployed commit                                                     | An agent deploy never replaces it; your updates still do                                                 |
-| Your updates                                | Latest release, forward only, with your approval                                            | The same                                                                                                 |
+| Your updates                                | Latest release on your update channel, forward only, with your approval                     | The same                                                                                                 |
 
 **Deploy queue.** One agent at a time may deploy, in reservation order
 (`apps/installer/src/service/agent-queue.ts`). It follows the same rules the staging GitHub

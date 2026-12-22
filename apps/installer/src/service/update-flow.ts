@@ -6,6 +6,7 @@ import { githubReads, ReadFailure, readFailureSentence } from './github-read';
 import { historyReplacedPreview } from './history-replaced';
 import { escape, hash, page, random, seeHome } from './html';
 import { checkSource, maintenanceMatches, requestJob } from './jobs';
+import { onUpstreamMain } from './main-integrity';
 import {
   CHANNEL_NAMES,
   type ChannelRelease,
@@ -75,6 +76,23 @@ export async function updatePreview(
         name +
         ' release.</p><p><a href="/">Return to maintenance</a></p>'
     );
+  // Edge is a branch and a version a hand-cut tag: unlike release.yml's Daily tags, nothing but
+  // a repository rule keeps them on main, so the commit must be shown to be upstream code.
+  // GitHub knowing it is not enough (a fork's commit is known too). Daily is unchanged.
+  if (channel !== 'daily') {
+    const onMain = await onUpstreamMain(commit.sha, reads);
+    if (onMain !== 'yes')
+      return page(
+        '<h1>Update unavailable</h1><p>' +
+          (onMain === 'no'
+            ? 'The newest ' + name + " release is not on SAM's main branch, so it is not offered."
+            : 'GitHub could not confirm that the newest ' +
+              name +
+              " release is on SAM's main branch. Retry later.") +
+          ' Your installation is unchanged.</p><p><a href="/">Return to maintenance</a></p>',
+        onMain === 'no' ? 409 : 502
+      );
+  }
   const verified = await checkSource(service, manifest, commit.sha, false, reads);
   if (!verified.ok && verified.reason === 'history-replaced' && manifest.lastSuccessfulCommit)
     return historyReplacedPreview(service, manifest, release);

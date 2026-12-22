@@ -35,18 +35,18 @@ should choose a channel: Edge (newest green main commit), Daily (unchanged) or V
 
 ## Checklist
 
-- [ ] `scripts/release/advance-edge.sh` + `.github/workflows/edge.yml` (workflow_run on CI success
+- [x] `.github/workflows/edge.yml` (logic inline in the workflow step, tested on a real git fixture) (workflow_run on CI success
       for main push + dispatch; fast-forward only; idempotent; no secrets printed)
-- [ ] `scripts/release/cut-version.sh` + `.github/workflows/cut-version.yml` (version, optional
+- [x] `.github/workflows/cut-version.yml` (logic inline in workflow steps, tested on a real git fixture) (version, optional
       commit defaulting to latest Daily, dry run; refuses CalVer-shaped and non-increasing
       versions; tag + GitHub Release, not latest; re-run safe)
-- [ ] Installer `release-channels.ts`: channel-aware lookup (Edge/Daily/Versioned), stored channel
+- [x] Installer `release-channels.ts`: channel-aware lookup (Edge/Daily/Versioned), stored channel
       (default Daily), owner route `/update-channel`, Settings section, channel shown in Version pane
-- [ ] update-flow: channel lookup, same safety checks, "you're ahead of <channel>" message
-- [ ] Tests: regex discrimination incl. frozen old CalVer regex; channel lookup; channel switch to a
+- [x] update-flow: channel lookup, same safety checks, "you're ahead of <channel>" message
+- [x] Tests: regex discrimination incl. frozen old CalVer regex; channel lookup; channel switch to a
       slower channel never goes backwards; default Daily; workflow scripts on real git fixtures
-- [ ] CI path filter covers release workflows and scripts
-- [ ] Docs: installer guide, self-hosting, release process (overview + history-restart)
+- [x] CI path filter covers release workflows and scripts
+- [x] Docs: installer guide, self-hosting, release process (overview + history-restart)
 
 ## Acceptance criteria
 
@@ -55,3 +55,12 @@ should choose a channel: Edge (newest green main commit), Daily (unchanged) or V
 - Every channel: forward-only, supported protocol, owner approval.
 - Switching to a slower channel shows "ahead" and offers nothing older.
 - Edge advances after green main CI and never moves backwards; Cut Version creates vX.Y.Z + release.
+
+## Notes
+
+- Workflow logic stays inline (like release.yml) and is tested by running the real steps
+  (`scripts/quality/release-channel-workflows.test.ts`).
+- Security review MEDIUM: Edge and Versioned commits must be on GitHub main (`onUpstreamMain`,
+  update-flow.ts). Branch/tag rulesets for `edge` and `v*` recommended to Raphaël (repo settings).
+- Deploy Installer cannot run from a branch (staging environment branch rule); the staging smoke
+  was run locally against the staging account instead.

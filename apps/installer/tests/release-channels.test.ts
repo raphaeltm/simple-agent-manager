@@ -230,10 +230,11 @@ async function installed(
     'v2026.12.22': daily,
     [EDGE_REF]: edge,
   },
-  unsupported: string[] = []
+  unsupported: string[] = [],
+  otherLines: string[][] = []
 ) {
   const history = githubHistory({
-    lines: [[versioned, commit, daily, edge, edgeNext]],
+    lines: [[versioned, commit, daily, edge, edgeNext], ...otherLines],
     main: edgeNext,
   });
   const listings: string[] = [];
@@ -336,6 +337,21 @@ describe('the owner’s update on each channel', () => {
     const shown = await preview(w);
     expect(shown.flat).toContain('does not support this installer protocol');
     expect(shown.approval).toBeUndefined();
+  });
+
+  it('offers an Edge or Versioned commit only when it is on GitHub main', async () => {
+    // A fork's (or unmerged pull request's) commit pushed as `edge` or a version tag: GitHub
+    // knows it, but it is not on main's line.
+    const forked = '5'.repeat(40);
+    const { w } = await installed({ 'v1.0.0': forked, [EDGE_REF]: forked }, [], [[forked]]);
+    for (const channel of ['edge', 'versioned']) {
+      await w.request('/update-channel', { channel });
+      const shown = await preview(w);
+      expect(shown.flat).toContain("is not on SAM's main branch");
+      expect(shown.approval).toBeUndefined();
+    }
+    // Daily keeps today's behaviour: no extra check.
+    expect(w.deploy.starts).toHaveLength(1);
   });
 
   it('says when a channel has no release yet, and changes nothing', async () => {
