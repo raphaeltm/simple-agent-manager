@@ -177,29 +177,37 @@ func TestWIPBundleSurvivesFeatureBranchDeletionAfterCapture(t *testing.T) {
 	for _, runtime := range []string{"standalone", "container"} {
 		t.Run(runtime, func(t *testing.T) {
 			repo, remote, _ := initSnapshotRemoteRepoWithHistory(t, 4096)
-			runGit(t, remote, "symbolic-ref", "HEAD", "refs/heads/main")
-			wantHead := writeLocalTaskWork(t, repo, "sam/deleted-after-capture")
-			runGit(t, repo, "push", "origin", "HEAD:refs/heads/sam/deleted-after-capture")
-			state, path, err := captureBasisRegressionBundle(t, runtime, repo)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer os.Remove(path)
-			runGit(t, remote, "update-ref", "-d", "refs/heads/sam/deleted-after-capture")
-			// A local-path clone hardlinks even unreachable objects. Use real Git
-			// transport, and prune the disposable remote so raw-SHA fetching cannot
-			// accidentally recover a commit the bundle should have preserved.
-			runGit(t, remote, "reflog", "expire", "--expire=now", "--all")
-			runGit(t, remote, "gc", "--prune=now")
-			restored := filepath.Join(t.TempDir(), "restored")
-			runGit(t, filepath.Dir(restored), "clone", "--branch", "main", "file://"+remote, restored)
-			if _, err := runStandaloneGitCommand(context.Background(), restored, nil, "cat-file", "-e", wantHead); err == nil {
-				t.Fatal("precondition: fresh clone already has deleted branch commit")
-			}
-			restoreBasisRegressionBundle(t, runtime, restored, path, state)
-			assertRestoredLocalTaskWork(t, restored, wantHead, "sam/deleted-after-capture")
+			writeLocalTaskWork(t, repo, "sam/deleted-after-capture")
+			ref := "refs/heads/sam/deleted-after-capture"
+			runGit(t, repo, "push", "origin", "HEAD:"+ref)
+			assertSnapshotRestoresAfterRefDeletion(t, runtime, repo, remote, ref)
 		})
 	}
+}
+
+func assertSnapshotRestoresAfterRefDeletion(t *testing.T, runtime, repo, remote, ref string) {
+	t.Helper()
+	// Read expectations independently before capture so a wrong captured HEAD or
+	// branch cannot become the expected result of the restore under test.
+	wantHead := gitOutput(t, repo, "rev-parse", "HEAD")
+	wantBranch := gitOutput(t, repo, "branch", "--show-current")
+	state, path, err := captureBasisRegressionBundle(t, runtime, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(path)
+	runGit(t, remote, "update-ref", "-d", ref)
+	// A local-path clone hardlinks even unreachable objects. Use real transport
+	// and prune the disposable remote so raw-SHA fetching cannot hide lost WIP.
+	runGit(t, remote, "reflog", "expire", "--expire=now", "--all")
+	runGit(t, remote, "gc", "--prune=now")
+	restored := filepath.Join(t.TempDir(), "restored")
+	runGit(t, filepath.Dir(restored), "clone", "--branch", "main", "file://"+remote, restored)
+	if _, err := runStandaloneGitCommand(context.Background(), restored, nil, "cat-file", "-e", wantHead); err == nil {
+		t.Fatal("precondition: fresh clone already has commit from deleted ref")
+	}
+	restoreBasisRegressionBundle(t, runtime, restored, path, state)
+	assertRestoredLocalTaskWork(t, restored, wantHead, wantBranch)
 }
 
 // Git normally ignores unsupported --filter requests and downloads all objects.
@@ -312,25 +320,11 @@ func TestWIPBundleSurvivesTemporaryTagDeletionAfterCapture(t *testing.T) {
 	for _, runtime := range []string{"standalone", "container"} {
 		t.Run(runtime, func(t *testing.T) {
 			repo, remote, _ := initSnapshotRemoteRepoWithHistory(t, 4096)
-			runGit(t, remote, "symbolic-ref", "HEAD", "refs/heads/main")
 			wantHead := writeLocalTaskWork(t, repo, "sam/temporary-tag")
+			ref := "refs/tags/temporary-release"
 			runGit(t, repo, "tag", "temporary-release", wantHead)
-			runGit(t, repo, "push", "origin", "refs/tags/temporary-release")
-			state, path, err := captureBasisRegressionBundle(t, runtime, repo)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer os.Remove(path)
-			runGit(t, remote, "update-ref", "-d", "refs/tags/temporary-release")
-			runGit(t, remote, "reflog", "expire", "--expire=now", "--all")
-			runGit(t, remote, "gc", "--prune=now")
-			restored := filepath.Join(t.TempDir(), "restored")
-			runGit(t, filepath.Dir(restored), "clone", "--branch", "main", "file://"+remote, restored)
-			if _, err := runStandaloneGitCommand(context.Background(), restored, nil, "cat-file", "-e", wantHead); err == nil {
-				t.Fatal("precondition: fresh clone already has temporary-tag commit")
-			}
-			restoreBasisRegressionBundle(t, runtime, restored, path, state)
-			assertRestoredLocalTaskWork(t, restored, wantHead, "sam/temporary-tag")
+			runGit(t, repo, "push", "origin", ref)
+			assertSnapshotRestoresAfterRefDeletion(t, runtime, repo, remote, ref)
 		})
 	}
 }
