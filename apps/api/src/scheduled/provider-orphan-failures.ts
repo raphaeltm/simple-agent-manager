@@ -50,23 +50,7 @@ export async function recordOrphanFailure(
   error: unknown,
   options: { attempt?: number; retrying?: boolean; providerInstanceId?: string } = {}
 ): Promise<void> {
-  const statusCode = error instanceof ProviderError ? (error.statusCode ?? null) : null;
-  const transient = isRetryableInventoryFailure(error) || statusCode === 429;
-  const credentialRejected = statusCode === 401;
-  const infrastructure =
-    account.credentialSource === 'infrastructure' ||
-    ['loadClaims', 'listCredentials', 'advanceCredentialCursor'].includes(operation);
-  const recoveryAction = options.retrying
-    ? 'retry-if-budget'
-    : infrastructure
-      ? 'inspect-infrastructure'
-      : transient
-        ? 'retry-next-tick'
-        : credentialRejected
-          ? account.credentialSource === 'platform'
-            ? 'repair-platform-credential'
-            : 'repair-account-credential'
-          : 'inspect-account-operation';
+  const { level, ...failure } = failureDisposition(account, operation, error, options.retrying);
   // Never serialize the error/message/stack, provider body, config or credential object.
   // A provider can echo a token in any of those. These fields are an explicit allowlist.
   const context = {
@@ -79,18 +63,8 @@ export async function recordOrphanFailure(
     operation,
     attempt: options.attempt ?? 1,
     providerInstanceId: options.providerInstanceId ?? null,
-    statusCode,
-    failureCategory: transient
-      ? 'transient'
-      : credentialRejected
-        ? 'credential-rejected'
-        : 'operation-failed',
-    recoveryAction,
+    ...failure,
   };
-  const level =
-    (account.credentialSource === 'platform' && !options.retrying) || infrastructure
-      ? 'error'
-      : 'warn';
   log[level]('provider_orphan.operation_failed', context);
   // persistError normally guards its own failure. Keep this boundary safe even if an adapter
   // throws: failure reporting must not abort other accounts or weaken ownership checks.
@@ -109,4 +83,33 @@ export async function recordOrphanFailure(
   } catch {
     log.error('provider_orphan.failure_persistence_failed', context);
   }
+}
+
+function failureDisposition(
+  account: OrphanAccount,
+  operation: OrphanOperation,
+  error: unknown,
+  retrying = false
+) {
+  const statusCode = error instanceof ProviderError ? (error.statusCode ?? null) : null;
+  const infrastructure =
+    account.credentialSource === 'infrastructure' ||
+    ['loadClaims', 'listCredentials', 'advanceCredentialCursor'].includes(operation);
+  let failureCategory = 'operation-failed';
+  let recoveryAction = 'inspect-account-operation';
+  if (statusCode === 401) {
+    failureCategory = 'credential-rejected';
+    recoveryAction =
+      account.credentialSource === 'platform'
+        ? 'repair-platform-credential'
+        : 'repair-account-credential';
+  } else if (isRetryableInventoryFailure(error) || statusCode === 429) {
+    failureCategory = 'transient';
+    recoveryAction = 'retry-next-tick';
+  }
+  if (infrastructure) recoveryAction = 'inspect-infrastructure';
+  if (retrying) recoveryAction = 'retry-if-budget';
+  const level: 'error' | 'warn' =
+    infrastructure || (account.credentialSource === 'platform' && !retrying) ? 'error' : 'warn';
+  return { statusCode, failureCategory, recoveryAction, level };
 }

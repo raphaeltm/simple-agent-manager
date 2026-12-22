@@ -84,16 +84,17 @@ export async function destroyEligibleCandidates(
     }
     const claim = claims.get(candidate.nodeId.toLowerCase());
     if (!claimAllowsDeletion(candidate, claim, result)) continue;
-    const proven = await finalOwnershipMatches(
+    const current = await readCurrentServer(
       env,
       provider,
       candidate,
-      scope,
       result,
       requestContext(bounds),
       providerErrors,
       account
     );
+    if (!current) continue;
+    const proven = finalOwnershipMatches(current, candidate, scope, result);
     if (!proven) continue;
     await destroyCandidate(
       env,
@@ -136,26 +137,12 @@ function claimAllowsDeletion(
   return true;
 }
 
-async function finalOwnershipMatches(
-  env: Env,
-  provider: Provider,
+function finalOwnershipMatches(
+  current: VMInstance,
   candidate: Candidate,
   scope: OwnershipScope,
-  result: ProviderOrphanResult,
-  context: ProviderRequestContext,
-  providerErrors: ProviderErrorKey,
-  account: OrphanAccount
-): Promise<VMInstance | null> {
-  const current = await readCurrentServer(
-    env,
-    provider,
-    candidate,
-    result,
-    context,
-    providerErrors,
-    account
-  );
-  if (!current) return null;
+  result: ProviderOrphanResult
+): VMInstance | null {
   const labels = current.labels ?? {};
   if (hasAmbiguousOwnershipLabels(labels)) {
     result.skippedAmbiguousOwnership++;
