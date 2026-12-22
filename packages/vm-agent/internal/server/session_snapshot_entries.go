@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/workspace/vm-agent/internal/config"
 )
 
 // defaultSnapshotJSONBodyMaxBytes mirrors the control plane's
@@ -40,6 +42,7 @@ func standaloneSnapshotGitWithInput(workDir string) snapshotGitInputCommand {
 	return func(ctx context.Context, env []string, input []byte, args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, standaloneGitBinaryPath, args...)
 		cmd.Dir = workDir
+		cmd.WaitDelay = config.DefaultSessionSnapshotProgressReportTimeout
 		if len(env) > 0 {
 			cmd.Env = append(os.Environ(), env...)
 		}
@@ -53,6 +56,7 @@ func (s *Server) containerSnapshotGitWithInput(target *containerSnapshotTarget) 
 		if err != nil {
 			return "", err
 		}
+		cmd.WaitDelay = s.sessionSnapshotProgressReportTimeout()
 		return runSnapshotGitWithInput(cmd, input, args)
 	}
 }
