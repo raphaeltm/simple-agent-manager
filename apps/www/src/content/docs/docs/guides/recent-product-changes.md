@@ -7,6 +7,47 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
 
 ## This cycle: 15 – 22 December 2026
 
+### For everyone
+
+- **Terminal tabs everywhere.** A workspace's page shows its shells and agent chats as tabs: open
+  another shell from **+**, rename a tab by double-clicking it, and close a shell from its **×**.
+  Installations deployed by the installer used to show a single shell with no tabs; from
+  v2026.12.21.2 they get tabs too. Each shell's tab shows its branch, which can crowd out the tab's
+  name: hover the tab, or look under **Sessions** in the sidebar, to see which shell is which.
+  → [Terminal](/docs/guides/creating-workspaces/#terminal)
+- **The Library has no folder limit, and `_` works in search.** A project could hold at most 500
+  Library folders; now it holds as many as its files need (up to 10,000 files and 2 GB). In
+  libraries of 300 files or more, and in agents' Library searches, a search containing `_` found
+  nothing, and folders inside a folder whose name contained `_` did not show. Both now work. The
+  Library also has its own guide now.
+  → [Project Library](/docs/guides/library/)
+- **Sleep finishes after you close the tab.** Once you select **Sleep** on a chat, you can close the
+  tab or lock your phone: SAM finishes saving the snapshot and putting the chat to sleep without
+  the page open.
+  → [Sleep didn't finish](/docs/guides/session-troubleshooting/#sleep-didnt-finish)
+- **Agent messages are not lost when a machine moves on to your next chat.** When SAM reuses a
+  warm workspace for a new chat, it first delivers what the previous chat's agent was still
+  sending. Anything it cannot deliver stays on the machine for recovery instead of being dropped.
+  → [Recover undelivered messages](/docs/reference/vm-agent/#recover-undelivered-messages-after-a-session-switch)
+- **A task no longer fails while its new machine is ready.** A machine that finished booting just
+  as SAM's boot timeout ran out was declared failed, and then sat empty, counting against your
+  machine limit and holding back later tasks until someone deleted it. SAM now uses the machine,
+  or hands an empty one back to the warm pool.
+- **Deleting a workspace that never got a machine finishes.** It no longer stays **stopping**.
+- **Settings → Usage counts each SAM assistant request once.** Requests that went through
+  Cloudflare AI Gateway were counted twice. Usage recorded before the fix can still include the
+  duplicates.
+  → [Usage totals](/docs/guides/sam-assistant/#usage-totals)
+- **Files says when a repository is too big to browse.** For SAM-native repositories, when
+  **Browse** or **Changes** reaches its safety limits, Files explains and suggests opening the
+  repository in a workspace, instead of showing an empty repository or "no changes".
+  → [When browsing reaches a limit](/docs/guides/project-files/#when-browsing-reaches-a-limit)
+- **For agents: idea writes that are too long are refused, not cut.** An idea title over 200
+  characters, or plan content over 65,536, returns an error and saves nothing from that call.
+  The agent can shorten the plan, or post a progress note instead, which does not count against
+  the plan's limit.
+  → [For agents](/docs/guides/ideas/#for-agents)
+
 ### Model changes
 
 - **Claude Opus 5.6 and Claude Sonnet 5.6.** Anthropic's newest Opus and Sonnet (1M-token context)
@@ -20,6 +61,48 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
   message between tool calls without cancelling queued work, the same behaviour SAM previously
   patched in.
   → [Sending a message while the agent works](/docs/guides/chat-features/#sending-a-message-while-the-agent-works)
+
+  The Claude 5.6 models arrive in the first release after v2026.12.21.2.
+- **OpenCode** adds Kimi K3.1 Pro Fast, Hy4, GLM-5.3 Fast, DeepSeek V4.1 Flash 1214 Fast, MiniMax
+  M3.1 Flash, Gemini Helium, Nemotron 3.5 Super VL and Muse Ember 1.1 (several also on OpenCode
+  Go), and renames the DeepSeek V4.1 Flash models to their 1214 versions. It drops Tidepool Alpha
+  Free, and on OpenCode Go, Muse Ember 1.1 Free and Muse Spark 1.2 and 1.3 Contributor: check any
+  profile that names one of these. From v2026.12.21.1.
+
+### For self-hosters & admins
+
+**SAM's git history restarted on 19 December 2026.** `main` became one new first commit with the
+same files; the old history is kept under the tag `archive/pre-fresh-root-2026-12`.
+
+- **A fork made before the restart can no longer sync with SAM**, and the **Update Self-Hosted
+  Instance** workflow that synced forks is gone (v2026.12.20). To keep updating, move the
+  installation to the installer with a takeover.
+  → [Forks can no longer sync with SAM](/docs/guides/self-hosting/#forks-can-no-longer-sync-with-sam)
+- **An installation service updates across the restart** once you approve it: **Check for an
+  update** shows **GitHub history was replaced** instead of refusing. Agents cannot start that
+  update. Services need v2026.12.16.2 or later for this.
+  → [If SAM's GitHub history was replaced](/docs/guides/installer/#if-sams-github-history-was-replaced)
+- **Releases continue on the new history**, starting with v2026.12.19.1 (the same files as
+  v2026.12.19).
+
+Also for self-hosters and admins:
+
+- **The installation service page has tabs** (v2026.12.18): **Overview** (the build, the deployed
+  version and **Check for an update**), **Source**, **Agents** and **Settings**. It opens at once and
+  fills each tab in as it loads; long lists, such as recent agent calls, show the newest entries
+  with the rest folded away. A tab with something that needs you carries a dot.
+  → [Come back later](/docs/guides/installer/#come-back-later)
+- **Takeover accepts a renamed migration** (v2026.12.21): it no longer refuses a deployment whose
+  database applied the storage-relief migration under its old number, `0138`.
+  → [Move an existing SAM to the installer](/docs/guides/installer/#move-an-existing-sam-to-the-installer)
+- **Admin → Logs filters by level again.** Choosing a level such as **error** failed with a
+  Cloudflare API error; it now returns the matching logs (v2026.12.16).
+- **Deploy Production runs only when you start it.** It never deployed a self-host fork by itself,
+  and now has no automatic trigger at all.
+  → [Forks can no longer sync with SAM](/docs/guides/self-hosting/#forks-can-no-longer-sync-with-sam)
+- **Installer-built web apps show terminal tabs** (v2026.12.21.2; see **For everyone**). A web app
+  built with `VITE_FEATURE_MULTI_TERMINAL=false` still shows one shell.
+  → [Web UI (Build-Time)](/docs/reference/configuration/#web-ui-build-time)
 
 ## Previous cycle: 8 – 15 December 2026
 
