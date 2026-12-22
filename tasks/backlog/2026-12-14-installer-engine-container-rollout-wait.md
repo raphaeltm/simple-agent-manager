@@ -27,3 +27,11 @@ the old image.
 - [ ] An engine test drives a deploy whose rollout is still in progress and asserts the job does
       not complete until it finishes (and fails on timeout).
 - [ ] Rule 13's full reference drops the interim caveat.
+
+## Implementation status (2026-12-22)
+
+Implemented together with `tasks/active/2026-12-22-instant-baked-artifact-missing-after-deploy.md`:
+`deployEngineApi` now snapshots before API publication and waits through the shared rollout gate.
+Regression tests cover pending rollout, timeout, clean installation and existing engine paths.
+The staging reference now describes the wait. Final staging validation and archive are tracked
+by the linked task; the historical problem/context above describes the pre-fix behavior.

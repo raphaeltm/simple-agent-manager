@@ -89,13 +89,14 @@ export function createRolloutApi(
   account: string,
   token: string,
   signal: AbortSignal,
-  fetcher = fetch
+  fetcher = fetch,
+  baseUrl = CLOUDFLARE_API_BASE_URL
 ): RolloutApi {
   async function request(path: string): Promise<unknown[]> {
     let response: Response;
     try {
       response = await fetcher(
-        `${CLOUDFLARE_API_BASE_URL}/accounts/${encodeURIComponent(account)}/containers/applications${path}`,
+        `${baseUrl}/accounts/${encodeURIComponent(account)}/containers/applications${path}`,
         {
           headers: { Authorization: `Bearer ${token}` },
           signal,

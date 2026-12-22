@@ -42,9 +42,11 @@ describe('vm-agent-bootstrap.sh', () => {
       WORKSPACE_DIR: join(dir, 'workspace'),
     });
 
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(78);
     expect(result.stderr).toContain('vm_agent_container_bootstrap_error');
     expect(result.stderr).toContain('baked_artifact_missing');
+    expect(JSON.parse(result.stderr).versionReadable).toBe(false);
+    expect(JSON.parse(result.stderr).binaryExecutable).toBe(false);
     // Must not silently continue and emit the ready event.
     expect(result.stdout).not.toContain('vm_agent_container_bootstrap_ready');
   });
@@ -63,8 +65,10 @@ describe('vm-agent-bootstrap.sh', () => {
       WORKSPACE_DIR: join(dir, 'workspace'),
     });
 
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(78);
     expect(result.stderr).toContain('baked_artifact_missing');
+    expect(JSON.parse(result.stderr).versionReadable).toBe(false);
+    expect(JSON.parse(result.stderr).binaryExecutable).toBe(true);
   });
 
   it('emits the ready event and execs the baked binary on success', () => {

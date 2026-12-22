@@ -184,15 +184,12 @@ stay in Actions, deploy nothing, and target primary `staging` only. Run them whi
 - **Storage activation:** the `Reliability Storage Activation` workflow with `environment: staging`.
   It cannot target `staging2`.
 
-For container-backed Instant verification, a completed service deploy means the container
-rollout **started**, not that it finished: the installer engine has no equivalent of the
-production workflow's **Wait for container rollout completion** step (tracked in
-`tasks/backlog/2026-12-14-installer-engine-container-rollout-wait.md`). Before counting a VM-agent
-or Instant trial as evidence, verify the new Instant node's recorded `agent_version` matches the
-deployed `VM_AGENT_REQUIRED_VERSION`. The authenticated `/ready` callback logs
-`instant_session.agent_version_mismatch` with nodeId, expectedVersion and reportedVersion without
-rejecting readiness; `/health` only reports liveness. The unexplained post-rollout version
-transition remains tracked in idea 01M7BQJ14BKVMPMKRA2GCSP8MJ.
+For container-backed Instant verification, `deployEngineApi` snapshots container rollout identities
+before publishing the API Worker and waits for completion through the shared
+`scripts/deploy/container-rollout.ts` gate. A service deploy completes only after its pinned
+rollouts finish. Still verify the new Instant node's recorded `agent_version` matches the deployed
+`VM_AGENT_REQUIRED_VERSION`: the authenticated `/ready` callback logs
+`instant_session.agent_version_mismatch` without rejecting readiness, while `/health` reports liveness.
 
 If the deployment fails:
 
