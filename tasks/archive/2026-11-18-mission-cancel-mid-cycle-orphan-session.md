@@ -79,8 +79,8 @@ share the same finally; lock retention was checked by tracing the awaited promis
   auto-dispatch, terminalization race).
 - Changed-file ESLint and API typecheck pass.
 - Broad serial lint/typecheck/test/build: 87/87 tasks pass, including API 19,308 passed
-  with 8 skipped and web 5,658 passed. After syncing main, affected build/type checks and
-  Workers regressions are being repeated. Staging verification remains pending in PR #3197.
+  with 8 skipped and web 5,658 passed. After syncing main, affected build/type checks
+  pass (26/26 tasks), and the Workers regressions pass again (three suites, ten tests). Staging verification remains pending in PR #3197.
 - Staging queue: checked both; staging2 reserved for 09:12 UTC. A canonical-chat wake is
   registered. No test resources created yet.
 
