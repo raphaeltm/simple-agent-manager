@@ -20,20 +20,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 
 	defer conn.Close()
 
-	rows := 24
-	cols := 80
-	if r.URL.Query().Get("rows") != "" {
-		if err := json.Unmarshal([]byte(r.URL.Query().Get("rows")), &rows); err != nil {
-			rows = 24
-		}
-	}
-	if r.URL.Query().Get("cols") != "" {
-		if err := json.Unmarshal([]byte(r.URL.Query().Get("cols")), &cols); err != nil {
-			cols = 80
-		}
-	}
-	rows = clampTerminalDimension(rows, 24)
-	cols = clampTerminalDimension(cols, 80)
+	rows, cols := terminalDimensions(r)
 
 	ptySession, err := runtime.PTY.CreateSession(userID, rows, cols)
 	if err != nil && isContainerUnavailableError(err) {
@@ -112,4 +99,23 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+}
+
+func terminalDimensions(r *http.Request) (rows, cols int) {
+	rows = 24
+	cols = 80
+	if r.URL.Query().Get("rows") != "" {
+		if err := json.Unmarshal([]byte(r.URL.Query().Get("rows")), &rows); err != nil {
+			rows = 24
+		}
+	}
+	if r.URL.Query().Get("cols") != "" {
+		if err := json.Unmarshal([]byte(r.URL.Query().Get("cols")), &cols); err != nil {
+			cols = 80
+		}
+	}
+	rows = clampTerminalDimension(rows, 24)
+	cols = clampTerminalDimension(cols, 80)
+
+	return rows, cols
 }

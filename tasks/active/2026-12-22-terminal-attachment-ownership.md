@@ -39,3 +39,6 @@ Root cause: session-ID-based cleanup outlived writer ownership; legacy single-te
 Class: stale cleanup after ownership handoff.
 Why missed: reconnect tests disconnected A before attaching B, so none exercised overlapping views.
 Process fix: actual WebSocket takeover/disconnect regression plus guard-deletion discrimination under rule 62. Preserve this interleaving in CI rather than testing only helpers.
+
+## Final source organization
+The multi-terminal handler remains in its original `websocket.go`; shared authentication/upgrade helpers moved to `websocket_connection.go`, and legacy handler/dimensions live in `websocket_single.go`. This keeps all changed source files below 500 lines without moving/reclassifying the unchanged large message switch. Existing repeated protocol error messages use named constants; new test scenario and dimension parsing helpers reduce actual new complexity. No quality suppression/configuration changes.

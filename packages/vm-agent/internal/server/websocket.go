@@ -1,221 +1,379 @@
-// Package server provides WebSocket terminal handlers.
 package server
 
 import (
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/workspace/vm-agent/internal/persistence"
+	"github.com/workspace/vm-agent/internal/pty"
 )
 
-// terminalConnection is the authenticated workspace context shared by both
-// terminal protocols. Keep their routing, reconnect gate and upgrade identical.
-type terminalConnection struct {
-	conn        *websocket.Conn
-	runtime     *WorkspaceRuntime
-	workspaceID string
-	userID      string
-}
+const (
+	terminalInvalidSessionID = "invalid session ID"
+	terminalSessionNotFound  = "session not found"
+	terminalNotAuthorized    = "not authorized"
+)
 
-func (s *Server) openTerminalConnection(w http.ResponseWriter, r *http.Request) *terminalConnection {
-	workspaceID := s.resolveWorkspaceIDForWebsocket(r)
-	if workspaceID == "" {
-		http.Error(w, "Missing workspace route", http.StatusBadRequest)
-		return nil
+func (s *Server) handleMultiTerminalWS(w http.ResponseWriter, r *http.Request) {
+	connection := s.openTerminalConnection(w, r)
+	if connection == nil {
+		return
 	}
-	userID, ok := s.authenticateWorkspaceWebsocket(w, r, workspaceID)
-	if !ok {
-		return nil
-	}
-	runtime := s.upsertWorkspaceRuntimeForAttach(workspaceID)
-	if !s.requireWorkspaceReconnectState(w, r, runtime) {
-		return nil
-	}
-	upgrader := s.createUpgrader()
-	conn, err := upgrader.Upgrade(w, r, nil)
-	if err != nil {
-		slog.Error("WebSocket upgrade failed", "error", err)
-		return nil
-	}
-	return &terminalConnection{conn: conn, runtime: runtime, workspaceID: workspaceID, userID: userID}
-}
+	conn, runtime := connection.conn, connection.runtime
+	workspaceID, userID := connection.workspaceID, connection.userID
 
-func (s *Server) createUpgrader() websocket.Upgrader {
-	return websocket.Upgrader{
-		ReadBufferSize:  s.config.WSReadBufferSize,
-		WriteBufferSize: s.config.WSWriteBufferSize,
-		CheckOrigin: func(r *http.Request) bool {
-			origin := r.Header.Get("Origin")
-			if origin == "" {
-				return true
+	defer conn.Close()
+
+	attachedSessions := make(map[string]*pty.Attachment)
+	var asMu sync.Mutex
+	var writeMu sync.Mutex
+	stopHeartbeat := s.configureTerminalWebSocket(conn, &writeMu)
+	defer stopHeartbeat()
+	limiter := newTerminalWSLimiter(s.config.TerminalWSMessageRate, s.config.TerminalWSMessageBurst)
+
+	defer func() {
+		asMu.Lock()
+		defer asMu.Unlock()
+		for _, attachment := range attachedSessions {
+			runtime.PTY.OrphanAttachment(attachment)
+		}
+	}()
+
+	sendSessionError := func(sessionID, errMsg string) {
+		errorData, marshalErr := json.Marshal(map[string]string{"error": errMsg})
+		if marshalErr != nil {
+			slog.Error("Failed to marshal session error", "error", marshalErr)
+			return
+		}
+		writeMu.Lock()
+		_ = conn.WriteJSON(wsMessage{Type: "error", SessionID: sessionID, Data: errorData})
+		writeMu.Unlock()
+	}
+
+	for {
+		_, message, err := conn.ReadMessage()
+		if err != nil {
+			break
+		}
+		if !limiter.allow(time.Now()) {
+			writeMu.Lock()
+			_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "rate limit exceeded"))
+			writeMu.Unlock()
+			break
+		}
+
+		var msg wsMessage
+		if err := json.Unmarshal(message, &msg); err != nil {
+			continue
+		}
+
+		switch msg.Type {
+		case "list_sessions":
+			activeSessions := runtime.PTY.GetActiveSessionsForUser(userID)
+			sessionInfos := make([]SessionInfo, len(activeSessions))
+			for i, si := range activeSessions {
+				sessionInfos[i] = SessionInfo{
+					SessionID:        si.ID,
+					Name:             si.Name,
+					Status:           si.Status,
+					WorkingDirectory: si.WorkingDirectory,
+					CreatedAt:        si.CreatedAt,
+					LastActivityAt:   si.LastActivityAt,
+				}
 			}
-			return s.isOriginAllowed(origin)
-		},
-	}
-}
+			writeMu.Lock()
+			_ = conn.WriteMessage(websocket.TextMessage, NewSessionListMessage(sessionInfos))
+			writeMu.Unlock()
 
-func (s *Server) isOriginAllowed(origin string) bool {
-	for _, allowed := range s.config.AllowedOrigins {
-		if allowed == "*" || allowed == origin {
-			return true
-		}
-		if strings.Contains(allowed, "*") && matchWildcardOrigin(origin, allowed) {
-			return true
-		}
-	}
-	return false
-}
-
-func matchWildcardOrigin(origin, pattern string) bool {
-	parts := strings.SplitN(pattern, "*", 2)
-	if len(parts) != 2 {
-		return false
-	}
-	prefix := parts[0]
-	suffix := parts[1]
-	if !strings.HasPrefix(origin, prefix) || !strings.HasSuffix(origin, suffix) {
-		return false
-	}
-	middle := origin[len(prefix) : len(origin)-len(suffix)]
-	return !strings.Contains(middle, "/")
-}
-
-type wsMessage struct {
-	Type      string          `json:"type"`
-	SessionID string          `json:"sessionId,omitempty"`
-	Data      json.RawMessage `json:"data,omitempty"`
-}
-
-type wsInputData struct {
-	Data string `json:"data"`
-}
-
-type wsResizeData struct {
-	Rows int `json:"rows"`
-	Cols int `json:"cols"`
-}
-
-type wsCreateSessionData struct {
-	SessionID string `json:"sessionId"`
-	Rows      int    `json:"rows"`
-	Cols      int    `json:"cols"`
-	Name      string `json:"name,omitempty"`
-	WorkDir   string `json:"workDir,omitempty"`
-}
-
-type wsCloseSessionData struct {
-	SessionID string `json:"sessionId"`
-}
-
-type wsRenameSessionData struct {
-	SessionID string `json:"sessionId"`
-	Name      string `json:"name"`
-}
-
-type wsReattachSessionData struct {
-	SessionID string `json:"sessionId"`
-	Rows      int    `json:"rows"`
-	Cols      int    `json:"cols"`
-}
-
-type wsWriter struct {
-	conn      *websocket.Conn
-	writeMu   *sync.Mutex
-	sessionID string
-}
-
-func (w *wsWriter) Write(p []byte) (int, error) {
-	outputData, err := json.Marshal(map[string]string{"data": string(p)})
-	if err != nil {
-		return 0, fmt.Errorf("marshal terminal output: %w", err)
-	}
-	w.writeMu.Lock()
-	err = w.conn.WriteJSON(wsMessage{
-		Type:      "output",
-		SessionID: w.sessionID,
-		Data:      outputData,
-	})
-	w.writeMu.Unlock()
-	if err != nil {
-		return 0, err
-	}
-	return len(p), nil
-}
-
-func (s *Server) authenticateWorkspaceWebsocket(w http.ResponseWriter, r *http.Request, workspaceID string) (string, bool) {
-	// Try workspace-scoped cookie first, then legacy cookie.
-	session := s.sessionManager.GetSessionForWorkspace(r, workspaceID)
-	if session != nil {
-		if session.Claims == nil {
-			// Invalid session — fall through to token auth.
-			slog.Warn("websocket session has nil claims, falling through to token auth",
-				"workspaceID", workspaceID)
-		} else if session.Claims.Workspace != "" && session.Claims.Workspace != workspaceID {
-			// Cookie belongs to a different workspace — skip it and try token auth.
-			slog.Debug("websocket session cookie workspace mismatch, falling through to token auth",
-				"workspaceID", workspaceID,
-				"cookieWorkspace", session.Claims.Workspace)
-		} else {
-			if session.Claims.Workspace == "" {
-				session.Claims.Workspace = workspaceID
+		case "reattach_session":
+			var data wsReattachSessionData
+			if err := json.Unmarshal(msg.Data, &data); err != nil {
+				continue
 			}
-			return session.UserID, true
-		}
-	}
-
-	token := strings.TrimSpace(r.URL.Query().Get("token"))
-	if token == "" {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return "", false
-	}
-
-	claims, err := s.jwtValidator.ValidateWorkspaceToken(token, workspaceID)
-	if err != nil {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return "", false
-	}
-
-	createdSession, err := s.sessionManager.CreateSession(claims)
-	if err != nil {
-		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-		return "", false
-	}
-	s.sessionManager.SetCookieForWorkspace(w, createdSession, workspaceID)
-	return createdSession.UserID, true
-}
-
-func (s *Server) resolveWorkspaceIDForWebsocket(r *http.Request) string {
-	workspaceID := strings.TrimSpace(s.routedWorkspaceID(r))
-	if workspaceID == "" {
-		if session := s.sessionManager.GetSessionFromRequest(r); session != nil && session.Claims != nil {
-			workspaceID = strings.TrimSpace(session.Claims.Workspace)
-		}
-	}
-	if workspaceID == "" {
-		if token := strings.TrimSpace(r.URL.Query().Get("token")); token != "" {
-			if claims, err := s.jwtValidator.Validate(token); err == nil {
-				workspaceID = strings.TrimSpace(claims.Workspace)
+			if err := s.validateTerminalSessionID(data.SessionID); err != nil {
+				sendSessionError(data.SessionID, terminalInvalidSessionID)
+				continue
 			}
+
+			existing := runtime.PTY.GetSession(data.SessionID)
+			if existing == nil {
+				sendSessionError(data.SessionID, terminalSessionNotFound)
+				continue
+			}
+			if existing.UserID != userID {
+				sendSessionError(data.SessionID, terminalNotAuthorized)
+				continue
+			}
+
+			ptySession, attachment, err := runtime.PTY.AttachSession(data.SessionID, nil)
+			if err != nil {
+				sendSessionError(data.SessionID, err.Error())
+				continue
+			}
+			if data.Rows > 0 && data.Cols > 0 {
+				data.Rows = clampTerminalDimension(data.Rows, 24)
+				data.Cols = clampTerminalDimension(data.Cols, 80)
+				_ = ptySession.Resize(data.Rows, data.Cols)
+			}
+
+			asMu.Lock()
+			attachedSessions[data.SessionID] = attachment
+			asMu.Unlock()
+
+			dir := ""
+			if ptySession.Cmd != nil {
+				dir = ptySession.Cmd.Dir
+			}
+			writeMu.Lock()
+			_ = conn.WriteMessage(websocket.TextMessage, NewSessionReattachedMessage(data.SessionID, dir, ""))
+			writeMu.Unlock()
+
+			scrollback := ptySession.OutputBuffer.ReadAll()
+			if len(scrollback) > 0 {
+				writeMu.Lock()
+				_ = conn.WriteMessage(websocket.TextMessage, NewScrollbackMessage(data.SessionID, string(scrollback)))
+				writeMu.Unlock()
+			}
+
+			// Replay precedes live output. Another view may have attached during replay,
+			// so enabling this writer must also compare attachment ownership.
+			attachment.SetWriter(&wsWriter{conn: conn, writeMu: &writeMu, sessionID: data.SessionID})
+
+		case "create_session":
+			var data wsCreateSessionData
+			if err := json.Unmarshal(msg.Data, &data); err != nil {
+				continue
+			}
+			if err := s.validateTerminalSessionID(data.SessionID); err != nil {
+				sendSessionError(data.SessionID, terminalInvalidSessionID)
+				continue
+			}
+			requestedWorkDir := strings.TrimSpace(data.WorkDir)
+			if requestedWorkDir != "" {
+				containerID, defaultWorkDir, user, resolveErr := s.resolveContainerForWorkspace(workspaceID)
+				if resolveErr != nil {
+					sendSessionError(data.SessionID, resolveErr.Error())
+					continue
+				}
+				effectiveWorkDir, resolveErr := s.resolveExplicitWorktreeWorkDir(r.Context(), workspaceID, containerID, user, defaultWorkDir, requestedWorkDir)
+				if resolveErr != nil {
+					sendSessionError(data.SessionID, resolveErr.Error())
+					continue
+				}
+				requestedWorkDir = effectiveWorkDir
+			}
+
+			data.Rows = clampTerminalDimension(data.Rows, 24)
+			data.Cols = clampTerminalDimension(data.Cols, 80)
+			ptySession, err := runtime.PTY.CreateSessionWithID(data.SessionID, userID, data.Rows, data.Cols, requestedWorkDir)
+			if err != nil && isContainerUnavailableError(err) {
+				slog.Warn("Multi-terminal session create failed due to unavailable container, attempting recovery", "workspace", workspaceID, "error", err)
+				if recoverErr := s.recoverWorkspaceRuntime(r.Context(), runtime); recoverErr != nil {
+					slog.Error("Multi-terminal recovery failed", "workspace", workspaceID, "error", recoverErr)
+				} else {
+					ptySession, err = runtime.PTY.CreateSessionWithID(data.SessionID, userID, data.Rows, data.Cols, requestedWorkDir)
+				}
+			}
+			if err != nil {
+				sendSessionError(data.SessionID, err.Error())
+				continue
+			}
+			if data.Name != "" {
+				_ = runtime.PTY.SetSessionName(data.SessionID, data.Name)
+			}
+
+			// Persist terminal tab for cross-device continuity
+			label := data.Name
+			if label == "" {
+				label = "Terminal"
+			}
+			if s.store != nil {
+				tabCount, _ := s.store.TabCount(workspaceID)
+				if err := s.store.InsertTab(persistence.Tab{
+					ID:          data.SessionID,
+					WorkspaceID: workspaceID,
+					Type:        "terminal",
+					Label:       label,
+					SortOrder:   tabCount,
+				}); err != nil {
+					slog.Warn("Failed to persist terminal tab", "error", err)
+				}
+			}
+
+			_, attachment, err := runtime.PTY.AttachSession(data.SessionID, &wsWriter{conn: conn, writeMu: &writeMu, sessionID: data.SessionID})
+			if err != nil {
+				sendSessionError(data.SessionID, err.Error())
+				continue
+			}
+
+			asMu.Lock()
+			attachedSessions[data.SessionID] = attachment
+			asMu.Unlock()
+
+			ptySession.StartAttachedOutputReader()
+
+			createdData, marshalErr := json.Marshal(map[string]interface{}{
+				"sessionId":        data.SessionID,
+				"workingDirectory": ptySession.Cmd.Dir,
+			})
+			if marshalErr != nil {
+				slog.Error("Failed to marshal session_created data", "error", marshalErr)
+				continue
+			}
+			writeMu.Lock()
+			_ = conn.WriteJSON(wsMessage{Type: "session_created", SessionID: data.SessionID, Data: createdData})
+			writeMu.Unlock()
+
+		case "close_session":
+			var data wsCloseSessionData
+			if err := json.Unmarshal(msg.Data, &data); err != nil {
+				continue
+			}
+			if err := s.validateTerminalSessionID(data.SessionID); err != nil {
+				sendSessionError(data.SessionID, terminalInvalidSessionID)
+				continue
+			}
+
+			ptySession := runtime.PTY.GetSession(data.SessionID)
+			if ptySession == nil {
+				sendSessionError(data.SessionID, terminalSessionNotFound)
+				continue
+			}
+			if ptySession.UserID != userID {
+				sendSessionError(data.SessionID, terminalNotAuthorized)
+				continue
+			}
+
+			asMu.Lock()
+			delete(attachedSessions, data.SessionID)
+			asMu.Unlock()
+
+			if err := runtime.PTY.CloseSession(data.SessionID); err != nil {
+				sendSessionError(data.SessionID, err.Error())
+				continue
+			}
+
+			// Remove persisted terminal tab
+			if s.store != nil {
+				if err := s.store.DeleteTab(data.SessionID); err != nil {
+					slog.Warn("Failed to delete persisted terminal tab", "error", err)
+				}
+			}
+
+			closedData, marshalErr := json.Marshal(map[string]interface{}{"sessionId": data.SessionID, "reason": "user_requested"})
+			if marshalErr != nil {
+				slog.Error("Failed to marshal session_closed data", "error", marshalErr)
+				continue
+			}
+			writeMu.Lock()
+			_ = conn.WriteJSON(wsMessage{Type: "session_closed", SessionID: data.SessionID, Data: closedData})
+			writeMu.Unlock()
+
+		case "input":
+			sessionID := msg.SessionID
+			if sessionID == "" {
+				asMu.Lock()
+				for id := range attachedSessions {
+					sessionID = id
+					break
+				}
+				asMu.Unlock()
+			}
+			if sessionID != "" {
+				if err := s.validateTerminalSessionID(sessionID); err != nil {
+					sendSessionError(sessionID, terminalInvalidSessionID)
+					continue
+				}
+			}
+
+			var input wsInputData
+			if err := json.Unmarshal(msg.Data, &input); err != nil {
+				continue
+			}
+
+			ptySession := runtime.PTY.GetSession(sessionID)
+			if ptySession != nil {
+				if ptySession.UserID != userID {
+					sendSessionError(sessionID, terminalNotAuthorized)
+					continue
+				}
+				_, _ = ptySession.Write([]byte(input.Data))
+			}
+
+		case "resize":
+			sessionID := msg.SessionID
+			if sessionID == "" {
+				asMu.Lock()
+				for id := range attachedSessions {
+					sessionID = id
+					break
+				}
+				asMu.Unlock()
+			}
+			if sessionID != "" {
+				if err := s.validateTerminalSessionID(sessionID); err != nil {
+					sendSessionError(sessionID, terminalInvalidSessionID)
+					continue
+				}
+			}
+
+			var resize wsResizeData
+			if err := json.Unmarshal(msg.Data, &resize); err != nil {
+				continue
+			}
+			resize.Rows = clampTerminalDimension(resize.Rows, 24)
+			resize.Cols = clampTerminalDimension(resize.Cols, 80)
+
+			ptySession := runtime.PTY.GetSession(sessionID)
+			if ptySession != nil {
+				if ptySession.UserID != userID {
+					sendSessionError(sessionID, terminalNotAuthorized)
+					continue
+				}
+				_ = ptySession.Resize(resize.Rows, resize.Cols)
+			}
+
+		case "rename_session":
+			var data wsRenameSessionData
+			if err := json.Unmarshal(msg.Data, &data); err != nil {
+				continue
+			}
+			if err := s.validateTerminalSessionID(data.SessionID); err != nil {
+				sendSessionError(data.SessionID, terminalInvalidSessionID)
+				continue
+			}
+			ptySession := runtime.PTY.GetSession(data.SessionID)
+			if ptySession == nil {
+				sendSessionError(data.SessionID, terminalSessionNotFound)
+				continue
+			}
+			if ptySession.UserID != userID {
+				sendSessionError(data.SessionID, terminalNotAuthorized)
+				continue
+			}
+			if err := runtime.PTY.SetSessionName(data.SessionID, data.Name); err != nil {
+				sendSessionError(data.SessionID, err.Error())
+				continue
+			}
+
+			renamedData, marshalErr := json.Marshal(map[string]interface{}{"sessionId": data.SessionID, "name": data.Name})
+			if marshalErr != nil {
+				slog.Error("Failed to marshal session_renamed data", "error", marshalErr)
+				continue
+			}
+			writeMu.Lock()
+			_ = conn.WriteJSON(wsMessage{Type: "session_renamed", SessionID: data.SessionID, Data: renamedData})
+			writeMu.Unlock()
+
+		case "ping":
+			writeMu.Lock()
+			_ = conn.WriteJSON(wsMessage{Type: "pong", SessionID: msg.SessionID})
+			writeMu.Unlock()
 		}
 	}
-	if workspaceID == "" {
-		workspaceID = strings.TrimSpace(s.config.WorkspaceID)
-	}
-	if workspaceID == "" {
-		workspaceID = "default"
-	}
-	return workspaceID
-}
-
-// clampTerminalDimension constrains a terminal dimension (rows or cols)
-// to a reasonable range [1, 500]. Out-of-range values return the fallback.
-func clampTerminalDimension(value, fallback int) int {
-	if value < 1 || value > 500 {
-		return fallback
-	}
-	return value
 }
