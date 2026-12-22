@@ -187,34 +187,28 @@ async function secretNames(token: string, accountId: string, script: string): Pr
 }
 
 /**
- * The owner's update channel (service/release-channels.ts) on the real Worker and its Durable
- * Object storage: Daily by default, the owner route stores Edge, an unknown channel is refused
- * and changes nothing. Ends on Daily.
+ * The owner's update channel route (service/release-channels.ts) on the real Worker: behind the
+ * owner session and same-origin check it accepts a known channel and refuses an unknown one,
+ * ending on Daily. This throwaway service has no installation, so it renders no Settings section;
+ * the stored value and its rendering are covered through the real coordinator in
+ * tests/release-channels.test.ts.
  */
 async function channelSmoke(url: string, cookie: string) {
-  const settings = async () => {
-    const response = await fetch(`${url}/sections/settings`, {
-      signal: AbortSignal.timeout(10000),
-      headers: { Cookie: cookie, 'X-SAM-Section': '1' },
-    });
-    if (!response.ok) throw new Error(`Settings section answered ${response.status}`);
-    return response.text();
-  };
-  const choose = (channel: string) =>
+  const choose = (
+    channel: string,
+    headers: Record<string, string> = { Cookie: cookie, Origin: url }
+  ) =>
     fetch(`${url}/update-channel`, {
       signal: AbortSignal.timeout(10000),
       method: 'POST',
-      headers: { Cookie: cookie, Origin: url },
+      headers,
       body: new URLSearchParams({ channel }),
       redirect: 'manual',
     });
-  const checked = async () => /value="(\w+)" checked/.exec(await settings())?.[1];
-  if ((await checked()) !== 'daily') throw new Error('A new service does not follow Daily');
+  if ((await choose('edge', { Origin: url })).status === 303)
+    throw new Error('The update channel changed without an owner session');
   if ((await choose('edge')).status !== 303) throw new Error('Choosing Edge was refused');
-  if ((await checked()) !== 'edge') throw new Error('The Edge channel was not stored');
   if ((await choose('nightly')).status !== 400) throw new Error('An unknown channel was accepted');
-  if ((await checked()) !== 'edge') throw new Error('A refused channel changed the setting');
-  if ((await choose('daily')).status !== 303 || (await checked()) !== 'daily')
-    throw new Error('Returning to Daily failed');
-  console.log('Update channel default, change, refusal of an unknown channel and return verified.');
+  if ((await choose('daily')).status !== 303) throw new Error('Returning to Daily failed');
+  console.log('Update channel route: owner-only, known channels accepted, unknown refused.');
 }

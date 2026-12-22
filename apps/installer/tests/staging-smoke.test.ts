@@ -67,7 +67,6 @@ function setup(
     return 0;
   });
   let rootRequests = 0;
-  let channel = 'daily';
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string, init?: RequestInit) => {
@@ -78,16 +77,14 @@ function setup(
           status: 200,
           headers: { 'set-cookie': '__Host-test=synthetic; Path=/' },
         });
-      // The owner's update channel on the throwaway service (channelSmoke).
+      // The owner's update channel route on the throwaway service (channelSmoke).
       if (input.endsWith('/update-channel')) {
-        const chosen = (init?.body as URLSearchParams).get('channel')!;
-        if (!['edge', 'daily', 'versioned'].includes(chosen))
-          return new Response('', { status: 400 });
-        channel = chosen;
-        return new Response(null, { status: 303 });
+        if (!(init?.headers && 'Cookie' in init.headers)) return new Response('', { status: 401 });
+        const chosen = (init.body as URLSearchParams).get('channel')!;
+        return new Response(null, {
+          status: ['edge', 'daily', 'versioned'].includes(chosen) ? 303 : 400,
+        });
       }
-      if (input.endsWith('/sections/settings'))
-        return new Response(`<input type="radio" name="channel" value="${channel}" checked>`);
       if (init?.headers && 'Cookie' in init.headers)
         return new Response('Ownership handoff verified.');
       return new Response('', { status: statuses[Math.min(rootRequests++, statuses.length - 1)] });

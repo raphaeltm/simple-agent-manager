@@ -247,7 +247,7 @@ export async function updateChannelSection(service: ServiceContext): Promise<str
         (channel === current ? ' checked' : '') +
         '><span><strong>' +
         escape(CHANNEL_NAMES[channel]) +
-        '</strong> ' +
+        '</strong>' +
         escape(CHANNEL_TEXT[channel]) +
         '</span></label>'
     ).join('') +

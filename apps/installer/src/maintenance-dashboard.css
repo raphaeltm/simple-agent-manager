@@ -479,5 +479,15 @@
 }
 .update-channel .svc-choice input {
   flex: none;
-  margin-top: 4px;
+  width: auto;
+  margin: 4px 0 0;
+}
+.update-channel .svc-choice span {
+  flex: 1;
+  min-width: 0;
+  font-weight: 400;
+}
+.update-channel .svc-choice strong {
+  display: block;
+  font-weight: 700;
 }
