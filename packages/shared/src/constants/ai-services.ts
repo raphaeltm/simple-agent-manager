@@ -203,7 +203,7 @@ export const DEFAULT_AI_PROXY_MODEL = '@cf/google/gemma-4-26b-a4b-it';
 
 /** Default model for Anthropic proxy fallback (Claude Code agent).
  * Override via AI_PROXY_DEFAULT_ANTHROPIC_MODEL env var. */
-export const DEFAULT_AI_PROXY_ANTHROPIC_MODEL = 'claude-sonnet-5';
+export const DEFAULT_AI_PROXY_ANTHROPIC_MODEL = 'claude-sonnet-5-6';
 
 /** Default model for OpenAI proxy fallback (Codex agent).
  * Override via AI_PROXY_DEFAULT_OPENAI_MODEL env var. */
@@ -305,15 +305,8 @@ function openAIModel(input: ModelDefinition): PlatformAIModel {
   };
 }
 
-const ANTHROPIC_OPUS_PREMIUM_PROFILE = {
-  tier: 'premium',
-  costPer1kInputTokens: 0.005,
-  costPer1kOutputTokens: 0.025,
-  contextWindow: 1000000,
-  toolCallSupport: 'excellent',
-  intendedRole: 'sam-agent',
-  fallbackGroup: 'anthropic-premium',
-} satisfies Pick<
+/** The metadata a shared Anthropic model profile fills in. */
+type AnthropicModelProfile = Pick<
   ModelDefinition,
   | 'tier'
   | 'costPer1kInputTokens'
@@ -323,6 +316,34 @@ const ANTHROPIC_OPUS_PREMIUM_PROFILE = {
   | 'intendedRole'
   | 'fallbackGroup'
 >;
+
+const ANTHROPIC_OPUS_PREMIUM_PROFILE = {
+  tier: 'premium',
+  costPer1kInputTokens: 0.005,
+  costPer1kOutputTokens: 0.025,
+  contextWindow: 1000000,
+  toolCallSupport: 'excellent',
+  intendedRole: 'sam-agent',
+  fallbackGroup: 'anthropic-premium',
+} satisfies AnthropicModelProfile;
+
+/** Opus 5.5 and later list at $4 / $20 per MTok, below the earlier Opus tier. */
+const ANTHROPIC_OPUS_5_5_PROFILE = {
+  ...ANTHROPIC_OPUS_PREMIUM_PROFILE,
+  costPer1kInputTokens: 0.004,
+  costPer1kOutputTokens: 0.02,
+} satisfies typeof ANTHROPIC_OPUS_PREMIUM_PROFILE;
+
+/** Sonnet 5, 5.5 and 5.6 share one list price ($2 / $10 per MTok) and role. */
+const ANTHROPIC_SONNET_5_PROFILE = {
+  tier: 'standard',
+  costPer1kInputTokens: 0.002,
+  costPer1kOutputTokens: 0.01,
+  contextWindow: 1000000,
+  toolCallSupport: 'excellent',
+  intendedRole: 'any',
+  fallbackGroup: 'anthropic-standard',
+} satisfies AnthropicModelProfile;
 
 const OPENAI_CODEX_PREMIUM_PROFILE = {
   tier: 'premium',
@@ -466,26 +487,19 @@ export const PLATFORM_AI_MODELS: PlatformAIModel[] = [
     ...ANTHROPIC_OPUS_PREMIUM_PROFILE,
   }),
   anthropicModel({
+    id: 'claude-sonnet-5-6',
+    label: 'Claude Sonnet 5.6',
+    ...ANTHROPIC_SONNET_5_PROFILE,
+  }),
+  anthropicModel({
     id: 'claude-sonnet-5-5',
     label: 'Claude Sonnet 5.5',
-    tier: 'standard',
-    costPer1kInputTokens: 0.002,
-    costPer1kOutputTokens: 0.01,
-    contextWindow: 1000000,
-    toolCallSupport: 'excellent',
-    intendedRole: 'any',
-    fallbackGroup: 'anthropic-standard',
+    ...ANTHROPIC_SONNET_5_PROFILE,
   }),
   anthropicModel({
     id: 'claude-sonnet-5',
     label: 'Claude Sonnet 5',
-    tier: 'standard',
-    costPer1kInputTokens: 0.003,
-    costPer1kOutputTokens: 0.015,
-    contextWindow: 1000000,
-    toolCallSupport: 'excellent',
-    intendedRole: 'any',
-    fallbackGroup: 'anthropic-standard',
+    ...ANTHROPIC_SONNET_5_PROFILE,
   }),
   anthropicModel({
     id: 'claude-fable-5-2',
@@ -521,9 +535,14 @@ export const PLATFORM_AI_MODELS: PlatformAIModel[] = [
     fallbackGroup: 'anthropic-premium',
   }),
   anthropicModel({
+    id: 'claude-opus-5-6',
+    label: 'Claude Opus 5.6',
+    ...ANTHROPIC_OPUS_5_5_PROFILE,
+  }),
+  anthropicModel({
     id: 'claude-opus-5-5',
     label: 'Claude Opus 5.5',
-    ...ANTHROPIC_OPUS_PREMIUM_PROFILE,
+    ...ANTHROPIC_OPUS_5_5_PROFILE,
   }),
   anthropicModel({
     id: 'claude-opus-5',

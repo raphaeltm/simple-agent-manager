@@ -517,7 +517,7 @@ Each agent runs in one of three provider modes, which control where LLM traffic 
 
 Connecting an account with an API key or a subscription sets which of the first two you use. For Claude Code and Codex, **Billing** in **Settings → Agents → Agent settings** can pick one explicitly: **Automatic — your connected account**, **Your API key**, **Your subscription**, or **SAM platform**. The **SAM** platform proxy is never selected automatically — you have to opt in.
 
-In **SAM** mode the proxy serves the models in the platform catalog, which an operator can narrow, and an administrator can limit your account to certain model tiers (low-cost, standard, premium). A model outside either is refused with an error naming the model and what you can use; your own API keys and subscriptions are not affected.
+In **SAM** mode the proxy serves the models in the platform catalog, which an operator can narrow, and an administrator can limit your account to certain model tiers (low-cost, standard, premium). A model outside either is refused with an error naming the model and what you can use; your own API keys and subscriptions are not affected. A Claude Code profile that names no model runs Claude Sonnet 5.6 (an operator can change this with `AI_PROXY_DEFAULT_ANTHROPIC_MODEL`).
 
 ## Agent Profiles
 
@@ -595,6 +595,10 @@ Prefer a model without a note for new profiles. When a model leaves the list, a 
 provider stops offering it, chats fail with
 [Model unavailable for this account](/docs/guides/session-troubleshooting/#the-agent-or-a-tool-cant-sign-in),
 so choose a listed model.
+
+Anthropic serves **Claude Opus 5.6** and **Claude Fable 5.2** only to organizations that keep 30-day
+data retention. If your Anthropic organization uses zero data retention, chats on those models fail
+with an API error: choose Claude Opus 5.5 or Claude Sonnet 5.6 instead.
 
 ### Models the agent can call
 
@@ -885,7 +889,7 @@ change.
 
 `tasks_read` method `get` keeps `outputPrUrl`, `outputSummary`, and `completionEvidence` as the canonical persisted completion fields. When a task has a linked chat session, it can also include a bounded `recentAssistantMessages` array with up to five recent assistant messages, each capped to 2,000 characters, so orchestrators can recover useful final output when the persisted summary is sparse. The SAM session (Anthropic tool) variant returns a single `finalAssistantMessage` (the latest assistant message, content capped to 2,000 characters) instead of the full array. If session diagnostics are unavailable, task details still return and the diagnostic fields are empty/null.
 
-For durable project eventing, use this loop: create the narrowest useful subscription, list subscription events until `hasMore` is false, fetch full event details only with `get_event` when needed, then ack each processed `deliveryId`. List responses deliberately omit payloads and raw payload references. The cursor is opaque and bound to the subscription that produced it. Project and caller identity always come from the MCP token. The pull/replay/ack tools never steer runtimes or spawn tasks; wake delivery is out of band — `runtime_steer` (the default), `existing_session_prompt` and `runtime_interrupt` subscriptions wake the target chat through the prompt queue; `runtime_steer` wakes join a running turn when its harness supports safe steering (a stock Claude ACP waits for the next turn; SAM's patched build steers), and `runtime_interrupt` wakes may stop an in-flight turn so the batch is delivered immediately.
+For durable project eventing, use this loop: create the narrowest useful subscription, list subscription events until `hasMore` is false, fetch full event details only with `get_event` when needed, then ack each processed `deliveryId`. List responses deliberately omit payloads and raw payload references. The cursor is opaque and bound to the subscription that produced it. Project and caller identity always come from the MCP token. The pull/replay/ack tools never steer runtimes or spawn tasks; wake delivery is out of band — `runtime_steer` (the default), `existing_session_prompt` and `runtime_interrupt` subscriptions wake the target chat through the prompt queue; `runtime_steer` wakes join a running turn when its harness supports safe steering (Claude ACP 0.117.0 or later steers; an older one waits for the next turn), and `runtime_interrupt` wakes may stop an in-flight turn so the batch is delivered immediately.
 
 A chat has at most one event notification waiting to reach its agent. Once the agent receives it, the next notification for that chat can queue, whether or not the first was acknowledged; acknowledging marks a delivery processed, it does not gate later notifications. Notifications for other chats are unaffected. Scheduler errors retain their bounded retry backoff.
 

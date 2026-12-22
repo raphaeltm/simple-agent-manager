@@ -41,7 +41,6 @@ describe('analyzeDockerfile on the real images', () => {
       'container-artifacts/codex-runtime-linux-amd64.tar.gz',
       'container-artifacts/install-codex-runtime.sh',
       'container-artifacts/install-opencode.sh',
-      'container-artifacts/patch-claude-acp.sh',
       'container-artifacts/vm-agent-linux-amd64',
       'container-artifacts/vm-agent-version.json',
       'container-entrypoints/patch-acp-amp.py',
@@ -59,10 +58,10 @@ describe('analyzeDockerfile on the real images', () => {
       'https://cli.github.com/packages/githubcli-archive-keyring.gpg',
     ]);
     expect(inputs.npm).toEqual([
-      '@agentclientprotocol/claude-agent-acp@0.102.0',
+      '@agentclientprotocol/claude-agent-acp@0.119.0',
       '@agentclientprotocol/codex-acp@2.14.0',
       '@ampcode/cli@0.0.1790261352-g2ab14a',
-      '@anthropic-ai/claude-code@2.1.321',
+      '@anthropic-ai/claude-code@2.1.354',
       '@google/gemini-cli@0.61.0',
       '@openai/codex@0.177.3',
     ]);
@@ -75,7 +74,6 @@ describe('analyzeDockerfile on the real images', () => {
     expect(inputs.scripts).toEqual([
       'container-artifacts/install-codex-runtime.sh',
       'container-artifacts/install-opencode.sh',
-      'container-artifacts/patch-claude-acp.sh',
       'container-entrypoints/patch-acp-amp.py',
     ]);
   });
@@ -95,7 +93,7 @@ describe('analyzeDockerfile on the real images', () => {
       'https://cli.github.com/packages stable main',
       'https://security.ubuntu.com/ubuntu jammy-security main,multiverse,restricted,universe',
     ]);
-    expect(inputs.npm).toEqual(['@anthropic-ai/claude-code@2.1.321', '@openai/codex@0.177.3']);
+    expect(inputs.npm).toEqual(['@anthropic-ai/claude-code@2.1.354', '@openai/codex@0.177.3']);
     expect(inputs.npmScripts).toEqual([]);
     expect(inputs.pypi).toEqual([]);
   });
@@ -109,8 +107,6 @@ describe('analyzeDockerfile on the real images', () => {
         'packages/vm-agent/internal/acp/opencode_install.sh',
       'container-artifacts/install-codex-runtime.sh':
         'packages/vm-agent/internal/acp/codex_runtime_installer.sh',
-      'container-artifacts/patch-claude-acp.sh':
-        'packages/vm-agent/internal/acp/claude_acp_patch.sh',
       'container-entrypoints/patch-acp-amp.py': 'apps/api/container-entrypoints/patch-acp-amp.py',
     };
     expect(Object.keys(REVIEWED_BUILD_SCRIPTS).sort()).toEqual(Object.keys(sources).sort());

@@ -410,6 +410,29 @@ describe('AI Model Registry', () => {
       });
     });
 
+    // Anthropic list prices (platform.claude.com/docs/en/about-claude/pricing, checked 2026-12-21).
+    it.each([
+      { id: 'claude-opus-5-6', tier: 'premium', input: 0.004, output: 0.02 },
+      { id: 'claude-opus-5-5', tier: 'premium', input: 0.004, output: 0.02 },
+      { id: 'claude-opus-5', tier: 'premium', input: 0.005, output: 0.025 },
+      { id: 'claude-sonnet-5-6', tier: 'standard', input: 0.002, output: 0.01 },
+      { id: 'claude-sonnet-5-5', tier: 'standard', input: 0.002, output: 0.01 },
+      { id: 'claude-sonnet-5', tier: 'standard', input: 0.002, output: 0.01 },
+    ])('prices $id at Anthropic list price', ({ id, tier, input, output }) => {
+      expect(PLATFORM_AI_MODELS.find((m) => m.id === id)).toMatchObject({
+        provider: 'anthropic',
+        tier,
+        costPer1kInputTokens: input,
+        costPer1kOutputTokens: output,
+        contextWindow: 1000000,
+        unifiedApiModelId: `anthropic/${id}`,
+      });
+    });
+
+    it('defaults the Claude Code proxy fallback to the current Sonnet', () => {
+      expect(DEFAULT_AI_PROXY_ANTHROPIC_MODEL).toBe('claude-sonnet-5-6');
+    });
+
     it.each([
       ['gpt-6.3-astra', 0.008, 0.04],
       ['gpt-6.2-astra', 0.008, 0.04],
