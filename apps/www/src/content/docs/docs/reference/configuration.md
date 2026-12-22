@@ -1964,6 +1964,7 @@ Project event MCP tools use the ProjectData event limits above: `PROJECT_EVENT_L
 
 | Variable                                     | Default            | Description                                                                                                                                          |
 | -------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VITE_FEATURE_MULTI_TERMINAL`                | `true`             | Terminal tabs on the workspace page. `false` shows one shell with no tabs (`getFeatureFlags()`)                                                      |
 | `VITE_FILE_PREVIEW_INLINE_MAX_BYTES`         | `10485760` (10 MB) | Images below this size render inline automatically                                                                                                   |
 | `VITE_FILE_PREVIEW_LOAD_MAX_BYTES`           | `52428800` (50 MB) | Images below this size show click-to-load; above shows download link                                                                                 |
 | `VITE_PASTED_TEXT_ATTACHMENT_THRESHOLD`      | `4000`             | Pasted text at least this long becomes a text-file attachment. The deploy doesn't pass it through, so set it when you build the web app yourself     |

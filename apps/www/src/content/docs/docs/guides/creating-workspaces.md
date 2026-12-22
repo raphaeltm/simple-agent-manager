@@ -95,10 +95,44 @@ and SAM provisions one, and old links to the create-workspace form open Nodes.
 ### Terminal
 
 Open a workspace to get a browser-based terminal — a full interactive shell that behaves like a real terminal.
+Shells and agent chats share one row of tabs across the top of the page, so you can run your tests
+in one shell, watch a server in another, and keep talking to the agent beside them.
 
-- **Session persistence** — terminal sessions survive page refreshes
-- **Multiple tabs** — run several shells alongside agent chats
-- **Copy/paste and resize** — standard shortcuts work; the terminal fits the window
+<picture>
+  <source media="(max-width: 40em)" srcset="/images/docs/workspace-terminal-tabs-mobile.png 2x" />
+  <img
+    src="/images/docs/workspace-terminal-tabs.png"
+    alt="A running workspace called Payments API. The tab row holds a Claude Code chat tab and two terminal tabs, each showing a fix/flaky-checkout-tests branch badge, with a plus button at the end. The selected terminal shows pnpm test checkout finishing with 4 test files and 62 tests passed. On the right, the sidebar's Sessions list names the three tabs: Claude Code, Terminal 1 and tests, with tests marked active."
+  />
+</picture>
+
+- **Open another shell or chat** with **+** at the end of the tab row: choose **Terminal** for a new
+  shell, or an agent's name for a new chat with that agent. A workspace holds up to 10 shells.
+- **Rename a tab** by double-clicking it (long-press on a phone), typing a name, and pressing Enter.
+  **Drag** a tab to reorder it.
+- **Close a shell** with the **×** on its tab. This ends that shell and anything still running in it.
+  On a chat tab the **×** stops the agent instead.
+- **Find a tab by name.** Each shell's tab shows the branch it is working in, which can leave little
+  room for its name. Hover a tab to see its full name, or open the sidebar (**⋮** on a phone): its
+  **Sessions** list names every shell and chat, and selecting one switches to it.
+- **Reloading the page keeps your shells.** The shells keep running in the workspace, and the
+  page reconnects to them with their recent output.
+- **Copy/paste and resize** — standard shortcuts work; the terminal fits the window. Press
+  **⌘⇧/** (Ctrl+Shift+/ on Windows and Linux) to list the workspace's keyboard shortcuts, including
+  a new terminal tab and switching between tabs.
+
+<picture>
+  <source media="(max-width: 40em)" srcset="/images/docs/workspace-new-tab-menu-mobile.png 2x" />
+  <img
+    src="/images/docs/workspace-new-tab-menu.png"
+    alt="The workspace's tab row with the plus menu open under the plus button. The menu lists Terminal, then Claude Code and Codex, the agents connected to this account."
+  />
+</picture>
+
+Multiple terminal tabs are on by default. Before 21 December 2026 (release v2026.12.21.2),
+installations deployed by the [installer](/docs/guides/installer/) showed a single shell with no
+tabs. A web app built with `VITE_FEATURE_MULTI_TERMINAL=false` still shows one shell; see
+[Web UI (Build-Time)](/docs/reference/configuration/#web-ui-build-time).
 
 ### What SAM sets in the workspace
 
