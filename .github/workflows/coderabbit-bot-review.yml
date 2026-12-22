@@ -1,9 +1,10 @@
 name: CodeRabbit Bot PR Review
+run-name: CodeRabbit review request for PR #${{ inputs.pr_number }}
 
 # Dispatch-only. Agents run it by hand for each PR:
 #   gh workflow run coderabbit-bot-review.yml --ref main -f pr_number=<n>
 # A pull_request_target trigger used to run it on the `coderabbit-review` label, but
-# every one of those runs (249 by 2026-12-22) failed at startup, so it was removed.
+# those runs always failed at startup, so it was removed on 2026-12-22.
 # See .claude/rules/25-review-merge-gate.md.
 on:
   workflow_dispatch:

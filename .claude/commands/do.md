@@ -178,7 +178,7 @@ Before marking the PR ready for review, ensure everything is solid:
    gh workflow run coderabbit-bot-review.yml --ref main -f pr_number=<pr-number>
    ```
 
-   `ready_for_review` starts the full CI suite on the current commit. Every later push to the ready PR re-runs the full suite and cancels the superseded run, so batch review and staging fixes into as few pushes as practical. The dispatch is what requests the review; the label alone triggers nothing. Confirm the run succeeded (see Phase 7, steps 4 and 5, for the retry and wait rules).
+   `ready_for_review` starts the full CI suite on the current commit. Every later push to the ready PR re-runs the full suite and cancels the superseded run, so batch review and staging fixes into as few pushes as practical. The dispatch is what requests the review; the label alone triggers nothing. Confirm the run for your PR succeeded with `gh run list --workflow coderabbit-bot-review.yml --limit 3` (each run's title names its PR) (see Phase 7, steps 4 and 5, for the retry and wait rules).
 
    If the user asked for a draft PR or "do not merge", do not mark it ready. Get the full suite with `gh workflow run ci.yml --ref <branch-name>` instead (it runs the path-filtered jobs your change triggers, minus the PR-only Playwright visual audit and PR Evidence, and does not report the required merge check), and stop at the draft PR.
 
@@ -344,7 +344,7 @@ The PR is open as a draft from Phase 3 and ready from Phase 4, so CI and CodeRab
    gh run list --workflow coderabbit-bot-review.yml --limit 3
    ```
 
-   The workflow has no label trigger (it failed at startup on every run and was removed), so only the dispatch reaches CodeRabbit. Confirm the dispatched run succeeded. If it failed, read its log, fix the cause or retry once, and only then treat CodeRabbit as not reviewing.
+   The workflow has no label trigger, so only the dispatch reaches CodeRabbit. Confirm the run titled with your PR number succeeded. If it failed, read its log and retry once; if it still fails, record that and treat CodeRabbit as not reviewing.
 
    Agents MUST NOT post `@coderabbitai review` directly with their own GitHub App token; CodeRabbit ignores bot-authored review commands. The workflow is the human-identity bridge.
 
@@ -352,7 +352,7 @@ The PR is open as a draft from Phase 3 and ready from Phase 4, so CI and CodeRab
    - **A review arrived: it blocks merge until its feedback is resolved.** Read every CodeRabbit review comment, thread, and summary. Implement valid feedback, push fixes, and re-run the affected validation/CI checks. For feedback you believe is not applicable, explicitly review it, document the reason, and resolve the thread. Keep the `coderabbit-review` label on the PR so pushed fixes get incremental reviews, and give each one the same wait. You are done when no CodeRabbit feedback is unresolved and you independently agree the PR is ready. CodeRabbit not re-reviewing your fixes within the wait does not block.
    - **No review arrived: skip CodeRabbit and continue.** This covers silence after the wait, a `Review skipped` status (for example `bot user not eligible for review`), a rate-limit or quota notice, and a request workflow that still failed after its one retry. Record what you observed in the PR's "CodeRabbit Review Evidence" section. **Do NOT add `needs-human-review`, call `request_human_input`, or wait for a waiver because CodeRabbit is silent.**
 
-   Do not re-trigger CodeRabbit in a loop; request again only for a materially new ready state. A review that lands after you stopped waiting but before merge is binding. One that lands after merge goes through a follow-up PR.
+   Do not re-trigger CodeRabbit in a loop (the one retry of a failed request run is not a re-trigger); request again only for a materially new ready state. A review that lands after you stopped waiting but before merge is binding. One that lands after merge goes through a follow-up PR.
 
 6. **Once CI is fully green and the CodeRabbit step is complete** (its feedback resolved, or no review arrived within the wait), merge the PR:
 

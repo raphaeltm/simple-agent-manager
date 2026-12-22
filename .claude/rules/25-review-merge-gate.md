@@ -56,7 +56,7 @@ A CodeRabbit review is **not** a hard merge requirement. The requirement is to *
    gh run list --workflow coderabbit-bot-review.yml --limit 3
    ```
 
-   The label alone triggers nothing. Confirm the run succeeded; if it failed, read the log and retry once before treating CodeRabbit as not reviewing. Dispatch from `main`, never the PR branch. Never post `@coderabbitai review` with an agent token: CodeRabbit ignores bot-authored commands.
+   The label alone triggers nothing. Confirm the run naming your PR succeeded; if not, read its log and retry once. Dispatch from `main`, never the PR branch. Never post `@coderabbitai review` with an agent token: CodeRabbit ignores bot-authored commands.
 
 2. **Wait about 15 minutes from the request for a response.** The wait runs alongside CI, reviewers and staging, so it rarely delays the merge. Watch the PR's reviews, review comments, and CodeRabbit's check and status comment. If CodeRabbit has visibly started a review that is still in progress, wait for it to finish, up to about 45 minutes in total. Past that, treat it as no review. **The wait ends at once** when CodeRabbit replies with a rate-limit, quota or `Review skipped` notice, or the request still fails after step 1's retry: do not sit out the timer.
 
@@ -64,7 +64,7 @@ A CodeRabbit review is **not** a hard merge requirement. The requirement is to *
 
 4. **If nothing arrives, skip CodeRabbit and continue.** Any of these means CodeRabbit did not review: no response within the wait, a `Review skipped` status (for example `bot user not eligible for review` or `automatic reviews are disabled`), a rate-limit or quota notice, or a request that failed after its retry. Record what you observed in the PR's "CodeRabbit Review Evidence" section and merge on the remaining gates. Do **not** add `needs-human-review`, call `request_human_input`, or wait for a human waiver because CodeRabbit is silent.
 
-5. **Do not re-trigger in a loop.** Request again only for a materially new ready state, such as a large rework. Re-triggering an unresponsive or rate-limited CodeRabbit burns the shared review quota and cannot change a `Review skipped` outcome.
+5. **Do not re-trigger in a loop** (step 1's retry is exempt). Request again only for a materially new ready state, such as a large rework. Re-triggering an unresponsive or rate-limited CodeRabbit burns the shared review quota and cannot change a `Review skipped` outcome.
 
 6. **Late reviews still count.** A review that lands after you stopped waiting but before merge is binding under step 3. One that lands after merge is handled through a follow-up PR, never a direct commit to `main` (hard requirement 6 above).
 
@@ -86,7 +86,7 @@ Local reviewers:
 
 CodeRabbit:
 
-- [ ] Requested by dispatching `coderabbit-bot-review.yml` when the PR was marked ready, with the run confirmed successful, and the ~15-minute wait completed (or ended early on a skip, rate-limit or quota reply)
+- [ ] Requested by dispatching `coderabbit-bot-review.yml` when the PR was marked ready, and either its run succeeded and the ~15-minute wait completed (or ended early on a skip, rate-limit or quota reply), or it failed again after one retry
 - [ ] If it reviewed: every finding is implemented or resolved with a reason, and no CodeRabbit feedback is unresolved
 - [ ] If it did not review: the observed outcome is recorded in "CodeRabbit Review Evidence", with no `needs-human-review` label and no waiver request
 
