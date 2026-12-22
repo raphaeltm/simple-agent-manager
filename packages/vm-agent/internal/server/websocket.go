@@ -12,6 +12,38 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// terminalConnection is the authenticated workspace context shared by both
+// terminal protocols. Keep their routing, reconnect gate and upgrade identical.
+type terminalConnection struct {
+	conn        *websocket.Conn
+	runtime     *WorkspaceRuntime
+	workspaceID string
+	userID      string
+}
+
+func (s *Server) openTerminalConnection(w http.ResponseWriter, r *http.Request) *terminalConnection {
+	workspaceID := s.resolveWorkspaceIDForWebsocket(r)
+	if workspaceID == "" {
+		http.Error(w, "Missing workspace route", http.StatusBadRequest)
+		return nil
+	}
+	userID, ok := s.authenticateWorkspaceWebsocket(w, r, workspaceID)
+	if !ok {
+		return nil
+	}
+	runtime := s.upsertWorkspaceRuntimeForAttach(workspaceID)
+	if !s.requireWorkspaceReconnectState(w, r, runtime) {
+		return nil
+	}
+	upgrader := s.createUpgrader()
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		slog.Error("WebSocket upgrade failed", "error", err)
+		return nil
+	}
+	return &terminalConnection{conn: conn, runtime: runtime, workspaceID: workspaceID, userID: userID}
+}
+
 func (s *Server) createUpgrader() websocket.Upgrader {
 	return websocket.Upgrader{
 		ReadBufferSize:  s.config.WSReadBufferSize,

@@ -11,28 +11,13 @@ import (
 )
 
 func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
-	workspaceID := s.resolveWorkspaceIDForWebsocket(r)
-	if workspaceID == "" {
-		http.Error(w, "Missing workspace route", http.StatusBadRequest)
+	connection := s.openTerminalConnection(w, r)
+	if connection == nil {
 		return
 	}
+	conn, runtime := connection.conn, connection.runtime
+	workspaceID, userID := connection.workspaceID, connection.userID
 
-	userID, ok := s.authenticateWorkspaceWebsocket(w, r, workspaceID)
-	if !ok {
-		return
-	}
-
-	runtime := s.upsertWorkspaceRuntimeForAttach(workspaceID)
-	if !s.requireWorkspaceReconnectState(w, r, runtime) {
-		return
-	}
-
-	upgrader := s.createUpgrader()
-	conn, err := upgrader.Upgrade(w, r, nil)
-	if err != nil {
-		slog.Error("WebSocket upgrade failed", "error", err)
-		return
-	}
 	defer conn.Close()
 
 	rows := 24
