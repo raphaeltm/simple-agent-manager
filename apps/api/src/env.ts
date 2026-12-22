@@ -462,7 +462,6 @@ export interface Env
   // Provider-side orphan reconciliation
   PROVIDER_ORPHAN_RECONCILIATION_ENABLED?: string; // Set 'false' to disable the provider-side reconciler (default: enabled)
   PROVIDER_ORPHAN_MIN_AGE_MS?: string; // Minimum provider server age before it can be treated as an orphan (default: 3600000 = 1 h)
-  PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS?: string; // Inventory attempts per account: 1 disables immediate replay, default/maximum 2; existing sweep deadline still applies
   PROVIDER_ORPHAN_DESTROY_LIMIT?: string; // Max provider servers destroyed per reconciliation run (default: 5)
   PROVIDER_ORPHAN_RECONCILE_INTERVAL_MS?: string; // Minimum interval between reconciliation runs (default: 3600000 = 1 h)
   PROVIDER_ORPHAN_RECONCILE_LAST_RUN_KV_KEY?: string; // Override for the interval-gate KV key

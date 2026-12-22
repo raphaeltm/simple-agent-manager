@@ -31,6 +31,7 @@ import {
 } from '@simple-agent-manager/shared';
 
 import { DEFAULT_IDEA_CONTENT_MAX_LENGTH } from '../lib/idea-content-limit';
+import { DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS } from '../scheduled/provider-orphan-defaults';
 import {
   type AdminSettingDefinition,
   connectorDefinition,
@@ -75,6 +76,13 @@ export const CORE_SETTINGS: AdminSettingDefinition[] = [
     'Operations',
     'Minimum interval between ownership alerts for the same blocked node in milliseconds.',
     { min: 1, max: 604800000 }
+  ),
+  integerDefinition(
+    'operations.providerOrphanListMaxAttempts',
+    DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS,
+    'Operations',
+    'Inventory read attempts per cloud account during orphan reconciliation. 1 defers transient failures to the next tick; 2 allows one immediate replay within the existing request and sweep deadlines. Mutations are never replayed.',
+    { min: 1, max: DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS }
   ),
   integerDefinition(
     'operations.nodeCleanupBlockedRetirementMs',

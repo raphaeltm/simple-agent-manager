@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../../src/env';
 import { runProviderOrphanReconciliation } from '../../../src/scheduled/provider-orphan-reconciliation';
+import { updateAdminSettings } from '../../../src/services/admin-settings';
 import { persistError } from '../../../src/services/observability';
+import { createAdminSettingsEnv } from '../../helpers/admin-settings-env';
 
 const state = vi.hoisted(() => ({ provider: null as unknown }));
 vi.mock('@simple-agent-manager/providers', async (original) => ({
@@ -360,10 +362,27 @@ describe('provider orphan failure recovery through real provider HTTP', () => {
       json({ error: { code: 'service_unavailable', message: 'synthetic outage' } }, 503)
     );
     const testEnv = env();
-    testEnv.PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS = '1';
-    expect((await runProviderOrphanReconciliation(testEnv)).errors).toBe(1);
-    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
-    expect(diagnostics()[0]?.context?.recoveryAction).toBe('retry-next-tick');
+    // Keep the real settings database instead of the generic sweep stub.
+    const settings = createAdminSettingsEnv();
+    testEnv.DATABASE = settings.env.DATABASE;
+    try {
+      await updateAdminSettings(testEnv, {
+        actorUserId: 'admin',
+        changes: [{ name: 'operations.providerOrphanListMaxAttempts', value: 1 }],
+      });
+      expect((await runProviderOrphanReconciliation(testEnv)).errors).toBe(1);
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      expect(diagnostics()[0]?.context?.recoveryAction).toBe('retry-next-tick');
+      await updateAdminSettings(testEnv, {
+        actorUserId: 'admin',
+        changes: [{ name: 'operations.providerOrphanListMaxAttempts', value: null }],
+      });
+      vi.mocked(globalThis.fetch).mockClear();
+      expect((await runProviderOrphanReconciliation(testEnv)).errors).toBe(1);
+      expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      settings.sqlite.close();
+    }
   });
 
   it.each(['resolveCredential', 'advanceCredentialCursor', 'writeLastRun'])(

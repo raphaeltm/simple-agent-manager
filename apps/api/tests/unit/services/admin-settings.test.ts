@@ -20,6 +20,15 @@ afterEach(() => {
   sqlite.close();
 });
 describe('admin settings mutation and outage safety', () => {
+  it('rejects orphan inventory attempt values outside the bounded read replay contract', async () => {
+    const name = 'operations.providerOrphanListMaxAttempts' as const;
+    expect(await resolveAdminSetting(env, name)).toBe(2);
+    for (const value of [0, 3, 1.5, '1']) {
+      await expect(
+        updateAdminSettings(env, { actorUserId: 'admin', changes: [{ name, value }] })
+      ).rejects.toMatchObject({ statusCode: 400 });
+    }
+  });
   it('validates provider reset tolerance bounds and invalidates cached values after changes', async () => {
     const name = 'operations.providerLimitResetWindowToleranceMs' as const;
     expect(await resolveAdminSetting(env, name)).toBe(60_000);

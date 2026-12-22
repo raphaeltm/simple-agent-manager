@@ -8,6 +8,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { getCredentialEncryptionKey } from '../lib/secrets';
+import { resolveAdminSetting } from '../services/admin-settings';
 import { createGcpProviderForEnv } from '../services/gcp-provider-factory';
 import { createGcpTokenProvider } from '../services/gcp-token-provider';
 import {
@@ -25,6 +26,7 @@ import {
   markInventoryCredentialAttempted,
   resolveInventoryProvider,
 } from './provider-orphan-credentials';
+import { DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS } from './provider-orphan-defaults';
 import {
   deletionsStarted,
   type DestroyBounds,
@@ -33,7 +35,6 @@ import {
   type ProviderErrorKey,
 } from './provider-orphan-destroy';
 import {
-  DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS,
   INFRASTRUCTURE_ACCOUNT,
   isRetryableInventoryFailure,
   type OrphanAccount,
@@ -112,6 +113,7 @@ export interface Candidate {
 type ProviderResolution =
   { provider: Provider; account: OrphanAccount } | { result: ProviderOrphanResult };
 type Discovery = { servers: VMInstance[] } | { result: ProviderOrphanResult };
+type OrphanBounds = DestroyBounds & { listMaxAttempts: number };
 
 export async function reconcileProviderOrphans(
   env: Env,
@@ -125,7 +127,9 @@ export async function reconcileProviderOrphans(
     DEFAULT_PROVIDER_ORPHAN_DESTROY_LIMIT
   );
   const cleanupConfig = resolveCleanupConfig(env);
-  const bounds: DestroyBounds = {
+  const listMaxAttempts = await getProviderOrphanListMaxAttempts(env);
+  const bounds: OrphanBounds = {
+    listMaxAttempts,
     requestTimeoutMs: cleanupConfig.stoppedHandoffRequestTimeoutMs,
     deadline: Date.now() + cleanupConfig.stoppedHandoffSweepBudgetMs,
   };
@@ -204,7 +208,7 @@ async function reconcileInventory(
   minAgeMs: number,
   destroyLimit: number,
   result: ProviderOrphanResult,
-  bounds: DestroyBounds,
+  bounds: OrphanBounds,
   providerErrors: ProviderErrorKey,
   account: OrphanAccount
 ): Promise<void> {
@@ -315,13 +319,13 @@ async function discoverServers(
   env: Env,
   provider: Provider,
   scope: OwnershipScope,
-  bounds: DestroyBounds,
+  bounds: OrphanBounds,
   account: OrphanAccount
 ): Promise<Discovery> {
   // One idempotent read replay only; reserve a full request budget before starting it.
   // Mutating operations are never replayed here. Exhaustion leaves the sweep failed and
   // eligible for the next cron tick, rather than hiding a real platform outage.
-  const maxAttempts = getProviderOrphanListMaxAttempts(env);
+  const maxAttempts = bounds.listMaxAttempts;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       return {
@@ -472,14 +476,7 @@ async function loadClaimsOrAbort(
   }
 }
 
-export function getProviderOrphanListMaxAttempts(
-  env: Pick<Env, 'PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS'>
-): number {
-  return Math.min(
-    DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS,
-    parsePositiveInt(
-      env.PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS,
-      DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS
-    )
-  );
+export async function getProviderOrphanListMaxAttempts(env: Env): Promise<number> {
+  const value = await resolveAdminSetting(env, 'operations.providerOrphanListMaxAttempts');
+  return value === 1 ? 1 : DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS;
 }

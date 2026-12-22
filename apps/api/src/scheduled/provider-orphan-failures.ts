@@ -5,9 +5,6 @@ import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { persistError } from '../services/observability';
 
-// Safety ceiling: one immediate replay; installations can disable it with a value of 1.
-export const DEFAULT_PROVIDER_ORPHAN_LIST_MAX_ATTEMPTS = 2;
-
 export interface OrphanAccount {
   credentialSource: 'platform' | 'user' | 'project' | 'infrastructure';
   credentialReference: string | null;
