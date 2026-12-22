@@ -13,6 +13,14 @@ import (
 
 // Small local changes must not repack deleted remote history, in either runtime.
 func TestWIPBundleUsesLiveRemoteHistory(t *testing.T) {
+	// Git maintenance may detach after a fetch and race TempDir cleanup. These
+	// disposable repositories need no maintenance; keep all fixture work owned
+	// by the test so CI observes capture/restore rather than background repacking.
+	gitConfig := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(gitConfig, []byte("[gc]\n auto = 0\n[maintenance]\n auto = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", gitConfig)
 	for _, runtime := range []string{"standalone", "container"} {
 		for _, scenario := range []string{"absent-default", "stale-default", "restarted-default", "restarted-default-ahead-archive", "advanced-default", "shallow", "uncommitted-only"} {
 			t.Run(runtime+"/"+scenario, func(t *testing.T) {

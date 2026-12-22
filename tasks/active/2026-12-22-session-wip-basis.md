@@ -13,14 +13,16 @@ Trace: hibernateSessionSnapshot → snapshotArtifactCapture → standalone/conta
 
 ## Plan / acceptance
 
-- [ ] Reproduce missing/stale/changed default with small local work and large history; record synthetic size and composition.
-- [ ] Use live remote advertisements and batched local object checks; never trust stale branch refs or download repository history during capture.
-- [ ] Preserve HOME before allocating remaining budget to WIP; reject oversized WIP before upload in both runtimes.
-- [ ] Prove exact staged/unstaged/untracked/local-commit round trips in both runtimes, including deleted remote and absent/changed default refs.
-- [ ] Verify budget rejection through real hibernation entry point and honest degradation.
+- [x] Reproduce missing/stale/changed default with small local work and large history; record synthetic size and composition.
+- [x] Use live remote advertisements and batched local object checks; never trust stale branch refs or download repository history during capture.
+- [x] Preserve HOME before allocating remaining budget to WIP; reject oversized WIP before upload in both runtimes.
+- [x] Prove exact staged/unstaged/untracked/local-commit round trips in both runtimes, including deleted remote and absent/changed default refs.
+- [x] Verify budget rejection through real hibernation entry point and honest degradation.
 - [ ] Run Go tests, race/coverage, build and applicable quality checks; local specialist reviews.
 - [ ] Staging fresh VM: substantial-history session sleeps/wakes without degraded snapshot; heartbeat/access/cleanup verified.
 - [ ] PR, CI, CodeRabbit, merge, main CI; production release verification instructions. No production deploy.
+
+Public-history measurement: excluding the new default from a synthetic old-history session selects 5,610 commits and a 529,875,430-byte bundle with two snapshot refs. Excluding the retained archive instead selects three synthetic commits and 599 bytes. The two lineages have no common ancestor. This is a local public-repository reproduction, independent of private incident artifacts.
 
 ## Bounds and rollout
 

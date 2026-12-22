@@ -138,7 +138,9 @@ func snapshotPublishedAdvertisements(advertised string) (map[string]string, bool
 func refreshSnapshotPublishedHistory(ctx context.Context, input snapshotGitInputCommand, tips []string) error {
 	// Command-scoped promisor settings prevent fetch from converting the caller's
 	// repository to a partial clone or changing future user fetch defaults.
-	_, err := input(ctx, nil, []byte(strings.Join(tips, "\n")+"\n"), "-c", "protocol.version=2", "-c", "remote.origin.promisor=true", "-c", "remote.origin.partialclonefilter=tree:0", "fetch", "--filter=tree:0", "--no-tags", "--no-write-fetch-head", "--stdin", "--", "origin")
+	// Disable automatic maintenance: capture must not start a detached repack of
+	// repository history after its bounded command has returned.
+	_, err := input(ctx, nil, []byte(strings.Join(tips, "\n")+"\n"), "-c", "protocol.version=2", "-c", "remote.origin.promisor=true", "-c", "remote.origin.partialclonefilter=tree:0", "-c", "maintenance.auto=false", "-c", "gc.auto=0", "fetch", "--filter=tree:0", "--no-tags", "--no-write-fetch-head", "--stdin", "--", "origin")
 	if err != nil {
 		return fmt.Errorf("refresh snapshot published commit ancestry: %w", err)
 	}
