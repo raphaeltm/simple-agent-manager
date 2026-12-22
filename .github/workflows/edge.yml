@@ -53,6 +53,7 @@ jobs:
               echo "::error::EDGE_CI_RUN_LOOKBACK must be a whole number from 1 to 100 (got: '$EDGE_CI_RUN_LOOKBACK')"
               exit 1
               ;;
+            *) ;;
           esac
           if [ "$EDGE_CI_RUN_LOOKBACK" -lt 1 ] || [ "$EDGE_CI_RUN_LOOKBACK" -gt 100 ]; then
             echo "::error::EDGE_CI_RUN_LOOKBACK must be a whole number from 1 to 100 (got: '$EDGE_CI_RUN_LOOKBACK')"
@@ -79,7 +80,10 @@ jobs:
           EDGE_SHA=""
           closest=""
           while IFS= read -r sha; do
-            case "$sha" in '' | *[!0-9a-f]*) continue ;; esac
+            case "$sha" in
+              '' | *[!0-9a-f]*) continue ;;
+              *) ;;
+            esac
             [ "${#sha}" -eq 40 ] || continue
             git cat-file -e "${sha}^{commit}" 2>/dev/null || continue
             git merge-base --is-ancestor "$sha" refs/remotes/origin/main || continue

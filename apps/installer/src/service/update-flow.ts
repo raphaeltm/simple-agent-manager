@@ -2,7 +2,7 @@
 // (release-channels.ts) and asks for approval, `/update` re-checks the approved release and
 // requests the job (jobs.ts requestJob). Every channel passes the same checks.
 import { recordAudit } from './agent-audit';
-import { githubReads, ReadFailure, readFailureSentence } from './github-read';
+import { type GithubReads, githubReads, ReadFailure, readFailureSentence } from './github-read';
 import { historyReplacedPreview } from './history-replaced';
 import { escape, hash, page, random, seeHome } from './html';
 import { checkSource, maintenanceMatches, requestJob } from './jobs';
@@ -23,6 +23,49 @@ function unavailableText(service: ServiceContext, verified: SourceVerification):
   return readFailureSentence(
     !verified.ok && verified.reason === 'source-unavailable' ? verified.failure : undefined,
     !!service.env.GITHUB_READ_TOKEN
+  );
+}
+
+/**
+ * Edge is a branch and a version a hand-cut tag: unlike release.yml's Daily tags, nothing but a
+ * repository rule keeps them on main, so the commit must be shown to be upstream code. GitHub
+ * knowing it is not enough (a fork's commit is known too). Daily is unchanged: undefined.
+ */
+async function notOnMain(
+  release: ChannelRelease,
+  reads: GithubReads
+): Promise<Response | undefined> {
+  if (release.channel === 'daily') return undefined;
+  const onMain = await onUpstreamMain(release.commit, reads);
+  if (onMain === 'yes') return undefined;
+  const name = CHANNEL_NAMES[release.channel];
+  const reason =
+    onMain === 'no'
+      ? 'The newest ' + name + " release is not on SAM's main branch, so it is not offered."
+      : 'GitHub could not confirm that the newest ' +
+        name +
+        " release is on SAM's main branch. Retry later.";
+  return page(
+    '<h1>Update unavailable</h1><p>' +
+      reason +
+      ' Your installation is unchanged.</p><p><a href="/">Return to maintenance</a></p>',
+    onMain === 'no' ? 409 : 502
+  );
+}
+
+/** The installation runs something newer than the channel's newest release (a slower channel). */
+function aheadPage(release: ChannelRelease): Response {
+  const name = CHANNEL_NAMES[release.channel];
+  return page(
+    '<h1>You are ahead of ' +
+      name +
+      '</h1><p>Your installation runs a newer version than the newest ' +
+      name +
+      ' release (' +
+      escape(releaseLabel(release)) +
+      '). Updates never move backwards, so nothing is offered now: you will be offered the next ' +
+      name +
+      ' release that contains your current version. Your installation is unchanged.</p><p><a href="/">Return to maintenance</a></p>'
   );
 }
 
@@ -76,23 +119,8 @@ export async function updatePreview(
         name +
         ' release.</p><p><a href="/">Return to maintenance</a></p>'
     );
-  // Edge is a branch and a version a hand-cut tag: unlike release.yml's Daily tags, nothing but
-  // a repository rule keeps them on main, so the commit must be shown to be upstream code.
-  // GitHub knowing it is not enough (a fork's commit is known too). Daily is unchanged.
-  if (channel !== 'daily') {
-    const onMain = await onUpstreamMain(commit.sha, reads);
-    if (onMain !== 'yes')
-      return page(
-        '<h1>Update unavailable</h1><p>' +
-          (onMain === 'no'
-            ? 'The newest ' + name + " release is not on SAM's main branch, so it is not offered."
-            : 'GitHub could not confirm that the newest ' +
-              name +
-              " release is on SAM's main branch. Retry later.") +
-          ' Your installation is unchanged.</p><p><a href="/">Return to maintenance</a></p>',
-        onMain === 'no' ? 409 : 502
-      );
-  }
+  const offMain = await notOnMain(release, reads);
+  if (offMain) return offMain;
   const verified = await checkSource(service, manifest, commit.sha, false, reads);
   if (!verified.ok && verified.reason === 'history-replaced' && manifest.lastSuccessfulCommit)
     return historyReplacedPreview(service, manifest, release);
@@ -103,17 +131,7 @@ export async function updatePreview(
     manifest.lastSuccessfulCommit &&
     (await installedAhead(commit.sha, manifest.lastSuccessfulCommit, reads))
   )
-    return page(
-      '<h1>You are ahead of ' +
-        name +
-        '</h1><p>Your installation runs a newer version than the newest ' +
-        name +
-        ' release (' +
-        escape(releaseLabel(release)) +
-        '). Updates never move backwards, so nothing is offered now: you will be offered the next ' +
-        name +
-        ' release that contains your current version. Your installation is unchanged.</p><p><a href="/">Return to maintenance</a></p>'
-    );
+    return aheadPage(release);
   if (!verified.ok)
     return page(
       '<h1>Update unavailable</h1><p>' +

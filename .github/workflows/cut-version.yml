@@ -171,6 +171,7 @@ jobs:
               echo "::error::RELEASE_NOTES_MAX_BYTES must be a positive integer (got: '$RELEASE_NOTES_MAX_BYTES')"
               exit 1
               ;;
+            *) ;;
           esac
           if [ "$RELEASE_NOTES_MAX_BYTES" -le 0 ]; then
             echo "::error::RELEASE_NOTES_MAX_BYTES must be greater than zero (got: '$RELEASE_NOTES_MAX_BYTES')"
