@@ -1,30 +1,36 @@
 import type { CredentialProvider, VMSize } from '@simple-agent-manager/shared';
 import { DEFAULT_SCALEWAY_IMAGE_NAME, DEFAULT_SCALEWAY_ZONE } from '@simple-agent-manager/shared';
 
+import { mapScalewayProviderError, scalewayFetch } from './scaleway-api';
+import { ScalewayCreateCleanup } from './scaleway-create-cleanup';
+import { resolveScalewayImageId } from './scaleway-image';
+import {
+  mapScalewayServer,
+  SCALEWAY_LOCATION_META,
+  SCALEWAY_LOCATIONS,
+  SCALEWAY_SIZE_CONFIGS,
+} from './scaleway-metadata';
+export {
+  classifyScalewayError,
+  SCALEWAY_LOCATIONS,
+  SCALEWAY_SIZE_CONFIGS,
+} from './scaleway-metadata';
 import { getProviderCatalogOfferings } from './instance-offerings';
 import {
   assertIncludedBootDiskCapacity,
-  observedHardware,
   resolveVMConfigWithLegacySizeAdapter,
 } from './native-vm-config';
-import {
-  providerFetch,
-  rethrowIfProviderRequestAborted,
-  throwIfProviderRequestAborted,
-} from './provider-fetch';
-import { labelsToScalewayTags, scalewayTagsToLabels } from './scaleway-tags';
+import { rethrowIfProviderRequestAborted, throwIfProviderRequestAborted } from './provider-fetch';
+import { labelsToScalewayTags } from './scaleway-tags';
 import { SCALEWAY_VOLUME_CAPABILITIES, ScalewayVolumeClient } from './scaleway-volumes';
 import type {
   LocationMeta,
   Provider,
-  ProviderErrorCategory,
-  ProviderErrorContext,
   ProviderOfferingListOptions,
   ProviderRequestContext,
   SizeConfig,
   VMConfig,
   VMInstance,
-  VMStatus,
   VolumeAttachmentConfig,
   VolumeCapabilities,
   VolumeConfig,
@@ -38,111 +44,11 @@ import { ProviderError } from './types';
 import {
   parseProviderJson,
   type ScalewayServerPayload,
-  validateScalewayImageResponse,
   validateScalewayServerResponse,
   validateScalewayServersResponse,
 } from './validation';
 
 const SCALEWAY_INSTANCE_API_URL = 'https://api.scaleway.com/instance/v1/zones';
-
-/**
- * Classify a Scaleway API error into a normalized ProviderErrorCategory.
- *
- * Scaleway error responses use `{ message, type }` where `type` is the structured signal.
- * The `providerCode` in ProviderError corresponds to the `type` field.
- *
- * Scaleway error types (from API docs):
- * - transient → transient_capacity (503 with transient type)
- * - not_found → invalid_config
- * - invalid_request_error → invalid_config
- * - quota_exceeded → quota_exceeded
- * - permission_denied → auth_error
- * - denied → auth_error
- *
- * HTTP status heuristics:
- * - 503 without recognized type → transient_capacity
- * - 429 → rate_limited
- * - 401/403 → auth_error
- */
-export function classifyScalewayError(
-  statusCode: number | undefined,
-  providerCode: string | undefined,
-  message: string
-): ProviderErrorCategory {
-  if (providerCode) {
-    switch (providerCode) {
-      case 'transient':
-        return 'transient_capacity';
-      case 'quota_exceeded':
-        return 'quota_exceeded';
-      case 'invalid_request_error':
-      case 'not_found':
-        return 'invalid_config';
-      case 'permission_denied':
-      case 'denied':
-        return 'auth_error';
-    }
-  }
-
-  if (statusCode === 401 || statusCode === 403) return 'auth_error';
-  if (statusCode === 429) return 'rate_limited';
-  if (statusCode === 503) return 'transient_capacity';
-
-  // Message-based fallback for capacity-related errors
-  if (statusCode === 400 || statusCode === 409) {
-    if (/insufficient capacity|no available|resource.*unavailable/i.test(message)) {
-      return 'transient_capacity';
-    }
-  }
-
-  return 'unknown';
-}
-
-export const SCALEWAY_LOCATIONS = [
-  'fr-par-1',
-  'fr-par-2',
-  'fr-par-3',
-  'nl-ams-1',
-  'nl-ams-2',
-  'nl-ams-3',
-  'pl-waw-1',
-  'pl-waw-2',
-] as const;
-
-const SCALEWAY_LOCATION_META: Record<string, LocationMeta> = {
-  'fr-par-1': { name: 'Paris 1', country: 'FR' },
-  'fr-par-2': { name: 'Paris 2', country: 'FR' },
-  'fr-par-3': { name: 'Paris 3', country: 'FR' },
-  'nl-ams-1': { name: 'Amsterdam 1', country: 'NL' },
-  'nl-ams-2': { name: 'Amsterdam 2', country: 'NL' },
-  'nl-ams-3': { name: 'Amsterdam 3', country: 'NL' },
-  'pl-waw-1': { name: 'Warsaw 1', country: 'PL' },
-  'pl-waw-2': { name: 'Warsaw 2', country: 'PL' },
-};
-
-export const SCALEWAY_SIZE_CONFIGS: Record<VMSize, SizeConfig> = {
-  small: {
-    type: 'DEV1-M',
-    price: '~€0.024/hr',
-    vcpu: 3,
-    ramGb: 4,
-    storageGb: 40,
-  },
-  medium: {
-    type: 'DEV1-XL',
-    price: '~€0.048/hr',
-    vcpu: 4,
-    ramGb: 12,
-    storageGb: 120,
-  },
-  large: {
-    type: 'GP1-S',
-    price: '~€0.084/hr',
-    vcpu: 8,
-    ramGb: 32,
-    storageGb: 600,
-  },
-};
 
 export class ScalewayProvider implements Provider {
   readonly name = 'scaleway';
@@ -156,6 +62,9 @@ export class ScalewayProvider implements Provider {
   private readonly projectId: string;
   private readonly zone: string;
   private readonly imageName: string;
+  private readonly createCleanup = new ScalewayCreateCleanup((zone, id, context) =>
+    this.cleanupKnownServer(zone, id, context)
+  );
   private readonly volumeClient: ScalewayVolumeClient;
 
   constructor(secretKey: string, projectId: string, zone?: string, imageName?: string) {
@@ -165,7 +74,7 @@ export class ScalewayProvider implements Provider {
     this.defaultLocation = this.zone;
     this.imageName = imageName || DEFAULT_SCALEWAY_IMAGE_NAME;
     this.volumeClient = new ScalewayVolumeClient(this.secretKey, this.projectId, (err) =>
-      this.mapProviderError(err)
+      mapScalewayProviderError(err)
     );
   }
 
@@ -190,7 +99,9 @@ export class ScalewayProvider implements Provider {
     assertIncludedBootDiskCapacity(this.name, nativeConfig);
 
     // Resolve image UUID by name for the target zone
-    const imageId = await this.resolveImageId(
+    const imageId = await resolveScalewayImageId(
+      this.secretKey,
+      this.imageName,
       nativeConfig.location,
       nativeConfig.image,
       nativeConfig.architecture,
@@ -201,7 +112,7 @@ export class ScalewayProvider implements Provider {
     const tags = labelsToScalewayTags(nativeConfig.labels);
 
     // Step 1: Create server (stopped)
-    const createResponse = await providerFetch(
+    const createResponse = await scalewayFetch(
       this.name,
       `${SCALEWAY_INSTANCE_API_URL}/${nativeConfig.location}/servers`,
       {
@@ -234,15 +145,15 @@ export class ScalewayProvider implements Provider {
 
     try {
       // Step 2: Set cloud-init user data
-      await providerFetch(
+      await scalewayFetch(
         this.name,
         `${SCALEWAY_INSTANCE_API_URL}/${nativeConfig.location}/servers/${serverId}/user_data/cloud-init`,
         {
           method: 'PATCH',
           headers: {
             'X-Auth-Token': this.secretKey,
-          'Content-Type': 'text/plain',
-        },
+            'Content-Type': 'text/plain',
+          },
           body: nativeConfig.userData,
         },
         undefined,
@@ -252,7 +163,7 @@ export class ScalewayProvider implements Provider {
       throwIfProviderRequestAborted(context);
     } catch (err) {
       rethrowIfProviderRequestAborted(err, context);
-      throw await this.withCreatedServerCleanupContext(
+      throw await this.createCleanup.withCreatedServerCleanupContext(
         err,
         nativeConfig.location,
         serverId,
@@ -266,7 +177,7 @@ export class ScalewayProvider implements Provider {
       await this.performAction(nativeConfig.location, serverId, 'poweron', context);
     } catch (err) {
       rethrowIfProviderRequestAborted(err, context);
-      throw await this.withCreatedServerCleanupContext(
+      throw await this.createCleanup.withCreatedServerCleanupContext(
         err,
         nativeConfig.location,
         serverId,
@@ -279,7 +190,7 @@ export class ScalewayProvider implements Provider {
     // Scaleway allocates IPs asynchronously after boot.
     // The heartbeat IP backfill in the nodes route will capture the IP
     // when the VM agent sends its first heartbeat.
-    return this.mapServerToVMInstance(createData.server);
+    return mapScalewayServer(createData.server);
   }
 
   async deleteVM(id: string, context?: ProviderRequestContext): Promise<void> {
@@ -308,7 +219,7 @@ export class ScalewayProvider implements Provider {
       // If terminate fails (e.g., server already stopped), try direct DELETE
       if (err instanceof ProviderError && err.statusCode === 400) {
         try {
-          await providerFetch(
+          await scalewayFetch(
             this.name,
             `${SCALEWAY_INSTANCE_API_URL}/${zone}/servers/${serverId}`,
             {
@@ -333,77 +244,10 @@ export class ScalewayProvider implements Provider {
     }
   }
 
-  private async withCreatedServerCleanupContext(
-    original: unknown,
-    zone: string,
-    serverId: string,
-    failedStep: 'cloud-init-upload' | 'poweron',
-    context?: ProviderRequestContext
-  ): Promise<Error> {
-    try {
-      await this.cleanupKnownServer(zone, serverId, context);
-      return this.normalizeCreateFailure(original);
-    } catch (cleanupErr) {
-      rethrowIfProviderRequestAborted(cleanupErr, context);
-      const originalError = this.normalizeCreateFailure(original);
-      return new ProviderError(
-        this.name,
-        originalError instanceof ProviderError ? originalError.statusCode : undefined,
-        originalError.message,
-        {
-          cause: originalError,
-          context: {
-            failedStep,
-            cleanup: this.cleanupContext(zone, serverId, cleanupErr),
-          },
-        }
-      );
-    }
-  }
-
-  private cleanupContext(
-    zone: string,
-    serverId: string,
-    cleanupErr: unknown
-  ): ProviderErrorContext {
-    return {
-      operation: 'cleanup-created-server',
-      provider: this.name,
-      zone,
-      serverId,
-      error: this.errorContext(cleanupErr),
-    };
-  }
-
-  private errorContext(err: unknown): ProviderErrorContext {
-    if (err instanceof ProviderError) {
-      return {
-        name: err.name,
-        provider: err.providerName,
-        statusCode: err.statusCode,
-        message: err.message,
-      };
-    }
-    if (err instanceof Error) {
-      return {
-        name: err.name,
-        message: err.message,
-      };
-    }
-    return {
-      message: String(err),
-    };
-  }
-
-  private normalizeCreateFailure(err: unknown): Error {
-    if (err instanceof Error) return err;
-    return new ProviderError(this.name, undefined, `Scaleway createVM failed: ${String(err)}`);
-  }
-
   async getVM(id: string, context?: ProviderRequestContext): Promise<VMInstance | null> {
     throwIfProviderRequestAborted(context);
     const server = await this.findServerInAnyZone(id, context);
-    return server ? this.mapServerToVMInstance(server.payload) : null;
+    return server ? mapScalewayServer(server.payload) : null;
   }
 
   async listVMs(
@@ -429,7 +273,7 @@ export class ScalewayProvider implements Provider {
         : `${SCALEWAY_INSTANCE_API_URL}/${zone}/servers`;
 
       try {
-        const response = await providerFetch(
+        const response = await scalewayFetch(
           this.name,
           url,
           { headers: { 'X-Auth-Token': this.secretKey } },
@@ -444,7 +288,7 @@ export class ScalewayProvider implements Provider {
           `listVMs.${zone}`
         );
         throwIfProviderRequestAborted(context);
-        vms.push(...data.servers.map((server) => this.mapServerToVMInstance(server)));
+        vms.push(...data.servers.map((server) => mapScalewayServer(server)));
       } catch (err) {
         rethrowIfProviderRequestAborted(err, context);
         if (err instanceof ProviderError && err.statusCode === 404) continue;
@@ -478,7 +322,7 @@ export class ScalewayProvider implements Provider {
     // The Account API v3 requires organization_id which we don't collect,
     // so we use the Instance API instead — this also validates that the
     // credentials work for the API we actually need.
-    await providerFetch(
+    await scalewayFetch(
       this.name,
       `${SCALEWAY_INSTANCE_API_URL}/${this.zone}/servers?per_page=1&project=${this.projectId}`,
       {
@@ -550,60 +394,6 @@ export class ScalewayProvider implements Provider {
     return this.volumeClient.listVolumes(config, context);
   }
 
-  /**
-   * Resolve an OS image UUID by name for a given zone.
-   * If the image parameter looks like a UUID, use it directly.
-   */
-  private async resolveImageId(
-    zone: string,
-    image?: string,
-    architecture?: 'x86_64' | 'arm64',
-    context?: ProviderRequestContext
-  ): Promise<string> {
-    throwIfProviderRequestAborted(context);
-    // If caller provided a UUID-like string, use it directly
-    if (image && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(image)) {
-      return image;
-    }
-
-    const imageName = image || this.imageName;
-    const imageArchitecture = architecture === 'arm64' ? 'arm64' : 'x86_64';
-    const response = await providerFetch(
-      this.name,
-      `${SCALEWAY_INSTANCE_API_URL}/${zone}/images?name=${encodeURIComponent(imageName)}&arch=${imageArchitecture}`,
-      {
-        headers: { 'X-Auth-Token': this.secretKey },
-      },
-      undefined,
-      undefined,
-      context
-    );
-    throwIfProviderRequestAborted(context);
-
-    const data = validateScalewayImageResponse(
-      await parseProviderJson(response, this.name, 'resolveImageId'),
-      'resolveImageId'
-    );
-    throwIfProviderRequestAborted(context);
-    if (data.images.length === 0) {
-      throw new ProviderError(
-        this.name,
-        undefined,
-        `No image found matching name "${imageName}" in zone ${zone}`
-      );
-    }
-
-    const [firstImage] = data.images;
-    if (!firstImage) {
-      throw new ProviderError(
-        this.name,
-        undefined,
-        `No image found matching name "${imageName}" in zone ${zone}`
-      );
-    }
-    return firstImage.id;
-  }
-
   private async performAction(
     zone: string,
     serverId: string,
@@ -611,7 +401,7 @@ export class ScalewayProvider implements Provider {
     context?: ProviderRequestContext
   ): Promise<void> {
     throwIfProviderRequestAborted(context);
-    await providerFetch(
+    await scalewayFetch(
       this.name,
       `${SCALEWAY_INSTANCE_API_URL}/${zone}/servers/${serverId}/action`,
       {
@@ -636,7 +426,7 @@ export class ScalewayProvider implements Provider {
     for (const zone of this.scalewayZones()) {
       throwIfProviderRequestAborted(context);
       try {
-        const response = await providerFetch(
+        const response = await scalewayFetch(
           this.name,
           `${SCALEWAY_INSTANCE_API_URL}/${zone}/servers/${id}`,
           {
@@ -665,50 +455,5 @@ export class ScalewayProvider implements Provider {
 
   private scalewayZones(): readonly string[] {
     return [this.zone, ...SCALEWAY_LOCATIONS.filter((zone) => zone !== this.zone)];
-  }
-
-  private mapServerToVMInstance(server: ScalewayServerPayload): VMInstance {
-    // Extract IP: prefer public_ip, then first public_ips entry
-    const [firstPublicIp] = server.public_ips;
-    const ip = server.public_ip?.address || firstPublicIp?.address || '';
-
-    return {
-      id: server.id,
-      name: server.name,
-      ip,
-      status: this.mapStatus(server.state),
-      serverType: server.commercial_type,
-      observedHardware: observedHardware({
-        serverType: server.commercial_type,
-        unknownResourcesReason: 'Scaleway server response does not include resource fields',
-      }),
-      createdAt: server.creation_date,
-      labels: scalewayTagsToLabels(server.tags || []),
-    };
-  }
-
-  private mapProviderError(err: unknown): unknown {
-    if (!(err instanceof ProviderError)) return err;
-    return new ProviderError(this.name, err.statusCode, err.message, {
-      cause: err,
-      providerCode: err.providerCode,
-      category: classifyScalewayError(err.statusCode, err.providerCode, err.message),
-    });
-  }
-
-  private mapStatus(scalewayState: string): VMStatus {
-    switch (scalewayState) {
-      case 'running':
-        return 'running';
-      case 'stopped':
-        return 'off';
-      case 'stopping':
-        return 'stopping';
-      case 'starting':
-        return 'starting';
-      case 'locked':
-      default:
-        return 'initializing';
-    }
   }
 }
