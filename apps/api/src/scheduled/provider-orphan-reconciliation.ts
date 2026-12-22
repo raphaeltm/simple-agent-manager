@@ -41,6 +41,7 @@ import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { resolveEnvironmentLabel, resolveInstallationId } from '../services/node-provider-labels';
 import { parseMs } from './node-cleanup/shared';
+import { INFRASTRUCTURE_ACCOUNT, recordOrphanFailure } from './provider-orphan-failures';
 import {
   emptyProviderOrphanResult,
   type ProviderOrphanResult,
@@ -71,7 +72,7 @@ export async function runProviderOrphanReconciliation(env: Env): Promise<Provide
   const intervalResult = await checkInterval(env, kvKey, now);
   if (intervalResult) return intervalResult;
   const result = await reconcileProviderOrphans(env, now, scope);
-  if (!result.skipped) await recordLastRun(env, kvKey, now);
+  if (!result.skipped && result.errors === 0) await recordLastRun(env, kvKey, now);
   return result;
 }
 
@@ -120,9 +121,7 @@ async function checkInterval(
       ? emptyProviderOrphanResult({ skipped: true, skipReason: 'interval-not-elapsed' })
       : null;
   } catch (err) {
-    log.error('provider_orphan.last_run_read_failed', {
-      error: err instanceof Error ? err.message : String(err),
-    });
+    await recordOrphanFailure(env, INFRASTRUCTURE_ACCOUNT, 'readLastRun', err);
     return emptyProviderOrphanResult({
       skipped: true,
       skipReason: 'last-run-read-failed',
@@ -135,8 +134,6 @@ async function recordLastRun(env: Env, kvKey: string, now: Date): Promise<void> 
   try {
     await env.KV.put(kvKey, now.toISOString());
   } catch (err) {
-    log.warn('provider_orphan.last_run_write_failed', {
-      error: err instanceof Error ? err.message : String(err),
-    });
+    await recordOrphanFailure(env, INFRASTRUCTURE_ACCOUNT, 'writeLastRun', err);
   }
 }

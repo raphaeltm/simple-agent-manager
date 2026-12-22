@@ -1,0 +1,26 @@
+# Provider orphan inventory recovery and diagnostics
+
+## Problem and design
+
+A failed provider inventory read leaves reconciliation without any safe candidates. The current path returns a count and logs an unstructured error without identifying the credential or operation durably. Retry an idempotent transient inventory read once within the existing request and sweep budgets. Continue to fail the sweep for unresolved platform and shared-infrastructure failures; isolate user/project account failures. Preserve all exact ownership and final resource revalidation guards.
+
+Private operational evidence is maintained in SAM and deliberately excluded here.
+
+## Preflight
+
+Business logic and security sensitive change in the API scheduled path. No new external contract, schema, dependencies, cloud resources, or deployment configuration. Reuse existing provider error types, cleanup timeouts, observability persistence, account selection and ownership checks. Billing entity: provider VM; verification creates none. Data flow: scheduled handler → runProviderOrphanReconciliation → platform/account resolution → listVMs → D1 claims → ownership re-read → delete boundary. Each failure produces allowlisted diagnostic context through persistError; no credential/error payloads are serialized.
+
+## Checklist
+
+- [x] Trace existing reconciliation and evidence; preserve uncertainty where history is unavailable.
+- [x] Write real-provider regression and platform-failure control; prove red before implementation.
+- [ ] Add bounded inventory read retry and safe durable failure diagnostics for all operations.
+- [ ] Cover isolation, timeout/budget, persistence failure, deletion failure and infrastructure controls.
+- [ ] Run relevant tests, lint, typecheck, build and specialist reviews.
+- [ ] Deploy through the freer staging service; verify clean run and simulated failure without provisioning.
+- [ ] Complete review/CI gates, merge and watch main CI.
+- [ ] Add PR link to the private tracking idea; production verification waits for owner-approved release.
+
+## Acceptance
+
+Transient listing can recover within one bounded retry. Exhausted transient failures retry on a subsequent eligible tick. Platform credential failures still count as sweep errors. Every failure records credential scope/reference, provider, operation, attempt, safe classification/status and recovery action. No unproven resource is deleted. Staging and main CI evidence recorded in PR.
