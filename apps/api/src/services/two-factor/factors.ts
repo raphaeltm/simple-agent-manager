@@ -52,8 +52,18 @@ export async function getTwoFactorStatus(env: Env, userId: string): Promise<TwoF
   for (const raw of passkeys?.results ?? []) {
     const row = maybeJsonRecord(raw) ?? {};
     const createdAt = num(row.created_at);
+    const invalid = [
+      typeof row.id !== 'string' && 'id',
+      typeof row.name !== 'string' && 'name',
+      createdAt === null && 'created_at',
+    ].filter((field): field is string => field !== false);
     if (typeof row.id !== 'string' || typeof row.name !== 'string' || createdAt === null) {
-      log.warn('two_factor.passkey_row_skipped', { userId, rowId: String(row.id) });
+      log.warn('two_factor.passkey_row_skipped', {
+        userId,
+        rowId: String(row.id),
+        invalidFields: invalid,
+        action: 'skipped',
+      });
       continue;
     }
     passkeyRows.push({
@@ -100,36 +110,88 @@ function twoFactorFlagStatements(env: Env, userId: string): D1PreparedStatement[
   ];
 }
 
-/** Replace every recovery code with a fresh set; returns the plaintext codes, shown once. */
-export async function issueRecoveryCodes(env: Env, userId: string): Promise<string[]> {
+/**
+ * The commit-time fence every factor writer shares with `resetTwoFactor`: the write lands only
+ * while the session that asked for it still exists. A reset (or sign-out) deletes the session, so
+ * an enrollment or code regeneration that was already past its checks when the reset committed
+ * writes nothing, rather than turning two-factor back on behind the reset.
+ */
+const ACTING_SESSION_LIVE = 'EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)';
+
+/**
+ * Replace every recovery code with a fresh set; returns the plaintext codes, shown once. Both the
+ * delete and the insert re-check, in the same transaction, that two-factor is still on and the
+ * asking session still exists: the route's check runs before hashing, and a concurrent removal of
+ * the last factor (or a reset) in that gap must not leave codes behind on an account without a
+ * second factor, where the next enrollment would treat them as already issued.
+ */
+export async function issueRecoveryCodes(
+  env: Env,
+  input: { userId: string; sessionId: string }
+): Promise<string[]> {
   const codes = generateRecoveryCodes();
   const now = Date.now();
   const hashes = await Promise.all(codes.map((code) => hashRecoveryCode(env, code)));
-  await env.DATABASE.batch([
-    env.DATABASE.prepare('DELETE FROM user_recovery_codes WHERE user_id = ?').bind(userId),
-    ...hashes.map((hash) =>
-      env.DATABASE.prepare(
-        'INSERT INTO user_recovery_codes (id, user_id, code_hash, created_at) VALUES (?, ?, ?, ?)'
-      ).bind(ulid(), userId, hash, now)
-    ),
+  const stillEnabled = `EXISTS (SELECT 1 FROM users WHERE id = ? AND two_factor_enabled = 1)
+    AND ${ACTING_SESSION_LIVE}`;
+  const guard = [input.userId, input.sessionId, input.userId];
+  const rows = hashes.map(() => '(?, ?, ?, ?)').join(', ');
+  const values = hashes.flatMap((hash) => [ulid(), input.userId, hash, now]);
+  const [, inserted] = await env.DATABASE.batch([
+    env.DATABASE.prepare(
+      `DELETE FROM user_recovery_codes WHERE user_id = ? AND ${stillEnabled}`
+    ).bind(input.userId, ...guard),
+    env.DATABASE.prepare(
+      `INSERT INTO user_recovery_codes (id, user_id, code_hash, created_at)
+       SELECT column1, column2, column3, column4 FROM (VALUES ${rows}) WHERE ${stillEnabled}`
+    ).bind(...values, ...guard),
   ]);
+  if (inserted?.meta.changes !== codes.length) {
+    log.warn('two_factor.recovery_codes_refused', {
+      userId: input.userId,
+      sessionId: input.sessionId,
+      inserted: inserted?.meta.changes ?? 0,
+      action: 'rejected',
+    });
+    throw errors.badRequest('Turn on two-factor authentication first');
+  }
   return codes;
 }
 
-/** Spend one recovery code. One guarded UPDATE: two sessions cannot both spend the same code. */
-export async function consumeRecoveryCode(
+/**
+ * Spend one recovery code and mark the session verified, as one transaction. Spending the code and
+ * granting the session cannot come apart: if the request dies, neither happened and the code still
+ * works. The session mark applies only when THIS request's own UPDATE spent the code
+ * (`changes() = 1` right after it), so a concurrent request for the same code that lost the race
+ * does not ride on the winner's write. Returns false when the code was not spent here.
+ */
+export async function redeemRecoveryCode(
   env: Env,
-  userId: string,
-  code: string
+  input: { userId: string; sessionId: string; code: string },
+  nowMs = Date.now()
 ): Promise<boolean> {
-  const hash = await hashRecoveryCode(env, code);
-  const result = await env.DATABASE.prepare(
-    `UPDATE user_recovery_codes SET used_at = ?
-     WHERE user_id = ? AND code_hash = ? AND used_at IS NULL`
-  )
-    .bind(Date.now(), userId, hash)
-    .run();
-  return result.meta.changes === 1;
+  const hash = await hashRecoveryCode(env, input.code);
+  const [spent, marked] = await env.DATABASE.batch([
+    env.DATABASE.prepare(
+      `UPDATE user_recovery_codes SET used_at = ?
+       WHERE user_id = ? AND code_hash = ? AND used_at IS NULL AND ${ACTING_SESSION_LIVE}`
+    ).bind(nowMs, input.userId, hash, input.sessionId, input.userId),
+    env.DATABASE.prepare(
+      `UPDATE sessions SET two_factor_verified_at = ?, two_factor_method = 'recovery_code'
+       WHERE id = ? AND user_id = ? AND changes() = 1`
+    ).bind(nowMs, input.sessionId, input.userId),
+  ]);
+  if (spent?.meta.changes === 1 && marked?.meta.changes !== 1) {
+    // Unreachable while the fence and the mark share one transaction; logged so a regression in
+    // how the batch is executed is visible rather than a silently spent code.
+    log.error('two_factor.session_mark_failed', {
+      sessionId: input.sessionId,
+      userId: input.userId,
+      method: 'recovery_code',
+      action: 'code_spent_session_unmarked',
+    });
+  }
+  return spent?.meta.changes === 1 && marked?.meta.changes === 1;
 }
 
 /** SQL that holds only if the factor this enrollment added really exists, with its binds. */
@@ -145,13 +207,23 @@ export function passkeyProof(userId: string, passkeyId: string): FactorProof {
   };
 }
 
+/** Binds for `ACTING_SESSION_LIVE`, for writers outside this module (passkey registration). */
+export function actingSessionLive(sessionId: string, userId: string): FactorProof {
+  return { condition: ACTING_SESSION_LIVE, binds: [sessionId, userId] };
+}
+
 /**
- * After a factor is added, in ONE batch (one transaction): run `leading` (the write that adds
- * the factor, when it was not already committed), turn two-factor on, issue recovery codes when
- * the account has no unused ones, and mark this session verified with the factor it just proved.
- * Recovery codes and the session mark are conditional on `proof`, so a lost race on `leading`
- * neither issues codes nor verifies the session. Two concurrent enrollments cannot both issue
- * codes (the second sees the first's).
+ * Add a factor, in ONE batch (one transaction): `write` adds the factor, then this session is
+ * marked verified with it, then two-factor turns on and recovery codes are issued when the account
+ * has no unused ones. Nothing is committed before this batch, so a failure anywhere leaves no
+ * half-enrolled factor behind (a stored passkey with two-factor still off).
+ *
+ * The session mark sits directly after `write` and requires `changes() = 1`: it applies only when
+ * THIS request's write landed, so a concurrent request that lost the race on the same factor does
+ * not get its session marked by the winner's row. Recovery codes are conditional on `proof` (the
+ * factor exists); two concurrent enrollments cannot both issue codes (the second sees the
+ * first's). `write` must carry the `ACTING_SESSION_LIVE` fence, so a reset that committed while
+ * this request was in flight wins.
  */
 export async function completeFactorEnrollment(
   env: Env,
@@ -160,7 +232,7 @@ export async function completeFactorEnrollment(
     sessionId: string;
     method: SecondFactorMethod;
     proof: FactorProof;
-    leading?: D1PreparedStatement[];
+    write: D1PreparedStatement;
   },
   nowMs = Date.now()
 ): Promise<{ added: boolean; recoveryCodes: string[] | null }> {
@@ -168,25 +240,23 @@ export async function completeFactorEnrollment(
   const hashes = await Promise.all(codes.map((code) => hashRecoveryCode(env, code)));
   const rows = hashes.map(() => '(?, ?, ?, ?)').join(', ');
   const values = hashes.flatMap((hash) => [ulid(), input.userId, hash, nowMs]);
-  const leading = input.leading ?? [];
-  const flag = twoFactorFlagStatements(env, input.userId);
   const results = await env.DATABASE.batch([
-    ...leading,
-    ...flag,
+    input.write,
+    env.DATABASE.prepare(
+      `UPDATE sessions SET two_factor_verified_at = ?, two_factor_method = ?
+       WHERE id = ? AND user_id = ? AND changes() = 1 AND ${input.proof.condition}`
+    ).bind(nowMs, input.method, input.sessionId, input.userId, ...input.proof.binds),
+    ...twoFactorFlagStatements(env, input.userId),
     env.DATABASE.prepare(
       `INSERT INTO user_recovery_codes (id, user_id, code_hash, created_at)
        SELECT column1, column2, column3, column4 FROM (VALUES ${rows})
        WHERE ${input.proof.condition}
          AND NOT EXISTS (SELECT 1 FROM user_recovery_codes WHERE user_id = ? AND used_at IS NULL)`
     ).bind(...values, ...input.proof.binds, input.userId),
-    env.DATABASE.prepare(
-      `UPDATE sessions SET two_factor_verified_at = ?, two_factor_method = ?
-       WHERE id = ? AND user_id = ? AND ${input.proof.condition}`
-    ).bind(nowMs, input.method, input.sessionId, input.userId, ...input.proof.binds),
   ]);
-  const codesResult = results[leading.length + flag.length];
-  const markResult = results[leading.length + flag.length + 1];
-  const added = leading.every((_, i) => results[i]?.meta.changes === 1);
+  const added = results[0]?.meta.changes === 1;
+  const markResult = results[1];
+  const codesResult = results.at(-1);
   if (added && markResult?.meta.changes !== 1) {
     log.error('two_factor.session_mark_failed', {
       sessionId: input.sessionId,
@@ -325,12 +395,11 @@ export async function confirmTotpSetup(
           'EXISTS (SELECT 1 FROM user_totp_factors WHERE user_id = ? AND confirmed_at = ?)',
         binds: [input.userId, nowMs],
       },
-      leading: [
-        env.DATABASE.prepare(
-          `UPDATE user_totp_factors SET confirmed_at = ?, last_used_step = ?
-           WHERE user_id = ? AND confirmed_at IS NULL AND secret_ciphertext = ?`
-        ).bind(nowMs, step, input.userId, row.secretCiphertext),
-      ],
+      write: env.DATABASE.prepare(
+        `UPDATE user_totp_factors SET confirmed_at = ?, last_used_step = ?
+         WHERE user_id = ? AND confirmed_at IS NULL AND secret_ciphertext = ?
+           AND ${ACTING_SESSION_LIVE}`
+      ).bind(nowMs, step, input.userId, row.secretCiphertext, input.sessionId, input.userId),
     },
     nowMs
   );
@@ -340,7 +409,10 @@ export async function confirmTotpSetup(
 
 /**
  * Check a code against the confirmed authenticator. The accepted step is written with a
- * compare-and-set, so the same code (or an earlier one) cannot be used twice.
+ * compare-and-set, so the same code (or an earlier one) cannot be used twice. The CAS is bound to
+ * the secret the code was checked against: if the authenticator was removed and a new one set up
+ * while this request was decrypting, a code from the old app matches no row instead of being
+ * accepted and moving the new app's watermark.
  */
 export async function verifyTotpCode(env: Env, userId: string, code: string): Promise<boolean> {
   const row = await readTotpRow(env, userId);
@@ -351,10 +423,10 @@ export async function verifyTotpCode(env: Env, userId: string, code: string): Pr
   if (step === null) return false;
   const result = await env.DATABASE.prepare(
     `UPDATE user_totp_factors SET last_used_step = ?
-     WHERE user_id = ? AND confirmed_at IS NOT NULL
+     WHERE user_id = ? AND confirmed_at IS NOT NULL AND secret_ciphertext = ?
        AND (last_used_step IS NULL OR last_used_step < ?)`
   )
-    .bind(step, userId, step)
+    .bind(step, userId, row.secretCiphertext, step)
     .run();
   return result.meta.changes === 1;
 }

@@ -30,7 +30,9 @@ It is optional and off by default. Turning it on changes only your own account.
    dialog closes only when you choose **I saved them**.
 
 The browser session you used stays signed in. Other browser sessions of yours are asked for the
-second factor the next time they are used. Every change to your second factors is emailed to you.
+second factor the next time they are used. SAM emails you about every change to your second
+factors. The email is sent once: if it cannot be delivered it is not retried, and the change still
+applies, so also check **Settings → Security** when something looks wrong.
 
 ## Signing in
 
@@ -71,9 +73,18 @@ These sign-ins do not ask for a second factor:
 - signing in with a personal access token, created in **Settings → Access**,
 - [agent sign-in to a test instance](/docs/guides/agent-sign-in/), which the operator configured.
 
-Turning two-factor on does not revoke tokens you already have or end CLI sessions created from
-them. Review **Settings → Access** and revoke the tokens you no longer use. Sessions from these
-sign-ins never count as a fresh check, so changes that ask again must be made in the browser.
+Turning two-factor on does not revoke tokens you already have. Review **Settings → Access** and
+revoke the tokens you no longer use. Sessions from these sign-ins never count as a fresh check, so
+changes that ask again must be made in the browser.
+
+**Sessions created before your installation had two-factor are the exception.** A CLI or token
+session signed in before the update carries no marker saying it came from one of these sign-ins,
+so once you turn two-factor on it is treated like any other session and answered with
+`403 Verify your second factor to continue`. Sign in again (`sam auth login`, or a fresh token
+sign-in) and the new session works as described above. Anything unattended that holds such a
+session, such as a script, needs the same one-time sign-in. SAM does not exempt these older
+sessions automatically, because the same exemption would let an old, possibly stolen, browser
+session skip the second factor.
 
 ## Locked out
 
@@ -81,7 +92,7 @@ If you have lost your authenticator app, every passkey and every recovery code, 
 of your installation. In **Admin → Users**, accounts with two-factor show a **2FA** badge and a
 **Reset 2FA** button; the superadmin confirms with **Reset two-factor**. A reset removes every
 method and recovery code for that account and signs out all of its sessions, so the person signs
-in with their usual provider and sets two-factor up again. The account owner is emailed. The
+in with their usual provider and sets two-factor up again. The account owner is emailed (once, as above). The
 superadmin is asked for their own fresh second factor first, if they have one. Confirm who is
 asking before you reset an account: a reset hands it to whoever controls its first sign-in method.
 

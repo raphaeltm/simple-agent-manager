@@ -29,9 +29,9 @@ import {
   resolveAttemptLimits,
 } from '../services/two-factor/attempts';
 import {
-  consumeRecoveryCode,
   getTwoFactorStatus,
   markSessionSecondFactorVerified,
+  redeemRecoveryCode,
   verifyTotpCode,
 } from '../services/two-factor/factors';
 import {
@@ -88,25 +88,35 @@ twoFactorChallengeRoutes.get('/challenge', async (c) => {
   });
 });
 
+/**
+ * Shared code-verification flow. `check` proves the code; when it returns 'marked'
+ * it has already marked the session in the same transaction that spent the factor (recovery
+ * codes, which cannot be retried once spent), so only the attempt counter is cleared here.
+ */
 async function verifyCode(
   c: Context<{ Bindings: Env }>,
   method: Extract<SecondFactorMethod, 'totp' | 'recovery_code'>,
-  check: (userId: string) => Promise<boolean>
+  check: (identity: { userId: string; sessionId: string }) => Promise<boolean | 'marked'>
 ): Promise<Response> {
   const { sessionId, userId } = sessionIdentity(c);
   await reserveAttempt(c.env, userId, await resolveAttemptLimits(c.env));
-  if (!(await check(userId))) {
+  const outcome = await check({ userId, sessionId });
+  if (!outcome) {
     log.warn('two_factor.verify_failed', { userId, sessionId, method, action: 'rejected' });
     throw new AppError(400, INVALID_SECOND_FACTOR, 'That code did not work');
   }
   await clearFailedAttempts(c.env, userId);
-  await markSessionSecondFactorVerified(c.env, { sessionId, userId, method });
+  if (outcome !== 'marked') {
+    await markSessionSecondFactorVerified(c.env, { sessionId, userId, method });
+  }
   log.info('two_factor.verified', { userId, sessionId, method });
   return c.json({ verified: true, method });
 }
 
+// A TOTP code can be retried with the next code if the mark below fails, so it is checked and
+// marked in two steps; a recovery code cannot, so it is spent and marked in one transaction.
 twoFactorChallengeRoutes.post('/verify/totp', verifyRateLimit, jsonValidator(CodeSchema), (c) =>
-  verifyCode(c, 'totp', (userId) => verifyTotpCode(c.env, userId, c.req.valid('json').code))
+  verifyCode(c, 'totp', ({ userId }) => verifyTotpCode(c.env, userId, c.req.valid('json').code))
 );
 
 twoFactorChallengeRoutes.post(
@@ -114,8 +124,10 @@ twoFactorChallengeRoutes.post(
   verifyRateLimit,
   jsonValidator(CodeSchema),
   (c) =>
-    verifyCode(c, 'recovery_code', (userId) =>
-      consumeRecoveryCode(c.env, userId, c.req.valid('json').code)
+    verifyCode(c, 'recovery_code', async (identity) =>
+      (await redeemRecoveryCode(c.env, { ...identity, code: c.req.valid('json').code }))
+        ? 'marked'
+        : false
     )
 );
 

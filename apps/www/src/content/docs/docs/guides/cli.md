@@ -45,7 +45,9 @@ select **Authorize**, and go back to the terminal: the CLI prints who you signed
   address. For more, sign in once with `sam auth login --token "$SAM_API_TOKEN"` (adding `--api-url`
   for a self-hosted SAM) and leave `SAM_API_URL` unset, so later commands use that saved sign-in.
 - **Two-factor authentication:** neither way asks the CLI for a second factor. Approving a browser
-  sign-in needs a session that already passed it, and a token can only be created from one. See
+  sign-in needs a session that already passed it, and a token can only be created from one. A CLI
+  sign-in saved before your installation had two-factor is asked for it once you turn it on: run
+  `sam auth login` again. See
   [Two-factor authentication](/docs/guides/two-factor-authentication/#the-cli-personal-access-tokens-and-agent-sign-in).
 
 ## Pick a project

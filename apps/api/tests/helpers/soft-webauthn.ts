@@ -74,6 +74,8 @@ export interface SoftPasskey {
 export async function createSoftPasskey(input: {
   rpId: string;
   origin: string;
+  /** false: report a signature counter of 0 every time, as many synced passkeys do. */
+  countsSignatures?: boolean;
 }): Promise<SoftPasskey> {
   const keyPair = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
     'sign',
@@ -134,7 +136,7 @@ export async function createSoftPasskey(input: {
       };
     },
     async authenticate(options) {
-      signCount += 1;
+      if (input.countsSignatures !== false) signCount += 1;
       const authData = concat(
         rpIdHash,
         Uint8Array.of(0x05), // UP | UV

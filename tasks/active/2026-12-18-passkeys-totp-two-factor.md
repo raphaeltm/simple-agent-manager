@@ -62,7 +62,7 @@ primitive (recent second factor within N seconds) that future surfaces can requi
 - Tables: `user_totp_factors` (encrypted secret, confirmed_at, last_used_step), `user_passkeys`,
   `user_recovery_codes` (HMAC hashes, single use), `user_two_factor_attempts` (atomic failed-attempt
   lockout per user). All `ON DELETE CASCADE` from users.
-- WebAuthn RP ID = `BASE_DOMAIN`, expected origin `https://app.${BASE_DOMAIN}`; challenges stored
+- WebAuthn RP ID = `app.${BASE_DOMAIN}`, expected origin `https://app.${BASE_DOMAIN}`; challenges stored
   in BetterAuth's `verifications` table bound to the session id (strongly consistent D1, not KV).
 - TOTP: 6 digits, 30 s, ±1 step window, replay refused via `last_used_step` compare-and-set.
 

@@ -49,7 +49,10 @@ import {
   removeTotp,
   startTotpSetup,
 } from '../services/two-factor/factors';
-import { passkeyRegistrationOptions, registerPasskey } from '../services/two-factor/passkeys';
+import {
+  passkeyRegistrationOptions,
+  prepareRegisteredPasskey,
+} from '../services/two-factor/passkeys';
 import { hasRecentSecondFactor } from '../services/two-factor/session-state';
 import { INVALID_SECOND_FACTOR, PasskeyResponseSchema } from './two-factor-challenge';
 
@@ -166,18 +169,22 @@ twoFactorSettingsRoutes.post(
   async (c) => {
     const { sessionId, userId } = sessionIdentity(c);
     const body = c.req.valid('json');
-    const { id } = await registerPasskey(c.env, {
+    const { id, write } = await prepareRegisteredPasskey(c.env, {
       sessionId,
       userId,
       name: body.name,
       response: body.response as unknown as RegistrationResponseJSON,
     });
-    const { recoveryCodes } = await completeFactorEnrollment(c.env, {
+    const { added, recoveryCodes } = await completeFactorEnrollment(c.env, {
       userId,
       sessionId,
       method: 'passkey',
       proof: passkeyProof(userId, id),
+      write,
     });
+    // Not stored: the credential is already registered, the account is at its passkey limit, or
+    // this session was signed out (for example by an administrator's reset) while it was in flight.
+    if (!added) throw errors.conflict('This passkey could not be added. Try again.');
     log.info('two_factor.factor_added', { userId, sessionId, method: 'passkey' });
     alertOwner(c, 'passkey-added');
     noStore(c);
@@ -198,7 +205,8 @@ twoFactorSettingsRoutes.post('/recovery-codes', ...changing, async (c) => {
   if (!auth.user.twoFactorEnabled) {
     throw errors.badRequest('Turn on two-factor authentication first');
   }
-  const recoveryCodes = await issueRecoveryCodes(c.env, auth.user.id);
+  const { sessionId } = sessionIdentity(c);
+  const recoveryCodes = await issueRecoveryCodes(c.env, { userId: auth.user.id, sessionId });
   log.info('two_factor.recovery_codes_regenerated', { userId: auth.user.id });
   alertOwner(c, 'recovery-codes-regenerated');
   noStore(c);

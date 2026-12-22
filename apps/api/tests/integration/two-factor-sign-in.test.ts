@@ -3,23 +3,11 @@
  * the real better-auth emailOTP sign-in, the real `@simplewebauthn/server` ceremonies (answered by
  * a software passkey), and a real SQL engine. See `src/services/two-factor/`.
  */
-import { base32 } from '@better-auth/utils/base32';
-import { createOTP } from '@better-auth/utils/otp';
 import Database from 'better-sqlite3';
-import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
-import { handleAppError } from '../../src/middleware/app-error-handler';
-import { optionalAuth } from '../../src/middleware/auth';
-import { adminTwoFactorRoutes } from '../../src/routes/admin-two-factor';
-import { apiTokenRoutes } from '../../src/routes/api-tokens';
-import { authRoutes } from '../../src/routes/auth';
-import { deviceFlowRoutes } from '../../src/routes/device-flow';
-import { twoFactorChallengeRoutes } from '../../src/routes/two-factor-challenge';
-import { twoFactorSettingsRoutes } from '../../src/routes/two-factor-settings';
-import { workspaceSubdomainProxy } from '../../src/routes/workspace-subdomain-proxy';
 import { __resetPlatformConfigCacheForTest } from '../../src/services/platform-config';
 import { createSoftPasskey } from '../helpers/soft-webauthn';
 import {
@@ -28,74 +16,18 @@ import {
   createMemoryKv,
   createSqliteD1,
 } from '../helpers/sqlite-d1';
-
-const API_ORIGIN = 'https://api.example.com';
-const APP_ORIGIN = 'https://app.example.com';
-const OWNER = 'owner@example.com';
-const START = Date.UTC(2026, 11, 18, 12, 0, 0);
+import {
+  API_ORIGIN,
+  APP_ORIGIN,
+  buildTwoFactorApp,
+  holdReads,
+  OWNER,
+  START,
+  totpCode,
+} from '../helpers/two-factor-harness';
 
 interface SentEmail {
   text: string;
-}
-
-function buildApp() {
-  // Mounted, and its errors handled, exactly as `src/index.ts` does.
-  const app = new Hono<{ Bindings: Env }>();
-  app.onError(handleAppError);
-  app.use('*', workspaceSubdomainProxy);
-  // A probe for optionalAuth, which no production route exposes on its own.
-  app.get('/api/test/optional-auth', optionalAuth(), (c) =>
-    c.json({ signedIn: Boolean(c.get('auth')) })
-  );
-  app.route('/api/auth', apiTokenRoutes);
-  app.route('/api/auth', deviceFlowRoutes);
-  app.route('/api/auth', authRoutes);
-  app.route('/api/two-factor', twoFactorChallengeRoutes);
-  app.route('/api/two-factor', twoFactorSettingsRoutes);
-  app.route('/api/admin/two-factor', adminTwoFactorRoutes);
-  return app;
-}
-
-/** A D1 binding whose `.first()` waits for `gate` on statements containing `match`. */
-function holdReads(db: D1Database, match: string, gate: Promise<void>): D1Database {
-  const passThrough = <T extends object>(target: T, wrap: (key: PropertyKey) => unknown) =>
-    new Proxy(target, {
-      get(obj, key) {
-        const wrapped = wrap(key);
-        if (wrapped !== undefined) return wrapped;
-        const value = Reflect.get(obj, key) as unknown;
-        return typeof value === 'function' ? value.bind(obj) : value;
-      },
-    });
-  return passThrough(db, (key) =>
-    key === 'prepare'
-      ? (sql: string) => {
-          const statement = db.prepare(sql);
-          if (!sql.includes(match)) return statement;
-          return passThrough(statement, (k) =>
-            k === 'bind'
-              ? (...values: unknown[]) => {
-                  const bound = statement.bind(...values);
-                  return passThrough(bound, (kk) =>
-                    kk === 'first'
-                      ? async (...args: []) => {
-                          await gate;
-                          return bound.first(...args);
-                        }
-                      : undefined
-                  );
-                }
-              : undefined
-          );
-        }
-      : undefined
-  );
-}
-
-async function totpCode(secret: string, atMs: number): Promise<string> {
-  return createOTP(base32.decode(secret), { digits: 6, period: 30 }).hotp(
-    Math.floor(atMs / 30_000)
-  );
 }
 
 describe('two-factor sign-in (vertical slice)', () => {
@@ -103,7 +35,7 @@ describe('two-factor sign-in (vertical slice)', () => {
   let env: Env;
   let sent: SentEmail[];
   let now = START;
-  const app = buildApp();
+  const app = buildTwoFactorApp();
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });

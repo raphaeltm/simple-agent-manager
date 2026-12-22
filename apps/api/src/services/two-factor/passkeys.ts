@@ -20,6 +20,7 @@ import { log } from '../../lib/logger';
 import { ulid } from '../../lib/ulid';
 import { errors } from '../../middleware/error';
 import { webAuthnRelyingParty } from './config';
+import { actingSessionLive } from './factors';
 
 /** How long a browser has to finish a ceremony; also the browser-side timeout. */
 export const PASSKEY_CEREMONY_TIMEOUT_MS = 5 * 60 * 1000;
@@ -149,10 +150,16 @@ export async function passkeyRegistrationOptions(
   return options;
 }
 
-export async function registerPasskey(
+/**
+ * Verify a registration ceremony and return the INSERT that stores the passkey, without running
+ * it. The caller commits it inside `completeFactorEnrollment`, so the passkey, the two-factor
+ * flag, recovery codes and the session mark land together or not at all. The insert carries the
+ * per-user cap, the unique credential id, and the acting-session fence shared with reset.
+ */
+export async function prepareRegisteredPasskey(
   env: Env,
   input: { sessionId: string; userId: string; name: string; response: RegistrationResponseJSON }
-): Promise<{ id: string }> {
+): Promise<{ id: string; write: D1PreparedStatement }> {
   const challenge = await takeChallenge(env, 'register', input.sessionId);
   if (!challenge) throw errors.badRequest('Passkey setup expired. Try again.');
   const rp = webAuthnRelyingParty(env);
@@ -177,33 +184,30 @@ export async function registerPasskey(
   const { credential, credentialDeviceType, credentialBackedUp } = verification.registrationInfo;
   const { isoBase64URL } = await webauthnHelpers();
   const id = ulid();
-  const result = await env.DATABASE.prepare(
+  const live = actingSessionLive(input.sessionId, input.userId);
+  const write = env.DATABASE.prepare(
     `INSERT INTO user_passkeys
        (id, user_id, credential_id, public_key, counter, transports, device_type, backed_up,
         name, created_at)
      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-     WHERE (SELECT COUNT(*) FROM user_passkeys WHERE user_id = ?) < ?
+     WHERE (SELECT COUNT(*) FROM user_passkeys WHERE user_id = ?) < ? AND ${live.condition}
      ON CONFLICT(credential_id) DO NOTHING`
-  )
-    .bind(
-      id,
-      input.userId,
-      credential.id,
-      isoBase64URL.fromBuffer(credential.publicKey),
-      credential.counter,
-      credential.transports ? JSON.stringify(credential.transports) : null,
-      credentialDeviceType,
-      credentialBackedUp ? 1 : 0,
-      input.name,
-      Date.now(),
-      input.userId,
-      MAX_PASSKEYS_PER_USER
-    )
-    .run();
-  if (result.meta.changes !== 1) {
-    throw errors.conflict('This passkey is already registered');
-  }
-  return { id };
+  ).bind(
+    id,
+    input.userId,
+    credential.id,
+    isoBase64URL.fromBuffer(credential.publicKey),
+    credential.counter,
+    credential.transports ? JSON.stringify(credential.transports) : null,
+    credentialDeviceType,
+    credentialBackedUp ? 1 : 0,
+    input.name,
+    Date.now(),
+    input.userId,
+    MAX_PASSKEYS_PER_USER,
+    ...live.binds
+  );
+  return { id, write };
 }
 
 export async function passkeyAuthenticationOptions(
@@ -267,10 +271,37 @@ export async function verifyPasskeyAssertion(
     return false;
   }
   if (!verification.verified) return false;
-  await env.DATABASE.prepare(
-    'UPDATE user_passkeys SET counter = ?, last_used_at = ? WHERE id = ? AND user_id = ?'
+  // The assertion counts only if the passkey it was checked against still exists, unchanged, and
+  // its signature counter still moves forward. One compare-and-set decides all three:
+  // - a passkey removed while `verifyAuthenticationResponse` ran matches no row, so its in-flight
+  //   assertion cannot verify the session after the owner removed it;
+  // - two concurrent assertions cannot move the stored counter backwards (the lower one loses);
+  // - an authenticator that never counts (always 0, as many synced passkeys do) still works.
+  const newCounter = verification.authenticationInfo.newCounter;
+  const result = await env.DATABASE.prepare(
+    `UPDATE user_passkeys SET counter = ?, last_used_at = ?
+     WHERE id = ? AND user_id = ? AND credential_id = ?
+       AND (counter < ? OR (? = 0 AND counter = 0))`
   )
-    .bind(verification.authenticationInfo.newCounter, Date.now(), passkey.id, input.userId)
+    .bind(
+      newCounter,
+      Date.now(),
+      passkey.id,
+      input.userId,
+      passkey.credentialId,
+      newCounter,
+      newCounter
+    )
     .run();
+  if (result.meta.changes !== 1) {
+    log.warn('two_factor.passkey_assertion_stale', {
+      userId: input.userId,
+      passkeyId: passkey.id,
+      storedCounter: passkey.counter,
+      newCounter,
+      action: 'rejected',
+    });
+    return false;
+  }
   return true;
 }
