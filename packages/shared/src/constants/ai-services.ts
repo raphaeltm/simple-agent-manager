@@ -305,15 +305,8 @@ function openAIModel(input: ModelDefinition): PlatformAIModel {
   };
 }
 
-const ANTHROPIC_OPUS_PREMIUM_PROFILE = {
-  tier: 'premium',
-  costPer1kInputTokens: 0.005,
-  costPer1kOutputTokens: 0.025,
-  contextWindow: 1000000,
-  toolCallSupport: 'excellent',
-  intendedRole: 'sam-agent',
-  fallbackGroup: 'anthropic-premium',
-} satisfies Pick<
+/** The metadata a shared Anthropic model profile fills in. */
+type AnthropicModelProfile = Pick<
   ModelDefinition,
   | 'tier'
   | 'costPer1kInputTokens'
@@ -323,6 +316,16 @@ const ANTHROPIC_OPUS_PREMIUM_PROFILE = {
   | 'intendedRole'
   | 'fallbackGroup'
 >;
+
+const ANTHROPIC_OPUS_PREMIUM_PROFILE = {
+  tier: 'premium',
+  costPer1kInputTokens: 0.005,
+  costPer1kOutputTokens: 0.025,
+  contextWindow: 1000000,
+  toolCallSupport: 'excellent',
+  intendedRole: 'sam-agent',
+  fallbackGroup: 'anthropic-premium',
+} satisfies AnthropicModelProfile;
 
 /** Opus 5.5 and later list at $4 / $20 per MTok, below the earlier Opus tier. */
 const ANTHROPIC_OPUS_5_5_PROFILE = {
@@ -340,16 +343,7 @@ const ANTHROPIC_SONNET_5_PROFILE = {
   toolCallSupport: 'excellent',
   intendedRole: 'any',
   fallbackGroup: 'anthropic-standard',
-} satisfies Pick<
-  ModelDefinition,
-  | 'tier'
-  | 'costPer1kInputTokens'
-  | 'costPer1kOutputTokens'
-  | 'contextWindow'
-  | 'toolCallSupport'
-  | 'intendedRole'
-  | 'fallbackGroup'
->;
+} satisfies AnthropicModelProfile;
 
 const OPENAI_CODEX_PREMIUM_PROFILE = {
   tier: 'premium',
