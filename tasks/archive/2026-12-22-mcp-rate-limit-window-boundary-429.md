@@ -66,9 +66,33 @@ Process fix: the regression now follows rule 62's controlled-ordering requiremen
 separate guard-deletion proof that quota enforcement remains discriminating. No standing
 rule added: rule 62 already states the required test shape.
 
-## Remaining workflow gates
+## Staging and release evidence
 
-- [ ] Staging deployment, live agent startup with tools, and over-quota burst.
-- [ ] Full CI and specialist reviews, archive, merge and main CI.
-- [ ] Post PR link to idea 01M78MYK5AH90P5PM6GZSN5CBV; leave idea open until production.
-- [ ] Record post-release production verification instructions in PR. Never Deploy Production.
+- Staging installation service job `d3f5800f4ce1fe76d618c8359facf51c` deployed
+  `61df7e8c44505c159162b8a60d8202af4c5d049c` successfully at 2026-12-22 06:39:06 UTC.
+- Browser smoke: 12 passed, 1 optional performance audit skipped. Dashboard, projects,
+  settings, health, CORS and authentication navigation all passed.
+- Real Claude Code session `b703dafc-d653-405a-b6e4-d4853f7eefdb` called
+  `get_instructions` and `workspace_read`, then returned the startup success marker.
+  Its Instant node reported the deployed required agent version
+  `918f3b497b22961f8e69c57ff0900da69cc7c570`.
+- Real Codex session `1f5667c5-dc06-41dc-9654-a9df26b280fa` called `get_instructions`.
+  Through its authorized terminal, initialize returned 200; exactly 119 of a 130-ping burst
+  were admitted and 11 were 429, in the same window, with valid Retry-After headers.
+  The probe used that session's own credential in memory and printed only counts.
+- Both test sessions are cleaned up before the staging slot is released. Temporary browser
+  logins were signed out and server-side revocation verified. No temporary MCP KV fixture
+  was created: the attempted write was refused before any change.
+- Full local lint/typecheck/test/build: 87/87 tasks successful. API: 19,308 passed / 8 skipped;
+  web: 5,658 passed. Source-head full CI `50992355750` passed. Final archive-commit CI,
+  merge and main CI evidence are maintained in PR #3193.
+- Cloudflare/security/constitution, test-engineer and task-completion reviews passed.
+  GitHub Codex review found no issues. CodeRabbit explicitly skipped bot-authored review;
+  its request workflow also failed to start, so the best-effort wait ended per policy.
+- PR: https://github.com/raphaeltm/simple-agent-manager/pull/3193
+- Posted the PR link to idea `01M78MYK5AH90P5PM6GZSN5CBV`; it remains open until production.
+
+Production updates only through an owner-approved installation-service release. Never run
+Deploy Production. After the next release carrying this merge is approved, verify health/version
+and inspect MCP initialize 429s, distinguishing real quota exhaustion from boundary failures.
+Only then mark the idea completed. No production stress or provisioning tests.
