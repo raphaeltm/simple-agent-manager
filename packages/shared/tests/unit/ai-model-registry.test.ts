@@ -455,6 +455,24 @@ describe('AI Model Registry', () => {
       });
     });
 
+    // OpenAI model pages, checked 2026-12-22; USD per 1K tokens.
+    it.each([
+      ['gpt-5.6-luna', 0.0002, 0.0012, 0.00002],
+      ['gpt-6-luna', 0.0001, 0.0005, 0.00001],
+    ])('prices %s at published input, output and cached-input rates', (id, input, output, cached) => {
+      expect(PLATFORM_AI_MODELS.find((model) => model.id === id)).toMatchObject({
+        costPer1kInputTokens: input,
+        costPer1kOutputTokens: output,
+        costPer1kCachedInputTokens: cached,
+        longContextPricing: {
+          inputTokenThreshold: 272000,
+          costPer1kInputTokens: input * 2,
+          costPer1kOutputTokens: output * 1.5,
+          costPer1kCachedInputTokens: cached * 2,
+        },
+      });
+    });
+
     it('does not expose OpenAI models retired on December 11 2026', () => {
       const activeIds = new Set(PLATFORM_AI_MODELS.map((model) => model.id));
       for (const id of ['gpt-5', 'gpt-5-mini', 'gpt-5-nano', 'gpt-5-pro', 'o3', 'o3-pro']) {

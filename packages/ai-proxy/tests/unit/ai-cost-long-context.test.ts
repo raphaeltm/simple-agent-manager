@@ -4,6 +4,34 @@ import { describe, expect, it } from 'vitest';
 import { priceModelUsageUsd, priceReportedUsage } from '../../src/ai-cost-pricing';
 
 describe('OpenAI long-context list pricing', () => {
+  it.each([
+    ['gpt-5.6-luna', 0.2, 1.2, 0.02],
+    ['gpt-6-luna', 0.1, 0.5, 0.01],
+  ] as const)(
+    'prices reported %s usage with cache discounts and the 272K boundary',
+    (id, input, output, cached) => {
+      // Published USD per million tokens, checked 2026-12-22 on each OpenAI model page.
+      for (const inputTokens of [11782, 272000, 272001]) {
+        const long = inputTokens > 272000;
+        for (const cacheReadTokens of [0, inputTokens - 1000]) {
+          const { costUsd } = priceReportedUsage(id, {
+            anthropicFormat: false,
+            inputTokens,
+            outputTokens: 100,
+            cacheReadTokens,
+            cacheWriteTokens: 0,
+          });
+          const expected =
+            ((inputTokens - cacheReadTokens) * input * (long ? 2 : 1) +
+              cacheReadTokens * cached * (long ? 2 : 1) +
+              100 * output * (long ? 1.5 : 1)) /
+            1_000_000;
+          expect(costUsd).toBeCloseTo(expected, 12);
+        }
+      }
+    }
+  );
+
   it.each(['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol'])(
     'prices the full %s request only above 272K input tokens',
     (id) => {

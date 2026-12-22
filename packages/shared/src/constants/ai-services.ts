@@ -386,7 +386,8 @@ const OPENAI_GPT6_MODELS = [
 const OPENAI_GPT56_PREVIEW_MODELS = [
   ['gpt-5.6-sol', 'GPT-5.6 Sol', 'premium', 0.005, 0.03, 'openai-premium'],
   ['gpt-5.6-terra', 'GPT-5.6 Terra', 'premium', 0.0025, 0.015, 'openai-premium'],
-  ['gpt-5.6-luna', 'GPT-5.6 Luna', 'standard', 0.001, 0.006, 'openai-standard'],
+  // https://developers.openai.com/api/docs/models/gpt-5.6-luna (checked 2026-12-22).
+  ['gpt-5.6-luna', 'GPT-5.6 Luna', 'standard', 0.0002, 0.0012, 'openai-standard'],
 ] as const satisfies readonly OpenAIModelTuple[];
 
 /** Models available through the SAM Platform AI proxy.
@@ -592,15 +593,19 @@ export const PLATFORM_AI_MODELS: PlatformAIModel[] = [
           id === 'gpt-6.1-terra'
             ? false
             : undefined,
-        // Published Standard pricing, checked 2026-12-12 against OpenAI model docs.
-        ...(id === 'gpt-6.3-astra' || id === 'gpt-6.2-astra' || id === 'gpt-6.2-sol'
+        // Published Standard pricing; Luna checked 2026-12-22 at
+        // https://developers.openai.com/api/docs/models/gpt-6-luna.
+        ...(id === 'gpt-6.3-astra' ||
+        id === 'gpt-6.2-astra' ||
+        id === 'gpt-6.2-sol' ||
+        id === 'gpt-6-luna'
           ? {
-              costPer1kCachedInputTokens: costPer1kInputTokens / 20,
+              costPer1kCachedInputTokens: costPer1kInputTokens / (id === 'gpt-6-luna' ? 10 : 20),
               longContextPricing: {
                 inputTokenThreshold: 272000,
                 costPer1kInputTokens: costPer1kInputTokens * 2,
                 costPer1kOutputTokens: costPer1kOutputTokens * 1.5,
-                costPer1kCachedInputTokens: costPer1kInputTokens / 10,
+                costPer1kCachedInputTokens: costPer1kInputTokens / (id === 'gpt-6-luna' ? 5 : 10),
               },
             }
           : {}),
@@ -617,6 +622,17 @@ export const PLATFORM_AI_MODELS: PlatformAIModel[] = [
         costPer1kInputTokens,
         costPer1kOutputTokens,
         ...OPENAI_GPT56_PREVIEW_PROFILE,
+        ...(id === 'gpt-5.6-luna'
+          ? {
+              costPer1kCachedInputTokens: 0.00002,
+              longContextPricing: {
+                inputTokenThreshold: 272000,
+                costPer1kInputTokens: 0.0004,
+                costPer1kOutputTokens: 0.0018,
+                costPer1kCachedInputTokens: 0.00004,
+              },
+            }
+          : {}),
         fallbackGroup,
       })
   ),
