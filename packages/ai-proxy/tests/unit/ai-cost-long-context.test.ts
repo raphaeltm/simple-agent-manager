@@ -5,6 +5,24 @@ import { priceModelUsageUsd, priceReportedUsage } from '../../src/ai-cost-pricin
 
 describe('OpenAI long-context list pricing', () => {
   it.each([
+    [11739, 19, 11736, 0.0029574],
+    [11782, 69, 11779, 0.00302815],
+  ])(
+    'reconciles the Luna gateway call with %i input tokens including cache writes',
+    (inputTokens, outputTokens, cacheWriteTokens, charged) => {
+      // Staging gateway usage_metadata, 2026-11-17; cache writes cost 1.25x input.
+      const { costUsd } = priceReportedUsage('gpt-5.6-luna', {
+        anthropicFormat: false,
+        inputTokens,
+        outputTokens,
+        cacheReadTokens: 0,
+        cacheWriteTokens,
+      });
+      expect(costUsd).toBeCloseTo(charged, 12);
+    }
+  );
+
+  it.each([
     ['gpt-5.6-luna', 0.2, 1.2, 0.02],
     ['gpt-6-luna', 0.1, 0.5, 0.01],
   ] as const)(

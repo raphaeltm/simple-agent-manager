@@ -70,8 +70,20 @@ Read staging gateways `sam` and `sam2`, newest first, through Nov 1: 600 and 433
 | DeepSeek V4.1 Flash | sam / sam2 | 47 / 22 | 1.454x / 1.195x |
 | Claude Sonnet 5 | sam2 | 163 | 0.099x (aggregate list tokens omit Anthropic cache accounting) |
 
-DeepSeek has 22 `sam` and one `sam2` individual estimates above1.5x (ranges1.535–11.936x and7.413x). Its current catalog input/cache/output rates match https://developers.cloudflare.com/workers-ai/models/deepseek-v4.1-flash-1017/ ($0.30/$0.006/$1.20 per million, checked Dec22). Do not alter correct base prices based on incomplete cache usage. Sonnet5 discrepancy and exact response-usage checks still being documented. Retired/unregistered IDs in historical logs are outside this active-catalog price correction.
+DeepSeek has 22 `sam` and one `sam2` individual estimates above1.5x (ranges1.535–11.936x and7.413x). Its current catalog input/cache/output rates match https://developers.cloudflare.com/workers-ai/models/deepseek-v4.1-flash-1017/ ($0.30/$0.006/$1.20 per million, checked Dec22). Do not alter correct base prices based on incomplete cache usage. Sonnet5 and exact detailed usage reconciliation are recorded below. Retired/unregistered IDs in historical logs are outside this active-catalog price correction.
 
 ## After the next owner-approved release
 
 Confirm the installed version includes this PR; inspect catalog rates for both Luna IDs. Make a short standard SAM-mode Luna request and reconcile its recorded estimate with provider input/output/cache usage and gateway cost (allow explicit differences for nonstandard tiers). Check that cap settings/defaults are unchanged. Existing historical spend is not repriced. Merge does not deploy production; never run Deploy Production.
+
+### Detail reconciliation
+
+Gateway log detail `usage_metadata` exposes cache counters absent from list rows. Applying the existing `priceReportedUsage` function to those counters gives:
+
+- Luna: input11,739/output19/cache-write11,736 → **$0.0029574**, exactly gateway cost; input11,782/output69/cache-write11,779 → **$0.00302815**, exactly gateway cost. Thus the original~4x observation was stale5x prices moderated by1.25x cache-write charges. Added both samples as regression fixtures.
+- All23 DeepSeek individual outliers above1.5x reconcile to1.00000005–1.00000184x using recorded cached-input counters and current catalog cache rates (floating neuron rounding only).
+- Sonnet5 sampled input2/output472/cache-write32,555 → **$0.0861115**, exactly gateway cost. No authoritative rate mismatch found; no additional catalog rates changed.
+
+## Post-mortem
+
+What broke: stale launch pricing inflated monthly-cap estimates. Root cause: externally published rates changed while catalog tuple stayed unchanged; Luna cache rates were absent. Original tuple predates current history root; no unsupported introducing-commit claim. Existing tests only checked general cost validity, not Luna rates. Class: stale billing metadata. Process fix: source/date citations plus fixed rate pins and consumer regression fixtures; existing rule52 remains the durable policy.
