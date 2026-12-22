@@ -3,6 +3,44 @@ import { describe, expect, it } from 'vitest';
 
 import { priceModelUsageUsd, priceReportedUsage } from '../../src/ai-cost-pricing';
 
+describe('Anthropic Haiku 5.5 prompt-length pricing', () => {
+  it.each([
+    [99999, 0.0104999],
+    [100000, 0.0105],
+    [100001, 0.0525005],
+  ])('prices %i input tokens at the published prompt-length tier', (inputTokens, expected) => {
+    expect(
+      priceReportedUsage('claude-haiku-5-5', {
+        anthropicFormat: true,
+        inputTokens,
+        outputTokens: 1000,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      }).costUsd
+    ).toBeCloseTo(expected, 12);
+  });
+
+  it.each([
+    [2, 99998, 0, 0.00100018],
+    [3, 99998, 0, 0.0050014],
+    [2, 0, 99998, 0.01249995],
+    [3, 0, 99998, 0.06250025],
+  ])(
+    'includes fresh %i, cached %i and cache-write %i tokens in the threshold',
+    (inputTokens, cacheReadTokens, cacheWriteTokens, expected) => {
+      expect(
+        priceReportedUsage('claude-haiku-5-5', {
+          anthropicFormat: true,
+          inputTokens,
+          outputTokens: 0,
+          cacheReadTokens,
+          cacheWriteTokens,
+        }).costUsd
+      ).toBeCloseTo(expected, 12);
+    }
+  );
+});
+
 describe('OpenAI long-context list pricing', () => {
   it.each([
     [11739, 19, 11736, 0.0029574],

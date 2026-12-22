@@ -70,7 +70,7 @@ Read staging gateways `sam` and `sam2`, newest first, through Nov 1: 600 and 433
 | DeepSeek V4.1 Flash | sam / sam2 | 47 / 22 | 1.454x / 1.195x |
 | Claude Sonnet 5 | sam2 | 163 | 0.099x (aggregate list tokens omit Anthropic cache accounting) |
 
-DeepSeek has 22 `sam` and one `sam2` individual estimates above1.5x (ranges1.535–11.936x and7.413x). Its current catalog input/cache/output rates match https://developers.cloudflare.com/workers-ai/models/deepseek-v4.1-flash-1017/ ($0.30/$0.006/$1.20 per million, checked Dec22). Do not alter correct base prices based on incomplete cache usage. Sonnet5 and exact detailed usage reconciliation are recorded below. Retired/unregistered IDs in historical logs are outside this active-catalog price correction.
+DeepSeek has 22 `sam` and one `sam2` individual estimates above1.5x (ranges1.535–11.936x and7.413x). Its current catalog input/cache/output rates match https://developers.cloudflare.com/workers-ai/models/deepseek-v4.1-flash-1017/ ($0.30/$0.006/$1.20 per million, checked Dec22). Do not alter correct base prices based on incomplete cache usage. Sonnet5 and exact detailed usage reconciliation are recorded below. Retired/unregistered IDs in historical logs are outside this active-catalog price correction; dotted Anthropic aliases are normalized before matching active IDs.
 
 ## After the next owner-approved release
 
@@ -82,8 +82,38 @@ Gateway log detail `usage_metadata` exposes cache counters absent from list rows
 
 - Luna: input11,739/output19/cache-write11,736 → **$0.0029574**, exactly gateway cost; input11,782/output69/cache-write11,779 → **$0.00302815**, exactly gateway cost. Thus the original~4x observation was stale5x prices moderated by1.25x cache-write charges. Added both samples as regression fixtures.
 - All23 DeepSeek individual outliers above1.5x reconcile to1.00000005–1.00000184x using recorded cached-input counters and current catalog cache rates (floating neuron rounding only).
-- Sonnet5 sampled input2/output472/cache-write32,555 → **$0.0861115**, exactly gateway cost. No authoritative rate mismatch found; no additional catalog rates changed.
+- Sonnet5 sampled input2/output472/cache-write32,555 → **$0.0861115**, exactly gateway cost. These sampled Luna/DeepSeek/Sonnet discrepancies reconcile with cache accounting. A subsequent normalized Anthropic-alias check found the Haiku correction below.
 
 ## Post-mortem
 
 What broke: stale launch pricing inflated monthly-cap estimates. Root cause: externally published rates changed while catalog tuple stayed unchanged; Luna cache rates were absent. Original tuple predates current history root; no unsupported introducing-commit claim. Existing tests only checked general cost validity, not Luna rates. Class: stale billing metadata. Process fix: source/date citations plus fixed rate pins and consumer regression fixtures; existing rule52 remains the durable policy.
+
+
+## Additional catalog divergence: Haiku 5.5
+
+Normalizing the gateway alias `claude-haiku-5.5` to the registered `claude-haiku-5-5`
+revealed another 26-call staging2 sample: old uncached catalog estimate $0.263474 /
+gateway $0.078505945 = **3.356x**. The catalog deliberately used the expensive
+long-prompt rate for every request. Reuse existing `longContextPricing` rather
+than overpricing short requests.
+
+Authoritative source checked live 2026-12-22:
+https://platform.claude.com/docs/en/about-claude/pricing (Model pricing and Long context pricing).
+Up to100,000 total input tokens: input/cache/output **$0.10/$0.01/$0.50 per million**;
+over100,000: **$0.50/$0.05/$2.50**. The threshold includes fresh input, cache reads and
+cache writes. Anthropic deprecations page checked the same date; Haiku5.5 remains active.
+No model IDs/defaults change; `model-catalog.ts` contains no price metadata to sync.
+
+- [x] Correct Haiku5.5 input/output/cache rates with a100K inclusive threshold.
+- [x] Registry regression failed on old conservative metadata (1 failed/57 passed).
+- [x] Proxy tests cover99,999/100,000/100,001 and both cache reads/writes crossing the threshold.
+- [x] Re-run affected packages: shared1,014 tests/53 files, proxy231/14; lint/typecheck/build pass.
+- [x] Incremental code/tests/constitution review PASS; source/date and detail reconciliation documented.
+- [x] All26 Haiku calls reconcile exactly to gateway charges with corrected cache-aware pricing.
+
+Other normalized active alias checked: Opus4.6 two calls match1.000x. Full pre-change
+root validation and final changed-package verification are tracked separately in the PR.
+
+Haiku detailed sample: input2/output13,076/cache-read21,502/cache-write2,692 prices to$0.00708972, exactly the gateway charge. All26 detailed samples match within floating precision.
+
+Final incremental completion/tests/constitution/docs reviews PASS. Root Turbo lint/typecheck/test/build:87/87 tasks successful, API19,360 passing/8 skipped across1,240 passing/4 skipped files; Web5,670 passing/447files. Final affected-package reruns above include Haiku metadata and fixtures.

@@ -452,9 +452,16 @@ export const PLATFORM_AI_MODELS: PlatformAIModel[] = [
     id: 'claude-haiku-5-5',
     label: 'Claude Haiku 5.5',
     tier: 'standard',
-    // Conservative long-prompt price; Anthropic charges less at 100K tokens or below.
-    costPer1kInputTokens: 0.0005,
-    costPer1kOutputTokens: 0.0025,
+    // https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-22).
+    costPer1kInputTokens: 0.0001,
+    costPer1kOutputTokens: 0.0005,
+    costPer1kCachedInputTokens: 0.00001,
+    longContextPricing: {
+      inputTokenThreshold: 100000,
+      costPer1kInputTokens: 0.0005,
+      costPer1kOutputTokens: 0.0025,
+      costPer1kCachedInputTokens: 0.00005,
+    },
     contextWindow: 1000000,
     toolCallSupport: 'excellent',
     intendedRole: 'utility',
