@@ -40,6 +40,38 @@ function env(): Env {
     OBSERVABILITY_DATABASE: {},
   } as unknown as Env;
 }
+function ownedInventoryFixture(testEnv: Env, claimsUnavailable = false) {
+  const nodeId = '01kx84mcg1yn1tqvwr60b3g70a';
+  testEnv.DATABASE = {
+    prepare: () => ({
+      bind: () => ({
+        all: async () => {
+          if (claimsUnavailable) throw new Error('private-fixture-token');
+          return {
+            success: true,
+            results: [{ requested_id: nodeId, id: null, status: null, provider_instance_id: null }],
+          };
+        },
+      }),
+    }),
+  } as never;
+  return {
+    id: 101,
+    name: 'synthetic',
+    created: '2026-01-01T00:00:00Z',
+    status: 'running',
+    labels: {
+      managed: 'simple-agent-manager',
+      env: 'staging',
+      installation: testEnv.SAM_INSTALLATION_ID,
+      node: nodeId,
+    },
+    public_net: { ipv4: { ip: '192.0.2.1' }, ipv6: null },
+    server_type: { name: 'cx23' },
+    datacenter: { location: { name: 'fsn1' } },
+  };
+}
+
 const originalFetch = globalThis.fetch;
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -295,37 +327,7 @@ describe('provider orphan failure recovery through real provider HTTP', () => {
     'persists %s failure without bypassing the delete proof',
     async (operation) => {
       const testEnv = env();
-      const nodeId = '01kx84mcg1yn1tqvwr60b3g70a';
-      const owned = {
-        id: 101,
-        name: 'synthetic',
-        created: '2026-01-01T00:00:00Z',
-        status: 'running',
-        labels: {
-          managed: 'simple-agent-manager',
-          env: 'staging',
-          installation: testEnv.SAM_INSTALLATION_ID,
-          node: nodeId,
-        },
-        public_net: { ipv4: { ip: '192.0.2.1' }, ipv6: null },
-        server_type: { name: 'cx23' },
-        datacenter: { location: { name: 'fsn1' } },
-      };
-      testEnv.DATABASE = {
-        prepare: () => ({
-          bind: () => ({
-            all: async () => {
-              if (operation === 'loadClaims') throw new Error('private-fixture-token');
-              return {
-                success: true,
-                results: [
-                  { requested_id: nodeId, id: null, status: null, provider_instance_id: null },
-                ],
-              };
-            },
-          }),
-        }),
-      } as never;
+      const owned = ownedInventoryFixture(testEnv, operation === 'loadClaims');
       const fetchMock = vi.fn(async (input, init) => {
         const method = init?.method ?? 'GET';
         if (
@@ -409,32 +411,7 @@ describe('provider orphan failure recovery through real provider HTTP', () => {
 
   it('reclaims only the proven owned orphan after a transient list failure', async () => {
     const testEnv = env();
-    const nodeId = '01kx84mcg1yn1tqvwr60b3g70a';
-    const owned = {
-      id: 101,
-      name: 'synthetic',
-      created: '2026-01-01T00:00:00Z',
-      status: 'running',
-      labels: {
-        managed: 'simple-agent-manager',
-        env: 'staging',
-        installation: testEnv.SAM_INSTALLATION_ID,
-        node: nodeId,
-      },
-      public_net: { ipv4: { ip: '192.0.2.1' }, ipv6: null },
-      server_type: { name: 'cx23' },
-      datacenter: { location: { name: 'fsn1' } },
-    };
-    testEnv.DATABASE = {
-      prepare: () => ({
-        bind: () => ({
-          all: async () => ({
-            success: true,
-            results: [{ requested_id: nodeId, id: null, status: null, provider_instance_id: null }],
-          }),
-        }),
-      }),
-    } as never;
+    const owned = ownedInventoryFixture(testEnv);
     let listingAttempts = 0;
     const fetchMock = vi.fn(async (input, init) => {
       if (init?.method === 'DELETE') return json({ action: { status: 'success' } });
