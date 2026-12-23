@@ -13,15 +13,8 @@ const BASE_PATH = '/api/agent-credential-setup-sessions';
 
 export const CODEX_SETUP_AGENT_TYPE = 'openai-codex';
 export const CLAUDE_CODE_SETUP_AGENT_TYPE = 'claude-code';
-export const GUIDED_SETUP_AGENT_TYPES = [
-  CODEX_SETUP_AGENT_TYPE,
-  CLAUDE_CODE_SETUP_AGENT_TYPE,
-] as const;
+const GUIDED_SETUP_AGENT_TYPES = [CODEX_SETUP_AGENT_TYPE, CLAUDE_CODE_SETUP_AGENT_TYPE] as const;
 export type GuidedSetupAgentType = (typeof GUIDED_SETUP_AGENT_TYPES)[number];
-
-export function isGuidedSetupAgentType(value: string): value is GuidedSetupAgentType {
-  return GUIDED_SETUP_AGENT_TYPES.includes(value as GuidedSetupAgentType);
-}
 
 /**
  * Lifecycle status of a setup session. The first six are "active" (still
@@ -41,8 +34,6 @@ export type AgentCredentialSetupStatus =
   | 'cancelled'
   | 'expired';
 
-export type CodexSetupStatus = AgentCredentialSetupStatus;
-
 /** Terminal (non-recoverable) statuses. */
 const TERMINAL_STATUSES: ReadonlySet<AgentCredentialSetupStatus> = new Set([
   'completed',
@@ -56,8 +47,6 @@ export function isTerminalAgentCredentialSetupStatus(status: AgentCredentialSetu
   return TERMINAL_STATUSES.has(status);
 }
 
-export const isTerminalCodexSetupStatus = isTerminalAgentCredentialSetupStatus;
-
 /** Whether the guided flow is available from the deployed runtime bindings. */
 export interface AgentCredentialSetupConfig {
   enabled: boolean;
@@ -68,8 +57,6 @@ export interface AgentCredentialSetupConfig {
   /** All guided setup agents supported by this deployment. Absent on older API versions. */
   agentTypes?: string[];
 }
-
-export type CodexSetupConfig = AgentCredentialSetupConfig;
 
 /** A guided setup session as returned by create/poll. */
 export interface AgentCredentialSetupSession {
@@ -83,8 +70,6 @@ export interface AgentCredentialSetupSession {
   errorMessage?: string | null;
 }
 
-export type CodexSetupSession = AgentCredentialSetupSession;
-
 /**
  * Outcome of attempting to create a session. `POST /` can return 201 (created),
  * 202 (no capacity — retryable) or 409 (an active session already exists).
@@ -93,8 +78,6 @@ export type CreateAgentCredentialSetupResult =
   | { kind: 'created'; session: AgentCredentialSetupSession }
   | { kind: 'no_capacity'; message: string }
   | { kind: 'active_exists'; message: string };
-
-export type CreateCodexSetupResult = CreateAgentCredentialSetupResult;
 
 /** Raw shape of the create response body (union across 201/202). */
 interface CreateSessionResponseBody {
@@ -120,8 +103,6 @@ export function setupConfigSupportsAgent(
 export async function getAgentCredentialSetupConfig(): Promise<AgentCredentialSetupConfig> {
   return request<AgentCredentialSetupConfig>(`${BASE_PATH}/config`);
 }
-
-export const getCodexSetupConfig = getAgentCredentialSetupConfig;
 
 /**
  * POST / — create a setup session (leases a sandbox slot). Normalizes the
@@ -163,18 +144,12 @@ export async function createAgentCredentialSetupSession(
   }
 }
 
-export function createCodexSetupSession(): Promise<CreateCodexSetupResult> {
-  return createAgentCredentialSetupSession(CODEX_SETUP_AGENT_TYPE);
-}
-
 /** GET /:id — poll lifecycle status. */
 export async function getAgentCredentialSetupSession(
   id: string
 ): Promise<AgentCredentialSetupSession> {
   return request<AgentCredentialSetupSession>(`${BASE_PATH}/${encodeURIComponent(id)}`);
 }
-
-export const getCodexSetupSession = getAgentCredentialSetupSession;
 
 /** POST /:id/cancel — cancel + tear down (best-effort). */
 export async function cancelAgentCredentialSetupSession(
@@ -185,8 +160,6 @@ export async function cancelAgentCredentialSetupSession(
     { method: 'POST' }
   );
 }
-
-export const cancelCodexSetupSession = cancelAgentCredentialSetupSession;
 
 /** POST /:id/verification-code — forward Claude Code browser code to its sandboxed CLI. */
 export async function submitAgentCredentialSetupVerificationCode(
