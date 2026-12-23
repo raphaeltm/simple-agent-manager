@@ -83,6 +83,16 @@ export const WORKFLOW_RUN_POLL_MS = resolveIntervalMs(
 );
 
 /**
+ * Refresh for a chat's approved commands while a run is in progress, so its outcome shows
+ * without a reload. Nothing is polled once every run has finished.
+ */
+export const DEFAULT_APPROVED_COMMANDS_RUNNING_POLL_MS = 5_000;
+export const APPROVED_COMMANDS_RUNNING_POLL_MS = resolveIntervalMs(
+  import.meta.env.VITE_APPROVED_COMMANDS_RUNNING_POLL_MS,
+  DEFAULT_APPROVED_COMMANDS_RUNNING_POLL_MS
+);
+
+/**
  * Deployments refresh while something is changing on its own: a deploy or Start in progress,
  * a pause, or a new domain waiting for DNS. Steps and statuses move without a reload.
  */
