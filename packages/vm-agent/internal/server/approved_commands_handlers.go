@@ -12,6 +12,8 @@ import (
 	"github.com/workspace/vm-agent/internal/persistence"
 )
 
+const approvedPersistenceError = "Job persistence unavailable"
+
 func (s *Server) handleApprovedCommandStart(w http.ResponseWriter, r *http.Request) {
 	workspace := r.PathValue("workspaceId")
 	if !s.requireNodeManagementAuth(w, r, workspace) {
@@ -22,23 +24,11 @@ func (s *Server) handleApprovedCommandStart(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if s.store == nil {
-		writeError(w, 503, "Job persistence unavailable")
+		writeError(w, 503, approvedPersistenceError)
 		return
 	}
-	var job approvedCommandJob
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, int64(secretExecLimit("APPROVED_COMMAND_BODY_BYTES", defaultSecretExecBodyBytes))))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&job); err != nil {
-		writeError(w, 400, "Invalid approved command job")
-		return
-	}
-	var extra any
-	if dec.Decode(&extra) != io.EOF {
-		writeError(w, 400, "Expected one command object")
-		return
-	}
-	if err := validateApprovedCommandJob(job); err != nil {
-		writeError(w, 400, err.Error())
+	job, valid := decodeApprovedJob(w, r)
+	if !valid {
 		return
 	}
 	claims, err := s.jwtValidator.ValidateNodeManagementToken(strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")), workspace)
@@ -53,39 +43,21 @@ func (s *Server) handleApprovedCommandStart(w http.ResponseWriter, r *http.Reque
 		writeError(w, 503, "Command runner stopping")
 		return
 	}
-	existing, err := s.store.GetJob(job.RunID)
-	if err != nil {
-		writeError(w, 503, "Job persistence unavailable")
-		return
-	}
-	if existing != nil {
-		if existing.Kind != approvedCommandKind || existing.ScopeID != secretExecScope(workspace, job.SessionID) {
-			writeError(w, 409, "Run ID belongs to another request")
-			return
-		}
-		snapshot, err := approvedSnapshot(existing)
-		if err != nil {
-			writeError(w, 503, "Job result unavailable")
-			return
-		}
-		if snapshot.Fingerprint != fingerprint {
-			writeError(w, 409, "Run ID belongs to another request")
-			return
-		}
-		if state := s.approvedCommands[job.RunID]; state != nil {
-			writeJSON(w, 200, state.Snapshot.Result)
-		} else {
-			writeJSON(w, 200, snapshot.Result)
-		}
+	if s.replyToExistingApprovedCommand(w, workspace, job, fingerprint) {
 		return
 	}
 	if len(s.approvedCommands) >= secretExecLimit("APPROVED_COMMAND_MAX_ACTIVE", defaultSecretExecMaxActive) {
 		writeError(w, 429, "Approved command capacity reached")
 		return
 	}
+	s.acceptApprovedCommand(w, r.Context(), workspace, job, fingerprint)
+}
+
+// Caller holds approvedCommandsMu.
+func (s *Server) acceptApprovedCommand(w http.ResponseWriter, ctx context.Context, workspace string, job approvedCommandJob, fingerprint string) {
 	// The actual live SessionHost determines container, identity and project cwd;
 	// no context resolver wakes/recreates a session to accept this job.
-	containerID, user, cwd, err := s.resolveSecretExecContext(r.Context(), workspace, job.SessionID)
+	containerID, user, cwd, err := s.resolveSecretExecContext(ctx, workspace, job.SessionID)
 	if err != nil {
 		writeError(w, 409, err.Error())
 		return
@@ -108,11 +80,68 @@ func (s *Server) handleApprovedCommandStart(w http.ResponseWriter, r *http.Reque
 		writeError(w, 409, "Workspace callback identity unavailable")
 		return
 	}
+	s.startApprovedAttempt(w, workspace, job, approvedCommandContext{containerID, user, cwd}, generation.CallbackGeneration, fingerprint)
+}
+
+func decodeApprovedJob(w http.ResponseWriter, r *http.Request) (approvedCommandJob, bool) {
+	var job approvedCommandJob
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, int64(secretExecLimit("APPROVED_COMMAND_BODY_BYTES", defaultSecretExecBodyBytes))))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&job); err != nil {
+		writeError(w, 400, "Invalid approved command job")
+		return job, false
+	}
+	var extra any
+	if dec.Decode(&extra) != io.EOF {
+		writeError(w, 400, "Expected one command object")
+		return job, false
+	}
+	if err := validateApprovedCommandJob(job); err != nil {
+		writeError(w, 400, err.Error())
+		return job, false
+	}
+	return job, true
+}
+
+// Caller holds approvedCommandsMu across lookup and admission. Only a new
+// request can proceed to acquire a lease or start a process.
+func (s *Server) replyToExistingApprovedCommand(w http.ResponseWriter, workspace string, job approvedCommandJob, fingerprint string) bool {
+	existing, err := s.store.GetJob(job.RunID)
+	if err != nil {
+		writeError(w, 503, approvedPersistenceError)
+		return true
+	}
+	if existing != nil {
+		if existing.Kind != approvedCommandKind || existing.ScopeID != secretExecScope(workspace, job.SessionID) {
+			writeError(w, 409, "Run ID belongs to another request")
+			return true
+		}
+		snapshot, err := approvedSnapshot(existing)
+		if err != nil {
+			writeError(w, 503, "Job result unavailable")
+			return true
+		}
+		if snapshot.Fingerprint != fingerprint {
+			writeError(w, 409, "Run ID belongs to another request")
+			return true
+		}
+		if state := s.approvedCommands[job.RunID]; state != nil {
+			writeJSON(w, 200, state.Snapshot.Result)
+		} else {
+			writeJSON(w, 200, snapshot.Result)
+		}
+		return true
+	}
+	return false
+}
+
+// Caller holds approvedCommandsMu.
+func (s *Server) startApprovedAttempt(w http.ResponseWriter, workspace string, job approvedCommandJob, target approvedCommandContext, generation, fingerprint string) {
 	// This bounded attempt owns its lifetime after acceptance, independently of
 	// the HTTP/chat connection. The host lease and teardown own cancellation.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(job.Command.TimeoutMs)*time.Millisecond)
 	deadline, _ := ctx.Deadline()
-	release := func() {}
+	release := func() { /* test context resolver has no SessionHost lease */ }
 	s.sessionHostMu.Lock()
 	owner := s.sessionHosts[workspace+":"+job.SessionID]
 	if !s.approvedCommandTaskMatchesLocked(workspace, job) {
@@ -130,12 +159,12 @@ func (s *Server) handleApprovedCommandStart(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	s.sessionHostMu.Unlock()
-	snapshot := approvedCommandSnapshot{WorkspaceID: workspace, SessionID: job.SessionID, Generation: generation.CallbackGeneration, Fingerprint: fingerprint, Result: approvedCommandResult{RunID: job.RunID, Status: "running", Reason: "running"}}
+	snapshot := approvedCommandSnapshot{WorkspaceID: workspace, SessionID: job.SessionID, Generation: generation, Fingerprint: fingerprint, Result: approvedCommandResult{RunID: job.RunID, Status: "running", Reason: "running"}}
 	raw, _ := json.Marshal(snapshot)
 	if err := s.store.UpsertJob(persistence.JobRecord{ID: job.RunID, Kind: approvedCommandKind, ScopeID: secretExecScope(workspace, job.SessionID), Status: "running", CurrentStep: fingerprint, ResultJSON: string(raw)}); err != nil {
 		cancel()
 		release()
-		writeError(w, 503, "Job persistence unavailable")
+		writeError(w, 503, approvedPersistenceError)
 		return
 	}
 	state := &approvedCommandState{Snapshot: snapshot, Cancel: cancel, Done: make(chan struct{}), ReleaseActivity: release}
@@ -143,7 +172,7 @@ func (s *Server) handleApprovedCommandStart(w http.ResponseWriter, r *http.Reque
 		s.approvedCommands = map[string]*approvedCommandState{}
 	}
 	s.approvedCommands[job.RunID] = state
-	go s.runApprovedCommand(ctx, state, job, approvedCommandContext{containerID, user, cwd})
+	go s.runApprovedCommand(ctx, state, job, target)
 	writeJSON(w, http.StatusAccepted, snapshot.Result)
 }
 
@@ -169,14 +198,14 @@ func (s *Server) approvedCommandStatus(w http.ResponseWriter, r *http.Request, c
 		return
 	}
 	if s.store == nil {
-		writeError(w, 503, "Job persistence unavailable")
+		writeError(w, 503, approvedPersistenceError)
 		return
 	}
 	s.approvedCommandsMu.Lock()
 	defer s.approvedCommandsMu.Unlock()
 	job, err := s.store.GetJob(id)
 	if err != nil {
-		writeError(w, 503, "Job persistence unavailable")
+		writeError(w, 503, approvedPersistenceError)
 		return
 	}
 	if job == nil || job.Kind != approvedCommandKind || job.ScopeID != secretExecScope(workspace, session) {

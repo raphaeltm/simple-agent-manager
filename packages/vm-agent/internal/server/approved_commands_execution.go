@@ -27,25 +27,13 @@ func (s *Server) runApprovedCommand(ctx context.Context, state *approvedCommandS
 		}
 		s.completeApprovedCommand(state, result)
 	}()
-	sha, reason := s.approvedCommandGit(ctx, target, job.ExpectedSHA)
+	sha, reason := s.prepareApprovedCommand(ctx, job, target)
+	if sha != "" {
+		result.CommitSHA = &sha
+	}
 	if reason != "" {
 		result.Reason = reason
 		return
-	}
-	result.CommitSHA = &sha
-	if len(job.Command.SetupArgv) > 0 {
-		setup := s.execApprovedCommand(ctx, target, job.Command.SetupArgv, nil, true)
-		// Verify Git even after setup fails. Neither setup nor its diagnostics gets
-		// the reserved key or any keyed output collection.
-		_, reason = s.approvedCommandGit(ctx, target, &sha)
-		if setup.ExitCode != 0 {
-			result.Reason = "setup_failed"
-			return
-		}
-		if reason != "" {
-			result.Reason = reason
-			return
-		}
 	}
 	if !s.approvedCommandContextCurrent(ctx, state.Snapshot, job, target) {
 		result.Reason = "denied"
@@ -55,43 +43,16 @@ func (s *Server) runApprovedCommand(ctx context.Context, state *approvedCommandS
 		result.Reason = reason
 		return
 	}
-	launch, ok := s.authorizeApprovedCommand(ctx, state.Snapshot, approvedCommandAuthorization{job.SessionID, job.RevisionID, sha})
-	if !ok {
-		result.Reason = "denied"
-		return
-	}
-	keyed := job.Command.SecretName != ""
-	if (keyed && launch.Secret == nil) || (!keyed && launch.Secret != nil) {
-		result.Reason = "denied"
-		return
-	}
-	// The authorize round trip can race an edit, rotation or cancellation. Check
-	// again before handing a key to any child. No caller assertion earns evidence.
-	if ctx.Err() != nil || !s.approvedCommandContextCurrent(ctx, state.Snapshot, job, target) {
-		result.Reason = "denied"
-		return
-	}
-	if _, reason = s.approvedCommandGit(ctx, target, &sha); reason != "" {
+	env, reason := s.approvedLaunchEnvironment(ctx, state.Snapshot, job, target, sha)
+	if reason != "" {
 		result.Reason = reason
 		return
 	}
-	if ctx.Err() != nil || !s.approvedCommandContextCurrent(ctx, state.Snapshot, job, target) {
-		result.Reason = "denied"
-		return
-	}
-	env := map[string]string{}
-	if keyed {
-		if strings.ContainsRune(*launch.Secret, 0) {
-			result.Reason = "denied"
-			return
-		}
-		env["SAM_COMMAND_SECRET"] = *launch.Secret
-	}
+	keyed := job.Command.SecretName != ""
 	execution := s.execApprovedCommand(ctx, target, job.Command.Argv, env, keyed)
-	// Drop references as soon as the process exits; never put the launch or env in
+	// Drop references as soon as the process exits; never put the environment in
 	// a job record, diagnostic or callback.
 	delete(env, "SAM_COMMAND_SECRET")
-	launch.Secret = nil
 	_, reason = s.approvedCommandGit(ctx, target, &sha)
 	if reason != "" {
 		result.Reason = reason
@@ -160,11 +121,12 @@ func (s *Server) approvedCommandGit(ctx context.Context, target approvedCommandC
 		argv := []string{"git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"}
 		return s.execApprovedCommand(ctx, target, append(argv, args...), nil, false)
 	}
-	prefix := git("rev-parse", "--show-prefix")
+	const revParse = "rev-parse"
+	prefix := git(revParse, "--show-prefix")
 	if prefix.ExitCode != 0 || strings.TrimSpace(prefix.Stdout) != "" {
 		return "", "git_unavailable"
 	}
-	head := git("rev-parse", "--verify", "HEAD^{commit}")
+	head := git(revParse, "--verify", "HEAD^{commit}")
 	sha := strings.TrimSpace(head.Stdout)
 	if head.ExitCode != 0 || !approvedSHA.MatchString(sha) {
 		return "", "git_unavailable"
@@ -191,7 +153,7 @@ func (s *Server) approvedCommandGit(ctx context.Context, target approvedCommandC
 	if status.Stdout != "" {
 		return sha, "dirty"
 	}
-	after := git("rev-parse", "--verify", "HEAD^{commit}")
+	after := git(revParse, "--verify", "HEAD^{commit}")
 	if after.ExitCode != 0 {
 		return sha, "git_unavailable"
 	}
@@ -220,4 +182,50 @@ func (s *Server) persistApprovedCommand(snapshot approvedCommandSnapshot) bool {
 		return false
 	}
 	return s.store.CompleteJob(snapshot.Result.RunID, snapshot.Result.Status, snapshot.Fingerprint, "", string(raw)) == nil
+}
+
+func (s *Server) prepareApprovedCommand(ctx context.Context, job approvedCommandJob, target approvedCommandContext) (string, string) {
+	sha, reason := s.approvedCommandGit(ctx, target, job.ExpectedSHA)
+	if reason != "" {
+		return "", reason
+	}
+	if len(job.Command.SetupArgv) == 0 {
+		return sha, ""
+	}
+	setup := s.execApprovedCommand(ctx, target, job.Command.SetupArgv, nil, true)
+	_, reason = s.approvedCommandGit(ctx, target, &sha)
+	if setup.ExitCode != 0 {
+		return sha, "setup_failed"
+	}
+	return sha, reason
+}
+
+func (s *Server) approvedLaunchEnvironment(ctx context.Context, snapshot approvedCommandSnapshot, job approvedCommandJob, target approvedCommandContext, sha string) (map[string]string, string) {
+	launch, ok := s.authorizeApprovedCommand(ctx, snapshot, approvedCommandAuthorization{job.SessionID, job.RevisionID, sha})
+	if !ok {
+		return nil, "denied"
+	}
+	keyed := job.Command.SecretName != ""
+	if keyed != (launch.Secret != nil) {
+		return nil, "denied"
+	}
+	// The authorize round trip can race an edit, rotation or cancellation. Check
+	// again before handing a key to any child. No caller assertion earns evidence.
+	if ctx.Err() != nil || !s.approvedCommandContextCurrent(ctx, snapshot, job, target) {
+		return nil, "denied"
+	}
+	if _, reason := s.approvedCommandGit(ctx, target, &sha); reason != "" {
+		return nil, reason
+	}
+	if ctx.Err() != nil || !s.approvedCommandContextCurrent(ctx, snapshot, job, target) {
+		return nil, "denied"
+	}
+	env := map[string]string{}
+	if keyed {
+		if strings.ContainsRune(*launch.Secret, 0) {
+			return nil, "denied"
+		}
+		env["SAM_COMMAND_SECRET"] = *launch.Secret
+	}
+	return env, ""
 }

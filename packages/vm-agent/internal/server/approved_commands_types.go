@@ -87,11 +87,14 @@ func validateApprovedCommandJob(job approvedCommandJob) error {
 	if job.ExpectedSHA != nil && !approvedSHA.MatchString(*job.ExpectedSHA) {
 		return fmt.Errorf("Invalid expected commit")
 	}
-	c := job.Command
+	return validateApprovedDefinition(job.Command, job.ExpectedSHA != nil)
+}
+
+func validateApprovedDefinition(c approvedCommandDefinition, hasCommit bool) error {
 	if !approvedName.MatchString(c.Name) || c.TimeoutMs < 1 || c.TimeoutMs > secretExecLimit("APPROVED_COMMAND_MAX_TIMEOUT_MS", defaultSecretExecMaxTimeoutMs) || len(c.Requires) > 32 {
 		return fmt.Errorf("Invalid command definition or timeout")
 	}
-	if c.SecretName != "" && (!approvedName.MatchString(c.SecretName) || len(c.Requires) == 0 || job.ExpectedSHA == nil) {
+	if c.SecretName != "" && (!approvedName.MatchString(c.SecretName) || len(c.Requires) == 0 || !hasCommit) {
 		return fmt.Errorf("Keyed command requires prerequisites and expected commit")
 	}
 	seen := map[string]bool{}
@@ -101,20 +104,25 @@ func validateApprovedCommandJob(job approvedCommandJob) error {
 		}
 		seen[dep] = true
 	}
-	if len(c.Requires) > 0 && job.ExpectedSHA == nil {
+	if len(c.Requires) > 0 && !hasCommit {
 		return fmt.Errorf("Prerequisites require expected commit")
 	}
-	for i, args := range [][]string{c.Argv, c.SetupArgv} {
-		if i == 1 && args == nil {
-			continue
-		}
-		if len(args) < 1 || len(args) > 64 || strings.TrimSpace(args[0]) == "" {
-			return fmt.Errorf("Invalid command argv")
-		}
-		for _, arg := range args {
-			if len(arg) > 4096 || strings.ContainsRune(arg, 0) {
-				return fmt.Errorf("Invalid command argument")
-			}
+	if err := validateApprovedArgv(c.Argv); err != nil {
+		return err
+	}
+	if c.SetupArgv != nil {
+		return validateApprovedArgv(c.SetupArgv)
+	}
+	return nil
+}
+
+func validateApprovedArgv(args []string) error {
+	if len(args) < 1 || len(args) > 64 || strings.TrimSpace(args[0]) == "" {
+		return fmt.Errorf("Invalid command argv")
+	}
+	for _, arg := range args {
+		if len(arg) > 4096 || strings.ContainsRune(arg, 0) {
+			return fmt.Errorf("Invalid command argument")
 		}
 	}
 	return nil

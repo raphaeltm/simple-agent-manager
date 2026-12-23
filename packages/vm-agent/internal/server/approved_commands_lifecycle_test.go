@@ -119,61 +119,72 @@ func TestApprovedCommandDuplicateStartSurvivesRequestDisconnect(t *testing.T) {
 func TestApprovedCommandCancelTimeoutAndCapacity(t *testing.T) {
 	for _, mode := range []string{"cancel", "timeout", "owner teardown", "shutdown"} {
 		t.Run(mode, func(t *testing.T) {
-			t.Setenv("APPROVED_COMMAND_MAX_ACTIVE", "1")
-			t.Setenv("SECRET_EXEC_GRACE_MS", "50")
-			h := newApprovedHarness(t)
-			j := h.job()
-			j.Command.Argv = []string{"sh", "-c", "touch ignored-started; (sleep 1; touch ignored-survived) & wait"}
-			if mode == "timeout" {
-				j.Command.TimeoutMs = 350
-			}
-			if rec := h.start(t, context.Background(), j); rec.Code != 202 {
-				t.Fatalf("start %d", rec.Code)
-			}
-			deadline := time.Now().Add(4 * time.Second)
-			for {
-				if _, err := os.Stat(filepath.Join(h.dir, "ignored-started")); err == nil {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("process never started")
-				}
-				time.Sleep(5 * time.Millisecond)
-			}
-			other := j
-			other.RunID = "01MAJB0DME6PWWJ6HG3Z302HW3"
-			if rec := h.start(t, context.Background(), other); rec.Code != 429 {
-				t.Fatalf("capacity %d", rec.Code)
-			}
-			switch mode {
-			case "cancel":
-				for i := 0; i < 2; i++ {
-					rec := h.call(t, context.Background(), http.MethodPost, "/workspaces/ws/mcp/approved-commands/"+j.RunID+"/cancel?agentSessionId=session", nil, true)
-					if rec.Code != 200 {
-						t.Fatalf("cancel %d", rec.Code)
-					}
-				}
-			case "owner teardown":
-				h.s.cancelSecretExecutionsForOwner("ws", "session")
-			case "shutdown":
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer cancel()
-				h.s.stopSecretExecutions(ctx)
-			}
-			result := h.wait(t, j.RunID)
-			expected := "cancelled"
-			if mode == "timeout" {
-				expected = "timed_out"
-			}
-			if result.Status != expected {
-				t.Fatalf("want %s got %s", expected, result.Status)
-			}
-			time.Sleep(1100 * time.Millisecond)
-			if _, err := os.Stat(filepath.Join(h.dir, "ignored-survived")); !os.IsNotExist(err) {
-				t.Fatal("child survived teardown")
-			}
+			checkApprovedTeardown(t, mode)
 		})
 	}
+}
+
+func checkApprovedTeardown(t *testing.T, mode string) {
+	t.Helper()
+	t.Setenv("APPROVED_COMMAND_MAX_ACTIVE", "1")
+	t.Setenv("SECRET_EXEC_GRACE_MS", "50")
+	h := newApprovedHarness(t)
+	j := h.job()
+	j.Command.Argv = []string{"sh", "-c", "touch ignored-started; (sleep 1; touch ignored-survived) & wait"}
+	if mode == "timeout" {
+		j.Command.TimeoutMs = 350
+	}
+	if rec := h.start(t, context.Background(), j); rec.Code != 202 {
+		t.Fatalf("start %d", rec.Code)
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(h.dir, "ignored-started")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("process never started")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	other := j
+	other.RunID = "01MAJB0DME6PWWJ6HG3Z302HW3"
+	if rec := h.start(t, context.Background(), other); rec.Code != 429 {
+		t.Fatalf("capacity %d", rec.Code)
+	}
+	h.stopAttempt(t, mode, j.RunID)
+	result := h.wait(t, j.RunID)
+	expected := "cancelled"
+	if mode == "timeout" {
+		expected = "timed_out"
+	}
+	if result.Status != expected {
+		t.Fatalf("want %s got %s", expected, result.Status)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if _, err := os.Stat(filepath.Join(h.dir, "ignored-survived")); !os.IsNotExist(err) {
+		t.Fatal("child survived teardown")
+	}
+}
+
+func (h *approvedHarness) stopAttempt(t *testing.T, mode, runID string) {
+	t.Helper()
+	switch mode {
+	case "cancel":
+		for i := 0; i < 2; i++ {
+			rec := h.call(t, context.Background(), http.MethodPost, "/workspaces/ws/mcp/approved-commands/"+runID+"/cancel?agentSessionId=session", nil, true)
+			if rec.Code != 200 {
+				t.Fatalf("cancel %d", rec.Code)
+			}
+		}
+	case "owner teardown":
+		h.s.cancelSecretExecutionsForOwner("ws", "session")
+	case "shutdown":
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		h.s.stopSecretExecutions(ctx)
+	}
+
 }
 func TestApprovedCommandRecoveryDoesNotReplayAndRetriesAreBounded(t *testing.T) {
 	t.Setenv("APPROVED_COMMAND_CALLBACK_RETRY_MS", "1")

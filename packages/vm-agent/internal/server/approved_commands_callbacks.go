@@ -108,14 +108,7 @@ func (s *Server) finishApprovedCommand(ctx context.Context, snapshot approvedCom
 		// reflect request data. The fixed diagnostic and status are sufficient here.
 		slog.Warn("Approved command finish not acknowledged", "runId", snapshot.Result.RunID, "status", status, "attempt", snapshot.FinishAttempts)
 		if snapshot.FinishAttempts < attempts {
-			delay := time.NewTimer(time.Duration(secretExecLimit("APPROVED_COMMAND_CALLBACK_RETRY_MS", defaultApprovedCallbackRetryMs)) * time.Millisecond)
-			select {
-			case <-delay.C:
-			case <-ctx.Done():
-				delay.Stop()
-				return snapshot
-			case <-s.done:
-				delay.Stop()
+			if !s.awaitApprovedFinishRetry(ctx) {
 				return snapshot
 			}
 		}
@@ -154,21 +147,38 @@ func (s *Server) recoverApprovedCommands(ctx context.Context) {
 			default:
 			}
 			after = job.ID
-			s.approvedCommandsMu.Lock()
-			if s.approvedCommands[job.ID] != nil {
-				s.approvedCommandsMu.Unlock()
-				continue
-			}
-			current, readErr := s.store.GetJob(job.ID)
-			s.approvedCommandsMu.Unlock()
-			if readErr != nil || current == nil {
-				continue
-			}
-			snapshot, err := approvedSnapshot(current)
-			if err != nil || snapshot.FinishReported || snapshot.Result.Status == "running" {
-				continue
-			}
-			s.finishApprovedCommand(ctx, snapshot)
+			s.recoverApprovedCommand(ctx, job.ID)
 		}
+	}
+}
+
+func (s *Server) recoverApprovedCommand(ctx context.Context, id string) {
+	s.approvedCommandsMu.Lock()
+	if s.approvedCommands[id] != nil {
+		s.approvedCommandsMu.Unlock()
+		return
+	}
+	current, readErr := s.store.GetJob(id)
+	s.approvedCommandsMu.Unlock()
+	if readErr != nil || current == nil {
+		return
+	}
+	snapshot, err := approvedSnapshot(current)
+	if err != nil || snapshot.FinishReported || snapshot.Result.Status == "running" {
+		return
+	}
+	s.finishApprovedCommand(ctx, snapshot)
+}
+
+func (s *Server) awaitApprovedFinishRetry(ctx context.Context) bool {
+	delay := time.NewTimer(time.Duration(secretExecLimit("APPROVED_COMMAND_CALLBACK_RETRY_MS", defaultApprovedCallbackRetryMs)) * time.Millisecond)
+	defer delay.Stop()
+	select {
+	case <-delay.C:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-s.done:
+		return false
 	}
 }

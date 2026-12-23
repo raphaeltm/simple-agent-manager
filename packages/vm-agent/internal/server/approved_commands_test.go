@@ -66,43 +66,8 @@ func newApprovedHarness(t *testing.T) *approvedHarness {
 		}
 		return "", "", h.dir, nil
 	}
-	callback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+h.token {
-			http.Error(w, "wrong token", 401)
-			return
-		}
-		if strings.HasSuffix(r.URL.Path, "/authorize") {
-			var input approvedCommandAuthorization
-			if json.NewDecoder(r.Body).Decode(&input) != nil {
-				http.Error(w, "invalid authorization", 400)
-				return
-			}
-			h.mu.Lock()
-			h.authorizations = append(h.authorizations, input)
-			fn := h.authorize
-			h.mu.Unlock()
-			if fn != nil {
-				fn(w, r)
-				return
-			}
-			writeJSON(w, 200, approvedCommandLaunch{Allowed: true})
-			return
-		}
-		if !strings.HasPrefix(r.URL.Path, "/api/workspaces/ws/approved-commands/") || !strings.HasSuffix(r.URL.Path, "/finish") {
-			http.Error(w, "bad path", 404)
-			return
-		}
-		var result approvedCommandResult
-		if json.NewDecoder(r.Body).Decode(&result) != nil {
-			http.Error(w, "bad result", 400)
-			return
-		}
-		h.mu.Lock()
-		h.finishes = append(h.finishes, result)
-		status := h.finishStatus
-		h.mu.Unlock()
-		writeJSON(w, status, map[string]bool{"ok": status == 200})
-	}))
+	callback := httptest.NewServer(http.HandlerFunc(h.callback))
+
 	s.config.ControlPlaneURL = callback.URL
 	h.mux = http.NewServeMux()
 	s.setupRoutes(h.mux)
@@ -115,6 +80,44 @@ func newApprovedHarness(t *testing.T) *approvedHarness {
 	})
 	return h
 }
+func (h *approvedHarness) callback(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "Bearer "+h.token {
+		http.Error(w, "wrong token", 401)
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/authorize") {
+		var input approvedCommandAuthorization
+		if json.NewDecoder(r.Body).Decode(&input) != nil {
+			http.Error(w, "invalid authorization", 400)
+			return
+		}
+		h.mu.Lock()
+		h.authorizations = append(h.authorizations, input)
+		fn := h.authorize
+		h.mu.Unlock()
+		if fn != nil {
+			fn(w, r)
+			return
+		}
+		writeJSON(w, 200, approvedCommandLaunch{Allowed: true})
+		return
+	}
+	if !strings.HasPrefix(r.URL.Path, "/api/workspaces/ws/approved-commands/") || !strings.HasSuffix(r.URL.Path, "/finish") {
+		http.Error(w, "bad path", 404)
+		return
+	}
+	var result approvedCommandResult
+	if json.NewDecoder(r.Body).Decode(&result) != nil {
+		http.Error(w, "bad result", 400)
+		return
+	}
+	h.mu.Lock()
+	h.finishes = append(h.finishes, result)
+	status := h.finishStatus
+	h.mu.Unlock()
+	writeJSON(w, status, map[string]bool{"ok": status == 200})
+}
+
 func (h *approvedHarness) git(t *testing.T, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)
@@ -223,15 +226,20 @@ func TestApprovedCommandGitEvidenceThroughCallbacks(t *testing.T) {
 			if (result.Status == "passed") != (tc.reason == "completed") {
 				t.Fatalf("bad status %s", result.Status)
 			}
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			if len(h.finishes) != 1 || h.finishes[0].Reason != tc.reason {
-				t.Fatal("missing authoritative finish")
-			}
-			if tc.reason == "completed" && (len(h.authorizations) != 1 || h.authorizations[0].CommitSHA != h.sha || h.authorizations[0].RevisionID != j.RevisionID || h.authorizations[0].SessionID != j.SessionID || result.CommitSHA == nil || *result.CommitSHA != h.sha) {
-				t.Fatal("incomplete verified authorization")
-			}
+			h.assertCompletion(t, j, result)
 		})
+	}
+}
+
+func (h *approvedHarness) assertCompletion(t *testing.T, j approvedCommandJob, result approvedCommandResult) {
+	t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.finishes) != 1 || h.finishes[0].Reason != result.Reason {
+		t.Fatal("missing authoritative finish")
+	}
+	if result.Reason == "completed" && (len(h.authorizations) != 1 || h.authorizations[0].CommitSHA != h.sha || h.authorizations[0].RevisionID != j.RevisionID || h.authorizations[0].SessionID != j.SessionID || result.CommitSHA == nil || *result.CommitSHA != h.sha) {
+		t.Fatal("incomplete verified authorization")
 	}
 }
 func TestApprovedCommandSecretSetupAndNoCapture(t *testing.T) {
@@ -281,28 +289,8 @@ func TestApprovedCommandDeniedOrMismatchedSecretNeverExecutes(t *testing.T) {
 				j.Command.Requires = []string{"test-first"}
 			}
 			h.authorize = func(w http.ResponseWriter, r *http.Request) {
-				switch kind {
-				case "denied":
-					http.Error(w, "denied", 403)
-					return
-				case "unexpected key":
-					v := "synthetic-extra"
-					writeJSON(w, 200, approvedCommandLaunch{Allowed: true, Secret: &v})
-					return
-				case "edited during authorize":
-					os.WriteFile(filepath.Join(h.dir, "tracked"), []byte("edit"), 0600)
-				case "rotated during authorize":
-					h.s.workspaceMu.Lock()
-					h.s.workspaces["ws"].CallbackToken = generationTestToken(t, "ws", "workspace", "generation-b", time.Hour)
-					h.s.workspaceMu.Unlock()
-				case "task changed during authorize":
-					h.s.sessionHostMu.Lock()
-					h.s.sessionTaskCtx["ws:session"] = taskCallbackContext{TaskID: "other", ProjectID: "project", WorkspaceID: "ws"}
-					h.s.sessionHostMu.Unlock()
-				case "cancel during authorize":
-					h.s.cancelApprovedCommandsForOwner("ws", "session")
-				}
-				writeJSON(w, 200, approvedCommandLaunch{Allowed: true})
+				h.respondToAuthorization(t, kind, w)
+
 			}
 			if rec := h.start(t, context.Background(), j); rec.Code != 202 {
 				t.Fatalf("start %d", rec.Code)
@@ -316,4 +304,30 @@ func TestApprovedCommandDeniedOrMismatchedSecretNeverExecutes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (h *approvedHarness) respondToAuthorization(t *testing.T, kind string, w http.ResponseWriter) {
+	t.Helper()
+	switch kind {
+	case "denied":
+		http.Error(w, "denied", 403)
+		return
+	case "unexpected key":
+		v := "synthetic-extra"
+		writeJSON(w, 200, approvedCommandLaunch{Allowed: true, Secret: &v})
+		return
+	case "edited during authorize":
+		os.WriteFile(filepath.Join(h.dir, "tracked"), []byte("edit"), 0600)
+	case "rotated during authorize":
+		h.s.workspaceMu.Lock()
+		h.s.workspaces["ws"].CallbackToken = generationTestToken(t, "ws", "workspace", "generation-b", time.Hour)
+		h.s.workspaceMu.Unlock()
+	case "task changed during authorize":
+		h.s.sessionHostMu.Lock()
+		h.s.sessionTaskCtx["ws:session"] = taskCallbackContext{TaskID: "other", ProjectID: "project", WorkspaceID: "ws"}
+		h.s.sessionHostMu.Unlock()
+	case "cancel during authorize":
+		h.s.cancelApprovedCommandsForOwner("ws", "session")
+	}
+	writeJSON(w, 200, approvedCommandLaunch{Allowed: true})
 }
