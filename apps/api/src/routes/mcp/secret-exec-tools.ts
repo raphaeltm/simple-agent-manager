@@ -27,7 +27,7 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
+  jsonTextResult,
   type McpTokenData,
 } from './_helpers';
 import { proxySecretExecOnVm } from './workspace-tools';
@@ -242,9 +242,7 @@ export async function handleSecretExec(
         /* Read surfaces explicitly disclose incomplete observation coverage. */
       }
     }
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify(snapshot.output) }],
-    });
+    return jsonTextResult(requestId, snapshot.output);
   } catch {
     // No remote body/exception echo: transport and decryption failures can carry secrets.
     return jsonRpcError(
