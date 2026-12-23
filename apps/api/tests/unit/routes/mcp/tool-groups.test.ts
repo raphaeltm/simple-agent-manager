@@ -176,12 +176,20 @@ describe('tools/list catalogue', () => {
       destructiveHint: true,
     });
     expect(byName.get('pause_mission')?.annotations?.destructiveHint).toBe(true);
+    for (const name of ['delete_library_file', 'delete_library_files', 'update_library_file']) {
+      expect(byName.get(name)?.annotations).toMatchObject({
+        readOnlyHint: false,
+        destructiveHint: true,
+      });
+    }
   });
 
-  it('cuts the ordinary catalogue to at most 87 tools', async () => {
+  it('cuts the ordinary catalogue to at most 90 tools', async () => {
     const tools = await listed('task');
     // 87: inbox slice D added inbox_read and inbox_write (spec section 5).
-    expect(tools.length).toBeLessThanOrEqual(87);
+    // 90: update_library_file, delete_library_file and delete_library_files (2026-12-23). Library
+    // tools stay ungrouped because clients recognise library tool names (tool-groups.ts).
+    expect(tools.length).toBeLessThanOrEqual(90);
     expect(tools.length).toBeGreaterThan(70);
   });
 
