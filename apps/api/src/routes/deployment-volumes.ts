@@ -10,7 +10,7 @@
 
 import { type CredentialProvider, isValidProvider } from '@simple-agent-manager/shared';
 import { drizzle } from 'drizzle-orm/d1';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import * as v from 'valibot';
 
 import { createDeploymentProviderPort } from '../app-deployment-ports/providers';
@@ -95,6 +95,18 @@ async function resolveManualVolumeCreateProvider(
   return toCredentialProvider(envRow.provider);
 }
 
+async function requireVolumeManagement(
+  c: Context<{ Bindings: Env }>,
+  projectId: string,
+  envId: string
+) {
+  const userId = getUserId(c);
+  const db = drizzle(c.env.DATABASE, { schema });
+  await requireProjectCapability(db, projectId, userId, 'deployment:manage');
+  const envRow = await requireDeploymentEnvironment(db, projectId, envId);
+  return { db, userId, envRow };
+}
+
 // =============================================================================
 // Routes
 // =============================================================================
@@ -111,13 +123,8 @@ deploymentVolumeRoutes.post(
   requireApproved(),
   jsonValidator(CreateVolumeSchema),
   async (c) => {
-    const projectId = c.req.param('projectId');
-    const envId = c.req.param('envId');
-    const userId = getUserId(c);
-    const db = drizzle(c.env.DATABASE, { schema });
-
-    await requireProjectCapability(db, projectId, userId, 'deployment:manage');
-    const envRow = await requireDeploymentEnvironment(db, projectId, envId);
+    const { projectId, envId } = c.req.param();
+    const { db, userId, envRow } = await requireVolumeManagement(c, projectId, envId);
 
     const { name, sizeGb, location } = c.req.valid('json');
 
@@ -186,14 +193,8 @@ deploymentVolumeRoutes.delete(
   requireAuth(),
   requireApproved(),
   async (c) => {
-    const projectId = c.req.param('projectId');
-    const envId = c.req.param('envId');
-    const volumeId = c.req.param('volumeId');
-    const userId = getUserId(c);
-    const db = drizzle(c.env.DATABASE, { schema });
-
-    await requireProjectCapability(db, projectId, userId, 'deployment:manage');
-    await requireDeploymentEnvironment(db, projectId, envId);
+    const { projectId, envId, volumeId } = c.req.param();
+    const { db, userId } = await requireVolumeManagement(c, projectId, envId);
 
     try {
       await deleteEnvironmentVolume(
@@ -211,68 +212,28 @@ deploymentVolumeRoutes.delete(
   }
 );
 
-/**
- * POST /api/projects/:projectId/environments/:envId/volumes/attach
- * Attach all environment volumes to the environment's linked deployment node.
- */
-deploymentVolumeRoutes.post(
-  '/:projectId/environments/:envId/volumes/attach',
-  requireAuth(),
-  requireApproved(),
-  async (c) => {
-    const projectId = c.req.param('projectId');
-    const envId = c.req.param('envId');
-    const userId = getUserId(c);
-    const db = drizzle(c.env.DATABASE, { schema });
+// Attach or detach all environment volumes on the linked deployment node.
+for (const [action, updateVolumes] of [
+  ['attach', attachEnvironmentVolumesToLinkedNode],
+  ['detach', detachEnvironmentVolumesFromLinkedNode],
+] as const) {
+  deploymentVolumeRoutes.post(
+    `/:projectId/environments/:envId/volumes/${action}`,
+    requireAuth(),
+    requireApproved(),
+    async (c) => {
+      const { projectId, envId } = c.req.param();
+      const { db, userId } = await requireVolumeManagement(c, projectId, envId);
 
-    await requireProjectCapability(db, projectId, userId, 'deployment:manage');
-    await requireDeploymentEnvironment(db, projectId, envId);
-
-    try {
-      const volumes = await attachEnvironmentVolumesToLinkedNode(
-        db,
-        createDeploymentProviderPort(c.env),
-        userId,
-        envId
-      );
-      return c.json({ volumes });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Volume attach failed';
-      throw errors.badRequest(message);
+      try {
+        const volumes = await updateVolumes(db, createDeploymentProviderPort(c.env), userId, envId);
+        return c.json({ volumes });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : `Volume ${action} failed`;
+        throw errors.badRequest(message);
+      }
     }
-  }
-);
-
-/**
- * POST /api/projects/:projectId/environments/:envId/volumes/detach
- * Detach all environment volumes from the environment's linked deployment node.
- */
-deploymentVolumeRoutes.post(
-  '/:projectId/environments/:envId/volumes/detach',
-  requireAuth(),
-  requireApproved(),
-  async (c) => {
-    const projectId = c.req.param('projectId');
-    const envId = c.req.param('envId');
-    const userId = getUserId(c);
-    const db = drizzle(c.env.DATABASE, { schema });
-
-    await requireProjectCapability(db, projectId, userId, 'deployment:manage');
-    await requireDeploymentEnvironment(db, projectId, envId);
-
-    try {
-      const volumes = await detachEnvironmentVolumesFromLinkedNode(
-        db,
-        createDeploymentProviderPort(c.env),
-        userId,
-        envId
-      );
-      return c.json({ volumes });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Volume detach failed';
-      throw errors.badRequest(message);
-    }
-  }
-);
+  );
+}
 
 export { deploymentVolumeRoutes };

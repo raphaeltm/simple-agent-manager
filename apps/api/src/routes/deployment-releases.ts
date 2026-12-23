@@ -8,7 +8,7 @@
 import { parseCompose, resolveManifest, validateManifest } from '@simple-agent-manager/shared';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
@@ -97,6 +97,14 @@ export async function loadResolvedSecrets(
     )
   );
   return Object.fromEntries(entries);
+}
+
+async function requireReleaseRead(c: Context<{ Bindings: Env }>, projectId: string, envId: string) {
+  const userId = getUserId(c);
+  const db = drizzle(c.env.DATABASE, { schema });
+  await requireProjectAccess(db, projectId, userId);
+  await requireDeploymentEnvironment(db, projectId, envId);
+  return db;
 }
 
 // =============================================================================
@@ -271,12 +279,8 @@ deploymentReleaseRoutes.get(
   requireAuth(),
   requireApproved(),
   async (c) => {
-    const projectId = c.req.param('projectId');
-    const envId = c.req.param('envId');
-    const userId = getUserId(c);
-    const db = drizzle(c.env.DATABASE, { schema });
-    await requireProjectAccess(db, projectId, userId);
-    await requireDeploymentEnvironment(db, projectId, envId);
+    const { projectId, envId } = c.req.param();
+    const db = await requireReleaseRead(c, projectId, envId);
 
     const rows = await db
       .select({
@@ -313,13 +317,8 @@ deploymentReleaseRoutes.get(
   requireAuth(),
   requireApproved(),
   async (c) => {
-    const projectId = c.req.param('projectId');
-    const envId = c.req.param('envId');
-    const releaseId = c.req.param('releaseId');
-    const userId = getUserId(c);
-    const db = drizzle(c.env.DATABASE, { schema });
-    await requireProjectAccess(db, projectId, userId);
-    await requireDeploymentEnvironment(db, projectId, envId);
+    const { projectId, envId, releaseId } = c.req.param();
+    const db = await requireReleaseRead(c, projectId, envId);
     const row = await requireOwnedRelease(db, releaseId, envId);
 
     return c.json({
@@ -339,13 +338,8 @@ deploymentReleaseRoutes.get(
   requireAuth(),
   requireApproved(),
   async (c) => {
-    const projectId = c.req.param('projectId');
-    const envId = c.req.param('envId');
-    const releaseId = c.req.param('releaseId');
-    const userId = getUserId(c);
-    const db = drizzle(c.env.DATABASE, { schema });
-    await requireProjectAccess(db, projectId, userId);
-    await requireDeploymentEnvironment(db, projectId, envId);
+    const { projectId, envId, releaseId } = c.req.param();
+    const db = await requireReleaseRead(c, projectId, envId);
     // Only the version is needed: don't load the manifest.
     const [release] = await db
       .select({ id: schema.deploymentReleases.id, version: schema.deploymentReleases.version })
@@ -391,13 +385,8 @@ deploymentReleaseRoutes.get(
   requireAuth(),
   requireApproved(),
   async (c) => {
-    const projectId = c.req.param('projectId');
-    const envId = c.req.param('envId');
-    const releaseId = c.req.param('releaseId');
-    const userId = getUserId(c);
-    const db = drizzle(c.env.DATABASE, { schema });
-    await requireProjectAccess(db, projectId, userId);
-    await requireDeploymentEnvironment(db, projectId, envId);
+    const { projectId, envId, releaseId } = c.req.param();
+    const db = await requireReleaseRead(c, projectId, envId);
     const row = await requireOwnedRelease(db, releaseId, envId);
 
     const manifest = JSON.parse(row.manifest);
