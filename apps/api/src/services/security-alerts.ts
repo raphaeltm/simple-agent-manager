@@ -46,7 +46,27 @@ export type SecurityAlert =
       changes: PlatformIntegrationChange[];
     }
   | { kind: 'setup-completed'; changes: PlatformIntegrationChange[] }
-  | { kind: 'account-linked'; userId: string; providerId: string };
+  | { kind: 'account-linked'; userId: string; providerId: string }
+  | { kind: 'two-factor-changed'; userId: string; change: TwoFactorChange };
+
+/** A change to an account's second factors, told to the account owner. */
+export type TwoFactorChange =
+  | 'authenticator-added'
+  | 'passkey-added'
+  | 'authenticator-removed'
+  | 'passkey-removed'
+  | 'recovery-codes-regenerated'
+  | 'reset-by-admin';
+
+const TWO_FACTOR_CHANGE_TEXT: Record<TwoFactorChange, string> = {
+  'authenticator-added': 'An authenticator app was added as a second factor.',
+  'passkey-added': 'A passkey was added as a second factor.',
+  'authenticator-removed': 'The authenticator app was removed.',
+  'passkey-removed': 'A passkey was removed.',
+  'recovery-codes-regenerated': 'New recovery codes were generated; the old ones no longer work.',
+  'reset-by-admin':
+    'An administrator reset two-factor authentication: every second factor and recovery code was removed.',
+};
 
 export interface SecurityAlertEmail {
   subject: string;
@@ -124,15 +144,19 @@ export async function deliverSecurityAlert(
     }
     const email = await buildSecurityAlertEmail(env, alert, now);
     if (!email) return;
-    const linkedOwner =
-      alert.kind === 'account-linked'
-        ? await env.DATABASE.prepare('SELECT email FROM users WHERE id = ?')
-            .bind(alert.userId)
-            .first<{ email: string }>()
-        : null;
-    const linkedRecipients = linkedOwner?.email ? [linkedOwner.email] : [];
-    const recipients =
-      alert.kind === 'account-linked' ? linkedRecipients : await ownerRecipients(env);
+    // Account alerts go to the account's owner; installation alerts to the superadmins.
+    const accountUserId =
+      alert.kind === 'account-linked' || alert.kind === 'two-factor-changed' ? alert.userId : null;
+    const accountOwner = accountUserId
+      ? await env.DATABASE.prepare('SELECT email FROM users WHERE id = ?')
+          .bind(accountUserId)
+          .first<{ email: string }>()
+      : null;
+    const recipients = accountUserId
+      ? accountOwner?.email
+        ? [accountOwner.email]
+        : []
+      : await ownerRecipients(env);
     if (recipients.length === 0) {
       log.error('security_alert.no_recipients', { kind: alert.kind });
       return;
@@ -188,6 +212,22 @@ export async function buildSecurityAlertEmail(
   const appUrl = `https://app.${env.BASE_DOMAIN}`;
   const when = formatWhen(now);
   if (alert.kind === 'account-linked') return accountLinkedEmail(env, alert, appUrl, when);
+  if (alert.kind === 'two-factor-changed') {
+    return {
+      subject: 'SAM security alert: your two-factor authentication changed',
+      text: [
+        `Your two-factor authentication changed on SAM at ${appUrl}.`,
+        '',
+        `When: ${when}`,
+        `What changed: ${TWO_FACTOR_CHANGE_TEXT[alert.change]}`,
+        '',
+        `Review your second factors: ${appUrl}/settings/security`,
+        '',
+        'If you did not make this change, someone may be signed in to your account: sign in,',
+        'review your passkeys and authenticator app, and revoke unused tokens in Settings > Access.',
+      ].join('\n'),
+    };
+  }
 
   const integrationsUrl = `${appUrl}/admin/integrations`;
   const lines = describeChanges(alert.changes);

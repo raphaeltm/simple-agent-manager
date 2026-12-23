@@ -174,4 +174,52 @@ describe('project-data service comment RPC wrappers', () => {
       })
     ).rejects.toBe(internal);
   });
+  it.each([
+    [new svc.CommentValidationError('body is required'), 'COMMENT_VALIDATION'],
+    [new svc.CommentIdempotencyConflictError(), 'COMMENT_IDEMPOTENCY_CONFLICT'],
+    [new svc.CommentLimitExceededError('Limit of 1 reached'), 'COMMENT_LIMIT_EXCEEDED'],
+    [new svc.CommentNotFoundError('Library file'), 'COMMENT_NOT_FOUND'],
+  ] as const)('restores typed identity from serialized %s', async (domainError, code) => {
+    const stub = {
+      ensureProjectId: vi.fn().mockResolvedValue(undefined),
+      createCommentThread: vi
+        .fn()
+        .mockRejectedValue(new Error(`${domainError.name}: ${domainError.message}`)),
+    };
+    try {
+      await svc.createCommentThread(makeEnv(stub), 'project-1', {
+        sessionId: 'session-1',
+        messageId: 'message-1',
+        body: 'Hello',
+        actor,
+      });
+      expect.fail('Expected a domain rejection');
+    } catch (error) {
+      expect(svc.isCommentError(error)).toBe(true);
+      expect(error).toBeInstanceOf(domainError.constructor);
+      expect(error).toMatchObject({ code, message: domainError.message });
+    }
+  });
+
+  it.each([
+    'database unavailable',
+    'prefix CommentIdempotencyConflictError: clientMutationId already belongs to a different comment mutation',
+    'CommentIdempotencyConflictError: database unavailable',
+    'prefix CommentLimitExceededError: limit exceeded',
+  ])('preserves unrelated RPC failures: %s', async (message) => {
+    const error = new Error(message);
+    const stub = {
+      ensureProjectId: vi.fn().mockResolvedValue(undefined),
+      createCommentThread: vi.fn().mockRejectedValue(error),
+    };
+    expect(svc.isCommentError(error)).toBe(false);
+    await expect(
+      svc.createCommentThread(makeEnv(stub), 'project-1', {
+        sessionId: 'session-1',
+        messageId: 'message-1',
+        body: 'Hello',
+        actor,
+      })
+    ).rejects.toBe(error);
+  });
 });

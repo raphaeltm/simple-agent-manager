@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -235,11 +236,20 @@ func TestSteeringSupportFromInitialize(t *testing.T) {
 		meta                  map[string]any
 		advertised, supported bool
 	}{
-		{"stock claude steers at priority now", "@agentclientprotocol/claude-agent-acp", "0.102.0", advertised, true, false},
-		{"sam claude steers at priority next", "@agentclientprotocol/claude-agent-acp", "0.102.0-sam-s1", advertised, true, true},
-		{"sam claude version on another adapter name", "other-claude-acp", "0.102.0-sam-s1", advertised, true, false},
-		{"claude explicit idle behavior still unsafe", "@agentclientprotocol/claude-agent-acp", "0.102.0", withIdle, true, false},
-		{"claude newer", "@agentclientprotocol/claude-agent-acp", "0.90.0", advertised, true, false},
+		{"claude 0.102.0 steers at priority now", "@agentclientprotocol/claude-agent-acp", "0.102.0", advertised, true, false},
+		{"claude 0.116.0 still steers at priority now", "@agentclientprotocol/claude-agent-acp", "0.116.0", advertised, true, false},
+		{"claude 0.116.9 still steers at priority now", "@agentclientprotocol/claude-agent-acp", "0.116.9", advertised, true, false},
+		{"claude 0.117.0 steers at priority next", "@agentclientprotocol/claude-agent-acp", "0.117.0", advertised, true, true},
+		{"claude 1.0.0 steers", "@agentclientprotocol/claude-agent-acp", "1.0.0", advertised, true, true},
+		{"claude 0.117.0 release candidate fails closed", "@agentclientprotocol/claude-agent-acp", "0.117.0-rc.1", advertised, true, false},
+		{"claude 0.117.0 build metadata fails closed", "@agentclientprotocol/claude-agent-acp", "0.117.0+build", advertised, true, false},
+		{"claude pinned build steers", "@agentclientprotocol/claude-agent-acp", strings.TrimPrefix(claudeACPInstallPackage, claudeACPAdapterName+"@"), advertised, true, true},
+		{"claude later minor steers", "@agentclientprotocol/claude-agent-acp", "0.120.3", advertised, true, true},
+		{"claude preview build fails closed", "@agentclientprotocol/claude-agent-acp", "0.118.2-preview.8", advertised, true, false},
+		{"retired sam-patched claude fails closed", "@agentclientprotocol/claude-agent-acp", "0.102.0-sam-s1", advertised, true, false},
+		{"claude version on another adapter name", "other-claude-acp", "0.119.0", advertised, true, false},
+		{"claude explicit idle behavior does not admit priority now", "@agentclientprotocol/claude-agent-acp", "0.102.0", withIdle, true, false},
+		{"claude 0.117.0 explicit idle behavior steers", "@agentclientprotocol/claude-agent-acp", "0.117.0", withIdle, true, true},
 		{"claude before promptRequired", "@agentclientprotocol/claude-agent-acp", "0.80.9", advertised, true, false},
 		{"stock codex 2.1.1 starts detached turns", "@agentclientprotocol/codex-acp", "2.1.1", advertised, true, false},
 		{"sam codex c2.2 lacks backport", "@agentclientprotocol/codex-acp", "2.1.1-sam-c2.2", advertised, true, false},
@@ -557,8 +567,9 @@ func TestSteersAreSentOneAtATimeAndNeverHoldThePromptGate(t *testing.T) {
 	h.agent.assertNoSteer(t)
 }
 
-// A capability advertisement does not prove that steering preserves stop semantics.
-func TestClaudeSteerLeavesRunningTurnUntouched(t *testing.T) {
+// A capability advertisement does not prove that steering preserves stop
+// semantics: Claude ACP before 0.117.0 advertises steering but steers at "now".
+func TestClaudeBeforePriorityNextSteerLeavesRunningTurnUntouched(t *testing.T) {
 	h := newSteerHarness(t, steeringSupport{Known: true, Advertised: true, PromptRequired: true, Adapter: "@agentclientprotocol/claude-agent-acp", Version: "0.102.0"})
 	id, _ := h.startTurn(t)
 	claimed := false

@@ -17,6 +17,8 @@ const (
 
 	MessageTypeSessionList       MessageType = "session_list"
 	MessageTypeSessionReattached MessageType = "session_reattached"
+	MessageTypeOutput            MessageType = "output"
+	MessageTypePong              MessageType = "pong"
 	MessageTypeScrollback        MessageType = "scrollback"
 )
 

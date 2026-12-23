@@ -6,9 +6,10 @@
  * render a teaching widget would be the wrong trade. `catalog.ts` is therefore a snapshot, and
  * this test is what stops the snapshot going stale silently.
  *
- * Read the literal declarations so this suite runs without building the provider adapters or
- * their dependencies. Scaleway keeps its size table and region list in separate files.
+ * It reads provider source as text to avoid importing/building other packages. The known
+ * literal blocks are checked directly, so adding a runtime import cannot break this test.
  *
+
  * Every extraction asserts a non-trivial match count, so a regex that silently matches nothing
  * fails loudly instead of reporting "no drift" (rule 02: the absence of results and the absence
  * of failures are not the same thing).
@@ -25,36 +26,36 @@ const REPO_ROOT = join(__dirname, '..', '..', '..');
 const PROVIDERS_SRC = join(REPO_ROOT, 'packages', 'providers', 'src');
 
 interface SourceSpec {
-  files: string[];
+  file: string;
   sizeSymbol: string;
   locationSymbol: string;
 }
 
 const SOURCES: Record<ProviderId, SourceSpec> = {
   hetzner: {
-    files: ['hetzner-metadata.ts'],
+    file: 'hetzner-metadata.ts',
     sizeSymbol: 'HETZNER_SIZE_CONFIGS',
     locationSymbol: 'HETZNER_LOCATIONS',
   },
   scaleway: {
-    files: ['scaleway-metadata.ts', 'scaleway.ts'],
+    file: 'scaleway-metadata.ts',
     sizeSymbol: 'SCALEWAY_SIZE_CONFIGS',
     locationSymbol: 'SCALEWAY_LOCATIONS',
   },
   digitalocean: {
-    files: ['digitalocean-metadata.ts'],
+    file: 'digitalocean-metadata.ts',
     sizeSymbol: 'DIGITALOCEAN_SIZE_CONFIGS',
     locationSymbol: 'DIGITALOCEAN_LOCATIONS',
   },
   vultr: {
-    files: ['vultr-metadata.ts'],
+    file: 'vultr-metadata.ts',
     sizeSymbol: 'VULTR_SIZE_CONFIGS',
     locationSymbol: 'VULTR_LOCATIONS',
   },
 };
 
 function readProviderSource(spec: SourceSpec): string {
-  return spec.files.map((file) => readFileSync(join(PROVIDERS_SRC, file), 'utf8')).join('\n');
+  return readFileSync(join(PROVIDERS_SRC, spec.file), 'utf8');
 }
 
 /**
@@ -180,7 +181,9 @@ describe('placement catalog snapshot matches packages/providers', () => {
 describe('real SAM default mirrored by the explorer', () => {
   function readNumericConst(relativePath: string, symbol: string): number {
     const source = readFileSync(join(REPO_ROOT, relativePath), 'utf8');
-    const match = new RegExp(`export const ${symbol}\\s*(?::\\s*\\w+\\s*)?=\\s*([\\d_]+)`).exec(source);
+    const match = new RegExp(`export const ${symbol}\\s*(?::\\s*\\w+\\s*)?=\\s*([\\d_]+)`).exec(
+      source
+    );
     expect(
       match,
       `${symbol} not found in ${relativePath} — moved, renamed, or no longer a plain numeric literal`
@@ -196,5 +199,4 @@ describe('real SAM default mirrored by the explorer', () => {
     expect(upstream).toBeGreaterThan(0);
     expect(HOST_MEMORY_RESERVE_MB).toBe(upstream);
   });
-
 });

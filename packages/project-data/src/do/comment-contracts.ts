@@ -214,3 +214,19 @@ export class CommentLimitExceededError extends Error {
     this.name = 'CommentLimitExceededError';
   }
 }
+
+/** Domain identity restored once by the RPC client, shared by every transport mapper. */
+export type CommentError =
+  | CommentNotFoundError
+  | CommentValidationError
+  | CommentIdempotencyConflictError
+  | CommentLimitExceededError;
+
+export function isCommentError(err: unknown): err is CommentError {
+  return (
+    err instanceof CommentNotFoundError ||
+    err instanceof CommentValidationError ||
+    err instanceof CommentIdempotencyConflictError ||
+    err instanceof CommentLimitExceededError
+  );
+}

@@ -158,20 +158,23 @@ describe('Reliability C real SQLite storage', () => {
     expect((await checkMcpRateLimit(api.KV, identity, rollback)).allowed).toBe(false);
   });
 
-  it('denies delayed expired windows without recreating quota and recovers in a live window', async () => {
+  it('charges delayed expired windows to current quota without recreating expired counters', async () => {
     const ns = api.MCP_RATE_COUNTER!;
     const stub = ns.get(ns.idFromName(crypto.randomUUID())) as DurableObjectStub<McpRateCounter>;
-    const now = Math.floor(Date.now() / 1000);
-    for (let i = 0; i < 2; i++) {
-      expect(await stub.consume(now - 120, now - 60, 1)).toEqual({
-        allowed: false,
-        remaining: 0,
-        resetAt: now - 60,
-        retryAfter: 1,
-      });
-    }
-    expect((await stub.consume(now, now + 60, 1)).allowed).toBe(true);
-    expect((await stub.consume(now, now + 60, 1)).allowed).toBe(false);
+    const start = Math.floor(Date.now() / 60000) * 60;
+    expect(await stub.consume(start - 120, start - 60, 1)).toEqual({
+      allowed: true,
+      remaining: 0,
+      resetAt: start + 60,
+    });
+    expect((await stub.consume(start - 120, start - 60, 1)).allowed).toBe(false);
+    expect((await stub.consume(start, start + 60, 1)).allowed).toBe(false);
+    await runInDurableObject(stub, async (_instance, state) => {
+      expect(state.storage.sql.exec('SELECT * FROM counters').toArray()).toEqual([
+        { window_start: start, reset_at: start + 60, count: 1 },
+      ]);
+      expect(await state.storage.getAlarm()).toBe((start + 60) * 1000);
+    });
   });
 
   it('accepts a caller-pinned live window ahead of the DO clock without resetting quota', async () => {

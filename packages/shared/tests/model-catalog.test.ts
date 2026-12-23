@@ -133,6 +133,14 @@ describe('model-catalog', () => {
       expect(allModels.some((model) => model.id.startsWith('ministral-3-'))).toBe(false);
     });
 
+    it('does not advertise new native models before pinned-harness verification', () => {
+      // December 21 live probes: Vibe rejected the new model config; Gemini's
+      // prepaid account could not complete its prompt. See the compatibility task.
+      expect(isKnownModel('google-gemini', 'gemini-helium')).toBe(false);
+      expect(isKnownModel('mistral-vibe', 'mistral-5-0-flash')).toBe(false);
+      expect(isKnownModel('mistral-vibe', 'mistral-5-0-nano')).toBe(false);
+    });
+
     it('returns grouped models for google-gemini', () => {
       const groups = getModelGroupsForAgent('google-gemini');
       expect(groups.length).toBeGreaterThanOrEqual(1);
@@ -203,19 +211,32 @@ describe('model-catalog', () => {
       const groups = getModelGroupsForAgent('opencode');
       expect(groups.length).toBeGreaterThanOrEqual(2);
       const allModels = groups.flatMap((g) => g.models);
-      expect(allModels).toHaveLength(117);
+      expect(allModels).toHaveLength(125);
       for (const [id, name] of [
+        ['opencode/gemini-helium', 'Gemini Helium'],
+        ['opencode/muse-ember-1.1', 'Muse Ember 1.1'],
+        ['opencode/deepseek-v4.1-flash-fast', 'DeepSeek V4.1 Flash 1214 Fast'],
+        ['opencode/minimax-m3.1-flash', 'MiniMax M3.1 Flash'],
+        ['opencode/nemotron-3.5-super-vl', 'Nemotron 3.5 Super VL'],
+        ['opencode/glm-5.3-fast', 'GLM-5.3 Fast'],
+        ['opencode/kimi-k3.1-pro-fast', 'Kimi K3.1 Pro Fast'],
+        ['opencode/hy4', 'Hy4'],
+        ['opencode/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash 1214'],
+        ['opencode/deepseek-v4.1-flash-free', 'DeepSeek V4.1 Flash 1214 Free'],
+        ['opencode-go/muse-ember-1.1', 'Muse Ember 1.1'],
+        ['opencode-go/deepseek-v4.1-flash-fast', 'DeepSeek V4.1 Flash 1214 Fast'],
+        ['opencode-go/glm-5.3-fast', 'GLM-5.3 Fast'],
+        ['opencode-go/kimi-k3.1-pro-fast', 'Kimi K3.1 Pro Fast'],
+        ['opencode-go/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash 1214'],
         ['opencode/gemini-4-neon', 'Gemini 4 Neon'],
         ['opencode/gpt-6.3-astra', 'GPT-6.3 Astra'],
         ['opencode/muse-ember-1.1-free', 'Muse Ember 1.1 Free'],
-        ['opencode/deepseek-v4.1-flash-ultra-fast', 'DeepSeek V4.1 Flash Ultra Fast'],
+        ['opencode/deepseek-v4.1-flash-ultra-fast', 'DeepSeek V4.1 Flash 1214 Ultra Fast'],
         ['opencode/flint-v1.1-free', 'Flint 1.1 Free'],
         ['opencode/amazon-ergo-1.0', 'Amazon Ergo 1.0'],
         ['opencode/qwen3.8-omni-flash', 'Qwen3.8 Omni Flash'],
-        ['opencode-go/muse-ember-1.1-free', 'Muse Ember 1.1 Free'],
         ['opencode/gpt-6.2-astra', 'GPT-6.2 Astra'],
         ['opencode/gpt-6.2-sol', 'GPT-6.2 Sol'],
-        ['opencode/tidepool-alpha-free', 'Tidepool Alpha Free'],
         ['opencode/subq-savant-1.4-free', 'SubQ Savant 1.4 Free'],
         ['opencode/kimi-k3.1-pro', 'Kimi K3.1 Pro'],
         ['opencode-go/step-5', 'Step 5'],
@@ -229,6 +250,10 @@ describe('model-catalog', () => {
         expect(allModels.find((model) => model.id === id)?.name, id).toBe(name);
       }
       for (const id of [
+        'opencode/tidepool-alpha-free',
+        'opencode-go/muse-ember-1.1-free',
+        'opencode-go/muse-spark-1.2-contributor',
+        'opencode-go/muse-spark-1.3-contributor',
         'opencode/claude-sonnet-4-5',
         'opencode/flint-40b-free',
         'opencode/tinsel-alpha-free',
@@ -298,7 +323,7 @@ describe('model-catalog', () => {
       expect(allModels.some((m) => m.id === 'opencode-go/glm-5.1')).toBe(false);
       expect(allModels.some((m) => m.id === 'opencode-go/qwen3.6-plus')).toBe(false);
       expect(allModels.some((m) => m.id === 'opencode-go/gemini-4-argon')).toBe(true);
-      expect(allModels.some((m) => m.id === 'opencode-go/muse-spark-1.3-contributor')).toBe(true);
+      expect(allModels.some((m) => m.id === 'opencode-go/muse-spark-1.3-contributor')).toBe(false);
       expect(allModels.some((m) => m.id === 'opencode-go/ox-alpha-free')).toBe(false);
     });
   });
@@ -310,6 +335,8 @@ describe('model-catalog', () => {
       expect(models.some((m) => m.id === 'claude-fable-5-2')).toBe(true);
       expect(models.some((m) => m.id === 'claude-fable-5-1')).toBe(true);
       expect(models.some((m) => m.id === 'claude-fable-5')).toBe(true);
+      expect(models.some((m) => m.id === 'claude-opus-5-6')).toBe(true);
+      expect(models.some((m) => m.id === 'claude-sonnet-5-6')).toBe(true);
       expect(models.some((m) => m.id === 'claude-opus-5-5')).toBe(true);
       expect(models.some((m) => m.id === 'claude-sonnet-5-5')).toBe(true);
       expect(models.some((m) => m.id === 'claude-haiku-5-5')).toBe(true);
@@ -330,8 +357,10 @@ describe('model-catalog', () => {
         'claude-fable-5-2',
         'claude-fable-5-1',
         'claude-fable-5',
+        'claude-opus-5-6',
         'claude-opus-5-5',
         'claude-opus-5',
+        'claude-sonnet-5-6',
         'claude-sonnet-5-5',
         'claude-sonnet-5',
         'claude-haiku-5-5',
@@ -344,6 +373,8 @@ describe('model-catalog', () => {
       );
       // Native 1M models (Claude 5 family) are base IDs — no [1m] selector variants.
       expect(models.some((model) => model.id === 'claude-sonnet-5[1m]')).toBe(false);
+      expect(models.some((model) => model.id === 'claude-opus-5-6[1m]')).toBe(false);
+      expect(models.some((model) => model.id === 'claude-sonnet-5-6[1m]')).toBe(false);
       expect(models.some((model) => model.id === 'claude-opus-5-5[1m]')).toBe(false);
       expect(models.some((model) => model.id === 'claude-opus-5[1m]')).toBe(false);
       expect(models.some((model) => model.id === 'claude-fable-5-2[1m]')).toBe(false);
@@ -411,6 +442,8 @@ describe('model-catalog', () => {
     it('returns true for a known claude model', () => {
       expect(isKnownModel('claude-code', 'claude-fable-5-2')).toBe(true);
       expect(isKnownModel('claude-code', 'claude-fable-5-1')).toBe(true);
+      expect(isKnownModel('claude-code', 'claude-opus-5-6')).toBe(true);
+      expect(isKnownModel('claude-code', 'claude-sonnet-5-6')).toBe(true);
       expect(isKnownModel('claude-code', 'claude-opus-5-5')).toBe(true);
       expect(isKnownModel('claude-code', 'claude-sonnet-5-5')).toBe(true);
       expect(isKnownModel('claude-code', 'claude-opus-5')).toBe(true);

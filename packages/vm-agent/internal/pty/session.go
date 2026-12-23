@@ -38,6 +38,7 @@ type Session struct {
 	OutputBuffer   *RingBuffer
 	orphanTimer    *time.Timer
 	attachedWriter io.Writer
+	attachment     *Attachment
 	closeGrace     time.Duration
 	waitProcess    func() error
 	processGroup   bool
@@ -251,6 +252,16 @@ func (s *Session) StartOutputReader(onOutput func(sessionID string, data []byte)
 			}
 		}
 	}()
+}
+
+// StartAttachedOutputReader keeps one reader for the lifetime of the PTY;
+// replacing a connection changes only its writer, never starts a competing reader.
+func (s *Session) StartAttachedOutputReader() {
+	s.StartOutputReader(func(_ string, data []byte) {
+		if writer := s.GetAttachedWriter(); writer != nil {
+			_, _ = writer.Write(data)
+		}
+	}, nil)
 }
 
 // Close closes the PTY session.

@@ -47,6 +47,21 @@ GitLab-backed project browsing follows the same product model: repository access
 | `REPO_BROWSE_MAX_INLINE_BYTES`  | `1000000` | Max bytes to inline as text in the file viewer; larger files stream as a download. |
 | `REPO_BROWSE_MAX_COMPARE_FILES` | `300`     | Max changed files returned by an Artifacts diff before the result is truncated.    |
 
+SAM-native (Artifacts) repositories also have safety limits for **Browse** and **Changes**, read by
+`packages/repo-hosting/src/repo-browse/artifacts-budget.ts`. Reaching one shows the message
+described in [When browsing reaches a limit](#when-browsing-reaches-a-limit).
+
+| Variable                              | Default            | Purpose                                                        |
+| ------------------------------------- | ------------------ | -------------------------------------------------------------- |
+| `ARTIFACTS_BROWSE_MAX_TRANSFER_BYTES` | `4194304` (4 MiB)  | Bytes downloaded from the repository for one request           |
+| `ARTIFACTS_BROWSE_MAX_EXPANDED_BYTES` | `8388608` (8 MiB)  | Bytes after decompressing what was downloaded                  |
+| `ARTIFACTS_BROWSE_MAX_OBJECT_BYTES`   | `1048576` (1 MiB)  | Size of any one file or git object read                        |
+| `ARTIFACTS_BROWSE_MAX_OBJECTS`        | `10000`            | Git objects (files, folders, commits) one request may visit    |
+| `ARTIFACTS_BROWSE_MAX_DIFF_BYTES`     | `131072` (128 KiB) | Text compared when building a diff                             |
+| `ARTIFACTS_BROWSE_MAX_DIFF_EDITS`     | `512`              | Edits in one file's diff                                       |
+| `ARTIFACTS_BROWSE_MAX_CONCURRENT`     | `1`                | Browse requests one Worker instance runs at once (others wait) |
+| `ARTIFACTS_BROWSE_TIMEOUT_MS`         | `15000`            | Time one browse request may take                               |
+
 ## When browsing reaches a limit
 
 For SAM-native repositories, Browse and Changes have safety limits. If a repository or comparison exceeds them, Files shows an explanation and asks you to open the repository in a workspace. It does not show an empty repository or claim that there are no changes. Large individual files, many paths, or a complex diff can reach a limit even when the downloaded repository is small.

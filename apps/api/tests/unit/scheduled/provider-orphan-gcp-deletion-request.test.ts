@@ -290,11 +290,11 @@ describe('GCP orphan deletion request — real sweep entry point, real GcpProvid
     const starved = await runProviderOrphanReconciliation(
       env({ NODE_STOPPED_HANDOFF_SWEEP_BUDGET_MS: '1' })
     );
-    expect(starved).toMatchObject({ scanned: 2, deletionRequested: 0, destroyed: 0, errors: 0 });
+    expect(starved).toMatchObject({ scanned: 0, deletionRequested: 0, destroyed: 0, errors: 1 });
     expect(deletes).toEqual([]);
-    expect(vi.mocked(log.info)).toHaveBeenCalledWith(
-      'provider_orphan.sweep_budget_reached',
-      expect.objectContaining({ remaining: 2 })
+    expect(vi.mocked(log.error)).toHaveBeenCalledWith(
+      'provider_orphan.operation_failed',
+      expect.objectContaining({ operation: 'listVMs' })
     );
 
     const next = await runProviderOrphanReconciliation(env());
@@ -362,10 +362,16 @@ describe('GCP orphan deletion request — real sweep entry point, real GcpProvid
       expect(deletes).toEqual([]);
       expect(result).toMatchObject({ deletionRequested: 0, destroyed: 0, errors: 1 });
       expect(vi.mocked(log.error)).toHaveBeenCalledWith(
-        'provider_orphan.destroy_failed',
-        expect.objectContaining({ error: expect.stringMatching(/refusing to delete it/) })
+        'provider_orphan.operation_failed',
+        expect.objectContaining({ operation: 'requestVMDeletion' })
       );
-      expect(vi.mocked(persistError)).not.toHaveBeenCalled();
+      expect(vi.mocked(persistError)).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          context: expect.objectContaining({ operation: 'requestVMDeletion' }),
+        }),
+        expect.anything()
+      );
     }
   );
 
@@ -411,9 +417,9 @@ describe('GCP orphan deletion request — real sweep entry point, real GcpProvid
 
     expect(result).toMatchObject({ deletionRequested: 1, errors: 1 });
     expect(deletes).toEqual(['vm-owned-2']);
-    expect(vi.mocked(log.warn)).toHaveBeenCalledWith(
-      'provider_orphan.final_ownership_unavailable',
-      expect.anything()
+    expect(vi.mocked(log.error)).toHaveBeenCalledWith(
+      'provider_orphan.operation_failed',
+      expect.objectContaining({ operation: 'getVM' })
     );
   });
 

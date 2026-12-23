@@ -220,8 +220,8 @@ describe('deployment workflow hardening', () => {
 
     for (const file of workflowFileNames()) {
       for (const [jobKey, job] of Object.entries(parsedWorkflow(file).jobs ?? {})) {
-        // `::error::` lines quote a recovery command for the operator to run
-        // by hand (see update-self-hosted.yml); they are echoed, never run.
+        // `::error::` lines may quote a recovery command for the operator to
+        // run by hand; they are echoed, never run.
         // BOTH checks below must read the filtered text: reading the raw text
         // for the identity check would let a job that merely *prints*
         // `git config user.email` in an error hint pass as compliant.

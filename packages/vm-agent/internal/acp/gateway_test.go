@@ -278,8 +278,10 @@ func TestGetAgentCommandInfoClaudeCode(t *testing.T) {
 func TestGetAgentCommandInfoClaudeCodeRequiresCatalogCapableCli(t *testing.T) {
 	t.Parallel()
 
+	// Claude Opus 5.6 and Sonnet 5.6 require Claude Code 2.1.354 or later
+	// (code.claude.com/docs/en/model-config).
 	info := getAgentCommandInfo("claude-code", "api-key")
-	if !strings.Contains(info.installCmd, "@anthropic-ai/claude-code@2.1.321") {
+	if !strings.Contains(info.installCmd, "@anthropic-ai/claude-code@2.1.354") {
 		t.Fatalf("installCmd=%q, want pinned Claude Code CLI", info.installCmd)
 	}
 	minParts := strings.Split(claudeCodeMinVersion, ".")
@@ -590,10 +592,22 @@ func TestGetAgentExtraEnvVars_MistralVibe(t *testing.T) {
 	}
 }
 
+func TestGetAgentExtraEnvVars_ClaudeRunsVerifiedCompanionCLI(t *testing.T) {
+	t.Parallel()
+
+	// The installed-check verifies `claude --version`, so the adapter must run
+	// that binary (claude_companion_cli_test.go proves it through the adapter).
+	got := getAgentExtraEnvVars("claude-code")
+	want := []string{"CLAUDE_CODE_EXECUTABLE=claude", "DISABLE_AUTOUPDATER=1"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("getAgentExtraEnvVars(claude-code) = %v, want %v", got, want)
+	}
+}
+
 func TestGetAgentExtraEnvVars_OtherAgents(t *testing.T) {
 	t.Parallel()
 
-	for _, agent := range []string{"claude-code", "openai-codex", "google-gemini", "unknown"} {
+	for _, agent := range []string{"openai-codex", "google-gemini", "unknown"} {
 		if envVars := getAgentExtraEnvVars(agent); len(envVars) != 0 {
 			t.Errorf("getAgentExtraEnvVars(%q) returned %v, want nil", agent, envVars)
 		}

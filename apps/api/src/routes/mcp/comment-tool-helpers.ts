@@ -12,6 +12,7 @@ import type { MessageCommentThreadStatus } from '@simple-agent-manager/shared';
 
 import { log } from '../../lib/logger';
 import { isMessageCommentServiceError } from '../../services/message-comments';
+import { isCommentError } from '../../services/project-data';
 import { INTERNAL_ERROR, INVALID_PARAMS, jsonRpcError, type JsonRpcResponse } from './_helpers';
 
 /**
@@ -77,6 +78,10 @@ export function mapCommentError(
   logTag: string,
   logContext: Record<string, unknown>
 ): JsonRpcResponse {
+  // The ProjectData client restores typed domain errors after the real DO RPC.
+  if (isCommentError(err)) {
+    return jsonRpcError(requestId, INVALID_PARAMS, err.message);
+  }
   if (isMessageCommentServiceError(err)) {
     const code = err.code === 'unavailable' ? INTERNAL_ERROR : INVALID_PARAMS;
     return jsonRpcError(requestId, code, err.message);

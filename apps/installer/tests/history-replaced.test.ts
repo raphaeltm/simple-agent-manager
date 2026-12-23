@@ -176,10 +176,12 @@ describe('the owner’s update across a replaced history', () => {
     await w.page();
     expect(manifest(w).lastSuccessfulCommit).toBe(later);
 
-    // The new baseline: an older release of the new history is refused as not forward...
+    // The new baseline: an older release of the new history is never offered (the installation
+    // is ahead of it, so the page says so)...
     release.current = older;
     const behind = flat(await (await w.request('/update-preview', {})).text());
-    expect(behind).toContain('older than or diverges');
+    expect(behind).toContain('You are ahead of Daily');
+    expect(behind).not.toContain('name="approval"');
     expect(behind).not.toContain('GitHub history was replaced');
     // ...and a newer one is an ordinary update again.
     release.current = newer;

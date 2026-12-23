@@ -4,28 +4,30 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
 
 func TestClaudeInstalledCheckRejectsStaleRuntime(t *testing.T) {
 	t.Parallel()
-	adapter := claudeACPSteerSafeVersion
-	stock := strings.TrimPrefix(claudeACPInstallPackage, "@agentclientprotocol/claude-agent-acp@")
+	adapter := strings.TrimPrefix(claudeACPInstallPackage, claudeACPAdapterName+"@")
 	for _, credential := range []string{"api-key", "oauth-token"} {
 		for _, tt := range []struct {
 			name, adapter, cli string
 			wantOK             bool
 		}{
-			{"supported", adapter, "2.1.321 (Claude Code)", true},
-			{"minimum", adapter, "2.1.321 (Claude Code)", true},
-			{"stale embedded SDK with new CLI", "0.88.0", "2.1.321 (Claude Code)", false},
-			// The unpatched pin still runs; patchAgentBinary upgrades it in place.
-			{"stock unpatched adapter", stock, "2.1.321 (Claude Code)", true},
-			{"other adapter build", stock + "-other", "2.1.321 (Claude Code)", false},
-			{"stale companion", adapter, "2.1.319 (Claude Code)", false},
+			{"supported", adapter, claudeCodeMinVersion + " (Claude Code)", true},
+			{"stale embedded SDK with new CLI", "0.88.0", claudeCodeMinVersion + " (Claude Code)", false},
+			// A runtime from before the steering patch was retired reinstalls.
+			{"retired SAM-patched adapter", "0.102.0-sam-s1", claudeCodeMinVersion + " (Claude Code)", false},
+			{"previous stock adapter", "0.102.0", claudeCodeMinVersion + " (Claude Code)", false},
+			{"other adapter build", adapter + "-other", claudeCodeMinVersion + " (Claude Code)", false},
+			{"stale companion", adapter, previousPatch(t, claudeCodeMinVersion) + " (Claude Code)", false},
+			{"newer adapter than the pin", "0.120.0", claudeCodeMinVersion + " (Claude Code)", false},
+			{"next major CLI", adapter, "3.0.0 (Claude Code)", true},
 			{"reported failure", "0.73.0", "2.1.257 (Claude Code)", false},
-			{"missing adapter", "", "2.1.321 (Claude Code)", false},
+			{"missing adapter", "", claudeCodeMinVersion + " (Claude Code)", false},
 			{"malformed CLI", adapter, "unknown", false},
 			{"missing CLI", adapter, "", false},
 			{"newer CLI", adapter, "2.2.0 (Claude Code)", true},
@@ -136,4 +138,15 @@ func TestOtherHarnessInstalledChecksRejectStaleVersions(t *testing.T) {
 			}
 		})
 	}
+}
+
+// previousPatch returns the version one patch below a major.minor.patch floor.
+func previousPatch(t *testing.T, version string) string {
+	t.Helper()
+	parts := strings.Split(version, ".")
+	patch, err := strconv.Atoi(parts[len(parts)-1])
+	if len(parts) != 3 || err != nil || patch == 0 {
+		t.Fatalf("cannot derive the patch below %q", version)
+	}
+	return strings.Join(append(parts[:2:2], strconv.Itoa(patch-1)), ".")
 }

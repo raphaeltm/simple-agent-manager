@@ -199,6 +199,17 @@ const FAILURE_RULES: FailureRule[] = [
     ],
   },
   {
+    // Same startup category, with guidance specific to a bad Instant image.
+    // Display-time only; automatic retries are owned by the container startup path.
+    code: 'provisioning',
+    label: 'Instant startup failed',
+    explanation: 'The Instant image has missing or unreadable startup files (baked_artifact_missing).',
+    guidance: 'Retry after the update completes. If it repeats, report the failed Instant image to an administrator.',
+    retryable: true,
+    diagnosable: true,
+    patterns: [/\binstant container bootstrap failed: baked_artifact_missing\b/],
+  },
+  {
     code: 'agent-install',
     label: 'Agent install failed',
     explanation: 'The coding agent could not be installed inside the workspace.',

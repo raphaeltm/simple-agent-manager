@@ -43,7 +43,12 @@ import type {
   UpdateCommentStatusInput,
   UpdateFileCommentStatusInput,
 } from '../do/comment-contracts';
-import { CommentNotFoundError, CommentValidationError } from '../do/comment-contracts';
+import {
+  CommentIdempotencyConflictError,
+  CommentLimitExceededError,
+  CommentNotFoundError,
+  CommentValidationError,
+} from '../do/comment-contracts';
 import type { ProjectDataGroupedFtsCleanupResult } from '../do/grouped-fts-cleanup';
 import type {
   GroupedFtsWallRecoveryRequest,
@@ -101,6 +106,7 @@ export {
   CommentLimitExceededError,
   CommentNotFoundError,
   CommentValidationError,
+  isCommentError,
 } from '../do/comment-contracts';
 export {
   AgentMessageRecipientUnavailableError,
@@ -272,7 +278,17 @@ function normalizeProjectDataCommentRpcError(err: unknown): Error | null {
   if (err.message.startsWith(validationPrefix)) {
     return new CommentValidationError(err.message.slice(validationPrefix.length));
   }
+  const conflictPrefix = 'CommentIdempotencyConflictError: ';
+  if (err.message === conflictPrefix + new CommentIdempotencyConflictError().message) {
+    return new CommentIdempotencyConflictError();
+  }
+  const limitPrefix = 'CommentLimitExceededError: ';
+  if (err.message.startsWith(limitPrefix)) {
+    return new CommentLimitExceededError(err.message.slice(limitPrefix.length));
+  }
   switch (err.message) {
+    case 'CommentNotFoundError: Library file not found':
+      return new CommentNotFoundError('Library file');
     case 'CommentNotFoundError: Chat session not found':
       return new CommentNotFoundError('Chat session');
     case 'CommentNotFoundError: Message not found':

@@ -363,14 +363,11 @@ func anthropicMessage(w http.ResponseWriter, text string) {
 	_, _ = w.Write(data)
 }
 
-// SAM's patched Claude ACP steers at priority "next": a steer sent while the
-// model is generating (no tool queued) must still reach a later model call of
-// the same turn, which completes exactly once.
-func TestPatchedClaudeAdapterSteersRunningTurn(t *testing.T) {
-	adapter, claude := os.Getenv("SAM_STEER_CLAUDE_ACP_PATCHED"), os.Getenv("SAM_STEER_CLAUDE_CODE")
-	if adapter == "" || claude == "" {
-		t.Skip("set SAM_STEER_CLAUDE_ACP_PATCHED (patched claude-agent-acp bin) and SAM_STEER_CLAUDE_CODE (claude 2.1.321)")
-	}
+// Claude ACP 0.117.0+ steers at priority "next": a steer sent while the model
+// is generating (no tool queued) must still reach a later model call of the
+// same turn, which completes exactly once.
+func TestShippedClaudeAdapterSteersRunningTurn(t *testing.T) {
+	adapter, claude := realClaudeAdapterBinaries(t)
 	const turnMarker = "Create a todo file for the project."
 	model, server := newSteerModel(t, func(p string) bool { return strings.HasSuffix(p, "/v1/messages") },
 		func(w http.ResponseWriter, _ int, body string) {

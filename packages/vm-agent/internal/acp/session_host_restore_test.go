@@ -119,7 +119,7 @@ func installFakeAgentBinary(t *testing.T, command string) {
 		t.Fatal(err)
 	}
 	if command == "claude-agent-acp" {
-		adapterScript := "#!/bin/sh\nprintf '%s\\n' '" + claudeACPSteerSafeVersion + "'\n"
+		adapterScript := "#!/bin/sh\nprintf '%s\\n' '" + strings.TrimPrefix(claudeACPInstallPackage, claudeACPAdapterName+"@") + "'\n"
 		if err := os.WriteFile(filepath.Join(dir, command), []byte(adapterScript), 0o755); err != nil {
 			t.Fatal(err)
 		}

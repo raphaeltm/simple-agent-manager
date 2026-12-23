@@ -155,13 +155,18 @@ export async function signOut() {
     .then((m) => m.removeAllPersistedQueryCaches())
     .catch(() => undefined);
   try {
-    await authClient.signOut({
+    // BetterAuth reports an HTTP failure in the result rather than throwing, so surface it the
+    // same way as a network failure: callers must be able to tell that nothing was signed out.
+    const result = await authClient.signOut({
       fetchOptions: {
         onSuccess: () => {
           window.location.href = '/';
         },
       },
     });
+    if (result?.error) {
+      throw new Error(result.error.message || 'Could not sign out. Try again.');
+    }
   } catch (err) {
     resetAuthRevoked();
     throw err;

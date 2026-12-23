@@ -23,17 +23,13 @@ permissions:
 concurrency:
   # Pull requests share one group per PR and cancel superseded commits. Every other
   # event (main pushes, manual runs) gets one group per commit, so a second main merge
-  # does not wait for the previous main run to finish. An older main run that finishes
-  # late cannot deploy over a newer one: deploy.yml serializes production runs and
-  # scripts/deploy/validate-production-dispatch.ts only deploys the current main tip.
-  # GitHub keeps one pending deploy run, so an older run's deploy can replace the tip's
-  # pending one; the gate then deploys the tip itself when the tip's CI is green, and
-  # otherwise waits for the tip's own CI completion to trigger its deploy.
+  # does not wait for the previous main run to finish.
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   # Metadata edits supersede the old run too: squash inputs changed, so its
   # result is stale. Run the full selected suite to preserve the single required
   # aggregate gate; a narrower edit run could falsely satisfy that gate.
-  # Keep main CI runs alive so every successful main merge can trigger production deploy.
+  # Keep main CI runs alive: release.yml tags only a main commit whose own CI run succeeded,
+  # and a manual Deploy Production run requires the same.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -42,8 +38,8 @@ jobs:
     # Fork bypass: on a push to main in a fork (self-host), skip the canonical
     # repo's full CI suite. Pull requests always run CI (any repo), and the
     # canonical repo always runs CI. Fork operators update their running SAM
-    # instance by manually running Deploy Production on main; the workflow_run
-    # production deploy path is for the canonical repository's successful CI.
+    # instance through an installation service, or by manually running Deploy
+    # Production on main.
     # Because every other job depends on `changes` (directly via `needs`, or
     # explicitly via this same guard), skipping `changes` cascades a skip across
     # the whole workflow.
@@ -296,6 +292,11 @@ jobs:
               - '.github/workflows/claude.yml'
               - '.github/workflows/provision*.yml'
               - '.github/workflows/teardown*.yml'
+              # Release channels: Daily (release.yml), Edge and Versioned, and their step tests.
+              - '.github/workflows/release.yml'
+              - '.github/workflows/edge.yml'
+              - '.github/workflows/cut-version.yml'
+              - 'scripts/quality/release*.test.ts'
             ci-workflow:
               - '.github/workflows/ci.yml'
               - '.github/workflows/codspeed.yml'
@@ -1308,6 +1309,29 @@ jobs:
         working-directory: packages/vm-agent
         run: go test -race ./...
 
+      # The Claude ACP adapter and Claude Code CLI pinned in the install manifest, for the
+      # real-adapter Claude tests: steering, the genuine-stop control and the companion CLI
+      # the adapter runs. They talk to a local fake model server and need no credentials.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Install pinned Claude adapter and CLI
+        run: |
+          prefix="$RUNNER_TEMP/claude-acp"
+          pins=$(node -e 'const m=require("./packages/shared/src/agent-install-manifest.json").find((a)=>a.agentType==="claude-code");console.log(`${m.package}@${m.version} ${m.npmCompanion.package}@${m.npmCompanion.version}`)')
+          npm install -g --prefix "$prefix" --ignore-scripts $pins
+          node "$prefix/lib/node_modules/@anthropic-ai/claude-code/install.cjs"
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+
+      - name: Run real Claude adapter tests
+        working-directory: packages/vm-agent
+        env:
+          SAM_REQUIRE_REAL_CLAUDE_ADAPTER_TESTS: '1'
+        run: |
+          SAM_STEER_CLAUDE_ACP="$(command -v claude-agent-acp)" SAM_STEER_CLAUDE_CODE="$(command -v claude)" \
+            go test -race -count=1 -v ./internal/acp -run 'TestShippedClaude'
+
       # Static, host-independent release bytes: the deploy refuses to overwrite an immutable
       # release key with different bytes, so Actions and the installer must agree.
       - name: Verify reproducible static VM Agent build
@@ -1519,6 +1543,11 @@ jobs:
 
       - name: Install devcontainers CLI
         run: npm install -g --ignore-scripts "@devcontainers/cli@${DEVCONTAINERS_CLI_VERSION}"
+
+      - name: Configure Docker Hub cache
+        run: |
+          sudo node scripts/deploy/configure-docker-mirror.mjs /etc/docker/daemon.json https://mirror.gcr.io
+          sudo systemctl restart docker
 
       - name: Prepare devcontainer fixture images
         run: bash scripts/ci/prepare-devcontainer-fixture-images.sh
@@ -1760,6 +1789,11 @@ jobs:
 
       - name: Install devcontainer CLI
         run: npm install -g --ignore-scripts "@devcontainers/cli@${DEVCONTAINERS_CLI_VERSION}"
+
+      - name: Configure Docker Hub cache
+        run: |
+          sudo node scripts/deploy/configure-docker-mirror.mjs /etc/docker/daemon.json https://mirror.gcr.io
+          sudo systemctl restart docker
 
       - name: Prepare devcontainer fixture images
         run: bash scripts/ci/prepare-devcontainer-fixture-images.sh

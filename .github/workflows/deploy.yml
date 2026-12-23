@@ -1,11 +1,12 @@
 name: Deploy Production
 
 on:
-  # Canonical repo auto-deploys after successful main CI. Forked self-host
-  # installs should update by manually running this workflow on main.
-  workflow_run:
-    workflows: ['CI']
-    types: [completed]
+  # Manual only. Production updates through its installation service, which installs a
+  # daily release (release.yml) when the operator approves the update. This workflow is
+  # the audited emergency path: it never runs on its own, and it deploys only the current
+  # main tip, which must have a successful CI run unless an audited emergency override
+  # reason is given (scripts/deploy/validate-production-dispatch.ts). Self-host forks that
+  # have not moved to an installation service also update by running it on main.
   workflow_dispatch:
     inputs:
       target_commit_sha:
@@ -31,21 +32,12 @@ permissions:
   contents: read
   actions: read
 
-# Serialize only trusted production candidates. Every no-op/untrusted event gets
-# a unique group so it cannot replace GitHub's single pending production run.
+# Serialize trusted production runs (main only). A dispatch from any other ref gets a
+# unique group so it cannot replace GitHub's single pending production run.
 concurrency:
   group: >-
     ${{
-      (
-        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-        (
-          github.event_name == 'workflow_run' &&
-          github.event.workflow_run.conclusion == 'success' &&
-          github.event.workflow_run.event == 'push' &&
-          github.event.workflow_run.head_branch == 'main' &&
-          github.event.workflow_run.head_repository.full_name == github.repository
-        )
-      ) &&
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') &&
       'deploy-production' ||
       format('deploy-production-noop-{0}', github.run_id)
     }}
@@ -79,118 +71,17 @@ jobs:
           EMERGENCY_OVERRIDE_REASON: ${{ inputs.emergency_override_reason }}
           PRODUCTION_DEPLOY_OVERRIDE_REASON_MIN_LENGTH: ${{ vars.PRODUCTION_DEPLOY_OVERRIDE_REASON_MIN_LENGTH }}
 
-  validate-automatic-dispatch:
-    name: Validate automatic production target
-    if: >-
-      github.event_name == 'workflow_run' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
-    runs-on: ubuntu-latest
-    # deployments: read lets the gate read the production deployment markers written by
-    # mark-production-deployment, so a tip that is already deployed is not deployed twice.
-    permissions:
-      contents: read
-      actions: read
-      deployments: read
-    outputs:
-      # Empty when the gate decides not to deploy (tip CI not green yet, or tip already
-      # deployed). The deploy job must then be skipped: deploy-reusable.yml would
-      # otherwise fall back to github.sha.
-      deploy_sha: ${{ steps.gate.outputs.deploy_sha }}
-    steps:
-      - name: Checkout trusted current main
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/heads/main
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
-          cache: 'pnpm'
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-      # Overlapping main CI runs finish out of order and GitHub keeps one pending run per
-      # concurrency group, so this run may have been triggered by an older commit. The
-      # gate therefore selects the current main tip (read now, after the queue) and
-      # deploys it only when the tip has its own successful CI push run on main.
-      - name: Select current main tip after deployment queue
-        id: gate
-        run: pnpm tsx scripts/deploy/validate-production-dispatch.ts
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          TRIGGERING_COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
-
   # Gate only on the GitHub Actions CI workflow result. SonarCloud is a
   # separate GitHub App check and must not suppress production deploys.
+  # No status function in `if:`, so success() is implied: a failed or skipped validation
+  # skips the deploy. The non-empty check guards deploy-reusable.yml's github.sha fallback.
   deploy:
-    needs: [validate-manual-dispatch, validate-automatic-dispatch]
-    if: >-
-      always() &&
-      (
-        (
-          github.event_name == 'workflow_dispatch' &&
-          needs.validate-manual-dispatch.result == 'success'
-        ) ||
-        (
-          github.event_name == 'workflow_run' &&
-          needs.validate-automatic-dispatch.result == 'success' &&
-          needs.validate-automatic-dispatch.outputs.deploy_sha != ''
-        )
-      )
+    needs: [validate-manual-dispatch]
+    if: ${{ needs.validate-manual-dispatch.outputs.deploy_sha != '' }}
     uses: ./.github/workflows/deploy-reusable.yml
     with:
       environment: production
-      target_commit_sha: ${{ github.event_name == 'workflow_dispatch' && needs.validate-manual-dispatch.outputs.deploy_sha || needs.validate-automatic-dispatch.outputs.deploy_sha }}
+      target_commit_sha: ${{ needs.validate-manual-dispatch.outputs.deploy_sha }}
       skip_agent: ${{ inputs.skip_agent || false }}
       dry_run: ${{ inputs.dry_run || false }}
     secrets: inherit
-
-  mark-production-deployment:
-    name: Record successful production deployment
-    needs: [validate-manual-dispatch, validate-automatic-dispatch, deploy]
-    if: >-
-      always() &&
-      github.repository == 'raphaeltm/simple-agent-manager' &&
-      needs.deploy.result == 'success' &&
-      inputs.dry_run != true
-    runs-on: ubuntu-latest
-    permissions:
-      deployments: write
-    steps:
-      - name: Record production deployment marker
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPOSITORY: ${{ github.repository }}
-          DEPLOY_SHA: ${{ github.event_name == 'workflow_dispatch' && needs.validate-manual-dispatch.outputs.deploy_sha || needs.validate-automatic-dispatch.outputs.deploy_sha }}
-          DEPLOYMENT_ENVIRONMENT: production
-        run: |
-          request_file=$(mktemp)
-          cat > "$request_file" <<JSON
-          {
-            "ref": "${DEPLOY_SHA}",
-            "environment": "${DEPLOYMENT_ENVIRONMENT}",
-            "description": "SAM production deployment",
-            "auto_merge": false,
-            "required_contexts": [],
-            "payload": {
-              "workflow": "deploy.yml",
-              "dry_run": false
-            }
-          }
-          JSON
-
-          deployment_id=$(gh api "repos/${GH_REPOSITORY}/deployments" \
-            --method POST \
-            --input "$request_file" \
-            --jq '.id')
-
-          gh api "repos/${GH_REPOSITORY}/deployments/${deployment_id}/statuses" \
-            -f state=success \
-            -f environment="$DEPLOYMENT_ENVIRONMENT" \
-            -f description="Production deployment completed"
-
-          echo "Recorded production deployment marker for ${DEPLOY_SHA}."

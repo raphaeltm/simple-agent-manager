@@ -202,7 +202,7 @@ Anyone with a session can create a long-lived API token for that account, and de
    DELETE FROM smoke_test_tokens WHERE id = '<token id>';
    ```
 
-5. **Upgrade** to a release that includes #2748 and #2747, with the **Update Self-Hosted Instance** workflow in your fork.
+5. **Upgrade** to a release that includes #2748 and #2747, with the **Update Self-Hosted Instance** workflow in your fork. (That workflow ended with SAM's 19 December 2026 history restart; update through the [installer](/docs/guides/self-hosting/#forks-can-no-longer-sync-with-sam) instead.)
 6. **Email me** at [support@simple-agent-manager.org](mailto:support@simple-agent-manager.org). I want to know, and I can help you work out what was touched.
 
 If everything looks clean, close setup if it was open, and upgrade to a release that includes the fix.

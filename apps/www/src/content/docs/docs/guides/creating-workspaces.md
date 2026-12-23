@@ -84,10 +84,14 @@ Claude Code, Codex, Gemini CLI, OpenCode, and Amp are installed with npm and nee
 ## Using a Workspace Directly
 
 Most work happens through chat, but every workspace also has a direct view for hands-on control.
-To find one, select **Infrastructure** in the main navigation (between **Tools** and **Settings**;
-on a phone, in the menu). It opens the **Nodes** page, which lists each machine with the sessions
-running on it (see [What each machine is using](/docs/guides/compute-pools/#what-each-machine-is-using)).
-Open **Advanced** on a machine for links to its workspaces, or select **Details** to see all of them
+From a project chat, press **⌘K** (**Ctrl+K** on Windows and Linux; on a phone, open the menu and
+choose **Search**), then choose **Go to Workspace** to open the workspace behind that chat.
+
+To browse every workspace instead, select **Infrastructure** in the main navigation (between
+**Tools** and **Settings**; on a phone, in the menu). It opens the **Nodes** page, which lists each
+machine with the sessions running on it (see
+[What each machine is using](/docs/guides/compute-pools/#what-each-machine-is-using)). Open
+**Advanced** on a machine for links to its workspaces, or select **Details** to see all of them
 under **Workspaces**. There's no longer a single list of every workspace; old links to the
 Workspaces page open Nodes. There's no form for creating a workspace by hand: start a project chat
 and SAM provisions one, and old links to the create-workspace form open Nodes.
@@ -95,10 +99,35 @@ and SAM provisions one, and old links to the create-workspace form open Nodes.
 ### Terminal
 
 Open a workspace to get a browser-based terminal — a full interactive shell that behaves like a real terminal.
+Shells share one row of tabs with the agent chat, so you can run your tests in one shell, watch a
+server in another, and switch back to the conversation.
 
-- **Session persistence** — terminal sessions survive page refreshes
-- **Multiple tabs** — run several shells alongside agent chats
-- **Copy/paste and resize** — standard shortcuts work; the terminal fits the window
+<picture>
+  <source media="(max-width: 40em)" srcset="/images/docs/workspace-terminal-tabs-mobile.png 2x" />
+  <img
+    src="/images/docs/workspace-terminal-tabs.png"
+    alt="A running workspace called Payments API, started from a project chat. The tab row holds a Chat tab and two terminal tabs whose labels show only a fix/flaky-checkout-tests branch badge, with a plus button at the end of the row. The selected terminal shows pnpm test checkout finishing with 4 test files and 62 tests passed. On wider screens a sidebar on the right shows the workspace's details and a Sessions list naming the three tabs: Chat, Terminal 1 and tests, with tests marked active."
+  />
+</picture>
+
+- **Open another shell** with **+** at the end of the tab row, then **Terminal**. A workspace holds
+  up to 10 shells; at 10, **Terminal** does nothing until you close one.
+- **Rename a shell's tab** by double-clicking it (long-press on a phone), typing a name, and
+  pressing Enter. **Drag** a tab to reorder it.
+- **Close a shell** with the **×** on its tab (on a computer, hover the tab to show it). This ends
+  that shell and anything still running in it. The **×** on the **Chat** tab stops the agent
+  instead; see [Agent chat in a workspace](#agent-chat-in-a-workspace).
+- **Find a shell by name.** Each shell's tab shows the branch of the worktree it opened in (or its
+  folder, outside a worktree), so shells in the same checkout all show the same branch and their
+  names can be crowded out. Hover a tab to see its name, or open the sidebar (**⋮** on a phone):
+  its **Sessions** list names every shell and the chat, and selecting one switches to it.
+- **Reloading the page keeps your shells.** The shells keep running in the workspace, and the
+  page reconnects to them with their recent output.
+- **Copy/paste and resize** — standard shortcuts work; the terminal fits the window.
+
+Multiple terminal tabs are on by default. Before 21 December 2026 (release v2026.12.21.2),
+installations deployed by the [installer](/docs/guides/installer/) showed a single shell with no
+tabs.
 
 ### What SAM sets in the workspace
 
@@ -123,10 +152,13 @@ should handle an unset variable.
 
 ### Agent chat in a workspace
 
-Click **+ New Chat** to start an AI coding session directly in the workspace. If you've connected more than one agent, you can choose which one to use. Each chat runs in its own tab alongside your shells.
+A workspace that a project chat started shows that chat as a tab named **Chat**, and lists it
+under **Sessions** in its sidebar. It is the same conversation as in the project chat, so you can
+talk to the agent from either place.
 
-A workspace that a project chat started also lists that chat under **Sessions** in its sidebar,
-and you can talk to its agent from this page too.
+The **+** menu also lists your agents. Use those entries only in a workspace that no project chat
+started: on a chat's workspace they start an extra agent that gets no tab of its own. To work
+with another agent, start a new project chat instead.
 
 - **To stop the agent**, select the stop button on the chat's row. Closing the chat's tab also
   stops its agent. A chat whose agent isn't running shows its state, such as **sleeping** or

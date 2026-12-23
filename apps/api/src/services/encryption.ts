@@ -95,7 +95,7 @@ export async function decrypt(ciphertext: string, iv: string, keyBase64: string)
     // Log decryption failures for security monitoring
     // This could indicate key rotation issues, data corruption, or tampering
     log.error('decryption_failure', {
-      error: error instanceof Error ? error.message : 'unknown error',
+      error: 'decryption_failed',
       // Don't log sensitive data like ciphertext or IV
     });
     throw error;

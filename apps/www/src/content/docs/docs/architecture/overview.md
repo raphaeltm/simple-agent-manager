@@ -120,6 +120,12 @@ The API Worker (`apps/api/`) is a Hono application handling:
 | `/api/tts/*`            | Text-to-speech synthesis                                                       |
 | `/api/transcribe`       | Voice-to-text transcription                                                    |
 
+Instant images bake the agent and a version manifest readable by the image's `node` user
+(`apps/api/Dockerfile.vm-agent-container`). A failed baked-artifact check returns `baked_artifact_missing`
+with the failed checks; startup retries once only after the same container has stopped, then
+surfaces the reason to the task (`vm-agent-bootstrap.sh`, `startWithBootstrapRetry`). Installation
+updates wait for the container rollout before reporting completion (`deployEngineApi`).
+
 ## Data Layer — Hybrid D1 + Durable Objects
 
 SAM uses a hybrid storage model: **D1** for cross-project queries and **Durable Objects** for write-heavy, project-scoped data.
@@ -411,7 +417,7 @@ graph TD
     P5 -.- P5D["Deployed commit via Cloudflare API, then best-effort /health. Staging also polls /health"]
 ```
 
-CI runs lint, typecheck, tests, and build on pull requests and on canonical-repository `main` pushes. In the canonical repository, Deploy Production runs after successful `main` CI. After entering the serialized deployment queue it reads the current `main` tip and deploys that tip only when the tip has its own successful `main` push CI run and is not already the latest production deployment (`validateAutomaticProductionDispatch()` in `scripts/deploy/validate-production-dispatch.ts`). Main CI runs overlap and can finish out of order, so the completed CI run only wakes the gate: when the tip's CI has not succeeded yet, the run ends without deploying and the tip's own CI completion deploys it. In self-host forks, `main` push CI is intentionally skipped, so operators update their instance by manually running **Deploy Production** against the exact commit SHA from the fork's synced `main` branch. The production GitHub Environment must separately restrict deployments to the selected `main` branch so other refs cannot access its secrets with modified workflow code.
+CI runs lint, typecheck, tests, and build on pull requests and on canonical-repository `main` pushes. A merge to `main` does not deploy production. The daily **Create Release** workflow (`release.yml`) tags the newest `main` commit whose own `main` push CI run succeeded, and every installation, SAM's production installation included, updates to a release through its installation service when its operator approves the update. Releases come on three channels, chosen per installation in its service (`apps/installer/src/service/release-channels.ts`, default Daily): **Edge**, the `edge` branch that **Advance Edge** (`edge.yml`) fast-forwards to the newest green `main` commit after each `main` CI run; **Daily**, the `vYYYY.MM.DD[.N]` tags above; and **Versioned**, `vMAJOR.MINOR.PATCH` tags with a GitHub Release that **Cut Version** (`cut-version.yml`) creates by hand from a green `main` commit, by default the newest Daily release. Every channel passes the same forward-only, installer-protocol and owner-approval checks. **Deploy Production** (`deploy.yml`) runs only when someone dispatches it by hand on `main`: it is the audited emergency path, and it deploys only the current `main` tip, which must have its own successful `main` push CI run unless an audited emergency override reason is given (`validateProductionDispatch()` in `scripts/deploy/validate-production-dispatch.ts`). Do not run it while an installation service may be updating the same installation, because both deploy the same Pulumi state. In self-host forks, `main` push CI is intentionally skipped, so a fork that has not moved to an installation service redeploys by manually running **Deploy Production** on the fork's `main`; forks no longer sync with SAM's releases after the 19 December 2026 history restart, so installations update from the installer's installation service instead. The production GitHub Environment must separately restrict deployments to the selected `main` branch so other refs cannot access its secrets with modified workflow code.
 
 ## Key Design Decisions
 

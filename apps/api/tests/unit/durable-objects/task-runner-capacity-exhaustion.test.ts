@@ -13,7 +13,7 @@
  * What replaces the descent is the effective pool's own `exhaustionPolicy`,
  * exercised below through `handleNodeProvisioning` itself.
  */
-import { GcpProvider, ProviderError } from '@simple-agent-manager/providers';
+import { GcpProvider, ProviderError, ScalewayProvider } from '@simple-agent-manager/providers';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { handleNodeProvisioning } from '../../../src/durable-objects/task-runner/node-steps';
@@ -116,6 +116,9 @@ interface DbMockOptions {
 function createDbMock(opts: DbMockOptions) {
   const runCalls: Array<{ sql: string; args: unknown[] }> = [];
   const DATABASE = {
+    batch(statements: Array<{ run: () => Promise<unknown> }>) {
+      return Promise.all(statements.map((statement) => statement.run()));
+    },
     prepare(sql: string) {
       let bound: unknown[] = [];
       return {
@@ -1293,5 +1296,176 @@ describe('TaskRunner capacity exhaustion: GCP errors from the real provider', ()
 
     await expect(handleNodeProvisioning(state, rc)).rejects.toMatchObject({ permanent: true });
     expect(attemptedInstanceTypes()).toEqual([GCP_PRIMARY]);
+  });
+});
+
+// Real Scaleway producer -> TaskRunner recovery action (rule 72).
+async function scalewayCreateError(status: number, type: string | undefined, message: string) {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ type, message }), { status });
+  try {
+    const err = await new ScalewayProvider('token', 'project', 'fr-par-1')
+      .createVM({
+        name: 'node-test',
+        size: 'small',
+        location: 'fr-par-1',
+        userData: '#cloud-config',
+        image: '00000000-0000-4000-8000-000000000001',
+      })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ProviderError);
+    if (!(err instanceof ProviderError)) throw new Error('expected Scaleway create error');
+    expect(err.message).toBe(`scaleway API error (${status}): ${message}`);
+    expect(err.providerCode).toBe(type);
+    return err;
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+function scalewayFallbackChainFixture() {
+  const { DATABASE } = createDbMock({});
+  const rc = createContext(DATABASE);
+  const state = createState({
+    capacityPoolSelection: poolWith('fallback-chain', [
+      siblingCandidate({
+        id: 'scaleway-primary',
+        provider: 'scaleway',
+        location: 'fr-par-1',
+        providerInstanceType: 'DEV1-M',
+        candidateOrder: 0,
+      }),
+      siblingCandidate({
+        id: 'scaleway-alternate',
+        provider: 'scaleway',
+        location: 'fr-par-2',
+        providerInstanceType: 'DEV1-XL',
+        candidateOrder: 1,
+      }),
+    ]),
+  });
+  return { rc, state };
+}
+
+describe('TaskRunner capacity exhaustion: Scaleway errors from the real provider', () => {
+  beforeEach(() => {
+    resolveCredentialSource.mockReset();
+    provisionNode.mockReset();
+    createNodeRecord.mockClear();
+  });
+
+  it('descends to the next offering on an explicit stockout', async () => {
+    const err = await scalewayCreateError(503, 'transient', 'DEV1-M is out of stock');
+    provisionNode.mockRejectedValueOnce(err).mockResolvedValueOnce(undefined);
+    const { rc, state } = scalewayFallbackChainFixture();
+    await handleNodeProvisioning(state, rc);
+    expect(attemptedInstanceTypes()).toEqual(['DEV1-M', 'DEV1-XL']);
+    expect(rc.advanceToStep).toHaveBeenCalledWith(state, 'node_agent_ready');
+    expect(state.stepResults.placementDiagnostics?.attempts.map((a) => a.outcome)).toEqual([
+      'capacity-exhausted',
+      'succeeded',
+    ]);
+  });
+
+  it.each([false, true])(
+    'quota fallback is allowed only before allocation (allocated=%s)',
+    async (allocated) => {
+      resolveCredentialSource.mockResolvedValue({ credentialSource: 'user' });
+      const originalFetch = globalThis.fetch;
+      let err: ProviderError;
+      if (!allocated) {
+        err = await scalewayCreateError(403, 'quota_exceeded', 'quota exceeded');
+      } else {
+        globalThis.fetch = async (input) => {
+          if (String(input).endsWith('/servers'))
+            return new Response(
+              JSON.stringify({
+                server: {
+                  id: 'created-server',
+                  name: 'node-test',
+                  state: 'stopped',
+                  public_ip: null,
+                  public_ips: [],
+                  commercial_type: 'DEV1-M',
+                  creation_date: '2026-12-22T00:00:00Z',
+                  tags: [],
+                },
+              }),
+              { status: 201 }
+            );
+          return new Response(
+            JSON.stringify({ type: 'quota_exceeded', message: 'quota exceeded' }),
+            { status: 403 }
+          );
+        };
+        try {
+          const result = await new ScalewayProvider('token', 'project', 'fr-par-1')
+            .createVM({
+              name: 'node-test',
+              size: 'small',
+              location: 'fr-par-1',
+              userData: '#cloud-config',
+              image: '00000000-0000-4000-8000-000000000001',
+            })
+            .catch((e: unknown) => e);
+          if (!(result instanceof ProviderError)) throw new Error('expected provider error');
+          err = result;
+        } finally {
+          globalThis.fetch = originalFetch;
+        }
+      }
+      expect(err.message).toBe('scaleway API error (403): quota exceeded');
+      expect(err.providerCode).toBe('quota_exceeded');
+      provisionNode.mockRejectedValueOnce(err).mockResolvedValueOnce(undefined);
+      const { DATABASE } = createDbMock({});
+      // Admission leases are independent of provider recovery; exercise tier actions without a lease fixture.
+      const rc = createContext(DATABASE, { VM_ADMISSION_CONTROL_MODE: 'off' });
+      const state = createState({
+        capacityPoolSelection: poolWith('fallback-chain', [
+          siblingCandidate({
+            id: 'scaleway-primary',
+            provider: 'scaleway',
+            location: 'fr-par-1',
+            providerInstanceType: 'DEV1-M',
+            candidateOrder: 0,
+            capacitySourceId: 'source-scaleway',
+            sourceRank: 1,
+            placementCredentialReference: 'credentials:scaleway',
+          }),
+          siblingCandidate({
+            id: 'hetzner-alternate',
+            provider: 'hetzner',
+            location: 'fsn1',
+            providerInstanceType: 'cx43',
+            candidateOrder: 1,
+            capacitySourceId: 'source-hetzner',
+            sourceRank: 2,
+            placementCredentialReference: 'credentials:hetzner',
+          }),
+        ]),
+      });
+      if (allocated) {
+        await expect(handleNodeProvisioning(state, rc)).rejects.toMatchObject({ permanent: true });
+        expect(attemptedInstanceTypes()).toEqual(['DEV1-M']);
+      } else {
+        await handleNodeProvisioning(state, rc);
+        expect(attemptedInstanceTypes()).toEqual(['DEV1-M', 'cx43']);
+      }
+    }
+  );
+
+  it.each([
+    [403, 'permission_denied', 'invalid token'],
+    [503, undefined, 'Service Unavailable'],
+    [503, 'transient', 'Service temporarily unavailable'],
+  ])('stops without a second create on HTTP %s / %s (control)', async (status, type, message) => {
+    const err = await scalewayCreateError(status, type, message);
+    provisionNode.mockRejectedValue(err);
+    const { rc, state } = scalewayFallbackChainFixture();
+    await expect(handleNodeProvisioning(state, rc)).rejects.toMatchObject({
+      permanent: true,
+      message: err.message,
+    });
+    expect(attemptedInstanceTypes()).toEqual(['DEV1-M']);
   });
 });

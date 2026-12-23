@@ -115,7 +115,8 @@ describe('resolveSessionStatus via requireAuth', () => {
     await requireAuth()(c as never, vi.fn(async () => {}) as never);
 
     expect((store.auth as CapturedAuth).user.status).toBe('active');
-    expect(mocks.warn).not.toHaveBeenCalled();
+    // This unit fixture omits settings storage; only the status anomaly belongs to this assertion.
+    expect(mocks.warn).not.toHaveBeenCalledWith('auth.system_status_anomaly', expect.anything());
   });
 
   it('passes through an active status verbatim', async () => {
@@ -128,7 +129,8 @@ describe('resolveSessionStatus via requireAuth', () => {
     await requireAuth()(c as never, vi.fn(async () => {}) as never);
 
     expect((store.auth as CapturedAuth).user.status).toBe(status);
-    expect(mocks.warn).not.toHaveBeenCalled();
+    // This unit fixture omits settings storage; only the status anomaly belongs to this assertion.
+    expect(mocks.warn).not.toHaveBeenCalledWith('auth.system_status_anomaly', expect.anything());
   });
 
   it('rejects a suspended session before setting auth context', async () => {

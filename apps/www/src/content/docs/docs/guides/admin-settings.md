@@ -8,7 +8,8 @@ desktop. A change applies within a minute, with no redeploy. On a self-hosted in
 arrived in v2026.10.17. Later groups came with their features: Collaboration in v2026.10.20, Chat
 and the Workflows settings (under Operations) in v2026.10.22, AI models in v2026.10.23, Email, linked work, pull request tracking
 and workload identity in v2026.10.24, the Connector read limits in v2026.10.26, and the GitHub
-trigger queue limits in the first release after v2026.10.26.
+trigger queue limits in the first release after v2026.10.26. Security (two-factor limits) arrived
+with two-factor authentication.
 Before v2026.10.17, sign-in providers and the SAM Connector were set in `/setup` and
 **Admin → Integrations**, and the background-job switches only through GitHub Environment variables
 and KV. The anonymous-trial switch (`trials.enabled`, once on **Admin → Trials**) was removed with
@@ -26,7 +27,7 @@ superadmin is deleted. If no account can open **Admin**, follow
 [Recovering when no account can administer the instance](/docs/guides/self-hosting/#recovering-when-no-account-can-administer-the-instance).
 
 Settings are grouped into **OAuth**, **Connector**, **Operations**, **Collaboration**,
-**Chat**, **AI models**, and **Email**. Type in **Search settings** to filter by name, group, or
+**Chat**, **AI models**, **Email**, and **Security**. Type in **Search settings** to filter by name, group, or
 description. Each card is named after the setting, split into words (`operations.cronSweepsEnabled`
 shows as **operations · cron Sweeps Enabled**), and shows:
 
@@ -202,6 +203,7 @@ before you try again.
 | AI models     | `aiModels.*` (below)                                                                                                                                                                                                                                                  | see below                                         | Which AI models agents may call, and the spending limits                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | —                                                                                 |
 | AI models     | `overviewBrief.*` ([Project Overview brief](#project-overview-brief))                                                                                                                                                                                                 | see below                                         | How often the generated brief on each Project Overview is written, and whether it is on                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | —                                                                                 |
 | Email         | `agentEmail.*` (below)                                                                                                                                                                                                                                                | see below                                         | Limits for agent email (preview)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | —                                                                                 |
+| Security      | `security.twoFactorStepUpMaxAgeSeconds`, `security.twoFactorMaxFailedAttempts`, `security.twoFactorLockoutSeconds`                                                                                                                                                    | 600 (60–86,400), 10 (3–100), 900 (60–86,400)      | How long a second-factor check counts as fresh for changes that ask again; wrong codes in a row (across one account's sessions) before verification locks; how long it stays locked. See [Two-factor authentication](/docs/guides/two-factor-authentication/)                                                                                                                                                                                                                                                                                                                                                       | —                                                                                 |
 
 **Operations** also holds the [lifecycle latency budgets](#lifecycle-latency-monitoring), limits for [workflows](#workflows), [linked work](#linked-work), pull
 request tracking, the GitHub trigger queue, the Account Map, [workload identity](/docs/guides/workload-identity/)
@@ -1003,7 +1005,7 @@ knowledge.
 `ops_capture_debug_package` saves a node's debug package (cloud-init and system logs, the agent
 log, Docker state, the agent's event and metrics databases) as
 `/debug-packages/<node ID>/<time>.tar.gz` in the Operations project's
-[library](/docs/guides/project-files/). The agent downloads it into its own workspace with
+[library](/docs/guides/library/). The agent downloads it into its own workspace with
 `download_library_file`. Packages are **raw and unredacted**: they can contain anything the node
 logged. In the app only superadmins see them, and over MCP only tokens that pass the debugger-tool
 check can list, download or display them; every MCP download is audited. A daily 03:00 UTC cleanup
@@ -1144,7 +1146,7 @@ New installations keep their defaults.
 
 Releases before v2026.10.17 ignore values saved here: they read cron sweeps and alarms only
 from KV, and the stalled-turn check only from its variable. Those releases can no longer be deployed
-anyway ([Update forward, not back](/docs/guides/self-hosting/#option-a-update-self-hosted-instance-workflow)),
+anyway ([Update forward, not back](/docs/guides/self-hosting/#update-forward-not-back)),
 but if you run one, set the KV switches to the values you want and check them. Rolling back the
 Worker doesn't roll back saved settings, and the tables that hold them must stay.
 

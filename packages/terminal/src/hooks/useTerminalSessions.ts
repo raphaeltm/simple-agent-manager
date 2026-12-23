@@ -18,6 +18,20 @@ interface PersistedState {
 }
 
 /**
+ * The part of the terminal WebSocket URL that scopes persisted sessions: scheme, host and
+ * path. The query carries the workspace terminal token, which must never be written to
+ * sessionStorage, and which rotates without changing which terminal the sessions belong to.
+ */
+function terminalPersistenceScope(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname}`;
+  } catch {
+    return url.split(/[?#]/, 1)[0] ?? '';
+  }
+}
+
+/**
  * Hook for managing multiple terminal sessions
  * Handles session creation, activation, closing, reordering, and persistence
  */
@@ -48,7 +62,7 @@ export function useTerminalSessions(
             .sort((a, b) => a.order - b.order)
             .map((s) => ({ name: s.name, order: s.order, serverSessionId: s.serverSessionId })),
           counter: sessionCounter.current,
-          wsUrl,
+          ...(wsUrl ? { wsUrl: terminalPersistenceScope(wsUrl) } : {}),
         };
         sessionStorage.setItem(persistenceKey, JSON.stringify(persisted));
       } catch {
@@ -70,7 +84,11 @@ export function useTerminalSessions(
         return null;
       }
       // Reject persisted state if wsUrl doesn't match (scoping)
-      if (wsUrl && typeof parsed.wsUrl === 'string' && parsed.wsUrl !== wsUrl) {
+      if (
+        wsUrl &&
+        typeof parsed.wsUrl === 'string' &&
+        terminalPersistenceScope(parsed.wsUrl) !== terminalPersistenceScope(wsUrl)
+      ) {
         try {
           sessionStorage.removeItem(persistenceKey);
         } catch {
@@ -105,7 +123,7 @@ export function useTerminalSessions(
       }
       return null;
     }
-  }, [persistenceKey]);
+  }, [persistenceKey, wsUrl]);
 
   // Expose persistence loader for use by MultiTerminal on reconnect
   const getPersistedSessions = useCallback((): PersistedSession[] | null => {

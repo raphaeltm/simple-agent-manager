@@ -20,6 +20,7 @@ import {
   SAM_NODE_LABEL_KEY,
 } from '../services/node-provider-labels';
 import { persistError } from '../services/observability';
+import { type OrphanAccount, recordOrphanFailure } from './provider-orphan-failures';
 import type { ClaimingNode } from './provider-orphan-inventory';
 import type {
   Candidate,
@@ -63,7 +64,8 @@ export async function destroyEligibleCandidates(
   destroyLimit: number,
   result: ProviderOrphanResult,
   bounds: DestroyBounds,
-  providerErrors: ProviderErrorKey
+  providerErrors: ProviderErrorKey,
+  account: OrphanAccount
 ): Promise<void> {
   for (const [index, candidate] of candidates.entries()) {
     if (deletionsStarted(result) >= destroyLimit) {
@@ -82,14 +84,17 @@ export async function destroyEligibleCandidates(
     }
     const claim = claims.get(candidate.nodeId.toLowerCase());
     if (!claimAllowsDeletion(candidate, claim, result)) continue;
-    const proven = await finalOwnershipMatches(
+    const current = await readCurrentServer(
+      env,
       provider,
       candidate,
-      scope,
       result,
       requestContext(bounds),
-      providerErrors
+      providerErrors,
+      account
     );
+    if (!current) continue;
+    const proven = finalOwnershipMatches(current, candidate, scope, result);
     if (!proven) continue;
     await destroyCandidate(
       env,
@@ -101,7 +106,8 @@ export async function destroyEligibleCandidates(
       minAgeMs,
       result,
       requestContext(bounds),
-      providerErrors
+      providerErrors,
+      account
     );
   }
 }
@@ -131,16 +137,12 @@ function claimAllowsDeletion(
   return true;
 }
 
-async function finalOwnershipMatches(
-  provider: Provider,
+function finalOwnershipMatches(
+  current: VMInstance,
   candidate: Candidate,
   scope: OwnershipScope,
-  result: ProviderOrphanResult,
-  context: ProviderRequestContext,
-  providerErrors: ProviderErrorKey
-): Promise<VMInstance | null> {
-  const current = await readCurrentServer(provider, candidate, result, context, providerErrors);
-  if (!current) return null;
+  result: ProviderOrphanResult
+): VMInstance | null {
   const labels = current.labels ?? {};
   if (hasAmbiguousOwnershipLabels(labels)) {
     result.skippedAmbiguousOwnership++;
@@ -166,22 +168,23 @@ async function finalOwnershipMatches(
 }
 
 async function readCurrentServer(
+  env: Env,
   provider: Provider,
   candidate: Candidate,
   result: ProviderOrphanResult,
   context: ProviderRequestContext,
-  providerErrors: ProviderErrorKey
+  providerErrors: ProviderErrorKey,
+  account: OrphanAccount
 ): Promise<VMInstance | null> {
   try {
     const current = await provider.getVM(candidate.serverId, context);
     if (current) return current;
     result.skippedAmbiguousOwnership++;
     finalOwnershipSkip('provider resource disappeared before exact ownership could be revalidated');
-  } catch {
+  } catch (error) {
     result[providerErrors]++;
-    log.warn('provider_orphan.final_ownership_unavailable', {
-      reason: 'provider resource could not be re-read for exact ownership proof',
-      action: 'preserved for retry without calling the provider delete boundary',
+    await recordOrphanFailure(env, account, 'getVM', error, {
+      providerInstanceId: candidate.serverId,
     });
   }
   return null;
@@ -234,7 +237,8 @@ async function destroyCandidate(
   minAgeMs: number,
   result: ProviderOrphanResult,
   context: ProviderRequestContext,
-  providerErrors: ProviderErrorKey
+  providerErrors: ProviderErrorKey,
+  account: OrphanAccount
 ): Promise<void> {
   // The two-phase binding needs both halves. A re-read without a location cannot bind the
   // zone, so refuse rather than fall back to an id-only binding.
@@ -301,11 +305,13 @@ async function destroyCandidate(
     );
     result.destroyed++;
   } catch (err) {
-    log.error('provider_orphan.destroy_failed', {
-      serverId: candidate.serverId,
-      nodeId: candidate.nodeId,
-      error: err instanceof Error ? err.message : String(err),
-    });
+    await recordOrphanFailure(
+      env,
+      account,
+      provider.requestVMDeletion ? 'requestVMDeletion' : 'deleteVM',
+      err,
+      { providerInstanceId: candidate.serverId }
+    );
     result[providerErrors]++;
   }
 }

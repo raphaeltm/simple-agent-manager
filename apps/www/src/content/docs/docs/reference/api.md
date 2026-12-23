@@ -529,10 +529,10 @@ Agents read the same data with the `sessions_read` MCP tool and `{"method": "res
 A message can carry a delivery intent: `queue` (the default) waits for the target's next turn,
 and `steer` adds it to the turn the target is running, without stopping it (see
 [Sending a message while the agent works](/docs/guides/chat-features/#sending-a-message-while-the-agent-works)).
-Steering needs durable prompt delivery. Claude Code steers only through SAM's patched ACP adapter
-(`0.102.0-sam-s1`, `claude_acp_patch.sh`), which delivers at SDK priority `next` so queued tools are
-not cancelled into a false human stop; a stock Claude ACP uses the next-turn queue. Verified Codex
-and SAM OpenCode builds also steer. Genuine user stops and explicitly urgent agent messages still
+Steering needs durable prompt delivery. Claude Code steers through Claude ACP 0.117.0 or later,
+which delivers a steer at SDK priority `next` so queued tools are not cancelled into a false human
+stop (`unsupportedReason()` in `packages/vm-agent/internal/acp/session_host_steering.go`); an older
+Claude ACP uses the next-turn queue. Verified Codex and SAM OpenCode builds also steer. Genuine user stops and explicitly urgent agent messages still
 interrupt.
 
 - `POST /api/projects/:id/sessions/:sessionId/prompt` accepts `"deliveryIntent": "steer"`. It

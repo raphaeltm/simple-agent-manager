@@ -37,7 +37,7 @@ TodoWrite([
   { content: "Phase 4: Pre-PR validation (lint, typecheck, test, build)", status: "pending", activeForm: "Running full quality suite" },
   { content: "Phase 5: Review (local specialist subagents)", status: "pending", activeForm: "Running local reviewer subagents" },
   { content: "Phase 6: Staging verification (deploy + Playwright)", status: "pending", activeForm: "Verifying on staging" },
-  { content: "Phase 7: Finish CI and CodeRabbit on the ready PR, merge, monitor deploy", status: "pending", activeForm: "Completing PR gates and merging" },
+  { content: "Phase 7: Finish CI and CodeRabbit on the ready PR, merge, monitor main CI", status: "pending", activeForm: "Completing PR gates and merging" },
 ])
 ```
 
@@ -175,9 +175,10 @@ Before marking the PR ready for review, ensure everything is solid:
    ```
    gh pr ready <pr-number>
    gh pr edit <pr-number> --add-label coderabbit-review
+   gh workflow run coderabbit-bot-review.yml --ref main -f pr_number=<pr-number>
    ```
 
-   `ready_for_review` starts the full CI suite on the current commit. Every later push to the ready PR re-runs the full suite and cancels the superseded run, so batch review and staging fixes into as few pushes as practical. If the label run did not fire, dispatch `gh workflow run coderabbit-bot-review.yml --ref main -f pr_number=<pr-number>` once (see Phase 7, steps 4 and 5, for the wait rules).
+   `ready_for_review` starts the full CI suite on the current commit. Every later push to the ready PR re-runs the full suite and cancels the superseded run, so batch review and staging fixes into as few pushes as practical. The dispatch is what requests the review; the label alone triggers nothing. Confirm the run for your PR succeeded with `gh run list --workflow coderabbit-bot-review.yml --limit 3` (each run's title names its PR) (see Phase 7, steps 4 and 5, for the retry and wait rules).
 
    If the user asked for a draft PR or "do not merge", do not mark it ready. Get the full suite with `gh workflow run ci.yml --ref <branch-name>` instead (it runs the path-filtered jobs your change triggers, minus the PR-only Playwright visual audit and PR Evidence, and does not report the required merge check), and stop at the draft PR.
 
@@ -323,7 +324,7 @@ The PR is open as a draft from Phase 3 and ready from Phase 4, so CI and CodeRab
 
 ---
 
-## Phase 7: Pull Request, CodeRabbit Review & Post-Merge Deploy Monitoring
+## Phase 7: Pull Request, CodeRabbit Review & Post-Merge Monitoring
 
 1. **Make sure the PR is open and ready.** It was opened as a draft in Phase 3 and marked ready in Phase 4. If it does not exist yet, create it with `gh pr create` (title under 70 characters, body from `.github/pull_request_template.md`), not as a draft; if it is still a draft, run `gh pr ready <pr-number>`. Update the body with the review tracker and staging evidence.
 
@@ -335,25 +336,23 @@ The PR is open as a draft from Phase 3 and ready from Phase 4, so CI and CodeRab
 
 3. **If CI fails:** inspect logs, fix issues, commit, push, repeat.
 
-4. **CodeRabbit is requested when the PR is marked ready (Phase 4, step 5)**, in parallel with CI, local reviewers and staging, not after them. If that did not happen (for example the PR was created late), request it now. Use the repository's trusted GitHub Actions path, not a `@coderabbitai review` comment of your own. Apply the opt-in label first:
+4. **CodeRabbit is requested when the PR is marked ready (Phase 4, step 5)**, in parallel with CI, local reviewers and staging, not after them. If that did not happen (for example the PR was created late), request it now. Always request it by hand through the repository's trusted GitHub Action, dispatched from `main`, and add the opt-in label:
 
    ```
    gh pr edit <pr-number> --add-label coderabbit-review
-   ```
-
-   If the label-triggered run did not fire (the label path never fires on a draft PR), dispatch the same workflow from `main`:
-
-   ```
    gh workflow run coderabbit-bot-review.yml --ref main -f pr_number=<pr-number>
+   gh run list --workflow coderabbit-bot-review.yml --limit 3
    ```
+
+   The workflow has no label trigger, so only the dispatch reaches CodeRabbit. Confirm the run titled with your PR number succeeded. If it failed, read its log and retry once; if it still fails, record that and treat CodeRabbit as not reviewing.
 
    Agents MUST NOT post `@coderabbitai review` directly with their own GitHub App token; CodeRabbit ignores bot-authored review commands. The workflow is the human-identity bridge.
 
-5. **Wait about 15 minutes from the request for CodeRabbit, then follow whichever case applies.** The wait ends at once when CodeRabbit replies with a rate-limit, quota or `Review skipped` notice, or the request workflow fails. If you have nothing else to do while waiting, end your turn on the PR subscription from Phase 3 instead of sleeping in a loop (it expires after the MCP token lifetime, about 8 hours: list your subscriptions with `state: "any"` first; if it has expired, create a replacement with a new `idempotencyKey`, because the original key returns the expired record). Before ending the turn, make sure your single bounded fallback schedule is due at or after this wait's deadline: extend the existing one, or create one if none is active, and confirm it was accepted; only PR comment wakes of a live chat are verified so far, so still check the PR once when the wait ends and say if eventing did not wake you. If CodeRabbit has visibly started a review that is still in progress, let it finish, up to about 45 minutes in total. A CodeRabbit review is not required; requesting one and waiting is. See `.claude/rules/25-review-merge-gate.md`.
+5. **Wait about 15 minutes from the request for CodeRabbit, then follow whichever case applies.** The wait ends at once when CodeRabbit replies with a rate-limit, quota or `Review skipped` notice, or the dispatched request still fails after its one retry. If you have nothing else to do while waiting, end your turn on the PR subscription from Phase 3 instead of sleeping in a loop (it expires after the MCP token lifetime, about 8 hours: list your subscriptions with `state: "any"` first; if it has expired, create a replacement with a new `idempotencyKey`, because the original key returns the expired record). Before ending the turn, make sure your single bounded fallback schedule is due at or after this wait's deadline: extend the existing one, or create one if none is active, and confirm it was accepted; only PR comment wakes of a live chat are verified so far, so still check the PR once when the wait ends and say if eventing did not wake you. If CodeRabbit has visibly started a review that is still in progress, let it finish, up to about 45 minutes in total. A CodeRabbit review is not required; requesting one and waiting is. See `.claude/rules/25-review-merge-gate.md`.
    - **A review arrived: it blocks merge until its feedback is resolved.** Read every CodeRabbit review comment, thread, and summary. Implement valid feedback, push fixes, and re-run the affected validation/CI checks. For feedback you believe is not applicable, explicitly review it, document the reason, and resolve the thread. Keep the `coderabbit-review` label on the PR so pushed fixes get incremental reviews, and give each one the same wait. You are done when no CodeRabbit feedback is unresolved and you independently agree the PR is ready. CodeRabbit not re-reviewing your fixes within the wait does not block.
-   - **No review arrived: skip CodeRabbit and continue.** This covers silence after the wait, a `Review skipped` status (for example `bot user not eligible for review`), a rate-limit or quota notice, and a failed request workflow. Record what you observed in the PR's "CodeRabbit Review Evidence" section. **Do NOT add `needs-human-review`, call `request_human_input`, or wait for a waiver because CodeRabbit is silent.**
+   - **No review arrived: skip CodeRabbit and continue.** This covers silence after the wait, a `Review skipped` status (for example `bot user not eligible for review`), a rate-limit or quota notice, and a request workflow that still failed after its one retry. Record what you observed in the PR's "CodeRabbit Review Evidence" section. **Do NOT add `needs-human-review`, call `request_human_input`, or wait for a waiver because CodeRabbit is silent.**
 
-   Do not re-trigger CodeRabbit in a loop; request again only for a materially new ready state. A review that lands after you stopped waiting but before merge is binding. One that lands after merge goes through a follow-up PR.
+   Do not re-trigger CodeRabbit in a loop (the one retry of a failed request run is not a re-trigger); request again only for a materially new ready state. A review that lands after you stopped waiting but before merge is binding. One that lands after merge goes through a follow-up PR.
 
 6. **Once CI is fully green and the CodeRabbit step is complete** (its feedback resolved, or no review arrived within the wait), merge the PR:
 
@@ -373,44 +372,42 @@ The PR is open as a draft from Phase 3 and ready from Phase 4, so CI and CodeRab
    git pull origin main
    ```
 
-### 7b. Post-Merge Production Deploy Monitoring (MANDATORY)
+### 7b. Post-Merge Monitoring (MANDATORY)
 
-After merging to main, you MUST monitor the production deployment to completion. **Do NOT consider the task done until the deploy succeeds or you have alerted the user about a failure.**
+Merging to `main` does not deploy production. Production, like every installation, updates through its installation service to a daily release (`release.yml`, 06:00 UTC, tagging the newest `main` commit whose own CI succeeded), and Raphaël approves each production update. Deploy Production (`deploy.yml`) is a manual emergency path for a human: **never run it yourself.** What you monitor after a merge is the `main` CI run for your merge commit, because a red `main` CI keeps your change out of every release.
 
-1. **Wait for the Deploy Production workflow to start** (usually within 30 seconds of merge):
+1. **Check for a pre-existing red `main`** before relying on yours:
 
    ```bash
-   sleep 10
-   gh run list --workflow=deploy.yml --branch=main --limit=1 --json databaseId,status,conclusion,createdAt
+   gh run list --workflow=ci.yml --branch=main --event=push --limit=5 --json databaseId,headSha,status,conclusion,createdAt
    ```
 
-2. **Watch it to completion:**
+   If the last several runs have all failed, **alert the user immediately**: something systemic is blocking every release.
+
+2. **Find and watch the CI run for your merge commit** to completion:
 
    ```bash
+   MERGE_SHA=$(gh pr view <pr-number> --json mergeCommit --jq .mergeCommit.oid)
+   gh run list --workflow=ci.yml --commit "$MERGE_SHA" --event=push --json databaseId,status,conclusion
    gh run watch <run-id>
    ```
 
-3. **If the deploy succeeds**: Report to the user: "Production deploy succeeded. Changes are live."
+   The run can take a few seconds to appear after the merge: if the list is empty, check again about 30 seconds later. Record `MERGE_SHA` in `.do-state.md`, since shell variables do not survive between tool calls. Prefer a durable wait (`workflow_run.completed` / `check_suite.completed` on the full merge SHA) over a foreground watch when the run is long.
 
-4. **If the deploy FAILS**: This is critical. You MUST:
+3. **If `main` CI succeeds**: report that the change is merged with green `main` CI and will ship in the next release (the next 06:00 UTC `vYYYY.MM.DD` tag at or after the merge), once Raphaël approves that update on production's installation service. Do not describe it as live in production.
+
+4. **If `main` CI FAILS**: This is critical. You MUST:
    - Immediately inspect the failure: `gh run view <run-id> --log-failed`
-   - **Alert the user immediately** with:
-     - The fact that the production deploy failed
-     - The specific failure reason (e.g., missing secret, build error, Pulumi failure)
-     - Whether this is something the agent can fix (code issue) or requires human intervention (missing secrets, infrastructure config)
-   - If it's a code issue you introduced: fix it, push to main, and monitor the next deploy
-   - If it requires human intervention (missing secrets, permissions, external config): **tell the user explicitly what action they need to take** and do NOT silently move on
-   - **A successful Deploy Production run that deployed nothing** means a newer commit reached `main` first, or the tip was already deployed: the automatic gate always deploys the current main tip, and only once the tip's own CI succeeded. Your change ships with the tip's deploy; monitor that run instead (`gh run list --workflow=deploy.yml --limit=5`).
+   - **Alert the user immediately** with the failing job, the specific reason, and whether the agent can fix it (code issue) or it needs human intervention (missing secret, permissions, external config)
+   - If it's a code issue you introduced: fix it through a follow-up PR (never a direct commit to `main`) and monitor that merge's `main` CI
+   - If it requires human intervention: **tell the user explicitly what action they need to take** and do NOT silently move on
+   - A flaky failure blocks the release just the same: rerun it (`gh run rerun <run-id> --failed`) and report it if it repeats
 
-5. **Check for pre-existing deploy failures**: Before monitoring your own deploy, check if recent deploys have been failing:
-   ```bash
-   gh run list --workflow=deploy.yml --limit=5 --json conclusion,createdAt,displayTitle
-   ```
-   If the last several deploys have all failed, **alert the user immediately** — there may be a systemic configuration issue that is blocking all deployments. Do not assume your merge will deploy successfully just because CI passed.
+5. **Check the next release.** After the next 06:00 UTC run, confirm a release carries your commit: take the newest tag from `gh release list --limit 3`, then `git fetch --tags && git merge-base --is-ancestor <merge-sha> <tag>`. If no new release was cut although `main` CI was green, alert the user: `release.yml` failed or found no green commit. If your task ends before that run, say which release is expected to carry the change instead of waiting a day for it.
 
-> **Why this is mandatory**: On 2026-04-23, production deploys failed silently for 2 days due to a missing `GH_WEBHOOK_SECRET`. Multiple agents merged PRs without noticing. 6+ changes accumulated undeployed with no one aware. This step exists to ensure deploy failures are caught immediately, not days later.
+> **Why this is mandatory**: On 2026-04-23, production deploys failed silently for 2 days due to a missing `GH_WEBHOOK_SECRET`, and 6+ changes accumulated undeployed with no one aware. With releases, the same silent failure is a red `main` CI: the release workflow tags only a commit whose own CI run succeeded, so a broken `main` quietly keeps every later change out of every installation's updates.
 
-7. **Delete `.do-state.md`** — the workflow is complete.
+6. **Delete `.do-state.md`** — the workflow is complete.
 
 ---
 
@@ -421,4 +418,4 @@ After merging to main, you MUST monitor the production deployment to completion.
 - **Safety**: Push often, never force-push, never commit to main (except the task file).
 - **Quality**: Every shortcut now is a bug later. Follow the rules.
 - **Iteration**: Review feedback is not optional — address it all.
-- **Deploy awareness**: A merged PR is not shipped until the deploy succeeds. Monitor it.
+- **Release awareness**: A merged PR ships only in a release cut from green `main` CI. Monitor `main` CI.

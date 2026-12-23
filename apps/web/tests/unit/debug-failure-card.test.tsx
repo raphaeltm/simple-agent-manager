@@ -67,6 +67,15 @@ const defaultEvents = [
 ];
 
 describe('FailureCard', () => {
+  it('shows the Instant bootstrap reason in the collapsed task failure summary', () => {
+    renderWithQuery(<FailureCard projectId="proj-1" taskEmbed={makeTaskEmbed({
+      errorMessage: 'Instant container bootstrap failed: baked_artifact_missing (vm-agent is not executable or version metadata is unreadable). Retry after the update completes.',
+      executionStep: null,
+    })} />);
+    expect(screen.getByText('Instant startup failed')).toBeInTheDocument();
+    expect(screen.getByText(/startup files \(baked_artifact_missing\)/)).toBeInTheDocument();
+    expect(screen.queryByText(/could not automatically classify/)).not.toBeInTheDocument();
+  });
   it('shows safe generic prompt guidance without a credential settings action', async () => {
     renderWithQuery(
       <FailureCard projectId="proj-1" taskEmbed={makeTaskEmbed({ errorMessage: 'agent_prompt_failed' })}

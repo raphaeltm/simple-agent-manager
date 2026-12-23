@@ -59,12 +59,6 @@ export const REVIEWED_BUILD_SCRIPTS: Readonly<Record<string, { sha256: string; r
       sha256: '0f1fbc6b9d7ffe697c71731ea56fe42c3eab72aafd6fa91242feb6cda4c167cd',
       reason: 'installs from the copied, checksum-verified codex runtime archive only',
     },
-    'container-artifacts/patch-claude-acp.sh': {
-      // packages/vm-agent/internal/acp/claude_acp_patch.sh, copied by `make prepare-container`.
-      sha256: 'a43e35437e1e826cb939311ecc550583969256ed6086f1ea513c7b45fe2f4b9b',
-      reason:
-        'edits two files of the already-installed, exact-pinned claude-agent-acp found on PATH and checks both by sha256; no network access',
-    },
     'container-entrypoints/patch-acp-amp.py': {
       sha256: '69d60cd8f785160beba1c30d51becedac0cbd599d490b9579c015f45311d2ec5',
       reason: 'edits files of the already-installed acp-amp tool; no network access',

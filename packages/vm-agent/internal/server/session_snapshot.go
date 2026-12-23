@@ -296,8 +296,10 @@ func (s *Server) hibernateSessionSnapshot(ctx context.Context, input *sessionSna
 		workDir = snapshotTarget.workDir
 	}
 	capture := snapshotArtifactCapture{server: s, target: snapshotTarget, workDir: workDir, token: callbackToken, prepare: prepare, threshold: entryThreshold, budget: totalBudget, idleTimeout: idleTimeout, progress: progress, manifest: &manifest}
-	wipCaptureFailed := capture.captureWIP(ctx)
+	// HOME carries harness state and gets its budget before WIP. A rejected
+	// or unexpectedly large bundle must not prevent preserving that state.
 	homeCaptureFailed := capture.captureHome(ctx)
+	wipCaptureFailed := capture.captureWIP(ctx)
 	applySnapshotOmittedEntries(&manifest)
 	if homeCaptureFailed && wipCaptureFailed {
 		manifest.Degradation = "transcript-only"
