@@ -33,7 +33,7 @@ async function cleanupArtifactsRepoOnProjectDelete(
   env: Env,
   project: schema.Project
 ): Promise<void> {
-  if (project.repoProvider !== 'artifacts' || !project.artifactsRepoId) {
+  if (!project.artifactsRepoId) {
     return;
   }
 

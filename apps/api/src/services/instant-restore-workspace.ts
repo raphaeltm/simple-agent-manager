@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
+import { ensureInternalRemote } from './artifacts/internal-remote';
 import type { Env } from '../env';
 
 /** Rehydrate trusted Git metadata before a cold Instant host restores its session. */
@@ -56,6 +57,7 @@ export async function loadInstantRestoreWorkspace(
     baseBranch: row.defaultBranch,
     defaultBranch: row.defaultBranch,
     ...source,
+    internalGitUrl: await ensureInternalRemote(env, { workspaceId: input.workspaceId }),
     gitUserName: row.gitUserName,
     gitUserEmail: row.gitUserEmail,
     githubId: row.githubId,

@@ -5,6 +5,8 @@ import { Hono } from 'hono';
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
+import { hasProjectCapability } from '../../middleware/project-auth';
+import { validInternalRemote } from '../../services/artifacts/internal-remote';
 import { errors } from '../../middleware/error';
 import {
   createArtifactsRuntimeToken,
@@ -197,6 +199,7 @@ runtimeRoutes.post('/:id/git-token', async (c) => {
 
   // Look up the project to check repoProvider
   let repoProvider = 'github';
+  let internalGitUrl: string | null = null;
   let artifactsRepoId: string | null = null;
   let githubRepoId: number | null = null;
   let repositoryName: string | null = null;
@@ -205,6 +208,7 @@ runtimeRoutes.post('/:id/git-token', async (c) => {
       .select({
         repoProvider: schema.projects.repoProvider,
         artifactsRepoId: schema.projects.artifactsRepoId,
+        internalGitUrl: schema.projects.internalGitUrl,
         githubRepoId: schema.projects.githubRepoId,
         repository: schema.projects.repository,
       })
@@ -216,12 +220,30 @@ runtimeRoutes.post('/:id/git-token', async (c) => {
     if (project) {
       repoProvider = project.repoProvider || 'github';
       artifactsRepoId = project.artifactsRepoId;
+      internalGitUrl = project.internalGitUrl;
       githubRepoId = project.githubRepoId;
       repositoryName = project.repository;
     }
   }
 
-  if (repoProvider === 'artifacts') {
+  const target = c.req.query('target');
+  const internal = target === 'internal';
+  if (
+    target !== undefined &&
+    (!internal ||
+      !workspace.projectId ||
+      !['github', 'gitlab'].includes(repoProvider) ||
+      !artifactsRepoId ||
+      !internalGitUrl ||
+      !validInternalRemote(internalGitUrl, artifactsRepoId) ||
+      c.req.query('remote') !== internalGitUrl)
+  ) {
+    throw errors.forbidden('Invalid internal Git destination');
+  }
+
+  // An external project must pass its normal source authorization first.
+  // Never send that provider's credential for a secondary destination.
+  const artifactsCredential = async () => {
     // ─── Artifacts token ──────────────────────────────────────────────
     if (c.env.ARTIFACTS_ENABLED !== 'true') {
       throw errors.forbidden('Artifacts provider is not enabled');
@@ -239,6 +261,13 @@ runtimeRoutes.post('/:id/git-token', async (c) => {
     // Use requested scope or default to 'write' (agents need push access)
     const requestedScope = c.req.query('scope') === 'read' ? ('read' as const) : ('write' as const);
     const repo = await artifacts.get(artifactsRepoId);
+    if (
+      internal &&
+      (!workspace.projectId ||
+        !(await hasProjectCapability(db, workspace.projectId, workspace.userId, 'workspace:write')))
+    ) {
+      throw errors.forbidden('Internal Git requires project write access');
+    }
     await assertWorkspaceCallbackIdentityCurrent(c.env, workspace, 'git_token');
     const tokenResult = await createArtifactsRuntimeToken(c.env, repo, requestedScope, ttl, {
       userId: workspace.userId,
@@ -256,7 +285,7 @@ runtimeRoutes.post('/:id/git-token', async (c) => {
     // staging (unlike `create().remote`); when that happens an empty cloneUrl makes
     // the VM agent default the credential host to github.com, which then fails to
     // match the real Artifacts host and returns no credential (git fetch/push break).
-    const cloneUrl = repositoryName || repo.remote || '';
+    const cloneUrl = (internal ? internalGitUrl : repositoryName) || repo.remote || '';
     if (!repo.remote) {
       log.warn('workspace_git_token.artifacts_remote_empty', {
         workspaceId: workspace.workspaceId,
@@ -276,6 +305,7 @@ runtimeRoutes.post('/:id/git-token', async (c) => {
     }
 
     return callbackJsonWithJit(c, workspace, 'git_token', {
+      ...(internal ? { provider: 'artifacts' } : {}),
       token: tokenSecret,
       expiresAt: tokenResult.expiresAt ?? tokenResult.expires_at,
       cloneUrl,
@@ -284,7 +314,8 @@ runtimeRoutes.post('/:id/git-token', async (c) => {
       // the same username the clone used. Cloudflare responses are unchanged.
       ...(boundArtifactsRepositoryHost(cloneUrl) ? { username: 'x' } : {}),
     });
-  }
+  };
+  if (repoProvider === 'artifacts') return artifactsCredential();
 
   if (repoProvider === 'gitlab') {
     if (!workspace.projectId) {
@@ -326,6 +357,7 @@ runtimeRoutes.post('/:id/git-token', async (c) => {
       throw errors.forbidden('GitLab repository access has changed; repository no longer matches');
     }
 
+    if (internal) return artifactsCredential();
     return callbackJsonWithJit(c, workspace, 'git_token', {
       provider: 'gitlab',
       token: tokenResult.accessToken,
@@ -398,6 +430,8 @@ runtimeRoutes.post('/:id/git-token', async (c) => {
     externalInstallationId: getExternalInstallationId(installation),
     githubRepoId,
   });
+
+  if (internal) return artifactsCredential();
 
   // Lazy self-heal: legacy projects created before the numeric repo id was
   // captured have github_repo_id = null. Fetch + persist it now, BEFORE policy

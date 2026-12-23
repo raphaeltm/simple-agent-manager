@@ -553,8 +553,9 @@ export const projects = sqliteTable(
     defaultBranch: text('default_branch').notNull().default('main'),
     /** Repo provider: 'github' (default) or 'artifacts' (Cloudflare Artifacts). */
     repoProvider: text('repo_provider').notNull().default('github'),
-    /** Cloudflare Artifacts repo ID. Null for GitHub-backed projects. */
+    /** SAM Git repository name, including a reservation before creation completes. */
     artifactsRepoId: text('artifacts_repo_id'),
+    internalGitUrl: text('internal_git_url'),
     githubRepoId: integer('github_repo_id'),
     githubRepoNodeId: text('github_repo_node_id'),
     // Per-project defaults (null = use platform defaults from env vars).

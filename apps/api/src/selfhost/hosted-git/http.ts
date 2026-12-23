@@ -102,7 +102,7 @@ async function loadBinding(
        FROM projects p
        LEFT JOIN workspaces w ON w.id = ?2
        LEFT JOIN nodes n ON n.id = w.node_id
-      WHERE p.artifacts_repo_id = ?1 AND p.repo_provider = 'artifacts'
+      WHERE p.artifacts_repo_id = ?1 AND (p.repo_provider = 'artifacts' OR (p.internal_git_url IS NOT NULL AND ?2 IS NOT NULL))
       LIMIT 1`
   )
     .bind(repo, claims.workspaceId ?? null, claims.userId ?? null)

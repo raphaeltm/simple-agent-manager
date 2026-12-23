@@ -200,6 +200,7 @@ type WorkspaceRuntime struct {
 	RepoProvider           string
 	CloneURL               string
 	RepositoryHost         string
+	InternalGitURL         string
 	RepositoryPath         string
 	Status                 string
 	CreatedAt              time.Time

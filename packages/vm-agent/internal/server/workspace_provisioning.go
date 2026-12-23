@@ -187,6 +187,7 @@ func (s *Server) provisionWorkspaceRuntimeWithLifecycleLockHeld(ctx context.Cont
 		RepoProvider:           runtime.RepoProvider,
 		CloneURL:               runtime.CloneURL,
 		RepositoryHost:         runtime.RepositoryHost,
+		InternalGitURL:         runtime.InternalGitURL,
 		RepositoryPath:         runtime.RepositoryPath,
 		ProjectEnvVars:         runtimeAssets.EnvVars,
 		ProjectFiles:           runtimeAssets.Files,
@@ -295,6 +296,7 @@ func (s *Server) recoverWorkspaceRuntimeLocked(ctx context.Context, runtime *Wor
 	state.RepoProvider = runtime.RepoProvider
 	state.CloneURL = runtime.CloneURL
 	state.RepositoryHost = runtime.RepositoryHost
+	state.InternalGitURL = runtime.InternalGitURL
 	state.RepositoryPath = runtime.RepositoryPath
 
 	_, err := prepareWorkspaceForRuntime(recoveryCtx, &cfg, state, nil)

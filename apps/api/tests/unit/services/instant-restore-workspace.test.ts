@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
@@ -28,7 +28,7 @@ beforeEach(() => {
     .run();
   sqlite
     .prepare(
-      "INSERT INTO projects (id,user_id,name,normalized_name,installation_id,repository,default_branch) VALUES ('project-1','user-1','Project','project','installation-1','owner/repo','develop')"
+      "INSERT INTO projects (id,user_id,name,normalized_name,installation_id,repository,default_branch,repo_provider) VALUES ('project-1','user-1','Project','project','installation-1','owner/repo','develop','github')"
     )
     .run();
   sqlite
@@ -106,5 +106,56 @@ describe('canonical cold Instant workspace Git metadata', () => {
     await expect(loadInstantRestoreWorkspace(env, input)).rejects.toThrow(
       'Git identity unavailable or changed'
     );
+  });
+  it('reserves one empty repo across concurrent starts, then reuses it on restore', async () => {
+    const repos = new Set<string>();
+    const create = vi.fn(async (name: string) => {
+      if (repos.has(name)) throw new Error('conflict');
+      repos.add(name);
+      return { name, remote: 'https://git.example.test/git/' + name + '.git' };
+    });
+    const get = vi.fn(async (name: string) => ({
+      name,
+      remote: repos.has(name) ? 'https://git.example.test/git/' + name + '.git' : '',
+    }));
+    const enabled = {
+      ...env,
+      ARTIFACTS_ENABLED: 'true',
+      ARTIFACTS: { create, get },
+    } as unknown as Env;
+    const [a, b] = await Promise.all([
+      loadInstantRestoreWorkspace(enabled, input),
+      loadInstantRestoreWorkspace(enabled, input),
+    ]);
+    expect(a.internalGitUrl).toMatch(/^https:\/\/git.example.test\/git\/sam-/);
+    expect(b.internalGitUrl).toBe(a.internalGitUrl);
+    expect(a.repository).toBe('owner/repo');
+    expect(repos.size).toBe(1);
+    create.mockClear();
+    expect((await loadInstantRestoreWorkspace(enabled, input)).internalGitUrl).toBe(
+      a.internalGitUrl
+    );
+    expect(create).not.toHaveBeenCalled();
+    expect((await loadInstantRestoreWorkspace(env, input)).internalGitUrl).toBeUndefined();
+  });
+
+  it('keeps the original source usable when storage is unavailable or at quota', async () => {
+    const create = vi.fn().mockRejectedValue(new Error('unavailable'));
+    const enabled = {
+      ...env,
+      ARTIFACTS_ENABLED: 'true',
+      ARTIFACTS: { create },
+      ARTIFACTS_MAX_REPOS_PER_USER: '1',
+    } as unknown as Env;
+    sqlite.exec(
+      "INSERT INTO projects (id,user_id,name,normalized_name,installation_id,repository,repo_provider,artifacts_repo_id) VALUES ('owned','user-1','Other','other','installation-1','other','artifacts','other')"
+    );
+    expect((await loadInstantRestoreWorkspace(enabled, input)).internalGitUrl).toBeUndefined();
+    expect(create).not.toHaveBeenCalled();
+    sqlite.exec("DELETE FROM projects WHERE id='owned'");
+    const result = await loadInstantRestoreWorkspace(enabled, input);
+    expect(result.internalGitUrl).toBeUndefined();
+    expect(result.repository).toBe('owner/repo');
+    expect(create).toHaveBeenCalledOnce();
   });
 });

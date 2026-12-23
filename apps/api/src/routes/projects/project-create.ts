@@ -1,6 +1,7 @@
 import type { RepoProvider } from '@simple-agent-manager/shared';
 import { ARTIFACTS_DEFAULTS, SYSTEM_INSTALLATION_ID } from '@simple-agent-manager/shared';
-import { and, count, eq } from 'drizzle-orm';
+import { ensureInternalRemote, maxInternalRepos } from '../../services/artifacts/internal-remote';
+import { and, count, eq, isNotNull } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { type Hono } from 'hono';
 
@@ -14,7 +15,10 @@ import { getUserId } from '../../middleware/auth';
 import { AppError, errors } from '../../middleware/error';
 import { createOwnerProjectMembership } from '../../middleware/project-auth';
 import { CreateProjectSchema, jsonValidator } from '../../schemas';
-import { artifactsBackendExtensions, resolveArtifactsBackend } from '../../services/artifacts/backend';
+import {
+  artifactsBackendExtensions,
+  resolveArtifactsBackend,
+} from '../../services/artifacts/backend';
 import { seedArtifactsReadme } from '../../services/artifacts/seed-readme';
 import { getExternalInstallationId } from '../../services/github-installation-ids';
 import {
@@ -91,15 +95,11 @@ export function registerProjectCreateRoute(crudRoutes: Hono<{ Bindings: Env }>):
       }
 
       // Check per-user Artifacts repo limit
-      const maxRepos =
-        parseInt(c.env.ARTIFACTS_MAX_REPOS_PER_USER || '', 10) ||
-        ARTIFACTS_DEFAULTS.MAX_REPOS_PER_USER;
+      const maxRepos = maxInternalRepos(c.env);
       const [artifactsCountRow] = await db
         .select({ count: count() })
         .from(schema.projects)
-        .where(
-          and(eq(schema.projects.userId, userId), eq(schema.projects.repoProvider, 'artifacts'))
-        );
+        .where(and(eq(schema.projects.userId, userId), isNotNull(schema.projects.artifactsRepoId)));
       if ((artifactsCountRow?.count ?? 0) >= maxRepos) {
         throw errors.badRequest(`Maximum ${maxRepos} Artifacts-backed projects allowed`);
       }
@@ -385,6 +385,8 @@ export function registerProjectCreateRoute(crudRoutes: Hono<{ Bindings: Env }>):
       });
       await createOwnerProjectMembership(db, projectId, userId, userId, now);
     }
+
+    if (repoProvider !== 'artifacts') await ensureInternalRemote(c.env, { projectId });
 
     const rows = await db
       .select()
