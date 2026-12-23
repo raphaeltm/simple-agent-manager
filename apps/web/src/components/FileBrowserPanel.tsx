@@ -1,10 +1,10 @@
-import { Spinner } from '@simple-agent-manager/ui';
-import { ChevronRight, FileText, Folder, RefreshCw, X } from 'lucide-react';
+import { ChevronRight, FileText, Folder } from 'lucide-react';
 import { type CSSProperties, type FC, useCallback, useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 
-import { type FileEntry,getFileList } from '../lib/api';
+import { type FileEntry, getFileList } from '../lib/api';
 import { formatFileSize } from '../lib/file-utils';
+import { buildBreadcrumbs } from './chat/chat-file-panel-utils';
+import { FileListPanel, FileListStatus } from './WorkspaceFilePanels';
 
 interface FileBrowserPanelProps {
   workspaceUrl: string;
@@ -17,7 +17,6 @@ interface FileBrowserPanelProps {
   onSelectFile: (filePath: string) => void;
   onNavigate: (dirPath: string) => void;
 }
-
 
 export const FileBrowserPanel: FC<FileBrowserPanelProps> = ({
   workspaceUrl,
@@ -62,14 +61,6 @@ export const FileBrowserPanel: FC<FileBrowserPanelProps> = ({
     fetchListing(initialPath);
   }, [fetchListing, initialPath]);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
-
   const handleEntryClick = (entry: FileEntry) => {
     const fullPath = currentPath === '.' ? entry.name : `${currentPath}/${entry.name}`;
     if (entry.type === 'dir') {
@@ -82,77 +73,16 @@ export const FileBrowserPanel: FC<FileBrowserPanelProps> = ({
   // Build breadcrumb segments from currentPath
   const breadcrumbs = buildBreadcrumbs(currentPath);
 
-  const overlayStyle: CSSProperties = {
-    position: 'fixed',
-    inset: 0,
-    zIndex: 'var(--sam-z-panel)' as unknown as number,
-    backgroundColor: 'var(--sam-color-bg-canvas)',
-    display: 'flex',
-    flexDirection: 'column',
-  };
-
-  const headerStyle: CSSProperties = {
-    display: 'flex',
-    alignItems: 'center',
-    padding: isMobile ? '0 8px' : '0 16px',
-    height: isMobile ? 44 : 40,
-    backgroundColor: 'var(--sam-color-bg-surface)',
-    borderBottom: '1px solid var(--sam-color-border-default)',
-    gap: isMobile ? 8 : 12,
-    flexShrink: 0,
-  };
-
-  return createPortal(
-    <div style={overlayStyle}>
-      {/* Header */}
-      <header style={headerStyle}>
-        <button onClick={onClose} aria-label="Close file browser" style={iconButtonStyle(isMobile)}>
-          <svg
-            style={{ height: isMobile ? 18 : 16, width: isMobile ? 18 : 16 }}
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M15 19l-7-7 7-7"
-            />
-          </svg>
-        </button>
-
-        <span
-          style={{
-            fontWeight: 600,
-            fontSize: 'var(--sam-type-secondary-size)',
-            color: 'var(--sam-color-fg-primary)',
-            flex: 1,
-          }}
-        >
-          Files
-        </span>
-
-        <button
-          onClick={() => fetchListing(currentPath)}
-          disabled={loading}
-          aria-label="Refresh file listing"
-          style={{
-            ...iconButtonStyle(isMobile),
-            opacity: loading ? 0.5 : 1,
-          }}
-        >
-          <RefreshCw
-            size={isMobile ? 16 : 14}
-            style={loading ? { animation: 'spin 1s linear infinite' } : undefined}
-          />
-        </button>
-
-        <button onClick={onClose} aria-label="Close" style={iconButtonStyle(isMobile)}>
-          <X size={isMobile ? 18 : 16} />
-        </button>
-      </header>
-
+  return (
+    <FileListPanel
+      isMobile={isMobile}
+      onClose={onClose}
+      closeLabel="Close file browser"
+      title="Files"
+      refreshLabel="Refresh file listing"
+      loading={loading}
+      onRefresh={() => fetchListing(currentPath)}
+    >
       {/* Breadcrumb */}
       <div
         style={{
@@ -209,27 +139,8 @@ export const FileBrowserPanel: FC<FileBrowserPanelProps> = ({
       )}
 
       {/* Content */}
-      <div style={{ flex: 1, overflow: 'auto', padding: isMobile ? '4px 0' : '4px 0' }}>
-        {loading && entries.length === 0 && (
-          <div style={{ display: 'flex', justifyContent: 'center', padding: 32 }}>
-            <Spinner size="md" />
-          </div>
-        )}
-
-        {error && (
-          <div
-            style={{
-              margin: 16,
-              padding: 12,
-              backgroundColor: 'var(--sam-color-danger-tint)',
-              borderRadius: 8,
-              color: 'var(--sam-color-danger-fg)',
-              fontSize: 'var(--sam-type-caption-size)',
-            }}
-          >
-            {error}
-          </div>
-        )}
+      <div style={{ flex: 1, overflow: 'auto', padding: '4px 0' }}>
+        <FileListStatus loading={loading && entries.length === 0} error={error} />
 
         {!error && entries.length === 0 && !loading && (
           <div
@@ -246,7 +157,10 @@ export const FileBrowserPanel: FC<FileBrowserPanelProps> = ({
         )}
 
         {entries.length > 0 && (
-          <div style={{ opacity: loading ? 0.6 : 1, transition: 'opacity 0.15s' }} aria-busy={loading}>
+          <div
+            style={{ opacity: loading ? 0.6 : 1, transition: 'opacity 0.15s' }}
+            aria-busy={loading}
+          >
             {entries.map((entry) => (
               <FileRow
                 key={entry.name}
@@ -258,9 +172,7 @@ export const FileBrowserPanel: FC<FileBrowserPanelProps> = ({
           </div>
         )}
       </div>
-
-    </div>,
-    document.body,
+    </FileListPanel>
   );
 };
 
@@ -340,49 +252,3 @@ const FileRow: FC<FileRowProps> = ({ entry, onClick, isMobile }) => {
     </div>
   );
 };
-
-// ---------- Helpers ----------
-
-interface BreadcrumbItem {
-  label: string;
-  path: string;
-}
-
-function buildBreadcrumbs(dirPath: string): BreadcrumbItem[] {
-  const crumbs: BreadcrumbItem[] = [{ label: '/', path: '.' }];
-
-  if (dirPath === '.' || dirPath === '' || dirPath === '/') {
-    return crumbs;
-  }
-
-  // Remove leading ./ or /
-  let normalized = dirPath;
-  if (normalized.startsWith('./')) normalized = normalized.slice(2);
-  if (normalized.startsWith('/')) normalized = normalized.slice(1);
-
-  const parts = normalized.split('/').filter(Boolean);
-  let accumulated = '';
-
-  for (const part of parts) {
-    accumulated = accumulated ? `${accumulated}/${part}` : part;
-    crumbs.push({ label: part, path: accumulated });
-  }
-
-  return crumbs;
-}
-
-function iconButtonStyle(isMobile: boolean): CSSProperties {
-  return {
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    color: 'var(--sam-color-fg-muted)',
-    padding: isMobile ? 8 : 4,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    minWidth: isMobile ? 44 : 32,
-    minHeight: isMobile ? 44 : 32,
-    flexShrink: 0,
-  };
-}
