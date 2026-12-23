@@ -32,31 +32,13 @@ func runLibraryUpload(ctx context.Context, runtime Runtime, p parsedArgs, args [
 	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxUpload {
 		return fail(runtime.Stderr, fmt.Errorf("library upload requires a regular nonempty file within configured upload byte limit"))
 	}
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
-	if err != nil {
-		return fail(runtime.Stderr, err)
-	}
-	project, _, err := resolveProjectRef(ctx, client, p, config)
+	client, project, err := projectClient(ctx, runtime, p)
 	if err != nil {
 		return fail(runtime.Stderr, err)
 	}
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
-	part, err := form.CreateFormFile("file", filepath.Base(args[0]))
-	if err != nil {
-		return fail(runtime.Stderr, err)
-	}
-	if _, err = io.Copy(part, io.LimitReader(file, maxUpload+1)); err != nil {
-		return fail(runtime.Stderr, err)
-	}
-	for _, name := range []string{"directory", "description", "filename", "mimeType"} {
-		if value := p.Flags[name]; value != "" {
-			if err = form.WriteField(name, value); err != nil {
-				return fail(runtime.Stderr, err)
-			}
-		}
-	}
-	if err = form.Close(); err != nil {
+	if err := writeLibraryUploadForm(form, file, maxUpload, p.Flags); err != nil {
 		return fail(runtime.Stderr, err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, client.config.APIURL+projectAPIPath(project, "library", "upload"), &body)
@@ -82,4 +64,22 @@ func runLibraryUpload(ctx context.Context, runtime Runtime, p parsedArgs, args [
 		return fail(runtime.Stderr, fmt.Errorf("upload accepted but receipt invalid; inspect Library before retrying"))
 	}
 	return writeWorkflow(runtime, p, value)
+}
+
+func writeLibraryUploadForm(form *multipart.Writer, file *os.File, maxUpload int64, flags map[string]string) error {
+	part, err := form.CreateFormFile("file", filepath.Base(file.Name()))
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(part, io.LimitReader(file, maxUpload+1)); err != nil {
+		return err
+	}
+	for _, name := range []string{"directory", "description", "filename", "mimeType"} {
+		if value := flags[name]; value != "" {
+			if err := form.WriteField(name, value); err != nil {
+				return err
+			}
+		}
+	}
+	return form.Close()
 }
