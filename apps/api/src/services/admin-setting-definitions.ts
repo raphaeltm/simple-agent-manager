@@ -10,6 +10,7 @@ import type {
 
 import type { Env } from '../env';
 import type { AppRouteDnsSettingName } from './admin-settings-app-route-dns-definitions';
+import type { ApprovedCommandSettingName } from './admin-settings-approved-commands-definitions';
 import type { DeploymentNodeExistenceSettingName } from './admin-settings-deployment-node-existence-definitions';
 import { type GcpCatalogSettingName } from './admin-settings-gcp-catalog-definitions';
 import { type InfomaniakSettingName } from './admin-settings-infomaniak-definitions';
@@ -45,6 +46,7 @@ export type AdminSettingName =
   | 'operations.providerOrphanListMaxAttempts'
   | 'operations.githubWebhookD1Attempts'
   | 'operations.githubWebhookD1RetryWindowMs'
+  | ApprovedCommandSettingName
   | LibrarySettingName
   | 'security.accountLinkProofTtlSeconds'
   | TwoFactorSettingName

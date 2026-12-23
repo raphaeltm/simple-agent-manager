@@ -7,6 +7,7 @@ import { mcpRoutes } from '../../src/routes/mcp';
 import { projectsRoutes } from '../../src/routes/projects';
 import { workspacesRoutes } from '../../src/routes/workspaces';
 import { approvedCommandCallbackRoutes } from '../../src/routes/workspaces/approved-command-callback';
+import { updateAdminSettings } from '../../src/services/admin-settings';
 import { signCurrentWorkspaceCallbackToken } from '../../src/services/jwt';
 import { storeMcpToken } from '../../src/services/mcp-token';
 import { seed, testEnv } from './helpers/inbox-harness';
@@ -29,7 +30,6 @@ describe('approved commands on Workers bindings', () => {
     const s = await seed();
     const env: Env = {
       ...testEnv,
-      APPROVED_COMMANDS_ENABLED: 'true',
       DURABLE_PROMPT_DELIVERY_ENABLED: 'false',
     };
     await env.DATABASE.prepare('UPDATE workspaces SET callback_generation = ? WHERE id = ?')
@@ -95,6 +95,14 @@ describe('approved commands on Workers bindings', () => {
       expect(response.status).toBe(200);
       return response.json<{ error?: unknown; result?: { content: { text: string }[] } }>();
     };
+    const disabled = await call('propose', { commands: [] });
+    expect(disabled.error).toMatchObject({
+      message: 'Approved commands are disabled on this installation',
+    });
+    await updateAdminSettings(env, {
+      actorUserId: s.ownerId,
+      changes: [{ name: 'approvedCommands.enabled', value: true }],
+    });
     expect((await call('run', { name: 'test', requestId: 'unapproved' })).error).toBeDefined();
     const proposed = await call('propose', {
       commands: [{ name: 'test', argv: ['true'], requires: [], timeoutMs: 10000 }],

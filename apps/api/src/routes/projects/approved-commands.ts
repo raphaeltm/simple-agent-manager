@@ -41,7 +41,10 @@ approvedCommandsRoutes.post(path, async (c) => {
   // Fixed error text: validators and JSON syntax errors must never echo secret fields.
   let input: ApprovedCommandsAction;
   try {
-    const bytes = await readBoundedRequestBody(c.req.raw, commandLimits(c.env).requestBytes);
+    const bytes = await readBoundedRequestBody(
+      c.req.raw,
+      (await commandLimits(c.env)).requestBytes
+    );
     const parsed = v.safeParse(
       actionSchema,
       JSON.parse(new TextDecoder().decode(bytes)) as unknown
@@ -51,7 +54,7 @@ approvedCommandsRoutes.post(path, async (c) => {
   } catch {
     throw errors.badRequest('Invalid command decision body');
   }
-  if (input.action === 'approve') assertCommandsEnabled(c.env);
+  if (input.action === 'approve') await assertCommandsEnabled(c.env);
   if (input.action === 'cancel') {
     await cancelRun(c.env, await loadRun(c.env, project, session, input.runId));
   } else {

@@ -17,6 +17,7 @@ import { resolveGroupedToolCall } from '../../src/routes/mcp/tool-group-dispatch
 import { projectsRoutes } from '../../src/routes/projects';
 import { workspacesRoutes } from '../../src/routes/workspaces';
 import { approvedCommandCallbackRoutes } from '../../src/routes/workspaces/approved-command-callback';
+import { invalidateAdminSettings } from '../../src/services/admin-settings';
 import { admitRun } from '../../src/services/approved-commands/admission';
 import {
   authorizeRun,
@@ -118,9 +119,11 @@ beforeEach(async () => {
     INSERT INTO workspaces(id,node_id,user_id,project_id,chat_session_id,status,callback_generation) VALUES ('w','n','owner','p','chat','running','g1');
     INSERT INTO agent_sessions(id,workspace_id,user_id,status,agent_type) VALUES ('a','w','owner','running','codex');
     INSERT INTO tasks(id,project_id,user_id,chat_session_id,workspace_id,status) VALUES ('task','p','owner','chat','w','in_progress');`);
+  sql.exec(
+    "INSERT INTO platform_settings(key,value,updated_at) VALUES ('approvedCommands.enabled','true',CURRENT_TIMESTAMP)"
+  );
   env = {
     DATABASE: createSqliteD1(sql),
-    APPROVED_COMMANDS_ENABLED: 'true',
     BASE_DOMAIN: 'example.test',
     JWT_PRIVATE_KEY: keys.privateKey,
     JWT_PUBLIC_KEY: keys.publicKey,
@@ -248,7 +251,8 @@ describe('approved commands v1 real D1 grants and attempts', () => {
     await approve();
     const run = await start('test');
     await authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA });
-    env.APPROVED_COMMANDS_ENABLED = 'false';
+    sql.exec("UPDATE platform_settings SET value='false' WHERE key='approvedCommands.enabled'");
+    invalidateAdminSettings(env);
     expect(
       (await handleApprovedCommand(1, { runId: run.id }, token, env, 'cancel')).error
     ).toBeUndefined();
@@ -559,6 +563,33 @@ describe('approved commands v1 real D1 grants and attempts', () => {
     expect(mocks.transport).toHaveBeenCalledTimes(2);
     expect((await loadRun(env, 'p', 'chat', run.id)).status).toBe('passed');
   });
+  it('rejects a missing task before creating a reservation that the VM cannot accept', async () => {
+    await approve();
+    const response = await handleApprovedCommand(
+      1,
+      { name: 'test', requestId: 'missing-task' },
+      { ...token, taskId: '' },
+      env,
+      'run'
+    );
+    expect(response.error?.message).toContain('task');
+    expect(mocks.transport).not.toHaveBeenCalled();
+    expect((await commandsView(env, 'p', 'chat', 'owner')).runs).toHaveLength(0);
+  });
+
+  it('refuses launch after the chat has moved to another task', async () => {
+    await approve();
+    const run = await start('test');
+    mocks.chat.mockResolvedValueOnce({
+      id: 'chat',
+      workspaceId: 'w',
+      createdByUserId: 'owner',
+      taskId: 'other',
+    });
+    await expect(
+      authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA })
+    ).rejects.toThrow('identity');
+  });
   it('rejects unsupported runtimes and mismatched verified chat/agent identities', async () => {
     expect(await verifiedCaller(env, token)).toMatchObject(caller);
     sql.exec("UPDATE workspaces SET callback_generation=NULL WHERE id='w'");
@@ -721,7 +752,10 @@ describe('concurrency barriers and real transport', () => {
     await approve();
     const run = await start('test');
     mocks.transport.mockRejectedValue(new Error('unreachable'));
-    env.APPROVED_COMMAND_RECONCILE_MAX_ATTEMPTS = '2';
+    sql.exec(
+      "INSERT INTO platform_settings(key,value,updated_at) VALUES ('approvedCommands.reconcileMaxAttempts','2',CURRENT_TIMESTAMP)"
+    );
+    invalidateAdminSettings(env);
     for (let tick = 0; tick < 2; tick++) {
       sql.prepare('UPDATE approved_command_runs SET next_check_at=0 WHERE id=?').run(run.id);
       const pending: Promise<unknown>[] = [];

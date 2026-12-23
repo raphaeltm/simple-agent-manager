@@ -9,6 +9,7 @@ import {
   chain,
   commandLimits,
   commands,
+  commandsEnabled,
   latestRuns,
   revision,
   revisionView,
@@ -26,20 +27,20 @@ export async function commandsView(
   const chat = await getSession(env, project, session);
   if (!chat) throw errors.notFound('Chat session');
   const c = await chain(env, project, session);
+  const limits = await commandLimits(env);
   const [active, pending, history] = await Promise.all([
     revision(env, project, session, c?.active_revision_id ?? null),
     revision(env, project, session, c?.pending_revision_id ?? null),
     env.DATABASE.prepare(
       'SELECT * FROM approved_command_runs WHERE project_id = ? AND session_id = ? ORDER BY started_at DESC, id DESC LIMIT ?'
     )
-      .bind(project, session, commandLimits(env).history + 1)
+      .bind(project, session, limits.history + 1)
       .all(),
   ]);
   const latest = active ? await latestRuns(env, project, session, active.id) : [];
-  let unavailableReason: string | null =
-    env.APPROVED_COMMANDS_ENABLED === 'true'
-      ? null
-      : 'Approved commands are not enabled on this installation';
+  let unavailableReason: string | null = (await commandsEnabled(env))
+    ? null
+    : 'Approved commands are not enabled on this installation';
   if (!unavailableReason && chat.workspaceId) {
     const raw = await env.DATABASE.prepare(
       'SELECT n.runtime, w.status, w.callback_generation FROM workspaces w LEFT JOIN nodes n ON n.id = w.node_id WHERE w.id = ? AND w.project_id = ?'
@@ -83,7 +84,7 @@ export async function commandsView(
           ])
         )
       : {},
-    runs: safeHistory(history.results.slice(0, commandLimits(env).history)),
-    hasMoreRuns: history.results.length > commandLimits(env).history,
+    runs: safeHistory(history.results.slice(0, limits.history)),
+    hasMoreRuns: history.results.length > limits.history,
   };
 }

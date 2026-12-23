@@ -8,31 +8,31 @@ import * as v from 'valibot';
 
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
-import { parsePositiveInt } from '../../lib/route-helpers';
 import { errors } from '../../middleware/error';
+import { resolveAdminSetting, resolveAdminSettingDetailsMany } from '../admin-settings';
+import { COMMAND_LIMITS } from '../admin-settings-approved-commands-definitions';
 
-const DEFAULT_COMMAND_TIMEOUT_MS = 900_000;
-const DEFAULT_COMMAND_HISTORY_LIMIT = 50;
-const DEFAULT_COMMAND_OUTPUT_CHARS = 8_192;
-const DEFAULT_COMMAND_SECRET_BYTES = 16_384;
-const DEFAULT_COMMAND_REQUEST_BYTES = 262_144;
-export function commandLimits(env: Env) {
-  return {
-    timeoutMs: parsePositiveInt(env.APPROVED_COMMAND_TIMEOUT_MS, DEFAULT_COMMAND_TIMEOUT_MS),
-    history: parsePositiveInt(env.APPROVED_COMMAND_HISTORY_LIMIT, DEFAULT_COMMAND_HISTORY_LIMIT),
-    output: parsePositiveInt(env.APPROVED_COMMAND_OUTPUT_CHARS, DEFAULT_COMMAND_OUTPUT_CHARS),
-    secretBytes: parsePositiveInt(env.APPROVED_COMMAND_SECRET_BYTES, DEFAULT_COMMAND_SECRET_BYTES),
-    requestBytes: parsePositiveInt(
-      env.APPROVED_COMMAND_REQUEST_BYTES,
-      DEFAULT_COMMAND_REQUEST_BYTES
-    ),
-  };
+export async function commandLimits(env: Env) {
+  const values = await resolveAdminSettingDetailsMany(
+    env,
+    COMMAND_LIMITS.map(([key]) => `approvedCommands.${key}` as const)
+  );
+  return Object.fromEntries(
+    COMMAND_LIMITS.map(([key], i) => {
+      const value = values[i]?.value;
+      if (typeof value !== 'number') throw errors.conflict('Command limits unavailable');
+      return [key, value];
+    })
+  ) as Record<(typeof COMMAND_LIMITS)[number][0], number>;
 }
-export function assertCommandsEnabled(env: Env) {
-  if (env.APPROVED_COMMANDS_ENABLED !== 'true')
-    throw errors.conflict(
-      'Approved commands are unavailable until installation validation is complete'
-    );
+
+export async function commandsEnabled(env: Env) {
+  return (await resolveAdminSetting(env, 'approvedCommands.enabled')) === true;
+}
+
+export async function assertCommandsEnabled(env: Env) {
+  if (!(await commandsEnabled(env)))
+    throw errors.conflict('Approved commands are disabled on this installation');
 }
 export const shaSchema = v.pipe(v.string(), v.regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
 export const resultSchema = v.strictObject({

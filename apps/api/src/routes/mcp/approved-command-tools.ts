@@ -31,7 +31,7 @@ export async function handleApprovedCommand(
   method: 'list' | 'status' | 'propose' | 'run' | 'cancel'
 ): Promise<JsonRpcResponse> {
   try {
-    if (method === 'propose' || method === 'run') assertCommandsEnabled(env);
+    if (method === 'propose' || method === 'run') await assertCommandsEnabled(env);
     const caller = await verifiedCaller(env, token);
     let result: unknown;
     if (method === 'list') {

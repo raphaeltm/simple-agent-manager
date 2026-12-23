@@ -77,15 +77,14 @@ export async function verifiedCaller(env: Env, token: McpTokenData): Promise<Com
     acp.status !== 'running'
   )
     throw errors.forbidden('Execution identity does not match the chat');
-  if (token.taskId) {
-    const task = await env.DATABASE.prepare(
-      'SELECT id FROM tasks WHERE id = ? AND project_id = ? AND user_id = ? AND workspace_id = ? AND chat_session_id = ?'
-    )
-      .bind(token.taskId, token.projectId, token.userId, token.workspaceId, token.chatSessionId)
-      .first();
-    if (!task || chat.taskId !== token.taskId)
-      throw errors.forbidden('Task identity does not match the chat');
-  }
+  if (!token.taskId) throw errors.forbidden('A linked task is required');
+  const task = await env.DATABASE.prepare(
+    'SELECT id FROM tasks WHERE id = ? AND project_id = ? AND user_id = ? AND workspace_id = ? AND chat_session_id = ?'
+  )
+    .bind(token.taskId, token.projectId, token.userId, token.workspaceId, token.chatSessionId)
+    .first();
+  if (!task || chat.taskId !== token.taskId)
+    throw errors.forbidden('Task identity does not match the chat');
   const row = await env.DATABASE.prepare(
     `SELECT w.id, w.user_id, w.project_id, w.chat_session_id, w.callback_generation, n.runtime, w.status,
     n.status AS node_status, a.agent_type, a.agent_profile_id, a.skill_id FROM workspaces w JOIN nodes n ON n.id = w.node_id
@@ -163,7 +162,7 @@ export const RUN_AUTHORITY_SQL = `EXISTS (
  AND w.project_id = c.project_id AND w.user_id = member.user_id AND w.status IN ('running','recovery') AND n.runtime = 'vm'
  AND approved_command_runs.generation IS NOT NULL AND w.callback_generation IS approved_command_runs.generation AND n.status = 'running'
  AND (w.chat_session_id IS NULL OR w.chat_session_id = c.session_id)
- AND (approved_command_runs.task_id = '' OR EXISTS (SELECT 1 FROM tasks t WHERE t.id = approved_command_runs.task_id AND t.project_id = c.project_id AND t.user_id = w.user_id AND t.workspace_id = w.id AND t.chat_session_id = c.session_id))
+ AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = approved_command_runs.task_id AND t.project_id = c.project_id AND t.user_id = w.user_id AND t.workspace_id = w.id AND t.chat_session_id = c.session_id)
  AND a.workspace_id = w.id AND a.user_id = w.user_id AND a.status = 'running'
  AND json_array(a.agent_type, a.agent_profile_id, a.skill_id) = g.identity
 )`;

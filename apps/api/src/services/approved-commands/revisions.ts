@@ -24,10 +24,11 @@ export async function proposeRevision(env: Env, caller: CommandCaller, raw: unkn
     throw errors.badRequest(
       'Invalid command definitions. Use unique names, supported fields and acyclic prerequisites'
     );
+  const limits = await commandLimits(env);
   const defs = parsed.output;
-  if (new TextEncoder().encode(JSON.stringify(defs)).byteLength > commandLimits(env).requestBytes)
+  if (new TextEncoder().encode(JSON.stringify(defs)).byteLength > limits.requestBytes)
     throw errors.badRequest('Command definitions exceed the configured size limit');
-  if (defs.some((def) => def.timeoutMs > commandLimits(env).timeoutMs))
+  if (defs.some((def) => def.timeoutMs > limits.timeoutMs))
     throw errors.badRequest('Command timeout exceeds the configured execution limit');
   const m = await membership(env, caller.projectId, caller.userId);
   const db = env.DATABASE;
@@ -142,6 +143,7 @@ export async function decideRevision(
     throw errors.conflict('This revision is no longer awaiting this decision');
   const db = env.DATABASE;
   if (action.action === 'approve') {
+    const { secretBytes } = await commandLimits(env);
     const names = new Set(commands(row).flatMap((d) => (d.secretName ? [d.secretName] : [])));
     if (
       Object.keys(action.secrets).some((n) => !names.has(n)) ||
@@ -150,11 +152,7 @@ export async function decideRevision(
       throw errors.badRequest('Supply exactly the secret names in this revision');
     for (const name of names) {
       const value = action.secrets[name];
-      if (
-        !value ||
-        value.includes('\0') ||
-        new TextEncoder().encode(value).length > commandLimits(env).secretBytes
-      )
+      if (!value || value.includes('\0') || new TextEncoder().encode(value).length > secretBytes)
         throw errors.badRequest('Invalid command secret value');
     }
   }

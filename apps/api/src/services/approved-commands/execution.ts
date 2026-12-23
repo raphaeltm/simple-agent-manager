@@ -19,6 +19,7 @@ import {
   chain,
   commandLimits,
   commands,
+  commandsEnabled,
   latestRuns,
   loadRun,
   resultSchema,
@@ -26,7 +27,6 @@ import {
   type RunRow,
 } from './models';
 import { notifyCommand } from './notices';
-import { commandReconcileInterval } from './reconcile-config';
 
 export function runCaller(run: RunRow) {
   return {
@@ -44,6 +44,7 @@ export async function assertRunChat(env: Env, run: RunRow) {
   if (
     !chat ||
     chat.workspaceId !== run.workspace_id ||
+    chat.taskId !== run.task_id ||
     chat.createdByUserId !== run.user_id ||
     !acp ||
     acp.workspaceId !== run.workspace_id ||
@@ -119,7 +120,7 @@ export async function authorizeRun(
     throw errors.conflict('Prerequisites or checkout changed; run fresh prerequisites');
   if (
     Date.now() >= Date.parse(run.started_at) + def.timeoutMs ||
-    def.timeoutMs > commandLimits(env).timeoutMs
+    def.timeoutMs > (await commandLimits(env)).timeoutMs
   )
     throw errors.forbidden('Command execution deadline expired');
   let secret: string | undefined;
@@ -175,7 +176,7 @@ export async function finishRun(env: Env, prior: RunRow, result: ApprovedCommand
     await latestRuns(env, run.project_id, run.session_id, run.revision_id)
   );
   const cleanPass =
-    env.APPROVED_COMMANDS_ENABLED === 'true' &&
+    (await commandsEnabled(env)) &&
     result.status === 'passed' &&
     result.reason === 'completed' &&
     Boolean(result.commitSha) &&
@@ -200,7 +201,9 @@ export async function finishRun(env: Env, prior: RunRow, result: ApprovedCommand
       : result.reason;
   // Keyed stdout/stderr is thrown away before any D1 write, even if a buggy VM sends it.
   const output =
-    !def.secretName && result.output ? result.output.slice(-commandLimits(env).output) : null;
+    !def.secretName && result.output
+      ? result.output.slice(-(await commandLimits(env)).output)
+      : null;
   const db = env.DATABASE;
   const resultId = ulid();
   const writes = await db.batch([
@@ -314,7 +317,7 @@ export async function reconcileRun(env: Env, run: RunRow) {
             'UPDATE approved_command_runs SET reconcile_attempts = 0, next_check_at = ?, message = ? WHERE id = ? AND released = 0'
           )
             .bind(
-              Date.now() + commandReconcileInterval(env),
+              Date.now() + (await commandLimits(env)).reconcileIntervalMs,
               run.cancel_requested ? 'Cancellation requested; checking outcome' : 'Running command',
               run.id
             )

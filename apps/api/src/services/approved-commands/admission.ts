@@ -42,8 +42,9 @@ export async function admitRun(env: Env, caller: CommandCaller, name: string, re
     throw errors.forbidden(
       'Approval authority changed; ask the project owner to review a new revision'
     );
+  const { timeoutMs } = await commandLimits(env);
   const definitions = commands(grant);
-  if (definitions.some((def) => def.name === name && def.timeoutMs > commandLimits(env).timeoutMs))
+  if (definitions.some((def) => def.name === name && def.timeoutMs > timeoutMs))
     throw errors.conflict(
       'Approved timeout exceeds current installation limit; propose a new revision'
     );

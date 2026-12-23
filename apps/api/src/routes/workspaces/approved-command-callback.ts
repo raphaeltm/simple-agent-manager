@@ -25,7 +25,7 @@ const authSchema = v.strictObject({
 export const approvedCommandCallbackRoutes = new Hono<{ Bindings: Env }>();
 for (const operation of ['authorize', 'finish'] as const) {
   approvedCommandCallbackRoutes.post(`/:id/approved-commands/:runId/${operation}`, async (c) => {
-    if (operation === 'authorize') assertCommandsEnabled(c.env);
+    if (operation === 'authorize') await assertCommandsEnabled(c.env);
     const workspaceId = c.req.param('id');
     const token = await verifyCallbackToken(
       extractBearerToken(c.req.header('Authorization')),
@@ -64,7 +64,7 @@ for (const operation of ['authorize', 'finish'] as const) {
     try {
       body = JSON.parse(
         new TextDecoder().decode(
-          await readBoundedRequestBody(c.req.raw, commandLimits(c.env).requestBytes)
+          await readBoundedRequestBody(c.req.raw, (await commandLimits(c.env)).requestBytes)
         )
       ) as unknown;
     } catch {

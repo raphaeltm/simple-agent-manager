@@ -2,16 +2,9 @@ import * as v from 'valibot';
 
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
-import { parsePositiveInt } from '../../lib/route-helpers';
 import { reconcileRun } from './execution';
-import { runSchema } from './models';
+import { commandLimits, runSchema } from './models';
 import { notifyCommand } from './notices';
-import { commandReconcileInterval } from './reconcile-config';
-
-const DEFAULT_COMMAND_RECONCILE_BATCH = 5;
-const DEFAULT_COMMAND_RECONCILE_MAX_ATTEMPTS = 3;
-const DEFAULT_COMMAND_NOTICE_RETRY_MS = 3_600_000;
-const DEFAULT_COMMAND_RECONCILE_TIMEOUT_MS = 5_000;
 /**
  * Five-minute cron: at default 5/tick, 60 attempts/hour. Each selected unresolved job
  * is deferred before network I/O; no dead VM monopolizes the page. At 1,000 unresolved
@@ -25,16 +18,14 @@ export async function scheduleCommandMaintenance(
   env: Env,
   waitUntil: (p: Promise<unknown>) => void
 ) {
-  if (env.APPROVED_COMMANDS_ENABLED !== 'true') return;
-  const limit = parsePositiveInt(
-    env.APPROVED_COMMAND_RECONCILE_BATCH,
-    DEFAULT_COMMAND_RECONCILE_BATCH
-  );
-  const interval = commandReconcileInterval(env);
-  const attempts = parsePositiveInt(
-    env.APPROVED_COMMAND_RECONCILE_MAX_ATTEMPTS,
-    DEFAULT_COMMAND_RECONCILE_MAX_ATTEMPTS
-  );
+  // Keep reconciling existing jobs even when the operator disables new starts.
+  const {
+    reconcileBatch: limit,
+    reconcileIntervalMs: interval,
+    reconcileMaxAttempts: attempts,
+    reconcileTimeoutMs,
+    noticeRetryMs,
+  } = await commandLimits(env);
   const now = Date.now();
   const { results } = await env.DATABASE.prepare(
     'SELECT * FROM approved_command_runs WHERE released = 0 AND next_check_at <= ? ORDER BY next_check_at, id LIMIT ?'
@@ -68,12 +59,7 @@ export async function scheduleCommandMaintenance(
       reconcileRun(
         {
           ...env,
-          WORKSPACE_TOOL_TIMEOUT_MS: String(
-            parsePositiveInt(
-              env.APPROVED_COMMAND_RECONCILE_TIMEOUT_MS,
-              DEFAULT_COMMAND_RECONCILE_TIMEOUT_MS
-            )
-          ),
+          WORKSPACE_TOOL_TIMEOUT_MS: String(reconcileTimeoutMs),
         },
         run
       ).catch(() => {
@@ -88,13 +74,7 @@ export async function scheduleCommandMaintenance(
     const { results: notices } = await env.DATABASE.prepare(
       `SELECT id FROM ${table} WHERE notified_at IS NULL AND ${kind === 'revision' ? "status IN ('approved','declined','revoked') AND decided_at >= ?" : 'released = 1 AND finished_at >= ?'} ORDER BY ${kind === 'revision' ? 'decided_at' : 'finished_at'}, id LIMIT ?`
     )
-      .bind(
-        new Date(
-          now -
-            parsePositiveInt(env.APPROVED_COMMAND_NOTICE_RETRY_MS, DEFAULT_COMMAND_NOTICE_RETRY_MS)
-        ).toISOString(),
-        limit
-      )
+      .bind(new Date(now - noticeRetryMs).toISOString(), limit)
       .all();
     for (const row of notices) {
       const p = v.safeParse(v.object({ id: v.string() }), row);

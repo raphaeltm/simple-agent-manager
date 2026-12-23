@@ -10,6 +10,7 @@
  */
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
+import { commandsEnabled } from '../../services/approved-commands/models';
 import { resolveOperationsToolsMode } from '../../services/operations-access';
 import { resolvePlatformConfig } from '../../services/platform-config';
 import type { McpTokenData } from './_helpers';
@@ -55,10 +56,10 @@ export async function listMcpToolsForToken(
       action: 'hidden',
     });
   }
+  const showCommands = await commandsEnabled(env);
   const pick = (lists: { task: readonly ListedMcpTool[]; noTask: readonly ListedMcpTool[] }) =>
     (hasTask ? lists.task : lists.noTask).filter(
-      (tool) =>
-        env.APPROVED_COMMANDS_ENABLED === 'true' || !APPROVED_COMMAND_TOOL_NAMES.has(tool.name)
+      (tool) => showCommands || !APPROVED_COMMAND_TOOL_NAMES.has(tool.name)
     );
   if (!operationsProject) return pick(LISTS.ordinary);
   const mode = await resolveOperationsToolsMode(env);
