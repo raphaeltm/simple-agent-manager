@@ -2,7 +2,7 @@ import type { Page, Route } from '@playwright/test';
 
 export const NOW = Date.now();
 
-const MOCK_USER = {
+export const MOCK_USER = {
   user: {
     id: 'user-1',
     email: 'test@example.com',
@@ -24,7 +24,7 @@ const MOCK_USER = {
   },
 };
 
-const MOCK_PROJECT = {
+export const MOCK_PROJECT = {
   id: 'proj-agent-1',
   name: 'Agent Info Test Project',
   repository: 'testuser/test-repo',
@@ -39,7 +39,7 @@ const MOCK_PROJECT = {
   updatedAt: '2026-01-01T00:00:00Z',
 };
 
-function makeWorkspace(overrides: Partial<Record<string, unknown>> = {}) {
+export function makeWorkspace(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     id: 'ws-1',
     nodeId: 'node-1',
@@ -62,7 +62,7 @@ function makeWorkspace(overrides: Partial<Record<string, unknown>> = {}) {
   };
 }
 
-const MOCK_NODE = {
+export const MOCK_NODE = {
   id: 'node-1',
   name: 'node-test-1',
   status: 'running',
