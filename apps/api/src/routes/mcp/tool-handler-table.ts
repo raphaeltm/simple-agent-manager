@@ -60,6 +60,7 @@ import {
   handleSearchKnowledge,
   handleUpdateKnowledge,
 } from './knowledge-tools';
+import { handleDeleteLibraryFile, handleDeleteLibraryFiles } from './library-delete-tools';
 import {
   handleDisplayFromLibrary,
   handleDownloadLibraryFile,
@@ -67,6 +68,7 @@ import {
   handleReplaceLibraryFile,
   handleUploadToLibrary,
 } from './library-tools';
+import { handleUpdateLibraryFile } from './library-update-tool';
 import {
   handleAckMessage,
   handleGetPendingMessages,
@@ -276,6 +278,9 @@ export const MCP_TOOL_HANDLERS: ReadonlyMap<string, McpToolHandler> = new Map<
   ['upload_to_library', handleUploadToLibrary],
   ['replace_library_file', handleReplaceLibraryFile],
   ['display_from_library', handleDisplayFromLibrary],
+  ['delete_library_file', handleDeleteLibraryFile],
+  ['delete_library_files', handleDeleteLibraryFiles],
+  ['update_library_file', handleUpdateLibraryFile],
   ['list_triggers', handleListTriggers],
   ['get_trigger', handleGetTrigger],
   ['create_trigger', handleCreateTrigger],

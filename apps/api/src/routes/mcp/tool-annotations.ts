@@ -64,6 +64,8 @@ const DESTRUCTIVE_TOOLS = new Set([
   'cancel_project_event_subscription',
   'complete_task',
   'delete_agent_profile',
+  'delete_library_file',
+  'delete_library_files',
   'delete_skill',
   'delete_trigger',
   // Writes into the workspace and may overwrite an existing file at the target path.
@@ -77,6 +79,8 @@ const DESTRUCTIVE_TOOLS = new Set([
   'replace_library_file',
   'stop_subtask',
   'update_trigger',
+  // Moves or renames a file (changing its path for every reader) and removes tags.
+  'update_library_file',
 ]);
 
 const OPEN_WORLD_TOOLS = new Set([
