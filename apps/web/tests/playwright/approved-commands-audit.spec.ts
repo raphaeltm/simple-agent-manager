@@ -56,6 +56,7 @@ const ACTIVE = {
 };
 
 function pending(long = false) {
+  const prerequisite = long ? 'W'.repeat(64) : 'test-export';
   return {
     id: '01REVPENDING00000000000002',
     agent: long
@@ -64,7 +65,7 @@ function pending(long = false) {
     createdAt: new Date(NOW - 300_000).toISOString(),
     commands: [
       {
-        name: 'test-export',
+        name: prerequisite,
         argv: ['pnpm', 'test', '--filter', 'exporter', ...(long ? [LONG_ARG] : [])],
         requires: [],
         timeoutMs: 300_000,
@@ -73,13 +74,13 @@ function pending(long = false) {
         name: 'build',
         argv: ['pnpm', 'build'],
         setupArgv: ['pnpm', 'install', '--frozen-lockfile'],
-        requires: ['test-export'],
+        requires: [prerequisite],
         timeoutMs: 900_000,
       },
       {
         name: 'check-sample',
         argv: ['node', 'scripts/check sample.mjs', '<script>alert(1)</script>', 'é ✓ 🚀'],
-        requires: ['test-export', 'build'],
+        requires: [prerequisite, 'build'],
         timeoutMs: 120_000,
         secretName: 'READER_KEY',
       },
@@ -267,11 +268,27 @@ test.describe('Approved commands — chat panel', () => {
     await capture(page, 'approved-commands-panel-runs');
   });
 
+  test('the revoke confirmation owns keyboard focus', async ({ page }) => {
+    const drawer = await openCommands(page);
+    await drawer.getByRole('button', { name: 'Revoke approval' }).click();
+    await page.getByRole('button', { name: 'Revoke', exact: true }).focus();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Revoke', exact: true })).toHaveCount(0);
+    await expect(drawer).toBeVisible();
+    await assertNoOverflow(page);
+  });
+
   test('long names, unbroken arguments and markup wrap without overflow', async ({ page }) => {
     const drawer = await openCommands(page, { view: view({ pending: pending(true) }) });
     // Markup in an argument is text, not HTML.
     await expect(drawer.getByText(/<script>alert\(1\)<\/script>/)).toBeVisible();
     const box = (await drawer.boundingBox())!;
+    const label = drawer.getByText('W'.repeat(64), { exact: true }).last();
+    expect(await label.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    const labelBox = (await label.boundingBox())!;
+    expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(box.x + box.width + 1);
     expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
     await capture(page, 'approved-commands-panel-long');
   });

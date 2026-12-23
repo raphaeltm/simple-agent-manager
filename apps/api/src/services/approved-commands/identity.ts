@@ -46,6 +46,7 @@ const runtimeSchema = v.object({
   agent_version: v.nullable(v.string()),
   agent_type: v.string(),
   agent_profile_id: v.nullable(v.string()),
+  profile_name: v.nullable(v.string()),
   skill_id: v.nullable(v.string()),
 });
 export interface CommandCaller {
@@ -95,8 +96,10 @@ export async function verifiedCaller(env: Env, token: McpTokenData): Promise<Com
     throw errors.forbidden('Task identity does not match the chat');
   const row = await env.DATABASE.prepare(
     `SELECT w.id, w.user_id, w.project_id, w.chat_session_id, w.callback_generation, n.runtime, w.status,
-    n.status AS node_status, n.agent_version, a.agent_type, a.agent_profile_id, a.skill_id FROM workspaces w JOIN nodes n ON n.id = w.node_id
+    n.status AS node_status, n.agent_version, a.agent_type, a.agent_profile_id, a.skill_id, profile.name AS profile_name FROM workspaces w JOIN nodes n ON n.id = w.node_id
     JOIN agent_sessions a ON a.workspace_id = w.id AND a.user_id = w.user_id AND a.id = ? AND a.status = 'running'
+    LEFT JOIN agent_profiles profile ON profile.id = a.agent_profile_id AND
+      (profile.project_id = w.project_id OR (profile.project_id IS NULL AND profile.user_id = w.user_id))
     WHERE w.id = ? AND w.project_id = ? AND w.user_id = ?`
   )
     .bind(token.agentSessionId, token.workspaceId, token.projectId, token.userId)
@@ -128,7 +131,7 @@ export async function verifiedCaller(env: Env, token: McpTokenData): Promise<Com
     taskId: token.taskId,
     agentVersion: r.agent_version,
     identity: JSON.stringify([r.agent_type, r.agent_profile_id, r.skill_id]),
-    agent: r.agent_profile_id ?? r.agent_type,
+    agent: r.profile_name ?? r.agent_type,
   };
 }
 

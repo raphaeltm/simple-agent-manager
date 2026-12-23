@@ -47,7 +47,13 @@ apply_env() {
 child=$!
 cleanup() { if kill -0 -- "-$child" 2>/dev/null; then kill -TERM -- "-$child" 2>/dev/null; /bin/sleep "$1"; kill -KILL -- "-$child" 2>/dev/null; fi; }
 trap 'cleanup "$1"; exit 125' HUP INT TERM
-( IFS= read -r signal <&3; cleanup "$1" ) 3<&3 &
+(
+ IFS= read -r signal <&3
+ # EOF can race the child before setsid. Stop the direct child in that
+ # window, then clean the group too if setsid won the race.
+ if ! kill -0 -- "-$child" 2>/dev/null; then kill -KILL "$child" 2>/dev/null; fi
+ cleanup "$1"
+) 3<&3 &
 watcher=$!
 wait "$child"
 code=$?

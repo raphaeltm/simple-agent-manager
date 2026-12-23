@@ -64,7 +64,15 @@ export async function dispatchRun(env: Env, run: RunRow) {
   )
     .bind(run.id)
     .first();
-  if (!live) return;
+  if (!live) {
+    // Only the creator dispatches. Cancellation or supersession won before any VM I/O.
+    return finishRun(env, run, {
+      runId: run.id,
+      status: 'interrupted',
+      reason: 'denied',
+      commitSha: null,
+    });
+  }
   const job: ApprovedCommandJob = {
     runId: run.id,
     agentSessionId: run.agent_session_id,

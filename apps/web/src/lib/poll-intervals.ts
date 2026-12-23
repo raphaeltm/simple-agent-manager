@@ -84,7 +84,7 @@ export const WORKFLOW_RUN_POLL_MS = resolveIntervalMs(
 
 /**
  * Refresh for a chat's approved commands while a run is in progress, so its outcome shows
- * without a reload. Nothing is polled once every run has finished.
+ * without a reload. An open drawer also watches for new runs under its active approval.
  */
 export const DEFAULT_APPROVED_COMMANDS_RUNNING_POLL_MS = 5_000;
 export const APPROVED_COMMANDS_RUNNING_POLL_MS = resolveIntervalMs(

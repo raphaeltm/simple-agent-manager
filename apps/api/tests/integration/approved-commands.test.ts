@@ -22,6 +22,7 @@ import { admitRun } from '../../src/services/approved-commands/admission';
 import {
   authorizeRun,
   cancelRun,
+  dispatchRun,
   finishRun,
   reconcileRun,
 } from '../../src/services/approved-commands/execution';
@@ -112,6 +113,12 @@ beforeEach(async () => {
       'utf8'
     )
   );
+  sql.exec(
+    readFileSync(
+      new URL('../../src/db/migrations/0276_command_notice_retries.sql', import.meta.url),
+      'utf8'
+    )
+  );
   sql.exec(`INSERT INTO users(id,status) VALUES ('owner','active'),('writer','active'),('other','active');
     INSERT INTO projects(id,user_id) VALUES ('p','owner'),('other-p','other');
     INSERT INTO project_members(project_id,user_id,role,status) VALUES ('p','owner','owner','active'),('p','writer','maintainer','active');
@@ -128,7 +135,7 @@ beforeEach(async () => {
     JWT_PRIVATE_KEY: keys.privateKey,
     JWT_PUBLIC_KEY: keys.publicKey,
     CREDENTIAL_ENCRYPTION_KEY: btoa('x'.repeat(32)),
-    DURABLE_DELIVERY_ENABLED: 'true',
+    DURABLE_PROMPT_DELIVERY_ENABLED: 'true',
   } as unknown as Env;
   caller = {
     projectId: 'p',
@@ -535,6 +542,56 @@ describe('approved commands v1 real D1 grants and attempts', () => {
     expect((await reconcileRun(env, run)).status).toBe('cancelled');
   });
 
+  it('releases a skipped dispatch and a confirmed refusal, while a lost reply fences retries', async () => {
+    await approve();
+    const run = await start('test');
+    sql.exec('UPDATE approved_command_runs SET cancel_requested=1');
+    await dispatchRun(env, run);
+    expect(mocks.transport).not.toHaveBeenCalled();
+    expect((await loadRun(env, 'p', 'chat', run.id)).released).toBe(1);
+    const refused = await start('test');
+    mocks.transport.mockResolvedValueOnce({
+      runId: refused.id,
+      status: 'failed',
+      reason: 'denied',
+      commitSha: null,
+    });
+    await dispatchRun(env, refused);
+    expect((await loadRun(env, 'p', 'chat', refused.id)).released).toBe(1);
+    const unknown = await start('test');
+    mocks.transport.mockRejectedValueOnce(new Error('lost'));
+    await dispatchRun(env, unknown);
+    await expect(start('lint')).rejects.toThrow();
+  });
+
+  it('uses the scoped profile name without changing grant identity', async () => {
+    sql.exec(
+      "INSERT INTO agent_profiles(id,project_id,user_id,name) VALUES ('profile','p','owner','Astra'); UPDATE agent_sessions SET agent_profile_id='profile'"
+    );
+    const verified = await verifiedCaller(env, token);
+    expect(verified.agent).toBe('Astra');
+    expect(verified.identity).toContain('profile');
+    sql.exec("UPDATE agent_profiles SET project_id='other-p'");
+    expect((await verifiedCaller(env, token)).agent).toBe('codex');
+  });
+
+  it('rotates a reserved value and invalidates prior passes', async () => {
+    await approve();
+    for (const name of ['test', 'lint', 'build']) await pass(name);
+    revisionId = await proposeRevision(env, caller, defs);
+    await decideRevision(env, 'p', 'chat', 'owner', {
+      action: 'approve',
+      revisionId,
+      secrets: { 'fixture-key': 'synthetic-replacement' },
+    });
+    await expect(start('check')).rejects.toThrow();
+    for (const name of ['test', 'lint', 'build']) await pass(name);
+    const keyed = await start('check');
+    expect(
+      (await authorizeRun(env, keyed, { agentSessionId: 'a', revisionId, commitSha: SHA })).secret
+    ).toBe('synthetic-replacement');
+  });
+
   it('reconciles an accepted lost reply without dispatching the command again', async () => {
     await approve();
     mocks.transport.mockRejectedValueOnce(new Error('lost reply'));
@@ -656,6 +713,29 @@ describe('approved commands v1 real D1 grants and attempts', () => {
     expect(safeHistory([{ id: 'bad' }])).toEqual([]);
     sql.exec("UPDATE approved_command_runs SET prerequisite_ids='invalid' WHERE name='test'");
     await expect(start('build')).rejects.toThrow();
+  });
+  it('moves an undeliverable notice behind the next chat outcome', async () => {
+    await approve();
+    const first = await pass('test');
+    const second = await pass('lint');
+    sql.exec(
+      "INSERT INTO platform_settings(key,value,updated_at) VALUES ('approvedCommands.reconcileBatch','1',CURRENT_TIMESTAMP)"
+    );
+    invalidateAdminSettings(env);
+    sql
+      .prepare('UPDATE approved_command_runs SET notified_at=NULL,finished_at=? WHERE id=?')
+      .run(new Date(Date.now() - 10000).toISOString(), first.id);
+    sql.prepare('UPDATE approved_command_runs SET notified_at=NULL WHERE id=?').run(second.id);
+    mocks.deliver.mockClear().mockRejectedValueOnce(new Error('unreachable'));
+    for (let i = 0; i < 2; i++) {
+      const work: Promise<unknown>[] = [];
+      await scheduleCommandMaintenance(env, (p) => work.push(p));
+      await Promise.all(work);
+    }
+    expect(mocks.deliver.mock.calls.map((args) => args[2].deliveryId.split(':')[2])).toEqual([
+      first.id,
+      second.id,
+    ]);
   });
   it('reconciles out of band from cron with no implicit restart', async () => {
     await approve();

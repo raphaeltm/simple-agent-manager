@@ -13,7 +13,6 @@ import { ChevronDown, Lock } from 'lucide-react';
 import { type ReactNode, useCallback, useState } from 'react';
 
 import { formatDateTime, timeAgo } from '../../lib/time-utils';
-import { ConfirmDialog } from '../ConfirmDialog';
 import { eligibilityText, formatArgv } from './approved-commands-model';
 import { CommandApprovalForm } from './CommandApprovalForm';
 import { CommandRevisionDetails } from './CommandRevisionDetails';
@@ -194,14 +193,15 @@ export function ApprovedCommandsPanel({
   error,
   onAction,
   onDismissError,
+  onRevoke,
 }: {
   view: ApprovedCommandsView;
   busy: ApprovedCommandsBusy;
   error: string | null;
   onAction: (action: ApprovedCommandsAction) => Promise<ApprovedCommandsView | null>;
   onDismissError: () => void;
+  onRevoke: (revisionId: string) => void;
 }) {
-  const [confirmRevoke, setConfirmRevoke] = useState(false);
   const decide = useCallback(
     async (action: ApprovedCommandsAction) => (await onAction(action)) !== null,
     [onAction]
@@ -251,7 +251,7 @@ export function ApprovedCommandsPanel({
             view={view}
             revision={active}
             busy={busy}
-            onRevoke={() => setConfirmRevoke(true)}
+            onRevoke={() => onRevoke(active.id)}
           />
         ) : (
           <p className="m-0 text-[13px] text-fg-muted">
@@ -271,21 +271,6 @@ export function ApprovedCommandsPanel({
           onCancel={(runId) => void onAction({ action: 'cancel', runId })}
         />
       </Section>
-
-      {active && (
-        <ConfirmDialog
-          isOpen={confirmRevoke}
-          onClose={() => setConfirmRevoke(false)}
-          onConfirm={() => {
-            setConfirmRevoke(false);
-            void onAction({ action: 'revoke', revisionId: active.id });
-          }}
-          title="Revoke these commands?"
-          message="The agent can no longer request them in this chat. Running work is cancelled and earlier passes stop counting. A new approval is needed to use them again."
-          confirmLabel="Revoke"
-          variant="danger"
-        />
-      )}
     </div>
   );
 }

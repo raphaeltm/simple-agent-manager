@@ -86,9 +86,12 @@ function FieldValue({
       return command.requires.length ? (
         <span className="flex min-w-0 flex-wrap gap-1.5">
           {command.requires.map((name) => (
-            <Chip key={name} size="sm" tone="neutral">
+            <code
+              key={name}
+              className="min-w-0 max-w-full rounded-xl border border-[var(--sam-hairline)] px-2 py-0.5 text-xs [overflow-wrap:anywhere]"
+            >
               {name}
-            </Chip>
+            </code>
           ))}
         </span>
       ) : (
@@ -177,7 +180,10 @@ function CommandCard({ entry, revisionId }: { entry: CommandDiffEntry; revisionI
             )}
             {previous && changedFields.includes('secretName') && (
               <span className="mt-1 block text-xs text-fg-muted">
-                Was <span className="line-through">{previous.secretName ?? 'none'}</span>
+                Was{' '}
+                <span className="line-through [overflow-wrap:anywhere]">
+                  {previous.secretName ?? 'none'}
+                </span>
               </span>
             )}
           </Row>

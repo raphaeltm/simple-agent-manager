@@ -373,6 +373,42 @@ describe('chat Commands panel', () => {
     expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull();
   });
 
+  it('lets the confirmation own Tab and Escape without closing the drawer', async () => {
+    const { onClose } = renderDrawer();
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke approval' }));
+    const revoke = screen.getByRole('button', { name: 'Revoke' });
+    // jsdom has no layout. ConfirmDialog checks offsetParent to skip hidden controls.
+    Object.defineProperty(screen.getByRole('button', { name: 'Cancel' }), 'offsetParent', {
+      value: document.body,
+    });
+    revoke.focus();
+    fireEvent.keyDown(revoke, { key: 'Tab' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull();
+  });
+  it('closes the confirmation when its revision is replaced', async () => {
+    const { client } = renderDrawer();
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke approval' }));
+    expect(screen.getByRole('button', { name: 'Revoke' })).toBeTruthy();
+    current = view({ active: revision({ id: 'new' }) });
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull());
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it('clears stale inbox data after deciding in chat', async () => {
+    const { client } = renderDrawer();
+    const key = ['auth', 'user-1', 'inbox', 'count'];
+    client.setQueryData(key, 1);
+    postResult = () => view({ pending: null });
+    fireEvent.click(await screen.findByRole('button', { name: 'Decline' }));
+    await waitFor(() => expect(client.getQueryState(key)?.isInvalidated).toBe(true));
+  });
+
   it('revokes only after confirmation', async () => {
     current = view({ pending: null });
     postResult = () => view({ pending: null, active: null, eligibility: {} });

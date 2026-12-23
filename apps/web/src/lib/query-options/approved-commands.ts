@@ -61,7 +61,8 @@ export function isApprovedCommandsMissing(error: unknown): boolean {
 export function approvedCommandsQueryOptions(
   queryScope: string,
   projectId: string,
-  sessionId: string
+  sessionId: string,
+  drawer = false
 ) {
   return queryOptions({
     queryKey: approvedCommandsQueryKeys.view(queryScope, projectId, sessionId),
@@ -69,6 +70,8 @@ export function approvedCommandsQueryOptions(
     retry: (failureCount, error) => !isApprovedCommandsMissing(error) && failureCount < 2,
     // TanStack skips interval fetches on a hidden tab (`lib/poll-intervals.ts`).
     refetchInterval: (query) =>
-      hasRunningCommand(query.state.data) ? APPROVED_COMMANDS_RUNNING_POLL_MS : false,
+      (drawer && query.state.data?.active) || hasRunningCommand(query.state.data)
+        ? APPROVED_COMMANDS_RUNNING_POLL_MS
+        : false,
   });
 }

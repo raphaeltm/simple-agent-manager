@@ -43,7 +43,7 @@ export async function proposeRevision(env: Env, caller: CommandCaller, raw: unkn
   const links = JSON.stringify([{ kind: 'command_revision', id, label: 'Review commands' }]);
   const title = 'Review commands for this chat';
   const body =
-    'Approve the exact revision in this chat’s Commands panel. Use a disposable low-risk read-only key and trusted code. Other code in the agent’s existing container could access the key during use. Generic inbox acknowledgement cannot approve commands.';
+    'Review the commands below or open Commands in the chat. Only approve code you trust. If a command needs a key, enter a disposable, low-risk key in the approval form. Never put it in a reply.';
   const writes = await db.batch([
     db
       .prepare(
@@ -167,7 +167,7 @@ export async function decideRevision(
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
-        `UPDATE approved_command_revisions SET status = ?, notified_at = NULL, reviewer_user_id = ?, decision_id = ?, decided_at = ?${approvalAssignments}
+        `UPDATE approved_command_revisions SET status = ?, notified_at = NULL, notice_after = NULL, reviewer_user_id = ?, decision_id = ?, decided_at = ?${approvalAssignments}
     WHERE id = ? AND project_id = ? AND session_id = ? AND status = ? AND ${OWNER_SQL}
     ${action.action === 'approve' ? `AND (${GRANT_AUTHORITY_SNAPSHOT_SQL}) IS NOT NULL` : ''}
     AND EXISTS (SELECT 1 FROM approved_command_chains c WHERE c.project_id = ? AND c.session_id = ? AND c.version = ? AND ${revoke ? 'c.active_revision_id' : 'c.pending_revision_id'} = ?)`

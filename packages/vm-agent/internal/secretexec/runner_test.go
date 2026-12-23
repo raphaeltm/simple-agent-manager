@@ -33,6 +33,38 @@ func TestLiteralMultilineEnvAndLiveFiles(t *testing.T) {
 		t.Fatalf("unexpected execution result: exit=%d stdoutBytes=%d stderrBytes=%d", result.ExitCode, len(result.Stdout), len(result.Stderr))
 	}
 }
+func TestCancelWhileCreatingProcessGroup(t *testing.T) {
+	// Delay setsid after reading a valid frame. The control pipe can close
+	// while the child is runnable but has not established its process group.
+	cmd := localCommand(t, nil)
+	cmd.Dir = t.TempDir()
+	for i, arg := range cmd.Args {
+		if arg == SupervisorScript {
+			cmd.Args[i] = strings.Replace(arg, "exec /usr/bin/setsid", "touch preparing; sleep 0.6; exec /usr/bin/setsid", 1)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	done := make(chan Result, 1)
+	go func() {
+		done <- Run(ctx, cmd, Input{Argv: []string{"touch", "started"}, GracePeriod: 50 * time.Millisecond})
+	}()
+	for {
+		if _, err := os.Stat(filepath.Join(cmd.Dir, "preparing")); err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("never reached supervisor child")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	result := <-done
+	if _, err := os.Stat(filepath.Join(cmd.Dir, "started")); !os.IsNotExist(err) || result.ExitCode == 0 {
+		t.Fatal("command began after cancellation")
+	}
+}
+
 func TestTimeoutKillsChildren(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "child-survived")

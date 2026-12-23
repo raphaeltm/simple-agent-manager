@@ -22,19 +22,21 @@ func TestApprovedCommandScopeAuthAndRuntime(t *testing.T) {
 		status int
 		mutate func(*approvedHarness, *approvedCommandJob)
 	}{
-		{"wrong session", 409, func(h *approvedHarness, j *approvedCommandJob) { j.SessionID = "other" }},
-		{"wrong project", 409, func(h *approvedHarness, j *approvedCommandJob) { j.ProjectID = "other" }},
+		{"assignment", 400, func(h *approvedHarness, j *approvedCommandJob) { j.Command.Argv = []string{"X=value"} }},
+		{"setup option", 400, func(h *approvedHarness, j *approvedCommandJob) { j.Command.SetupArgv = []string{"--help"} }},
+		{"wrong session", 200, func(h *approvedHarness, j *approvedCommandJob) { j.SessionID = "other" }},
+		{"wrong project", 200, func(h *approvedHarness, j *approvedCommandJob) { j.ProjectID = "other" }},
 		{"wrong user", 403, func(h *approvedHarness, j *approvedCommandJob) { j.UserID = "other" }},
 		{"missing task id", 400, func(h *approvedHarness, j *approvedCommandJob) { j.TaskID = "" }},
-		{"missing task binding", 409, func(h *approvedHarness, j *approvedCommandJob) { h.s.sessionTaskCtx = nil }},
-		{"wrong task", 409, func(h *approvedHarness, j *approvedCommandJob) {
+		{"missing task binding", 200, func(h *approvedHarness, j *approvedCommandJob) { h.s.sessionTaskCtx = nil }},
+		{"wrong task", 200, func(h *approvedHarness, j *approvedCommandJob) {
 			h.s.sessionTaskCtx = map[string]taskCallbackContext{"ws:session": {TaskID: "actual", ProjectID: "project", WorkspaceID: "ws"}}
 			j.TaskID = "other"
 		}},
 		{"Instant unsupported", 409, func(h *approvedHarness, j *approvedCommandJob) { h.s.config.Role = config.RoleStandalone }},
 		{"deployment unsupported", 409, func(h *approvedHarness, j *approvedCommandJob) { h.s.config.Role = config.RoleDeployment }},
-		{"missing generation", 409, func(h *approvedHarness, j *approvedCommandJob) { h.s.workspaces["ws"].CallbackToken = "" }},
-		{"missing actual host", 409, func(h *approvedHarness, j *approvedCommandJob) { h.s.secretExecContextResolver = nil }},
+		{"missing generation", 200, func(h *approvedHarness, j *approvedCommandJob) { h.s.workspaces["ws"].CallbackToken = "" }},
+		{"missing actual host", 200, func(h *approvedHarness, j *approvedCommandJob) { h.s.secretExecContextResolver = nil }},
 	} {
 		// The missing-generation token is built separately because the helper uses t.
 		t.Run(tc.name, func(t *testing.T) {
@@ -130,9 +132,10 @@ func checkApprovedTeardown(t *testing.T, mode string) {
 	t.Setenv("SECRET_EXEC_GRACE_MS", "50")
 	h := newApprovedHarness(t)
 	j := h.job()
-	j.Command.Argv = []string{"sh", "-c", "touch ignored-started; (sleep 1; touch ignored-survived) & wait"}
+	j.Command.Argv = []string{"sh", "-c", "touch ignored-started; (sleep 3; touch ignored-survived) & wait"}
 	if mode == "timeout" {
-		j.Command.TimeoutMs = 350
+		// The deadline includes Git inspection and authorization before the process starts.
+		j.Command.TimeoutMs = 2000
 	}
 	if rec := h.start(t, context.Background(), j); rec.Code != 202 {
 		t.Fatalf("start %d", rec.Code)
@@ -149,8 +152,10 @@ func checkApprovedTeardown(t *testing.T, mode string) {
 	}
 	other := j
 	other.RunID = "01MAJB0DME6PWWJ6HG3Z302HW3"
-	if rec := h.start(t, context.Background(), other); rec.Code != 429 {
-		t.Fatalf("capacity %d", rec.Code)
+	rec := h.start(t, context.Background(), other)
+	var denied approvedCommandResult
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &denied) != nil || denied.RunID != other.RunID || denied.Status != "failed" || denied.Reason != "denied" {
+		t.Fatalf("unconfirmed capacity refusal %d %s", rec.Code, rec.Body.String())
 	}
 	h.stopAttempt(t, mode, j.RunID)
 	result := h.wait(t, j.RunID)
@@ -161,7 +166,7 @@ func checkApprovedTeardown(t *testing.T, mode string) {
 	if result.Status != expected {
 		t.Fatalf("want %s got %s", expected, result.Status)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(3100 * time.Millisecond)
 	if _, err := os.Stat(filepath.Join(h.dir, "ignored-survived")); !os.IsNotExist(err) {
 		t.Fatal("child survived teardown")
 	}

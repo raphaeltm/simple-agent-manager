@@ -514,6 +514,7 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroup[] = [
   },
   {
     name: 'approved_commands_read',
+    requiresTask: true,
     kind: 'read',
     summary: 'Read this chat’s approved commands and reconcile original runs.',
     methods: {
@@ -529,6 +530,7 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroup[] = [
   },
   {
     name: 'approved_commands_write',
+    requiresTask: true,
     kind: 'write',
     destructive: true,
     summary:

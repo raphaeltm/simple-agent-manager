@@ -196,6 +196,9 @@ describe('tools/list catalogue', () => {
       "INSERT INTO platform_settings(key,value,updated_at) VALUES ('approvedCommands.enabled','true',CURRENT_TIMESTAMP)"
     );
     __resetAdminSettingsCacheForTest();
+    const taskless = (await listed('no-task')).map((tool) => tool.name);
+    expect(taskless).not.toContain('approved_commands_read');
+    expect(taskless).not.toContain('approved_commands_write');
     const after = await listed('task');
     expect(after.map((tool) => tool.name)).toEqual(
       expect.arrayContaining(['approved_commands_read', 'approved_commands_write'])

@@ -39,18 +39,21 @@ func (s *Server) handleApprovedCommandStart(w http.ResponseWriter, r *http.Reque
 	fingerprint := approvedCommandFingerprint(job)
 	s.approvedCommandsMu.Lock()
 	defer s.approvedCommandsMu.Unlock()
-	if s.approvedStopping {
-		writeError(w, 503, "Command runner stopping")
-		return
-	}
 	if s.replyToExistingApprovedCommand(w, workspace, job, fingerprint) {
 		return
 	}
-	if len(s.approvedCommands) >= secretExecLimit("APPROVED_COMMAND_MAX_ACTIVE", defaultSecretExecMaxActive) {
-		writeError(w, 429, "Approved command capacity reached")
+	if s.approvedStopping || len(s.approvedCommands) >= secretExecLimit("APPROVED_COMMAND_MAX_ACTIVE", defaultSecretExecMaxActive) {
+		denyApprovedStart(w, job)
 		return
 	}
 	s.acceptApprovedCommand(w, r.Context(), workspace, job, fingerprint)
+}
+
+// Only after checking for an existing run, and before starting a process,
+// can the caller safely release this reservation. A generic HTTP error
+// cannot establish that the specific request was never accepted.
+func denyApprovedStart(w http.ResponseWriter, job approvedCommandJob) {
+	writeJSON(w, http.StatusOK, approvedCommandResult{RunID: job.RunID, Status: "failed", Reason: "denied"})
 }
 
 // Caller holds approvedCommandsMu.
@@ -59,11 +62,11 @@ func (s *Server) acceptApprovedCommand(w http.ResponseWriter, ctx context.Contex
 	// no context resolver wakes/recreates a session to accept this job.
 	containerID, user, cwd, err := s.resolveSecretExecContext(ctx, workspace, job.SessionID)
 	if err != nil {
-		writeError(w, 409, err.Error())
+		denyApprovedStart(w, job)
 		return
 	}
 	if !filepath.IsAbs(cwd) || strings.ContainsRune(cwd, 0) || (containerID == "" && s.secretExecContextResolver == nil) {
-		writeError(w, 409, "Compatible container context unavailable")
+		denyApprovedStart(w, job)
 		return
 	}
 	s.workspaceMu.RLock()
@@ -71,13 +74,13 @@ func (s *Server) acceptApprovedCommand(w http.ResponseWriter, ctx context.Contex
 	validProject := runtime != nil && runtime.ProjectID == job.ProjectID && (runtime.Status == "running" || runtime.Status == "recovery")
 	s.workspaceMu.RUnlock()
 	if !validProject {
-		writeError(w, 409, "Workspace project is not active")
+		denyApprovedStart(w, job)
 		return
 	}
 	token := s.approvedCommandToken(workspace)
 	generation, ok := decodeCallbackTokenClaims(token)
 	if !ok || generation.CallbackGeneration == "" || generation.Workspace != workspace || generation.Scope != "workspace" {
-		writeError(w, 409, "Workspace callback identity unavailable")
+		denyApprovedStart(w, job)
 		return
 	}
 	s.startApprovedAttempt(w, workspace, job, approvedCommandContext{containerID, user, cwd}, generation.CallbackGeneration, fingerprint)
@@ -147,7 +150,7 @@ func (s *Server) startApprovedAttempt(w http.ResponseWriter, workspace string, j
 	if !s.approvedCommandTaskMatchesLocked(workspace, job) {
 		s.sessionHostMu.Unlock()
 		cancel()
-		writeError(w, 409, "Agent task identity differs")
+		denyApprovedStart(w, job)
 		return
 	}
 	if owner != nil && owner.TrackSecretExecution(job.RunID, deadline, cancel) {
@@ -155,7 +158,7 @@ func (s *Server) startApprovedAttempt(w http.ResponseWriter, workspace string, j
 	} else if s.secretExecContextResolver == nil {
 		s.sessionHostMu.Unlock()
 		cancel()
-		writeError(w, 409, "Agent session stopped before acceptance")
+		denyApprovedStart(w, job)
 		return
 	}
 	s.sessionHostMu.Unlock()
@@ -164,7 +167,7 @@ func (s *Server) startApprovedAttempt(w http.ResponseWriter, workspace string, j
 	if err := s.store.UpsertJob(persistence.JobRecord{ID: job.RunID, Kind: approvedCommandKind, ScopeID: secretExecScope(workspace, job.SessionID), Status: "running", CurrentStep: fingerprint, ResultJSON: string(raw)}); err != nil {
 		cancel()
 		release()
-		writeError(w, 503, approvedPersistenceError)
+		denyApprovedStart(w, job)
 		return
 	}
 	state := &approvedCommandState{Snapshot: snapshot, Cancel: cancel, Done: make(chan struct{}), ReleaseActivity: release}

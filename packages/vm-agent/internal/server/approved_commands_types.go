@@ -117,7 +117,7 @@ func validateApprovedDefinition(c approvedCommandDefinition, hasCommit bool) err
 }
 
 func validateApprovedArgv(args []string) error {
-	if len(args) < 1 || len(args) > 64 || strings.TrimSpace(args[0]) == "" {
+	if len(args) < 1 || len(args) > 64 || strings.TrimSpace(args[0]) == "" || strings.HasPrefix(args[0], "-") || strings.Contains(args[0], "=") {
 		return fmt.Errorf("Invalid command argv")
 	}
 	for _, arg := range args {

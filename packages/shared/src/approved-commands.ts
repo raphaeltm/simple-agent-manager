@@ -6,13 +6,14 @@ const argv = v.pipe(
   v.array(
     v.pipe(
       v.string(),
-      v.maxLength(4096),
+      v.maxBytes(4096),
       v.check((value) => !value.includes('\0'))
     )
   ),
   v.minLength(1),
   v.maxLength(64),
-  v.check((args) => Boolean(args[0]?.trim()))
+  // The supervisor launches through env. Reject options and variable assignments.
+  v.check(([file]) => !!file?.trim() && !file.startsWith('-') && !file.includes('='))
 );
 
 // All commands run from the workspace project root. Exit zero means success.
@@ -25,7 +26,12 @@ const command = v.strictObject({
   setupArgv: v.optional(argv),
   requires: v.pipe(v.array(commandName), v.maxLength(32)),
   timeoutMs: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
-  secretName: v.optional(commandName),
+  secretName: v.optional(
+    v.pipe(
+      commandName,
+      v.check((name) => name !== 'constructor' && name !== 'prototype')
+    )
+  ),
 });
 
 export type ApprovedCommandDefinition = v.InferOutput<typeof command>;

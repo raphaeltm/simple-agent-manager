@@ -71,10 +71,25 @@ export async function scheduleCommandMaintenance(
   // leave the result in chat history without waking it late.
   for (const kind of ['revision', 'run'] as const) {
     const table = kind === 'revision' ? 'approved_command_revisions' : 'approved_command_runs';
+    const time = kind === 'revision' ? 'decided_at' : 'finished_at';
+    const terminal =
+      kind === 'revision' ? "status IN ('approved','declined','revoked')" : 'released = 1';
+    // Rotate claimed rows behind waiting peers before delivery. An unreachable chat
+    // cannot occupy every batch. Keep the expiry tied to the original event.
     const { results: notices } = await env.DATABASE.prepare(
-      `SELECT id FROM ${table} WHERE notified_at IS NULL AND ${kind === 'revision' ? "status IN ('approved','declined','revoked') AND decided_at >= ?" : 'released = 1 AND finished_at >= ?'} ORDER BY ${kind === 'revision' ? 'decided_at' : 'finished_at'}, id LIMIT ?`
+      `UPDATE ${table} SET notice_after = ? WHERE id IN (
+        SELECT id FROM ${table} WHERE notified_at IS NULL AND ${terminal}
+        AND COALESCE(notice_after, ${time}) BETWEEN ? AND ? AND ${time} >= ?
+        ORDER BY COALESCE(notice_after, ${time}), id LIMIT ?
+      ) RETURNING id`
     )
-      .bind(new Date(now - noticeRetryMs).toISOString(), limit)
+      .bind(
+        new Date(now + interval).toISOString(),
+        new Date(now - noticeRetryMs).toISOString(),
+        new Date(now).toISOString(),
+        new Date(now - noticeRetryMs).toISOString(),
+        limit
+      )
       .all();
     for (const row of notices) {
       const p = v.safeParse(v.object({ id: v.string() }), row);

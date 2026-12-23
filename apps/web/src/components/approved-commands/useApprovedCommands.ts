@@ -9,6 +9,7 @@ import {
   approvedCommandsQueryOptions,
   isApprovedCommandsView,
 } from '../../lib/query-options';
+import { useInvalidateInbox } from '../inbox/useInbox';
 
 /** Which control is waiting on the server: an action name plus the run or revision it targets. */
 export type ApprovedCommandsBusy = `${ApprovedCommandsAction['action']}:${string}` | null;
@@ -36,11 +37,12 @@ export function approvedCommandsErrorText(error: unknown, fallback: string): str
 export function useApprovedCommands(
   projectId: string | null | undefined,
   sessionId: string | null | undefined,
-  { enabled = true }: { enabled?: boolean } = {}
+  { enabled = true, drawer = false }: { enabled?: boolean; drawer?: boolean } = {}
 ) {
   const scope = useQueryScope();
   const queryClient = useQueryClient();
-  const options = approvedCommandsQueryOptions(scope, projectId ?? '', sessionId ?? '');
+  const invalidateInbox = useInvalidateInbox();
+  const options = approvedCommandsQueryOptions(scope, projectId ?? '', sessionId ?? '', drawer);
   const query = useQuery({
     ...options,
     enabled: enabled && Boolean(scope && projectId && sessionId),
@@ -59,6 +61,9 @@ export function useApprovedCommands(
       setError(null);
       try {
         const view = await postApprovedCommandsAction(projectId, sessionId, action);
+        await queryClient.cancelQueries({ queryKey });
+        if (drawer && (action.action === 'approve' || action.action === 'decline'))
+          invalidateInbox();
         if (!isApprovedCommandsView(view)) {
           // Accepted, but the answer is not a view: re-read rather than cache something odd.
           await queryClient.invalidateQueries({ queryKey });
@@ -75,7 +80,7 @@ export function useApprovedCommands(
         setBusy(null);
       }
     },
-    [projectId, sessionId, queryClient, queryKey]
+    [projectId, sessionId, queryClient, queryKey, drawer, invalidateInbox]
   );
 
   const clearError = useCallback(() => setError(null), []);
