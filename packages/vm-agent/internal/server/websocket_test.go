@@ -556,6 +556,48 @@ func TestMultiTerminalWSRejectsInvalidCreateSessionID(t *testing.T) {
 	}
 }
 
+func TestMultiTerminalWSInputAndResizeSessionID(t *testing.T) {
+	_, ts, authSessionID := newTestServer(t)
+	conn := dialWS(t, ts, authSessionID)
+	defer conn.Close()
+	sendJSON(t, conn, wsMessage{
+		Type: "create_session",
+		Data: mustMarshal(wsCreateSessionData{SessionID: "sess-1", Rows: 24, Cols: 80}),
+	})
+	readMsgOfType(t, conn, MessageTypeSessionCreated)
+
+	messages := []wsMessage{
+		{Type: "resize", Data: mustMarshal(wsResizeData{Rows: 37, Cols: 91})},
+		{Type: "input", Data: mustMarshal(wsInputData{Data: "stty size\n"})},
+	}
+	for _, msg := range messages {
+		msg.SessionID = "../bad"
+		sendJSON(t, conn, msg)
+		got := readMsgOfType(t, conn, MessageTypeError)
+		if got.SessionID != msg.SessionID || !strings.Contains(string(got.Data), "invalid session ID") {
+			t.Fatalf("%s: unexpected error for %q: %s", msg.Type, got.SessionID, got.Data)
+		}
+	}
+
+	// Legacy clients omit both IDs. Ask the attached shell to report the new dimensions.
+	for _, msg := range messages {
+		sendJSON(t, conn, msg)
+	}
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var output strings.Builder
+	for !strings.Contains(output.String(), "37 91") {
+		var msg BaseMessage
+		if err := conn.ReadJSON(&msg); err != nil {
+			t.Fatalf("waiting for resized terminal, output %q: %v", output.String(), err)
+		}
+		var chunk wsInputData
+		if err := json.Unmarshal(msg.Data, &chunk); err != nil || msg.Type != "output" || msg.SessionID != "sess-1" {
+			t.Fatalf("unexpected terminal message: %+v (%v)", msg, err)
+		}
+		output.WriteString(chunk.Data)
+	}
+}
+
 func TestMultiTerminalWSClosesOversizedMessage(t *testing.T) {
 	s, ts, authSessionID := newTestServer(t)
 	s.config.TerminalWSMaxMessageBytes = 64

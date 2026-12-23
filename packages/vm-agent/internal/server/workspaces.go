@@ -1,10 +1,8 @@
 package server
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
-	"os/exec"
 	"strings"
 
 	"github.com/workspace/vm-agent/internal/acp"
@@ -60,41 +58,6 @@ func (s *Server) stopSessionHost(workspaceID, sessionID string) {
 		if err := s.store.DeleteSessionMcpServers(workspaceID, sessionID); err != nil {
 			slog.Warn("Failed to delete MCP servers from SQLite",
 				"workspace", workspaceID, "session", sessionID, "error", err)
-		}
-	}
-}
-
-// removeWorkspaceContainer stops and removes the Docker container associated with
-// a workspace. This must be called before removing the workspace's Docker volume
-// (Docker won't remove a volume that's in use by a container).
-func (s *Server) removeWorkspaceContainer(workspaceID string) {
-	runtime, ok := s.getWorkspaceRuntime(workspaceID)
-	if !ok {
-		return
-	}
-
-	labelValue := strings.TrimSpace(runtime.ContainerLabelValue)
-	if labelValue == "" {
-		return
-	}
-
-	filter := "label=" + s.config.ContainerLabelKey + "=" + labelValue
-	ctx := context.Background()
-
-	// Find all containers (running or stopped) matching the label.
-	cmd := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", filter)
-	output, err := cmd.Output()
-	if err != nil {
-		slog.Warn("Failed to list containers for workspace", "workspace", workspaceID, "error", err)
-		return
-	}
-
-	containers := strings.Fields(string(output))
-	for _, id := range containers {
-		slog.Info("Removing container", "containerId", id, "workspace", workspaceID)
-		rmCmd := exec.CommandContext(ctx, "docker", "rm", "-f", id)
-		if rmOutput, rmErr := rmCmd.CombinedOutput(); rmErr != nil {
-			slog.Warn("Failed to remove container", "containerId", id, "error", rmErr, "output", strings.TrimSpace(string(rmOutput)))
 		}
 	}
 }
