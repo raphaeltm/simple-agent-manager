@@ -17,7 +17,7 @@ See the secret execution guide, rules 10, 13, 17, 23, 34, 35, 43 and 62.
 
 ## Implementation and acceptance
 
-- [ ] Define shared contracts and test validation, dependency graphs, supersession
+- [x] Define shared contracts and test validation, dependency graphs, supersession
       and same-commit eligibility including multiple prerequisites.
 - [ ] Add owner review of immutable proposals, revision-specific encrypted keys,
       repeatable grants, decline/revoke, D1 attempts and atomic admission.
