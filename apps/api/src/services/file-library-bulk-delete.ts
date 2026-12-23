@@ -5,17 +5,17 @@
  * every statement under the D1 bind limit.
  */
 import { D1_MAX_BOUND_PARAMETERS } from '@simple-agent-manager/worker-core';
-import { and, asc, eq, inArray, lt, type SQL, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, lt, not, type SQL, sql } from 'drizzle-orm';
 
 import * as schema from '../db/schema';
 import type { AppDb } from '../middleware/project-auth';
 import { deleteFiles } from './file-library-delete';
-import { notLikePrefix, startsWith } from './file-library-like';
+import { startsWith } from './file-library-like';
 
 /**
- * Ids per statement. A selection binds the ids plus at most five scope values (project,
- * created-before, upload source, excluded prefix, directory bounds), so 90 stays clear of the
- * 100-parameter ceiling with room to spare.
+ * Ids per statement. Besides the ids, a statement binds the project and at most six criteria
+ * values (excluded-prefix range 2, created-before 1, source 1, directory range 2), so 90 ids
+ * stay under the 100-parameter ceiling (97 at most).
  */
 export const LIBRARY_DELETE_ID_CHUNK = D1_MAX_BOUND_PARAMETERS - 10;
 
@@ -62,13 +62,27 @@ const candidateColumns = {
   createdAt: files.createdAt,
 };
 
-function scopeConditions(projectId: string, criteria: LibraryDeleteCriteria): SQL[] {
-  const conditions: SQL[] = [eq(files.projectId, projectId)];
+/**
+ * The criteria as predicates, without the project scope. The selection uses them, and the
+ * delete re-applies them (`deleteFiles` `stillMatching`), so a file that stopped matching
+ * between the two (moved into a hidden folder, say) is skipped rather than deleted.
+ */
+export function libraryDeleteCriteriaConditions(criteria: LibraryDeleteCriteria): SQL[] {
+  const conditions: SQL[] = [];
   if (criteria.excludeDirectoryPrefix) {
-    conditions.push(notLikePrefix(files.directory, criteria.excludeDirectoryPrefix));
+    // Exact and case-sensitive, like `isDebugPackageDirectory` (LIKE would also hide
+    // differently-cased user folders).
+    conditions.push(not(startsWith(files.directory, criteria.excludeDirectoryPrefix)));
   }
   if (criteria.createdBefore) conditions.push(lt(files.createdAt, criteria.createdBefore));
   if (criteria.uploadSource) conditions.push(eq(files.uploadSource, criteria.uploadSource));
+  if (criteria.directory && !criteria.fileIds) {
+    conditions.push(
+      criteria.recursive
+        ? startsWith(files.directory, criteria.directory)
+        : eq(files.directory, criteria.directory)
+    );
+  }
   return conditions;
 }
 
@@ -94,7 +108,13 @@ export async function selectLibraryFilesForDeletion(
         ...(await db
           .select(candidateColumns)
           .from(files)
-          .where(and(...scopeConditions(projectId, criteria), inArray(files.id, ids))))
+          .where(
+            and(
+              eq(files.projectId, projectId),
+              ...libraryDeleteCriteriaConditions(criteria),
+              inArray(files.id, ids)
+            )
+          ))
       );
     }
     found.sort(oldestFirst);
@@ -109,13 +129,7 @@ export async function selectLibraryFilesForDeletion(
 
   if (!criteria.directory)
     throw new Error('selectLibraryFilesForDeletion needs fileIds or directory');
-  const conditions = scopeConditions(projectId, criteria);
-  conditions.push(
-    criteria.recursive
-      ? startsWith(files.directory, criteria.directory)
-      : eq(files.directory, criteria.directory)
-  );
-  const where = and(...conditions);
+  const where = and(eq(files.projectId, projectId), ...libraryDeleteCriteriaConditions(criteria));
   const [totals] = await db
     .select({
       count: sql<number>`count(*)`,
@@ -137,23 +151,41 @@ export async function selectLibraryFilesForDeletion(
   };
 }
 
+export interface ChunkedDeleteResult {
+  deletedIds: string[];
+  /** Set when a chunk failed: chunks before it are deleted, it and later ones are not known to be. */
+  error?: string;
+}
+
 /**
- * Delete the given files of one project in bind-limit-sized chunks. `onChunkDeleted` runs after
- * each chunk with the ids actually deleted, so an audit record exists for every committed chunk
- * even if a later chunk fails.
+ * Delete the given files of one project in bind-limit-sized chunks, re-checking
+ * `stillMatching` at delete time. `onChunkDeleted` runs after each chunk with the ids actually
+ * deleted, so an audit record exists for every committed chunk. A failing chunk stops the run
+ * and is reported with what was already deleted, never thrown away.
  */
 export async function deleteLibraryFilesInChunks(
   db: AppDb,
   r2: R2Bucket,
   projectId: string,
   fileIds: readonly string[],
+  stillMatching: readonly SQL[],
   onChunkDeleted: (deletedIds: string[]) => void
-): Promise<string[]> {
-  const deleted: string[] = [];
+): Promise<ChunkedDeleteResult> {
+  const deletedIds: string[] = [];
   for (let i = 0; i < fileIds.length; i += LIBRARY_DELETE_ID_CHUNK) {
-    const ids = await deleteFiles(db, r2, projectId, fileIds.slice(i, i + LIBRARY_DELETE_ID_CHUNK));
-    if (ids.length > 0) onChunkDeleted(ids);
-    deleted.push(...ids);
+    try {
+      const ids = await deleteFiles(
+        db,
+        r2,
+        projectId,
+        fileIds.slice(i, i + LIBRARY_DELETE_ID_CHUNK),
+        stillMatching
+      );
+      if (ids.length > 0) onChunkDeleted(ids);
+      deletedIds.push(...ids);
+    } catch (err) {
+      return { deletedIds, error: err instanceof Error ? err.message : String(err) };
+    }
   }
-  return deleted;
+  return { deletedIds };
 }

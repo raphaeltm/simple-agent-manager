@@ -357,9 +357,12 @@ metadata and download compatibility are unchanged.
 | `library.multipartMaxHeaderBytes`   | `8192`              | Header bytes per part.                                                      |
 | `library.multipartReadTimeoutMs`    | `120000`            | Total ingress and parsing deadline, in milliseconds.                        |
 
-`library.mcpBulkDeleteMaxFiles` (default `500`, range 1 to 1,000) caps how many files one
-`delete_library_files` agent tool call may delete or preview. A larger match is reported as
-remaining for a later call.
+Two settings bound the agent tools that manage Library files:
+
+| Runtime setting                   | Default | Purpose                                                                                                                                                                                                  |
+| --------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `library.mcpBulkDeleteMaxFiles`   | `500`   | Most files one `delete_library_files` call deletes or previews (1 to 1,000). A larger match is reported as remaining for a later call. On the Workers Free plan keep it at or below 500 (50 subrequests). |
+| `library.mcpDescriptionMaxLength` | `2000`  | Longest description, in characters, `update_library_file` accepts.                                                                                                                                      |
 
 The 120-second ingress budget permits a full 50 MiB file at about 427 KiB/s;
 metadata consumes a small additional portion. Parsing uses 64 KiB allocation chunks

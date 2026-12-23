@@ -60,11 +60,7 @@ import {
   handleSearchKnowledge,
   handleUpdateKnowledge,
 } from './knowledge-tools';
-import {
-  handleDeleteLibraryFile,
-  handleDeleteLibraryFiles,
-  handleUpdateLibraryFile,
-} from './library-manage-tools';
+import { handleDeleteLibraryFile, handleDeleteLibraryFiles } from './library-delete-tools';
 import {
   handleDisplayFromLibrary,
   handleDownloadLibraryFile,
@@ -72,6 +68,7 @@ import {
   handleReplaceLibraryFile,
   handleUploadToLibrary,
 } from './library-tools';
+import { handleUpdateLibraryFile } from './library-update-tool';
 import {
   handleAckMessage,
   handleGetPendingMessages,

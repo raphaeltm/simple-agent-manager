@@ -37,12 +37,15 @@ const TOKEN = 'token-own';
 /** An R2 stand-in that records which keys exist, so a test can prove an object survived. */
 function createR2() {
   const objects = new Set<string>();
+  const state = { deleteCalls: 0, failOnCall: 0 };
   const bucket = {
     delete: async (keys: string | string[]) => {
+      state.deleteCalls += 1;
+      if (state.deleteCalls === state.failOnCall) throw new Error('R2 unavailable');
       for (const key of Array.isArray(keys) ? keys : [keys]) objects.delete(key);
     },
   } as unknown as R2Bucket;
-  return { bucket, objects };
+  return { bucket, objects, state };
 }
 
 interface FileSeed {
@@ -399,6 +402,13 @@ describe('delete_library_files', () => {
       await f.call('delete_library_files', { directory: '/ev/' })
     );
     expect(byDirectory).toMatchObject({ deletedCount: 102, remainingCount: 0 });
+    // One audit line per committed chunk (90 + 13, then 90 + 12), each naming the caller.
+    const audits = vi
+      .mocked(log.info)
+      .mock.calls.filter(([event]) => event === 'mcp.library_file.deleted')
+      .map(([, fields]) => fields as { files: unknown[]; taskId: string; projectId: string });
+    expect(audits.map((a) => a.files.length)).toEqual([90, 13, 90, 12]);
+    expect(audits.every((a) => a.taskId === 'task-1' && a.projectId === OWN)).toBe(true);
     expect(
       (f.sqlite.prepare('SELECT count(*) AS n FROM project_files').get() as { n: number }).n
     ).toBe(0);
@@ -432,5 +442,72 @@ describe('delete_library_files', () => {
     const f = await fixture();
     const response = await f.call('delete_library_files', { fileIds: ['a'], directory: '/' });
     expect(response.error?.message).toBe('Provide exactly one of fileIds or directory');
+  });
+
+  it('dry run past the limit discloses the remainder and deletes nothing', async () => {
+    const f = await fixture();
+    for (let i = 0; i < 3; i++) f.seed({ id: `f${i}`, directory: '/ev/', sizeBytes: 5 });
+    const preview = toolResult<{ wouldDeleteCount: number; remainingCount: number }>(
+      await f.call('delete_library_files', { directory: '/ev/', limit: 1, dryRun: true })
+    );
+    expect(preview).toMatchObject({ wouldDeleteCount: 1, remainingCount: 2 });
+    for (const id of ['f0', 'f1', 'f2']) expect(f.row(id)).toBeDefined();
+  });
+
+  it('reports what was deleted when a later chunk fails', async () => {
+    const f = await fixture();
+    for (let i = 0; i < 100; i++) {
+      f.seed({ id: `p${String(i).padStart(3, '0')}`, directory: '/ev/', sizeBytes: 1 });
+    }
+    f.r2.state.failOnCall = 2;
+    const result = toolResult<{
+      partial: boolean;
+      deletedCount: number;
+      notDeletedIds: string[];
+      error: string;
+    }>(await f.call('delete_library_files', { directory: '/ev/' }));
+    expect(result).toMatchObject({ partial: true, deletedCount: 90 });
+    expect(result.notDeletedIds).toHaveLength(10);
+    expect(result.error).toContain('R2 unavailable');
+    const left = (
+      f.sqlite.prepare('SELECT count(*) AS n FROM project_files').get() as { n: number }
+    ).n;
+    expect(left).toBe(10);
+  });
+});
+
+describe('update_library_file and debug packages', () => {
+  it('hides a debug package from a token without the Operations grant', async () => {
+    const f = await fixture();
+    f.seed({ id: 'pkg', directory: '/debug-packages/node-1/' });
+    const response = await f.call('update_library_file', { fileId: 'pkg', directory: '/mine/' });
+    expect(response.error?.message).toBe('File not found in library');
+    expect(f.row('pkg')?.directory).toBe('/debug-packages/node-1/');
+  });
+
+  it('refuses to move a file into the debug-package folder without the grant', async () => {
+    const f = await fixture();
+    f.seed({ id: 'mine' });
+    const response = await f.call('update_library_file', {
+      fileId: 'mine',
+      directory: '/debug-packages/hidden/',
+    });
+    expect(response.error?.message).toBe('Invalid directory path');
+    expect(f.row('mine')?.directory).toBe('/');
+  });
+
+  it('refuses a description over the configured length', async () => {
+    const f = await fixture();
+    f.seed({ id: 'mine' });
+    const response = await f.call('update_library_file', {
+      fileId: 'mine',
+      description: 'x'.repeat(2001),
+    });
+    expect(response.error?.message).toContain('at most 2000 characters');
+    expect(f.row('mine')?.description).toBeNull();
+    toolResult(
+      await f.call('update_library_file', { fileId: 'mine', description: 'x'.repeat(2000) })
+    );
+    expect(f.row('mine')?.description).toHaveLength(2000);
   });
 });

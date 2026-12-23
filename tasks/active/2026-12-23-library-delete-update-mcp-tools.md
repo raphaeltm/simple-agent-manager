@@ -31,29 +31,38 @@ files… ship them to prod asap." A separate, human-approved cleanup will use th
 
 ## Throughput (rule 81)
 
-Per-call cap `DEFAULT_LIBRARY_MCP_BULK_DELETE_MAX_FILES = 500` (env `LIBRARY_MCP_BULK_DELETE_MAX_FILES`).
+Per-call cap `DEFAULT_LIBRARY_MCP_BULK_DELETE_MAX_FILES = 500`, admin setting `library.mcpBulkDeleteMaxFiles` (an env var would fail `quality:runtime-tunables`).
 Each 90-id chunk: 1 select, 1 R2 batch delete, 2 D1 deletes = 4 round trips; 500 files = 6 chunks,
 ~24 round trips + 2 selection queries. Outer limit: the 10,000-file project cap = 20 calls, each a
 few seconds. The current 3,115-file library clears in 7 calls. Each call reports `remaining`.
 
 ## Checklist
 
-- [ ] `updateFileDescription` service (project-scoped predicate in read and write)
-- [ ] `delete_library_file`, `delete_library_files`, `update_library_file` handlers in a new module
-- [ ] Bulk delete: ids or directory prefix (+ recursive, createdBefore, uploadSource), dryRun, cap,
+- [x] `updateFileDescription` service (project-scoped predicate in read and write)
+- [x] `delete_library_file`, `delete_library_files`, `update_library_file` handlers in a new module
+- [x] Bulk delete: ids or directory prefix (+ recursive, createdBefore, uploadSource), dryRun, cap,
       count/bytes/file list, `remaining` disclosure, ids not found reported, chunked under bind limit
-- [ ] Capability `project:update` re-derived per call; debug packages hidden without Operations grant
-- [ ] Structured audit log per delete/update (project, file id, path, size, task, session)
-- [ ] Definitions, handler table, destructive annotations, server instructions
-- [ ] Tests on real SQL through the real `/mcp` route: cross-project attack + owner control per tool,
+- [x] Capability `project:update` re-derived per call; debug packages hidden without Operations grant
+- [x] Structured audit log per delete/update (project, file id, path, size, task, session)
+- [x] Definitions, handler table, destructive annotations, server instructions
+- [x] Tests on real SQL through the real `/mcp` route: cross-project attack + owner control per tool,
       capability refusal, dry run exactness, cap/remaining, bind-limit chunking, debug-package hiding
-- [ ] Docs: api-reference skill, `guides/agents.md`, `guides/library.md`
+- [x] Docs: api-reference skill, `guides/agents.md`, `guides/library.md`
 
 ## Acceptance Criteria
 
-- [ ] An agent can delete one file, many files (ids or prefix), and move/rename/describe/tag a file
-- [ ] Another project's file id returns not found and is untouched (tested on real SQL)
-- [ ] A member without `project:update` is refused
-- [ ] Dry run returns exactly what a real run deletes, with count and bytes
+- [x] An agent can delete one file, many files (ids or prefix), and move/rename/describe/tag a file
+- [x] Another project's file id returns not found and is untouched (tested on real SQL)
+- [x] A member without `project:update` is refused
+- [x] Dry run returns exactly what a real run deletes, with count and bytes
 - [ ] Staging: an agent deletes and updates files through the new tools
 - [ ] Merged, green main CI, release cut, Raphaël asked to approve the production update
+
+## Notes
+
+- Review fixes (security-auditor, cloudflare-specialist, task-completion-validator): criteria re-applied at
+  delete time (`deleteFiles` `stillMatching`), partial chunk failure reported, `moveFile` UPDATE scoped by
+  project, description cap setting `library.mcpDescriptionMaxLength`, exact debug-package exclusion,
+  handler split into `library-manage-shared.ts` / `library-delete-tools.ts` / `library-update-tool.ts`.
+- Not covered by a test: a token holding the Operations grant deleting a debug package (needs the full
+  Operations-project fixture); the grant path reuses `mcpDebugPackageGrant` as list/download do.
