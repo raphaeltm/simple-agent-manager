@@ -73,10 +73,12 @@ CREATE TABLE approved_command_runs (
 CREATE UNIQUE INDEX approved_command_one_active ON approved_command_runs(project_id, session_id) WHERE released = 0;
 CREATE UNIQUE INDEX approved_command_one_latest ON approved_command_runs(project_id, session_id, name) WHERE is_latest = 1;
 CREATE INDEX approved_command_runs_history ON approved_command_runs(project_id, session_id, started_at DESC, id DESC);
+-- Project deletion checks dependent runs for each revision.
+CREATE INDEX approved_command_runs_revision ON approved_command_runs(revision_id);
 
-CREATE INDEX approved_command_runs_reconcile ON approved_command_runs(next_check_at) WHERE released = 0;
-CREATE INDEX approved_command_runs_notices ON approved_command_runs(started_at) WHERE released = 1 AND notified_at IS NULL;
-CREATE INDEX approved_command_revision_notices ON approved_command_revisions(created_at) WHERE notified_at IS NULL AND status IN ('approved','declined','revoked');
+CREATE INDEX approved_command_runs_reconcile ON approved_command_runs(next_check_at, id) WHERE released = 0;
+CREATE INDEX approved_command_runs_notices ON approved_command_runs(finished_at, id) WHERE released = 1 AND notified_at IS NULL;
+CREATE INDEX approved_command_revision_notices ON approved_command_revisions(decided_at, id) WHERE notified_at IS NULL AND status IN ('approved','declined','revoked');
 
 -- Authority epochs use the existing transfer ledger instead of a second ownership clock.
 CREATE INDEX approved_command_ownership_epoch ON project_ownership_transfers(project_id, completed_at DESC, id DESC);
