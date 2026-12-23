@@ -115,8 +115,7 @@ func (s *Server) handleApprovedCommandStart(w http.ResponseWriter, r *http.Reque
 	release := func() {}
 	s.sessionHostMu.Lock()
 	owner := s.sessionHosts[workspace+":"+job.SessionID]
-	taskCtx, hasTask := s.sessionHostTaskContext(workspace+":"+job.SessionID, workspace)
-	if hasTask && (taskCtx.TaskID != job.TaskID || taskCtx.ProjectID != job.ProjectID || taskCtx.WorkspaceID != workspace) {
+	if !s.approvedCommandTaskMatchesLocked(workspace, job) {
 		s.sessionHostMu.Unlock()
 		cancel()
 		writeError(w, 409, "Agent task identity differs")
@@ -147,6 +146,13 @@ func (s *Server) handleApprovedCommandStart(w http.ResponseWriter, r *http.Reque
 	go s.runApprovedCommand(ctx, state, job, approvedCommandContext{containerID, user, cwd})
 	writeJSON(w, http.StatusAccepted, snapshot.Result)
 }
+
+// Caller holds sessionHostMu. A live container alone cannot identify the task.
+func (s *Server) approvedCommandTaskMatchesLocked(workspace string, job approvedCommandJob) bool {
+	task, ok := s.sessionHostTaskContext(workspace+":"+job.SessionID, workspace)
+	return ok && task.TaskID == job.TaskID && task.ProjectID == job.ProjectID && task.WorkspaceID == workspace
+}
+
 func (s *Server) handleApprovedCommandStatus(w http.ResponseWriter, r *http.Request) {
 	s.approvedCommandStatus(w, r, false)
 }

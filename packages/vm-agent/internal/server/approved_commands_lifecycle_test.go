@@ -25,6 +25,8 @@ func TestApprovedCommandScopeAuthAndRuntime(t *testing.T) {
 		{"wrong session", 409, func(h *approvedHarness, j *approvedCommandJob) { j.SessionID = "other" }},
 		{"wrong project", 409, func(h *approvedHarness, j *approvedCommandJob) { j.ProjectID = "other" }},
 		{"wrong user", 403, func(h *approvedHarness, j *approvedCommandJob) { j.UserID = "other" }},
+		{"missing task id", 400, func(h *approvedHarness, j *approvedCommandJob) { j.TaskID = "" }},
+		{"missing task binding", 409, func(h *approvedHarness, j *approvedCommandJob) { h.s.sessionTaskCtx = nil }},
 		{"wrong task", 409, func(h *approvedHarness, j *approvedCommandJob) {
 			h.s.sessionTaskCtx = map[string]taskCallbackContext{"ws:session": {TaskID: "actual", ProjectID: "project", WorkspaceID: "ws"}}
 			j.TaskID = "other"

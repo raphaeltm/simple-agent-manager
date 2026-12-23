@@ -56,6 +56,7 @@ func newApprovedHarness(t *testing.T) *approvedHarness {
 	h.sha = strings.TrimSpace(h.git(t, "rev-parse", "HEAD"))
 	h.token = signGitCredentialGenerationToken(t, key, "ws", "generation-a")
 	s.workspaces["ws"] = &WorkspaceRuntime{ID: "ws", ProjectID: "project", Status: "running", CallbackToken: h.token}
+	s.sessionTaskCtx = map[string]taskCallbackContext{"ws:session": {TaskID: "task", ProjectID: "project", WorkspaceID: "ws"}}
 	s.secretExecContextResolver = func(ctx context.Context, workspace, session string) (string, string, string, error) {
 		if ctx.Err() != nil {
 			return "", "", "", ctx.Err()
@@ -126,7 +127,7 @@ func (h *approvedHarness) git(t *testing.T, args ...string) string {
 	return string(out)
 }
 func (h *approvedHarness) job() approvedCommandJob {
-	return approvedCommandJob{RunID: "01MAJB0DME6PWWJ6HG3Z302HW2", SessionID: "session", ProjectID: "project", UserID: "user-1", RevisionID: "revision", ExpectedSHA: &h.sha, Command: approvedCommandDefinition{Name: "test", Argv: []string{"printf", "ordinary success"}, Requires: []string{}, TimeoutMs: 5000}}
+	return approvedCommandJob{RunID: "01MAJB0DME6PWWJ6HG3Z302HW2", TaskID: "task", SessionID: "session", ProjectID: "project", UserID: "user-1", RevisionID: "revision", ExpectedSHA: &h.sha, Command: approvedCommandDefinition{Name: "test", Argv: []string{"printf", "ordinary success"}, Requires: []string{}, TimeoutMs: 5000}}
 }
 func (h *approvedHarness) call(t *testing.T, ctx context.Context, method, path string, body any, auth bool) *httptest.ResponseRecorder {
 	t.Helper()
@@ -270,7 +271,7 @@ func TestApprovedCommandSecretSetupAndNoCapture(t *testing.T) {
 	}
 }
 func TestApprovedCommandDeniedOrMismatchedSecretNeverExecutes(t *testing.T) {
-	for _, kind := range []string{"denied", "missing key", "unexpected key", "edited during authorize", "rotated during authorize", "cancel during authorize"} {
+	for _, kind := range []string{"denied", "missing key", "unexpected key", "edited during authorize", "rotated during authorize", "task changed during authorize", "cancel during authorize"} {
 		t.Run(kind, func(t *testing.T) {
 			h := newApprovedHarness(t)
 			j := h.job()
@@ -294,6 +295,10 @@ func TestApprovedCommandDeniedOrMismatchedSecretNeverExecutes(t *testing.T) {
 					h.s.workspaceMu.Lock()
 					h.s.workspaces["ws"].CallbackToken = generationTestToken(t, "ws", "workspace", "generation-b", time.Hour)
 					h.s.workspaceMu.Unlock()
+				case "task changed during authorize":
+					h.s.sessionHostMu.Lock()
+					h.s.sessionTaskCtx["ws:session"] = taskCallbackContext{TaskID: "other", ProjectID: "project", WorkspaceID: "ws"}
+					h.s.sessionHostMu.Unlock()
 				case "cancel during authorize":
 					h.s.cancelApprovedCommandsForOwner("ws", "session")
 				}

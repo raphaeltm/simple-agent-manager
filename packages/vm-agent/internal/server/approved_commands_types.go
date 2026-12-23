@@ -81,7 +81,7 @@ var approvedSHA = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 var approvedName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
 func validateApprovedCommandJob(job approvedCommandJob) error {
-	if !approvedRunID.MatchString(job.RunID) || job.SessionID == "" || job.ProjectID == "" || job.RevisionID == "" || job.UserID == "" {
+	if !approvedRunID.MatchString(job.RunID) || job.SessionID == "" || job.ProjectID == "" || job.TaskID == "" || job.RevisionID == "" || job.UserID == "" {
 		return fmt.Errorf("Invalid command identity")
 	}
 	if job.ExpectedSHA != nil && !approvedSHA.MatchString(*job.ExpectedSHA) {

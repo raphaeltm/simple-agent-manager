@@ -122,7 +122,7 @@ func TestEnvironmentCannotClobberSupervisorState(t *testing.T) {
 }
 
 func TestDiscardOutputAtSource(t *testing.T) {
-	args := SupervisorArgsDiscard(50 * time.Millisecond)
+	args := ApprovedSupervisorArgs(50*time.Millisecond, true)
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	result := Run(context.Background(), cmd, Input{Argv: []string{"sh", "-c", "printf synthetic-private; printf synthetic-private >&2; exit 7"}, DiscardOutput: true, OutputLimit: 1024})

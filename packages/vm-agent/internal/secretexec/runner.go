@@ -39,7 +39,8 @@ apply_env() {
  for item in "$@"; do unset "${item%%=*}" || return 125; done
  if (( $# > 0 )); then export "$@" || return 125; fi
 }
-( set -- "${argv[@]}"
+( if [[ ${2:-} == discard ]]; then exec >/dev/null 2>&1 || exit 125; fi
+  set -- "${argv[@]}"
   apply_env "${env_entries[@]}" || exit 125
   exec /usr/bin/setsid --wait /usr/bin/env -u BASH_ENV -u ENV "$@"
 ) </dev/null 3<&- &
@@ -277,10 +278,13 @@ func SupervisorArgs(grace time.Duration) []string {
 	return []string{"env", "-u", "BASH_ENV", "-u", "ENV", "bash", "--noprofile", "--norc", "-c", SupervisorScript, "sam-secret-exec", fmt.Sprintf("%.3f", grace.Seconds())}
 }
 
-// SupervisorArgsDiscard redirects at the child exec boundary, before output can
-// enter docker transport, host buffers, redactors or job snapshots.
-func SupervisorArgsDiscard(grace time.Duration) []string {
-	args := SupervisorArgs(grace)
-	args[9] = strings.Replace(SupervisorScript, `exec /usr/bin/setsid --wait /usr/bin/env -u BASH_ENV -u ENV "$@"`, `exec /usr/bin/setsid --wait /usr/bin/env -u BASH_ENV -u ENV "$@" >/dev/null 2>&1`, 1)
+// ApprovedSupervisorArgs clears inherited keys before starting bash. Only the
+// private stdin frame can supply the reserved value. Redirect in the child
+// before applying its environment, upstream of the container transport.
+func ApprovedSupervisorArgs(grace time.Duration, discard bool) []string {
+	args := append([]string{"env", "-u", "SAM_COMMAND_SECRET"}, SupervisorArgs(grace)...)
+	if discard {
+		args = append(args, "discard")
+	}
 	return args
 }

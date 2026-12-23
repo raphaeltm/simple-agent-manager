@@ -120,6 +120,12 @@ func (s *Server) approvedCommandContextCurrent(ctx context.Context, snapshot app
 	if err != nil || container != target.ContainerID || user != target.User || cwd != target.Cwd {
 		return false
 	}
+	s.sessionHostMu.Lock()
+	matches := s.approvedCommandTaskMatchesLocked(snapshot.WorkspaceID, job)
+	s.sessionHostMu.Unlock()
+	if !matches {
+		return false
+	}
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
 	runtime := s.workspaces[snapshot.WorkspaceID]
@@ -127,12 +133,7 @@ func (s *Server) approvedCommandContextCurrent(ctx context.Context, snapshot app
 }
 func (s *Server) execApprovedCommand(ctx context.Context, target approvedCommandContext, argv []string, env map[string]string, discard bool) secretexec.Result {
 	grace := time.Duration(secretExecLimit("SECRET_EXEC_GRACE_MS", defaultSecretExecGraceMs)) * time.Millisecond
-	args := secretexec.SupervisorArgs(grace)
-	if discard {
-		args = secretexec.SupervisorArgsDiscard(grace)
-	}
-	// Never inherit a stale/reserved key into setup, Git or ordinary commands.
-	args[9] = strings.Replace(args[9], "unset BASH_ENV ENV", "unset BASH_ENV ENV SAM_COMMAND_SECRET", 1)
+	args := secretexec.ApprovedSupervisorArgs(grace, discard)
 	var cmd *exec.Cmd
 	if target.ContainerID == "" {
 		// This path is used only by the explicit integration-test runtime seam.
