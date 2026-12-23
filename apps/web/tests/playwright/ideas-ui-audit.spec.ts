@@ -484,10 +484,10 @@ test.describe('Dashboard ActiveTaskCards - Mobile Audit', () => {
 });
 
 // ===========================================================================
-// TASK SUBMIT FORM TESTS (in ProjectChat context)
+// PROJECT CHAT COMPOSER
 // ===========================================================================
 
-test.describe('TaskSubmitForm - Mobile Audit', () => {
+test.describe('Project chat composer - Mobile Audit', () => {
   test('default state', async ({ page }) => {
     await setupApiMocks(page, { tasks: [], sessions: [] });
     await page.goto('/projects/proj-test-1/chat');
