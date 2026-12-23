@@ -139,6 +139,28 @@ describe('canonical cold Instant workspace Git metadata', () => {
     expect((await loadInstantRestoreWorkspace(env, input)).internalGitUrl).toBeUndefined();
   });
 
+  it('recovers a lost creation response when get omits the remote', async () => {
+    const account = 'a'.repeat(32);
+    const get = vi.fn(async (name: string) => ({ name, remote: '' }));
+    const create = vi.fn().mockRejectedValue(new Error('response lost'));
+    const enabled = {
+      ...env,
+      CF_ACCOUNT_ID: account,
+      ARTIFACTS_ENABLED: 'true',
+      ARTIFACTS: { create, get },
+    } as unknown as Env;
+    const restored = await loadInstantRestoreWorkspace(enabled, input);
+    const name = create.mock.calls[0]![0];
+    expect(get).toHaveBeenCalledWith(name);
+    expect(restored.internalGitUrl).toBe(
+      `https://${account}.artifacts.cloudflare.net/git/default/${name}.git`
+    );
+    expect((await loadInstantRestoreWorkspace(enabled, input)).internalGitUrl).toBe(
+      restored.internalGitUrl
+    );
+    expect(create).toHaveBeenCalledOnce();
+  });
+
   it('keeps the original source usable when storage is unavailable or at quota', async () => {
     const create = vi.fn().mockRejectedValue(new Error('unavailable'));
     const enabled = {

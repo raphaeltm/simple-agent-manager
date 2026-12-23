@@ -5,7 +5,7 @@
  * 1. HTTP Basic, password = a SAM hosted-git token (`tokens.ts`); the username is ignored.
  * 2. The token names exactly this repository, and a push (receive-pack, including its
  *    `info/refs?service=git-receive-pack` discovery) needs the `write` scope.
- * 3. D1: the repository still belongs to an `artifacts` project and the token's user is still an
+ * 3. D1: the repository still belongs to the project as its primary or internal Git repo and the token's user is still an
  *    active member of it. A token minted for a workspace additionally needs that workspace to be
  *    active, owned by that user, in that project, on its current runtime (callback generation)
  *    and on a live node.

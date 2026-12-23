@@ -20,6 +20,15 @@ func InternalRemote(raw string) *url.URL {
 // ConfigureInternalRemote is local only. Leave existing remotes and branch
 // tracking intact, including after a rebuild with a user-defined "sam".
 func ConfigureInternalRemote(ctx context.Context, dir, raw string) {
+	ConfigureInternalRemoteWith(raw, func(args ...string) (string, error) {
+		out, err := exec.CommandContext(ctx, "/usr/bin/git", append([]string{"-C", dir}, args...)...).Output()
+		return string(out), err
+	})
+}
+
+// ConfigureInternalRemoteWith also supports an existing Docker volume where
+// the live checkout can have different remotes from the host clone.
+func ConfigureInternalRemoteWith(raw string, run func(...string) (string, error)) {
 	if raw == "" {
 		return
 	}
@@ -28,8 +37,8 @@ func ConfigureInternalRemote(ctx context.Context, dir, raw string) {
 		return
 	}
 	git := func(args ...string) (string, error) {
-		out, err := exec.CommandContext(ctx, "/usr/bin/git", append([]string{"-C", dir}, args...)...).Output()
-		return strings.TrimSuffix(string(out), "\n"), err
+		out, err := run(args...)
+		return strings.TrimSuffix(out, "\n"), err
 	}
 	for _, name := range []string{"sam", "sam-internal"} {
 		// git remote add refuses an existing name. Check all effective URLs,

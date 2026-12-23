@@ -1,4 +1,5 @@
 import { ARTIFACTS_DEFAULTS } from '@simple-agent-manager/shared';
+
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
 import { resolveArtifactsBackend } from './backend';
@@ -78,7 +79,18 @@ export async function ensureInternalRemote(
       if (winner?.name !== name) throw error;
       if (winner.remote && validInternalRemote(winner.remote, name)) return winner.remote;
       if (!env.ARTIFACTS) throw error;
-      repo = await backend.get(name);
+      const existing = await backend.get(name);
+      // The binding sometimes omits remote on get. Only reconstruct it for
+      // the exact Cloudflare repo in the installation's default namespace.
+      if (existing.name !== name) throw error;
+      if (existing.remote) repo = existing;
+      else {
+        if (!/^[a-f0-9]{32}$/.test(env.CF_ACCOUNT_ID)) throw error;
+        repo = {
+          name,
+          remote: `https://${env.CF_ACCOUNT_ID}.artifacts.cloudflare.net/git/default/${name}.git`,
+        };
+      }
     }
     if (repo.name !== name || !validInternalRemote(repo.remote, name))
       throw new Error('Invalid internal Git binding');

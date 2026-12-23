@@ -5,13 +5,13 @@ import { Hono } from 'hono';
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
-import { hasProjectCapability } from '../../middleware/project-auth';
-import { validInternalRemote } from '../../services/artifacts/internal-remote';
 import { errors } from '../../middleware/error';
+import { hasProjectCapability } from '../../middleware/project-auth';
 import {
   createArtifactsRuntimeToken,
   resolveArtifactsBackend,
 } from '../../services/artifacts/backend';
+import { validInternalRemote } from '../../services/artifacts/internal-remote';
 import { getInstallationToken, getUserInstallationRepositories } from '../../services/github-app';
 import {
   GitHubCliPolicyError,

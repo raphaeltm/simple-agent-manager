@@ -159,6 +159,7 @@ func (s *Server) upsertWorkspaceRuntime(workspaceID, repository, branch, status,
 		}
 		if opt.InternalGitURL != "" {
 			runtime.InternalGitURL = opt.InternalGitURL
+			metadataChanged = true
 		}
 		if opt.RepositoryPath != "" {
 			runtime.RepositoryPath = opt.RepositoryPath

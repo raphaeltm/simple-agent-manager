@@ -161,6 +161,10 @@ func (s *Store) migrate() error {
 		migrateV20,
 		migrateV21,
 		func(db *sql.DB) error {
+			var present bool
+			if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('workspace_metadata') WHERE name = 'internal_git_url')").Scan(&present); err != nil || present {
+				return err
+			}
 			_, err := db.Exec(`ALTER TABLE workspace_metadata ADD COLUMN internal_git_url TEXT NOT NULL DEFAULT ''`)
 			return err
 		},

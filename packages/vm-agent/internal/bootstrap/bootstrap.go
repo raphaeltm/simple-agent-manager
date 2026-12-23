@@ -2122,6 +2122,18 @@ func ensureGitCredentialHelper(ctx context.Context, cfg *config.Config) error {
 		return fmt.Errorf("failed to locate devcontainer for credential helper setup: %w", err)
 	}
 
+	if cfg.InternalGitURL != "" && cfg.ContainerWorkDir != "" {
+		gitrepo.ConfigureInternalRemoteWith(cfg.InternalGitURL, func(args ...string) (string, error) {
+			cmd := []string{"exec"}
+			if cfg.ContainerUser != "" {
+				cmd = append(cmd, "--user", cfg.ContainerUser)
+			}
+			cmd = append(cmd, "--workdir", cfg.ContainerWorkDir, containerID, "git")
+			out, err := exec.CommandContext(ctx, "docker", append(cmd, args...)...).Output()
+			return string(out), err
+		})
+	}
+
 	// The host helper is the canonical carrier of the workspace's exchange
 	// bearer, so the in-container copy installed below embeds the same bearer
 	// as any bind-mounted copy. Preparing it here also installs the digest
