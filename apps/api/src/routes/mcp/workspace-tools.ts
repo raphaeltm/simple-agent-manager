@@ -450,6 +450,27 @@ export async function proxySecretExecOnVm(
   jobId: string,
   body?: unknown
 ): Promise<unknown> {
+  return proxyWorkspaceJobOnVm(env, caller, 'secret-exec', operation, jobId, body);
+}
+/** Management-authenticated approved jobs never wake or recreate the workspace. */
+export async function proxyApprovedCommandOnVm(
+  env: Env,
+  caller: Pick<McpTokenData, 'workspaceId' | 'projectId' | 'userId' | 'agentSessionId'>,
+  operation: 'start' | 'status' | 'cancel',
+  runId: string,
+  body?: unknown
+): Promise<unknown> {
+  return proxyWorkspaceJobOnVm(env, caller, 'approved-commands', operation, runId, body);
+}
+
+async function proxyWorkspaceJobOnVm(
+  env: Env,
+  caller: Pick<McpTokenData, 'workspaceId' | 'projectId' | 'userId' | 'agentSessionId'>,
+  family: 'secret-exec' | 'approved-commands',
+  operation: 'start' | 'status' | 'cancel',
+  jobId: string,
+  body?: unknown
+): Promise<unknown> {
   const workspace = await lookupWorkspaceForVmAgent(env, caller.workspaceId, caller.projectId);
   const { token } = await signNodeManagementToken(
     caller.userId,
@@ -457,7 +478,7 @@ export async function proxySecretExecOnVm(
     workspace.id,
     env
   );
-  const base = `/workspaces/${encodeURIComponent(workspace.id)}/mcp/secret-exec`;
+  const base = `/workspaces/${encodeURIComponent(workspace.id)}/mcp/${family}`;
   const path =
     operation === 'start'
       ? base

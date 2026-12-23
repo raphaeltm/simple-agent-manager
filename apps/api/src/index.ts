@@ -1,6 +1,8 @@
 // Configure @simple-agent-manager/repo-hosting's ports before any route or Durable Object can use it.
 import './repo-hosting-wiring';
 
+import { approvedCommandCallbackRoutes } from './routes/workspaces/approved-command-callback';
+
 export { McpRateCounter } from './durable-objects/mcp-rate-counter';
 export { WorkspaceBootLog } from './durable-objects/workspace-boot-log';
 // SDK 0.3.7 requires this helper when reconstructing a running Container.
@@ -402,6 +404,8 @@ app.route('/api/nodes', deploymentReleaseEventsCallbackRoute); // Deploy node re
 app.route('/api/nodes', nodeBootFailureRoutes);
 app.route('/api/nodes', nodesRoutes);
 app.route('/api/nodes', nodeLifecycleRoutes);
+// Workspace callback JWT routes MUST precede session-cookie workspace routes.
+app.route('/api/workspaces', approvedCommandCallbackRoutes);
 app.route('/api/workspaces', workspacesRoutes);
 app.route('/api/terminal', terminalRoutes);
 app.route('/api/agent', agentRoutes);

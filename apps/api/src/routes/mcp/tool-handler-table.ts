@@ -6,6 +6,7 @@ import type { Env } from '../../env';
 import type { JsonRpcResponse, McpTokenData } from './_helpers';
 import { handleReplyToEmail } from './agent-email-tools';
 import { handleListAiModels, handleRunAiModel } from './agent-model-tools';
+import { handleApprovedCommand } from './approved-command-tools';
 import {
   handleBuildAndPublish,
   handleCancelPublish,
@@ -212,6 +213,12 @@ export const MCP_TOOL_HANDLERS: ReadonlyMap<string, McpToolHandler> = new Map<
   McpToolHandler
 >([
   ...OPERATIONS_TOOL_HANDLERS,
+  ...(['list', 'status', 'propose', 'run', 'cancel'] as const).map(
+    (method): [string, McpToolHandler] => [
+      `approved_commands_${method}`,
+      (id, args, token, env) => handleApprovedCommand(id, args, token, env, method),
+    ]
+  ),
   ['list_ai_models', handleListAiModels],
   ['run_ai_model', handleRunAiModel],
   ['update_task_status', handleUpdateTaskStatus],

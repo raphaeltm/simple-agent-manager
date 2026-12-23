@@ -512,4 +512,37 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroup[] = [
       },
     },
   },
+  {
+    name: 'approved_commands_read',
+    kind: 'read',
+    summary: 'Read this chat’s approved commands and reconcile original runs.',
+    methods: {
+      list: {
+        tool: 'approved_commands_list',
+        summary: 'definitions, owner review, eligibility and latest results',
+      },
+      status: {
+        tool: 'approved_commands_status',
+        summary: 'reconcile a durable runId without rerunning',
+      },
+    },
+  },
+  {
+    name: 'approved_commands_write',
+    kind: 'write',
+    destructive: true,
+    summary:
+      'Propose commands for owner approval, request a named approved step or cancel it. No execution overrides.',
+    methods: {
+      propose: {
+        tool: 'approved_commands_propose',
+        summary: 'propose exact commands for owner review',
+      },
+      run: {
+        tool: 'approved_commands_run',
+        summary: 'request one approved name with a unique requestId',
+      },
+      cancel: { tool: 'approved_commands_cancel', summary: 'request cancellation of a runId' },
+    },
+  },
 ];
