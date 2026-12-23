@@ -473,8 +473,6 @@ export { deletePolicy, getPolicy, listPolicies, updatePolicy } from './policies'
 export { getProjectOverview } from './project-overview';
 export type {
   AccountMapResponse,
-  DevcontainerConfigEntry,
-  DevcontainerConfigsResponse,
 } from './projects';
 export {
   addProjectRepository,
@@ -497,7 +495,6 @@ export {
   getProjectRuntimeConfig,
   listActiveTasks,
   listAvailableRepositories,
-  listProjectDevcontainerConfigs,
   listProjectRepositories,
   listProjects,
   previewProjectMemberOffboarding,
