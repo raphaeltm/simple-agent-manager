@@ -3,6 +3,7 @@ package secretexec
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,5 +118,51 @@ func TestEnvironmentCannotClobberSupervisorState(t *testing.T) {
 	}
 	if result.ExitCode != 0 || result.Stdout != strings.Join(expected, "\n")+"\n" {
 		t.Fatalf("environment collision: exit=%d stdoutBytes=%d stderrBytes=%d", result.ExitCode, len(result.Stdout), len(result.Stderr))
+	}
+}
+
+func TestDiscardOutputAtSource(t *testing.T) {
+	args := SupervisorArgsDiscard(50 * time.Millisecond)
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	result := Run(context.Background(), cmd, Input{Argv: []string{"sh", "-c", "printf synthetic-private; printf synthetic-private >&2; exit 7"}, DiscardOutput: true, OutputLimit: 1024})
+	if result.ExitCode != 7 || result.Stdout != "" || result.Stderr != "" || result.Redacted || result.Truncated {
+		t.Fatalf("discarded output retained: exit=%d bytes=%d", result.ExitCode, len(result.Stdout)+len(result.Stderr))
+	}
+	if cmd.Stdout != io.Discard || cmd.Stderr != io.Discard {
+		t.Fatal("discard mode installed a capturing writer")
+	}
+	// The script itself must discard before Docker transport; Run's sink alone
+	// cannot establish this property. Execute it without Run's discard flag too.
+	cmd = exec.Command(args[0], args[1:]...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	captured := Run(context.Background(), cmd, Input{Argv: []string{"sh", "-c", "printf private; printf private >&2"}, OutputLimit: 1024})
+	if captured.ExitCode != 0 || captured.Stdout != "" || captured.Stderr != "" {
+		t.Fatal("supervisor forwarded keyed bytes")
+	}
+}
+func TestDiscardOutputStartupFailure(t *testing.T) {
+	result := Run(context.Background(), exec.Command("/synthetic/missing-command"), Input{DiscardOutput: true})
+	if result.ExitCode != -1 || result.Stdout != "" || result.Stderr != "" {
+		t.Fatal("discard mode retained startup diagnostics")
+	}
+}
+func TestBoundedTailOutput(t *testing.T) {
+	result := Run(context.Background(), localCommand(t, nil), Input{Argv: []string{"printf", "1234567890end"}, OutputLimit: 5, TailOutput: true})
+	if result.ExitCode != 0 || result.Stdout != "90end" || !result.Truncated {
+		t.Fatalf("tail=%q truncated=%v", result.Stdout, result.Truncated)
+	}
+}
+
+func TestCancelledBeforeLaunchCannotExecute(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "executed")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	result := Run(ctx, localCommand(t, nil), Input{Argv: []string{"touch", marker}, OutputLimit: 100})
+	if result.ExitCode == 0 {
+		t.Fatal("cancelled command succeeded")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("cancelled command executed")
 	}
 }
