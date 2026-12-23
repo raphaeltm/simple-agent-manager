@@ -1,4 +1,4 @@
-# Reviewed toolchain: Docker29.10.0 / Compose5.7.1 / Buildx0.39.0.
+# Reviewed toolchain: Docker29.10.2 / Compose5.8.1 / Buildx0.39.1.
 # Keep the reviewed digest: root DinD with overlayfs, not rootless or vfs.
 # Rootful DinD is required by the measured recipe. The isolated, one-job
 # Cloudflare microVM is the trust boundary; no broad credential is delivered.
