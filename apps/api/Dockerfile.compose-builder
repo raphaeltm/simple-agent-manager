@@ -1,8 +1,8 @@
-# Reviewed toolchain: Docker29.10.0 / Compose5.7.1 / Buildx0.39.0.
+# Reviewed toolchain: Docker29.10.2 / Compose5.8.1 / Buildx0.39.1.
 # Keep the reviewed digest: root DinD with overlayfs, not rootless or vfs.
 # Rootful DinD is required by the measured recipe. The isolated, one-job
 # Cloudflare microVM is the trust boundary; no broad credential is delivered.
-FROM docker.io/library/docker@sha256:4bbc7223f81db790097c6dea42fb93e05b8fead4f0431fbe6ccaba6e8473201c
+FROM docker.io/library/docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
 COPY container-artifacts/sam-builder-linux-amd64 /usr/local/bin/sam-builder
 COPY container-entrypoints/compose-builder.sh /usr/local/bin/compose-builder
 RUN chmod 0755 /usr/local/bin/sam-builder /usr/local/bin/compose-builder
