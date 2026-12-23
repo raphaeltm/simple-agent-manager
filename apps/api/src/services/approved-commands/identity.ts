@@ -3,6 +3,7 @@ import * as v from 'valibot';
 import type { Env } from '../../env';
 import { errors } from '../../middleware/error';
 import type { McpTokenData } from '../mcp-token';
+import { isNodeAgentVersionCompatible } from '../node-agent-compatibility';
 import { getAcpSession, getSession } from '../project-data';
 
 export const memberSchema = v.object({
@@ -42,6 +43,7 @@ const runtimeSchema = v.object({
   runtime: v.string(),
   status: v.string(),
   node_status: v.string(),
+  agent_version: v.nullable(v.string()),
   agent_type: v.string(),
   agent_profile_id: v.nullable(v.string()),
   skill_id: v.nullable(v.string()),
@@ -56,6 +58,12 @@ export interface CommandCaller {
   identity: string;
   agent: string;
   taskId: string;
+  agentVersion: string | null;
+}
+export function commandVersionIssue(env: Env, version: string | null) {
+  return isNodeAgentVersionCompatible(version, env.VM_AGENT_REQUIRED_VERSION)
+    ? null
+    : 'This workspace needs the current VM agent. Sleep the chat and wake it on an updated VM.';
 }
 export async function verifiedCaller(env: Env, token: McpTokenData): Promise<CommandCaller> {
   if (!token.chatSessionId || !token.agentSessionId)
@@ -87,7 +95,7 @@ export async function verifiedCaller(env: Env, token: McpTokenData): Promise<Com
     throw errors.forbidden('Task identity does not match the chat');
   const row = await env.DATABASE.prepare(
     `SELECT w.id, w.user_id, w.project_id, w.chat_session_id, w.callback_generation, n.runtime, w.status,
-    n.status AS node_status, a.agent_type, a.agent_profile_id, a.skill_id FROM workspaces w JOIN nodes n ON n.id = w.node_id
+    n.status AS node_status, n.agent_version, a.agent_type, a.agent_profile_id, a.skill_id FROM workspaces w JOIN nodes n ON n.id = w.node_id
     JOIN agent_sessions a ON a.workspace_id = w.id AND a.user_id = w.user_id AND a.id = ? AND a.status = 'running'
     WHERE w.id = ? AND w.project_id = ? AND w.user_id = ?`
   )
@@ -118,6 +126,7 @@ export async function verifiedCaller(env: Env, token: McpTokenData): Promise<Com
     agentSessionId: token.agentSessionId,
     generation: r.callback_generation,
     taskId: token.taskId,
+    agentVersion: r.agent_version,
     identity: JSON.stringify([r.agent_type, r.agent_profile_id, r.skill_id]),
     agent: r.agent_profile_id ?? r.agent_type,
   };

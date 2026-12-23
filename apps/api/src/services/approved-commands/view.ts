@@ -4,7 +4,7 @@ import * as v from 'valibot';
 import type { Env } from '../../env';
 import { errors } from '../../middleware/error';
 import { getSession } from '../project-data';
-import { grantAuthorityCurrent, membership } from './identity';
+import { commandVersionIssue, grantAuthorityCurrent, membership } from './identity';
 import {
   chain,
   commandLimits,
@@ -43,13 +43,14 @@ export async function commandsView(
     : 'Approved commands are not enabled on this installation';
   if (!unavailableReason && chat.workspaceId) {
     const raw = await env.DATABASE.prepare(
-      'SELECT n.runtime, w.status, w.callback_generation FROM workspaces w LEFT JOIN nodes n ON n.id = w.node_id WHERE w.id = ? AND w.project_id = ?'
+      'SELECT n.runtime, n.agent_version, w.status, w.callback_generation FROM workspaces w LEFT JOIN nodes n ON n.id = w.node_id WHERE w.id = ? AND w.project_id = ?'
     )
       .bind(chat.workspaceId, project)
       .first();
     const runtime = v.safeParse(
       v.object({
         runtime: v.nullable(v.string()),
+        agent_version: v.nullable(v.string()),
         status: v.string(),
         callback_generation: v.nullable(v.string()),
       }),
@@ -61,6 +62,7 @@ export async function commandsView(
         unavailableReason = 'Approved commands require a VM workspace';
       else if (!runtime.output.callback_generation)
         unavailableReason = 'Restart this workspace to establish a command generation';
+      else unavailableReason = commandVersionIssue(env, runtime.output.agent_version);
     }
   }
   const authorityChanged = active && !(await grantAuthorityCurrent(env, active.id));

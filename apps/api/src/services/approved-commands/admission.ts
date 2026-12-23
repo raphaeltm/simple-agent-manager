@@ -4,7 +4,12 @@ import * as v from 'valibot';
 import type { Env } from '../../env';
 import { ulid } from '../../lib/ulid';
 import { errors } from '../../middleware/error';
-import { type CommandCaller, grantAuthorityCurrent, RUN_AUTHORITY_SQL } from './identity';
+import {
+  type CommandCaller,
+  commandVersionIssue,
+  grantAuthorityCurrent,
+  RUN_AUTHORITY_SQL,
+} from './identity';
 import { chain, commandLimits, commands, latestRuns, loadRun, revision, runSchema } from './models';
 
 /** A durable request id belongs to the caller, chat, identity and step, across runtime wakes. */
@@ -23,6 +28,9 @@ async function replay(env: Env, caller: CommandCaller, name: string, requestId: 
 export async function admitRun(env: Env, caller: CommandCaller, name: string, requestId: string) {
   const prior = await replay(env, caller, name, requestId);
   if (prior) return { run: prior, created: false };
+  // Check only new starts. A rollout must leave retries, status and cancellation usable.
+  const issue = commandVersionIssue(env, caller.agentVersion);
+  if (issue) throw errors.conflict(issue);
   const c = await chain(env, caller.projectId, caller.sessionId);
   const grant = await revision(
     env,

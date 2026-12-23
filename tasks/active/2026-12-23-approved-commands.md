@@ -19,15 +19,15 @@ See the secret execution guide, rules 10, 13, 17, 23, 34, 35, 43 and 62.
 
 - [x] Define shared contracts and test validation, dependency graphs, supersession
       and same-commit eligibility including multiple prerequisites.
-- [ ] Add owner review of immutable proposals, revision-specific encrypted keys,
+- [x] Add owner review of immutable proposals, revision-specific encrypted keys,
       repeatable grants, decline/revoke, D1 attempts and atomic admission.
-- [ ] Wire workspace MCP list/propose/run/status/cancel and the authenticated VM
+- [x] Wire workspace MCP list/propose/run/status/cancel and the authenticated VM
       start, status, cancel, just-in-time authorization and completion routes.
-- [ ] Check Git at launch, after setup and on completion. Exclude dirty results.
+- [x] Check Git at launch, after setup and on completion. Exclude dirty results.
       Reject stale attempts. Preserve completed passes across a clean wake.
-- [ ] Run setup without the key. Restrict key delivery to the approved executable,
+- [x] Run setup without the key. Restrict key delivery to the approved executable,
       suppress raw keyed output before capture, prevent generic secret resolution.
-- [ ] Add phone-friendly inbox review, chat status, run history, revocation,
+- [x] Add phone-friendly inbox review, chat status, run history, revocation,
       safe outcomes, notifications and user docs.
 - [ ] Prove the real request path, independent requests and denied shortcuts,
       changed commits, failed reruns, rotation, scope, cancellation and lost replies.

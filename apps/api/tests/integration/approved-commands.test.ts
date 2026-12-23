@@ -139,6 +139,7 @@ beforeEach(async () => {
     generation: 'g1',
     identity: JSON.stringify(['codex', null, null]),
     agent: 'codex',
+    agentVersion: null,
     taskId: 'task',
   };
   token = {
@@ -563,6 +564,24 @@ describe('approved commands v1 real D1 grants and attempts', () => {
     expect(mocks.transport).toHaveBeenCalledTimes(2);
     expect((await loadRun(env, 'p', 'chat', run.id)).status).toBe('passed');
   });
+  it('keeps status available on an older VM but reserves new runs only on a compatible agent', async () => {
+    await approve();
+    const prior = await pass('lint');
+    env.VM_AGENT_REQUIRED_VERSION = 'new-version';
+    sql.exec("UPDATE nodes SET agent_version='old-version'");
+    const invoke = () =>
+      handleApprovedCommand(1, { name: 'test', requestId: 'retry-after-wake' }, token, env, 'run');
+    expect((await invoke()).error?.message).toContain('VM agent');
+    expect((await commandsView(env, 'p', 'chat', 'owner')).unavailableReason).toContain('VM agent');
+    expect(
+      (await handleApprovedCommand(2, { runId: prior.id }, token, env, 'status')).error
+    ).toBeUndefined();
+    expect(mocks.transport).not.toHaveBeenCalled();
+    sql.exec("UPDATE nodes SET agent_version='new-version'");
+    expect((await invoke()).error).toBeUndefined();
+    expect(mocks.transport).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects a missing task before creating a reservation that the VM cannot accept', async () => {
     await approve();
     const response = await handleApprovedCommand(

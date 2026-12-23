@@ -5,7 +5,11 @@ import * as v from 'valibot';
 import { isUpdateNotification } from '../components/notifications/notification-type-config';
 import { getNotificationWsUrl } from '../lib/api';
 import { notificationWsMessageSchema } from '../lib/notification-validation';
-import { inboxQueryKeys, notificationQueryKeys } from '../lib/query-options';
+import {
+  approvedCommandsQueryKeys,
+  inboxQueryKeys,
+  notificationQueryKeys,
+} from '../lib/query-options';
 import { useQueryScope } from './useQueryScope';
 
 const RECONNECT_BASE_DELAY = 1000;
@@ -62,6 +66,8 @@ export function useNotificationSocket(): void {
         // The open item too: an agent's response lands in its conversation. Only a mounted
         // item read refetches; cached ones are marked stale.
         void queryClient.invalidateQueries({ queryKey: inboxQueryKeys.items(queryScope) });
+        // A proposal can arrive while a chat is open and its Commands button is still hidden.
+        void queryClient.invalidateQueries({ queryKey: approvedCommandsQueryKeys.all(queryScope) });
       }
     };
     const schedule = (inbox: boolean) => {
