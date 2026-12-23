@@ -16,6 +16,7 @@ import type { McpTokenData } from './_helpers';
 import { LISTED_MCP_TOOLS, type ListedMcpTool, requiresTaskToken } from './tool-catalog';
 import { INCIDENT_TOOLS, OPERATIONS_TOOLS } from './tool-definitions';
 
+const APPROVED_COMMAND_TOOL_NAMES = new Set(['approved_commands_read', 'approved_commands_write']);
 const INCIDENT_TOOL_NAMES = new Set(INCIDENT_TOOLS.map((tool) => tool.name));
 const OPERATIONS_TOOL_NAMES = new Set(OPERATIONS_TOOLS.map((tool) => tool.name));
 
@@ -55,7 +56,10 @@ export async function listMcpToolsForToken(
     });
   }
   const pick = (lists: { task: readonly ListedMcpTool[]; noTask: readonly ListedMcpTool[] }) =>
-    hasTask ? lists.task : lists.noTask;
+    (hasTask ? lists.task : lists.noTask).filter(
+      (tool) =>
+        env.APPROVED_COMMANDS_ENABLED === 'true' || !APPROVED_COMMAND_TOOL_NAMES.has(tool.name)
+    );
   if (!operationsProject) return pick(LISTS.ordinary);
   const mode = await resolveOperationsToolsMode(env);
   return pick(mode === 'off' ? LISTS.incidentOnly : LISTS.operations);
