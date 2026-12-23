@@ -257,6 +257,20 @@ describe('inbox review of a command revision', () => {
     return { handlers, client };
   }
 
+  it('keeps pasted multiline values intact and masked', async () => {
+    renderControls(reviewItem());
+    const input = await screen.findByLabelText(/Value for/);
+    const value = SECRET + '\nsecond line\n';
+    fireEvent.paste(input, { clipboardData: { getData: () => value } });
+    expect(document.body.textContent).not.toContain(SECRET);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve this revision' }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'POST')?.body).toMatchObject({
+        secrets: { READER_KEY: value },
+      })
+    );
+  });
+
   it('shows the exact revision, approves it with the secret and keeps the value out of caches', async () => {
     const { handlers, client } = renderControls(reviewItem());
     const review = await screen.findByTestId('inbox-command-revision');
@@ -333,11 +347,26 @@ describe('inbox review of a command revision', () => {
 describe('chat Commands panel', () => {
   function renderDrawer(client = newClient()) {
     const onClose = vi.fn();
-    render(
+    const { unmount } = render(
       wrap(client, <ApprovedCommandsDrawer projectId="p1" sessionId="s1" onClose={onClose} />)
     );
-    return { client, onClose };
+    return { client, onClose, unmount };
   }
+
+  it('restores keyboard focus when the commands drawer unmounts', async () => {
+    const opener = document.createElement('button');
+    document.body.append(opener);
+    try {
+      opener.focus();
+      const { unmount } = renderDrawer();
+      await screen.findByTestId('approved-commands-panel');
+      expect(document.activeElement).not.toBe(opener);
+      unmount();
+      expect(document.activeElement).toBe(opener);
+    } finally {
+      opener.remove();
+    }
+  });
 
   it('shows pending review, the active grant with blocked reasons, and runs', async () => {
     renderDrawer();

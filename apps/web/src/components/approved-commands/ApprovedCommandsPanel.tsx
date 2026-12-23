@@ -211,7 +211,11 @@ export function ApprovedCommandsPanel({
   const formError = view.pending && view.canDecide ? error : null;
 
   return (
-    <div className="flex min-w-0 flex-col gap-6" data-testid="approved-commands-panel">
+    <fieldset
+      disabled={busy !== null}
+      className="m-0 flex min-w-0 flex-col gap-6 border-0 p-0"
+      data-testid="approved-commands-panel"
+    >
       {view.unavailableReason && (
         <Alert variant="warning" data-testid="approved-commands-unavailable">
           <span className="font-semibold">Commands can’t run right now.</span>{' '}
@@ -271,6 +275,6 @@ export function ApprovedCommandsPanel({
           onCancel={(runId) => void onAction({ action: 'cancel', runId })}
         />
       </Section>
-    </div>
+    </fieldset>
   );
 }

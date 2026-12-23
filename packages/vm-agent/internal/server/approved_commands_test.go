@@ -171,6 +171,26 @@ func (h *approvedHarness) wait(t *testing.T, id string) approvedCommandResult {
 	t.Fatal("job did not finish")
 	return approvedCommandResult{}
 }
+func TestApprovedCommandSmallLogLimit(t *testing.T) {
+	t.Setenv("APPROVED_COMMAND_OUTPUT_BYTES", "64")
+	h := newApprovedHarness(t)
+	job := h.job()
+	if h.start(t, context.Background(), job).Code != 202 || h.wait(t, job.RunID).Status != "passed" {
+		t.Fatal("log limit truncated Git evidence")
+	}
+}
+func TestApprovedCommandQuotedOutputRecovery(t *testing.T) {
+	h := newApprovedHarness(t)
+	job := h.job()
+	job.Command.Argv = []string{"printf", "jwt=synthetic\""}
+	if h.start(t, context.Background(), job).Code != 202 {
+		t.Fatal("start failed")
+	}
+	result := h.wait(t, job.RunID)
+	if result.Status != "passed" || strings.Contains(result.Output, "synthetic") {
+		t.Fatal("failed to restore a redacted result")
+	}
+}
 func TestApprovedCommandGitEvidenceThroughCallbacks(t *testing.T) {
 	for _, tc := range []struct {
 		name, reason string

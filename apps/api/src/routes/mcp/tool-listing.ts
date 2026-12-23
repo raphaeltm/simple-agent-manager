@@ -39,7 +39,8 @@ const LISTS = {
 
 export async function listMcpToolsForToken(
   env: Env,
-  tokenData: Pick<McpTokenData, 'projectId' | 'taskId'>
+  tokenData: Pick<McpTokenData, 'projectId' | 'taskId'> &
+    Partial<Pick<McpTokenData, 'chatSessionId'>>
 ): Promise<readonly ListedMcpTool[]> {
   const hasTask = Boolean(tokenData.taskId);
   let operationsProject = false;
@@ -56,7 +57,19 @@ export async function listMcpToolsForToken(
       action: 'hidden',
     });
   }
-  const showCommands = await commandsEnabled(env);
+  // A reconnect must still discover status and cancel for an outstanding
+  // run after an operator disables new starts. Handlers enforce each action.
+  const showCommands =
+    hasTask &&
+    ((await commandsEnabled(env)) ||
+      Boolean(
+        tokenData.chatSessionId &&
+        (await env.DATABASE.prepare(
+          'SELECT 1 FROM approved_command_runs WHERE project_id = ? AND session_id = ? AND task_id = ? AND released = 0 LIMIT 1'
+        )
+          .bind(tokenData.projectId, tokenData.chatSessionId, tokenData.taskId)
+          .first())
+      ));
   const pick = (lists: { task: readonly ListedMcpTool[]; noTask: readonly ListedMcpTool[] }) =>
     (hasTask ? lists.task : lists.noTask).filter(
       (tool) => showCommands || !APPROVED_COMMAND_TOOL_NAMES.has(tool.name)

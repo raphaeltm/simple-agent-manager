@@ -97,6 +97,12 @@ export function useNotificationSocket(): void {
           retries = 0;
           // Anything sent while the socket was down was missed: catch up once.
           if (opened) schedule(true);
+          else {
+            // A proposal can arrive between the first chat read and this handshake.
+            const queryKey = approvedCommandsQueryKeys.all(queryScope);
+            if (queryClient.getQueryCache().find({ queryKey, exact: false }))
+              void queryClient.invalidateQueries({ queryKey });
+          }
           opened = true;
           pingTimer = setInterval(() => {
             if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'ping' }));

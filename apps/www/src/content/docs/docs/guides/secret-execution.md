@@ -51,6 +51,12 @@ a test, a build that depended on the earlier test needs to run again. Sleep alon
 completed passes intact. Waking on the same clean commit can reuse them, even though
 ignored files such as local build outputs might be missing.
 
+A pass counts once SAM has recorded it. If the workspace stops before SAM can confirm
+the result, the command may already have taken effect. Check what happened before
+retrying. SAM never automatically repeats a command. The chat shows recent runs and
+indicates when older ones are omitted. For an older run, ask the agent to check its
+status using the run ID.
+
 **Use only trusted code and low-risk keys.** Commands run in the agent's existing container.
 The optional setup step runs without the reserved key. SAM supplies the value to the approved
 command as `SAM_COMMAND_SECRET` and discards that command's output. Other processes in the

@@ -53,7 +53,7 @@ function notification(type: string) {
 let client: QueryClient;
 let invalidated: unknown[][];
 
-function setup() {
+function setup(cached = false) {
   client = new QueryClient();
   invalidated = [];
   const original = client.invalidateQueries.bind(client);
@@ -66,6 +66,7 @@ function setup() {
   );
   renderHook(() => useNotificationSocket(), { wrapper });
   const socket = FakeWebSocket.sockets.at(-1)!;
+  if (cached) client.setQueryData([...COMMANDS, 'p', 'chat'], {});
   act(() => socket.onopen?.());
   return socket;
 }
@@ -101,6 +102,10 @@ const NOTIFICATIONS = ['auth', 'user-1', 'notifications'];
 const COMMANDS = ['auth', 'user-1', 'approved-commands'];
 
 describe('useNotificationSocket', () => {
+  it('catches a proposal missed between the chat read and initial connection', () => {
+    setup(true);
+    expect(invalidated).toEqual([COMMANDS]);
+  });
   it('a new ask refreshes the inbox lists, counts and notification lists once', async () => {
     const socket = setup();
     await frame(socket, { type: 'notification.new', notification: notification('needs_input') });

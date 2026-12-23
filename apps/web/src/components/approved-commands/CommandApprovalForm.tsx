@@ -36,16 +36,29 @@ function SecretField({
 }) {
   const id = useId();
   const [reveal, setReveal] = useState(false);
+  const multiline = /[\r\n]/.test(value);
+  const Field = reveal && multiline ? 'textarea' : 'input';
   return (
     <div className="grid min-w-0 gap-1">
       <label htmlFor={id} className="min-w-0 text-xs text-fg-muted">
         Value for <code className="font-mono font-semibold break-all text-fg-primary">{label}</code>
       </label>
       <div className="flex min-w-0 gap-2">
-        <input
+        <Field
           id={id}
+          onPaste={(event) => {
+            const pasted = event.clipboardData.getData('text/plain');
+            if (multiline || /[\r\n]/.test(pasted)) {
+              // Password inputs silently remove line breaks. Keep a pasted key intact.
+              event.preventDefault();
+              onChange(pasted);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (multiline && !reveal && ['Backspace', 'Delete'].includes(event.key)) onChange('');
+          }}
           type={reveal ? 'text' : 'password'}
-          value={value}
+          value={multiline && !reveal ? '' : value}
           disabled={disabled}
           onChange={(event) => onChange(event.currentTarget.value)}
           autoComplete="off"
@@ -55,7 +68,7 @@ function SecretField({
           data-1p-ignore
           data-lpignore="true"
           data-form-type="other"
-          placeholder="Paste the value"
+          placeholder={multiline && !reveal ? 'Multiline value hidden' : 'Paste the value'}
           className="sam-well block min-h-11 min-w-0 flex-1 rounded-[var(--sam-radius-control)] border-0 px-3 font-mono text-base text-fg-primary sm:text-[0.8125rem]"
         />
         <Button
@@ -77,8 +90,10 @@ function SecretField({
 export function CommandApprovalForm({ revision, busy, error, onDecide }: CommandApprovalFormProps) {
   const labels = secretLabels(revision);
   const [values, setValues] = useState<Record<string, string>>({});
-  const deciding = busy === `approve:${revision.id}` || busy === `decline:${revision.id}`;
-  const complete = labels.every((label) => (values[label] ?? '').length > 0);
+  const deciding = busy !== null;
+  const complete = labels.every(
+    (label) => Object.hasOwn(values, label) && (values[label] ?? '').length > 0
+  );
 
   async function approve(event: FormEvent) {
     event.preventDefault();
@@ -109,7 +124,7 @@ export function CommandApprovalForm({ revision, busy, error, onDecide }: Command
             <SecretField
               key={label}
               label={label}
-              value={values[label] ?? ''}
+              value={Object.hasOwn(values, label) ? (values[label] ?? '') : ''}
               disabled={deciding}
               onChange={(value) => setValues((current) => ({ ...current, [label]: value }))}
             />

@@ -174,12 +174,17 @@ export async function latestRuns(
 }
 export function safeHistory(rows: unknown[]): ApprovedCommandRun[] {
   return rows.flatMap((raw) => {
+    let stage = 'run';
     try {
-      return [runView(v.parse(runSchema, raw))];
-    } catch {
+      const row = v.parse(runSchema, raw);
+      stage = 'prerequisite_ids';
+      return [runView(row)];
+    } catch (error) {
       const id = v.safeParse(v.object({ id: v.string() }), raw);
       log.warn('approved_commands.history_row_skipped', {
         context: 'approved_command_runs',
+        stage,
+        parserError: error instanceof SyntaxError ? 'invalid_json' : 'invalid_schema',
         id: id.success ? id.output.id : null,
       });
       return [];

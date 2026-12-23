@@ -200,13 +200,16 @@ export async function finishRun(env: Env, prior: RunRow, result: ApprovedCommand
       : result.status === 'passed'
         ? 'failed'
         : result.status;
-  const message = def.secretName
-    ? status === 'passed'
-      ? 'Command succeeded'
-      : 'Command failed'
-    : run.cancel_requested
-      ? run.cancel_status
-      : result.reason;
+  const message =
+    status === 'interrupted'
+      ? 'Result unconfirmed. Check for side effects before retrying.'
+      : def.secretName
+        ? status === 'passed'
+          ? 'Command succeeded'
+          : 'Command failed'
+        : run.cancel_requested
+          ? run.cancel_status
+          : result.reason;
   // Keyed stdout/stderr is thrown away before any D1 write, even if a buggy VM sends it.
   const output =
     !def.secretName && result.output
@@ -239,7 +242,7 @@ export async function finishRun(env: Env, prior: RunRow, result: ApprovedCommand
       .bind(run.project_id, run.session_id, run.id, resultId),
   ]);
   if (writes[0]?.meta.changes === 1) await notifyCommand(env, 'run', run.id);
-  if (writes[0]?.meta.changes !== 1 && status === 'passed') {
+  if (writes[0]?.meta.changes !== 1 && !run.cancel_requested) {
     // Grant/revocation/cancellation won while result reporting was suspended. Record no pass.
     await finishRun(env, run, {
       runId: run.id,

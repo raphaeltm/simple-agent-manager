@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/workspace/vm-agent/internal/diagredact"
+	"github.com/workspace/vm-agent/internal/persistence"
 	"github.com/workspace/vm-agent/internal/secretexec"
 )
 
@@ -49,7 +50,7 @@ func (s *Server) runApprovedCommand(ctx context.Context, state *approvedCommandS
 		return
 	}
 	keyed := job.Command.SecretName != ""
-	execution := s.execApprovedCommand(ctx, target, job.Command.Argv, env, keyed)
+	execution := s.execApprovedCommand(ctx, target, job.Command.Argv, env, keyed, secretExecLimit("APPROVED_COMMAND_OUTPUT_BYTES", defaultSecretExecOutputBytes)/2)
 	// Drop references as soon as the process exits; never put the environment in
 	// a job record, diagnostic or callback.
 	delete(env, "SAM_COMMAND_SECRET")
@@ -59,7 +60,7 @@ func (s *Server) runApprovedCommand(ctx context.Context, state *approvedCommandS
 		return
 	}
 	if !keyed {
-		result.Output = diagredact.Text(execution.Stdout + execution.Stderr)
+		result.Output = persistence.RedactJobOutput(diagredact.Text(execution.Stdout + execution.Stderr))
 	}
 	if execution.ExitCode != 0 {
 		result.Reason = "command_failed"
@@ -92,7 +93,7 @@ func (s *Server) approvedCommandContextCurrent(ctx context.Context, snapshot app
 	runtime := s.workspaces[snapshot.WorkspaceID]
 	return runtime != nil && runtime.ProjectID == job.ProjectID && (runtime.Status == "running" || runtime.Status == "recovery")
 }
-func (s *Server) execApprovedCommand(ctx context.Context, target approvedCommandContext, argv []string, env map[string]string, discard bool) secretexec.Result {
+func (s *Server) execApprovedCommand(ctx context.Context, target approvedCommandContext, argv []string, env map[string]string, discard bool, outputLimit int) secretexec.Result {
 	grace := time.Duration(secretExecLimit("SECRET_EXEC_GRACE_MS", defaultSecretExecGraceMs)) * time.Millisecond
 	args := secretexec.ApprovedSupervisorArgs(grace, discard)
 	var cmd *exec.Cmd
@@ -110,7 +111,7 @@ func (s *Server) execApprovedCommand(ctx context.Context, target approvedCommand
 		dockerArgs = append(dockerArgs, args...)
 		cmd = exec.Command(dockerBinaryPath, dockerArgs...)
 	}
-	return secretexec.Run(ctx, cmd, secretexec.Input{Argv: argv, Env: env, DiscardOutput: discard, TailOutput: true, OutputLimit: secretExecLimit("APPROVED_COMMAND_OUTPUT_BYTES", defaultSecretExecOutputBytes) / 2, GracePeriod: grace, TransportGracePeriod: time.Duration(secretExecLimit("SECRET_EXEC_TRANSPORT_GRACE_MS", defaultSecretExecTransportGraceMs)) * time.Millisecond})
+	return secretexec.Run(ctx, cmd, secretexec.Input{Argv: argv, Env: env, DiscardOutput: discard, TailOutput: true, OutputLimit: outputLimit, GracePeriod: grace, TransportGracePeriod: time.Duration(secretExecLimit("SECRET_EXEC_TRANSPORT_GRACE_MS", defaultSecretExecTransportGraceMs)) * time.Millisecond})
 }
 
 // A checkout is verified by Git inside the same container/user/cwd as the
@@ -119,16 +120,19 @@ func (s *Server) execApprovedCommand(ctx context.Context, target approvedCommand
 func (s *Server) approvedCommandGit(ctx context.Context, target approvedCommandContext, expected *string) (string, string) {
 	git := func(args ...string) secretexec.Result {
 		argv := []string{"git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"}
-		return s.execApprovedCommand(ctx, target, append(argv, args...), nil, false)
+		// Git evidence is independent of the user-facing log limit. HEAD may
+		// contain 64 hex digits and a trailing newline.
+		const evidenceBytes = 128
+		return s.execApprovedCommand(ctx, target, append(argv, args...), nil, false, evidenceBytes)
 	}
 	const revParse = "rev-parse"
 	prefix := git(revParse, "--show-prefix")
-	if prefix.ExitCode != 0 || strings.TrimSpace(prefix.Stdout) != "" {
+	if prefix.ExitCode != 0 || prefix.Truncated || strings.TrimSpace(prefix.Stdout) != "" {
 		return "", "git_unavailable"
 	}
 	head := git(revParse, "--verify", "HEAD^{commit}")
 	sha := strings.TrimSpace(head.Stdout)
-	if head.ExitCode != 0 || !approvedSHA.MatchString(sha) {
+	if head.ExitCode != 0 || head.Truncated || !approvedSHA.MatchString(sha) {
 		return "", "git_unavailable"
 	}
 	if expected != nil && sha != *expected {
@@ -142,7 +146,7 @@ func (s *Server) approvedCommandGit(ctx context.Context, target approvedCommandC
   while IFS= read -r -d '' entry; do
    case "${entry:0:1}" in [a-zS]) exit 1 ;; esac
   done
- )`}, nil, true)
+ )`}, nil, true, 0)
 	if flags.ExitCode != 0 {
 		return sha, "git_unavailable"
 	}
@@ -154,7 +158,7 @@ func (s *Server) approvedCommandGit(ctx context.Context, target approvedCommandC
 		return sha, "dirty"
 	}
 	after := git(revParse, "--verify", "HEAD^{commit}")
-	if after.ExitCode != 0 {
+	if after.ExitCode != 0 || after.Truncated {
 		return sha, "git_unavailable"
 	}
 	if strings.TrimSpace(after.Stdout) != sha {
@@ -192,7 +196,7 @@ func (s *Server) prepareApprovedCommand(ctx context.Context, job approvedCommand
 	if len(job.Command.SetupArgv) == 0 {
 		return sha, ""
 	}
-	setup := s.execApprovedCommand(ctx, target, job.Command.SetupArgv, nil, true)
+	setup := s.execApprovedCommand(ctx, target, job.Command.SetupArgv, nil, true, 0)
 	_, reason = s.approvedCommandGit(ctx, target, &sha)
 	if setup.ExitCode != 0 {
 		return sha, "setup_failed"

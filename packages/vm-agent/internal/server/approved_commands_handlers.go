@@ -42,6 +42,7 @@ func (s *Server) handleApprovedCommandStart(w http.ResponseWriter, r *http.Reque
 	if s.replyToExistingApprovedCommand(w, workspace, job, fingerprint) {
 		return
 	}
+	s.flushApprovedResultsLocked()
 	if s.approvedStopping || len(s.approvedCommands) >= secretExecLimit("APPROVED_COMMAND_MAX_ACTIVE", defaultSecretExecMaxActive) {
 		denyApprovedStart(w, job)
 		return
@@ -206,6 +207,7 @@ func (s *Server) approvedCommandStatus(w http.ResponseWriter, r *http.Request, c
 	}
 	s.approvedCommandsMu.Lock()
 	defer s.approvedCommandsMu.Unlock()
+	s.flushApprovedResultsLocked()
 	job, err := s.store.GetJob(id)
 	if err != nil {
 		writeError(w, 503, approvedPersistenceError)
@@ -229,6 +231,21 @@ func (s *Server) approvedCommandStatus(w http.ResponseWriter, r *http.Request, c
 	}
 	writeJSON(w, 200, snapshot.Result)
 }
+
+// A failed final write retains its slot. Retry on admission and status reads
+// under approvedCommandsMu, only after the worker has finished its callbacks.
+func (s *Server) flushApprovedResultsLocked() {
+	for id, state := range s.approvedCommands {
+		select {
+		case <-state.Done:
+			if s.persistApprovedCommand(state.Snapshot) {
+				delete(s.approvedCommands, id)
+			}
+		default:
+		}
+	}
+}
+
 func approvedSnapshot(job *persistence.JobRecord) (approvedCommandSnapshot, error) {
 	var snapshot approvedCommandSnapshot
 	err := json.Unmarshal([]byte(job.ResultJSON), &snapshot)

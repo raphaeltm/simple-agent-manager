@@ -4,7 +4,7 @@
  */
 import { IconButton } from '@simple-agent-manager/ui';
 import { RefreshCw, SquareTerminal } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { isApprovedCommandsMissing } from '../../lib/query-options';
 import { useDialogFocusTrap } from '../chat/useDialogFocusTrap';
@@ -28,6 +28,12 @@ export function ApprovedCommandsDrawer({
     drawer: true,
   });
   const confirming = !!revoking && view?.active?.id === revoking && view.canDecide;
+  useEffect(() => {
+    const opener = document.activeElement;
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, []);
   useDialogFocusTrap(panelRef, onClose, !confirming);
   const refreshing = query.isFetching;
 

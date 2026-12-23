@@ -191,6 +191,38 @@ func (h *approvedHarness) stopAttempt(t *testing.T, mode, runID string) {
 	}
 
 }
+func TestApprovedCommandRetryRetainedResult(t *testing.T) {
+	h := newApprovedHarness(t)
+	j := h.job()
+	if h.start(t, context.Background(), j).Code != 202 {
+		t.Fatal("start failed")
+	}
+	h.wait(t, j.RunID)
+	record, err := h.s.store.GetJob(j.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := approvedSnapshot(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Model a failed terminal write. Storage still knows only the running job.
+	record.Status = "running"
+	record.CompletedAt = ""
+	if err = h.s.store.UpsertJob(*record); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	close(done)
+	h.s.approvedCommandsMu.Lock()
+	h.s.approvedCommands[j.RunID] = &approvedCommandState{Snapshot: snapshot, Done: done, Cancel: func() {}}
+	h.s.approvedCommandsMu.Unlock()
+	h.call(t, context.Background(), http.MethodGet, "/workspaces/ws/mcp/approved-commands/"+j.RunID+"?agentSessionId=session", nil, true)
+	stored, err := h.s.store.GetJob(j.RunID)
+	if err != nil || stored.Status != "passed" {
+		t.Fatal("status failed to persist retained terminal job")
+	}
+}
 func TestApprovedCommandRecoveryDoesNotReplayAndRetriesAreBounded(t *testing.T) {
 	t.Setenv("APPROVED_COMMAND_CALLBACK_RETRY_MS", "1")
 	h := newApprovedHarness(t)

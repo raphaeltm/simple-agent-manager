@@ -14,6 +14,7 @@ import { mcpRoutes } from '../../src/routes/mcp';
 import { handleApprovedCommand } from '../../src/routes/mcp/approved-command-tools';
 import { LISTED_MCP_TOOLS } from '../../src/routes/mcp/tool-catalog';
 import { resolveGroupedToolCall } from '../../src/routes/mcp/tool-group-dispatch';
+import { listMcpToolsForToken } from '../../src/routes/mcp/tool-listing';
 import { projectsRoutes } from '../../src/routes/projects';
 import { workspacesRoutes } from '../../src/routes/workspaces';
 import { approvedCommandCallbackRoutes } from '../../src/routes/workspaces/approved-command-callback';
@@ -261,6 +262,10 @@ describe('approved commands v1 real D1 grants and attempts', () => {
     await authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA });
     sql.exec("UPDATE platform_settings SET value='false' WHERE key='approvedCommands.enabled'");
     invalidateAdminSettings(env);
+    const tools = async (chatSessionId: string) =>
+      (await listMcpToolsForToken(env, { ...token, chatSessionId })).map((t) => t.name);
+    expect(await tools('chat')).toContain('approved_commands_write');
+    expect(await tools('other')).not.toContain('approved_commands_write');
     expect(
       (await handleApprovedCommand(1, { runId: run.id }, token, env, 'cancel')).error
     ).toBeUndefined();
@@ -812,41 +817,44 @@ describe('concurrency barriers and real transport', () => {
     await expect(launch).rejects.toThrow('authority changed');
     expect((await loadRun(env, 'p', 'chat', run.id)).authorized_at).toBeNull();
   });
-  it('fences a late completion when cancellation wins while its final batch is suspended', async () => {
-    await approve();
-    const run = await start('test');
-    await authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA });
-    let release!: () => void;
-    let reached!: () => void;
-    let held = false;
-    const blocked = new Promise<void>((r) => (release = r));
-    const ready = new Promise<void>((r) => (reached = r));
-    const gated = {
-      ...env,
-      DATABASE: {
-        ...env.DATABASE,
-        batch: async (stmts: D1PreparedStatement[]) => {
-          if (!held) {
-            held = true;
-            reached();
-            await blocked;
-          }
-          return env.DATABASE.batch(stmts);
+  it.each(['passed', 'failed'] as const)(
+    'fences a late %s completion when cancellation wins during its final batch',
+    async (outcome) => {
+      await approve();
+      const run = await start('test');
+      await authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA });
+      let release!: () => void;
+      let reached!: () => void;
+      let held = false;
+      const blocked = new Promise<void>((r) => (release = r));
+      const ready = new Promise<void>((r) => (reached = r));
+      const gated = {
+        ...env,
+        DATABASE: {
+          ...env.DATABASE,
+          batch: async (stmts: D1PreparedStatement[]) => {
+            if (!held) {
+              held = true;
+              reached();
+              await blocked;
+            }
+            return env.DATABASE.batch(stmts);
+          },
         },
-      },
-    } as Env;
-    const finish = finishRun(gated, run, {
-      runId: run.id,
-      status: 'passed',
-      commitSha: SHA,
-      reason: 'completed',
-    });
-    await ready;
-    await cancelRun(env, run);
-    release();
-    await finish;
-    expect((await loadRun(env, 'p', 'chat', run.id)).status).toBe('cancelled');
-  });
+      } as Env;
+      const finish = finishRun(gated, run, {
+        runId: run.id,
+        status: outcome,
+        commitSha: SHA,
+        reason: 'completed',
+      });
+      await ready;
+      await cancelRun(env, run);
+      release();
+      await finish;
+      expect((await loadRun(env, 'p', 'chat', run.id)).status).toBe('cancelled');
+    }
+  );
   it('quarantines repeated inconclusive probes and a manual confirmed status recovers it', async () => {
     await approve();
     const run = await start('test');

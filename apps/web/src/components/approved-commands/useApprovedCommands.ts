@@ -1,6 +1,6 @@
 import type { ApprovedCommandsAction, ApprovedCommandsView } from '@simple-agent-manager/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
 import { ApiClientError, postApprovedCommandsAction } from '../../lib/api';
@@ -47,6 +47,7 @@ export function useApprovedCommands(
     ...options,
     enabled: enabled && Boolean(scope && projectId && sessionId),
   });
+  const posting = useRef(false);
   const [busy, setBusy] = useState<ApprovedCommandsBusy>(null);
   const [error, setError] = useState<string | null>(null);
   const queryKey = useMemo(
@@ -56,10 +57,12 @@ export function useApprovedCommands(
 
   const act = useCallback(
     async (action: ApprovedCommandsAction): Promise<ApprovedCommandsView | null> => {
-      if (!projectId || !sessionId) return null;
+      if (!projectId || !sessionId || posting.current) return null;
+      posting.current = true;
       setBusy(busyKey(action));
       setError(null);
       try {
+        await queryClient.cancelQueries({ queryKey });
         const view = await postApprovedCommandsAction(projectId, sessionId, action);
         await queryClient.cancelQueries({ queryKey });
         if (drawer && (action.action === 'approve' || action.action === 'decline'))
@@ -77,6 +80,7 @@ export function useApprovedCommands(
         void queryClient.invalidateQueries({ queryKey });
         return null;
       } finally {
+        posting.current = false;
         setBusy(null);
       }
     },

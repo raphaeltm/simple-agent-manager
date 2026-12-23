@@ -229,6 +229,18 @@ func marshalRedactedDetail(detail map[string]any) string {
 	return redactPersistedText(string(raw))
 }
 
+// RedactJobOutput applies the store's filters before JSON escaping. A match
+// spanning an escape sequence during the final whole-record pass could otherwise
+// damage the snapshot. Omit such output while keeping the terminal result.
+func RedactJobOutput(value string) string {
+	clean := redactPersistedText(value)
+	raw, err := json.Marshal(clean)
+	if err != nil || !json.Valid([]byte(redactPersistedText(string(raw)))) {
+		return "[REDACTED]"
+	}
+	return clean
+}
+
 func redactPersistedText(value string) string {
 	if value == "" {
 		return ""
