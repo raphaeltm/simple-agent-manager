@@ -118,6 +118,19 @@ describe('MCP instruction context handlers', () => {
     mocks.projectData.recordActivityEvent.mockResolvedValue('event-1');
   });
 
+  it('advertises a verified secondary Git destination and keeps the external output branch', async () => {
+    const url = 'https://store.example/git/sam-test.git';
+    mocks.selectRows = [[task], [{ ...project, artifactsRepoId: 'sam-test', internalGitUrl: url }]];
+    const env = Object.assign(makeEnv(), { ARTIFACTS_ENABLED: 'true', ARTIFACTS: {} });
+    const payload = parseInstructionPayload(await handleGetInstructions('req', baseToken, env));
+    expect(payload.project).toMatchObject({
+      repository: 'owner/repo',
+      internalGit: { url, branch: 'experiments/task-1', remotes: ['sam', 'sam-internal'] },
+    });
+    expect(payload.task).toMatchObject({ outputBranch: task.outputBranch });
+    expect((payload.instructions as string[]).join(' ')).toContain('Never substitute origin');
+  });
+
   it('returns task-backed instructions with knowledge and policy directives', async () => {
     mocks.selectRows = [[task], [project]];
 

@@ -41,6 +41,7 @@ type workspaceRuntimeOpts struct {
 	BaseBranch             string
 	CloneURL               string
 	RepositoryHost         string
+	InternalGitURL         string
 	RepositoryPath         string
 	Lightweight            *bool // nil leaves the runtime's existing flag unchanged
 	DevcontainerConfigName string
@@ -156,6 +157,10 @@ func (s *Server) upsertWorkspaceRuntime(workspaceID, repository, branch, status,
 			runtime.RepositoryHost = opt.RepositoryHost
 			metadataChanged = true
 		}
+		if opt.InternalGitURL != "" {
+			runtime.InternalGitURL = opt.InternalGitURL
+			metadataChanged = true
+		}
 		if opt.RepositoryPath != "" {
 			runtime.RepositoryPath = opt.RepositoryPath
 			metadataChanged = true
@@ -206,7 +211,7 @@ func (s *Server) upsertWorkspaceRuntime(workspaceID, repository, branch, status,
 	var persistedCallbackToken string
 	var persistedProjectID, persistedChatSessionID, persistedEvictionGeneration string
 	var persistedBaseBranch, persistedDefaultBranch string
-	var persistedRepoProvider, persistedCloneURL, persistedRepositoryHost, persistedRepositoryPath string
+	var persistedRepoProvider, persistedCloneURL, persistedRepositoryHost, persistedRepositoryPath, persistedInternalGitURL string
 	var persistedLightweight, metadataUnavailable bool
 	var persistedDevcontainerConfigName string
 
@@ -236,6 +241,7 @@ func (s *Server) upsertWorkspaceRuntime(workspaceID, repository, branch, status,
 			persistedDefaultBranch = meta.DefaultBranch
 			persistedCloneURL = meta.CloneURL
 			persistedRepositoryHost = meta.RepositoryHost
+			persistedInternalGitURL = meta.InternalGitURL
 			persistedRepositoryPath = meta.RepositoryPath
 			persistedProjectID = meta.ProjectID
 			persistedChatSessionID = meta.ChatSessionID
@@ -275,6 +281,7 @@ func (s *Server) upsertWorkspaceRuntime(workspaceID, repository, branch, status,
 		RepoProvider:           firstNonEmpty(opt.RepoProvider, persistedRepoProvider),
 		CloneURL:               firstNonEmpty(opt.CloneURL, persistedCloneURL),
 		RepositoryHost:         firstNonEmpty(opt.RepositoryHost, persistedRepositoryHost),
+		InternalGitURL:         firstNonEmpty(opt.InternalGitURL, persistedInternalGitURL),
 		RepositoryPath:         firstNonEmpty(opt.RepositoryPath, persistedRepositoryPath),
 		Status:                 status,
 		CreatedAt:              time.Now().UTC(),
