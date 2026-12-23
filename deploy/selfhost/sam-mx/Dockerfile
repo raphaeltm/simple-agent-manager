@@ -8,7 +8,7 @@ RUN go mod download
 COPY *.go ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/sam-mx .
 
-# Alpine 3.25.0. The digest pins the exact runtime image.
+# Alpine 3.25.1. The digest pins the exact runtime image.
 FROM alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # Pinned: setcap is only used at build time, to let the unprivileged process bind port 25.
 RUN apk add --no-cache libcap-utils=2.78-r1
