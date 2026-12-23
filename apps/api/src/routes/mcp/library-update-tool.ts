@@ -48,7 +48,8 @@ function readTagList(value: unknown, name: string, max: number): string[] | unde
     return `${name} must be an array of strings`;
   }
   if (value.length > max) return `${name} may list at most ${max} tags`;
-  return value as string[];
+  // Deduplicated: `updateTags` inserts each listed tag, and a repeat would violate the key.
+  return [...new Set(value as string[])];
 }
 
 export async function handleUpdateLibraryFile(

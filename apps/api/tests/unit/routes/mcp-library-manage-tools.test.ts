@@ -244,6 +244,22 @@ describe('update_library_file', () => {
     expect(f.row('mine')?.description).toBeNull();
   });
 
+  it('accepts a repeated tag once instead of failing half way', async () => {
+    const f = await fixture();
+    f.seed({ id: 'mine', tags: ['old'] });
+    const result = toolResult<{ tags: string[] }>(
+      await f.call('update_library_file', {
+        fileId: 'mine',
+        directory: '/moved/',
+        addTags: ['new', 'new'],
+        removeTags: ['old', 'old'],
+      })
+    );
+    expect(result.tags).toEqual(['new']);
+    expect(f.row('mine')?.directory).toBe('/moved/');
+    expect(f.tagsOf('mine')).toEqual(['new']);
+  });
+
   it('rejects an invalid tag before changing anything', async () => {
     const f = await fixture();
     f.seed({ id: 'mine', tags: ['old'] });
