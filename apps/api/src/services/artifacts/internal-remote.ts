@@ -2,11 +2,12 @@ import { ARTIFACTS_DEFAULTS } from '@simple-agent-manager/shared';
 
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
-import { resolveArtifactsBackend } from './backend';
+import { type ArtifactsBackend, resolveArtifactsBackend } from './backend';
 
 export function maxInternalRepos(env: Env): number {
   return (
-    parseInt(env.ARTIFACTS_MAX_REPOS_PER_USER || '', 10) || ARTIFACTS_DEFAULTS.MAX_REPOS_PER_USER
+    Number.parseInt(env.ARTIFACTS_MAX_REPOS_PER_USER || '', 10) ||
+    ARTIFACTS_DEFAULTS.MAX_REPOS_PER_USER
   );
 }
 
@@ -25,6 +26,35 @@ export function validInternalRemote(remote: string, name: string): boolean {
       .pop()
       ?.replace(/\.git$/, '') === name
   );
+}
+
+type Reservation = { id: string; name: string | null; remote: string | null };
+
+async function createOrRecover(
+  env: Env,
+  backend: ArtifactsBackend,
+  name: string,
+  read: () => Promise<Reservation | null>
+) {
+  try {
+    return await backend.create(name);
+  } catch (error) {
+    // Another chat may already have saved the URL, even if get omits it.
+    const winner = await read();
+    if (winner?.name !== name) throw error;
+    if (winner.remote) return { name, remote: winner.remote };
+    if (!env.ARTIFACTS) throw error;
+    const existing = await backend.get(name);
+    if (existing.name !== name) throw error;
+    if (existing.remote) return existing;
+
+    // Reconstruct only a confirmed Cloudflare reservation in the default namespace.
+    if (!/^[a-f0-9]{32}$/.test(env.CF_ACCOUNT_ID)) throw error;
+    return {
+      name,
+      remote: `https://${env.CF_ACCOUNT_ID}.artifacts.cloudflare.net/git/default/${name}.git`,
+    };
+  }
 }
 
 // A workspace may race project creation or another chat. Reserve the name and
@@ -46,7 +76,7 @@ export async function ensureInternalRemote(
         AND repo_provider IN ('github','gitlab')`
         )
         .bind('projectId' in binding ? binding.projectId : binding.workspaceId)
-        .first<{ id: string; name: string | null; remote: string | null }>();
+        .first<Reservation>();
     let row = await read();
     if (!row) return;
     if (!row.name) {
@@ -69,29 +99,7 @@ export async function ensureInternalRemote(
     }
     const { id, name } = row;
     if (row.remote) return validInternalRemote(row.remote, name) ? row.remote : undefined;
-    let repo;
-    try {
-      repo = await backend.create(name);
-    } catch (error) {
-      // Reconcile only the exact reservation. Another creator may have
-      // stored the URL even if the binding's get() returns no remote.
-      const winner = await read();
-      if (winner?.name !== name) throw error;
-      if (winner.remote && validInternalRemote(winner.remote, name)) return winner.remote;
-      if (!env.ARTIFACTS) throw error;
-      const existing = await backend.get(name);
-      // The binding sometimes omits remote on get. Only reconstruct it for
-      // the exact Cloudflare repo in the installation's default namespace.
-      if (existing.name !== name) throw error;
-      if (existing.remote) repo = existing;
-      else {
-        if (!/^[a-f0-9]{32}$/.test(env.CF_ACCOUNT_ID)) throw error;
-        repo = {
-          name,
-          remote: `https://${env.CF_ACCOUNT_ID}.artifacts.cloudflare.net/git/default/${name}.git`,
-        };
-      }
-    }
+    const repo = await createOrRecover(env, backend, name, read);
     if (repo.name !== name || !validInternalRemote(repo.remote, name))
       throw new Error('Invalid internal Git binding');
     const saved = await db
@@ -109,5 +117,4 @@ export async function ensureInternalRemote(
     // Primary work remains available. Do not log provider errors containing tokens.
     log.warn('internal_git.unavailable', binding);
   }
-  return;
 }

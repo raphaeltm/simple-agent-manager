@@ -2129,7 +2129,7 @@ func ensureGitCredentialHelper(ctx context.Context, cfg *config.Config) error {
 				cmd = append(cmd, "--user", cfg.ContainerUser)
 			}
 			cmd = append(cmd, "--workdir", cfg.ContainerWorkDir, containerID, "git")
-			out, err := exec.CommandContext(ctx, "docker", append(cmd, args...)...).Output()
+			out, err := exec.CommandContext(ctx, "/usr/bin/docker", append(cmd, args...)...).Output()
 			return string(out), err
 		})
 	}

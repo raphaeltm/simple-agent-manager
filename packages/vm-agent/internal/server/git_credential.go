@@ -69,8 +69,7 @@ func (s *Server) handleGitCredential(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = fmt.Fprintf(w, "protocol=https\nhost=%s\nusername=x\npassword=%s\n\n", remote.Host, resp.Token)
+		writeGitCredential(w, remote.Host, "x", resp.Token)
 		return
 	}
 	if strings.EqualFold(boundProvider, "artifacts") && requestedProtocol != "https" {
@@ -163,9 +162,13 @@ func (s *Server) handleGitCredential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	writeGitCredential(w, host, username, resp.Token)
+}
+
+func writeGitCredential(w http.ResponseWriter, host, username, token string) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = fmt.Fprintf(w, "protocol=https\nhost=%s\nusername=%s\npassword=%s\n\n", host, username, resp.Token)
+	_, _ = fmt.Fprintf(w, "protocol=https\nhost=%s\nusername=%s\npassword=%s\n\n", host, username, token)
 }
 
 func (s *Server) internalGitRemote(id string) *url.URL {
