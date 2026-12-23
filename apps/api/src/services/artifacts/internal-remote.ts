@@ -109,9 +109,16 @@ export async function ensureInternalRemote(
       .bind(repo.remote, id, name)
       .run();
     if (saved.meta.changes === 1) return repo.remote;
-    const winner = await read();
-    if (winner?.name === name && winner.remote === repo.remote) return repo.remote;
-    if (!winner) await backend.delete(name);
+    // A chat can disappear while a sibling finishes provisioning. Only
+    // deletion of the owning project justifies removing the shared repo.
+    const owner = await db
+      .prepare(
+        'SELECT artifacts_repo_id AS name, internal_git_url AS remote FROM projects WHERE id = ?'
+      )
+      .bind(id)
+      .first<Pick<Reservation, 'name' | 'remote'>>();
+    if (owner?.name === name && owner.remote === repo.remote) return repo.remote;
+    if (!owner) await backend.delete(name);
     log.warn('internal_git.reservation_lost', { projectId: id, name });
   } catch {
     // Primary work remains available. Do not log provider errors containing tokens.

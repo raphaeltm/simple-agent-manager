@@ -139,6 +139,58 @@ describe('canonical cold Instant workspace Git metadata', () => {
     expect((await loadInstantRestoreWorkspace(env, input)).internalGitUrl).toBeUndefined();
   });
 
+  it('preserves the shared repo if one chat disappears while another saves the URL', async () => {
+    sqlite.exec(`INSERT INTO workspaces (id,user_id,project_id,chat_session_id,name,repository,branch,vm_size,vm_location)
+      SELECT 'workspace-2',user_id,project_id,'chat-2','Other',repository,branch,vm_size,vm_location FROM workspaces`);
+    const second = { ...input, workspaceId: 'workspace-2', chatSessionId: 'chat-2' };
+    const started = Promise.withResolvers<string>();
+    const resume = Promise.withResolvers<void>();
+    const remove = vi.fn();
+    const repo = (name: string) => ({
+      name,
+      remote: 'https://git.example.test/git/' + name + '.git',
+    });
+    const create = vi
+      .fn()
+      .mockImplementationOnce(async (name: string) => {
+        started.resolve(name);
+        await resume.promise;
+        return repo(name);
+      })
+      .mockRejectedValue(new Error('conflict'));
+    const enabled = {
+      ...env,
+      ARTIFACTS_ENABLED: 'true',
+      ARTIFACTS: { create, get: repo, delete: remove },
+    } as unknown as Env;
+    const pending = loadInstantRestoreWorkspace(enabled, input);
+    const name = await started.promise;
+    const winner = await loadInstantRestoreWorkspace(enabled, second);
+    expect(winner.internalGitUrl).toBe(repo(name).remote);
+    sqlite.prepare('DELETE FROM workspaces WHERE id=?').run(input.workspaceId);
+    resume.resolve();
+    await pending;
+    expect(remove).not.toHaveBeenCalled();
+    expect((await loadInstantRestoreWorkspace(enabled, second)).internalGitUrl).toBe(
+      winner.internalGitUrl
+    );
+  });
+
+  it('removes a late creation when its owning project really was deleted', async () => {
+    const remove = vi.fn().mockResolvedValue(true);
+    const create = vi.fn(async (name: string) => {
+      sqlite.prepare('DELETE FROM projects WHERE id=?').run(input.projectId);
+      return { name, remote: 'https://git.example.test/git/' + name + '.git' };
+    });
+    const enabled = {
+      ...env,
+      ARTIFACTS_ENABLED: 'true',
+      ARTIFACTS: { create, delete: remove },
+    } as unknown as Env;
+    expect((await loadInstantRestoreWorkspace(enabled, input)).internalGitUrl).toBeUndefined();
+    expect(remove).toHaveBeenCalledWith(create.mock.calls[0]![0]);
+  });
+
   it('recovers a lost creation response when get omits the remote', async () => {
     const account = 'a'.repeat(32);
     const get = vi.fn(async (name: string) => ({ name, remote: '' }));
