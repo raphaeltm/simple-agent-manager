@@ -29,8 +29,24 @@ See the secret execution guide, rules 10, 13, 17, 23, 34, 35, 43 and 62.
       suppress raw keyed output before capture, prevent generic secret resolution.
 - [x] Add phone-friendly inbox review, chat status, run history, revocation,
       safe outcomes, notifications and user docs.
-- [ ] Prove the real request path, independent requests and denied shortcuts,
+- [x] Prove the real request path, independent requests and denied shortcuts,
       changed commits, failed reruns, rotation, scope, cancellation and lost replies.
-- [ ] Run quality checks and specialist review. Exercise staging on a fresh VM
+- [x] Run quality checks and specialist review. Exercise staging on a fresh VM
       with a disposable key. Verify heartbeat, approval, blocked direct run,
       authorized repeat, redaction, wake and revoke. Clean up afterwards.
+
+## Verification
+
+[PR 3245](https://github.com/raphaeltm/simple-agent-manager/pull/3245) contains
+the trace, review outcomes, screenshot links and staging evidence. Workspace
+typecheck, lint, test and build passed, along with Go tests, race checks, vet,
+Worker integration tests and desktop/mobile Playwright. The first VM trial
+identified missing initial generation assignment. Added regression coverage
+for fresh placements and legacy rotation.
+
+Staging runtime 905d9ffd0 received heartbeats from a newly provisioned VM.
+A real agent proposed and requested commands separately. Browser approval,
+early refusal, setup without a key, keyed execution with suppressed output,
+dirty checkout refusal, reuse after sleep on the same commit, supersession
+on a failed rerun, cancellation and revocation all passed. Verified cleanup
+of project, VM, runs and temporary feature override. No production changes.
