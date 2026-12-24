@@ -47,13 +47,13 @@ type WorkspaceMetadata struct {
 	UpdatedAt              string `json:"updatedAt"`
 }
 
-// Tab represents a persisted tab (terminal or chat session).
+// Tab represents a persisted chat tab.
 type Tab struct {
 	ID           string `json:"id"`
 	WorkspaceID  string `json:"workspaceId"`
-	Type         string `json:"type"`    // "terminal" or "chat"
+	Type         string `json:"type"`    // "chat"
 	Label        string `json:"label"`   // Display name
-	AgentID      string `json:"agentId"` // Agent type for chat tabs (empty for terminals)
+	AgentID      string `json:"agentId"` // Agent type for the chat
 	SortOrder    int    `json:"sortOrder"`
 	CreatedAt    string `json:"createdAt"`    // ISO 8601
 	AcpSessionID string `json:"acpSessionId"` // ACP session ID for LoadSession on reconnect
@@ -472,7 +472,7 @@ func (s *Store) ListTabs(workspaceID string) ([]Tab, error) {
 	defer s.mu.RUnlock()
 
 	rows, err := s.db.Query(
-		"SELECT id, workspace_id, type, label, agent_id, sort_order, created_at, acp_session_id, last_prompt FROM tabs WHERE workspace_id = ? ORDER BY sort_order ASC, created_at ASC",
+		"SELECT id, workspace_id, type, label, agent_id, sort_order, created_at, acp_session_id, last_prompt FROM tabs WHERE workspace_id = ? AND type = 'chat' ORDER BY sort_order ASC, created_at ASC",
 		workspaceID,
 	)
 	if err != nil {
@@ -567,7 +567,7 @@ func (s *Store) TabCount(workspaceID string) (int, error) {
 	defer s.mu.RUnlock()
 
 	var count int
-	err := s.db.QueryRow("SELECT COUNT(*) FROM tabs WHERE workspace_id = ?", workspaceID).Scan(&count)
+	err := s.db.QueryRow("SELECT COUNT(*) FROM tabs WHERE workspace_id = ? AND type = 'chat'", workspaceID).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count tabs: %w", err)
 	}

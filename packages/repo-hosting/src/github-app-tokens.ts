@@ -1,7 +1,6 @@
 import {
   AppError,
   fetchWithTimeout,
-  log,
   parseCacheTtlSeconds,
   readResponseJson,
 } from '@simple-agent-manager/worker-core';
@@ -9,13 +8,12 @@ import { importPKCS8, SignJWT } from 'jose';
 
 import type { Env } from './env';
 import {
-  DEFAULT_GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS,
+  cacheGitHubValue,
   DEFAULT_GITHUB_INSTALLATION_TOKEN_REFRESH_MARGIN_SECONDS,
   GITHUB_INSTALLATION_TOKEN_LIFETIME_SECONDS,
+  GitHubInstallationTokenError,
   installationTokenSchema,
-  isGitHubRateLimited,
   MAX_GITHUB_INSTALLATION_TOKEN_REFRESH_MARGIN_SECONDS,
-  readGitHubError,
 } from './github-app-common';
 import { repoHostingPorts } from './ports';
 
@@ -25,9 +23,8 @@ export async function installationTokenCacheKey(
 ): Promise<string> {
   if (!body) return `github-installation-token:v1:${installationId}:default`;
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
-  const hash = Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, '0')
-  ).join('');
+  const bytes = Array.from(new Uint8Array(digest));
+  const hash = bytes.map((byte) => byte.toString(16).padStart(2, '0')).join('');
   return `github-installation-token:v1:${installationId}:${hash}`;
 }
 
@@ -192,45 +189,6 @@ export async function generateAppJWT(env: Env): Promise<string> {
     .setIssuer(config.appId)
     .setExpirationTime(now + 600) // 10 minutes
     .sign(privateKey);
-}
-
-/**
- * GitHub answered a token request and refused it. `status` lets a caller name the reason, so a
- * rate limit is always 429, whichever status GitHub used for it.
- */
-export class GitHubInstallationTokenError extends Error {
-  constructor(
-    message: string,
-    readonly status: number
-  ) {
-    super(message);
-    this.name = 'GitHubInstallationTokenError';
-  }
-
-  static async fromResponse(response: Response, action: string) {
-    const status = isGitHubRateLimited(response) ? 429 : response.status;
-    return new GitHubInstallationTokenError(
-      await readGitHubError(response, `Failed to ${action}: ${response.status}`),
-      status
-    );
-  }
-}
-
-/** Cache a value GitHub just returned. A failed write must not fail the request it served. */
-export async function cacheGitHubValue(env: Env, key: string, value: unknown): Promise<void> {
-  const ttl = parseCacheTtlSeconds(
-    env.GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS,
-    DEFAULT_GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS
-  );
-  if (ttl <= 0) return;
-  try {
-    // KV refuses an expiration under 60 seconds.
-    await env.KV?.put(key, JSON.stringify(value), { expirationTtl: Math.max(60, ttl) });
-  } catch (err) {
-    log.warn('github_app.cache_write_failed', {
-      error: err instanceof Error ? err.name : 'unknown',
-    });
-  }
 }
 
 /**

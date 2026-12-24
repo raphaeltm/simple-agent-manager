@@ -190,11 +190,11 @@ describe('Contract 1: Attachment Transfer (TaskRunner → VM Agent)', () => {
       // Should NOT have Authorization header — that's a different auth model
     });
 
-    it('uses signTerminalToken (NOT signNodeManagementToken)', async () => {
-      // The attachment transfer uses signTerminalToken which produces a
+    it('uses signWorkspaceConnectionToken (NOT signNodeManagementToken)', async () => {
+      // The attachment transfer uses signWorkspaceConnectionToken which produces a
       // workspace-terminal audience token — distinct from the node-management
       // tokens used by other VM agent calls.
-      const { signTerminalToken } = await import('../../src/services/jwt');
+      const { signWorkspaceConnectionToken } = await import('../../src/services/jwt');
 
       const env = {
         JWT_PRIVATE_KEY: testPrivateKey,
@@ -202,7 +202,7 @@ describe('Contract 1: Attachment Transfer (TaskRunner → VM Agent)', () => {
         BASE_DOMAIN: 'example.com',
       } as any;
 
-      const { token } = await signTerminalToken('user-123', 'ws-abc', env);
+      const { token } = await signWorkspaceConnectionToken('user-123', 'ws-abc', env);
       expect(typeof token).toBe('string');
 
       // Verify the token has terminal audience, not callback or node-management
@@ -850,7 +850,7 @@ describe('Contract 5: Cancel/Stop Agent Session (API Worker → VM Agent)', () =
         'user-123'
       );
 
-      // Verify it used signNodeManagementToken (not signCallbackToken or signTerminalToken)
+      // Verify it used signNodeManagementToken (not signCallbackToken or signWorkspaceConnectionToken)
       expect(mockSignToken).toHaveBeenCalledWith(
         'user-123',
         'node-abc',

@@ -33,7 +33,7 @@ vi.mock('drizzle-orm/d1', () => ({
 vi.mock('../../../src/middleware/auth', () => ({ getUserId: () => 'user-local' }));
 vi.mock('../../../src/middleware/project-auth', () => ({ requireProjectAccess: vi.fn() }));
 vi.mock('../../../src/services/jwt', () => ({
-  signTerminalToken: async () => ({ token: 'local-test-token' }),
+  signWorkspaceConnectionToken: async () => ({ token: 'local-test-token' }),
 }));
 vi.mock('../../../src/services/node-agent', () => ({ fetchNodeAgent: mocks.fetchNodeAgent }));
 vi.mock('../../../src/lib/logger', async (importOriginal) => {

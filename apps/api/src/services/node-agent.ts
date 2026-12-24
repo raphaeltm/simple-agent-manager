@@ -15,7 +15,7 @@ import { AppError } from '../middleware/error';
 import { buildAcpInteractionRuntimeConfig } from './acp-interaction-runtime-config';
 import { ensureInternalRemote } from './artifacts/internal-remote';
 import { fetchWithTimeout, getTimeoutMs, IoTimeoutError } from './fetch-timeout';
-import { signNodeManagementToken, signTerminalToken } from './jwt';
+import { signNodeManagementToken, signWorkspaceConnectionToken } from './jwt';
 import {
   getNodeAgentReadyPollIntervalMs,
   getNodeAgentReadyTimeoutMs,
@@ -974,7 +974,7 @@ export async function getWorkspacePortsOnNode(
   // The VM agent ports endpoint is workspace-scoped and uses the same
   // workspace-terminal audience accepted by browser/direct workspace calls.
   // A node-management token fails requireWorkspaceRequestAuth().
-  const { token } = await signTerminalToken(userId, workspaceId, env);
+  const { token } = await signWorkspaceConnectionToken(userId, workspaceId, env);
   const url = `${getNodeBackendBaseUrl(nodeId, env)}/workspaces/${workspaceId}/ports`;
   const headers = new Headers();
   headers.set('Authorization', `Bearer ${token}`);

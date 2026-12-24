@@ -142,7 +142,7 @@ POST routes that read a JSON body without rejecting a non-JSON content type do n
 | Token           | Lifetime             | Purpose                          | Validated By            |
 | --------------- | -------------------- | -------------------------------- | ----------------------- |
 | Session cookie  | 7 days               | Browser authentication           | API Worker (BetterAuth) |
-| Workspace JWT   | 1 hour               | Terminal WebSocket auth          | VM Agent (via JWKS)     |
+| Workspace JWT   | 1 hour               | Workspace connection auth        | VM Agent (via JWKS)     |
 | Bootstrap token | 15 minutes (default) | One-time VM credential injection | API Worker              |
 | Callback token  | 24 hours (renewable) | VM Agent → API callbacks         | API Worker              |
 
@@ -365,13 +365,13 @@ Residual risks:
 - **First reconciliation after an upgrade.** Stored credentials are claimed in the order SAM indexes them. If a cross-owner pair already existed before this release and the row of the user who set up the pool cannot be decrypted at that moment, the other owner's row can take the claim. The production audit for this release found no cross-owner pairs. Self-hosters upgrading with a broken encryption key should fix the key before the first GCP use.
 - **Cached tokens.** The check runs when SAM mints a token, not on a token-cache hit, so a token minted before a conflict appeared stays usable until `GCP_TOKEN_CACHE_TTL_SECONDS` ends.
 
-## Terminal Authentication
+## Workspace Connection Authentication
 
-Terminal WebSocket connections use short-lived JWTs:
+Chat and boot-log WebSocket connections use short-lived JWTs:
 
-1. Browser requests a terminal token: `POST /api/terminal/token`
+1. Browser requests a workspace connection token: `POST /api/workspace-connection/token`
 2. API signs a JWT with the workspace ID and user ID
-3. Browser connects: `wss://ws-{id}.domain/workspaces/{id}/shell?token=...`
+3. Browser connects: `wss://ws-{id}.domain/agent/ws?token=...`
 4. Worker proxies the WebSocket to the VM Agent
 5. VM Agent validates the JWT against the API's JWKS endpoint (`/.well-known/jwks.json`)
 
@@ -538,7 +538,7 @@ Enforcement points:
 - **Files and Git panels.** The session file routes (`apps/api/src/routes/projects/files.ts`) serve a grantee the owner's workspace through `resolveSessionWorkspace` in `session-workspace-proxy.ts`, which runs `requireSessionWriter` on every request and requires the chat's owner to own the workspace linked to the chat. Each grantee request carries `confine=workdir`; the VM agent (`packages/vm-agent/internal/server/file_confinement.go`) then accepts only relative paths, resolves every symlink inside the workspace with `realpath`, and refuses anything outside the repository working tree or inside any `.git` directory, including a nested repository's, on both runtimes. The agent answers every refused path, `..` included, with `404`; the API already refuses `.` and `..` segments with `400` before the agent sees them. It answers `X-SAM-Path-Confinement: workdir`, and `requireConfinedResponse` returns nothing to a grantee without it, so an older agent fails closed. Upload stays owner-only. Every grantee read is logged (`file_proxy.shared_read`). The limit applies to the panels only: the agent itself can still read anything in the workspace (see Remaining risk). The path check and the read are separate commands, so a process inside the workspace could swap a path for a link between them; only code running in the workspace can do that, and such code can already read every file there.
 - **Attachments.** A grantee's prompt can carry their own uploads, which `transferPromptAttachments` (`apps/api/src/services/prompt-attachments.ts`) reads from the grantee's R2 prefix and copies only into the shared chat's workspace. The delivery fence re-checks the sender before every file and before the send.
 - **Schedules.** A `message_session` schedule needs its creator to own the target chat or hold an active grant (`requireScheduleAction` in `packages/project-data/src/do/project-event-schedules-authority.ts`), checked at creation, at fire time, at recovery and before every delivery side effect (`invalidScheduledDeliveryTarget`). Only a person creating through the API may use a grant; an agent (MCP) or SAM itself may schedule only into its user's own chats. A grantee's schedule records its grant (DO migration `066-schedule-shared-access-grant`) and fires only under that grant; revoke and expiry cancel it with the grantee's other queued prompts (`cancelUndeliveredSenderPrompts`). Standing watches outlive any grant, so they may message only a chat their creator owns, and only the creator may change a watch's action.
-- Terminal, port preview, workspace page and archived-chat fork routes keep their workspace-owner checks. A terminal or port connection reaches the whole workspace container, and an open one cannot be cut off when a grant ends.
+- Port preview, workspace page and archived-chat fork routes keep their workspace-owner checks. A port connection reaches the whole workspace container, and an open one cannot be cut off when a grant ends.
 
 **Remaining risk.** A grantee who can prompt the agent can ask it to print anything in its environment and keep using it after their access expires or is revoked. SAM cannot prevent this while the grantee controls the agent. Expiry and revocation stop further control; they do not undo what was done, and a turn the agent already started finishes. What the agent holds:
 

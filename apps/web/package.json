@@ -23,7 +23,6 @@
     "@dnd-kit/utilities": "3.2.2",
     "@simple-agent-manager/acp-client": "workspace:*",
     "@simple-agent-manager/shared": "workspace:*",
-    "@simple-agent-manager/terminal": "workspace:*",
     "@simple-agent-manager/ui": "workspace:*",
     "@simplewebauthn/browser": "14.2.0",
     "@tailwindcss/vite": "4.3.3",

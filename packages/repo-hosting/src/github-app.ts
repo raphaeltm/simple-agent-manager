@@ -11,6 +11,7 @@ export {
   GITHUB_REPOSITORY_MAX_PAGE,
   GITHUB_REPOSITORY_PAGE_SIZE,
   GITHUB_REPOSITORY_SCAN_LIMIT,
+  GitHubInstallationTokenError,
   type GitHubRepositoryAccess,
   type GitHubRepositoryMetadata,
   type GitHubUserOrganization,
@@ -29,11 +30,7 @@ export {
   getRepositoryMetadata,
   parseGitmodules,
 } from './github-app-repositories';
-export {
-  generateAppJWT,
-  getInstallationToken,
-  GitHubInstallationTokenError,
-} from './github-app-tokens';
+export { generateAppJWT, getInstallationToken } from './github-app-tokens';
 export {
   getAuthenticatedGitHubUser,
   getAuthenticatedUserOrganizations,

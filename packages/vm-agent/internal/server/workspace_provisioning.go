@@ -78,7 +78,6 @@ func (s *Server) applyDetectedContainerUser(runtime *WorkspaceRuntime, detected 
 	}
 
 	runtime.ContainerUser = nextUser
-	s.rebuildWorkspacePTYManager(runtime)
 }
 
 func workspaceRuntimeRequiresGitToken(runtime *WorkspaceRuntime) bool {
@@ -220,9 +219,8 @@ func (s *Server) requireCurrentWorkspaceGeneration(runtime *WorkspaceRuntime) er
 // resolved and a workspace recovery attempt is therefore worth making.
 //
 // This is a TRIGGER, not a classifier: every caller reacts by calling
-// recoverWorkspaceRuntime (websocket.go terminal + multi-terminal create, agent_ws.go
-// SessionHost start). Do not widen it to make some other code path treat an error as
-// expected — that silently adds a recovery attempt at all three call sites. Compose a
+// recoverWorkspaceRuntimeLocked during SessionHost start. Do not widen it to make
+// another code path treat an error as expected: that changes recovery behavior. Compose a
 // separate named predicate instead, as isSnapshotTeardownRaceError does.
 // See .claude/rules/67-shared-predicates-that-trigger-actions.md.
 func isContainerUnavailableError(err error) bool {
@@ -234,20 +232,7 @@ func isContainerUnavailableError(err error) bool {
 		strings.Contains(errMsg, "no running devcontainer found")
 }
 
-func (s *Server) recoverWorkspaceRuntime(ctx context.Context, runtime *WorkspaceRuntime) error {
-	if runtime == nil {
-		return fmt.Errorf("workspace runtime is required")
-	}
-	lock := s.workspaceLifecycleLock(runtime.ID)
-	if err := lock.Lock(ctx); err != nil {
-		return err
-	}
-	defer lock.Unlock()
-	return s.recoverWorkspaceRuntimeLocked(ctx, runtime)
-}
-
-// Caller holds workspace lifecycle. Factory callers enter here before taking
-// sessionHostMu; terminal recovery uses the locking wrapper above.
+// Caller holds the workspace lifecycle lock before entering recovery.
 func (s *Server) recoverWorkspaceRuntimeLocked(ctx context.Context, runtime *WorkspaceRuntime) error {
 	snapshot, stateErr := s.refreshWorkspaceEvictionState(runtime)
 	if stateErr != nil {
@@ -329,7 +314,6 @@ func (s *Server) hydrateWorkspaceRuntimeForRecovery(
 		return
 	}
 
-	updated := false
 	if strings.TrimSpace(runtime.Repository) == "" || strings.TrimSpace(runtime.Branch) == "" {
 		metadata, err := s.fetchWorkspaceRuntimeMetadata(ctx, runtime.ID, callbackToken)
 		if err != nil {
@@ -337,22 +321,14 @@ func (s *Server) hydrateWorkspaceRuntimeForRecovery(
 		} else if metadata != nil {
 			if strings.TrimSpace(runtime.Repository) == "" && strings.TrimSpace(metadata.Repository) != "" {
 				runtime.Repository = strings.TrimSpace(metadata.Repository)
-				updated = true
 			}
 			if strings.TrimSpace(runtime.Branch) == "" && strings.TrimSpace(metadata.Branch) != "" {
 				runtime.Branch = strings.TrimSpace(metadata.Branch)
-				updated = true
 			}
 		}
 	}
 
-	if s.adoptLegacyWorkspaceLayout(runtime) {
-		updated = true
-	}
-
-	if updated {
-		s.rebuildWorkspacePTYManager(runtime)
-	}
+	s.adoptLegacyWorkspaceLayout(runtime)
 }
 
 func (s *Server) fetchWorkspaceRuntimeMetadata(

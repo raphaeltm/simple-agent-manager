@@ -163,7 +163,7 @@ Plain `git fetch` and `git push` don't need this; they work in the workspace's s
 the values it's given, and a value written to a file, encoded, or transformed isn't redacted.
 
 A program that reads the variable when it starts, outside `exec_with_secrets`, sees the
-placeholder. That includes a dev server you start in the terminal, an MCP server from the
+placeholder. That includes a dev server the agent starts outside that tool, an MCP server from the
 repository's own config, and hooks. Either start it through `exec_with_secrets` (its one-hour limit
 applies), save the variable again under the same name with **Secret** unticked (SAM never shows a
 secret's value, so enter it again; chats started after that can read it), or deliver the value as a
@@ -234,8 +234,8 @@ command. If the status is still `running`, poll `exec_with_secrets_status` until
 final. Use `exec_with_secrets_cancel` to stop a job (then poll until it reports the end). Reuse an idempotency
 key only to retry the identical request. Output is kept to 64 KiB per stream by default (`SECRET_EXEC_OUTPUT_BYTES`), from the beginning.
 
-Each job is a new non-interactive process: terminal exports, aliases, functions, activated
-environments, and the terminal's current directory don't carry over, so source any setup the command
+Each job is a new non-interactive process: exports, aliases, functions, activated
+environments, and the agent shell's current directory don't carry over, so source any setup the command
 needs. Environment overrides are for non-secret values. `ENV`, `BASH_ENV`, `UID`, `EUID`, `PPID`,
 `SHELLOPTS`, `BASHOPTS`, `BASH_VERSINFO` and `SAM_OIDC_TOKEN` can't be selected or overridden, and a managed variable
 with one of these names makes every call fail. The container needs Bash and `setsid`; without them

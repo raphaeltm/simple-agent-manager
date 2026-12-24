@@ -3068,7 +3068,7 @@ func buildSAMEnvScript(cfg *config.Config, _ string) string {
 	if gitrepo.IsGitHubRepo(cfg.Repository) {
 		// Dynamic GH_TOKEN fallback: if the static value was empty (e.g. token
 		// wasn't available at provisioning time), fetch a fresh one from the git
-		// credential helper on shell startup. This ensures PTY sessions always
+		// credential helper on shell startup. This ensures agent-invoked shells always
 		// have a working GH_TOKEN for GitHub-backed projects.
 		sb.WriteString("\n# Dynamic GH_TOKEN fallback — fetch from credential helper if not set\n")
 		sb.WriteString("if [ -z \"$GH_TOKEN\" ] && command -v git >/dev/null 2>&1; then\n")

@@ -5,7 +5,7 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { HARD_EXPIRES_AT_FIELD, isPastHardExpiry } from './agent-sign-in/session-cap';
-import type { TerminalTokenPayload } from './jwt';
+import type { WorkspaceConnectionTokenPayload } from './jwt';
 import { assertUserAllowedBySignupApproval, isSignupApprovalRequired } from './signup-approval';
 
 function sessionExpiryMs(value: Date | number | string): number {
@@ -21,22 +21,22 @@ function sessionExpiryMs(value: Date | number | string): number {
 /**
  * Bind browser terminal-token liveness to the BetterAuth session that minted it.
  *
- * Terminal JWTs still carry their normal expiry for VM-agent compatibility, but
+ * Workspace JWTs still carry their normal expiry for VM-agent compatibility, but
  * browser-origin workspace proxy access is privileged enough that the Worker must
  * also prove the minting session is still live. Logout deletes/invalidates the
  * BetterAuth session row, so a captured token fails closed on the next upgrade.
  */
-export async function assertTerminalTokenSessionLive(
+export async function assertWorkspaceConnectionTokenSessionLive(
   env: Env,
-  payload: TerminalTokenPayload
+  payload: WorkspaceConnectionTokenPayload
 ): Promise<void> {
   if (!payload.sessionToken) {
-    log.warn('terminal_token.session_missing', {
+    log.warn('workspace_connection_token.session_missing', {
       workspaceId: payload.workspace,
       userId: payload.subject,
       action: 'rejected',
     });
-    throw new Error('Terminal token is not bound to an auth session');
+    throw new Error('Workspace connection token is not bound to an auth session');
   }
 
   const db = drizzle(env.DATABASE, { schema });
@@ -60,33 +60,33 @@ export async function assertTerminalTokenSessionLive(
     .get();
 
   if (!row) {
-    log.warn('terminal_token.session_not_found', {
+    log.warn('workspace_connection_token.session_not_found', {
       workspaceId: payload.workspace,
       userId: payload.subject,
       action: 'rejected',
     });
-    throw new Error('Terminal token auth session is not live');
+    throw new Error('Workspace connection token auth session is not live');
   }
 
   const expiresAt = sessionExpiryMs(row.expiresAt);
   if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
-    log.warn('terminal_token.session_expired', {
+    log.warn('workspace_connection_token.session_expired', {
       workspaceId: payload.workspace,
       userId: payload.subject,
       expiresAt,
       action: 'rejected',
     });
-    throw new Error('Terminal token auth session expired');
+    throw new Error('Workspace connection token auth session expired');
   }
   // An agent sign-in session also has a hard lifetime the refresh clamp keeps `expires_at` under;
   // check it here too, as requireAuth does, so the terminal token never outlives it.
   if (isPastHardExpiry({ [HARD_EXPIRES_AT_FIELD]: row.hardExpiresAt })) {
-    log.warn('terminal_token.session_hard_expired', {
+    log.warn('workspace_connection_token.session_hard_expired', {
       workspaceId: payload.workspace,
       userId: payload.subject,
       action: 'rejected',
     });
-    throw new Error('Terminal token auth session expired');
+    throw new Error('Workspace connection token auth session expired');
   }
 
   assertUserAllowedBySignupApproval(await isSignupApprovalRequired(env), {

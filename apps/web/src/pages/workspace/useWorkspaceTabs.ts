@@ -1,8 +1,4 @@
 import type { AgentInfo, AgentSession, WorktreeInfo } from '@simple-agent-manager/shared';
-import type {
-  MultiTerminalHandle,
-  MultiTerminalSessionSnapshot,
-} from '@simple-agent-manager/terminal';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   type Dispatch,
@@ -21,7 +17,7 @@ import type { UseTabOrderReturn } from '../../hooks/useTabOrder';
 import { listAgentSessions, renameAgentSession, resumeChatSessionAgent } from '../../lib/api';
 import { chatAgentSessionIdQueryOptions, chatQueryKeys } from '../../lib/query-options';
 import { isSessionActive } from '../../lib/session-utils';
-import type { ViewMode, WorkspaceTab } from './types';
+import type { WorkspaceTab } from './types';
 import { deriveWorktreeBadge, isLinkedChatTab, workspaceTabStatusColor } from './types';
 
 /**
@@ -38,13 +34,6 @@ export interface UseWorkspaceTabsParams {
   id: string | undefined;
   navigate: NavigateFunction;
   searchParams: URLSearchParams;
-  viewMode: ViewMode;
-  setViewMode: (mode: ViewMode) => void;
-  isRunning: boolean;
-  multiTerminalEnabled: boolean;
-  terminalTabs: MultiTerminalSessionSnapshot[];
-  activeTerminalSessionId: string | null;
-  setActiveTerminalSessionId: Dispatch<SetStateAction<string | null>>;
   worktrees: WorktreeInfo[];
   projectId: string | null | undefined;
   chatSessionId: string | null | undefined;
@@ -58,8 +47,6 @@ export interface UseWorkspaceTabsParams {
   handleAttachSession: (sessionId: string) => void;
   handleStopSession: (sessionId: string) => Promise<void>;
   tabOrder: UseTabOrderReturn<WorkspaceTab>;
-  multiTerminalRef: RefObject<MultiTerminalHandle | null>;
-  setCreateMenuOpen: Dispatch<SetStateAction<boolean>>;
 }
 
 export interface UseWorkspaceTabsResult {
@@ -73,7 +60,6 @@ export interface UseWorkspaceTabsResult {
   resumeLinkedChatAgent: (() => Promise<void>) | null;
   activeTabId: string | null;
   tabStripItems: WorkspaceTabItem[];
-  handleCreateTerminalTab: () => void;
   handleSelectWorkspaceTab: (tab: WorkspaceTab) => void;
   /**
    * Kept fresh every render so memoized callers (e.g. the command palette's
@@ -87,7 +73,7 @@ export interface UseWorkspaceTabsResult {
 }
 
 /**
- * Workspace tab-strip state: derives the merged terminal+chat tab list,
+ * Workspace tab-strip state: derives the chat tab list,
  * tracks the active tab, and owns the create/select/close/rename handlers.
  */
 export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTabsResult {
@@ -95,13 +81,6 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
     id,
     navigate,
     searchParams,
-    viewMode,
-    setViewMode,
-    isRunning,
-    multiTerminalEnabled,
-    terminalTabs,
-    activeTerminalSessionId,
-    setActiveTerminalSessionId,
     worktrees,
     projectId,
     chatSessionId,
@@ -115,14 +94,7 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
     handleAttachSession,
     handleStopSession,
     tabOrder,
-    multiTerminalRef,
-    setCreateMenuOpen,
   } = input;
-
-  const visibleTerminalTabs = useMemo<MultiTerminalSessionSnapshot[]>(
-    () => (!isRunning || !multiTerminalEnabled ? [] : terminalTabs),
-    [multiTerminalEnabled, isRunning, terminalTabs]
-  );
 
   // A workspace linked to a project chat shows one "Chat" row keyed by the chat session.
   // Stop must target that chat's own agent session, resolved through the canonical
@@ -155,14 +127,6 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
   }, [agentSessionIdsKey, chatSessionId, linkedChatEnabled, projectId, queryClient, queryScope]);
 
   const workspaceTabs = useMemo<WorkspaceTab[]>(() => {
-    const termTabs: WorkspaceTab[] = visibleTerminalTabs.map((s) => ({
-      id: `terminal:${s.id}`,
-      kind: 'terminal',
-      sessionId: s.id,
-      title: s.name,
-      status: s.status,
-      badge: deriveWorktreeBadge(s.workingDirectory, worktrees),
-    }));
     let chatTabs: WorkspaceTab[];
     if (chatSessionId) {
       // Workspace linked to a project chat session — show a single "Chat" tab whose
@@ -212,7 +176,7 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
           };
         });
     }
-    return tabOrder.getSortedTabs([...termTabs, ...chatTabs]);
+    return tabOrder.getSortedTabs(chatTabs);
   }, [
     agentNameById,
     agentSessions,
@@ -221,7 +185,6 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
     preferredAgentsBySession,
     recentlyStopped,
     tabOrder,
-    visibleTerminalTabs,
     worktrees,
   ]);
 
@@ -243,31 +206,7 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
     };
   }, [chatSessionId, id, linkedChatResumeAgentSessionId, projectId, setAgentSessions]);
 
-  const handleCreateTerminalTab = () => {
-    setViewMode('terminal');
-    const params = new URLSearchParams(searchParams);
-    params.set('view', 'terminal');
-    params.delete('sessionId');
-    navigate(`/workspaces/${id}?${params.toString()}`, { replace: true });
-    const sid = multiTerminalRef.current?.createSession();
-    if (sid) {
-      tabOrder.assignOrder(`terminal:${sid}`);
-      setActiveTerminalSessionId(sid);
-      multiTerminalRef.current?.activateSession(sid);
-    }
-    setCreateMenuOpen(false);
-  };
-
   const handleSelectWorkspaceTab = (tab: WorkspaceTab) => {
-    if (tab.kind === 'terminal') {
-      setViewMode('terminal');
-      const params = new URLSearchParams(searchParams);
-      params.set('view', 'terminal');
-      params.delete('sessionId');
-      navigate(`/workspaces/${id}?${params.toString()}`, { replace: true });
-      multiTerminalRef.current?.activateSession(tab.sessionId);
-      return;
-    }
     // A linked chat's own view handles waking its agent; the agent-session resume
     // route only accepts agent session ids.
     if (tab.status === 'suspended' && !isLinkedChatTab(tab)) {
@@ -281,14 +220,7 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
   const handleSelectWorkspaceTabRef = useRef(handleSelectWorkspaceTab);
   handleSelectWorkspaceTabRef.current = handleSelectWorkspaceTab;
 
-  const activeTabId = useMemo(() => {
-    if (viewMode === 'terminal') {
-      if (activeTerminalSessionId) return `terminal:${activeTerminalSessionId}`;
-      const firstTerminalTab = visibleTerminalTabs[0];
-      return firstTerminalTab ? `terminal:${firstTerminalTab.id}` : null;
-    }
-    return activeChatSessionId ? `chat:${activeChatSessionId}` : null;
-  }, [activeChatSessionId, activeTerminalSessionId, viewMode, visibleTerminalTabs]);
+  const activeTabId = activeChatSessionId ? `chat:${activeChatSessionId}` : null;
 
   const handleCloseWorkspaceTab = (tab: WorkspaceTab) => {
     if (activeTabId === tab.id) {
@@ -300,19 +232,13 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
           throw new Error('handleCloseWorkspaceTab: failed to resolve next tab after closing');
         handleSelectWorkspaceTab(nextTab);
       } else {
-        setViewMode('terminal');
-        setActiveTerminalSessionId(null);
         const params = new URLSearchParams(searchParams);
-        params.set('view', 'terminal');
+        params.set('view', 'conversation');
         params.delete('sessionId');
         navigate(`/workspaces/${id}?${params.toString()}`, { replace: true });
       }
     }
     tabOrder.removeTab(tab.id);
-    if (tab.kind === 'terminal') {
-      multiTerminalRef.current?.closeSession(tab.sessionId);
-      return;
-    }
     if (tab.agentSessionId) void handleStopSession(tab.agentSessionId);
   };
   // Kept fresh every render — same rationale as handleSelectWorkspaceTabRef above.
@@ -323,8 +249,7 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
     (tabItem: WorkspaceTabItem, newName: string) => {
       const tab = workspaceTabs.find((t) => t.id === tabItem.id);
       if (!tab) return;
-      if (tab.kind === 'terminal') multiTerminalRef.current?.renameSession(tab.sessionId, newName);
-      else if (tab.kind === 'chat' && id && tab.agentSessionId) {
+      if (tab.kind === 'chat' && id && tab.agentSessionId) {
         const agentSessionId = tab.agentSessionId;
         setAgentSessions((prev) =>
           prev.map((s) => (s.id === agentSessionId ? { ...s, label: newName } : s))
@@ -363,10 +288,7 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
         dimmed: t.kind === 'chat' && t.status === 'suspended',
         // Closing a chat tab stops its agent session; a linked chat with nothing live
         // to stop keeps its tab without a close button.
-        closable:
-          t.kind === 'terminal' ||
-          !isLinkedChatTab(t) ||
-          (t.agentSessionId !== null && t.status === 'running'),
+        closable: !isLinkedChatTab(t) || (t.agentSessionId !== null && t.status === 'running'),
       })),
     [workspaceTabs]
   );
@@ -376,7 +298,6 @@ export function useWorkspaceTabs(input: UseWorkspaceTabsParams): UseWorkspaceTab
     resumeLinkedChatAgent,
     activeTabId,
     tabStripItems,
-    handleCreateTerminalTab,
     handleSelectWorkspaceTab,
     handleSelectWorkspaceTabRef,
     handleRenameWorkspaceTab,

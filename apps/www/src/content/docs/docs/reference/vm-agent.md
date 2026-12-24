@@ -1,9 +1,9 @@
 ---
 title: VM Agent Reference
-description: The Go agent running on each VM — managing terminals, containers, and AI coding agent sessions.
+description: The Go agent running on each VM — managing containers and AI coding agent sessions.
 ---
 
-The VM Agent is a Go binary (`packages/vm-agent/`) that runs on each provisioned node. It listens on port 8443 (HTTPS) and provides HTTP/WebSocket endpoints for terminal sessions, container management, and AI coding agent sessions (Claude Code, OpenAI Codex, Gemini CLI, Google Antigravity, Mistral Vibe, OpenCode, and Amp).
+The VM Agent is a Go binary (`packages/vm-agent/`) that runs on each provisioned node. It listens on port 8443 (HTTPS) and provides HTTP/WebSocket endpoints for container management and AI coding agent sessions (Claude Code, OpenAI Codex, Gemini CLI, Google Antigravity, Mistral Vibe, OpenCode, and Amp).
 
 ## HTTP Endpoints
 
@@ -14,20 +14,6 @@ GET /health
 ```
 
 Unauthenticated liveness check. Returns only `{ "status": "healthy" }` — no workspace IDs or other sensitive data are exposed. Richer diagnostics are available via the authenticated `/system-info`, `/metrics/export`, and `/debug-package` endpoints.
-
-### Shell Sessions
-
-```
-WebSocket /terminal/ws
-WebSocket /terminal/ws/multi
-```
-
-Opens a PTY terminal session inside the workspace container. Supports:
-
-- Binary and text frames
-- Terminal resize events
-- Ring buffer replay on reconnect (catches up missed output)
-- Multi-session terminal tabs
 
 ### Agent Sessions
 
@@ -201,14 +187,6 @@ The `/debug-package` endpoint bundles cloud-init logs, journald, Docker logs, sy
 Node-wide diagnostics require a node-scoped management token issued by the control plane. Workspace browser sessions and workspace-scoped management tokens are not accepted for these routes because a single node can host multiple workspaces. User-facing node observability should go through the control-plane `/api/nodes/{nodeId}/...` proxy routes, which verify node ownership and sign the node-scoped token for the VM Agent.
 
 ## Subsystems
-
-### PTY Manager
-
-Manages terminal sessions with:
-
-- **Session multiplexing** — multiple terminals per workspace
-- **Ring buffer** — stores recent output for replay on reconnect
-- **Lifecycle management** — automatic cleanup on disconnect
 
 ### Container Manager
 

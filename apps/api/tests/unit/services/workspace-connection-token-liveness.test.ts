@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
-import { assertTerminalTokenSessionLive } from '../../../src/services/terminal-token-liveness';
+import { assertWorkspaceConnectionTokenSessionLive } from '../../../src/services/workspace-connection-token-liveness';
 import { createSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
 
-describe('terminal token session liveness', () => {
+describe('workspace connection token session liveness', () => {
   let sqlite: Database.Database;
   let env: Env;
 
@@ -61,7 +61,7 @@ describe('terminal token session liveness', () => {
     seedSession();
 
     await expect(
-      assertTerminalTokenSessionLive(env, {
+      assertWorkspaceConnectionTokenSessionLive(env, {
         workspace: 'workspace-1',
         subject: 'user-1',
         sessionToken: 'token-session-1',
@@ -73,12 +73,12 @@ describe('terminal token session liveness', () => {
     seedUser();
 
     await expect(
-      assertTerminalTokenSessionLive(env, {
+      assertWorkspaceConnectionTokenSessionLive(env, {
         workspace: 'workspace-1',
         subject: 'user-1',
         sessionToken: 'token-session-1',
       })
-    ).rejects.toThrow('Terminal token auth session is not live');
+    ).rejects.toThrow('Workspace connection token auth session is not live');
   });
 
   it('rejects legacy or ambiguous tokens without a session claim', async () => {
@@ -86,11 +86,11 @@ describe('terminal token session liveness', () => {
     seedSession();
 
     await expect(
-      assertTerminalTokenSessionLive(env, {
+      assertWorkspaceConnectionTokenSessionLive(env, {
         workspace: 'workspace-1',
         subject: 'user-1',
       })
-    ).rejects.toThrow('Terminal token is not bound to an auth session');
+    ).rejects.toThrow('Workspace connection token is not bound to an auth session');
   });
 
   it('rejects a token whose session belongs to another user', async () => {
@@ -99,12 +99,12 @@ describe('terminal token session liveness', () => {
     seedSession({ userId: 'user-2' });
 
     await expect(
-      assertTerminalTokenSessionLive(env, {
+      assertWorkspaceConnectionTokenSessionLive(env, {
         workspace: 'workspace-1',
         subject: 'user-1',
         sessionToken: 'token-session-1',
       })
-    ).rejects.toThrow('Terminal token auth session is not live');
+    ).rejects.toThrow('Workspace connection token auth session is not live');
   });
 
   it('rejects an expired minting auth session', async () => {
@@ -112,12 +112,12 @@ describe('terminal token session liveness', () => {
     seedSession({ expiresAt: Date.now() - 1_000 });
 
     await expect(
-      assertTerminalTokenSessionLive(env, {
+      assertWorkspaceConnectionTokenSessionLive(env, {
         workspace: 'workspace-1',
         subject: 'user-1',
         sessionToken: 'token-session-1',
       })
-    ).rejects.toThrow('Terminal token auth session expired');
+    ).rejects.toThrow('Workspace connection token auth session expired');
   });
 
   it('rejects a token for a suspended user even when the session row remains', async () => {
@@ -125,7 +125,7 @@ describe('terminal token session liveness', () => {
     seedSession();
 
     await expect(
-      assertTerminalTokenSessionLive(env, {
+      assertWorkspaceConnectionTokenSessionLive(env, {
         workspace: 'workspace-1',
         subject: 'user-1',
         sessionToken: 'token-session-1',
