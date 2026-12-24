@@ -35,7 +35,7 @@ edits by its agent. Planned with Inbox v2 slice 2, which reworks the conversatio
 
 ## Outcome
 
-Done with Inbox v2 slice 2 (`tasks/active/2026-12-24-inbox-v2-slice-2-files-in-reach.md`):
+Done with Inbox v2 slice 2 (`tasks/archive/2026-12-24-inbox-v2-slice-2-files-in-reach.md`):
 `nextUpdateCursor` / `updateCursor` through `withConversationEntries`, the inbox route,
 `inbox_read` and the item view. `updatesTruncated` and the "Only its most recent edits are
 shown" line are gone; `conversationStreams` replaced `readsResponseStream`. Tests:
