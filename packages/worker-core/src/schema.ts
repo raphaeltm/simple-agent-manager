@@ -6523,6 +6523,8 @@ export const inboxReplies = sqliteTable(
     repliedAt: integer('replied_at').notNull(),
     agentActedAt: integer('agent_acted_at'),
     permissionRejected: integer('permission_rejected').notNull().default(0),
+    /** Set on the rejection row when the person archives the declined permission (0279). */
+    archivedAt: integer('archived_at'),
     deliveryState: text('delivery_state', { enum: ['pending', 'delivered', 'failed'] })
       .notNull()
       .default('pending'),

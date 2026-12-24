@@ -56,7 +56,8 @@ export async function requireSourceItem(
       (marker.expiresAt != null && marker.expiresAt <= Date.now())
     ) {
       const rejected = await ctx.env.DATABASE.prepare(
-        'SELECT id FROM inbox_replies WHERE project_id = ? AND item_ref = ? AND permission_rejected = 1 LIMIT 1'
+        // An archived declined permission is closed, like an archived ask (0279).
+        'SELECT id FROM inbox_replies WHERE project_id = ? AND item_ref = ? AND permission_rejected = 1 AND archived_at IS NULL LIMIT 1'
       )
         .bind(source.projectId, ref)
         .first();

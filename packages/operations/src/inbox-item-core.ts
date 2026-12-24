@@ -4,6 +4,7 @@
  * source chat. Each store is read where it lives; nothing is copied.
  */
 import {
+  formatInboxRef,
   type InboxItem,
   type InboxItemResponse,
   type ParsedInboxRef,
@@ -151,13 +152,19 @@ async function readAttentionItem(
   );
   // Same people the list shows it to: the chat's creator, plus anyone it is shared with to write.
   if (!marker || !marker.canWrite || marker.sessionId !== ref.sessionId) return null;
+  // A permission declined by an inbox reply is archived in D1, on its rejection row: its
+  // marker is resolved, so ProjectData cannot record the archive (`archiveInboxItem`).
   const extra = await ctx.env.DATABASE.prepare(
-    `SELECT p.name AS project_name, t.status AS task_status, t.execution_step AS task_step
+    `SELECT p.name AS project_name, t.status AS task_status, t.execution_step AS task_step,
+        (SELECT MAX(ir.archived_at) FROM inbox_replies ir WHERE ir.project_id = p.id
+          AND ir.item_ref = ? AND ir.permission_rejected = 1) AS declined_archived_at
        FROM projects p LEFT JOIN tasks t ON t.id = ? AND t.project_id = p.id
       WHERE p.id = ?`
   )
-    .bind(marker.taskId, projectId)
+    .bind(formatInboxRef(ref), marker.taskId, projectId)
     .first<Record<string, unknown>>();
+  const declinedArchived =
+    marker.resolvedAt !== null && typeof extra?.declined_archived_at === 'number';
   const row = v.parse(InboxRowSchema, {
     store: 'attention',
     item_id: ref.sessionId,
@@ -169,8 +176,13 @@ async function readAttentionItem(
     blocking: 1,
     title: null,
     body: null,
-    status:
-      marker.resolvedAt !== null ? 'done' : marker.inboxArchivedAt !== null ? 'archived' : 'open',
+    status: declinedArchived
+      ? 'archived'
+      : marker.resolvedAt !== null
+        ? 'done'
+        : marker.inboxArchivedAt !== null
+          ? 'archived'
+          : 'open',
     created_at: marker.createdAt,
     expires_at: marker.expiresAt,
     due_at: null,

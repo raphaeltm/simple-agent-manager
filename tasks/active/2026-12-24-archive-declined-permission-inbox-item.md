@@ -40,22 +40,22 @@ Reported by Raphaël, 2026-12-24 (EffProp project, screenshot in the request cha
 
 ## Implementation checklist
 
-- [ ] D1 migration: `inbox_replies.archived_at INTEGER` + drizzle schema
-- [ ] List: history part reports `archived` status, excluded from needs-you/blocking/count, shown under Archived, archive time as activity
-- [ ] Item read: `readAttentionItem` reports `archived` for an archived declined permission
-- [ ] Archive: `archiveInboxItem` + `prepareInboxArchive` accept a declined permission and stamp `archived_at` (conflict when already archived)
-- [ ] Agent: `requireSourceItem` refuses an archived declined permission
-- [ ] Web: shared `isArchivable` / declined-permission predicate; Archive button, bulk plan and cleanups use it
-- [ ] MCP/Connector tool description and docs mention the declined-permission archive
-- [ ] Tests: real-SQL operations test through list → archive → list/count/get; reply refused after archive; web predicate + pane test
+- [x] D1 migration: `inbox_replies.archived_at INTEGER` + drizzle schema
+- [x] List: history part reports `archived` status, excluded from needs-you/blocking/count, shown under Archived, archive time as activity
+- [x] Item read: `readAttentionItem` reports `archived` for an archived declined permission
+- [x] Archive: `archiveInboxItem` + `prepareInboxArchive` accept a declined permission and stamp `archived_at` (conflict when already archived)
+- [x] Agent: `requireSourceItem` refuses an archived declined permission
+- [x] Web: shared `isArchivable` / declined-permission predicate; Archive button, bulk plan and cleanups use it
+- [x] MCP/Connector tool description and docs mention the declined-permission archive
+- [x] Tests: real-SQL operations test through list → archive → list/count/get; reply refused after archive; web predicate + pane test
 - [ ] Playwright visual audit of the item pane with a declined permission (mobile + desktop)
 
 ## Acceptance criteria
 
-- [ ] A declined permission the agent has answered shows an Archive button in the inbox item pane
-- [ ] Archiving it removes it from "needs you" and the badge count, and it appears under Archived as archived
-- [ ] Archiving it twice is a conflict, and an archived one cannot be replied to
-- [ ] Open permissions, questions and results archive exactly as before
+- [x] A declined permission the agent has answered shows an Archive button in the inbox item pane
+- [x] Archiving it removes it from "needs you" and the badge count, and it appears under Archived as archived
+- [x] Archiving it twice is a conflict, and an archived one cannot be replied to
+- [x] Open permissions, questions and results archive exactly as before
 - [ ] Verified end-to-end on staging with a real permission request
 
 ## References

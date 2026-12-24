@@ -15,6 +15,7 @@ import {
   stateOf,
   typeGroupOf,
 } from '../../../../src/components/inbox/inbox-batch-model';
+import { canArchiveItem, isDeclinedPermission } from '../../../../src/components/inbox/inbox-model';
 
 const NOW = Date.parse('2026-12-07T12:00:00Z');
 const DAY = 24 * 3_600_000;
@@ -155,6 +156,40 @@ describe('inbox batch model', () => {
     const plan = planBulkArchive([old, permission], false);
     expect(plan.send.map((i) => i.ref)).toEqual(['attention:s1:m1']);
     expect(plan.liveLeftOut.map((i) => i.ref)).toEqual(['attention:s2:m2']);
+  });
+
+  it('a permission declined by a reply is archivable and is not a live request', () => {
+    const declined = item({
+      ref: 'attention:s3:m3',
+      store: 'attention',
+      kind: 'permission',
+      status: 'done',
+      canAct: false,
+      canReply: true,
+    });
+    // Done but not declined by a reply (approved in its chat): nothing to archive.
+    const approved = item({
+      ref: 'attention:s4:m4',
+      store: 'attention',
+      kind: 'permission',
+      status: 'done',
+      canAct: false,
+      canReply: false,
+    });
+    const live = item({ ref: 'attention:s5:m5', store: 'attention', kind: 'permission' });
+    expect(isDeclinedPermission(declined)).toBe(true);
+    expect(isDeclinedPermission(approved)).toBe(false);
+    expect(isDeclinedPermission(live)).toBe(false);
+    expect(canArchiveItem(declined)).toBe(true);
+    expect(canArchiveItem(approved)).toBe(false);
+    expect(canArchiveItem(live)).toBe(true);
+    expect(isLiveRequest(declined)).toBe(false);
+    expect(isLiveRequest(live)).toBe(true);
+
+    const plan = planBulkArchive([declined, approved, live], false);
+    expect(plan.send.map((i) => i.ref)).toEqual(['attention:s3:m3']);
+    expect(plan.liveLeftOut.map((i) => i.ref)).toEqual(['attention:s5:m5']);
+    expect(plan.notYours.map((i) => i.ref)).toEqual(['attention:s4:m4']);
   });
 
   it('caps the list exactly, even when a page overshoots the limit', () => {

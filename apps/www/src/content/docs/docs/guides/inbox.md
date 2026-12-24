@@ -129,7 +129,8 @@ will do:
 
 - **Archive tells no agent anything.** If agents are paused on the selection, a note says so:
   they stay paused until you write in their chat or the request times out.
-- **Permission, secret and approval requests are left out** unless you tick **Also archive**.
+- **Permission, secret and approval requests are left out** unless you tick **Also archive**. A
+  permission you already declined by replying is not a request any more, and is archived with the rest.
   Left out, they expire on their own: permissions after 30 minutes in a task or 2 hours in a
   conversation, secret requests after 24 hours, Operations approvals after an hour. If you tick
   it, a secret request is declined and an approval denied, and a permission leaves your inbox but can
@@ -303,7 +304,7 @@ then leaves Needs you. In the agent's chat your message carries a small **Re:** 
 item; select it to open the item. On a pending permission the composer says
 **Sending declines this request** before you send: your message goes to the agent as the reason.
 A permission you declined this way keeps its conversation, without the permission buttons, and you
-can still reply to it.
+can still reply to it. Once the agent has responded, **Archive** closes it.
 
 In the list, an item that came back shows a green dot and **The agent responded**, with who
 replied. Items still with the agent are listed under **Archived** with a **With the agent** label.
@@ -456,6 +457,8 @@ up to `inbox.archiveCheckinHoldHours`, a week by default), so nothing nudges the
 - A secret request closes as declined and an approval as denied, without telling the agent.
 - A permission request leaves your inbox but is not answered: it stays pending in its chat, where
   you can still answer it, and the agent keeps waiting until it gives up on it.
+- A permission you already declined by replying closes, and is listed under **Archived**. It can
+  no longer be replied to; write in the chat instead.
 - A Problem has no agent to tell.
 
 For a few seconds the
