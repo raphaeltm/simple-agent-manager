@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   GitHubCliPolicyError,
+  gitHubTokenOptionsForStoredPolicy,
   parseGitHubCliPolicyJson,
   readOnlyGitHubPermissions,
-  resolveProfileGitHubTokenOptions,
   toInstallationTokenOptions,
 } from '../../src/github-cli-policy';
 
@@ -23,26 +23,6 @@ function makePolicy(overrides: Partial<GitHubCliPolicy> = {}): GitHubCliPolicy {
     ...overrides,
   };
 }
-
-function makeFakeDb(...queryResults: unknown[][]) {
-  const rows = [...queryResults];
-  return {
-    select: () => ({
-      from: () => ({
-        where: () => ({
-          limit: () => rows.shift() ?? [],
-        }),
-      }),
-    }),
-  };
-}
-
-const DEFAULT_INPUT = {
-  profileId: 'profile-release',
-  projectId: 'project-1',
-  userId: 'user-1',
-  githubRepoId: 12345,
-} as const;
 
 describe('GitHub CLI policy token options', () => {
   it('keeps inherited profiles on the existing full-installation token path', () => {
@@ -85,7 +65,7 @@ describe('GitHub CLI policy token options', () => {
     expect(() => toInstallationTokenOptions(policy, null)).toThrow(GitHubCliPolicyError);
   });
 
-  it('resolves the policy of a profile into token options', async () => {
+  it('resolves a stored policy into token options', () => {
     const policy = makePolicy({
       permissions: {
         contents: 'read',
@@ -95,9 +75,8 @@ describe('GitHub CLI policy token options', () => {
         packages: 'none',
       },
     });
-    const db = makeFakeDb([{ githubCliPolicy: JSON.stringify(policy) }]);
 
-    await expect(resolveProfileGitHubTokenOptions(db as never, DEFAULT_INPUT)).resolves.toEqual({
+    expect(gitHubTokenOptionsForStoredPolicy(JSON.stringify(policy), 12345)).toEqual({
       repositoryIds: [12345],
       permissions: {
         contents: 'read',
@@ -106,60 +85,46 @@ describe('GitHub CLI policy token options', () => {
     });
   });
 
-  it('returns null when the run has no profile', async () => {
-    const db = makeFakeDb([{ githubCliPolicy: JSON.stringify(makePolicy()) }]);
-
-    await expect(
-      resolveProfileGitHubTokenOptions(db as never, { ...DEFAULT_INPUT, profileId: null })
-    ).resolves.toBeNull();
+  it('sets no limit when nothing is stored', () => {
+    expect(gitHubTokenOptionsForStoredPolicy(null, 12345)).toBeNull();
   });
 
-  it('fails closed when a profile stores invalid policy JSON', async () => {
-    const db = makeFakeDb([{ githubCliPolicy: '{invalid' }]);
+  it('fails closed when a profile stores invalid policy JSON', () => {
+    const raw = '{invalid';
 
-    await expect(resolveProfileGitHubTokenOptions(db as never, DEFAULT_INPUT)).rejects.toThrow(
-      GitHubCliPolicyError
-    );
+    expect(() => gitHubTokenOptionsForStoredPolicy(raw, 12345)).toThrow(GitHubCliPolicyError);
   });
 
-  it('fails closed when a profile stores an "inherit" policy', async () => {
+  it('fails closed when a profile stores an "inherit" policy', () => {
     // serializeGitHubCliPolicy() in agent-profiles.ts never persists an
     // 'inherit' policy (it stores NULL instead) — a stored 'inherit' policy
     // is corrupted/legacy data, and this path must still fail closed rather
     // than silently falling back to full installation-token access.
-    const db = makeFakeDb([{ githubCliPolicy: JSON.stringify(makePolicy({ mode: 'inherit' })) }]);
+    const raw = JSON.stringify(makePolicy({ mode: 'inherit' }));
 
-    await expect(resolveProfileGitHubTokenOptions(db as never, DEFAULT_INPUT)).rejects.toThrow(
-      GitHubCliPolicyError
-    );
+    expect(() => gitHubTokenOptionsForStoredPolicy(raw, 12345)).toThrow(GitHubCliPolicyError);
   });
 
-  it('fails closed when a stored custom policy has an out-of-range permission value', async () => {
+  it('fails closed when a stored custom policy has an out-of-range permission value', () => {
     // The pre-existing hand-written checks never validated pullRequests/
     // issues/actions/packages individually — only `contents`. The shared
     // schema now validates all five, matching the write-time contract in
     // apps/api/src/schemas/agent-profiles.ts (the only writer of this
     // column), so this can only reject data no legitimate write could have
     // produced.
-    const db = makeFakeDb([
-      {
-        githubCliPolicy: JSON.stringify({
-          mode: 'custom',
-          repositoryScope: 'project',
-          permissions: {
-            contents: 'write',
-            pullRequests: 'not-a-real-level',
-            issues: 'none',
-            actions: 'none',
-            packages: 'none',
-          },
-        }),
+    const raw = JSON.stringify({
+      mode: 'custom',
+      repositoryScope: 'project',
+      permissions: {
+        contents: 'write',
+        pullRequests: 'not-a-real-level',
+        issues: 'none',
+        actions: 'none',
+        packages: 'none',
       },
-    ]);
+    });
 
-    await expect(resolveProfileGitHubTokenOptions(db as never, DEFAULT_INPUT)).rejects.toThrow(
-      GitHubCliPolicyError
-    );
+    expect(() => gitHubTokenOptionsForStoredPolicy(raw, 12345)).toThrow(GitHubCliPolicyError);
   });
 });
 

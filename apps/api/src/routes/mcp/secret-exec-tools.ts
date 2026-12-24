@@ -27,6 +27,7 @@ import {
 import {
   type GitHubTokenRefusal,
   gitHubTokenRefusal,
+  gitHubTokenRefusalCause,
   mintWorkspaceGitHubToken,
 } from '../../services/workspace-github-token';
 import {
@@ -142,7 +143,7 @@ const GITHUB_REFUSAL_MESSAGES: Record<GitHubTokenRefusal, string> = {
   owner_sign_in_required:
     'the person this chat runs for must sign in to SAM with GitHub again. Ask them, then retry.',
   repository_access_revoked:
-    'GitHub did not confirm that the person this chat runs for can still access this repository.',
+    'GitHub did not confirm that the person this chat runs for can still access this repository, or the SAM GitHub App no longer includes it.',
   profile_policy_no_write:
     'this chat’s agent profile allows no GitHub write access. Use access "read", or ask a person to change the profile’s GitHub access.',
   profile_policy_invalid:
@@ -152,6 +153,12 @@ const GITHUB_REFUSAL_MESSAGES: Record<GitHubTokenRefusal, string> = {
   github_unavailable: 'GitHub is unavailable or rate limiting. Retry in a few minutes.',
   internal_error: 'SAM could not get a token. Retry once, then report it.',
 };
+
+/** A keyed request may be a retry of a call that did start the command before its answer was lost. */
+const notStarted = (request: SecretExecRequest) =>
+  request.idempotencyKey
+    ? 'This call did not start the command. If an earlier call with this idempotencyKey got no answer, that one may have run it: check before you repeat the change, and keep the same key.'
+    : 'The command did not run.';
 
 /** A request problem `github` adds, or null. Checked before anything is resolved or minted. */
 function gitHubRequestProblem(request: SecretExecRequest): string | null {
@@ -261,18 +268,22 @@ export async function handleSecretExec(
         try {
           minted = await mintWorkspaceGitHubToken(env, db, {
             workspaceId: token.workspaceId,
-            // The running session's profile, which can differ from the workspace's hint.
+            // The running session's profile, which can differ from the workspace's.
             profileId: context.agentProfileId,
             access,
             minRemainingSeconds: (request.timeoutMs ?? DEFAULT_SECRET_EXEC_TIMEOUT_MS) / 1000,
           });
         } catch (err) {
           const reason = gitHubTokenRefusal(err);
-          log.warn('secret_exec.github_token_refused', { ...details, reason });
+          log.warn('secret_exec.github_token_refused', {
+            ...details,
+            reason,
+            ...gitHubTokenRefusalCause(err),
+          });
           return jsonRpcError(
             requestId,
             INTERNAL_ERROR,
-            `No GitHub token (${reason}): ${GITHUB_REFUSAL_MESSAGES[reason]} The command did not run.`
+            `No GitHub token (${reason}): ${GITHUB_REFUSAL_MESSAGES[reason]} ${notStarted(request)}`
           );
         }
         log.info('secret_exec.github_token_issued', { ...details, expiresAt: minted.expiresAt });

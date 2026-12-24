@@ -1,14 +1,8 @@
-import {
-  fetchWithTimeout,
-  log,
-  parseCacheTtlSeconds,
-  readResponseJson,
-} from '@simple-agent-manager/worker-core';
+import { fetchWithTimeout, log, readResponseJson } from '@simple-agent-manager/worker-core';
 import * as v from 'valibot';
 
 import type { Env } from './env';
 import {
-  DEFAULT_GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS,
   type GitHubRepositoryAccess,
   type InstallationAccount,
   installationDetailSchema,
@@ -16,6 +10,7 @@ import {
   readGitHubError,
 } from './github-app-common';
 import {
+  cacheGitHubValue,
   generateAppJWT,
   getInstallationToken,
   GitHubInstallationTokenError,
@@ -43,10 +38,7 @@ async function fetchInstallationDetail(installationId: string, env: Env, appJwt?
   }
 
   if (!response.ok) {
-    throw new GitHubInstallationTokenError(
-      await readGitHubError(response, `Failed to get installation: ${response.status}`),
-      response.status
-    );
+    throw await GitHubInstallationTokenError.fromResponse(response, 'get installation');
   }
 
   return readResponseJson(response, installationDetailSchema, 'github.installation_detail');
@@ -103,13 +95,7 @@ export async function getInstallationPermissions(
   if (!detail?.permissions) {
     throw new GitHubInstallationTokenError('GitHub App installation not found', 404);
   }
-  const ttl = parseCacheTtlSeconds(
-    env.GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS,
-    DEFAULT_GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS
-  );
-  if (ttl > 0) {
-    await env.KV?.put(cacheKey, JSON.stringify(detail.permissions), { expirationTtl: ttl });
-  }
+  await cacheGitHubValue(env, cacheKey, detail.permissions);
   return detail.permissions;
 }
 

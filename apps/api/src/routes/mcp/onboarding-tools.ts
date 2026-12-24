@@ -40,7 +40,7 @@ These variables are set automatically by SAM's workspace bootstrap. Agents don't
 
 ### GitHub Access
 
-Plain \`git fetch\` and \`git push\` work in the shell. Run \`gh\` and other GitHub API calls through the \`exec_with_secrets\` tool with \`github: { access: "read" }\`, or \`"write"\` plus an \`idempotencyKey\` for a change. SAM creates a token for that one command, limited by the agent profile. Don't write instructions that read \`GH_TOKEN\` in the shell.
+Plain \`git fetch\` and \`git push\` work in the shell. On a GitHub project, run \`gh\` and other GitHub API calls through the \`exec_with_secrets\` tool with \`github: { access: "read" }\`, or \`"write"\` plus an \`idempotencyKey\` for a change. SAM gives that command a current token, limited by the agent profile. Don't write instructions that read \`GH_TOKEN\` in the shell.
 
 ### The Ephemeral Reality
 

@@ -60,22 +60,37 @@ class GitHubTokenRefusedError extends AppError {
 const refuse = (refusal: GitHubTokenRefusal, base: AppError) =>
   new GitHubTokenRefusedError(refusal, base);
 
+const REFUSAL_BY_ERROR_CODE: Partial<Record<string, GitHubTokenRefusal>> = {
+  GITHUB_APP_NOT_CONFIGURED: 'app_not_installed',
+  // GitHub also sends rate limits as 403, which otherwise means no access.
+  GITHUB_RATE_LIMITED: 'github_unavailable',
+};
+
+const isUnavailable = (status: number) => status === 429 || status >= 500;
+
 /** Name the refusal for an error thrown by either step. */
 export function gitHubTokenRefusal(err: unknown): GitHubTokenRefusal {
   if (err instanceof GitHubTokenRefusedError) return err.refusal;
+  if (err instanceof IoTimeoutError) return 'github_unavailable';
   if (err instanceof GitHubInstallationTokenError) {
     if (err.status === 404) return 'app_not_installed';
-    return err.status === 429 || err.status >= 500 ? 'github_unavailable' : 'github_refused';
+    return isUnavailable(err.status) ? 'github_unavailable' : 'github_refused';
   }
-  if (err instanceof AppError) {
-    if (err.error === 'GITHUB_APP_NOT_CONFIGURED') return 'app_not_installed';
-    if (err.statusCode === 401) return 'owner_sign_in_required';
-    // The repository check answers 403 or 404 when the owner cannot see the repository.
-    if (err.statusCode === 403 || err.statusCode === 404) return 'repository_access_revoked';
-    if (err.statusCode === 429 || err.statusCode >= 500) return 'github_unavailable';
-  }
-  if (err instanceof IoTimeoutError) return 'github_unavailable';
-  return 'internal_error';
+  if (!(err instanceof AppError)) return 'internal_error';
+  const byCode = REFUSAL_BY_ERROR_CODE[err.error];
+  if (byCode) return byCode;
+  if (err.statusCode === 401) return 'owner_sign_in_required';
+  // The repository check answers 403 or 404 when the owner cannot see the repository.
+  if (err.statusCode === 403 || err.statusCode === 404) return 'repository_access_revoked';
+  return isUnavailable(err.statusCode) ? 'github_unavailable' : 'internal_error';
+}
+
+/** What a refusal log may say about its cause: never a message, which can quote GitHub's answer. */
+export function gitHubTokenRefusalCause(err: unknown): Record<string, string | number> {
+  if (err instanceof AppError) return { errorCode: err.error, status: err.statusCode };
+  if (err instanceof GitHubInstallationTokenError)
+    return { errorName: err.name, status: err.status };
+  return { errorName: err instanceof Error ? err.name : typeof err };
 }
 
 export interface WorkspaceGitHubRepository {
@@ -354,11 +369,17 @@ export async function mintAuthorizedGitHubToken(
   };
   if (options.access !== 'read') return mint(allowed);
 
-  const readPermissions = async (refresh: boolean) =>
-    readOnlyGitHubPermissions(
+  const readPermissions = async (refresh: boolean) => {
+    const permissions = readOnlyGitHubPermissions(
       await getInstallationPermissions(externalInstallationId, env, refresh),
       allowed
     );
+    // Never send an empty list: a request that names no permission can mean all of them.
+    if (Object.keys(permissions).length === 0) {
+      throw refuse('github_refused', errors.forbidden('GitHub App has no readable permission'));
+    }
+    return permissions;
+  };
   try {
     return await mint(await readPermissions(false));
   } catch (err) {
@@ -368,7 +389,11 @@ export async function mintAuthorizedGitHubToken(
   }
 }
 
-/** Authorize and mint for a running workspace, reading what both steps need. */
+/**
+ * Authorize and mint for a running workspace, reading what both steps need. A chat opened without
+ * a profile (`profileId` null) is limited by the workspace's, so it can never get more GitHub
+ * access than the workspace's own credential helper gives it.
+ */
 export async function mintWorkspaceGitHubToken(
   env: Env,
   db: Db,
@@ -379,6 +404,7 @@ export async function mintWorkspaceGitHubToken(
       projectId: schema.workspaces.projectId,
       userId: schema.workspaces.userId,
       installationId: schema.workspaces.installationId,
+      agentProfileHint: schema.workspaces.agentProfileHint,
       repoProvider: schema.projects.repoProvider,
       repository: schema.projects.repository,
       githubRepoId: schema.projects.githubRepoId,
@@ -399,5 +425,8 @@ export async function mintWorkspaceGitHubToken(
     workspaceId: input.workspaceId,
     ...row,
   });
-  return mintAuthorizedGitHubToken(grant, input);
+  return mintAuthorizedGitHubToken(grant, {
+    ...input,
+    profileId: input.profileId ?? row.agentProfileHint,
+  });
 }

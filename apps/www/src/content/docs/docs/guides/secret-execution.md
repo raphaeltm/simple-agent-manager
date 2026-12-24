@@ -139,7 +139,7 @@ to 8 can run at once on one machine. An operator can change these with `SECRET_E
 ## Give a command GitHub access
 
 On a GitHub project, an agent runs `gh` and calls the GitHub API the same way. It asks for `read` or
-`write` access, and SAM creates a GitHub token for that one command:
+`write` access, and SAM gives that one command a current GitHub token:
 
 > Comment on pull request 12 that the build is fixed.
 
@@ -151,6 +151,7 @@ any other repositories selected in the project's settings:
 - **`write`** can also make the changes the App is allowed to make.
 
 A profile's **Platform Policy → GitHub CLI access** limits both, for everyone who runs that profile.
+A chat opened without a profile gets the limits of the workspace it runs in.
 The token lasts at most an hour, so a longer command can lose GitHub access before it finishes.
 Plain `git fetch` and `git push` don't need this; they work in the workspace's shell.
 
@@ -172,11 +173,12 @@ runtime file instead.
   compatibility".** The name isn't a Secret variable for this project, profile, or skill; the chat
   started before your instance updated (start a new chat); or the most commands allowed at once
   (8 by default) are already running on that machine.
-- **"No GitHub token (…)".** The command asked for GitHub access and didn't run. The reason is in the
-  brackets:
+- **"No GitHub token (…)".** The command asked for GitHub access and SAM didn't start it. If the agent
+  was repeating a change whose first answer got lost, the first one may still have run, so have it
+  check. The reason is in the brackets:
   - `owner_sign_in_required`: the person the chat runs for signs out of SAM and in again with GitHub.
-  - `repository_access_revoked`: that person can't reach the repository on GitHub any more. Restore
-    their access.
+  - `repository_access_revoked`: that person can't reach the repository on GitHub any more, or it was
+    removed from the repositories the SAM GitHub App can use. Restore whichever is missing.
   - `app_not_installed`: the SAM GitHub App is no longer installed for the repository.
   - `profile_policy_no_write`: the chat's profile allows no GitHub changes. Change **Platform Policy →
     GitHub CLI access** on the profile.
@@ -195,7 +197,8 @@ runtime file instead.
 - **The output says `environmentMode: legacy`.** The workspace's environment predates the Secret
   setting: it started before your instance updated, or the variable was added or marked Secret after
   it started. Start a new chat, or, in a **Chat**, select **Sleep** and then send a message to wake
-  it, to get placeholders.
+  it, to get placeholders. On a VM, a command with GitHub access always says `legacy`; that alone
+  needs no action.
 
 ## Details for agents
 

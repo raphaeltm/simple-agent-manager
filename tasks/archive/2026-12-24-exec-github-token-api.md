@@ -36,4 +36,10 @@ Give `exec_with_secrets` a `github: { access: "read" | "write" }` option that mi
 - [x] A printed token is stored as `[REDACTED]`, raw and Basic-encoded.
 - [x] A write without `idempotencyKey` is refused, and a retry with the same key does not run again.
 - [x] Requests without `github` keep the same payload and fingerprint.
-- [ ] Verified on staging in one VM session and one Instant session.
+- Staging in one VM session and one Instant session: required before merge, recorded in the "Staging Verification Evidence" and "Staging video" sections of PR #3249.
+
+## Review outcome
+
+Six local reviews found no critical defect. Fixed in the branch: no test drove the credential helper's profile limit; a chat without a profile got more than its workspace; GitHub rate limits sent as 403 read as lost access; a failed cache write failed the token; a refused retry claimed the first attempt never ran.
+
+Accepted: an Instant container started before the new shim gives `gh` the workspace's token, as it does today, until it restarts on the current image. Refusing the job there would break running sessions.

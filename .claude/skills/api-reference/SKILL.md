@@ -516,7 +516,7 @@ Private VM-agent node-management routes: `POST /workspaces/:workspaceId/mcp/secr
 - `GET /api/projects/:projectId/sessions/:sessionId/agent-credential` — Which account the chat's agent ran on: `credentialSource`, `credentialScope` (`profile`/`project`/`user`/`platform`), and `accountName` (only for the session's own user); plus `runtime` — the session's frozen effective `model`, `effort`, `permissionMode`, `opencodeProvider` and `skillName` (personal skills only to the runner), null for pre-contract sessions.
 - `GET /api/projects/:projectId/sessions/:sessionId/workload-identity` — authenticated project-member read-only current workload metadata (issuer, subject, TTL, claims). Never mints a token. Unavailable runtime returns 409.
 - `exec_with_secrets` accepts optional `oidc: { audience: string }`; privately injects reserved `SAM_OIDC_TOKEN`, including when `secretNames` is empty. Same-session job status/cancel semantics are unchanged.
-- `exec_with_secrets` accepts optional `github: { access: 'read' | 'write' }` on GitHub projects; injects reserved `GH_TOKEN` / `GITHUB_TOKEN` minted for the job (`services/workspace-github-token.ts`). `write` requires `idempotencyKey`. A refusal returns `No GitHub token (<reason>)` and the command does not run; reasons are the `GitHubTokenRefusal` union.
+- `exec_with_secrets` accepts optional `github: { access: 'read' | 'write' }` on GitHub projects; injects reserved `GH_TOKEN` / `GITHUB_TOKEN` for that job only (`services/workspace-github-token.ts`). `write` requires `idempotencyKey`. A refusal returns `No GitHub token (<reason>)` and starts nothing; reasons are the `GitHubTokenRefusal` union.
 
 ### Full notification questions
 

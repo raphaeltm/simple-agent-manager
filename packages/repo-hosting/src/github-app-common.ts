@@ -71,6 +71,15 @@ export async function readGitHubError(response: Response, fallback: string): Pro
   }
 }
 
+/** GitHub answers some rate limits with 403, which otherwise means the request is not allowed. */
+export function isGitHubRateLimited(response: Response): boolean {
+  if (response.status === 429) return true;
+  return (
+    response.status === 403 &&
+    (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after'))
+  );
+}
+
 export async function githubRepositoryAccessError(response: Response): Promise<AppError> {
   if (response.status === 401) {
     return new AppError(
@@ -84,7 +93,11 @@ export async function githubRepositoryAccessError(response: Response): Promise<A
       response,
       'GitHub denied access to this repository or installation'
     );
-    return new AppError(403, 'GITHUB_FORBIDDEN', message);
+    return new AppError(
+      403,
+      isGitHubRateLimited(response) ? 'GITHUB_RATE_LIMITED' : 'GITHUB_FORBIDDEN',
+      message
+    );
   }
   const message = await readGitHubError(response, `GitHub API request failed: ${response.status}`);
   return new AppError(response.status >= 500 ? 502 : response.status, 'GITHUB_API_ERROR', message, {

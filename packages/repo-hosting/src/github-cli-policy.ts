@@ -1,11 +1,6 @@
 import type { GitHubCliPermissionLevel, GitHubCliPolicy } from '@simple-agent-manager/shared';
 import { log } from '@simple-agent-manager/worker-core';
-import * as schema from '@simple-agent-manager/worker-core/schema';
-import { and, eq, isNull, or } from 'drizzle-orm';
-import { type drizzle } from 'drizzle-orm/d1';
 import * as v from 'valibot';
-
-type Db = ReturnType<typeof drizzle<typeof schema>>;
 
 export interface GitHubInstallationTokenOptions {
   repositoryIds?: number[];
@@ -127,39 +122,12 @@ export function toInstallationTokenOptions(
   };
 }
 
-/**
- * Token limits set by the profile a run uses, or null when that profile sets none. The caller
- * names the profile: the credential helper passes the workspace's profile hint, a job passes its
- * running session's. A project profile applies to every member who runs it, whoever created it;
- * a global profile applies only to its owner.
- */
-export async function resolveProfileGitHubTokenOptions(
-  db: Db,
-  input: {
-    profileId: string | null;
-    projectId: string | null;
-    userId: string;
-    githubRepoId: number | null;
-  }
-): Promise<GitHubInstallationTokenOptions | null> {
-  if (!input.profileId || !input.projectId) return null;
-  const [profile] = await db
-    .select({ githubCliPolicy: schema.agentProfiles.githubCliPolicy })
-    .from(schema.agentProfiles)
-    .where(
-      and(
-        eq(schema.agentProfiles.id, input.profileId),
-        or(
-          eq(schema.agentProfiles.projectId, input.projectId),
-          and(isNull(schema.agentProfiles.projectId), eq(schema.agentProfiles.userId, input.userId))
-        )
-      )
-    )
-    .limit(1);
-  return toInstallationTokenOptions(
-    parsePolicy(profile?.githubCliPolicy ?? null),
-    input.githubRepoId
-  );
+/** Token limits a stored `agent_profiles.github_cli_policy` value sets, or null when it sets none. */
+export function gitHubTokenOptionsForStoredPolicy(
+  raw: string | null,
+  githubRepoId: number | null
+): GitHubInstallationTokenOptions | null {
+  return toInstallationTokenOptions(parsePolicy(raw), githubRepoId);
 }
 
 /** Permissions GitHub defines without a read level; asking to read them fails the whole request. */
@@ -178,7 +146,7 @@ export function readOnlyGitHubPermissions(
     Object.keys(granted)
       .filter((name) => !WRITE_ONLY_PERMISSIONS.has(name))
       .filter((name) => !cap || name === 'metadata' || Object.hasOwn(cap, name))
-      .sort()
+      .sort((a, b) => a.localeCompare(b))
       .map((name) => [name, 'read' as const])
   );
 }

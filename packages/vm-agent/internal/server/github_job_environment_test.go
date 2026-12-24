@@ -94,7 +94,7 @@ func newGitHubJobFixture(t *testing.T, runtime confinementRuntime) gitHubJobFixt
 		if installShim(t, bin, helper, path) == "" {
 			t.Fatal("gh shim was not installed")
 		}
-		s.secretExecBaseEnv = hermeticEnv("HOME="+home, "PATH="+path, "GIT_CONFIG_NOSYSTEM=1", "GH_TOKEN=session-start-token")
+		s.secretExecBaseEnv = hermeticEnv("HOME="+home, "PATH="+path, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+filepath.Join(home, ".gitconfig"), "GIT_TERMINAL_PROMPT=0")
 	case confinementDevcontainer:
 		containerID = confinementContainerID
 		realGh := filepath.Join(bin, "gh.real")
@@ -111,7 +111,8 @@ func newGitHubJobFixture(t *testing.T, runtime confinementRuntime) gitHubJobFixt
 		// docker exec gives a process the container's environment, where SAM's
 		// helper is set through GIT_CONFIG_COUNT (bootstrap's containerEnv).
 		for name, value := range map[string]string{
-			"HOME": home, "PATH": pathList(bin, os.Getenv("PATH")), "GH_TOKEN": "session-start-token",
+			"HOME": home, "PATH": pathList(bin, os.Getenv("PATH")), "GH_TOKEN": "session-start-token", "GITHUB_TOKEN": "session-start-token",
+			"GIT_TERMINAL_PROMPT": "0",
 			"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_PARAMETERS": "",
 			"GIT_CONFIG_COUNT": "2",
 			"GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": helper,

@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
-import { exportPKCS8 } from 'jose';
+import { Hono } from 'hono';
+import { exportPKCS8, exportSPKI } from 'jose';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const boundary = vi.hoisted(() => ({ fetch: vi.fn() }));
@@ -12,8 +13,11 @@ vi.mock('../../src/services/node-agent', async () => ({
 
 import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
+import { AppError } from '../../src/middleware/error';
 import { mcpRoutes } from '../../src/routes/mcp';
 import type { JsonRpcResponse } from '../../src/routes/mcp/_helpers';
+import { gitTokenRoutes } from '../../src/routes/workspaces/runtime-git-token';
+import { signCurrentWorkspaceCallbackToken } from '../../src/services/jwt';
 import type { McpTokenData } from '../../src/services/mcp-token';
 import { createAllSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
 
@@ -24,6 +28,7 @@ const BASIC = btoa(`x-access-token:${MINTED}`);
 const UPSTREAM = 'synthetic-upstream-text';
 
 let appKey: string;
+let publicKey: string;
 beforeAll(async () => {
   const keys = await crypto.subtle.generateKey(
     {
@@ -36,6 +41,7 @@ beforeAll(async () => {
     ['sign', 'verify']
   );
   appKey = await exportPKCS8(keys.privateKey);
+  publicKey = await exportSPKI(keys.publicKey);
 });
 
 /** What GitHub answers. Each test changes only the part it is about. */
@@ -48,11 +54,16 @@ interface GitHub {
   mintStatus: (permissions: Record<string, string> | undefined) => number;
   mints: Array<{ permissions?: Record<string, string>; repository_ids?: number[] }>;
   accessChecks: number;
+  /** Sent with every refusal. */
+  refusalHeaders: Record<string, string>;
+  /** Runs inside the access check, before GitHub answers. */
+  onAccessCheck: () => void;
 }
 let gitHub: GitHub;
 let sqlite: Database.Database;
 let kv: Map<string, string>;
 let logs: string[];
+let refuseCacheWrites: boolean;
 
 const policy = (permissions: Record<string, string>) =>
   JSON.stringify({
@@ -92,8 +103,11 @@ beforeEach(() => {
     mintStatus: () => 201,
     mints: [],
     accessChecks: 0,
+    refusalHeaders: {},
+    onAccessCheck: () => {},
   };
   logs = [];
+  refuseCacheWrites = false;
   for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
       logs.push(args.map((arg) => (typeof arg === 'string' ? arg : JSON.stringify(arg))).join(' '));
@@ -102,9 +116,11 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const path = `${init?.method ?? 'GET'} ${url.pathname}`;
-    const refused = (status: number) => Response.json({ message: UPSTREAM }, { status });
+    const refused = (status: number) =>
+      Response.json({ message: UPSTREAM }, { status, headers: gitHub.refusalHeaders });
     if (path === `GET /user/installations/${INSTALLATION}/repositories`) {
       gitHub.accessChecks++;
+      gitHub.onAccessCheck();
       if (gitHub.accessStatus !== 200) return refused(gitHub.accessStatus);
       return Response.json({
         total_count: gitHub.accessible.length,
@@ -130,7 +146,11 @@ beforeEach(() => {
       const status = gitHub.mintStatus(body.permissions);
       if (status !== 201) return refused(status);
       return Response.json(
-        { token: MINTED, expires_at: new Date(Date.now() + 3_600_000).toISOString() },
+        // GitHub never returns the same token twice.
+        {
+          token: gitHub.mints.length === 1 ? MINTED : `${MINTED}-${gitHub.mints.length}`,
+          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+        },
         { status }
       );
     }
@@ -201,15 +221,19 @@ const runWith = (profile: string | null) =>
     .prepare("UPDATE agent_sessions SET agent_profile_id = ? WHERE id = 'session'")
     .run(profile);
 
-async function exec(args: Record<string, unknown>): Promise<JsonRpcResponse> {
-  const env = {
+function testEnv(): Env {
+  return {
     DATABASE: createSqliteD1(sqlite),
     KV: {
       get: async (key: string) => {
         const value = kv.get(key);
         return value ? JSON.parse(value) : null;
       },
-      put: async (key: string, value: string) => void kv.set(key, value),
+      put: async (key: string, value: string) => {
+        if (refuseCacheWrites && key.startsWith('github-installation-'))
+          throw new Error('KV PUT failed: 429');
+        kv.set(key, value);
+      },
       delete: async (key: string) => void kv.delete(key),
     },
     GITHUB_USER_ACCESS_TOKEN_LOCK: {
@@ -225,8 +249,12 @@ async function exec(args: Record<string, unknown>): Promise<JsonRpcResponse> {
     GITHUB_APP_PRIVATE_KEY: appKey,
     ENCRYPTION_KEY: btoa('01234567890123456789012345678901'),
     JWT_PRIVATE_KEY: appKey,
+    JWT_PUBLIC_KEY: publicKey,
     BASE_DOMAIN: 'synthetic.example',
   } as unknown as Env;
+}
+
+async function exec(args: Record<string, unknown>): Promise<JsonRpcResponse> {
   const token: McpTokenData = {
     taskId: 'task',
     workspaceId: 'ws',
@@ -248,9 +276,25 @@ async function exec(args: Record<string, unknown>): Promise<JsonRpcResponse> {
         params: { name: 'exec_with_secrets', arguments: args },
       }),
     },
-    env
+    testEnv()
   );
   return response.json();
+}
+
+/** The workspace's own credential helper, as the VM agent calls it. */
+async function gitToken(): Promise<Response> {
+  const env = testEnv();
+  const app = new Hono<{ Bindings: Env }>();
+  app.onError((err, c) =>
+    err instanceof AppError ? c.json(err.toJSON(), err.statusCode as 403) : c.json({}, 500)
+  );
+  app.route('/', gitTokenRoutes);
+  const token = await signCurrentWorkspaceCallbackToken('ws', env);
+  return app.request(
+    '/ws/git-token',
+    { method: 'POST', headers: { Authorization: `Bearer ${token}` } },
+    env
+  );
 }
 
 const read = { argv: ['gh', 'pr', 'view'], secretNames: [], github: { access: 'read' } };
@@ -331,6 +375,7 @@ describe('exec_with_secrets github access', () => {
     await exec(write);
     const [first, second] = sentToVm();
     expect(gitHub.mints).toHaveLength(2);
+    expect(second!.managedEnv).not.toEqual(first!.managedEnv);
     expect(second).toMatchObject({ jobId: first!.jobId, fingerprint: first!.fingerprint });
     await exec({ ...write, github: { access: 'read' } });
     expect(sentToVm()[2]!.fingerprint).not.toBe(first!.fingerprint);
@@ -343,6 +388,7 @@ describe('exec_with_secrets github access', () => {
     ['selecting GH_TOKEN', { ...read, secretNames: ['GH_TOKEN'] }],
     ['setting GITHUB_TOKEN', { ...read, env: { GITHUB_TOKEN: 'mine' } }],
     ['setting the shim marker', { ...read, env: { SAM_GITHUB_TOKEN_INJECTED: '1' } }],
+    ['setting the encoded form', { ...read, env: { SAM_GITHUB_TOKEN_BASIC: 'mine' } }],
   ])('rejects %s before asking GitHub for anything', async (_name, args) => {
     expect((await exec(args)).error?.code).toBe(-32602);
     expect(gitHub).toMatchObject({ mints: [], accessChecks: 0 });
@@ -370,6 +416,32 @@ describe('exec_with_secrets github access', () => {
     expect(managed).toContainEqual({ key: 'PLAIN', value: 'kept', isSecret: false });
   });
 
+  it('does not claim a retried write never ran when the retry gets no token', async () => {
+    expect((await exec(write)).error).toBeUndefined();
+    boundary.fetch.mockClear();
+    gitHub.accessStatus = 500;
+    const retry = await exec(write);
+    expectRefused(retry, 'github_unavailable');
+    expect(retry.error?.message).toContain('an earlier call with this idempotencyKey');
+    expect(retry.error?.message).not.toContain('The command did not run');
+    // The control: nothing can have run before a request that has no key.
+    expect((await exec(read)).error?.message).toContain('The command did not run.');
+  });
+
+  it('keeps git settings stored for the project', async () => {
+    insert('project_runtime_env_vars', {
+      id: 'git-config',
+      project_id: 'project',
+      env_key: 'GIT_CONFIG_PARAMETERS',
+      stored_value: "'core.pager=less'",
+      is_secret: 0,
+    });
+    await exec(read);
+    const [job] = sentToVm();
+    expect(job!.env.GIT_CONFIG_PARAMETERS).toMatch(/^'core\.pager=less' 'credential\./);
+    expect(JSON.stringify(job!.managedEnv)).not.toContain('GIT_CONFIG_PARAMETERS');
+  });
+
   it('keeps git settings the request passes', async () => {
     await exec({ ...read, env: { GIT_CONFIG_PARAMETERS: "'core.pager=cat'" } });
     expect(sentToVm()[0]!.env.GIT_CONFIG_PARAMETERS).toMatch(/^'core\.pager=cat' 'credential\./);
@@ -391,6 +463,14 @@ describe('the profile that limits the token', () => {
     runWith('open');
     await exec({ ...write, idempotencyKey: 'comment-2' });
     expect(gitHub.mints.at(-1)?.permissions).toBeUndefined();
+  });
+
+  it('is the workspace’s when the chat was opened without one', async () => {
+    addProfile('narrow', { github_cli_policy: policy({ issues: 'write' }) });
+    sqlite.exec("UPDATE workspaces SET agent_profile_hint = 'narrow'");
+    runWith(null);
+    await exec(write);
+    expect(gitHub.mints.at(-1)?.permissions).toEqual({ contents: 'read', issues: 'write' });
   });
 
   it('limits a member who runs a teammate’s project profile', async () => {
@@ -422,6 +502,56 @@ describe('the profile that limits the token', () => {
   });
 });
 
+describe('the workspace’s own credential helper', () => {
+  const hint = (profile: string) =>
+    sqlite.prepare("UPDATE workspaces SET agent_profile_hint = ? WHERE id = 'ws'").run(profile);
+  const narrow = policy({ issues: 'write' });
+  const minted = async () => {
+    expect((await gitToken()).status).toBe(200);
+    return gitHub.mints.at(-1);
+  };
+
+  it('gets everything the App was granted when no profile limits the workspace', async () => {
+    expect(await minted()).toEqual({ repository_ids: [REPO_ID] });
+  });
+
+  it.each([
+    ['a project profile of the person', { user_id: 'user' }],
+    ['a teammate’s project profile', { user_id: 'teammate' }],
+    ['the person’s own global profile', { user_id: 'user', project_id: null }],
+  ])('is limited by %s, including its write access', async (_name, row) => {
+    addProfile('limited', { ...row, github_cli_policy: narrow });
+    hint('limited');
+    // The running session's profile is for jobs, not for this helper.
+    addProfile('open', {});
+    runWith('open');
+    expect((await minted())?.permissions).toEqual({ contents: 'read', issues: 'write' });
+  });
+
+  it('never applies a profile that is not valid for this person and project', async () => {
+    addProfile('foreign-project', { project_id: 'other', github_cli_policy: narrow });
+    addProfile('foreign-global', {
+      user_id: 'teammate',
+      project_id: null,
+      github_cli_policy: narrow,
+    });
+    for (const profile of ['foreign-project', 'foreign-global']) {
+      hint(profile);
+      expect((await minted())?.permissions).toBeUndefined();
+      // A job refuses to run with such a profile at all.
+      runWith(profile);
+      expect((await exec(read)).error).toBeDefined();
+      expect(boundary.fetch).not.toHaveBeenCalled();
+    }
+  });
+
+  it('mints nothing when the workspace stops during the access check', async () => {
+    gitHub.onAccessCheck = () => sqlite.exec("UPDATE workspaces SET status = 'stopped'");
+    expect((await gitToken()).status).toBe(410);
+    expect(gitHub).toMatchObject({ mints: [], accessChecks: 1 });
+  });
+});
+
 describe('refusals', () => {
   it('stops at once when the person loses the repository, even with a usable cached token', async () => {
     // The control: the same person and request succeed, and leave a token in the cache.
@@ -442,7 +572,8 @@ describe('refusals', () => {
   it('refuses a member removed from the project before any GitHub call', async () => {
     sqlite.exec("UPDATE project_members SET status = 'removed' WHERE user_id = 'user'");
     const response = await exec(read);
-    expect(JSON.stringify(response)).not.toContain('"result"');
+    expect(response.error).toBeDefined();
+    expect(response).not.toHaveProperty('result');
     expect(gitHub).toMatchObject({ mints: [], accessChecks: 0 });
     expect(boundary.fetch).not.toHaveBeenCalled();
   });
@@ -457,6 +588,28 @@ describe('refusals', () => {
       'repository_access_revoked',
     ],
     ['GitHub rate limits', () => (gitHub.accessStatus = 429), 'github_unavailable'],
+    [
+      'GitHub rate limits the access check with 403',
+      () => {
+        gitHub.accessStatus = 403;
+        gitHub.refusalHeaders = { 'x-ratelimit-remaining': '0' };
+      },
+      'github_unavailable',
+    ],
+    [
+      'GitHub rate limits the token with 403',
+      () => {
+        gitHub.mintStatus = () => 403;
+        gitHub.refusalHeaders = { 'retry-after': '60' };
+      },
+      'github_unavailable',
+    ],
+    ['GitHub rate limits the token', () => (gitHub.mintStatus = () => 429), 'github_unavailable'],
+    [
+      'the installation is gone',
+      () => sqlite.exec('DELETE FROM github_installations'),
+      'app_not_installed',
+    ],
     ['GitHub is down', () => (gitHub.accessStatus = 500), 'github_unavailable'],
     ['the App was uninstalled', () => (gitHub.detailStatus = 404), 'app_not_installed'],
     ['the grant cannot be read', () => (gitHub.detailStatus = 502), 'github_unavailable'],
@@ -475,6 +628,8 @@ describe('refusals', () => {
   ])('names the reason when %s', async (_name, change, reason) => {
     change();
     expectRefused(await exec(read), reason);
+    // Only a withdrawn permission (422) is worth a second request.
+    expect(gitHub.mints.length).toBeLessThanOrEqual(1);
   });
 });
 
@@ -498,6 +653,12 @@ describe('cached state', () => {
     expect(gitHub.mints).toHaveLength(2);
   });
 
+  it('refuses read when the App has nothing that can be read', async () => {
+    gitHub.granted = { workflows: 'write' };
+    expectRefused(await exec(read), 'github_refused');
+    expect(gitHub.mints).toEqual([]);
+  });
+
   it('mints a new token when the cached one would expire during the job', async () => {
     await exec(read);
     const [key, value] = [...kv].find(([name]) => name.startsWith('github-installation-token:'))!;
@@ -513,5 +674,24 @@ describe('cached state', () => {
     expect(gitHub.mints).toHaveLength(1);
     await exec({ ...read, timeoutMs: 30 * 60_000 });
     expect(gitHub.mints).toHaveLength(2);
+  });
+
+  it('uses the default job limit when the request names none', async () => {
+    await exec(read);
+    const [key, value] = [...kv].find(([name]) => name.startsWith('github-installation-token:'))!;
+    // Past the ordinary refresh margin, but shorter than the default 10-minute limit.
+    const expiresAt = new Date(Date.now() + 8 * 60_000).toISOString();
+    const nearlyExpired = JSON.stringify({ ...JSON.parse(value), expiresAt });
+    kv.set(key, nearlyExpired);
+    await exec({ ...read, timeoutMs: 60_000 });
+    expect(gitHub.mints).toHaveLength(1);
+    await exec(read);
+    expect(gitHub.mints).toHaveLength(2);
+  });
+
+  it('still answers when GitHub’s answers cannot be cached', async () => {
+    refuseCacheWrites = true;
+    expect((await exec(read)).error).toBeUndefined();
+    expect(gitHub.mints).toHaveLength(1);
   });
 });

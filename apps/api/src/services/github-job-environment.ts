@@ -26,7 +26,7 @@ export const GITHUB_JOB_RESERVED_ENV_NAMES = [
  */
 const GITHUB_GIT_CONFIG = [
   'credential.https://github.com.helper=',
-  'credential.https://github.com.helper=!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$GH_TOKEN"; }; f',
+  'credential.https://github.com.helper=!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$GH_TOKEN"; }; f', // NOSONAR - git's credential protocol key; the value is a variable
 ]
   .map((setting) => `'${setting}'`)
   .join(' ');
@@ -51,6 +51,8 @@ export function buildGitHubJobEnvironment(
     ],
     env: {
       // Tells the Instant `gh` shim to use this token instead of asking for the workspace's own.
+      // A container started before the shim knew this keeps giving `gh` the workspace's token, as
+      // it does outside a job, until it restarts on the current image.
       SAM_GITHUB_TOKEN_INJECTED: '1',
       GIT_CONFIG_PARAMETERS: [gitConfigParameters, GITHUB_GIT_CONFIG].filter(Boolean).join(' '),
     },

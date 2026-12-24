@@ -696,7 +696,7 @@ describe('workspace git-token GitHub scoping', () => {
     expect(createToken).toHaveBeenCalledWith('read', expect.any(Number));
   });
 
-  it('falls back to repository-name scoping for legacy projects without a repo id', async () => {
+  it('scopes to the verified repository id for legacy projects without a stored one', async () => {
     queueWorkspaceProjectLookup({ githubRepoId: null });
 
     const res = await app.request('/ws/ws-1/git-token', { method: 'POST' }, mockEnv);

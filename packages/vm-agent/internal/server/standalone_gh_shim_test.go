@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -261,5 +262,28 @@ func TestInstallStandaloneGhShimRestoresOwnerOnlyExecutableMode(t *testing.T) {
 	}
 	if stdout, _ := runGh(t, exchange.agentEnv(""), shimDir, "--version"); stdout != "system-gh GH_TOKEN=installer-token args=--version" {
 		t.Fatalf("stale shim was not replaced: %q", stdout)
+	}
+}
+
+// The job marker alone must not reach gh: with no job token to use, the shim
+// takes the ordinary exchange, and a refused exchange still stops it.
+func TestStandaloneGhShimIgnoresJobMarkerWithoutToken(t *testing.T) {
+	t.Parallel()
+	for status, want := range map[int]string{
+		http.StatusOK:        "system-gh GH_TOKEN=fresh-exchange-token args=pr list",
+		http.StatusForbidden: "",
+	} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			t.Parallel()
+			exchange := newStandaloneCredentialExchange(t, "ws-instant", status, "fresh-exchange-token")
+			systemBin := writeFakeGh(t, "system-gh")
+			shimDir := t.TempDir()
+			installShim(t, shimDir, exchange.helperPath, pathList(shimDir, systemBin))
+			env := append(exchange.agentEnv(""), "SAM_GITHUB_TOKEN_INJECTED=1")
+			stdout, _, err := runGhResult(t, env, pathList(shimDir, systemBin), "pr", "list")
+			if stdout != want || (err == nil) != (want != "") {
+				t.Fatalf("gh output = %q (err %v), want %q", stdout, err, want)
+			}
+		})
 	}
 }

@@ -21,9 +21,9 @@ export {
 } from './github-app';
 export {
   GitHubCliPolicyError,
+  gitHubTokenOptionsForStoredPolicy,
   parseGitHubCliPolicyJson,
   readOnlyGitHubPermissions,
-  resolveProfileGitHubTokenOptions,
 } from './github-cli-policy';
 export {
   canonicalInstallationAccountUpsert,

@@ -1,6 +1,7 @@
 import {
   AppError,
   fetchWithTimeout,
+  log,
   parseCacheTtlSeconds,
   readResponseJson,
 } from '@simple-agent-manager/worker-core';
@@ -12,6 +13,7 @@ import {
   DEFAULT_GITHUB_INSTALLATION_TOKEN_REFRESH_MARGIN_SECONDS,
   GITHUB_INSTALLATION_TOKEN_LIFETIME_SECONDS,
   installationTokenSchema,
+  isGitHubRateLimited,
   MAX_GITHUB_INSTALLATION_TOKEN_REFRESH_MARGIN_SECONDS,
   readGitHubError,
 } from './github-app-common';
@@ -192,7 +194,10 @@ export async function generateAppJWT(env: Env): Promise<string> {
     .sign(privateKey);
 }
 
-/** GitHub answered a token request and refused it. `status` lets a caller name the reason. */
+/**
+ * GitHub answered a token request and refused it. `status` lets a caller name the reason, so a
+ * rate limit is always 429, whichever status GitHub used for it.
+ */
 export class GitHubInstallationTokenError extends Error {
   constructor(
     message: string,
@@ -200,6 +205,31 @@ export class GitHubInstallationTokenError extends Error {
   ) {
     super(message);
     this.name = 'GitHubInstallationTokenError';
+  }
+
+  static async fromResponse(response: Response, action: string) {
+    const status = isGitHubRateLimited(response) ? 429 : response.status;
+    return new GitHubInstallationTokenError(
+      await readGitHubError(response, `Failed to ${action}: ${response.status}`),
+      status
+    );
+  }
+}
+
+/** Cache a value GitHub just returned. A failed write must not fail the request it served. */
+export async function cacheGitHubValue(env: Env, key: string, value: unknown): Promise<void> {
+  const ttl = parseCacheTtlSeconds(
+    env.GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS,
+    DEFAULT_GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS
+  );
+  if (ttl <= 0) return;
+  try {
+    // KV refuses an expiration under 60 seconds.
+    await env.KV?.put(key, JSON.stringify(value), { expirationTtl: Math.max(60, ttl) });
+  } catch (err) {
+    log.warn('github_app.cache_write_failed', {
+      error: err instanceof Error ? err.name : 'unknown',
+    });
   }
 }
 
@@ -262,10 +292,7 @@ export async function getInstallationToken(
   );
 
   if (!response.ok) {
-    throw new GitHubInstallationTokenError(
-      await readGitHubError(response, `Failed to get installation token: ${response.status}`),
-      response.status
-    );
+    throw await GitHubInstallationTokenError.fromResponse(response, 'get installation token');
   }
 
   const data = await readResponseJson(
@@ -277,14 +304,6 @@ export async function getInstallationToken(
     token: data.token,
     expiresAt: data.expires_at,
   };
-  const cacheTtl = parseCacheTtlSeconds(
-    env.GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS,
-    DEFAULT_GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS
-  );
-  if (cacheTtl > 0) {
-    await env.KV?.put(cacheKey, JSON.stringify(token), {
-      expirationTtl: cacheTtl,
-    });
-  }
+  await cacheGitHubValue(env, cacheKey, token);
   return token;
 }
