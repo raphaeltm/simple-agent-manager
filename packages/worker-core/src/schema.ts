@@ -2549,6 +2549,35 @@ export const workspaceResourceSummaries = sqliteTable(
   })
 );
 
+/**
+ * Shadow memory predictions made at dispatch, one row per task and predictor (migration 0279).
+ * Compared later with `workspaceResourceSummaries`; nothing decides anything from them. No column
+ * may hold the title or prompt.
+ */
+export const taskMemoryPredictions = sqliteTable(
+  'task_memory_predictions',
+  {
+    taskId: text('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    predictor: text('predictor').notNull(),
+    pUpTo1Gb: real('p_up_to_1gb').notNull(),
+    p1To2Gb: real('p_1_to_2gb').notNull(),
+    p2To4Gb: real('p_2_to_4gb').notNull(),
+    p4To8Gb: real('p_4_to_8gb').notNull(),
+    pOver8Gb: real('p_over_8gb').notNull(),
+    sampleCount: integer('sample_count'),
+    isSubtask: integer('is_subtask', { mode: 'boolean' }).notNull(),
+    requestedMemoryMb: integer('requested_memory_mb'),
+    requestedMemorySource: text('requested_memory_source'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.taskId, table.predictor] }),
+    createdIdx: index('idx_task_memory_predictions_created').on(table.createdAt),
+  })
+);
+
 export type WorkspaceResourceSummaryRow = typeof workspaceResourceSummaries.$inferSelect;
 
 export const workspaceResourceChunks = sqliteTable(

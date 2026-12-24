@@ -1130,6 +1130,45 @@ again once one has expired.
 | `operations.actionApprovalRetentionDays`        | 90        | 1–365           | Days decided, expired and executed approval records are kept                                                                                                         |
 | `operations.debugAgentTraceRetentionDays`       | 180       | 1–365           | Days full debugging-agent run traces are kept                                                                                                                        |
 | `operations.debugAgentTraceWriteTimeoutMs`      | 5,000     | 500–30,000      | Longest saving a debugging-agent trace may add to a diagnosis                                                                                                        |
+| `operations.memoryPredictionRetentionDays`      | 180       | 1–730           | Days shadow memory predictions are kept                                                                                                                              |
+| `operations.memoryPredictionTimeoutMs`          | 5,000     | 100–30,000      | Longest a memory prediction may run after a dispatch; past this it is dropped                                                                                        |
+| `operations.memoryPredictionHistoryTasks`       | 300       | 1–2,000         | How many of a project's most recent tasks the history predictor looks at                                                                                             |
+
+### Shadow memory predictions
+
+SAM is testing whether it can predict how much memory a task will need. When a task is dispatched to
+a VM, SAM records what each predictor would have said (`recordShadowMemoryPredictions()` in
+`apps/api/src/services/memory-prediction/shadow.ts`). It changes nothing else: the memory request, the
+reservation and the machine stay the same. It runs after the dispatch is saved, so it cannot delay a
+task, and if it fails there is no record and one warning in the logs.
+
+Turn it off with `operations.memoryPredictionShadowEnabled` (on by default). Each record holds the
+predictor's probability for five memory sizes (up to 1 GB, 1–2, 2–4, 4–8 and over 8 GB), whether the
+task was a subtask, and the memory SAM really requested. It never holds text from the task. Records
+are deleted with their task. Instant tasks are not predicted, because SAM reserves no memory for them.
+
+| Predictor            | What it uses                                                                                                                                 |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rules-v1`           | Words in the title and description, such as "implement" or "investigate", and whether the task is a subtask                                  |
+| `project-history-v1` | Memory peaks of the project's recent finished tasks, split by subtask when there are at least 10 of that kind. No record without any history |
+
+To compare the predictions with what tasks really used, sign in as a superadmin and open
+`https://api.<your-domain>/api/admin/memory-predictions/scorecard`. Add `?days=` (1–365, default 30)
+to change the period, and `?confidence=` (between 0 and 1, default 0.8) to change how sure a predictor
+must be. The answer has one entry per predictor:
+
+| Field                                                      | Meaning                                                                                                                               |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `predictions`, `scored`                                    | Tasks predicted, and those that have finished with a measured peak. Every other number covers only the scored ones                    |
+| `meanPeakGb`                                               | Average memory peak: the largest working set across all of a task's workspaces                                                        |
+| `topBucketAccuracy`                                        | Share of tasks whose peak was in the predictor's most likely size                                                                     |
+| `brierScore`                                               | Error of the whole set of probabilities. 0 is perfect, 0.8 is an even guess, 2 is worst                                               |
+| `predictedRequest`, `actualRequest` → `underRequestedRate` | Share of tasks that used more than the request: the one the predictor would have made at that confidence, and the one SAM really made |
+| `predictedRequest`, `actualRequest` → `meanRequestGb`      | Average size of those requests                                                                                                        |
+
+A predictor is better than today's requests when both its `underRequestedRate` and its
+`meanRequestGb` are lower. Compare two predictors only when they scored a similar number of tasks:
+`project-history-v1` skips projects without history.
 
 ## If the database can't be read
 

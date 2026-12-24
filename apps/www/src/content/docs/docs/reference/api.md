@@ -1571,6 +1571,18 @@ Rate-limited to 20 submissions per clock hour per user (`RATE_LIMIT_REPORT_ISSUE
 
 Superadmin only. Runs a platform-error triage sweep immediately instead of waiting for the hourly cron. The Operations project itself is configured from **Admin → Integrations** or the environment fallback; this endpoint remains the manual way to verify automated triage without waiting up to an hour.
 
+## Memory prediction scorecard
+
+### `GET /api/admin/memory-predictions/scorecard`
+
+Superadmin only. Compares the shadow memory predictions recorded at dispatch with the memory finished
+tasks really used. Optional `days` (whole number from 1 to 365, default 30) and `confidence` (above 0
+and below 1, default 0.8); other values return `400`. Returns `from`, `to`, `days`, `confidence` and
+`predictors[]`, each with `predictor`, `predictions`, `scored`, `meanPeakGb`, `topBucketAccuracy`,
+`brierScore`, and `predictedRequest` and `actualRequest` (`underRequestedRate`, `meanRequestGb`). A
+number is `null` when no task could be scored. See
+[Shadow memory predictions](/docs/guides/admin-settings/#shadow-memory-predictions) for how to read it.
+
 ## Health & cost
 
 ### `GET /api/admin/health-cost`
