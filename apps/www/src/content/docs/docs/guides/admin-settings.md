@@ -309,7 +309,7 @@ items agents file (`packages/operations/src/inbox-settings-definition.ts`).
 | `inbox.listPageMax`                | 100     | 1–200      | Most items one list page returns                                                                                        |
 | `inbox.titleMaxChars`              | 200     | 40–1,000   | Characters of an item title; longer titles are refused when the item is filed                                           |
 | `inbox.bodyMaxChars`               | 4,000   | 200–20,000 | Characters of an item body (the agent's reason)                                                                         |
-| `inbox.linksMax`                   | 20      | 0–100      | Links one item may carry                                                                                                |
+| `inbox.linksMax`                   | 20      | 0–100      | Links one item, or one agent response, may carry                                                                        |
 | `inbox.openItemsPerChat`           | 20      | 1–500      | Open items one chat may have at once; filing past it is refused                                                         |
 | `inbox.answerMaxChars`             | 4,000   | 100–20,000 | Characters of a typed answer or comment                                                                                 |
 | `inbox.similarMatchesMax`          | 3       | 0–20       | Similar open items an agent is shown when it files an ask, review or result; 0 turns it off                             |

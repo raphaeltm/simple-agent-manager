@@ -149,7 +149,7 @@ export function openingEntryKey(entries: InboxConversationEntry[]): string | nul
 export function hasOlderUpdateNotes(
   pages: ReadonlyArray<InboxConversation | null | undefined>
 ): boolean {
-  return pages.some((page) => page?.entriesTruncated === true);
+  return pages.some((page) => page?.updatesTruncated === true);
 }
 
 const isFileLink = (link: InboxLink) => link.kind === 'file' || link.kind === 'library';

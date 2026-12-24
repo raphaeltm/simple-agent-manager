@@ -26,7 +26,7 @@ const page = (overrides: Partial<InboxConversation> = {}): InboxConversation => 
   replies: [],
   responses: [],
   updates: [],
-  entriesTruncated: false,
+  updatesTruncated: false,
   nextReplyCursor: null,
   nextResponseCursor: null,
   hasMore: false,
@@ -193,7 +193,7 @@ describe('update notes', () => {
   });
 
   it('reports older notes when any page read so far was cut', () => {
-    expect(hasOlderUpdateNotes([page(), null, page({ entriesTruncated: true })])).toBe(true);
+    expect(hasOlderUpdateNotes([page(), null, page({ updatesTruncated: true })])).toBe(true);
     expect(hasOlderUpdateNotes([page(), undefined])).toBe(false);
   });
 });

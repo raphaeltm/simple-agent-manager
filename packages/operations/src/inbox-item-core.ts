@@ -4,6 +4,7 @@
  * source chat. Each store is read where it lives; nothing is copied.
  */
 import {
+  type InboxConversation,
   type InboxItem,
   type InboxItemResponse,
   type ParsedInboxRef,
@@ -13,7 +14,7 @@ import * as v from 'valibot';
 
 import { authorizeProjectOperation } from './authorization';
 import { OperationError } from './errors';
-import { readsResponseStream, withConversationEntries } from './inbox-conversation-entries';
+import { withConversationEntries } from './inbox-conversation-entries';
 import { SECRET_VISIBLE } from './inbox-list-core';
 import { inboxPendingDeliverySql, inboxWithAgentSql } from './inbox-reply-visibility';
 import { inboxItemFromRow, InboxRowSchema } from './inbox-rows';
@@ -264,21 +265,26 @@ export async function getInboxItem(
         includeContext: input.context === true,
       })
     : null;
-  // One settings read for the whole request (rule 60).
+  // One settings read, shared by reply attribution and the conversation entries.
   const limits = await getInboxLimits(ctx);
-  await applyReplyAttribution(ctx, item, limits);
-  const conversation = context?.conversation
-    ? await withConversationEntries(
-        ctx,
-        {
-          projectId: item.projectId,
-          itemRef: item.ref,
-          updatesMax: limits.conversationUpdatesMax,
-          readEntries: readsResponseStream(input),
-        },
-        context.conversation
-      )
-    : null;
+  const attribution = replyAttributionStatement(ctx, item, limits);
+  let conversation: InboxConversation | null = null;
+  if (context?.conversation) {
+    // The entries ride in the batch that reads the reply attribution: no extra round trip.
+    const read = await withConversationEntries(
+      ctx,
+      {
+        projectId: item.projectId,
+        itemRef: item.ref,
+        updatesMax: limits.conversationUpdatesMax,
+        cursors: input,
+      },
+      context.conversation,
+      attribution
+    );
+    conversation = read.conversation;
+    applyReplyAttribution(item, read.alongside);
+  } else applyReplyAttribution(item, await attribution.first<Record<string, unknown>>());
   // Conversation is top-level only; context keeps its existing before/since contract.
   return {
     item,
@@ -288,19 +294,21 @@ export async function getInboxItem(
   };
 }
 
-async function applyReplyAttribution(
+/** The item's latest reply: who sent it, its delivery, and whether the agent still has it. */
+function replyAttributionStatement(
   ctx: OperationContext,
   item: InboxItem,
   replyLimits: InboxLimits
-): Promise<void> {
-  const latest = await ctx.env.DATABASE.prepare(
+) {
+  return ctx.env.DATABASE.prepare(
     `SELECT r.user_id, u.name, r.message_id, r.replied_at, r.permission_rejected, r.agent_acted_at, ${inboxPendingDeliverySql('r.project_id', 'r.item_ref')} AS delivery_state,
       ${inboxWithAgentSql('r.project_id', 'r.item_ref', Date.now() - replyLimits.replyDeliveryWaitMinutes * 60_000)} AS with_agent
      FROM inbox_replies r LEFT JOIN users u ON u.id = r.user_id
      WHERE r.project_id = ? AND r.item_ref = ? ORDER BY r.id DESC LIMIT 1`
-  )
-    .bind(item.projectId, item.ref)
-    .first<Record<string, unknown>>();
+  ).bind(item.projectId, item.ref);
+}
+
+function applyReplyAttribution(item: InboxItem, latest: Record<string, unknown> | null): void {
   if (
     latest &&
     typeof latest.user_id === 'string' &&

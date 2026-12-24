@@ -42,7 +42,7 @@ export const INBOX_SETTINGS = [
   {
     name: 'inbox.linksMax',
     defaultValue: 20,
-    description: 'Links one inbox item may carry.',
+    description: 'Links one inbox item, or one agent response, may carry.',
     range: { min: 0, max: 100 },
   },
   {

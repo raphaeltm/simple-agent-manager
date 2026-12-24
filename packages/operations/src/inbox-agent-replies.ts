@@ -22,7 +22,7 @@ export const AgentRespondInputSchema = v.object({
   body: v.string(),
   /**
    * References handed over with this response (a Library file shows as a preview card under
-   * it). Omitted or empty attaches nothing and leaves the links of a repeated response alone.
+   * it). Omitted or empty attaches nothing. The same words with other links is a new response.
    */
   links: v.optional(v.array(AgentLinkInputSchema)),
   replyMessageId: v.optional(v.string()),
@@ -122,11 +122,13 @@ export async function respondToAgentInboxItem(
   );
   // Repeating this response in the same reply epoch repairs a failed D1 acknowledgement
   // through the comment core's durable receipt, without creating a second response thread.
+  // The links are part of what a response is: the same words with other files is a new
+  // response, never a silent change to one the person already read. A response without links
+  // keeps the identity it had before responses could carry any.
+  const identity: unknown[] = [source.sessionId, input.ref, observedReplyId, body];
+  if (links.length > 0) identity.push(links.map((link) => [link.kind, link.id, link.label]));
   const digest = new Uint8Array(
-    await crypto.subtle.digest(
-      'SHA-256',
-      new TextEncoder().encode(JSON.stringify([source.sessionId, input.ref, observedReplyId, body]))
-    )
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(identity)))
   );
   const clientMutationId = `inbox-response:${Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
   const created = await ctx.ports.inboxTasks.createComment(source.projectId, {
@@ -136,6 +138,16 @@ export async function respondToAgentInboxItem(
     actor: { kind: 'agent', id: source.sessionId, name: null },
   });
   const parsed = parseRefOrNotFound(input.ref);
+  // Straight after the comment, before any check that can still refuse: a stored response is
+  // never shown without its files. Repeating the response returns the same thread, so a failed
+  // write here is repaired by the retry instead of leaving a second response.
+  await storeResponseLinks(ctx, {
+    projectId: source.projectId,
+    itemRef: formatInboxRef(parsed),
+    sessionId: source.sessionId,
+    threadId: created.thread.id,
+    links,
+  });
   if (parsed.store === 'attention' || observedReplyId === 0) {
     // Attention is canonical in ProjectData, so re-read after the comment await. A permission
     // rejected by this reply stays eligible for an agent response after its marker settles.
@@ -146,15 +158,6 @@ export async function respondToAgentInboxItem(
       throw new OperationError('conflict', 'The inbox item changed while storing the response');
     }
   }
-  // After the comment, like the acknowledgement below: repeating the response returns the same
-  // thread, so a failed write here is repaired by the retry instead of leaving a second response.
-  await storeResponseLinks(ctx, {
-    projectId: source.projectId,
-    itemRef: formatInboxRef(parsed),
-    sessionId: source.sessionId,
-    threadId: created.thread.id,
-    links,
-  });
   // The response returns the item to the person's inbox without a notification: to its
   // requester, and to whoever wrote the reply it answers.
   const audience = new Set([source.userId]);

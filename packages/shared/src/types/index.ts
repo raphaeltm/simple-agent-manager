@@ -1284,7 +1284,6 @@ export type {
   InboxAskAnswerShape,
   InboxContextMessage,
   InboxConversation,
-  InboxConversationEntryKind,
   InboxConversationResponse,
   InboxCountResponse,
   InboxErrorAction,

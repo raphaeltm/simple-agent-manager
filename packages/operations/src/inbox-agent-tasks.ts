@@ -17,12 +17,16 @@ import {
 import * as v from 'valibot';
 
 import { OperationError } from './errors';
-import { inboxAgentReplyState } from './inbox-agent-conversation';
+import {
+  inboxAgentReplyState,
+  inboxAgentReplyStateStatement,
+  parseInboxAgentReplyState,
+} from './inbox-agent-conversation';
 import { AgentLinkInputSchema, checkedLinks } from './inbox-agent-links';
 import { type AgentInboxSource, findSimilarAsks, getAgentAsk } from './inbox-agent-reads';
 import { requireSourceItem } from './inbox-agent-replies';
 import { createAsk } from './inbox-ask-create-core';
-import { readsResponseStream, withConversationEntries } from './inbox-conversation-entries';
+import { withConversationEntries } from './inbox-conversation-entries';
 import { parseRefOrNotFound } from './inbox-item-core';
 import { getInboxLimits, type InboxLimits } from './inbox-settings';
 import { signalAskAudience } from './inbox-signal';
@@ -403,23 +407,35 @@ export async function getAgentItem(
     responseCursor: input.responseCursor,
     includeContext: false,
   });
-  const conversation = context?.conversation
-    ? await withConversationEntries(
-        ctx,
-        {
-          projectId: source.projectId,
-          itemRef: formatInboxRef(parsed),
-          updatesMax: (await getInboxLimits(ctx)).conversationUpdatesMax,
-          readEntries: readsResponseStream(input),
-        },
-        context.conversation
-      )
-    : null;
-  const state = await inboxAgentReplyState(
+  if (!context?.conversation)
+    return {
+      ...item,
+      conversation: null,
+      ...(await inboxAgentReplyState(ctx, source.projectId, input.ref)),
+    };
+  // Response links and update notes ride in the batch that reads the reply state: no extra
+  // round trip for an agent's read.
+  const limits = await getInboxLimits(ctx);
+  const read = await withConversationEntries(
     ctx,
-    source.projectId,
-    input.ref,
-    conversation?.replies.map((reply) => reply.id) ?? []
+    {
+      projectId: source.projectId,
+      itemRef: formatInboxRef(parsed),
+      updatesMax: limits.conversationUpdatesMax,
+      cursors: input,
+    },
+    context.conversation,
+    inboxAgentReplyStateStatement(
+      ctx,
+      limits,
+      source.projectId,
+      input.ref,
+      context.conversation.replies.map((reply) => reply.id)
+    )
   );
-  return { ...item, conversation, ...state };
+  return {
+    ...item,
+    conversation: read.conversation,
+    ...parseInboxAgentReplyState(read.alongside),
+  };
 }

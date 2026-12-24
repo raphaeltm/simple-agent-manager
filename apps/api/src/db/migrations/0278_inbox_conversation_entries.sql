@@ -21,10 +21,11 @@ CREATE TABLE inbox_conversation_entries (
   created_at INTEGER NOT NULL
 );
 
--- An item's entries, newest first (the item read).
+-- One kind of an item's entries, newest first. Both item reads name the kind, so neither
+-- walks the other kind's rows.
 CREATE INDEX idx_inbox_conversation_entries_item
-  ON inbox_conversation_entries (project_id, item_ref, created_at, id);
+  ON inbox_conversation_entries (project_id, item_ref, kind, created_at, id);
 
--- One links row per response: a retried respond repairs it instead of adding another.
+-- One links row per response: repeating a respond never adds a second row.
 CREATE UNIQUE INDEX idx_inbox_conversation_entries_thread
   ON inbox_conversation_entries (project_id, thread_id) WHERE thread_id IS NOT NULL;

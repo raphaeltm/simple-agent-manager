@@ -88,7 +88,7 @@ const conversation = (overrides: Record<string, unknown>) => ({
   replies: [],
   responses: [],
   updates: [],
-  entriesTruncated: false,
+  updatesTruncated: false,
   nextReplyCursor: null,
   nextResponseCursor: null,
   hasMore: false,
@@ -207,7 +207,7 @@ export const FILE_CONVERSATIONS: Record<string, Record<string, unknown>> = {
     ],
   }),
   'ask:many-updates': conversation({
-    entriesTruncated: true,
+    updatesTruncated: true,
     updates: Array.from({ length: 32 }, (_, index) =>
       update(`u-${String(index).padStart(2, '0')}`, 120 - index * 3, {
         titleChanged: index % 3 === 0,

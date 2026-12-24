@@ -15,7 +15,6 @@
 import {
   INBOX_CONVERSATION_ENTRY_KINDS,
   type InboxConversation,
-  type InboxConversationResponse,
   type InboxItemCommentThread,
   type InboxItemUpdateNote,
   type InboxLink,
@@ -23,24 +22,28 @@ import {
 import { ulid } from '@simple-agent-manager/worker-core';
 import * as v from 'valibot';
 
-import { InboxLinksSchema } from './inbox-rows';
+import { InboxLinksSchema, parseInboxLinks } from './inbox-rows';
 import type { OperationContext } from './types';
 
 /** A conversation page before its update notes and response links are attached. */
 export type InboxConversationPage = Omit<
   InboxConversation,
-  'responses' | 'updates' | 'entriesTruncated'
+  'responses' | 'updates' | 'updatesTruncated'
 > & { responses: InboxItemCommentThread[] };
 
-/**
- * Whether a read includes the response stream, which is what update notes and response links
- * travel with: the first read, and every continuation that names a response cursor. Mirrors the
- * transcript read's own rule, so a reply-only continuation adds no D1 read.
- */
-export function readsResponseStream(input: {
+/** The cursors of one conversation read; both absent on the first read. */
+export interface InboxConversationCursors {
   replyCursor?: string;
   responseCursor?: number;
-}): boolean {
+}
+
+/**
+ * Whether a read includes the response stream: the first read, and every continuation that
+ * names a response cursor. The transcript read (`readInboxConversation`) and the links read here
+ * share this one rule, so a response page always carries its links and a reply-only
+ * continuation adds no D1 read.
+ */
+export function readsResponseStream(input: InboxConversationCursors): boolean {
   return input.replyCursor === undefined || input.responseCursor !== undefined;
 }
 
@@ -62,18 +65,32 @@ const UpdateDetailSchema = v.object({
 });
 const ResponseLinksDetailSchema = v.object({ links: InboxLinksSchema });
 
-const normalizedLinks = (links: v.InferOutput<typeof InboxLinksSchema>): InboxLink[] =>
-  links.map((link) => ({ kind: link.kind, id: link.id, label: link.label ?? null }));
+/**
+ * A link as the person sees it: the same target under another label is a different card, so a
+ * relabelled link counts as one removed and one added rather than as no change.
+ */
+const linkKey = (link: InboxLink) => JSON.stringify([link.kind, link.id, link.label ?? null]);
 
-const linkKey = (link: Pick<InboxLink, 'kind' | 'id'>) => `${link.kind}:${link.id}`;
-
-/** The links an item had before an edit; an unreadable value counts as none. */
-export function parseStoredLinks(linksJson: string | null): InboxLink[] {
+/**
+ * The links an item had before an edit. An unreadable value counts as none and is logged, so
+ * one bad stored value never stops the agent from correcting its item (rule 50).
+ */
+export function parseStoredLinks(
+  linksJson: string | null,
+  where: { projectId: string; itemRef: string }
+): InboxLink[] {
   if (!linksJson) return [];
   try {
-    const parsed = v.safeParse(InboxLinksSchema, JSON.parse(linksJson) as unknown);
-    return parsed.success ? normalizedLinks(parsed.output) : [];
-  } catch {
+    return parseInboxLinks(JSON.parse(linksJson) as unknown);
+  } catch (error) {
+    console.warn(
+      JSON.stringify({
+        event: 'inbox.item_links_unreadable',
+        projectId: where.projectId,
+        itemRef: where.itemRef,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    );
     return [];
   }
 }
@@ -131,9 +148,10 @@ export function updateNoteStatement(
 }
 
 /**
- * Attach links to a response. One row per response thread: repeating the response (the comment
- * core returns the same thread for the same reply epoch) replaces its links instead of adding a
- * second row. Callers must have verified the item belongs to the writing chat.
+ * Attach links to a response. One row per response thread. A response's identity covers its
+ * links (`respondToAgentInboxItem`), so a thread only ever has one set: repeating the response
+ * finds the row already there and changes nothing, or writes it if the first attempt failed
+ * here. Callers must have verified the item belongs to the writing chat.
  */
 export async function storeResponseLinks(
   ctx: Pick<OperationContext, 'env'>,
@@ -150,10 +168,7 @@ export async function storeResponseLinks(
     `INSERT INTO inbox_conversation_entries
        (id, project_id, item_ref, kind, thread_id, session_id, detail_json, created_at)
      VALUES (?, ?, ?, 'response_links', ?, ?, ?, ?)
-     ON CONFLICT (project_id, thread_id) WHERE thread_id IS NOT NULL
-       DO UPDATE SET detail_json = excluded.detail_json
-       WHERE inbox_conversation_entries.item_ref = excluded.item_ref
-         AND inbox_conversation_entries.kind = 'response_links'`
+     ON CONFLICT (project_id, thread_id) WHERE thread_id IS NOT NULL DO NOTHING`
   )
     .bind(
       ulid(),
@@ -190,53 +205,78 @@ function skipped(projectId: string, itemRef: string, row: unknown, error: unknow
   );
 }
 
+type Statement = ReturnType<OperationContext['env']['DATABASE']['prepare']>;
+
 /**
- * Give a conversation page its update notes and each response its links. Two statements in one
- * D1 batch (one round trip): the links of exactly the responses on this page, and the item's
- * newest `updatesMax` update notes (`entriesTruncated` says when older ones exist, rule 65).
- * A page without the response stream (`readEntries` false) adds no read and returns neither.
+ * Give a conversation page each response's links and, on the first read, the item's update
+ * notes. One D1 batch (one round trip) of at most three statements:
+ *
+ * - the links of exactly the responses on this page, whenever the page reads the response
+ *   stream (`readsResponseStream`);
+ * - the item's newest `updatesMax` update notes, on the first read only (`updatesTruncated`
+ *   says when older ones exist, rule 65). They are not paged, so continuation pages do not
+ *   repeat them;
+ * - `alongside`, a statement of the caller's that reads one row for the same request, so the
+ *   entries cost the request no extra round trip (rule 60). Its first row is returned.
+ *
+ * A reply-only continuation without `alongside` reads nothing.
  */
 export async function withConversationEntries(
   ctx: Pick<OperationContext, 'env'>,
-  input: { projectId: string; itemRef: string; updatesMax: number; readEntries: boolean },
-  page: InboxConversationPage
-): Promise<InboxConversation> {
-  const bare = (thread: InboxItemCommentThread): InboxConversationResponse => ({
-    ...thread,
-    links: [],
-  });
-  if (!input.readEntries)
-    return { ...page, responses: page.responses.map(bare), updates: [], entriesTruncated: false };
-  const threadIds = page.responses.map((thread) => thread.id);
+  input: {
+    projectId: string;
+    itemRef: string;
+    updatesMax: number;
+    cursors: InboxConversationCursors;
+  },
+  page: InboxConversationPage,
+  alongside?: Statement
+): Promise<{ conversation: InboxConversation; alongside: Record<string, unknown> | null }> {
+  const readLinks = readsResponseStream(input.cursors) && page.responses.length > 0;
+  const readUpdates =
+    input.cursors.replyCursor === undefined && input.cursors.responseCursor === undefined;
   const db = ctx.env.DATABASE;
-  const [linkRows, updateRows] = await db.batch<Record<string, unknown>>([
+  const statements: Statement[] = [];
+  const at = (wanted: boolean, statement: () => Statement): number =>
+    wanted ? statements.push(statement()) - 1 : -1;
+  const linksAt = at(readLinks, () =>
     db
       .prepare(
         `SELECT id, kind, thread_id, detail_json, created_at FROM inbox_conversation_entries
           WHERE project_id = ? AND item_ref = ? AND kind = 'response_links'
             AND thread_id IN (SELECT value FROM json_each(?))`
       )
-      .bind(input.projectId, input.itemRef, JSON.stringify(threadIds)),
+      .bind(
+        input.projectId,
+        input.itemRef,
+        JSON.stringify(page.responses.map((thread) => thread.id))
+      )
+  );
+  const updatesAt = at(readUpdates, () =>
     db
       .prepare(
         `SELECT id, kind, thread_id, detail_json, created_at FROM inbox_conversation_entries
           WHERE project_id = ? AND item_ref = ? AND kind = 'update'
           ORDER BY created_at DESC, id DESC LIMIT ?`
       )
-      .bind(input.projectId, input.itemRef, input.updatesMax + 1),
-  ]);
+      .bind(input.projectId, input.itemRef, input.updatesMax + 1)
+  );
+  const alongsideAt = alongside ? statements.push(alongside) - 1 : -1;
+  const results = statements.length > 0 ? await db.batch<Record<string, unknown>>(statements) : [];
+  const rows = (index: number) => (index < 0 ? [] : (results[index]?.results ?? []));
+
   const linksByThread = new Map<string, InboxLink[]>();
-  for (const raw of linkRows?.results ?? []) {
+  for (const raw of rows(linksAt)) {
     try {
       const row = v.parse(RowSchema, raw);
       if (!row.thread_id) continue;
       const detail = v.parse(ResponseLinksDetailSchema, JSON.parse(row.detail_json) as unknown);
-      linksByThread.set(row.thread_id, normalizedLinks(detail.links));
+      linksByThread.set(row.thread_id, detail.links);
     } catch (error) {
       skipped(input.projectId, input.itemRef, raw, error);
     }
   }
-  const newest = updateRows?.results ?? [];
+  const newest = rows(updatesAt);
   const updates: InboxItemUpdateNote[] = [];
   for (const raw of newest.slice(0, input.updatesMax)) {
     try {
@@ -247,7 +287,7 @@ export async function withConversationEntries(
         createdAt: row.created_at,
         titleChanged: detail.titleChanged,
         textChanged: detail.textChanged,
-        addedLinks: normalizedLinks(detail.addedLinks),
+        addedLinks: detail.addedLinks,
         removedLinkCount: detail.removedLinkCount,
         note: detail.note,
       });
@@ -256,12 +296,15 @@ export async function withConversationEntries(
     }
   }
   return {
-    ...page,
-    responses: page.responses.map((thread) => ({
-      ...thread,
-      links: linksByThread.get(thread.id) ?? [],
-    })),
-    updates: updates.reverse(),
-    entriesTruncated: newest.length > input.updatesMax,
+    conversation: {
+      ...page,
+      responses: page.responses.map((thread) => ({
+        ...thread,
+        links: linksByThread.get(thread.id) ?? [],
+      })),
+      updates: updates.reverse(),
+      updatesTruncated: newest.length > input.updatesMax,
+    },
+    alongside: rows(alongsideAt)[0] ?? null,
   };
 }

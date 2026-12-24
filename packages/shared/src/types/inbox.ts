@@ -213,18 +213,17 @@ export interface InboxItemUpdateNote {
 
 /** Kinds of `inbox_conversation_entries` rows (D1, migration 0278). */
 export const INBOX_CONVERSATION_ENTRY_KINDS = ['update', 'response_links'] as const;
-export type InboxConversationEntryKind = (typeof INBOX_CONVERSATION_ENTRY_KINDS)[number];
 
 export interface InboxConversation {
   replies: InboxReplyMessage[];
   responses: InboxConversationResponse[];
   /**
-   * The item's newest update notes, oldest first. Returned with every page that reads the
-   * response stream (the first read and each `responseCursor` continuation); empty otherwise.
+   * The item's newest update notes, oldest first. Returned by the first read only (no cursor);
+   * continuation pages carry none, so a long conversation does not repeat them.
    */
   updates: InboxItemUpdateNote[];
   /** True when the item has older update notes than `updates` holds. */
-  entriesTruncated: boolean;
+  updatesTruncated: boolean;
   /** Pass as replyCursor to the item detail endpoint to scan earlier canonical chat history. */
   nextReplyCursor: string | null;
   /** Pass as responseCursor to read later anchored responses. */

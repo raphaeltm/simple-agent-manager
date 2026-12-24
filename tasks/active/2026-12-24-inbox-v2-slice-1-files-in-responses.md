@@ -123,7 +123,7 @@ I/O added (rule 60): item read +1 D1 batch (2 statements) and one fewer settings
 card, deduplicated by TanStack Query and shared with the preview.
 
 Bound (rule 81): at most `inbox.conversationUpdatesMax` (100) update notes per read. An
-item with more keeps its newest notes and the response says `entriesTruncated`; the item
+item with more keeps its newest notes and the response says `updatesTruncated`; the item
 view says the agent edited the item many times. The outer probable limit is an agent
 updating one item hundreds of times; the read stays one indexed query of 101 rows, and
 nothing is retried or swept. Notes are deleted with the project (cascade).
@@ -147,7 +147,7 @@ under the top bar (rejected in the review, decision D1).
 ### Shared types and storage
 
 - [x] `packages/shared`: `InboxItemUpdateNote`, `InboxConversationResponse` (thread plus
-      `links`), `InboxConversation.updates` and `entriesTruncated`
+      `links`), `InboxConversation.updates` and `updatesTruncated`
 - [x] D1 migration `0278_inbox_conversation_entries.sql` and the drizzle table in
       `packages/worker-core/src/schema.ts`
 - [x] `inbox.conversationUpdatesMax` and `inbox.updateNoteMaxChars` in the inbox settings

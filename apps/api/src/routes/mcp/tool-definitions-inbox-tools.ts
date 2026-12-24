@@ -55,7 +55,7 @@ const replyMessageId = {
 const note = {
   type: 'string',
   description:
-    'Optional: one short plain line shown with the update note in the item, such as why it changed.',
+    'Optional: one short plain line shown with the update note in the item, such as why it changed. Line breaks become spaces.',
 };
 const wakeOnSteps = {
   type: 'boolean',

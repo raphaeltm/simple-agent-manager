@@ -1,7 +1,7 @@
 /**
  * Update notes and response links (`inbox_conversation_entries`), through the MCP handlers and
  * the person's read, on a real SQLite engine with the table built from its own migration, so the
- * guards and the upsert's conflict target are evaluated rather than assumed (rule 28).
+ * guards and the insert's conflict target are evaluated rather than assumed (rule 28).
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -11,6 +11,7 @@ import {
   getInboxItem,
   type OperationContext,
 } from '@simple-agent-manager/operations';
+import type { InboxItemCommentThread } from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -99,17 +100,20 @@ function file(id: string, projectId = 'p') {
     r2_key: `k/${id}`,
   });
 }
-function thread(id: string, body = 'Here it is.') {
+function thread(id: string, body = 'Here it is.'): InboxItemCommentThread {
   return {
     id,
-    anchor: { type: 'inbox_item', itemId: 'q' },
+    itemId: 'q',
     status: 'open',
-    author: { kind: 'agent', id: 'chat', name: null },
+    author: { kind: 'agent', id: 'chat', name: 'Agent' },
+    body,
     createdAt: 5000,
     updatedAt: 5000,
-    comments: [{ id: `${id}-c`, body, author: { kind: 'agent', id: 'chat', name: null } }],
+    replies: [],
   };
 }
+/** Response threads the comment core holds, by the mutation id that created each (as it does). */
+let stored: Map<string, InboxItemCommentThread>;
 type Payload = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 function payload(response: Awaited<ReturnType<typeof handleInboxGetItem>>): Payload {
   if (!('result' in response)) throw new Error(JSON.stringify(response));
@@ -162,11 +166,16 @@ beforeEach(() => {
   env = { DATABASE: createSqliteD1(sqlite), CHAT_SESSION_MESSAGE_LIMIT: '2' } as unknown as Env;
   edge.comments.mockResolvedValue({ threads: [], hasMore: false });
   edge.messages.mockResolvedValue({ messages: [], hasMore: false });
-  edge.createComment.mockImplementation(async () => ({
-    thread: thread('response-1'),
-    commentId: 'response-1-c',
-    idempotent: false,
-  }));
+  stored = new Map();
+  // Like the comment core: one thread per mutation id, the same thread again on a repeat.
+  edge.createComment.mockImplementation(
+    async (_env: unknown, _project: string, input: { clientMutationId: string; body: string }) => {
+      const existing = stored.get(input.clientMutationId);
+      const made = existing ?? thread(`response-${stored.size + 1}`, input.body);
+      stored.set(input.clientMutationId, made);
+      return { thread: made, commentId: made.id, idempotent: Boolean(existing) };
+    }
+  );
 });
 afterEach(() => sqlite.close());
 
@@ -192,7 +201,7 @@ describe('update notes', () => {
     };
     const agent = await agentRead();
     expect(agent.updates).toEqual([expect.objectContaining(expected)]);
-    expect(agent.entriesTruncated).toBe(false);
+    expect(agent.updatesTruncated).toBe(false);
 
     const person = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
     expect(person.conversation?.updates).toEqual([expect.objectContaining(expected)]);
@@ -258,9 +267,18 @@ describe('update notes', () => {
     expect(
       failure(await update({ why: 'Hijacked.' }, { ...token, chatSessionId: 'other' }))
     ).toMatch(/not found/i);
-    expect(failure(await update({ why: 'Hijacked.' }, { ...token, projectId: 'p2' }))).toMatch(
-      /not found/i
-    );
+    // A real task of another project whose chat has the same id: the token resolves, so only
+    // the write's own `project_id` predicate stands between it and the item.
+    insert('tasks', {
+      id: 'task2',
+      project_id: 'p2',
+      user_id: 'owner',
+      chat_session_id: 'chat',
+      status: 'in_progress',
+    });
+    expect(
+      failure(await update({ why: 'Hijacked.' }, { ...token, projectId: 'p2', taskId: 'task2' }))
+    ).toMatch(/not found/i);
     expect(entries()).toEqual([]);
     expect(sqlite.prepare('SELECT body_md FROM asks WHERE id = ?').get('q')).toEqual({
       body_md: 'First wording.',
@@ -298,6 +316,134 @@ describe('update notes', () => {
     });
   });
 
+  it('accepts a note of exactly the configured length, folds it to one line, drops a blank one', async () => {
+    ask('q');
+    payload(await update({ why: 'One.', note: 'x'.repeat(300) }));
+    payload(await update({ why: 'Two.', note: '  first line\n\tsecond line  ' }));
+    payload(await update({ why: 'Three.', note: ' \n ' }));
+    expect(entries().map((row) => JSON.parse(row.detail_json).note)).toEqual([
+      'x'.repeat(300),
+      'first line second line',
+      null,
+    ]);
+  });
+
+  it('clearing the links or the text is reported, and a relabelled link counts as changed', async () => {
+    file('a');
+    file('b');
+    ask('q', {
+      links_json: JSON.stringify([
+        { kind: 'file', id: 'a', label: 'Draft' },
+        { kind: 'file', id: 'b', label: null },
+      ]),
+    });
+    // Same files, one under a new label: the person sees a different card.
+    payload(
+      await update({
+        links: [
+          { kind: 'file', id: 'a', label: 'Approved final' },
+          { kind: 'file', id: 'b' },
+        ],
+      })
+    );
+    payload(await update({ links: [], why: '' }));
+    const [relabelled, cleared] = entries().map((row) => JSON.parse(row.detail_json));
+    expect(relabelled).toMatchObject({
+      addedLinks: [{ kind: 'file', id: 'a', label: 'Approved final' }],
+      removedLinkCount: 1,
+    });
+    expect(cleared).toMatchObject({ addedLinks: [], removedLinkCount: 2, textChanged: true });
+    expect(sqlite.prepare('SELECT body_md, links_json FROM asks WHERE id = ?').get('q')).toEqual({
+      body_md: null,
+      links_json: null,
+    });
+  });
+
+  it('an item whose stored links are unreadable can still be updated', async () => {
+    file('fresh');
+    ask('q', { links_json: '{not json' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    payload(await update({ links: [{ kind: 'file', id: 'fresh' }] }));
+    expect(JSON.parse(entries()[0]!.detail_json)).toMatchObject({
+      addedLinks: [{ kind: 'file', id: 'fresh', label: null }],
+      removedLinkCount: 0,
+    });
+    expect(
+      warn.mock.calls.some(([line]) => String(line).includes('inbox.item_links_unreadable'))
+    ).toBe(true);
+    warn.mockRestore();
+  });
+
+  it('the edit does not land when its note cannot be written', async () => {
+    ask('q');
+    sqlite.exec(
+      `CREATE TRIGGER refuse_notes BEFORE INSERT ON inbox_conversation_entries
+         WHEN NEW.kind = 'update' BEGIN SELECT RAISE(ABORT, 'no notes today'); END`
+    );
+    await expect(update({ why: 'Silent edit.' })).resolves.toHaveProperty('error');
+    expect(sqlite.prepare('SELECT body_md FROM asks WHERE id = ?').get('q')).toEqual({
+      body_md: 'First wording.',
+    });
+    expect(entries()).toEqual([]);
+  });
+
+  it('shows only the notes of this project and this item', async () => {
+    ask('q');
+    const note = (text: string) =>
+      JSON.stringify({
+        titleChanged: false,
+        textChanged: true,
+        addedLinks: [{ kind: 'file', id: text, label: text }],
+        removedLinkCount: 0,
+        note: text,
+      });
+    const row = (id: string, projectId: string, itemRef: string) =>
+      insert('inbox_conversation_entries', {
+        id,
+        project_id: projectId,
+        item_ref: itemRef,
+        kind: 'update',
+        session_id: 'chat',
+        detail_json: note(id),
+        created_at: 1,
+      });
+    row('foreign-project', 'p2', 'ask:q');
+    row('other-item', 'p', 'ask:other');
+    // Owner control: this item's own note is read.
+    row('mine', 'p', 'ask:q');
+    expect((await agentRead()).updates.map((update: Payload) => update.id)).toEqual(['mine']);
+    const person = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
+    expect(person.conversation?.updates.map((update) => update.id)).toEqual(['mine']);
+  });
+
+  it('says nothing was left out at exactly the cap, and says so one past it', async () => {
+    ask('q');
+    const add = (index: number) =>
+      insert('inbox_conversation_entries', {
+        id: `u${String(index).padStart(3, '0')}`,
+        project_id: 'p',
+        item_ref: 'ask:q',
+        kind: 'update',
+        session_id: 'chat',
+        detail_json: JSON.stringify({
+          titleChanged: true,
+          textChanged: false,
+          addedLinks: [],
+          removedLinkCount: 0,
+          note: null,
+        }),
+        created_at: index,
+      });
+    for (let index = 1; index <= 100; index += 1) add(index);
+    const atCap = await agentRead();
+    expect(atCap.updates).toHaveLength(100);
+    expect(atCap.updatesTruncated).toBe(false);
+    add(101);
+    const pastCap = await agentRead();
+    expect(pastCap.updates).toHaveLength(100);
+    expect(pastCap.updatesTruncated).toBe(true);
+  });
+
   it('returns the newest notes oldest first and says when older ones were left out', async () => {
     ask('q');
     const detail = JSON.stringify({
@@ -319,7 +465,7 @@ describe('update notes', () => {
         created_at: index,
       });
     const conversation = await agentRead();
-    expect(conversation.entriesTruncated).toBe(true);
+    expect(conversation.updatesTruncated).toBe(true);
     expect(conversation.updates).toHaveLength(100);
     expect(conversation.updates[0].id).toBe('u004');
     expect(conversation.updates[99].id).toBe('u103');
@@ -385,20 +531,100 @@ describe('response links', () => {
     expect(entries()).toEqual([]);
   });
 
-  it('a response without links stores no entry, and repeating one replaces its links', async () => {
+  it('a response without links stores no entry; repeating one keeps one response and its links', async () => {
+    ask('q');
+    file('first');
+    payload(await respond({}));
+    expect(entries()).toEqual([]);
+    const once = payload(await respond({ links: [{ kind: 'file', id: 'first' }] }));
+    const again = payload(await respond({ links: [{ kind: 'file', id: 'first' }] }));
+    expect(again.thread.id).toBe(once.thread.id);
+    const rows = entries();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ kind: 'response_links', thread_id: once.thread.id });
+    expect(JSON.parse(rows[0]!.detail_json)).toEqual({
+      links: [{ kind: 'file', id: 'first', label: null }],
+    });
+  });
+
+  it('the same words with another file is a new response, and the first keeps its file', async () => {
     ask('q');
     file('first');
     file('second');
-    payload(await respond({}));
+    const one = payload(await respond({ links: [{ kind: 'file', id: 'first' }] }));
+    const two = payload(await respond({ links: [{ kind: 'file', id: 'second' }] }));
+    expect(two.thread.id).not.toBe(one.thread.id);
+    expect(
+      entries().map((row) => [row.thread_id, JSON.parse(row.detail_json).links[0].id])
+    ).toEqual([
+      [one.thread.id, 'first'],
+      [two.thread.id, 'second'],
+    ]);
+  });
+
+  it('repeating a response whose links failed to store repairs it on the same response', async () => {
+    ask('q');
+    file('report');
+    sqlite.exec(
+      `CREATE TRIGGER refuse_links BEFORE INSERT ON inbox_conversation_entries
+         WHEN NEW.kind = 'response_links' BEGIN SELECT RAISE(ABORT, 'not now'); END`
+    );
+    await expect(respond({ links: [{ kind: 'file', id: 'report' }] })).resolves.toHaveProperty(
+      'error'
+    );
+    expect(stored.size).toBe(1);
     expect(entries()).toEqual([]);
-    payload(await respond({ links: [{ kind: 'file', id: 'first' }] }));
-    payload(await respond({ links: [{ kind: 'file', id: 'second' }] }));
-    const stored = entries();
-    expect(stored).toHaveLength(1);
-    expect(stored[0]).toMatchObject({ kind: 'response_links', thread_id: 'response-1' });
-    expect(JSON.parse(stored[0]!.detail_json)).toEqual({
-      links: [{ kind: 'file', id: 'second', label: null }],
+    sqlite.exec('DROP TRIGGER refuse_links');
+    const repaired = payload(await respond({ links: [{ kind: 'file', id: 'report' }] }));
+    expect(stored.size).toBe(1);
+    expect(entries()).toHaveLength(1);
+    expect(entries()[0]).toMatchObject({ thread_id: repaired.thread.id, item_ref: 'ask:q' });
+  });
+
+  it('another chat cannot respond with links on the item, and the filing chat can', async () => {
+    ask('q');
+    file('report');
+    const links = [{ kind: 'file', id: 'report' }];
+    expect(failure(await respond({ links }, { ...token, chatSessionId: 'other' }))).toMatch(
+      /not found/i
+    );
+    expect(edge.createComment).not.toHaveBeenCalled();
+    expect(entries()).toEqual([]);
+    payload(await respond({ links }));
+    expect(entries()).toHaveLength(1);
+  });
+
+  it('skips a malformed links row and keeps the readable ones', async () => {
+    ask('q');
+    const row = (id: string, threadId: string, detail: string) =>
+      insert('inbox_conversation_entries', {
+        id,
+        project_id: 'p',
+        item_ref: 'ask:q',
+        kind: 'response_links',
+        thread_id: threadId,
+        session_id: 'chat',
+        detail_json: detail,
+        created_at: 1,
+      });
+    row('not-json', 'response-1', '{bad');
+    row('wrong-shape', 'response-2', JSON.stringify({ links: 'report' }));
+    row('good', 'response-3', JSON.stringify({ links: [{ kind: 'file', id: 'ok', label: null }] }));
+    edge.comments.mockResolvedValue({
+      threads: [thread('response-1'), thread('response-2'), thread('response-3')],
+      hasMore: false,
     });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const conversation = await agentRead();
+    expect(conversation.responses.map((response: Payload) => response.links)).toEqual([
+      [],
+      [],
+      [{ kind: 'file', id: 'ok', label: null }],
+    ]);
+    const logged = warn.mock.calls.map(([line]) => String(line)).join('\n');
+    expect(logged).toContain('"entryId":"not-json"');
+    expect(logged).toContain('"entryId":"wrong-shape"');
+    warn.mockRestore();
   });
 
   it('reads only the links stored for this project and this item', async () => {
@@ -446,6 +672,28 @@ describe('response links', () => {
     ]);
   });
 
+  it('a later page of responses carries its links; update notes come with the first read only', async () => {
+    ask('q');
+    file('late');
+    payload(await update({ why: 'Changed.' }));
+    payload(await respond({ body: 'On page two.', links: [{ kind: 'file', id: 'late' }] }));
+    const late = [...stored.values()][0]!;
+    edge.comments.mockResolvedValue({ threads: [late], hasMore: false });
+    const links = [{ kind: 'file', id: 'late', label: null }];
+    for (const cursors of [{ responseCursor: 7 }, { responseCursor: 7, replyCursor: '5000' }]) {
+      const person = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q', ...cursors });
+      expect(person.conversation?.responses).toEqual([expect.objectContaining({ links })]);
+      expect(person.conversation?.updates).toEqual([]);
+      const agent = await getAgentItem(ctx(), source, { ref: 'ask:q', ...cursors });
+      expect(agent.conversation?.responses).toEqual([expect.objectContaining({ links })]);
+      expect(agent.conversation?.updates).toEqual([]);
+    }
+    // The first read has both.
+    const first = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
+    expect(first.conversation?.responses[0]?.links).toEqual(links);
+    expect(first.conversation?.updates).toHaveLength(1);
+  });
+
   it('a reply-only continuation reads no entries', async () => {
     ask('q');
     payload(await update({ why: 'Changed.' }));
@@ -461,14 +709,16 @@ describe('response links', () => {
       .mockResolvedValueOnce({ messages: [message('older', 1)], hasMore: false });
     const first = await getAgentItem(ctx(), source, { ref: 'ask:q' });
     expect(first.conversation?.updates).toHaveLength(1);
-    const batch = vi.spyOn(env.DATABASE, 'batch');
+    const prepare = vi.spyOn(env.DATABASE, 'prepare');
     const next = await getAgentItem(ctx(), source, {
       ref: 'ask:q',
       replyCursor: first.conversation!.nextReplyCursor!,
     });
     expect(next.conversation?.replies.map((reply) => reply.id)).toEqual(['older']);
     expect(next.conversation?.updates).toEqual([]);
-    expect(batch).not.toHaveBeenCalled();
-    batch.mockRestore();
+    expect(
+      prepare.mock.calls.filter(([sql]) => String(sql).includes('inbox_conversation_entries'))
+    ).toEqual([]);
+    prepare.mockRestore();
   });
 });

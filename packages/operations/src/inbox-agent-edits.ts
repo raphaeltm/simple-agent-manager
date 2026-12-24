@@ -81,35 +81,35 @@ export async function updateAgentAsk(
     source.sessionId,
     input.replyMessageId
   );
-  const note = clean(input.note) || null;
+  // One plain line: the item shows it beside what SAM recorded, so line breaks are folded.
+  const note = clean(input.note)?.replace(/\s+/g, ' ') || null;
   if (note && note.length > limits.updateNoteMaxChars)
     throw new OperationError(
       'invalid_input',
       `note exceeds ${limits.updateNoteMaxChars} characters`
     );
   const actedAt = Date.now();
-  // The one predicate every statement of this write shares: the open item this chat filed.
-  const openItem = {
-    sql: `SELECT 1 FROM asks WHERE id = ? AND project_id = ? AND source_session_id = ?
-        AND ${AGENT_KINDS_SQL} AND status = 'open' AND (expires_at IS NULL OR expires_at > ?)`,
-    values: [askId, source.projectId, source.sessionId, actedAt],
-  };
+  // The one predicate the read and every statement of the write share: the open item this
+  // chat filed.
+  const isOpenItem = `id = ? AND project_id = ? AND source_session_id = ? AND ${AGENT_KINDS_SQL}
+        AND status = 'open' AND (expires_at IS NULL OR expires_at > ?)`;
+  const openItemValues = [askId, source.projectId, source.sessionId, actedAt];
+  const openItem = { sql: `SELECT 1 FROM asks WHERE ${isOpenItem}`, values: openItemValues };
   // What the item says now, to describe the difference. Only this chat edits the item, so a
   // concurrent edit between this read and the write can only come from the same chat.
   const before = await ctx.env.DATABASE.prepare(
-    openItem.sql.replace('SELECT 1', 'SELECT title, body_md, links_json')
+    `SELECT title, body_md, links_json FROM asks WHERE ${isOpenItem}`
   )
-    .bind(...openItem.values)
+    .bind(...openItemValues)
     .first<{ title: string; body_md: string | null; links_json: string | null }>();
-  if (!before) await explainNoMatch(ctx, source, askId);
+  if (!before) return explainNoMatch(ctx, source, askId);
   const update = ctx.env.DATABASE.prepare(
     `UPDATE asks
         SET title = COALESCE(?, title),
             body_md = CASE WHEN ? THEN ? ELSE body_md END,
             links_json = CASE WHEN ? THEN ? ELSE links_json END,
             updated_at = ?
-      WHERE id = ? AND project_id = ? AND source_session_id = ? AND ${AGENT_KINDS_SQL}
-        AND status = 'open' AND (expires_at IS NULL OR expires_at > ?)`
+      WHERE ${isOpenItem}`
   ).bind(
     title,
     why === undefined ? 0 : 1,
@@ -117,10 +117,7 @@ export async function updateAgentAsk(
     links === undefined ? 0 : 1,
     links && links.length > 0 ? JSON.stringify(links) : null,
     actedAt,
-    askId,
-    source.projectId,
-    source.sessionId,
-    actedAt
+    ...openItemValues
   );
   // Wording and resurfacing are one mutation: a failed acknowledgement must not leave
   // changed wording hidden in Archived. Only the explicitly observed reply is acknowledged.
@@ -132,13 +129,16 @@ export async function updateAgentAsk(
     ).bind(actedAt, source.projectId, input.ref, observedReplyId, ...openItem.values),
     updateNoteStatement(ctx, {
       projectId: source.projectId,
-      itemRef: `ask:${askId}`,
+      itemRef: input.ref,
       sessionId: source.sessionId,
       detail: describeUpdate(
         {
-          title: before?.title ?? '',
-          body: before?.body_md ?? null,
-          links: parseStoredLinks(before?.links_json ?? null),
+          title: before.title,
+          body: before.body_md,
+          links: parseStoredLinks(before.links_json, {
+            projectId: source.projectId,
+            itemRef: input.ref,
+          }),
         },
         { title, why, links },
         note

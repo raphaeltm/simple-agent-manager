@@ -100,7 +100,7 @@ const conversation = (overrides: Partial<InboxConversation> = {}): InboxConversa
   replies: [],
   responses: [],
   updates: [],
-  entriesTruncated: false,
+  updatesTruncated: false,
   nextReplyCursor: null,
   nextResponseCursor: null,
   hasMore: false,
@@ -331,7 +331,7 @@ describe('update notes', () => {
 
     server.conversation = conversation({
       updates: [update('u1', 10, { textChanged: true })],
-      entriesTruncated: true,
+      updatesTruncated: true,
     });
     renderInbox();
     expect(await screen.findByTestId('inbox-updates-truncated')).toBeTruthy();

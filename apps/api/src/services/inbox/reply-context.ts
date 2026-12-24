@@ -1,5 +1,5 @@
 /** Reuse the canonical, archive-aware transcript read; never copy a chat reply to D1/comments. */
-import type { InboxConversationPage } from '@simple-agent-manager/operations';
+import { type InboxConversationPage, readsResponseStream } from '@simple-agent-manager/operations';
 import { formatMessageCursor, type TaskAttachment } from '@simple-agent-manager/shared';
 import { log, maybeJsonRecord } from '@simple-agent-manager/worker-core';
 import * as v from 'valibot';
@@ -24,7 +24,7 @@ export async function readInboxConversation(
   // A continuation names the streams to advance. An omitted cursor must not restart
   // an exhausted stream while the other still has pages. The initial read includes both.
   const readReplies = input.responseCursor === undefined || input.replyCursor !== undefined;
-  const readResponses = input.replyCursor === undefined || input.responseCursor !== undefined;
+  const readResponses = readsResponseStream(input);
   const [page, comments] = await Promise.all([
     readReplies
       ? projectDataService.getMessages(
