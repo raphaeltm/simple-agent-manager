@@ -8,9 +8,10 @@ import (
 	"unicode"
 )
 
-// RedactJobOutput applies the store's filters before JSON escaping. A match
-// spanning an escape sequence during the final whole-record pass could otherwise
-// damage the snapshot. Omit such output while keeping the terminal result.
+// RedactJobOutput applies the store's filters to one output field. It omits
+// output whose serialized form the same filters would damage. The store no longer
+// filters serialized records (redactPersistedJSON), so that part only matters to
+// a caller that does.
 func RedactJobOutput(value string) string {
 	clean := redactPersistedText(value)
 	raw, err := json.Marshal(clean)
@@ -92,12 +93,20 @@ func redactJSONValue(value any, sensitive bool) any {
 // minGeneratedCredentialLength keeps short words and sample values readable.
 const minGeneratedCredentialLength = 20
 
-const credentialRun = `[A-Za-z0-9._~+/=-]+`
+// credentialRun takes a password with punctuation whole, and stops where quoted
+// text, JSON, a shell command or source code would end the value.
+const credentialRun = `[^\s\x1b"',&;\\(){}\[\]<>]+`
+
+// terminalColour can sit between a name and its value.
+const terminalColour = `(?:\x1b\[[0-9;]*m)*`
+
+// variableReference is a name such as $DEPLOY_TOKEN_V2, not a value.
+var variableReference = regexp.MustCompile(`^\$[A-Za-z_][A-Za-z0-9_]*$`)
 
 var commandOutputPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(X-Amz-(?:Signature|Credential|Security-Token)=)([^&\s"',}\]]+)`),
-	regexp.MustCompile(`(?i)(\b(?:Bearer|Basic)\s+)(` + credentialRun + `)`),
-	regexp.MustCompile(`(?i)((?:callbackToken|authorization|jwt|token|password|secret)\\?["']?\s*[:=]\s*\\?["']?)(` + credentialRun + `)`),
+	regexp.MustCompile(`(?i)(\b(?:Bearer|Basic|token)\s+` + terminalColour + `)(` + credentialRun + `)`),
+	regexp.MustCompile(`(?i)((?:callbackToken|authorization|jwt|token|password|secret)\\?["']?\s*[:=]\s*` + terminalColour + `\\?["']?)(` + credentialRun + `)`),
 }
 
 // RedactCommandOutput masks text in an exec_with_secrets result that looks like
@@ -121,6 +130,6 @@ func RedactCommandOutput(value string) (string, bool) {
 }
 
 func looksGenerated(value string) bool {
-	return len(value) >= minGeneratedCredentialLength &&
+	return len(value) >= minGeneratedCredentialLength && !variableReference.MatchString(value) &&
 		strings.ContainsFunc(value, unicode.IsDigit) && strings.ContainsFunc(value, unicode.IsLetter)
 }

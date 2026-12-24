@@ -202,6 +202,10 @@ func (s *Store) ListJobEvents(jobID string) ([]JobEventRecord, error) {
 	return events, nil
 }
 
+// MarkActiveJobsInterrupted ends jobs a stopped agent left running. A
+// secret-exec job keeps current_step: it holds the request fingerprint, and
+// without it a repeated start would look like a different request and be told to
+// use a new key, which could run a change twice.
 func (s *Store) MarkActiveJobsInterrupted() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -209,7 +213,7 @@ func (s *Store) MarkActiveJobsInterrupted() error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err := s.db.Exec(
 		`UPDATE vm_jobs
-		SET status = 'interrupted', current_step = 'interrupted', updated_at = ?, completed_at = ?, error_message = 'vm-agent restarted before job reached a terminal state'
+		SET status = 'interrupted', current_step = CASE WHEN kind = 'secret-exec' THEN current_step ELSE 'interrupted' END, updated_at = ?, completed_at = ?, error_message = 'vm-agent restarted before job reached a terminal state'
 		WHERE completed_at = '' AND status NOT IN ('succeeded', 'failed', 'canceled', 'interrupted')`,
 		now, now,
 	)

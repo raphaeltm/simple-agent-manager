@@ -1017,7 +1017,7 @@ The `exec_with_secrets` job supervisor reads these VM-agent process environment 
 | `SECRET_EXEC_TRANSPORT_GRACE_MS`       | `2000`    | Additional host transport cleanup grace after in-container cleanup |
 | `SECRET_EXEC_GRACE_MS`                 | `1000`    | TERM-to-KILL grace for the in-container process group              |
 
-Positive integer values override defaults. These are local VM-agent service/container configuration; generated cloud-init does not forward additional Worker variables for them. Existing `WORKSPACE_TOOL_TIMEOUT_MS` bounds start/status/cancel transport calls, not the accepted job lifetime. Project/profile/skill managed `isSecret` env values are placeholders in fresh ordinary delivery. Harness credentials and runtime secret files retain existing paths.
+Positive integer values override defaults. These are local VM-agent service/container configuration; generated cloud-init does not forward additional Worker variables for them. Existing `WORKSPACE_TOOL_TIMEOUT_MS` bounds start/status/cancel transport calls, not the accepted job lifetime; half of it also caps `waitMs`. Project/profile/skill managed `isSecret` env values are placeholders in fresh ordinary delivery. Harness credentials and runtime secret files retain existing paths.
 
 ## Durable GitHub trigger recovery
 

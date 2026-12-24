@@ -11,15 +11,16 @@ import (
 // repeats the message, so a cause without a code reaches nobody. Keep in step
 // with SECRET_EXEC_FAILURES in apps/api/src/routes/mcp/secret-exec-failures.ts.
 const (
-	secretExecCodeInvalidRequest    = "invalid_request"
-	secretExecCodeSecretUnavailable = "secret_unavailable"
-	secretExecCodeSessionInactive   = "session_inactive"
-	secretExecCodeContainerChanged  = "container_changed"
-	secretExecCodeWorkspaceBusy     = "workspace_busy"
-	secretExecCodeNodeBusy          = "node_busy"
-	secretExecCodeKeyConflict       = "key_conflict"
-	secretExecCodeNotFound          = "job_not_found"
-	secretExecCodeStorage           = "storage_unavailable"
+	secretExecCodeInvalidRequest       = "invalid_request"
+	secretExecCodeSecretUnavailable    = "secret_unavailable"
+	secretExecCodeSessionInactive      = "session_inactive"
+	secretExecCodeContainerChanged     = "container_changed"
+	secretExecCodeContainerUnavailable = "container_unavailable"
+	secretExecCodeWorkspaceBusy        = "workspace_busy"
+	secretExecCodeNodeBusy             = "node_busy"
+	secretExecCodeKeyConflict          = "key_conflict"
+	secretExecCodeNotFound             = "job_not_found"
+	secretExecCodeStorage              = "storage_unavailable"
 )
 
 func writeSecretExecError(w http.ResponseWriter, status int, code, message string) {
@@ -69,11 +70,12 @@ func (s *Server) secretExecDone(id, workspaceID, sessionID string) <-chan struct
 	return nil
 }
 
-// waitForSecretExec holds the request for up to ?waitMs= and reports whether
-// the job ended. The option travels in the query string because agents without
+// waitForSecretExec holds the request until ?waitMs= after it was received and
+// reports whether the job ended. Counting from receipt keeps slow preparation
+// from pushing the answer past the caller's own timeout. The option travels in the query string because agents without
 // it ignore unknown parameters but reject unknown body fields. It must be
 // called without secretExecMu: the job needs that lock to finish.
-func waitForSecretExec(r *http.Request, done <-chan struct{}) bool {
+func waitForSecretExec(r *http.Request, received time.Time, done <-chan struct{}) bool {
 	if done == nil {
 		return false
 	}
@@ -81,7 +83,8 @@ func waitForSecretExec(r *http.Request, done <-chan struct{}) bool {
 	if err != nil || requested <= 0 {
 		return false
 	}
-	timer := time.NewTimer(time.Duration(min(requested, secretExecLimit("SECRET_EXEC_MAX_WAIT_MS", defaultSecretExecMaxWaitMs))) * time.Millisecond)
+	wait := time.Duration(min(requested, secretExecLimit("SECRET_EXEC_MAX_WAIT_MS", defaultSecretExecMaxWaitMs))) * time.Millisecond
+	timer := time.NewTimer(wait - time.Since(received))
 	defer timer.Stop()
 	select {
 	case <-done:

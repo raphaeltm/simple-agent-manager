@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rsa"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -22,12 +23,14 @@ type secretExecHarness struct {
 	s   *Server
 	key *rsa.PrivateKey
 	dir string
+	db  string
 }
 
 func newSecretExecHarness(t *testing.T) *secretExecHarness {
 	t.Helper()
 	s, key := secretExecTestServer(t)
-	store, err := persistence.Open(filepath.Join(t.TempDir(), "jobs.db"))
+	db := filepath.Join(t.TempDir(), "jobs.db")
+	store, err := persistence.Open(db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +43,20 @@ func newSecretExecHarness(t *testing.T) *secretExecHarness {
 		s.stopSecretExecutions(ctx)
 		_ = store.Close()
 	})
-	return &secretExecHarness{t, s, key, dir}
+	return &secretExecHarness{t, s, key, dir, db}
+}
+
+// sql changes the job store behind the server's back, to make it fail.
+func (h *secretExecHarness) sql(statement string) {
+	h.t.Helper()
+	db, err := sql.Open("sqlite", h.db)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(statement); err != nil {
+		h.t.Fatal(err)
+	}
 }
 
 func secretExecTestJob(n int) string { return fmt.Sprintf("sx-%064x", n) }
@@ -229,6 +245,12 @@ func TestSecretExecErrorsNameTheirCause(t *testing.T) {
 			t.Errorf("code %q, want %q", got, want)
 		}
 	}
+	h.s.secretExecContextResolver = func(context.Context, string, string) (string, string, string, error) {
+		return "", "", "", secretExecContextError{secretExecCodeContainerUnavailable, "lookup failed"}
+	}
+	if got := secretExecErrorCode(t, post(func(*secretExecRequest) {})); got != secretExecCodeContainerUnavailable {
+		t.Errorf("code %q, want %q", got, secretExecCodeContainerUnavailable)
+	}
 	h.s.secretExecContextResolver = nil
 	if got := secretExecErrorCode(t, post(func(*secretExecRequest) {})); got != secretExecCodeSessionInactive {
 		t.Errorf("code %q, want %q", got, secretExecCodeSessionInactive)
@@ -243,7 +265,9 @@ func TestSecretExecEnvironmentModeReadsTheContainer(t *testing.T) {
 	bin := t.TempDir()
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	for n, tc := range []struct{ held, want string }{
-		{"", "placeholder"},
+		{"export OTHER='x'", "placeholder"},
+		// Nothing readable proves nothing.
+		{"", "legacy"},
 		{"export STORED='" + placeholder + "'", "placeholder"},
 		{"export STORED='synthetic-old-value'", "legacy"},
 	} {
@@ -262,5 +286,69 @@ func TestSecretExecEnvironmentModeReadsTheContainer(t *testing.T) {
 		if got := h.snapshot(rec).Execution.EnvironmentMode; got != tc.want {
 			t.Errorf("container holds %q: mode %q, want %q", tc.held, got, tc.want)
 		}
+	}
+}
+
+// The caller already has these results, so nobody asks for them again. They must
+// not hold the workspace's places once the store works.
+func TestSecretExecUnsavedResultsDoNotHoldTheBudget(t *testing.T) {
+	h := newSecretExecHarness(t)
+	t.Setenv("SECRET_EXEC_MAX_ACTIVE_PER_WORKSPACE", "2")
+	h.sql(`CREATE TRIGGER refuse_save BEFORE UPDATE ON vm_jobs BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+	for n := 1; n <= 2; n++ {
+		if rec, got := h.start("ws", n, "?waitMs=8000", "echo done"); rec.Code != http.StatusOK || got.Stdout != "done\n" {
+			t.Fatalf("start %d = %d %q", n, rec.Code, got.Status)
+		}
+	}
+	// The control: while nothing can be saved, the results stay in memory and count.
+	if rec, _ := h.start("ws", 3, "", "true"); secretExecErrorCode(t, rec) != secretExecCodeWorkspaceBusy {
+		t.Fatalf("start with unsaved results = %d", rec.Code)
+	}
+	h.sql(`DROP TRIGGER refuse_save`)
+	if rec, _ := h.start("ws", 4, "?waitMs=8000", "true"); rec.Code != http.StatusOK {
+		t.Fatalf("start after the store recovered = %d, want 200", rec.Code)
+	}
+	if rec, got := h.status("ws", 1, ""); rec.Code != http.StatusOK || got.Status != "completed" || got.Stdout != "done\n" {
+		t.Fatalf("recovered result = %d %q", rec.Code, got.Status)
+	}
+}
+
+// Told that its key belongs to another request, an agent would use a new key and
+// could repeat a change that already happened.
+func TestSecretExecRepeatAfterAgentRestartReportsTheInterruptedJob(t *testing.T) {
+	h := newSecretExecHarness(t)
+	h.start("ws", 1, "", "sleep 30")
+	if err := h.s.store.MarkActiveJobsInterrupted(); err != nil {
+		t.Fatal(err)
+	}
+	h.s.secretExecMu.Lock()
+	lost := h.s.secretExecJobs[secretExecTestJob(1)]
+	delete(h.s.secretExecJobs, secretExecTestJob(1))
+	h.s.secretExecMu.Unlock()
+	defer func() {
+		lost.Cancel()
+		<-lost.Done
+	}()
+	rec, got := h.start("ws", 1, "", "sleep 30")
+	if rec.Code != http.StatusOK || got.Status != "interrupted" {
+		t.Fatalf("repeat = %d %q, want the interrupted job", rec.Code, got.Status)
+	}
+}
+
+// The caller's own timeout runs from the request, not from the job's start.
+func TestSecretExecWaitCountsSlowPreparation(t *testing.T) {
+	h := newSecretExecHarness(t)
+	const preparation, wait = 600 * time.Millisecond, 800 * time.Millisecond
+	h.s.secretExecContextResolver = func(context.Context, string, string) (string, string, string, error) {
+		time.Sleep(preparation)
+		return "", "", h.dir, nil
+	}
+	started := time.Now()
+	rec, got := h.start("ws", 1, "?waitMs=800", "sleep 30")
+	if elapsed := time.Since(started); elapsed < wait || elapsed >= wait+preparation {
+		t.Fatalf("answered after %s, want about %s", elapsed, wait)
+	}
+	if rec.Code != http.StatusAccepted || got.Status != "running" {
+		t.Fatalf("start = %d %q", rec.Code, got.Status)
 	}
 }

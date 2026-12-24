@@ -61,6 +61,9 @@ func TestRedactCommandOutputMasksOnlyGeneratedValues(t *testing.T) {
 		"secret: production-database-credentials",
 		"Bearer tokens are described below",
 		"commit 0123456789abcdef0123456789abcdef01234567",
+		"token: ${{secrets.DEPLOY_TOKEN_V2_PRODUCTION}}",
+		"export API_TOKEN=$DEPLOY_TOKEN_V2_PRODUCTION",
+		"const token = crypto.randomUUID().slice(0, 8);",
 	} {
 		if got, masked := RedactCommandOutput(plain); got != plain || masked {
 			t.Errorf("ordinary output changed: %q masked=%v", got, masked)
@@ -72,9 +75,16 @@ func TestRedactCommandOutputMasksOnlyGeneratedValues(t *testing.T) {
 		`API_TOKEN="` + syntheticGenerated + `"`,
 		`{\"password\": \"` + syntheticGenerated + `\"}`,
 		"https://bucket.example/o?X-Amz-Signature=" + syntheticGenerated + "&ok=1",
+		"Authorization: token " + syntheticGenerated,
+		"Authorization: Bearer 42|" + syntheticGenerated,
+		"BOT_TOKEN=1234567890:" + syntheticGenerated,
+		"token=ab1%2F" + syntheticGenerated + "%3D",
+		"DB_PASSWORD=Xk9#mQ2$vLp8!nRt4@" + syntheticGenerated,
+		"DB_PASSWORD=" + syntheticGenerated + "!tail99",
+		"token: \x1b[32m" + syntheticGenerated + "\x1b[0m",
 	} {
 		got, masked := RedactCommandOutput(line)
-		if !masked || strings.Contains(got, syntheticGenerated) || !strings.Contains(got, "[REDACTED]") {
+		if !masked || strings.Contains(got, syntheticGenerated) || strings.Contains(got, "tail99") || strings.Contains(got, "mQ2") || !strings.Contains(got, "[REDACTED]") {
 			t.Errorf("credential-like output kept (masked=%v)", masked)
 		}
 	}

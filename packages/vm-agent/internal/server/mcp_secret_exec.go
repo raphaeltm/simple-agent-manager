@@ -109,6 +109,7 @@ func secretExecScope(workspace, session string) string {
 }
 
 func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request) {
+	received := time.Now()
 	workspaceID := r.PathValue("workspaceId")
 	if !s.requireNodeManagementAuth(w, r, workspaceID) {
 		return
@@ -159,6 +160,11 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 			if ok {
 				values[key] = value
 			}
+		}
+		if len(values) == 0 {
+			// Every container has these files. With none readable, nothing shows
+			// that it holds placeholders.
+			mode = "legacy"
 		}
 	}
 	selected := make(map[string]bool)
@@ -227,10 +233,11 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 			writeSecretExecError(w, 409, secretExecCodeKeyConflict, "Job key belongs to a different request")
 			return
 		}
-		waitForSecretExec(r, s.secretExecDone(req.JobID, workspaceID, req.SessionID))
+		waitForSecretExec(r, received, s.secretExecDone(req.JobID, workspaceID, req.SessionID))
 		s.writeSecretExecJob(w, req.JobID, scope, false)
 		return
 	}
+	s.flushPendingSecretExecsLocked()
 	if code, message := s.secretExecCapacityLocked(workspaceID); code != "" {
 		s.secretExecMu.Unlock()
 		writeSecretExecError(w, 429, code, message)
@@ -271,7 +278,7 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 	s.secretExecJobs[req.JobID] = state
 	s.secretExecMu.Unlock()
 	go s.runSecretExec(ctx, state, argv, values, secrets)
-	if waitForSecretExec(r, state.Done) {
+	if waitForSecretExec(r, received, state.Done) {
 		s.secretExecMu.Lock()
 		snapshot = state.Snapshot
 		s.secretExecMu.Unlock()

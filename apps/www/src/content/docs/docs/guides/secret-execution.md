@@ -172,14 +172,20 @@ runtime file instead.
 ## Troubleshooting
 
 - **"Secret execution unavailable: verify the active session, selected names and VM
-  compatibility".** The name isn't a Secret variable for this project, profile, or skill, or the chat
-  started before your instance updated (start a new chat).
+  compatibility".** The name isn't a Secret variable for this project, profile, or skill, the
+  workspace isn't running or can't be reached, or the chat started before your instance updated
+  (start a new chat).
+- **"Secret execution did not answer in time".** The machine was too slow to answer, and the command
+  may have started. The message contains the job ID: have the agent check that job before it runs the
+  command again.
 - **"Secret execution refused (…)".** The workspace turned the command down. The reason is in the
   brackets:
   - `workspace_busy` or `node_busy`: as many commands as allowed are already running in this
     workspace, or on its machine. Have the agent wait for one to finish.
   - `session_inactive`: the agent isn't running. Send a message to wake the chat.
   - `container_changed`: the workspace's container was replaced. Start a new chat.
+  - `container_unavailable`: the machine couldn't find the workspace's container. Have the agent try
+    again; if it keeps failing, start a new chat.
   - `key_conflict`, `invalid_request`, `secret_unavailable` or `job_not_found`: the agent's request
     was wrong; the message tells it what to change.
   - `storage_unavailable`: the machine couldn't save or read the result. Have the agent check the
@@ -229,8 +235,8 @@ optional `timeoutMs`, an optional `waitMs`, and an optional `idempotencyKey`:
 
 The call returns a job ID. With `waitMs` it waits up to that long for the command to finish, so a
 quick command returns its result in one call; `exec_with_secrets_status` takes `waitMs` too. The wait
-is capped at half of `WORKSPACE_TOOL_TIMEOUT_MS` (7.5 seconds by default), and it never stops the
-command. If the status is still `running`, poll `exec_with_secrets_status` until the result is
+is capped at half of `WORKSPACE_TOOL_TIMEOUT_MS` (7.5 seconds by default) and at the VM agent's
+`SECRET_EXEC_MAX_WAIT_MS` (8 seconds), and it never stops the command. If the status is still `running`, poll `exec_with_secrets_status` until the result is
 final. Use `exec_with_secrets_cancel` to stop a job (then poll until it reports the end). Reuse an idempotency
 key only to retry the identical request. Output is kept to 64 KiB per stream by default (`SECRET_EXEC_OUTPUT_BYTES`), from the beginning.
 

@@ -61,7 +61,7 @@ func (s *Server) runSecretExec(ctx context.Context, state *secretExecState, argv
 	state.Snapshot.Status = status
 	state.Snapshot.Execution.CompletedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	if err := s.persistSecretExecResultLocked(state); err != nil {
-		slog.Error("secret exec: result not persisted, will retry on the next status call",
+		slog.Error("secret exec: result not persisted, will retry on the next call",
 			"workspaceId", state.WorkspaceID, "jobId", state.Snapshot.JobID, "error", err)
 		state.PersistencePending = true
 	}
@@ -82,6 +82,21 @@ func (s *Server) persistSecretExecResultLocked(state *secretExecState) error {
 	return nil
 }
 
+// flushPendingSecretExecsLocked retries results the store refused earlier. The
+// caller of a finished job may never ask for it again, and until it is stored it
+// counts as running.
+func (s *Server) flushPendingSecretExecsLocked() {
+	for _, state := range s.secretExecJobs {
+		if !state.PersistencePending {
+			continue
+		}
+		if err := s.persistSecretExecResultLocked(state); err != nil {
+			slog.Error("secret exec: result still not persisted",
+				"workspaceId", state.WorkspaceID, "jobId", state.Snapshot.JobID, "error", err)
+		}
+	}
+}
+
 func (s *Server) handleMcpSecretExecStatus(w http.ResponseWriter, r *http.Request) {
 	s.secretExecStatus(w, r, false)
 }
@@ -89,6 +104,7 @@ func (s *Server) handleMcpSecretExecCancel(w http.ResponseWriter, r *http.Reques
 	s.secretExecStatus(w, r, true)
 }
 func (s *Server) secretExecStatus(w http.ResponseWriter, r *http.Request, cancel bool) {
+	received := time.Now()
 	workspace := r.PathValue("workspaceId")
 	if !s.requireNodeManagementAuth(w, r, workspace) {
 		return
@@ -100,7 +116,7 @@ func (s *Server) secretExecStatus(w http.ResponseWriter, r *http.Request, cancel
 		return
 	}
 	if !cancel {
-		waitForSecretExec(r, s.secretExecDone(id, workspace, session))
+		waitForSecretExec(r, received, s.secretExecDone(id, workspace, session))
 	}
 	s.writeSecretExecJob(w, id, secretExecScope(workspace, session), cancel)
 }
@@ -182,8 +198,12 @@ func (s *Server) resolveSecretExecContext(ctx context.Context, workspaceID, sess
 		return "", "", "", secretExecContextError{secretExecCodeSessionInactive, "Agent process is not active"}
 	}
 	current, _, _, err := s.resolveContainerForWorkspaceContext(ctx, workspaceID)
-	if err != nil || launched != current {
-		return "", "", "", secretExecContextError{secretExecCodeContainerChanged, "Session container is missing or changed"}
+	if err != nil {
+		slog.Warn("secret exec: session container lookup failed", "workspaceId", workspaceID, "error", err)
+		return "", "", "", secretExecContextError{secretExecCodeContainerUnavailable, "Session container could not be found"}
+	}
+	if launched != current {
+		return "", "", "", secretExecContextError{secretExecCodeContainerChanged, "Session container changed"}
 	}
 	return current, user, cwd, nil
 }

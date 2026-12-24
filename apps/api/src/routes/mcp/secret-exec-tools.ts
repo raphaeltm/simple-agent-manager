@@ -42,11 +42,7 @@ import {
   jsonRpcSuccess,
   type McpTokenData,
 } from './_helpers';
-import {
-  SECRET_EXEC_FAILURES,
-  secretExecFailure,
-  secretExecFailureCause,
-} from './secret-exec-failures';
+import { secretExecErrorMessage, secretExecFailureCause } from './secret-exec-failures';
 import { proxySecretExecOnVm } from './workspace-tools';
 
 const literal = v.pipe(
@@ -197,6 +193,7 @@ export async function handleSecretExec(
     );
   }
   const input = { workspaceId: token.workspaceId, agentSessionId: token.agentSessionId };
+  let sentJobId: string | null = null;
   try {
     const db = drizzle(env.DATABASE, { schema });
     const context = await resolveWorkspaceRuntimeAssetContext(db, input);
@@ -328,6 +325,7 @@ export async function handleSecretExec(
         secretNames: selectedNames,
         managedEnv: envVars,
       };
+      sentJobId = jobId;
       result = await proxySecretExecOnVm(env, token, 'start', jobId, body, request.waitMs);
     } else {
       const parsed = v.safeParse(operation === 'status' ? JobStatusSchema : JobSchema, params);
@@ -361,25 +359,14 @@ export async function handleSecretExec(
     });
   } catch (err) {
     // No remote body/exception echo: transport and decryption failures can carry secrets.
-    const failure = secretExecFailure(err);
     log.warn('secret_exec.failed', {
       operation,
       workspaceId: token.workspaceId,
       projectId: token.projectId,
       agentSessionId: token.agentSessionId,
+      ...(sentJobId ? { jobId: sentJobId } : {}),
       ...secretExecFailureCause(err),
     });
-    if (failure) {
-      return jsonRpcError(
-        requestId,
-        INTERNAL_ERROR,
-        `Secret execution refused (${failure}): ${SECRET_EXEC_FAILURES[failure]}`
-      );
-    }
-    return jsonRpcError(
-      requestId,
-      INTERNAL_ERROR,
-      'Secret execution unavailable: verify the active session, selected names and VM compatibility'
-    );
+    return jsonRpcError(requestId, INTERNAL_ERROR, secretExecErrorMessage(err, sentJobId));
   }
 }

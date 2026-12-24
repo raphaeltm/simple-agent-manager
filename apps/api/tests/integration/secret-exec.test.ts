@@ -18,6 +18,7 @@ import { mcpRoutes } from '../../src/routes/mcp';
 import type { JsonRpcResponse } from '../../src/routes/mcp/_helpers';
 import { SECRET_EXEC_FAILURES } from '../../src/routes/mcp/secret-exec-failures';
 import { encrypt } from '../../src/services/encryption';
+import { IoTimeoutError } from '../../src/services/fetch-timeout';
 import type { McpTokenData } from '../../src/services/mcp-token';
 import { createSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
 
@@ -26,6 +27,13 @@ afterEach(() => {
   sqlite?.close();
   vi.clearAllMocks();
 });
+
+/** What the VM agent received in one call. */
+function sent(call: number) {
+  const [, , url, options] = boundary.fetch.mock.calls[call];
+  const body = options.body ? JSON.parse(String(options.body)) : {};
+  return { query: new URL(url).searchParams, body };
+}
 
 async function fixture() {
   sqlite = new Database(':memory:');
@@ -207,12 +215,6 @@ describe('HTTP MCP → real auth/D1/encryption → mock VM HTTP', () => {
 
 describe('waiting for a quick command', () => {
   const run = { argv: ['true'], secretNames: [] };
-  const sent = (call: number) => {
-    const [, , url, options] = boundary.fetch.mock.calls[call];
-    const body = options.body ? JSON.parse(String(options.body)) : {};
-    return { query: new URL(url).searchParams, body };
-  };
-
   it('sends waitMs in the query string only, below the request timeout, and not as part of the request identity', async () => {
     const { env, token } = await fixture();
     for (const [id, waitMs] of [undefined, 3000, 600_000].entries()) {
@@ -300,6 +302,43 @@ describe('a refusal from the VM agent', () => {
     const error = await start(new Response(body, { status }));
     expect(error?.message).toContain(expected);
     expect(error?.message).not.toContain('synthetic-remote');
+  });
+
+  // The command may have started, and without the ID nobody could check it.
+  it('names the job when a start has no certain outcome', async () => {
+    const { env, token } = await fixture();
+    const call = async (failure: () => Promise<Response>, operation: 'start' | 'status') => {
+      boundary.fetch.mockReset().mockImplementation(failure);
+      const jobId = `sx-${'a'.repeat(64)}`;
+      const args = operation === 'start' ? { argv: ['true'], secretNames: [] } : { jobId };
+      return (await callMcp(1, args, token, env, operation)).error?.message ?? '';
+    };
+    const timeout = async () => {
+      throw new IoTimeoutError('Request timed out after 15000ms');
+    };
+    const refuse = (code: string) => async () => Response.json({ code }, { status: 503 });
+    const named = (message: string) => message.includes(`jobId ${sent(0).body.jobId} `);
+
+    expect(named(await call(timeout, 'start'))).toBe(true);
+    expect(named(await call(refuse('storage_unavailable'), 'start'))).toBe(true);
+    // The controls: these never started, and a status call already has its job.
+    expect(await call(refuse('session_inactive'), 'start')).not.toContain('jobId');
+    expect(await call(timeout, 'status')).toContain('did not answer in time');
+    expect(await call(timeout, 'status')).not.toContain('jobId');
+  });
+
+  it('logs a code it knows and never other remote text', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const logged = async (code: string) => {
+      warn.mockClear();
+      await start(Response.json({ code }, { status: 409 }));
+      return JSON.stringify(warn.mock.calls);
+    };
+    expect(await logged('key_conflict')).toContain('key_conflict');
+    const unknown = await logged('synthetic-remote');
+    expect(unknown).toContain('secret_exec.failed');
+    expect(unknown).not.toContain('synthetic-remote');
+    warn.mockRestore();
   });
 });
 
