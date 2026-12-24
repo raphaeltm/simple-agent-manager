@@ -15,11 +15,6 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 	// Health check
 	register("GET /health", s.handleHealth)
 
-	// Terminal WebSocket (single-session and multi-session)
-	register("GET /terminal/ws", s.handleTerminalWS)
-	register("GET /terminal/ws/multi", s.handleMultiTerminalWS)
-	register("POST /terminal/resize", s.handleTerminalResize)
-
 	// Node/workspace management routes (control-plane authenticated).
 	register("GET /workspaces", s.handleListWorkspaces)
 	register("POST /workspaces", s.handleCreateWorkspace)

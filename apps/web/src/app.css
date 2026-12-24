@@ -54,7 +54,7 @@
   --color-danger-tint: var(--sam-color-danger-tint);
   --color-info-tint: var(--sam-color-info-tint);
 
-  /* ── Tokyo Night Palette (terminal UI) ── */
+  /* ── Tokyo Night Palette (code views) ── */
   --color-tn-bg: var(--sam-color-tn-bg);
   --color-tn-bg-dark: var(--sam-color-tn-bg-dark);
   --color-tn-surface: var(--sam-color-tn-surface);

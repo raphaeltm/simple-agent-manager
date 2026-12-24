@@ -4,8 +4,8 @@ import type {
   DetectedPort,
   Event,
   PortsResponse,
-  TerminalTokenResponse,
   UpdateWorkspaceRequest,
+  WorkspaceConnectionTokenResponse,
   WorkspacePortsState,
   WorkspaceResponse,
 } from '@simple-agent-manager/shared';
@@ -258,10 +258,10 @@ export async function resumeAgentSession(
 }
 
 // =============================================================================
-// Terminal
+// Workspace connections
 // =============================================================================
-export async function getTerminalToken(workspaceId: string): Promise<TerminalTokenResponse> {
-  return request<TerminalTokenResponse>('/api/terminal/token', {
+export async function getWorkspaceConnectionToken(workspaceId: string): Promise<WorkspaceConnectionTokenResponse> {
+  return request<WorkspaceConnectionTokenResponse>('/api/workspace-connection/token', {
     method: 'POST',
     body: JSON.stringify({ workspaceId }),
   });

@@ -11,8 +11,8 @@ import { useTokenRefresh } from '../../hooks/useTokenRefresh';
 import { useVisibilityAwarePoll } from '../../hooks/useVisibilityAwarePoll';
 import { useWorkspacePorts } from '../../hooks/useWorkspacePorts';
 import {
-  getTerminalToken,
   getWorkspace,
+  getWorkspaceConnectionToken,
   listAgentSessions,
   listAgentSessionsLive,
   listWorkspaceEvents,
@@ -22,7 +22,6 @@ import {
   updateWorkspace,
 } from '../../lib/api';
 import { WORKSPACE_EVENTS_POLL_MS, WORKSPACE_STATE_POLL_MS } from '../../lib/poll-intervals';
-import { getAuthEpoch, isAuthRevoked, registerTerminalCleanup } from '../../lib/terminal-cleanup';
 import { isWorkspaceOperational } from '../../lib/workspace-status-utils';
 
 export interface UseWorkspaceCoreResult {
@@ -31,10 +30,7 @@ export interface UseWorkspaceCoreResult {
   error: string | null;
   setError: React.Dispatch<React.SetStateAction<string | null>>;
   actionLoading: boolean;
-  wsUrl: string | null;
-  terminalError: string | null;
-  terminalToken: string | null;
-  terminalLoading: boolean;
+  connectionToken: string | null;
   displayNameInput: string;
   setDisplayNameInput: React.Dispatch<React.SetStateAction<string>>;
   renaming: boolean;
@@ -45,33 +41,21 @@ export interface UseWorkspaceCoreResult {
   agentSessions: AgentSession[];
   setAgentSessions: React.Dispatch<React.SetStateAction<AgentSession[]>>;
   loadWorkspaceState: () => Promise<void>;
-  resolveTerminalWsUrl: () => Promise<string | null>;
-  refreshTerminalToken: () => Promise<void>;
   handleStop: () => Promise<void>;
   handleRestart: () => Promise<void>;
   handleRebuild: () => Promise<void>;
   handleRename: () => Promise<void>;
-  buildTerminalWsUrl: (token: string) => string | null;
-  terminalWsUrlCacheRef: React.RefObject<{ url: string; resolvedAt: number } | null>;
 }
 
-export function useWorkspaceCore(
-  id: string | undefined,
-  multiTerminalEnabled: boolean
-): UseWorkspaceCoreResult {
+export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult {
   const [workspace, setWorkspace] = useState<WorkspaceResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
-  const [wsUrl, setWsUrl] = useState<string | null>(null);
-  const [terminalError, setTerminalError] = useState<string | null>(null);
   const [displayNameInput, setDisplayNameInput] = useState('');
   const [renaming, setRenaming] = useState(false);
   const [workspaceEvents, setWorkspaceEvents] = useState<Event[]>([]);
   const [agentSessions, setAgentSessions] = useState<AgentSession[]>([]);
-
-  const terminalWsUrlCacheRef = useRef<{ url: string; resolvedAt: number } | null>(null);
-  const wsUrlSetRef = useRef(false);
 
   // Refs for polling effect — break the feedback loop where loadWorkspaceState
   // and workspace?.status in deps cause the effect to re-run on every state update.
@@ -84,47 +68,25 @@ export function useWorkspaceCore(
   // Proactive token refresh
   const tokenRefreshFetchToken = useCallback(async () => {
     if (!id) throw new Error('No workspace ID');
-    return getTerminalToken(id);
+    return getWorkspaceConnectionToken(id);
   }, [id]);
 
-  const {
-    token: terminalToken,
-    loading: terminalLoading,
-    error: tokenRefreshError,
-    refresh: refreshTerminalToken,
-  } = useTokenRefresh({
+  const { token: connectionToken } = useTokenRefresh({
     fetchToken: tokenRefreshFetchToken,
     enabled: isRunning && !!id,
   });
 
-  // Propagate token refresh errors
-  useEffect(() => {
-    if (tokenRefreshError) {
-      setTerminalError(tokenRefreshError);
-    }
-  }, [tokenRefreshError]);
-
   // Boot log streaming
   const { logs: streamedBootLogs } = useBootLogStream(id, workspace?.url, workspace?.status);
 
-  // Register cleanup for the WS URL cache so logout clears any cached
-  // bearer-bearing URL and the derived wsUrl state.
-  useEffect(() => {
-    return registerTerminalCleanup(() => {
-      terminalWsUrlCacheRef.current = null;
-      setWsUrl(null);
-      wsUrlSetRef.current = false;
-    });
-  }, []);
-
-  // Ref for terminalToken so loadWorkspaceState doesn't need it as a dependency.
+  // Ref for connectionToken so loadWorkspaceState doesn't need it as a dependency.
   // This prevents token refreshes from invalidating the callback and cascading
   // into the polling effect (the core cause of React error #185).
-  const terminalTokenRef = useRef(terminalToken);
-  terminalTokenRef.current = terminalToken;
+  const connectionTokenRef = useRef(connectionToken);
+  connectionTokenRef.current = connectionToken;
 
   // Load workspace state — depends only on `id` (stable).
-  // Reads terminalToken from ref to avoid callback identity changes on token refresh.
+  // Reads connectionToken from ref to avoid callback identity changes on token refresh.
   const loadWorkspaceState = useCallback(async () => {
     if (!id) return;
 
@@ -135,7 +97,7 @@ export function useWorkspaceCore(
       workspaceStatusRef.current = workspaceData.status;
       setDisplayNameInput(workspaceData.displayName || workspaceData.name);
 
-      const currentToken = terminalTokenRef.current;
+      const currentToken = connectionTokenRef.current;
       const wsRunning = isWorkspaceOperational(workspaceData.status);
       let sessionsData: AgentSession[] = [];
       if (wsRunning && workspaceData.url && currentToken) {
@@ -170,20 +132,20 @@ export function useWorkspaceCore(
   // (line where workspaceStatusRef.current = workspaceData.status), so it's always
   // current before the next interval tick. No separate sync effect needed.
 
-  // Reload once when terminal token first becomes available.
+  // Reload once when connection token first becomes available.
   // The initial load (from the polling effect) may run before the token is ready,
   // causing it to fall back to CP-only sessions. This ensures live sessions are
   // fetched once the token arrives, without re-triggering on every token refresh.
   const hasLoadedWithTokenRef = useRef(false);
   useEffect(() => {
-    if (terminalToken && !hasLoadedWithTokenRef.current) {
+    if (connectionToken && !hasLoadedWithTokenRef.current) {
       hasLoadedWithTokenRef.current = true;
       void loadWorkspaceStateRef.current();
     }
-    if (!terminalToken) {
+    if (!connectionToken) {
       hasLoadedWithTokenRef.current = false;
     }
-  }, [terminalToken]);
+  }, [connectionToken]);
 
   // Load/reload workspace — depends ONLY on `id`.
   // The polling interval reads workspace status and loadWorkspaceState from refs,
@@ -213,94 +175,30 @@ export function useWorkspaceCore(
     { enabled: Boolean(id) }
   );
 
-  // Build terminal WebSocket URL
-  const buildTerminalWsUrl = useCallback(
-    (token: string): string | null => {
-      if (!workspace?.url) return null;
-      try {
-        const url = new URL(workspace.url);
-        const wsProtocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsPath = multiTerminalEnabled ? '/terminal/ws/multi' : '/terminal/ws';
-        return `${wsProtocol}//${url.host}${wsPath}?token=${encodeURIComponent(token)}`;
-      } catch {
-        return null;
-      }
-    },
-    [workspace?.url, multiTerminalEnabled]
-  );
-
-  // Clear cache when URL changes
-  useEffect(() => {
-    terminalWsUrlCacheRef.current = null;
-  }, [workspace?.url, id, multiTerminalEnabled]);
-
-  // Resolve terminal WS URL (cached)
-  const resolveTerminalWsUrl = useCallback(async (): Promise<string | null> => {
-    if (!id || isAuthRevoked()) return null;
-
-    const cached = terminalWsUrlCacheRef.current;
-    if (cached && Date.now() - cached.resolvedAt < 15_000) {
-      return cached.url;
-    }
-
-    const epochAtStart = getAuthEpoch();
-    const { token } = await getTerminalToken(id);
-    if (isAuthRevoked() || getAuthEpoch() !== epochAtStart) return null;
-    const resolvedUrl = buildTerminalWsUrl(token);
-    if (!resolvedUrl) {
-      throw new Error('Invalid workspace URL');
-    }
-    terminalWsUrlCacheRef.current = { url: resolvedUrl, resolvedAt: Date.now() };
-    return resolvedUrl;
-  }, [id, buildTerminalWsUrl]);
-
-  // Derive WebSocket URL from token (initial set only)
-  useEffect(() => {
-    if (!workspace?.url || !terminalToken || !isRunning) {
-      setWsUrl(null);
-      wsUrlSetRef.current = false;
-      return;
-    }
-
-    if (wsUrlSetRef.current) return;
-
-    const nextUrl = buildTerminalWsUrl(terminalToken);
-    if (!nextUrl) {
-      setWsUrl(null);
-      setTerminalError('Invalid workspace URL');
-      return;
-    }
-
-    setWsUrl(nextUrl);
-    terminalWsUrlCacheRef.current = { url: nextUrl, resolvedAt: Date.now() };
-    setTerminalError(null);
-    wsUrlSetRef.current = true;
-  }, [workspace?.url, terminalToken, isRunning, buildTerminalWsUrl]);
-
   // Poll detected ports
   const { ports: detectedPorts } = useWorkspacePorts(
     workspace?.url ?? undefined,
     id,
-    terminalToken ?? undefined,
+    connectionToken ?? undefined,
     workspace?.status
   );
 
   // Fetch workspace events from VM Agent.
-  // Depends on terminalToken directly (safe — this effect only reads state, it does
-  // not set any state that feeds back into terminalToken, so no feedback loop).
-  // The terminalToken dep ensures events are fetched once the token arrives.
+  // Depends on connectionToken directly (safe — this effect only reads state, it does
+  // not set any state that feeds back into connectionToken, so no feedback loop).
+  // The connectionToken dep ensures events are fetched once the token arrives.
   const workspaceUrl = workspace?.url;
-  const eventsEnabled = Boolean(id && workspaceUrl && terminalToken && isRunning);
+  const eventsEnabled = Boolean(id && workspaceUrl && connectionToken && isRunning);
 
   const fetchWorkspaceEvents = useCallback(async () => {
-    if (!id || !workspaceUrl || !terminalToken) return;
+    if (!id || !workspaceUrl || !connectionToken) return;
     try {
-      const data = await listWorkspaceEvents(workspaceUrl, id, terminalToken, 50);
+      const data = await listWorkspaceEvents(workspaceUrl, id, connectionToken, 50);
       setWorkspaceEvents(data.events || []);
     } catch {
       // Events are secondary — polling retries
     }
-  }, [id, workspaceUrl, terminalToken]);
+  }, [id, workspaceUrl, connectionToken]);
 
   useEffect(() => {
     if (!eventsEnabled) return;
@@ -343,9 +241,7 @@ export function useWorkspaceCore(
 
   const handleRebuild = async () => {
     if (!id) return;
-    const confirmed = window.confirm(
-      'This will rebuild the devcontainer from scratch. Any unsaved terminal state will be lost. Continue?'
-    );
+    const confirmed = window.confirm('This will rebuild the devcontainer from scratch. Continue?');
     if (!confirmed) return;
     try {
       setActionLoading(true);
@@ -380,10 +276,7 @@ export function useWorkspaceCore(
     error,
     setError,
     actionLoading,
-    wsUrl,
-    terminalError,
-    terminalToken,
-    terminalLoading,
+    connectionToken,
     displayNameInput,
     setDisplayNameInput,
     renaming,
@@ -394,13 +287,9 @@ export function useWorkspaceCore(
     agentSessions,
     setAgentSessions,
     loadWorkspaceState,
-    resolveTerminalWsUrl,
-    refreshTerminalToken,
     handleStop,
     handleRestart,
     handleRebuild,
     handleRename,
-    buildTerminalWsUrl,
-    terminalWsUrlCacheRef,
   };
 }

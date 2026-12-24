@@ -176,7 +176,7 @@ describe('SessionShareDialog — sharing', () => {
     ).toBeInTheDocument();
     expect(
       within(dialog).getByText(
-        "They can also look through the repository's files and changes. The terminal, open ports and the workspace page stay yours."
+        "They can also look through the repository's files and changes. Open ports and the workspace page stay yours."
       )
     ).toBeInTheDocument();
     expect(

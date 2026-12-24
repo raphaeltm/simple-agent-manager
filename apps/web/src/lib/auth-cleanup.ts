@@ -1,11 +1,9 @@
-export const TERMINAL_SESSION_STORAGE_PREFIX = 'sam-terminal-sessions-';
-
 type CleanupFn = () => void;
 const cleanupCallbacks = new Set<CleanupFn>();
 
 let authEpoch = 0;
 
-export function registerTerminalCleanup(fn: CleanupFn): () => void {
+export function registerAuthCleanup(fn: CleanupFn): () => void {
   cleanupCallbacks.add(fn);
   return () => {
     cleanupCallbacks.delete(fn);
@@ -26,7 +24,7 @@ export function resetAuthRevoked(): void {
   }
 }
 
-export function cleanupTerminalSecrets(): void {
+export function cleanupAuthSecrets(): void {
   if (authEpoch % 2 === 0) {
     authEpoch++;
   }
@@ -38,8 +36,6 @@ export function cleanupTerminalSecrets(): void {
       // best-effort — never let one callback block the rest
     }
   }
-
-  clearTerminalSessionStorage();
 }
 
 const BROADCAST_CHANNEL_NAME = 'sam-auth-revocation';
@@ -75,8 +71,6 @@ function runLocalCleanup(): void {
       // best-effort
     }
   }
-
-  clearTerminalSessionStorage();
 }
 
 export function broadcastAuthRevocation(): void {
@@ -94,21 +88,3 @@ export function teardownAuthBroadcastListener(): void {
     broadcastChannel = null;
   }
 }
-
-function clearTerminalSessionStorage(): void {
-  try {
-    const keysToRemove: string[] = [];
-    for (let i = 0; i < sessionStorage.length; i++) {
-      const key = sessionStorage.key(i);
-      if (key?.startsWith(TERMINAL_SESSION_STORAGE_PREFIX)) {
-        keysToRemove.push(key);
-      }
-    }
-    for (const key of keysToRemove) {
-      sessionStorage.removeItem(key);
-    }
-  } catch {
-    // sessionStorage unavailable (private browsing, etc.)
-  }
-}
-

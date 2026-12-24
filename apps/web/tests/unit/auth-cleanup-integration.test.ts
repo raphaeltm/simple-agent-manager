@@ -1,21 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-describe('signOut terminal cleanup integration', () => {
+describe('signOut auth cleanup integration', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
   });
 
-  it('calls cleanupTerminalSecrets and broadcastAuthRevocation before the auth sign-out request', async () => {
+  it('calls cleanupAuthSecrets and broadcastAuthRevocation before the auth sign-out request', async () => {
     const callOrder: string[] = [];
     const cleanupMock = vi.fn(() => callOrder.push('cleanup'));
     const broadcastMock = vi.fn(() => callOrder.push('broadcast'));
 
-    vi.doMock('../../src/lib/terminal-cleanup', () => ({
-      cleanupTerminalSecrets: cleanupMock,
+    vi.doMock('../../src/lib/auth-cleanup', () => ({
+      cleanupAuthSecrets: cleanupMock,
       broadcastAuthRevocation: broadcastMock,
       resetAuthRevoked: vi.fn(),
-      TERMINAL_SESSION_STORAGE_PREFIX: 'sam-terminal-sessions-',
     }));
 
     vi.doMock('better-auth/react', () => ({
@@ -68,11 +67,10 @@ describe('signOut terminal cleanup integration', () => {
   it('resets authRevoked if sign-out throws (rollback)', async () => {
     const resetMock = vi.fn();
 
-    vi.doMock('../../src/lib/terminal-cleanup', () => ({
-      cleanupTerminalSecrets: vi.fn(),
+    vi.doMock('../../src/lib/auth-cleanup', () => ({
+      cleanupAuthSecrets: vi.fn(),
       broadcastAuthRevocation: vi.fn(),
       resetAuthRevoked: resetMock,
-      TERMINAL_SESSION_STORAGE_PREFIX: 'sam-terminal-sessions-',
     }));
 
     vi.doMock('better-auth/react', () => ({

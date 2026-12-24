@@ -17,7 +17,7 @@ import { parsePositiveInt } from '../../lib/route-helpers';
 import {
   signNodeManagementToken,
   signPortAccessToken,
-  signTerminalToken,
+  signWorkspaceConnectionToken,
 } from '../../services/jwt';
 import { fetchNodeAgent } from '../../services/node-agent';
 import { getNodeBackendBaseUrl } from '../../services/node-agent-readiness';
@@ -159,7 +159,7 @@ export async function proxyToVmAgent(
   const workspace = await lookupWorkspaceForVmAgent(env, workspaceId, projectId);
 
   // Generate workspace token for VM agent auth
-  const { token } = await signTerminalToken(userId, workspaceId, env);
+  const { token } = await signWorkspaceConnectionToken(userId, workspaceId, env);
 
   // Construct VM agent URL (two-level subdomain to bypass CF same-zone routing)
   // Token sent as Bearer header (not query param) per workspace_routing.go contract

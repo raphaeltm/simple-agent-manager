@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   getWorkspace: vi.fn(),
-  getTerminalToken: vi.fn(),
+  getWorkspaceConnectionToken: vi.fn(),
   stopWorkspace: vi.fn(),
   restartWorkspace: vi.fn(),
   listWorkspaceEvents: vi.fn(),
@@ -26,7 +26,6 @@ const mocks = vi.hoisted(() => ({
   listAgentSessionsLive: vi.fn(),
   useAcpSession: vi.fn(),
   featureFlags: {
-    multiTerminal: false,
     conversationView: false,
     mobileOptimized: true,
     debugMode: false,
@@ -53,7 +52,7 @@ vi.mock('../../../src/lib/api', async (importOriginal) => ({
     }
   },
   getWorkspace: mocks.getWorkspace,
-  getTerminalToken: mocks.getTerminalToken,
+  getWorkspaceConnectionToken: mocks.getWorkspaceConnectionToken,
   stopWorkspace: mocks.stopWorkspace,
   restartWorkspace: mocks.restartWorkspace,
   listWorkspaceEvents: mocks.listWorkspaceEvents,
@@ -76,63 +75,6 @@ vi.mock('../../../src/lib/api', async (importOriginal) => ({
   getTranscribeApiUrl: () => 'https://api.example.com/api/transcribe',
   getClientErrorsApiUrl: () => 'https://api.example.com/api/client-errors',
 }));
-
-vi.mock('@simple-agent-manager/terminal', async () => {
-  const React = await import('react');
-  const MultiTerminal = React.forwardRef(({ onSessionsChange }: any, ref: any) => {
-    const [sessions, setSessions] = React.useState([
-      { id: 'term-1', name: 'Terminal 1', status: 'connected' },
-    ]);
-    const [activeSessionId, setActiveSessionId] = React.useState<string | null>('term-1');
-    const counterRef = React.useRef(1);
-
-    React.useEffect(() => {
-      onSessionsChange?.(sessions, activeSessionId);
-    }, [sessions, activeSessionId, onSessionsChange]);
-
-    React.useImperativeHandle(
-      ref,
-      () => ({
-        createSession: () => {
-          counterRef.current += 1;
-          const next = counterRef.current;
-          const sessionId = `term-${next}`;
-          setSessions((prev: any[]) => [
-            ...prev,
-            { id: sessionId, name: `Terminal ${next}`, status: 'connected' },
-          ]);
-          setActiveSessionId(sessionId);
-          return sessionId;
-        },
-        closeSession: (sessionId: string) => {
-          setSessions((prev: any[]) => {
-            const next = prev.filter((session) => session.id !== sessionId);
-            setActiveSessionId(next[0]?.id ?? null);
-            return next;
-          });
-        },
-        activateSession: (sessionId: string) => {
-          setActiveSessionId(sessionId);
-        },
-        renameSession: (sessionId: string, name: string) => {
-          setSessions((prev: any[]) =>
-            prev.map((session) => (session.id === sessionId ? { ...session, name } : session))
-          );
-        },
-        focus: vi.fn(),
-      }),
-      []
-    );
-
-    return <div data-testid="multi-terminal">multi-terminal</div>;
-  });
-  MultiTerminal.displayName = 'MockMultiTerminal';
-
-  return {
-    Terminal: () => <div data-testid="terminal">terminal</div>,
-    MultiTerminal,
-  };
-});
 
 vi.mock('@simple-agent-manager/acp-client', () => ({
   useAcpMessages: () => ({
@@ -201,19 +143,9 @@ function setMobileViewport() {
   });
 }
 
-async function findCloseTerminalButton() {
-  const closeButtons = await screen.findAllByRole(
-    'button',
-    { name: /Close Terminal/ },
-    { timeout: 10_000 }
-  );
-  return closeButtons[0];
-}
-
 describe('Workspace page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.featureFlags.multiTerminal = false;
     mocks.featureFlags.conversationView = false;
     mocks.featureFlags.mobileOptimized = true;
     mocks.featureFlags.debugMode = false;
@@ -258,7 +190,7 @@ describe('Workspace page', () => {
       updatedAt: '2026-02-08T00:00:00.000Z',
       url: 'https://ws-ws-123.example.com',
     });
-    mocks.getTerminalToken.mockResolvedValue({
+    mocks.getWorkspaceConnectionToken.mockResolvedValue({
       token: 'tok_123',
       expiresAt: '2026-02-08T01:00:00.000Z',
       workspaceUrl: 'https://ws-ws-123.example.com',
@@ -329,62 +261,7 @@ describe('Workspace page', () => {
     });
   });
 
-  describe('multi-terminal tab lifecycle', () => {
-    it('closing active terminal tab focuses a running chat tab', async () => {
-      mocks.featureFlags.multiTerminal = true;
-      const sessionData = {
-        id: 'sess-1',
-        workspaceId: 'ws-123',
-        status: 'running',
-        label: 'Claude Chat',
-        createdAt: '2026-02-08T00:10:00.000Z',
-        updatedAt: '2026-02-08T00:10:00.000Z',
-      };
-      mocks.listAgentSessions.mockResolvedValue([sessionData]);
-      mocks.listAgentSessionsLive.mockResolvedValue([sessionData]);
-
-      renderWorkspace('/workspaces/ws-123', true);
-
-      const closeTerminalButton = await findCloseTerminalButton();
-      expect(closeTerminalButton).toBeInTheDocument();
-      expect(screen.getByRole('tab', { name: 'Chat tab: Claude Chat' })).toBeInTheDocument();
-
-      fireEvent.click(closeTerminalButton);
-
-      await waitFor(() => {
-        const probe = screen.getByTestId('location-probe').textContent ?? '';
-        expect(probe).toContain('view=conversation');
-        expect(probe).toContain('sessionId=sess-1');
-      });
-      expect(
-        screen.queryByRole('tab', { name: 'Terminal tab: Terminal 1' })
-      ).not.toBeInTheDocument();
-    }, 15_000);
-
-    it('allows creating a new terminal from + menu after closing the last terminal tab', async () => {
-      mocks.featureFlags.multiTerminal = true;
-      mocks.listAgentSessions.mockResolvedValue([]);
-
-      renderWorkspace('/workspaces/ws-123', true);
-
-      const closeTerminalButton = await findCloseTerminalButton();
-      expect(closeTerminalButton).toBeInTheDocument();
-      fireEvent.click(closeTerminalButton);
-
-      await waitFor(() => {
-        expect(screen.queryByRole('tab', { name: /Terminal tab:/ })).not.toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByRole('button', { name: 'Create terminal or chat session' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Terminal' }));
-
-      await waitFor(() => {
-        expect(screen.getByRole('tab', { name: /Terminal tab: Terminal/ })).toBeInTheDocument();
-      });
-    }, 15_000);
-  });
-
-  it('renders workspace detail with terminal and session sidebar', async () => {
+  it('renders workspace detail and chat tools without terminal controls', async () => {
     renderWorkspace('/workspaces/ws-123');
 
     await waitFor(() => {
@@ -393,13 +270,22 @@ describe('Workspace page', () => {
 
     expect(await screen.findByText('Workspace A')).toBeInTheDocument();
     expect(screen.getByText('octo/repo@main')).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByTestId('terminal')).toBeInTheDocument();
-    });
+    expect(screen.queryByRole('tab', { name: /Terminal/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create chat session' })).toBeInTheDocument();
     expect(screen.getByText(/Events/)).toBeInTheDocument();
   });
 
-  it('treats recovery workspace status as active for terminal access', async () => {
+  it('opens old terminal view links as chat and keeps file and Git tools', async () => {
+    renderWorkspace('/workspaces/ws-123?view=terminal');
+    expect(await screen.findByText('No chats yet')).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /Terminal/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Browse files' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Create chat session' }));
+    expect(screen.queryByRole('button', { name: 'Terminal' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Claude Code' })).toBeInTheDocument();
+  });
+
+  it('treats recovery workspace status as active for workspace connections', async () => {
     mocks.getWorkspace.mockResolvedValue({
       id: 'ws-123',
       nodeId: 'node-1',
@@ -422,7 +308,7 @@ describe('Workspace page', () => {
 
     expect(await screen.findByText('Recovery')).toBeInTheDocument();
     await waitFor(() => {
-      expect(mocks.getTerminalToken).toHaveBeenCalledWith('ws-123');
+      expect(mocks.getWorkspaceConnectionToken).toHaveBeenCalledWith('ws-123');
     });
   });
 
@@ -465,7 +351,7 @@ describe('Workspace page', () => {
       updatedAt: '2026-02-08T00:10:00.000Z',
     };
     // Multiple mocks needed: loadWorkspaceState re-runs when workspace.status
-    // changes and when terminalToken becomes available (live session fallback).
+    // changes and when connectionToken becomes available (live session fallback).
     mocks.listAgentSessions.mockResolvedValue([sessionData]);
     mocks.listAgentSessionsLive.mockResolvedValueOnce([sessionData]);
     mocks.listAgentSessionsLive.mockResolvedValueOnce([sessionData]);
@@ -484,7 +370,7 @@ describe('Workspace page', () => {
     await waitFor(() => {
       const probe = screen.getByTestId('location-probe');
       expect(probe.textContent).toContain('/workspaces/ws-123?');
-      expect(probe.textContent).toContain('view=terminal');
+      expect(probe.textContent).toContain('view=conversation');
       expect(probe.textContent).not.toContain('sessionId=');
     });
   });
@@ -523,36 +409,11 @@ describe('Workspace page', () => {
     expect(resolvedUrl).toBeTruthy();
     expect(resolvedUrl!).toContain('sessionId=sess-1');
     expect(resolvedUrl!).not.toContain('takeover=');
-    expect(mocks.getTerminalToken).toHaveBeenCalledWith('ws-123');
+    expect(mocks.getWorkspaceConnectionToken).toHaveBeenCalledWith('ws-123');
     await waitFor(() => {
       // ChatSession uses resolver mode, so wsUrl is intentionally null.
       const wsUrlValues = mocks.useAcpSession.mock.calls.map(([options]) => options?.wsUrl);
       expect(wsUrlValues.some((value) => value === null)).toBe(true);
-    });
-  });
-
-  it('shows retry action with terminal connection error messaging', async () => {
-    mocks.getTerminalToken.mockRejectedValueOnce(new Error('Workspace not found or has no VM IP'));
-    mocks.getTerminalToken.mockResolvedValueOnce({
-      token: 'tok_retry',
-      expiresAt: '2026-02-08T01:00:00.000Z',
-      workspaceUrl: 'https://ws-ws-123.example.com',
-    });
-
-    renderWorkspace('/workspaces/ws-123');
-
-    expect(await screen.findByText('Connection Failed')).toBeInTheDocument();
-    // With R3 useTokenRefresh, the raw error message is shown directly
-    expect(await screen.findByText('Workspace not found or has no VM IP')).toBeInTheDocument();
-
-    const callsBeforeRetry = mocks.getTerminalToken.mock.calls.length;
-    fireEvent.click(screen.getByRole('button', { name: 'Retry Connection' }));
-
-    await waitFor(() => {
-      expect(mocks.getTerminalToken.mock.calls.length).toBeGreaterThan(callsBeforeRetry);
-    });
-    await waitFor(() => {
-      expect(screen.getByTestId('terminal')).toBeInTheDocument();
     });
   });
 
@@ -644,11 +505,11 @@ describe('Workspace page', () => {
     await waitFor(() => {
       expect(mocks.listAgents).toHaveBeenCalled();
       expect(
-        screen.getByRole('button', { name: 'Create terminal or chat session' })
+        screen.getByRole('button', { name: 'Create chat session' })
       ).not.toBeDisabled();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create terminal or chat session' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create chat session' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Claude Code' }));
 
     await waitFor(() => {
@@ -697,13 +558,13 @@ describe('Workspace page', () => {
     await waitFor(() => {
       expect(mocks.listAgents).toHaveBeenCalled();
       expect(
-        screen.getByRole('button', { name: 'Create terminal or chat session' })
+        screen.getByRole('button', { name: 'Create chat session' })
       ).not.toBeDisabled();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create terminal or chat session' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create chat session' }));
 
-    expect(await screen.findByRole('button', { name: 'Terminal' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Terminal' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Claude Code' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Codex' }));
 
@@ -890,7 +751,7 @@ describe('Workspace page', () => {
       renderWorkspace('/workspaces/ws-123');
       await screen.findByText('Workspace A');
 
-      // Wait for events to load (fetched from VM Agent after terminal token is available)
+      // Wait for events to load (fetched from VM Agent after connection token is available)
       await waitFor(() => {
         expect(mocks.listWorkspaceEvents).toHaveBeenCalled();
       });

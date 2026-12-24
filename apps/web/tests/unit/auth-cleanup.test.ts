@@ -2,16 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   broadcastAuthRevocation,
-  cleanupTerminalSecrets,
+  cleanupAuthSecrets,
   getAuthEpoch,
   initAuthBroadcastListener,
   isAuthRevoked,
-  registerTerminalCleanup,
+  registerAuthCleanup,
   resetAuthRevoked,
   teardownAuthBroadcastListener,
-} from '../../src/lib/terminal-cleanup';
+} from '../../src/lib/auth-cleanup';
 
-describe('terminal-cleanup', () => {
+describe('auth-cleanup', () => {
   beforeEach(() => {
     resetAuthRevoked();
     sessionStorage.clear();
@@ -23,14 +23,14 @@ describe('terminal-cleanup', () => {
     teardownAuthBroadcastListener();
   });
 
-  describe('registerTerminalCleanup', () => {
-    it('calls registered cleanup functions on cleanupTerminalSecrets', () => {
+  describe('registerAuthCleanup', () => {
+    it('calls registered cleanup functions on cleanupAuthSecrets', () => {
       const fn1 = vi.fn();
       const fn2 = vi.fn();
-      const unreg1 = registerTerminalCleanup(fn1);
-      const unreg2 = registerTerminalCleanup(fn2);
+      const unreg1 = registerAuthCleanup(fn1);
+      const unreg2 = registerAuthCleanup(fn2);
 
-      cleanupTerminalSecrets();
+      cleanupAuthSecrets();
 
       expect(fn1).toHaveBeenCalledTimes(1);
       expect(fn2).toHaveBeenCalledTimes(1);
@@ -41,10 +41,10 @@ describe('terminal-cleanup', () => {
 
     it('returns an unregister function that prevents future calls', () => {
       const fn = vi.fn();
-      const unregister = registerTerminalCleanup(fn);
+      const unregister = registerAuthCleanup(fn);
       unregister();
 
-      cleanupTerminalSecrets();
+      cleanupAuthSecrets();
 
       expect(fn).not.toHaveBeenCalled();
     });
@@ -54,10 +54,10 @@ describe('terminal-cleanup', () => {
         throw new Error('boom');
       });
       const fn2 = vi.fn();
-      const unreg1 = registerTerminalCleanup(fn1);
-      const unreg2 = registerTerminalCleanup(fn2);
+      const unreg1 = registerAuthCleanup(fn1);
+      const unreg2 = registerAuthCleanup(fn2);
 
-      cleanupTerminalSecrets();
+      cleanupAuthSecrets();
 
       expect(fn1).toHaveBeenCalled();
       expect(fn2).toHaveBeenCalled();
@@ -74,7 +74,7 @@ describe('terminal-cleanup', () => {
     });
 
     it('odd epoch = revoked, even epoch = not revoked', () => {
-      cleanupTerminalSecrets();
+      cleanupAuthSecrets();
       expect(getAuthEpoch() % 2).toBe(1);
       expect(isAuthRevoked()).toBe(true);
 
@@ -85,11 +85,11 @@ describe('terminal-cleanup', () => {
 
     it('epoch monotonically increases through cleanup/reset cycles', () => {
       const e0 = getAuthEpoch();
-      cleanupTerminalSecrets();
+      cleanupAuthSecrets();
       const e1 = getAuthEpoch();
       resetAuthRevoked();
       const e2 = getAuthEpoch();
-      cleanupTerminalSecrets();
+      cleanupAuthSecrets();
       const e3 = getAuthEpoch();
 
       expect(e1).toBeGreaterThan(e0);
@@ -105,7 +105,7 @@ describe('terminal-cleanup', () => {
 
     it('epoch captures identity boundary — stale epoch means different auth context', () => {
       const epochAtFetchStart = getAuthEpoch();
-      cleanupTerminalSecrets();
+      cleanupAuthSecrets();
       resetAuthRevoked();
       expect(getAuthEpoch()).not.toBe(epochAtFetchStart);
     });
@@ -141,7 +141,7 @@ describe('terminal-cleanup', () => {
       teardownAuthBroadcastListener();
 
       const fn = vi.fn();
-      const unreg = registerTerminalCleanup(fn);
+      const unreg = registerAuthCleanup(fn);
 
       let messageHandler: ((event: MessageEvent) => void) | null = null;
       class MockBC {
@@ -198,7 +198,7 @@ describe('terminal-cleanup', () => {
       teardownAuthBroadcastListener();
 
       const fn = vi.fn();
-      const unreg = registerTerminalCleanup(fn);
+      const unreg = registerAuthCleanup(fn);
 
       let messageHandler: ((event: MessageEvent) => void) | null = null;
       class MockBC {
@@ -230,7 +230,7 @@ describe('terminal-cleanup', () => {
       teardownAuthBroadcastListener();
 
       const fn = vi.fn();
-      const unreg = registerTerminalCleanup(fn);
+      const unreg = registerAuthCleanup(fn);
 
       let messageHandler: ((event: MessageEvent) => void) | null = null;
       class MockBC {
@@ -288,57 +288,14 @@ describe('terminal-cleanup', () => {
     });
   });
 
-  describe('sessionStorage cleanup', () => {
-    it('removes all sam-terminal-sessions-* keys including bearer URLs', () => {
-      const realisticPayload = JSON.stringify({
-        sessions: [{ name: 'Terminal 1', order: 0, serverSessionId: 's1' }],
-        counter: 2,
-        wsUrl: 'wss://ws-abc123.sammy.party/terminal/ws/multi?token=test-placeholder.fake-bearer',
-      });
-      sessionStorage.setItem('sam-terminal-sessions-ws1', realisticPayload);
-      sessionStorage.setItem('sam-terminal-sessions-ws2', '{"sessions":[]}');
-      sessionStorage.setItem('other-key', 'keep');
-
-      cleanupTerminalSecrets();
-
-      expect(sessionStorage.getItem('sam-terminal-sessions-ws1')).toBeNull();
-      expect(sessionStorage.getItem('sam-terminal-sessions-ws2')).toBeNull();
-      expect(sessionStorage.getItem('other-key')).toBe('keep');
-    });
-
-    it('ensures no token substring remains in sessionStorage after cleanup', () => {
-      const tokenSubstring = 'test-placeholder';
-      sessionStorage.setItem(
-        'sam-terminal-sessions-ws1',
-        `{"wsUrl":"wss://ws-x.sammy.party/terminal/ws?token=${tokenSubstring}.rest"}`
-      );
-
-      cleanupTerminalSecrets();
-
-      for (let i = 0; i < sessionStorage.length; i++) {
-        const key = sessionStorage.key(i)!;
-        const value = sessionStorage.getItem(key) ?? '';
-        expect(value).not.toContain(tokenSubstring);
-      }
-    });
-
-    it('leaves sessionStorage untouched when no terminal keys exist', () => {
-      sessionStorage.setItem('unrelated', 'data');
-
-      cleanupTerminalSecrets();
-
-      expect(sessionStorage.getItem('unrelated')).toBe('data');
-    });
-  });
-
   describe('idempotency', () => {
     it('can be called multiple times safely — stays revoked', () => {
       const fn = vi.fn();
-      const unreg = registerTerminalCleanup(fn);
+      const unreg = registerAuthCleanup(fn);
 
-      cleanupTerminalSecrets();
-      cleanupTerminalSecrets();
-      cleanupTerminalSecrets();
+      cleanupAuthSecrets();
+      cleanupAuthSecrets();
+      cleanupAuthSecrets();
 
       expect(fn).toHaveBeenCalledTimes(3);
       expect(isAuthRevoked()).toBe(true);
@@ -347,18 +304,18 @@ describe('terminal-cleanup', () => {
     });
 
     it('two consecutive calls do not flip revocation back to false', () => {
-      cleanupTerminalSecrets();
+      cleanupAuthSecrets();
       expect(isAuthRevoked()).toBe(true);
 
-      cleanupTerminalSecrets();
+      cleanupAuthSecrets();
       expect(isAuthRevoked()).toBe(true);
     });
 
     it('epoch only advances once per cleanup cycle (idempotent increment)', () => {
       const epochBefore = getAuthEpoch();
-      cleanupTerminalSecrets();
+      cleanupAuthSecrets();
       const epochAfterFirst = getAuthEpoch();
-      cleanupTerminalSecrets();
+      cleanupAuthSecrets();
       const epochAfterSecond = getAuthEpoch();
 
       expect(epochAfterFirst).toBe(epochBefore + 1);
@@ -370,7 +327,7 @@ describe('terminal-cleanup', () => {
     it('epoch captured before async work detects same-tick cleanup+reset', () => {
       const epochAtFetchStart = getAuthEpoch();
 
-      cleanupTerminalSecrets();
+      cleanupAuthSecrets();
       resetAuthRevoked();
 
       expect(isAuthRevoked()).toBe(false);
@@ -380,7 +337,7 @@ describe('terminal-cleanup', () => {
     it('stale epoch blocks token storage even when isAuthRevoked is false', () => {
       const epochAtFetchStart = getAuthEpoch();
 
-      cleanupTerminalSecrets();
+      cleanupAuthSecrets();
       resetAuthRevoked();
 
       const shouldStore = !isAuthRevoked() && getAuthEpoch() === epochAtFetchStart;

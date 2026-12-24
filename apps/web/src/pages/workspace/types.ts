@@ -1,38 +1,25 @@
 import type { AgentHostStatus, AgentSession, WorktreeInfo } from '@simple-agent-manager/shared';
-import type { MultiTerminalSessionSnapshot } from '@simple-agent-manager/terminal';
 
 import type { GitStatusData } from '../../lib/api';
 
-/** View modes */
-export type ViewMode = 'terminal' | 'conversation';
-
-export type WorkspaceTab =
-  | {
-      id: string;
-      kind: 'terminal';
-      sessionId: string;
-      title: string;
-      status: MultiTerminalSessionSnapshot['status'];
-      badge?: string;
-    }
-  | {
-      id: string;
-      kind: 'chat';
-      /** Identifies the conversation shown: the linked project chat, or the agent session. */
-      sessionId: string;
-      /**
-       * The agent session that Stop and rename act on (`agent_sessions.id`). For a linked
-       * project chat this is the chat's canonical agent session, and `null` until it is known
-       * or when the chat has none, in which case there is nothing to stop.
-       */
-      agentSessionId: string | null;
-      title: string;
-      /** The agent session's status; `null` when no agent session is known. */
-      status: AgentSession['status'] | null;
-      hostStatus?: AgentHostStatus | null;
-      viewerCount?: number | null;
-      badge?: string;
-    };
+export type WorkspaceTab = {
+  id: string;
+  kind: 'chat';
+  /** Identifies the conversation shown: the linked project chat, or the agent session. */
+  sessionId: string;
+  /**
+   * The agent session that Stop and rename act on (`agent_sessions.id`). For a linked
+   * project chat this is the chat's canonical agent session, and `null` until it is known
+   * or when the chat has none, in which case there is nothing to stop.
+   */
+  agentSessionId: string | null;
+  title: string;
+  /** The agent session's status; `null` when no agent session is known. */
+  status: AgentSession['status'] | null;
+  hostStatus?: AgentHostStatus | null;
+  viewerCount?: number | null;
+  badge?: string;
+};
 
 /**
  * A chat tab for a workspace's linked project chat: it shows the chat transcript, while
@@ -51,19 +38,6 @@ export function countGitChanges(status: GitStatusData): number {
 }
 
 export function workspaceTabStatusColor(tab: WorkspaceTab): string {
-  if (tab.kind === 'terminal') {
-    switch (tab.status) {
-      case 'connecting':
-        return 'var(--sam-workspace-warning-fg)';
-      case 'connected':
-        return 'var(--sam-workspace-success-fg)';
-      case 'error':
-        return 'var(--sam-workspace-danger-fg)';
-      default:
-        return 'var(--sam-workspace-tab-muted)';
-    }
-  }
-
   // Use live hostStatus when available for finer-grained colors
   if (tab.hostStatus) {
     switch (tab.hostStatus) {

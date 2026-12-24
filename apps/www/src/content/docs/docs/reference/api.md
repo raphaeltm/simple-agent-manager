@@ -1454,11 +1454,11 @@ Get git status of the workspace repository.
 
 Get git diff output for the workspace repository.
 
-## Terminal
+## Workspace Connections
 
-### `POST /api/terminal/token`
+### `POST /api/workspace-connection/token`
 
-Generate a short-lived JWT for WebSocket terminal access.
+Generate a short-lived JWT for workspace access for chat, boot logs, files, and Git.
 
 **Body:**
 
@@ -1473,12 +1473,12 @@ Generate a short-lived JWT for WebSocket terminal access.
 ```json
 {
   "token": "eyJhbG...",
-  "expiresAt": 1730000000000,
+  "expiresAt": "2026-12-24T01:00:00.000Z",
   "workspaceUrl": "https://ws-abc123.example.com"
 }
 ```
 
-The client opens the terminal WebSocket at `wss://ws-abc123.example.com/terminal/ws/multi?token=...` using the returned token.
+The client uses the returned token for VM agent connections such as `wss://ws-abc123.example.com/agent/ws?token=...` and boot-log streaming. Human terminal endpoints have been removed.
 
 ## Utility
 

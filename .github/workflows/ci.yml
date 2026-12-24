@@ -171,7 +171,6 @@ jobs:
               - 'apps/web/**'
               - 'packages/acp-client/**'
               - 'packages/shared/**'
-              - 'packages/terminal/**'
               - 'packages/ui/**'
               - 'tests/fixtures/diagnostic-secret-canaries.json'
               # The self-host access-log redaction guard scans App.tsx against this filter.
@@ -206,7 +205,6 @@ jobs:
               - 'packages/repo-hosting/**'
               - 'packages/scheduler-core/**'
               - 'packages/shared/**'
-              - 'packages/terminal/**'
               - 'packages/ui/**'
               - 'packages/worker-core/**'
               # apps/installer reads the installer protocol and source cache.
@@ -339,7 +337,6 @@ jobs:
             web-ui:
               - 'apps/web/**'
               - 'packages/ui/**'
-              - 'packages/terminal/**'
               - 'packages/acp-client/**'
             # The helper every browser job installs Chromium through. A change to it
             # must run those jobs, or it is never exercised against a real runner.
@@ -1697,7 +1694,7 @@ jobs:
 
             # Verify pnpm build ran (check for built package outputs)
             BUILD_FAIL=0
-            for pkg in packages/shared packages/ui packages/terminal packages/acp-client; do
+            for pkg in packages/shared packages/ui packages/acp-client; do
               if [ -d "$pkg/dist" ]; then
                 echo "OK: $pkg/dist exists"
               else

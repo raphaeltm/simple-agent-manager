@@ -11,9 +11,9 @@ vi.mock('../../../src/hooks/useQueryCachePersistence', () => ({
   useQueryCachePersistence: () => false,
   discardPersistedQueryCache: vi.fn(),
 }));
-vi.mock('../../../src/lib/terminal-cleanup', () => ({
+vi.mock('../../../src/lib/auth-cleanup', () => ({
   broadcastAuthRevocation: mocks.revoke,
-  cleanupTerminalSecrets: mocks.cleanup,
+  cleanupAuthSecrets: mocks.cleanup,
   initAuthBroadcastListener: vi.fn(),
   resetAuthRevoked: vi.fn(),
   teardownAuthBroadcastListener: vi.fn(),

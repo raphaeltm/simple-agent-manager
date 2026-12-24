@@ -139,7 +139,7 @@ Execute the checklist from the task file. Follow these rules:
    - `pnpm lint` after any code changes
    - `pnpm test` after adding/modifying tests
 
-5. **Playwright visual audit (MANDATORY for UI changes).** If this PR touches any files in `apps/web/`, `packages/ui/`, or `packages/terminal/`, you MUST run a local Playwright visual audit before proceeding to Phase 4. See `.claude/rules/17-ui-visual-testing.md` for full requirements.
+5. **Playwright visual audit (MANDATORY for UI changes).** If this PR touches any files in `apps/web/` or `packages/ui/`, you MUST run a local Playwright visual audit before proceeding to Phase 4. See `.claude/rules/17-ui-visual-testing.md` for full requirements.
    - Use mock data covering: normal data, long text (200+ char titles), empty states, many items (30+), error states
    - Capture screenshots at both mobile (375x667) and desktop (1280x800) viewports
    - Store screenshots in `.codex/tmp/playwright-screenshots/` (gitignored); upload the ones reviewers need to the SAM project Library under `/pr-evidence/<pr-number>/` and link them. Never commit screenshots or evidence files.
