@@ -170,7 +170,13 @@ export interface ApprovedCommandsView {
 
 // POST to the same endpoint. Owner only. No secret values in responses.
 export type ApprovedCommandsAction =
-  | { action: 'approve'; revisionId: string; secrets: Record<string, string> }
+  | {
+      action: 'approve';
+      revisionId: string;
+      secrets: Record<string, string>;
+      /** Required with a key: the owner was told that its command's output is returned and kept. */
+      outputReturned?: true;
+    }
   | { action: 'decline' | 'revoke'; revisionId: string }
   | { action: 'cancel'; runId: string };
 

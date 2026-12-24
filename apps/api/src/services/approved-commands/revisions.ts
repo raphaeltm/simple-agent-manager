@@ -150,6 +150,11 @@ export async function decideRevision(
       [...names].some((n) => !Object.hasOwn(action.secrets, n))
     )
       throw errors.badRequest('Supply exactly the secret names in this revision');
+    // A page opened before SAM returned this output still says that it is discarded.
+    if (names.size > 0 && !action.outputReturned)
+      throw errors.conflict(
+        'What happens to command output has changed. Reload this page and review these commands again.'
+      );
     for (const name of names) {
       const value = action.secrets[name];
       if (!value || value.includes('\0') || new TextEncoder().encode(value).length > secretBytes)

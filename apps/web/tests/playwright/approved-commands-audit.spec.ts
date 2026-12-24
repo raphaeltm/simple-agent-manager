@@ -329,6 +329,7 @@ test.describe('Approved commands — chat panel', () => {
         action: 'approve',
         revisionId: '01REVPENDING00000000000002',
         secrets: { READER_KEY: 'synthetic-reader-key' },
+        outputReturned: true,
       },
     ]);
   });

@@ -100,7 +100,13 @@ export function CommandApprovalForm({ revision, busy, error, onDecide }: Command
     if (!complete || deciding) return;
     const secrets: Record<string, string> = {};
     for (const label of labels) secrets[label] = values[label] ?? '';
-    const accepted = await onDecide({ action: 'approve', revisionId: revision.id, secrets });
+    const accepted = await onDecide({
+      action: 'approve',
+      revisionId: revision.id,
+      secrets,
+      // The review above this form says so (`SameContainerWarning`).
+      ...(labels.length > 0 && { outputReturned: true as const }),
+    });
     // Cleared either way: a refused approval is retried with freshly entered values.
     setValues({});
     return accepted;

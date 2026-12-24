@@ -300,7 +300,12 @@ describe('inbox review of a command revision', () => {
     expect(post).toEqual({
       method: 'POST',
       path: VIEW_PATH,
-      body: { action: 'approve', revisionId: revision().id, secrets: { READER_KEY: SECRET } },
+      body: {
+        action: 'approve',
+        revisionId: revision().id,
+        secrets: { READER_KEY: SECRET },
+        outputReturned: true,
+      },
     });
     // The generic answer route is never used to approve commands.
     expect(calls.some((c) => c.path.endsWith('/answer'))).toBe(false);

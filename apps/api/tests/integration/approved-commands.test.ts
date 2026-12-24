@@ -199,6 +199,7 @@ async function approve(id = revisionId) {
     action: 'approve',
     revisionId: id,
     secrets: { 'fixture-key': 'synthetic-key' },
+    outputReturned: true,
   });
 }
 async function start(name: string, requestId = crypto.randomUUID()) {
@@ -351,6 +352,21 @@ describe('approved commands v1 real D1 grants and attempts', () => {
     approvedByOldWorker();
     expect(await issue()).toBeNull();
   });
+  it('refuses to approve a key from a page that said its output is discarded', async () => {
+    const approval = { action: 'approve' as const, revisionId };
+    await expect(
+      decideRevision(env, 'p', 'chat', 'owner', {
+        ...approval,
+        secrets: { 'fixture-key': 'synthetic-key' },
+      })
+    ).rejects.toThrow('Reload this page');
+    expect(sql.prepare('SELECT count(*) AS n FROM approved_command_secrets').get()).toEqual({
+      n: 0,
+    });
+    expect((await commandsView(env, 'p', 'chat', 'owner')).pending?.id).toBe(revisionId);
+    await approve();
+    expect((await commandsView(env, 'p', 'chat', 'owner')).active?.id).toBe(revisionId);
+  });
   it('never stores half a character at the start of cut output', async () => {
     await approve();
     const run = await start('test');
@@ -380,6 +396,7 @@ describe('approved commands v1 real D1 grants and attempts', () => {
         action: 'approve',
         revisionId,
         secrets: { 'fixture-key': 'x' },
+        outputReturned: true,
       })
     ).rejects.toThrow('owner');
     await approve();
@@ -674,6 +691,7 @@ describe('approved commands v1 real D1 grants and attempts', () => {
         action: 'approve',
         revisionId: edit,
         secrets: { 'fixture-key': 'x' },
+        outputReturned: true,
       })
     ).rejects.toThrow('no longer');
     await decideRevision(env, 'p', 'chat', 'owner', { action: 'decline', revisionId: replacement });
@@ -751,6 +769,7 @@ describe('approved commands v1 real D1 grants and attempts', () => {
       action: 'approve',
       revisionId,
       secrets: { 'fixture-key': 'synthetic-replacement' },
+      outputReturned: true,
     });
     await expect(start('check')).rejects.toThrow();
     for (const name of ['test', 'lint', 'build']) await pass(name);
@@ -1235,6 +1254,7 @@ describe('combined app callback JWT and browser routing', () => {
           action: 'approve',
           revisionId,
           secrets: { 'fixture-key': 'synthetic-key' },
+          outputReturned: true,
         }),
       },
       env

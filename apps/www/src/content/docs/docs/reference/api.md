@@ -739,7 +739,8 @@ credential was masked) and `truncated`.
 `POST` to the same URL returns the updated view. The project owner uses a browser session,
 the app's origin and JSON. Send `action` and `revisionId` for `approve`, `decline` or `revoke`.
 Approval also requires a `secrets` object with exactly the requested names, empty for an
-unkeyed proposal. For `cancel`, send `runId` instead of `revisionId`. Agent sign-in sessions
+unkeyed proposal. With a key it also requires `outputReturned: true`, which states that the owner
+was told the command's output is returned and kept. For `cancel`, send `runId` instead of `revisionId`. Agent sign-in sessions
 cannot decide. See `apps/api/src/routes/projects/approved-commands.ts` and
 `services/approved-commands/revisions.ts` (`decideRevision`).
 
