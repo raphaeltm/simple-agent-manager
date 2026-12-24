@@ -53,6 +53,38 @@ func TestStoredResultStaysValidJSON(t *testing.T) {
 	}
 }
 
+// The other two writers of a JSON record filter it the same way.
+func TestStoredJobAndEventJSONStayValid(t *testing.T) {
+	store, err := Open(tempDBPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	raw, _ := json.Marshal(map[string]string{"output": `API_TOKEN="x"`, "next": "kept"})
+	if err := store.UpsertJob(JobRecord{ID: "job", Kind: "build", Status: "running", ResultJSON: string(raw)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddJobEvent("job", JobEventRecord{EventType: "step", DetailJSON: string(raw)}); err != nil {
+		t.Fatal(err)
+	}
+	job, err := store.GetJob("job")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := store.ListJobEvents("job")
+	if err != nil || len(events) != 1 {
+		t.Fatalf("events=%d err=%v", len(events), err)
+	}
+	for name, stored := range map[string]string{"job": job.ResultJSON, "event": events[0].DetailJSON} {
+		var got map[string]string
+		if err := json.Unmarshal([]byte(stored), &got); err != nil {
+			t.Errorf("%s does not parse: %v", name, err)
+		} else if !strings.Contains(got["output"], "[REDACTED]") || got["next"] != "kept" {
+			t.Errorf("%s: masked=%v next=%q", name, strings.Contains(got["output"], "[REDACTED]"), got["next"])
+		}
+	}
+}
+
 func TestRedactCommandOutputMasksOnlyGeneratedValues(t *testing.T) {
 	for _, plain := range []string{
 		`API_TOKEN="x"`,

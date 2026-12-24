@@ -225,6 +225,9 @@ describe('waiting for a quick command', () => {
     // Older VM agents reject a body field they do not know.
     expect(sent(1).body).not.toHaveProperty('waitMs');
     expect(sent(1).body).toEqual(sent(0).body);
+    const short = { ...env, WORKSPACE_TOOL_TIMEOUT_MS: '4000' } as Env;
+    await callMcp(3, { ...run, idempotencyKey: 'short', waitMs: 3000 }, token, short, 'start');
+    expect(sent(3).query.get('waitMs')).toBe('2000');
   });
 
   it('waits on status, and refuses the option on cancel', async () => {

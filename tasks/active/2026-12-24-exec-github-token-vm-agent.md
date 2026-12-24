@@ -23,10 +23,10 @@ Makes ordinary `gh` use through `exec_with_secrets` practical. Follows `2026-12-
 
 ## Acceptance criteria
 
-- [ ] A quick command returns its result from the start call; a slow one returns `running` and finishes by polling.
-- [ ] One workspace cannot use the whole node's budget; another workspace still runs.
-- [ ] Output containing `API_TOKEN="x"` and `Bearer …` is stored as valid JSON and readable.
-- [ ] A new API works with an older agent, and a new agent with an older API.
+- [x] A quick command returns its result from the start call; a slow one returns `running` and finishes by polling.
+- [x] One workspace cannot use the whole node's budget; another workspace still runs.
+- [x] Output containing `API_TOKEN="x"` and `Bearer …` is stored as valid JSON and readable.
+- [x] A new API works with an older agent, and a new agent with an older API.
 - [ ] Verified on staging, VM and Instant.
 
 ## Limits and their worst case (rule 81)

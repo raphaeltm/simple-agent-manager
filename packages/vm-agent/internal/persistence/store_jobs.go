@@ -2,7 +2,6 @@ package persistence
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -230,17 +229,6 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-func marshalRedactedDetail(detail map[string]any) string {
-	if len(detail) == 0 {
-		return ""
-	}
-	raw, err := json.Marshal(detail)
-	if err != nil {
-		return ""
-	}
-	return redactPersistedJSON(string(raw))
 }
 
 // ListJobsByKindAfter pages durable recovery records in stable ID order.
