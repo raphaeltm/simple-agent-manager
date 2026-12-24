@@ -249,3 +249,57 @@ func (h *approvedHarness) assertCompletion(t *testing.T, j approvedCommandJob, r
 		t.Fatal("incomplete verified authorization")
 	}
 }
+
+func TestApprovedCommandDeniedOrMismatchedSecretNeverExecutes(t *testing.T) {
+	for _, kind := range []string{"denied", "missing key", "unexpected key", "edited during authorize", "rotated during authorize", "task changed during authorize", "cancel during authorize"} {
+		t.Run(kind, func(t *testing.T) {
+			h := newApprovedHarness(t)
+			j := h.job()
+			j.Command.Argv = []string{"touch", "ignored-executed"}
+			if kind == "missing key" {
+				j.Command.SecretName = "key"
+				j.Command.Requires = []string{"test-first"}
+			}
+			h.authorize = func(w http.ResponseWriter, r *http.Request) {
+				h.respondToAuthorization(t, kind, w)
+
+			}
+			if rec := h.start(t, context.Background(), j); rec.Code != 202 {
+				t.Fatalf("start %d", rec.Code)
+			}
+			result := h.wait(t, j.RunID)
+			if result.Status == "passed" {
+				t.Fatal("bad authorization passed")
+			}
+			if _, err := os.Stat(filepath.Join(h.dir, "ignored-executed")); !os.IsNotExist(err) {
+				t.Fatal("command executed without valid authorization")
+			}
+		})
+	}
+}
+
+func (h *approvedHarness) respondToAuthorization(t *testing.T, kind string, w http.ResponseWriter) {
+	t.Helper()
+	switch kind {
+	case "denied":
+		http.Error(w, "denied", 403)
+		return
+	case "unexpected key":
+		v := "synthetic-extra"
+		writeJSON(w, 200, approvedCommandLaunch{Allowed: true, Secret: &v})
+		return
+	case "edited during authorize":
+		os.WriteFile(filepath.Join(h.dir, "tracked"), []byte("edit"), 0600)
+	case "rotated during authorize":
+		h.s.workspaceMu.Lock()
+		h.s.workspaces["ws"].CallbackToken = generationTestToken(t, "ws", "workspace", "generation-b", time.Hour)
+		h.s.workspaceMu.Unlock()
+	case "task changed during authorize":
+		h.s.sessionHostMu.Lock()
+		h.s.sessionTaskCtx["ws:session"] = taskCallbackContext{TaskID: "other", ProjectID: "project", WorkspaceID: "ws"}
+		h.s.sessionHostMu.Unlock()
+	case "cancel during authorize":
+		h.s.cancelApprovedCommandsForOwner("ws", "session")
+	}
+	writeJSON(w, 200, approvedCommandLaunch{Allowed: true})
+}

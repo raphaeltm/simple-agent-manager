@@ -205,7 +205,9 @@ export async function finishRun(env: Env, prior: RunRow, result: ApprovedCommand
       ? 'Result unconfirmed. Check for side effects before retrying.'
       : run.cancel_requested
         ? run.cancel_status
-        : result.reason;
+        : result.reason === 'completed' && status !== 'passed'
+          ? 'denied' // It exited zero, but SAM could not accept that as a pass.
+          : result.reason;
   // The VM redacted this before it stored or sent it, with the same code as exec_with_secrets.
   const output = result.output ? result.output.slice(-(await commandLimits(env)).output) : null;
   const truncated = result.truncated || (output ?? '').length < (result.output ?? '').length;

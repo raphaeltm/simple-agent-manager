@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-
 import { answerInboxItem, type OperationContext } from '@simple-agent-manager/operations';
 import type { ApprovedCommandRun } from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
@@ -38,6 +36,7 @@ import {
   signCurrentWorkspaceCallbackToken,
 } from '../../src/services/jwt';
 import type { McpTokenData } from '../../src/services/mcp-token';
+import { readDbMigration } from '../helpers/capacity-pool-migrations';
 import { createAllSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
 
 const mocks = vi.hoisted(() => ({
@@ -109,12 +108,12 @@ beforeEach(async () => {
   vi.clearAllMocks();
   sql = new Database(':memory:');
   createAllSchemaTables(sql, schema as unknown as Record<string, unknown>);
-  for (const name of [
-    '0275_approved_commands',
-    '0276_command_notice_retries',
-    '0277_command_output_flags',
+  for (const file of [
+    '0275_approved_commands.sql',
+    '0276_command_notice_retries.sql',
+    '0277_command_output_flags.sql',
   ])
-    sql.exec(readFileSync(new URL(`../../src/db/migrations/${name}.sql`, import.meta.url), 'utf8'));
+    sql.exec(readDbMigration(file));
   sql.exec(`INSERT INTO users(id,status) VALUES ('owner','active'),('writer','active'),('other','active');
     INSERT INTO projects(id,user_id) VALUES ('p','owner'),('other-p','other');
     INSERT INTO project_members(project_id,user_id,role,status) VALUES ('p','owner','owner','active'),('p','writer','maintainer','active');
@@ -361,7 +360,10 @@ describe('approved commands v1 real D1 grants and attempts', () => {
       reason: 'completed',
       commitSha: SHA,
     });
-    expect((await loadRun(env, 'p', 'chat', neverLaunched.id)).status).toBe('failed');
+    expect(await loadRun(env, 'p', 'chat', neverLaunched.id)).toMatchObject({
+      status: 'failed',
+      message: 'denied',
+    });
     const dirty = await start('test');
     await authorizeRun(env, dirty, { agentSessionId: 'a', revisionId, commitSha: SHA });
     await finishRun(env, dirty, {

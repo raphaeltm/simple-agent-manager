@@ -24,7 +24,7 @@ export const COMMAND_LIMITS = [
     8192,
     1,
     32768,
-    'Characters kept from the end of a command’s output. The exact value of its key is replaced with [REDACTED].',
+    'Characters kept from the end of a command’s output (stdout, then stderr). The exact value of its key is replaced with [REDACTED].',
   ],
   ['secretBytes', 16384, 1, 65536, 'Maximum bytes per reserved value supplied by an owner.'],
   [
@@ -77,7 +77,7 @@ export const APPROVED_COMMAND_SETTINGS: AdminSettingDefinition[] = [
     'approvedCommands.enabled',
     false,
     'Operations',
-    'Allow workspace agents to propose and run commands reviewed by a project owner. Needs a VM workspace. A key runs in the agent’s container, where other code could read it during the run.',
+    'Allow workspace agents to propose and run commands reviewed by a project owner. Needs a VM workspace. A command with a key runs in the agent’s container, where the agent and other code could read the key during the run.',
     { unavailableValue: false }
   ),
   ...COMMAND_LIMITS.map(([key, defaultValue, min, max, description]) =>

@@ -42,6 +42,7 @@ export function CommandRules() {
         it.
       </li>
       <li>Passes on exit code 0. A pass never starts the next command by itself.</li>
+      <li>The agent and project members can see the end of its output.</li>
     </ul>
   );
 }
@@ -55,12 +56,13 @@ export function SameContainerWarning() {
     >
       <ShieldAlert size={18} aria-hidden="true" className="mt-0.5 shrink-0 text-danger-fg" />
       <div className="min-w-0 text-[13px] text-fg-primary">
-        <p className="m-0 font-semibold">The secret runs in the agent’s own container</p>
+        <p className="m-0 font-semibold">A command with a key runs in the agent’s container</p>
         <p className="m-0 mt-1 text-fg-secondary">
-          SAM gives the value only to the approved command. Other code in the container could read
-          it during the run, and the command itself could save or send it. SAM replaces the exact
-          value in the output, but not an encoded or altered copy. Anyone who gets the key can do
-          whatever it allows.
+          SAM gives the key only to the approved command, but the agent and other code in the
+          container could read it during the run. You approve the command line, not the files it
+          runs, and those can change between commits. The command could save or send the key. SAM
+          replaces its exact value in the output, not an encoded or altered copy. Anyone who gets
+          the key can do whatever it allows.
         </p>
       </div>
     </div>
@@ -171,11 +173,11 @@ function CommandCard({ entry, revisionId }: { entry: CommandDiffEntry; revisionI
                   </span>
                 </span>
                 <span className="text-xs text-fg-secondary">
-                  The agent sees the end of the output, with this value replaced by [REDACTED].
+                  If the output contains this exact value, SAM replaces it with [REDACTED].
                 </span>
               </span>
             ) : (
-              <span className="text-fg-secondary">None. The agent sees the end of the output.</span>
+              <span className="text-fg-secondary">None</span>
             )}
             {previous && changedFields.includes('secretName') && (
               <span className="mt-1 block text-xs text-fg-muted">

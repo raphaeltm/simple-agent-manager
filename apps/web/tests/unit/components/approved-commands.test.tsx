@@ -398,9 +398,21 @@ describe('chat Commands panel', () => {
     expect(screen.getByText('read <[REDACTED]>')).toBeTruthy();
     expect(
       screen.getByText(
-        'Only the end of the output was kept. Text that looks like a credential was masked.'
+        'Only the end of the output was kept. The command printed its key. SAM replaced the exact value with [REDACTED]. Text that looks like a credential was masked.'
       )
     ).toBeTruthy();
+  });
+
+  it('adds no note to output SAM did not change', async () => {
+    current = view({
+      runs: [run({ redacted: false, patternRedacted: false, truncated: false })],
+    });
+    renderDrawer();
+    fireEvent.click(await screen.findByRole('button', { name: 'Show output' }));
+    expect(screen.getByRole('region', { name: 'Output of test-export' }).textContent).toBe(
+      'ok 42 tests'
+    );
+    expect(screen.queryByText(/end of the output was kept|SAM replaced|was masked/)).toBeNull();
   });
 
   it('cancels a running command and shows the refreshed view', async () => {

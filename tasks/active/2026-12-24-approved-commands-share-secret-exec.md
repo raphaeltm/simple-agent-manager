@@ -49,4 +49,4 @@ Also found: a keyed run hides its `reason` ("dirty", "setup_failed") behind a fi
 
 ## Rollout
 
-New runs need the current VM agent (`commandVersionIssue`), so an older node refuses them with "This workspace needs the current VM agent". A run already in progress on an older node when SAM updates finishes with its pass or fail and no output. Instant has never supported approved commands (`handleApprovedCommandStart` answers 409).
+New runs need the current VM agent (`commandVersionIssue`), so an older node refuses them with "This workspace needs the current VM agent". A run already in progress on an older node when SAM updates finishes with its pass or fail; a keyed one has no output. Instant has never supported approved commands (`handleApprovedCommandStart` answers 409).

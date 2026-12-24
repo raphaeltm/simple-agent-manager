@@ -57,7 +57,9 @@ retrying. SAM never automatically repeats a command. The chat shows recent runs 
 indicates when older ones are omitted. For an older run, ask the agent to check its
 status using the run ID.
 
-**What does the agent see?** The end of the command's output, whether it passed or not. SAM
+**What does the agent see?** The end of the command's output, including when it fails, times out
+or is cancelled. Setup output isn't kept. SAM stores the last 8,192 characters by default
+(`approvedCommands.output`) of stdout followed by stderr, so a long stderr can push stdout out. SAM
 redacts it with the same code as [`exec_with_secrets`](#ask-the-agent-to-run-the-command) output:
 the key's exact value becomes `[REDACTED]`, and other text that looks like a generated credential
 is masked. Project members see the same output under **Commands** in the chat.
@@ -72,7 +74,7 @@ and anyone who gets the key can do whatever it allows.
   network. Redaction catches none of these.
 
 A project secret used with `exec_with_secrets` carries the same risks, and the agent chooses that
-command itself. An approved command runs only what you approved, on a clean commit, after its
+command itself. An approved command runs only the command line you approved, on a clean commit, after its
 prerequisites pass. Revoking stops future use and requests cancellation of active work. It cannot
 undo actions already taken.
 

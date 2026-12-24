@@ -95,7 +95,7 @@ function runs(count: number) {
     const status = STATUSES[index % STATUSES.length]!;
     return {
       id: `01RUN${String(index).padStart(21, '0')}`,
-      name: ['test-export', 'build', 'lint'][index % 3]!,
+      name: ['test-export', 'check-sample', 'lint'][index % 3]!,
       revisionId: ACTIVE.id,
       status,
       commitSha: SHA,
@@ -112,7 +112,7 @@ function runs(count: number) {
               : 'All 42 tests passed',
       output:
         status === 'failed'
-          ? `FAIL exporter/src/columns.test.ts\n  Authorization: Bearer [REDACTED]\n  ${LONG_ARG}\n`
+          ? `FAIL exporter/src/columns.test.ts\n  Authorization: Bearer [REDACTED]\n  ${LONG_ARG}\n${Array.from({ length: 30 }, (_, line) => `row ${line}: key [REDACTED] ok`).join('\n')}`
           : undefined,
       redacted: status === 'failed',
       patternRedacted: status === 'failed',

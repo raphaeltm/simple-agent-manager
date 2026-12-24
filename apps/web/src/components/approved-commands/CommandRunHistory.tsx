@@ -16,6 +16,7 @@ function RunOutput({ run }: { run: ApprovedCommandRun }) {
   const [open, setOpen] = useState(false);
   const changes = [
     run.truncated && 'Only the end of the output was kept.',
+    run.redacted && 'The command printed its key. SAM replaced the exact value with [REDACTED].',
     run.patternRedacted && 'Text that looks like a credential was masked.',
   ].filter(Boolean);
   return (
@@ -33,13 +34,19 @@ function RunOutput({ run }: { run: ApprovedCommandRun }) {
         />
         {open ? 'Hide output' : 'Show output'}
       </button>
+      {open && changes.length > 0 && (
+        <p className="m-0 mb-1.5 text-xs text-fg-muted">{changes.join(' ')}</p>
+      )}
       {open && (
-        <pre className="sam-well m-0 max-h-64 overflow-auto rounded-xl px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-fg-primary [overflow-wrap:anywhere]">
+        <pre
+          role="region"
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region must be keyboard-scrollable
+          tabIndex={0}
+          aria-label={`Output of ${run.name}`}
+          className="sam-well m-0 max-h-64 overflow-auto rounded-xl px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-fg-primary [overflow-wrap:anywhere]"
+        >
           {run.output}
         </pre>
-      )}
-      {open && changes.length > 0 && (
-        <p className="m-0 mt-1.5 text-xs text-fg-muted">{changes.join(' ')}</p>
       )}
     </div>
   );
