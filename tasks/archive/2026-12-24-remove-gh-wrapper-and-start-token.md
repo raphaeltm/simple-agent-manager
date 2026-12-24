@@ -14,6 +14,8 @@ Starts only after parts 1 and 2 are merged and verified on staging. Design: SAM 
 
 ## Acceptance criteria
 
+Both are checked on staging before merge; the evidence is in the pull request.
+
 - [ ] On staging, a fresh agent session finds the path from its instructions alone and completes one `gh pr view` and one write through `exec_with_secrets`, on VM and Instant.
 - [ ] `git fetch` and `git push` still work from the agent shell.
 
