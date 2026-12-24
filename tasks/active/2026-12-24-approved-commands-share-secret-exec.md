@@ -29,7 +29,7 @@ Also found: a keyed run hides its `reason` ("dirty", "setup_failed") behind a fi
 - [x] One helper runs a process in a session's container for both features
 - [x] One helper redacts a result for both features; `diagredact`/`RedactJobOutput` path removed
 - [x] Keyed command output returned with the key replaced; flags reported to the agent and stored
-- [x] Output kept on failure, timeout, cancellation and changed checkout
+- [ ] Output kept on failure, timeout, cancellation and changed checkout (cancellation still needs a test on the VM and the API)
 - [x] Discard path removed from the runner and supervisor
 - [x] Shared strict decoding, lease and shutdown wait
 - [x] API stores keyed output and flags (migration), and reports the real reason for keyed runs

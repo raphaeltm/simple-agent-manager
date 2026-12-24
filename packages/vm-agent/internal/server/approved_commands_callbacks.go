@@ -79,12 +79,13 @@ func (s *Server) finishApprovedCommand(ctx context.Context, snapshot approvedCom
 	// 5s: <=40s total. After exhaustion the API must reconcile retained VM status;
 	// never rerun a command to repair a missing completion acknowledgement.
 	attempts := secretExecLimit("APPROVED_COMMAND_CALLBACK_MAX_ATTEMPTS", defaultApprovedCallbackMaxAttempts)
+	report := snapshot.Result
 	for ctx.Err() == nil && !snapshot.FinishTerminal && !snapshot.FinishReported && snapshot.FinishAttempts < attempts {
 		snapshot.FinishAttempts++
 		if !s.persistApprovedCommand(snapshot) {
 			return snapshot
 		}
-		body, status, err := s.approvedCommandCallback(ctx, snapshot, "finish", snapshot.Result)
+		body, status, err := s.approvedCommandCallback(ctx, snapshot, "finish", report)
 		if err == nil && status == http.StatusOK {
 			var ack struct {
 				OK bool `json:"ok"`
@@ -94,7 +95,15 @@ func (s *Server) finishApprovedCommand(ctx context.Context, snapshot approvedCom
 				break
 			}
 		}
+		if err == nil && status == http.StatusBadRequest && report.Output != "" {
+			// The control plane may accept less output than this, or none while it is
+			// rolled back. The outcome matters more: report that alone.
+			slog.Warn("Approved command output refused; reporting the outcome alone", "runId", report.RunID, "outputBytes", len(report.Output))
+			report.Output, report.Redacted, report.PatternRedacted, report.Truncated = "", false, false, false
+			continue
+		}
 		if err == nil && status >= 400 && status < 500 {
+			slog.Warn("Approved command finish refused", "runId", report.RunID, "status", status)
 			snapshot.FinishTerminal = true // terminal for this run, never node-wide
 			break
 		}

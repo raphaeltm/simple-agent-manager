@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"time"
 
+	"github.com/workspace/vm-agent/internal/diagredact"
 	"github.com/workspace/vm-agent/internal/persistence"
 	"github.com/workspace/vm-agent/internal/secretexec"
 )
@@ -87,9 +88,15 @@ func (s *Server) execInSession(ctx context.Context, workspaceID string, target s
 // has replaced the exact values the job was given. It reports whether it did.
 func redactSessionOutput(result *secretexec.Result) bool {
 	var maskedOut, maskedErr bool
-	result.Stdout, maskedOut = persistence.RedactCommandOutput(result.Stdout)
-	result.Stderr, maskedErr = persistence.RedactCommandOutput(result.Stderr)
+	result.Stdout, maskedOut = redactCredentialText(result.Stdout)
+	result.Stderr, maskedErr = redactCredentialText(result.Stderr)
 	return maskedOut || maskedErr
+}
+
+func redactCredentialText(text string) (string, bool) {
+	named, masked := persistence.RedactCommandOutput(text)
+	shaped := diagredact.Shapes(named)
+	return shaped, masked || shaped != named
 }
 
 // awaitSessionJobs waits for cancelled jobs to end, or for ctx.

@@ -90,7 +90,7 @@ func (s *Server) approvedCommandContextCurrent(ctx context.Context, snapshot app
 func (s *Server) execApprovedArgv(ctx context.Context, workspaceID string, target sessionExecTarget, job approvedCommandJob, secret string) secretexec.Result {
 	input := secretexec.Input{
 		Argv: job.Command.Argv, TailOutput: true,
-		OutputLimit: secretExecLimit("APPROVED_COMMAND_OUTPUT_BYTES", defaultSecretExecOutputBytes) / 2,
+		OutputLimit: approvedOutputLimit() + approvedOutputContext,
 	}
 	if secret != "" {
 		input.Env = map[string]string{secretexec.CommandSecretEnv: secret}
@@ -99,8 +99,21 @@ func (s *Server) execApprovedArgv(ctx context.Context, workspaceID string, targe
 	return s.execInSession(ctx, workspaceID, target, input)
 }
 
+// approvedOutputLimit is how much of each stream a result keeps.
+func approvedOutputLimit() int {
+	return secretExecLimit("APPROVED_COMMAND_OUTPUT_BYTES", defaultApprovedOutputBytes) / 2
+}
+
 func (r *approvedCommandResult) recordOutput(execution secretexec.Result) {
 	r.PatternRedacted = redactSessionOutput(&execution)
+	// Cut only now: text before the cut, such as "Bearer ", is what identifies a
+	// credential after it.
+	for _, stream := range []*string{&execution.Stdout, &execution.Stderr} {
+		if over := len(*stream) - approvedOutputLimit(); over > 0 {
+			*stream = (*stream)[over:]
+			execution.Truncated = true
+		}
+	}
 	r.Output = execution.Stdout
 	if r.Output != "" && execution.Stderr != "" && !strings.HasSuffix(r.Output, "\n") {
 		// Two partial values must not join up into one across the streams.
@@ -192,7 +205,10 @@ func (s *Server) prepareApprovedCommand(ctx context.Context, workspaceID string,
 	if len(job.Command.SetupArgv) == 0 {
 		return sha, ""
 	}
-	setup := s.execInSession(ctx, workspaceID, target, secretexec.Input{Argv: job.Command.SetupArgv})
+	// Setup output is never kept. Discard it in the container, so a server that
+	// setup leaves running does not hold the job open.
+	discard := []string{"bash", "--noprofile", "--norc", "-c", `exec "$@" >/dev/null 2>&1`, "sam-setup"}
+	setup := s.execInSession(ctx, workspaceID, target, secretexec.Input{Argv: append(discard, job.Command.SetupArgv...)})
 	_, reason = s.approvedCommandGit(ctx, workspaceID, target, &sha)
 	if setup.ExitCode != 0 {
 		return sha, "setup_failed"

@@ -251,12 +251,12 @@ func (h *approvedHarness) assertCompletion(t *testing.T, j approvedCommandJob, r
 }
 
 func TestApprovedCommandDeniedOrMismatchedSecretNeverExecutes(t *testing.T) {
-	for _, kind := range []string{"denied", "missing key", "unexpected key", "edited during authorize", "rotated during authorize", "task changed during authorize", "cancel during authorize"} {
+	for _, kind := range []string{"denied", "missing key", "empty key", "key with a NUL", "unexpected key", "edited during authorize", "rotated during authorize", "task changed during authorize", "cancel during authorize"} {
 		t.Run(kind, func(t *testing.T) {
 			h := newApprovedHarness(t)
 			j := h.job()
 			j.Command.Argv = []string{"touch", "ignored-executed"}
-			if kind == "missing key" {
+			if strings.Contains(kind, "key") && kind != "unexpected key" {
 				j.Command.SecretName = "key"
 				j.Command.Requires = []string{"test-first"}
 			}
@@ -283,6 +283,10 @@ func (h *approvedHarness) respondToAuthorization(t *testing.T, kind string, w ht
 	switch kind {
 	case "denied":
 		http.Error(w, "denied", 403)
+		return
+	case "empty key", "key with a NUL":
+		v := map[string]string{"empty key": "", "key with a NUL": "synthetic\x00key"}[kind]
+		writeJSON(w, 200, approvedCommandLaunch{Allowed: true, Secret: &v})
 		return
 	case "unexpected key":
 		v := "synthetic-extra"

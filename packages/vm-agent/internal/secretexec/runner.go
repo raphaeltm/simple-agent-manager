@@ -88,19 +88,22 @@ func Run(ctx context.Context, cmd *exec.Cmd, input Input) Result {
 	if ctx.Err() != nil {
 		return Result{ExitCode: -1, TimedOut: ctx.Err() == context.DeadlineExceeded}
 	}
-	out := NewRedactor(input.Secrets, input.OutputLimit)
-	errOut := NewRedactor(input.Secrets, input.OutputLimit)
-	out.tail, errOut.tail = input.TailOutput, input.TailOutput
-	cmd.Stdout, cmd.Stderr = out, errOut
-	writer, pipeErr := cmd.StdinPipe()
-	if pipeErr != nil {
-		return Result{ExitCode: -1, Stderr: "Execution stdin unavailable"}
-	}
 	if input.GracePeriod <= 0 {
 		input.GracePeriod = DefaultGracePeriod
 	}
 	if input.TransportGracePeriod <= 0 {
 		input.TransportGracePeriod = DefaultTransportGracePeriod
+	}
+	out := NewRedactor(input.Secrets, input.OutputLimit)
+	errOut := NewRedactor(input.Secrets, input.OutputLimit)
+	out.tail, errOut.tail = input.TailOutput, input.TailOutput
+	cmd.Stdout, cmd.Stderr = out, errOut
+	// A process the command left behind may hold these pipes open. Stop waiting
+	// for it once the command itself has exited.
+	cmd.WaitDelay = input.TransportGracePeriod
+	writer, pipeErr := cmd.StdinPipe()
+	if pipeErr != nil {
+		return Result{ExitCode: -1, Stderr: "Execution stdin unavailable"}
 	}
 	result := Result{ExitCode: -1}
 	if err := cmd.Start(); err != nil {
@@ -184,10 +187,39 @@ type Redactor struct {
 	tailNext  int
 }
 
+// minSecretLine keeps short lines of a multi-line secret, such as a lone brace,
+// from masking ordinary output.
+const minSecretLine = 8
+
+// printedForms lists a secret with the forms a program prints without meaning to
+// change it: without its surrounding whitespace, and one line at a time, as when
+// each line gets a log prefix or another line ending.
+func printedForms(secret string) []string {
+	trimmed := strings.TrimSpace(secret)
+	if trimmed == "" {
+		if secret == "" {
+			return nil
+		}
+		return []string{secret}
+	}
+	forms := []string{secret}
+	if trimmed != secret {
+		forms = append(forms, trimmed)
+	}
+	if lines := strings.Split(trimmed, "\n"); len(lines) > 1 {
+		for _, line := range lines {
+			if line = strings.TrimSpace(line); len(line) >= minSecretLine {
+				forms = append(forms, line)
+			}
+		}
+	}
+	return forms
+}
+
 func NewRedactor(secrets []string, limit int) *Redactor {
 	w := &Redactor{limit: limit}
-	for _, s := range secrets {
-		if s != "" {
+	for _, secret := range secrets {
+		for _, s := range printedForms(secret) {
 			w.secrets = append(w.secrets, s)
 			if len(s) > w.overlap {
 				w.overlap = len(s)

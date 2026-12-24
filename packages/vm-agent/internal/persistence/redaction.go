@@ -96,7 +96,8 @@ var commandOutputPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)((?:callbackToken|authorization|jwt|token|password|secret)\\?["']?\s*[:=]\s*` + terminalColour + `\\?["']?)(` + credentialRun + `)`),
 }
 
-// RedactCommandOutput masks text in an exec_with_secrets result that looks like
+// RedactCommandOutput masks text in an exec_with_secrets or approved command
+// result that looks like
 // a generated credential, and reports whether it did. The values the command
 // was given are already replaced exactly, so this only backs that up: unlike
 // redactPersistedText it leaves names, references and short sample values

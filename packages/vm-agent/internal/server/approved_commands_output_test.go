@@ -1,11 +1,17 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 const approvedTestKey = "synthetic-assigned-key"
@@ -122,4 +128,192 @@ func TestApprovedCommandWithoutKeyUsesTheSameRedaction(t *testing.T) {
 	if result.Status != "passed" || result.Output != `password: wrong, jwt=expired"` || result.Redacted || result.PatternRedacted {
 		t.Fatalf("status=%s output=%q redacted=%v", result.Status, result.Output, result.Redacted)
 	}
+}
+
+func (h *approvedHarness) useKey(key string) {
+	h.authorize = func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, approvedCommandLaunch{Allowed: true, Secret: &key})
+	}
+}
+
+func TestApprovedCommandCancelledKeepsRedactedOutput(t *testing.T) {
+	h, j := keyedApproved(t, `printf 'saw %s' "$SAM_COMMAND_SECRET"; touch ignored-printed; sleep 30`)
+	if rec := h.start(t, context.Background(), j); rec.Code != 202 {
+		t.Fatalf("start %d", rec.Code)
+	}
+	for deadline := time.Now().Add(4 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(h.dir, "ignored-printed")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("command never printed")
+		}
+	}
+	h.stopAttempt(t, "cancel", j.RunID)
+	result := h.wait(t, j.RunID)
+	if result.Status != "cancelled" || result.Output != "saw [REDACTED]" || !result.Redacted {
+		t.Fatalf("status=%s output=%q redacted=%v", result.Status, result.Output, result.Redacted)
+	}
+	h.assertNowhere(t, j, result, approvedTestKey)
+}
+
+// A key is often pasted with a line break, and scripts trim it before use.
+func TestApprovedCommandRedactsAKeyPrintedWithoutItsWhitespace(t *testing.T) {
+	h, j := keyedApproved(t, `k=$(printf %s "$SAM_COMMAND_SECRET"); printf 'bad key %s.' $k`)
+	h.useKey(" " + approvedTestKey + "\n")
+	result := h.run(t, j)
+	if result.Output != "bad key [REDACTED]." || !result.Redacted {
+		t.Fatalf("output=%q redacted=%v", result.Output, result.Redacted)
+	}
+	h.assertNowhere(t, j, result, approvedTestKey)
+}
+
+func TestApprovedCommandRedactsEachLineOfAKey(t *testing.T) {
+	first, second := "first-synthetic-line", "second-synthetic-line"
+	h, j := keyedApproved(t, `printf %s "$SAM_COMMAND_SECRET" | sed 's/^/log: /'; printf '%s' "${SAM_COMMAND_SECRET#*
+}" >&2`)
+	h.useKey(first + "\n" + second)
+	result := h.run(t, j)
+	if want := "log: [REDACTED]\nlog: [REDACTED]\n[REDACTED]"; result.Output != want {
+		t.Fatalf("output %q", result.Output)
+	}
+	h.assertNowhere(t, j, result, first, second)
+}
+
+// SAM stores this output for project members, so a credential the run was not
+// given is masked by its form, and one after "Bearer" even when the kept text
+// starts at its value.
+func TestApprovedCommandMasksCredentialsItWasNotGiven(t *testing.T) {
+	token := "ghs_" + strings.Repeat("a1B2", 9)
+	private := "-----BEGIN PRIVATE " + "KEY-----\nc3ludGhldGlj\n-----END PRIVATE " + "KEY-----"
+	h := newApprovedHarness(t)
+	j := h.job()
+	j.Command.Argv = []string{"printf", "%s\n%s\nhttps://user:hunter2abc@example.invalid/x", token, private}
+	result := h.run(t, j)
+	if want := "[REDACTED]\n[REDACTED]\nhttps://[REDACTED]example.invalid/x"; strings.ReplaceAll(result.Output, "]@", "]") != want || !result.PatternRedacted || result.Redacted {
+		t.Fatalf("output=%q pattern=%v", result.Output, result.PatternRedacted)
+	}
+	h.assertNowhere(t, j, result, token, "c3ludGhldGlj", "hunter2abc")
+}
+
+func TestApprovedCommandMasksBeforeCutting(t *testing.T) {
+	value := strings.Repeat("a1B2", 6)
+	t.Setenv("APPROVED_COMMAND_OUTPUT_BYTES", fmt.Sprint(2*(len(value)+len(" done"))))
+	h := newApprovedHarness(t)
+	j := h.job()
+	j.Command.Argv = []string{"printf", "Bearer " + value + " done"}
+	result := h.run(t, j)
+	if !strings.HasSuffix(result.Output, "[REDACTED] done") || !result.PatternRedacted {
+		t.Fatalf("output=%q pattern=%v", result.Output, result.PatternRedacted)
+	}
+	h.assertNowhere(t, j, result, value)
+}
+
+// apps/api/tests/integration/approved-commands.test.ts posts the same file to
+// the finish route, so neither side can rename a field alone.
+func TestApprovedCommandResultMatchesTheControlPlaneContract(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "approved_command_result.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result approvedCommandResult
+	if err := decodeOneJSON(bytes.NewReader(fixture), &result); err != nil {
+		t.Fatal(err)
+	}
+	for i, fields := 0, reflect.ValueOf(result); i < fields.NumField(); i++ {
+		if fields.Field(i).IsZero() {
+			t.Fatalf("fixture leaves %s empty", fields.Type().Field(i).Name)
+		}
+	}
+	raw, err := json.MarshalIndent(result, "", "  ")
+	if err != nil || string(raw) != strings.TrimSpace(string(fixture)) {
+		t.Fatalf("result is written as %s", raw)
+	}
+}
+
+// The largest escaped result must fit the control plane's default callback body.
+func TestApprovedCommandLargestResultFitsTheCallback(t *testing.T) {
+	h, j := keyedApproved(t, `head -c 100000 /dev/zero; head -c 100000 /dev/zero >&2`)
+	result := h.run(t, j)
+	raw, err := json.Marshal(result)
+	if err != nil || !result.Truncated || len(result.Output) < defaultApprovedOutputBytes || len(raw) > 256<<10 {
+		t.Fatalf("truncated=%v output=%d body=%d", result.Truncated, len(result.Output), len(raw))
+	}
+}
+
+func TestApprovedCommandReportsTheOutcomeWhenOutputIsRefused(t *testing.T) {
+	t.Setenv("APPROVED_COMMAND_CALLBACK_RETRY_MS", "1")
+	h, j := keyedApproved(t, `printf 'saw %s' "$SAM_COMMAND_SECRET"`)
+	h.finishStatus = http.StatusBadRequest
+	result := h.run(t, j)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.finishes) != 2 || h.finishes[0].Output != "saw [REDACTED]" {
+		t.Fatalf("finishes %d", len(h.finishes))
+	}
+	if bare := h.finishes[1]; bare.Status != "passed" || bare.CommitSHA == nil || bare.Output != "" || bare.Redacted {
+		t.Fatal("the second report must carry the outcome and nothing else")
+	}
+	if result.Output != "saw [REDACTED]" {
+		t.Fatal("the VM lost the output it still holds")
+	}
+}
+
+func TestApprovedCommandReportsOutputAfterARestart(t *testing.T) {
+	t.Setenv("APPROVED_COMMAND_CALLBACK_MAX_ATTEMPTS", "1")
+	h, j := keyedApproved(t, `printf 'saw %s' "$SAM_COMMAND_SECRET"`)
+	h.finishStatus = http.StatusServiceUnavailable
+	h.run(t, j)
+	h.mu.Lock()
+	h.finishStatus = http.StatusOK
+	h.mu.Unlock()
+	t.Setenv("APPROVED_COMMAND_CALLBACK_MAX_ATTEMPTS", "2")
+	h.s.recoverApprovedCommands(context.Background())
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.finishes) != 2 || h.finishes[1].Output != "saw [REDACTED]" || !h.finishes[1].Redacted {
+		t.Fatalf("finishes %d", len(h.finishes))
+	}
+}
+
+func TestApprovedCommandSetupMayLeaveAProcessRunning(t *testing.T) {
+	h, j := keyedApproved(t, `printf ok`)
+	j.Command.SetupArgv = []string{"sh", "-c", "setsid sleep 20 &"}
+	// Longer than the run may take, so only the discard can let it pass.
+	t.Setenv("SECRET_EXEC_TRANSPORT_GRACE_MS", "8000")
+	j.Command.TimeoutMs = 4000
+	if result := h.run(t, j); result.Status != "passed" || result.Output != "ok" {
+		t.Fatalf("status=%s reason=%s", result.Status, result.Reason)
+	}
+}
+
+func TestApprovedCommandRunsAsTheContainerUser(t *testing.T) {
+	h, j := keyedApproved(t, `printf 'saw %s' "$SAM_COMMAND_SECRET"`)
+	docker, calls := fakeDevcontainerDockerCLI(t)
+	previous := dockerBinaryPath
+	dockerBinaryPath = docker
+	t.Cleanup(func() { dockerBinaryPath = previous })
+	h.s.secretExecContextResolver = func(context.Context, string, string) (string, string, string, error) {
+		return confinementContainerID, "node", h.dir, nil
+	}
+	result := h.run(t, j)
+	if result.Status != "passed" || result.Output != "saw [REDACTED]" {
+		t.Fatalf("status=%s reason=%s output=%q", result.Status, result.Reason, result.Output)
+	}
+	runs := 0
+	for _, call := range calls() {
+		if strings.HasPrefix(call, "exec -i") {
+			runs++
+			if !strings.HasPrefix(call, "exec -i -u node -w "+h.dir+" "+confinementContainerID+" ") {
+				t.Fatal("a command ran outside the session's user or directory")
+			}
+		}
+		if strings.Contains(call, approvedTestKey) {
+			t.Fatal("docker arguments contain the key")
+		}
+	}
+	if runs == 0 {
+		t.Fatal("nothing ran in the container")
+	}
+	h.assertNowhere(t, j, result, approvedTestKey)
 }
