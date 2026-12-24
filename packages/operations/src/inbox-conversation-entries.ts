@@ -47,6 +47,18 @@ export function readsResponseStream(input: InboxConversationCursors): boolean {
   return input.replyCursor === undefined || input.responseCursor !== undefined;
 }
 
+/**
+ * The comment mutation id of a response. A response that carries links gets its own prefix, which
+ * is what tells a reader the response is not complete until its links row exists: the comment
+ * (ProjectData) and the links (D1) are two writes, and `withConversationEntries` withholds such a
+ * response while the second has not landed. A response without links keeps the id it had before
+ * responses could carry any.
+ */
+const LINKED_RESPONSE_PREFIX = 'inbox-response-linked:';
+export function responseMutationId(digestHex: string, hasLinks: boolean): string {
+  return `${hasLinks ? LINKED_RESPONSE_PREFIX : 'inbox-response:'}${digestHex}`;
+}
+
 /** What an update changed. Stored as `detail_json`; never holds the previous wording. */
 export interface InboxUpdateDetail {
   titleChanged: boolean;
@@ -151,7 +163,8 @@ export function updateNoteStatement(
  * Attach links to a response. One row per response thread. A response's identity covers its
  * links (`respondToAgentInboxItem`), so a thread only ever has one set: repeating the response
  * finds the row already there and changes nothing, or writes it if the first attempt failed
- * here. Callers must have verified the item belongs to the writing chat.
+ * here. Until this row exists the response is withheld from every read
+ * (`withConversationEntries`). Callers must have verified the item belongs to the writing chat.
  */
 export async function storeResponseLinks(
   ctx: Pick<OperationContext, 'env'>,
@@ -212,7 +225,10 @@ type Statement = ReturnType<OperationContext['env']['DATABASE']['prepare']>;
  * notes. One D1 batch (one round trip) of at most three statements:
  *
  * - the links of exactly the responses on this page, whenever the page reads the response
- *   stream (`readsResponseStream`);
+ *   stream (`readsResponseStream`). A response sent with links whose links row is not stored
+ *   yet is left out of the page, so nobody reads a file handoff without its files; the agent
+ *   was told that response failed and repeating it stores the row. A row that exists but
+ *   cannot be read costs the response only its links (rule 50);
  * - the item's newest `updatesMax` update notes, on the first read only (`updatesTruncated`
  *   says when older ones exist, rule 65). They are not paged, so continuation pages do not
  *   repeat them;
@@ -266,7 +282,9 @@ export async function withConversationEntries(
   const rows = (index: number) => (index < 0 ? [] : (results[index]?.results ?? []));
 
   const linksByThread = new Map<string, InboxLink[]>();
+  const threadsWithLinksRow = new Set<string>();
   for (const raw of rows(linksAt)) {
+    if (typeof raw.thread_id === 'string') threadsWithLinksRow.add(raw.thread_id);
     try {
       const row = v.parse(RowSchema, raw);
       if (!row.thread_id) continue;
@@ -295,13 +313,28 @@ export async function withConversationEntries(
       skipped(input.projectId, input.itemRef, raw, error);
     }
   }
+  const responses: InboxConversation['responses'] = [];
+  for (const { clientMutationId, ...thread } of page.responses) {
+    if (
+      clientMutationId?.startsWith(LINKED_RESPONSE_PREFIX) &&
+      !threadsWithLinksRow.has(thread.id)
+    ) {
+      console.warn(
+        JSON.stringify({
+          event: 'inbox.response_withheld_until_links_stored',
+          projectId: input.projectId,
+          itemRef: input.itemRef,
+          threadId: thread.id,
+        })
+      );
+      continue;
+    }
+    responses.push({ ...thread, links: linksByThread.get(thread.id) ?? [] });
+  }
   return {
     conversation: {
       ...page,
-      responses: page.responses.map((thread) => ({
-        ...thread,
-        links: linksByThread.get(thread.id) ?? [],
-      })),
+      responses,
       updates: updates.reverse(),
       updatesTruncated: newest.length > input.updatesMax,
     },

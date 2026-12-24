@@ -40,8 +40,10 @@ function InboxFileLinkCard({ projectId, link }: { projectId: string; link: Inbox
   });
   const given = link.label?.trim() || null;
   const meta = file.data;
-  const refused = !meta && file.error instanceof ApiClientError ? file.error.status : null;
-  if (refused === 404 || refused === 403)
+  // A refusal counts even over facts read earlier: a file deleted since must not stay a live card.
+  const refused =
+    file.error instanceof ApiClientError && isRefusal(file.error) ? file.error.status : null;
+  if (refused !== null)
     return (
       <div data-testid="inbox-file-card-unavailable">
         <LibraryFileTombstone

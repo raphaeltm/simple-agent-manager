@@ -26,8 +26,9 @@ async function check(page: Page, name: string) {
 
 /**
  * The item is open at `turn`: its top is at the top of the item's scroller, or the scroller is
- * at its end because what follows the turn is shorter than the screen. Measured, because "in the
- * viewport" is also true of a turn that has drifted halfway down.
+ * at its end because what follows the turn is shorter than the screen (the turn then starts
+ * lower down, never above the top). Measured, because "in the viewport" is also true of a turn
+ * that has drifted halfway down.
  */
 async function expectOpenedAt(page: Page, turn: Locator) {
   await expect
@@ -40,7 +41,7 @@ async function expectOpenedAt(page: Page, turn: Locator) {
           (element) => element.scrollTop + element.clientHeight >= element.scrollHeight - 2
         ),
       ]);
-      return atEnd || Math.abs(turnTop - top) <= 24;
+      return atEnd ? turnTop >= top - 24 : Math.abs(turnTop - top) <= 24;
     })
     .toBe(true);
 }

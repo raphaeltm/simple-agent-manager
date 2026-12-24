@@ -347,6 +347,44 @@ describe('agent inbox tools through the real entry points', () => {
       links: [proposal],
     });
     expect(conversation.updates).toEqual([expect.objectContaining(note)]);
+
+    // The comment and its links are two writes. With the second one missing (as after a failed
+    // write), neither reader is shown the words without the files; repeating the response
+    // stores the links on the same response.
+    await callTool(s.token, 'inbox_write', {
+      method: 'respond',
+      ref: item.ref,
+      body: 'No files on this one.',
+    });
+    await testEnv.DATABASE.prepare(
+      `DELETE FROM inbox_conversation_entries WHERE project_id = ? AND kind = 'response_links'`
+    )
+      .bind(s.projectId)
+      .run();
+    const bodies = (from: Conversation) => from.responses.map((response) => response.body);
+    const withheld = await get<{ conversation: Conversation }>(
+      `/api/projects/${s.projectId}/inbox/items/${encodeURIComponent(item.ref)}`,
+      s.ownerCookie
+    );
+    expect(bodies(withheld.body.conversation)).toEqual(['No files on this one.']);
+    const agentWithheld = await callTool(s.token, 'inbox_read', { method: 'get', ref: item.ref });
+    expect(bodies((agentWithheld.item as { conversation: Conversation }).conversation)).toEqual([
+      'No files on this one.',
+    ]);
+    await callTool(s.token, 'inbox_write', {
+      method: 'respond',
+      ref: item.ref,
+      body: 'Here is the PDF.',
+      links: [proposal],
+    });
+    const repaired = await get<{ conversation: Conversation }>(
+      `/api/projects/${s.projectId}/inbox/items/${encodeURIComponent(item.ref)}`,
+      s.ownerCookie
+    );
+    expect(repaired.body.conversation.responses).toEqual([
+      expect.objectContaining({ body: 'Here is the PDF.', links: [proposal] }),
+      expect.objectContaining({ body: 'No files on this one.', links: [] }),
+    ]);
   });
 
   it('a reply answered with a file: the item holds the reply and each response with its own files, and nothing else from the chat', async () => {

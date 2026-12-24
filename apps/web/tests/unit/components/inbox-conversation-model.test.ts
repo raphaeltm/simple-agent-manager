@@ -165,6 +165,21 @@ describe('openingEntryKey', () => {
     expect(openingEntryKey([], 'u1')).toBeNull();
   });
 
+  it('uses the item’s last reply time when that reply is on a page not read yet', () => {
+    const entries = conversationEntries([
+      page({ responses: [response('c0', 20), response('c1', 40), response('c2', 60)] }),
+    ]);
+    // The reply at 30 is not among the entries: c1 is still the first thing since it.
+    expect(openingEntryKey(entries, 'u1', 30)).toBe('response:c1');
+    // Nothing since the reply: the newest turn, as when nobody has replied.
+    expect(openingEntryKey(entries, 'u1', 70)).toBe('response:c2');
+    // A reply that was read decides, whatever the item says.
+    const withReply = conversationEntries([
+      page({ replies: [reply('r1', 50)], responses: [response('c1', 40), response('c2', 60)] }),
+    ]);
+    expect(openingEntryKey(withReply, 'u1', 30)).toBe('response:c2');
+  });
+
   it('counts from the reader’s own last reply, not a teammate’s later one', () => {
     const entries = conversationEntries([
       page({

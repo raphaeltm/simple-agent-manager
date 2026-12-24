@@ -317,6 +317,30 @@ describe('files in agent responses', () => {
     expect(screen.getByText('See the file.')).toBeTruthy();
   });
 
+  it('says a file deleted after its card was shown is gone, instead of keeping a live card', async () => {
+    FILES.LATER = { filename: 'draft.pdf', mimeType: 'application/pdf', sizeBytes: 1_000 };
+    try {
+      server.conversation = conversation({
+        responses: [
+          response('c1', 'See the file.', 5, [{ kind: 'file', id: 'LATER', label: 'Draft' }]),
+        ],
+      });
+      const { client } = renderInbox();
+      const card = await screen.findByRole('link', { name: 'Open Draft' });
+      await within(card).findByText('draft.pdf');
+      // The file is deleted; the next read of its facts is refused.
+      delete FILES.LATER;
+      await act(async () => {
+        await client.invalidateQueries();
+      });
+      const gone = await screen.findByTestId('inbox-file-card-unavailable');
+      expect(within(gone).getByText('No longer in the library')).toBeTruthy();
+      expect(screen.queryByRole('link', { name: 'Open Draft' })).toBeNull();
+    } finally {
+      delete FILES.LATER;
+    }
+  });
+
   it('says a file is not the reader’s to see, without claiming it was deleted', async () => {
     server.conversation = conversation({
       responses: [
@@ -439,9 +463,93 @@ describe('update notes', () => {
       ).toBeTruthy()
     );
   });
+
+  it('announces a second edit in a row, which says the same words as the first', async () => {
+    const { client } = renderInbox();
+    await screen.findByTestId('inbox-conversation');
+    const arrive = async (updates: InboxItemUpdateNote[]) => {
+      server.conversation = conversation({ updates });
+      await act(async () => {
+        await client.invalidateQueries();
+      });
+    };
+    await arrive([update('u1', 2, { titleChanged: true })]);
+    const status = await screen.findByText('The agent updated this item.', {
+      selector: 'p.sr-only',
+    });
+    // A status region is read out when its text changes: watch for a change, not for the words.
+    let changes = 0;
+    const observer = new MutationObserver((records) => {
+      changes += records.length;
+    });
+    observer.observe(status, { childList: true, characterData: true, subtree: true });
+    await arrive([update('u1', 2, { titleChanged: true }), update('u2', 1, { textChanged: true })]);
+    await waitFor(() => expect(screen.getAllByTestId('inbox-update')).toHaveLength(2));
+    await waitFor(() => {
+      expect(changes).toBeGreaterThan(0);
+      expect(status.textContent).toBe('The agent updated this item.');
+    });
+    observer.disconnect();
+  });
+
+  it('keeps a picked answer when an edit moves the answer controls to its note', async () => {
+    const options = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    server.item = {
+      ...inboxItem(),
+      kind: 'question',
+      answerSpec: { type: 'options', options, allowText: false },
+    };
+    const { client } = renderInbox();
+    const ask = await screen.findByTestId('inbox-ask');
+    const thursday = await within(ask).findByRole('radio', { name: 'Thu' });
+    fireEvent.click(thursday);
+    expect((thursday as HTMLInputElement).checked).toBe(true);
+    (thursday as HTMLInputElement).focus();
+    // The agent retitles the item while the reader is choosing.
+    server.conversation = conversation({ updates: [update('u1', 1, { titleChanged: true })] });
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    const note = await screen.findByTestId('inbox-update');
+    // One set of controls, now under the note, with the choice and the focus the reader had.
+    expect(screen.getAllByTestId('inbox-answer-controls')).toHaveLength(1);
+    const moved = within(note).getByRole('radio', { name: 'Thu' });
+    expect(moved).toBe(thursday);
+    expect((moved as HTMLInputElement).checked).toBe(true);
+    expect(document.activeElement).toBe(moved);
+    expect(within(ask).queryByRole('radio')).toBeNull();
+  });
 });
 
 describe('where an item opens', () => {
+  it('opens at the first agent turn since the item’s last reply when that reply is on an older page', () =>
+    recordScrolls(async (scrolled) => {
+      // The reply is further back in the chat than the first page of its history reaches.
+      server.item = {
+        ...inboxItem(),
+        latestReply: {
+          userId: 'user-1',
+          name: 'Me',
+          messageId: 'm1',
+          repliedAt: new Date(minutesAgo(30)).toISOString(),
+          deliveryState: null,
+        },
+      };
+      server.conversation = conversation({
+        replies: [],
+        nextReplyCursor: 'older',
+        hasMore: true,
+        responses: [
+          response('c0', 'An earlier response', 60),
+          response('c1', 'Here is the PDF.', 20),
+          response('c2', 'And one more thing.', 5),
+        ],
+      });
+      renderInbox();
+      await screen.findByText('And one more thing.');
+      await waitFor(() => expect(scrolled).toEqual(['response:c1']));
+    }));
+
   it('opens at the first thing the agent did since the reader’s last reply', () =>
     recordScrolls(async (scrolled) => {
       server.conversation = conversation({

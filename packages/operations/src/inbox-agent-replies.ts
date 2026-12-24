@@ -9,7 +9,7 @@ import * as v from 'valibot';
 import { OperationError } from './errors';
 import { AgentLinkInputSchema, checkedLinks } from './inbox-agent-links';
 import type { AgentInboxSource } from './inbox-agent-reads';
-import { storeResponseLinks } from './inbox-conversation-entries';
+import { responseMutationId, storeResponseLinks } from './inbox-conversation-entries';
 import { parseRefOrNotFound } from './inbox-item-core';
 import { inboxObservedReplyId, markInboxAgentActed } from './inbox-reply-core';
 import { getInboxLimits } from './inbox-settings';
@@ -130,7 +130,10 @@ export async function respondToAgentInboxItem(
   const digest = new Uint8Array(
     await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(identity)))
   );
-  const clientMutationId = `inbox-response:${Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+  const clientMutationId = responseMutationId(
+    Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+    links.length > 0
+  );
   const created = await ctx.ports.inboxTasks.createComment(source.projectId, {
     askId: inboxCommentAnchor(input.ref),
     body,
@@ -138,9 +141,10 @@ export async function respondToAgentInboxItem(
     actor: { kind: 'agent', id: source.sessionId, name: null },
   });
   const parsed = parseRefOrNotFound(input.ref);
-  // Straight after the comment, before any check that can still refuse: a stored response is
-  // never shown without its files. Repeating the response returns the same thread, so a failed
-  // write here is repaired by the retry instead of leaving a second response.
+  // Straight after the comment, before any check that can still refuse. Readers withhold a
+  // response sent with links until this row exists (`withConversationEntries`), so a failure
+  // here never shows the words without the files. Repeating the response returns the same
+  // thread, so the retry repairs it instead of leaving a second response.
   await storeResponseLinks(ctx, {
     projectId: source.projectId,
     itemRef: formatInboxRef(parsed),

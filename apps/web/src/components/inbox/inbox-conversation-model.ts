@@ -130,10 +130,15 @@ export function latestAgentEntryKey(entries: InboxConversationEntry[]): string |
  * reply, so they read what is new to them in order (or that reply, while the agent has done
  * nothing yet). A reader who has not replied themselves starts from the last reply anyone sent.
  * Before any reply: the newest agent turn, where the answer controls are. Null starts at the ask.
+ *
+ * Replies are read a page of chat history at a time, so the item's last reply can be on a page
+ * not read yet. `lastReplyAt` (the item's own record of its latest reply) still says what is new
+ * then: the first agent turn after it.
  */
 export function openingEntryKey(
   entries: InboxConversationEntry[],
-  viewerId: string
+  viewerId: string,
+  lastReplyAt: number | null = null
 ): string | null {
   const lastReplyIndex = (mine: boolean): number => {
     for (let index = entries.length - 1; index >= 0; index -= 1) {
@@ -144,7 +149,13 @@ export function openingEntryKey(
   };
   const own = lastReplyIndex(true);
   const lastReply = own >= 0 ? own : lastReplyIndex(false);
-  if (lastReply < 0) return latestAgentEntryKey(entries);
+  if (lastReply < 0) {
+    const sinceUnread =
+      lastReplyAt === null
+        ? undefined
+        : entries.find((entry) => isAgentEntry(entry) && entry.at > lastReplyAt);
+    return sinceUnread ? entryKey(sinceUnread) : latestAgentEntryKey(entries);
+  }
   const since = entries.slice(lastReply + 1).find(isAgentEntry);
   const target = since ?? entries[lastReply];
   return target ? entryKey(target) : null;

@@ -16,6 +16,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 
 import { formatFileSize } from '../../lib/file-utils';
 import { RenderedMarkdown } from '../MarkdownRenderer';
@@ -32,6 +33,7 @@ import { formatAge } from './inbox-model';
 import { holdOpeningTurn } from './inbox-opening-scroll';
 import { InboxItemBody } from './InboxItemView';
 import { InboxLinks } from './InboxLinks';
+import { ASK_CONTROLS_SLOT, useAnswerControlsHost } from './useAnswerControlsHost';
 import { useInboxConversation } from './useInboxConversation';
 
 function AgentAvatar() {
@@ -57,17 +59,18 @@ function UpdateMark() {
   );
 }
 
-/** An agent turn: avatar in the gutter, the content, then the answer controls if it carries them. */
+/**
+ * An agent turn: avatar in the gutter, the content, then the place the answer controls sit in
+ * while this is the newest agent turn (`useAnswerControlsHost`); empty, it takes no room.
+ */
 function AgentTurn({
   children,
-  controls,
   meta,
   testId,
   turnKey,
   mark,
 }: {
   children: ReactNode;
-  controls?: ReactNode;
   meta?: string;
   testId: string;
   /** Names the turn so the thread can open at it (`openingEntryKey`). */
@@ -82,16 +85,7 @@ function AgentTurn({
         {children}
         {/* The time belongs to the message, before the buttons it carries. */}
         {meta && <span className="text-xs text-fg-muted">{meta}</span>}
-        {controls && (
-          <div
-            role="group"
-            aria-label="Answer the agent"
-            className="min-w-0 pt-0.5"
-            data-testid="inbox-answer-controls"
-          >
-            {controls}
-          </div>
-        )}
+        <div data-controls-slot={turnKey ?? ASK_CONTROLS_SLOT} className="min-w-0 empty:hidden" />
       </div>
     </div>
   );
@@ -169,7 +163,6 @@ function ResponseTurn({
   links,
   at,
   now,
-  controls,
 }: {
   projectId: string;
   turnKey: string;
@@ -177,13 +170,11 @@ function ResponseTurn({
   links: InboxLink[];
   at: number;
   now: number;
-  controls?: ReactNode;
 }) {
   return (
     <AgentTurn
       testId="inbox-response"
       turnKey={turnKey}
-      controls={controls}
       meta={`Responded on this item · ${ago(at, now)}`}
     >
       <span className="sr-only">The agent responded:</span>
@@ -207,17 +198,15 @@ function UpdateTurn({
   update,
   at,
   now,
-  controls,
 }: {
   projectId: string;
   turnKey: string;
   update: InboxItemUpdateNote;
   at: number;
   now: number;
-  controls?: ReactNode;
 }) {
   return (
-    <AgentTurn testId="inbox-update" turnKey={turnKey} controls={controls} mark={<UpdateMark />}>
+    <AgentTurn testId="inbox-update" turnKey={turnKey} mark={<UpdateMark />}>
       <p className="m-0 pt-1 text-[13px] break-words text-fg-muted [overflow-wrap:anywhere]">
         <span className="font-medium text-fg-secondary">The agent updated this item.</span>{' '}
         {updateNoteSummary(update)} · {ago(at, now)}
@@ -283,7 +272,14 @@ function useAgentArrivals(
   const seen = useRef<string | null | undefined>(undefined);
   const [announcement, setAnnouncement] = useState('');
   const releaseHold = useRef<(() => void) | null>(null);
-  useEffect(() => () => releaseHold.current?.(), []);
+  const pendingAnnouncement = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(
+    () => () => {
+      releaseHold.current?.();
+      clearTimeout(pendingAnnouncement.current);
+    },
+    []
+  );
   useEffect(() => {
     if (!settled) return;
     if (seen.current === undefined) {
@@ -300,11 +296,14 @@ function useAgentArrivals(
     }
     if (latest && latest !== seen.current) {
       seen.current = latest;
-      setAnnouncement(
-        latest.startsWith('update:')
-          ? 'The agent updated this item.'
-          : 'The agent responded on this item.'
-      );
+      const text = latest.startsWith('update:')
+        ? 'The agent updated this item.'
+        : 'The agent responded on this item.';
+      // A status region is read out when its text changes. Two edits in a row say the same
+      // thing, so empty it first and write the line in the next task: every arrival is a change.
+      setAnnouncement('');
+      clearTimeout(pendingAnnouncement.current);
+      pendingAnnouncement.current = setTimeout(() => setAnnouncement(text), 0);
     }
   }, [settled, latest, opening, threadRef]);
   return announcement;
@@ -314,7 +313,8 @@ function useAgentArrivals(
  * An inbox item as a conversation (idea 01M7N16AF5HDPH1ZND4D4RJ00J). The ask is the agent's first
  * message; the person's replies, the agent's responses and the notes of its edits follow in time
  * order. The answer controls sit on the newest agent turn, so there is only ever one set: inside
- * the ask until the agent responds or edits the item, then on that newest turn.
+ * the ask until the agent responds or edits the item, then on that newest turn. They are mounted
+ * once and moved there (`useAnswerControlsHost`), so an arrival never resets an answer in progress.
  */
 export function InboxConversationThread({
   item,
@@ -344,20 +344,31 @@ export function InboxConversationThread({
     first: conversation,
   });
   const lastAgentTurn = latestAgentEntryKey(thread.entries);
-  const opening = openingEntryKey(thread.entries, viewerId);
   const latestReply = item.latestReply;
+  const repliedAt = latestReply ? Date.parse(latestReply.repliedAt) : Number.NaN;
+  const opening = openingEntryKey(
+    thread.entries,
+    viewerId,
+    Number.isFinite(repliedAt) ? repliedAt : null
+  );
   const names = useMemo(
     () => new Map(latestReply ? [[latestReply.userId, latestReply.name]] : []),
     [latestReply]
   );
   const threadRef = useRef<HTMLDivElement>(null);
   const announcement = useAgentArrivals(thread.settled, lastAgentTurn, opening, threadRef);
+  const hasControls = controls !== null && controls !== undefined && controls !== false;
+  const controlsHost = useAnswerControlsHost(
+    threadRef,
+    hasControls ? (lastAgentTurn ?? ASK_CONTROLS_SLOT) : null
+  );
   return (
     <div ref={threadRef} className="flex min-w-0 flex-col gap-5" data-testid="inbox-conversation">
       <p role="status" className="sr-only">
         {announcement}
       </p>
-      <AgentTurn testId="inbox-ask" controls={lastAgentTurn === null ? controls : undefined}>
+      {hasControls && createPortal(controls, controlsHost)}
+      <AgentTurn testId="inbox-ask">
         <InboxItemBody
           item={item}
           context={context}
@@ -418,7 +429,6 @@ export function InboxConversationThread({
                 links={entry.links}
                 at={entry.at}
                 now={now}
-                controls={key === lastAgentTurn ? controls : undefined}
               />
             );
           case 'update':
@@ -430,7 +440,6 @@ export function InboxConversationThread({
                 update={entry.update}
                 at={entry.at}
                 now={now}
-                controls={key === lastAgentTurn ? controls : undefined}
               />
             );
         }

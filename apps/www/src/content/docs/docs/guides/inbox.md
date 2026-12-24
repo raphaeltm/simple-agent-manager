@@ -304,8 +304,12 @@ checks as when filing: to hand you a file, the agent uploads it to the Library a
 the response as a `file` link, and it shows as a card under the response
 (`respondToAgentInboxItem`, `packages/operations/src/inbox-agent-replies.ts`). A link that is not
 the project's is refused before the response is stored. Sending the same words again with the
-same links is the same response (a retry adds nothing); the same words with other files is a new
-response. An item's conversation shows the agent's
+same links, in answer to the same reply (the same `replyMessageId`), is the same response: a
+retry adds nothing. The same words with other files, or in answer to another reply, is a new
+response. A response sent with links is shown only once its links are stored, so nobody reads
+the words without the files (`withConversationEntries`,
+`packages/operations/src/inbox-conversation-entries.ts`); if the agent is told the response
+failed, repeating it unchanged completes it. An item's conversation shows the agent's
 most recent edits, up to `inbox.conversationUpdatesMax` (100 by default), and says so when older
 ones are left out. The agent passes `replyMessageId` from the received SAM header, so
 any other queued reply stays with the agent until it handles that reply too. With no outstanding

@@ -171,7 +171,11 @@ beforeEach(() => {
   edge.createComment.mockImplementation(
     async (_env: unknown, _project: string, input: { clientMutationId: string; body: string }) => {
       const existing = stored.get(input.clientMutationId);
-      const made = existing ?? thread(`response-${stored.size + 1}`, input.body);
+      // The core keeps the mutation id on the thread it creates (`toInboxItemCommentThread`).
+      const made = existing ?? {
+        ...thread(`response-${stored.size + 1}`, input.body),
+        clientMutationId: input.clientMutationId,
+      };
       stored.set(input.clientMutationId, made);
       return { thread: made, commentId: made.id, idempotent: Boolean(existing) };
     }
@@ -492,6 +496,29 @@ describe('update notes', () => {
     );
     warn.mockRestore();
   });
+
+  it('reads the item when every note is malformed', async () => {
+    ask('q');
+    for (const [id, detail] of [
+      ['not-json', '{not json'],
+      ['wrong-shape', JSON.stringify({ titleChanged: 'yes' })],
+    ])
+      insert('inbox_conversation_entries', {
+        id,
+        project_id: 'p',
+        item_ref: 'ask:q',
+        kind: 'update',
+        session_id: 'chat',
+        detail_json: detail,
+        created_at: 1,
+      });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const conversation = await agentRead();
+    expect(conversation.updates).toEqual([]);
+    expect(conversation.updatesTruncated).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+  });
 });
 
 describe('response links', () => {
@@ -579,6 +606,86 @@ describe('response links', () => {
     expect(stored.size).toBe(1);
     expect(entries()).toHaveLength(1);
     expect(entries()[0]).toMatchObject({ thread_id: repaired.thread.id, item_ref: 'ask:q' });
+  });
+
+  it('a response whose links are not stored yet is withheld from every reader, then shown with them', async () => {
+    ask('q');
+    file('report');
+    payload(await respond({ body: 'Plain words.' }));
+    sqlite.exec(
+      `CREATE TRIGGER refuse_links BEFORE INSERT ON inbox_conversation_entries
+         WHEN NEW.kind = 'response_links' BEGIN SELECT RAISE(ABORT, 'not now'); END`
+    );
+    const links = [{ kind: 'file', id: 'report' }];
+    failure(await respond({ body: 'Here is the report.', links }));
+    // The comment core holds both threads; only the links row of the second is missing.
+    expect(stored.size).toBe(2);
+    edge.comments.mockResolvedValue({ threads: [...stored.values()], hasMore: false });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const bodies = (conversation: Payload) =>
+      conversation.responses.map((response: Payload) => response.body);
+    // The response without links is the control: it stays readable throughout.
+    expect(bodies(await agentRead())).toEqual(['Plain words.']);
+    const person = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
+    expect(person.conversation?.responses.map((response) => response.body)).toEqual([
+      'Plain words.',
+    ]);
+    expect(
+      warn.mock.calls.some(([line]) =>
+        String(line).includes('inbox.response_withheld_until_links_stored')
+      )
+    ).toBe(true);
+    warn.mockRestore();
+
+    sqlite.exec('DROP TRIGGER refuse_links');
+    payload(await respond({ body: 'Here is the report.', links }));
+    const repaired = await agentRead();
+    expect(bodies(repaired)).toEqual(['Plain words.', 'Here is the report.']);
+    expect(repaired.responses[1].links).toEqual([{ kind: 'file', id: 'report', label: null }]);
+    // The mutation id is how the read tells the two apart; it is not part of what is returned.
+    expect(repaired.responses[1]).not.toHaveProperty('clientMutationId');
+  });
+
+  it('a response sent with links whose row cannot be read keeps its words', async () => {
+    ask('q');
+    file('report');
+    const sent = payload(await respond({ links: [{ kind: 'file', id: 'report' }] }));
+    sqlite
+      .prepare(`UPDATE inbox_conversation_entries SET detail_json = '{bad' WHERE thread_id = ?`)
+      .run(sent.thread.id);
+    edge.comments.mockResolvedValue({ threads: [...stored.values()], hasMore: false });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const conversation = await agentRead();
+    expect(conversation.responses).toHaveLength(1);
+    expect(conversation.responses[0]).toMatchObject({ body: 'Here it is.', links: [] });
+    warn.mockRestore();
+  });
+
+  it('reads responses when every links row is malformed', async () => {
+    ask('q');
+    for (const [id, threadId, detail] of [
+      ['not-json', 'response-1', '{bad'],
+      ['wrong-shape', 'response-2', JSON.stringify({ links: 'report' })],
+    ])
+      insert('inbox_conversation_entries', {
+        id,
+        project_id: 'p',
+        item_ref: 'ask:q',
+        kind: 'response_links',
+        thread_id: threadId,
+        session_id: 'chat',
+        detail_json: detail,
+        created_at: 1,
+      });
+    edge.comments.mockResolvedValue({
+      threads: [thread('response-1'), thread('response-2')],
+      hasMore: false,
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const conversation = await agentRead();
+    expect(conversation.responses.map((response: Payload) => response.links)).toEqual([[], []]);
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
   });
 
   it('another chat cannot respond with links on the item, and the filing chat can', async () => {
