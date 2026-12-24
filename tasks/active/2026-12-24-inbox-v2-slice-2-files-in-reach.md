@@ -106,11 +106,11 @@ Must not ship: the prototype route `/prototype/inbox-v2` and
 
 ### Bounds (rule 81)
 
-| Bound | Default | Worst case |
-| --- | --- | --- |
-| `inbox.itemFilesMax`: response-link rows read per item | 100 (range 10 to 500) | Item read: 101 rows in the existing batch. List page: `listPageMax` rows x 101, only for items with that many linked responses; a typical page reads a handful. Past the cap the count shows "N+" and the panel says older files are not listed. |
-| `inbox.conversationUpdatesMax`: notes per read | 100 | Unchanged per read; older notes are now reachable, one page per "Show more". |
-| Jump to a message not loaded yet | `VITE_INBOX_RESPONSE_AUTO_PAGES` (10) page loads | Then the view stops at "Show more of the conversation" instead of loading without end. |
+| Bound                                                  | Default                                          | Worst case                                                                                                                                                                                                                                       |
+| ------------------------------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `inbox.itemFilesMax`: response-link rows read per item | 100 (range 10 to 500)                            | Item read: 101 rows in the existing batch. List page: `listPageMax` rows x 101, only for items with that many linked responses; a typical page reads a handful. Past the cap the count shows "N+" and the panel says older files are not listed. |
+| `inbox.conversationUpdatesMax`: notes per read         | 100                                              | Unchanged per read; older notes are now reachable, one page per "Show more".                                                                                                                                                                     |
+| Jump to a message not loaded yet                       | `VITE_INBOX_RESPONSE_AUTO_PAGES` (10) page loads | Then the view stops at "Show more of the conversation" instead of loading without end.                                                                                                                                                           |
 
 ## Implementation checklist
 

@@ -332,10 +332,7 @@ describe('agent inbox tools through the real entry points', () => {
       conversation: Conversation;
       files?: { link: unknown; addedAt: number | null; source: Record<string, unknown> }[];
       filesTruncated?: boolean;
-    }>(
-      `/api/projects/${s.projectId}/inbox/items/${encodeURIComponent(item.ref)}`,
-      s.ownerCookie
-    );
+    }>(`/api/projects/${s.projectId}/inbox/items/${encodeURIComponent(item.ref)}`, s.ownerCookie);
     expect(detail.status).toBe(200);
     expect(detail.body.item.body).toBe('Second wording.');
     // Only the stored response: the refused one left nothing behind.

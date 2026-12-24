@@ -804,7 +804,9 @@ describe('files of an item', () => {
         item_ref: 'ask:q',
         kind: 'update',
         session_id: 'chat',
-        detail_json: detail(index === 1 ? [fileLink('old')] : index === 101 ? [fileLink('recent')] : []),
+        detail_json: detail(
+          index === 1 ? [fileLink('old')] : index === 101 ? [fileLink('recent')] : []
+        ),
         created_at: 2000 + index,
       });
     const read = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
