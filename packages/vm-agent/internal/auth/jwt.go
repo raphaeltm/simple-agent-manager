@@ -42,7 +42,7 @@ type Claims struct {
 	// rotation existed and for workspaces never rotated. It is unrelated to the
 	// agent's eviction generation, which fences restart against eviction.
 	CallbackGeneration string `json:"cgen,omitempty"`
-	// SessionNotAfter (unix seconds) is set on terminal tokens minted by a control-plane session
+	// SessionNotAfter (unix seconds) is set on workspace connection tokens minted by a control-plane session
 	// that has a hard lifetime (agent sign-in through workload identity). A VM agent session
 	// created from such a token must end by then, so the browser session it backs cannot outlive
 	// the control-plane session. Absent (zero) on every other token: the session keeps the
@@ -212,7 +212,7 @@ func (v *JWTValidator) Validate(tokenString string) (*Claims, error) {
 	return claims, nil
 }
 
-// ValidateWorkspaceToken validates a user terminal token and enforces workspace claim.
+// ValidateWorkspaceToken validates a user workspace connection token and enforces workspace claim.
 func (v *JWTValidator) ValidateWorkspaceToken(tokenString, workspaceID string) (*Claims, error) {
 	claims, err := v.Validate(tokenString)
 	if err != nil {

@@ -3,7 +3,7 @@
  *
  * Used by the library MCP tools (upload/download/replace) and by agent model calls, which read
  * binary model inputs from, and write binary model outputs to, the calling agent's workspace.
- * Requests are signed with a short-lived terminal token for the workspace owner.
+ * Requests are signed with a short-lived workspace connection token for the workspace owner.
  */
 import { and, eq } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
@@ -13,7 +13,7 @@ import type { Env } from '../env';
 import { readBodyCapped } from '../lib/read-body-capped';
 import { releaseArrayBuffer } from '../lib/release-array-buffer';
 import { parsePositiveInt } from '../lib/route-helpers';
-import { signTerminalToken } from './jwt';
+import { signWorkspaceConnectionToken } from './jwt';
 import {
   acquireLibraryMemory,
   declaredBodyBytes,
@@ -111,7 +111,7 @@ export async function resolveWorkspaceVmUrl(
  */
 export async function uploadToWorkspace(input: WorkspaceUploadInput): Promise<void> {
   const { env, vmBaseUrl, nodeId, workspaceId, userId, filename, data, targetPath } = input;
-  const { token } = await signTerminalToken(userId, workspaceId, env);
+  const { token } = await signWorkspaceConnectionToken(userId, workspaceId, env);
   const url = `${vmBaseUrl}/workspaces/${encodeURIComponent(workspaceId)}/files/upload`;
 
   await sendWorkspaceMultipart(
@@ -145,7 +145,7 @@ async function openWorkspaceDownload(
   filePath: string,
   maxBytes: number
 ): Promise<{ res: Response; declaredBytes: number | undefined }> {
-  const { token } = await signTerminalToken(userId, workspaceId, env);
+  const { token } = await signWorkspaceConnectionToken(userId, workspaceId, env);
   const params = new URLSearchParams({ path: filePath });
   const url = `${vmBaseUrl}/workspaces/${encodeURIComponent(workspaceId)}/files/download?${params.toString()}`;
 

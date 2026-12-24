@@ -242,7 +242,7 @@ notification (comments and mentions are listed under the Inbox's **Updates** chi
 The person who started a chat can let a teammate drive it for 5, 10, 30 or 60 minutes: send
 messages (with files), schedule messages, answer the agent's questions, use **Interrupt**,
 **Sleep**, and **Archive**, and look through the repository's files and changes. Only the owner can
-open the terminal, port previews and the workspace page, **Renew** the share, use the **Fork** box
+open port previews and the workspace page, **Renew** the share, use the **Fork** box
 on an ended chat, or point a watch at it.
 
 1. Open the chat and select **Share** in the
@@ -260,7 +260,7 @@ on an ended chat, or point a watch at it.
   <source media="(max-width: 40em)" srcset="/images/docs/collaboration-share-confirm-mobile.png 2x" />
   <img
     src="/images/docs/collaboration-share-confirm.png"
-    alt="The &quot;Share chat access&quot; dialog at its confirmation step, &quot;Share with Dana Scully?&quot;. Five points say that Dana can message and answer the agent, send files, schedule messages, and stop or archive the chat; that Dana can also look through the repository&#39;s files and changes, while the terminal, open ports and the workspace page stay yours; that everything runs on your accounts and is billed to you; that the agent can read your keys, so Dana may be able to see them, along with files like .env; and that access ends on its own, cancels Dana&#39;s scheduled messages, and doesn&#39;t undo what Dana did. Under &quot;How long?&quot;, 30 min is chosen from 5 min, 10 min, 30 min, and 1 hour, with &quot;Ends at 2:50 PM.&quot; below. &quot;I understand this runs on my accounts&quot; is ticked, and the Share button is enabled next to Back."
+    alt="The &quot;Share chat access&quot; dialog at its confirmation step, &quot;Share with Dana Scully?&quot;. Five points say that Dana can message and answer the agent, send files, schedule messages, and stop or archive the chat; that Dana can also look through the repository&#39;s files and changes, while open ports and the workspace page stay yours; that everything runs on your accounts and is billed to you; that the agent can read your keys, so Dana may be able to see them, along with files like .env; and that access ends on its own, cancels Dana&#39;s scheduled messages, and doesn&#39;t undo what Dana did. Under &quot;How long?&quot;, 30 min is chosen from 5 min, 10 min, 30 min, and 1 hour, with &quot;Ends at 2:50 PM.&quot; below. &quot;I understand this runs on my accounts&quot; is ticked, and the Share button is enabled next to Back."
   />
 </picture>
 
@@ -323,8 +323,8 @@ While their access lasts, a teammate can also:
   The **Fork** box that replaces the message box on an archived or expired chat stays with the
   owner.
 
-The terminal, port previews and the workspace page stay with the owner: they reach the whole
-workspace, and SAM can't cut off a live terminal or port connection when access ends.
+Port previews and the workspace page stay with the owner: they reach the whole
+workspace, and SAM can't cut off a live port connection when access ends.
 
 Notifications about the chat itself still go to the owner: the agent finishing its work,
 questions it asks with its `request_human_input` tool, and the cards it puts in the chat

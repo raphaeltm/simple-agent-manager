@@ -1,48 +1,11 @@
-// Package server provides WebSocket terminal handlers.
 package server
 
 import (
-	"encoding/json"
-	"fmt"
+	"github.com/gorilla/websocket"
 	"log/slog"
 	"net/http"
 	"strings"
-	"sync"
-
-	"github.com/gorilla/websocket"
 )
-
-// terminalConnection is the authenticated workspace context shared by both
-// terminal protocols. Keep their routing, reconnect gate and upgrade identical.
-type terminalConnection struct {
-	conn        *websocket.Conn
-	runtime     *WorkspaceRuntime
-	workspaceID string
-	userID      string
-}
-
-func (s *Server) openTerminalConnection(w http.ResponseWriter, r *http.Request) *terminalConnection {
-	workspaceID := s.resolveWorkspaceIDForWebsocket(r)
-	if workspaceID == "" {
-		http.Error(w, "Missing workspace route", http.StatusBadRequest)
-		return nil
-	}
-	userID, ok := s.authenticateWorkspaceWebsocket(w, r, workspaceID)
-	if !ok {
-		return nil
-	}
-	runtime := s.upsertWorkspaceRuntimeForAttach(workspaceID)
-	if !s.requireWorkspaceReconnectState(w, r, runtime) {
-		return nil
-	}
-	upgrader := s.createUpgrader()
-	conn, err := upgrader.Upgrade(w, r, nil)
-	if err != nil {
-		slog.Error("WebSocket upgrade failed", "error", err)
-		return nil
-	}
-	return &terminalConnection{conn: conn, runtime: runtime, workspaceID: workspaceID, userID: userID}
-}
 
 func (s *Server) createUpgrader() websocket.Upgrader {
 	return websocket.Upgrader{
@@ -82,68 +45,6 @@ func matchWildcardOrigin(origin, pattern string) bool {
 	}
 	middle := origin[len(prefix) : len(origin)-len(suffix)]
 	return !strings.Contains(middle, "/")
-}
-
-type wsMessage struct {
-	Type      string          `json:"type"`
-	SessionID string          `json:"sessionId,omitempty"`
-	Data      json.RawMessage `json:"data,omitempty"`
-}
-
-type wsInputData struct {
-	Data string `json:"data"`
-}
-
-type wsResizeData struct {
-	Rows int `json:"rows"`
-	Cols int `json:"cols"`
-}
-
-type wsCreateSessionData struct {
-	SessionID string `json:"sessionId"`
-	Rows      int    `json:"rows"`
-	Cols      int    `json:"cols"`
-	Name      string `json:"name,omitempty"`
-	WorkDir   string `json:"workDir,omitempty"`
-}
-
-type wsCloseSessionData struct {
-	SessionID string `json:"sessionId"`
-}
-
-type wsRenameSessionData struct {
-	SessionID string `json:"sessionId"`
-	Name      string `json:"name"`
-}
-
-type wsReattachSessionData struct {
-	SessionID string `json:"sessionId"`
-	Rows      int    `json:"rows"`
-	Cols      int    `json:"cols"`
-}
-
-type wsWriter struct {
-	conn      *websocket.Conn
-	writeMu   *sync.Mutex
-	sessionID string
-}
-
-func (w *wsWriter) Write(p []byte) (int, error) {
-	outputData, err := json.Marshal(map[string]string{"data": string(p)})
-	if err != nil {
-		return 0, fmt.Errorf("marshal terminal output: %w", err)
-	}
-	w.writeMu.Lock()
-	err = w.conn.WriteJSON(wsMessage{
-		Type:      "output",
-		SessionID: w.sessionID,
-		Data:      outputData,
-	})
-	w.writeMu.Unlock()
-	if err != nil {
-		return 0, err
-	}
-	return len(p), nil
 }
 
 func (s *Server) authenticateWorkspaceWebsocket(w http.ResponseWriter, r *http.Request, workspaceID string) (string, bool) {
@@ -209,13 +110,4 @@ func (s *Server) resolveWorkspaceIDForWebsocket(r *http.Request) string {
 		workspaceID = "default"
 	}
 	return workspaceID
-}
-
-// clampTerminalDimension constrains a terminal dimension (rows or cols)
-// to a reasonable range [1, 500]. Out-of-range values return the fallback.
-func clampTerminalDimension(value, fallback int) int {
-	if value < 1 || value > 500 {
-		return fallback
-	}
-	return value
 }

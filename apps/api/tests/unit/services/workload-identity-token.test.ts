@@ -14,7 +14,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
-import { verifyCallbackToken, verifyTerminalToken } from '../../../src/services/jwt';
+import { verifyCallbackToken, verifyWorkspaceConnectionToken } from '../../../src/services/jwt';
 import {
   getWorkloadJWKS,
   signWorkloadIdentityToken,
@@ -116,7 +116,7 @@ describe('workload identity JWTs', () => {
   it('cannot authenticate at internal SAM verifiers', async () => {
     const token = await signWorkloadIdentityToken(env, claims, 'external-service');
     await expect(verifyCallbackToken(token, env)).rejects.toThrow();
-    await expect(verifyTerminalToken(token, env)).rejects.toThrow();
+    await expect(verifyWorkspaceConnectionToken(token, env)).rejects.toThrow();
   });
   it('honors the persisted runtime lifetime override', async () => {
     sqlite
@@ -151,6 +151,8 @@ describe('workload identity JWTs', () => {
       .setIssuedAt()
       .setExpirationTime('5m')
       .sign(await importPKCS8(env.JWT_PRIVATE_KEY, 'RS256'));
-    await expect(verifyTerminalToken(token, env)).rejects.toMatchObject({ claim: 'iss' });
+    await expect(verifyWorkspaceConnectionToken(token, env)).rejects.toMatchObject({
+      claim: 'iss',
+    });
   });
 });

@@ -223,7 +223,6 @@ func (s *Server) prepareStandaloneWorkspaceRuntime(ctx context.Context, runtime 
 		return err
 	}
 	runtime = s.updateStandaloneRuntimeWorkDir(runtime, workDir)
-	s.rebuildWorkspacePTYManager(runtime)
 
 	repository := strings.TrimSpace(runtime.Repository)
 	if repository == "" {
