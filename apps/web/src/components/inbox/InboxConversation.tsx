@@ -205,7 +205,7 @@ export function InboxConversationThread({
         >
           <span
             aria-hidden="true"
-            className="h-2 w-2 shrink-0 rounded-full bg-[var(--sam-count-waiting)]"
+            className="h-2 w-2 shrink-0 rounded-full bg-[var(--sam-color-warning)]"
           />
           {status}
         </p>
@@ -262,7 +262,13 @@ export function InboxConversationThread({
 /** The line above the first thing the agent did since the reader's last reply. */
 function NewSinceReply() {
   return (
-    <div className="flex items-center gap-2" role="separator" data-testid="inbox-new-since">
+    <div
+      className="flex items-center gap-2"
+      role="separator"
+      // The turn after it opens with room for this line (`AgentTurn`).
+      data-new-since=""
+      data-testid="inbox-new-since"
+    >
       <span aria-hidden="true" className="h-px flex-1 bg-[var(--sam-hairline)]" />
       <span className="text-[11px] font-semibold tracking-wide text-accent uppercase">
         New since your reply

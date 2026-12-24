@@ -64,8 +64,9 @@ export function AgentTurn({
 }) {
   return (
     <div
-      // scroll-mt: a turn brought into view keeps a little air above it.
-      className={`flex min-w-0 scroll-mt-3 items-start gap-2.5 rounded-xl ${
+      // scroll-mt: a turn brought into view keeps a little air above it, and the "New since your
+      // reply" line when that is what comes before it.
+      className={`flex min-w-0 scroll-mt-3 items-start gap-2.5 rounded-xl [[data-new-since]+&]:scroll-mt-12 ${
         highlighted ? 'outline-2 outline-offset-4 outline-[var(--sam-count-active)]' : ''
       }`}
       data-testid={testId}

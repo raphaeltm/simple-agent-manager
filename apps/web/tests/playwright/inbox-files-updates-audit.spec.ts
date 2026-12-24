@@ -36,7 +36,12 @@ async function expectOpenedAt(page: Page, turn: Locator) {
       const scroller = page.getByTestId('inbox-item-scroll');
       const [top, turnTop, atEnd] = await Promise.all([
         scroller.evaluate((element) => element.getBoundingClientRect().top),
-        turn.evaluate((element) => element.getBoundingClientRect().top),
+        // The "New since your reply" line comes into view with the turn it sits above.
+        turn.evaluate((element) => {
+          const before = element.previousElementSibling;
+          return (before?.hasAttribute('data-new-since') ? before : element).getBoundingClientRect()
+            .top;
+        }),
         scroller.evaluate(
           (element) => element.scrollTop + element.clientHeight >= element.scrollHeight - 2
         ),
@@ -198,19 +203,24 @@ for (const viewport of [
       await check(page, `inbox-files-stress-updates-light-${viewport.label}`);
     });
 
-    test('many edits: only the recent ones, said plainly, controls on the newest', async ({
+    test('many edits: the recent ones first, the older ones on request, controls on the newest', async ({
       page,
     }) => {
       await openItem(page, 'ask:many-updates');
-      await expect(page.getByTestId('inbox-update')).toHaveCount(32);
-      await expect(page.getByTestId('inbox-updates-truncated')).toContainText(
-        'Only its most recent edits are shown.'
-      );
+      await expect(page.getByTestId('inbox-update')).toHaveCount(20);
       await expect(page.getByTestId('inbox-answer-controls')).toHaveCount(1);
       const newest = page.getByTestId('inbox-update').last();
       await expect(newest.getByRole('button', { name: 'Looks good' })).toBeVisible();
       // Nobody has replied: the item opens at the newest agent turn.
       await expectOpenedAt(page, newest);
+      // The older edits are one request away, and then there is nothing more to ask for.
+      const more = page.getByRole('button', { name: 'Show more of the conversation' });
+      await more.scrollIntoViewIfNeeded();
+      await more.click();
+      await expect(page.getByTestId('inbox-update')).toHaveCount(32);
+      await expect(page.getByTestId('inbox-update').first()).toContainText('Edit 1:');
+      await expect(more).toHaveCount(0);
+      await expect(page.getByTestId('inbox-answer-controls')).toHaveCount(1);
       await check(page, `inbox-files-many-updates-${viewport.label}`);
     });
   });
