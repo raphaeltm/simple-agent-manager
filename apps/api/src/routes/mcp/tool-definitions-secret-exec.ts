@@ -1,3 +1,9 @@
+const waitMs = {
+  type: 'integer',
+  minimum: 0,
+  description:
+    'Wait up to this many milliseconds for the command to finish, so a quick one needs no separate status call. Capped at a few seconds; a longer command answers running. Omit to return at once.',
+};
 const jobSchema = {
   type: 'object' as const,
   properties: {
@@ -10,7 +16,7 @@ export const SECRET_EXEC_TOOLS = [
   {
     name: 'exec_with_secrets',
     description:
-      'Run an arbitrary command in this session’s CURRENT live workspace container, as its user and with its live files/network. Supply managed secretNames, never secret values. Fresh managed secret envs are placeholders; only selected names receive values in this job. Use literal argv (no shell expansion) OR command plus explicit bash/sh. This is a NEW noninteractive process with no TTY or shell startup files: it does not inherit terminal exports, aliases, functions, activation or cwd; source setup explicitly and set cwd (absolute, default session worktree). Env overrides are nonsecret only; ENV/BASH_ENV startup controls are reserved and rejected. Returns a durable jobId: poll exec_with_secrets_status until terminal and use exec_with_secrets_cancel to stop. Output is bounded and exact selected values are redacted; transformed values and files are not protected. Legacy active sessions may still have secrets; see execution.environmentMode (on a VM, a job with oidc or github always reports legacy). Requires bash and setsid in the existing container; never recreates or wakes it. Background external side effects such as docker compose -d can persist. Harness/MCP credentials, secret files and, without github, Git credentials remain outside this env-only mediation.',
+      'Run an arbitrary command in this session’s CURRENT live workspace container, as its user and with its live files/network. Supply managed secretNames, never secret values. Fresh managed secret envs are placeholders; only selected names receive values in this job. Use literal argv (no shell expansion) OR command plus explicit bash/sh. This is a NEW noninteractive process with no TTY or shell startup files: it does not inherit terminal exports, aliases, functions, activation or cwd; source setup explicitly and set cwd (absolute, default session worktree). Env overrides are nonsecret only; ENV/BASH_ENV startup controls are reserved and rejected. Returns a durable jobId. Set waitMs (e.g. 7000) for a quick command to get its result in this answer; while status is running, poll exec_with_secrets_status until terminal, and use exec_with_secrets_cancel to stop. Output is bounded and exact selected values are redacted (redacted); other text that looks like a generated credential is masked too (patternRedacted). Transformed values and files are not protected. Legacy active sessions may still have secrets; see execution.environmentMode. Requires bash and setsid in the existing container; never recreates or wakes it. Background external side effects such as docker compose -d can persist. Harness/MCP credentials, secret files and, without github, Git credentials remain outside this env-only mediation.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -52,6 +58,7 @@ export const SECRET_EXEC_TOOLS = [
         cwd: { type: 'string' },
         env: { type: 'object', additionalProperties: { type: 'string' } },
         timeoutMs: { type: 'integer', minimum: 1 },
+        waitMs,
         idempotencyKey: {
           type: 'string',
           description:
@@ -66,7 +73,7 @@ export const SECRET_EXEC_TOOLS = [
     name: 'exec_with_secrets_status',
     description:
       'Read the same-session durable execution snapshot. Status is running, completed, failed, cancelled, timed_out or interrupted (VM agent restarted). Terminal output is bounded/redacted before persistence. Running snapshots have empty output. Jobs never replay automatically.',
-    inputSchema: jobSchema,
+    inputSchema: { ...jobSchema, properties: { ...jobSchema.properties, waitMs } },
   },
   {
     name: 'exec_with_secrets_cancel',

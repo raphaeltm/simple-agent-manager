@@ -29,6 +29,7 @@ import {
   jsonRpcSuccess,
   type McpTokenData,
 } from './_helpers';
+import { VmAgentResponseError } from './vm-agent-response-error';
 
 // ─── Configurable defaults (Constitution Principle XI) ──────────────────────
 
@@ -136,7 +137,7 @@ async function fetchVmAgentJson(
 
   if (!res.ok) {
     const errText = await res.text().catch(() => 'unknown error');
-    throw new Error(`VM agent returned ${res.status}: ${errText}`);
+    throw new VmAgentResponseError(res.status, errText);
   }
 
   return res.json();
@@ -448,9 +449,12 @@ export async function proxySecretExecOnVm(
   caller: McpTokenData,
   operation: 'start' | 'status' | 'cancel',
   jobId: string,
-  body?: unknown
+  body?: unknown,
+  waitMs = 0
 ): Promise<unknown> {
-  return proxyWorkspaceJobOnVm(env, caller, 'secret-exec', operation, jobId, body);
+  // The answer must still arrive inside the request timeout, with time to start the job.
+  const bounded = Math.min(waitMs, Math.floor(getWorkspaceToolTimeout(env) / 2));
+  return proxyWorkspaceJobOnVm(env, caller, 'secret-exec', operation, jobId, body, bounded);
 }
 /** Management-authenticated approved jobs never wake or recreate the workspace. */
 export async function proxyApprovedCommandOnVm(
@@ -469,7 +473,8 @@ async function proxyWorkspaceJobOnVm(
   family: 'secret-exec' | 'approved-commands',
   operation: 'start' | 'status' | 'cancel',
   jobId: string,
-  body?: unknown
+  body?: unknown,
+  waitMs = 0
 ): Promise<unknown> {
   const workspace = await lookupWorkspaceForVmAgent(env, caller.workspaceId, caller.projectId);
   const { token } = await signNodeManagementToken(
@@ -479,10 +484,15 @@ async function proxyWorkspaceJobOnVm(
     env
   );
   const base = `/workspaces/${encodeURIComponent(workspace.id)}/mcp/${family}`;
-  const path =
+  const query = new URLSearchParams();
+  if (operation !== 'start') query.set('agentSessionId', caller.agentSessionId ?? '');
+  // In the query string because VM agents without the option reject unknown body fields.
+  if (waitMs > 0) query.set('waitMs', String(waitMs));
+  const job =
     operation === 'start'
-      ? base
-      : `${base}/${encodeURIComponent(jobId)}${operation === 'cancel' ? '/cancel' : ''}?agentSessionId=${encodeURIComponent(caller.agentSessionId ?? '')}`;
+      ? ''
+      : `/${encodeURIComponent(jobId)}${operation === 'cancel' ? '/cancel' : ''}`;
+  const path = `${base}${job}${query.size > 0 ? `?${query}` : ''}`;
   return fetchVmAgentJson(
     env,
     workspace.nodeId,

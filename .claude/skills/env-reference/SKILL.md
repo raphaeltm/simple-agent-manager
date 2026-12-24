@@ -1005,15 +1005,17 @@ Connector protocol overrides (optional GitHub environment variables are forwarde
 
 The `exec_with_secrets` job supervisor reads these VM-agent process environment overrides (not Worker bindings):
 
-| Variable                         | Default   | Purpose                                                            |
-| -------------------------------- | --------- | ------------------------------------------------------------------ |
-| `SECRET_EXEC_TIMEOUT_MS`         | `600000`  | Default command deadline                                           |
-| `SECRET_EXEC_MAX_TIMEOUT_MS`     | `3600000` | Maximum caller deadline                                            |
-| `SECRET_EXEC_OUTPUT_BYTES`       | `65536`   | Returned/persisted bytes per output stream                         |
-| `SECRET_EXEC_MAX_ACTIVE`         | `8`       | Concurrent secret execution jobs per VM-agent process              |
-| `SECRET_EXEC_BODY_BYTES`         | `1048576` | Private start request body limit                                   |
-| `SECRET_EXEC_TRANSPORT_GRACE_MS` | `2000`    | Additional host transport cleanup grace after in-container cleanup |
-| `SECRET_EXEC_GRACE_MS`           | `1000`    | TERM-to-KILL grace for the in-container process group              |
+| Variable                               | Default   | Purpose                                                            |
+| -------------------------------------- | --------- | ------------------------------------------------------------------ |
+| `SECRET_EXEC_TIMEOUT_MS`               | `600000`  | Default command deadline                                           |
+| `SECRET_EXEC_MAX_TIMEOUT_MS`           | `3600000` | Maximum caller deadline                                            |
+| `SECRET_EXEC_OUTPUT_BYTES`             | `65536`   | Returned/persisted bytes per output stream                         |
+| `SECRET_EXEC_MAX_ACTIVE`               | `8`       | Concurrent secret execution jobs per VM-agent process              |
+| `SECRET_EXEC_MAX_ACTIVE_PER_WORKSPACE` | `6`       | How many of those jobs one workspace may hold                      |
+| `SECRET_EXEC_MAX_WAIT_MS`              | `8000`    | Longest a start or status call waits (`waitMs`) for a job to end   |
+| `SECRET_EXEC_BODY_BYTES`               | `1048576` | Private start request body limit                                   |
+| `SECRET_EXEC_TRANSPORT_GRACE_MS`       | `2000`    | Additional host transport cleanup grace after in-container cleanup |
+| `SECRET_EXEC_GRACE_MS`                 | `1000`    | TERM-to-KILL grace for the in-container process group              |
 
 Positive integer values override defaults. These are local VM-agent service/container configuration; generated cloud-init does not forward additional Worker variables for them. Existing `WORKSPACE_TOOL_TIMEOUT_MS` bounds start/status/cancel transport calls, not the accepted job lifetime. Project/profile/skill managed `isSecret` env values are placeholders in fresh ordinary delivery. Harness credentials and runtime secret files retain existing paths.
 

@@ -14,6 +14,8 @@ export interface SecretExecRequest {
   cwd?: string;
   env?: Record<string, string>;
   timeoutMs?: number;
+  /** How long the call may wait for the command to finish before it answers `running`. */
+  waitMs?: number;
   idempotencyKey?: string;
 }
 export interface SecretExecResult {
@@ -23,7 +25,10 @@ export interface SecretExecResult {
   stderr: string;
   exitCode: number;
   timedOut: boolean;
+  /** A value given to this command was masked. */
   redacted: boolean;
+  /** Other text that looks like a credential was masked. Absent from older VM agents. */
+  patternRedacted?: boolean;
   truncated: boolean;
   execution: {
     containerId: string;

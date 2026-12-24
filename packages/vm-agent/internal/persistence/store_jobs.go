@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"time"
 )
 
@@ -77,7 +76,7 @@ func (s *Store) UpsertJob(job JobRecord) error {
 	}
 	job.UpdatedAt = now
 	job.ErrorMessage = redactPersistedText(job.ErrorMessage)
-	job.ResultJSON = redactPersistedText(job.ResultJSON)
+	job.ResultJSON = redactPersistedJSON(job.ResultJSON)
 
 	_, err := s.db.Exec(
 		`INSERT INTO vm_jobs (id, kind, scope_id, status, current_step, started_at, updated_at, completed_at, error_message, result_json)
@@ -100,6 +99,17 @@ func (s *Store) UpsertJob(job JobRecord) error {
 }
 
 func (s *Store) CompleteJob(jobID, status, currentStep, errorMessage, resultJSON string) error {
+	return s.completeJob(jobID, status, currentStep, redactPersistedText(errorMessage), redactPersistedJSON(resultJSON))
+}
+
+// CompleteJobRedacted stores a result whose text the caller already passed
+// through RedactCommandOutput. The store's broader filters would otherwise mask
+// ordinary output again without the result saying so.
+func (s *Store) CompleteJobRedacted(jobID, status, currentStep, resultJSON string) error {
+	return s.completeJob(jobID, status, currentStep, "", resultJSON)
+}
+
+func (s *Store) completeJob(jobID, status, currentStep, errorMessage, resultJSON string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -108,7 +118,7 @@ func (s *Store) CompleteJob(jobID, status, currentStep, errorMessage, resultJSON
 		`UPDATE vm_jobs
 		SET status = ?, current_step = ?, updated_at = ?, completed_at = ?, error_message = ?, result_json = ?
 		WHERE id = ?`,
-		status, currentStep, now, now, redactPersistedText(errorMessage), redactPersistedText(resultJSON), jobID,
+		status, currentStep, now, now, errorMessage, resultJSON, jobID,
 	)
 	if err != nil {
 		return fmt.Errorf("complete vm job: %w", err)
@@ -125,7 +135,7 @@ func (s *Store) AddJobEvent(jobID string, event JobEventRecord) error {
 	}
 	event.Message = redactPersistedText(event.Message)
 	event.ErrorMessage = redactPersistedText(event.ErrorMessage)
-	event.DetailJSON = redactPersistedText(event.DetailJSON)
+	event.DetailJSON = redactPersistedJSON(event.DetailJSON)
 
 	_, err := s.db.Exec(
 		`INSERT INTO vm_job_events (job_id, level, event_type, current_step, message, error_message, detail_json, created_at)
@@ -226,41 +236,8 @@ func marshalRedactedDetail(detail map[string]any) string {
 	if err != nil {
 		return ""
 	}
-	return redactPersistedText(string(raw))
+	return redactPersistedJSON(string(raw))
 }
-
-// RedactJobOutput applies the store's filters before JSON escaping. A match
-// spanning an escape sequence during the final whole-record pass could otherwise
-// damage the snapshot. Omit such output while keeping the terminal result.
-func RedactJobOutput(value string) string {
-	clean := redactPersistedText(value)
-	raw, err := json.Marshal(clean)
-	if err != nil || !json.Valid([]byte(redactPersistedText(string(raw)))) {
-		return "[REDACTED]"
-	}
-	return clean
-}
-
-func redactPersistedText(value string) string {
-	if value == "" {
-		return ""
-	}
-	redacted := bearerTokenPattern.ReplaceAllString(value, "Bearer [REDACTED]")
-	for _, pattern := range secretValuePatterns {
-		redacted = pattern.ReplaceAllString(redacted, "${1}[REDACTED]")
-	}
-	return redacted
-}
-
-var (
-	bearerTokenPattern  = regexp.MustCompile(`(?i)Bearer\s+[^&\s"',}\]]+`)
-	secretValuePatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)(X-Amz-Signature=)[^&\s"',}\]]+`),
-		regexp.MustCompile(`(?i)(X-Amz-Credential=)[^&\s"',}\]]+`),
-		regexp.MustCompile(`(?i)(X-Amz-Security-Token=)[^&\s"',}\]]+`),
-		regexp.MustCompile(`(?i)((?:callbackToken|authorization|jwt|token|password|secret)["']?\s*[:=]\s*["']?)[^&\s"',}\]]+`),
-	}
-)
 
 // ListJobsByKindAfter pages durable recovery records in stable ID order.
 func (s *Store) ListJobsByKindAfter(kind, after string, limit int) ([]JobRecord, error) {

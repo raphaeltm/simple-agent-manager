@@ -128,12 +128,14 @@ Tell the agent which command needs which secret, for example:
 The command runs in the same workspace, as the same user, with the same files and network; only the
 named secrets are filled in. Any agent with SAM's tools can do this, on a VM or on
 [Instant](/docs/guides/instant-sessions/). The result comes back when the command finishes, and
-wherever a secret's exact value appears in the output, it's replaced with `[REDACTED]`. The chat
-shows the command and the secret names, never the values.
+wherever a secret's exact value appears in the output, it's replaced with `[REDACTED]`. Other text
+that looks like a generated key, such as a long `Bearer` token, is masked too. The chat shows the
+command and the secret names, never the values.
 
-By default a command can run for up to an hour (10 minutes unless the agent asks for longer), and up
-to 8 can run at once on one machine. An operator can change these with `SECRET_EXEC_TIMEOUT_MS`,
-`SECRET_EXEC_MAX_TIMEOUT_MS` and `SECRET_EXEC_MAX_ACTIVE` (see
+By default a command can run for up to an hour (10 minutes unless the agent asks for longer). Up to 8
+can run at once on one machine, and up to 6 of those in one workspace. An operator can change these
+with `SECRET_EXEC_TIMEOUT_MS`, `SECRET_EXEC_MAX_TIMEOUT_MS`, `SECRET_EXEC_MAX_ACTIVE` and
+`SECRET_EXEC_MAX_ACTIVE_PER_WORKSPACE` (see
 [VM agent configuration](/docs/reference/vm-agent/#configuration)). While one runs, the session counts as busy, so it won't go to sleep.
 
 ## Give a command GitHub access
@@ -170,9 +172,18 @@ runtime file instead.
 ## Troubleshooting
 
 - **"Secret execution unavailable: verify the active session, selected names and VM
-  compatibility".** The name isn't a Secret variable for this project, profile, or skill; the chat
-  started before your instance updated (start a new chat); or the most commands allowed at once
-  (8 by default) are already running on that machine.
+  compatibility".** The name isn't a Secret variable for this project, profile, or skill, or the chat
+  started before your instance updated (start a new chat).
+- **"Secret execution refused (…)".** The workspace turned the command down. The reason is in the
+  brackets:
+  - `workspace_busy` or `node_busy`: as many commands as allowed are already running in this
+    workspace, or on its machine. Have the agent wait for one to finish.
+  - `session_inactive`: the agent isn't running. Send a message to wake the chat.
+  - `container_changed`: the workspace's container was replaced. Start a new chat.
+  - `key_conflict`, `invalid_request`, `secret_unavailable` or `job_not_found`: the agent's request
+    was wrong; the message tells it what to change.
+  - `storage_unavailable`: the machine couldn't save or read the result. Have the agent check the
+    job's status before it repeats a change.
 - **"No GitHub token (…)".** The command asked for GitHub access and SAM didn't start it. If the agent
   was repeating a change whose first answer got lost, the first one may still have run, so have it
   check. The reason is in the brackets:
@@ -195,16 +206,15 @@ runtime file instead.
   `BASHOPTS`, `BASH_VERSINFO` or `SAM_OIDC_TOKEN`, so every `exec_with_secrets` call fails. Rename
   it.
 - **The output says `environmentMode: legacy`.** The workspace's environment predates the Secret
-  setting: it started before your instance updated, or the variable was added or marked Secret after
-  it started. Start a new chat, or, in a **Chat**, select **Sleep** and then send a message to wake
-  it, to get placeholders. On a VM, a command with GitHub access always says `legacy`; that alone
-  needs no action.
+  setting: it started before your instance updated, or the variable was marked Secret after it
+  started. Start a new chat, or, in a **Chat**, select **Sleep** and then send a message to wake it,
+  to get placeholders.
 
 ## Details for agents
 
 `exec_with_secrets` takes either `argv` (a literal command, without shell expansion) or `command`
 with an explicit `shell` of `bash` or `sh`, plus `secretNames`, an optional absolute `cwd`, an
-optional `timeoutMs`, and an optional `idempotencyKey`:
+optional `timeoutMs`, an optional `waitMs`, and an optional `idempotencyKey`:
 
 ```json
 {
@@ -212,12 +222,16 @@ optional `timeoutMs`, and an optional `idempotencyKey`:
   "secretNames": ["SERVICE_TOKEN"],
   "cwd": "/workspaces/my-project",
   "timeoutMs": 60000,
+  "waitMs": 7000,
   "idempotencyKey": "deploy-attempt-1"
 }
 ```
 
-The call returns a job ID; poll `exec_with_secrets_status` until the result is final, and use
-`exec_with_secrets_cancel` to stop a job (then poll until it reports the end). Reuse an idempotency
+The call returns a job ID. With `waitMs` it waits up to that long for the command to finish, so a
+quick command returns its result in one call; `exec_with_secrets_status` takes `waitMs` too. The wait
+is capped at half of `WORKSPACE_TOOL_TIMEOUT_MS` (7.5 seconds by default), and it never stops the
+command. If the status is still `running`, poll `exec_with_secrets_status` until the result is
+final. Use `exec_with_secrets_cancel` to stop a job (then poll until it reports the end). Reuse an idempotency
 key only to retry the identical request. Output is kept to 64 KiB per stream by default (`SECRET_EXEC_OUTPUT_BYTES`), from the beginning.
 
 Each job is a new non-interactive process: terminal exports, aliases, functions, activated
