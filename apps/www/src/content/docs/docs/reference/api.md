@@ -734,7 +734,7 @@ revisions, whether the viewer can decide, any reason execution is unavailable, p
 status per command, recent runs and `hasMoreRuns`. Active project members can read the view.
 It excludes stored key values. A run's `output` is the redacted end of what the command printed, with
 `redacted` (the key's exact value was replaced), `patternRedacted` (other text that looks like a
-generated credential was masked) and `truncated`.
+credential was masked) and `truncated`.
 
 `POST` to the same URL returns the updated view. The project owner uses a browser session,
 the app's origin and JSON. Send `action` and `revisionId` for `approve`, `decline` or `revoke`.

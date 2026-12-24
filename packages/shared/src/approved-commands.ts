@@ -144,7 +144,7 @@ export interface CommandRevision {
 export interface CommandOutputFlags {
   /** The exact value of the command's key was replaced. */
   redacted?: boolean;
-  /** Other text that looks like a generated credential was masked. */
+  /** Other text that looks like a credential was masked. */
   patternRedacted?: boolean;
   /** Only the end of the output is kept; earlier text was dropped. */
   truncated?: boolean;

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/workspace/vm-agent/internal/diagredact"
 	"github.com/workspace/vm-agent/internal/secretexec"
 )
 
@@ -106,6 +107,13 @@ func approvedOutputLimit() int {
 
 func (r *approvedCommandResult) recordOutput(execution secretexec.Result) {
 	r.PatternRedacted = redactSessionOutput(&execution)
+	// Unlike exec_with_secrets, SAM keeps this output and project members read it,
+	// so also mask what follows a word such as "password".
+	for _, stream := range []*string{&execution.Stdout, &execution.Stderr} {
+		if masked := diagredact.Text(*stream); masked != *stream {
+			*stream, r.PatternRedacted = masked, true
+		}
+	}
 	// Cut only now: text before the cut, such as "Bearer ", is what identifies a
 	// credential after it.
 	for _, stream := range []*string{&execution.Stdout, &execution.Stderr} {

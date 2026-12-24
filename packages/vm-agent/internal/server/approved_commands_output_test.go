@@ -118,15 +118,24 @@ func TestApprovedCommandOutputBoundsAndPatterns(t *testing.T) {
 	h.assertNowhere(t, j, result, unknown, approvedTestKey)
 }
 
-// Ordinary output that merely mentions a credential word survives the store,
-// so what the agent reads is what the flags describe.
-func TestApprovedCommandWithoutKeyUsesTheSameRedaction(t *testing.T) {
-	h := newApprovedHarness(t)
-	j := h.job()
-	j.Command.Argv = []string{"printf", `password: wrong, jwt=expired"`}
-	result := h.run(t, j)
-	if result.Status != "passed" || result.Output != `password: wrong, jwt=expired"` || result.Redacted || result.PatternRedacted {
-		t.Fatalf("status=%s output=%q redacted=%v", result.Status, result.Output, result.Redacted)
+// SAM keeps this output for project members, so a value that follows a credential
+// word is masked and flagged. Other text survives the store unchanged.
+func TestApprovedCommandWithoutKeyMasksNamedCredentials(t *testing.T) {
+	for _, test := range []struct {
+		printed, output string
+		masked          bool
+	}{
+		{`password: hunter2, jwt=expired"`, `password: [REDACTED], jwt=expired"`, true},
+		{`GET /x?sig=abc123&page=2`, `GET /x?sig=[REDACTED]&page=2`, true},
+		{`3 tokens parsed, jwt=expired"`, `3 tokens parsed, jwt=expired"`, false},
+	} {
+		h := newApprovedHarness(t)
+		j := h.job()
+		j.Command.Argv = []string{"printf", "%s", test.printed}
+		result := h.run(t, j)
+		if result.Status != "passed" || result.Output != test.output || result.Redacted || result.PatternRedacted != test.masked {
+			t.Fatalf("status=%s output=%q pattern=%v", result.Status, result.Output, result.PatternRedacted)
+		}
 	}
 }
 

@@ -48,7 +48,7 @@ export async function admitRun(env: Env, caller: CommandCaller, name: string, re
     throw errors.forbidden('Ask the project owner to approve commands for this agent and chat');
   if (!(await grantAuthorityCurrent(env, grant.id)))
     throw errors.forbidden(
-      'Approval authority changed; ask the project owner to review a new revision'
+      'These commands need a new approval; ask the project owner to review a new revision'
     );
   const { timeoutMs } = await commandLimits(env);
   const definitions = commands(grant);

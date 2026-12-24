@@ -15,7 +15,7 @@ Stacked on `sam/exec-github-token-vm-agent` (task `01MAJWAD9JRY1DHV0YMZBNK2BW`, 
 | VM request decoding | Strict single JSON object | Same code, copied | **Duplicate** | Share. |
 | VM job lifetime | Timeout context plus `TrackSecretExecution` lease and test seam | Same code, copied (plus a task match) | **Duplicate** | Share the lease; keep the task match. |
 | Runner call | docker exec arguments, supervisor, grace periods, `secretexec.Run` | Same code, copied | **Duplicate** | Share. |
-| Output handling | Exact values, then `RedactCommandOutput`; reports `redacted`, `patternRedacted`, `truncated` | Keyed: discarded. Unkeyed: `diagredact.Text` + `RedactJobOutput`, no flags | **Divergent** | Share. |
+| Output handling | Exact values, then `RedactCommandOutput`; reports `redacted`, `patternRedacted`, `truncated` | Keyed: discarded. Unkeyed: `diagredact.Text` + `RedactJobOutput`, no flags | **Divergent** | Share. Approved commands also mask what follows a word such as `password:`, as unkeyed ones already did, because SAM stores their output. |
 | Persistence on the VM | `CompleteJobRedacted` in `vm_jobs` | `CompleteJob` in `vm_jobs`, plus callback state | **Divergent write** | Share the write. The callback state is deliberate: SAM must learn the outcome without a poll. |
 | Persistence in SAM | None (the result is the tool answer) | D1 run row, bounded output tail | Separate | Deliberate: a pass unlocks other commands. |
 | Limits | 64 KiB per stream from the start; 8 per machine, 6 per workspace | 32 KiB per stream from the end; 8 per machine, 1 per chat | Same helper, own values | Deliberate: the output crosses a callback capped at 256 KiB and is stored in D1. |
@@ -29,24 +29,24 @@ Also found: a keyed run hides its `reason` ("dirty", "setup_failed") behind a fi
 - [x] One helper runs a process in a session's container for both features
 - [x] One helper redacts a result for both features; `diagredact`/`RedactJobOutput` path removed
 - [x] Keyed command output returned with the key replaced; flags reported to the agent and stored
-- [ ] Output kept on failure, timeout, cancellation and changed checkout (cancellation still needs a test on the VM and the API)
+- [x] Output kept on failure, timeout, cancellation and changed checkout
 - [x] Discard path removed from the runner and supervisor
 - [x] Shared strict decoding, lease and shutdown wait
 - [x] API stores keyed output and flags (migration), and reports the real reason for keyed runs
 - [x] Wording: docs, approval screen, admin settings, tool description, inbox request
 - [x] Tests: VM entry point, API integration on real SQL, guard deleted once
 - [x] Visual audit of the approval screen, mobile and desktop
-- [ ] Local security review confirms or corrects the risk statement
+- [x] Local security review confirms or corrects the risk statement: right for a hostile script, materially worse for accidents, so Raphaël was asked and chose to return the output with the fixes and warnings
 - [ ] Staging: real keyed run on a VM, Instant refusal, annotated MP4
 
 ## Acceptance criteria
 
-- [ ] A keyed approved command that prints its key returns its output with `[REDACTED]`; neither the agent's result, the VM job record, the callback nor the D1 row contains the value
-- [ ] The result says when a value was redacted and when output was cut
-- [ ] exec_with_secrets behaves as before (its tests pass unchanged)
-- [ ] Who can approve, what a pass means, the dependency chain and the clean-commit check are unchanged
-- [ ] No text tells people to use only low-risk keys; the actual risk is stated plainly
+- [x] A keyed approved command that prints its key returns its output with `[REDACTED]`; neither the agent's result, the VM job record, the callback nor the D1 row contains the value
+- [x] The result says when a value was redacted and when output was cut
+- [x] exec_with_secrets keeps its contract. Its redaction now also covers a trimmed secret, each line of 20 or more characters of a multi-line secret, and known credential shapes
+- [x] Who can approve, what a pass means, the dependency chain and the clean-commit check are unchanged
+- [x] No text tells people to use only low-risk keys; the actual risk is stated plainly
 
 ## Rollout
 
-New runs need the current VM agent (`commandVersionIssue`), so an older node refuses them with "This workspace needs the current VM agent". A run already in progress on an older node when SAM updates finishes with its pass or fail; a keyed one has no output. Instant has never supported approved commands (`handleApprovedCommandStart` answers 409).
+New runs need the current VM agent (`commandVersionIssue`), so an older node refuses them with "This workspace needs the current VM agent". Migration `0277` withdraws existing approvals of revisions with a key, because their owners agreed to discarded output: the whole revision, including its commands without a key, needs a new approval. A run of such a revision that is in progress during the update is cancelled or recorded as interrupted. Any other run in progress on an older node finishes with its pass or fail. Instant has never supported approved commands (`handleApprovedCommandStart` answers 409).

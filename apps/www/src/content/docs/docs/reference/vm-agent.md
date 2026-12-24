@@ -334,8 +334,10 @@ The VM agent runs approved commands in the agent's existing workspace container.
 It checks the task identity, active workspace and clean Git commit before launching
 the command. Setup runs without the reserved key. Commands run and are redacted by the same
 code as `exec_with_secrets` (`execInSession` and `redactSessionOutput` in
-`internal/server/session_exec.go`): the key is replaced, with or without its surrounding whitespace and line by line, and other text
-that looks like a generated credential is masked before output is stored or sent. A partial, encoded
+`internal/server/session_exec.go`): the key is replaced, with or without its surrounding whitespace, as is each line of 20 or
+more characters of a multi-line key. Other text that looks like a generated credential is masked too. For approved
+commands only, so is what follows a word such as `password:` (`recordOutput` in
+`internal/server/approved_commands_execution.go`). All of it happens before output is stored or sent. A partial, encoded
 or altered copy of the key is not caught. Other processes in the container could
 read the key during a run.
 

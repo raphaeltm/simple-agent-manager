@@ -175,7 +175,7 @@ func finish(result Result, out, errOut *Redactor) Result {
 // cannot escape. It continues consuming after the output cap without retaining it.
 type Redactor struct {
 	mu        sync.Mutex
-	secrets   []string
+	forms     [256][]string // by first byte, longest first
 	pending   string
 	output    strings.Builder
 	overlap   int
@@ -187,9 +187,9 @@ type Redactor struct {
 	tailNext  int
 }
 
-// minSecretLine keeps short lines of a multi-line secret, such as a lone brace,
-// from masking ordinary output.
-const minSecretLine = 8
+// minSecretLine keeps short lines of a multi-line secret, such as "apiVersion: v1"
+// in a kubeconfig, from masking ordinary output. Lines of key material are longer.
+const minSecretLine = 20
 
 // printedForms lists a secret with the forms a program prints without meaning to
 // change it: without its surrounding whitespace, and one line at a time, as when
@@ -220,13 +220,15 @@ func NewRedactor(secrets []string, limit int) *Redactor {
 	w := &Redactor{limit: limit}
 	for _, secret := range secrets {
 		for _, s := range printedForms(secret) {
-			w.secrets = append(w.secrets, s)
+			w.forms[s[0]] = append(w.forms[s[0]], s)
 			if len(s) > w.overlap {
 				w.overlap = len(s)
 			}
 		}
 	}
-	sort.Slice(w.secrets, func(i, j int) bool { return len(w.secrets[i]) > len(w.secrets[j]) })
+	for _, forms := range w.forms {
+		sort.Slice(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
+	}
 	return w
 }
 func (w *Redactor) Write(p []byte) (int, error) {
@@ -242,7 +244,7 @@ func (w *Redactor) drain(final bool) {
 			return
 		}
 		match := ""
-		for _, s := range w.secrets {
+		for _, s := range w.forms[w.pending[0]] {
 			if strings.HasPrefix(w.pending, s) {
 				match = s
 				break

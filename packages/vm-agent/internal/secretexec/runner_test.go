@@ -214,9 +214,9 @@ func TestRunDoesNotWaitForALeftoverProcess(t *testing.T) {
 }
 
 func TestShortLinesOfASecretStayReadable(t *testing.T) {
-	out := NewRedactor([]string{"{\n\"key\": \"synthetic-value\"\n}"}, 100)
-	_, _ = out.Write([]byte("{ ok } \"key\": \"synthetic-value\""))
-	if got, redacted, _ := out.Finish(); got != "{ ok } [REDACTED]" || !redacted {
+	out := NewRedactor([]string{"apiVersion: v1\n{\n\"key\": \"synthetic-value\"\n}"}, 100)
+	_, _ = out.Write([]byte("{ ok } apiVersion: v1 \"key\": \"synthetic-value\""))
+	if got, redacted, _ := out.Finish(); got != "{ ok } apiVersion: v1 [REDACTED]" || !redacted {
 		t.Fatalf("output %q", got)
 	}
 }

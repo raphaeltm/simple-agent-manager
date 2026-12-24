@@ -294,6 +294,19 @@ describe('approved commands v1 real D1 grants and attempts', () => {
       redacted: true,
     });
   });
+  it('returns the output of a run whose finish callback never arrived', async () => {
+    await approve();
+    const run = await start('test');
+    await authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA });
+    mocks.transport.mockResolvedValueOnce({ ...vmResult, runId: run.id, status: 'failed' });
+    const reply = await handleApprovedCommand(1, { runId: run.id }, token, env, 'status');
+    const { content } = reply.result as { content: { text: string }[] };
+    expect(JSON.parse(content[0]!.text)).toMatchObject({
+      status: 'failed',
+      output: 'saw [REDACTED]',
+      redacted: true,
+    });
+  });
   it('gives the agent run output through status, not with every listed run', async () => {
     await approve();
     const run = await start('test');
@@ -602,9 +615,9 @@ describe('approved commands v1 real D1 grants and attempts', () => {
       "UPDATE project_members SET status='removed',removed_at='2027-01-01T00:00:00.000Z' WHERE project_id='p' AND user_id='owner'"
     );
     sql.exec("UPDATE project_members SET status='active' WHERE project_id='p' AND user_id='owner'");
-    await expect(start('build')).rejects.toThrow('authority changed');
+    await expect(start('build')).rejects.toThrow('need a new approval');
     expect((await commandsView(env, 'p', 'chat', 'owner')).unavailableReason).toContain(
-      'authority changed'
+      'need a new approval'
     );
     const fresh = await proposeRevision(env, caller, defs);
     await approve(fresh);
@@ -626,7 +639,7 @@ describe('approved commands v1 real D1 grants and attempts', () => {
       );
     expect((await transfer('owner', 'writer')).status).toBe(200);
     expect((await transfer('writer', 'owner')).status).toBe(200);
-    await expect(start('build')).rejects.toThrow('authority changed');
+    await expect(start('build')).rejects.toThrow('need a new approval');
     expect(
       sql
         .prepare(

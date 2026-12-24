@@ -67,7 +67,7 @@ export async function commandsView(
   }
   const authorityChanged = active && !(await grantAuthorityCurrent(env, active.id));
   if (authorityChanged)
-    unavailableReason = 'Approval authority changed; ask the owner to review a new revision';
+    unavailableReason = 'These commands need a new approval; ask the owner to review a new revision';
   const differentAgent =
     active && expectedIdentity !== undefined && active.identity !== expectedIdentity;
   if (differentAgent) unavailableReason = 'This agent needs a new owner-approved command revision';
