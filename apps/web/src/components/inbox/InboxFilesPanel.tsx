@@ -7,7 +7,7 @@ import type { InboxItemFile } from '@simple-agent-manager/shared';
 import { IconButton } from '@simple-agent-manager/ui';
 import { useQuery } from '@tanstack/react-query';
 import { CornerDownRight, Paperclip, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
 import { libraryFileQueryOptions } from '../../lib/query-options';
@@ -124,6 +124,20 @@ function InboxFilesPanel({
 }) {
   const [shown, setShown] = useState(FILES_PAGE);
   const rest = files.length - shown;
+  const list = useRef<HTMLUListElement>(null);
+  // The row "Show more files" just revealed first. Focus goes there: the last press removes
+  // the button, and focus left on a removed element restarts at the Close button.
+  const revealedFrom = useRef<number | null>(null);
+  useEffect(() => {
+    const from = revealedFrom.current;
+    if (from === null) return;
+    revealedFrom.current = null;
+    const rows = list.current?.querySelectorAll<HTMLElement>('[data-testid="inbox-files-row"]');
+    for (const row of Array.from(rows ?? []).slice(from)) {
+      const target = row.querySelector<HTMLElement>('button, a[href]');
+      if (target) return target.focus();
+    }
+  }, [shown]);
   return (
     <InboxSheet open onClose={onClose} label="Files in this item" side testId="inbox-files-panel">
       <div className="flex shrink-0 items-center gap-2 border-b border-[var(--sam-hairline)] py-1 pr-1 pl-4">
@@ -135,7 +149,10 @@ function InboxFilesPanel({
         </h2>
         <IconButton label="Close" icon={<X size={18} />} onClick={onClose} showTooltip={false} />
       </div>
-      <ul className="relative m-0 flex min-h-0 list-none flex-col gap-1.5 overflow-y-auto p-2">
+      <ul
+        ref={list}
+        className="relative m-0 flex min-h-0 list-none flex-col gap-1.5 overflow-y-auto p-2"
+      >
         {files.slice(0, shown).map((file) => (
           <FileRow
             key={file.link.id}
@@ -151,7 +168,10 @@ function InboxFilesPanel({
           <li className="flex justify-center">
             <button
               type="button"
-              onClick={() => setShown((current) => current + FILES_PAGE)}
+              onClick={() => {
+                revealedFrom.current = shown;
+                setShown(shown + FILES_PAGE);
+              }}
               data-testid="inbox-files-more"
               className="min-h-11 cursor-pointer rounded-md border-0 bg-transparent px-2 text-sm text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
             >

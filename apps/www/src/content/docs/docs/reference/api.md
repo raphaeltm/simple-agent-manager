@@ -249,6 +249,12 @@ Notes for client developers:
   `nextCursor` continues all three. `sam_inbox_list`, `sam_inbox_count`, `sam_inbox_item_get`,
   `sam_inbox_answer` and `sam_inbox_archive` read and act on single inbox items. Secret values
   cannot be supplied through an app: `sam_inbox_answer` only declines a secret request.
+- `sam_inbox_item_get` returns the item with its conversation and its files. Pass the
+  conversation's `nextReplyCursor`, `nextResponseCursor` or `nextUpdateCursor` back as
+  `replyCursor`, `responseCursor` or `updateCursor` to read on. The list of files gives way to
+  the response size limit before the item does: the newest files that fit are listed, and
+  `item.filesTruncated` says when older ones are not (`fitItemFiles()` in
+  `packages/operations/src/inbox-item-files.ts`).
 - `sam_team_status` takes one of `taskId`, `sessionId` or `channel`. A team too large for one
   response lists as many tasks as fit (`truncated`, `omitted`) and shortens agent text only when
   that lists more (`agentTextShortenedTo`); `counts` and `usage` cover every task read. A task

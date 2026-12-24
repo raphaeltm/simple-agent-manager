@@ -251,3 +251,44 @@ scratch files, not committed):
 - `asks for the same message twice` asserted an empty status line at a moment a 0 ms timer
   could beat; it now observes the status line's changes in order (rule 62, controlled
   ordering).
+
+## CodeRabbit review (head `7172e11cb`)
+
+Seven findings, all minor. Five fixed, two answered:
+
+- **Focus after the last "Show more files"** (`InboxFilesPanel.tsx`): the button is removed by its
+  last press, and focus left on a removed element restarts at Close. Focus now moves to the
+  first file the press revealed. Test: "lists a long item a page at a time".
+- **Loaded older pages when a new edit arrives** (`useInboxConversation.ts`): a new reply or edit
+  moves the first page and so the cursor the later pages start from; they are a new query, and
+  the pages already on screen disappeared until read again. They are now carried while the new
+  ones are read again as far as it takes to cover them (one read per page the person had
+  loaded, plus at most one, since the page boundaries move by one entry). This was already so
+  for replies and responses on `main`; the fix covers all three streams. Test: "keeps the older
+  edits on screen when a new edit arrives".
+- **Connector paging** (`sam_inbox_item_get`): the operation returned cursors it did not accept
+  (also on `main`, for replies and responses). It now takes `replyCursor`, `responseCursor` and
+  `updateCursor`. Test: the paging test runs through the Connector's input schema as well.
+- **Connector response size** (`fitItemFiles()`): the Connector rejects a whole response over
+  its byte cap, and the list of files is new weight in the item read. The newest files that fit
+  are kept and `item.filesTruncated` says so; the item itself is never what gives way. Tests:
+  "the item read through the Connector".
+- **Setting description**: `inbox.conversationUpdatesMax` said "newest first"; a page holds the
+  newest notes, oldest first.
+- **Old browser tab against the new API** (not changed): a tab loaded before the deploy does not
+  know `nextUpdateCursor`, so it shows the newest notes without the old "older edits not shown"
+  line until it reloads. Keeping `updatesTruncated` only for such tabs would be a legacy field
+  (rule 01); the API and the web app ship in one deploy.
+- **Size of the response-link read** (not changed, bound stated): the item read selects at most
+  `inbox.itemFilesMax + 1` rows of kind `response_links`, each holding one response's links
+  (`inbox.linksMax` of them; an id of at most 200 characters and a label of at most 200). At the
+  defaults (100 rows, 20 links) that is at most about 2 MB if every link is at its limits, and
+  about 0.2 MB for ordinary labels. At both ceilings (500 rows, 100 links, every label 200
+  three-byte characters) it reaches about 55 MB, which needs an administrator to raise both
+  settings and an agent to write 500 responses of 100 maximal links each.
+
+Guards removed once each, with the test that went red (`.tmp/s2/mutate3.py`, 9 of 9 caught):
+nothing carried; the old first page not carried; no reading again; a carried copy winning over
+a fresh one; no focus move; no size fit in the Connector; the fit keeping one file too few; the
+fit not marking the item; the Connector not declaring `updateCursor`. Removing `pages` from the
+read-next effect's dependencies turns four "showing the message a file came from" tests red.

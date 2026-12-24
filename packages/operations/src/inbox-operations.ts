@@ -11,6 +11,7 @@ import { ConnectorAnswerFields } from './connector-answer-input';
 import { requireReadScope } from './connector-read-core';
 import { createAsk, CreateAskInputSchema } from './inbox-ask-create-core';
 import { getInboxItem } from './inbox-item-core';
+import { fitItemFiles } from './inbox-item-files';
 import { countInbox, listInbox } from './inbox-list-core';
 import {
   answerInboxItem,
@@ -18,11 +19,13 @@ import {
   prepareInboxAnswer,
   prepareInboxArchive,
 } from './inbox-write-core';
+import { resultByteBudget } from './response-budget';
 import { defineOperation } from './types';
 
 const id = v.pipe(v.string(), v.minLength(1), v.maxLength(128));
 const ref = v.pipe(v.string(), v.minLength(1), v.maxLength(300));
 const requestKey = v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(128)));
+const conversationCursor = v.pipe(v.string(), v.minLength(1), v.maxLength(2_000));
 
 export const samInboxList = defineOperation({
   name: 'sam_inbox_list',
@@ -61,12 +64,21 @@ export const samInboxItemGet = defineOperation({
   name: 'sam_inbox_item_get',
   title: 'Inbox item',
   description:
-    'Use this when you need one inbox item by ref, with context=true for the messages before the ask and what the agent did since. Context is returned only when you can read the chat.',
+    'Use this when you need one inbox item by ref, with its conversation and its files; context=true adds the messages before the ask and what the agent did since. Context and conversation are returned only when you can read the chat. To continue the conversation, pass its nextReplyCursor, nextResponseCursor or nextUpdateCursor back as replyCursor, responseCursor or updateCursor. item.filesTruncated means older files are not listed.',
   kind: 'read',
-  input: v.object({ projectId: id, ref, context: v.optional(v.boolean()) }),
+  input: v.object({
+    projectId: id,
+    ref,
+    context: v.optional(v.boolean()),
+    replyCursor: v.optional(conversationCursor),
+    responseCursor: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
+    updateCursor: v.optional(conversationCursor),
+  }),
   async run(ctx, input) {
     requireReadScope(ctx);
-    return getInboxItem(ctx, input);
+    // The Connector rejects a whole response over its byte cap, so the list of files gives way
+    // before the item does.
+    return fitItemFiles(await getInboxItem(ctx, input), resultByteBudget(ctx.env));
   },
 });
 

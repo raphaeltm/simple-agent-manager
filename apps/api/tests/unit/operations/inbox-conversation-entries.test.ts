@@ -10,9 +10,11 @@ import {
   getAgentItem,
   getInboxItem,
   type OperationContext,
+  samInboxItemGet,
 } from '@simple-agent-manager/operations';
 import type { InboxItemCommentThread } from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
+import * as v from 'valibot';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const edge = vi.hoisted(() => ({
@@ -571,13 +573,22 @@ describe('older update notes', () => {
   }
   const expected = Array.from({ length: 250 }, (_, index) => id(250 - index));
 
-  it('the person reads every note, newest first, a page at a time', async () => {
+  it.each([
+    ['the person', getInboxItem],
+    // The Connector's operation takes the cursor it hands out. Parsed as its route parses a
+    // call (`routes/connector-mcp.ts`): a field the input does not declare is dropped there.
+    [
+      'a Connector app (sam_inbox_item_get)',
+      (context: OperationContext, input: unknown) =>
+        samInboxItemGet.run(context, v.parse(samInboxItemGet.input, input)),
+    ],
+  ])('%s reads every note, newest first, a page at a time', async (_who, readItem) => {
     seed();
     const seen: string[] = [];
     let cursor: string | undefined;
     let reads = 0;
     do {
-      const page = await getInboxItem(ctx(), {
+      const page = await readItem(ctx(), {
         projectId: 'p',
         ref: 'ask:q',
         ...(cursor === undefined ? {} : { updateCursor: cursor }),

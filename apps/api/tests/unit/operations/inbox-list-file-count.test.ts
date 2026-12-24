@@ -4,7 +4,14 @@
  * order, the correlation and the cap are evaluated rather than assumed (rule 28). The same
  * fixture is read through the item read to prove the row and the item agree.
  */
-import { getInboxItem, listInbox, type OperationContext } from '@simple-agent-manager/operations';
+import {
+  getInboxItem,
+  listInbox,
+  type OperationContext,
+  responseBytes,
+  resultByteBudget,
+  samInboxItemGet,
+} from '@simple-agent-manager/operations';
 import { listRowResponseLinks } from '@simple-agent-manager/operations/internal/inbox-item-files';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -396,5 +403,59 @@ describe('file count on list rows', () => {
       ['ask:a3', 3],
       ['ask:a4', 4],
     ]);
+  });
+});
+
+describe('the item read through the Connector (sam_inbox_item_get)', () => {
+  // The Connector rejects a whole response over its byte cap. Sixty files with long labels,
+  // three bytes a character: about 80 kB as the cap counts them.
+  function seed() {
+    ask('q');
+    for (let row = 0; row < 3; row += 1)
+      linksRow(
+        'ask:q',
+        Array.from({ length: 20 }, (_, index) =>
+          fileLink(`file-${row}-${String(index).padStart(2, '0')}`, '文'.repeat(200))
+        ),
+        { createdAt: 2_000 + row }
+      );
+  }
+  const read = () => samInboxItemGet.run(ctx(), { projectId: 'p', ref: 'ask:q' });
+
+  it('lists every file when the response fits the cap', async () => {
+    seed();
+    const result = await read();
+    expect(result.files).toHaveLength(60);
+    expect(result.item).toMatchObject({ fileCount: 60 });
+    expect(result.item.filesTruncated).toBeUndefined();
+    expect(responseBytes(result)).toBeLessThanOrEqual(resultByteBudget(env));
+  });
+
+  it('keeps the newest files that fit a smaller cap, and says the rest are not listed', async () => {
+    seed();
+    const whole = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
+    env = { ...env, CONNECTOR_RESPONSE_MAX_BYTES: '30000' } as Env;
+    // The whole read is over the cap: without the trim the Connector would reject it.
+    expect(responseBytes(whole)).toBeGreaterThan(resultByteBudget(env));
+    const result = await read();
+    expect(responseBytes(result)).toBeLessThanOrEqual(resultByteBudget(env));
+    const kept = result.files?.length ?? 0;
+    expect(kept).toBeGreaterThan(5);
+    expect(kept).toBeLessThan(60);
+    // Newest first, so the ones left out are the oldest; one more would not have fitted.
+    expect(result.files).toEqual(whole.files?.slice(0, kept));
+    expect(responseBytes({ ...result, files: whole.files?.slice(0, kept + 1) })).toBeGreaterThan(
+      resultByteBudget(env)
+    );
+    // Still the number known to exist, now marked as a minimum.
+    expect(result.item).toMatchObject({ fileCount: 60, filesTruncated: true });
+  });
+
+  it('returns the item without files when not one fits', async () => {
+    seed();
+    env = { ...env, CONNECTOR_RESPONSE_MAX_BYTES: '2000' } as Env;
+    const result = await read();
+    expect(result.files).toEqual([]);
+    expect(result.item).toMatchObject({ ref: 'ask:q', fileCount: 60, filesTruncated: true });
   });
 });

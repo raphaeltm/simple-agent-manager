@@ -209,9 +209,14 @@ describe('the paperclip in an item’s top bar', () => {
     expect(within(panel).getAllByTestId('inbox-files-row')).toHaveLength(30);
     const read = () => new Set(requests.filter((r) => /\/library\/M\d\d$/.test(r))).size;
     await waitFor(() => expect(read()).toBe(30));
-    fireEvent.click(within(panel).getByRole('button', { name: 'Show more files (5)' }));
-    expect(within(panel).getAllByTestId('inbox-files-row')).toHaveLength(35);
+    const more = within(panel).getByRole('button', { name: 'Show more files (5)' });
+    more.focus();
+    fireEvent.click(more);
+    const rows = within(panel).getAllByTestId('inbox-files-row');
+    expect(rows).toHaveLength(35);
     expect(within(panel).queryByTestId('inbox-files-more')).toBeNull();
+    // The button is gone with its last press: focus is on the first file it revealed, not lost.
+    expect(rows[30]?.contains(document.activeElement)).toBe(true);
     await waitFor(() => expect(read()).toBe(35));
   });
 

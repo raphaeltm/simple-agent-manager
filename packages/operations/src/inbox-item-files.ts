@@ -10,6 +10,7 @@
 import {
   INBOX_FILE_LINK_KINDS,
   type InboxItemFile,
+  type InboxItemResponse,
   type InboxItemUpdateNote,
   type InboxLink,
   isInboxFileId,
@@ -18,6 +19,7 @@ import {
 import * as v from 'valibot';
 
 import { InboxLinksSchema } from './inbox-rows';
+import { responseBytes } from './response-budget';
 import type { OperationContext } from './types';
 
 /** The links one response carries, as its `response_links` row holds them. */
@@ -142,6 +144,30 @@ export function listedItemFiles(input: {
 }
 
 const FILE_KINDS_SQL = INBOX_FILE_LINK_KINDS.map((kind) => `'${kind}'`).join(', ');
+
+/**
+ * An item read for a surface that rejects a whole response over a byte cap (the Connector): the
+ * newest files that fit `maxBytes` are kept, and `item.filesTruncated` says when some were left
+ * out (rule 65). Only the list of files gives way: it repeats links the item and its
+ * conversation already carry, so a read that fitted without the list still fits.
+ */
+export function fitItemFiles(result: InboxItemResponse, maxBytes: number): InboxItemResponse {
+  const files = result.files;
+  if (!files || files.length === 0 || responseBytes(result) <= maxBytes) return result;
+  const keeping = (count: number): InboxItemResponse => ({
+    ...result,
+    item: { ...result.item, filesTruncated: true },
+    files: files.slice(0, count),
+  });
+  let low = 0;
+  let high = files.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (responseBytes(keeping(middle)) <= maxBytes) low = middle;
+    else high = middle - 1;
+  }
+  return keeping(low);
+}
 
 /**
  * What the inbox list selects for each row of a page, to count the row's files: a JSON object

@@ -258,6 +258,85 @@ describe('update notes', () => {
     );
   });
 
+  it('keeps the older edits on screen when a new edit arrives, and reads them again behind them', async () => {
+    const note = (n: number) =>
+      update(`u${n}`, 100 - n * 10, { textChanged: true, note: `Edit ${n}.` });
+    const shown = () =>
+      screen
+        .getAllByTestId('inbox-update')
+        .map((node) => /Edit \d\./.exec(node.textContent ?? '')?.[0]);
+    // Three notes a read: 6 to 4 first, then 3 and 2, then 1.
+    server.conversation = conversation({
+      responses: [response('c1', 'A first answer.', 95)],
+      updates: [note(4), note(5), note(6)],
+      nextUpdateCursor: 'before-4',
+      hasMore: true,
+    });
+    server.pages = {
+      'before-4': conversation({
+        updates: [note(2), note(3)],
+        nextUpdateCursor: 'before-2',
+        hasMore: true,
+      }),
+      'before-2': conversation({ updates: [note(1)] }),
+    };
+    const { client } = renderInbox();
+    await screen.findByText('Edit 6.');
+    fireEvent.click(screen.getByRole('button', { name: 'Show more of the conversation' }));
+    await screen.findByText('Edit 3.');
+    fireEvent.click(screen.getByRole('button', { name: 'Show more of the conversation' }));
+    const oldest = await screen.findByText('Edit 1.');
+
+    // A seventh edit. The first read is now 7 to 5, so the pages behind it start one note
+    // later: they are a different read, held open here until the test lets go.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.conversation = conversation({
+      // The agent also reworded its response: the fresh copy is the one shown.
+      responses: [response('c1', 'A better answer.', 95)],
+      updates: [note(5), note(6), note(7)],
+      nextUpdateCursor: 'before-5',
+      hasMore: true,
+    });
+    server.pages = {
+      ...server.pages,
+      'before-5': held.then(() =>
+        conversation({ updates: [note(3), note(4)], nextUpdateCursor: 'before-3', hasMore: true })
+      ),
+      'before-3': conversation({ updates: [note(1), note(2)] }),
+    };
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await screen.findByText('Edit 7.');
+    await waitFor(() =>
+      expect(requests.filter((r) => r.includes('updateCursor=before-5'))).toHaveLength(1)
+    );
+    // Still being read, and nothing that was on screen has left it: not the pages the person
+    // asked for, and not note 4, which is no longer on the first page.
+    expect(shown()).toEqual([1, 2, 3, 4, 5, 6, 7].map((n) => `Edit ${n}.`));
+    expect(oldest.isConnected).toBe(true);
+    expect(screen.getByText('A better answer.')).toBeTruthy();
+    expect(screen.queryByText('A first answer.')).toBeNull();
+
+    await act(async () => {
+      release();
+      await held;
+    });
+    // Read again as far back as the person had read, without being asked.
+    await waitFor(() =>
+      expect(requests.filter((r) => r.includes('updateCursor=before-3'))).toHaveLength(1)
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /Show more of the conversation/ })).toBeNull()
+    );
+    expect(shown()).toEqual([1, 2, 3, 4, 5, 6, 7].map((n) => `Edit ${n}.`));
+    // The same turn as before, not one removed and drawn again.
+    expect(oldest.isConnected).toBe(true);
+  });
+
   it('announces an update that arrives while the item is open', async () => {
     server.conversation = conversation({ responses: [response('c1', 'First response', 20)] });
     const { client } = renderInbox();

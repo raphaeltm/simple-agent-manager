@@ -76,7 +76,7 @@ export const INBOX_SETTINGS = [
     name: 'inbox.conversationUpdatesMax',
     defaultValue: 100,
     description:
-      'Update notes one read of an inbox item returns, newest first. An agent writes one note each time it edits its item; older notes are read a page at a time.',
+      'Update notes one read of an inbox item returns: the newest ones, oldest first. An agent writes one note each time it edits its item; older notes are read a page at a time.',
     range: { min: 10, max: 500 },
   },
   {
