@@ -66,7 +66,7 @@ export function useInboxWalk({
   );
   // Load the rest of the list in the background, up to the cap. Each fetch is a page the server
   // has; a failed page stops the loop (Load more retries it), so this cannot spin.
-  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
+  const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = list;
   // The cap is exact: a final page that overshoots it is trimmed, so the page never renders more
   // than it says it loaded. Load more raises it by a page.
   const [itemLimit, setItemLimit] = useState(INBOX_LIST_MAX_ITEMS);
@@ -76,30 +76,63 @@ export function useInboxWalk({
   );
   const loadMore = useCallback(() => setItemLimit((limit) => limit + INBOX_LIST_PAGE_SIZE), []);
   // `loadedCount` is a dependency on purpose: a page can arrive without a render that shows
-  // `isFetchingNextPage` true, and then no other dependency changes and the loop would stall.
+  // `isFetching` true, and then no other dependency changes and the loop would stall.
   const loadedCount = list.items.length;
   useEffect(() => {
     if (
       view === 'updates' ||
       !hasNextPage ||
-      isFetchingNextPage ||
+      // Also waits out a refetch (a socket invalidation): starting a page then would cancel it.
+      isFetching ||
       isFetchNextPageError ||
       list.items.length >= itemLimit
     )
       return;
-    void fetchNextPage();
-  }, [
-    view,
-    hasNextPage,
-    isFetchingNextPage,
-    isFetchNextPageError,
-    itemLimit,
-    fetchNextPage,
-    loadedCount,
-  ]);
+    void fetchNextPage({ cancelRefetch: false });
+  }, [view, hasNextPage, isFetching, isFetchNextPageError, itemLimit, fetchNextPage, loadedCount]);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   // `hidden` holds what this session answered or archived until the server list catches up. The
   // Archived view lists exactly those archives, so it must not filter them out.
+  // How each hidden item looked when it was hidden (`hiddenVersion`), and the archives not yet
+  // settled. A settled list releases a hidden ref once it no longer lists the item, or lists it
+  // changed: an item an agent brought back (it responded to a reply) must show again, not stay
+  // counted in the badge and missing from the list. An unchanged item stays hidden, because the
+  // server can lag (a permission answered in a chat reaches the D1 index after a debounce).
+  const hiddenAs = useRef(new Map<string, string>());
+  const archiving = useRef(new Set<string>());
+  const listItemsRef = useRef(list.items);
+  listItemsRef.current = list.items;
+  const rememberHidden = useCallback((refs: Iterable<string>) => {
+    const wanted = new Set(refs);
+    for (const item of listItemsRef.current)
+      if (wanted.has(item.ref)) hiddenAs.current.set(item.ref, hiddenVersion(item));
+    setHidden((current) => new Set([...current, ...wanted]));
+  }, []);
+  const listSettled = !isFetching;
+  useEffect(() => {
+    if (!listSettled || hidden.size === 0) return;
+    const byRef = new Map(list.items.map((item) => [item.ref, item]));
+    const release: string[] = [];
+    for (const ref of hidden) {
+      // The URL moves to the next item a render after the hide; until it has, the hidden ref
+      // still resolves to its successor through `handedOver`, so it must stay hidden.
+      if (archiving.current.has(ref) || ref === itemParam) continue;
+      const item = byRef.get(ref);
+      // Absent from a partial list can mean a later page: only a complete list proves it gone.
+      if (item ? hiddenVersion(item) !== hiddenAs.current.get(ref) : !hasNextPage)
+        release.push(ref);
+    }
+    if (release.length === 0) return;
+    for (const ref of release) {
+      hiddenAs.current.delete(ref);
+      handedOver.current.delete(ref);
+    }
+    setHidden((current) => {
+      const next = new Set(current);
+      for (const ref of release) next.delete(ref);
+      return next;
+    });
+  }, [listSettled, list.items, hidden, hasNextPage, itemParam]);
   /** The list before the batch filters, for their counts. */
   const available = useMemo(
     () => (view === 'archived' ? listItems : listItems.filter((item) => !hidden.has(item.ref))),
@@ -205,13 +238,14 @@ export function useInboxWalk({
     (ref: string) => {
       const next = nextAfter(orderRef.current, ref);
       handedOver.current.set(ref, next?.ref ?? null);
-      setHidden((current) => new Set(current).add(ref));
+      rememberHidden([ref]);
       navigateTo(next, true);
     },
-    [navigateTo]
+    [navigateTo, rememberHidden]
   );
 
   const unhide = useCallback((ref: string) => {
+    hiddenAs.current.delete(ref);
     setHidden((current) => {
       const next = new Set(current);
       next.delete(ref);
@@ -283,9 +317,11 @@ export function useInboxWalk({
     // what this session hid, and a stale (409/404) item simply is not listed any more.
     onSettled: () => {
       failuresRef.current = 0;
+      archiving.current.clear();
       invalidate();
     },
     onFailed: (item, error) => {
+      archiving.current.delete(item.ref);
       if (isStaleInboxError(error)) return;
       unhide(item.ref);
       failuresRef.current += 1;
@@ -302,6 +338,7 @@ export function useInboxWalk({
 
   const archiveItem = useCallback(
     (item: InboxItem) => {
+      archiving.current.add(item.ref);
       advancePast(item.ref);
       scheduleArchive([item]);
       showReceipt('Archived', 'success', item.ref);
@@ -320,7 +357,8 @@ export function useInboxWalk({
       if (items.length === 1) {
         if (first.ref === effectiveParam) archiveItem(first);
         else {
-          setHidden((current) => new Set(current).add(first.ref));
+          archiving.current.add(first.ref);
+          rememberHidden([first.ref]);
           scheduleArchive([first]);
           showReceipt('Archived', 'success', first.ref);
         }
@@ -337,17 +375,22 @@ export function useInboxWalk({
         handedOver.current.set(effectiveParam, next?.ref ?? null);
         navigateTo(next, true);
       }
-      setHidden((current) => new Set([...current, ...refs]));
+      for (const ref of refs) archiving.current.add(ref);
+      rememberHidden(refs);
       scheduleArchive(items);
       showReceipt(`Archived ${items.length} items`, 'success', first.ref);
     },
-    [archiveItem, effectiveParam, navigateTo, scheduleArchive, showReceipt]
+    [archiveItem, effectiveParam, navigateTo, rememberHidden, scheduleArchive, showReceipt]
   );
 
   const undoArchive = useCallback(() => {
     const restored = undoPendingArchive();
     const first = restored?.[0];
     if (!restored || !first) return;
+    for (const item of restored) {
+      archiving.current.delete(item.ref);
+      hiddenAs.current.delete(item.ref);
+    }
     setHidden((current) => {
       const next = new Set(current);
       for (const item of restored) next.delete(item.ref);
@@ -398,4 +441,19 @@ export function useInboxWalk({
     itemLimit,
     loadMore,
   };
+}
+
+/**
+ * What changes when an item comes back to the person: its own update time, or the state of its
+ * latest reply (an agent acting on a reply clears its delivery state and `withAgent`).
+ */
+function hiddenVersion(item: InboxItem): string {
+  const reply = item.latestReply;
+  return [
+    item.status,
+    item.updatedAt,
+    item.withAgent ? 1 : 0,
+    reply?.messageId ?? '',
+    reply?.deliveryState ?? '',
+  ].join('|');
 }

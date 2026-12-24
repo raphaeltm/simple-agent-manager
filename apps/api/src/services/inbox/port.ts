@@ -21,6 +21,7 @@ import {
   loadAttentionForViewer,
 } from '../../routes/chat-attention';
 import { authorizeAgentWake } from '../agent-wake-authorization';
+import * as notificationService from '../notification';
 import { decideOperationsAction } from '../operations-actions/service';
 import * as projectDataService from '../project-data';
 import { resolverDisplayName } from '../runtime-secret-request-records';
@@ -264,6 +265,8 @@ export function createInboxPort(env: Env): OperationInboxPort {
 
     withdrawQuestion: (input) => withdrawAgentQuestion(env, input),
     questionArchived: (input) => announceQuestionArchived(env, input),
+    signalInboxChanged: (projectId, userIds) =>
+      notificationService.signalInboxChanged(env, userIds, projectId),
 
     checkLinkTargets: (projectId, links) => checkAgentLinkTargets(env, projectId, links),
   };

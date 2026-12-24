@@ -427,6 +427,8 @@ export async function updateAgentAsk(
     ),
   ]);
   if ((results[0]?.meta?.changes ?? 0) !== 1) await explainNoMatch(ctx, source, askId);
+  // An edit sends no notification: tell the person's open inbox views to refetch.
+  await ctx.ports.inbox.signalInboxChanged(source.projectId, [source.userId]);
   return { ref: input.ref, status: 'open' };
 }
 
@@ -507,5 +509,6 @@ export async function cancelAgentAsk(
       askId,
     });
   }
+  await ctx.ports.inbox.signalInboxChanged(source.projectId, [source.userId]);
   return { ref: input.ref, status: 'cancelled' };
 }

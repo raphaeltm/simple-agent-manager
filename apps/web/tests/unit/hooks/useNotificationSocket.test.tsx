@@ -1,7 +1,9 @@
 /**
- * The app's notification socket (slice C): it refreshes instead of polling. A frame about an ask
- * refreshes the inbox lists and counts; an FYI frame refreshes only the notification lists; a
- * burst is coalesced into one refresh; a reconnect catches up; malformed frames are dropped.
+ * The app's notification socket (slice C): it refreshes instead of polling. An `inbox.changed`
+ * frame refreshes the inbox lists, counts and open item; a notification frame refreshes only the
+ * notification lists; a burst is coalesced into one refresh; any reopen after a gap catches up;
+ * malformed frames are dropped. The socket stays alive: a missing pong drops and reconnects it, a
+ * hidden tab parks reconnects until it is visible, and a visible tab never gives up.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
@@ -16,11 +18,19 @@ vi.mock('../../../src/hooks/useQueryScope', () => ({ useQueryScope: () => 'user-
 
 const { useNotificationSocket, NOTIFICATION_REFRESH_DEBOUNCE_MS } =
   await import('../../../src/hooks/useNotificationSocket');
+const { PING_INTERVAL_MS, PONG_TIMEOUT_MS, MAX_RECONNECT_DELAY } =
+  await import('../../../src/hooks/chat-websocket-config');
+const { NOTIFICATION_WS_PING } = await import('@simple-agent-manager/shared');
 
 class FakeWebSocket {
+  static CONNECTING = 0;
   static OPEN = 1;
+  static CLOSING = 2;
+  static CLOSED = 3;
   static sockets: FakeWebSocket[] = [];
-  readyState = 1;
+  readyState = 0;
+  sent: string[] = [];
+  closed = false;
   onopen: (() => void) | null = null;
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
@@ -28,9 +38,25 @@ class FakeWebSocket {
   constructor() {
     FakeWebSocket.sockets.push(this);
   }
-  close() {}
-  send() {}
+  open() {
+    this.readyState = 1;
+    this.onopen?.();
+  }
+  /** The server or network closed it. */
+  drop() {
+    this.readyState = 3;
+    this.onclose?.();
+  }
+  close() {
+    this.closed = true;
+    this.readyState = 3;
+  }
+  send(data: string) {
+    this.sent.push(data);
+  }
 }
+
+let hidden = false;
 
 function notification(type: string) {
   return {
@@ -67,7 +93,7 @@ function setup(cached = false) {
   renderHook(() => useNotificationSocket(), { wrapper });
   const socket = FakeWebSocket.sockets.at(-1)!;
   if (cached) client.setQueryData([...COMMANDS, 'p', 'chat'], {});
-  act(() => socket.onopen?.());
+  act(() => socket.open());
   return socket;
 }
 
@@ -86,6 +112,8 @@ async function settle() {
 beforeEach(() => {
   vi.useFakeTimers();
   FakeWebSocket.sockets = [];
+  hidden = false;
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
   vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
 });
 afterEach(() => {
@@ -101,35 +129,146 @@ const INBOX_ITEMS = ['auth', 'user-1', 'inbox', 'item'];
 const NOTIFICATIONS = ['auth', 'user-1', 'notifications'];
 const COMMANDS = ['auth', 'user-1', 'approved-commands'];
 
+const INBOX = [INBOX_LISTS, INBOX_COUNTS, INBOX_ITEMS, COMMANDS];
+
+async function advance(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
 describe('useNotificationSocket', () => {
   it('catches a proposal missed between the chat read and initial connection', () => {
     setup(true);
     expect(invalidated).toEqual([COMMANDS]);
   });
-  it('a new ask refreshes the inbox lists, counts and notification lists once', async () => {
+
+  it('a burst of inbox.changed frames refreshes the inbox lists, counts and open item once', async () => {
     const socket = setup();
-    await frame(socket, { type: 'notification.new', notification: notification('needs_input') });
-    await frame(socket, { type: 'notification.new', notification: notification('secret_request') });
+    await frame(socket, { type: 'inbox.changed', projectId: 'p1' });
+    await frame(socket, { type: 'inbox.changed', projectId: null });
     expect(invalidated).toEqual([]);
     await settle();
-    expect(invalidated).toEqual([NOTIFICATIONS, INBOX_LISTS, INBOX_COUNTS, INBOX_ITEMS, COMMANDS]);
+    expect(invalidated).toEqual(INBOX);
   });
 
-  it('an FYI notification refreshes only the notification lists', async () => {
+  it('a notification frame refreshes only the notification lists, even for an ask type', async () => {
+    // The inbox refresh comes from the server's inbox.changed frame, which it sends for every
+    // notification that touches an inbox, including update types (a system error, a task).
     const socket = setup();
+    await frame(socket, { type: 'notification.new', notification: notification('needs_input') });
     await frame(socket, { type: 'notification.new', notification: notification('task_complete') });
     await frame(socket, { type: 'notification.read', notificationId: 'n-1' });
     await settle();
     expect(invalidated).toEqual([NOTIFICATIONS]);
   });
 
-  it('a reconnect catches up on the inbox', async () => {
+  it('reconnects after a close and catches up on everything once', async () => {
     const socket = setup();
     await settle();
     expect(invalidated).toEqual([]);
-    act(() => socket.onopen?.());
+    act(() => socket.drop());
+    await advance(1_000);
+    const next = FakeWebSocket.sockets.at(-1)!;
+    expect(next).not.toBe(socket);
+    act(() => next.open());
     await settle();
-    expect(invalidated).toEqual([NOTIFICATIONS, INBOX_LISTS, INBOX_COUNTS, INBOX_ITEMS, COMMANDS]);
+    expect(invalidated).toEqual([NOTIFICATIONS, ...INBOX]);
+  });
+
+  it('catches up when the first handshake failed', async () => {
+    client = new QueryClient();
+    invalidated = [];
+    const original = client.invalidateQueries.bind(client);
+    vi.spyOn(client, 'invalidateQueries').mockImplementation((filters, options) => {
+      invalidated.push([...(filters?.queryKey ?? [])]);
+      return original(filters, options);
+    });
+    renderHook(() => useNotificationSocket(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    act(() => FakeWebSocket.sockets.at(-1)!.drop());
+    await advance(1_000);
+    act(() => FakeWebSocket.sockets.at(-1)!.open());
+    await settle();
+    expect(invalidated).toEqual([NOTIFICATIONS, ...INBOX]);
+  });
+
+  it('pings with the auto-response frame and reconnects when no pong comes back', async () => {
+    const socket = setup();
+    await advance(PING_INTERVAL_MS);
+    expect(socket.sent).toEqual([NOTIFICATION_WS_PING]);
+    await advance(PONG_TIMEOUT_MS);
+    expect(socket.closed).toBe(true);
+    await advance(1_000);
+    expect(FakeWebSocket.sockets).toHaveLength(2);
+  });
+
+  it('keeps a socket that answers its ping', async () => {
+    const socket = setup();
+    await advance(PING_INTERVAL_MS);
+    await frame(socket, { type: 'pong' });
+    await advance(PONG_TIMEOUT_MS + 1_000);
+    expect(socket.closed).toBe(false);
+    expect(FakeWebSocket.sockets).toHaveLength(1);
+    await settle();
+    expect(invalidated).toEqual([]);
+  });
+
+  it('parks reconnects while hidden and reconnects at once when visible', async () => {
+    const socket = setup();
+    hidden = true;
+    act(() => socket.drop());
+    await advance(MAX_RECONNECT_DELAY * 3);
+    expect(FakeWebSocket.sockets).toHaveLength(1);
+    hidden = false;
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    expect(FakeWebSocket.sockets).toHaveLength(2);
+    act(() => FakeWebSocket.sockets.at(-1)!.open());
+    await settle();
+    expect(invalidated).toEqual([NOTIFICATIONS, ...INBOX]);
+  });
+
+  it('becoming visible pings an open socket instead of replacing it', async () => {
+    const socket = setup();
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    expect(socket.sent).toEqual([NOTIFICATION_WS_PING]);
+    expect(FakeWebSocket.sockets).toHaveLength(1);
+  });
+
+  it('coming back online reconnects a dead socket without waiting for the backoff', async () => {
+    const socket = setup();
+    for (let i = 0; i < 4; i++) {
+      act(() => FakeWebSocket.sockets.at(-1)!.drop());
+      await advance(MAX_RECONNECT_DELAY);
+    }
+    const before = FakeWebSocket.sockets.length;
+    act(() => FakeWebSocket.sockets.at(-1)!.drop());
+    act(() => window.dispatchEvent(new Event('online')));
+    expect(FakeWebSocket.sockets.length).toBe(before + 1);
+    expect(socket).toBe(FakeWebSocket.sockets[0]);
+  });
+
+  it('keeps retrying while visible, past the old ten-attempt cap', async () => {
+    setup();
+    for (let i = 0; i < 15; i++) {
+      act(() => FakeWebSocket.sockets.at(-1)!.drop());
+      await advance(MAX_RECONNECT_DELAY);
+    }
+    expect(FakeWebSocket.sockets).toHaveLength(16);
+  });
+
+  it('ignores frames from a socket it has replaced', async () => {
+    const socket = setup();
+    await advance(PING_INTERVAL_MS + PONG_TIMEOUT_MS);
+    await settle();
+    invalidated = [];
+    await frame(socket, { type: 'inbox.changed', projectId: 'p1' });
+    act(() => socket.onclose?.());
+    await settle();
+    expect(invalidated).toEqual([]);
   });
 
   it('drops malformed frames and logs them', async () => {

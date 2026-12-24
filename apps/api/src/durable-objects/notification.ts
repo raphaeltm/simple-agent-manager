@@ -25,6 +25,9 @@ import {
   DEFAULT_WEB_PUSH_MAX_SUBSCRIPTIONS_PER_USER,
   DEFAULT_WEB_PUSH_USER_AGENT_MAX_LENGTH,
   MAX_NOTIFICATION_PAGE_SIZE,
+  NOTIFICATION_WS_PING,
+  NOTIFICATION_WS_PONG,
+  notificationTouchesInbox,
 } from '@simple-agent-manager/shared';
 import { DurableObject } from 'cloudflare:workers';
 
@@ -81,6 +84,11 @@ export class NotificationService extends DurableObject<Env> {
     ctx.blockConcurrencyWhile(async () => {
       runNotificationMigrationsAtomically(ctx.storage);
     });
+    // The browser pings every 30 s per open tab. The runtime answers that exact frame itself,
+    // so a keepalive never wakes this object from hibernation (no duration billed for it).
+    ctx.setWebSocketAutoResponse(
+      new WebSocketRequestResponsePair(NOTIFICATION_WS_PING, NOTIFICATION_WS_PONG)
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -104,8 +112,39 @@ export class NotificationService extends DurableObject<Env> {
     });
   }
 
-  /** Create a new notification and broadcast to connected WebSocket clients. */
+  /**
+   * Create a new notification and broadcast to connected WebSocket clients. A notification that
+   * announces an inbox item (`notificationTouchesInbox`) also tells this person's tabs to read the
+   * inbox again (`inbox.changed`), whatever happens to the notification itself: in-app turned off
+   * in preferences, folded into an earlier one, or suppressed as a duplicate. The item is already
+   * stored when its notification is sent, so the inbox read that follows finds it.
+   */
   async createNotification(
+    userId: string,
+    request: CreateNotificationRequest
+  ): Promise<NotificationResponse> {
+    try {
+      return await this.storeNotification(userId, request);
+    } finally {
+      if (notificationTouchesInbox(request.type, request.metadata))
+        this.signalInboxChangedNow(request.projectId ?? null);
+    }
+  }
+
+  /**
+   * This person's inbox changed without a notification (an agent responded on an item, edited it,
+   * closed it, or a chat's attention item reached D1): tell their open tabs to read it again. No
+   * storage; a person with no open tab costs one short invocation.
+   */
+  async signalInboxChanged(projectId: string | null): Promise<void> {
+    this.signalInboxChangedNow(projectId);
+  }
+
+  private signalInboxChangedNow(projectId: string | null): void {
+    this.broadcast({ type: 'inbox.changed', projectId });
+  }
+
+  private async storeNotification(
     userId: string,
     request: CreateNotificationRequest
   ): Promise<NotificationResponse> {
@@ -570,7 +609,7 @@ export class NotificationService extends DurableObject<Env> {
       const parsed = JSON.parse(message);
 
       if (parsed.type === 'ping') {
-        ws.send(JSON.stringify({ type: 'pong' }));
+        ws.send(NOTIFICATION_WS_PONG);
         return;
       }
     } catch {

@@ -63,6 +63,8 @@ interface Server {
   conversations?: Record<string, InboxConversation>;
   /** Continuation pages by `replyCursor|responseCursor`. */
   conversationPages?: Record<string, InboxConversation>;
+  /** Set by `installFetch`: the agent acted on a reply to `ref`. */
+  agentResponded?: (ref: string) => void;
   /** Override a response: return undefined to fall through. */
   override?: (method: string, path: string) => { status: number; body: unknown } | undefined;
 }
@@ -80,6 +82,25 @@ function installFetch(server: Server) {
   // Replied items leave Needs you and are listed under Archived as with the agent, as the server
   // does (`inbox-list-core.ts`); the conversation gains the reply.
   const replied = new Set<string>();
+  // The agent acted on a reply: the item returns to Needs you, changed, as the server lists it.
+  server.agentResponded = (ref: string) => {
+    replied.delete(ref);
+    server.items = server.items.map((candidate) =>
+      candidate.ref === ref
+        ? {
+            ...candidate,
+            updatedAt: new Date(Date.now() + 60_000).toISOString(),
+            latestReply: {
+              userId: 'user-1',
+              name: null,
+              messageId: 'msg-1',
+              repliedAt: new Date().toISOString(),
+              deliveryState: null,
+            },
+          }
+        : candidate
+    );
+  };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -459,6 +480,53 @@ describe('InboxPage — answering', () => {
     await waitFor(() => expect(location).toContain('item=ask%3Anext'));
     await waitFor(() => expect(screen.queryByRole('button', { name: /Title ask:res/ })).toBeNull());
     expect(screen.getByRole('button', { name: /Title ask:next/ })).toBeTruthy();
+  });
+
+  it('shows a replied item again when the agent responds and the list refreshes', async () => {
+    server.items = [
+      item({
+        ref: 'ask:res',
+        kind: 'result',
+        blocking: false,
+        canReply: true,
+        answerSpec: { type: 'acknowledge' },
+      }),
+      item({ ref: 'ask:next' }),
+    ];
+    installFetch(server);
+    const { client } = renderInbox();
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Reply to the agent' }), {
+      target: { value: 'Do production next week.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Send/ }));
+    await waitFor(() => expect(location).toContain('item=ask%3Anext'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Title ask:res/ })).toBeNull());
+    // The server's inbox.changed frame after the agent's response invalidates the inbox.
+    server.agentResponded?.('ask:res');
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    expect(await screen.findByRole('button', { name: /Title ask:res/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Title ask:next/ })).toBeTruthy();
+  });
+
+  it('keeps an answered item hidden while the server still lists it unchanged', async () => {
+    // A permission answered here reaches the D1 index after a debounce: until then the list
+    // still has it, unchanged, and it must not flash back.
+    server.items = [item({ ref: 'ask:a' }), item({ ref: 'ask:b' })];
+    server.override = (method, path) =>
+      method === 'POST' && path.endsWith('/answer')
+        ? { status: 200, body: { ref: 'ask:a', outcome: 'answered', agentNotified: true } }
+        : undefined;
+    installFetch(server);
+    const { client } = renderInbox();
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes' }));
+    await waitFor(() => expect(location).toContain('item=ask%3Ab'));
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    expect(screen.getByRole('button', { name: /Title ask:b/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Title ask:a/ })).toBeNull();
   });
 
   it('types a different answer beside the options', async () => {

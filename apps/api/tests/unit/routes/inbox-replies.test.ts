@@ -878,14 +878,19 @@ describe('inbox replies through the real route on SQLite', () => {
       context.ports.inboxTasks.createComment = vi
         .fn()
         .mockResolvedValue({ thread: { id: 'response-a' } });
+      // Neither action sends a notification: each tells the person's open inbox to refresh.
+      const signal = vi.fn().mockResolvedValue(undefined);
+      context.ports.inbox.signalInboxChanged = signal;
       await respondToAgentInboxItem(context, source, {
         ref,
         replyMessageId: a.message_id,
         body: 'Now I have read A',
       });
+      expect(signal).toHaveBeenLastCalledWith('p', ['owner']);
       await expect(
         resolveAgentInboxItem(context, source, { ref, replyMessageId: replyMessageId(ref)! })
       ).resolves.toMatchObject({ status: 'answered' });
+      expect(signal).toHaveBeenCalledTimes(2);
     }
   );
   it('refuses a reply whose open-item preflight raced the agent resolving the ask', async () => {

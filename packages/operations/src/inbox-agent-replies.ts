@@ -140,6 +140,8 @@ export async function respondToAgentInboxItem(
         : sourceItemQuery(source, input.ref);
     await markInboxAgentActed(ctx, source.projectId, input.ref, observedReplyId, guard);
   }
+  // The response returns the item to the person's inbox without a notification.
+  await ctx.ports.inbox.signalInboxChanged(source.projectId, [source.userId]);
   return { ref: input.ref, thread: created.thread };
 }
 
@@ -242,5 +244,6 @@ export async function resolveAgentInboxItem(
       sessionId: source.sessionId,
       askId: parsed.id,
     });
+  await ctx.ports.inbox.signalInboxChanged(source.projectId, [source.userId]);
   return { ref: input.ref, status: 'answered', messageId: answer.messageId };
 }
