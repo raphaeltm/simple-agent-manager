@@ -2,8 +2,6 @@ package server
 
 import (
 	"net/http"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -34,37 +32,12 @@ exec '{{ real_gh }}' "$@"
 `
 )
 
-func TestRemoveStandaloneGhShimLeavesOtherPrograms(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		content string
-		kept    bool
-	}{
-		"earlier shim":   {earlierGhShim, false},
-		"gh of the user": {"#!/bin/sh\necho gh of the user\n", true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			path := filepath.Join(t.TempDir(), "gh")
-			if err := os.WriteFile(path, []byte(tc.content), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			removeStandaloneGhShim(path)
-			removeStandaloneGhShim(path) // the next vm-agent start finds nothing to do
-			if _, err := os.Stat(path); (err == nil) != tc.kept {
-				t.Fatalf("file kept = %t, want %t", err == nil, tc.kept)
-			}
-		})
-	}
-}
-
 func TestMcpCredentialStatusPointsGitHubProjectsAtExec(t *testing.T) {
 	for repository, want := range map[string]string{
 		"https://github.com/octo/repo.git": gitHubTokenHint,
 		"https://gitlab.com/octo/repo.git": "GitHub personal access token",
 	} {
 		t.Run(repository, func(t *testing.T) {
-			t.Setenv("GH_TOKEN", "")
 			s := mcpTestServer(t, "https://api.example.com")
 			s.config.Role = "standalone"
 			s.config.WorkspaceID = "ws-001"
@@ -76,9 +49,12 @@ func TestMcpCredentialStatusPointsGitHubProjectsAtExec(t *testing.T) {
 			}
 			var status McpCredentialStatusResponse
 			decodeJSON(t, rec, &status)
-			if len(status.Credentials) == 0 || status.Credentials[0].Name != "GH_TOKEN" || status.Credentials[0].Hint != want {
-				t.Fatalf("credentials = %+v, want GH_TOKEN with hint %q", status.Credentials, want)
+			if len(status.Credentials) == 0 || status.Credentials[0].Name != "GH_TOKEN" || status.Credentials[0].Available || status.Credentials[0].Hint != want {
+				t.Fatalf("credentials = %+v, want no GH_TOKEN and hint %q", status.Credentials, want)
 			}
 		})
+	}
+	if got := gitHubTokenStatusHint(true, true); got == gitHubTokenHint {
+		t.Fatal("a container that has a token must not be told there is none")
 	}
 }

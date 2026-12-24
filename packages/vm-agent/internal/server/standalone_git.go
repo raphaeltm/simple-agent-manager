@@ -1,7 +1,6 @@
 package server
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -107,7 +106,6 @@ func renderStandaloneGitCredentialHelperScript(timeout time.Duration, exchangeTo
 // other IDs). An in-container agent restart reuses the existing helper's bearer
 // while it validates, so a git command in flight keeps authenticating.
 func ConfigureStandaloneGitCredentialHelper(workspaceID string, timeout time.Duration) {
-	removeStandaloneGhShim(standaloneGhShimPath)
 	if err := installStandaloneGitCredentialExchange(standaloneGitCredentialHelperPath, workspaceID, timeout); err != nil {
 		// Fail closed and visibly: without an installed bearer the local
 		// exchange refuses every request, so git auth is unavailable.
@@ -221,26 +219,4 @@ func replaceOwnerOnlyExecutable(path, script string) error {
 
 func shellSingleQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
-}
-
-// standaloneGhShimPath is where earlier vm-agents installed a gh shim that ran
-// gh with the workspace's own token.
-const standaloneGhShimPath = "/var/lib/vm-agent/agents/bin/gh"
-
-// removeStandaloneGhShim deletes that shim from a container that still has it,
-// so `gh` in a shell cannot reach GitHub without exec_with_secrets. A gh the
-// user installed in the same directory is not SAM's and stays.
-func removeStandaloneGhShim(path string) {
-	content, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) || (err == nil && !strings.Contains(string(content), "sam_gh_token=$(")) {
-		return
-	}
-	if err == nil {
-		err = os.Remove(path)
-	}
-	if err != nil {
-		slog.Error("standalone git: could not remove the earlier gh shim", "path", path, "error", err)
-		return
-	}
-	slog.Info("standalone git: removed the earlier gh shim", "path", path)
 }

@@ -145,7 +145,16 @@ func (s *Server) handleMcpWorkspaceInfo(w http.ResponseWriter, r *http.Request) 
 
 // gitHubTokenHint explains a missing GH_TOKEN on a GitHub project: SAM puts none
 // in the environment, and GitHub access works without it.
-const gitHubTokenHint = "Not kept in the environment. git works in the shell. Run gh and GitHub API calls through exec_with_secrets with github: { access: \"read\" }, or \"write\" plus an idempotencyKey for a change; that command gets a current token. A GH_TOKEN variable set for the project, profile or skill is not shown here."
+const gitHubTokenHint = "Not kept in the environment. git works in the shell. Run gh and GitHub API calls through exec_with_secrets with github: { access: \"read\" }, or \"write\" plus an idempotencyKey for a change; that command gets a current token. A GH_TOKEN variable set for the project, profile or skill is not shown here. Do not run gh auth setup-git: it breaks git."
+
+// gitHubTokenStatusHint leaves a token the container does have (the repository's
+// own containerEnv, or an earlier vm-agent) with the ordinary description.
+func gitHubTokenStatusHint(available, gitHubProject bool) string {
+	if gitHubProject && !available {
+		return gitHubTokenHint
+	}
+	return "GitHub personal access token"
+}
 
 // handleMcpCredentialStatus checks which credentials are available inside the container.
 // GET /workspaces/{workspaceId}/mcp/credential-status
@@ -185,12 +194,8 @@ func (s *Server) handleMcpCredentialStatus(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	gitHubHint := "GitHub personal access token"
-	if s.isGitHubWorkspace(workspaceID) {
-		gitHubHint = gitHubTokenHint
-	}
 	credentials := []McpCredentialEntry{
-		{Name: "GH_TOKEN", Available: envVars["GH_TOKEN"], Hint: gitHubHint},
+		{Name: "GH_TOKEN", Available: envVars["GH_TOKEN"], Hint: gitHubTokenStatusHint(envVars["GH_TOKEN"], s.isGitHubWorkspace(workspaceID))},
 		{Name: "ANTHROPIC_API_KEY", Available: envVars["ANTHROPIC_API_KEY"], Hint: "Anthropic API key"},
 		{Name: "CLAUDE_CODE_OAUTH_TOKEN", Available: envVars["CLAUDE_CODE_OAUTH_TOKEN"], Hint: "Claude Code OAuth token"},
 		{Name: "SAM_MCP_TOKEN", Available: envVars["SAM_MCP_TOKEN"], Hint: "SAM MCP token for control plane access"},

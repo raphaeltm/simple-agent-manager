@@ -4,7 +4,7 @@ Starts only after parts 1 and 2 are merged and verified on staging. Design: SAM 
 
 ## Checklist
 
-- [x] Remove `installGhWrapper` and the Instant `gh` shim. A shim left in a restored container is removed at startup.
+- [x] Remove `installGhWrapper` and the Instant `gh` shim. An Instant container that already has the shim keeps the vm-agent that installed it, so nothing has to delete it.
 - [x] The agent's `GH_TOKEN` is the standard "requires exec_with_secrets" placeholder. A user's own `GH_TOKEN` variable still wins.
 - [x] Remove the `GH_TOKEN` fallback in `sam-env.sh`.
 - [x] `get_credential_status` describes the new path.
@@ -25,7 +25,7 @@ Out of scope: git transport stays ambient, approved commands are unchanged.
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Agent already running                   | Keeps the environment it started with.                                                                                                                   |
 | VM container built earlier              | Keeps its `gh` wrapper, which asks git. In a job, git answers with the job's token, so the job's access holds. A new agent process gets the placeholder. |
-| Instant container with the earlier shim | The shim is deleted when the vm-agent starts. Until then a job's marker makes it use the job's token.                                                    |
+| Instant container with the earlier shim | It keeps its earlier vm-agent and shim until it is replaced; a job's marker makes the shim use the job's token.                                          |
 | Earlier vm-agent, current API           | Unchanged: it still installs its wrapper or shim, and jobs work through them.                                                                            |
 
 `TestGitHubJobEnvironmentReachesGhAndGitOnEveryRuntime` runs both runtimes with and without the earlier scripts.

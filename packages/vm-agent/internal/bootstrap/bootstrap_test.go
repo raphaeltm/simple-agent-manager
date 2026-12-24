@@ -3672,3 +3672,46 @@ func TestGeneratedDevcontainerHelperSlowCredentials(t *testing.T) {
 		t.Fatalf("helper output=%s err=%v", output, err)
 	}
 }
+
+func TestEnsureSAMEnvironmentWritesBothFiles(t *testing.T) {
+	mockBinDir, root := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "etc", "profile.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// docker exec -u root -i <container> sh -c <script>: run the real script with
+	// /etc moved under the test's directory.
+	mockDocker := `#!/bin/sh
+if [ "$1" = "ps" ]; then
+  echo "container-123"
+  exit 0
+fi
+if [ "$1" = "exec" ] && [ "$5" = "container-123" ] && [ "$6" = "sh" ] && [ "$7" = "-c" ]; then
+  exec sh -c "$(printf '%s' "$8" | sed "s#/etc/#$SAM_TEST_ROOT/etc/#g")"
+fi
+echo "unexpected docker command: $*" >&2
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(mockBinDir, "docker"), []byte(mockDocker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", mockBinDir+":"+os.Getenv("PATH"))
+	t.Setenv("SAM_TEST_ROOT", root)
+
+	cfg := &config.Config{WorkspaceID: "ws-env", WorkspaceDir: "/workspace/ws-env"}
+	if err := ensureSAMEnvironment(context.Background(), cfg); err != nil {
+		t.Fatalf("ensureSAMEnvironment: %v", err)
+	}
+	want := buildSAMEnvScript(cfg)
+	if !strings.Contains(want, "SAM_WORKSPACE_ID='ws-env'") {
+		t.Fatalf("script does not name the workspace: %q", want)
+	}
+	for _, path := range []string{"etc/profile.d/sam-env.sh", "etc/sam/env"} {
+		got, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf("%s = %q, want %q", path, got, want)
+		}
+	}
+}

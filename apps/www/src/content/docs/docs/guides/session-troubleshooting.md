@@ -865,6 +865,9 @@ control-plane availability or repository authorization**.
 - **`gh` fails in the workspace's shell.** That's expected on a GitHub project: the shell has no
   GitHub token. The agent has to
   [run `gh` through `exec_with_secrets`](/docs/guides/secret-execution/#give-a-command-github-access).
+- **Git stopped working after `gh auth setup-git`.** That command makes Git ask `gh`, which has no
+  token in the shell. Ask the agent to run
+  `git config --global --unset-all credential.https://github.com.helper`.
 - **The agent reports "No GitHub token"** and a reason. See
   [the list of reasons](/docs/guides/secret-execution/#troubleshooting).
 - **Another host.** SAM's access covers GitHub (and, on GitLab projects, the project's GitLab
