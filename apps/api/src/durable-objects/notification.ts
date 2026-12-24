@@ -32,15 +32,19 @@ import { getAppOrigin } from '../lib/app-origin';
 import { createModuleLogger } from '../lib/logger';
 import { validateWebPushSubscription } from '../lib/web-push';
 import { runNotificationMigrationsAtomically } from './notification-migrations';
+import {
+  type NotificationPreferenceRow,
+  readNotificationPreferences,
+  resolveNotificationEnabled,
+  writeNotificationPreference,
+} from './notification-preferences';
 import type { WebPushEnv } from './notification-push';
 import { deliverNotificationWebPush } from './notification-push';
 import {
   parseIdRow,
-  parseNotificationPreferenceRow,
   parseNotificationRow,
   parsePushSubscriptionRow,
   parsePushSubscriptionRows,
-  toStoredPreferenceProjectId,
 } from './notification-row-schemas';
 import { parseCountCnt, parseEnabled } from './project-data/row-schemas';
 
@@ -391,19 +395,8 @@ export class NotificationService extends DurableObject<Env> {
   }
 
   /** Get notification preferences for a user. */
-  async getPreferences(userId: string): Promise<
-    Array<{
-      notificationType: string;
-      projectId: string | null;
-      channel: string;
-      enabled: boolean;
-    }>
-  > {
-    const rows = this.sql
-      .exec(`SELECT * FROM notification_preferences WHERE user_id = ?`, userId)
-      .toArray();
-
-    return rows.map((row) => parseNotificationPreferenceRow(row));
+  async getPreferences(userId: string): Promise<NotificationPreferenceRow[]> {
+    return readNotificationPreferences(this.sql, userId);
   }
 
   /** Update a notification preference. */
@@ -414,18 +407,7 @@ export class NotificationService extends DurableObject<Env> {
     enabled: boolean,
     projectId?: string | null
   ): Promise<void> {
-    const projId = toStoredPreferenceProjectId(projectId);
-    this.sql.exec(
-      `INSERT INTO notification_preferences (user_id, notification_type, project_id, channel, enabled)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (user_id, notification_type, project_id, channel)
-       DO UPDATE SET enabled = excluded.enabled`,
-      userId,
-      notificationType,
-      projId,
-      channel,
-      enabled ? 1 : 0
-    );
+    writeNotificationPreference(this.sql, userId, notificationType, channel, enabled, projectId);
   }
 
   /** Check if a notification type is enabled for a user. */
@@ -435,57 +417,7 @@ export class NotificationService extends DurableObject<Env> {
     projectId?: string | null,
     channel: NotificationChannel = 'in_app'
   ): Promise<boolean> {
-    const storedProjectId = toStoredPreferenceProjectId(projectId);
-    const globalScope = toStoredPreferenceProjectId(null);
-
-    // Check project-specific preference first (only for a real, non-global scope)
-    if (storedProjectId !== globalScope) {
-      const rows = this.sql
-        .exec(
-          `SELECT enabled FROM notification_preferences
-           WHERE user_id = ? AND notification_type = ? AND project_id = ? AND channel = ?`,
-          userId,
-          notificationType,
-          storedProjectId,
-          channel
-        )
-        .toArray();
-      if (rows.length > 0) {
-        return parseEnabled(rows[0], 'notification.pref_project');
-      }
-    }
-
-    // Check type-specific global preference
-    const typeRows = this.sql
-      .exec(
-        `SELECT enabled FROM notification_preferences
-         WHERE user_id = ? AND notification_type = ? AND project_id = ? AND channel = ?`,
-        userId,
-        notificationType,
-        globalScope,
-        channel
-      )
-      .toArray();
-    if (typeRows.length > 0) {
-      return parseEnabled(typeRows[0], 'notification.pref_type');
-    }
-
-    // Check wildcard global preference
-    const globalRows = this.sql
-      .exec(
-        `SELECT enabled FROM notification_preferences
-         WHERE user_id = ? AND notification_type = '*' AND project_id = ? AND channel = ?`,
-        userId,
-        globalScope,
-        channel
-      )
-      .toArray();
-    if (globalRows.length > 0) {
-      return parseEnabled(globalRows[0], 'notification.pref_global');
-    }
-
-    // Default: enabled
-    return true;
+    return resolveNotificationEnabled(this.sql, userId, notificationType, projectId, channel);
   }
 
   /** Add or refresh a browser PushSubscription, keyed by its endpoint. */
