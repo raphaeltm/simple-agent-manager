@@ -81,6 +81,8 @@ function fixture(fresh = false, failBeforeDeploy: Array<() => Response> = []) {
     CLOUDFLARE_API_TOKEN: 'private',
     CONTAINER_ROLLOUT_POLL_INTERVAL_MS: '1',
     CONTAINER_ROLLOUT_TIMEOUT_MS: '10',
+    CONTAINER_SNAPSHOT_RETRY_INITIAL_MS: '1',
+    CONTAINER_SNAPSHOT_RETRY_MAX_MS: '2',
   };
   return {
     root,
@@ -143,7 +145,7 @@ describe('installation service API publication rollout gate', () => {
     f.complete();
     await expect(deployEngineApi(f.config, f.runner, f.root, f.env)).resolves.toBeUndefined();
     expect(f.runner.run).toHaveBeenCalledTimes(1);
-    expect(f.runner.sleep).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(f.runner.sleep).mock.calls).toEqual([[1], [2]]);
     expect(f.calls.slice(0, 4)).toEqual([
       'read-before',
       'read-before',
