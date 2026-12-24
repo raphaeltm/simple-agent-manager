@@ -517,7 +517,16 @@ export type {
   WebPushSubscriptionResponse,
   WebPushSubscriptionsResponse,
 } from './notification';
-export { NOTIFICATION_CHANNELS, NOTIFICATION_TYPES, NOTIFICATION_URGENCIES } from './notification';
+export {
+  isUpdateNotification,
+  NOTIFICATION_CHANNELS,
+  NOTIFICATION_INBOX_ROLE,
+  NOTIFICATION_TYPES,
+  NOTIFICATION_URGENCIES,
+  NOTIFICATION_WS_PING,
+  NOTIFICATION_WS_PONG,
+  notificationTouchesInbox,
+} from './notification';
 export type {
   DecideOperationsActionApprovalRequest,
   DecideOperationsActionApprovalResponse,

@@ -590,6 +590,11 @@ export interface OperationInboxPort {
     input: { projectId: string; sessionId: string; askId: string } & ArchiveCheckinHold
   ): Promise<void>;
   /**
+   * An agent changed what these people's inboxes show (replied to, edited, cancelled or resolved
+   * an item) without sending a notification: their open inbox views refetch. Never throws.
+   */
+  signalInboxChanged(projectId: string, userIds: readonly string[]): Promise<void>;
+  /**
    * Whether each link names a thing of this project, in input order: null when it does, else
    * a short reason the agent can act on. Read with the platform's access; nothing is copied.
    */

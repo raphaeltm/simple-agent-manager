@@ -3,7 +3,7 @@
  * method delegates to the path its store already uses; nothing here answers a store a second way.
  */
 import { OperationError, type OperationInboxPort } from '@simple-agent-manager/operations';
-import { maybeJsonRecord } from '@simple-agent-manager/worker-core';
+import { maybeJsonRecord, signalInboxChanged } from '@simple-agent-manager/worker-core';
 import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
@@ -264,6 +264,8 @@ export function createInboxPort(env: Env): OperationInboxPort {
 
     withdrawQuestion: (input) => withdrawAgentQuestion(env, input),
     questionArchived: (input) => announceQuestionArchived(env, input),
+    signalInboxChanged: (projectId, userIds) =>
+      signalInboxChanged(env.NOTIFICATION, userIds, projectId),
 
     checkLinkTargets: (projectId, links) => checkAgentLinkTargets(env, projectId, links),
   };

@@ -7,6 +7,7 @@ import type { AgentInboxSource } from './inbox-agent-reads';
 import { parseRefOrNotFound } from './inbox-item-core';
 import { inboxObservedReplyId, markInboxAgentActed } from './inbox-reply-core';
 import { getInboxLimits } from './inbox-settings';
+import { signalAskAudience, signalPeople } from './inbox-signal';
 import { sanitizeUserInput } from './sanitize-user-input';
 import type { OperationContext } from './types';
 
@@ -130,6 +131,9 @@ export async function respondToAgentInboxItem(
       throw new OperationError('conflict', 'The inbox item changed while storing the response');
     }
   }
+  // The response returns the item to the person's inbox without a notification: to its
+  // requester, and to whoever wrote the reply it answers.
+  const audience = new Set([source.userId]);
   if (observedReplyId !== 0) {
     const guard =
       parsed.store === 'attention'
@@ -138,8 +142,13 @@ export async function respondToAgentInboxItem(
             values: [source.projectId, source.sessionId],
           }
         : sourceItemQuery(source, input.ref);
-    await markInboxAgentActed(ctx, source.projectId, input.ref, observedReplyId, guard);
+    audience.add(
+      await markInboxAgentActed(ctx, source.projectId, input.ref, observedReplyId, guard)
+    );
   }
+  if (parsed.store === 'ask')
+    await signalAskAudience(ctx, source.projectId, parsed.id, [...audience]);
+  else await signalPeople(ctx, source.projectId, [...audience]);
   return { ref: input.ref, thread: created.thread };
 }
 
@@ -242,5 +251,6 @@ export async function resolveAgentInboxItem(
       sessionId: source.sessionId,
       askId: parsed.id,
     });
+  await signalAskAudience(ctx, source.projectId, parsed.id, [source.userId]);
   return { ref: input.ref, status: 'answered', messageId: answer.messageId };
 }

@@ -17,12 +17,13 @@ import * as v from 'valibot';
 
 import { OperationError } from './errors';
 import { inboxAgentReplyState } from './inbox-agent-conversation';
-import { AgentLinkInputSchema, checkedLinks } from './inbox-agent-core';
+import { AgentLinkInputSchema, checkedLinks } from './inbox-agent-links';
 import { type AgentInboxSource, findSimilarAsks, getAgentAsk } from './inbox-agent-reads';
 import { requireSourceItem } from './inbox-agent-replies';
 import { createAsk } from './inbox-ask-create-core';
 import { parseRefOrNotFound } from './inbox-item-core';
 import { getInboxLimits, type InboxLimits } from './inbox-settings';
+import { signalAskAudience } from './inbox-signal';
 import { buildTaskDetail } from './inbox-task-core';
 import { activityStatement, loadTaskForAgent, type TaskRow } from './inbox-task-rows';
 import { sanitizeUserInput } from './sanitize-user-input';
@@ -179,6 +180,9 @@ export async function assignAgentTask(
         title,
         userIds: [input.assignee.userId],
       });
+    } else {
+      // A team task sends no notification: refresh every member's open inbox.
+      await signalAskAudience(ctx, source.projectId, created.id, [source.userId]);
     }
   }
   // Subscribe on every call, so a retry repairs a subscription the first call failed to make.
@@ -287,6 +291,8 @@ export async function commentAgentTask(
         ? 'project'
         : [row.assigneeUserId, row.filerUserId].filter((id): id is string => Boolean(id)),
   });
+  // The open item shows the comment; its own person gets no notification for it.
+  await signalAskAudience(ctx, row.projectId, row.id, [source.userId]);
   return { ref: input.ref, threadId: created.thread.id, commentId: created.commentId };
 }
 
