@@ -35,3 +35,5 @@ Out of scope: git transport stays ambient, approved commands are unchanged.
 - Human terminals were removed in #3246, so no shell needs the "no placeholder" exception from the design.
 - `gh` was allowed in the vm-agent's own workspace commands but nothing called it, so it is gone from that list.
 - Accepted effect: a tool that reads `GH_TOKEN` for anonymous-capable downloads sends the placeholder and gets a 401. Setting a `GH_TOKEN` variable, or running it through `exec_with_secrets` with `github`, fixes that.
+- An approved command that calls `gh` loses the wrapper's token in new workspaces. Approved commands are unchanged by design; `guides/secret-execution.md` says to reserve a GitHub token as the key.
+- `gh auth setup-git` in the shell makes git ask `gh`, which only has the placeholder. The instructions and the credential status say not to run it; the troubleshooting guide has the undo.
