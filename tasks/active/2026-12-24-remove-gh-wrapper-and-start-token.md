@@ -9,7 +9,7 @@ Starts only after parts 1 and 2 are merged and verified on staging. Design: SAM 
 - [x] Remove the `GH_TOKEN` fallback in `sam-env.sh`.
 - [x] `get_credential_status` describes the new path.
 - [x] Repository agent instructions that call `gh` directly use the new path. `pnpm quality:agent-context-budget --check` passes.
-- [ ] Older VM agents, already-built containers and running sessions keep working (rule 54).
+- [x] Older VM agents, already-built containers and running sessions keep working (rule 54).
 - [x] Rebase over the terminal removal (#3246), which also edits `bootstrap.go`.
 
 ## Acceptance criteria
