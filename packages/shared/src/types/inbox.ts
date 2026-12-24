@@ -187,9 +187,44 @@ export interface InboxReplyMessage {
   attachments: TaskAttachment[];
 }
 
+/**
+ * An agent response on an item, with the references it attached (`inbox_write respond` `links`).
+ * A file link is shown as a preview card under the response; other kinds as chips.
+ */
+export interface InboxConversationResponse extends InboxItemCommentThread {
+  links: InboxLink[];
+}
+
+/**
+ * What `inbox_write update` changed, recorded by SAM in the same write as the edit so an update
+ * is never silent in the item's conversation. Only what changed is described, never the old text.
+ */
+export interface InboxItemUpdateNote {
+  id: string;
+  createdAt: number;
+  titleChanged: boolean;
+  textChanged: boolean;
+  /** Links the update added, with the labels the agent gave them. */
+  addedLinks: InboxLink[];
+  removedLinkCount: number;
+  /** The agent's own short reason, when it gave one. */
+  note: string | null;
+}
+
+/** Kinds of `inbox_conversation_entries` rows (D1, migration 0278). */
+export const INBOX_CONVERSATION_ENTRY_KINDS = ['update', 'response_links'] as const;
+export type InboxConversationEntryKind = (typeof INBOX_CONVERSATION_ENTRY_KINDS)[number];
+
 export interface InboxConversation {
   replies: InboxReplyMessage[];
-  responses: InboxItemCommentThread[];
+  responses: InboxConversationResponse[];
+  /**
+   * The item's newest update notes, oldest first. Returned with every page that reads the
+   * response stream (the first read and each `responseCursor` continuation); empty otherwise.
+   */
+  updates: InboxItemUpdateNote[];
+  /** True when the item has older update notes than `updates` holds. */
+  entriesTruncated: boolean;
   /** Pass as replyCursor to the item detail endpoint to scan earlier canonical chat history. */
   nextReplyCursor: string | null;
   /** Pass as responseCursor to read later anchored responses. */

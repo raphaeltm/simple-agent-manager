@@ -13,10 +13,11 @@ import * as v from 'valibot';
 
 import { authorizeProjectOperation } from './authorization';
 import { OperationError } from './errors';
+import { readsResponseStream, withConversationEntries } from './inbox-conversation-entries';
 import { SECRET_VISIBLE } from './inbox-list-core';
 import { inboxPendingDeliverySql, inboxWithAgentSql } from './inbox-reply-visibility';
 import { inboxItemFromRow, InboxRowSchema } from './inbox-rows';
-import { getInboxLimits } from './inbox-settings';
+import { getInboxLimits, type InboxLimits } from './inbox-settings';
 import { getTaskDetailForPerson } from './inbox-task-core';
 import { TASK_FILER_SQL } from './inbox-task-rows';
 import type { OperationContext } from './types';
@@ -263,8 +264,21 @@ export async function getInboxItem(
         includeContext: input.context === true,
       })
     : null;
-  await applyReplyAttribution(ctx, item);
-  const conversation = context?.conversation ?? null;
+  // One settings read for the whole request (rule 60).
+  const limits = await getInboxLimits(ctx);
+  await applyReplyAttribution(ctx, item, limits);
+  const conversation = context?.conversation
+    ? await withConversationEntries(
+        ctx,
+        {
+          projectId: item.projectId,
+          itemRef: item.ref,
+          updatesMax: limits.conversationUpdatesMax,
+          readEntries: readsResponseStream(input),
+        },
+        context.conversation
+      )
+    : null;
   // Conversation is top-level only; context keeps its existing before/since contract.
   return {
     item,
@@ -274,8 +288,11 @@ export async function getInboxItem(
   };
 }
 
-async function applyReplyAttribution(ctx: OperationContext, item: InboxItem): Promise<void> {
-  const replyLimits = await getInboxLimits(ctx);
+async function applyReplyAttribution(
+  ctx: OperationContext,
+  item: InboxItem,
+  replyLimits: InboxLimits
+): Promise<void> {
   const latest = await ctx.env.DATABASE.prepare(
     `SELECT r.user_id, u.name, r.message_id, r.replied_at, r.permission_rejected, r.agent_acted_at, ${inboxPendingDeliverySql('r.project_id', 'r.item_ref')} AS delivery_state,
       ${inboxWithAgentSql('r.project_id', 'r.item_ref', Date.now() - replyLimits.replyDeliveryWaitMinutes * 60_000)} AS with_agent

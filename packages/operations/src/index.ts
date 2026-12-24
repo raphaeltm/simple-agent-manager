@@ -101,6 +101,7 @@ export {
   getAgentItem,
 } from './inbox-agent-tasks';
 export { createAsk, type CreateAskInput } from './inbox-ask-create-core';
+export type { InboxConversationPage } from './inbox-conversation-entries';
 export {
   fileSystemError,
   quotedName,

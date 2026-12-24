@@ -52,6 +52,11 @@ const replyMessageId = {
   description:
     'Exact reply message id from the inbox reply header you received. Required to act on outstanding replies; never guess the latest queued id.',
 };
+const note = {
+  type: 'string',
+  description:
+    'Optional: one short plain line shown with the update note in the item, such as why it changed.',
+};
 const wakeOnSteps = {
   type: 'boolean',
   description:
@@ -184,10 +189,10 @@ export const INBOX_TOOLS = [
   {
     name: 'inbox_respond',
     description:
-      'Respond on an item this chat filed, including a pending secret or approval request. The response brings it back to the person’s inbox. Never file a duplicate item.',
+      'Respond on an item this chat filed, including a pending secret or approval request. The response brings it back to the person’s inbox. To hand them a file, upload it to the Library and give it here as a `file` link: it shows as a preview under your response. Never file a duplicate item.',
     inputSchema: {
       type: 'object' as const,
-      properties: { ref, body: { type: 'string' }, replyMessageId },
+      properties: { ref, body: { type: 'string' }, links, replyMessageId },
       required: ['ref', 'body'],
       additionalProperties: false,
     },
@@ -205,10 +210,11 @@ export const INBOX_TOOLS = [
   },
   {
     name: 'inbox_update_item',
-    description: 'Edit the title, reason or links of an open item this chat filed.',
+    description:
+      'Edit the title, reason or links of an open item this chat filed. The item shows the person a note saying what changed, with the files you added. `links` replaces the whole list. To answer a reply, use respond.',
     inputSchema: {
       type: 'object' as const,
-      properties: { ref, title, why, links, replyMessageId },
+      properties: { ref, title, why, links, note, replyMessageId },
       required: ['ref'],
       additionalProperties: false,
     },

@@ -20,7 +20,6 @@ import type {
   AgentMailboxMessage,
   AgentProfile,
   CredentialLimitsResponse,
-  InboxConversation,
   InboxItemContext,
   InboxLink,
   InstallationLifecycleLatency,
@@ -37,6 +36,7 @@ import type * as schema from '@simple-agent-manager/worker-core/schema';
 
 import type { ConnectorAnswerChoice } from './connector-answer-input';
 import type { ConnectorReadSettingName } from './connector-read-settings-definition';
+import type { InboxConversationPage } from './inbox-conversation-entries';
 import type { InboxSettingName } from './inbox-settings-definition';
 import type { OperationInboxTaskPort } from './inbox-task-ports';
 import type { InsightsAgentSettingName } from './insights-agent-settings';
@@ -507,7 +507,7 @@ export interface OperationInboxPort {
     replyCursor?: string;
     responseCursor?: number;
     includeContext?: boolean;
-  }): Promise<(InboxItemContext & { conversation?: InboxConversation }) | null>;
+  }): Promise<(InboxItemContext & { conversation?: InboxConversationPage }) | null>;
   /**
    * Resolve a question with reason `archived`; the agent is not told, and SAM's check-ins stay
    * off the chat until `hold.holdCheckinsUntil` or until the person writes in it.

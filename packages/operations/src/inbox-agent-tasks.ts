@@ -8,10 +8,11 @@
  * is subscribed to the task's `sam.inbox` events, so it is woken when the person comments, takes
  * it, hands it on, finishes or reopens it (archiving it wakes no one).
  */
-import type {
-  InboxAgentItem,
-  InboxAgentReplyItem,
-  InboxTaskDetail,
+import {
+  formatInboxRef,
+  type InboxAgentItem,
+  type InboxAgentReplyItem,
+  type InboxTaskDetail,
 } from '@simple-agent-manager/shared';
 import * as v from 'valibot';
 
@@ -21,6 +22,7 @@ import { AgentLinkInputSchema, checkedLinks } from './inbox-agent-links';
 import { type AgentInboxSource, findSimilarAsks, getAgentAsk } from './inbox-agent-reads';
 import { requireSourceItem } from './inbox-agent-replies';
 import { createAsk } from './inbox-ask-create-core';
+import { readsResponseStream, withConversationEntries } from './inbox-conversation-entries';
 import { parseRefOrNotFound } from './inbox-item-core';
 import { getInboxLimits, type InboxLimits } from './inbox-settings';
 import { signalAskAudience } from './inbox-signal';
@@ -401,7 +403,18 @@ export async function getAgentItem(
     responseCursor: input.responseCursor,
     includeContext: false,
   });
-  const conversation = context?.conversation ?? null;
+  const conversation = context?.conversation
+    ? await withConversationEntries(
+        ctx,
+        {
+          projectId: source.projectId,
+          itemRef: formatInboxRef(parsed),
+          updatesMax: (await getInboxLimits(ctx)).conversationUpdatesMax,
+          readEntries: readsResponseStream(input),
+        },
+        context.conversation
+      )
+    : null;
   const state = await inboxAgentReplyState(
     ctx,
     source.projectId,

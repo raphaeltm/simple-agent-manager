@@ -6474,6 +6474,37 @@ export const installationCostSync = sqliteTable('installation_cost_sync', {
   rowsWritten: integer('rows_written').notNull().default(0),
 });
 
+/**
+ * What an inbox item's conversation shows beyond chat messages and comment bodies (0278): the
+ * note of each `inbox_write update` and the links attached to each agent response.
+ */
+export const inboxConversationEntries = sqliteTable(
+  'inbox_conversation_entries',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    itemRef: text('item_ref').notNull(),
+    kind: text('kind', { enum: ['update', 'response_links'] }).notNull(),
+    threadId: text('thread_id'),
+    sessionId: text('session_id').notNull(),
+    detailJson: text('detail_json').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => ({
+    itemIdx: index('idx_inbox_conversation_entries_item').on(
+      table.projectId,
+      table.itemRef,
+      table.createdAt,
+      table.id
+    ),
+    threadIdx: uniqueIndex('idx_inbox_conversation_entries_thread')
+      .on(table.projectId, table.threadId)
+      .where(sql`thread_id IS NOT NULL`),
+  })
+);
+
 /** Inbox visibility ledger; bodies remain canonical ProjectData chat messages (0263). */
 export const inboxReplies = sqliteTable(
   'inbox_replies',

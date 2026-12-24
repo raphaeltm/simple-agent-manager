@@ -11,6 +11,11 @@ import { OperationError } from './errors';
 import { checkedTitle, clean } from './inbox-agent-core';
 import { AgentLinkInputSchema, checkedLinks } from './inbox-agent-links';
 import { AGENT_ITEM_NOT_FOUND, agentAskId, type AgentInboxSource } from './inbox-agent-reads';
+import {
+  describeUpdate,
+  parseStoredLinks,
+  updateNoteStatement,
+} from './inbox-conversation-entries';
 import { inboxObservedReplyId } from './inbox-reply-core';
 import { getInboxLimits } from './inbox-settings';
 import { signalAskAudience } from './inbox-signal';
@@ -42,9 +47,15 @@ export const AgentUpdateInputSchema = v.object({
   title: v.optional(v.string()),
   why: v.optional(v.string()),
   links: v.optional(v.array(AgentLinkInputSchema)),
+  /** One short line shown with the update note in the item's conversation. */
+  note: v.optional(v.string()),
 });
 
-/** Edit the wording or links of an open item this chat filed. */
+/**
+ * Edit the wording or links of an open item this chat filed. The same write records an update
+ * note in the item's conversation, so the person sees that the item changed and what was added.
+ * SAM writes that note from the difference; `note` adds one line of the agent's own.
+ */
 export async function updateAgentAsk(
   ctx: OperationContext,
   source: AgentInboxSource,
@@ -70,7 +81,27 @@ export async function updateAgentAsk(
     source.sessionId,
     input.replyMessageId
   );
+  const note = clean(input.note) || null;
+  if (note && note.length > limits.updateNoteMaxChars)
+    throw new OperationError(
+      'invalid_input',
+      `note exceeds ${limits.updateNoteMaxChars} characters`
+    );
   const actedAt = Date.now();
+  // The one predicate every statement of this write shares: the open item this chat filed.
+  const openItem = {
+    sql: `SELECT 1 FROM asks WHERE id = ? AND project_id = ? AND source_session_id = ?
+        AND ${AGENT_KINDS_SQL} AND status = 'open' AND (expires_at IS NULL OR expires_at > ?)`,
+    values: [askId, source.projectId, source.sessionId, actedAt],
+  };
+  // What the item says now, to describe the difference. Only this chat edits the item, so a
+  // concurrent edit between this read and the write can only come from the same chat.
+  const before = await ctx.env.DATABASE.prepare(
+    openItem.sql.replace('SELECT 1', 'SELECT title, body_md, links_json')
+  )
+    .bind(...openItem.values)
+    .first<{ title: string; body_md: string | null; links_json: string | null }>();
+  if (!before) await explainNoMatch(ctx, source, askId);
   const update = ctx.env.DATABASE.prepare(
     `UPDATE asks
         SET title = COALESCE(?, title),
@@ -111,6 +142,22 @@ export async function updateAgentAsk(
       source.sessionId,
       actedAt
     ),
+    updateNoteStatement(ctx, {
+      projectId: source.projectId,
+      itemRef: `ask:${askId}`,
+      sessionId: source.sessionId,
+      detail: describeUpdate(
+        {
+          title: before?.title ?? '',
+          body: before?.body_md ?? null,
+          links: parseStoredLinks(before?.links_json ?? null),
+        },
+        { title, why, links },
+        note
+      ),
+      at: actedAt,
+      guard: openItem,
+    }),
   ]);
   if ((results[0]?.meta?.changes ?? 0) !== 1) await explainNoMatch(ctx, source, askId);
   // An edit sends no notification: refresh the open inboxes of the people who see it.

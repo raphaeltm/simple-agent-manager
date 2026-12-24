@@ -1,9 +1,15 @@
 /** Agent choices on an inbox reply. Ownership always comes from the verified source chat. */
-import type { InboxItemCommentThread } from '@simple-agent-manager/shared';
+import {
+  formatInboxRef,
+  type InboxItemCommentThread,
+  type InboxLink,
+} from '@simple-agent-manager/shared';
 import * as v from 'valibot';
 
 import { OperationError } from './errors';
+import { AgentLinkInputSchema, checkedLinks } from './inbox-agent-links';
 import type { AgentInboxSource } from './inbox-agent-reads';
+import { storeResponseLinks } from './inbox-conversation-entries';
 import { parseRefOrNotFound } from './inbox-item-core';
 import { inboxObservedReplyId, markInboxAgentActed } from './inbox-reply-core';
 import { getInboxLimits } from './inbox-settings';
@@ -14,6 +20,11 @@ import type { OperationContext } from './types';
 export const AgentRespondInputSchema = v.object({
   ref: v.string(),
   body: v.string(),
+  /**
+   * References handed over with this response (a Library file shows as a preview card under
+   * it). Omitted or empty attaches nothing and leaves the links of a repeated response alone.
+   */
+  links: v.optional(v.array(AgentLinkInputSchema)),
   replyMessageId: v.optional(v.string()),
 });
 export const AgentResolveInputSchema = v.object({ ref: v.string(), replyMessageId: v.string() });
@@ -88,7 +99,7 @@ export async function respondToAgentInboxItem(
   ctx: OperationContext,
   source: AgentInboxSource,
   raw: v.InferInput<typeof AgentRespondInputSchema>
-): Promise<{ ref: string; thread: InboxItemCommentThread }> {
+): Promise<{ ref: string; thread: InboxItemCommentThread; links: InboxLink[] }> {
   const input = v.parse(AgentRespondInputSchema, raw);
   const body = sanitizeUserInput(input.body).trim();
   const limits = await getInboxLimits(ctx);
@@ -98,6 +109,10 @@ export async function respondToAgentInboxItem(
       `body must contain 1 to ${limits.answerMaxChars} characters`
     );
   await requireSourceItem(ctx, source, input.ref);
+  // Checked as this project's before anything is written: a refused link stores no response.
+  const links = input.links?.length
+    ? await checkedLinks(ctx, source.projectId, input.links, limits)
+    : [];
   const observedReplyId = await inboxObservedReplyId(
     ctx,
     source.projectId,
@@ -131,6 +146,15 @@ export async function respondToAgentInboxItem(
       throw new OperationError('conflict', 'The inbox item changed while storing the response');
     }
   }
+  // After the comment, like the acknowledgement below: repeating the response returns the same
+  // thread, so a failed write here is repaired by the retry instead of leaving a second response.
+  await storeResponseLinks(ctx, {
+    projectId: source.projectId,
+    itemRef: formatInboxRef(parsed),
+    sessionId: source.sessionId,
+    threadId: created.thread.id,
+    links,
+  });
   // The response returns the item to the person's inbox without a notification: to its
   // requester, and to whoever wrote the reply it answers.
   const audience = new Set([source.userId]);
@@ -149,7 +173,7 @@ export async function respondToAgentInboxItem(
   if (parsed.store === 'ask')
     await signalAskAudience(ctx, source.projectId, parsed.id, [...audience]);
   else await signalPeople(ctx, source.projectId, [...audience]);
-  return { ref: input.ref, thread: created.thread };
+  return { ref: input.ref, thread: created.thread, links };
 }
 
 export async function resolveAgentInboxItem(

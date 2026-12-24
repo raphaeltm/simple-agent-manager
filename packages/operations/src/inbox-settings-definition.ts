@@ -72,6 +72,20 @@ export const INBOX_SETTINGS = [
     description: 'Characters of a typed inbox answer or comment.',
     range: { min: 100, max: 20_000 },
   },
+  {
+    name: 'inbox.conversationUpdatesMax',
+    defaultValue: 100,
+    description:
+      'Update notes one read of an inbox item returns, newest kept. An agent writes one note each time it edits its item; the item says when older notes exist.',
+    range: { min: 10, max: 500 },
+  },
+  {
+    name: 'inbox.updateNoteMaxChars',
+    defaultValue: 300,
+    description:
+      'Characters of the short reason an agent may add when it edits its inbox item. Longer notes are refused.',
+    range: { min: 40, max: 2_000 },
+  },
   // System error items (slice E, `inbox-error-core.ts`).
   {
     name: 'inbox.automationFailureThreshold',
