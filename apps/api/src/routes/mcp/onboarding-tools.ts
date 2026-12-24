@@ -40,7 +40,7 @@ These variables are set automatically by SAM's workspace bootstrap. Agents don't
 
 ### GitHub Access
 
-Plain \`git fetch\` and \`git push\` work in the shell. On a GitHub project, run \`gh\` and other GitHub API calls through the \`exec_with_secrets\` tool with \`github: { access: "read" }\`, or \`"write"\` plus an \`idempotencyKey\` for a change. SAM gives that command a current token, limited by the agent profile. Don't write instructions that read \`GH_TOKEN\` in the shell.
+Plain \`git fetch\` and \`git push\` work in the shell. On a GitHub project, run \`gh\` and other GitHub API calls through the \`exec_with_secrets\` tool with \`github: { access: "read" }\`, or \`"write"\` plus an \`idempotencyKey\` for a change. SAM gives that command a current token, limited by the agent profile. In the shell \`GH_TOKEN\` is only a placeholder, so don't write instructions that read it there.
 
 ### The Ephemeral Reality
 
@@ -94,7 +94,7 @@ This connects to the SAM control plane. It's how you interact with tasks, projec
 - \`tasks_read\` method \`dependencies\` — Upstream/downstream task dependency graph. Know where your work fits in the bigger picture.
 
 **CI/CD:**
-- Use the GitHub CLI (\`gh run list\`, \`gh run view\`) to check GitHub Actions workflow and deployment status after pushing.
+- Use the GitHub CLI through \`exec_with_secrets\` (\`gh run list\`, \`gh run view\`) to check GitHub Actions workflow and deployment status after pushing.
 
 **Observability:**
 - \`workspace_read\` method \`diff\` — Everything you've changed since workspace creation. Useful for self-review before completing.

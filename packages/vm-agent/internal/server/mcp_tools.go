@@ -143,6 +143,10 @@ func (s *Server) handleMcpWorkspaceInfo(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// gitHubTokenHint explains a missing GH_TOKEN on a GitHub project: SAM puts none
+// in the environment, and GitHub access works without it.
+const gitHubTokenHint = "Not kept in the environment. git works in the shell. Run gh and GitHub API calls through exec_with_secrets with github: { access: \"read\" }, or \"write\" for a change; that command gets a current token."
+
 // handleMcpCredentialStatus checks which credentials are available inside the container.
 // GET /workspaces/{workspaceId}/mcp/credential-status
 func (s *Server) handleMcpCredentialStatus(w http.ResponseWriter, r *http.Request) {
@@ -181,8 +185,12 @@ func (s *Server) handleMcpCredentialStatus(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	gitHubHint := "GitHub personal access token"
+	if s.isGitHubWorkspace(workspaceID) {
+		gitHubHint = gitHubTokenHint
+	}
 	credentials := []McpCredentialEntry{
-		{Name: "GH_TOKEN", Available: envVars["GH_TOKEN"], Hint: "GitHub personal access token"},
+		{Name: "GH_TOKEN", Available: envVars["GH_TOKEN"], Hint: gitHubHint},
 		{Name: "ANTHROPIC_API_KEY", Available: envVars["ANTHROPIC_API_KEY"], Hint: "Anthropic API key"},
 		{Name: "CLAUDE_CODE_OAUTH_TOKEN", Available: envVars["CLAUDE_CODE_OAUTH_TOKEN"], Hint: "Claude Code OAuth token"},
 		{Name: "SAM_MCP_TOKEN", Available: envVars["SAM_MCP_TOKEN"], Hint: "SAM MCP token for control plane access"},

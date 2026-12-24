@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -23,8 +24,8 @@ const standaloneGitBinaryPath = "/usr/bin/git"
 // SAME container as the vm-agent.
 //
 // GitHub and GitLab both exchange through the local vm-agent /git-credential
-// endpoint so long-running sessions never reuse the boot-time GH_TOKEN after the
-// underlying GitHub installation token expires. GitLab additionally requires a
+// endpoint on every operation, so a long session never depends on a token that has
+// expired since it started. GitLab additionally requires a
 // path-bound request before the endpoint will release a broad user OAuth token.
 // The endpoint performs the workspace/provider/path authorization checks before
 // returning credentials.
@@ -94,10 +95,10 @@ func renderStandaloneGitCredentialHelperScript(timeout time.Duration, exchangeTo
 }
 
 // ConfigureStandaloneGitCredentialHelper installs a git credential helper that
-// delegates credentials to the local vm-agent exchange, plus a gh shim that
-// refreshes GH_TOKEN through the same helper. This lets the agent's `git`
-// commands (clone, ls-remote, fetch, push) and `gh` calls authenticate in
-// standalone mode for the whole session, not just the first token lifetime.
+// delegates credentials to the local vm-agent exchange. This lets the agent's
+// `git` commands (clone, ls-remote, fetch, push) authenticate in standalone mode
+// for the whole session, not just the first token lifetime. `gh` gets its token
+// from exec_with_secrets.
 // Failures are non-fatal — the agent can still run without git access.
 //
 // The helper's exchange bearer is keyed to the container's single workspace
@@ -106,24 +107,13 @@ func renderStandaloneGitCredentialHelperScript(timeout time.Duration, exchangeTo
 // other IDs). An in-container agent restart reuses the existing helper's bearer
 // while it validates, so a git command in flight keeps authenticating.
 func ConfigureStandaloneGitCredentialHelper(workspaceID string, timeout time.Duration) {
+	removeStandaloneGhShim(standaloneGhShimPath)
 	if err := installStandaloneGitCredentialExchange(standaloneGitCredentialHelperPath, workspaceID, timeout); err != nil {
 		// Fail closed and visibly: without an installed bearer the local
 		// exchange refuses every request, so git auth is unavailable.
 		slog.Error("standalone git: credential exchange not installed; agent git auth unavailable",
 			"workspaceID", workspaceID, "error", err, "action", "git_auth_disabled")
 		return
-	}
-
-	// The shim calls the helper directly, so it does not depend on the git
-	// config below succeeding.
-	shimPath, err := installStandaloneGhShim(standaloneGhShimDir, standaloneGitCredentialHelperPath, os.Getenv("PATH"))
-	switch {
-	case err != nil:
-		slog.Warn("standalone git: gh shim install failed; gh may use a stale GH_TOKEN", "error", err)
-	case shimPath == "":
-		slog.Info("standalone git: gh is not installed; skipping gh shim")
-	default:
-		slog.Info("standalone git: gh shim installed", "path", shimPath)
 	}
 
 	// Prefer system config so the helper applies regardless of HOME/user. Fall
@@ -227,4 +217,30 @@ func replaceOwnerOnlyExecutable(path, script string) error {
 		return err
 	}
 	return os.Rename(tmpPath, path)
+}
+
+func shellSingleQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
+// standaloneGhShimPath is where earlier vm-agents installed a gh shim that ran
+// gh with the workspace's own token.
+const standaloneGhShimPath = "/var/lib/vm-agent/agents/bin/gh"
+
+// removeStandaloneGhShim deletes that shim from a container that still has it,
+// so `gh` in a shell cannot reach GitHub without exec_with_secrets. A gh the
+// user installed in the same directory is not SAM's and stays.
+func removeStandaloneGhShim(path string) {
+	content, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && !strings.Contains(string(content), "sam_gh_token=$(")) {
+		return
+	}
+	if err == nil {
+		err = os.Remove(path)
+	}
+	if err != nil {
+		slog.Error("standalone git: could not remove the earlier gh shim", "path", path, "error", err)
+		return
+	}
+	slog.Info("standalone git: removed the earlier gh shim", "path", path)
 }

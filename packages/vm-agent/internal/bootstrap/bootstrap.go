@@ -259,7 +259,7 @@ func Run(ctx context.Context, cfg *config.Config, reporter *bootlog.Reporter) er
 	reporter.Log("git_identity", "completed", "Git identity configured")
 
 	reporter.Log("sam_env", "started", "Configuring SAM environment")
-	if err := ensureSAMEnvironment(ctx, cfg, state.GitHubToken); err != nil {
+	if err := ensureSAMEnvironment(ctx, cfg); err != nil {
 		reporter.Log("sam_env", "failed", "SAM environment setup failed", err.Error())
 		slog.Warn("SAM environment setup failed (non-fatal)", "error", err)
 	} else {
@@ -447,7 +447,7 @@ func PrepareWorkspace(ctx context.Context, cfg *config.Config, state ProvisionSt
 	reporter.Log("git_identity", "completed", "Git identity configured")
 
 	reporter.Log("sam_env", "started", "Configuring SAM environment")
-	if err := ensureSAMEnvironment(ctx, cfg, bootstrap.GitHubToken); err != nil {
+	if err := ensureSAMEnvironment(ctx, cfg); err != nil {
 		reporter.Log("sam_env", "failed", "SAM environment setup failed", err.Error())
 		slog.Warn("SAM environment setup failed (non-fatal)", "error", err)
 	} else {
@@ -2152,17 +2152,11 @@ func ensureGitCredentialHelper(ctx context.Context, cfg *config.Config) error {
 	installPath := credentialHelperContainerPath
 	if inContainerHelperAccepted(ctx, cfg, containerID, installPath) {
 		slog.Info("Git credential helper already present with a current exchange bearer, skipping post-build copy", "containerID", containerID)
-		// Still configure git to use the helper (belt-and-suspenders with containerEnv)
-		// and install the gh wrapper.
+		// Still configure git to use the helper (belt-and-suspenders with containerEnv).
 		if err := configureGitCredentialHelper(ctx, containerID, installPath); err != nil {
 			return err
 		}
 		slog.Info("Configured git credential helper in devcontainer", "containerID", containerID)
-		if gitrepo.IsGitHubRepo(cfg.Repository) {
-			if err := installGhWrapper(ctx, cfg, containerID); err != nil {
-				slog.Warn("gh wrapper install failed (non-fatal)", "error", err)
-			}
-		}
 		return nil
 	}
 
@@ -2202,18 +2196,6 @@ func ensureGitCredentialHelper(ctx context.Context, cfg *config.Config) error {
 	}
 
 	slog.Info("Configured git credential helper in devcontainer", "containerID", containerID)
-
-	// Install gh wrapper script that refreshes GH_TOKEN before every gh invocation.
-	// This ensures gh CLI works even for sessions longer than 1 hour when the
-	// initial GH_TOKEN has expired. The wrapper fetches a fresh token from the
-	// git credential helper (which calls back to the VM agent for a new token).
-	if gitrepo.IsGitHubRepo(cfg.Repository) {
-		if err := installGhWrapper(ctx, cfg, containerID); err != nil {
-			// Non-fatal: git clone/fetch still use the credential helper. Direct gh
-			// invocations may lack GH_TOKEN until shell startup fallback runs.
-			slog.Warn("gh wrapper install failed (non-fatal)", "error", err)
-		}
-	}
 	return nil
 }
 
@@ -2241,66 +2223,6 @@ func inContainerHelperAccepted(ctx context.Context, cfg *config.Config, containe
 	slog.Warn("Git credential helper in devcontainer has no current exchange bearer; reinstalling",
 		"workspaceID", cfg.WorkspaceID, "containerID", containerID)
 	return false
-}
-
-// GhWrapperScript is the wrapper installed over gh. Inside an exec_with_secrets
-// job with GitHub access, the job's git settings answer `git credential fill`
-// with the token minted for that job.
-func GhWrapperScript(ghRealPath string) string {
-	return fmt.Sprintf(`#!/bin/sh
-# gh wrapper — refreshes GH_TOKEN from git credential helper before each invocation.
-# This ensures gh CLI works for sessions longer than 1 hour.
-_token=$(printf 'protocol=https\nhost=github.com\n\n' | git credential fill 2>/dev/null | sed -n 's/^password=//p')
-if [ -n "$_token" ]; then
-  export GH_TOKEN="$_token"
-fi
-exec "%s" "$@"
-`, ghRealPath)
-}
-
-// installGhWrapper moves the real gh binary to gh.real and installs a wrapper
-// script that refreshes GH_TOKEN via git credential fill before every invocation.
-func installGhWrapper(ctx context.Context, cfg *config.Config, containerID string) error {
-	// Find where gh is installed
-	whichCmd := exec.CommandContext(ctx, "docker", "exec", containerID, "which", "gh")
-	whichOutput, err := whichCmd.Output()
-	if err != nil {
-		return fmt.Errorf("gh not found in container: %w", err)
-	}
-	ghPath := strings.TrimSpace(string(whichOutput))
-	if ghPath == "" {
-		return fmt.Errorf("gh path is empty")
-	}
-	ghRealPath := ghPath + ".real"
-
-	// Check if wrapper is already installed (gh.real exists)
-	checkCmd := exec.CommandContext(ctx, "docker", "exec", containerID, "test", "-f", ghRealPath)
-	if checkCmd.Run() == nil {
-		slog.Info("gh wrapper already installed", "containerID", containerID)
-		return nil
-	}
-
-	// Move real gh to gh.real
-	moveCmd := exec.CommandContext(ctx, "docker", "exec", "-u", "root", containerID, "mv", ghPath, ghRealPath)
-	if output, err := moveCmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("failed to move gh to gh.real: %w: %s", err, strings.TrimSpace(string(output)))
-	}
-
-	// Write wrapper script
-	wrapperScript := GhWrapperScript(ghRealPath)
-
-	writeCmd := exec.CommandContext(ctx, "docker", "exec", "-u", "root", "-i", containerID, "sh", "-c",
-		fmt.Sprintf("cat > %s && chmod 0755 %s", ghPath, ghPath))
-	writeCmd.Stdin = strings.NewReader(wrapperScript)
-	if output, err := writeCmd.CombinedOutput(); err != nil {
-		// Restore original gh on failure
-		restoreCmd := exec.CommandContext(ctx, "docker", "exec", "-u", "root", containerID, "mv", ghRealPath, ghPath)
-		_ = restoreCmd.Run()
-		return fmt.Errorf("failed to write gh wrapper script: %w: %s", err, strings.TrimSpace(string(output)))
-	}
-
-	slog.Info("gh wrapper installed", "containerID", containerID, "ghPath", ghPath, "ghRealPath", ghRealPath)
-	return nil
 }
 
 func renderGitCredentialHelperScript(cfg *config.Config, exchangeToken string) (string, error) {
@@ -3030,11 +2952,12 @@ func ensureGitIdentity(ctx context.Context, cfg *config.Config, state *bootstrap
 	return nil
 }
 
-// buildSAMEnvScript generates a shell script that exports SAM platform metadata
-// as environment variables. Only non-empty values are included.
-// GitHub credentials are intentionally resolved on demand via the credential
-// helper/gh wrapper rather than persisted as static GH_TOKEN exports.
-func buildSAMEnvScript(cfg *config.Config, _ string) string {
+// buildSAMEnvScript generates the SAM platform metadata as `export KEY='value'`
+// lines. Only non-empty values are included. Login shells source it, and
+// ReadContainerEnvFiles parses it for ACP sessions, so it holds nothing but such
+// lines. It never names a GitHub token: git asks the credential helper, and a
+// command that needs a token gets its own through exec_with_secrets.
+func buildSAMEnvScript(cfg *config.Config) string {
 	baseDomain := config.DeriveBaseDomain(cfg.ControlPlaneURL)
 
 	type envEntry struct {
@@ -3064,97 +2987,25 @@ func buildSAMEnvScript(cfg *config.Config, _ string) string {
 			sb.WriteString(fmt.Sprintf("export %s=%s\n", e.key, shellSingleQuote(e.value)))
 		}
 	}
-
-	if gitrepo.IsGitHubRepo(cfg.Repository) {
-		// Dynamic GH_TOKEN fallback: if the static value was empty (e.g. token
-		// wasn't available at provisioning time), fetch a fresh one from the git
-		// credential helper on shell startup. This ensures agent-invoked shells always
-		// have a working GH_TOKEN for GitHub-backed projects.
-		sb.WriteString("\n# Dynamic GH_TOKEN fallback — fetch from credential helper if not set\n")
-		sb.WriteString("if [ -z \"$GH_TOKEN\" ] && command -v git >/dev/null 2>&1; then\n")
-		sb.WriteString("  _gh_token=$(printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill 2>/dev/null | sed -n 's/^password=//p')\n")
-		sb.WriteString("  if [ -n \"$_gh_token\" ]; then\n")
-		sb.WriteString("    export GH_TOKEN=\"$_gh_token\"\n")
-		sb.WriteString("  fi\n")
-		sb.WriteString("  unset _gh_token\n")
-		sb.WriteString("fi\n")
-	}
-
-	return sb.String()
-}
-
-// buildSAMStaticEnv returns a shell-quoted env file (POSIX single-quoting via
-// shellSingleQuote) for /etc/sam/env. Format: export KEY='value'.
-// Parsed by ReadContainerEnvFiles (parseEnvExportLines) for ACP sessions.
-// GH_TOKEN is excluded so ACP sessions fetch a fresh scoped token at startup.
-func buildSAMStaticEnv(cfg *config.Config, _ string) string {
-	baseDomain := config.DeriveBaseDomain(cfg.ControlPlaneURL)
-
-	type envEntry struct {
-		key, value string
-	}
-	entries := []envEntry{
-		{"SAM_API_URL", strings.TrimRight(cfg.ControlPlaneURL, "/")},
-		{"SAM_BRANCH", cfg.Branch},
-		{"SAM_NODE_ID", cfg.NodeID},
-		{"SAM_PROJECT_ID", cfg.ProjectID},
-		{"SAM_CHAT_SESSION_ID", cfg.ChatSessionID},
-		{"SAM_TASK_ID", cfg.TaskID},
-		{"SAM_REPOSITORY", cfg.Repository},
-		{"SAM_WORKSPACE_ID", cfg.WorkspaceID},
-	}
-	if baseDomain != "" && cfg.WorkspaceID != "" {
-		entries = append(entries, envEntry{"SAM_WORKSPACE_URL", fmt.Sprintf("https://ws-%s.%s", cfg.WorkspaceID, baseDomain)})
-	}
-
-	var sb strings.Builder
-	sb.WriteString("# SAM workspace environment variables (auto-generated)\n")
-	for _, e := range entries {
-		if e.value != "" {
-			// Use single-quoted values to prevent shell expansion of $(), backticks, etc.
-			// Matches the safer pattern used by buildSAMEnvScript. See INJ-VULN-02.
-			sb.WriteString(fmt.Sprintf("export %s=%s\n", e.key, shellSingleQuote(e.value)))
-		}
-	}
 	return sb.String()
 }
 
 // ensureSAMEnvironment injects SAM platform metadata as environment variables into
 // the devcontainer. Variables are written to /etc/profile.d/sam-env.sh (sourced by
 // login/interactive shells) and /etc/sam/env (for non-shell consumers).
-// GitHub tokens are resolved on demand; githubToken is accepted for legacy call
-// sites but is not persisted into either environment file.
-func ensureSAMEnvironment(ctx context.Context, cfg *config.Config, githubToken string) error {
+func ensureSAMEnvironment(ctx context.Context, cfg *config.Config) error {
 	containerID, err := findDevcontainerID(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("failed to locate devcontainer for SAM environment setup: %w", err)
 	}
 
-	shellScript := buildSAMEnvScript(cfg, githubToken)
-
-	// Write /etc/profile.d/sam-env.sh (sourced by login shells, includes
-	// dynamic GH_TOKEN fallback) and /etc/sam/env (static KEY=VALUE only,
-	// parsed by ReadContainerEnvFiles for ACP sessions).
-	// The two files are written separately because /etc/sam/env must be a
-	// simple parseable format without shell command substitution.
 	writeCmd := exec.CommandContext(
 		ctx, "docker", "exec", "-u", "root", "-i", containerID,
-		"sh", "-c", "mkdir -p /etc/sam && cat > /etc/profile.d/sam-env.sh",
+		"sh", "-c", "mkdir -p /etc/sam && cat > /etc/profile.d/sam-env.sh && cp /etc/profile.d/sam-env.sh /etc/sam/env",
 	)
-	writeCmd.Stdin = strings.NewReader(shellScript)
+	writeCmd.Stdin = strings.NewReader(buildSAMEnvScript(cfg))
 	if output, err := writeCmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("failed to write SAM shell script: %w: %s", err, strings.TrimSpace(string(output)))
-	}
-
-	// Write static-only env file (strip the dynamic fallback block).
-	staticEnv := buildSAMStaticEnv(cfg, githubToken)
-	writeEnvCmd := exec.CommandContext(
-		ctx, "docker", "exec", "-u", "root", "-i", containerID,
-		"sh", "-c", "cat > /etc/sam/env",
-	)
-	writeEnvCmd.Stdin = strings.NewReader(staticEnv)
-	if output, err := writeEnvCmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("failed to write SAM env file: %w: %s", err, strings.TrimSpace(string(output)))
+		return fmt.Errorf("failed to write SAM environment files: %w: %s", err, strings.TrimSpace(string(output)))
 	}
 
 	slog.Info("Configured SAM environment in devcontainer", "containerID", containerID)

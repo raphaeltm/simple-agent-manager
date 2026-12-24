@@ -275,6 +275,10 @@ The command gets `GH_TOKEN` and `GITHUB_TOKEN`, and `git` inside it uses the sam
 new token replaces it for that command; naming either in `secretNames` or `env` is an error. The
 output shows `[REDACTED]` wherever the token, or the form git sends it in, appears.
 
+The agent's shell has no GitHub token of its own. `GH_TOKEN` there is a placeholder, so `gh` in the
+shell fails with an authentication error, while `git fetch` and `git push` work. A `GH_TOKEN` variable
+you set for the project, profile or skill replaces the placeholder.
+
 ### Requesting and listing secrets
 
 `request_secret` takes a `name` (`[A-Za-z_][A-Za-z0-9_]*`), a `reason` shown on the card, and an
