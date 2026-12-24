@@ -43,12 +43,12 @@ unreachable. Archived also sat behind a ⋯ "More filters" menu.
 - [x] Deferred (MEDIUM): handled kinds missing from Archived →
       `tasks/backlog/2026-12-24-inbox-archived-misses-handled-kinds.md`; cramped 768px item pane
       (pre-existing) → `tasks/backlog/2026-12-24-inbox-item-pane-crushed-at-tablet-width.md`
-- [ ] Staging: archive an item, confirm it tops Archived; annotated MP4
-- [ ] PR, CodeRabbit request and wait, merge, main CI
+- [x] Staging: archive an item, confirm it tops Archived; annotated MP4
+- [x] PR #3252, CodeRabbit requested (Review skipped: auto reviews disabled), Codex no findings; merge and main CI follow
 
 ## Acceptance Criteria
 
-- [ ] Archived lists the most recently closed/replied item first (server test + staging)
+- [x] Archived lists the most recently closed/replied item first (server test + staging)
 - [x] With more than one page, paging walks newest to oldest with no duplicates (server test)
 - [x] Archived is reachable from the filter row in one tap on mobile and desktop (Playwright)
 - [x] Other filters keep their existing order (server control test)
