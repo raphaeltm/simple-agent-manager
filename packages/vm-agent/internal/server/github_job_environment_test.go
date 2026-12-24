@@ -201,41 +201,54 @@ func TestGitHubJobEnvironmentReachesGhAndGitOnEveryRuntime(t *testing.T) {
 			if code != http.StatusAccepted || snapshot.Status != "completed" {
 				t.Fatalf("start = %d, status = %q, stderr = %q", code, snapshot.Status, snapshot.Stderr)
 			}
-
-			for name, want := range map[string]string{
-				"gh-token": "synthetic-job-token", "git-token": "synthetic-job-token\n", "github-token": "synthetic-job-token",
-				// Another host still gets the workspace's own helper, never the job's token.
-				"other-host-token": "workspace-credential\n",
-			} {
-				if got := f.read(t, filepath.Join(f.dir, name)); got != want {
-					t.Errorf("%s = %q, want %q", name, got, want)
-				}
-			}
-			if got := f.read(t, f.ambientLog); got != "sam-git.example\n" {
-				t.Errorf("workspace credential helper was asked for %q, want only the other host", got)
-			}
+			assertJobUsedGitHubToken(t, f)
 			if snapshot.Stdout != "raw: [REDACTED]\n" || snapshot.Stderr != "header: [REDACTED]\n" || !snapshot.Redacted {
 				t.Errorf("output not redacted: stdout=%q stderr=%q", snapshot.Stdout, snapshot.Stderr)
 			}
 			if f.dockerCalls != nil {
-				if got := f.read(t, filepath.Join(f.dir, "use-http-path")); got != "true\n" {
-					t.Errorf("container git config lost: useHttpPath = %q", got)
-				}
-				if calls := strings.Join(f.dockerCalls(), "\n"); !strings.Contains(calls, "exec -i") || strings.Contains(calls, "synthetic-job-token") {
-					t.Errorf("docker calls must run the job without naming its token")
-				}
+				assertContainerJobKeptGitConfig(t, f)
 			}
-
-			// A retried start carries a newly minted token. It must not run the command again.
-			request.ManagedEnv = append([]secretExecEnv(nil), request.ManagedEnv...)
-			request.ManagedEnv[0].Value = "second-job-token"
-			if code, _ := f.start(request); code != http.StatusOK {
-				t.Fatalf("retry = %d, want 200", code)
-			}
-			if got := f.read(t, filepath.Join(f.dir, "runs")); got != "x" {
-				t.Errorf("command ran %d times, want 1", len(got))
-			}
+			assertRetryDoesNotRunAgain(t, f, request)
 		})
+	}
+}
+
+func assertJobUsedGitHubToken(t *testing.T, f gitHubJobFixture) {
+	t.Helper()
+	for name, want := range map[string]string{
+		"gh-token": "synthetic-job-token", "git-token": "synthetic-job-token\n", "github-token": "synthetic-job-token",
+		// Another host still gets the workspace's own helper, never the job's token.
+		"other-host-token": "workspace-credential\n",
+	} {
+		if got := f.read(t, filepath.Join(f.dir, name)); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	if got := f.read(t, f.ambientLog); got != "sam-git.example\n" {
+		t.Errorf("workspace credential helper was asked for %q, want only the other host", got)
+	}
+}
+
+func assertContainerJobKeptGitConfig(t *testing.T, f gitHubJobFixture) {
+	t.Helper()
+	if got := f.read(t, filepath.Join(f.dir, "use-http-path")); got != "true\n" {
+		t.Errorf("container git config lost: useHttpPath = %q", got)
+	}
+	if calls := strings.Join(f.dockerCalls(), "\n"); !strings.Contains(calls, "exec -i") || strings.Contains(calls, "synthetic-job-token") {
+		t.Errorf("docker calls must run the job without naming its token")
+	}
+}
+
+// A retried start carries a newly minted token. It must not run the command again.
+func assertRetryDoesNotRunAgain(t *testing.T, f gitHubJobFixture, request secretExecRequest) {
+	t.Helper()
+	request.ManagedEnv = append([]secretExecEnv(nil), request.ManagedEnv...)
+	request.ManagedEnv[0].Value = "second-job-token"
+	if code, _ := f.start(request); code != http.StatusOK {
+		t.Fatalf("retry = %d, want 200", code)
+	}
+	if got := f.read(t, filepath.Join(f.dir, "runs")); got != "x" {
+		t.Errorf("command ran %d times, want 1", len(got))
 	}
 }
 

@@ -42,6 +42,7 @@ import {
   jsonRpcSuccess,
   type McpTokenData,
 } from './_helpers';
+import { secretExecErrorMessage, secretExecFailureCause } from './secret-exec-failures';
 import { proxySecretExecOnVm } from './workspace-tools';
 
 const literal = v.pipe(
@@ -50,6 +51,7 @@ const literal = v.pipe(
 );
 const unsupportedEnvNames = UNSUPPORTED_SECRET_EXEC_ENV_NAMES;
 const envKey = v.pipe(v.string(), v.regex(/^[A-Za-z_][A-Za-z0-9_]*$/));
+const waitMs = v.optional(v.pipe(v.number(), v.integer(), v.minValue(0)));
 export const SecretExecSchema = v.pipe(
   v.strictObject({
     argv: v.optional(v.pipe(v.array(literal), v.minLength(1))),
@@ -74,6 +76,7 @@ export const SecretExecSchema = v.pipe(
     ),
     env: v.optional(v.record(envKey, literal)),
     timeoutMs: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1))),
+    waitMs,
     idempotencyKey: v.optional(v.pipe(literal, v.minLength(1))),
   }),
   v.check((r) => (r.argv !== undefined) !== (r.command !== undefined)),
@@ -83,7 +86,9 @@ export const SecretExecSchema = v.pipe(
       ![...r.secretNames, ...Object.keys(r.env ?? {})].some((name) => unsupportedEnvNames.has(name))
   )
 );
-const JobSchema = v.strictObject({ jobId: v.pipe(v.string(), v.regex(/^sx-[a-f0-9]{64}$/)) });
+const jobId = v.pipe(v.string(), v.regex(/^sx-[a-f0-9]{64}$/));
+const JobSchema = v.strictObject({ jobId });
+const JobStatusSchema = v.strictObject({ jobId, waitMs });
 
 const ResultSchema = v.object({
   jobId: v.string(),
@@ -93,6 +98,7 @@ const ResultSchema = v.object({
   exitCode: v.number(),
   timedOut: v.boolean(),
   redacted: v.boolean(),
+  patternRedacted: v.optional(v.boolean()),
   truncated: v.boolean(),
   execution: v.object({
     containerId: v.string(),
@@ -116,6 +122,7 @@ async function hash(value: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return [...new Uint8Array(digest)].map((n) => n.toString(16).padStart(2, '0')).join('');
 }
+/** What makes two requests the same command. waitMs is left out: it only changes how long to wait. */
 function stableRequest(request: SecretExecRequest): string {
   return JSON.stringify({
     argv: request.argv,
@@ -186,6 +193,7 @@ export async function handleSecretExec(
     );
   }
   const input = { workspaceId: token.workspaceId, agentSessionId: token.agentSessionId };
+  let sentJobId: string | null = null;
   try {
     const db = drizzle(env.DATABASE, { schema });
     const context = await resolveWorkspaceRuntimeAssetContext(db, input);
@@ -305,7 +313,7 @@ export async function handleSecretExec(
         selectedNames.push(...gitHub.secrets.map((item) => item.key));
         jobEnv = { ...request.env, ...gitHub.env };
       }
-      result = await proxySecretExecOnVm(env, token, 'start', jobId, {
+      const body = {
         jobId,
         agentSessionId: token.agentSessionId,
         userId: token.userId,
@@ -320,12 +328,15 @@ export async function handleSecretExec(
         timeoutMs,
         secretNames: selectedNames,
         managedEnv: envVars,
-      });
+      };
+      sentJobId = jobId;
+      result = await proxySecretExecOnVm(env, token, 'start', jobId, body, request.waitMs);
     } else {
-      const parsed = v.safeParse(JobSchema, params);
+      const parsed = v.safeParse(operation === 'status' ? JobStatusSchema : JobSchema, params);
       if (!parsed.success)
-        return jsonRpcError(requestId, INVALID_PARAMS, 'Invalid execution jobId');
-      result = await proxySecretExecOnVm(env, token, operation, parsed.output.jobId);
+        return jsonRpcError(requestId, INVALID_PARAMS, 'Invalid execution jobId or waitMs');
+      const job: v.InferOutput<typeof JobStatusSchema> = parsed.output;
+      result = await proxySecretExecOnVm(env, token, operation, job.jobId, undefined, job.waitMs);
     }
     const snapshot = v.safeParse(ResultSchema, result);
     if (!snapshot.success) throw new Error('Invalid execution response');
@@ -350,12 +361,16 @@ export async function handleSecretExec(
     return jsonRpcSuccess(requestId, {
       content: [{ type: 'text', text: JSON.stringify(snapshot.output) }],
     });
-  } catch {
+  } catch (err) {
     // No remote body/exception echo: transport and decryption failures can carry secrets.
-    return jsonRpcError(
-      requestId,
-      INTERNAL_ERROR,
-      'Secret execution unavailable: verify the active session, selected names and VM compatibility'
-    );
+    log.warn('secret_exec.failed', {
+      operation,
+      workspaceId: token.workspaceId,
+      projectId: token.projectId,
+      agentSessionId: token.agentSessionId,
+      ...(sentJobId ? { jobId: sentJobId } : {}),
+      ...secretExecFailureCause(err),
+    });
+    return jsonRpcError(requestId, INTERNAL_ERROR, secretExecErrorMessage(err, sentJobId));
   }
 }
