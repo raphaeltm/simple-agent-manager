@@ -16,13 +16,16 @@ import {
 
 import { authorizeProjectOperation } from './authorization';
 import { OperationError } from './errors';
-import { archiveDeclinedPermission } from './inbox-declined-permission';
+import {
+  archiveDeclinedPermission,
+  stampDeclinedPermissionArchive,
+} from './inbox-declined-permission';
 import { answerErrorItem, archiveErrorItem } from './inbox-error-core';
 import { INBOX_NOT_FOUND, resolveInboxItem } from './inbox-item-core';
 import { TERMINAL_TASK_STATUSES } from './inbox-rows';
-import { getInboxLimits } from './inbox-settings';
+import { archiveCheckinHold, getInboxLimits } from './inbox-settings';
 import { archiveTask, completeTask } from './inbox-task-core';
-import type { ArchiveCheckinHold, InboxAskNoticeOutcome, InboxAskNoticeRow } from './ports';
+import type { InboxAskNoticeOutcome, InboxAskNoticeRow } from './ports';
 import type { OperationContext } from './types';
 
 export interface InboxAnswerInput {
@@ -422,16 +425,6 @@ export async function answerInboxItem(
 }
 
 /**
- * SAM's check-in hold for a question being archived (`inbox.archiveCheckinHoldHours`). Call it
- * before the closing write: `archivedAt` must precede any chat message that ends the hold.
- */
-async function archiveCheckinHold(ctx: OperationContext): Promise<ArchiveCheckinHold> {
-  const holdHours = (await getInboxLimits(ctx)).archiveCheckinHoldHours;
-  const archivedAt = Date.now();
-  return { archivedAt, holdCheckinsUntil: archivedAt + holdHours * 3_600_000 };
-}
-
-/**
  * Archive means closed, and it tells no agent anything (Raphaël, 2026-11-17, revising spec
  * decision 4 of idea 01M7G03ZCQ6TM6CMEYDRKQ8ST9): the agent stays where it is, and a person who
  * wants it to act answers or writes in the chat. A question, review, result or task closes; a secret
@@ -473,6 +466,8 @@ export async function archiveInboxItem(
         return archiveDeclinedPermission(ctx, item);
       if (item.answerSpec.type === 'interaction') {
         await ctx.ports.inbox.archiveInteraction(me, item.projectId, ref.sessionId, ref.markerId);
+        // A decline sent by reply may still be settling; its ledger row must not outlive this.
+        if (item.kind === 'permission') await stampDeclinedPermissionArchive(ctx, item);
         return { ref: item.ref, outcome: 'archived', agentNotified: false };
       }
       const result = await ctx.ports.inbox.archiveAttention(

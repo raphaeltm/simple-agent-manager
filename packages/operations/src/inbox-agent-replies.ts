@@ -56,10 +56,13 @@ export async function requireSourceItem(
       (marker.expiresAt != null && marker.expiresAt <= Date.now())
     ) {
       const rejected = await ctx.env.DATABASE.prepare(
-        // An archived declined permission is closed, like an archived ask (0279).
-        'SELECT id FROM inbox_replies WHERE project_id = ? AND item_ref = ? AND permission_rejected = 1 AND archived_at IS NULL LIMIT 1'
+        // An archived declined permission is closed, like an archived ask (0279): any archived
+        // row closes it, the same rule the list and item reads apply.
+        `SELECT id FROM inbox_replies WHERE project_id = ? AND item_ref = ? AND permission_rejected = 1
+          AND NOT EXISTS (SELECT 1 FROM inbox_replies WHERE project_id = ? AND item_ref = ? AND archived_at IS NOT NULL)
+          LIMIT 1`
       )
-        .bind(source.projectId, ref)
+        .bind(source.projectId, ref, source.projectId, ref)
         .first();
       if (!rejected) throw new OperationError('not_found', 'Inbox item not found');
     }

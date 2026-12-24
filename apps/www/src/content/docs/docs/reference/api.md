@@ -683,7 +683,10 @@ Archive closes an item for every kind and tells no agent (`agentNotified` is alw
 question, review, result or task becomes `archived` (a question asked before questions moved to
 inbox asks is resolved with reason `archived`); a secret request becomes `declined` and an approval
 `denied`; a pending permission, form or link request leaves the inbox without an answer and stays
-answerable in its chat (SAM's check-ins still treat that chat as waiting on a person). Archiving a
+answerable in its chat (SAM's check-ins still treat that chat as waiting on a person). A permission
+already declined by an inbox reply (`done`, `canReply: true`) becomes `archived` and is listed under
+`filter=archived`; it then refuses further replies (`409`), and the agent's `inbox_read` `get` and
+`inbox_write` `respond` on it return not found. Archiving a
 question also holds SAM's automatic check-ins off that chat until someone writes in it, for at most
 `inbox.archiveCheckinHoldHours`. Both writes return `{ ref, outcome, agentNotified }`; for an
 answer, `agentNotified: false` means the notice was not queued yet, and SAM retries it for
@@ -692,7 +695,8 @@ answer): it closes the item without telling the agent, by design, so nothing is 
 non-empty reply to a review or result whose agent has finished returns `400`, because it could not
 be delivered. Writes must come from the app's own origin with
 `Content-Type: application/json`, like the other answer routes. A missing item and one in another
-project both return `404`; an item that is already closed returns `409`, and one you cannot act
+project both return `404`; an item that is already closed (including a declined permission already
+archived) returns `409`, and one you cannot act
 on returns `403`. The transcript context is returned only to a member who can read the source chat.
 
 #### System error items

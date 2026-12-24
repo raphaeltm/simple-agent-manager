@@ -52,12 +52,13 @@ Selecting one marks it read and opens it.
 **Archived** works like an email archive: what you archived, answered or replied to most recently
 is at the top, and each row says when (**Archived 2h ago**, **Answered 4m ago**, **Replied just
 now**). It holds the questions, reviews and results you archived or answered, tasks you archived,
-and the items still with the agent after your reply. One chat's items stay together, placed by the newest of
+permissions you declined by replying and then archived, and the items still with the agent after
+your reply. One chat's items stay together, placed by the newest of
 them. Open an item there to check on it after the agent has had time to act on your reply.
 
 Tasks marked done, problems closed by **Retry** or **Resume** (or that recovered on their own),
-permission requests you archived, and secret or approval requests you decided are not listed under
-**Archived** yet.
+pending permission requests you archived, and secret or approval requests you decided are not
+listed under **Archived** yet.
 
 Under the chips (except in **Updates**), the Inbox page has a search box and filters for narrowing
 the list and clearing many items at once ([Clear many at once](#clear-many-at-once)).
@@ -129,12 +130,12 @@ will do:
 
 - **Archive tells no agent anything.** If agents are paused on the selection, a note says so:
   they stay paused until you write in their chat or the request times out.
-- **Permission, secret and approval requests are left out** unless you tick **Also archive**. A
-  permission you already declined by replying is not a request any more, and is archived with the rest.
+- **Permission, secret and approval requests are left out** unless you tick **Also archive**.
   Left out, they expire on their own: permissions after 30 minutes in a task or 2 hours in a
   conversation, secret requests after 24 hours, Operations approvals after an hour. If you tick
   it, a secret request is declined and an approval denied, and a permission leaves your inbox but can
-  still be answered in its chat.
+  still be answered in its chat. A permission you already declined by replying is not a request
+  any more, and is archived with the rest.
 - **A team task someone else took** is left alone.
 
 Archiving many works like archiving one ([Archive](#archive)): one receipt with **Undo**, and
@@ -304,7 +305,8 @@ then leaves Needs you. In the agent's chat your message carries a small **Re:** 
 item; select it to open the item. On a pending permission the composer says
 **Sending declines this request** before you send: your message goes to the agent as the reason.
 A permission you declined this way keeps its conversation, without the permission buttons, and you
-can still reply to it. Once the agent has responded, **Archive** closes it.
+can still reply to it. **Archive** closes it whenever you are done, whether or not the agent has
+responded; after that the agent can no longer respond on it.
 
 In the list, an item that came back shows a green dot and **The agent responded**, with who
 replied. Items still with the agent are listed under **Archived** with a **With the agent** label.
@@ -325,7 +327,9 @@ that exceed the live steering size limit use that next-prompt path.
 While your reply is **with the agent**, the open item leaves Needs you and Blocking and appears in
 Archived with who replied. A team item leaves everyone’s inbox. This does not close the ask,
 decline a secret request, or approve an Operations action. Replying to a pending permission does
-**decline that permission first**, so the agent can read your message.
+**decline that permission first**, so the agent can read your message. Once you archive a permission
+declined this way, the agent's `inbox_read` method `get` and `inbox_write` method `respond` on it
+return not found.
 
 An agent uses `inbox_write` method `respond` with `ref` and `body` to respond on that item, or
 `update` to change its ask. A response can carry `links`, in the same shape and with the same
@@ -457,8 +461,8 @@ up to `inbox.archiveCheckinHoldHours`, a week by default), so nothing nudges the
 - A secret request closes as declined and an approval as denied, without telling the agent.
 - A permission request leaves your inbox but is not answered: it stays pending in its chat, where
   you can still answer it, and the agent keeps waiting until it gives up on it.
-- A permission you already declined by replying closes, and is listed under **Archived**. It can
-  no longer be replied to; write in the chat instead.
+- A permission you already declined by replying closes, and is listed under **Archived**. You can
+  no longer reply to it and the agent can no longer respond on it; write in the chat instead.
 - A Problem has no agent to tell.
 
 For a few seconds the
@@ -477,7 +481,7 @@ with an inspectable conflict. SAM does not retry the conflicting decision. The i
 Needs you as undelivered; inspect the chat before sending another reply.
 
 Agent responses and updates return `withAgent`. It stays true only while outstanding replies are delivered or within the bounded pending window.
-Even when false, undelivered replies still require explicit handling: `inbox_read` method `get` on the item returns the source chat’s canonical `conversation` and `pendingReplyIds` visible on that page. Follow `replyCursor` / `responseCursor` / `updateCursor` with the returned conversation cursors to read more, including earlier failed deliveries. Reading acknowledges nothing; handle each observed reply explicitly before resolving the ask. Other chats’ existing item reads do not expose the source conversation.
+Even when false, undelivered replies still require explicit handling: `inbox_read` method `get` on the item returns the source chat’s canonical `conversation` and `pendingReplyIds` visible on that page. Follow `replyCursor` / `responseCursor` / `updateCursor` with the returned conversation cursors to read more, including earlier failed deliveries. Reading acknowledges nothing; handle each observed reply explicitly before resolving the ask. Other chats’ existing item reads do not expose the source conversation. Once a person archives a permission they declined by replying, `get` and `respond` on it return not found, so its outstanding replies need no further handling.
 
 A response without `replyMessageId` names the pending IDs in its refusal and tells the agent how
 to read them. It never acknowledges a reply implicitly.

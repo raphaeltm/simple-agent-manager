@@ -6537,7 +6537,7 @@ export const inboxReplies = sqliteTable(
     ),
     latestIdx: index('idx_inbox_replies_latest').on(table.projectId, table.itemRef, table.id),
     permissionIdx: index('idx_inbox_replies_permissions')
-      .on(table.projectId, table.itemRef, table.repliedAt)
+      .on(table.projectId, table.itemRef, table.repliedAt, table.archivedAt)
       .where(sql`permission_rejected = 1`),
   })
 );

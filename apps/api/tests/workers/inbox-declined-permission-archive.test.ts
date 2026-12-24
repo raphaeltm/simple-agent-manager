@@ -15,8 +15,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../src/env';
 import { handleAppError } from '../../src/middleware/app-error-handler';
+import { webOperationContext } from '../../src/operation-ports';
 import { acpInteractionCallbackRoute } from '../../src/routes/projects/acp-interaction-callback';
 import { signCallbackToken } from '../../src/services/jwt';
+import { versionedPromptCapabilities } from '../helpers/vm-prompt-delivery-fixtures';
 import {
   callTool,
   fetchMock,
@@ -159,22 +161,8 @@ async function vmAgent(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
   if (url.endsWith('/agent-capabilities'))
     return Response.json({
-      protocolVersion: 1,
-      runtimeIdentity: RUNTIME_IDENTITY,
-      promptReceipts: {
-        supported: true,
-        lookup: true,
-        states: ['accepted', 'in_flight', 'completed', 'not_found', 'ambiguous'],
-      },
+      ...versionedPromptCapabilities(RUNTIME_IDENTITY),
       interactions: { supported: true, version: 1, answerEndpoint: true, permissionBridge: true },
-      checkpointRollover: {
-        supported: true,
-        automatic: false,
-        states: [],
-        defaultGraceMs: 30_000,
-        maxGraceMs: 120_000,
-        operationTimeoutMs: 120_000,
-      },
     });
   const raw = init?.body ?? (input instanceof Request ? await input.clone().text() : null);
   const body = typeof raw === 'string' ? (JSON.parse(raw) as Record<string, unknown>) : null;
@@ -186,6 +174,22 @@ async function vmAgent(input: RequestInfo | URL, init?: RequestInit): Promise<Re
       runtimeIdentity: RUNTIME_IDENTITY,
     });
   return Response.json({ ok: true });
+}
+
+/** Writes a declined-permission ledger row directly, as a concurrent writer would. */
+function plantRejection(
+  projectId: string,
+  ref: string,
+  userId: string,
+  messageId: string,
+  archivedAt: number | null
+) {
+  return testEnv.DATABASE.prepare(
+    `INSERT INTO inbox_replies (project_id, item_ref, user_id, message_id, replied_at, permission_rejected, archived_at)
+     VALUES (?, ?, ?, ?, ?, 1, ?)`
+  )
+    .bind(projectId, ref, userId, messageId, Date.now(), archivedAt)
+    .run();
 }
 
 describe('archiving a permission declined by an inbox reply', () => {
@@ -211,7 +215,17 @@ describe('archiving a permission declined by an inbox reply', () => {
     expect(before.count).toBe(1);
     const stuck = await get<InboxItemResponse>(itemPath(s, ref), s.ownerCookie);
     expect(stuck.body.item).toMatchObject({ kind: 'permission', status: 'done', canReply: true });
+    // The list row is what the web Archive button reads (`canArchiveItem`).
+    const row = await get<InboxListResponse>(`/api/projects/${s.projectId}/inbox`, s.ownerCookie);
+    expect(row.body.items[0]).toMatchObject({
+      ref,
+      kind: 'permission',
+      status: 'done',
+      canAct: false,
+      canReply: true,
+    });
 
+    const archivedFrom = Date.now();
     const archived = await post(`${itemPath(s, ref)}/archive`, s.ownerCookie);
     expect(archived.status, JSON.stringify(archived.body)).toBe(200);
     expect(archived.body).toMatchObject({ ref, outcome: 'archived', agentNotified: false });
@@ -222,8 +236,16 @@ describe('archiving a permission declined by an inbox reply', () => {
       s.ownerCookie
     );
     expect(list.body.items).toEqual([
-      expect.objectContaining({ ref, kind: 'permission', status: 'archived', withAgent: false }),
+      expect.objectContaining({
+        ref,
+        kind: 'permission',
+        status: 'archived',
+        withAgent: false,
+        canReply: false,
+      }),
     ]);
+    // Listed by when it was archived, like every archived item.
+    expect(Date.parse(list.body.items[0]!.activityAt!)).toBeGreaterThanOrEqual(archivedFrom);
     const detail = await get<InboxItemResponse>(itemPath(s, ref), s.ownerCookie);
     expect(detail.body.item).toMatchObject({ status: 'archived', canReply: false });
 
@@ -259,7 +281,7 @@ describe('archiving a permission declined by an inbox reply', () => {
     ).toEqual({ [first]: true, [second]: false });
   });
 
-  it('still leaves a live permission answerable in its chat when archived', async () => {
+  it('archives a live permission through its own path, writing no reply ledger', async () => {
     const s = await seed();
     const ref = await requestPermission(s, 'Live request');
     expect((await needsYou(s)).refs).toEqual([ref]);
@@ -273,5 +295,130 @@ describe('archiving a permission declined by an inbox reply', () => {
       .bind(s.projectId)
       .first<{ n: number }>();
     expect(rows?.n).toBe(0);
+  });
+
+  it('an archive made while the decline is still settling sticks', async () => {
+    const s = await seed();
+    const ref = await requestPermission(s, 'Settling request');
+    const reply = await post(`${itemPath(s, ref)}/reply`, s.ownerCookie, {
+      content: 'No, use the read-only check.',
+    });
+    expect(reply.status, JSON.stringify(reply.body)).toBe(202);
+    // Still open: the decline has not settled, so the archive takes the live permission path.
+    const open = await get<InboxItemResponse>(itemPath(s, ref), s.ownerCookie);
+    expect(open.body.item.status).toBe('open');
+    const archived = await post(`${itemPath(s, ref)}/archive`, s.ownerCookie);
+    expect(archived.status, JSON.stringify(archived.body)).toBe(200);
+
+    await settle(s);
+    const detail = await get<InboxItemResponse>(itemPath(s, ref), s.ownerCookie);
+    expect(detail.body.item).toMatchObject({ status: 'archived', canReply: false });
+    // The agent can no longer bring it back by responding.
+    expect(await agentRespondError(s, ref)).toMatch(/not found/i);
+    expect(await needsYou(s)).toEqual({ refs: [], count: 0 });
+  });
+
+  it('a follow-up reply adds a rejection row, and the archive closes them all', async () => {
+    const s = await seed();
+    const ref = await requestPermission(s, 'Follow-up request');
+    await declineAndRespond(s, ref);
+    const again = await post(`${itemPath(s, ref)}/reply`, s.ownerCookie, {
+      content: 'And please note why in the log.',
+    });
+    expect(again.status, JSON.stringify(again.body)).toBe(202);
+    await settle(s);
+    await callTool(s.token, 'inbox_write', {
+      method: 'respond',
+      ref,
+      body: 'Noted.',
+      replyMessageId: again.body.messageId,
+    });
+    expect((await needsYou(s)).refs).toEqual([ref]);
+
+    expect((await post(`${itemPath(s, ref)}/archive`, s.ownerCookie)).status).toBe(200);
+    const rows = await testEnv.DATABASE.prepare(
+      'SELECT archived_at FROM inbox_replies WHERE project_id = ? AND item_ref = ?'
+    )
+      .bind(s.projectId, ref)
+      .all<{ archived_at: number | null }>();
+    expect(rows.results).toHaveLength(2);
+    expect(rows.results.every((row) => row.archived_at !== null)).toBe(true);
+    expect(await agentRespondError(s, ref)).toMatch(/not found/i);
+    expect(await needsYou(s)).toEqual({ refs: [], count: 0 });
+  });
+
+  it('archives through the sam_inbox_archive operation (Connector and MCP)', async () => {
+    const s = await seed();
+    const ref = await requestPermission(s, 'Operation request');
+    await declineAndRespond(s, ref);
+    const { samInboxArchive } = await import('@simple-agent-manager/operations');
+    const ctx = webOperationContext(
+      { env: testEnv, req: { header: () => undefined }, executionCtx: { waitUntil: () => {} } },
+      s.ownerId
+    );
+    const result = await samInboxArchive.run(ctx, {
+      projectId: s.projectId,
+      ref,
+      requestKey: crypto.randomUUID(),
+    });
+    expect(result).toMatchObject({ ref, outcome: 'archived' });
+    expect(await needsYou(s)).toEqual({ refs: [], count: 0 });
+  });
+
+  it("only the chat writer can archive, and only their project's rows are touched", async () => {
+    const s = await seed();
+    const other = await seed();
+    const ref = await requestPermission(s, 'Scoped request');
+    await declineAndRespond(s, ref);
+    // Rows in another project under the same ref: one archived, one not.
+    const plant = (messageId: string, archivedAt: number | null) =>
+      plantRejection(other.projectId, ref, other.ownerId, messageId, archivedAt);
+    await plant('foreign-archived', Date.now());
+    await plant('foreign-open', null);
+
+    // Another project's archived row does not close this one.
+    expect((await needsYou(s)).refs).toEqual([ref]);
+    const before = await get<InboxItemResponse>(itemPath(s, ref), s.ownerCookie);
+    expect(before.body.item.status).toBe('done');
+    expect(await agentRespondError(s, ref)).toBeNull();
+
+    // A project member who cannot write to the owner's chat cannot archive it.
+    const refused = await post(`${itemPath(s, ref)}/archive`, s.colleagueCookie);
+    expect(refused.status).toBe(404);
+    const mine = () =>
+      testEnv.DATABASE.prepare(
+        'SELECT archived_at FROM inbox_replies WHERE project_id = ? AND item_ref = ?'
+      )
+        .bind(s.projectId, ref)
+        .first<{ archived_at: number | null }>();
+    expect((await mine())?.archived_at).toBeNull();
+
+    // The owner can; the other project's unarchived row stays as it was.
+    expect((await post(`${itemPath(s, ref)}/archive`, s.ownerCookie)).status).toBe(200);
+    expect((await mine())?.archived_at).not.toBeNull();
+    const foreign = await testEnv.DATABASE.prepare(
+      'SELECT archived_at FROM inbox_replies WHERE project_id = ? AND message_id = ?'
+    )
+      .bind(other.projectId, 'foreign-open')
+      .first<{ archived_at: number | null }>();
+    expect(foreign?.archived_at).toBeNull();
+  });
+
+  it('a reply that loses the race with an archive is refused at its insert', async () => {
+    const s = await seed();
+    const ref = await requestPermission(s, 'Racing request');
+    // An archive committed after this reply's actable check, before its ledger insert: the item
+    // still reads open (its marker is unresolved), and an archived ledger row exists for it.
+    await plantRejection(s.projectId, ref, s.colleagueId, 'earlier-decline', Date.now());
+    const open = await get<InboxItemResponse>(itemPath(s, ref), s.ownerCookie);
+    expect(open.body.item.status).toBe('open');
+    const reply = await post(`${itemPath(s, ref)}/reply`, s.ownerCookie, { content: 'Too late?' });
+    expect(reply.status, JSON.stringify(reply.body)).toBe(409);
+    const mine = await testEnv.DATABASE.prepare(
+      'SELECT COUNT(*) AS n FROM inbox_replies WHERE project_id = ? AND item_ref = ? AND user_id = ?'
+    )
+      .bind(s.projectId, ref, s.ownerId)
+      .first<{ n: number }>();
+    expect(mine?.n).toBe(0);
   });
 });

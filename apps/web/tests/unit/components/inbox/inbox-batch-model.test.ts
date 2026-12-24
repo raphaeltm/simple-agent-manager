@@ -7,6 +7,7 @@ import {
   capInboxItems,
   EMPTY_BATCH_FILTERS,
   groupInboxItems,
+  INBOX_CLEANUP_MIN_ITEMS,
   INBOX_CLEANUP_OLD_DAYS,
   INBOX_CLEANUP_PROBLEM_DAYS,
   isLiveRequest,
@@ -176,7 +177,13 @@ describe('inbox batch model', () => {
       canAct: false,
       canReply: false,
     });
-    const live = item({ ref: 'attention:s5:m5', store: 'attention', kind: 'permission' });
+    // Still open: answerable by reply too, so canReply alone does not make it "declined".
+    const live = item({
+      ref: 'attention:s5:m5',
+      store: 'attention',
+      kind: 'permission',
+      canReply: true,
+    });
     expect(isDeclinedPermission(declined)).toBe(true);
     expect(isDeclinedPermission(approved)).toBe(false);
     expect(isDeclinedPermission(live)).toBe(false);
@@ -190,6 +197,37 @@ describe('inbox batch model', () => {
     expect(plan.send.map((i) => i.ref)).toEqual(['attention:s3:m3']);
     expect(plan.liveLeftOut.map((i) => i.ref)).toEqual(['attention:s5:m5']);
     expect(plan.notYours.map((i) => i.ref)).toEqual(['attention:s4:m4']);
+  });
+
+  it('offers old declined permissions under "anything older", never old live ones', () => {
+    const old = new Date(NOW - (INBOX_CLEANUP_OLD_DAYS + 1) * DAY).toISOString();
+    const declined = Array.from({ length: INBOX_CLEANUP_MIN_ITEMS }, (_, i) =>
+      item({
+        ref: `attention:d${i}:m${i}`,
+        store: 'attention',
+        kind: 'permission',
+        agentState: 'unknown',
+        status: 'done',
+        canAct: false,
+        canReply: true,
+        createdAt: old,
+      })
+    );
+    const live = item({
+      ref: 'attention:live:m',
+      store: 'attention',
+      kind: 'permission',
+      agentState: 'unknown',
+      canReply: true,
+      createdAt: old,
+    });
+    const byId = Object.fromEntries(
+      buildCleanupSuggestions([...declined, live], NOW).map((s) => [
+        s.id,
+        s.items.map((i) => i.ref),
+      ])
+    );
+    expect(byId['old-items']).toEqual(declined.map((i) => i.ref));
   });
 
   it('caps the list exactly, even when a page overshoots the limit', () => {

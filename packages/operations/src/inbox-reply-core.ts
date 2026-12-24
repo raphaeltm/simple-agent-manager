@@ -154,6 +154,11 @@ export async function replyToInboxItem(
             sourceGuard.sql =
               "AND EXISTS (SELECT 1 FROM operations_action_approvals WHERE id = ? AND requesting_project_id = ? AND requesting_session_id = ? AND status = 'pending' AND expires_at > ?)";
             sourceGuard.values = [ref.id, item.projectId, sessionId, new Date().toISOString()];
+          } else if (ref.store === 'attention') {
+            // A declined permission archived since this reply's actable check is closed (0279).
+            sourceGuard.sql =
+              'AND NOT EXISTS (SELECT 1 FROM inbox_replies WHERE project_id = ? AND item_ref = ? AND archived_at IS NOT NULL)';
+            sourceGuard.values = [item.projectId, item.ref];
           }
           const reservation = resumeId
             ? await ctx.env.DATABASE.prepare(
