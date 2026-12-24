@@ -213,8 +213,9 @@ runtime file instead.
   it.
 - **The output says `environmentMode: legacy`.** The workspace's environment predates the Secret
   setting: it started before your instance updated, or the variable was marked Secret after it
-  started. SAM also answers `legacy` when it can't read the workspace's environment files. Start a new chat, or, in a **Chat**, select **Sleep** and then send a message to wake it,
-  to get placeholders.
+  started. SAM also answers `legacy` when it can't read the workspace's environment files. Start a
+  new chat, or, in a **Chat**, select **Sleep** and then send a message to wake it, to get
+  placeholders.
 
 ## Details for agents
 
