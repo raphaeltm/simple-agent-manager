@@ -383,6 +383,13 @@ export async function handleGetInstructions(
             'For scratch work use a local branch without upstream. The first push shares its history with the project. Save with git push <remote> HEAD:refs/heads/<branch>, verify the tip with git ls-remote, and share the branch and commit. Resume with git fetch --no-tags <remote> refs/heads/<branch>, compare FETCH_HEAD with the saved commit before switching. Do not publish scratch work externally.',
           ]
         : []),
+      ...((project.repoProvider || 'github') === 'github' && tokenData.workspaceId
+        ? [
+            'Run every `gh` command and GitHub API call through the SAM MCP `exec_with_secrets` tool with `github: { access: "read" }`, or `github: { access: "write" }` plus an `idempotencyKey` when it changes something. ' +
+              'SAM gives each command a current token, so you never depend on one that expired in your shell. Example: `{ "argv": ["gh", "pr", "view", "12"], "secretNames": [], "github": { "access": "read" }, "waitMs": 7000 }`. If the answer says `running`, poll `exec_with_secrets_status`. ' +
+              'Plain `git fetch` and `git push` work in the shell as usual.',
+          ]
+        : []),
       ...(project.repoProvider === 'artifacts'
         ? [
             'This project uses SAM Git (Cloudflare Artifacts) — NOT GitHub.',

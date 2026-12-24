@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -22,10 +21,16 @@ import (
 )
 
 const (
-	defaultSecretExecTimeoutMs        = 600000
-	defaultSecretExecMaxTimeoutMs     = 3600000
-	defaultSecretExecOutputBytes      = 65536
-	defaultSecretExecMaxActive        = 8
+	defaultSecretExecTimeoutMs    = 600000
+	defaultSecretExecMaxTimeoutMs = 3600000
+	defaultSecretExecOutputBytes  = 65536
+	// Jobs that may run at once on this VM agent, and how many of those one
+	// workspace may hold, so co-hosted workspaces always have room.
+	defaultSecretExecMaxActive             = 8
+	defaultSecretExecMaxActivePerWorkspace = 6
+	// Longest a start or status call waits for a job to end. It must stay well
+	// below the control plane's request timeout (15 s by default).
+	defaultSecretExecMaxWaitMs        = 8000
 	defaultSecretExecBodyBytes        = 1048576
 	defaultSecretExecGraceMs          = 1000
 	defaultSecretExecTransportGraceMs = 2000
@@ -76,7 +81,10 @@ type secretExecSnapshot struct {
 	JobID  string `json:"jobId"`
 	Status string `json:"status"`
 	secretexec.Result
-	Execution secretExecMetadata `json:"execution"`
+	// PatternRedacted: text that looks like a credential was masked, as opposed
+	// to Redacted, which means a value given to this command was.
+	PatternRedacted bool               `json:"patternRedacted"`
+	Execution       secretExecMetadata `json:"execution"`
 }
 type secretExecState struct {
 	Snapshot           secretExecSnapshot
@@ -101,6 +109,7 @@ func secretExecScope(workspace, session string) string {
 }
 
 func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request) {
+	received := time.Now()
 	workspaceID := r.PathValue("workspaceId")
 	if !s.requireNodeManagementAuth(w, r, workspaceID) {
 		return
@@ -112,35 +121,35 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if s.store == nil {
-		writeError(w, 503, "Job persistence unavailable")
+		writeSecretExecError(w, 503, secretExecCodeStorage, "Job persistence unavailable")
 		return
 	}
 	var req secretExecRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, int64(secretExecLimit("SECRET_EXEC_BODY_BYTES", defaultSecretExecBodyBytes))))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, 400, "Invalid execution request")
+		writeSecretExecError(w, 400, secretExecCodeInvalidRequest, "Invalid execution request")
 		return
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
-		writeError(w, 400, "Execution request must contain one JSON object")
+		writeSecretExecError(w, 400, secretExecCodeInvalidRequest, "Execution request must contain one JSON object")
 		return
 	}
 	if err := validateSecretExecRequest(&req); err != nil {
-		writeError(w, 400, err.Error())
+		writeSecretExecError(w, 400, secretExecCodeInvalidRequest, err.Error())
 		return
 	}
 	containerID, user, cwd, err := s.resolveSecretExecContext(r.Context(), workspaceID, req.SessionID)
 	if err != nil {
-		writeError(w, 409, err.Error())
+		writeSecretExecError(w, 409, secretExecContextCode(err), err.Error())
 		return
 	}
 	if req.Cwd != "" {
 		cwd = req.Cwd
 	}
 	if !filepath.IsAbs(cwd) || strings.ContainsRune(cwd, 0) {
-		writeError(w, 400, "cwd must be absolute")
+		writeSecretExecError(w, 400, secretExecCodeInvalidRequest, "cwd must be absolute")
 		return
 	}
 	values := make(map[string]string)
@@ -152,6 +161,11 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 				values[key] = value
 			}
 		}
+		if len(values) == 0 {
+			// Every container has these files. With none readable, nothing shows
+			// that it holds placeholders.
+			mode = "legacy"
+		}
 	}
 	selected := make(map[string]bool)
 	for _, name := range req.SecretNames {
@@ -160,32 +174,35 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 	secrets := []string{}
 	for _, item := range req.ManagedEnv {
 		if !secretExecEnvKey.MatchString(item.Key) || strings.ContainsRune(item.Value, 0) {
-			writeError(w, 400, "Invalid managed environment")
+			writeSecretExecError(w, 400, secretExecCodeInvalidRequest, "Invalid managed environment")
 			return
 		}
 		if item.IsSecret {
 			placeholder := "__SAM_SECRET_REQUIRES_EXEC_WITH_SECRETS__" + item.Key + "__"
-			if containerID != "" && values[item.Key] != placeholder {
+			// Legacy means the container still holds a real value. A name it does not
+			// hold at all (minted for this job, or stored after the container
+			// started) exposes nothing.
+			if current, present := values[item.Key]; present && current != placeholder {
 				mode = "legacy"
 			}
 			if selected[item.Key] {
 				secrets = append(secrets, item.Value)
 				delete(selected, item.Key)
 			} else if item.Value != placeholder {
-				writeError(w, 400, "Unselected secret must be a placeholder")
+				writeSecretExecError(w, 400, secretExecCodeInvalidRequest, "Unselected secret must be a placeholder")
 				return
 			}
 		}
 		values[item.Key] = item.Value
 	}
 	if len(selected) > 0 {
-		writeError(w, 400, "Selected secret unavailable")
+		writeSecretExecError(w, 400, secretExecCodeSecretUnavailable, "Selected secret unavailable")
 		return
 	}
 	for key, value := range req.Env {
 		for _, item := range req.ManagedEnv {
 			if item.Key == key && item.IsSecret {
-				writeError(w, 400, "Secret environment cannot be overridden")
+				writeSecretExecError(w, 400, secretExecCodeInvalidRequest, "Secret environment cannot be overridden")
 				return
 			}
 		}
@@ -207,21 +224,23 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 	existing, err := s.store.GetJob(req.JobID)
 	if err != nil {
 		s.secretExecMu.Unlock()
-		writeError(w, 503, "Job persistence unavailable")
+		writeSecretExecError(w, 503, secretExecCodeStorage, "Job persistence unavailable")
 		return
 	}
 	if existing != nil {
 		s.secretExecMu.Unlock()
 		if existing.Kind != secretExecKind || existing.ScopeID != scope || existing.CurrentStep != req.Fingerprint {
-			writeError(w, 409, "Job key belongs to a different request")
+			writeSecretExecError(w, 409, secretExecCodeKeyConflict, "Job key belongs to a different request")
 			return
 		}
-		s.writeSecretExecSnapshot(w, existing, req.JobID)
+		waitForSecretExec(r, received, s.secretExecDone(req.JobID, workspaceID, req.SessionID))
+		s.writeSecretExecJob(w, req.JobID, scope, false)
 		return
 	}
-	if len(s.secretExecJobs) >= secretExecLimit("SECRET_EXEC_MAX_ACTIVE", defaultSecretExecMaxActive) {
+	s.flushPendingSecretExecsLocked()
+	if code, message := s.secretExecCapacityLocked(workspaceID); code != "" {
 		s.secretExecMu.Unlock()
-		writeError(w, 429, "Execution capacity reached")
+		writeSecretExecError(w, 429, code, message)
 		return
 	}
 	commandMode := "argv"
@@ -242,7 +261,7 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 		s.sessionHostMu.Unlock()
 		cancel()
 		s.secretExecMu.Unlock()
-		writeError(w, 409, "Agent session stopped before job acceptance")
+		writeSecretExecError(w, 409, secretExecCodeSessionInactive, "Agent session stopped before job acceptance")
 		return
 	}
 	s.sessionHostMu.Unlock()
@@ -251,7 +270,7 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 		cancel()
 		releaseActivity()
 		s.secretExecMu.Unlock()
-		writeError(w, 503, "Job persistence unavailable")
+		writeSecretExecError(w, 503, secretExecCodeStorage, "Job persistence unavailable")
 		return
 	}
 	// This bounded job owns its lifetime after acceptance; never use r.Context().
@@ -259,8 +278,16 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 	s.secretExecJobs[req.JobID] = state
 	s.secretExecMu.Unlock()
 	go s.runSecretExec(ctx, state, argv, values, secrets)
+	if waitForSecretExec(r, received, state.Done) {
+		s.secretExecMu.Lock()
+		snapshot = state.Snapshot
+		s.secretExecMu.Unlock()
+		writeJSON(w, http.StatusOK, snapshot)
+		return
+	}
 	writeJSON(w, http.StatusAccepted, snapshot)
 }
+
 func unsupportedSecretExecEnvName(name string) bool {
 	switch name {
 	case "ENV", "BASH_ENV", "UID", "EUID", "PPID", "SHELLOPTS", "BASHOPTS", "BASH_VERSINFO":
@@ -315,161 +342,4 @@ func validateSecretExecRequest(req *secretExecRequest) error {
 		return fmt.Errorf("Timeout exceeds configured bounds")
 	}
 	return nil
-}
-func (s *Server) runSecretExec(ctx context.Context, state *secretExecState, argv []string, values map[string]string, secrets []string) {
-	defer close(state.Done)
-	if state.ReleaseActivity != nil {
-		defer state.ReleaseActivity()
-	}
-	grace := time.Duration(secretExecLimit("SECRET_EXEC_GRACE_MS", defaultSecretExecGraceMs)) * time.Millisecond
-	metadata := state.Snapshot.Execution
-	args := secretexec.SupervisorArgs(grace)
-	var cmd *exec.Cmd
-	if metadata.ContainerID == "" {
-		cmd = exec.Command(args[0], args[1:]...)
-		cmd.Dir = metadata.Cwd
-		if s.secretExecBaseEnv != nil {
-			cmd.Env = standaloneWorkspaceExecEnv(state.WorkspaceID, s.secretExecBaseEnv, nil)
-		} else {
-			cmd.Env = standaloneWorkspaceExecEnv(state.WorkspaceID, os.Environ(), nil)
-		}
-	} else {
-		dockerArgs := []string{"exec", "-i"}
-		if metadata.User != "" {
-			dockerArgs = append(dockerArgs, "-u", metadata.User)
-		}
-		dockerArgs = append(dockerArgs, "-w", metadata.Cwd, metadata.ContainerID)
-		dockerArgs = append(dockerArgs, args...)
-		cmd = exec.Command(dockerBinaryPath, dockerArgs...)
-	}
-	result := secretexec.Run(ctx, cmd, secretexec.Input{Argv: argv, Env: values, Secrets: secrets, OutputLimit: secretExecLimit("SECRET_EXEC_OUTPUT_BYTES", defaultSecretExecOutputBytes), GracePeriod: grace, TransportGracePeriod: time.Duration(secretExecLimit("SECRET_EXEC_TRANSPORT_GRACE_MS", defaultSecretExecTransportGraceMs)) * time.Millisecond})
-	status := "completed"
-	if result.ExitCode != 0 {
-		status = "failed"
-	}
-	if ctx.Err() == context.Canceled {
-		status = "cancelled"
-	}
-	if result.TimedOut {
-		status = "timed_out"
-	}
-	state.Cancel()
-	s.secretExecMu.Lock()
-	defer s.secretExecMu.Unlock()
-	state.Snapshot.Result = result
-	state.Snapshot.Status = status
-	state.Snapshot.Execution.CompletedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	raw, _ := json.Marshal(state.Snapshot)
-	// Preserve fingerprint in CurrentStep for durable retry conflict detection.
-	if err := s.store.CompleteJob(state.Snapshot.JobID, status, state.Fingerprint, "", string(raw)); err == nil {
-		delete(s.secretExecJobs, state.Snapshot.JobID)
-	} else {
-		state.PersistencePending = true
-	}
-}
-func (s *Server) handleMcpSecretExecStatus(w http.ResponseWriter, r *http.Request) {
-	s.secretExecStatus(w, r, false)
-}
-func (s *Server) handleMcpSecretExecCancel(w http.ResponseWriter, r *http.Request) {
-	s.secretExecStatus(w, r, true)
-}
-func (s *Server) secretExecStatus(w http.ResponseWriter, r *http.Request, cancel bool) {
-	workspace := r.PathValue("workspaceId")
-	if !s.requireNodeManagementAuth(w, r, workspace) {
-		return
-	}
-	id := r.PathValue("jobId")
-	session := r.URL.Query().Get("agentSessionId")
-	if !secretExecJobID.MatchString(id) || session == "" || s.store == nil {
-		writeError(w, 400, "Invalid job identity")
-		return
-	}
-	s.secretExecMu.Lock()
-	defer s.secretExecMu.Unlock()
-	job, err := s.store.GetJob(id)
-	if err != nil {
-		writeError(w, 503, "Job persistence unavailable")
-		return
-	}
-	if job == nil || job.Kind != secretExecKind || job.ScopeID != secretExecScope(workspace, session) {
-		writeError(w, 404, "Job not found")
-		return
-	}
-	if state := s.secretExecJobs[id]; state != nil {
-		if state.PersistencePending {
-			raw, _ := json.Marshal(state.Snapshot)
-			if err := s.store.CompleteJob(id, state.Snapshot.Status, state.Fingerprint, "", string(raw)); err != nil {
-				writeError(w, 503, "Job persistence unavailable")
-				return
-			}
-			delete(s.secretExecJobs, id)
-		}
-		if cancel {
-			state.Cancel()
-		}
-		writeJSON(w, 200, state.Snapshot)
-		return
-	}
-	s.writeSecretExecSnapshot(w, job, id)
-}
-func (s *Server) writeSecretExecSnapshot(w http.ResponseWriter, job *persistence.JobRecord, id string) {
-	var snapshot secretExecSnapshot
-	if err := json.Unmarshal([]byte(job.ResultJSON), &snapshot); err != nil {
-		writeError(w, 503, "Job result unavailable")
-		return
-	}
-	snapshot.JobID = id
-	snapshot.Status = job.Status
-	writeJSON(w, 200, snapshot)
-}
-
-// Shutdown owns cancellation before the persistence store is closed.
-func (s *Server) stopSecretExecutions(ctx context.Context) {
-	s.stopApprovedCommands(ctx)
-	s.secretExecMu.Lock()
-	jobs := make([]*secretExecState, 0, len(s.secretExecJobs))
-	for _, state := range s.secretExecJobs {
-		state.Cancel()
-		jobs = append(jobs, state)
-	}
-	s.secretExecMu.Unlock()
-	for _, state := range jobs {
-		select {
-		case <-state.Done:
-		case <-ctx.Done():
-			return
-		}
-	}
-}
-
-func (s *Server) resolveSecretExecContext(ctx context.Context, workspaceID, sessionID string) (string, string, string, error) {
-	if s.secretExecContextResolver != nil {
-		return s.secretExecContextResolver(ctx, workspaceID, sessionID)
-	}
-	s.sessionHostMu.Lock()
-	host := s.sessionHosts[workspaceID+":"+sessionID]
-	s.sessionHostMu.Unlock()
-	if host == nil {
-		return "", "", "", fmt.Errorf("Agent session is not active; execution does not wake it")
-	}
-	launched, user, cwd, active := host.SecretExecutionContext()
-	if !active {
-		return "", "", "", fmt.Errorf("Agent process is not active")
-	}
-	current, _, _, err := s.resolveContainerForWorkspaceContext(ctx, workspaceID)
-	if err != nil || launched != current {
-		return "", "", "", fmt.Errorf("Session container is missing or changed")
-	}
-	return current, user, cwd, nil
-}
-
-func (s *Server) cancelSecretExecutionsForOwner(workspace, session string) {
-	s.cancelApprovedCommandsForOwner(workspace, session)
-	s.secretExecMu.Lock()
-	defer s.secretExecMu.Unlock()
-	for _, job := range s.secretExecJobs {
-		if job.WorkspaceID == workspace && (session == "" || job.SessionID == session) {
-			job.Cancel()
-		}
-	}
 }

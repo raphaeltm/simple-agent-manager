@@ -2243,6 +2243,21 @@ func inContainerHelperAccepted(ctx context.Context, cfg *config.Config, containe
 	return false
 }
 
+// GhWrapperScript is the wrapper installed over gh. Inside an exec_with_secrets
+// job with GitHub access, the job's git settings answer `git credential fill`
+// with the token minted for that job.
+func GhWrapperScript(ghRealPath string) string {
+	return fmt.Sprintf(`#!/bin/sh
+# gh wrapper — refreshes GH_TOKEN from git credential helper before each invocation.
+# This ensures gh CLI works for sessions longer than 1 hour.
+_token=$(printf 'protocol=https\nhost=github.com\n\n' | git credential fill 2>/dev/null | sed -n 's/^password=//p')
+if [ -n "$_token" ]; then
+  export GH_TOKEN="$_token"
+fi
+exec "%s" "$@"
+`, ghRealPath)
+}
+
 // installGhWrapper moves the real gh binary to gh.real and installs a wrapper
 // script that refreshes GH_TOKEN via git credential fill before every invocation.
 func installGhWrapper(ctx context.Context, cfg *config.Config, containerID string) error {
@@ -2272,15 +2287,7 @@ func installGhWrapper(ctx context.Context, cfg *config.Config, containerID strin
 	}
 
 	// Write wrapper script
-	wrapperScript := fmt.Sprintf(`#!/bin/sh
-# gh wrapper — refreshes GH_TOKEN from git credential helper before each invocation.
-# This ensures gh CLI works for sessions longer than 1 hour.
-_token=$(printf 'protocol=https\nhost=github.com\n\n' | git credential fill 2>/dev/null | sed -n 's/^password=//p')
-if [ -n "$_token" ]; then
-  export GH_TOKEN="$_token"
-fi
-exec "%s" "$@"
-`, ghRealPath)
+	wrapperScript := GhWrapperScript(ghRealPath)
 
 	writeCmd := exec.CommandContext(ctx, "docker", "exec", "-u", "root", "-i", containerID, "sh", "-c",
 		fmt.Sprintf("cat > %s && chmod 0755 %s", ghPath, ghPath))

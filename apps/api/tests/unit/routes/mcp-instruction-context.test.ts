@@ -131,6 +131,26 @@ describe('MCP instruction context handlers', () => {
     expect((payload.instructions as string[]).join(' ')).toContain('Never substitute origin');
   });
 
+  it.each([
+    ['github', 'workspace-1', true],
+    ['github', undefined, false],
+    ['gitlab', 'workspace-1', false],
+    ['artifacts', 'workspace-1', false],
+  ])(
+    'tells a %s session in workspace %s how to run gh: %s',
+    async (repoProvider, workspaceId, told) => {
+      mocks.selectRows = [[task], [{ ...project, repoProvider }]];
+      const payload = parseInstructionPayload(
+        await handleGetInstructions('req', { ...baseToken, workspaceId }, makeEnv())
+      );
+      const text = (payload.instructions as string[]).join(' ');
+      // The positive control: every case returned a full set of instructions.
+      expect(text).toContain('update_task_status');
+      expect(text.includes('github: { access: "read" }')).toBe(told);
+      expect(text.includes('idempotencyKey')).toBe(told);
+    }
+  );
+
   it('returns task-backed instructions with knowledge and policy directives', async () => {
     mocks.selectRows = [[task], [project]];
 
