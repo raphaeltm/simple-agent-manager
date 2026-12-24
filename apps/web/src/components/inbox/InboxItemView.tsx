@@ -1,5 +1,13 @@
 import type { InboxItem, InboxItemContext } from '@simple-agent-manager/shared';
-import { Check, ChevronDown, CircleAlert, Undo2, X } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  CircleAlert,
+  FolderKanban,
+  MessageSquare,
+  Undo2,
+  X,
+} from 'lucide-react';
 import { type ReactNode, type Ref, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -11,6 +19,7 @@ import {
   chipLinks,
   contextSummary,
   formatAge,
+  formatReceivedAt,
   isIrreversibleApproval,
   isPausedOnItem,
   KIND_META,
@@ -152,16 +161,54 @@ export function InboxContextDisclosure({ context }: { context: InboxItemContext 
   );
 }
 
-/** "2 of 3 from Ship billing": the one counter shown inside a stack. */
-export function InboxStackCounter({
-  position,
+/**
+ * Where an item comes from, the first line of an open item: the project, the chat (or group) it
+ * came from, and "2 of 3" when other open items stack with it. The global inbox mixes projects,
+ * so without this line the reader has to guess (the list row shows it; the open item did not).
+ */
+export function InboxItemOrigin({
+  item,
+  stackPosition,
 }: {
-  position: { index: number; total: number; topic: string | null };
+  item: InboxItem;
+  stackPosition: { index: number; total: number; topic: string | null } | null;
 }) {
+  const topic = stackPosition?.topic ?? item.topic;
+  // Inline text, not flex: a long project or chat name wraps like a sentence instead of
+  // stacking each part (and its separator) on a line of its own on a phone.
+  const icon = 'mr-1 inline-block shrink-0 align-[-2px]';
   return (
-    <p className="m-0 text-xs text-fg-muted" data-testid="inbox-stack-counter">
-      {position.index} of {position.total} from{' '}
-      <span className="text-fg-secondary">{position.topic ?? 'this chat'}</span>
+    <p
+      className="m-0 min-w-0 text-xs break-words text-fg-muted [overflow-wrap:anywhere]"
+      data-testid="inbox-item-origin"
+    >
+      <span className="font-medium text-fg-secondary">
+        <FolderKanban size={12} aria-hidden="true" className={icon} />
+        <span className="sr-only">Project: </span>
+        {item.projectName ?? 'Unnamed project'}
+      </span>
+      {topic && (
+        <>
+          <span aria-hidden="true" className="mx-1.5">
+            ›
+          </span>
+          <span>
+            <MessageSquare size={12} aria-hidden="true" className={icon} />
+            <span className="sr-only">Chat: </span>
+            {topic}
+          </span>
+        </>
+      )}
+      {stackPosition && (
+        <>
+          <span aria-hidden="true" className="mx-1.5">
+            ·
+          </span>
+          <span data-testid="inbox-stack-counter" className="whitespace-nowrap">
+            {stackPosition.index} of {stackPosition.total} in this group
+          </span>
+        </>
+      )}
     </p>
   );
 }
@@ -228,7 +275,8 @@ export function InboxReceiptRegion({ receipt }: { receipt: InboxReceipt | null }
 }
 
 /**
- * The ask: kind, agent state and age on one muted line, the title, the agent's reason, link chips
+ * The ask: where it is from (project, chat or group), then kind, agent state and when it arrived
+ * on one muted line, the title, the agent's reason, link chips
  * and the collapsed context. Answer controls are not here: the page pins them at the bottom.
  */
 export function InboxItemBody({
@@ -254,7 +302,7 @@ export function InboxItemBody({
   const irreversible = isIrreversibleApproval(item.answerSpec);
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="inbox-item-body">
-      {stackPosition && <InboxStackCounter position={stackPosition} />}
+      <InboxItemOrigin item={item} stackPosition={stackPosition} />
       <p className="m-0 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-fg-muted">
         <span className="font-medium text-fg-secondary">{KIND_META[item.kind].label}</span>
         {state && (
@@ -275,7 +323,7 @@ export function InboxItemBody({
           title={formatDateTime(item.createdAt)}
           data-testid="inbox-item-created"
         >
-          {formatAge(item.createdAt, now)} ago
+          {formatReceivedAt(item.createdAt, now)} ({formatAge(item.createdAt, now)} ago)
         </time>
       </p>
       <h2

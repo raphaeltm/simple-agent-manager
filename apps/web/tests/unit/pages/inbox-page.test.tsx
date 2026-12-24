@@ -496,6 +496,40 @@ describe('InboxPage — answering', () => {
 });
 
 describe('InboxPage — when an item is from', () => {
+  it('shows the project, the chat it came from and when it arrived at the top of the open item', async () => {
+    const createdAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
+    server.items = [
+      item({ ref: 'ask:a', projectName: 'Billing service', topic: 'Retry webhooks', createdAt }),
+    ];
+    installFetch(server);
+    renderInbox(openUrl('ask:a'));
+    await within(itemPane()).findByRole('heading', { name: 'Title ask:a' });
+    const origin = within(itemPane()).getByTestId('inbox-item-origin');
+    expect(origin).toHaveTextContent('Project: Billing service');
+    expect(origin).toHaveTextContent('Chat: Retry webhooks');
+    // A lone item is not a group: no "1 of 1".
+    expect(within(origin).queryByTestId('inbox-stack-counter')).toBeNull();
+    const stamp = within(itemPane()).getByTestId('inbox-item-created');
+    // The absolute time is on screen (a phone has no hover), not only in the tooltip.
+    const absolute = new Date(createdAt).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+    expect(stamp).toHaveTextContent(`${absolute} (2h ago)`);
+  });
+
+  it('names a project with no name and leaves out a missing chat', async () => {
+    server.items = [item({ ref: 'ask:b', projectName: null, topic: null })];
+    installFetch(server);
+    renderInbox(openUrl('ask:b'));
+    await within(itemPane()).findByRole('heading', { name: 'Title ask:b' });
+    const origin = within(itemPane()).getByTestId('inbox-item-origin');
+    expect(origin).toHaveTextContent('Unnamed project');
+    expect(origin).not.toHaveTextContent('Chat:');
+  });
+
   it('shows how long ago the open item was filed, with the exact time on hover', async () => {
     const createdAt = new Date(Date.now() - 3 * 3_600_000 - 5 * 60_000).toISOString();
     server.items = [item({ ref: 'ask:old', createdAt })];
@@ -520,7 +554,9 @@ describe('InboxPage — the walk', () => {
     ];
     installFetch(server);
     renderInbox(openUrl('ask:s2'));
-    expect(await screen.findByTestId('inbox-stack-counter')).toHaveTextContent('2 of 2 from');
+    expect(await screen.findByTestId('inbox-stack-counter')).toHaveTextContent(
+      '2 of 2 in this group'
+    );
     fireEvent.click(within(itemPane()).getByRole('button', { name: 'Yes' }));
     await within(itemPane()).findByRole('heading', { name: 'Title ask:other' });
     await waitFor(() => expect(location).toContain('item=ask%3Aother'));
