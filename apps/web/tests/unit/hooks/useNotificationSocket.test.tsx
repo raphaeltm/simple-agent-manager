@@ -53,7 +53,7 @@ function notification(type: string) {
 let client: QueryClient;
 let invalidated: unknown[][];
 
-function setup() {
+function setup(cached = false) {
   client = new QueryClient();
   invalidated = [];
   const original = client.invalidateQueries.bind(client);
@@ -66,6 +66,7 @@ function setup() {
   );
   renderHook(() => useNotificationSocket(), { wrapper });
   const socket = FakeWebSocket.sockets.at(-1)!;
+  if (cached) client.setQueryData([...COMMANDS, 'p', 'chat'], {});
   act(() => socket.onopen?.());
   return socket;
 }
@@ -98,15 +99,20 @@ const INBOX_COUNTS = ['auth', 'user-1', 'inbox', 'count'];
 // The open item, so an agent's response shows in its conversation.
 const INBOX_ITEMS = ['auth', 'user-1', 'inbox', 'item'];
 const NOTIFICATIONS = ['auth', 'user-1', 'notifications'];
+const COMMANDS = ['auth', 'user-1', 'approved-commands'];
 
 describe('useNotificationSocket', () => {
+  it('catches a proposal missed between the chat read and initial connection', () => {
+    setup(true);
+    expect(invalidated).toEqual([COMMANDS]);
+  });
   it('a new ask refreshes the inbox lists, counts and notification lists once', async () => {
     const socket = setup();
     await frame(socket, { type: 'notification.new', notification: notification('needs_input') });
     await frame(socket, { type: 'notification.new', notification: notification('secret_request') });
     expect(invalidated).toEqual([]);
     await settle();
-    expect(invalidated).toEqual([NOTIFICATIONS, INBOX_LISTS, INBOX_COUNTS, INBOX_ITEMS]);
+    expect(invalidated).toEqual([NOTIFICATIONS, INBOX_LISTS, INBOX_COUNTS, INBOX_ITEMS, COMMANDS]);
   });
 
   it('an FYI notification refreshes only the notification lists', async () => {
@@ -123,7 +129,7 @@ describe('useNotificationSocket', () => {
     expect(invalidated).toEqual([]);
     act(() => socket.onopen?.());
     await settle();
-    expect(invalidated).toEqual([NOTIFICATIONS, INBOX_LISTS, INBOX_COUNTS, INBOX_ITEMS]);
+    expect(invalidated).toEqual([NOTIFICATIONS, INBOX_LISTS, INBOX_COUNTS, INBOX_ITEMS, COMMANDS]);
   });
 
   it('drops malformed frames and logs them', async () => {

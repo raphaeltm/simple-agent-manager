@@ -1,6 +1,7 @@
 import type { AdminSettingDefinition } from './admin-setting-definitions';
 import { ACCOUNT_LINKING_SETTINGS } from './admin-settings-account-linking-definitions';
 import { APP_ROUTE_DNS_SETTINGS } from './admin-settings-app-route-dns-definitions';
+import { APPROVED_COMMAND_SETTINGS } from './admin-settings-approved-commands-definitions';
 import { CORE_SETTINGS } from './admin-settings-core-definitions';
 import { CREDENTIAL_SETUP_SETTINGS } from './admin-settings-credential-setup-definitions';
 import { DEPLOYMENT_NODE_EXISTENCE_SETTINGS } from './admin-settings-deployment-node-existence-definitions';
@@ -40,6 +41,7 @@ export {
 } from './admin-setting-definitions';
 const definitions = [
   ...REPOSITORY_SETTINGS,
+  ...APPROVED_COMMAND_SETTINGS,
   ...LIBRARY_SETTINGS,
   ...ACCOUNT_LINKING_SETTINGS,
   ...TWO_FACTOR_SETTINGS,

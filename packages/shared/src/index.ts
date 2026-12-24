@@ -77,6 +77,7 @@ export {
   normalizeAnalyticsPath,
   normalizeAnalyticsReferrer,
 } from './analytics-path';
+export * from './approved-commands';
 export { MERGED_MESSAGE_ROLES } from './chat-message-merge';
 export {
   DEFAULT_GITHUB_TRIGGER_QUEUE_MAX_PENDING,

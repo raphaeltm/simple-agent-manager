@@ -229,6 +229,18 @@ func marshalRedactedDetail(detail map[string]any) string {
 	return redactPersistedText(string(raw))
 }
 
+// RedactJobOutput applies the store's filters before JSON escaping. A match
+// spanning an escape sequence during the final whole-record pass could otherwise
+// damage the snapshot. Omit such output while keeping the terminal result.
+func RedactJobOutput(value string) string {
+	clean := redactPersistedText(value)
+	raw, err := json.Marshal(clean)
+	if err != nil || !json.Valid([]byte(redactPersistedText(string(raw)))) {
+		return "[REDACTED]"
+	}
+	return clean
+}
+
 func redactPersistedText(value string) string {
 	if value == "" {
 		return ""
@@ -249,3 +261,23 @@ var (
 		regexp.MustCompile(`(?i)((?:callbackToken|authorization|jwt|token|password|secret)["']?\s*[:=]\s*["']?)[^&\s"',}\]]+`),
 	}
 )
+
+// ListJobsByKindAfter pages durable recovery records in stable ID order.
+func (s *Store) ListJobsByKindAfter(kind, after string, limit int) ([]JobRecord, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rows, err := s.db.Query(`SELECT id, kind, scope_id, status, current_step, started_at, updated_at, completed_at, error_message, result_json FROM vm_jobs WHERE kind = ? AND id > ? ORDER BY id LIMIT ?`, kind, after, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list vm jobs: %w", err)
+	}
+	defer rows.Close()
+	jobs := []JobRecord{}
+	for rows.Next() {
+		var job JobRecord
+		if err := rows.Scan(&job.ID, &job.Kind, &job.ScopeID, &job.Status, &job.CurrentStep, &job.StartedAt, &job.UpdatedAt, &job.CompletedAt, &job.ErrorMessage, &job.ResultJSON); err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, job)
+	}
+	return jobs, rows.Err()
+}
