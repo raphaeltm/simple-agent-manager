@@ -271,6 +271,84 @@ describe('agent inbox tools through the real entry points', () => {
     expect(late.status).toBe(409);
   });
 
+  it('files and updates: a response carries a Library file, an edit leaves a note, the person and the agent read both', async () => {
+    const s = await seed();
+    const fileId = `file-${s.chatSessionId}`;
+    await testEnv.DATABASE.prepare(
+      `INSERT INTO project_files
+         (id, project_id, filename, mime_type, size_bytes, uploaded_by, upload_source, status, r2_key, directory)
+       VALUES (?, ?, 'proposal.pdf', 'application/pdf', 2048, ?, 'agent', 'ready', ?, '/')`
+    )
+      .bind(fileId, s.projectId, s.ownerId, `library/${fileId}`)
+      .run();
+    const filed = await callTool(s.token, 'inbox_write', {
+      method: 'review',
+      title: 'Please review the proposal',
+      why: 'First wording.',
+    });
+    const item = filed.inboxItem as { ref: string; id: string };
+    const proposal = { kind: 'file', id: fileId, label: 'Proposal' };
+
+    // A file that is not this project's is refused before anything is stored.
+    const refused = await callToolRaw(s.token, 'inbox_write', {
+      method: 'respond',
+      ref: item.ref,
+      body: 'Here it is.',
+      links: [{ kind: 'file', id: 'not-a-file-of-this-project' }],
+    });
+    expect(refused.error?.message).toContain('links[0] (file)');
+
+    const responded = await callTool(s.token, 'inbox_write', {
+      method: 'respond',
+      ref: item.ref,
+      body: 'Here is the PDF.',
+      links: [proposal],
+    });
+    expect(responded).toMatchObject({ ref: item.ref, links: [proposal] });
+    const updated = await callTool(s.token, 'inbox_write', {
+      method: 'update',
+      ref: item.ref,
+      why: 'Second wording.',
+      links: [proposal],
+      note: 'Added the PDF to the item too.',
+    });
+    expect(updated).toMatchObject({ ref: item.ref, status: 'open' });
+
+    type Conversation = {
+      responses: { body: string; links: unknown[] }[];
+      updates: Record<string, unknown>[];
+      entriesTruncated: boolean;
+    };
+    const note = {
+      titleChanged: false,
+      textChanged: true,
+      addedLinks: [proposal],
+      removedLinkCount: 0,
+      note: 'Added the PDF to the item too.',
+    };
+    // The person, through the real inbox route.
+    const detail = await get<{ item: { body: string }; conversation: Conversation }>(
+      `/api/projects/${s.projectId}/inbox/items/${encodeURIComponent(item.ref)}`,
+      s.ownerCookie
+    );
+    expect(detail.status).toBe(200);
+    expect(detail.body.item.body).toBe('Second wording.');
+    // Only the stored response: the refused one left nothing behind.
+    expect(detail.body.conversation.responses).toEqual([
+      expect.objectContaining({ body: 'Here is the PDF.', links: [proposal] }),
+    ]);
+    expect(detail.body.conversation.updates).toEqual([expect.objectContaining(note)]);
+    expect(detail.body.conversation.entriesTruncated).toBe(false);
+    // The agent, through inbox_read.
+    const read = await callTool(s.token, 'inbox_read', { method: 'get', ref: item.ref });
+    const conversation = (read.item as { conversation: Conversation }).conversation;
+    expect(conversation.responses[0]).toMatchObject({
+      body: 'Here is the PDF.',
+      links: [proposal],
+    });
+    expect(conversation.updates).toEqual([expect.objectContaining(note)]);
+  });
+
   it('get_instructions tells every task-backed session to use the inbox, in task and conversation mode', async () => {
     const s = await seed();
     const conversationToken = `${s.token}-conversation`;

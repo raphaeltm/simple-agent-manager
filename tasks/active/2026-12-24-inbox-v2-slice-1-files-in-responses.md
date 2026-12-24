@@ -100,19 +100,38 @@ chat messages and comment bodies:
   A note is written for every successful update, including one that changes nothing
   visible, because the update still brings the item back.
 - `respond`: validate links before any write; create the comment (unchanged, idempotent
-  by `clientMutationId`, which now also covers the links); then
-  `INSERT OR IGNORE` the links row keyed by thread id, so a retry repairs it.
-- Read: `readInboxConversation()` adds one D1 read of the item's entries (newest
-  `inbox.conversationEntriesMax`, default 200), parses each row on its own, attaches
-  `links` to its response and returns `updates`. Entries are only read with the response
-  stream, so a reply-only continuation page adds no read.
+  by `clientMutationId`, whose digest still covers the item and body only); then upsert
+  the links row keyed by `(project_id, thread_id)`, so a retry repairs or replaces it
+  (`storeResponseLinks()`, `packages/operations/src/inbox-conversation-entries.ts`).
+- Read: `withConversationEntries()` (same file, the table's only reader) is called by
+  `getInboxItem()` and `getAgentItem()` after the port returns the page. It runs one D1
+  batch of two statements: the links of exactly the page's response threads, and the
+  item's newest `inbox.conversationUpdatesMax` update notes (default 100) plus one row to
+  detect truncation. Each row is parsed on its own. Entries are only read with the
+  response stream, so a reply-only continuation page adds no read.
 
-I/O added (rule 60): item read +1 D1 read; `update` +1 read and +1 batched statement;
-`respond` +1 link check and +1 write only when links are given.
+As built, the names differ from the first plan: migration `0278` (0277 was taken on
+main), `inbox.conversationUpdatesMax` (the cap applies to update notes only, because
+response links are read exactly for the page's threads and need no cap), and the code
+lives in `packages/operations/src/inbox-conversation-entries.ts` with update and cancel
+split into `inbox-agent-edits.ts` (rule 18).
 
-Bound (rule 81): at most `inbox.conversationEntriesMax` entries per read. An item with
-more keeps its newest entries and the response says `entriesTruncated`. The outer
-probable limit is an agent updating one item 200+ times; nothing is retried or swept.
+I/O added (rule 60): item read +1 D1 batch (2 statements) and one fewer settings read
+(the limits are now read once and shared with reply attribution); `update` +1 read and
++1 batched statement; `respond` +1 check per link (bounded by `inbox.linksMax`, 20) and
++1 write only when links are given. Client: one `GET /library/:id` per distinct file
+card, deduplicated by TanStack Query and shared with the preview.
+
+Bound (rule 81): at most `inbox.conversationUpdatesMax` (100) update notes per read. An
+item with more keeps its newest notes and the response says `entriesTruncated`; the item
+view says the agent edited the item many times. The outer probable limit is an agent
+updating one item hundreds of times; the read stays one indexed query of 101 rows, and
+nothing is retried or swept. Notes are deleted with the project (cascade).
+
+Known limit: `update` reads the item, then writes. Two updates from the same chat racing
+each other could each describe its difference against the same earlier text. Both edits
+and both notes are still stored, and only the item's own chat can update it, so this is
+accepted.
 
 Web: a presentational `LibraryFileCard` (icon, name on two lines, type and size, image
 thumbnail) is split out of `DocumentCard`; the chat card keeps its look and behaviour.
@@ -127,77 +146,78 @@ under the top bar (rejected in the review, decision D1).
 
 ### Shared types and storage
 
-- [ ] `packages/shared`: `InboxItemUpdateNote`, `InboxConversationResponse` (thread plus
+- [x] `packages/shared`: `InboxItemUpdateNote`, `InboxConversationResponse` (thread plus
       `links`), `InboxConversation.updates` and `entriesTruncated`
-- [ ] D1 migration `0277_inbox_conversation_entries.sql` and the drizzle table in
+- [x] D1 migration `0278_inbox_conversation_entries.sql` and the drizzle table in
       `packages/worker-core/src/schema.ts`
-- [ ] `inbox.conversationEntriesMax` and `inbox.updateNoteMaxChars` in the inbox settings
+- [x] `inbox.conversationUpdatesMax` and `inbox.updateNoteMaxChars` in the inbox settings
       registry
 
 ### Operations (`packages/operations`)
 
-- [ ] `AgentRespondInputSchema.links`; validate with `checkedLinks`; store after the
+- [x] `AgentRespondInputSchema.links`; validate with `checkedLinks`; store after the
       comment; idempotent on retry
-- [ ] `AgentUpdateInputSchema.note`; read the ask, compute the difference, write the note
+- [x] `AgentUpdateInputSchema.note`; read the ask, compute the difference, write the note
       in the batch
-- [ ] Omitted `links` on `respond` stores nothing; omitted fields on `update` are not
+- [x] Omitted `links` on `respond` stores nothing; omitted fields on `update` are not
       reported as changed (rule 73)
 
 ### API (`apps/api`)
 
-- [ ] `readInboxConversation()` reads entries, isolates bad rows, caps and discloses
-- [ ] MCP tool definitions: `links` on respond, `note` on update, descriptions
-- [ ] Agent guidance (`instruction-inbox-guidance.ts`) and the reply wake text
+- [x] `withConversationEntries()` (operations) reads entries for both item reads, isolates
+      bad rows, caps and discloses
+- [x] MCP tool definitions: `links` on respond, `note` on update, descriptions
+- [x] Agent guidance (`instruction-inbox-guidance.ts`) and the reply wake text
       (`send-chat.ts`) explain how to hand over a file
 
 ### Web (`apps/web`)
 
-- [ ] `LibraryFileCard` split out of `DocumentCard`; `DocumentCard` uses it
-- [ ] `InboxFileLinkCard` and a links block (cards for files, chips for the rest)
-- [ ] Conversation model: `update` entries, response `links`, newest agent entry
-- [ ] `InboxConversationThread`: update note turn, links under responses, controls on the
+- [x] `LibraryFileCard` split out of `DocumentCard`; `DocumentCard` uses it
+- [x] `InboxFileLinkCard` and a links block (cards for files, chips for the rest)
+- [x] Conversation model: `update` entries, response `links`, newest agent entry
+- [x] `InboxConversationThread`: update note turn, links under responses, controls on the
       newest agent entry
-- [ ] Open at the first agent entry since the last reply; the last reply when nothing is
+- [x] Open at the first agent entry since the last reply; the last reply when nothing is
       new; unchanged when nobody replied
-- [ ] The ask's file links render as cards
+- [x] The ask's file links render as cards
 
 ### Tests
 
-- [ ] Operations on a real SQL engine: respond with links stores them; a foreign-project
+- [x] Operations on a real SQL engine: respond with links stores them; a foreign-project
       file is refused before any write; a retry does not duplicate; no links, no row
-- [ ] Operations: update writes one note with the right difference; a closed or foreign
+- [x] Operations: update writes one note with the right difference; a closed or foreign
       item writes no note; an update that changes nothing still writes a note; the owner
       control passes
-- [ ] `readInboxConversation`: links attach to their response, updates are returned, a
+- [x] Item reads: links attach to their response, updates are returned, a
       malformed row is skipped, another project's and another item's rows never appear,
       the cap discloses truncation
-- [ ] Capability test through the MCP tools (workers): respond with a file link, update,
+- [x] Capability test through the MCP tools (workers): respond with a file link, update,
       then the person's item read shows both
-- [ ] Web unit: model merge and ordering, newest agent entry, opening target
-- [ ] Web unit: the update note and response links render; the file card opens the preview
-- [ ] `DocumentCard` existing tests still pass unchanged
-- [ ] Playwright audit at 375x667 and 1280x800: normal, long names, many links, missing
+- [x] Web unit: model merge and ordering, newest agent entry, opening target
+- [x] Web unit: the update note and response links render; the file card opens the preview
+- [x] `DocumentCard` existing tests still pass unchanged
+- [x] Playwright audit at 375x667 and 1280x800: normal, long names, many links, missing
       file, the 24 December thread; overflow assertions; both themes checked
 
 ### Docs
 
-- [ ] `apps/www/src/content/docs/docs/guides/inbox.md` and any guide that describes
+- [x] `apps/www/src/content/docs/docs/guides/inbox.md` and any guide that describes
       `respond` or `update`
-- [ ] `.claude/skills/api-reference` if it lists the tool parameters
+- [x] `.claude/skills/api-reference` if it lists the tool parameters
 
 ## Acceptance criteria
 
-- [ ] An agent calling `inbox_write respond` with a Library file link produces a response
+- [x] An agent calling `inbox_write respond` with a Library file link produces a response
       whose file shows as a card in the item, on a phone, under the response text
-- [ ] An agent calling `inbox_write update` produces a visible note in the conversation
+- [x] An agent calling `inbox_write update` produces a visible note in the conversation
       that names what changed and shows added files
-- [ ] An item whose last entry from the agent is newer than the person's last reply opens
+- [x] An item whose last entry from the agent is newer than the person's last reply opens
       on that agent entry
-- [ ] A link to another project's file is refused on `respond`, and nothing is stored
-- [ ] No tool call, thinking step or other chat message appears in the item
-- [ ] No horizontal overflow at 375px with long file names and many links
-- [ ] The chat's document card looks and behaves as before
-- [ ] The prototype route and directory are not in the diff
+- [x] A link to another project's file is refused on `respond`, and nothing is stored
+- [x] No tool call, thinking step or other chat message appears in the item
+- [x] No horizontal overflow at 375px with long file names and many links
+- [x] The chat's document card looks and behaves as before
+- [x] The prototype route and directory are not in the diff
 
 ## References
 

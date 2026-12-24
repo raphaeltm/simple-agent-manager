@@ -2,7 +2,8 @@
  * The worker side of what an agent files in the inbox (slice D, idea 01M7G03ZCQ6TM6CMEYDRKQ8ST9):
  * telling the person, showing a blocking question in the chat, withdrawing one the agent
  * cancelled, and checking that each link names a thing of the project. The rules about what may
- * be filed live in `packages/operations/src/inbox-agent-core.ts`; this file only reaches the
+ * be filed live in `packages/operations/src/inbox-agent-core.ts` (edits in `inbox-agent-edits.ts`);
+ * this file only reaches the
  * stores and services the operations layer cannot.
  */
 import type { ArchiveCheckinHold, InboxAskAnnouncement } from '@simple-agent-manager/operations';

@@ -128,20 +128,8 @@ export async function updateAgentAsk(
     update,
     ctx.env.DATABASE.prepare(
       `UPDATE inbox_replies SET agent_acted_at = ?
-       WHERE project_id = ? AND item_ref = ? AND id = ?
-         AND EXISTS (SELECT 1 FROM asks WHERE id = ? AND project_id = ?
-           AND source_session_id = ? AND ${AGENT_KINDS_SQL} AND status = 'open'
-           AND (expires_at IS NULL OR expires_at > ?))`
-    ).bind(
-      actedAt,
-      source.projectId,
-      input.ref,
-      observedReplyId,
-      askId,
-      source.projectId,
-      source.sessionId,
-      actedAt
-    ),
+       WHERE project_id = ? AND item_ref = ? AND id = ? AND EXISTS (${openItem.sql})`
+    ).bind(actedAt, source.projectId, input.ref, observedReplyId, ...openItem.values),
     updateNoteStatement(ctx, {
       projectId: source.projectId,
       itemRef: `ask:${askId}`,

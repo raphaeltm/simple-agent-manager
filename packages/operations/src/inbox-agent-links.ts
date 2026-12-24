@@ -1,6 +1,7 @@
 /**
  * Links an agent attaches to an inbox item (an ask, review, result or task), checked as stored
- * references of the item's project. Shared by `inbox-agent-core.ts` and `inbox-agent-tasks.ts`.
+ * references of the item's project. Shared by `inbox-agent-core.ts`, `inbox-agent-edits.ts`, `inbox-agent-replies.ts` and
+ * `inbox-agent-tasks.ts`.
  */
 import {
   INBOX_AGENT_LINK_KINDS,
