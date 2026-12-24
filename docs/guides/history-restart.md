@@ -5,6 +5,11 @@ Raphaël approved restarting SAM's history in the same GitHub repository (idea
 the old `main` stays reachable under an archive tag so existing permalinks keep working. This page
 is the cut-over procedure. It has **not** been run; it needs Raphaël's timing.
 
+An agent in a SAM session runs the `gh` commands below, and `scripts/deploy/fresh-root-cutover.sh`
+(which calls `gh api`), through `exec_with_secrets` with `github: { access: "read" }`, or
+`"write"` plus an `idempotencyKey` for anything that changes GitHub (`ruleset-open`,
+`ruleset-restore`, `gh release create`). The shell has no GitHub token.
+
 ## What already handles a new root
 
 | Path                                                     | How it copes                                                                                                                                                                                                                                                                       |
