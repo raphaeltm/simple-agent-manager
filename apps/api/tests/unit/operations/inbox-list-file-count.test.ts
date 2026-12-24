@@ -237,6 +237,20 @@ describe('file count on list rows', () => {
     ]);
   });
 
+  it('counts only an id that is text: never an object, a list or a number stored as one', async () => {
+    ask('q');
+    // A link's id is a string. These rows have one writer, which checks that; a row that says
+    // otherwise must not turn a stored object into a file.
+    linksRow('ask:q', [
+      { kind: 'file', id: { nested: 'object' }, label: null },
+      { kind: 'file', id: ['a', 'list'], label: null },
+      { kind: 'file', id: 5, label: null },
+      fileLink('real'),
+    ]);
+    const row = (await listInbox(ctx(), {})).items[0];
+    expect(row?.fileCount).toBe(1);
+  });
+
   it('reads the newest linked responses up to the cap and marks the count as a minimum past it', async () => {
     ask('q');
     for (let index = 1; index <= 100; index += 1) linksRow('ask:q', [fileLink(`f${index}`)]);
@@ -295,6 +309,19 @@ describe('file count on list rows', () => {
       // Newest first: the newer response's six, then four of the older one's.
       expect(read.files?.slice(0, 6).every((entry) => entry.link.id.startsWith('new-'))).toBe(true);
       expect(read.files?.map((entry) => entry.link.id)).not.toContain('on-the-ask');
+    });
+
+    it('a file linked many times does not crowd another file out of the count', async () => {
+      ask('q');
+      // The oldest of the ten rows read carries the second file; the nine newer ones repeat the
+      // first, eighteen times in all: more than the ids one row of the list may select.
+      linksRow('ask:q', [fileLink('other')], { createdAt: 2_000 });
+      for (let index = 1; index <= 9; index += 1)
+        linksRow('ask:q', [fileLink('same'), fileLink('same')], { createdAt: 2_000 + index });
+      const { row, read } = await both();
+      expect(row?.fileCount).toBe(2);
+      expect(row?.filesTruncated).toBeUndefined();
+      expect(read.files?.map((entry) => entry.link.id)).toEqual(['same', 'other']);
     });
 
     it('an item whose newest responses carry no file still says older files were left out', async () => {

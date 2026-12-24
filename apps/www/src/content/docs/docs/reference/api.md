@@ -605,9 +605,18 @@ approvals. Nothing is copied.
 | GET    | `/api/inbox/count`                                  | `{ needsYou, blocking }`: items you can act on |
 | GET    | `/api/projects/:projectId/inbox`                    | One project's items (same query parameters)    |
 | GET    | `/api/projects/:projectId/inbox/count`              | One project's counts                           |
-| GET    | `/api/projects/:projectId/inbox/items/:ref`         | One item; `?context=true` adds the transcript  |
+| GET    | `/api/projects/:projectId/inbox/items/:ref`         | One item, its conversation and its files       |
 | POST   | `/api/projects/:projectId/inbox/items/:ref/answer`  | Answer it through the path its store uses      |
 | POST   | `/api/projects/:projectId/inbox/items/:ref/archive` | Close it; no agent is told                     |
+
+The item read returns `{ item, conversation, context }`. `conversation` holds the replies, the
+agent's responses and the notes of its edits, with `nextReplyCursor`, `nextResponseCursor` and
+`nextUpdateCursor`; pass them back as `replyCursor`, `responseCursor` and `updateCursor` to read
+more. It is `null` for someone who can see the item but cannot read its chat. The first read (no
+cursor) also returns `files`: the item's Library files from the ask and the responses, newest
+first, one row per file, each with `link`, `addedAt` and `source`, at most `inbox.itemFilesMax`.
+`?context=true` adds the chat messages around the ask (`getInboxItem`,
+`packages/operations/src/inbox-item-core.ts`).
 
 A human task (`ask:<id>` of kind `task`) adds its own routes beside these
 (`apps/api/src/routes/inbox-tasks.ts`, operations in `packages/operations/src/inbox-task-core.ts`).
@@ -647,7 +656,8 @@ Each item has a `ref` naming its store (`ask:<id>`, `attention:<sessionId>:<mark
 `approval`, `review`, `result`, `task`, `error`), project and chat, `title` and `body` (agent text, untrusted),
 `blocking`, `agentState` (`waiting`, `working`, `finished`, `not_started`, `unknown`), `status`,
 `createdAt`, `updatedAt`, `failureCount` (error items only, otherwise `null`), `expiresAt`, `dueAt`,
-`links`, `canAct`, and `answerSpec`, which says what an answer
+`links`, `fileCount` (distinct Library files on the ask and in the responses; `filesTruncated: true`
+when that number is a minimum), `canAct`, and `answerSpec`, which says what an answer
 looks like: `options` or `text` (`{ "answer": "…" }`), `interaction` (`{ "optionId": "…" }`,
 `{ "decline": true }` or `{ "formContent": {…} }`), `secret`
 (`{ "secret": { "value": "…", "replaceExisting": true, "expectedExistingVersion": "…" } }` or

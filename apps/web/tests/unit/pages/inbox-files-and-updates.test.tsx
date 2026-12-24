@@ -6,15 +6,8 @@
  * read with the reader's access, an agent edit leaves a note in the conversation, and an item
  * opens at the first thing the agent did since the reader's last reply.
  */
-import type {
-  InboxConversation,
-  InboxItem,
-  InboxItemUpdateNote,
-  InboxLink,
-} from '@simple-agent-manager/shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Outlet, Route, Routes } from 'react-router';
+import type { InboxConversation, InboxItemUpdateNote } from '@simple-agent-manager/shared';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mobile = vi.hoisted(() => ({ value: false }));
@@ -24,209 +17,18 @@ vi.mock('../../../src/components/AuthProvider', async (importOriginal) => ({
   useAuth: () => ({ user: { id: 'user-1' }, isSuperadmin: false, isLoading: false }),
 }));
 
-const { InboxPage } = await import('../../../src/pages/inbox/InboxPage');
-await import('../../../src/components/library/LibraryFilePreview');
-const { LibraryPreviewProvider } =
-  await import('../../../src/components/library/LibraryPreviewProvider');
+const harness = await import('./inbox-files-harness');
+const { conversation, inboxItem, minutesAgo, renderInbox, reply, requests, response, update } =
+  harness;
+const { FILES, resetInboxServer, server } = harness;
 const { formatFileSize } = await import('../../../src/lib/file-utils');
-
-const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
-
-const FILES: Record<string, { filename: string; mimeType: string; sizeBytes: number }> = {
-  PDF: { filename: 'inbox-v2-proposal.pdf', mimeType: 'application/pdf', sizeBytes: 2_560_000 },
-  PNG: { filename: 'today-failure.png', mimeType: 'image/png', sizeBytes: 412_000 },
-};
-
-function inboxItem(links: InboxLink[] = []): InboxItem {
-  return {
-    store: 'ask',
-    kind: 'review',
-    projectId: 'p1',
-    projectName: 'Acme',
-    sessionId: 's1',
-    topic: 'Inbox review',
-    taskId: 't1',
-    stackKey: 'ask:q',
-    ref: 'ask:q',
-    title: 'Review the inbox proposal',
-    body: 'The proposal is ready.',
-    blocking: false,
-    agentState: 'waiting',
-    status: 'open',
-    createdAt: new Date(minutesAgo(120)).toISOString(),
-    expiresAt: null,
-    dueAt: null,
-    answerSpec: { type: 'options', options: ['Looks good', 'Needs changes'], allowText: false },
-    links,
-    canAct: true,
-    canReply: true,
-    untrustedContent: true,
-  };
-}
-
-const reply = (id: string, content: string, minutes: number, userId = 'user-1') => ({
-  id,
-  content,
-  createdAt: minutesAgo(minutes),
-  userId,
-  attachments: [],
-});
-const response = (id: string, body: string, minutes: number, links: InboxLink[] = []) => ({
-  id,
-  itemId: 'q',
-  author: { kind: 'agent' as const, id: 'agent', name: 'Agent' },
-  body,
-  status: 'open' as const,
-  createdAt: minutesAgo(minutes),
-  updatedAt: minutesAgo(minutes),
-  replies: [],
-  links,
-});
-const update = (
-  id: string,
-  minutes: number,
-  overrides: Partial<InboxItemUpdateNote> = {}
-): InboxItemUpdateNote => ({
-  id,
-  createdAt: minutesAgo(minutes),
-  titleChanged: false,
-  textChanged: false,
-  addedLinks: [],
-  removedLinkCount: 0,
-  note: null,
-  ...overrides,
-});
-const conversation = (overrides: Partial<InboxConversation> = {}): InboxConversation => ({
-  replies: [],
-  responses: [],
-  updates: [],
-  nextUpdateCursor: null,
-  nextReplyCursor: null,
-  nextResponseCursor: null,
-  hasMore: false,
-  ...overrides,
-});
-
-function json(status: number, body: unknown) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
-let server: {
-  item: InboxItem;
-  conversation: InboxConversation;
-  /** Continuation pages by response cursor (or update cursor); a promise holds the read open until the test lets go. */
-  pages?: Record<string, InboxConversation | Promise<InboxConversation>>;
-};
-let requests: string[];
-
-function installFetch() {
-  requests = [];
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(typeof input === 'string' ? input : input.toString());
-      const method = (init?.method ?? 'GET').toUpperCase();
-      const path = decodeURIComponent(url.pathname);
-      requests.push(`${method} ${path}`);
-      if (/\/inbox\/count$/.test(path)) return json(200, { needsYou: 1, blocking: 0 });
-      if (/\/inbox$/.test(path))
-        return json(200, { items: [server.item], nextCursor: null, skipped: 0 });
-      const responseCursor =
-        url.searchParams.get('responseCursor') ?? url.searchParams.get('updateCursor');
-      if (/\/inbox\/items\//.test(path) && responseCursor)
-        return json(200, {
-          item: server.item,
-          context: null,
-          conversation: (await server.pages?.[responseCursor]) ?? null,
-        });
-      if (/\/inbox\/items\//.test(path))
-        return json(200, {
-          item: server.item,
-          context: { before: [], since: { messages: [], activityCount: 0, truncated: false } },
-          conversation: server.conversation,
-        });
-      const file = /^\/api\/projects\/p1\/library\/([A-Z0-9]+)$/.exec(path)?.[1];
-      if (file && FILES[file])
-        return json(200, {
-          file: {
-            id: file,
-            projectId: 'p1',
-            directory: '/',
-            description: null,
-            uploadedBy: 'user-1',
-            uploadSource: 'agent',
-            uploadSessionId: null,
-            uploadTaskId: null,
-            replacedAt: null,
-            replacedBy: null,
-            status: 'ready',
-            extractedTextPreview: null,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-            ...FILES[file],
-          },
-          tags: [],
-        });
-      // Not this reader's to see, and a server fault: neither is "gone".
-      if (file === 'DENIED') return json(403, { error: 'FORBIDDEN', message: 'Forbidden' });
-      if (file === 'BROKEN') return json(500, { error: 'INTERNAL', message: 'Broken' });
-      if (path.startsWith('/api/notifications'))
-        return json(200, { notifications: [], unreadCount: 0, nextCursor: null });
-      return json(404, { error: 'NOT_FOUND', message: 'Not found' });
-    })
-  );
-}
-
-function Layout() {
-  return (
-    <LibraryPreviewProvider>
-      <Outlet />
-    </LibraryPreviewProvider>
-  );
-}
-
-function renderInbox(queries: { retry?: number; retryDelay?: number } = {}) {
-  const client = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, gcTime: Infinity, refetchOnWindowFocus: false, ...queries },
-      mutations: { retry: false },
-    },
-  });
-  const view = render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/inbox?item=ask%3Aq&project=p1']}>
-        <Routes>
-          <Route element={<Layout />}>
-            <Route path="/inbox" element={<InboxPage projectId={null} />} />
-            <Route path="/projects/:id/library" element={<h1>Library page</h1>} />
-          </Route>
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>
-  );
-  return { ...view, client };
-}
-
-/** Records which conversation turn the thread scrolled to when the item opened. */
-function recordScrolls(run: (scrolled: string[]) => Promise<void>) {
-  const scrolled: string[] = [];
-  const original = Element.prototype.scrollIntoView;
-  Element.prototype.scrollIntoView = function (this: Element) {
-    const key = this.getAttribute('data-entry-key');
-    if (key) scrolled.push(key);
-  };
-  return run(scrolled).finally(() => {
-    Element.prototype.scrollIntoView = original;
-  });
-}
+/** Which conversation turn the thread scrolled to when the item opened. */
+const recordScrolls = (run: (scrolled: string[]) => Promise<void>) =>
+  harness.recordScrolls(run, true);
 
 beforeEach(() => {
   mobile.value = false;
-  server = { item: inboxItem(), conversation: conversation() };
-  installFetch();
+  resetInboxServer();
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -349,7 +151,7 @@ describe('files in agent responses', () => {
       ],
     });
     // The app's client retries a failed read once; this one does so at once.
-    renderInbox({ retry: 1, retryDelay: 0 });
+    renderInbox({ queries: { retry: 1, retryDelay: 0 } });
     const denied = await screen.findByTestId('inbox-file-card-unavailable');
     expect(within(denied).getByText('Budget')).toBeTruthy();
     expect(within(denied).getByText('Not available to you')).toBeTruthy();
@@ -368,7 +170,7 @@ describe('files in agent responses', () => {
         response('c1', 'See the file.', 5, [{ kind: 'file', id: 'BROKEN', label: 'Report' }]),
       ],
     });
-    renderInbox({ retryDelay: 0 });
+    renderInbox({ queries: { retryDelay: 0 } });
     await screen.findByRole('link', { name: 'Open Report' });
     // A fault is worth one more try, unlike a refusal.
     await waitFor(() =>
@@ -386,10 +188,12 @@ describe('files in agent responses', () => {
   });
 
   it('shows the files of the ask itself as cards', async () => {
-    server.item = inboxItem([
-      { kind: 'file', id: 'PDF', label: 'Proposal' },
-      { kind: 'idea', id: 'idea-1', label: 'Inbox idea' },
-    ]);
+    server.item = inboxItem({
+      links: [
+        { kind: 'file', id: 'PDF', label: 'Proposal' },
+        { kind: 'idea', id: 'idea-1', label: 'Inbox idea' },
+      ],
+    });
     renderInbox();
     const ask = await screen.findByTestId('inbox-ask');
     expect(await within(ask).findByRole('link', { name: 'Open Proposal' })).toBeTruthy();
@@ -664,7 +468,7 @@ describe('where an item opens', () => {
           }
         }
       );
-      server.item = inboxItem([{ kind: 'file', id: 'PNG', label: 'Screenshot' }]);
+      server.item = inboxItem({ links: [{ kind: 'file', id: 'PNG', label: 'Screenshot' }] });
       server.conversation = conversation({
         replies: [reply('m1', 'Can you send the PDF?', 30)],
         responses: [response('c1', 'Here is the PDF.', 20)],

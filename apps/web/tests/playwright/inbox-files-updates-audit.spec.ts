@@ -4,10 +4,10 @@
  * files above it are still loading; long names, missing, refused and unreadable files, pictures
  * of every shape, many links, many edits; both themes; and a 320px phone.
  */
-import { expect, type Locator, type Page, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
 import { assertNoClippedOverflow, assertNoOverflow, screenshot, seedTheme } from './audit-helpers';
-import { fileState, setupInboxFileMocks } from './inbox-files-updates-fixtures';
+import { expectOpenedAt, fileState, setupInboxFileMocks } from './inbox-files-updates-fixtures';
 
 // The service worker would answer a file's preview read itself, past the route mocks.
 test.use({ serviceWorkers: 'block' });
@@ -22,33 +22,6 @@ async function check(page: Page, name: string) {
   await assertNoOverflow(page);
   await assertNoClippedOverflow(page);
   await screenshot(page, name);
-}
-
-/**
- * The item is open at `turn`: its top is at the top of the item's scroller, or the scroller is
- * at its end because what follows the turn is shorter than the screen (the turn then starts
- * lower down, never above the top). Measured, because "in the viewport" is also true of a turn
- * that has drifted halfway down.
- */
-async function expectOpenedAt(page: Page, turn: Locator) {
-  await expect
-    .poll(async () => {
-      const scroller = page.getByTestId('inbox-item-scroll');
-      const [top, turnTop, atEnd] = await Promise.all([
-        scroller.evaluate((element) => element.getBoundingClientRect().top),
-        // The "New since your reply" line comes into view with the turn it sits above.
-        turn.evaluate((element) => {
-          const before = element.previousElementSibling;
-          return (before?.hasAttribute('data-new-since') ? before : element).getBoundingClientRect()
-            .top;
-        }),
-        scroller.evaluate(
-          (element) => element.scrollTop + element.clientHeight >= element.scrollHeight - 2
-        ),
-      ]);
-      return atEnd ? turnTop >= top - 24 : Math.abs(turnTop - top) <= 24;
-    })
-    .toBe(true);
 }
 
 /** Every card and note stays inside the conversation column (nothing pushed sideways). */

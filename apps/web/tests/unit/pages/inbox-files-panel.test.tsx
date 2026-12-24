@@ -7,16 +7,8 @@
  * conversation when that message is not on the page yet), a line marks what is new since the
  * reader's reply, and the conversation says when the item is with the agent.
  */
-import type {
-  InboxConversation,
-  InboxItem,
-  InboxItemFile,
-  InboxItemUpdateNote,
-  InboxLink,
-} from '@simple-agent-manager/shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Outlet, Route, Routes } from 'react-router';
+import type { InboxConversation } from '@simple-agent-manager/shared';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mobile = vi.hoisted(() => ({ value: false }));
@@ -26,241 +18,21 @@ vi.mock('../../../src/components/AuthProvider', async (importOriginal) => ({
   useAuth: () => ({ user: { id: 'user-1' }, isSuperadmin: false, isLoading: false }),
 }));
 
-const { InboxPage } = await import('../../../src/pages/inbox/InboxPage');
-await import('../../../src/components/library/LibraryFilePreview');
-const { LibraryPreviewProvider } =
-  await import('../../../src/components/library/LibraryPreviewProvider');
-
-const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
-
-const FILES: Record<string, { filename: string; mimeType: string; sizeBytes: number }> = {
-  PDF: { filename: 'inbox-v2-proposal.pdf', mimeType: 'application/pdf', sizeBytes: 2_560_000 },
-  PNG: { filename: 'today-failure.png', mimeType: 'image/png', sizeBytes: 412_000 },
-  MP4: { filename: 'walkthrough.mp4', mimeType: 'video/mp4', sizeBytes: 9_000_000 },
-};
-const link = (id: string, label: string | null): InboxLink => ({ kind: 'file', id, label });
-
-function inboxItem(overrides: Partial<InboxItem> = {}): InboxItem {
-  return {
-    store: 'ask',
-    kind: 'review',
-    projectId: 'p1',
-    projectName: 'Acme',
-    sessionId: 's1',
-    topic: 'Inbox review',
-    taskId: 't1',
-    stackKey: 'ask:q',
-    ref: 'ask:q',
-    title: 'Review the inbox proposal',
-    body: 'The proposal is ready.',
-    blocking: false,
-    agentState: 'waiting',
-    status: 'open',
-    createdAt: new Date(minutesAgo(120)).toISOString(),
-    expiresAt: null,
-    dueAt: null,
-    answerSpec: { type: 'options', options: ['Looks good', 'Needs changes'], allowText: false },
-    links: [],
-    canAct: true,
-    canReply: true,
-    untrustedContent: true,
-    ...overrides,
-  };
-}
-
-const reply = (id: string, content: string, minutes: number, userId = 'user-1') => ({
-  id,
-  content,
-  createdAt: minutesAgo(minutes),
-  userId,
-  attachments: [],
-});
-const response = (id: string, body: string, minutes: number, links: InboxLink[] = []) => ({
-  id,
-  itemId: 'q',
-  author: { kind: 'agent' as const, id: 'agent', name: 'Agent' },
-  body,
-  status: 'open' as const,
-  createdAt: minutesAgo(minutes),
-  updatedAt: minutesAgo(minutes),
-  replies: [],
-  links,
-});
-const update = (
-  id: string,
-  minutes: number,
-  overrides: Partial<InboxItemUpdateNote> = {}
-): InboxItemUpdateNote => ({
-  id,
-  createdAt: minutesAgo(minutes),
-  titleChanged: false,
-  textChanged: false,
-  addedLinks: [],
-  removedLinkCount: 0,
-  note: null,
-  ...overrides,
-});
-const conversation = (overrides: Partial<InboxConversation> = {}): InboxConversation => ({
-  replies: [],
-  responses: [],
-  updates: [],
-  nextUpdateCursor: null,
-  nextReplyCursor: null,
-  nextResponseCursor: null,
-  hasMore: false,
-  ...overrides,
-});
-const latestReply = (minutes: number, userId = 'user-1') => ({
-  userId,
-  name: 'Me',
-  messageId: 'm1',
-  repliedAt: new Date(minutesAgo(minutes)).toISOString(),
-  deliveryState: null,
-});
-
-function json(status: number, body: unknown) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
-let server: {
-  item: InboxItem;
-  /** Null: the reader sees the item without its conversation. */
-  conversation: InboxConversation | null;
-  files?: InboxItemFile[];
-  /** Continuation cursors whose read fails. */
-  failing?: Set<string>;
-  /** The item read fails. */
-  detailFails?: boolean;
-  /** More items in the list, each with a conversation that has older pages. */
-  others?: InboxItem[];
-  /** Held open until the test lets go: the item read has not arrived. */
-  detailGate?: Promise<void>;
-  /** Continuation pages by cursor; a promise holds the read open until the test lets go. */
-  pages?: Record<string, InboxConversation | Promise<InboxConversation>>;
-};
-let requests: string[];
-
-function installFetch() {
-  requests = [];
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(typeof input === 'string' ? input : input.toString());
-      const method = (init?.method ?? 'GET').toUpperCase();
-      const path = decodeURIComponent(url.pathname);
-      requests.push(`${method} ${path}${url.search}`);
-      if (/\/inbox\/count$/.test(path)) return json(200, { needsYou: 1, blocking: 0 });
-      if (/\/inbox$/.test(path))
-        return json(200, {
-          items: [server.item, ...(server.others ?? [])],
-          nextCursor: null,
-          skipped: 0,
-        });
-      const cursor = url.searchParams.get('responseCursor') ?? url.searchParams.get('updateCursor');
-      // A continuation carries no files: the list comes once, with the first read.
-      if (/\/inbox\/items\//.test(path) && cursor && server.failing?.has(cursor))
-        return json(500, { error: 'INTERNAL', message: 'Could not read' });
-      if (/\/inbox\/items\//.test(path) && cursor)
-        return json(200, {
-          item: server.item,
-          context: null,
-          conversation: (await server.pages?.[cursor]) ?? null,
-        });
-      const other = server.others?.find((item) => path.endsWith(`/inbox/items/${item.ref}`));
-      if (other)
-        return json(200, {
-          item: other,
-          context: { before: [], since: { messages: [], activityCount: 0, truncated: false } },
-          conversation: conversation({ nextUpdateCursor: 'other-older', hasMore: true }),
-        });
-      if (/\/inbox\/items\//.test(path)) {
-        await server.detailGate;
-        if (server.detailFails) return json(500, { error: 'INTERNAL', message: 'Could not read' });
-        // As the server sends it: the item carries the count of the files listed beside it.
-        return json(200, {
-          item: server.files ? { ...server.item, fileCount: server.files.length } : server.item,
-          context: server.conversation
-            ? { before: [], since: { messages: [], activityCount: 0, truncated: false } }
-            : null,
-          conversation: server.conversation,
-          ...(server.files ? { files: server.files } : {}),
-        });
-      }
-      const file = /^\/api\/projects\/p1\/library\/([A-Z0-9]+)$/.exec(path)?.[1];
-      if (file && FILES[file])
-        return json(200, {
-          file: {
-            id: file,
-            projectId: 'p1',
-            directory: '/',
-            description: null,
-            uploadedBy: 'user-1',
-            uploadSource: 'agent',
-            uploadSessionId: null,
-            uploadTaskId: null,
-            replacedAt: null,
-            replacedBy: null,
-            status: 'ready',
-            extractedTextPreview: null,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-            ...FILES[file],
-          },
-          tags: [],
-        });
-      if (path.startsWith('/api/notifications'))
-        return json(200, { notifications: [], unreadCount: 0, nextCursor: null });
-      return json(404, { error: 'NOT_FOUND', message: 'Not found' });
-    })
-  );
-}
-
-function Layout() {
-  return (
-    <LibraryPreviewProvider>
-      <Outlet />
-    </LibraryPreviewProvider>
-  );
-}
-
-function renderInbox(open = true) {
-  const client = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, gcTime: Infinity, refetchOnWindowFocus: false },
-      mutations: { retry: false },
-    },
-  });
-  const view = render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[open ? '/inbox?item=ask%3Aq&project=p1' : '/inbox']}>
-        <Routes>
-          <Route element={<Layout />}>
-            <Route path="/inbox" element={<InboxPage projectId={null} />} />
-            <Route path="/projects/:id/library" element={<h1>Library page</h1>} />
-          </Route>
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>
-  );
-  return { ...view, client };
-}
-
-/** Records what the page scrolled to: a turn's key, or the test id of anything else. */
-function recordScrolls(run: (scrolled: string[]) => Promise<void>) {
-  const scrolled: string[] = [];
-  const original = Element.prototype.scrollIntoView;
-  Element.prototype.scrollIntoView = function (this: Element) {
-    scrolled.push(
-      this.getAttribute('data-entry-key') ?? this.getAttribute('data-testid') ?? this.tagName
-    );
-  };
-  return run(scrolled).finally(() => {
-    Element.prototype.scrollIntoView = original;
-  });
-}
+const {
+  conversation,
+  inboxItem,
+  latestReply,
+  link,
+  minutesAgo,
+  recordScrolls,
+  renderInbox,
+  reply,
+  requests,
+  resetInboxServer,
+  response,
+  server,
+  update,
+} = await import('./inbox-files-harness');
 
 /** Three files: one on the request, one added by an edit, one in a response (the newest). */
 function threeFiles() {
@@ -302,8 +74,7 @@ async function openFiles() {
 
 beforeEach(() => {
   mobile.value = false;
-  server = { item: inboxItem(), conversation: conversation() };
-  installFetch();
+  resetInboxServer();
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -604,17 +375,33 @@ describe('showing the message a file came from', () => {
       fireEvent.keyDown(document, { key: 'Escape' });
       // Opening the item scrolled to its newest turn once already.
       scrolled.length = 0;
-      for (const expected of [1, 2]) {
-        const panel = await openFiles();
-        fireEvent.click(
-          within(panel).getByRole('button', { name: 'Show Walkthrough in the conversation' })
-        );
-        await waitFor(() =>
-          expect(scrolled.filter((key) => key === 'response:c1')).toHaveLength(expected)
-        );
-        // Emptied first, so a screen reader reads the same line again.
-        expect(jumpStatus()).toBe('');
-        await waitFor(() => expect(jumpStatus()).toBe('Showing the message with Walkthrough.'));
+      // Everything the status line said, in order: observed, so no moment in between is missed.
+      const status = screen.getByTestId('inbox-jump-status');
+      const said: string[] = [];
+      const observer = new MutationObserver(() => {
+        const text = status.textContent ?? '';
+        if (said.at(-1) !== text) said.push(text);
+      });
+      observer.observe(status, { childList: true, characterData: true, subtree: true });
+      try {
+        for (const expected of [1, 2]) {
+          const panel = await openFiles();
+          fireEvent.click(
+            within(panel).getByRole('button', { name: 'Show Walkthrough in the conversation' })
+          );
+          await waitFor(() =>
+            expect(scrolled.filter((key) => key === 'response:c1')).toHaveLength(expected)
+          );
+          await waitFor(() => expect(said.filter((text) => text !== '')).toHaveLength(expected));
+        }
+        // Emptied before the second time, so a screen reader reads the same line again.
+        expect(said).toEqual([
+          'Showing the message with Walkthrough.',
+          '',
+          'Showing the message with Walkthrough.',
+        ]);
+      } finally {
+        observer.disconnect();
       }
     }));
 
@@ -728,6 +515,32 @@ describe('showing the message a file came from', () => {
       // Focus is on the control that goes on by hand.
       const more = screen.getByRole('button', { name: 'Show more of the conversation' });
       expect(document.activeElement).toBe(more);
+    }));
+
+  it('reads as far again each time it is asked, until it has the message', () =>
+    recordScrolls(async (scrolled) => {
+      manyResponsePages(40, 'c35');
+      renderInbox();
+      await screen.findByText('Response 10.');
+      const ask = async () => {
+        const panel = await openFiles();
+        fireEvent.click(
+          within(panel).getByRole('button', { name: 'Show Screenshot in the conversation' })
+        );
+      };
+      // Each request has its own ten pages: the first ends at page 20, the second at page 30.
+      const stops = () => scrolled.filter((key) => key === 'inbox-show-more').length;
+      await ask();
+      await waitFor(() => expect(stops()).toBe(1));
+      expect(responseReads()).toBe(20);
+      await ask();
+      await waitFor(() => expect(responseReads()).toBe(30));
+      await waitFor(() => expect(stops()).toBe(2));
+      // The third reaches the message on page 35 and stops reading there.
+      await ask();
+      await waitFor(() => expect(scrolled.at(-1)).toBe('response:c35'));
+      await waitFor(() => expect(jumpStatus()).toBe('Showing the message with Screenshot.'));
+      expect(responseReads()).toBe(35);
     }));
 
   it('says so, once, when the page it needs cannot be read', () =>
@@ -942,29 +755,29 @@ describe('the conversation says where the item is', () => {
 describe('the list row', () => {
   it('counts the item’s files, and says nothing for an item without any', async () => {
     server.item = inboxItem({ fileCount: 3 });
-    const first = renderInbox(false);
+    const first = renderInbox({ open: false });
     const row = await screen.findByTestId('inbox-row');
     expect(row.textContent).toContain('3 files');
     first.unmount();
 
     server.item = inboxItem({ fileCount: 1 });
-    const second = renderInbox(false);
+    const second = renderInbox({ open: false });
     expect((await screen.findByTestId('inbox-row')).textContent).toMatch(/1 file(?!s)/);
     second.unmount();
 
     server.item = inboxItem({ fileCount: 100, filesTruncated: true });
-    const third = renderInbox(false);
+    const third = renderInbox({ open: false });
     expect((await screen.findByTestId('inbox-row')).textContent).toContain('100+ files');
     third.unmount();
 
     // None counted, but older files were left out: the row still says so.
     server.item = inboxItem({ fileCount: 0, filesTruncated: true });
-    const fourth = renderInbox(false);
+    const fourth = renderInbox({ open: false });
     expect((await screen.findByTestId('inbox-row')).textContent).toContain('0+ files');
     fourth.unmount();
 
     server.item = inboxItem();
-    renderInbox(false);
+    renderInbox({ open: false });
     const bare = await screen.findByTestId('inbox-row');
     expect(bare.textContent).toContain('Review the inbox proposal');
     expect(bare.textContent).not.toMatch(/\bfiles?\b/);

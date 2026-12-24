@@ -144,7 +144,9 @@ export function InboxItemPane({
           />
           {!position && index >= 0 && (
             <span
-              className="font-mono text-xs text-fg-muted"
+              // Six controls and a two-digit place do not fit across a 320px phone: there the
+              // place is kept for screen readers only.
+              className="font-mono text-xs text-fg-muted max-[359px]:sr-only"
               aria-label={`Item ${index + 1} of ${walk.order.length}`}
             >
               {index + 1}/{walk.order.length}

@@ -138,13 +138,7 @@ export function InboxConversationThread({
   // the reader jumps to.
   const hold = useRef<(() => void) | null>(null);
   const announcement = useAgentArrivals(thread.settled, lastAgentTurn, opening, threadRef, hold);
-  const jumped = useInboxEntryJump(
-    threadRef,
-    jump,
-    // Without a conversation there is no page to wait for.
-    { ...thread, settled: thread.settled || conversation === null },
-    hold
-  );
+  const jumped = useInboxEntryJump(threadRef, jump, thread, hold);
   const hasControls = controls !== null && controls !== undefined && controls !== false;
   const controlsHost = useAnswerControlsHost(
     threadRef,
@@ -199,16 +193,17 @@ export function InboxConversationThread({
       })}
       {status && (
         <p
-          className={`m-0 flex items-center justify-center gap-2 text-center text-[13px] ${
+          className={`m-0 text-center text-[13px] text-pretty ${
             status.tone === 'problem' ? 'text-warning-fg' : 'text-fg-muted'
           }`}
           data-testid="inbox-thread-status"
           data-tone={status.tone}
         >
-          {/* Amber is for what needs the reader; a reply the agent has is work in progress. */}
+          {/* Amber is for what needs the reader; a reply the agent has is work in progress.
+              Inline, so the dot stays with the first word when the line wraps on a phone. */}
           <span
             aria-hidden="true"
-            className={`h-2 w-2 shrink-0 rounded-full ${
+            className={`mr-2 inline-block h-2 w-2 rounded-full align-[0.05em] ${
               status.tone === 'problem'
                 ? 'bg-[var(--sam-color-warning)]'
                 : 'bg-[var(--sam-count-active)]'

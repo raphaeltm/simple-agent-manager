@@ -4,7 +4,7 @@
  * Layered over `setupInboxMocks` (routes registered later win): these items, their conversations
  * and the Library files their cards read.
  */
-import type { Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 import { type InboxMockState, REPLY_ITEMS, setupInboxMocks } from './inbox-fixtures';
 
@@ -233,6 +233,28 @@ export const WITH_AGENT = item({
   withAgent: true,
 });
 
+/** The reader's reply may not have reached the agent: the closing line is a warning. */
+export const UNDELIVERED = item({
+  ref: 'ask:undelivered',
+  title: 'Should the export include archived rows?',
+  body: 'Including them doubles the file size.',
+  latestReply: {
+    userId: 'user-inbox',
+    name: 'Inbox Tester',
+    messageId: 'r-1',
+    repliedAt: new Date(at(6)).toISOString(),
+    deliveryState: 'failed',
+  },
+  withAgent: true,
+});
+
+/** Nothing attached anywhere: no paperclip and no file count on its row. */
+export const NO_FILES = item({
+  ref: 'ask:no-files',
+  title: 'A question with nothing attached',
+  body: 'Should the weekly summary go out on Monday or Friday?',
+});
+
 /** Pictures in the ask, above the turn the item opens at: they load late and push it down. */
 export const LATE_PICTURES = item({
   ref: 'ask:late-pictures',
@@ -322,6 +344,12 @@ export const FILE_CONVERSATIONS: Record<string, Record<string, unknown>> = {
       )
     ),
   }),
+  'ask:undelivered': conversation({
+    replies: [reply('r-1', 'Yes, include them.', 6)],
+  }),
+  'ask:no-files': conversation({
+    responses: [response('c-0', 'Either works for the team; Monday is the current habit.', 30)],
+  }),
   'ask:with-agent': conversation({
     replies: [reply('r-1', 'The spreadsheet. Can you also add the totals row?', 4)],
     responses: [response('c-0', 'Both samples are attached to the request.', 30)],
@@ -346,7 +374,7 @@ type Thread = {
 export function filesOf(found: { links?: Link[]; createdAt: string }, thread: Thread): MockFile[] {
   const byId = new Map<string, MockFile>();
   const put = (next: MockFile) => {
-    if (next.link.kind !== 'file') return;
+    if (next.link.kind !== 'file' && next.link.kind !== 'library') return;
     const seen = byId.get(next.link.id);
     if (!seen || (next.addedAt ?? 0) > (seen.addedAt ?? 0)) byId.set(next.link.id, next);
   };
@@ -378,16 +406,37 @@ function wholeThread(ref: string): Thread {
 }
 
 /** Each item with the file count its list row carries. */
-export const FILE_ITEMS = [DEC24, STRESS, MANY_UPDATES, LATE_PICTURES, MANY_FILES, WITH_AGENT].map(
-  (found) => ({
-    ...found,
-    fileCount: filesOf(found as { links?: Link[]; createdAt: string }, wholeThread(found.ref))
-      .length,
-  })
-);
+export const FILE_ITEMS = [
+  DEC24,
+  STRESS,
+  MANY_UPDATES,
+  LATE_PICTURES,
+  MANY_FILES,
+  WITH_AGENT,
+  UNDELIVERED,
+  NO_FILES,
+].map((found) => ({
+  ...found,
+  fileCount: filesOf(found as { links?: Link[]; createdAt: string }, wholeThread(found.ref)).length,
+}));
 
-export function fileState(): InboxMockState {
-  return { items: FILE_ITEMS as InboxMockState['items'], answered: [], archived: [], replied: [] };
+/** `more` further items with nothing attached, so a walk through the inbox has two-digit places. */
+export function fileState(more = 0): InboxMockState {
+  const filler = Array.from({ length: more }, (_, index) =>
+    item({
+      ref: `ask:filler-${index}`,
+      title: `Another question, number ${index + 1}`,
+      body: 'Nothing attached.',
+      fileCount: 0,
+    })
+  );
+  return {
+    // Ahead of the others, so the items with files come late in the walk.
+    items: [...filler, ...FILE_ITEMS] as InboxMockState['items'],
+    answered: [],
+    archived: [],
+    replied: [],
+  };
 }
 
 /**
@@ -404,7 +453,8 @@ export async function setupInboxFileMocks(
     const ref = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop()!);
     const found = state.items.find((candidate) => candidate.ref === ref);
     const thread = FILE_CONVERSATIONS[ref];
-    if (route.request().method() !== 'GET' || !found || !thread) return route.fallback();
+    if (route.request().method() !== 'GET' || !found) return route.fallback();
+    if (!thread && !ref.startsWith('ask:filler-')) return route.fallback();
     const cursor = new URL(route.request().url()).searchParams.get('updateCursor');
     // A later page: more of the conversation, and no list of files (that comes once).
     if (cursor)
@@ -421,11 +471,11 @@ export async function setupInboxFileMocks(
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
+        // The count and whether older files were left out are on the item, as on a list row.
         item: found,
-        conversation: thread,
+        conversation: thread ?? conversation({}),
         context: { before: [], since: { messages: [], activityCount: 0, truncated: false } },
         files: filesOf(found as { links?: Link[]; createdAt: string }, wholeThread(ref)),
-        ...(found.filesTruncated ? { filesTruncated: true } : {}),
       }),
     });
   });
@@ -483,4 +533,31 @@ export async function setupInboxFileMocks(
       }),
     });
   });
+}
+
+/**
+ * The item is open at `turn`: its top is at the top of the item's scroller, or the scroller is
+ * at its end because what follows the turn is shorter than the screen (the turn then starts
+ * lower down, never above the top). Measured, because "in the viewport" is also true of a turn
+ * that has drifted halfway down.
+ */
+export async function expectOpenedAt(page: Page, turn: Locator) {
+  await expect
+    .poll(async () => {
+      const scroller = page.getByTestId('inbox-item-scroll');
+      const [top, turnTop, atEnd] = await Promise.all([
+        scroller.evaluate((element) => element.getBoundingClientRect().top),
+        // The "New since your reply" line comes into view with the turn it sits above.
+        turn.evaluate((element) => {
+          const before = element.previousElementSibling;
+          return (before?.hasAttribute('data-new-since') ? before : element).getBoundingClientRect()
+            .top;
+        }),
+        scroller.evaluate(
+          (element) => element.scrollTop + element.clientHeight >= element.scrollHeight - 2
+        ),
+      ]);
+      return atEnd ? turnTop >= top - 24 : Math.abs(turnTop - top) <= 24;
+    })
+    .toBe(true);
 }

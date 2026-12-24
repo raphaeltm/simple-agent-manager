@@ -326,7 +326,7 @@ items agents file (`packages/operations/src/inbox-settings-definition.ts`).
 | `inbox.archiveCheckinHoldHours`    | 168     | 1–2,160    | Hours SAM's automatic check-ins stay off a chat after its question is archived, unless someone writes in the chat first |
 | `inbox.closedTaskWatchHours`       | 168     | 1–2,160    | Hours a finished, archived or cancelled task still wakes the chats watching it                                          |
 | `inbox.conversationUpdatesMax`     | 100     | 10–500     | Update notes one read of an item returns, newest first; older ones are read a page at a time                            |
-| `inbox.itemFilesMax`               | 100     | 10–500     | Responses with links read to list and count one item's files, newest kept; past it the count shows as a minimum         |
+| `inbox.itemFilesMax`               | 100     | 10–500     | Files listed and counted for one item, and newest responses with links read for them; past either, a minimum is shown   |
 | `inbox.updateNoteMaxChars`         | 300     | 40–2,000   | Characters of the short line an agent may add to an update note                                                         |
 
 A question an agent asks with `request_human_input` is an inbox item, and these settings set its

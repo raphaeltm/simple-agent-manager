@@ -86,31 +86,40 @@ Must not ship: the prototype route `/prototype/inbox-v2` and
   the list count and the item's list are derived at read time by the same function
   (`inboxItemFiles()`), so they cannot drift. This departs from the proposal's "stored on
   write": the intent there was one list read, which holds.
-- **Item read.** `InboxItemResponse.files` and `filesTruncated` (first read only) and
-  `InboxItem.fileCount`. One statement reads the item's newest `inbox.itemFilesMax` (+1)
+- **Item read.** `InboxItemResponse.files` (first read only), with `fileCount` and
+  `filesTruncated` on the item beside it, as on a list row. One statement reads the item's newest `inbox.itemFilesMax` (+1)
   `response_links` rows; the newest update notes are read for every reader to date ask
   files and name their message, and are returned only with the conversation as before.
   `addedAt` is null when the item has older notes than were read and none of the read
   ones added the file.
-- **List read.** The paged select is wrapped; per page row one subquery returns the
-  item's newest `inbox.itemFilesMax` (+1) `response_links` rows as JSON strings, parsed
-  per row in the Worker (a malformed row costs only its own files, rule 50).
+- **List read.** The paged select is wrapped; per page row one subquery
+  (`listRowResponseLinks`) returns a small JSON object: how many linked responses the item
+  has (counted to the cap plus one), how many of them hold unreadable JSON, and the distinct
+  file ids on the newest `inbox.itemFilesMax` of them. Only ids leave SQLite, so one heavily
+  linked item cannot push a list statement past D1's 2 MB value limit (review finding: the
+  first version selected whole link documents). A malformed row costs only its own files and
+  is logged once per item (rule 50).
+- **File cap.** Both reads list and count at most `inbox.itemFilesMax` files
+  (`listedItemFiles`, `listRowFileCount`); past the file cap or the response cap the count
+  is a minimum (`filesTruncated`), shown as "N+" on the row, the paperclip and the panel.
 - **Update-note paging.** `updateCursor` in, `nextUpdateCursor` out
   (`<createdAt>:<id>`), newest first within the cap. `conversationStreams()` is the one
   rule for which streams a read advances. `hasMore` includes older notes.
-- **Web.** `InboxFilesPanel` in the inbox's existing sheet shell (`InboxBatchSheet`, which
-  gains a `side` option: sheet below 768px, right panel from 768px);
+- **Web.** `InboxFilesPanel` in the inbox's existing sheet shell (`InboxBatchSheet`, renamed
+  `InboxSheet` now that it has two users; it gains a `side` option: sheet below 768px, right
+  panel from 768px), listing 30 files at a time (`VITE_INBOX_FILES_PAGE`);
   `IconButton` with the count; jump by entry key, loading more pages a bounded number of
   times when the message is not on the page yet. The divider and the status line come from
   the pure model.
 
 ### Bounds (rule 81)
 
-| Bound                                                  | Default                                          | Worst case                                                                                                                                                                                                                                       |
-| ------------------------------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `inbox.itemFilesMax`: response-link rows read per item | 100 (range 10 to 500)                            | Item read: 101 rows in the existing batch. List page: `listPageMax` rows x 101, only for items with that many linked responses; a typical page reads a handful. Past the cap the count shows "N+" and the panel says older files are not listed. |
-| `inbox.conversationUpdatesMax`: notes per read         | 100                                              | Unchanged per read; older notes are now reachable, one page per "Show more".                                                                                                                                                                     |
-| Jump to a message not loaded yet                       | `VITE_INBOX_RESPONSE_AUTO_PAGES` (10) page loads | Then the view stops at "Show more of the conversation" instead of loading without end.                                                                                                                                                           |
+| Bound                                                                                           | Default                                                      | Worst case                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inbox.itemFilesMax`: files listed and counted per item, and linked responses read to find them | 100 (range 10 to 500)                                        | Item read: at most 501 rows in the existing batch and at most 500 files returned. List page: one bounded subquery per row; the value it returns holds at most 501 ids of at most 500 characters, about 250 KB at the ceiling and a few KB at the default (measured in `inbox-list-file-count.test.ts` with 101 responses of 100 maximum-size links: under 10 KB). Past either cap the count shows "N+" and the panel says older files are not listed. |
+| Files panel rows rendered                                                                       | 30 per step (`VITE_INBOX_FILES_PAGE`)                        | Each rendered row makes one cached `GET /library/:id`, so opening the panel makes at most 30 reads, and 30 more per "Show more files"; an item at the 500-file ceiling takes 17 steps, each started by the reader.                                                                                                                                                                                                                                    |
+| `inbox.conversationUpdatesMax`: notes per read                                                  | 100                                                          | Unchanged per read; older notes are now reachable, one page per "Show more".                                                                                                                                                                                                                                                                                                                                                                          |
+| Jump to a message not loaded yet                                                                | `VITE_INBOX_RESPONSE_AUTO_PAGES` (10) page loads per request | Then the view stops at "Show more of the conversation" and says the message is further back. A page that fails to load ends the jump at once with a message (one attempt, no retry loop). Asking again reads ten more pages; a message 35 pages back is reached on the third request (tested).                                                                                                                                                        |
 
 ## Implementation checklist
 
@@ -190,8 +199,18 @@ Must not ship: the prototype route `/prototype/inbox-v2` and
 ## Implementation notes
 
 - The files panel reads each listed file's facts with one `GET /library/:id` (the same cached
-  query the cards in the conversation use), so opening it on an item at the cap makes up to
-  `inbox.itemFilesMax` small reads. Typical items have a handful.
+  query the cards in the conversation use). It renders 30 rows at a time, so opening it makes at
+  most 30 small reads however many files the item has. Typical items have a handful.
+- Someone who can see an item but cannot read its chat gets `conversation: null` with the
+  files. For them a response's file has no arrow, and an update's file points at the request
+  (`fileEntryKey`).
+- Below 360px the item's place in the walk ("13/20") is kept for screen readers only: six
+  44px controls and a two-digit place do not fit across a 320px phone (measured in the
+  Playwright audit: 2px over).
+- SonarCloud's automatic analysis reads `.sonarcloud.properties`, not
+  `sonar-project.properties`, so test files count toward duplication on new code unless
+  listed there by exact path. The two inbox file test files share one harness
+  (`apps/web/tests/unit/pages/inbox-files-harness.tsx`) instead of being listed.
 - A stack's head row in the list summarises several items and shows no file count; each
   member row does.
 - The turn under the "New since your reply" line opens with room for the line
@@ -199,3 +218,36 @@ Must not ship: the prototype route `/prototype/inbox-v2` and
   opens there.
 - Found while cleaning up staging2 after slice 1: a problem item SAM filed could not be
   archived (403). Filed as `tasks/backlog/2026-12-24-inbox-error-item-archive-refused.md`.
+
+## Review fixes and mutation checks
+
+All nine local reviewers returned on head `c9a668e16`; none raised a CRITICAL finding. Every
+HIGH and MEDIUM finding is fixed in the branch:
+
+- List file counts select only ids, bounded (was: whole link documents, which could pass D1's
+  2 MB value limit on one heavily linked item).
+- Files are capped at `inbox.itemFilesMax` on both reads; the panel renders 30 at a time.
+- The jump arrow: hidden where the reader has no message to go to; ends with a message when a
+  page fails; moves focus to the message; forgotten when the reader leaves the item; its page
+  bound is per request.
+- One update-note statement with a row-value keyset; files assembly lives in
+  `inbox-item-files.ts`; one `replyDeliveryPhase` for the row hint and the closing line.
+- Status line tone: neutral for work in progress, warning for a reply that may not have been
+  delivered; "to the latest reply" when the agent responded before it.
+- Docs: `guides/agents.md`, `guides/inbox.md`, `guides/admin-settings.md`, `reference/api.md`,
+  the api-reference skill and the route header comment.
+
+Mutation checks (each guard deleted once; the named kind of test went red; scripts were
+scratch files, not committed):
+
+- First pass, before review: 16 web guards and 25 server guards, all caught.
+- Second pass, after the review fixes: 38 guards. 34 were caught at once. Of the other four,
+  one was dead code and was removed (a `settled` override in `InboxConversation` that no path
+  could reach), and three got a test: a link id stored as an object or a list
+  (`counts only an id that is text`), a file linked many times crowding another out of the
+  bounded id list (`a file linked many times does not crowd another file out of the count`),
+  and the jump's page counter not resetting between requests
+  (`reads as far again each time it is asked`). Re-run: all caught.
+- `asks for the same message twice` asserted an empty status line at a moment a 0 ms timer
+  could beat; it now observes the status line's changes in order (rule 62, controlled
+  ordering).
