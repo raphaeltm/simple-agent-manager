@@ -2,11 +2,12 @@ import type {
   InboxConversation,
   InboxItem,
   InboxItemContext,
+  InboxItemUpdateNote,
+  InboxLink,
   InboxReplyMessage,
 } from '@simple-agent-manager/shared';
-import { Bot, MessageSquare, Paperclip } from 'lucide-react';
+import { Bot, MessageSquare, Paperclip, PencilLine } from 'lucide-react';
 import {
-  forwardRef,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -19,13 +20,17 @@ import {
 import { formatFileSize } from '../../lib/file-utils';
 import { RenderedMarkdown } from '../MarkdownRenderer';
 import {
+  entryKey,
   type InboxConversationEntry,
-  latestResponseId,
+  latestAgentEntryKey,
+  openingEntryKey,
   replierName,
   replyDisplayText,
+  updateNoteSummary,
 } from './inbox-conversation-model';
 import { formatAge } from './inbox-model';
 import { InboxItemBody } from './InboxItemView';
+import { InboxLinks } from './InboxLinks';
 import { useInboxConversation } from './useInboxConversation';
 
 function AgentAvatar() {
@@ -39,14 +44,39 @@ function AgentAvatar() {
   );
 }
 
-/** An agent turn: avatar in the gutter, the content, then the answer controls if it carries them. */
-const AgentTurn = forwardRef<
-  HTMLDivElement,
-  { children: ReactNode; controls?: ReactNode; meta?: string; testId: string }
->(function AgentTurn({ children, controls, meta, testId }, ref) {
+/** The mark of a note SAM wrote about the agent's edit: quieter than the agent's own avatar. */
+function UpdateMark() {
   return (
-    <div ref={ref} className="flex min-w-0 items-start gap-2.5" data-testid={testId}>
-      <AgentAvatar />
+    <span
+      aria-hidden="true"
+      className="sam-well grid h-7 w-7 shrink-0 place-items-center rounded-full text-fg-muted"
+    >
+      <PencilLine size={14} />
+    </span>
+  );
+}
+
+/** An agent turn: avatar in the gutter, the content, then the answer controls if it carries them. */
+function AgentTurn({
+  children,
+  controls,
+  meta,
+  testId,
+  turnKey,
+  mark,
+}: {
+  children: ReactNode;
+  controls?: ReactNode;
+  meta?: string;
+  testId: string;
+  /** Names the turn so the thread can open at it (`openingEntryKey`). */
+  turnKey?: string;
+  /** Replaces the agent avatar (an update note). */
+  mark?: ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 items-start gap-2.5" data-testid={testId} data-entry-key={turnKey}>
+      {mark ?? <AgentAvatar />}
       <div className="flex min-w-0 flex-1 flex-col gap-2.5">
         {children}
         {/* The time belongs to the message, before the buttons it carries. */}
@@ -64,7 +94,7 @@ const AgentTurn = forwardRef<
       </div>
     </div>
   );
-});
+}
 
 function ReplyAttachments({ reply }: { reply: InboxReplyMessage }) {
   if (reply.attachments.length === 0) return null;
@@ -92,11 +122,13 @@ function ago(at: number, now: number): string {
 /** The person's reply: an ordinary message in the agent's chat, shown here on the right. */
 function ReplyTurn({
   reply,
+  turnKey,
   viewerId,
   names,
   now,
 }: {
   reply: InboxReplyMessage;
+  turnKey: string;
   viewerId: string;
   /** Names the item read knows (the latest replier); a reply message carries only a user id. */
   names: ReadonlyMap<string, string | null>;
@@ -105,7 +137,11 @@ function ReplyTurn({
   const text = replyDisplayText(reply);
   const who = replierName({ userId: reply.userId, name: names.get(reply.userId ?? '') }, viewerId);
   return (
-    <div className="flex min-w-0 flex-col items-end gap-1.5" data-testid="inbox-reply">
+    <div
+      className="flex min-w-0 flex-col items-end gap-1.5"
+      data-testid="inbox-reply"
+      data-entry-key={turnKey}
+    >
       <span className="sr-only">{who} replied:</span>
       {text && (
         <div className="sam-raised max-w-[85%] rounded-2xl rounded-br-md px-3 py-2 text-[15px] whitespace-pre-wrap break-words text-fg-primary [overflow-wrap:anywhere]">
@@ -121,15 +157,31 @@ function ReplyTurn({
   );
 }
 
-/** The agent's response on the item (an anchored comment, or a follow-up in its thread). */
-const ResponseTurn = forwardRef<
-  HTMLDivElement,
-  { body: string; at: number; now: number; controls?: ReactNode }
->(function ResponseTurn({ body, at, now, controls }, ref) {
+/**
+ * The agent's response on the item (an anchored comment, or a follow-up in its thread), with the
+ * files and links it attached under its text.
+ */
+function ResponseTurn({
+  projectId,
+  turnKey,
+  body,
+  links,
+  at,
+  now,
+  controls,
+}: {
+  projectId: string;
+  turnKey: string;
+  body: string;
+  links: InboxLink[];
+  at: number;
+  now: number;
+  controls?: ReactNode;
+}) {
   return (
     <AgentTurn
-      ref={ref}
       testId="inbox-response"
+      turnKey={turnKey}
       controls={controls}
       meta={`Responded on this item · ${ago(at, now)}`}
     >
@@ -138,9 +190,51 @@ const ResponseTurn = forwardRef<
       <div className="min-w-0 text-[15px] text-fg-secondary">
         <RenderedMarkdown content={body} inline />
       </div>
+      <InboxLinks projectId={projectId} links={links} label="Files and links on this response" />
     </AgentTurn>
   );
-});
+}
+
+/**
+ * The note SAM leaves when the agent edits the item: what changed, the agent's own line if it
+ * gave one, and the files and links the edit added. Without it an edit only changes the ask at
+ * the top, where a returning reader does not look.
+ */
+function UpdateTurn({
+  projectId,
+  turnKey,
+  update,
+  at,
+  now,
+  controls,
+}: {
+  projectId: string;
+  turnKey: string;
+  update: InboxItemUpdateNote;
+  at: number;
+  now: number;
+  controls?: ReactNode;
+}) {
+  return (
+    <AgentTurn testId="inbox-update" turnKey={turnKey} controls={controls} mark={<UpdateMark />}>
+      <p className="m-0 pt-1 text-[13px] break-words text-fg-muted [overflow-wrap:anywhere]">
+        <span className="font-medium text-fg-secondary">The agent updated this item.</span>{' '}
+        {updateNoteSummary(update)} · {ago(at, now)}
+      </p>
+      {update.note && (
+        // The agent's own line, as plain text.
+        <p className="m-0 text-sm whitespace-pre-wrap break-words text-fg-secondary [overflow-wrap:anywhere]">
+          {update.note}
+        </p>
+      )}
+      <InboxLinks
+        projectId={projectId}
+        links={update.addedLinks}
+        label="Files and links this update added"
+      />
+    </AgentTurn>
+  );
+}
 
 /** A person's comment in a response thread (a task discussion): theirs, not the agent's. */
 function CommentTurn({
@@ -172,15 +266,17 @@ function CommentTurn({
 }
 
 /**
- * Opening an item the agent has responded on starts at its latest response, where the answer
- * buttons are; a response that arrives while the item is open is announced. Both wait until the
- * newest response is known (`settled`), so pages read to find it announce nothing. Runs once per
- * item: the thread is keyed by ref, and a refetch never moves the reader.
+ * Opening an item starts at `opening`: the first thing the agent did since the reader's last
+ * reply, or its newest turn when nobody has replied (`openingEntryKey`). An agent turn that
+ * arrives while the item is open is announced. Both wait until the newest turn is known
+ * (`settled`), so pages read to find it announce nothing. Runs once per item: the thread is
+ * keyed by ref, and a refetch never moves the reader.
  */
-function useResponseArrivals(
+function useAgentArrivals(
   settled: boolean,
   latest: string | null,
-  latestRef: RefObject<HTMLDivElement | null>
+  opening: string | null,
+  threadRef: RefObject<HTMLDivElement | null>
 ): string {
   const seen = useRef<string | null | undefined>(undefined);
   const [announcement, setAnnouncement] = useState('');
@@ -188,22 +284,32 @@ function useResponseArrivals(
     if (!settled) return;
     if (seen.current === undefined) {
       seen.current = latest;
-      if (latest) latestRef.current?.scrollIntoView?.({ block: 'start' });
+      if (!opening) return;
+      const turns = threadRef.current?.querySelectorAll<HTMLElement>('[data-entry-key]') ?? [];
+      for (const turn of turns)
+        if (turn.dataset.entryKey === opening) {
+          turn.scrollIntoView?.({ block: 'start' });
+          break;
+        }
       return;
     }
     if (latest && latest !== seen.current) {
       seen.current = latest;
-      setAnnouncement('The agent responded on this item.');
+      setAnnouncement(
+        latest.startsWith('update:')
+          ? 'The agent updated this item.'
+          : 'The agent responded on this item.'
+      );
     }
-  }, [settled, latest, latestRef]);
+  }, [settled, latest, opening, threadRef]);
   return announcement;
 }
 
 /**
  * An inbox item as a conversation (idea 01M7N16AF5HDPH1ZND4D4RJ00J). The ask is the agent's first
- * message; the person's replies and the agent's responses follow in time order. The answer
- * controls sit on the newest agent turn, so there is only ever one set: inside the ask until the
- * agent responds, then on its latest response.
+ * message; the person's replies, the agent's responses and the notes of its edits follow in time
+ * order. The answer controls sit on the newest agent turn, so there is only ever one set: inside
+ * the ask until the agent responds or edits the item, then on that newest turn.
  */
 export function InboxConversationThread({
   item,
@@ -232,20 +338,21 @@ export function InboxConversationThread({
     itemRef: item.ref,
     first: conversation,
   });
-  const lastResponse = latestResponseId(thread.entries);
+  const lastAgentTurn = latestAgentEntryKey(thread.entries);
+  const opening = openingEntryKey(thread.entries);
   const latestReply = item.latestReply;
   const names = useMemo(
     () => new Map(latestReply ? [[latestReply.userId, latestReply.name]] : []),
     [latestReply]
   );
-  const latestRef = useRef<HTMLDivElement>(null);
-  const announcement = useResponseArrivals(thread.settled, lastResponse, latestRef);
+  const threadRef = useRef<HTMLDivElement>(null);
+  const announcement = useAgentArrivals(thread.settled, lastAgentTurn, opening, threadRef);
   return (
-    <div className="flex min-w-0 flex-col gap-5" data-testid="inbox-conversation">
+    <div ref={threadRef} className="flex min-w-0 flex-col gap-5" data-testid="inbox-conversation">
       <p role="status" className="sr-only">
         {announcement}
       </p>
-      <AgentTurn testId="inbox-ask" controls={lastResponse === null ? controls : undefined}>
+      <AgentTurn testId="inbox-ask" controls={lastAgentTurn === null ? controls : undefined}>
         <InboxItemBody
           item={item}
           context={context}
@@ -273,12 +380,19 @@ export function InboxConversationThread({
           </button>
         </div>
       )}
+      {thread.olderUpdateNotes && (
+        <p className="m-0 pl-[38px] text-xs text-fg-muted" data-testid="inbox-updates-truncated">
+          The agent edited this item many times. Only its most recent edits are shown.
+        </p>
+      )}
       {thread.entries.map((entry: InboxConversationEntry) => {
+        const key = entryKey(entry);
         switch (entry.kind) {
           case 'reply':
             return (
               <ReplyTurn
-                key={`reply:${entry.id}`}
+                key={key}
+                turnKey={key}
                 reply={entry.reply}
                 viewerId={viewerId}
                 names={names}
@@ -287,23 +401,31 @@ export function InboxConversationThread({
             );
           case 'comment':
             return (
-              <CommentTurn
-                key={`comment:${entry.id}`}
-                body={entry.body}
-                name={entry.name}
-                at={entry.at}
-                now={now}
-              />
+              <CommentTurn key={key} body={entry.body} name={entry.name} at={entry.at} now={now} />
             );
           case 'response':
             return (
               <ResponseTurn
-                key={`response:${entry.id}`}
-                ref={entry.id === lastResponse ? latestRef : undefined}
+                key={key}
+                turnKey={key}
+                projectId={item.projectId}
                 body={entry.body}
+                links={entry.links}
                 at={entry.at}
                 now={now}
-                controls={entry.id === lastResponse ? controls : undefined}
+                controls={key === lastAgentTurn ? controls : undefined}
+              />
+            );
+          case 'update':
+            return (
+              <UpdateTurn
+                key={key}
+                turnKey={key}
+                projectId={item.projectId}
+                update={entry.update}
+                at={entry.at}
+                now={now}
+                controls={key === lastAgentTurn ? controls : undefined}
               />
             );
         }
