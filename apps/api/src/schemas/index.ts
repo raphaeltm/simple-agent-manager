@@ -196,7 +196,7 @@ export {
   SaveDebugDiagnosisIdeaSchema,
   SendChatMessageSchema,
   StartChatSessionSchema,
-  TerminalRequestSchema,
   TtsRequestSchema,
   UIStandardUpsertSchema,
+  WorkspaceConnectionRequestSchema,
 } from './misc';

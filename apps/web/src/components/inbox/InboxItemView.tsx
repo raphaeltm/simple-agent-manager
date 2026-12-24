@@ -8,6 +8,7 @@ import { LibraryFileLink } from '../library/LibraryFileLink';
 import { RenderedMarkdown } from '../MarkdownRenderer';
 import {
   agentStateLong,
+  chipLinks,
   contextSummary,
   formatAge,
   isIrreversibleApproval,
@@ -21,12 +22,13 @@ import {
 
 /** Agent-chosen links as one scrolling row of chips; each resolves with the reader's access. */
 export function InboxLinkChips({ item }: { item: InboxItem }) {
-  if (item.links.length === 0) return null;
+  const links = chipLinks(item);
+  if (links.length === 0) return null;
   const chip =
     'flex h-11 max-w-[16rem] shrink-0 items-center gap-1.5 rounded-full border border-[var(--sam-chip-edge)] bg-[var(--sam-chip-bg)] px-3 text-[13px] text-fg-primary no-underline sm:h-9';
   return (
     <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none]">
-      {item.links.map((link) => {
+      {links.map((link) => {
         const Icon = linkIcon(link);
         const target = linkTarget(item.projectId, link);
         const content = (

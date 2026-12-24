@@ -1,6 +1,7 @@
 import type { AdminSettingDefinition } from './admin-setting-definitions';
 import { ACCOUNT_LINKING_SETTINGS } from './admin-settings-account-linking-definitions';
 import { APP_ROUTE_DNS_SETTINGS } from './admin-settings-app-route-dns-definitions';
+import { APPROVED_COMMAND_SETTINGS } from './admin-settings-approved-commands-definitions';
 import { CORE_SETTINGS } from './admin-settings-core-definitions';
 import { CREDENTIAL_SETUP_SETTINGS } from './admin-settings-credential-setup-definitions';
 import { DEPLOYMENT_NODE_EXISTENCE_SETTINGS } from './admin-settings-deployment-node-existence-definitions';
@@ -9,7 +10,7 @@ import { FEATURE_SETTINGS } from './admin-settings-features-definitions';
 import { GCP_CATALOG_SETTINGS } from './admin-settings-gcp-catalog-definitions';
 import { INFOMANIAK_SETTINGS } from './admin-settings-infomaniak-definitions';
 import { INSTRUCTION_BUDGET_SETTINGS } from './admin-settings-instructions-definitions';
-import { LIBRARY_MULTIPART_SETTINGS } from './admin-settings-library-definitions';
+import { LIBRARY_SETTINGS } from './admin-settings-library-definitions';
 import { LIFECYCLE_LATENCY_SETTINGS } from './admin-settings-lifecycle-latency-definitions';
 import { MESSAGE_MERGE_SETTINGS } from './admin-settings-message-merge-definitions';
 import { NODE_TUNNEL_SETTINGS } from './admin-settings-node-tunnel-definitions';
@@ -40,7 +41,8 @@ export {
 } from './admin-setting-definitions';
 const definitions = [
   ...REPOSITORY_SETTINGS,
-  ...LIBRARY_MULTIPART_SETTINGS,
+  ...APPROVED_COMMAND_SETTINGS,
+  ...LIBRARY_SETTINGS,
   ...ACCOUNT_LINKING_SETTINGS,
   ...TWO_FACTOR_SETTINGS,
   ...llmEndpointSettingDefinitions(),

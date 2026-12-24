@@ -1,9 +1,9 @@
 ---
 title: VM Agent Reference
-description: The Go agent running on each VM — managing terminals, containers, and AI coding agent sessions.
+description: The Go agent running on each VM — managing containers and AI coding agent sessions.
 ---
 
-The VM Agent is a Go binary (`packages/vm-agent/`) that runs on each provisioned node. It listens on port 8443 (HTTPS) and provides HTTP/WebSocket endpoints for terminal sessions, container management, and AI coding agent sessions (Claude Code, OpenAI Codex, Gemini CLI, Google Antigravity, Mistral Vibe, OpenCode, and Amp).
+The VM Agent is a Go binary (`packages/vm-agent/`) that runs on each provisioned node. It listens on port 8443 (HTTPS) and provides HTTP/WebSocket endpoints for container management and AI coding agent sessions (Claude Code, OpenAI Codex, Gemini CLI, Google Antigravity, Mistral Vibe, OpenCode, and Amp).
 
 ## HTTP Endpoints
 
@@ -14,20 +14,6 @@ GET /health
 ```
 
 Unauthenticated liveness check. Returns only `{ "status": "healthy" }` — no workspace IDs or other sensitive data are exposed. Richer diagnostics are available via the authenticated `/system-info`, `/metrics/export`, and `/debug-package` endpoints.
-
-### Shell Sessions
-
-```
-WebSocket /terminal/ws
-WebSocket /terminal/ws/multi
-```
-
-Opens a PTY terminal session inside the workspace container. Supports:
-
-- Binary and text frames
-- Terminal resize events
-- Ring buffer replay on reconnect (catches up missed output)
-- Multi-session terminal tabs
 
 ### Agent Sessions
 
@@ -202,14 +188,6 @@ Node-wide diagnostics require a node-scoped management token issued by the contr
 
 ## Subsystems
 
-### PTY Manager
-
-Manages terminal sessions with:
-
-- **Session multiplexing** — multiple terminals per workspace
-- **Ring buffer** — stores recent output for replay on reconnect
-- **Lifecycle management** — automatic cleanup on disconnect
-
 ### Container Manager
 
 Handles Docker operations:
@@ -347,6 +325,30 @@ The agent reads the following environment variables. Cloud-init supplies node id
 | `SECRET_EXEC_MAX_TIMEOUT_MS`                     | `3600000` (1 h)                               | Longest run time a command may ask for                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `SECRET_EXEC_OUTPUT_BYTES`                       | `65536`                                       | Output kept per stream (stdout and stderr), from the start                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `SECRET_EXEC_MAX_ACTIVE`                         | `8`                                           | Commands that can run at once on one VM agent                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+
+### Approved commands
+
+The VM agent runs approved commands in the agent's existing workspace container.
+It checks the task identity, active workspace and clean Git commit before launching
+the command. Setup runs without the reserved key. Commands that use a key discard
+both output streams in the container. Use trusted code and low-risk keys only,
+since other processes in the container may have access to the key during a run.
+
+| Variable                                 | Default   | Description                                                                         |
+| ---------------------------------------- | --------- | ----------------------------------------------------------------------------------- |
+| `APPROVED_COMMAND_MAX_TIMEOUT_MS`        | `3600000` | Longest allowed run, including setup and Git checks                                 |
+| `APPROVED_COMMAND_MAX_ACTIVE`            | `8`       | Concurrent attempts per VM agent, including completion reporting                    |
+| `APPROVED_COMMAND_BODY_BYTES`            | `1048576` | Maximum start request or callback response size                                     |
+| `APPROVED_COMMAND_OUTPUT_BYTES`          | `65536`   | Ordinary command output budget, split equally between the ends of stdout and stderr |
+| `APPROVED_COMMAND_CALLBACK_TIMEOUT_MS`   | `10000`   | Time limit for one authorization or completion request                              |
+| `APPROVED_COMMAND_CALLBACK_RETRY_MS`     | `5000`    | Pause between completion attempts                                                   |
+| `APPROVED_COMMAND_CALLBACK_MAX_ATTEMPTS` | `3`       | Total completion attempts per run, including retries after restart                  |
+| `APPROVED_COMMAND_RECOVERY_TIMEOUT_MS`   | `120000`  | Total time available to reconcile jobs at startup                                   |
+| `APPROVED_COMMAND_RECOVERY_BATCH_SIZE`   | `100`     | Stored jobs read per page during recovery                                           |
+
+With the defaults, the VM allows up to 40 seconds to report a result. If it
+loses the acknowledgement, SAM can query the saved result by run ID. Recovery
+never repeats the command. A run interrupted by a restart requires a new request.
 
 ### Log Retrieval Settings
 

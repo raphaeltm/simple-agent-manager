@@ -17,7 +17,7 @@ import { parsePositiveInt } from '../../lib/route-helpers';
 import {
   signNodeManagementToken,
   signPortAccessToken,
-  signTerminalToken,
+  signWorkspaceConnectionToken,
 } from '../../services/jwt';
 import { fetchNodeAgent } from '../../services/node-agent';
 import { getNodeBackendBaseUrl } from '../../services/node-agent-readiness';
@@ -159,7 +159,7 @@ export async function proxyToVmAgent(
   const workspace = await lookupWorkspaceForVmAgent(env, workspaceId, projectId);
 
   // Generate workspace token for VM agent auth
-  const { token } = await signTerminalToken(userId, workspaceId, env);
+  const { token } = await signWorkspaceConnectionToken(userId, workspaceId, env);
 
   // Construct VM agent URL (two-level subdomain to bypass CF same-zone routing)
   // Token sent as Bearer header (not query param) per workspace_routing.go contract
@@ -450,6 +450,27 @@ export async function proxySecretExecOnVm(
   jobId: string,
   body?: unknown
 ): Promise<unknown> {
+  return proxyWorkspaceJobOnVm(env, caller, 'secret-exec', operation, jobId, body);
+}
+/** Management-authenticated approved jobs never wake or recreate the workspace. */
+export async function proxyApprovedCommandOnVm(
+  env: Env,
+  caller: Pick<McpTokenData, 'workspaceId' | 'projectId' | 'userId' | 'agentSessionId'>,
+  operation: 'start' | 'status' | 'cancel',
+  runId: string,
+  body?: unknown
+): Promise<unknown> {
+  return proxyWorkspaceJobOnVm(env, caller, 'approved-commands', operation, runId, body);
+}
+
+async function proxyWorkspaceJobOnVm(
+  env: Env,
+  caller: Pick<McpTokenData, 'workspaceId' | 'projectId' | 'userId' | 'agentSessionId'>,
+  family: 'secret-exec' | 'approved-commands',
+  operation: 'start' | 'status' | 'cancel',
+  jobId: string,
+  body?: unknown
+): Promise<unknown> {
   const workspace = await lookupWorkspaceForVmAgent(env, caller.workspaceId, caller.projectId);
   const { token } = await signNodeManagementToken(
     caller.userId,
@@ -457,7 +478,7 @@ export async function proxySecretExecOnVm(
     workspace.id,
     env
   );
-  const base = `/workspaces/${encodeURIComponent(workspace.id)}/mcp/secret-exec`;
+  const base = `/workspaces/${encodeURIComponent(workspace.id)}/mcp/${family}`;
   const path =
     operation === 'start'
       ? base

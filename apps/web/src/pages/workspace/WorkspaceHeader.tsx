@@ -12,7 +12,7 @@ export interface WorkspaceHeaderProps {
   workspace: WorkspaceResponse | null;
   isMobile: boolean;
   isRunning: boolean;
-  terminalToken: string | null;
+  connectionToken: string | null;
   error: string | null;
   gitChangeCount: number;
   gitStatusStale: boolean;
@@ -41,7 +41,7 @@ export function WorkspaceHeader({
   workspace,
   isMobile,
   isRunning,
-  terminalToken,
+  connectionToken,
   error,
   gitChangeCount,
   gitStatusStale,
@@ -175,7 +175,7 @@ export function WorkspaceHeader({
       <div style={{ flex: isMobile ? undefined : 1 }} />
 
       {/* Worktree selector */}
-      {isRunning && terminalToken && workspace?.url && workspace?.id && (
+      {isRunning && connectionToken && workspace?.url && workspace?.id && (
         <WorktreeSelector
           worktrees={worktrees}
           activeWorktree={activeWorktree}
@@ -217,7 +217,7 @@ export function WorkspaceHeader({
       )}
 
       {/* File browser button */}
-      {isRunning && terminalToken && (
+      {isRunning && connectionToken && (
         <FileBrowserButton
           onClick={onOpenFileBrowser}
           isMobile={isMobile}
@@ -226,7 +226,7 @@ export function WorkspaceHeader({
       )}
 
       {/* Git changes button */}
-      {isRunning && terminalToken && (
+      {isRunning && connectionToken && (
         <GitChangesButton
           onClick={onOpenGitChanges}
           changeCount={gitChangeCount}
@@ -237,7 +237,7 @@ export function WorkspaceHeader({
       )}
 
       {/* Mobile command palette access */}
-      {isRunning && terminalToken && isMobile && (
+      {isRunning && connectionToken && isMobile && (
         <CommandPaletteButton onClick={onOpenCommandPalette} isMobile compactMobile />
       )}
 

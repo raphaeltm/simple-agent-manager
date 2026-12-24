@@ -127,7 +127,7 @@ Each card shows the task's status, the project it belongs to, when you submitted
 
 A sleeping conversation still counts as active — you can wake it for up to a week — which is why the list is ranked by recent messages rather than by start time: whatever you touched most recently stays on top, and dormant work drops off. The list only includes your own tasks that are queued, in progress, or asleep: finished, cancelled, and failed tasks are left out (even a failed task whose chat you can still wake), and so are teammates' tasks in a shared project. Find those in the project's session list. Anything an agent needs from you (a question, a permission, a secret, a review) lands in your [Inbox](/docs/guides/inbox/), with a notification; so do the **Problems** SAM files when a task fails to start or a chat can't wake. Open **Inbox** in the navigation to answer from one list instead of visiting each chat. A project's [Overview](/docs/guides/project-overview/) shows its share under **Needs you**. To choose which notifications you get, see [Notifications](/docs/guides/notifications/).
 
-That's the whole loop: **pick a repository → chat → ask for a pull request → review it.** No terminal or server setup required.
+That's the whole loop: **pick a repository → chat → ask for a pull request → review it.** No server setup required.
 
 ## Self-Hosting
 

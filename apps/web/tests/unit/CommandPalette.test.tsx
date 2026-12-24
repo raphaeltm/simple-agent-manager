@@ -5,18 +5,18 @@ import { CommandPalette } from '../../src/components/CommandPalette';
 import type { WorkspaceTabItem } from '../../src/components/WorkspaceTabStrip';
 import { getPaletteShortcuts } from '../../src/lib/keyboard-shortcuts';
 
-function makeTabs(...specs: Array<[string, string, 'terminal' | 'chat']>): WorkspaceTabItem[] {
+function makeTabs(...specs: Array<[string, string, 'chat']>): WorkspaceTabItem[] {
   return specs.map(([id, title, kind]) => ({
     id,
     kind,
-    sessionId: id.replace(/^(terminal|chat):/, ''),
+    sessionId: id.replace(/^chat:/, ''),
     title,
     statusColor: '#9ece6a',
   }));
 }
 
 const testTabs = makeTabs(
-  ['terminal:t1', 'Terminal 1', 'terminal'],
+  ['chat:c0', 'Chat 0', 'chat'],
   ['chat:c1', 'My API Worker', 'chat'],
   ['chat:c2', 'Claude Code 2', 'chat']
 );
@@ -62,7 +62,7 @@ describe('CommandPalette', () => {
 
   it('renders tab results when query is empty', () => {
     renderPalette();
-    expect(screen.getByText('Terminal 1')).toBeDefined();
+    expect(screen.getByText('Chat 0')).toBeDefined();
     expect(screen.getByText('My API Worker')).toBeDefined();
     expect(screen.getByText('Claude Code 2')).toBeDefined();
   });
@@ -90,8 +90,8 @@ describe('CommandPalette', () => {
     const options = screen.getAllByRole('option');
     const tabOption = options.find((o) => o.textContent?.includes('My API Worker'));
     expect(tabOption).toBeDefined();
-    // Terminal 1 should be filtered out (no "api" match)
-    const termOption = options.find((o) => o.textContent?.includes('Terminal 1'));
+    // Chat 0 should be filtered out (no "api" match)
+    const termOption = options.find((o) => o.textContent?.includes('Chat 0'));
     expect(termOption).toBeUndefined();
   });
 

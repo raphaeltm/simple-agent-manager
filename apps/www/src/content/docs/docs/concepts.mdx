@@ -11,7 +11,7 @@ A **workspace** is the environment an AI coding agent runs in: your repository, 
 
 Every workspace has one or more agent chat sessions and its own lifecycle: `pending` → `creating` → `running` → `sleeping` → `recovery`, plus terminal stop and delete states. Sleeping is resumable for seven days; archive is terminal.
 
-A **VM workspace** additionally gives the agent a full Linux toolchain, Docker, and your `.devcontainer`; a browser-based terminal for hands-on work; and automatic port detection for dev servers (see below). An **Instant** workspace trades all of that for a start measured in seconds.
+A **VM workspace** additionally gives the agent a full Linux toolchain, Docker, and your `.devcontainer`; and automatic port detection for dev servers (see below). An **Instant** workspace trades all of that for a start measured in seconds.
 
 Workspace compute is **ephemeral**. Persistent sessions preserve the home directory and uncommitted repository state while sleeping. If snapshots keep failing, SAM releases idle compute while keeping the conversation and available backups; unpublished files and saved agent state may be lost. Either way the snapshot expires after seven days, so push anything you need to keep longer.
 
@@ -159,7 +159,7 @@ You choose which agent to run by selecting an **agent profile** in the chat. See
 Sessions support:
 
 - Streaming responses (real-time output as the agent works)
-- Multiple concurrent sessions per workspace (each in its own terminal tab)
+- Multiple concurrent sessions per workspace (each in its own chat tab)
 - Persistence across page refreshes (tabs restored from VM Agent SQLite)
 - **Conversation forking** — start a new session linked to this one, whose agent can read the original conversation, to explore an alternative
 - **Voice input** and **text-to-speech playback**

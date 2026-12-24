@@ -39,9 +39,9 @@ vi.mock('../../../src/services/file-library', () => ({
 }));
 
 // Mock JWT service
-const mockSignTerminalToken = vi.fn().mockResolvedValue({ token: 'mock-jwt-token' });
+const mockSignWorkspaceConnectionToken = vi.fn().mockResolvedValue({ token: 'mock-jwt-token' });
 vi.mock('../../../src/services/jwt', () => ({
-  signTerminalToken: (...args: unknown[]) => mockSignTerminalToken(...args),
+  signWorkspaceConnectionToken: (...args: unknown[]) => mockSignWorkspaceConnectionToken(...args),
 }));
 
 // Mock global fetch for VM agent calls
@@ -971,7 +971,7 @@ describe('MCP Library Tools', () => {
       vi.clearAllMocks();
       mockD1 = createMockD1();
       mockEnv.DATABASE = mockD1 as unknown as D1Database;
-      mockSignTerminalToken.mockResolvedValue({ token: 'mock-jwt-token' });
+      mockSignWorkspaceConnectionToken.mockResolvedValue({ token: 'mock-jwt-token' });
 
       mockGetFile.mockResolvedValueOnce({
         file: { id: existingFileId, filename: 'report.txt', sizeBytes: 300 },

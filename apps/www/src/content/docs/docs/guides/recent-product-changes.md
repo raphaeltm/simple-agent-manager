@@ -11,14 +11,9 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
 
 Most of these arrived in v2026.12.16; the release is named where it's later.
 
-- **Terminal tabs everywhere** (v2026.12.21.2). A workspace's page shows its shells as tabs beside
-  the agent chat: open another shell with **+** → **Terminal**, rename a shell's tab by
-  double-clicking it, and close a shell from its **×**. Installations deployed by the installer
-  used to show a single shell with no tabs. Each shell's tab shows its branch, which can crowd out
-  the shell's name: hover the tab, or look under **Sessions** in the sidebar, to see which is which.
-  → [Terminal](/docs/guides/creating-workspaces/#terminal)
+- **Human terminals have been removed.** Ask the agent to run commands in chat. Workspace chat, files, Git, and boot logs remain available.
 - **The Library has no folder limit, and `_` works** (v2026.12.16.2). A project could hold at most
-  500 Library folders; now it holds as many as its files need (up to 10,000 files and 2 GB). In a
+  500 Library folders; now it holds as many as its files need, within its file and storage limits. In a
   Library of 300 files or more, a search containing `_` found nothing; listing a folder whose name
   contains `_` together with its subfolders, as agents do, returned nothing; and folders inside
   such a folder did not show. All three work now. The Library also has its own guide.
@@ -120,9 +115,6 @@ Also for self-hosters and admins:
   Cloudflare API error; it now returns the matching logs (v2026.12.16).
 - **Deploy Production runs only when you start it**: it has no automatic trigger at all. No action
   needed.
-- **Terminal tabs are on in every deploy** (v2026.12.21.2; see **For everyone**). Only a web app
-  you build yourself with `VITE_FEATURE_MULTI_TERMINAL=false` shows one shell.
-  → [Web UI (Build-Time)](/docs/reference/configuration/#web-ui-build-time)
 - **`LIBRARY_MAX_DIRECTORIES_PER_PROJECT` is gone** with the folder limit; a value you set is
   ignored.
 - **New Worker variables bound Files browsing of SAM-native repositories**
@@ -344,7 +336,6 @@ Also changed:
   Mode map to Vibe's own modes, and Manual or Don't Ask to asking first.
   → [AI Agents](/docs/guides/agents/)
 - **Amp chats, and chats using an MCP server configured without headers, no longer fail to start.**
-- **The terminal moved to xterm 6.** Nothing to do; a hidden terminal tab no longer shrinks.
 
 ### For self-hosters & admins
 
@@ -363,7 +354,7 @@ Which release brought what, if you update a self-hosted instance:
   spike escalation.
 - **v2026.11.22**: the debug agent and AI proxy moved off retired Workers AI models.
 - **v2026.11.23**: the agent model refresh, release of deployment servers deleted at the provider,
-  DNS cleanup for released deployment nodes, xterm 6.
+  DNS cleanup for released deployment nodes.
 - **v2026.11.24**: project chats check access before streaming.
 - **v2026.12.12** (the next release after v2026.11.24): installer takeover of an existing
   SAM, installation keys kept only in the API Worker, the AI spending ceiling on AI Gateway

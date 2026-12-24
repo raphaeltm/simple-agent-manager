@@ -30,7 +30,7 @@ const {
   mockClearLibraryCache,
   mockClearLegacyLibraryCache,
   mockBroadcastAuthRevocation,
-  mockCleanupTerminalSecrets,
+  mockCleanupAuthSecrets,
   mockInitAuthBroadcastListener,
   mockResetAuthRevoked,
   mockTeardownAuthBroadcastListener,
@@ -40,7 +40,7 @@ const {
   mockClearLibraryCache: vi.fn(),
   mockClearLegacyLibraryCache: vi.fn(),
   mockBroadcastAuthRevocation: vi.fn(),
-  mockCleanupTerminalSecrets: vi.fn(),
+  mockCleanupAuthSecrets: vi.fn(),
   mockInitAuthBroadcastListener: vi.fn(),
   mockResetAuthRevoked: vi.fn(),
   mockTeardownAuthBroadcastListener: vi.fn(),
@@ -57,9 +57,9 @@ vi.mock('../../../src/lib/library-cache', async (importOriginal) => ({
   clearLegacyLibraryCache: mockClearLegacyLibraryCache,
 }));
 
-vi.mock('../../../src/lib/terminal-cleanup', () => ({
+vi.mock('../../../src/lib/auth-cleanup', () => ({
   broadcastAuthRevocation: mockBroadcastAuthRevocation,
-  cleanupTerminalSecrets: mockCleanupTerminalSecrets,
+  cleanupAuthSecrets: mockCleanupAuthSecrets,
   initAuthBroadcastListener: mockInitAuthBroadcastListener,
   resetAuthRevoked: mockResetAuthRevoked,
   teardownAuthBroadcastListener: mockTeardownAuthBroadcastListener,
@@ -316,7 +316,7 @@ describe('AuthProvider', () => {
     expect(mockClearLegacyLibraryCache).toHaveBeenCalledTimes(1);
     clearQueryCacheSpy.mockClear();
     mockBroadcastAuthRevocation.mockClear();
-    mockCleanupTerminalSecrets.mockClear();
+    mockCleanupAuthSecrets.mockClear();
     mockResetAuthRevoked.mockClear();
 
     mockUseSession.mockReturnValue({
@@ -335,7 +335,7 @@ describe('AuthProvider', () => {
     expect(mockClearLibraryCache).not.toHaveBeenCalled();
     expect(mockClearLegacyLibraryCache).toHaveBeenCalledTimes(1);
     expect(clearQueryCacheSpy).not.toHaveBeenCalled();
-    expect(mockCleanupTerminalSecrets).not.toHaveBeenCalled();
+    expect(mockCleanupAuthSecrets).not.toHaveBeenCalled();
     expect(mockBroadcastAuthRevocation).not.toHaveBeenCalled();
     expect(mockResetAuthRevoked).not.toHaveBeenCalled();
   });
@@ -352,7 +352,7 @@ describe('AuthProvider', () => {
     mockClearLegacyLibraryCache.mockClear();
     clearQueryCacheSpy.mockClear();
     mockBroadcastAuthRevocation.mockClear();
-    mockCleanupTerminalSecrets.mockClear();
+    mockCleanupAuthSecrets.mockClear();
     mockResetAuthRevoked.mockClear();
 
     mockUseSession.mockReturnValue({
@@ -371,7 +371,7 @@ describe('AuthProvider', () => {
     expect(mockClearLibraryCache).toHaveBeenCalledWith('user:u1');
     expect(mockClearLegacyLibraryCache).toHaveBeenCalledOnce();
     expect(clearQueryCacheSpy).toHaveBeenCalledOnce();
-    expect(mockCleanupTerminalSecrets).toHaveBeenCalledOnce();
+    expect(mockCleanupAuthSecrets).toHaveBeenCalledOnce();
     expect(mockBroadcastAuthRevocation).toHaveBeenCalledOnce();
     expect(mockResetAuthRevoked).not.toHaveBeenCalled();
   });
@@ -389,7 +389,7 @@ describe('AuthProvider', () => {
     mockClearLegacyLibraryCache.mockClear();
     clearQueryCacheSpy.mockClear();
     mockBroadcastAuthRevocation.mockClear();
-    mockCleanupTerminalSecrets.mockClear();
+    mockCleanupAuthSecrets.mockClear();
     mockResetAuthRevoked.mockClear();
 
     mockUseSession.mockReturnValue({
@@ -413,7 +413,7 @@ describe('AuthProvider', () => {
     expect(mockClearLibraryCache).not.toHaveBeenCalledWith('user:u2');
     expect(mockClearLegacyLibraryCache).toHaveBeenCalledOnce();
     expect(clearQueryCacheSpy).toHaveBeenCalledOnce();
-    expect(mockCleanupTerminalSecrets).toHaveBeenCalledOnce();
+    expect(mockCleanupAuthSecrets).toHaveBeenCalledOnce();
     expect(mockBroadcastAuthRevocation).toHaveBeenCalledOnce();
     expect(mockResetAuthRevoked).toHaveBeenCalledOnce();
   });
