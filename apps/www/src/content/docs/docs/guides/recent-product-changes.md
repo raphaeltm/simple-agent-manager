@@ -18,7 +18,7 @@ Most of these arrived in v2026.12.16; the release is named where it's later.
   the shell's name: hover the tab, or look under **Sessions** in the sidebar, to see which is which.
   → [Terminal](/docs/guides/creating-workspaces/#terminal)
 - **The Library has no folder limit, and `_` works** (v2026.12.16.2). A project could hold at most
-  500 Library folders; now it holds as many as its files need (up to 10,000 files and 2 GB). In a
+  500 Library folders; now it holds as many as its files need, within its file and storage limits. In a
   Library of 300 files or more, a search containing `_` found nothing; listing a folder whose name
   contains `_` together with its subfolders, as agents do, returned nothing; and folders inside
   such a folder did not show. All three work now. The Library also has its own guide.
