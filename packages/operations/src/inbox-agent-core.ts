@@ -19,19 +19,11 @@ import * as v from 'valibot';
 
 import { OperationError } from './errors';
 import { AgentLinkInputSchema, checkedLinks } from './inbox-agent-links';
-import {
-  AGENT_ITEM_NOT_FOUND,
-  agentAskId,
-  type AgentInboxSource,
-  findSimilarAsks,
-} from './inbox-agent-reads';
+import { type AgentInboxSource, findSimilarAsks } from './inbox-agent-reads';
 import { createAsk } from './inbox-ask-create-core';
 import { questionSchedule } from './inbox-question-schedule';
-import { inboxObservedReplyId } from './inbox-reply-core';
 import { inboxTitle } from './inbox-rows';
 import { getInboxLimits, type InboxLimits } from './inbox-settings';
-import { signalAskAudience } from './inbox-signal';
-import { recordActivity } from './inbox-task-rows';
 import { sanitizeUserInput } from './sanitize-user-input';
 import type { OperationContext } from './types';
 
@@ -86,12 +78,12 @@ export interface AgentFileResult {
   similar: InboxSimilarItem[];
 }
 
-function clean(value: string | undefined): string {
+export function clean(value: string | undefined): string {
   return value === undefined ? '' : sanitizeUserInput(value).trim();
 }
 
 /** A one-sentence title: one line, within `inbox.titleMaxChars`. */
-function checkedTitle(raw: string, limits: InboxLimits): string {
+export function checkedTitle(raw: string, limits: InboxLimits): string {
   const title = clean(raw);
   if (!title) throw new OperationError('invalid_input', 'title is required');
   if (/[\r\n]/.test(title))
@@ -283,188 +275,4 @@ export function fileAgentResult(
   rawInput: AgentResultInput
 ): Promise<AgentFileResult> {
   return fileAcknowledged(ctx, source, 'result', rawInput);
-}
-
-/** The kinds an agent files; it may only edit or cancel these (never a SAM `error` item). */
-const AGENT_KINDS_SQL = `kind IN ('question', 'review', 'result', 'task')`;
-
-/** Report why an update or cancel matched nothing: missing (or not this chat's) vs. closed. */
-async function explainNoMatch(
-  ctx: OperationContext,
-  source: AgentInboxSource,
-  askId: string
-): Promise<never> {
-  const row = await ctx.env.DATABASE.prepare(
-    `SELECT status FROM asks
-      WHERE id = ? AND project_id = ? AND source_session_id = ? AND ${AGENT_KINDS_SQL}`
-  )
-    .bind(askId, source.projectId, source.sessionId)
-    .first<{ status: string }>();
-  if (!row) throw new OperationError('not_found', AGENT_ITEM_NOT_FOUND);
-  throw new OperationError('conflict', `This inbox item is already ${row.status}`);
-}
-
-export const AgentUpdateInputSchema = v.object({
-  ref: v.string(),
-  replyMessageId: v.optional(v.string()),
-  title: v.optional(v.string()),
-  why: v.optional(v.string()),
-  links: v.optional(v.array(AgentLinkInputSchema)),
-});
-
-/** Edit the wording or links of an open item this chat filed. */
-export async function updateAgentAsk(
-  ctx: OperationContext,
-  source: AgentInboxSource,
-  rawInput: v.InferInput<typeof AgentUpdateInputSchema>
-): Promise<{ ref: string; status: 'open' }> {
-  const input = v.parse(AgentUpdateInputSchema, rawInput);
-  const askId = agentAskId(input.ref);
-  if (input.title === undefined && input.why === undefined && input.links === undefined)
-    throw new OperationError('invalid_input', 'Give title, why or links to change');
-  const limits = await getInboxLimits(ctx);
-  const title = input.title === undefined ? null : checkedTitle(input.title, limits);
-  const why = input.why === undefined ? undefined : clean(input.why);
-  if (why && why.length > limits.bodyMaxChars)
-    throw new OperationError('invalid_input', `why exceeds ${limits.bodyMaxChars} characters`);
-  const links =
-    input.links === undefined
-      ? undefined
-      : await checkedLinks(ctx, source.projectId, input.links, limits);
-  const observedReplyId = await inboxObservedReplyId(
-    ctx,
-    source.projectId,
-    input.ref,
-    source.sessionId,
-    input.replyMessageId
-  );
-  const actedAt = Date.now();
-  const update = ctx.env.DATABASE.prepare(
-    `UPDATE asks
-        SET title = COALESCE(?, title),
-            body_md = CASE WHEN ? THEN ? ELSE body_md END,
-            links_json = CASE WHEN ? THEN ? ELSE links_json END,
-            updated_at = ?
-      WHERE id = ? AND project_id = ? AND source_session_id = ? AND ${AGENT_KINDS_SQL}
-        AND status = 'open' AND (expires_at IS NULL OR expires_at > ?)`
-  ).bind(
-    title,
-    why === undefined ? 0 : 1,
-    why || null,
-    links === undefined ? 0 : 1,
-    links && links.length > 0 ? JSON.stringify(links) : null,
-    actedAt,
-    askId,
-    source.projectId,
-    source.sessionId,
-    actedAt
-  );
-  // Wording and resurfacing are one mutation: a failed acknowledgement must not leave
-  // changed wording hidden in Archived. Only the explicitly observed reply is acknowledged.
-  const results = await ctx.env.DATABASE.batch([
-    update,
-    ctx.env.DATABASE.prepare(
-      `UPDATE inbox_replies SET agent_acted_at = ?
-       WHERE project_id = ? AND item_ref = ? AND id = ?
-         AND EXISTS (SELECT 1 FROM asks WHERE id = ? AND project_id = ?
-           AND source_session_id = ? AND ${AGENT_KINDS_SQL} AND status = 'open'
-           AND (expires_at IS NULL OR expires_at > ?))`
-    ).bind(
-      actedAt,
-      source.projectId,
-      input.ref,
-      observedReplyId,
-      askId,
-      source.projectId,
-      source.sessionId,
-      actedAt
-    ),
-  ]);
-  if ((results[0]?.meta?.changes ?? 0) !== 1) await explainNoMatch(ctx, source, askId);
-  // An edit sends no notification: refresh the open inboxes of the people who see it.
-  await signalAskAudience(ctx, source.projectId, askId, [source.userId]);
-  return { ref: input.ref, status: 'open' };
-}
-
-export const AgentCancelInputSchema = v.object({
-  ref: v.string(),
-  reason: v.pipe(v.string(), v.maxLength(500)),
-});
-
-/**
- * Close an open item this chat filed because it became moot. The reason is recorded on the item;
- * no notice is queued (the agent did it), and a blocking question stops pausing the chat.
- */
-export async function cancelAgentAsk(
-  ctx: OperationContext,
-  source: AgentInboxSource,
-  rawInput: v.InferInput<typeof AgentCancelInputSchema>
-): Promise<{ ref: string; status: 'cancelled' }> {
-  const input = v.parse(AgentCancelInputSchema, rawInput);
-  const askId = agentAskId(input.ref);
-  const reason = clean(input.reason);
-  if (!reason) throw new OperationError('invalid_input', 'reason is required');
-  const now = Date.now();
-  const closed = await ctx.env.DATABASE.prepare(
-    `UPDATE asks
-        SET status = 'cancelled', answer_json = ?, resolved_at = ?, updated_at = ?, notified_at = ?
-      WHERE id = ? AND project_id = ? AND source_session_id = ? AND ${AGENT_KINDS_SQL}
-        AND status = 'open'
-        AND NOT EXISTS (SELECT 1 FROM inbox_replies WHERE project_id = asks.project_id
-          AND item_ref = ? AND agent_acted_at IS NULL)
-      RETURNING kind, blocking`
-  )
-    .bind(
-      JSON.stringify({ cancelReason: reason }),
-      now,
-      now,
-      now,
-      askId,
-      source.projectId,
-      source.sessionId,
-      input.ref
-    )
-    .first<{ kind: string; blocking: number }>();
-  if (!closed) {
-    const pending = await ctx.env.DATABASE.prepare(
-      `SELECT id FROM inbox_replies WHERE project_id = ? AND item_ref = ? AND agent_acted_at IS NULL
-         AND EXISTS (SELECT 1 FROM asks WHERE id = ? AND project_id = ? AND source_session_id = ? AND ${AGENT_KINDS_SQL}) LIMIT 1`
-    )
-      .bind(source.projectId, input.ref, askId, source.projectId, source.sessionId)
-      .first();
-    if (pending)
-      throw new OperationError(
-        'conflict',
-        'Handle outstanding replies before cancelling this item'
-      );
-    return explainNoMatch(ctx, source, askId);
-  }
-  if (closed.kind === 'task') {
-    // A moot human task leaves the person's list; its history says why, and its watches wind
-    // down like a closed task's.
-    await ctx.ports.inboxTasks.closeWatches(
-      source.projectId,
-      askId,
-      (await getInboxLimits(ctx)).closedTaskWatchHours
-    );
-    await recordActivity(ctx, {
-      projectId: source.projectId,
-      askId,
-      kind: 'cancelled',
-      actorKind: 'agent',
-      actorId: source.sessionId,
-      at: now,
-    });
-  }
-  if (closed.kind === 'question' && closed.blocking === 1) {
-    await ctx.ports.inbox.withdrawQuestion({
-      projectId: source.projectId,
-      sessionId: source.sessionId,
-      askId,
-    });
-  }
-  // A task's cancel was signalled with its activity row (`recordActivity`).
-  if (closed.kind !== 'task')
-    await signalAskAudience(ctx, source.projectId, askId, [source.userId]);
-  return { ref: input.ref, status: 'cancelled' };
 }

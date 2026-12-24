@@ -1,9 +1,15 @@
 /** Agent choices on an inbox reply. Ownership always comes from the verified source chat. */
-import type { InboxItemCommentThread } from '@simple-agent-manager/shared';
+import {
+  formatInboxRef,
+  type InboxItemCommentThread,
+  type InboxLink,
+} from '@simple-agent-manager/shared';
 import * as v from 'valibot';
 
 import { OperationError } from './errors';
+import { AgentLinkInputSchema, checkedLinks } from './inbox-agent-links';
 import type { AgentInboxSource } from './inbox-agent-reads';
+import { responseMutationId, storeResponseLinks } from './inbox-conversation-entries';
 import { parseRefOrNotFound } from './inbox-item-core';
 import { inboxObservedReplyId, markInboxAgentActed } from './inbox-reply-core';
 import { getInboxLimits } from './inbox-settings';
@@ -14,6 +20,11 @@ import type { OperationContext } from './types';
 export const AgentRespondInputSchema = v.object({
   ref: v.string(),
   body: v.string(),
+  /**
+   * References handed over with this response (a Library file shows as a preview card under
+   * it). Omitted or empty attaches nothing. The same words with other links is a new response.
+   */
+  links: v.optional(v.array(AgentLinkInputSchema)),
   replyMessageId: v.optional(v.string()),
 });
 export const AgentResolveInputSchema = v.object({ ref: v.string(), replyMessageId: v.string() });
@@ -88,7 +99,7 @@ export async function respondToAgentInboxItem(
   ctx: OperationContext,
   source: AgentInboxSource,
   raw: v.InferInput<typeof AgentRespondInputSchema>
-): Promise<{ ref: string; thread: InboxItemCommentThread }> {
+): Promise<{ ref: string; thread: InboxItemCommentThread; links: InboxLink[] }> {
   const input = v.parse(AgentRespondInputSchema, raw);
   const body = sanitizeUserInput(input.body).trim();
   const limits = await getInboxLimits(ctx);
@@ -98,6 +109,10 @@ export async function respondToAgentInboxItem(
       `body must contain 1 to ${limits.answerMaxChars} characters`
     );
   await requireSourceItem(ctx, source, input.ref);
+  // Checked as this project's before anything is written: a refused link stores no response.
+  const links = input.links?.length
+    ? await checkedLinks(ctx, source.projectId, input.links, limits)
+    : [];
   const observedReplyId = await inboxObservedReplyId(
     ctx,
     source.projectId,
@@ -107,13 +122,18 @@ export async function respondToAgentInboxItem(
   );
   // Repeating this response in the same reply epoch repairs a failed D1 acknowledgement
   // through the comment core's durable receipt, without creating a second response thread.
+  // The links are part of what a response is: the same words with other files is a new
+  // response, never a silent change to one the person already read. A response without links
+  // keeps the identity it had before responses could carry any.
+  const identity: unknown[] = [source.sessionId, input.ref, observedReplyId, body];
+  if (links.length > 0) identity.push(links.map((link) => [link.kind, link.id, link.label]));
   const digest = new Uint8Array(
-    await crypto.subtle.digest(
-      'SHA-256',
-      new TextEncoder().encode(JSON.stringify([source.sessionId, input.ref, observedReplyId, body]))
-    )
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(identity)))
   );
-  const clientMutationId = `inbox-response:${Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+  const clientMutationId = responseMutationId(
+    Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+    links.length > 0
+  );
   const created = await ctx.ports.inboxTasks.createComment(source.projectId, {
     askId: inboxCommentAnchor(input.ref),
     body,
@@ -121,6 +141,17 @@ export async function respondToAgentInboxItem(
     actor: { kind: 'agent', id: source.sessionId, name: null },
   });
   const parsed = parseRefOrNotFound(input.ref);
+  // Straight after the comment, before any check that can still refuse. Readers withhold a
+  // response sent with links until this row exists (`withConversationEntries`), so a failure
+  // here never shows the words without the files. Repeating the response returns the same
+  // thread, so the retry repairs it instead of leaving a second response.
+  await storeResponseLinks(ctx, {
+    projectId: source.projectId,
+    itemRef: formatInboxRef(parsed),
+    sessionId: source.sessionId,
+    threadId: created.thread.id,
+    links,
+  });
   if (parsed.store === 'attention' || observedReplyId === 0) {
     // Attention is canonical in ProjectData, so re-read after the comment await. A permission
     // rejected by this reply stays eligible for an agent response after its marker settles.
@@ -149,7 +180,7 @@ export async function respondToAgentInboxItem(
   if (parsed.store === 'ask')
     await signalAskAudience(ctx, source.projectId, parsed.id, [...audience]);
   else await signalPeople(ctx, source.projectId, [...audience]);
-  return { ref: input.ref, thread: created.thread };
+  return { ref: input.ref, thread: created.thread, links };
 }
 
 export async function resolveAgentInboxItem(

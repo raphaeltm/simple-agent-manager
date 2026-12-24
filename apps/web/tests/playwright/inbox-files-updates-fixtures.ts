@@ -1,0 +1,332 @@
+/**
+ * Mock data for the Inbox v2 slice 1 audit: files in agent responses and visible update notes.
+ * Layered over `setupInboxMocks` (routes registered later win): these items, their conversations
+ * and the Library files their cards read.
+ */
+import type { Page } from '@playwright/test';
+
+import { type InboxMockState, REPLY_ITEMS, setupInboxMocks } from './inbox-fixtures';
+
+const NOW = Date.now();
+const MIN = 60_000;
+const at = (minutes: number) => NOW - minutes * MIN;
+
+type Link = { kind: string; id: string; label: string | null };
+
+const LONG_NAME =
+  'inbox-v2-proposal-final-revised-after-review-with-the-design-team-and-the-second-round-of-comments-from-the-24-december-thread-including-every-rendering-and-the-walkthrough-notes-export-2026-12-24T14-26-00Z-do-not-rename.pdf';
+const LONG_URL =
+  'https://logs.example.com/a/very/long/unbroken/path/segment/that/should/never/push/the/layout/sideways/even/inside/an/update/note/or/a/file/card/label';
+
+/** Library files by id: metadata, and the picture a preview read returns. */
+export const FILES: Record<
+  string,
+  { filename: string; mimeType: string; sizeBytes: number; svg?: string; status?: number }
+> = {
+  FPDF: { filename: 'inbox-v2-proposal.pdf', mimeType: 'application/pdf', sizeBytes: 2_560_000 },
+  FVIDEO: { filename: 'inbox-v2-walkthrough.mp4', mimeType: 'video/mp4', sizeBytes: 6_600_000 },
+  FWIDE: {
+    filename: 'desktop-item-with-files.png',
+    mimeType: 'image/png',
+    sizeBytes: 412_000,
+    svg: picture(1280, 800, '#123a2c', 'Desktop: item with files'),
+  },
+  FTALL: {
+    filename: 'mobile-end-of-thread.png',
+    mimeType: 'image/png',
+    sizeBytes: 198_000,
+    svg: picture(375, 1400, '#2a2440', 'Mobile: end of thread'),
+  },
+  FLONG: { filename: LONG_NAME, mimeType: 'application/pdf', sizeBytes: 18_400_000 },
+  FCSV: { filename: 'ops-export.csv', mimeType: 'text/csv', sizeBytes: 4_000_000 },
+  FMD: { filename: 'notes.md', mimeType: 'text/markdown', sizeBytes: 3_200 },
+  FRTL: {
+    filename: 'تقرير-الربع-الرابع 📊 «final».pdf',
+    mimeType: 'application/pdf',
+    sizeBytes: 900,
+  },
+  FEMPTY: { filename: 'empty.bin', mimeType: 'application/octet-stream', sizeBytes: 0 },
+  // The metadata read fails for a reason other than "gone": the card stays a plain link.
+  FERROR: { filename: 'unreadable.pdf', mimeType: 'application/pdf', sizeBytes: 1, status: 500 },
+  // The file exists, but this reader's access does not reach it.
+  FDENIED: { filename: 'budget.xlsx', mimeType: 'application/pdf', sizeBytes: 1, status: 403 },
+};
+
+function picture(width: number, height: number, fill: string, text: string): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="${fill}"/><rect x="24" y="24" width="${width - 48}" height="${Math.min(160, height - 48)}" rx="16" fill="#ffffff22"/><text x="48" y="110" fill="#fff" font-family="sans-serif" font-size="40">${text}</text></svg>`;
+}
+
+const file = (id: string, label: string | null = null): Link => ({ kind: 'file', id, label });
+
+const reply = (id: string, content: string, minutes: number) => ({
+  id,
+  content,
+  createdAt: at(minutes),
+  userId: 'user-inbox',
+  attachments: [],
+});
+const response = (id: string, body: string, minutes: number, links: Link[] = []) => ({
+  id,
+  itemId: 'q',
+  author: { kind: 'agent', id: 'agent', name: 'Agent' },
+  body,
+  status: 'open',
+  createdAt: at(minutes),
+  updatedAt: at(minutes),
+  replies: [],
+  links,
+});
+const update = (id: string, minutes: number, overrides: Record<string, unknown> = {}) => ({
+  id,
+  createdAt: at(minutes),
+  titleChanged: false,
+  textChanged: false,
+  addedLinks: [],
+  removedLinkCount: 0,
+  note: null,
+  ...overrides,
+});
+const conversation = (overrides: Record<string, unknown>) => ({
+  replies: [],
+  responses: [],
+  updates: [],
+  updatesTruncated: false,
+  nextReplyCursor: null,
+  nextResponseCursor: null,
+  hasMore: false,
+  ...overrides,
+});
+
+const item = (overrides: Record<string, unknown> & { ref: string }) => ({
+  ...REPLY_ITEMS[0]!,
+  kind: 'review',
+  projectId: 'p-billing',
+  projectName: 'Acme Billing',
+  topic: 'Inbox review',
+  blocking: false,
+  answerSpec: { type: 'options', options: ['Looks good', 'Needs changes'], allowText: false },
+  latestReply: undefined,
+  withAgent: false,
+  links: [],
+  createdAt: new Date(at(180)).toISOString(),
+  ...overrides,
+});
+
+/** The thread of 24 December: the person asks for the files, the agent edits, then responds. */
+export const DEC24 = item({
+  ref: 'ask:dec24',
+  title: 'Review the Inbox v2 proposal',
+  body: 'The proposal is ready: a walkthrough, the renderings and the five slices I suggest.',
+  links: [
+    file('FPDF', 'Proposal (PDF)'),
+    file('FVIDEO', 'Walkthrough'),
+    { kind: 'idea', id: 'idea-1', label: 'Inbox conversation idea' },
+  ],
+  latestReply: {
+    userId: 'user-inbox',
+    name: 'Inbox Tester',
+    messageId: 'r-1',
+    repliedAt: new Date(at(40)).toISOString(),
+  },
+});
+
+/** Every awkward thing a card, a chip row and a note must survive. */
+export const STRESS = item({
+  ref: 'ask:stress',
+  title:
+    'A review whose attachments have very long names, missing files, unreadable files, pictures of every shape and more links than fit on one row of chips',
+  body: 'Everything below is a stress case.',
+  links: [
+    file('FLONG', null),
+    file('FCSV', LONG_NAME.replace('.pdf', '')),
+    file('FGONE', 'A report that was deleted from the Library last week'),
+    file('FERROR', 'Unreadable'),
+    file('FDENIED', 'A budget only the owners can open'),
+    file('FRTL', null),
+    file('FEMPTY', null),
+    file('FMD', 'Notes'),
+    ...Array.from({ length: 8 }, (_, index) => ({
+      kind: index % 2 ? 'pr' : 'idea',
+      id: index % 2 ? `https://github.com/acme/repo/pull/${index + 100}` : `idea-${index}`,
+      label: `Reference ${index + 1} with a fairly long label`,
+    })),
+  ],
+});
+
+export const MANY_UPDATES = item({
+  ref: 'ask:many-updates',
+  title: 'An item the agent keeps editing',
+  body: 'It has been edited more times than one read returns.',
+});
+
+/** Pictures in the ask, above the turn the item opens at: they load late and push it down. */
+export const LATE_PICTURES = item({
+  ref: 'ask:late-pictures',
+  title: 'Two renderings to compare',
+  body: 'Both renderings are attached.',
+  links: [file('FWIDE', 'Desktop rendering'), file('FTALL', 'Phone rendering')],
+  latestReply: {
+    userId: 'user-inbox',
+    name: 'Inbox Tester',
+    messageId: 'r-1',
+    repliedAt: new Date(at(40)).toISOString(),
+  },
+});
+
+export const FILE_CONVERSATIONS: Record<string, Record<string, unknown>> = {
+  'ask:late-pictures': conversation({
+    replies: [reply('r-1', 'Which one do you recommend?', 40)],
+    responses: [
+      // One short turn: what follows the opening turn is shorter than the screen, so the item
+      // opens at the scroller's end and late pictures above would leave the turn mid-screen.
+      response('c-1', 'The phone rendering: it keeps the files next to the words.', 20),
+    ],
+  }),
+  'ask:dec24': conversation({
+    replies: [reply('r-1', 'Can you send me the PDF and the pictures here?', 40)],
+    responses: [
+      response('c-0', 'I filed this from the review task.', 170),
+      response(
+        'c-1',
+        'Here they are. The **PDF** is the full proposal; the two pictures show the item with its files on desktop and the end of the thread on a phone.',
+        20,
+        [
+          file('FWIDE', 'Desktop item'),
+          file('FTALL', 'End of the thread'),
+          { kind: 'pr', id: 'https://github.com/acme/repo/pull/3256', label: 'Slice 1' },
+        ]
+      ),
+    ],
+    updates: [
+      update('u-1', 30, {
+        textChanged: true,
+        addedLinks: [file('FPDF', 'Proposal (PDF)'), file('FVIDEO', 'Walkthrough')],
+        note: 'Added the PDF and the walkthrough you asked for.',
+      }),
+    ],
+  }),
+  'ask:stress': conversation({
+    replies: [reply('r-1', 'Send everything.', 60)],
+    responses: [
+      response('c-1', 'All of it, including the ones that no longer exist.', 50, [
+        file('FLONG', null),
+        file('FGONE', null),
+        file('FTALL', null),
+        file('FWIDE', LONG_NAME.replace('.pdf', '')),
+        { kind: 'pr', id: 'https://github.com/acme/repo/pull/1', label: LONG_NAME },
+      ]),
+    ],
+    updates: [
+      update('u-1', 45, {
+        titleChanged: true,
+        textChanged: true,
+        removedLinkCount: 3,
+        addedLinks: [
+          file('FLONG', null),
+          file('FERROR', 'Unreadable'),
+          { kind: 'pr', id: 'https://github.com/acme/repo/pull/2', label: 'A pull request' },
+        ],
+        note: `See ${LONG_URL} and the rest of this deliberately long note, which goes on for as long as the setting allows so that wrapping is exercised properly on a phone.`,
+      }),
+      update('u-2', 30),
+    ],
+  }),
+  'ask:many-updates': conversation({
+    updatesTruncated: true,
+    updates: Array.from({ length: 32 }, (_, index) =>
+      update(`u-${String(index).padStart(2, '0')}`, 120 - index * 3, {
+        titleChanged: index % 3 === 0,
+        textChanged: index % 2 === 0,
+        addedLinks: index === 31 ? [file('FPDF', 'Latest proposal')] : [],
+        note: index % 5 === 0 ? `Edit ${index + 1}: tightened the wording.` : null,
+      })
+    ),
+  }),
+};
+
+export const FILE_ITEMS = [DEC24, STRESS, MANY_UPDATES, LATE_PICTURES];
+
+export function fileState(): InboxMockState {
+  return { items: FILE_ITEMS as InboxMockState['items'], answered: [], archived: [], replied: [] };
+}
+
+/**
+ * The inbox mocks, plus these items' conversations and the Library reads their cards make.
+ * `libraryDelayMs` holds every Library read back, as a slow connection would.
+ */
+export async function setupInboxFileMocks(
+  page: Page,
+  state: InboxMockState,
+  { libraryDelayMs = 0 }: { libraryDelayMs?: number } = {}
+) {
+  await setupInboxMocks(page, state);
+  await page.route('**/api/projects/*/inbox/items/*', (route) => {
+    const ref = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop()!);
+    const found = state.items.find((candidate) => candidate.ref === ref);
+    const thread = FILE_CONVERSATIONS[ref];
+    if (route.request().method() !== 'GET' || !found || !thread) return route.fallback();
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        item: found,
+        conversation: thread,
+        context: { before: [], since: { messages: [], activityCount: 0, truncated: false } },
+      }),
+    });
+  });
+  await page.route('**/api/projects/*/library/**', async (route) => {
+    if (libraryDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, libraryDelayMs));
+    const [, id, preview] =
+      /\/library\/([^/]+)(\/preview)?$/.exec(new URL(route.request().url()).pathname) ?? [];
+    const found = id ? FILES[id] : undefined;
+    if (!found)
+      return route.fulfill({
+        status: 404,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'NOT_FOUND', message: 'File not found' }),
+      });
+    if (found.status)
+      return route.fulfill({
+        status: found.status,
+        contentType: 'application/json',
+        body: JSON.stringify(
+          found.status === 403
+            ? { error: 'FORBIDDEN', message: 'Not allowed' }
+            : { error: 'INTERNAL', message: 'Could not read the file' }
+        ),
+      });
+    if (preview)
+      return route.fulfill({
+        status: 200,
+        contentType: found.svg ? 'image/svg+xml' : found.mimeType,
+        body: found.svg ?? '',
+      });
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        file: {
+          id,
+          projectId: 'p-billing',
+          directory: '/prototypes/inbox-v2/',
+          description: null,
+          uploadedBy: 'user-inbox',
+          uploadSource: 'agent',
+          uploadSessionId: null,
+          uploadTaskId: null,
+          replacedAt: null,
+          replacedBy: null,
+          status: 'ready',
+          extractedTextPreview: null,
+          createdAt: new Date(at(60)).toISOString(),
+          updatedAt: new Date(at(60)).toISOString(),
+          filename: found.filename,
+          mimeType: found.mimeType,
+          sizeBytes: found.sizeBytes,
+        },
+        tags: [],
+      }),
+    });
+  });
+}

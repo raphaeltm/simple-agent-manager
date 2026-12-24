@@ -4,7 +4,11 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
 import { inboxConversationQueryOptions } from '../../lib/query-options';
-import { conversationEntries, nextConversationCursor } from './inbox-conversation-model';
+import {
+  conversationEntries,
+  hasOlderUpdateNotes,
+  nextConversationCursor,
+} from './inbox-conversation-model';
 
 /**
  * Pages read on their own to reach the newest agent response. Response pages run oldest first,
@@ -58,7 +62,8 @@ export function useInboxConversation({
     if (responsesPending && pages !== undefined && hasNextPage && !isFetchingNextPage && !isError)
       void fetchNextPage();
   }, [fetchNextPage, hasNextPage, isError, isFetchingNextPage, pages, responsesPending]);
-  const entries = useMemo(() => conversationEntries([first, ...(pages ?? [])]), [first, pages]);
+  const allPages = useMemo(() => [first, ...(pages ?? [])], [first, pages]);
+  const entries = useMemo(() => conversationEntries(allPages), [allPages]);
   const hasMore = from !== null && (!reading || isError || hasNextPage === true);
   const loadMore = () => {
     if (!wantMore) setWantMore(true);
@@ -67,6 +72,8 @@ export function useInboxConversation({
   };
   return {
     entries,
+    /** The item has older update notes than the reads returned (the server keeps the newest). */
+    olderUpdateNotes: hasOlderUpdateNotes(allPages),
     hasMore,
     loadingMore: reading && (more.isLoading || isFetchingNextPage),
     loadError: more.error,

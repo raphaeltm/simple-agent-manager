@@ -9,10 +9,8 @@ import {
   X,
 } from 'lucide-react';
 import { type ReactNode, type Ref, useState } from 'react';
-import { Link } from 'react-router';
 
 import { formatDateTime } from '../../lib/time-utils';
-import { LibraryFileLink } from '../library/LibraryFileLink';
 import { RenderedMarkdown } from '../MarkdownRenderer';
 import {
   agentStateLong,
@@ -23,70 +21,9 @@ import {
   isIrreversibleApproval,
   isPausedOnItem,
   KIND_META,
-  linkIcon,
-  linkLabel,
-  linkTarget,
   timeLeft,
 } from './inbox-model';
-
-/** Agent-chosen links as one scrolling row of chips; each resolves with the reader's access. */
-export function InboxLinkChips({ item }: { item: InboxItem }) {
-  const links = chipLinks(item);
-  if (links.length === 0) return null;
-  const chip =
-    'flex h-11 max-w-[16rem] shrink-0 items-center gap-1.5 rounded-full border border-[var(--sam-chip-edge)] bg-[var(--sam-chip-bg)] px-3 text-[13px] text-fg-primary no-underline sm:h-9';
-  return (
-    <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none]">
-      {links.map((link) => {
-        const Icon = linkIcon(link);
-        const target = linkTarget(item.projectId, link);
-        const content = (
-          <>
-            <Icon size={13} aria-hidden="true" className="shrink-0 text-fg-muted" />
-            <span className="min-w-0 truncate">{linkLabel(link)}</span>
-          </>
-        );
-        const key = `${link.kind}:${link.id}`;
-        if (!target)
-          return (
-            <span key={key} className={chip}>
-              {content}
-            </span>
-          );
-        return target.external ? (
-          <a
-            key={key}
-            href={target.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={chip}
-            title={target.href}
-          >
-            {content}
-            {/* The agent wrote the label; the host says where the link really goes. */}
-            {target.host && (
-              <span className="shrink-0 text-[11px] text-fg-muted">· {target.host}</span>
-            )}
-          </a>
-        ) : target.libraryFileId ? (
-          <LibraryFileLink
-            key={key}
-            projectId={item.projectId}
-            fileId={target.libraryFileId}
-            filename={link.label?.trim() || undefined}
-            className={chip}
-          >
-            {content}
-          </LibraryFileLink>
-        ) : (
-          <Link key={key} to={target.href} className={chip}>
-            {content}
-          </Link>
-        );
-      })}
-    </div>
-  );
-}
+import { InboxLinks } from './InboxLinks';
 
 /** Messages before the ask and what the agent did since, collapsed to one line. */
 export function InboxContextDisclosure({ context }: { context: InboxItemContext }) {
@@ -357,7 +294,11 @@ export function InboxItemBody({
         </p>
       )}
       {detail}
-      <InboxLinkChips item={item} />
+      <InboxLinks
+        projectId={item.projectId}
+        links={chipLinks(item)}
+        label="Files and links on this item"
+      />
       {context && <InboxContextDisclosure context={context} />}
     </div>
   );

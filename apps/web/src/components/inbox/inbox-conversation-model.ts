@@ -1,39 +1,61 @@
 import type {
   InboxConversation,
+  InboxConversationResponse,
   InboxItem,
-  InboxItemCommentThread,
+  InboxItemUpdateNote,
+  InboxLink,
   InboxReplyMessage,
 } from '@simple-agent-manager/shared';
 
 import type { InboxConversationCursor } from '../../lib/api';
-import { formatAge } from './inbox-model';
+import { formatAge, isLibraryFileLink } from './inbox-model';
 
 /**
  * Pure model of an inbox item as a conversation (idea 01M7N16AF5HDPH1ZND4D4RJ00J): the ask is
- * the agent's first message, then the person's replies (canonical chat messages) and the agent's
- * responses (comment threads anchored on the item), in time order.
+ * the agent's first message, then the person's replies (canonical chat messages), the agent's
+ * responses (comment threads anchored on the item) and the notes SAM writes when the agent edits
+ * the item, in time order.
  */
 
 /**
  * One turn after the ask. An agent response is a comment thread anchored on the item; its
  * follow-ups are turns of their own, placed by their own time (a follow-up can come long after
- * later turns). `response` is the agent's text; `comment` is a person's comment in a thread.
+ * later turns). `response` is the agent's text with the references it attached; `comment` is a
+ * person's comment in a thread; `update` is the note left by an edit of the item.
  */
 export type InboxConversationEntry =
   | { kind: 'reply'; id: string; at: number; reply: InboxReplyMessage }
-  | { kind: 'response'; id: string; at: number; body: string }
-  | { kind: 'comment'; id: string; at: number; body: string; name: string | null };
+  | { kind: 'response'; id: string; at: number; body: string; links: InboxLink[] }
+  | { kind: 'comment'; id: string; at: number; body: string; name: string | null }
+  | { kind: 'update'; id: string; at: number; update: InboxItemUpdateNote };
 
-function threadEntries(thread: InboxItemCommentThread): InboxConversationEntry[] {
+/** An agent turn: it carries the answer controls when it is the newest one. */
+export type InboxAgentEntry = Extract<InboxConversationEntry, { kind: 'response' | 'update' }>;
+
+/** The key of an entry, unique across kinds (a React key, and how turns are found again). */
+export const entryKey = (entry: Pick<InboxConversationEntry, 'kind' | 'id'>): string =>
+  `${entry.kind}:${entry.id}`;
+
+const isAgentEntry = (entry: InboxConversationEntry | undefined): entry is InboxAgentEntry =>
+  entry?.kind === 'response' || entry?.kind === 'update';
+
+function threadEntries(thread: InboxConversationResponse): InboxConversationEntry[] {
   const out: InboxConversationEntry[] = [];
   if (typeof thread?.id !== 'string' || typeof thread.createdAt !== 'number') return out;
-  out.push({ kind: 'response', id: thread.id, at: thread.createdAt, body: thread.body ?? '' });
+  out.push({
+    kind: 'response',
+    id: thread.id,
+    at: thread.createdAt,
+    body: thread.body ?? '',
+    // Links belong to the response itself, not to follow-ups in its thread.
+    links: Array.isArray(thread.links) ? thread.links : [],
+  });
   for (const followUp of thread.replies ?? []) {
     if (typeof followUp?.id !== 'string' || typeof followUp.createdAt !== 'number') continue;
     const id = `${thread.id}/${followUp.id}`;
     out.push(
       followUp.author?.kind === 'agent'
-        ? { kind: 'response', id, at: followUp.createdAt, body: followUp.body ?? '' }
+        ? { kind: 'response', id, at: followUp.createdAt, body: followUp.body ?? '', links: [] }
         : {
             kind: 'comment',
             id,
@@ -62,7 +84,16 @@ export function conversationEntries(
       byId.set(`reply:${reply.id}`, { kind: 'reply', id: reply.id, at: reply.createdAt, reply });
     }
     for (const thread of page.responses ?? []) {
-      for (const entry of threadEntries(thread)) byId.set(`${entry.kind}:${entry.id}`, entry);
+      for (const entry of threadEntries(thread)) byId.set(entryKey(entry), entry);
+    }
+    for (const update of page.updates ?? []) {
+      if (typeof update?.id !== 'string' || typeof update.createdAt !== 'number') continue;
+      byId.set(`update:${update.id}`, {
+        kind: 'update',
+        id: update.id,
+        at: update.createdAt,
+        update,
+      });
     }
   }
   return [...byId.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
@@ -82,13 +113,84 @@ export function nextConversationCursor(
   return cursor.replyCursor !== undefined || cursor.responseCursor !== undefined ? cursor : null;
 }
 
-/** The id of the newest agent turn, which carries the answer controls; null keeps them on the ask. */
-export function latestResponseId(entries: InboxConversationEntry[]): string | null {
+/**
+ * The key of the newest agent turn (a response or an update note), which carries the answer
+ * controls; null keeps them on the ask.
+ */
+export function latestAgentEntryKey(entries: InboxConversationEntry[]): string | null {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index];
-    if (entry?.kind === 'response') return entry.id;
+    if (isAgentEntry(entry)) return entryKey(entry);
   }
   return null;
+}
+
+/**
+ * Where an item opens. After a reply: the first thing the agent did since the reader's own last
+ * reply, so they read what is new to them in order (or that reply, while the agent has done
+ * nothing yet). A reader who has not replied themselves starts from the last reply anyone sent.
+ * Before any reply: the newest agent turn, where the answer controls are. Null starts at the ask.
+ *
+ * Replies are read a page of chat history at a time, so the item's last reply can be on a page
+ * not read yet. `lastReplyAt` (the item's own record of its latest reply) still says what is new
+ * then: the first agent turn after it.
+ */
+export function openingEntryKey(
+  entries: InboxConversationEntry[],
+  viewerId: string,
+  lastReplyAt: number | null = null
+): string | null {
+  const lastReplyIndex = (mine: boolean): number => {
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const entry = entries[index];
+      if (entry?.kind === 'reply' && (!mine || entry.reply.userId === viewerId)) return index;
+    }
+    return -1;
+  };
+  const own = lastReplyIndex(true);
+  const lastReply = own >= 0 ? own : lastReplyIndex(false);
+  if (lastReply < 0) {
+    const sinceUnread =
+      lastReplyAt === null
+        ? undefined
+        : entries.find((entry) => isAgentEntry(entry) && entry.at > lastReplyAt);
+    return sinceUnread ? entryKey(sinceUnread) : latestAgentEntryKey(entries);
+  }
+  const since = entries.slice(lastReply + 1).find(isAgentEntry);
+  const target = since ?? entries[lastReply];
+  return target ? entryKey(target) : null;
+}
+
+/** True when any page read so far says the item has older update notes than it returned. */
+export function hasOlderUpdateNotes(
+  pages: ReadonlyArray<InboxConversation | null | undefined>
+): boolean {
+  return pages.some((page) => page?.updatesTruncated === true);
+}
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * What an update note says, from the difference SAM recorded: "Changed the title and the text.
+ * Added 1 file." An edit that changed nothing a reader can see says so.
+ */
+export function updateNoteSummary(update: InboxItemUpdateNote): string {
+  const changed = [update.titleChanged && 'the title', update.textChanged && 'the text'].filter(
+    (part): part is string => Boolean(part)
+  );
+  const added = Array.isArray(update.addedLinks) ? update.addedLinks : [];
+  const files = added.filter(isLibraryFileLink).length;
+  const links = added.length - files;
+  const addedParts = [
+    files > 0 && count(files, 'file', 'files'),
+    links > 0 && count(links, 'link', 'links'),
+  ].filter((part): part is string => Boolean(part));
+  const sentences = [
+    changed.length > 0 && `Changed ${changed.join(' and ')}.`,
+    addedParts.length > 0 && `Added ${addedParts.join(' and ')}.`,
+    update.removedLinkCount > 0 && `Removed ${count(update.removedLinkCount, 'link', 'links')}.`,
+  ].filter((part): part is string => Boolean(part));
+  return sentences.length > 0 ? sentences.join(' ') : 'No change to its title, text or links.';
 }
 
 /**

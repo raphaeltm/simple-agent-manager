@@ -271,6 +271,233 @@ describe('agent inbox tools through the real entry points', () => {
     expect(late.status).toBe(409);
   });
 
+  it('files and updates: a response carries a Library file, an edit leaves a note, the person and the agent read both', async () => {
+    const s = await seed();
+    const fileId = `file-${s.chatSessionId}`;
+    await testEnv.DATABASE.prepare(
+      `INSERT INTO project_files
+         (id, project_id, filename, mime_type, size_bytes, uploaded_by, upload_source, status, r2_key, directory)
+       VALUES (?, ?, 'proposal.pdf', 'application/pdf', 2048, ?, 'agent', 'ready', ?, '/')`
+    )
+      .bind(fileId, s.projectId, s.ownerId, `library/${fileId}`)
+      .run();
+    const filed = await callTool(s.token, 'inbox_write', {
+      method: 'review',
+      title: 'Please review the proposal',
+      why: 'First wording.',
+    });
+    const item = filed.inboxItem as { ref: string; id: string };
+    const proposal = { kind: 'file', id: fileId, label: 'Proposal' };
+
+    // A file that is not this project's is refused before anything is stored.
+    const refused = await callToolRaw(s.token, 'inbox_write', {
+      method: 'respond',
+      ref: item.ref,
+      body: 'Here it is.',
+      links: [{ kind: 'file', id: 'not-a-file-of-this-project' }],
+    });
+    expect(refused.error?.message).toContain('links[0] (file)');
+
+    const responded = await callTool(s.token, 'inbox_write', {
+      method: 'respond',
+      ref: item.ref,
+      body: 'Here is the PDF.',
+      links: [proposal],
+    });
+    expect(responded).toMatchObject({ ref: item.ref, links: [proposal] });
+    const updated = await callTool(s.token, 'inbox_write', {
+      method: 'update',
+      ref: item.ref,
+      why: 'Second wording.',
+      links: [proposal],
+      note: 'Added the PDF to the item too.',
+    });
+    expect(updated).toMatchObject({ ref: item.ref, status: 'open' });
+
+    type Conversation = {
+      responses: { body: string; links: unknown[] }[];
+      updates: Record<string, unknown>[];
+      updatesTruncated: boolean;
+    };
+    const note = {
+      titleChanged: false,
+      textChanged: true,
+      addedLinks: [proposal],
+      removedLinkCount: 0,
+      note: 'Added the PDF to the item too.',
+    };
+    // The person, through the real inbox route.
+    const detail = await get<{ item: { body: string }; conversation: Conversation }>(
+      `/api/projects/${s.projectId}/inbox/items/${encodeURIComponent(item.ref)}`,
+      s.ownerCookie
+    );
+    expect(detail.status).toBe(200);
+    expect(detail.body.item.body).toBe('Second wording.');
+    // Only the stored response: the refused one left nothing behind.
+    expect(detail.body.conversation.responses).toEqual([
+      expect.objectContaining({ body: 'Here is the PDF.', links: [proposal] }),
+    ]);
+    expect(detail.body.conversation.updates).toEqual([expect.objectContaining(note)]);
+    expect(detail.body.conversation.updatesTruncated).toBe(false);
+    // The agent, through inbox_read.
+    const read = await callTool(s.token, 'inbox_read', { method: 'get', ref: item.ref });
+    const conversation = (read.item as { conversation: Conversation }).conversation;
+    expect(conversation.responses[0]).toMatchObject({
+      body: 'Here is the PDF.',
+      links: [proposal],
+    });
+    expect(conversation.updates).toEqual([expect.objectContaining(note)]);
+
+    // The comment and its links are two writes. With the second one missing (as after a failed
+    // write), neither reader is shown the words without the files; repeating the response
+    // stores the links on the same response.
+    await callTool(s.token, 'inbox_write', {
+      method: 'respond',
+      ref: item.ref,
+      body: 'No files on this one.',
+    });
+    await testEnv.DATABASE.prepare(
+      `DELETE FROM inbox_conversation_entries WHERE project_id = ? AND kind = 'response_links'`
+    )
+      .bind(s.projectId)
+      .run();
+    const bodies = (from: Conversation) => from.responses.map((response) => response.body);
+    const withheld = await get<{ conversation: Conversation }>(
+      `/api/projects/${s.projectId}/inbox/items/${encodeURIComponent(item.ref)}`,
+      s.ownerCookie
+    );
+    expect(bodies(withheld.body.conversation)).toEqual(['No files on this one.']);
+    const agentWithheld = await callTool(s.token, 'inbox_read', { method: 'get', ref: item.ref });
+    expect(bodies((agentWithheld.item as { conversation: Conversation }).conversation)).toEqual([
+      'No files on this one.',
+    ]);
+    await callTool(s.token, 'inbox_write', {
+      method: 'respond',
+      ref: item.ref,
+      body: 'Here is the PDF.',
+      links: [proposal],
+    });
+    const repaired = await get<{ conversation: Conversation }>(
+      `/api/projects/${s.projectId}/inbox/items/${encodeURIComponent(item.ref)}`,
+      s.ownerCookie
+    );
+    expect(repaired.body.conversation.responses).toEqual([
+      expect.objectContaining({ body: 'Here is the PDF.', links: [proposal] }),
+      expect.objectContaining({ body: 'No files on this one.', links: [] }),
+    ]);
+  });
+
+  it('a reply answered with a file: the item holds the reply and each response with its own files, and nothing else from the chat', async () => {
+    const s = await seed();
+    const files = ['draft', 'final'].map((name) => `${name}-${s.chatSessionId}`);
+    for (const id of files)
+      await testEnv.DATABASE.prepare(
+        `INSERT INTO project_files
+           (id, project_id, filename, mime_type, size_bytes, uploaded_by, upload_source, status, r2_key, directory)
+         VALUES (?, ?, ?, 'application/pdf', 2048, ?, 'agent', 'ready', ?, '/')`
+      )
+        .bind(id, s.projectId, `${id}.pdf`, s.ownerId, `library/${id}`)
+        .run();
+    const [draft, final] = files.map((id) => ({ kind: 'file', id, label: null }));
+    const filed = await callTool(s.token, 'inbox_write', {
+      method: 'review',
+      title: 'Please review the report',
+    });
+    const item = filed.inboxItem as { ref: string };
+    const path = `/api/projects/${s.projectId}/inbox/items/${encodeURIComponent(item.ref)}`;
+    const respond = (
+      body: string,
+      links: { kind: string; id: string }[],
+      replyMessageId?: string
+    ) =>
+      callTool(s.token, 'inbox_write', {
+        method: 'respond',
+        ref: item.ref,
+        body,
+        // The agent gives no label; the stored link reads back with a null one.
+        links: links.map(({ kind, id }) => ({ kind, id })),
+        ...(replyMessageId ? { replyMessageId } : {}),
+      });
+
+    // Against the real comment store: the same response again is one response; the same words
+    // with another file is a second response, and the first keeps its file.
+    const first = await respond('Report attached.', [draft]);
+    const repeated = await respond('Report attached.', [draft]);
+    expect((repeated.thread as { id: string }).id).toBe((first.thread as { id: string }).id);
+    const second = await respond('Report attached.', [final]);
+    expect((second.thread as { id: string }).id).not.toBe((first.thread as { id: string }).id);
+
+    // What the agent's chat holds besides the item: none of it belongs in the item.
+    await s.project.persistMessage(s.chatSessionId, 'assistant', 'Thinking it over.', null);
+    await s.project.persistMessage(
+      s.chatSessionId,
+      'tool',
+      'ran a command',
+      JSON.stringify({ kind: 'tool_call', title: 'bash' })
+    );
+    await s.project.persistMessage(s.chatSessionId, 'user', 'An ordinary chat message.', null);
+    const reply = await post(`${path}/reply`, s.ownerCookie, { content: 'Is this the last one?' });
+    expect(reply.status, JSON.stringify(reply.body)).toBe(202);
+    await respond('Yes, this is the final version.', [final], String(reply.body.messageId));
+
+    const detail = await get<{
+      item: { withAgent: boolean };
+      conversation: {
+        replies: { id: string; content: string }[];
+        responses: { body: string; links: unknown[] }[];
+        updates: unknown[];
+      };
+    }>(path, s.ownerCookie);
+    expect(detail.status).toBe(200);
+    expect(detail.body.item.withAgent).toBe(false);
+    expect(detail.body.conversation.replies).toEqual([
+      expect.objectContaining({ id: reply.body.messageId, content: 'Is this the last one?' }),
+    ]);
+    expect(
+      detail.body.conversation.responses.map((response) => [response.body, response.links])
+    ).toEqual([
+      ['Report attached.', [draft]],
+      ['Report attached.', [final]],
+      ['Yes, this is the final version.', [final]],
+    ]);
+    expect(detail.body.conversation.updates).toEqual([]);
+    const shown = JSON.stringify(detail.body.conversation);
+    for (const hidden of ['Thinking it over.', 'ran a command', 'An ordinary chat message.'])
+      expect(shown).not.toContain(hidden);
+  });
+
+  it('a response on a secret request carries its links to the person', async () => {
+    const s = await seed();
+    const fileId = `guide-${s.chatSessionId}`;
+    await testEnv.DATABASE.prepare(
+      `INSERT INTO project_files
+         (id, project_id, filename, mime_type, size_bytes, uploaded_by, upload_source, status, r2_key, directory)
+       VALUES (?, ?, 'where-to-find-the-key.md', 'text/markdown', 512, ?, 'agent', 'ready', ?, '/')`
+    )
+      .bind(fileId, s.projectId, s.ownerId, `library/${fileId}`)
+      .run();
+    const created = await callTool(s.token, 'request_secret', {
+      name: 'STRIPE_API_KEY',
+      reason: 'Create a webhook endpoint',
+    });
+    const ref = `secret:${(created.secretRequest as { id: string }).id}`;
+    const guide = { kind: 'file', id: fileId, label: 'Where to find the key' };
+    await callTool(s.token, 'inbox_write', {
+      method: 'respond',
+      ref,
+      body: 'This guide shows where the key is.',
+      links: [guide],
+    });
+    const detail = await get<{ conversation: { responses: { links: unknown[] }[] } | null }>(
+      `/api/projects/${s.projectId}/inbox/items/${encodeURIComponent(ref)}`,
+      s.ownerCookie
+    );
+    expect(detail.status).toBe(200);
+    expect(detail.body.conversation?.responses).toEqual([
+      expect.objectContaining({ body: 'This guide shows where the key is.', links: [guide] }),
+    ]);
+  });
+
   it('get_instructions tells every task-backed session to use the inbox, in task and conversation mode', async () => {
     const s = await seed();
     const conversationToken = `${s.token}-conversation`;

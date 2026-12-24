@@ -44,7 +44,10 @@
 //
 // =============================================================================
 
-import { DEFAULT_WORKSPACE_PROFILE } from '@simple-agent-manager/shared';
+import {
+  DEFAULT_WORKSPACE_PROFILE,
+  INBOX_CONVERSATION_ENTRY_KINDS,
+} from '@simple-agent-manager/shared';
 import { sql } from 'drizzle-orm';
 import {
   index,
@@ -6473,6 +6476,38 @@ export const installationCostSync = sqliteTable('installation_cost_sync', {
   lastDay: text('last_day'),
   rowsWritten: integer('rows_written').notNull().default(0),
 });
+
+/**
+ * What an inbox item's conversation shows beyond chat messages and comment bodies (0278): the
+ * note of each `inbox_write update` and the links attached to each agent response.
+ */
+export const inboxConversationEntries = sqliteTable(
+  'inbox_conversation_entries',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    itemRef: text('item_ref').notNull(),
+    kind: text('kind', { enum: INBOX_CONVERSATION_ENTRY_KINDS }).notNull(),
+    threadId: text('thread_id'),
+    sessionId: text('session_id').notNull(),
+    detailJson: text('detail_json').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => ({
+    itemIdx: index('idx_inbox_conversation_entries_item').on(
+      table.projectId,
+      table.itemRef,
+      table.kind,
+      table.createdAt,
+      table.id
+    ),
+    threadIdx: uniqueIndex('idx_inbox_conversation_entries_thread')
+      .on(table.projectId, table.threadId)
+      .where(sql`thread_id IS NOT NULL`),
+  })
+);
 
 /** Inbox visibility ledger; bodies remain canonical ProjectData chat messages (0263). */
 export const inboxReplies = sqliteTable(

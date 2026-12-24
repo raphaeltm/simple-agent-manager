@@ -163,10 +163,27 @@ The item reads as a conversation with the agent. Its first message is the ask: t
 agent's state and how long ago it was filed (on a desktop, point at it for the exact date and
 time), the ask, the agent's reason, links to the ideas, files or pull requests it
 mentioned, and **Context** (the messages before the ask and what the agent has done since). The
-answer controls sit inside that message. Your replies and the agent's responses follow in time
-order, and once the agent responds the controls move to its latest response, so there is only one
-set. **Show more of the conversation** reads earlier replies and later responses. The chat
-composer is pinned at the bottom ([Reply to an item](#reply-to-an-item)).
+answer controls sit inside that message. Your replies, the agent's responses and a note for each
+edit the agent made to the item follow in time order, and once the agent responds or edits the
+item the controls move to that latest entry, so there is only one set. **Show more of the
+conversation** reads earlier replies and later responses. The chat composer is pinned at the bottom
+([Reply to an item](#reply-to-an-item)).
+
+A Library file on the ask, on a response or on an edit shows as a card: the name the agent gave
+it, the file's own name and size, and a thumbnail when it is a picture. Select it to open the
+preview. Other links stay small chips. A file that was deleted shows as **No longer in the
+library**, and one your access does not reach as **Not available to you**
+(`InboxFileLinkCard`, `apps/web/src/components/inbox/InboxLinks.tsx`).
+
+Everyone who can see the item sees the notes of the agent's edits. A note says what changed
+(title, text, files and links added, links removed) and shows the agent's own line when it gave
+one; it does not show the earlier wording.
+
+When you open an item you already replied to, the view starts at the first thing the agent did
+after your own last reply, not at the top. On a team item where only a teammate replied, it
+starts after their last reply. It stays there while the files above it load, until you scroll
+(`openingEntryKey`, `apps/web/src/components/inbox/inbox-conversation-model.ts`;
+`holdOpeningTurn`, `apps/web/src/components/inbox/inbox-opening-scroll.ts`).
 
 The answer controls by kind:
 
@@ -195,7 +212,8 @@ given in the chat card is the same answer, so the Inbox catches up.
 ## What agents file
 
 Agents file items with their `inbox_write` tool, and read what is already open with `inbox_read`
-(`apps/api/src/routes/mcp/inbox-tools.ts`, over `packages/operations/src/inbox-agent-core.ts`).
+(`apps/api/src/routes/mcp/inbox-tools.ts`, over `packages/operations/src/inbox-agent-core.ts` and
+`inbox-agent-edits.ts`).
 Every session is told that nobody reads its chat: you see only what the agent puts in your inbox
 (`apps/api/src/routes/mcp/instruction-inbox-guidance.ts`). So an agent files the answer or finished
 work you asked for as a result, something to check as a review, and a decision it needs as an ask.
@@ -223,9 +241,13 @@ a chat opened directly on a workspace has no inbox to file into.
 - **Task** (`assign`): work only a person can do, such as adding a production secret or deciding a
   price. It never blocks the agent and never expires; a soft due date only sorts and highlights it.
   See [Tasks for people](#tasks-for-people).
-- The agent may edit the wording or links of its own open item, or withdraw it when it is no longer
-  needed (`cancel`, with a reason). A withdrawn item leaves your inbox and the agent is not told
-  anything new.
+- The agent may edit the wording or links of its own open item (`update`), or withdraw it when it
+  is no longer needed (`cancel`, with a reason). Every edit leaves a note in the item's
+  conversation, written by SAM from what changed: the title, the text, links added and removed,
+  plus a short `note` from the agent when it gave one (`updateAgentAsk`,
+  `packages/operations/src/inbox-agent-edits.ts`). The note is stored in the same write as the
+  edit, so an edit never happens without one. A withdrawn item leaves your inbox and the agent is
+  not told anything new.
 
 Each item carries a one-sentence title, the agent's context (markdown), and links to ideas, Library files,
 policies, knowledge, other chats, pull requests of the project's repository, or previews of its
@@ -277,7 +299,19 @@ decline a secret request, or approve an Operations action. Replying to a pending
 **decline that permission first**, so the agent can read your message.
 
 An agent uses `inbox_write` method `respond` with `ref` and `body` to respond on that item, or
-`update` to change its ask. The agent passes `replyMessageId` from the received SAM header, so
+`update` to change its ask. A response can carry `links`, in the same shape and with the same
+checks as when filing: to hand you a file, the agent uploads it to the Library and attaches it to
+the response as a `file` link, and it shows as a card under the response
+(`respondToAgentInboxItem`, `packages/operations/src/inbox-agent-replies.ts`). A link that is not
+the project's is refused before the response is stored. Sending the same words again with the
+same links, in answer to the same reply (the same `replyMessageId`), is the same response: a
+retry adds nothing. The same words with other files, or in answer to another reply, is a new
+response. A response sent with links is shown only once its links are stored, so nobody reads
+the words without the files (`withConversationEntries`,
+`packages/operations/src/inbox-conversation-entries.ts`); if the agent is told the response
+failed, repeating it unchanged completes it. An item's conversation shows the agent's
+most recent edits, up to `inbox.conversationUpdatesMax` (100 by default), and says so when older
+ones are left out. The agent passes `replyMessageId` from the received SAM header, so
 any other queued reply stays with the agent until it handles that reply too. With no outstanding
 replies, ordinary responses and updates need no message id. Method `resolve` treats the observed reply
 as the answer to a question, review or result and keeps it out of your inbox. It requires that

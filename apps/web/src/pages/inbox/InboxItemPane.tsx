@@ -71,7 +71,7 @@ export function InboxItemPane({
     const first = !mounted.current;
     mounted.current = true;
     if (first && !focusOnMount) return;
-    // preventScroll: an item the agent responded on opens at its latest response.
+    // preventScroll: the conversation chooses where an item opens (`openingEntryKey`).
     headingRef.current?.focus({ preventScroll: true });
   }, [item.ref, focusOnMount]);
   const permission = useInboxPermissionDetail(item);
