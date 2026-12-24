@@ -100,6 +100,13 @@ describe('stillKindOf', () => {
     expect(stillKindOf(remote('a.pdf', 'application/pdf', over))).toBeNull();
   });
 
+  it('does not read a PDF or a video whose size is unknown: the ceiling cannot be shown to hold', () => {
+    expect(stillKindOf(remote('a.pdf', 'application/pdf'))).toBeNull();
+    expect(stillKindOf(remote('a.mp4', 'video/mp4'))).toBeNull();
+    // A picture of unknown size was shown before cards read anything else, and still is.
+    expect(stillKindOf(remote('a.png', 'image/png'))).toBe('image');
+  });
+
   it('reads nothing without a source, whatever the type', () => {
     expect(stillKindOf({ name: 'a.png', mimeType: 'image/png', sizeBytes: 10 })).toBeNull();
     expect(stillKindOf({ name: 'a.pdf', mimeType: 'application/pdf' })).toBeNull();

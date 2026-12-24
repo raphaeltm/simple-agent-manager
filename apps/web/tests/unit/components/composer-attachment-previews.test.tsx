@@ -157,6 +157,31 @@ describe('composer attachment cards', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it('measures a recording from the local File and shows its length', async () => {
+    // The length is read by an <audio> element that is never put in the page.
+    const players: HTMLAudioElement[] = [];
+    const createElement = document.createElement.bind(document);
+    const spy = vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => {
+      const element = createElement(tag);
+      if (tag === 'audio') players.push(element as HTMLAudioElement);
+      return element;
+    }) as typeof document.createElement);
+    const note = new File([new Uint8Array(2048)], 'voice-note.mp3', { type: 'audio/mpeg' });
+    render(<Harness initial={[complete(note, 'n')]} />);
+
+    const card = screen.getByRole('button', { name: /^Preview voice-note\.mp3/ });
+    await waitFor(() => expect(players).toHaveLength(1));
+    const player = players[0]!;
+    expect(player.preload).toBe('metadata');
+    expect(urlFiles.get(player.getAttribute('src')!)).toBe(note);
+    expect(within(card).getByText('Audio · 2.0 KB')).toBeInTheDocument();
+    Object.defineProperty(player, 'duration', { value: 22 });
+    fireEvent.loadedMetadata(player);
+    expect(await within(card).findByText('Audio · 0:22 · 2.0 KB')).toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
   it('keeps the typed icon for a PDF it cannot parse', async () => {
     resetPdfCoversForTests();
     resetPdfEngine();

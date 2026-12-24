@@ -70,8 +70,12 @@ export function stillKindOf(file: CardFile): StillKind | null {
   if (!kind) return null;
   const size = file.sizeBytes ?? (local ? source.file.size : undefined);
   const costsARead = !local || kind === 'pdf';
-  if (costsARead && size !== undefined && size > FILE_PREVIEW_INLINE_MAX_BYTES) return null;
-  return kind;
+  if (!costsARead) return kind;
+  // The ceiling needs the size. A picture of unknown size is shown, as it was before cards
+  // read anything else (an older tool result has no size). A PDF or a video of unknown size
+  // is not read: the ceiling cannot be shown to hold.
+  if (size === undefined) return kind === 'image' ? kind : null;
+  return size > FILE_PREVIEW_INLINE_MAX_BYTES ? null : kind;
 }
 
 /** A picture or a video frame: shown as a picture, not as a card. */

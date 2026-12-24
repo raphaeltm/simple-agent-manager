@@ -176,6 +176,23 @@ this item" (the list is built from links on the server; an embed is part of the 
 - [ ] Capability: a real agent files an item with a PDF, a video and an embed on staging; the
       covers, frame, length and embed show, and each opens the Library preview
 
+## Task completion validation (2026-12-24, head 0c9e417c5)
+
+PASS, no critical or high finding. What it raised, and what was done:
+
+- Tapping a video had no test: the audit now taps the frame, and the preview's player plays
+  (`currentTime` advances).
+- The composer's audio length had no test: added, with the guard deleted once to see it fail.
+- The chat card audit was quarantined in CI: it passes in CI mode (three runs), so it is out of
+  the quarantine list. The composer audit stays quarantined for the provisioning test below;
+  its new test was run locally.
+- A PDF or video of unknown size was read (the ceiling only applied to a known size): it is no
+  longer read. A picture of unknown size is still shown, as before this slice.
+- A lone portrait picture: the audit now asserts it is narrower than tall, not only capped.
+- Not changed: a chat card's cover is kept per file and size for the page's lifetime, so a PDF
+  replaced by one of the same byte size shows the old cover until the page reloads. A chat tool
+  card is a record of what the agent showed at that moment.
+
 ## Found while testing
 
 - `project-chat-composer-audit.spec.ts`, "restored provisioning session shows staged progress",

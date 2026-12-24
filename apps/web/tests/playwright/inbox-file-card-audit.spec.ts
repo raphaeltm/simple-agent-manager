@@ -119,6 +119,18 @@ for (const viewport of [
       await expectDrawn(grid.getByRole('img', { name: 'Desktop' }));
       await expectDrawn(grid.getByRole('img', { name: 'Phone' }));
 
+      // Tapping the frame opens the existing preview, which is where the video plays.
+      await tiles.nth(0).click();
+      const player = page.getByRole('dialog', { name: 'walkthrough.webm' }).locator('video');
+      await expect(player).toHaveAttribute('controls', '');
+      await expectFrame(player);
+      await player.evaluate((el) => (el as HTMLVideoElement).play());
+      await expect
+        .poll(() => player.evaluate((el) => (el as HTMLVideoElement).currentTime))
+        .toBeGreaterThan(0);
+      await page.getByRole('button', { name: 'Close preview' }).click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+
       // A type that cannot be drawn stays a card.
       await expect(ask.getByRole('link', { name: 'Open Raw numbers' })).toContainText(
         'CSV · 3.8 MB'
@@ -164,8 +176,10 @@ for (const viewport of [
       expect(tile.y).toBeGreaterThanOrEqual(before.y + before.height - 1);
       expect(caption.y).toBeGreaterThanOrEqual(tile.y + tile.height - 1);
       expect(after.y).toBeGreaterThanOrEqual(caption.y + caption.height - 1);
-      // A tall phone screenshot is capped, not shown at 1400px.
+      // A tall phone screenshot is capped, not shown at 1400px, and keeps its own shape
+      // instead of being stretched across the column.
       expect(tile.height).toBeLessThanOrEqual(212);
+      expect(tile.width).toBeLessThan(tile.height);
 
       // The other site's image is a link the reader may follow, and nothing was asked of it.
       const link = ask.getByRole('link', { name: 'a status badge' });
