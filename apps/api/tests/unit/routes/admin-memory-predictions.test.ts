@@ -128,7 +128,7 @@ describe('GET /api/admin/memory-predictions/scorecard', () => {
   it.each([
     [5, 0],
     [4, 1],
-  ])('a history of %i and %i tasks is exactly 80%% sure of 2 GB', async (first, second) => {
+  ])('a history of %i and %i tasks is exactly sure enough of 2 GB', async (first, second) => {
     const share = (count: number) => (count + 0.5) / 7.5;
     add('task', [share(first), share(second), share(0), share(0), share(0)], { peaksGb: [1] });
 
