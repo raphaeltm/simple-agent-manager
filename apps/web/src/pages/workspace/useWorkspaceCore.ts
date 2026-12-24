@@ -31,6 +31,9 @@ export interface UseWorkspaceCoreResult {
   setError: React.Dispatch<React.SetStateAction<string | null>>;
   actionLoading: boolean;
   connectionToken: string | null;
+  connectionError: string | null;
+  connectionLoading: boolean;
+  refreshConnectionToken: () => Promise<void>;
   displayNameInput: string;
   setDisplayNameInput: React.Dispatch<React.SetStateAction<string>>;
   renaming: boolean;
@@ -71,7 +74,12 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
     return getWorkspaceConnectionToken(id);
   }, [id]);
 
-  const { token: connectionToken } = useTokenRefresh({
+  const {
+    token: connectionToken,
+    error: connectionError,
+    loading: connectionLoading,
+    refresh: refreshConnectionToken,
+  } = useTokenRefresh({
     fetchToken: tokenRefreshFetchToken,
     enabled: isRunning && !!id,
   });
@@ -277,6 +285,9 @@ export function useWorkspaceCore(id: string | undefined): UseWorkspaceCoreResult
     setError,
     actionLoading,
     connectionToken,
+    connectionError,
+    connectionLoading,
+    refreshConnectionToken,
     displayNameInput,
     setDisplayNameInput,
     renaming,

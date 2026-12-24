@@ -166,7 +166,9 @@ for (const theme of ['sam', 'sam-light'] as const) {
       }
       if (scenario !== 'error') {
         const header = await page.getByRole('banner').boundingBox();
-        const trigger = await page.getByRole('button', { name: 'Switch worktree (primary)' }).boundingBox();
+        const trigger = await page
+          .getByRole('button', { name: 'Switch worktree (primary)' })
+          .boundingBox();
         expect(trigger!.y).toBeGreaterThanOrEqual(header!.y - 1);
         expect(trigger!.y + trigger!.height).toBeLessThanOrEqual(header!.y + header!.height + 1);
       }
@@ -180,7 +182,9 @@ for (const theme of ['sam', 'sam-light'] as const) {
         await page.getByRole('button', { name: 'Browse files' }).click();
         await expect(page.getByText('README.md', { exact: true })).toBeVisible();
         await assertNoOverflow(page);
-        const modifier = await page.evaluate(() => /Mac/i.test(navigator.platform) ? 'Meta' : 'Control');
+        const modifier = await page.evaluate(() =>
+          /Mac/i.test(navigator.platform) ? 'Meta' : 'Control'
+        );
         await screenshot(page, `workspace-files-${theme}`, { scopeToProject: true });
         await page.keyboard.press(`${modifier}+Shift+E`);
         await expect(page).not.toHaveURL(/files=browse/);
@@ -193,4 +197,54 @@ for (const theme of ['sam', 'sam-light'] as const) {
       }
     });
   }
+}
+
+for (const theme of ['sam', 'sam-light'] as const) {
+  test(`${theme}: failed workspace connection can be retried without losing chat`, async ({
+    page,
+  }) => {
+    await seedTheme(page, theme === 'sam' ? 'dark' : 'light');
+    await mockWorkspace(page, 'normal');
+    const failureMessage = theme === 'sam-light'
+      ? `Temporary connection failure. ${'Please retry to reconnect workspace tools. '.repeat(5)}`.trim()
+      : 'Temporary connection failure';
+    let allowConnection = false;
+    let tokenRequests = 0;
+    const worktreeReads: string[] = [];
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === `/workspaces/${workspaceId}/worktrees`) {
+        worktreeReads.push(request.url());
+      }
+    });
+    await page.route('**/api/workspace-connection/token', (route) => {
+      tokenRequests++;
+      return allowConnection
+        ? fulfill(route, {
+            token: 'retried-connection-token',
+            expiresAt: new Date(Date.now() + 3600000).toISOString(),
+            workspaceUrl: 'http://localhost:4173',
+          })
+        : fulfill(route, { error: 'UNAVAILABLE', message: failureMessage }, 503);
+    });
+    await page.goto(`/workspaces/${workspaceId}`);
+    await expect(page.getByText(failureMessage)).toBeVisible();
+    await expect(page.locator('textarea').first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Browse files' })).toHaveCount(0);
+    expect(worktreeReads).toEqual([]);
+    await assertNoOverflow(page);
+    await screenshot(page, `workspace-connection-error-${theme}`, { scopeToProject: true });
+
+    const attemptsBeforeRetry = tokenRequests;
+    allowConnection = true;
+    await page.getByRole('button', { name: 'Retry Connection' }).click();
+    await expect(page.getByRole('button', { name: 'Browse files' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /View git changes/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Switch worktree (primary)' })).toBeVisible();
+    await expect(page.getByText(failureMessage)).toHaveCount(0);
+    await expect.poll(() => tokenRequests).toBeGreaterThan(attemptsBeforeRetry);
+    await expect.poll(() => worktreeReads.length).toBeGreaterThan(0);
+    await expect(page.locator('textarea').first()).toBeVisible();
+    await assertNoOverflow(page);
+    await screenshot(page, `workspace-connection-retried-${theme}`, { scopeToProject: true });
+  });
 }

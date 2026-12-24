@@ -123,8 +123,9 @@ function renderWorkspace(initialEntry = '/workspaces/ws-123', includeProbe = fal
           }
         />
       </Routes>
-    </MemoryRouter>
-  , { wrapper: QueryTestWrapper });
+    </MemoryRouter>,
+    { wrapper: QueryTestWrapper }
+  );
 }
 
 function setMobileViewport() {
@@ -417,6 +418,42 @@ describe('Workspace page', () => {
     });
   });
 
+  it('retries an initial connection failure and restores workspace tools', async () => {
+    let resolveRetry!: (result: { token: string; expiresAt: string; workspaceUrl: string }) => void;
+    const retry = new Promise<{ token: string; expiresAt: string; workspaceUrl: string }>(
+      (resolve) => {
+        resolveRetry = resolve;
+      }
+    );
+    mocks.getWorkspaceConnectionToken
+      .mockRejectedValueOnce(new Error('Temporary connection failure'))
+      .mockReturnValueOnce(retry);
+    renderWorkspace('/workspaces/ws-123');
+
+    expect(await screen.findByText('Temporary connection failure')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Browse files' })).not.toBeInTheDocument();
+    expect(mocks.getWorktrees).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Connection' }));
+    expect(await screen.findByRole('button', { name: 'Retry Connection' })).toBeDisabled();
+    resolveRetry({
+      token: 'retried-connection-token',
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      workspaceUrl: 'https://ws-ws-123.example.com',
+    });
+
+    expect(await screen.findByRole('button', { name: 'Browse files' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /View git changes/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Switch worktree/ })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mocks.getWorktrees).toHaveBeenCalledWith(
+        'https://ws-ws-123.example.com',
+        'ws-123',
+        'retried-connection-token'
+      )
+    );
+    expect(screen.queryByText('Temporary connection failure')).not.toBeInTheDocument();
+  });
+
   it('renames workspace from the sidebar using trimmed display name', async () => {
     mocks.updateWorkspace.mockResolvedValue({
       id: 'ws-123',
@@ -504,9 +541,7 @@ describe('Workspace page', () => {
     await screen.findByText('Workspace A');
     await waitFor(() => {
       expect(mocks.listAgents).toHaveBeenCalled();
-      expect(
-        screen.getByRole('button', { name: 'Create chat session' })
-      ).not.toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Create chat session' })).not.toBeDisabled();
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Create chat session' }));
@@ -557,9 +592,7 @@ describe('Workspace page', () => {
     await screen.findByText('Workspace A');
     await waitFor(() => {
       expect(mocks.listAgents).toHaveBeenCalled();
-      expect(
-        screen.getByRole('button', { name: 'Create chat session' })
-      ).not.toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Create chat session' })).not.toBeDisabled();
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Create chat session' }));

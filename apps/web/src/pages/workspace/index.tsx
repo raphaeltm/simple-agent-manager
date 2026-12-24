@@ -1,6 +1,6 @@
 import '../../styles/workspace-chrome.css';
 
-import { Button, Spinner } from '@simple-agent-manager/ui';
+import { Alert, Button, Spinner } from '@simple-agent-manager/ui';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
@@ -312,6 +312,31 @@ export function Workspace() {
         onRemoveWorktree={nav.handleRemoveWorktree}
         onRequestBranches={nav.fetchRemoteBranches}
       />
+
+      {core.isRunning &&
+        (core.connectionError || (!core.connectionToken && core.connectionLoading)) && (
+          <Alert variant={core.connectionError ? 'error' : 'info'} className="mx-3 my-2 shrink-0">
+            <div className="flex min-w-0 flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+              <div className="min-w-0 flex-1 break-words">
+                <p className="m-0 font-medium">
+                  {core.connectionError
+                    ? 'Workspace tools could not connect.'
+                    : 'Connecting workspace tools…'}
+                </p>
+                {core.connectionError && <p className="m-0 mt-1">{core.connectionError}</p>}
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={core.connectionLoading}
+                disabled={core.connectionLoading}
+                onClick={() => void core.refreshConnectionToken()}
+              >
+                Retry Connection
+              </Button>
+            </div>
+          </Alert>
+        )}
 
       {isMobile && core.error && (
         <MobileErrorBanner error={core.error} onClear={() => core.setError(null)} />
