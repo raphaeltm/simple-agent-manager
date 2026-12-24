@@ -322,9 +322,9 @@ describe('recordShadowMemoryPredictions', () => {
   });
 
   it.each([
-    ['the read fails', 'batch'],
-    ['the write fails', 'prepare'],
-  ] as const)('%s: no row, one log line, no throw', async (_name, method) => {
+    ['the read fails', 'batch', false],
+    ['the write fails', 'prepare', true],
+  ] as const)('%s: no row, one log line, no throw', async (_name, method, insertSent) => {
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     const original = env.DATABASE[method].bind(env.DATABASE) as (arg: never) => unknown;
     env.DATABASE[method] = ((arg: never) => {
@@ -338,6 +338,7 @@ describe('recordShadowMemoryPredictions', () => {
     expect(warn).toHaveBeenCalledExactlyOnceWith('memory_prediction.shadow_failed', {
       taskId: 'task',
       projectId: 'project',
+      insertSent,
       error: 'D1 down',
     });
   });
@@ -357,12 +358,59 @@ describe('recordShadowMemoryPredictions', () => {
     await recordShadowMemoryPredictions(env, startInput(), [slow]);
     expect(warn).toHaveBeenCalledExactlyOnceWith(
       'memory_prediction.shadow_failed',
-      expect.objectContaining({ error: expect.stringContaining('timed out after 100ms') })
+      expect.objectContaining({ insertSent: false, error: expect.stringContaining('timed out') })
     );
     answer();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(writes).toEqual([]);
+  });
+
+  it('a write still in flight at the deadline is logged as sent, not as never written', async () => {
+    setSetting('operations.memoryPredictionTimeoutMs', 100);
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    let finishInsert!: () => Promise<unknown>;
+    const prepare = env.DATABASE.prepare.bind(env.DATABASE);
+    env.DATABASE.prepare = ((query: string) => {
+      const statement = prepare(query);
+      if (!query.includes('INSERT')) return statement;
+      return {
+        bind: (...params: unknown[]) => ({
+          run: () =>
+            new Promise((resolve) => {
+              finishInsert = async () => resolve(await statement.bind(...params).run());
+            }),
+        }),
+      };
+    }) as never;
+
+    await recordShadowMemoryPredictions(env, startInput());
+
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      'memory_prediction.shadow_failed',
+      expect.objectContaining({ insertSent: true, error: expect.stringContaining('timed out') })
+    );
+    await finishInsert();
+    expect(rows()).not.toEqual([]);
+  });
+
+  it('time spent reading settings counts towards the deadline', async () => {
+    setSetting('operations.memoryPredictionTimeoutMs', 1_000);
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    // The first reading is the start; the clock then jumps, as if the settings read took 950 ms.
+    const start = Date.now();
+    vi.spyOn(Date, 'now')
+      .mockReturnValueOnce(start)
+      .mockReturnValue(start + 950);
+
+    await recordShadowMemoryPredictions(env, startInput(), [
+      { id: 'hung', predict: () => new Promise(() => {}) },
+    ]);
+
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      'memory_prediction.shadow_failed',
+      expect.objectContaining({ error: expect.stringContaining('timed out after 50ms') })
+    );
   });
 
   it('the daily retention job deletes rows past the configured age and keeps the rest', async () => {

@@ -12,6 +12,8 @@ export const DEFAULT_MEMORY_SCORECARD_CONFIDENCE = 0.8;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const [UP_TO_1, UP_TO_2, UP_TO_4, UP_TO_8] = MEMORY_BUCKET_UPPER_BYTES;
+/** Adding probabilities can land a hair under the exact sum: 5.5/7.5 + 0.5/7.5 < 0.8. */
+const ROUNDING_TOLERANCE = 1e-9;
 /** Request in GB for each bucket: its upper bound, and 12 for "over 8" as in the offline test. */
 const REQUEST_GB = 'CASE fit WHEN 0 THEN 1 WHEN 1 THEN 2 WHEN 2 THEN 4 WHEN 3 THEN 8 ELSE 12 END';
 
@@ -49,7 +51,7 @@ export interface MemoryPredictionScorecard {
 /** MATERIALIZED, so each row's peak is looked up once and not at every use of `peak`. */
 export const MEMORY_SCORECARD_SQL = `
   WITH measured AS MATERIALIZED (
-    SELECT prediction.*, ? AS confidence,
+    SELECT prediction.*, ? - ${ROUNDING_TOLERANCE} AS confidence,
            CASE WHEN task.status IN (${TERMINAL_TASK_STATUS_SQL}) THEN
              (SELECT MAX(summary.memory_working_set_peak_bytes)
                 FROM workspace_resource_summaries AS summary

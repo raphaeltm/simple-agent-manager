@@ -125,6 +125,16 @@ describe('GET /api/admin/memory-predictions/scorecard', () => {
     expect((await score('?confidence=0.99')).predictedRequest.meanRequestGb).toBe(12);
   });
 
+  it.each([
+    [5, 0],
+    [4, 1],
+  ])('a history of %i and %i tasks is exactly 80%% sure of 2 GB', async (first, second) => {
+    const share = (count: number) => (count + 0.5) / 7.5;
+    add('task', [share(first), share(second), share(0), share(0), share(0)], { peaksGb: [1] });
+
+    expect((await score()).predictedRequest.meanRequestGb).toBe(2);
+  });
+
   it('peaks over 8 GB, and tasks dispatched without a reservation', async () => {
     add('huge', [0, 0, 0, 0, 1], { peaksGb: [13], requestMb: null });
 

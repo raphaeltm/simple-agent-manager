@@ -90,7 +90,8 @@ async function predictAndStore(
   env: Env,
   input: StartTaskInput,
   predictors: readonly MemoryPredictor[],
-  signal: AbortSignal
+  signal: AbortSignal,
+  onInsertSent: () => void
 ): Promise<void> {
   const facts = await readPredictionInput(env, input);
   const reservation = input.config.resolvedReservation ?? null;
@@ -124,6 +125,7 @@ async function predictAndStore(
   if (!firstRow) return;
   // Past the deadline the failure is already logged; do not write after it.
   signal.throwIfAborted();
+  onInsertSent();
   const placeholders = `(${firstRow.map(() => '?').join(', ')})`;
   await env.DATABASE.prepare(
     `INSERT INTO task_memory_predictions
@@ -136,22 +138,33 @@ async function predictAndStore(
     .run();
 }
 
-/** Never throws. No row and one log line is the whole effect of a failure. */
+/** Never throws. A failure costs this dispatch its rows and leaves one log line. */
 export async function recordShadowMemoryPredictions(
   env: Env,
   input: StartTaskInput,
   predictors: readonly MemoryPredictor[] = MEMORY_PREDICTORS
 ): Promise<void> {
   if (isWake(input)) return;
+  const startedAt = Date.now();
+  let insertSent = false;
   try {
     if ((await resolveAdminSetting(env, 'operations.memoryPredictionShadowEnabled')) !== true)
       return;
     const timeoutMs = await resolveOperationsTelemetrySetting(env, 'memoryPredictionTimeoutMs');
-    await withDeadline((signal) => predictAndStore(env, input, predictors, signal), timeoutMs);
+    await withDeadline(
+      (signal) =>
+        predictAndStore(env, input, predictors, signal, () => {
+          insertSent = true;
+        }),
+      // The settings reads above count too.
+      Math.max(1, timeoutMs - (Date.now() - startedAt))
+    );
   } catch (error) {
     log.warn('memory_prediction.shadow_failed', {
       taskId: input.taskId,
       projectId: input.projectId,
+      // D1 cannot cancel a write, so one that was sent may still land after the deadline.
+      insertSent,
       error: errorMessage(error),
     });
   }

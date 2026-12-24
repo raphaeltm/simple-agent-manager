@@ -1164,12 +1164,16 @@ must be. The answer has one entry per predictor:
 | `topBucketAccuracy`                                        | Share of tasks whose peak was in the predictor's most likely size                                                                     |
 | `brierScore`                                               | Error of the whole set of probabilities. 0 is perfect, 0.8 is an even guess, 2 is worst                                               |
 | `predictedRequest`, `actualRequest` → `underRequestedRate` | Share of tasks that used more than the request: the one the predictor would have made at that confidence, and the one SAM really made |
-| `predictedRequest`, `actualRequest` → `meanRequestGb`      | Average size of those requests, counting "over 8 GB" as 12                                                                            |
+| `predictedRequest`, `actualRequest` → `meanRequestGb`      | Average size of those requests. `predictedRequest` counts "over 8 GB" as 12; `actualRequest` uses the real size                       |
 
 A predictor is better than today's requests when both its `underRequestedRate` and its
 `meanRequestGb` are lower. Compare two predictors only when they scored a similar number of tasks:
 `project-history-v1` skips projects without history. `actualRequest` is empty when none of the scored
 tasks recorded a memory reservation.
+
+The measured peaks are kept 180 days, and are deleted with their workspace. After that a task still
+counts in `predictions` but no longer in `scored`, or is scored on the workspaces that are left. Read
+the scorecard for recent periods, and note the numbers you want to compare later.
 
 ## If the database can't be read
 
