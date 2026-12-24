@@ -28,13 +28,13 @@ export interface VideoRecord {
 export function needsVideo(base: string, head: string, cwd = process.cwd()): boolean {
   // No rename detection: moving executable code into docs still removes code.
   const paths = execFileSync(
-    'git',
+    '/usr/bin/git',
     ['diff', '--name-only', '--no-renames', '-z', base + '...' + head, '--'],
     { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
   )
     .split('\0')
     .filter(Boolean);
-  if (!paths.length) throw Error('Empty PR diff. Cannot determine staging evidence scope.');
+  if (!paths.length) throw new Error('Empty PR diff. Cannot determine staging evidence scope.');
   // Only repository prose. Shipped content, config, CI, tests and unfamiliar paths require proof.
   return paths.some(
     (p) =>
@@ -73,14 +73,32 @@ export function videoRecord(r: VideoRecord): string {
 }
 
 function requireEvidence(ok: unknown, reason: string): asserts ok {
-  if (!ok) throw Error('Staging video required. ' + reason + ' ' + guide);
+  if (!ok) throw new Error('Staging video required. ' + reason + ' ' + guide);
+}
+
+// Scan once even if a body contains many unmatched comment openings.
+function withoutComments(body: string): string {
+  const parts: string[] = [];
+  let cursor = 0;
+  while (cursor < body.length) {
+    const start = body.indexOf('<!--', cursor);
+    if (start === -1) {
+      parts.push(body.slice(cursor));
+      break;
+    }
+    parts.push(body.slice(cursor, start));
+    const end = body.indexOf('-->', start + 4);
+    if (end === -1) break;
+    cursor = end + 3;
+  }
+  return parts.join('');
 }
 
 // CI checks the visible receipt. Private bytes are decoded by the local producer.
 export function verifyRecord(body: string, pr: number, head: string, library: string) {
-  const visible = body
+  const visible = withoutComments(body)
     .replaceAll('\r\n', '\n')
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+
     .replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[ \t]*$|(?![\s\S]))/gm, '');
   const sections = visible.split(/^### Staging video[ \t]*$/m);
   requireEvidence(sections.length === 2, 'Add one visible Staging video section.');
@@ -94,7 +112,7 @@ export function verifyRecord(body: string, pr: number, head: string, library: st
       /^\[Watch the MP4\]\(([^\s()]+)\) · staging2? · ([1-9]\d*)s · PR #(\d+) · `([a-f0-9]{40})`$/
     );
   requireEvidence(
-    title && title[3] === String(pr) && title[4] === head,
+    title?.[3] === String(pr) && title[4] === head,
     'Regenerate the record for this PR and current head.'
   );
   const link = title[1] ?? '';
@@ -112,7 +130,7 @@ export function verifyRecord(body: string, pr: number, head: string, library: st
   let last = -1;
   const labels = new Set<string>();
   for (const line of lines) {
-    const cue = line.match(/^- (\d{2,}):([0-5]\d) \*\*(Why|Change|Proof)\*\* (.+)$/);
+    const cue = /^- (\d{2,}):([0-5]\d) \*\*(Why|Change|Proof)\*\* (.+)$/.exec(line);
     requireEvidence(cue, 'Include timed Why, Change and Proof captions.');
     const at = Number(cue[1]) * 60 + Number(cue[2]);
     requireEvidence(
@@ -143,7 +161,7 @@ export async function checkVideo(
 ) {
   const { GITHUB_REPOSITORY: repo, GITHUB_TOKEN: token, SAM_VIDEO_LIBRARY: library } = env;
   if (!repo || !token || !library)
-    throw Error('Missing PR read token, repository or project Library configuration.');
+    throw new Error('Missing PR read token, repository or project Library configuration.');
   const res = await request(
     (env.GITHUB_API_URL ?? 'https://api.github.com') + '/repos/' + repo + '/pulls/' + pr,
     {
@@ -151,26 +169,29 @@ export async function checkVideo(
       signal: AbortSignal.timeout(Number(env.PR_EVIDENCE_API_TIMEOUT_MS) || 10_000),
     }
   );
-  if (!res.ok) throw Error('Cannot read live video evidence. GitHub HTTP ' + res.status);
+  if (!res.ok) throw new Error('Cannot read live video evidence. GitHub HTTP ' + res.status);
   const live = v.safeParse(
     v.object({ head: v.object({ sha: v.string() }), body: v.nullable(v.string()) }),
     await res.json()
   );
   if (!live.success || live.output.head.sha !== head)
-    throw Error('Missing or changed PR head. Rerun CI on the current revision.');
+    throw new Error('Missing or changed PR head. Rerun CI on the current revision.');
   verifyRecord(live.output.body ?? '', pr, head, library);
 }
 
 async function main() {
   const event = process.env.GITHUB_EVENT_PATH;
-  if (!event) throw Error('GITHUB_EVENT_PATH is required.');
+  if (!event) throw new Error('GITHUB_EVENT_PATH is required.');
   const { pull_request: pr } = v.parse(prEvent, JSON.parse(readFileSync(event, 'utf8')));
   if (!needsVideo(pr.base.sha, pr.head.sha)) return console.log('Repository documentation only.');
   await checkVideo(pr.number, pr.head.sha);
   console.log('Verified staging MP4 record and annotation timeline for this PR head.');
 }
-if (import.meta.url === 'file://' + process.argv[1])
-  main().catch((err: unknown) => {
+if (import.meta.url === 'file://' + process.argv[1]) {
+  try {
+    await main();
+  } catch (err) {
     console.error(err instanceof Error ? err.message : 'Cannot verify staging video evidence.');
     process.exitCode = 1;
-  });
+  }
+}

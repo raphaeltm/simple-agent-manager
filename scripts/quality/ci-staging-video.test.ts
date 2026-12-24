@@ -51,7 +51,8 @@ describe('staging proof on the required merge path', () => {
 
   it('uses both sides of renames, including a backend deletion hidden among docs', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'video-diff-'));
-    const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+    const git = (...args: string[]) =>
+      execFileSync('/usr/bin/git', args, { cwd, encoding: 'utf8' }).trim();
     const commit = () => {
       git('add', '.');
       git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'step');
@@ -80,6 +81,7 @@ describe('staging proof on the required merge path', () => {
     ['no video', 'N/A: no UI'],
     ['placeholder', '### Staging video\nTODO'],
     ['comment', '<!--\n' + videoRecord(report) + '\n-->'],
+    ['unclosed comment', '<!--'.repeat(500) + '\n' + videoRecord(report)],
     ['example', '~~~\n' + videoRecord(report) + '\n~~~'],
     ['duplicate', videoRecord(report) + '\n' + videoRecord(report)],
     ['wrong head', videoRecord({ ...report, head: 'a'.repeat(40) })],
@@ -127,7 +129,7 @@ describe('staging proof on the required merge path', () => {
 
 // CI validates the receipt without needing media tools. Run the producer integration
 // locally with FFmpeg during development and on runners with it installed.
-it.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)(
+it.skipIf(spawnSync('/usr/bin/ffmpeg', ['-version']).status !== 0)(
   'renders captioned H.264 cuts, checks downloaded bytes and makes a record accepted by CI',
   () => {
     const dir = mkdtempSync(join(tmpdir(), 'proof-run-'));
@@ -143,7 +145,7 @@ it.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)(
       });
     const verify = () => run('verify', plan, out, download, report.url, '--reviewed');
     try {
-      execFileSync('ffmpeg', [
+      execFileSync('/usr/bin/ffmpeg', [
         '-loglevel',
         'error',
         '-f',
@@ -179,7 +181,9 @@ it.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)(
       run('render', plan, out);
       copyFileSync(out, download);
       const record = verify();
-      const current = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+      const current = execFileSync('/usr/bin/git', ['rev-parse', 'HEAD'], {
+        encoding: 'utf8',
+      }).trim();
       verifyRecord(record, 73, current, library);
       expect(record).toContain('00:02 **Proof**');
       writeFileSync(download, 'different');
@@ -189,7 +193,7 @@ it.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)(
       writeFileSync(plan, JSON.stringify({ pr: 73, installation: 'staging2', scenes }));
       expect(verify).toThrow(/Wrong revision/);
       const extra = join(dir, 'extra.mp4');
-      execFileSync('ffmpeg', [
+      execFileSync('/usr/bin/ffmpeg', [
         '-loglevel',
         'error',
         '-i',
@@ -218,7 +222,8 @@ it.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)(
 
 it('runs the actual gate from an event and rejects a live edit removing evidence', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'proof-cli-'));
-  const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  const git = (...args: string[]) =>
+    execFileSync('/usr/bin/git', args, { cwd, encoding: 'utf8' }).trim();
   let body = '',
     sha = '';
   const server = createServer((req, res) => {
@@ -247,7 +252,7 @@ it('runs the actual gate from an event and rejects a live edit removing evidence
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const addr = server.address();
-    if (!addr || typeof addr === 'string') throw Error('HTTP fixture missing');
+    if (!addr || typeof addr === 'string') throw new Error('HTTP fixture missing');
     const event = join(cwd, 'event.json');
     body = videoRecord({ ...report, head: sha });
     writeFileSync(

@@ -30,7 +30,8 @@ const plan = v.strictObject({
 type Scene = v.InferOutput<typeof scene>;
 type Plan = v.InferOutput<typeof plan>;
 const sha = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
-const currentHead = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+const currentHead = () =>
+  execFileSync('/usr/bin/git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
 function timeline(p: Plan) {
   let duration = 0;
@@ -53,7 +54,7 @@ function wrap(text: string) {
     else lines.push(word);
   }
   if (lines.length > 2 || lines.some((l) => l.length > 62))
-    throw Error('Shorten the caption to two readable lines.');
+    throw new Error('Shorten the caption to two readable lines.');
   return lines.join('\n');
 }
 
@@ -87,7 +88,7 @@ function filter(s: Scene, index: number, dir: string, banner: string) {
 
 function render(p: Plan, out: string) {
   if (!out.endsWith('.mp4') || !p.scenes.some((s) => s.crop) || !p.scenes.some((s) => s.highlight))
-    throw Error('Use an .mp4 output and both zoom and highlight the evidence.');
+    throw new Error('Use an .mp4 output and both zoom and highlight the evidence.');
   const report = timeline(p);
   const title = `PR #${p.pr}    /   ${p.installation}    /   ${report.head.slice(0, 9)}`;
   const dir = mkdtempSync(join(tmpdir(), 'staging-video-'));
@@ -110,7 +111,7 @@ function render(p: Plan, out: string) {
         ':v=1:a=0[out]'
     );
     execFileSync(
-      'ffmpeg',
+      '/usr/bin/ffmpeg',
       [
         '-nostdin',
         '-v',
@@ -144,7 +145,7 @@ function render(p: Plan, out: string) {
 
 function inspect(file: string, report: ReturnType<typeof timeline>) {
   const metadata = execFileSync(
-    'ffprobe',
+    '/usr/bin/ffprobe',
     [
       '-v',
       'error',
@@ -164,7 +165,7 @@ function inspect(file: string, report: ReturnType<typeof timeline>) {
         v.object({
           codec_name: v.literal('h264'),
           codec_type: v.literal('video'),
-          duration: v.string(),
+          duration: v.pipe(v.string(), v.transform(Number), v.finite()),
         }),
       ]),
       format: v.object({ tags: v.object({ major_brand: v.literal('isom'), comment: v.string() }) }),
@@ -173,9 +174,9 @@ function inspect(file: string, report: ReturnType<typeof timeline>) {
   );
   if (
     info.format.tags.comment !== JSON.stringify(report) ||
-    !(Math.abs(Number(info.streams[0].duration) - report.duration) < 0.2)
+    Math.abs(info.streams[0].duration - report.duration) >= 0.2
   )
-    throw Error('Wrong revision, plan or duration. Check each input covers its full cut.');
+    throw new Error('Wrong revision, plan or duration. Check each input covers its full cut.');
 }
 
 function verify(p: Plan, local: string, download: string, url: string) {
@@ -183,9 +184,9 @@ function verify(p: Plan, local: string, download: string, url: string) {
   const original = statSync(local),
     copy = statSync(download);
   if ((original.dev === copy.dev && original.ino === copy.ino) || sha(local) !== sha(download))
-    throw Error('Supply a separate Library download identical to the rendered MP4.');
+    throw new Error('Supply a separate Library download identical to the rendered MP4.');
   inspect(download, report);
-  execFileSync('ffmpeg', [
+  execFileSync('/usr/bin/ffmpeg', [
     '-nostdin',
     '-v',
     'error',
@@ -208,7 +209,7 @@ function verify(p: Plan, local: string, download: string, url: string) {
     library.password ||
     !/^\/projects\/[0-9A-Z]{26}\/library$/.test(library.pathname)
   )
-    throw Error('Expected the HTTPS project Library preview URL.');
+    throw new Error('Expected the HTTPS project Library preview URL.');
   verifyRecord(
     record,
     p.pr,
@@ -220,11 +221,11 @@ function verify(p: Plan, local: string, download: string, url: string) {
 
 function main() {
   const [command, path, local, copy, url, reviewed] = process.argv.slice(2);
-  if (!path || !local) throw Error('See scripts/quality/staging-video.md.');
+  if (!path || !local) throw new Error('See scripts/quality/staging-video.md.');
   const p = v.parse(plan, JSON.parse(readFileSync(path, 'utf8')));
   if (command === 'render') render(p, local);
   else if (command === 'verify' && copy && url && reviewed === '--reviewed')
     verify(p, local, copy, url);
-  else throw Error('Render, check playback, then verify the Library download with --reviewed.');
+  else throw new Error('Render, check playback, then verify the Library download with --reviewed.');
 }
 main();

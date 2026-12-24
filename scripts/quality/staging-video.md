@@ -52,8 +52,8 @@ results, slides or still screenshots for a run.
 
 ## Cut and annotate
 
-From the repository root, use FFmpeg with libx264, drawtext, a Sans font,
-and ffprobe. Write a local edit list like `.tmp/proof/plan.json`.
+Run from the repository root in the Linux workspace. Install Git, FFmpeg
+with libx264 and drawtext, and ffprobe under `/usr/bin` with a Sans font available. Write a local edit list like `.tmp/proof/plan.json`.
 Replace the example with real observations, times and paths.
 
 ```json
