@@ -1,0 +1,52 @@
+# Run approved commands on the exec_with_secrets code and return redacted output
+
+Requested by Raphaël on 2026-12-24: approved commands "should use the same code under the hood as exec with secrets", with "the outputs ... just redacted appropriately". Idea `01M86SF2WQ4XJRTEG93SB1SHE1`.
+
+Stacked on `sam/exec-github-token-vm-agent` (task `01MAJWAD9JRY1DHV0YMZBNK2BW`, part 2 of 3), which adds `RedactCommandOutput`, `CompleteJobRedacted` and the persisted-JSON filter this work uses. Merge only after that part is on `main`. Ownership agreed with that task: it does not edit `secretexec/runner.go` or `approved_commands_*.go`.
+
+## Layer map (before this change)
+
+| Layer | exec_with_secrets | Approved commands | Shared? | Decision |
+| --- | --- | --- | --- | --- |
+| API tool | `routes/mcp/secret-exec-tools.ts` | `routes/mcp/approved-command-tools.ts` | Separate | Deliberate: one takes a caller's command, the other only a name and `requestId`. |
+| API to VM transport | `proxySecretExecOnVm` | `proxyApprovedCommandOnVm` | Shared (`proxyWorkspaceJobOnVm`) | Keep. |
+| Admission | Session scope; selected secrets | Owner approval, prerequisite chain, one run per chat, D1 fence | Separate | Deliberate. |
+| Launch environment | Container env files, managed env, selected secrets | Container env plus the reserved key only | Separate values, same stdin framing | Deliberate: the owner approved an argv, so no other value is added. |
+| VM request decoding | Strict single JSON object | Same code, copied | **Duplicate** | Share. |
+| VM job lifetime | Timeout context plus `TrackSecretExecution` lease and test seam | Same code, copied (plus a task match) | **Duplicate** | Share the lease; keep the task match. |
+| Runner call | docker exec arguments, supervisor, grace periods, `secretexec.Run` | Same code, copied | **Duplicate** | Share. |
+| Output handling | Exact values, then `RedactCommandOutput`; reports `redacted`, `patternRedacted`, `truncated` | Keyed: discarded. Unkeyed: `diagredact.Text` + `RedactJobOutput`, no flags | **Divergent** | Share. |
+| Persistence on the VM | `CompleteJobRedacted` in `vm_jobs` | `CompleteJob` in `vm_jobs`, plus callback state | **Divergent write** | Share the write. The callback state is deliberate: SAM must learn the outcome without a poll. |
+| Persistence in SAM | None (the result is the tool answer) | D1 run row, bounded output tail | Separate | Deliberate: a pass unlocks other commands. |
+| Limits | 64 KiB per stream from the start; 8 per machine, 6 per workspace | 32 KiB per stream from the end; 8 per machine, 1 per chat | Same helper, own values | Deliberate: the output crosses a callback capped at 256 KiB and is stored in D1. |
+| Shutdown wait | Cancel all, wait for each | Same code, copied | **Duplicate** | Share. |
+| Error reporting | Coded refusals to the caller | Terminal `reason`, or "checking outcome" | Separate | Deliberate: an unknown outcome must be reconciled, never retried. |
+
+Also found: a keyed run hides its `reason` ("dirty", "setup_failed") behind a fixed "Command failed". That belonged to discarding output, so it goes too. Output is lost when the command changes the checkout, times out or is cancelled, because it is read after the Git check; exec_with_secrets keeps it.
+
+## Checklist
+
+- [ ] One helper runs a process in a session's container for both features
+- [ ] One helper redacts a result for both features; `diagredact`/`RedactJobOutput` path removed
+- [ ] Keyed command output returned with the key replaced; flags reported to the agent and stored
+- [ ] Output kept on failure, timeout, cancellation and changed checkout
+- [ ] Discard path removed from the runner and supervisor
+- [ ] Shared strict decoding, lease and shutdown wait
+- [ ] API stores keyed output and flags (migration), and reports the real reason for keyed runs
+- [ ] Wording: docs, approval screen, admin settings, tool description, inbox request
+- [ ] Tests: VM entry point, API integration on real SQL, guard deleted once
+- [ ] Visual audit of the approval screen, mobile and desktop
+- [ ] Local security review confirms or corrects the risk statement
+- [ ] Staging: real keyed run on a VM, Instant refusal, annotated MP4
+
+## Acceptance criteria
+
+- [ ] A keyed approved command that prints its key returns its output with `[REDACTED]`; neither the agent's result, the VM job record, the callback nor the D1 row contains the value
+- [ ] The result says when a value was redacted and when output was cut
+- [ ] exec_with_secrets behaves as before (its tests pass unchanged)
+- [ ] Who can approve, what a pass means, the dependency chain and the clean-commit check are unchanged
+- [ ] No text tells people to use only low-risk keys; the actual risk is stated plainly
+
+## Rollout
+
+New runs need the current VM agent (`commandVersionIssue`), so an older node refuses them with "This workspace needs the current VM agent". A run already in progress on an older node when SAM updates finishes with its pass or fail and no output. Instant has never supported approved commands (`handleApprovedCommandStart` answers 409).
