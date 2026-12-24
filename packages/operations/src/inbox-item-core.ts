@@ -4,7 +4,6 @@
  * source chat. Each store is read where it lives; nothing is copied.
  */
 import {
-  type InboxConversation,
   type InboxItem,
   type InboxItemResponse,
   type ParsedInboxRef,
@@ -244,6 +243,7 @@ export async function getInboxItem(
     context?: boolean;
     replyCursor?: string;
     responseCursor?: number;
+    updateCursor?: string;
   }
 ): Promise<InboxItemResponse> {
   const { item, ref } = await resolveInboxItem(ctx, input);
@@ -262,35 +262,43 @@ export async function getInboxItem(
         inboxRef: item.ref,
         replyCursor: input.replyCursor,
         responseCursor: input.responseCursor,
+        updateCursor: input.updateCursor,
         includeContext: input.context === true,
       })
     : null;
-  // One settings read, shared by reply attribution and the conversation entries.
+  // One settings read, shared by reply attribution, the conversation entries and the files.
   const limits = await getInboxLimits(ctx);
-  const attribution = replyAttributionStatement(ctx, item, limits);
-  let conversation: InboxConversation | null = null;
-  if (context?.conversation) {
-    // The entries ride in the batch that reads the reply attribution: no extra round trip.
-    const read = await withConversationEntries(
-      ctx,
-      {
-        projectId: item.projectId,
-        itemRef: item.ref,
-        updatesMax: limits.conversationUpdatesMax,
-        cursors: input,
+  // The entries and the files ride in the batch that reads the reply attribution: no extra
+  // round trip. The files are listed for every reader who can see the item, with or without
+  // the conversation (`withConversationEntries`); a continuation read lists none.
+  const read = await withConversationEntries(
+    ctx,
+    {
+      projectId: item.projectId,
+      itemRef: item.ref,
+      updatesMax: limits.conversationUpdatesMax,
+      cursors: input,
+      files: {
+        max: limits.itemFilesMax,
+        askLinks: item.links,
+        askCreatedAt: Date.parse(item.createdAt),
       },
-      context.conversation,
-      attribution
-    );
-    conversation = read.conversation;
-    applyReplyAttribution(item, read.alongside);
-  } else applyReplyAttribution(item, await attribution.first<Record<string, unknown>>());
+    },
+    context?.conversation ?? null,
+    replyAttributionStatement(ctx, item, limits)
+  );
+  applyReplyAttribution(item, read.alongside);
+  if (read.files) {
+    item.fileCount = read.files.files.length;
+    if (read.files.truncated) item.filesTruncated = true;
+  }
   // Conversation is top-level only; context keeps its existing before/since contract.
   return {
     item,
     context: input.context && context ? { before: context.before, since: context.since } : null,
     task,
-    conversation,
+    conversation: read.conversation,
+    ...(read.files ? { files: read.files.files } : {}),
   };
 }
 

@@ -4,10 +4,10 @@
  * files above it are still loading; long names, missing, refused and unreadable files, pictures
  * of every shape, many links, many edits; both themes; and a 320px phone.
  */
-import { expect, type Locator, type Page, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
 import { assertNoClippedOverflow, assertNoOverflow, screenshot, seedTheme } from './audit-helpers';
-import { fileState, setupInboxFileMocks } from './inbox-files-updates-fixtures';
+import { expectOpenedAt, fileState, setupInboxFileMocks } from './inbox-files-updates-fixtures';
 
 // The service worker would answer a file's preview read itself, past the route mocks.
 test.use({ serviceWorkers: 'block' });
@@ -22,28 +22,6 @@ async function check(page: Page, name: string) {
   await assertNoOverflow(page);
   await assertNoClippedOverflow(page);
   await screenshot(page, name);
-}
-
-/**
- * The item is open at `turn`: its top is at the top of the item's scroller, or the scroller is
- * at its end because what follows the turn is shorter than the screen (the turn then starts
- * lower down, never above the top). Measured, because "in the viewport" is also true of a turn
- * that has drifted halfway down.
- */
-async function expectOpenedAt(page: Page, turn: Locator) {
-  await expect
-    .poll(async () => {
-      const scroller = page.getByTestId('inbox-item-scroll');
-      const [top, turnTop, atEnd] = await Promise.all([
-        scroller.evaluate((element) => element.getBoundingClientRect().top),
-        turn.evaluate((element) => element.getBoundingClientRect().top),
-        scroller.evaluate(
-          (element) => element.scrollTop + element.clientHeight >= element.scrollHeight - 2
-        ),
-      ]);
-      return atEnd ? turnTop >= top - 24 : Math.abs(turnTop - top) <= 24;
-    })
-    .toBe(true);
 }
 
 /** Every card and note stays inside the conversation column (nothing pushed sideways). */
@@ -198,19 +176,24 @@ for (const viewport of [
       await check(page, `inbox-files-stress-updates-light-${viewport.label}`);
     });
 
-    test('many edits: only the recent ones, said plainly, controls on the newest', async ({
+    test('many edits: the recent ones first, the older ones on request, controls on the newest', async ({
       page,
     }) => {
       await openItem(page, 'ask:many-updates');
-      await expect(page.getByTestId('inbox-update')).toHaveCount(32);
-      await expect(page.getByTestId('inbox-updates-truncated')).toContainText(
-        'Only its most recent edits are shown.'
-      );
+      await expect(page.getByTestId('inbox-update')).toHaveCount(20);
       await expect(page.getByTestId('inbox-answer-controls')).toHaveCount(1);
       const newest = page.getByTestId('inbox-update').last();
       await expect(newest.getByRole('button', { name: 'Looks good' })).toBeVisible();
       // Nobody has replied: the item opens at the newest agent turn.
       await expectOpenedAt(page, newest);
+      // The older edits are one request away, and then there is nothing more to ask for.
+      const more = page.getByRole('button', { name: 'Show more of the conversation' });
+      await more.scrollIntoViewIfNeeded();
+      await more.click();
+      await expect(page.getByTestId('inbox-update')).toHaveCount(32);
+      await expect(page.getByTestId('inbox-update').first()).toContainText('Edit 1:');
+      await expect(more).toHaveCount(0);
+      await expect(page.getByTestId('inbox-answer-controls')).toHaveCount(1);
       await check(page, `inbox-files-many-updates-${viewport.label}`);
     });
   });

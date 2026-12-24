@@ -19,16 +19,24 @@ edits by its agent. Planned with Inbox v2 slice 2, which reworks the conversatio
 
 ## Acceptance Criteria
 
-- [ ] A conversation read that leaves update notes out returns a cursor for the older ones
+- [x] A conversation read that leaves update notes out returns a cursor for the older ones
       (for example `nextUpdateCursor`), and a read with that cursor returns the next page,
       newest first within the cap, scoped by `project_id` and `item_ref`.
-- [ ] A continuation names the streams it advances: a cursor for one stream never restarts
+- [x] A continuation names the streams it advances: a cursor for one stream never restarts
       another (`readsResponseStream`, `readInboxConversation` in
       `apps/api/src/services/inbox/reply-context.ts`).
-- [ ] "Show more of the conversation" in the item view also loads older update notes, and the
+- [x] "Show more of the conversation" in the item view also loads older update notes, and the
       truncation line goes away once all are read.
-- [ ] `inbox_read` accepts the cursor and its description names it where it says notes were
+- [x] `inbox_read` accepts the cursor and its description names it where it says notes were
       left out.
-- [ ] Tests: more notes than two pages read through the real entry points (person route and
+- [x] Tests: more notes than two pages read through the real entry points (person route and
       `inbox_read`), a malformed row in a later page is skipped, and another project's or item's
       notes are never returned.
+
+## Outcome
+
+Done with Inbox v2 slice 2 (`tasks/archive/2026-12-24-inbox-v2-slice-2-files-in-reach.md`):
+`nextUpdateCursor` / `updateCursor` through `withConversationEntries`, the inbox route,
+`inbox_read` and the item view. `updatesTruncated` and the "Only its most recent edits are
+shown" line are gone; `conversationStreams` replaced `readsResponseStream`. Tests:
+`apps/api/tests/unit/operations/inbox-conversation-entries.test.ts` ("older update notes").

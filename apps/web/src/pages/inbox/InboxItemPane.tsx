@@ -1,7 +1,7 @@
 import type { InboxItem, InboxReplyResponse } from '@simple-agent-manager/shared';
 import { IconButton } from '@simple-agent-manager/ui';
 import { Archive, ArrowLeft, ChevronLeft, ChevronRight, MessageSquare } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { useInboxPermissionDetail } from '../../components/inbox/inbox-actions';
@@ -11,11 +11,13 @@ import {
   InboxPermissionSummary,
 } from '../../components/inbox/InboxAnswerControls';
 import { InboxConversationThread } from '../../components/inbox/InboxConversation';
+import { InboxFilesButton } from '../../components/inbox/InboxFilesPanel';
 import { InboxReceiptRegion } from '../../components/inbox/InboxItemView';
 import {
   InboxReplyComposer,
   replyDeclinesPermission,
 } from '../../components/inbox/InboxReplyComposer';
+import type { InboxEntryJump } from '../../components/inbox/useInboxEntryJump';
 import type { useInboxWalk } from '../../components/inbox/useInboxWalk';
 import { useQueryScope } from '../../hooks/useQueryScope';
 import { projectChatPath } from '../../lib/project-routes';
@@ -96,6 +98,18 @@ export function InboxItemPane({
   const canArchive = item.status === 'open' && item.canAct;
   // The freshest read wins: a reply sent from the list's copy must not wait for the list.
   const canReply = (detail?.item.canReply ?? item.canReply) === true;
+  // A turn asked for from "Files in this item". It belongs to the item it was asked on: stepping
+  // away drops it, so coming back opens the item where it normally opens.
+  const [jump, setJump] = useState<(InboxEntryJump & { ref: string }) | null>(null);
+  if (jump && jump.ref !== item.ref) setJump(null);
+  const jumpSeq = useRef(0);
+  const showTurn = useCallback(
+    (target: Omit<InboxEntryJump, 'seq'>) => {
+      jumpSeq.current += 1;
+      setJump({ ...target, seq: jumpSeq.current, ref: item.ref });
+    },
+    [item.ref]
+  );
   return (
     <>
       <div className="flex shrink-0 items-center gap-0.5 border-b border-[var(--sam-hairline)] px-1 py-1">
@@ -130,7 +144,9 @@ export function InboxItemPane({
           />
           {!position && index >= 0 && (
             <span
-              className="font-mono text-xs text-fg-muted"
+              // Six controls and a two-digit place do not fit across a 320px phone: there the
+              // place is kept for screen readers only.
+              className="font-mono text-xs text-fg-muted max-[359px]:sr-only"
               aria-label={`Item ${index + 1} of ${walk.order.length}`}
             >
               {index + 1}/{walk.order.length}
@@ -144,6 +160,17 @@ export function InboxItemPane({
             showTooltip={false}
           />
         </span>
+        <InboxFilesButton
+          // Per item: an open list never carries over to the next one.
+          key={item.ref}
+          projectId={item.projectId}
+          files={detail?.files ?? null}
+          truncated={(detail ? detail.item.filesTruncated : item.filesTruncated) === true}
+          listedCount={item.fileCount ?? 0}
+          conversationReadable={!detail || detail.conversation != null}
+          now={now}
+          onJump={showTurn}
+        />
         {canArchive && (
           <IconButton
             label="Archive: close it"
@@ -177,6 +204,7 @@ export function InboxItemPane({
             viewerId={viewerId}
             stackPosition={position}
             headingRef={headingRef}
+            jump={jump}
             detail={
               item.answerSpec.type === 'interaction' ? (
                 <InboxPermissionSummary detail={permission.detail} />

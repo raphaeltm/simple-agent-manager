@@ -29,9 +29,25 @@ const CARD =
  * file, shared with the preview it opens); a file that is gone, or not theirs to see, says which.
  * Any other failure leaves the card a working link to the file.
  */
-function InboxFileLinkCard({ projectId, link }: { projectId: string; link: InboxLink }) {
+export function InboxFileLinkCard({
+  projectId,
+  link,
+  caption,
+  compact = false,
+  onOpen,
+}: {
+  projectId: string;
+  link: InboxLink;
+  /** A line under the facts: where the file is in the conversation ("Files in this item"). */
+  caption?: string;
+  /** A row in a list of files: the full width, and no thumbnail read for each row. */
+  compact?: boolean;
+  /** Called when the reader opens the file, before its preview shows. */
+  onOpen?: () => void;
+}) {
   const queryScope = useQueryScope();
   const factsId = useId();
+  const captionId = useId();
   const file = useQuery({
     ...libraryFileQueryOptions(queryScope, projectId, link.id),
     enabled: Boolean(queryScope),
@@ -43,14 +59,15 @@ function InboxFileLinkCard({ projectId, link }: { projectId: string; link: Inbox
   // A refusal counts even over facts read earlier: a file deleted since must not stay a live card.
   const refused =
     file.error instanceof ApiClientError && isRefusal(file.error) ? file.error.status : null;
+  const card = compact ? `${CARD} max-w-none` : CARD;
   if (refused !== null)
     return (
-      <div data-testid="inbox-file-card-unavailable">
+      <div data-testid="inbox-file-card-unavailable" className={card}>
         <LibraryFileTombstone
           fileName={given ?? 'File'}
-          className={CARD}
           reason={refused === 403 ? 'forbidden' : 'gone'}
         />
+        {caption && <div className="mt-1 text-xs break-words text-fg-secondary">{caption}</div>}
       </div>
     );
   const title = given ?? meta?.filename ?? 'File';
@@ -60,10 +77,12 @@ function InboxFileLinkCard({ projectId, link }: { projectId: string; link: Inbox
       fileId={link.id}
       filename={meta?.filename ?? given ?? undefined}
       aria-label={`Open ${title}`}
-      // The name alone would hide what the file is and how big: the facts line describes it.
-      aria-describedby={factsId}
+      // The name alone would hide what the file is and how big, and where it is in the
+      // conversation: the facts line and the caption describe it.
+      aria-describedby={caption ? `${factsId} ${captionId}` : factsId}
       data-testid="inbox-file-card"
-      className={`${CARD} cursor-pointer hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring`}
+      onClick={onOpen}
+      className={`${card} cursor-pointer hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring`}
     >
       <LibraryFileCardBody
         fileName={meta?.filename}
@@ -72,10 +91,13 @@ function InboxFileLinkCard({ projectId, link }: { projectId: string; link: Inbox
         sizeBytes={meta?.sizeBytes}
         // The agent wrote the label; the filename says what the file really is.
         label={meta && given && meta.filename !== given ? meta.filename : 'Library file'}
-        previewUrl={meta ? getLibraryFilePreviewUrl(projectId, link.id) : undefined}
+        caption={caption}
+        // A list of files reads no picture per row: the preview is one tap away.
+        previewUrl={meta && !compact ? getLibraryFilePreviewUrl(projectId, link.id) : undefined}
         markdownPreview={false}
         wrapName
         factsId={factsId}
+        captionId={captionId}
       />
     </LibraryFileLink>
   );

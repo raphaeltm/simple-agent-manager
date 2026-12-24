@@ -1,9 +1,10 @@
 /**
- * Mock data for the Inbox v2 slice 1 audit: files in agent responses and visible update notes.
+ * Mock data for the Inbox v2 audits: files in agent responses, visible update notes (slice 1),
+ * and an item's files in one list, the reply line and older notes on request (slice 2).
  * Layered over `setupInboxMocks` (routes registered later win): these items, their conversations
  * and the Library files their cards read.
  */
-import type { Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 import { type InboxMockState, REPLY_ITEMS, setupInboxMocks } from './inbox-fixtures';
 
@@ -58,6 +59,28 @@ function picture(width: number, height: number, fill: string, text: string): str
 
 const file = (id: string, label: string | null = null): Link => ({ kind: 'file', id, label });
 
+/** Files of several kinds for an item with many of them: `G00`, `G01`, … */
+const GENERATED_KINDS = [
+  { ext: 'png', mimeType: 'image/png', name: 'rendering' },
+  { ext: 'pdf', mimeType: 'application/pdf', name: 'review-notes' },
+  { ext: 'mp4', mimeType: 'video/mp4', name: 'walkthrough' },
+  { ext: 'csv', mimeType: 'text/csv', name: 'export' },
+  { ext: 'md', mimeType: 'text/markdown', name: 'summary' },
+];
+const generatedFileId = (index: number) => `G${String(index).padStart(2, '0')}`;
+for (let index = 0; index < 33; index += 1) {
+  const kind = GENERATED_KINDS[index % GENERATED_KINDS.length]!;
+  FILES[generatedFileId(index)] = {
+    filename:
+      index % 7 === 3
+        ? `${kind.name}-round-${index + 1}-${LONG_NAME}`
+        : `${kind.name}-round-${index + 1}.${kind.ext}`,
+    mimeType: kind.mimeType,
+    sizeBytes: 40_000 * (index + 1) ** 2,
+    ...(kind.ext === 'png' ? { svg: picture(900, 600, '#1d3b4a', `Rendering ${index + 1}`) } : {}),
+  };
+}
+
 const reply = (id: string, content: string, minutes: number) => ({
   id,
   content,
@@ -86,11 +109,23 @@ const update = (id: string, minutes: number, overrides: Record<string, unknown> 
   note: null,
   ...overrides,
 });
+/** An item edited 32 times: the first read brings the newest 20 notes. */
+const OLDER_UPDATES_CURSOR = 'older-update-notes';
+const OLDER_UPDATE_NOTES = 12;
+const MANY_UPDATE_NOTES = Array.from({ length: 32 }, (_, index) =>
+  update(`u-${String(index).padStart(2, '0')}`, 120 - index * 3, {
+    titleChanged: index % 3 === 0,
+    textChanged: index % 2 === 0,
+    addedLinks: index === 31 ? [file('FPDF', 'Latest proposal')] : [],
+    note: index % 5 === 0 ? `Edit ${index + 1}: tightened the wording.` : null,
+  })
+);
+
 const conversation = (overrides: Record<string, unknown>) => ({
   replies: [],
   responses: [],
   updates: [],
-  updatesTruncated: false,
+  nextUpdateCursor: null,
   nextReplyCursor: null,
   nextResponseCursor: null,
   hasMore: false,
@@ -109,6 +144,8 @@ const item = (overrides: Record<string, unknown> & { ref: string }) => ({
   withAgent: false,
   links: [],
   createdAt: new Date(at(180)).toISOString(),
+  // One row each in the list: these items are not a stack.
+  stackKey: `stack-${overrides.ref}`,
   ...overrides,
 });
 
@@ -157,6 +194,65 @@ export const MANY_UPDATES = item({
   ref: 'ask:many-updates',
   title: 'An item the agent keeps editing',
   body: 'It has been edited more times than one read returns.',
+  links: [file('FPDF', 'Latest proposal')],
+});
+
+/** More files than fit on a screen, of every kind, and more than the read lists. */
+export const MANY_FILES = item({
+  ref: 'ask:many-files',
+  title: 'Everything from the design review, in one place',
+  body: 'Renderings, exports and notes from every round.',
+  links: [
+    file('FLONG', null),
+    file('FGONE', 'A report that was deleted from the Library last week'),
+    file('FDENIED', 'A budget only the owners can open'),
+    file('FRTL', null),
+  ],
+  filesTruncated: true,
+  latestReply: {
+    userId: 'user-inbox',
+    name: 'Inbox Tester',
+    messageId: 'r-1',
+    repliedAt: new Date(at(200)).toISOString(),
+  },
+});
+
+/** The reader replied and the agent has not answered: the item is with the agent. */
+export const WITH_AGENT = item({
+  ref: 'ask:with-agent',
+  title: 'Which export format should the report use?',
+  body: 'CSV is smaller; the spreadsheet keeps the formatting.',
+  links: [file('FCSV', 'Sample export')],
+  latestReply: {
+    userId: 'user-inbox',
+    name: 'Inbox Tester',
+    messageId: 'r-1',
+    repliedAt: new Date(at(4)).toISOString(),
+    deliveryState: null,
+  },
+  withAgent: true,
+});
+
+/** The reader's reply may not have reached the agent: the closing line is a warning. */
+export const UNDELIVERED = item({
+  ref: 'ask:undelivered',
+  title: 'Should the export include archived rows?',
+  body: 'Including them doubles the file size.',
+  latestReply: {
+    userId: 'user-inbox',
+    name: 'Inbox Tester',
+    messageId: 'r-1',
+    repliedAt: new Date(at(6)).toISOString(),
+    deliveryState: 'failed',
+  },
+  withAgent: true,
+});
+
+/** Nothing attached anywhere: no paperclip and no file count on its row. */
+export const NO_FILES = item({
+  ref: 'ask:no-files',
+  title: 'A question with nothing attached',
+  body: 'Should the weekly summary go out on Monday or Friday?',
 });
 
 /** Pictures in the ask, above the turn the item opens at: they load late and push it down. */
@@ -231,23 +327,116 @@ export const FILE_CONVERSATIONS: Record<string, Record<string, unknown>> = {
       update('u-2', 30),
     ],
   }),
+  // The newest notes come with the item; the older ones are a second page.
   'ask:many-updates': conversation({
-    updatesTruncated: true,
-    updates: Array.from({ length: 32 }, (_, index) =>
-      update(`u-${String(index).padStart(2, '0')}`, 120 - index * 3, {
-        titleChanged: index % 3 === 0,
-        textChanged: index % 2 === 0,
-        addedLinks: index === 31 ? [file('FPDF', 'Latest proposal')] : [],
-        note: index % 5 === 0 ? `Edit ${index + 1}: tightened the wording.` : null,
-      })
+    updates: MANY_UPDATE_NOTES.slice(OLDER_UPDATE_NOTES),
+    nextUpdateCursor: OLDER_UPDATES_CURSOR,
+    hasMore: true,
+  }),
+  'ask:many-files': conversation({
+    replies: [reply('r-1', 'Send me every rendering, please.', 200)],
+    responses: Array.from({ length: 11 }, (_, round) =>
+      response(
+        `c-${String(round).padStart(2, '0')}`,
+        `Round ${round + 1}: three more files from the review.`,
+        190 - round * 15,
+        [0, 1, 2].map((slot) => file(generatedFileId(round * 3 + slot), null))
+      )
     ),
+  }),
+  'ask:undelivered': conversation({
+    replies: [reply('r-1', 'Yes, include them.', 6)],
+  }),
+  'ask:no-files': conversation({
+    responses: [response('c-0', 'Either works for the team; Monday is the current habit.', 30)],
+  }),
+  'ask:with-agent': conversation({
+    replies: [reply('r-1', 'The spreadsheet. Can you also add the totals row?', 4)],
+    responses: [response('c-0', 'Both samples are attached to the request.', 30)],
   }),
 };
 
-export const FILE_ITEMS = [DEC24, STRESS, MANY_UPDATES, LATE_PICTURES];
+/** Later pages of a conversation, by the cursor that asks for them. */
+export const FILE_CONVERSATION_PAGES: Record<string, Record<string, unknown>> = {
+  [OLDER_UPDATES_CURSOR]: conversation({ updates: MANY_UPDATE_NOTES.slice(0, OLDER_UPDATE_NOTES) }),
+};
 
-export function fileState(): InboxMockState {
-  return { items: FILE_ITEMS as InboxMockState['items'], answered: [], archived: [], replied: [] };
+type MockFile = { link: Link; addedAt: number | null; source: Record<string, string> };
+type Thread = {
+  responses?: { id: string; createdAt: number; links: Link[] }[];
+  updates?: { id: string; createdAt: number; addedLinks: Link[] }[];
+};
+
+/**
+ * The files of an item as the server lists them: the ask's files (dated by the edit that added
+ * them when there is one) and every response's, one row per file, newest first.
+ */
+export function filesOf(found: { links?: Link[]; createdAt: string }, thread: Thread): MockFile[] {
+  const byId = new Map<string, MockFile>();
+  const put = (next: MockFile) => {
+    if (next.link.kind !== 'file' && next.link.kind !== 'library') return;
+    const seen = byId.get(next.link.id);
+    if (!seen || (next.addedAt ?? 0) > (seen.addedAt ?? 0)) byId.set(next.link.id, next);
+  };
+  for (const link of found.links ?? []) {
+    const note = [...(thread.updates ?? [])]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .find((candidate) => candidate.addedLinks.some((added) => added.id === link.id));
+    put(
+      note
+        ? { link, addedAt: note.createdAt, source: { kind: 'update', noteId: note.id } }
+        : { link, addedAt: Date.parse(found.createdAt), source: { kind: 'ask' } }
+    );
+  }
+  for (const turn of thread.responses ?? [])
+    for (const link of turn.links)
+      put({ link, addedAt: turn.createdAt, source: { kind: 'response', threadId: turn.id } });
+  return [...byId.values()].sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0));
+}
+
+/** Every page of an item's conversation, as one thread (the list row counts all of it). */
+function wholeThread(ref: string): Thread {
+  const first = (FILE_CONVERSATIONS[ref] ?? {}) as Thread;
+  const older =
+    ref === 'ask:many-updates' ? (FILE_CONVERSATION_PAGES[OLDER_UPDATES_CURSOR] as Thread) : {};
+  return {
+    responses: [...(first.responses ?? []), ...(older.responses ?? [])],
+    updates: [...(first.updates ?? []), ...(older.updates ?? [])],
+  };
+}
+
+/** Each item with the file count its list row carries. */
+export const FILE_ITEMS = [
+  DEC24,
+  STRESS,
+  MANY_UPDATES,
+  LATE_PICTURES,
+  MANY_FILES,
+  WITH_AGENT,
+  UNDELIVERED,
+  NO_FILES,
+].map((found) => ({
+  ...found,
+  fileCount: filesOf(found as { links?: Link[]; createdAt: string }, wholeThread(found.ref)).length,
+}));
+
+/** `more` further items with nothing attached, so a walk through the inbox has two-digit places. */
+export function fileState(more = 0): InboxMockState {
+  const filler = Array.from({ length: more }, (_, index) =>
+    item({
+      ref: `ask:filler-${index}`,
+      title: `Another question, number ${index + 1}`,
+      body: 'Nothing attached.',
+      fileCount: 0,
+    })
+  );
+  return {
+    // Ahead of the others, so the items with files come late in the walk.
+    items: [...filler, ...FILE_ITEMS] as InboxMockState['items'],
+    answered: [],
+    archived: [],
+    replied: [],
+  };
 }
 
 /**
@@ -264,14 +453,29 @@ export async function setupInboxFileMocks(
     const ref = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop()!);
     const found = state.items.find((candidate) => candidate.ref === ref);
     const thread = FILE_CONVERSATIONS[ref];
-    if (route.request().method() !== 'GET' || !found || !thread) return route.fallback();
+    if (route.request().method() !== 'GET' || !found) return route.fallback();
+    if (!thread && !ref.startsWith('ask:filler-')) return route.fallback();
+    const cursor = new URL(route.request().url()).searchParams.get('updateCursor');
+    // A later page: more of the conversation, and no list of files (that comes once).
+    if (cursor)
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          item: found,
+          conversation: FILE_CONVERSATION_PAGES[cursor] ?? null,
+          context: null,
+        }),
+      });
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
+        // The count and whether older files were left out are on the item, as on a list row.
         item: found,
-        conversation: thread,
+        conversation: thread ?? conversation({}),
         context: { before: [], since: { messages: [], activityCount: 0, truncated: false } },
+        files: filesOf(found as { links?: Link[]; createdAt: string }, wholeThread(ref)),
       }),
     });
   });
@@ -329,4 +533,31 @@ export async function setupInboxFileMocks(
       }),
     });
   });
+}
+
+/**
+ * The item is open at `turn`: its top is at the top of the item's scroller, or the scroller is
+ * at its end because what follows the turn is shorter than the screen (the turn then starts
+ * lower down, never above the top). Measured, because "in the viewport" is also true of a turn
+ * that has drifted halfway down.
+ */
+export async function expectOpenedAt(page: Page, turn: Locator) {
+  await expect
+    .poll(async () => {
+      const scroller = page.getByTestId('inbox-item-scroll');
+      const [top, turnTop, atEnd] = await Promise.all([
+        scroller.evaluate((element) => element.getBoundingClientRect().top),
+        // The "New since your reply" line comes into view with the turn it sits above.
+        turn.evaluate((element) => {
+          const before = element.previousElementSibling;
+          return (before?.hasAttribute('data-new-since') ? before : element).getBoundingClientRect()
+            .top;
+        }),
+        scroller.evaluate(
+          (element) => element.scrollTop + element.clientHeight >= element.scrollHeight - 2
+        ),
+      ]);
+      return atEnd ? turnTop >= top - 24 : Math.abs(turnTop - top) <= 24;
+    })
+    .toBe(true);
 }

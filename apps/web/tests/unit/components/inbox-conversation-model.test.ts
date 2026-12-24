@@ -7,13 +7,16 @@ import { describe, expect, it } from 'vitest';
 
 import {
   conversationEntries,
-  hasOlderUpdateNotes,
+  fileCountLabel,
+  fileEntryKey,
   latestAgentEntryKey,
+  newSinceReplyKey,
   nextConversationCursor,
   openingEntryKey,
   replierName,
   replyDisplayText,
   rowReplyHint,
+  threadStatusLine,
   updateNoteSummary,
 } from '../../../src/components/inbox/inbox-conversation-model';
 import {
@@ -26,7 +29,7 @@ const page = (overrides: Partial<InboxConversation> = {}): InboxConversation => 
   replies: [],
   responses: [],
   updates: [],
-  updatesTruncated: false,
+  nextUpdateCursor: null,
   nextReplyCursor: null,
   nextResponseCursor: null,
   hasMore: false,
@@ -169,15 +172,30 @@ describe('openingEntryKey', () => {
     const entries = conversationEntries([
       page({ responses: [response('c0', 20), response('c1', 40), response('c2', 60)] }),
     ]);
-    // The reply at 30 is not among the entries: c1 is still the first thing since it.
-    expect(openingEntryKey(entries, 'u1', 30)).toBe('response:c1');
+    // The reply at 30 is not among the entries: c1 is still the first thing since it, whether
+    // the reply was the reader's own or a teammate's.
+    expect(openingEntryKey(entries, 'u1', { userId: 'u1', at: 30 })).toBe('response:c1');
+    expect(openingEntryKey(entries, 'u1', { userId: 'u2', at: 30 })).toBe('response:c1');
     // Nothing since the reply: the newest turn, as when nobody has replied.
-    expect(openingEntryKey(entries, 'u1', 70)).toBe('response:c2');
+    expect(openingEntryKey(entries, 'u1', { userId: 'u1', at: 70 })).toBe('response:c2');
     // A reply that was read decides, whatever the item says.
     const withReply = conversationEntries([
       page({ replies: [reply('r1', 50)], responses: [response('c1', 40), response('c2', 60)] }),
     ]);
-    expect(openingEntryKey(withReply, 'u1', 30)).toBe('response:c2');
+    expect(openingEntryKey(withReply, 'u1', { userId: 'u1', at: 30 })).toBe('response:c2');
+  });
+
+  it('opens at the "New since your reply" line whenever there is one', () => {
+    // A teammate's older reply is on the page; the reader's own, newer one is not read yet.
+    const entries = conversationEntries([
+      page({
+        replies: [{ ...reply('r1', 20), userId: 'u2' }],
+        responses: [response('c1', 30), response('c2', 60)],
+      }),
+    ]);
+    const mark = { userId: 'u1', at: 50 };
+    expect(newSinceReplyKey(entries, 'u1', mark)).toBe('response:c2');
+    expect(openingEntryKey(entries, 'u1', mark)).toBe('response:c2');
   });
 
   it('counts from the reader’s own last reply, not a teammate’s later one', () => {
@@ -229,11 +247,6 @@ describe('update notes', () => {
   it('says so when an edit changed nothing a reader can see', () => {
     expect(updateNoteSummary(update('u', 1))).toBe('No change to its title, text or links.');
   });
-
-  it('reports older notes when any page read so far was cut', () => {
-    expect(hasOlderUpdateNotes([page(), null, page({ updatesTruncated: true })])).toBe(true);
-    expect(hasOlderUpdateNotes([page(), undefined])).toBe(false);
-  });
 });
 
 describe('nextConversationCursor', () => {
@@ -247,6 +260,164 @@ describe('nextConversationCursor', () => {
     );
     expect(nextConversationCursor(page())).toBeNull();
     expect(nextConversationCursor(null)).toBeNull();
+  });
+
+  it('carries the update-note cursor, alone or beside the others', () => {
+    expect(nextConversationCursor(page({ nextUpdateCursor: '50:u1' }))).toEqual({
+      updateCursor: '50:u1',
+    });
+    expect(
+      nextConversationCursor(
+        page({ nextReplyCursor: 'abc', nextResponseCursor: 4, nextUpdateCursor: '50:u1' })
+      )
+    ).toEqual({ replyCursor: 'abc', responseCursor: 4, updateCursor: '50:u1' });
+  });
+});
+
+describe('newSinceReplyKey', () => {
+  it('marks the first agent turn after the reader’s own last reply', () => {
+    const entries = conversationEntries([
+      page({
+        replies: [reply('r1', 10), reply('r2', 30)],
+        responses: [response('c0', 20), response('c1', 40), response('c2', 60)],
+        updates: [update('u1', 35)],
+      }),
+    ]);
+    expect(newSinceReplyKey(entries, 'u1')).toBe('update:u1');
+  });
+
+  it('marks nothing while the agent has done nothing since, or when the reader never replied', () => {
+    const waiting = conversationEntries([
+      page({ replies: [reply('r1', 30)], responses: [response('c1', 10)] }),
+    ]);
+    expect(newSinceReplyKey(waiting, 'u1')).toBeNull();
+    // A teammate replied; this reader did not. Nothing is "since your reply".
+    const teammate = conversationEntries([
+      page({ replies: [reply('r1', 10, 'r1', 'u2')], responses: [response('c1', 20)] }),
+    ]);
+    expect(newSinceReplyKey(teammate, 'u1')).toBeNull();
+    expect(newSinceReplyKey(teammate, 'u2')).toBe('response:c1');
+    expect(newSinceReplyKey([], 'u1')).toBeNull();
+  });
+
+  it('counts from the reader’s reply, not a teammate’s later one', () => {
+    const entries = conversationEntries([
+      page({
+        replies: [reply('mine', 10), reply('theirs', 40, 'theirs', 'u2')],
+        responses: [response('c1', 20), response('c2', 50)],
+      }),
+    ]);
+    expect(newSinceReplyKey(entries, 'u1')).toBe('response:c1');
+    expect(newSinceReplyKey(entries, 'u2')).toBe('response:c2');
+  });
+
+  it('uses the item’s record of its latest reply when that reply is on a page not read yet', () => {
+    const entries = conversationEntries([
+      page({ responses: [response('c0', 20), response('c1', 40), response('c2', 60)] }),
+    ]);
+    expect(newSinceReplyKey(entries, 'u1', { userId: 'u1', at: 30 })).toBe('response:c1');
+    // The latest reply is someone else's: it says nothing about this reader's reply.
+    expect(newSinceReplyKey(entries, 'u1', { userId: 'u2', at: 30 })).toBeNull();
+    // Nothing after it yet.
+    expect(newSinceReplyKey(entries, 'u1', { userId: 'u1', at: 70 })).toBeNull();
+  });
+});
+
+describe('threadStatusLine', () => {
+  const latest = (deliveryState: 'pending' | 'failed' | null) => ({
+    userId: 'u1',
+    name: 'Me',
+    messageId: 'm1',
+    repliedAt: '2026-11-20T10:00:00Z',
+    deliveryState,
+  });
+  const afterReply = conversationEntries([
+    page({ replies: [reply('r1', 30)], responses: [response('c1', 10)] }),
+  ]);
+  const agentActedSince = conversationEntries([
+    page({ replies: [reply('r1', 30)], responses: [response('c1', 40)] }),
+  ]);
+
+  const status = (
+    item: Parameters<typeof threadStatusLine>[0],
+    entries: Parameters<typeof threadStatusLine>[1],
+    viewerId = 'u1'
+  ) => threadStatusLine(item, entries, viewerId);
+  const onlyAReply = conversationEntries([page({ replies: [reply('r1', 30)] })]);
+
+  it('says the item is with the agent until it responds', () => {
+    expect(status({ latestReply: latest(null), withAgent: true }, onlyAReply)).toEqual({
+      tone: 'working',
+      text: 'With the agent. It has not responded yet.',
+    });
+  });
+
+  it('names the latest reply once the agent has responded before, earlier or since', () => {
+    // "It has not responded yet" would read as false under a response on the same screen.
+    for (const entries of [afterReply, agentActedSince])
+      expect(status({ latestReply: latest(null), withAgent: true }, entries)).toEqual({
+        tone: 'working',
+        text: 'With the agent. It has not responded to the latest reply yet.',
+      });
+  });
+
+  it('says nothing when nobody replied or the item is back from the agent', () => {
+    expect(status({ latestReply: undefined, withAgent: true }, afterReply)).toBeNull();
+    expect(status({ latestReply: latest(null), withAgent: false }, agentActedSince)).toBeNull();
+  });
+
+  it('reports a reply that is still being delivered, as work in progress', () => {
+    const item = { latestReply: latest('pending'), withAgent: true };
+    expect(status(item, afterReply)).toEqual({ tone: 'working', text: 'Delivering your reply…' });
+    // A teammate reads about the reply, not about theirs.
+    expect(status(item, afterReply, 'u2')).toEqual({
+      tone: 'working',
+      text: 'Delivering the reply…',
+    });
+  });
+
+  it('reports a reply that may not have reached the agent as something to look into', () => {
+    expect(status({ latestReply: latest('pending'), withAgent: false }, afterReply)).toEqual({
+      tone: 'problem',
+      text: 'Reply not yet delivered. Open the chat to check.',
+    });
+    expect(status({ latestReply: latest('failed'), withAgent: true }, afterReply)).toEqual({
+      tone: 'problem',
+      text: 'Reply delivery not confirmed. Open the chat to check before resending.',
+    });
+  });
+});
+
+describe('files of an item', () => {
+  const link = { kind: 'file' as const, id: 'F1', label: null };
+  it('names the turn a file is shown in, and the ask as null', () => {
+    expect(fileEntryKey({ source: { kind: 'response', threadId: 'c1' } })).toBe('response:c1');
+    expect(fileEntryKey({ source: { kind: 'update', noteId: 'u1' } })).toBe('update:u1');
+    expect(fileEntryKey({ source: { kind: 'ask' } })).toBeNull();
+    // A reader without the conversation has only the ask on the page: an update's file is on
+    // it, a response's file is nowhere they can be taken.
+    expect(fileEntryKey({ source: { kind: 'response', threadId: 'c1' } }, false)).toBeUndefined();
+    expect(fileEntryKey({ source: { kind: 'update', noteId: 'u1' } }, false)).toBeNull();
+    expect(fileEntryKey({ source: { kind: 'ask' } }, false)).toBeNull();
+    // The same keys the conversation gives its turns.
+    const entries = conversationEntries([
+      page({
+        responses: [{ ...response('c1', 10), links: [link] }],
+        updates: [update('u1', 20, { addedLinks: [link] })],
+      }),
+    ]);
+    expect(entries.map((entry) => `${entry.kind}:${entry.id}`)).toEqual([
+      'response:c1',
+      'update:u1',
+    ]);
+  });
+
+  it('shows a count that says when there are more files than were counted', () => {
+    expect(fileCountLabel(3, false)).toBe('3');
+    expect(fileCountLabel(3, undefined)).toBe('3');
+    expect(fileCountLabel(100, true)).toBe('100+');
+    // Nothing counted, and older files left out: still said.
+    expect(fileCountLabel(0, true)).toBe('0+');
   });
 });
 

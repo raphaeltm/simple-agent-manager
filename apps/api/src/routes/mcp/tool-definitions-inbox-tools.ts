@@ -262,6 +262,11 @@ export const INBOX_TOOLS = [
           type: 'number',
           description: 'conversation.nextResponseCursor from the previous get.',
         },
+        updateCursor: {
+          type: 'string',
+          description:
+            'conversation.nextUpdateCursor from the previous get: the notes of your older edits.',
+        },
       },
       required: ['ref'],
       additionalProperties: false,

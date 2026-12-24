@@ -1291,6 +1291,7 @@ export type {
   InboxFilter,
   InboxItem,
   InboxItemContext,
+  InboxItemFile,
   InboxItemKind,
   InboxItemResponse,
   InboxItemUpdateNote,
@@ -1316,10 +1317,13 @@ export {
   INBOX_CONFIRM_OPTIONS,
   INBOX_CONVERSATION_ENTRY_KINDS,
   INBOX_ERROR_ACTIONS,
+  INBOX_FILE_LINK_KINDS,
   INBOX_FILTERS,
   INBOX_ITEM_KINDS,
   INBOX_STORES,
   INBOX_WRITE_TOOL,
+  isInboxFileId,
+  isInboxFileLink,
   parseInboxRef,
 } from './inbox';
 export type {

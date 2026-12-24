@@ -11,7 +11,6 @@ import {
 } from '../../components/inbox/inbox-batch-model';
 import type { InboxView } from '../../components/inbox/inbox-model';
 import { InboxBatchFilterSheet } from '../../components/inbox/InboxBatchFilterSheet';
-import { InboxBatchSheet } from '../../components/inbox/InboxBatchSheet';
 import { InboxFilterBar } from '../../components/inbox/InboxFilterBar';
 import { InboxHelpButton } from '../../components/inbox/InboxHelpButton';
 import { type InboxReceipt, InboxReceiptRegion } from '../../components/inbox/InboxItemView';
@@ -19,6 +18,7 @@ import {
   InboxSelectionBar,
   InboxSelectionSummary,
 } from '../../components/inbox/InboxSelectionSummary';
+import { InboxSheet } from '../../components/inbox/InboxSheet';
 import { useInboxUpdates } from '../../components/inbox/InboxUpdatesList';
 import { useInboxCount } from '../../components/inbox/useInbox';
 import { useInboxBatch } from '../../components/inbox/useInboxBatch';
@@ -277,13 +277,13 @@ export function InboxPage({
           }
         />
       )}
-      <InboxBatchSheet
+      <InboxSheet
         open={isMobile && selectionSheet && selectedItems.length > 0}
         onClose={() => setSelectionSheet(false)}
         label="Selection"
       >
         {summary}
-      </InboxBatchSheet>
+      </InboxSheet>
       <InboxBatchFilterSheet
         open={isMobile && filterSheet}
         onClose={() => setFilterSheet(false)}

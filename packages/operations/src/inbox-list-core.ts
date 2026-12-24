@@ -30,6 +30,7 @@ import type {
 import * as v from 'valibot';
 
 import { OperationError } from './errors';
+import { listRowFileCount, listRowResponseLinks } from './inbox-item-files';
 import { inboxPendingDeliverySql, inboxWithAgentSql } from './inbox-reply-visibility';
 import { inboxItemFromRow, InboxRowSchema } from './inbox-rows';
 import { getInboxLimits } from './inbox-settings';
@@ -330,8 +331,11 @@ export async function listInbox(
   // `needs_you` lists what this viewer can act on; the other filters list everything assigned.
   const actable = filter === 'needs_you' ? 'WHERE can_act = 1' : '';
   const order = listOrder(filter);
-  const keys =
-    'ranked.sort_tier, ranked.stack_anchor, ranked.stack_key, ranked.sort_time, ranked.sort_ref';
+  const keys = ['sort_tier', 'stack_anchor', 'stack_key', 'sort_time', 'sort_ref'];
+  // The page is selected first and each of its rows then reads its own linked responses, for
+  // the file count. Inside the ordered select the subquery could run for every ranked row before
+  // the sort; here it runs for the page's rows only (at most `limit + 1`), each an index seek
+  // that reads at most `itemFilesMax + 1` rows and returns file ids, not the rows.
   const sql = `WITH items AS (${items.sql}),
     ranked AS (
       SELECT items.*, ${order.tier} AS sort_tier, ${order.anchor} AS stack_anchor,
@@ -339,20 +343,27 @@ export async function listInbox(
         store || ':' || item_id || ':' || COALESCE(marker_id, '') AS sort_ref
       FROM items ${actable}
     )
-    SELECT ranked.*, p.name AS project_name, ss.topic AS topic,
-      t.status AS task_status, t.execution_step AS task_step
-    FROM ranked
-    LEFT JOIN projects p ON p.id = ranked.project_id
-    LEFT JOIN session_summaries ss ON ss.id = ranked.session_id AND ss.project_id = ranked.project_id
-    LEFT JOIN tasks t ON t.id = ranked.task_id AND t.project_id = ranked.project_id
-    ${cursor ? `WHERE (${keys}) ${order.after} (?, ?, ?, ?, ?)` : ''}
-    ORDER BY ${keys
-      .split(', ')
-      .map((key) => `${key} ${order.direction}`)
-      .join(', ')}
-    LIMIT ?`;
+    SELECT page.*, ${listRowResponseLinks.sql('page.project_id', replyRefSql('page'))} AS response_links_json
+    FROM (
+      SELECT ranked.*, p.name AS project_name, ss.topic AS topic,
+        t.status AS task_status, t.execution_step AS task_step
+      FROM ranked
+      LEFT JOIN projects p ON p.id = ranked.project_id
+      LEFT JOIN session_summaries ss ON ss.id = ranked.session_id AND ss.project_id = ranked.project_id
+      LEFT JOIN tasks t ON t.id = ranked.task_id AND t.project_id = ranked.project_id
+      ${cursor ? `WHERE (${keys.map((key) => `ranked.${key}`).join(', ')}) ${order.after} (?, ?, ?, ?, ?)` : ''}
+      ORDER BY ${keys.map((key) => `ranked.${key} ${order.direction}`).join(', ')}
+      LIMIT ?
+    ) page
+    ORDER BY ${keys.map((key) => `page.${key} ${order.direction}`).join(', ')}`;
   const result = await ctx.env.DATABASE.prepare(sql)
-    .bind(...items.params, ...(cursor ?? []), limit + 1)
+    // In the order the placeholders appear: the items, the subquery's caps, then the page.
+    .bind(
+      ...items.params,
+      ...listRowResponseLinks.params(limits.itemFilesMax),
+      ...(cursor ?? []),
+      limit + 1
+    )
     .all<Record<string, unknown>>();
   const rows = result.results ?? [];
   const page = rows.slice(0, limit);
@@ -360,7 +371,14 @@ export async function listInbox(
   let skipped = 0;
   for (const raw of page) {
     try {
-      mapped.push(inboxItemFromRow(v.parse(InboxRowSchema, raw), now));
+      const item = inboxItemFromRow(v.parse(InboxRowSchema, raw), now);
+      const files = listRowFileCount(item.links, raw.response_links_json, limits.itemFilesMax, {
+        projectId: item.projectId,
+        itemRef: item.ref,
+      });
+      item.fileCount = files.count;
+      if (files.truncated) item.filesTruncated = true;
+      mapped.push(item);
     } catch (error) {
       // One malformed row must not hide the others (rule 50).
       skipped += 1;

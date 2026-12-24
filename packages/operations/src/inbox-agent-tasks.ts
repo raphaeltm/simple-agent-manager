@@ -368,6 +368,7 @@ export const AgentGetInputSchema = v.object({
   ref: v.string(),
   replyCursor: v.optional(v.string()),
   responseCursor: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
+  updateCursor: v.optional(v.string()),
 });
 
 export async function getAgentItem(
@@ -405,6 +406,7 @@ export async function getAgentItem(
     inboxRef: input.ref,
     replyCursor: input.replyCursor,
     responseCursor: input.responseCursor,
+    updateCursor: input.updateCursor,
     includeContext: false,
   });
   if (!context?.conversation)

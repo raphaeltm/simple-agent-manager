@@ -10,15 +10,22 @@ import {
   getAgentItem,
   getInboxItem,
   type OperationContext,
+  samInboxItemGet,
 } from '@simple-agent-manager/operations';
 import type { InboxItemCommentThread } from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
+import * as v from 'valibot';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const edge = vi.hoisted(() => ({ messages: vi.fn(), comments: vi.fn(), createComment: vi.fn() }));
+const edge = vi.hoisted(() => ({
+  messages: vi.fn(),
+  comments: vi.fn(),
+  createComment: vi.fn(),
+  access: vi.fn(),
+}));
 vi.mock('../../../src/services/project-data', async (original) => ({
   ...(await original<typeof import('../../../src/services/project-data')>()),
-  getSessionAccess: async () => ({ session: { id: 'chat' }, access: { found: true } }),
+  getSessionAccess: edge.access,
   getMessages: edge.messages,
   listInboxItemCommentThreads: edge.comments,
   createInboxItemComment: edge.createComment,
@@ -63,11 +70,11 @@ function insert(table: string, row: Record<string, unknown>) {
     .prepare(`INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`)
     .run(...Object.values(row));
 }
-function ctx(): OperationContext {
+function ctx(userId = 'owner'): OperationContext {
   return {
     env,
     ports: createOperationPorts(env),
-    actor: { userId: 'owner', via: 'workspace-agent', scopes: new Set(['sam.read', 'sam.write']) },
+    actor: { userId, via: 'workspace-agent', scopes: new Set(['sam.read', 'sam.write']) },
     requestId: 'test',
   };
 }
@@ -166,6 +173,7 @@ beforeEach(() => {
   env = { DATABASE: createSqliteD1(sqlite), CHAT_SESSION_MESSAGE_LIMIT: '2' } as unknown as Env;
   edge.comments.mockResolvedValue({ threads: [], hasMore: false });
   edge.messages.mockResolvedValue({ messages: [], hasMore: false });
+  edge.access.mockResolvedValue({ session: { id: 'chat' }, access: { found: true } });
   stored = new Map();
   // Like the comment core: one thread per mutation id, the same thread again on a repeat.
   edge.createComment.mockImplementation(
@@ -205,7 +213,7 @@ describe('update notes', () => {
     };
     const agent = await agentRead();
     expect(agent.updates).toEqual([expect.objectContaining(expected)]);
-    expect(agent.updatesTruncated).toBe(false);
+    expect(agent.nextUpdateCursor).toBeNull();
 
     const person = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
     expect(person.conversation?.updates).toEqual([expect.objectContaining(expected)]);
@@ -441,11 +449,13 @@ describe('update notes', () => {
     for (let index = 1; index <= 100; index += 1) add(index);
     const atCap = await agentRead();
     expect(atCap.updates).toHaveLength(100);
-    expect(atCap.updatesTruncated).toBe(false);
+    expect(atCap.nextUpdateCursor).toBeNull();
+    expect(atCap.hasMore).toBe(false);
     add(101);
     const pastCap = await agentRead();
     expect(pastCap.updates).toHaveLength(100);
-    expect(pastCap.updatesTruncated).toBe(true);
+    expect(pastCap.nextUpdateCursor).toBe('2:u002');
+    expect(pastCap.hasMore).toBe(true);
   });
 
   it('returns the newest notes oldest first and says when older ones were left out', async () => {
@@ -469,7 +479,7 @@ describe('update notes', () => {
         created_at: index,
       });
     const conversation = await agentRead();
-    expect(conversation.updatesTruncated).toBe(true);
+    expect(conversation.nextUpdateCursor).toBe('4:u004');
     expect(conversation.updates).toHaveLength(100);
     expect(conversation.updates[0].id).toBe('u004');
     expect(conversation.updates[99].id).toBe('u103');
@@ -515,9 +525,418 @@ describe('update notes', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const conversation = await agentRead();
     expect(conversation.updates).toEqual([]);
-    expect(conversation.updatesTruncated).toBe(false);
+    expect(conversation.nextUpdateCursor).toBeNull();
     expect(warn).toHaveBeenCalledTimes(2);
     warn.mockRestore();
+  });
+});
+
+describe('older update notes', () => {
+  const noteRow = (
+    id: string,
+    createdAt: number,
+    over: { projectId?: string; itemRef?: string; detail?: string } = {}
+  ) =>
+    insert('inbox_conversation_entries', {
+      id,
+      project_id: over.projectId ?? 'p',
+      item_ref: over.itemRef ?? 'ask:q',
+      kind: 'update',
+      session_id: 'chat',
+      detail_json:
+        over.detail ??
+        JSON.stringify({
+          titleChanged: true,
+          textChanged: false,
+          addedLinks: [],
+          removedLinkCount: 0,
+          note: id,
+        }),
+      created_at: createdAt,
+    });
+  const id = (index: number) => `u${String(index).padStart(3, '0')}`;
+  /**
+   * 250 notes: three reads at the default cap of 100. Three share a time, and the first page
+   * ends between them: the next page must take up after that exact note, not after its time
+   * (which would skip one) and not at every other note of that time (which would repeat one).
+   */
+  function seed() {
+    ask('q');
+    for (let index = 1; index <= 250; index += 1)
+      noteRow(id(index), index === 151 || index === 152 ? 150 : index);
+    // Never this item's: another project and another item, at the times the pages end at and
+    // with ids that sort before this item's, so a cursor that lost its scope would return them.
+    for (const at of [40, 51, 150]) {
+      noteRow(`a-foreign-project-${at}`, at, { projectId: 'p2' });
+      noteRow(`a-other-item-${at}`, at, { itemRef: 'ask:other' });
+    }
+  }
+  const expected = Array.from({ length: 250 }, (_, index) => id(250 - index));
+
+  it.each([
+    ['the person', getInboxItem],
+    // The Connector's operation takes the cursor it hands out. Parsed as its route parses a
+    // call (`routes/connector-mcp.ts`): a field the input does not declare is dropped there.
+    [
+      'a Connector app (sam_inbox_item_get)',
+      (context: OperationContext, input: unknown) =>
+        samInboxItemGet.run(context, v.parse(samInboxItemGet.input, input)),
+    ],
+  ])('%s reads every note, newest first, a page at a time', async (_who, readItem) => {
+    seed();
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    let reads = 0;
+    do {
+      const page = await readItem(ctx(), {
+        projectId: 'p',
+        ref: 'ask:q',
+        ...(cursor === undefined ? {} : { updateCursor: cursor }),
+      });
+      const conversation = page.conversation!;
+      // Oldest first within a page; the pages themselves walk back in time.
+      seen.push(...conversation.updates.map((update) => update.id).reverse());
+      expect(conversation.hasMore).toBe(conversation.nextUpdateCursor !== null);
+      cursor = conversation.nextUpdateCursor ?? undefined;
+      reads += 1;
+    } while (cursor !== undefined && reads < 10);
+    expect(reads).toBe(3);
+    expect(seen).toEqual(expected);
+  });
+
+  it('the agent reads every note through inbox_read get', async () => {
+    seed();
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    let reads = 0;
+    do {
+      const conversation = payload(
+        await handleInboxGetItem(
+          'get',
+          { ref: 'ask:q', ...(cursor === undefined ? {} : { updateCursor: cursor }) },
+          token,
+          env
+        )
+      ).item.conversation as Payload;
+      seen.push(...conversation.updates.map((update: Payload) => update.id).reverse());
+      cursor = conversation.nextUpdateCursor ?? undefined;
+      reads += 1;
+    } while (cursor !== undefined && reads < 10);
+    expect(reads).toBe(3);
+    expect(seen).toEqual(expected);
+  });
+
+  it('a malformed note on a later page is skipped and the paging goes on past it', async () => {
+    seed();
+    // The oldest row of the second page: the cursor must still be formed from it.
+    sqlite
+      .prepare('UPDATE inbox_conversation_entries SET detail_json = ? WHERE id = ?')
+      .run('{not json', id(51));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const first = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
+    const second = await getInboxItem(ctx(), {
+      projectId: 'p',
+      ref: 'ask:q',
+      updateCursor: first.conversation!.nextUpdateCursor!,
+    });
+    expect(second.conversation!.updates).toHaveLength(99);
+    expect(second.conversation!.updates.map((update) => update.id)).not.toContain(id(51));
+    expect(second.conversation!.nextUpdateCursor).toBe(`51:${id(51)}`);
+    const third = await getInboxItem(ctx(), {
+      projectId: 'p',
+      ref: 'ask:q',
+      updateCursor: second.conversation!.nextUpdateCursor!,
+    });
+    expect(third.conversation!.updates).toHaveLength(50);
+    expect(third.conversation!.nextUpdateCursor).toBeNull();
+    expect(warn.mock.calls.some(([line]) => String(line).includes(`"entryId":"${id(51)}"`))).toBe(
+      true
+    );
+    warn.mockRestore();
+  });
+
+  it('a cursor for the notes restarts neither the replies nor the responses', async () => {
+    seed();
+    file('report');
+    payload(await respond({ links: [{ kind: 'file', id: 'report' }] }));
+    edge.comments.mockResolvedValue({ threads: [...stored.values()], hasMore: false });
+    const first = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
+    expect(first.conversation!.responses).toHaveLength(1);
+    edge.messages.mockClear();
+    edge.comments.mockClear();
+    for (const read of [
+      () =>
+        getInboxItem(ctx(), {
+          projectId: 'p',
+          ref: 'ask:q',
+          updateCursor: first.conversation!.nextUpdateCursor!,
+        }),
+      () =>
+        getAgentItem(ctx(), source, {
+          ref: 'ask:q',
+          updateCursor: first.conversation!.nextUpdateCursor!,
+        }),
+    ]) {
+      const next = await read();
+      expect(next.conversation!.updates).toHaveLength(100);
+      expect(next.conversation!.replies).toEqual([]);
+      expect(next.conversation!.responses).toEqual([]);
+    }
+    expect(edge.messages).not.toHaveBeenCalled();
+    expect(edge.comments).not.toHaveBeenCalled();
+  });
+
+  it('a cursor for the replies or the responses reads no notes', async () => {
+    seed();
+    for (const cursors of [{ replyCursor: '5000' }, { responseCursor: 3 }]) {
+      const next = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q', ...cursors });
+      expect(next.conversation!.updates).toEqual([]);
+      expect(next.conversation!.nextUpdateCursor).toBeNull();
+    }
+  });
+
+  it('refuses a cursor it did not issue', async () => {
+    seed();
+    for (const updateCursor of ['x', '12', ':u001', '1:u 1', "1:u001' OR 1=1"]) {
+      await expect(
+        getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q', updateCursor })
+      ).rejects.toMatchObject({ code: 'invalid_input' });
+    }
+  });
+});
+
+describe('files of an item', () => {
+  const linksRow = (
+    threadId: string,
+    createdAt: number,
+    links: unknown,
+    over: { projectId?: string; itemRef?: string } = {}
+  ) =>
+    insert('inbox_conversation_entries', {
+      id: `links-${over.projectId ?? 'p'}-${over.itemRef ?? 'ask:q'}-${threadId}`,
+      project_id: over.projectId ?? 'p',
+      item_ref: over.itemRef ?? 'ask:q',
+      kind: 'response_links',
+      thread_id: `${over.projectId ?? 'p'}-${over.itemRef ?? 'ask:q'}-${threadId}`,
+      session_id: 'chat',
+      detail_json: typeof links === 'string' ? links : JSON.stringify({ links }),
+      created_at: createdAt,
+    });
+  const fileLink = (id: string, label: string | null = null) => ({ kind: 'file', id, label });
+
+  it('lists each file once, newest first, with where and when it was added', async () => {
+    ask('q', {
+      links_json: JSON.stringify([
+        fileLink('brief', 'Brief'),
+        { kind: 'pr', id: 'https://github.com/o/r/pull/2', label: 'PR' },
+      ]),
+    });
+    for (const id of ['brief', 'draft', 'final']) file(id);
+    // An edit adds a file to the ask; two responses carry files, one of them the brief again.
+    payload(
+      await update({
+        links: [
+          { kind: 'file', id: 'brief', label: 'Brief' },
+          { kind: 'file', id: 'draft', label: 'Draft' },
+        ],
+      })
+    );
+    payload(await respond({ body: 'First.', links: [{ kind: 'file', id: 'final' }] }));
+    payload(
+      await respond({
+        body: 'Second.',
+        links: [{ kind: 'file', id: 'brief', label: 'Brief, again' }],
+      })
+    );
+    const rows = sqlite
+      .prepare(
+        `SELECT id, kind, thread_id, created_at FROM inbox_conversation_entries ORDER BY created_at, id`
+      )
+      .all() as Array<{ id: string; kind: string; thread_id: string | null; created_at: number }>;
+    const note = rows.find((row) => row.kind === 'update')!;
+    const responses = rows.filter((row) => row.kind === 'response_links');
+    // A response whose links are not files adds nothing to the list.
+    linksRow('no-files', note.created_at + 30, [{ kind: 'idea', id: 'idea-1', label: 'Idea' }]);
+    // Make the order certain: the two responses were stored in the same millisecond or not.
+    sqlite
+      .prepare('UPDATE inbox_conversation_entries SET created_at = ? WHERE id = ?')
+      .run(note.created_at + 10, responses[0]!.id);
+    sqlite
+      .prepare('UPDATE inbox_conversation_entries SET created_at = ? WHERE id = ?')
+      .run(note.created_at + 20, responses[1]!.id);
+
+    const read = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
+    expect(read.item.filesTruncated).toBeUndefined();
+    expect(read.files).toEqual([
+      {
+        link: fileLink('brief', 'Brief, again'),
+        addedAt: note.created_at + 20,
+        source: { kind: 'response', threadId: responses[1]!.thread_id },
+      },
+      {
+        link: fileLink('final'),
+        addedAt: note.created_at + 10,
+        source: { kind: 'response', threadId: responses[0]!.thread_id },
+      },
+      {
+        link: fileLink('draft', 'Draft'),
+        addedAt: note.created_at,
+        source: { kind: 'update', noteId: note.id },
+      },
+    ]);
+    expect(read.item.fileCount).toBe(3);
+    expect(read.item.filesTruncated).toBeUndefined();
+  });
+
+  it('a file filed with the ask is dated by the item, and an item without files lists none', async () => {
+    ask('q', { links_json: JSON.stringify([fileLink('brief')]) });
+    ask('bare');
+    const withFile = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
+    expect(withFile.files).toEqual([
+      { link: fileLink('brief'), addedAt: 1000, source: { kind: 'ask' } },
+    ]);
+    const bare = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:bare' });
+    expect(bare.files).toEqual([]);
+    expect(bare.item.fileCount).toBe(0);
+  });
+
+  it('says when a file on the ask was added is not known, once older notes exist than were read', async () => {
+    ask('q', { links_json: JSON.stringify([fileLink('old'), fileLink('recent')]) });
+    const detail = (links: unknown[]) =>
+      JSON.stringify({
+        titleChanged: false,
+        textChanged: false,
+        addedLinks: links,
+        removedLinkCount: 0,
+        note: null,
+      });
+    // `old` was added by the very first edit, 101 edits ago; `recent` by the newest.
+    for (let index = 1; index <= 101; index += 1)
+      insert('inbox_conversation_entries', {
+        id: `u${String(index).padStart(3, '0')}`,
+        project_id: 'p',
+        item_ref: 'ask:q',
+        kind: 'update',
+        session_id: 'chat',
+        detail_json: detail(
+          index === 1 ? [fileLink('old')] : index === 101 ? [fileLink('recent')] : []
+        ),
+        created_at: 2000 + index,
+      });
+    const read = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
+    expect(read.files).toEqual([
+      { link: fileLink('recent'), addedAt: 2101, source: { kind: 'update', noteId: 'u101' } },
+      { link: fileLink('old'), addedAt: null, source: { kind: 'ask' } },
+    ]);
+  });
+
+  it("never lists another project's or another item's files, and lists this item's", async () => {
+    ask('q');
+    linksRow('t1', 10, [fileLink('foreign-project')], { projectId: 'p2' });
+    linksRow('t1', 10, [fileLink('other-item')], { itemRef: 'ask:other' });
+    // Owner control: this item's own response file is listed.
+    linksRow('t1', 10, [fileLink('mine')]);
+    const read = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
+    expect(read.files?.map((entry) => entry.link.id)).toEqual(['mine']);
+  });
+
+  it('skips a response whose links cannot be read and keeps the others', async () => {
+    ask('q');
+    linksRow('good', 10, [fileLink('kept')]);
+    linksRow('not-json', 20, '{not json');
+    linksRow('wrong-shape', 30, { links: 'none' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const read = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
+    expect(read.files?.map((entry) => entry.link.id)).toEqual(['kept']);
+    expect(read.item.filesTruncated).toBeUndefined();
+    warn.mockRestore();
+  });
+
+  it('reads the newest linked responses up to the cap and says when older ones were left out', async () => {
+    ask('q');
+    for (let index = 1; index <= 100; index += 1)
+      linksRow(`t${index}`, index, [fileLink(`f${index}`)]);
+    const atCap = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
+    expect(atCap.files).toHaveLength(100);
+    expect(atCap.item.filesTruncated).toBeUndefined();
+    linksRow('t101', 101, [fileLink('f101')]);
+    const pastCap = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
+    expect(pastCap.files).toHaveLength(100);
+    expect(pastCap.files?.[0]?.link.id).toBe('f101');
+    // The oldest is the one left out.
+    expect(pastCap.files?.map((entry) => entry.link.id)).not.toContain('f1');
+    expect(pastCap.item.filesTruncated).toBe(true);
+  });
+
+  it('readers of an item whose chat is gone still get its files, and nothing of the conversation', async () => {
+    insert('users', { id: 'mate', name: 'Mate', email: 'mate@x.test', status: 'active' });
+    insert('project_members', {
+      project_id: 'p',
+      user_id: 'mate',
+      role: 'viewer',
+      status: 'active',
+    });
+    ask('q', {
+      assignee_kind: 'team',
+      assignee_user_id: null,
+      links_json: JSON.stringify([fileLink('brief')]),
+    });
+    file('report');
+    payload(await update({ why: 'Changed.', note: 'For the chat readers.' }));
+    payload(await respond({ links: [{ kind: 'file', id: 'report' }] }));
+    edge.comments.mockResolvedValue({ threads: [...stored.values()], hasMore: false });
+    // Control: with the chat there, both readers get the files and the conversation.
+    for (const reader of ['owner', 'mate']) {
+      const read = await getInboxItem(ctx(reader), { projectId: 'p', ref: 'ask:q' });
+      expect(read.files?.map((entry) => entry.link.id).sort()).toEqual(['brief', 'report']);
+      expect(read.conversation?.responses).toHaveLength(1);
+      expect(read.conversation?.updates).toHaveLength(1);
+    }
+    // The chat is gone (`loadSessionReadAccess` finds no session): nobody reads a conversation.
+    edge.access.mockResolvedValue({ session: null, access: { found: false } });
+    for (const reader of ['owner', 'mate']) {
+      const read = await getInboxItem(ctx(reader), { projectId: 'p', ref: 'ask:q' });
+      expect(read.conversation).toBeNull();
+      expect(read.context).toBeNull();
+      expect(read.files?.map((entry) => entry.link.id).sort()).toEqual(['brief', 'report']);
+      expect(read.item.fileCount).toBe(2);
+    }
+  });
+
+  it('a continuation read lists no files, whichever stream it continues', async () => {
+    ask('q');
+    linksRow('t1', 10, [fileLink('mine')]);
+    const prepare = vi.spyOn(env.DATABASE, 'prepare');
+    for (const cursor of [
+      { replyCursor: '5000' },
+      { responseCursor: 1 },
+      { updateCursor: '5:u1' },
+    ]) {
+      prepare.mockClear();
+      const next = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q', ...cursor });
+      expect(next.files).toBeUndefined();
+      expect(next.item.fileCount).toBeUndefined();
+      // The statement that lists files orders the item's linked responses; no continuation runs it.
+      expect(
+        prepare.mock.calls.filter(
+          ([sql]) =>
+            String(sql).includes("kind = 'response_links'") && String(sql).includes('ORDER BY')
+        )
+      ).toEqual([]);
+    }
+    // A reply continuation reads nothing from the table at all.
+    prepare.mockClear();
+    await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q', replyCursor: '5000' });
+    expect(
+      prepare.mock.calls.filter(([sql]) => String(sql).includes('inbox_conversation_entries'))
+    ).toEqual([]);
+    prepare.mockRestore();
+  });
+
+  it('the agent read carries no files list', async () => {
+    ask('q', { links_json: JSON.stringify([fileLink('brief')]) });
+    const item = payload(await handleInboxGetItem('get', { ref: 'ask:q' }, token, env)).item;
+    expect(item.files).toBeUndefined();
   });
 });
 

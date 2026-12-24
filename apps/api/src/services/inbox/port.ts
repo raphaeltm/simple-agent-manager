@@ -111,6 +111,7 @@ export function createInboxPort(env: Env): OperationInboxPort {
       inboxRef,
       replyCursor,
       responseCursor,
+      updateCursor,
       includeContext,
     }) {
       // The transcript is for readers of the source chat only (spec section 3.5).
@@ -130,6 +131,7 @@ export function createInboxPort(env: Env): OperationInboxPort {
               inboxRef,
               replyCursor,
               responseCursor,
+              updateCursor,
             })
           : Promise.resolve(undefined),
       ]);

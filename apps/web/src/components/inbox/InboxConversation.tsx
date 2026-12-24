@@ -1,12 +1,4 @@
-import type {
-  InboxConversation,
-  InboxItem,
-  InboxItemContext,
-  InboxItemUpdateNote,
-  InboxLink,
-  InboxReplyMessage,
-} from '@simple-agent-manager/shared';
-import { Bot, MessageSquare, Paperclip, PencilLine } from 'lucide-react';
+import type { InboxConversation, InboxItem, InboxItemContext } from '@simple-agent-manager/shared';
 import {
   type ReactNode,
   type Ref,
@@ -18,242 +10,26 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
-import { formatFileSize } from '../../lib/file-utils';
-import { RenderedMarkdown } from '../MarkdownRenderer';
 import {
   entryKey,
   type InboxConversationEntry,
   latestAgentEntryKey,
+  newSinceReplyKey,
   openingEntryKey,
-  replierName,
-  replyDisplayText,
-  updateNoteSummary,
+  threadStatusLine,
 } from './inbox-conversation-model';
-import { formatAge } from './inbox-model';
-import { holdOpeningTurn } from './inbox-opening-scroll';
+import { findConversationTurn, holdOpeningTurn } from './inbox-opening-scroll';
+import {
+  AgentTurn,
+  CommentTurn,
+  ReplyTurn,
+  ResponseTurn,
+  UpdateTurn,
+} from './InboxConversationTurns';
 import { InboxItemBody } from './InboxItemView';
-import { InboxLinks } from './InboxLinks';
 import { ASK_CONTROLS_SLOT, useAnswerControlsHost } from './useAnswerControlsHost';
 import { useInboxConversation } from './useInboxConversation';
-
-function AgentAvatar() {
-  return (
-    <span
-      aria-hidden="true"
-      className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--sam-person-auto)] text-[var(--sam-person-ink)] ring-2 ring-[var(--sam-separator)]"
-    >
-      <Bot size={15} strokeWidth={2.2} />
-    </span>
-  );
-}
-
-/** The mark of a note SAM wrote about the agent's edit: quieter than the agent's own avatar. */
-function UpdateMark() {
-  return (
-    <span
-      aria-hidden="true"
-      className="sam-well grid h-7 w-7 shrink-0 place-items-center rounded-full text-fg-muted"
-    >
-      <PencilLine size={14} />
-    </span>
-  );
-}
-
-/**
- * An agent turn: avatar in the gutter, the content, then the place the answer controls sit in
- * while this is the newest agent turn (`useAnswerControlsHost`); empty, it takes no room.
- */
-function AgentTurn({
-  children,
-  meta,
-  testId,
-  turnKey,
-  mark,
-}: {
-  children: ReactNode;
-  meta?: string;
-  testId: string;
-  /** Names the turn so the thread can open at it (`openingEntryKey`). */
-  turnKey?: string;
-  /** Replaces the agent avatar (an update note). */
-  mark?: ReactNode;
-}) {
-  return (
-    <div className="flex min-w-0 items-start gap-2.5" data-testid={testId} data-entry-key={turnKey}>
-      {mark ?? <AgentAvatar />}
-      <div className="flex min-w-0 flex-1 flex-col gap-2.5">
-        {children}
-        {/* The time belongs to the message, before the buttons it carries. */}
-        {meta && <span className="text-xs text-fg-muted">{meta}</span>}
-        <div data-controls-slot={turnKey ?? ASK_CONTROLS_SLOT} className="min-w-0 empty:hidden" />
-      </div>
-    </div>
-  );
-}
-
-function ReplyAttachments({ reply }: { reply: InboxReplyMessage }) {
-  if (reply.attachments.length === 0) return null;
-  return (
-    <ul className="m-0 flex max-w-[85%] list-none flex-col items-end gap-1 p-0">
-      {reply.attachments.map((file) => (
-        <li
-          key={file.uploadId}
-          className="sam-raised flex max-w-full min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-fg-secondary"
-        >
-          <Paperclip size={13} aria-hidden="true" className="shrink-0 text-fg-muted" />
-          <span className="min-w-0 truncate">{file.filename}</span>
-          <span className="shrink-0 text-[11px] text-fg-muted">{formatFileSize(file.size)}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/** "12m ago" for a millisecond timestamp. */
-function ago(at: number, now: number): string {
-  return `${formatAge(new Date(at).toISOString(), now)} ago`;
-}
-
-/** The person's reply: an ordinary message in the agent's chat, shown here on the right. */
-function ReplyTurn({
-  reply,
-  turnKey,
-  viewerId,
-  names,
-  now,
-}: {
-  reply: InboxReplyMessage;
-  turnKey: string;
-  viewerId: string;
-  /** Names the item read knows (the latest replier); a reply message carries only a user id. */
-  names: ReadonlyMap<string, string | null>;
-  now: number;
-}) {
-  const text = replyDisplayText(reply);
-  const who = replierName({ userId: reply.userId, name: names.get(reply.userId ?? '') }, viewerId);
-  return (
-    <div
-      className="flex min-w-0 flex-col items-end gap-1.5"
-      data-testid="inbox-reply"
-      data-entry-key={turnKey}
-    >
-      <span className="sr-only">{who} replied:</span>
-      {text && (
-        <div className="sam-raised max-w-[85%] rounded-2xl rounded-br-md px-3 py-2 text-[15px] whitespace-pre-wrap break-words text-fg-primary [overflow-wrap:anywhere]">
-          {text}
-        </div>
-      )}
-      <ReplyAttachments reply={reply} />
-      <span className="flex items-center gap-1 text-xs text-fg-muted">
-        <MessageSquare size={12} aria-hidden="true" />
-        {who === 'You' ? '' : `${who} · `}Sent in the agent’s chat · {ago(reply.createdAt, now)}
-      </span>
-    </div>
-  );
-}
-
-/**
- * The agent's response on the item (an anchored comment, or a follow-up in its thread), with the
- * files and links it attached under its text.
- */
-function ResponseTurn({
-  projectId,
-  turnKey,
-  body,
-  links,
-  at,
-  now,
-}: {
-  projectId: string;
-  turnKey: string;
-  body: string;
-  links: InboxLink[];
-  at: number;
-  now: number;
-}) {
-  return (
-    <AgentTurn
-      testId="inbox-response"
-      turnKey={turnKey}
-      meta={`Responded on this item · ${ago(at, now)}`}
-    >
-      <span className="sr-only">The agent responded:</span>
-      {/* Agent-written markdown: the renderer never renders raw HTML and sanitizes links. */}
-      <div className="min-w-0 text-[15px] text-fg-secondary">
-        <RenderedMarkdown content={body} inline />
-      </div>
-      <InboxLinks projectId={projectId} links={links} label="Files and links on this response" />
-    </AgentTurn>
-  );
-}
-
-/**
- * The note SAM leaves when the agent edits the item: what changed, the agent's own line if it
- * gave one, and the files and links the edit added. Without it an edit only changes the ask at
- * the top, where a returning reader does not look.
- */
-function UpdateTurn({
-  projectId,
-  turnKey,
-  update,
-  at,
-  now,
-}: {
-  projectId: string;
-  turnKey: string;
-  update: InboxItemUpdateNote;
-  at: number;
-  now: number;
-}) {
-  return (
-    <AgentTurn testId="inbox-update" turnKey={turnKey} mark={<UpdateMark />}>
-      <p className="m-0 pt-1 text-[13px] break-words text-fg-muted [overflow-wrap:anywhere]">
-        <span className="font-medium text-fg-secondary">The agent updated this item.</span>{' '}
-        {updateNoteSummary(update)} · {ago(at, now)}
-      </p>
-      {update.note && (
-        // The agent's own line, as plain text.
-        <p className="m-0 text-sm whitespace-pre-wrap break-words text-fg-secondary [overflow-wrap:anywhere]">
-          {update.note}
-        </p>
-      )}
-      <InboxLinks
-        projectId={projectId}
-        links={update.addedLinks}
-        label="Files and links this update added"
-      />
-    </AgentTurn>
-  );
-}
-
-/** A person's comment in a response thread (a task discussion): theirs, not the agent's. */
-function CommentTurn({
-  body,
-  name,
-  at,
-  now,
-}: {
-  body: string;
-  name: string | null;
-  at: number;
-  now: number;
-}) {
-  const who = name ?? 'A teammate';
-  return (
-    <div
-      className="flex min-w-0 flex-col items-end gap-1.5"
-      data-testid="inbox-response-person-comment"
-    >
-      <span className="sr-only">{who} commented:</span>
-      <div className="sam-raised max-w-[85%] min-w-0 rounded-2xl rounded-br-md px-3 py-2 text-[15px] text-fg-primary">
-        <RenderedMarkdown content={body} inline />
-      </div>
-      <span className="text-xs text-fg-muted">
-        {who} commented on this item · {ago(at, now)}
-      </span>
-    </div>
-  );
-}
+import { ASK_JUMP_HIGHLIGHT, type InboxEntryJump, useInboxEntryJump } from './useInboxEntryJump';
 
 /**
  * Opening an item starts at `opening`: the first thing the agent did since the reader's last
@@ -267,31 +43,27 @@ function useAgentArrivals(
   settled: boolean,
   latest: string | null,
   opening: string | null,
-  threadRef: RefObject<HTMLDivElement | null>
+  threadRef: RefObject<HTMLDivElement | null>,
+  hold: RefObject<(() => void) | null>
 ): string {
   const seen = useRef<string | null | undefined>(undefined);
   const [announcement, setAnnouncement] = useState('');
-  const releaseHold = useRef<(() => void) | null>(null);
   const pendingAnnouncement = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(
     () => () => {
-      releaseHold.current?.();
+      hold.current?.();
       clearTimeout(pendingAnnouncement.current);
     },
-    []
+    [hold]
   );
   useEffect(() => {
     if (!settled) return;
     if (seen.current === undefined) {
       seen.current = latest;
-      if (!opening) return;
       const thread = threadRef.current;
-      if (!thread) return;
-      for (const turn of thread.querySelectorAll<HTMLElement>('[data-entry-key]'))
-        if (turn.dataset.entryKey === opening) {
-          releaseHold.current = holdOpeningTurn(thread, turn);
-          break;
-        }
+      const turn = opening && thread ? findConversationTurn(thread, opening) : null;
+      // Not over a turn the reader already asked for (`useInboxEntryJump` holds that one).
+      if (thread && turn && !hold.current) hold.current = holdOpeningTurn(thread, turn);
       return;
     }
     if (latest && latest !== seen.current) {
@@ -305,7 +77,7 @@ function useAgentArrivals(
       clearTimeout(pendingAnnouncement.current);
       pendingAnnouncement.current = setTimeout(() => setAnnouncement(text), 0);
     }
-  }, [settled, latest, opening, threadRef]);
+  }, [settled, latest, opening, threadRef, hold]);
   return announcement;
 }
 
@@ -326,6 +98,7 @@ export function InboxConversationThread({
   detail,
   headingRef,
   controls,
+  jump = null,
 }: {
   item: InboxItem;
   context: InboxItemContext | null;
@@ -337,6 +110,8 @@ export function InboxConversationThread({
   detail?: ReactNode;
   headingRef?: Ref<HTMLHeadingElement>;
   controls: ReactNode;
+  /** A turn to bring into view, asked for from "Files in this item". */
+  jump?: InboxEntryJump | null;
 }) {
   const thread = useInboxConversation({
     projectId: item.projectId,
@@ -345,18 +120,25 @@ export function InboxConversationThread({
   });
   const lastAgentTurn = latestAgentEntryKey(thread.entries);
   const latestReply = item.latestReply;
-  const repliedAt = latestReply ? Date.parse(latestReply.repliedAt) : Number.NaN;
-  const opening = openingEntryKey(
-    thread.entries,
-    viewerId,
-    Number.isFinite(repliedAt) ? repliedAt : null
-  );
+  // The item's own record of its latest reply: the same mark for where the item opens and for
+  // the "New since your reply" line, so the two cannot disagree.
+  const replyMark = useMemo(() => {
+    const at = latestReply ? Date.parse(latestReply.repliedAt) : Number.NaN;
+    return latestReply && Number.isFinite(at) ? { userId: latestReply.userId, at } : null;
+  }, [latestReply]);
+  const opening = openingEntryKey(thread.entries, viewerId, replyMark);
+  const newSince = newSinceReplyKey(thread.entries, viewerId, replyMark);
+  const status = threadStatusLine(item, thread.entries, viewerId);
   const names = useMemo(
     () => new Map(latestReply ? [[latestReply.userId, latestReply.name]] : []),
     [latestReply]
   );
   const threadRef = useRef<HTMLDivElement>(null);
-  const announcement = useAgentArrivals(thread.settled, lastAgentTurn, opening, threadRef);
+  // The one turn held in place while what is above it loads: the opening turn, then any turn
+  // the reader jumps to.
+  const hold = useRef<(() => void) | null>(null);
+  const announcement = useAgentArrivals(thread.settled, lastAgentTurn, opening, threadRef, hold);
+  const jumped = useInboxEntryJump(threadRef, jump, thread, hold);
   const hasControls = controls !== null && controls !== undefined && controls !== false;
   const controlsHost = useAnswerControlsHost(
     threadRef,
@@ -367,8 +149,11 @@ export function InboxConversationThread({
       <p role="status" className="sr-only">
         {announcement}
       </p>
+      <p role="status" className="sr-only" data-testid="inbox-jump-status">
+        {jumped.announcement}
+      </p>
       {hasControls && createPortal(controls, controlsHost)}
-      <AgentTurn testId="inbox-ask">
+      <AgentTurn testId="inbox-ask" highlighted={jumped.highlight === ASK_JUMP_HIGHLIGHT}>
         <InboxItemBody
           item={item}
           context={context}
@@ -384,6 +169,9 @@ export function InboxConversationThread({
           <button
             type="button"
             onClick={thread.loadMore}
+            data-testid="inbox-show-more"
+            // Where a jump ends when it cannot reach its turn (`useInboxEntryJump`).
+            data-show-more=""
             aria-disabled={thread.loadingMore}
             aria-busy={thread.loadingMore}
             className="min-h-11 cursor-pointer rounded-md border-0 bg-transparent px-1 text-sm text-accent hover:underline aria-disabled:cursor-default aria-disabled:text-fg-muted aria-disabled:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
@@ -396,54 +184,98 @@ export function InboxConversationThread({
           </button>
         </div>
       )}
-      {thread.olderUpdateNotes && (
-        <p className="m-0 pl-[38px] text-xs text-fg-muted" data-testid="inbox-updates-truncated">
-          The agent edited this item many times. Only its most recent edits are shown.
+      {/* A flat list: the line is a sibling of the turns, so a turn keeps its place (and the
+          answer controls moved into it) when the line appears or goes. */}
+      {thread.entries.flatMap((entry: InboxConversationEntry) => {
+        const key = entryKey(entry);
+        const turn = renderTurn(entry, key);
+        return key === newSince ? [<NewSinceReply key="new-since-reply" />, turn] : [turn];
+      })}
+      {status && (
+        <p
+          className={`m-0 text-center text-[13px] text-pretty ${
+            status.tone === 'problem' ? 'text-warning-fg' : 'text-fg-muted'
+          }`}
+          data-testid="inbox-thread-status"
+          data-tone={status.tone}
+        >
+          {/* Amber is for what needs the reader; a reply the agent has is work in progress.
+              Inline, so the dot stays with the first word when the line wraps on a phone. */}
+          <span
+            aria-hidden="true"
+            className={`mr-2 inline-block h-2 w-2 rounded-full align-[0.05em] ${
+              status.tone === 'problem'
+                ? 'bg-[var(--sam-color-warning)]'
+                : 'bg-[var(--sam-count-active)]'
+            }`}
+          />
+          {status.text}
         </p>
       )}
-      {thread.entries.map((entry: InboxConversationEntry) => {
-        const key = entryKey(entry);
-        switch (entry.kind) {
-          case 'reply':
-            return (
-              <ReplyTurn
-                key={key}
-                turnKey={key}
-                reply={entry.reply}
-                viewerId={viewerId}
-                names={names}
-                now={now}
-              />
-            );
-          case 'comment':
-            return (
-              <CommentTurn key={key} body={entry.body} name={entry.name} at={entry.at} now={now} />
-            );
-          case 'response':
-            return (
-              <ResponseTurn
-                key={key}
-                turnKey={key}
-                projectId={item.projectId}
-                body={entry.body}
-                links={entry.links}
-                at={entry.at}
-                now={now}
-              />
-            );
-          case 'update':
-            return (
-              <UpdateTurn
-                key={key}
-                turnKey={key}
-                projectId={item.projectId}
-                update={entry.update}
-                at={entry.at}
-                now={now}
-              />
-            );
-        }
-      })}
+    </div>
+  );
+
+  function renderTurn(entry: InboxConversationEntry, key: string) {
+    switch (entry.kind) {
+      case 'reply':
+        return (
+          <ReplyTurn
+            key={key}
+            turnKey={key}
+            reply={entry.reply}
+            viewerId={viewerId}
+            names={names}
+            now={now}
+          />
+        );
+      case 'comment':
+        return (
+          <CommentTurn key={key} body={entry.body} name={entry.name} at={entry.at} now={now} />
+        );
+      case 'response':
+        return (
+          <ResponseTurn
+            key={key}
+            turnKey={key}
+            projectId={item.projectId}
+            body={entry.body}
+            links={entry.links}
+            at={entry.at}
+            now={now}
+            highlighted={jumped.highlight === key}
+          />
+        );
+      case 'update':
+        return (
+          <UpdateTurn
+            key={key}
+            turnKey={key}
+            projectId={item.projectId}
+            update={entry.update}
+            at={entry.at}
+            now={now}
+            highlighted={jumped.highlight === key}
+          />
+        );
+    }
+  }
+}
+
+/** The line above the first thing the agent did since the reader's last reply. */
+function NewSinceReply() {
+  return (
+    <div
+      className="flex items-center gap-2"
+      // No separator role: that would hide the words from a screen reader. The turn after it
+      // opens with room for this line (`AgentTurn`).
+      data-new-since=""
+      data-testid="inbox-new-since"
+    >
+      <span aria-hidden="true" className="h-px flex-1 bg-[var(--sam-hairline)]" />
+      <span className="text-[11px] font-semibold tracking-wide text-accent uppercase">
+        New since your reply
+      </span>
+      <span aria-hidden="true" className="h-px flex-1 bg-[var(--sam-hairline)]" />
     </div>
   );
 }

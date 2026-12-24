@@ -11,6 +11,18 @@ const OPENING_HOLD_MS = inboxEnvInt(
 const HANDS_ON = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
 
 /**
+ * The element of one turn of the conversation: the turn with that key (`data-entry-key`), or
+ * the ask for null. Keys are compared as data, never built into a selector: they come from the
+ * server.
+ */
+export function findConversationTurn(thread: HTMLElement, key: string | null): HTMLElement | null {
+  if (key === null) return thread.querySelector<HTMLElement>('[data-ask-turn]');
+  for (const turn of thread.querySelectorAll<HTMLElement>('[data-entry-key]'))
+    if (turn.dataset.entryKey === key) return turn;
+  return null;
+}
+
+/**
  * Put `turn` at the top of its scroller and keep it there while the conversation above it is
  * still arriving: file cards and pictures load after the first paint and would push it down.
  * The hold ends the moment the reader touches the page, and after `OPENING_HOLD_MS` whatever

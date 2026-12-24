@@ -2,13 +2,14 @@ import type {
   InboxConversation,
   InboxConversationResponse,
   InboxItem,
+  InboxItemFile,
   InboxItemUpdateNote,
   InboxLink,
   InboxReplyMessage,
 } from '@simple-agent-manager/shared';
 
 import type { InboxConversationCursor } from '../../lib/api';
-import { formatAge, isLibraryFileLink } from './inbox-model';
+import { formatAge, isLibraryFileLink, replyDeliveryPhase } from './inbox-model';
 
 /**
  * Pure model of an inbox item as a conversation (idea 01M7N16AF5HDPH1ZND4D4RJ00J): the ask is
@@ -100,8 +101,8 @@ export function conversationEntries(
 }
 
 /**
- * Where to continue after `page`, or null when neither stream has more. Only streams with a
- * cursor advance: the server would restart a stream whose cursor is omitted alongside the other.
+ * Where to continue after `page`, or null when no stream has more. Only streams with a cursor
+ * advance: replies and older update notes walk back in time, responses forward.
  */
 export function nextConversationCursor(
   page: InboxConversation | null | undefined
@@ -110,7 +111,8 @@ export function nextConversationCursor(
   const cursor: InboxConversationCursor = {};
   if (page.nextReplyCursor) cursor.replyCursor = page.nextReplyCursor;
   if (typeof page.nextResponseCursor === 'number') cursor.responseCursor = page.nextResponseCursor;
-  return cursor.replyCursor !== undefined || cursor.responseCursor !== undefined ? cursor : null;
+  if (page.nextUpdateCursor) cursor.updateCursor = page.nextUpdateCursor;
+  return Object.keys(cursor).length > 0 ? cursor : null;
 }
 
 /**
@@ -125,47 +127,143 @@ export function latestAgentEntryKey(entries: InboxConversationEntry[]): string |
   return null;
 }
 
+/** The index of the last reply in `entries`: the reader's own, or anyone's with no `userId`. */
+function lastReplyIndex(entries: InboxConversationEntry[], userId: string | null): number {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry?.kind === 'reply' && (userId === null || entry.reply.userId === userId)) return index;
+  }
+  return -1;
+}
+const firstAgentEntryAfter = (entries: InboxConversationEntry[], index: number) =>
+  entries.slice(index + 1).find(isAgentEntry);
+const firstAgentEntrySince = (entries: InboxConversationEntry[], at: number) =>
+  entries.find((entry) => isAgentEntry(entry) && entry.at > at);
+
+/** The item's own record of its latest reply: whose it is and when (ms). */
+export interface LatestReplyMark {
+  userId: string;
+  at: number;
+}
+
 /**
- * Where an item opens. After a reply: the first thing the agent did since the reader's own last
- * reply, so they read what is new to them in order (or that reply, while the agent has done
- * nothing yet). A reader who has not replied themselves starts from the last reply anyone sent.
- * Before any reply: the newest agent turn, where the answer controls are. Null starts at the ask.
+ * The turn "New since your reply" sits above: the first thing the agent did after the reader's
+ * own last reply. Null when the reader has not replied, or the agent has done nothing since.
+ * The reader's reply can be on a page of chat history not read yet; the item's own record of its
+ * latest reply (`latestReply`) still says where the new part starts when that reply is theirs.
+ */
+export function newSinceReplyKey(
+  entries: InboxConversationEntry[],
+  viewerId: string,
+  latestReply: LatestReplyMark | null = null
+): string | null {
+  const own = lastReplyIndex(entries, viewerId);
+  const since =
+    own >= 0
+      ? firstAgentEntryAfter(entries, own)
+      : latestReply?.userId === viewerId
+        ? firstAgentEntrySince(entries, latestReply.at)
+        : undefined;
+  return since ? entryKey(since) : null;
+}
+
+/**
+ * Where an item opens: at what is new since the reader's own reply (`newSinceReplyKey`), so they
+ * read it in order. Otherwise, in turn: their own last reply while the agent has done nothing
+ * since; for a reader who has not replied, the first thing the agent did after the last reply
+ * anyone sent (or that reply); before any reply, the newest agent turn, where the answer
+ * controls are. Null starts at the ask.
  *
  * Replies are read a page of chat history at a time, so the item's last reply can be on a page
- * not read yet. `lastReplyAt` (the item's own record of its latest reply) still says what is new
- * then: the first agent turn after it.
+ * not read yet. `latestReply` (the item's own record of it) still says what is new then: the
+ * first agent turn after it.
  */
 export function openingEntryKey(
   entries: InboxConversationEntry[],
   viewerId: string,
-  lastReplyAt: number | null = null
+  latestReply: LatestReplyMark | null = null
 ): string | null {
-  const lastReplyIndex = (mine: boolean): number => {
-    for (let index = entries.length - 1; index >= 0; index -= 1) {
-      const entry = entries[index];
-      if (entry?.kind === 'reply' && (!mine || entry.reply.userId === viewerId)) return index;
-    }
-    return -1;
-  };
-  const own = lastReplyIndex(true);
-  const lastReply = own >= 0 ? own : lastReplyIndex(false);
-  if (lastReply < 0) {
-    const sinceUnread =
-      lastReplyAt === null
-        ? undefined
-        : entries.find((entry) => isAgentEntry(entry) && entry.at > lastReplyAt);
-    return sinceUnread ? entryKey(sinceUnread) : latestAgentEntryKey(entries);
+  const fresh = newSinceReplyKey(entries, viewerId, latestReply);
+  if (fresh) return fresh;
+  const own = lastReplyIndex(entries, viewerId);
+  const last = own >= 0 ? own : lastReplyIndex(entries, null);
+  if (last >= 0) {
+    const target = firstAgentEntryAfter(entries, last) ?? entries[last];
+    return target ? entryKey(target) : null;
   }
-  const since = entries.slice(lastReply + 1).find(isAgentEntry);
-  const target = since ?? entries[lastReply];
-  return target ? entryKey(target) : null;
+  const since = latestReply ? firstAgentEntrySince(entries, latestReply.at) : undefined;
+  return since ? entryKey(since) : latestAgentEntryKey(entries);
 }
 
-/** True when any page read so far says the item has older update notes than it returned. */
-export function hasOlderUpdateNotes(
-  pages: ReadonlyArray<InboxConversation | null | undefined>
-): boolean {
-  return pages.some((page) => page?.updatesTruncated === true);
+/** What the conversation ends with, and whether it is something the reader should look into. */
+export interface ThreadStatus {
+  text: string;
+  /** `problem`: the reply may not have reached the agent. `working`: it is on its way or there. */
+  tone: 'working' | 'problem';
+}
+
+/**
+ * What the conversation ends with while a reply is on its way to the agent or with it; null
+ * once the agent has acted, or when nobody replied. Derived from the item's reply state
+ * (`replyDeliveryPhase`): there is no item status for it.
+ */
+export function threadStatusLine(
+  item: Pick<InboxItem, 'latestReply' | 'withAgent'>,
+  entries: InboxConversationEntry[],
+  viewerId: string
+): ThreadStatus | null {
+  switch (replyDeliveryPhase(item)) {
+    case 'unconfirmed':
+      return {
+        tone: 'problem',
+        text: 'Reply delivery not confirmed. Open the chat to check before resending.',
+      };
+    case 'undelivered':
+      return { tone: 'problem', text: 'Reply not yet delivered. Open the chat to check.' };
+    case 'delivering':
+      return {
+        tone: 'working',
+        text:
+          item.latestReply?.userId === viewerId
+            ? 'Delivering your reply…'
+            : 'Delivering the reply…',
+      };
+    case 'with_agent':
+      return {
+        tone: 'working',
+        // The agent can have responded to an earlier reply while the latest is still with it.
+        text: entries.some(isAgentEntry)
+          ? 'With the agent. It has not responded to the latest reply yet.'
+          : 'With the agent. It has not responded yet.',
+      };
+    default:
+      return null;
+  }
+}
+
+/**
+ * The key of the turn a file of the item is shown in (`data-entry-key`); null is the ask, and
+ * undefined means the reader has no turn to go to. A reader without the conversation
+ * (`conversationReadable` false) sees only the ask: a file an update added is on it, a file
+ * from a response is nowhere on their page.
+ */
+export function fileEntryKey(
+  file: Pick<InboxItemFile, 'source'>,
+  conversationReadable = true
+): string | null | undefined {
+  switch (file.source.kind) {
+    case 'response':
+      return conversationReadable ? `response:${file.source.threadId}` : undefined;
+    case 'update':
+      return conversationReadable ? `update:${file.source.noteId}` : null;
+    default:
+      return null;
+  }
+}
+
+/** "3" or, when the item has more files than SAM counts for it (`filesTruncated`), "3+". */
+export function fileCountLabel(count: number, truncated: boolean | undefined): string {
+  return truncated ? `${count}+` : String(count);
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -228,18 +326,15 @@ export function rowReplyHint(
 ): InboxRowReplyHint | null {
   const latest = item.latestReply;
   if (!latest) return null;
-  if (latest.deliveryState === 'failed')
+  const phase = replyDeliveryPhase(item);
+  if (phase === 'unconfirmed')
     return {
       fresh: false,
       text: 'Reply delivery not confirmed · Open the chat to check before resending',
     };
-  if (latest.deliveryState === 'pending')
-    return {
-      fresh: false,
-      text: item.withAgent
-        ? 'Delivering your reply…'
-        : 'Reply not yet delivered · Open the chat to check',
-    };
+  if (phase === 'delivering') return { fresh: false, text: 'Delivering your reply…' };
+  if (phase === 'undelivered')
+    return { fresh: false, text: 'Reply not yet delivered · Open the chat to check' };
   const who = replierName(latest, viewerId);
   const age = formatAge(latest.repliedAt, now);
   // Back from the agent: it responded or changed the ask after the reply. A closed item (the
