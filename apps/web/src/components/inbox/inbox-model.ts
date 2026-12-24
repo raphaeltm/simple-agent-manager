@@ -380,6 +380,16 @@ export function chipLinks(item: Pick<InboxItem, 'links'>): InboxLink[] {
   return item.links.filter((link) => link.kind !== COMMAND_REVISION_LINK_KIND);
 }
 
+/** A link the inbox shows as a Library file: a card, or a chip that opens the preview. */
+export function isLibraryFileLink(link: InboxLink): boolean {
+  return (
+    (link.kind === 'file' || link.kind === 'library') &&
+    Boolean(link.id) &&
+    link.id !== '.' &&
+    link.id !== '..'
+  );
+}
+
 export function linkTarget(
   projectId: string,
   link: InboxLink

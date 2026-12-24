@@ -8,7 +8,7 @@ import type {
 } from '@simple-agent-manager/shared';
 
 import type { InboxConversationCursor } from '../../lib/api';
-import { formatAge } from './inbox-model';
+import { formatAge, isLibraryFileLink } from './inbox-model';
 
 /**
  * Pure model of an inbox item as a conversation (idea 01M7N16AF5HDPH1ZND4D4RJ00J): the ask is
@@ -126,19 +126,24 @@ export function latestAgentEntryKey(entries: InboxConversationEntry[]): string |
 }
 
 /**
- * Where an item opens. After the person has replied: the first thing the agent did since their
- * last reply, so they read what is new in order (or that reply, while the agent has done nothing
- * yet). Before any reply: the newest agent turn, where the answer controls are. Null starts at
- * the ask.
+ * Where an item opens. After a reply: the first thing the agent did since the reader's own last
+ * reply, so they read what is new to them in order (or that reply, while the agent has done
+ * nothing yet). A reader who has not replied themselves starts from the last reply anyone sent.
+ * Before any reply: the newest agent turn, where the answer controls are. Null starts at the ask.
  */
-export function openingEntryKey(entries: InboxConversationEntry[]): string | null {
-  let lastReply = -1;
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    if (entries[index]?.kind === 'reply') {
-      lastReply = index;
-      break;
+export function openingEntryKey(
+  entries: InboxConversationEntry[],
+  viewerId: string
+): string | null {
+  const lastReplyIndex = (mine: boolean): number => {
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const entry = entries[index];
+      if (entry?.kind === 'reply' && (!mine || entry.reply.userId === viewerId)) return index;
     }
-  }
+    return -1;
+  };
+  const own = lastReplyIndex(true);
+  const lastReply = own >= 0 ? own : lastReplyIndex(false);
   if (lastReply < 0) return latestAgentEntryKey(entries);
   const since = entries.slice(lastReply + 1).find(isAgentEntry);
   const target = since ?? entries[lastReply];
@@ -152,7 +157,6 @@ export function hasOlderUpdateNotes(
   return pages.some((page) => page?.updatesTruncated === true);
 }
 
-const isFileLink = (link: InboxLink) => link.kind === 'file' || link.kind === 'library';
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**
@@ -164,7 +168,7 @@ export function updateNoteSummary(update: InboxItemUpdateNote): string {
     (part): part is string => Boolean(part)
   );
   const added = Array.isArray(update.addedLinks) ? update.addedLinks : [];
-  const files = added.filter(isFileLink).length;
+  const files = added.filter(isLibraryFileLink).length;
   const links = added.length - files;
   const addedParts = [
     files > 0 && count(files, 'file', 'files'),
@@ -175,7 +179,7 @@ export function updateNoteSummary(update: InboxItemUpdateNote): string {
     addedParts.length > 0 && `Added ${addedParts.join(' and ')}.`,
     update.removedLinkCount > 0 && `Removed ${count(update.removedLinkCount, 'link', 'links')}.`,
   ].filter((part): part is string => Boolean(part));
-  return sentences.length > 0 ? sentences.join(' ') : 'Nothing you can see changed.';
+  return sentences.length > 0 ? sentences.join(' ') : 'No change to its title, text or links.';
 }
 
 /**

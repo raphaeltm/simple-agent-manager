@@ -32,11 +32,11 @@ const page = (overrides: Partial<InboxConversation> = {}): InboxConversation => 
   hasMore: false,
   ...overrides,
 });
-const reply = (id: string, createdAt: number, content = id) => ({
+const reply = (id: string, createdAt: number, content = id, userId = 'u1') => ({
   id,
   content,
   createdAt,
-  userId: 'u1',
+  userId,
   attachments: [],
 });
 const response = (id: string, createdAt: number) => ({
@@ -134,7 +134,7 @@ describe('openingEntryKey', () => {
         updates: [update('u1', 50)],
       }),
     ]);
-    expect(openingEntryKey(entries)).toBe('response:c1');
+    expect(openingEntryKey(entries, 'u1')).toBe('response:c1');
     // The controls are still on the newest agent turn.
     expect(latestAgentEntryKey(entries)).toBe('response:c2');
   });
@@ -147,22 +147,45 @@ describe('openingEntryKey', () => {
         updates: [update('u1', 20)],
       }),
     ]);
-    expect(openingEntryKey(entries)).toBe('update:u1');
+    expect(openingEntryKey(entries, 'u1')).toBe('update:u1');
   });
 
   it('opens at the reply itself while the agent has done nothing since', () => {
     const entries = conversationEntries([
       page({ replies: [reply('r1', 30)], responses: [response('c1', 10)] }),
     ]);
-    expect(openingEntryKey(entries)).toBe('reply:r1');
+    expect(openingEntryKey(entries, 'u1')).toBe('reply:r1');
   });
 
   it('opens at the newest agent turn when nobody has replied, and at the ask when empty', () => {
     const entries = conversationEntries([
       page({ responses: [response('c1', 10)], updates: [update('u1', 20)] }),
     ]);
-    expect(openingEntryKey(entries)).toBe('update:u1');
-    expect(openingEntryKey([])).toBeNull();
+    expect(openingEntryKey(entries, 'u1')).toBe('update:u1');
+    expect(openingEntryKey([], 'u1')).toBeNull();
+  });
+
+  it('counts from the reader’s own last reply, not a teammate’s later one', () => {
+    const entries = conversationEntries([
+      page({
+        replies: [reply('mine', 10), reply('theirs', 40, 'theirs', 'u2')],
+        responses: [response('c1', 20), response('c2', 50)],
+      }),
+    ]);
+    // What the agent did since I replied starts at c1, before my teammate's reply.
+    expect(openingEntryKey(entries, 'u1')).toBe('response:c1');
+    // My teammate replied last: for them only c2 is new.
+    expect(openingEntryKey(entries, 'u2')).toBe('response:c2');
+  });
+
+  it('starts a reader who has not replied from the last reply anyone sent', () => {
+    const entries = conversationEntries([
+      page({
+        replies: [reply('r1', 10), reply('r2', 30, 'r2', 'u2')],
+        responses: [response('c1', 20), response('c2', 40)],
+      }),
+    ]);
+    expect(openingEntryKey(entries, 'someone-else')).toBe('response:c2');
   });
 });
 
@@ -189,7 +212,7 @@ describe('update notes', () => {
   });
 
   it('says so when an edit changed nothing a reader can see', () => {
-    expect(updateNoteSummary(update('u', 1))).toBe('Nothing you can see changed.');
+    expect(updateNoteSummary(update('u', 1))).toBe('No change to its title, text or links.');
   });
 
   it('reports older notes when any page read so far was cut', () => {

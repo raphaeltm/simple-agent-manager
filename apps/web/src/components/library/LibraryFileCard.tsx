@@ -38,6 +38,10 @@ export interface LibraryFileCardBodyProps {
   markdownPreview?: boolean;
   /** The preview read found the file gone (404). */
   onGone?: () => void;
+  /** Let a long name run to a second line instead of cutting it at one. Default false. */
+  wrapName?: boolean;
+  /** An id for the facts line (label and size), so the control around the card can be described by it. */
+  factsId?: string;
 }
 
 /**
@@ -57,6 +61,8 @@ export const LibraryFileCardBody: FC<LibraryFileCardBodyProps> = ({
   previewUrl,
   markdownPreview = true,
   onGone,
+  wrapName = false,
+  factsId,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
   const [mdText, setMdText] = useState<string | null>(null);
@@ -111,10 +117,13 @@ export const LibraryFileCardBody: FC<LibraryFileCardBodyProps> = ({
       <div className="flex items-center gap-2.5 min-w-0">
         <span className="shrink-0">{getFileIcon(mimeType ?? '', fileName)}</span>
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium text-fg-primary truncate" title={name}>
+          <div
+            className={`text-sm font-medium text-fg-primary ${wrapName ? 'line-clamp-2 break-words' : 'truncate'}`}
+            title={name}
+          >
             {name ?? 'Document'}
           </div>
-          <div className="text-xs text-fg-muted flex items-center gap-1.5 min-w-0">
+          <div id={factsId} className="text-xs text-fg-muted flex items-center gap-1.5 min-w-0">
             {label && <span className="min-w-0 truncate">{label}</span>}
             {sizeBytes !== undefined && sizeBytes > 0 && (
               <>
@@ -165,20 +174,28 @@ export const LibraryFileCardBody: FC<LibraryFileCardBodyProps> = ({
   );
 };
 
-/** The referenced file is gone: its name, and that it is no longer there. */
-export const LibraryFileTombstone: FC<{ fileName?: string; className?: string }> = ({
-  fileName,
-  className = '',
-}) => (
+/**
+ * The referenced file cannot be shown: its name, and why. `gone` (the default) is a deleted
+ * file; `forbidden` is one the reader's access does not reach, which may still exist.
+ */
+export const LibraryFileTombstone: FC<{
+  fileName?: string;
+  className?: string;
+  reason?: 'gone' | 'forbidden';
+}> = ({ fileName, className = '', reason = 'gone' }) => (
   <div
     className={`flex items-center gap-2.5 ${className}`}
     role="note"
-    aria-label="Document no longer available"
+    aria-label={
+      reason === 'forbidden' ? 'Document not available to you' : 'Document no longer available'
+    }
   >
     <FileWarning size={18} className="text-fg-muted shrink-0" aria-hidden="true" />
     <div className="min-w-0">
       <div className="text-sm text-fg-primary truncate">{fileName ?? 'Document'}</div>
-      <div className="text-xs text-fg-muted">No longer in the library</div>
+      <div className="text-xs text-fg-muted">
+        {reason === 'forbidden' ? 'Not available to you' : 'No longer in the library'}
+      </div>
     </div>
   </div>
 );

@@ -48,6 +48,8 @@ export const FILES: Record<
   FEMPTY: { filename: 'empty.bin', mimeType: 'application/octet-stream', sizeBytes: 0 },
   // The metadata read fails for a reason other than "gone": the card stays a plain link.
   FERROR: { filename: 'unreadable.pdf', mimeType: 'application/pdf', sizeBytes: 1, status: 500 },
+  // The file exists, but this reader's access does not reach it.
+  FDENIED: { filename: 'budget.xlsx', mimeType: 'application/pdf', sizeBytes: 1, status: 403 },
 };
 
 function picture(width: number, height: number, fill: string, text: string): string {
@@ -139,6 +141,7 @@ export const STRESS = item({
     file('FCSV', LONG_NAME.replace('.pdf', '')),
     file('FGONE', 'A report that was deleted from the Library last week'),
     file('FERROR', 'Unreadable'),
+    file('FDENIED', 'A budget only the owners can open'),
     file('FRTL', null),
     file('FEMPTY', null),
     file('FMD', 'Notes'),
@@ -156,7 +159,29 @@ export const MANY_UPDATES = item({
   body: 'It has been edited more times than one read returns.',
 });
 
+/** Pictures in the ask, above the turn the item opens at: they load late and push it down. */
+export const LATE_PICTURES = item({
+  ref: 'ask:late-pictures',
+  title: 'Two renderings to compare',
+  body: 'Both renderings are attached.',
+  links: [file('FWIDE', 'Desktop rendering'), file('FTALL', 'Phone rendering')],
+  latestReply: {
+    userId: 'user-inbox',
+    name: 'Inbox Tester',
+    messageId: 'r-1',
+    repliedAt: new Date(at(40)).toISOString(),
+  },
+});
+
 export const FILE_CONVERSATIONS: Record<string, Record<string, unknown>> = {
+  'ask:late-pictures': conversation({
+    replies: [reply('r-1', 'Which one do you recommend?', 40)],
+    responses: [
+      // One short turn: what follows the opening turn is shorter than the screen, so the item
+      // opens at the scroller's end and late pictures above would leave the turn mid-screen.
+      response('c-1', 'The phone rendering: it keeps the files next to the words.', 20),
+    ],
+  }),
   'ask:dec24': conversation({
     replies: [reply('r-1', 'Can you send me the PDF and the pictures here?', 40)],
     responses: [
@@ -219,14 +244,21 @@ export const FILE_CONVERSATIONS: Record<string, Record<string, unknown>> = {
   }),
 };
 
-export const FILE_ITEMS = [DEC24, STRESS, MANY_UPDATES];
+export const FILE_ITEMS = [DEC24, STRESS, MANY_UPDATES, LATE_PICTURES];
 
 export function fileState(): InboxMockState {
   return { items: FILE_ITEMS as InboxMockState['items'], answered: [], archived: [], replied: [] };
 }
 
-/** The inbox mocks, plus these items' conversations and the Library reads their cards make. */
-export async function setupInboxFileMocks(page: Page, state: InboxMockState) {
+/**
+ * The inbox mocks, plus these items' conversations and the Library reads their cards make.
+ * `libraryDelayMs` holds every Library read back, as a slow connection would.
+ */
+export async function setupInboxFileMocks(
+  page: Page,
+  state: InboxMockState,
+  { libraryDelayMs = 0 }: { libraryDelayMs?: number } = {}
+) {
   await setupInboxMocks(page, state);
   await page.route('**/api/projects/*/inbox/items/*', (route) => {
     const ref = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop()!);
@@ -243,7 +275,8 @@ export async function setupInboxFileMocks(page: Page, state: InboxMockState) {
       }),
     });
   });
-  await page.route('**/api/projects/*/library/**', (route) => {
+  await page.route('**/api/projects/*/library/**', async (route) => {
+    if (libraryDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, libraryDelayMs));
     const [, id, preview] =
       /\/library\/([^/]+)(\/preview)?$/.exec(new URL(route.request().url()).pathname) ?? [];
     const found = id ? FILES[id] : undefined;
@@ -257,7 +290,11 @@ export async function setupInboxFileMocks(page: Page, state: InboxMockState) {
       return route.fulfill({
         status: found.status,
         contentType: 'application/json',
-        body: JSON.stringify({ error: 'INTERNAL', message: 'Could not read the file' }),
+        body: JSON.stringify(
+          found.status === 403
+            ? { error: 'FORBIDDEN', message: 'Not allowed' }
+            : { error: 'INTERNAL', message: 'Could not read the file' }
+        ),
       });
     if (preview)
       return route.fulfill({

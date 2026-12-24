@@ -148,6 +148,8 @@ function installFetch(server: Server) {
           const conversation = (server.conversations ??= {})[ref] ?? {
             replies: [],
             responses: [],
+            updates: [],
+            updatesTruncated: false,
             nextReplyCursor: null,
             nextResponseCursor: null,
             hasMore: false,
@@ -1259,10 +1261,13 @@ describe('InboxPage — the item as a conversation', () => {
     createdAt: minutesAgo(minutes),
     updatedAt: minutesAgo(minutes),
     replies: [],
+    links: [],
   });
   const empty = {
     replies: [],
     responses: [],
+    updates: [],
+    updatesTruncated: false,
     nextReplyCursor: null,
     nextResponseCursor: null,
     hasMore: false,

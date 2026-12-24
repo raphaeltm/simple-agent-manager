@@ -30,7 +30,8 @@ In:
    added files as cards.
 4. File links in the ask render as cards (one presentational card shared with the chat's
    `DocumentCard`; rules 24 and 59).
-5. The item opens at the first agent entry since the person's last reply (decision D6).
+5. The item opens at the first agent entry since the reader's own last reply (decision D6);
+   a reader who has not replied starts from the last reply anyone sent.
 6. Tool descriptions, agent instructions and the reply wake text say how to hand a person
    a file: upload it to the Library, then respond with a file link.
 
@@ -84,31 +85,36 @@ Must not ship: the prototype route `/prototype/inbox-v2` and
 One new D1 table, `inbox_conversation_entries`, holds what the conversation needs beyond
 chat messages and comment bodies:
 
-| column | meaning |
-| --- | --- |
-| `id` | ULID |
-| `project_id` | owner project, `ON DELETE CASCADE` |
-| `item_ref` | the inbox item (`ask:<id>`, `attention:…`, …) |
-| `kind` | `update` or `response_links` |
-| `thread_id` | for `response_links`: the response's comment thread id (unique per project) |
-| `session_id` | the agent chat that wrote it |
+| column        | meaning                                                                                                      |
+| ------------- | ------------------------------------------------------------------------------------------------------------ |
+| `id`          | ULID                                                                                                         |
+| `project_id`  | owner project, `ON DELETE CASCADE`                                                                           |
+| `item_ref`    | the inbox item (`ask:<id>`, `attention:…`, …)                                                                |
+| `kind`        | `update` or `response_links`                                                                                 |
+| `thread_id`   | for `response_links`: the response's comment thread id (unique per project)                                  |
+| `session_id`  | the agent chat that wrote it                                                                                 |
 | `detail_json` | `update`: `{ titleChanged, textChanged, addedLinks, removedLinkCount, note }`; `response_links`: `{ links }` |
-| `created_at` | ms |
+| `created_at`  | ms                                                                                                           |
 
 - `update`: read the open ask first (same ownership guard), compute the difference, then
   add one guarded `INSERT … SELECT … WHERE EXISTS (<same guard>)` to the existing batch.
   A note is written for every successful update, including one that changes nothing
   visible, because the update still brings the item back.
-- `respond`: validate links before any write; create the comment (unchanged, idempotent
-  by `clientMutationId`, whose digest still covers the item and body only); then upsert
-  the links row keyed by `(project_id, thread_id)`, so a retry repairs or replaces it
-  (`storeResponseLinks()`, `packages/operations/src/inbox-conversation-entries.ts`).
+- `respond`: validate links before any write; create the comment (idempotent by
+  `clientMutationId`, whose digest covers the item, the body and, when there are any, the
+  links: the same words with other files is a new response); then insert the links row
+  keyed by `(project_id, thread_id)` with `ON CONFLICT DO NOTHING`, straight after the
+  comment and before the reply re-check, so a retry repairs a failed write and never
+  replaces stored links (`storeResponseLinks()`,
+  `packages/operations/src/inbox-conversation-entries.ts`).
 - Read: `withConversationEntries()` (same file, the table's only reader) is called by
-  `getInboxItem()` and `getAgentItem()` after the port returns the page. It runs one D1
-  batch of two statements: the links of exactly the page's response threads, and the
-  item's newest `inbox.conversationUpdatesMax` update notes (default 100) plus one row to
-  detect truncation. Each row is parsed on its own. Entries are only read with the
-  response stream, so a reply-only continuation page adds no read.
+  `getInboxItem()` and `getAgentItem()` after the port returns the page. It adds its
+  statements to one D1 batch with the caller's own next query (reply attribution, or the
+  agent's reply state), so an item read makes no extra round trip: the links of exactly
+  the page's response threads, read only with the response stream; and, on the first read
+  only, the item's newest `inbox.conversationUpdatesMax` update notes (default 100) plus
+  one row to detect truncation (`updatesTruncated`). Each row is parsed on its own. A
+  continuation page returns no update notes, and a reply-only one reads no entries.
 
 As built, the names differ from the first plan: migration `0278` (0277 was taken on
 main), `inbox.conversationUpdatesMax` (the cap applies to update notes only, because
@@ -116,11 +122,12 @@ response links are read exactly for the page's threads and need no cap), and the
 lives in `packages/operations/src/inbox-conversation-entries.ts` with update and cancel
 split into `inbox-agent-edits.ts` (rule 18).
 
-I/O added (rule 60): item read +1 D1 batch (2 statements) and one fewer settings read
-(the limits are now read once and shared with reply attribution); `update` +1 read and
-+1 batched statement; `respond` +1 check per link (bounded by `inbox.linksMax`, 20) and
-+1 write only when links are given. Client: one `GET /library/:id` per distinct file
-card, deduplicated by TanStack Query and shared with the preview.
+I/O added (rule 60): item reads +0 round trips (the entry statements ride in a batch
+that already existed); `update` +1 read and +1 batched statement; `respond` with links
++1 write, +1 query for all its `file` links together and one check per other link that
+needs one (bounded by `inbox.linksMax`, 20). Client: one `GET /library/:id` per distinct
+file card, deduplicated by TanStack Query and shared with the preview, not retried when
+the answer is 403 or 404.
 
 Bound (rule 81): at most `inbox.conversationUpdatesMax` (100) update notes per read. An
 item with more keeps its newest notes and the response says `updatesTruncated`; the item
@@ -177,8 +184,9 @@ under the top bar (rejected in the review, decision D1).
 - [x] Conversation model: `update` entries, response `links`, newest agent entry
 - [x] `InboxConversationThread`: update note turn, links under responses, controls on the
       newest agent entry
-- [x] Open at the first agent entry since the last reply; the last reply when nothing is
-      new; unchanged when nobody replied
+- [x] Open at the first agent entry since the reader's own last reply (else the last reply
+      anyone sent); that reply when nothing is new; unchanged when nobody replied; held in
+      place while files above load, until the reader touches the page
 - [x] The ask's file links render as cards
 
 ### Tests
@@ -211,8 +219,8 @@ under the top bar (rejected in the review, decision D1).
       whose file shows as a card in the item, on a phone, under the response text
 - [x] An agent calling `inbox_write update` produces a visible note in the conversation
       that names what changed and shows added files
-- [x] An item whose last entry from the agent is newer than the person's last reply opens
-      on that agent entry
+- [x] An item the agent acted on after the reader's last reply opens at the first agent
+      entry since that reply
 - [x] A link to another project's file is refused on `respond`, and nothing is stored
 - [x] No tool call, thinking step or other chat message appears in the item
 - [x] No horizontal overflow at 375px with long file names and many links

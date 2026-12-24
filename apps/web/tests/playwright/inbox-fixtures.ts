@@ -231,6 +231,7 @@ const agentResponse = (id: string, body: string, minutesAgo: number) => ({
   createdAt: NOW - minutesAgo * MIN,
   updatedAt: NOW - minutesAgo * MIN,
   replies: [],
+  links: [],
 });
 const personReply = (
   id: string,
@@ -348,6 +349,8 @@ export const CONVERSATIONS: Record<string, Record<string, unknown>> = {
       ),
       agentResponse('c-3', 'Noted. One last check before I push: per node it is?', 4),
     ],
+    updates: [],
+    updatesTruncated: false,
     nextReplyCursor: null,
     nextResponseCursor: null,
     hasMore: false,
@@ -361,6 +364,8 @@ export const CONVERSATIONS: Record<string, Record<string, unknown>> = {
         12
       ),
     ],
+    updates: [],
+    updatesTruncated: false,
     nextReplyCursor: null,
     nextResponseCursor: null,
     hasMore: false,
@@ -638,6 +643,8 @@ export async function setupInboxMocks(page: Page, state: InboxMockState) {
         conversation: CONVERSATIONS[ref] ?? {
           replies: [],
           responses: [],
+          updates: [],
+          updatesTruncated: false,
           nextReplyCursor: null,
           nextResponseCursor: null,
           hasMore: false,

@@ -29,6 +29,7 @@ import {
   updateNoteSummary,
 } from './inbox-conversation-model';
 import { formatAge } from './inbox-model';
+import { holdOpeningTurn } from './inbox-opening-scroll';
 import { InboxItemBody } from './InboxItemView';
 import { InboxLinks } from './InboxLinks';
 import { useInboxConversation } from './useInboxConversation';
@@ -270,7 +271,8 @@ function CommentTurn({
  * reply, or its newest turn when nobody has replied (`openingEntryKey`). An agent turn that
  * arrives while the item is open is announced. Both wait until the newest turn is known
  * (`settled`), so pages read to find it announce nothing. Runs once per item: the thread is
- * keyed by ref, and a refetch never moves the reader.
+ * keyed by ref, and a refetch never moves the reader. The opening turn is held in place while
+ * what is above it loads, until the reader touches the page (`holdOpeningTurn`).
  */
 function useAgentArrivals(
   settled: boolean,
@@ -280,15 +282,18 @@ function useAgentArrivals(
 ): string {
   const seen = useRef<string | null | undefined>(undefined);
   const [announcement, setAnnouncement] = useState('');
+  const releaseHold = useRef<(() => void) | null>(null);
+  useEffect(() => () => releaseHold.current?.(), []);
   useEffect(() => {
     if (!settled) return;
     if (seen.current === undefined) {
       seen.current = latest;
       if (!opening) return;
-      const turns = threadRef.current?.querySelectorAll<HTMLElement>('[data-entry-key]') ?? [];
-      for (const turn of turns)
+      const thread = threadRef.current;
+      if (!thread) return;
+      for (const turn of thread.querySelectorAll<HTMLElement>('[data-entry-key]'))
         if (turn.dataset.entryKey === opening) {
-          turn.scrollIntoView?.({ block: 'start' });
+          releaseHold.current = holdOpeningTurn(thread, turn);
           break;
         }
       return;
@@ -339,7 +344,7 @@ export function InboxConversationThread({
     first: conversation,
   });
   const lastAgentTurn = latestAgentEntryKey(thread.entries);
-  const opening = openingEntryKey(thread.entries);
+  const opening = openingEntryKey(thread.entries, viewerId);
   const latestReply = item.latestReply;
   const names = useMemo(
     () => new Map(latestReply ? [[latestReply.userId, latestReply.name]] : []),

@@ -169,14 +169,21 @@ item the controls move to that latest entry, so there is only one set. **Show mo
 conversation** reads earlier replies and later responses. The chat composer is pinned at the bottom
 ([Reply to an item](#reply-to-an-item)).
 
-A Library file on the ask, on a response or on an edit shows as a card with its name, type and
-size, and a thumbnail when it is a picture; select it to open the preview. Other links stay small
-chips. A file that was deleted, or that you cannot read, shows as a plain **no longer available**
-card (`InboxFileLinkCard`, `apps/web/src/components/inbox/InboxLinks.tsx`).
+A Library file on the ask, on a response or on an edit shows as a card: the name the agent gave
+it, the file's own name and size, and a thumbnail when it is a picture. Select it to open the
+preview. Other links stay small chips. A file that was deleted shows as **No longer in the
+library**, and one your access does not reach as **Not available to you**
+(`InboxFileLinkCard`, `apps/web/src/components/inbox/InboxLinks.tsx`).
+
+Everyone who can see the item sees the notes of the agent's edits. A note says what changed
+(title, text, files and links added, links removed) and shows the agent's own line when it gave
+one; it does not show the earlier wording.
 
 When you open an item you already replied to, the view starts at the first thing the agent did
-after your last reply, not at the top (`openingEntryKey`,
-`apps/web/src/components/inbox/inbox-conversation-model.ts`).
+after your own last reply, not at the top. On a team item where only a teammate replied, it
+starts after their last reply. It stays there while the files above it load, until you scroll
+(`openingEntryKey`, `apps/web/src/components/inbox/inbox-conversation-model.ts`;
+`holdOpeningTurn`, `apps/web/src/components/inbox/inbox-opening-scroll.ts`).
 
 The answer controls by kind:
 
@@ -296,7 +303,9 @@ An agent uses `inbox_write` method `respond` with `ref` and `body` to respond on
 checks as when filing: to hand you a file, the agent uploads it to the Library and attaches it to
 the response as a `file` link, and it shows as a card under the response
 (`respondToAgentInboxItem`, `packages/operations/src/inbox-agent-replies.ts`). A link that is not
-the project's is refused before the response is stored. An item's conversation shows the agent's
+the project's is refused before the response is stored. Sending the same words again with the
+same links is the same response (a retry adds nothing); the same words with other files is a new
+response. An item's conversation shows the agent's
 most recent edits, up to `inbox.conversationUpdatesMax` (100 by default), and says so when older
 ones are left out. The agent passes `replyMessageId` from the received SAM header, so
 any other queued reply stays with the agent until it handles that reply too. With no outstanding

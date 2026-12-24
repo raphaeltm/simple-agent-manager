@@ -47,7 +47,10 @@ export async function getLibraryFile(
   fileId: string,
   options: { signal?: AbortSignal } = {}
 ): Promise<FileMetadataResponse> {
-  return request<FileMetadataResponse>(`/api/projects/${projectId}/library/${fileId}`, options);
+  return request<FileMetadataResponse>(
+    `/api/projects/${projectId}/library/${encodeURIComponent(fileId)}`,
+    options
+  );
 }
 
 // =============================================================================
@@ -127,7 +130,7 @@ export function downloadLibraryFile(projectId: string, fileId: string): void {
 
 /** Returns the URL for inline file preview (images, PDFs). */
 export function getLibraryFilePreviewUrl(projectId: string, fileId: string): string {
-  return `${API_URL}/api/projects/${projectId}/library/${fileId}/preview`;
+  return `${API_URL}/api/projects/${projectId}/library/${encodeURIComponent(fileId)}/preview`;
 }
 
 export interface InteractivePreviewUrl {

@@ -64,11 +64,11 @@ function inboxItem(links: InboxLink[] = []): InboxItem {
   };
 }
 
-const reply = (id: string, content: string, minutes: number) => ({
+const reply = (id: string, content: string, minutes: number, userId = 'user-1') => ({
   id,
   content,
   createdAt: minutesAgo(minutes),
-  userId: 'user-1',
+  userId,
   attachments: [],
 });
 const response = (id: string, body: string, minutes: number, links: InboxLink[] = []) => ({
@@ -114,7 +114,12 @@ function json(status: number, body: unknown) {
   });
 }
 
-let server: { item: InboxItem; conversation: InboxConversation };
+let server: {
+  item: InboxItem;
+  conversation: InboxConversation;
+  /** Continuation pages by response cursor; a promise holds the read open until the test lets go. */
+  pages?: Record<string, InboxConversation | Promise<InboxConversation>>;
+};
 let requests: string[];
 
 function installFetch() {
@@ -129,6 +134,13 @@ function installFetch() {
       if (/\/inbox\/count$/.test(path)) return json(200, { needsYou: 1, blocking: 0 });
       if (/\/inbox$/.test(path))
         return json(200, { items: [server.item], nextCursor: null, skipped: 0 });
+      const responseCursor = url.searchParams.get('responseCursor');
+      if (/\/inbox\/items\//.test(path) && responseCursor)
+        return json(200, {
+          item: server.item,
+          context: null,
+          conversation: (await server.pages?.[responseCursor]) ?? null,
+        });
       if (/\/inbox\/items\//.test(path))
         return json(200, {
           item: server.item,
@@ -157,6 +169,9 @@ function installFetch() {
           },
           tags: [],
         });
+      // Not this reader's to see, and a server fault: neither is "gone".
+      if (file === 'DENIED') return json(403, { error: 'FORBIDDEN', message: 'Forbidden' });
+      if (file === 'BROKEN') return json(500, { error: 'INTERNAL', message: 'Broken' });
       if (path.startsWith('/api/notifications'))
         return json(200, { notifications: [], unreadCount: 0, nextCursor: null });
       return json(404, { error: 'NOT_FOUND', message: 'Not found' });
@@ -172,10 +187,10 @@ function Layout() {
   );
 }
 
-function renderInbox() {
+function renderInbox(queries: { retry?: number; retryDelay?: number } = {}) {
   const client = new QueryClient({
     defaultOptions: {
-      queries: { retry: false, gcTime: Infinity, refetchOnWindowFocus: false },
+      queries: { retry: false, gcTime: Infinity, refetchOnWindowFocus: false, ...queries },
       mutations: { retry: false },
     },
   });
@@ -239,6 +254,29 @@ describe('files in agent responses', () => {
     const chip = within(turn).getByRole('link', { name: /PR 12/ });
     expect(chip.getAttribute('href')).toBe('https://github.com/acme/app/pull/12');
     expect(within(turn).getAllByTestId('inbox-file-card')).toHaveLength(1);
+    // "Open Proposal" alone would hide what the file is: the facts line describes the card.
+    const facts = document.getElementById(card.getAttribute('aria-describedby') ?? '');
+    expect(facts?.textContent).toContain('inbox-v2-proposal.pdf');
+    expect(facts?.textContent).toContain(formatFileSize(2_560_000));
+  });
+
+  it('shows the same file attached twice as two cards', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    server.conversation = conversation({
+      responses: [
+        response('c1', 'Twice.', 5, [
+          { kind: 'file', id: 'PDF', label: 'Proposal' },
+          { kind: 'file', id: 'PDF', label: 'Proposal' },
+        ]),
+      ],
+    });
+    renderInbox();
+    await waitFor(() =>
+      expect(screen.getAllByRole('link', { name: 'Open Proposal' })).toHaveLength(2)
+    );
+    // React warns about a duplicate key; two of the same reference must not share one.
+    expect(errors.mock.calls.flat().join(' ')).not.toContain('same key');
+    errors.mockRestore();
   });
 
   it('opens the file over the inbox when its card is clicked', async () => {
@@ -277,6 +315,49 @@ describe('files in agent responses', () => {
     expect(screen.queryByRole('link', { name: /Old report/ })).toBeNull();
     // The response itself is still there.
     expect(screen.getByText('See the file.')).toBeTruthy();
+  });
+
+  it('says a file is not the reader’s to see, without claiming it was deleted', async () => {
+    server.conversation = conversation({
+      responses: [
+        response('c1', 'See the file.', 5, [{ kind: 'file', id: 'DENIED', label: 'Budget' }]),
+      ],
+    });
+    // The app's client retries a failed read once; this one does so at once.
+    renderInbox({ retry: 1, retryDelay: 0 });
+    const denied = await screen.findByTestId('inbox-file-card-unavailable');
+    expect(within(denied).getByText('Budget')).toBeTruthy();
+    expect(within(denied).getByText('Not available to you')).toBeTruthy();
+    expect(within(denied).queryByText('No longer in the library')).toBeNull();
+    expect(screen.queryByRole('link', { name: /Budget/ })).toBeNull();
+    // Refused is an answer: it is asked once, not retried.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(requests.filter((request) => request.endsWith('/library/DENIED'))).toHaveLength(1);
+  });
+
+  it('keeps the card a working link when the file’s facts cannot be read', async () => {
+    server.conversation = conversation({
+      responses: [
+        response('c1', 'See the file.', 5, [{ kind: 'file', id: 'BROKEN', label: 'Report' }]),
+      ],
+    });
+    renderInbox({ retryDelay: 0 });
+    await screen.findByRole('link', { name: 'Open Report' });
+    // A fault is worth one more try, unlike a refusal.
+    await waitFor(() =>
+      expect(requests.filter((request) => request.endsWith('/library/BROKEN'))).toHaveLength(2)
+    );
+    // Let the failed read land before looking at what the card became.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    // A fault is not "gone": no tombstone, and the link still leads to the file.
+    expect(screen.queryByTestId('inbox-file-card-unavailable')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Open Report' }).getAttribute('href')).toContain(
+      'BROKEN'
+    );
   });
 
   it('shows the files of the ask itself as cards', async () => {
@@ -386,6 +467,104 @@ describe('where an item opens', () => {
       renderInbox();
       await screen.findByText('Can you send the PDF?');
       await waitFor(() => expect(scrolled).toEqual(['reply:m1']));
+    }));
+
+  it('counts from the reader’s own reply when a teammate replied later', () =>
+    recordScrolls(async (scrolled) => {
+      server.conversation = conversation({
+        replies: [
+          reply('m1', 'Can you send the PDF?', 30),
+          reply('m2', 'I would like it too.', 8, 'user-2'),
+        ],
+        responses: [response('c1', 'Here is the PDF.', 20), response('c2', 'Sent to both.', 5)],
+      });
+      renderInbox();
+      await screen.findByText('Sent to both.');
+      // c1 came after this reader's reply and before the teammate's: it is new to this reader.
+      await waitFor(() => expect(scrolled).toEqual(['response:c1']));
+    }));
+
+  it('waits for the later pages before choosing where to open', () =>
+    recordScrolls(async (scrolled) => {
+      let release!: (page: InboxConversation) => void;
+      server.conversation = conversation({
+        replies: [reply('m1', 'Can you send the PDF?', 30)],
+        responses: [response('c0', 'An earlier response', 60)],
+        nextResponseCursor: 7,
+        hasMore: true,
+      });
+      server.pages = {
+        '7': new Promise<InboxConversation>((resolve) => {
+          release = resolve;
+        }),
+      };
+      renderInbox();
+      await screen.findByText('Can you send the PDF?');
+      await waitFor(() => expect(requests.some((r) => r.includes('/inbox/items/'))).toBe(true));
+      // The first page alone would open at the reply; the newest turns are not known yet.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+      expect(scrolled).toEqual([]);
+      await act(async () => {
+        release(
+          conversation({
+            responses: [response('c1', 'Here is the PDF.', 20), response('c2', 'One more.', 5)],
+          })
+        );
+      });
+      await screen.findByText('One more.');
+      await waitFor(() => expect(scrolled).toEqual(['response:c1']));
+    }));
+
+  it('holds the opening turn in place while the files above it load, until the reader takes over', () =>
+    recordScrolls(async (scrolled) => {
+      const observers: { fire: () => void; live: boolean; target: Element | null }[] = [];
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          private readonly entry: (typeof observers)[number] = {
+            fire: () => {},
+            live: false,
+            target: null,
+          };
+          constructor(callback: () => void) {
+            this.entry.fire = () => {
+              if (this.entry.live) callback();
+            };
+            observers.push(this.entry);
+          }
+          observe(target: Element) {
+            this.entry.live = true;
+            this.entry.target = target;
+          }
+          unobserve() {}
+          disconnect() {
+            this.entry.live = false;
+          }
+        }
+      );
+      server.item = inboxItem([{ kind: 'file', id: 'PNG', label: 'Screenshot' }]);
+      server.conversation = conversation({
+        replies: [reply('m1', 'Can you send the PDF?', 30)],
+        responses: [response('c1', 'Here is the PDF.', 20)],
+      });
+      renderInbox();
+      await screen.findByText('Here is the PDF.');
+      await waitFor(() => expect(scrolled).toEqual(['response:c1']));
+      // Other parts of the page measure themselves too: this is the conversation's own watch.
+      const thread = observers.filter(
+        (observer) => observer.live && observer.target === screen.getByTestId('inbox-conversation')
+      );
+      expect(thread).toHaveLength(1);
+      // The picture in the ask finishes loading and the thread grows: the turn is put back.
+      act(() => thread.forEach((observer) => observer.fire()));
+      expect(scrolled).toEqual(['response:c1', 'response:c1']);
+      // The reader scrolls: from here the page is theirs.
+      fireEvent.wheel(window);
+      act(() => thread.forEach((observer) => observer.fire()));
+      expect(scrolled).toEqual(['response:c1', 'response:c1']);
+      expect(thread.every((observer) => !observer.live)).toBe(true);
     }));
 
   it('opens at the newest agent turn when nobody has replied', () =>

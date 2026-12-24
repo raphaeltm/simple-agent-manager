@@ -5,6 +5,7 @@
  */
 import type { InboxLink } from '@simple-agent-manager/shared';
 import { useQuery } from '@tanstack/react-query';
+import { useId } from 'react';
 import { Link } from 'react-router';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
@@ -13,7 +14,11 @@ import { getLibraryFilePreviewUrl } from '../../lib/api/library';
 import { libraryFileQueryOptions } from '../../lib/query-options';
 import { LibraryFileCardBody, LibraryFileTombstone } from '../library/LibraryFileCard';
 import { LibraryFileLink } from '../library/LibraryFileLink';
-import { linkIcon, linkLabel, linkTarget } from './inbox-model';
+import { isLibraryFileLink, linkIcon, linkLabel, linkTarget } from './inbox-model';
+
+/** Gone (404) and not yours (403) are answers, not faults: asking again changes nothing. */
+const isRefusal = (error: unknown) =>
+  error instanceof ApiClientError && (error.status === 404 || error.status === 403);
 
 const CARD =
   'sam-raised block w-full max-w-[440px] min-w-0 rounded-xl px-3 py-2.5 text-left no-underline';
@@ -21,24 +26,29 @@ const CARD =
 /**
  * One Library file as a card: what the agent called it, the file's own name and size, and a
  * thumbnail when it is a picture. The facts are read with the reader's access (one request per
- * file, shared with the preview it opens); a file that is gone or not theirs to see says so.
+ * file, shared with the preview it opens); a file that is gone, or not theirs to see, says which.
+ * Any other failure leaves the card a working link to the file.
  */
 function InboxFileLinkCard({ projectId, link }: { projectId: string; link: InboxLink }) {
   const queryScope = useQueryScope();
+  const factsId = useId();
   const file = useQuery({
     ...libraryFileQueryOptions(queryScope, projectId, link.id),
     enabled: Boolean(queryScope),
+    // One retry for a fault, as everywhere in the app; none for a refusal.
+    retry: (failures, error) => !isRefusal(error) && failures < 1,
   });
   const given = link.label?.trim() || null;
   const meta = file.data;
-  const unavailable =
-    !meta &&
-    file.error instanceof ApiClientError &&
-    (file.error.status === 404 || file.error.status === 403);
-  if (unavailable)
+  const refused = !meta && file.error instanceof ApiClientError ? file.error.status : null;
+  if (refused === 404 || refused === 403)
     return (
       <div data-testid="inbox-file-card-unavailable">
-        <LibraryFileTombstone fileName={given ?? 'File'} className={CARD} />
+        <LibraryFileTombstone
+          fileName={given ?? 'File'}
+          className={CARD}
+          reason={refused === 403 ? 'forbidden' : 'gone'}
+        />
       </div>
     );
   const title = given ?? meta?.filename ?? 'File';
@@ -48,6 +58,8 @@ function InboxFileLinkCard({ projectId, link }: { projectId: string; link: Inbox
       fileId={link.id}
       filename={meta?.filename ?? given ?? undefined}
       aria-label={`Open ${title}`}
+      // The name alone would hide what the file is and how big: the facts line describes it.
+      aria-describedby={factsId}
       data-testid="inbox-file-card"
       className={`${CARD} cursor-pointer hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring`}
     >
@@ -60,6 +72,8 @@ function InboxFileLinkCard({ projectId, link }: { projectId: string; link: Inbox
         label={meta && given && meta.filename !== given ? meta.filename : 'Library file'}
         previewUrl={meta ? getLibraryFilePreviewUrl(projectId, link.id) : undefined}
         markdownPreview={false}
+        wrapName
+        factsId={factsId}
       />
     </LibraryFileLink>
   );
@@ -72,7 +86,7 @@ export function InboxLinkChips({ projectId, links }: { projectId: string; links:
     'flex h-11 max-w-[16rem] shrink-0 items-center gap-1.5 rounded-full border border-[var(--sam-chip-edge)] bg-[var(--sam-chip-bg)] px-3 text-[13px] text-fg-primary no-underline sm:h-9';
   return (
     <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none]">
-      {links.map((link) => {
+      {links.map((link, index) => {
         const Icon = linkIcon(link);
         const target = linkTarget(projectId, link);
         const content = (
@@ -81,7 +95,8 @@ export function InboxLinkChips({ projectId, links }: { projectId: string; links:
             <span className="min-w-0 truncate">{linkLabel(link)}</span>
           </>
         );
-        const key = `${link.kind}:${link.id}`;
+        // The same reference can be attached twice, so its position is part of its key.
+        const key = `${index}:${link.kind}:${link.id}`;
         if (!target)
           return (
             <span key={key} className={chip}>
@@ -136,8 +151,8 @@ export function InboxLinks({
   links: InboxLink[];
   label: string;
 }) {
-  const files = links.filter((link) => linkTarget(projectId, link)?.libraryFileId);
-  const others = links.filter((link) => !linkTarget(projectId, link)?.libraryFileId);
+  const files = links.filter(isLibraryFileLink);
+  const others = links.filter((link) => !isLibraryFileLink(link));
   if (links.length === 0) return null;
   return (
     <div
@@ -148,8 +163,8 @@ export function InboxLinks({
     >
       {files.length > 0 && (
         <ul className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
-          {files.map((link) => (
-            <li key={`${link.kind}:${link.id}`} className="min-w-0">
+          {files.map((link, index) => (
+            <li key={`${index}:${link.kind}:${link.id}`} className="min-w-0">
               <InboxFileLinkCard projectId={projectId} link={link} />
             </li>
           ))}
