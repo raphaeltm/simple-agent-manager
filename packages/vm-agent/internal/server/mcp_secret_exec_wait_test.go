@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -214,15 +215,19 @@ func TestSecretExecStoresReadableOutputAndReportsPatternRedaction(t *testing.T) 
 	if snapshot.Stdout != "API_TOKEN=\"x\"\ntoken: ${{ secrets.X }}\n" || snapshot.PatternRedacted || snapshot.Redacted {
 		t.Fatalf("ordinary output changed: %q pattern=%v exact=%v", snapshot.Stdout, snapshot.PatternRedacted, snapshot.Redacted)
 	}
-	_, first := h.start("ws", 2, "?waitMs=8000", `printf 'Authorization: Bearer `+generated+`' >&2`)
+	_, first := h.start("ws", 2, "?waitMs=8000", `printf 'deploy_token=`+generated+`'; printf 'Authorization: Bearer `+generated+`' >&2`)
 	rec, stored := h.status("ws", 2, "")
 	for _, got := range []secretExecSnapshot{first, stored} {
-		if got.Stderr != "Authorization: Bearer [REDACTED]" || !got.PatternRedacted || got.Redacted {
+		if got.Stdout != "deploy_token=[REDACTED]" || got.Stderr != "Authorization: Bearer [REDACTED]" || !got.PatternRedacted || got.Redacted {
 			t.Fatalf("pattern=%v exact=%v", got.PatternRedacted, got.Redacted)
 		}
 	}
 	if strings.Contains(rec.Body.String(), generated) {
 		t.Fatal("credential-like text stored")
+	}
+	// The name the API reads (secret-exec-tools.ts); it drops fields it does not know.
+	if !strings.Contains(rec.Body.String(), `"patternRedacted":true`) {
+		t.Fatal("the answer does not carry patternRedacted")
 	}
 }
 
@@ -254,6 +259,23 @@ func TestSecretExecErrorsNameTheirCause(t *testing.T) {
 	h.s.secretExecContextResolver = nil
 	if got := secretExecErrorCode(t, post(func(*secretExecRequest) {})); got != secretExecCodeSessionInactive {
 		t.Errorf("code %q, want %q", got, secretExecCodeSessionInactive)
+	}
+}
+
+func TestSecretExecRefusesAnotherContainer(t *testing.T) {
+	h := newSecretExecHarness(t)
+	h.s.config.Role = "standalone" // the workspace's current container is ""
+	h.s.workspaces = map[string]*WorkspaceRuntime{"ws": {ID: "ws", Status: "running", WorkspaceDir: h.dir}}
+	for _, tc := range []struct{ workspace, launched, want string }{
+		{"ws", "", ""},
+		{"ws", "earlier-container", secretExecCodeContainerChanged},
+		{"gone", "", secretExecCodeContainerUnavailable},
+	} {
+		err := h.s.requireSessionContainer(context.Background(), tc.workspace, tc.launched)
+		var refusal secretExecContextError
+		if errors.As(err, &refusal); refusal.code != tc.want || (err == nil) != (tc.want == "") {
+			t.Errorf("%s/%s: %v, want code %q", tc.workspace, tc.launched, err, tc.want)
+		}
 	}
 }
 
@@ -289,15 +311,15 @@ func TestSecretExecEnvironmentModeReadsTheContainer(t *testing.T) {
 	}
 }
 
-// The caller already has these results, so nobody asks for them again. They must
-// not hold the workspace's places once the store works.
-func TestSecretExecUnsavedResultsDoNotHoldTheBudget(t *testing.T) {
+// A restart would lose an unsaved result, so no answer may call it finished. It
+// must not hold the workspace's places once the store works, asked for or not.
+func TestSecretExecUnsavedResultsAreRefusedAndDoNotHoldTheBudget(t *testing.T) {
 	h := newSecretExecHarness(t)
 	t.Setenv("SECRET_EXEC_MAX_ACTIVE_PER_WORKSPACE", "2")
 	h.sql(`CREATE TRIGGER refuse_save BEFORE UPDATE ON vm_jobs BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
 	for n := 1; n <= 2; n++ {
-		if rec, got := h.start("ws", n, "?waitMs=8000", "echo done"); rec.Code != http.StatusOK || got.Stdout != "done\n" {
-			t.Fatalf("start %d = %d %q", n, rec.Code, got.Status)
+		if rec, got := h.start("ws", n, "?waitMs=8000", "echo done"); rec.Code != http.StatusServiceUnavailable || secretExecErrorCode(t, rec) != secretExecCodeStorage || got.Stdout != "" {
+			t.Fatalf("unsaved start %d = %d %q", n, rec.Code, got.Status)
 		}
 	}
 	// The control: while nothing can be saved, the results stay in memory and count.

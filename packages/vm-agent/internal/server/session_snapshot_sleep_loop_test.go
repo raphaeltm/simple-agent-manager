@@ -416,7 +416,7 @@ func TestSnapshotCaptureSkipsRegenerableHomeCaches(t *testing.T) {
 			}
 		}
 	}
-	for _, kept := range []string{".codex/sessions/2026/10/03/rollout.jsonl", ".codex/plugins/cache/curated/skill/SKILL.md", ".gemini/antigravity-acp/conversations/agy.db"} {
+	for _, kept := range []string{".codex/sessions/2026/10/03/rollout.jsonl", ".codex/plugins/cache/curated/skill/SKILL.md", ".gemini/antigravity-acp/conversations/agy.db", ".config/git/ignore"} {
 		if !containsString(names, kept) {
 			t.Fatalf("snapshot names %v are missing harness state %s", names, kept)
 		}

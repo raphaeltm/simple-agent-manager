@@ -9,6 +9,8 @@ import {
 } from '@astrojs/starlight/expressive-code';
 import { pluginLineNumbers } from '@expressive-code/plugin-line-numbers';
 
+import { CHECKOUT_PLACEHOLDER, pinnedCheckout } from './installer-source';
+
 /**
  * Fence languages that are not program code: plain text, command output, and Mermaid, which
  * `blog-mermaid.ts` and `docs-mermaid.ts` replace with a diagram. The empty string is a fence
@@ -96,12 +98,36 @@ function pluginLanguageTab(): ExpressiveCodePlugin {
 }
 
 /**
+ * Names the commit to check out in the installer guide.
+ *
+ * A code block line that is exactly the placeholder becomes `git checkout <the commit this
+ * site is being built from>` (`installer-source.ts`), so the published recipe pins one
+ * revision instead of following a branch or a tag.
+ */
+function pluginPinnedCheckout(): ExpressiveCodePlugin {
+  return {
+    name: 'SAM pinned checkout',
+    hooks: {
+      preprocessCode: ({ codeBlock }) => {
+        for (const line of codeBlock.getLines())
+          if (line.text.trim() === CHECKOUT_PLACEHOLDER)
+            line.editText(
+              line.text.indexOf(CHECKOUT_PLACEHOLDER),
+              line.text.indexOf(CHECKOUT_PLACEHOLDER) + CHECKOUT_PLACEHOLDER.length,
+              pinnedCheckout(process.env)
+            );
+      },
+    },
+  };
+}
+
+/**
  * Line numbers in every code block except the languages above, and a language tab on untitled
  * ones. The gutter colour is raised to WCAG AA (4.5:1) on the docs and blog code backgrounds;
  * Expressive Code's default aims for about 3.5:1.
  */
 export const expressiveCode: StarlightExpressiveCodeOptions = {
-  plugins: [pluginLineNumbers(), pluginLanguageTab()],
+  plugins: [pluginLineNumbers(), pluginLanguageTab(), pluginPinnedCheckout()],
   defaultProps: {
     showLineNumbers: true,
     overridesByLang: {

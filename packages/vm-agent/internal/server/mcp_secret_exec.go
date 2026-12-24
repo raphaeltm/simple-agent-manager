@@ -266,10 +266,8 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 	s.secretExecMu.Unlock()
 	go s.runSecretExec(ctx, state, argv, values, secrets)
 	if waitForSecretExec(r, received, state.Done) {
-		s.secretExecMu.Lock()
-		snapshot = state.Snapshot
-		s.secretExecMu.Unlock()
-		writeJSON(w, http.StatusOK, snapshot)
+		// The same read as a status call: a result that was not saved is refused.
+		s.writeSecretExecJob(w, req.JobID, scope, false)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, snapshot)
