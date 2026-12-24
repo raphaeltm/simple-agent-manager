@@ -23,15 +23,16 @@ let db: ReturnType<typeof drizzle<typeof schema>>;
 const put = vi.fn(async () => undefined);
 const r2 = { put } as unknown as R2Bucket;
 
-function seedUsage(sizeBytes: number): void {
-  sqlite
-    .prepare(
-      `INSERT INTO project_files (id, project_id, filename, mime_type, size_bytes, uploaded_by,
-         upload_source, status, r2_key, directory, created_at, updated_at)
-       VALUES ('existing', ?, 'existing.bin', 'application/octet-stream', ?, 'user-1', 'user',
-         'ready', 'library/existing', '/', '2026-12-24T00:00:00Z', '2026-12-24T00:00:00Z')`
-    )
-    .run(PROJECT, sizeBytes);
+/** Seeds usage as two files, so only a real per-project sum sees the whole amount. */
+function seedUsage(totalBytes: number, projectId = PROJECT): void {
+  const insert = sqlite.prepare(
+    `INSERT INTO project_files (id, project_id, filename, mime_type, size_bytes, uploaded_by,
+       upload_source, status, r2_key, directory, created_at, updated_at)
+     VALUES (@id, @projectId, @id, 'application/octet-stream', @sizeBytes, 'user-1', 'user',
+       'ready', @id, '/', '2026-12-24T00:00:00Z', '2026-12-24T00:00:00Z')`
+  );
+  insert.run({ id: `${projectId}-a`, projectId, sizeBytes: GIB });
+  insert.run({ id: `${projectId}-b`, projectId, sizeBytes: totalBytes - GIB });
 }
 
 function upload(env: Partial<Env> = {}) {
@@ -78,7 +79,7 @@ describe('uploading near the storage limit', () => {
 
     await expect(upload()).resolves.toMatchObject({ filename: 'card.txt', sizeBytes: 4 });
     expect(put).toHaveBeenCalledTimes(1);
-    expect(storedFiles()).toBe(2);
+    expect(storedFiles()).toBe(3);
   });
 
   it('accepts an upload that lands exactly on 10 GiB', async () => {
@@ -92,7 +93,13 @@ describe('uploading near the storage limit', () => {
 
     await expect(upload()).rejects.toThrow('would exceed the 10240 MB storage limit');
     expect(put).not.toHaveBeenCalled();
-    expect(storedFiles()).toBe(1);
+    expect(storedFiles()).toBe(2);
+  });
+
+  it("does not count another project's files", async () => {
+    seedUsage(10 * GIB, 'project-other');
+
+    await expect(upload()).resolves.toMatchObject({ filename: 'card.txt' });
   });
 
   it('enforces a lower override instead of the default', async () => {

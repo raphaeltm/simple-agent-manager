@@ -20,7 +20,8 @@ month, so a project that fills the extra 8 GiB adds roughly 12 cents a month.
 - `LIBRARY_MAX_TOTAL_BYTES_PER_PROJECT` is not in `apps/api/wrangler.toml` or `scripts/deploy`, so the
   code default decides. Rule 07: no `[vars]` entry equal to the default, and none is added.
 - No reason was found to keep 2 GiB for other self-hosted installations: the limit only bounds
-  storage a project chooses to use, and an operator can still set a lower value.
+  storage a project chooses to use. The Worker still honours the override, but deploys do not forward
+  an Environment variable of that name, before or after this change.
 - Outside scope: `replaceFile` checks the per-file cap but not the project total. That was so before
   this change; tracked as SAM Idea
   `01MAJWQW90Y8558SZ94R60WX24`.
