@@ -200,7 +200,7 @@ held releases at v2026.11.24 for two weeks). What each one brings:
   the service, and takeovers that no longer stop on unused Pages build settings.
 - **v2026.12.14.1**: VM agent builds identified by their content (see below), the OpenCode model
   refresh.
-- **After v2026.12.14.1** (not in a release when this was written): a one-command deploy of the
+- **After v2026.12.23.1** (not in a release when this was written): a one-command deploy of the
   installer into your own Cloudflare account.
 
 What changed in the installer's installation service, the page in your Cloudflare account where
