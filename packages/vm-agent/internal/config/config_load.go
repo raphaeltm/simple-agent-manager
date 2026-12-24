@@ -125,25 +125,9 @@ func Load() (*Config, error) {
 		HTTPIdleTimeout:     getEnvDuration("HTTP_IDLE_TIMEOUT", 60*time.Second),
 		HTTPCallbackTimeout: getEnvDuration("HTTP_CALLBACK_TIMEOUT", DefaultHTTPCallbackTimeout),
 
-		// WebSocket buffer sizes and terminal socket limits - configurable per constitution
-		WSReadBufferSize:           getEnvInt("WS_READ_BUFFER_SIZE", 1024),
-		WSWriteBufferSize:          getEnvInt("WS_WRITE_BUFFER_SIZE", 1024),
-		TerminalWSMaxMessageBytes:  int64(getEnvInt("TERMINAL_WS_MAX_MESSAGE_BYTES", DefaultTerminalWSMaxMessageBytes)),
-		TerminalWSReadTimeout:      getEnvDuration("TERMINAL_WS_READ_TIMEOUT", DefaultTerminalWSReadTimeout),
-		TerminalWSPingInterval:     getEnvDuration("TERMINAL_WS_PING_INTERVAL", DefaultTerminalWSPingInterval),
-		TerminalWSMessageRate:      getEnvInt("TERMINAL_WS_MESSAGE_RATE", DefaultTerminalWSMessageRate),
-		TerminalWSMessageBurst:     getEnvInt("TERMINAL_WS_MESSAGE_BURST", DefaultTerminalWSMessageBurst),
-		TerminalSessionIDMaxLength: getEnvInt("TERMINAL_SESSION_ID_MAX_LENGTH", DefaultTerminalSessionIDMaxLength),
-
-		DefaultShell: getEnv("DEFAULT_SHELL", "/bin/bash"),
-		DefaultRows:  getEnvInt("DEFAULT_ROWS", 24),
-		DefaultCols:  getEnvInt("DEFAULT_COLS", 80),
-
-		// PTY session persistence - configurable per constitution principle XI.
-		// Default keeps orphaned sessions until explicitly closed by the user.
-		PTYOrphanGracePeriod: time.Duration(getEnvInt("PTY_ORPHAN_GRACE_PERIOD", 0)) * time.Second,
-		PTYOutputBufferSize:  getEnvInt("PTY_OUTPUT_BUFFER_SIZE", 262144), // 256 KB default
-		PTYCloseGracePeriod:  getEnvDuration("PTY_CLOSE_GRACE_PERIOD", 250*time.Millisecond),
+		// WebSocket buffer sizes - configurable per constitution
+		WSReadBufferSize:  getEnvInt("WS_READ_BUFFER_SIZE", 1024),
+		WSWriteBufferSize: getEnvInt("WS_WRITE_BUFFER_SIZE", 1024),
 
 		// ACP settings - configurable per constitution principle XI
 		CodexRuntimeInstallTimeout:        getEnvDuration("CODEX_RUNTIME_INSTALL_TIMEOUT", DefaultCodexRuntimeInstallTimeout),

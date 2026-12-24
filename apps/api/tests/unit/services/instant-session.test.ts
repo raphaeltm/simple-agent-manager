@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
     signCurrentWorkspaceCallbackToken: vi.fn(),
     signNodeCallbackToken: vi.fn(),
     signCurrentNodeCallbackToken: vi.fn(),
-    signTerminalToken: vi.fn(),
+    signWorkspaceConnectionToken: vi.fn(),
   },
   mcp: {
     generateMcpToken: vi.fn(),
@@ -136,7 +136,9 @@ describe('launchInstantSession', () => {
       .mockReturnValueOnce('agent-session-1');
     mocks.jwt.signCallbackToken.mockResolvedValue('workspace-callback-token');
     mocks.jwt.signNodeCallbackToken.mockResolvedValue('node-callback-token');
-    mocks.jwt.signTerminalToken.mockResolvedValue({ token: 'attachment-terminal-token' });
+    mocks.jwt.signWorkspaceConnectionToken.mockResolvedValue({
+      token: 'attachment-workspace-connection-token',
+    });
     mocks.nodeAgent.fetchNodeAgent.mockResolvedValue(new Response('{}'));
     mocks.mcp.generateMcpToken.mockReturnValue('mcp-token');
     mocks.mcp.revokeMcpToken.mockResolvedValue(undefined);

@@ -4,9 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../../src/env';
 import { AppError } from '../../../src/middleware/error';
-import { terminalRoutes } from '../../../src/routes/terminal';
-import { signTerminalToken } from '../../../src/services/jwt';
-import { updateTerminalActivity } from '../../../src/services/project-data';
+import { workspaceConnectionRoutes } from '../../../src/routes/workspace-connection';
+import { signWorkspaceConnectionToken } from '../../../src/services/jwt';
 
 vi.mock('drizzle-orm/d1');
 vi.mock('../../../src/middleware/auth', () => ({
@@ -49,10 +48,7 @@ vi.mock('../../../src/middleware/auth', () => ({
   credentialNotAfter: () => undefined,
 }));
 vi.mock('../../../src/services/jwt', () => ({
-  signTerminalToken: vi.fn(),
-}));
-vi.mock('../../../src/services/project-data', () => ({
-  updateTerminalActivity: vi.fn(),
+  signWorkspaceConnectionToken: vi.fn(),
 }));
 
 interface WorkspaceRow {
@@ -95,7 +91,7 @@ function createEnv(overrides: Partial<Env> = {}): Env {
     KV: createMemoryKv() as KVNamespace,
     BASE_DOMAIN: 'sammy.party',
     REQUIRE_APPROVAL: 'false',
-    RATE_LIMIT_TERMINAL_TOKEN: '60',
+    RATE_LIMIT_WORKSPACE_CONNECTION_TOKEN: '60',
     ...overrides,
   } as Env;
 }
@@ -118,7 +114,7 @@ function createApp(): Hono<{ Bindings: Env }> {
     }
     return c.json({ error: 'INTERNAL_ERROR', message: err.message }, 500);
   });
-  app.route('/api/terminal', terminalRoutes);
+  app.route('/api/workspace-connection', workspaceConnectionRoutes);
   return app;
 }
 
@@ -142,20 +138,19 @@ async function postJson(
   );
 }
 
-describe('terminal routes', () => {
+describe('workspace connection routes', () => {
   let app: Hono<{ Bindings: Env }>;
 
   beforeEach(() => {
     vi.clearAllMocks();
     app = createApp();
-    vi.mocked(signTerminalToken).mockResolvedValue({
-      token: 'terminal.jwt',
+    vi.mocked(signWorkspaceConnectionToken).mockResolvedValue({
+      token: 'connection.jwt',
       expiresAt: '2026-05-10T03:00:00.000Z',
     });
-    vi.mocked(updateTerminalActivity).mockResolvedValue(undefined);
   });
 
-  it('mints a terminal token for an accessible workspace owned by the user', async () => {
+  it('mints a workspace connection token for an accessible workspace owned by the user', async () => {
     const env = createEnv();
     vi.mocked(drizzle).mockReturnValue(
       createDb([
@@ -169,35 +164,44 @@ describe('terminal routes', () => {
       ]) as unknown as ReturnType<typeof drizzle>
     );
 
-    const response = await postJson(app, '/api/terminal/token', { workspaceId: 'ws-123' }, env);
+    const response = await postJson(
+      app,
+      '/api/workspace-connection/token',
+      { workspaceId: 'ws-123' },
+      env
+    );
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
-      token: 'terminal.jwt',
+      token: 'connection.jwt',
       expiresAt: '2026-05-10T03:00:00.000Z',
       workspaceUrl: 'https://ws-ws-123.sammy.party',
     });
-    expect(signTerminalToken).toHaveBeenCalledWith('user-1', 'ws-123', env, {
+    expect(signWorkspaceConnectionToken).toHaveBeenCalledWith('user-1', 'ws-123', env, {
       sessionToken: 'token-session-1',
     });
-    expect(updateTerminalActivity).not.toHaveBeenCalled();
   });
 
-  it('rejects terminal token requests for workspaces not owned by the user', async () => {
+  it('rejects workspace connection token requests for workspaces not owned by the user', async () => {
     const env = createEnv();
     vi.mocked(drizzle).mockReturnValue(createDb([]) as unknown as ReturnType<typeof drizzle>);
 
-    const response = await postJson(app, '/api/terminal/token', { workspaceId: 'ws-other' }, env);
+    const response = await postJson(
+      app,
+      '/api/workspace-connection/token',
+      { workspaceId: 'ws-other' },
+      env
+    );
 
     expect(response.status).toBe(404);
     expect(await response.json()).toMatchObject({
       error: 'NOT_FOUND',
       message: 'Workspace not found',
     });
-    expect(signTerminalToken).not.toHaveBeenCalled();
+    expect(signWorkspaceConnectionToken).not.toHaveBeenCalled();
   });
 
-  it('rejects terminal token requests for inaccessible workspace statuses', async () => {
+  it('rejects workspace connection token requests for inaccessible workspace statuses', async () => {
     const env = createEnv();
     vi.mocked(drizzle).mockReturnValue(
       createDb([
@@ -211,18 +215,23 @@ describe('terminal routes', () => {
       ]) as unknown as ReturnType<typeof drizzle>
     );
 
-    const response = await postJson(app, '/api/terminal/token', { workspaceId: 'ws-stopped' }, env);
+    const response = await postJson(
+      app,
+      '/api/workspace-connection/token',
+      { workspaceId: 'ws-stopped' },
+      env
+    );
 
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({
       error: 'BAD_REQUEST',
       message: 'Workspace is not accessible (status: stopped)',
     });
-    expect(signTerminalToken).not.toHaveBeenCalled();
+    expect(signWorkspaceConnectionToken).not.toHaveBeenCalled();
   });
 
-  it('rate-limits terminal token generation per authenticated user', async () => {
-    const env = createEnv({ RATE_LIMIT_TERMINAL_TOKEN: '1' });
+  it('rate-limits workspace connection token generation per authenticated user', async () => {
+    const env = createEnv({ RATE_LIMIT_WORKSPACE_CONNECTION_TOKEN: '1' });
     vi.mocked(drizzle).mockReturnValue(
       createDb([
         {
@@ -235,8 +244,18 @@ describe('terminal routes', () => {
       ]) as unknown as ReturnType<typeof drizzle>
     );
 
-    const first = await postJson(app, '/api/terminal/token', { workspaceId: 'ws-123' }, env);
-    const second = await postJson(app, '/api/terminal/token', { workspaceId: 'ws-123' }, env);
+    const first = await postJson(
+      app,
+      '/api/workspace-connection/token',
+      { workspaceId: 'ws-123' },
+      env
+    );
+    const second = await postJson(
+      app,
+      '/api/workspace-connection/token',
+      { workspaceId: 'ws-123' },
+      env
+    );
 
     expect(first.status).toBe(200);
     expect(first.headers.get('X-RateLimit-Limit')).toBe('1');
@@ -246,30 +265,18 @@ describe('terminal routes', () => {
     expect(await second.json()).toMatchObject({
       error: 'RATE_LIMIT_EXCEEDED',
     });
-    expect(signTerminalToken).toHaveBeenCalledTimes(1);
+    expect(signWorkspaceConnectionToken).toHaveBeenCalledTimes(1);
   });
 
-  it('does not apply the token minting limiter to terminal activity heartbeats', async () => {
-    const env = createEnv({ RATE_LIMIT_TERMINAL_TOKEN: '1' });
-    vi.mocked(drizzle).mockReturnValue(
-      createDb([
-        {
-          id: 'ws-123',
-          userId: 'user-1',
-          projectId: 'proj-1',
-          chatSessionId: 'sess-1',
-          status: 'running',
-        },
-      ]) as unknown as ReturnType<typeof drizzle>
-    );
-
-    const first = await postJson(app, '/api/terminal/activity', { workspaceId: 'ws-123' }, env);
-    const second = await postJson(app, '/api/terminal/activity', { workspaceId: 'ws-123' }, env);
-
-    expect(first.status).toBe(200);
-    expect(second.status).toBe(200);
-    expect(await second.json()).toEqual({ ok: true });
-    expect(updateTerminalActivity).toHaveBeenCalledTimes(2);
-    expect(signTerminalToken).not.toHaveBeenCalled();
+  it('removes human workspace connection token and activity routes', async () => {
+    const env = createEnv();
+    for (const path of [
+      '/api/terminal/token',
+      '/api/terminal/activity',
+      '/api/workspace-connection/activity',
+    ]) {
+      const response = await postJson(app, path, { workspaceId: 'ws-123' }, env);
+      expect(response.status).toBe(404);
+    }
   });
 });

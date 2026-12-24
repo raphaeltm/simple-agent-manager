@@ -690,8 +690,7 @@ runs as `root`. Repositories without a `.devcontainer`, the **Lightweight** work
 user — though Lightweight still follows a `devcontainer.json` that sets `remoteUser` or
 `containerUser` to `root`.
 
-To check, ask the agent to run `whoami`, or run it yourself in the workspace's
-[terminal](/docs/guides/creating-workspaces/#terminal). If it prints `root`, set `"remoteUser"` in
+To check, ask the agent to run `whoami` in the workspace. If it prints `root`, set `"remoteUser"` in
 `.devcontainer/devcontainer.json` to a non-root user that exists in your image — `vscode` in most
 [Dev Container images](https://github.com/devcontainers/images), `node` in the Node.js ones; if your
 image has none, create one in its Dockerfile. Then push the change to your default branch and start

@@ -1,12 +1,12 @@
 import { createServer, type Server } from 'node:http';
 
-import { getMultipartBoundary,MultipartParser } from '@remix-run/multipart-parser';
+import { getMultipartBoundary, MultipartParser } from '@remix-run/multipart-parser';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock('../../../src/services/node-agent', () => ({ fetchNodeAgent: mocks.fetch }));
 vi.mock('../../../src/services/jwt', () => ({
-  signTerminalToken: async () => ({ token: 'test' }),
+  signWorkspaceConnectionToken: async () => ({ token: 'test' }),
 }));
 
 import type { Env } from '../../../src/env';

@@ -24,12 +24,12 @@ import React, {
 import { usePlatformCapabilities } from '../hooks/usePlatformCapabilities';
 import {
   getAgentSettings,
-  getTerminalToken,
   getTranscribeApiUrl,
+  getWorkspaceConnectionToken,
   saveAgentSettings,
 } from '../lib/api';
+import { getAuthEpoch, isAuthRevoked, registerAuthCleanup } from '../lib/auth-cleanup';
 import { reportError } from '../lib/error-reporter';
-import { getAuthEpoch, isAuthRevoked, registerTerminalCleanup } from '../lib/terminal-cleanup';
 
 interface ChatSessionProps {
   /** Workspace ID for token fetching */
@@ -83,7 +83,7 @@ export const ChatSession = React.forwardRef<ChatSessionHandle, ChatSessionProps>
 
     // Clear cached bearer URL on logout/account switch
     useEffect(() => {
-      return registerTerminalCleanup(() => {
+      return registerAuthCleanup(() => {
         wsUrlCacheRef.current = null;
       });
     }, []);
@@ -144,13 +144,13 @@ export const ChatSession = React.forwardRef<ChatSessionHandle, ChatSessionProps>
 
       reportError({
         level: 'info',
-        message: 'Resolving ACP WebSocket URL with fresh terminal token',
+        message: 'Resolving ACP WebSocket URL with fresh connection token',
         source: 'acp-chat',
         context: { workspaceId, sessionId },
       });
 
       try {
-        const { token } = await getTerminalToken(workspaceId);
+        const { token } = await getWorkspaceConnectionToken(workspaceId);
         if (isAuthRevoked() || getAuthEpoch() !== epochAtStart) return null;
         const sessionQuery = `&sessionId=${encodeURIComponent(sessionId)}`;
         const worktreeQuery = worktreePath ? `&worktree=${encodeURIComponent(worktreePath)}` : '';
@@ -160,7 +160,7 @@ export const ChatSession = React.forwardRef<ChatSessionHandle, ChatSessionProps>
       } catch (err) {
         reportError({
           level: 'error',
-          message: `Terminal token fetch failed: ${err instanceof Error ? err.message : String(err)}`,
+          message: `Connection token fetch failed: ${err instanceof Error ? err.message : String(err)}`,
           source: 'acp-chat',
           context: { workspaceId, sessionId },
         });
@@ -228,7 +228,7 @@ export const ChatSession = React.forwardRef<ChatSessionHandle, ChatSessionProps>
 
     // Force-close ACP socket on logout/account switch
     useEffect(() => {
-      return registerTerminalCleanup(() => {
+      return registerAuthCleanup(() => {
         acpDisconnect();
       });
     }, [acpDisconnect]);

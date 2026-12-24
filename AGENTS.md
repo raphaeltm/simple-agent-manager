@@ -55,7 +55,7 @@ Skills are invoked with `$skill-name` (Codex) or dispatched as subagents (Claude
 - `$constitution-validator` — No hardcoded values compliance
 - `$doc-sync-validator` — Documentation matches code
 - `$env-validator` — GH* vs GITHUB* consistency
-- `$go-specialist` — Go code review (PTY, WebSocket, JWT)
+- `$go-specialist` — Go review (WebSocket, JWT)
 - `$security-auditor` — Credential safety, OWASP, JWT
 - `$task-completion-validator` — Planned vs actual work validation (mandatory before archive)
 - `$test-engineer` — Test generation and TDD compliance
@@ -75,6 +75,8 @@ Skills are invoked with `$skill-name` (Codex) or dispatched as subagents (Claude
 ## Operational Guardrails
 
 These are Codex-facing reminders for recurring SAM workflow failures. The durable source of truth remains `CLAUDE.md`, `.claude/rules/*.md`, and the rules each directory's `AGENTS.md` lists for the code being changed.
+
+<!-- prettier-ignore -->
 
 | Situation                                                                                                  | Do                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

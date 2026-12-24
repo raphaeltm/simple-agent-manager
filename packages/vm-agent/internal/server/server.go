@@ -20,7 +20,6 @@ import (
 	"github.com/workspace/vm-agent/internal/messagereport"
 	"github.com/workspace/vm-agent/internal/persistence"
 	"github.com/workspace/vm-agent/internal/ports"
-	"github.com/workspace/vm-agent/internal/pty"
 	"github.com/workspace/vm-agent/internal/publish"
 	"github.com/workspace/vm-agent/internal/resourcehistory"
 	"github.com/workspace/vm-agent/internal/resourcemon"
@@ -68,7 +67,6 @@ type Server struct {
 	tunnelServer           *http.Server // loopback Cloudflare Tunnel ingress; nil unless enabled
 	jwtValidator           *auth.JWTValidator
 	sessionManager         *auth.SessionManager
-	ptyManager             *pty.Manager
 	sysInfoCollector       *sysinfo.Collector
 	workspaceMu            sync.RWMutex
 	workspaces             map[string]*WorkspaceRuntime
@@ -227,7 +225,6 @@ type WorkspaceRuntime struct {
 	DevcontainerConfigName string // Named devcontainer config (subdirectory under .devcontainer/)
 	DevcontainerCache      DevcontainerCacheCredentials
 	ProvisioningActive     bool
-	PTY                    *pty.Manager
 
 	// ReadyCallbackPending is true when the workspace provisioned successfully but
 	// the workspace-ready callback to the control plane failed (e.g., transient

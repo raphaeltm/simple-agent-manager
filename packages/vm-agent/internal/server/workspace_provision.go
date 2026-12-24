@@ -213,7 +213,6 @@ func (s *Server) applyProvisionedContainerUser(workspaceID string, detected stri
 	runtime.ContainerUser = nextUser
 	s.workspaceMu.Unlock()
 
-	s.rebuildWorkspacePTYManager(runtime)
 }
 
 type createWorkspaceRequest struct {

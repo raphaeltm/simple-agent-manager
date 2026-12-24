@@ -45,13 +45,7 @@ function buildServiceWorker(): Plugin {
  * Adding a manual group for such a library is actively harmful: a group collapses all
  * matching modules into ONE chunk regardless of which dynamic boundary they sat behind,
  * so the chunk gets attached to the entry's *static* graph and ends up in
- * `index.html`'s `modulepreload` set. Measured on this codebase:
- *
- * | groups configured                    | eager JS (raw / gzip) | notes                                       |
- * | ------------------------------------ | --------------------- | ------------------------------------------- |
- * | mermaid + charts + flow + terminal…  | 3,036 kB / 908 kB     | all three preloaded; mermaid's own per-diagram splitting collapsed into one 2.7 MB chunk |
- * | terminal + markdown + react          | 965 kB / 286 kB       | `vendor-markdown` became preloaded instead  |
- * | terminal + react (this config)       | **719 kB / 211 kB**   | no heavy library in the eager set           |
+ * `index.html`'s `modulepreload` set. Keep route-only libraries out of eager groups.
  *
  * The same trap applies to *route* groups. Co-locating the `Project` shell with
  * `project-chat` to collapse their load waterfall — which is what this task originally
@@ -70,13 +64,10 @@ function buildServiceWorker(): Plugin {
  * `recharts` and `@xyflow/react`, and pinning a shared module into one group would drag
  * that whole group into the other route's load.
  *
- * - `vendor-terminal` — `@xterm/*` is reached only from the workspace route; the group
- *   gives it a stable, separately cacheable chunk name.
  * - `vendor-react` — reachable from the entry and therefore eager by design. Splitting
  *   it out means a deploy that changes only app code does not invalidate it.
  */
 const VENDOR_CHUNK_GROUPS = [
-  { name: 'vendor-terminal', packages: ['@xterm'] },
   { name: 'vendor-react', packages: ['react', 'react-dom', 'react-router', 'scheduler'] },
 ] as const;
 
@@ -85,8 +76,7 @@ const VENDOR_CHUNK_GROUPS = [
  * layout) for any of `packages`.
  *
  * Anchoring on the separator stops `react` from also matching
- * `node_modules/react-markdown/`, and requiring the trailing separator stops `@xterm`
- * from matching a package merely prefixed with it.
+ * `node_modules/react-markdown/`, and the trailing separator prevents matching packages merely prefixed with the name.
  */
 function nodeModulesGroupTest(packages: readonly string[]): RegExp {
   const alternatives = packages.map((pkg) => pkg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');

@@ -852,7 +852,6 @@ describe('installation engine', () => {
       GH_CLIENT_SECRET: 'github-private',
       CLOUDFLARE_API_USER_SERVICE_KEY: 'origin-private',
       ARTIFACTS_BINDING_ENABLED: 'false',
-      VITE_FEATURE_MULTI_TERMINAL: 'true',
       AGENT_EMAIL_ENABLED: 'true',
     });
     // A key supplied as a GitHub secret never reaches the engine: deploys do not handle keys.

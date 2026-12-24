@@ -41,7 +41,7 @@ vi.mock('../../../src/services/file-library', () => ({
 }));
 vi.mock('../../../src/services/node-agent', () => ({ fetchNodeAgent: mocks.workspaceRead }));
 vi.mock('../../../src/services/jwt', () => ({
-  signTerminalToken: async () => ({ token: 'terminal-token' }),
+  signWorkspaceConnectionToken: async () => ({ token: 'workspace-connection-token' }),
 }));
 vi.mock('../../../src/services/workspace-file-transfer', async (original) => ({
   ...(await original<typeof import('../../../src/services/workspace-file-transfer')>()),
