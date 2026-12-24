@@ -17,7 +17,7 @@ import * as v from 'valibot';
 
 import { OperationError } from './errors';
 import { inboxAgentReplyState } from './inbox-agent-conversation';
-import { AgentLinkInputSchema, checkedLinks } from './inbox-agent-core';
+import { AgentLinkInputSchema, checkedLinks } from './inbox-agent-links';
 import { type AgentInboxSource, findSimilarAsks, getAgentAsk } from './inbox-agent-reads';
 import { requireSourceItem } from './inbox-agent-replies';
 import { createAsk } from './inbox-ask-create-core';

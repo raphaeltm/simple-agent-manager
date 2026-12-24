@@ -69,7 +69,6 @@ export {
   AgentAskInputSchema,
   AgentCancelInputSchema,
   type AgentFileResult,
-  type AgentLinkInput,
   type AgentResultInput,
   type AgentReviewInput,
   AgentReviewInputSchema,
@@ -80,6 +79,7 @@ export {
   fileAgentReview,
   updateAgentAsk,
 } from './inbox-agent-core';
+export { type AgentLinkInput } from './inbox-agent-links';
 export {
   type AgentInboxSource,
   type AgentListInput,
