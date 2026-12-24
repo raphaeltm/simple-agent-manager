@@ -57,9 +57,10 @@ export function SameContainerWarning() {
       <div className="min-w-0 text-[13px] text-fg-primary">
         <p className="m-0 font-semibold">The secret runs in the agent’s own container</p>
         <p className="m-0 mt-1 text-fg-secondary">
-          SAM gives the value only to the approved command, but other code in the same container
-          could read it while that command runs. Use a disposable, low-risk read-only key and code
-          you trust.
+          SAM gives the value only to the approved command. Other code in the container could read
+          it during the run, and the command itself could save or send it. SAM replaces the exact
+          value in the output, but not an encoded or altered copy. Anyone who gets the key can do
+          whatever it allows.
         </p>
       </div>
     </div>
@@ -170,13 +171,11 @@ function CommandCard({ entry, revisionId }: { entry: CommandDiffEntry; revisionI
                   </span>
                 </span>
                 <span className="text-xs text-fg-secondary">
-                  Output is discarded. Only a fixed pass or fail message comes back.
+                  The agent sees the end of the output, with this value replaced by [REDACTED].
                 </span>
               </span>
             ) : (
-              <span className="text-fg-secondary">
-                None. A short, redacted tail of the output is kept.
-              </span>
+              <span className="text-fg-secondary">None. The agent sees the end of the output.</span>
             )}
             {previous && changedFields.includes('secretName') && (
               <span className="mt-1 block text-xs text-fg-muted">

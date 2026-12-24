@@ -111,7 +111,12 @@ function runs(count: number) {
               ? 'Running'
               : 'All 42 tests passed',
       output:
-        status === 'failed' ? `FAIL exporter/src/columns.test.ts\n  ${LONG_ARG}\n` : undefined,
+        status === 'failed'
+          ? `FAIL exporter/src/columns.test.ts\n  Authorization: Bearer [REDACTED]\n  ${LONG_ARG}\n`
+          : undefined,
+      redacted: status === 'failed',
+      patternRedacted: status === 'failed',
+      truncated: status === 'failed',
     };
   });
 }
@@ -266,6 +271,11 @@ test.describe('Approved commands — chat panel', () => {
     // The panel scrolls inside the sheet: reach the runs and capture them too.
     await drawer.getByTestId('approved-commands-runs').scrollIntoViewIfNeeded();
     await capture(page, 'approved-commands-panel-runs');
+    await drawer.getByRole('button', { name: 'Show output' }).click();
+    const note = drawer.getByText(/Only the end of the output was kept/);
+    await note.scrollIntoViewIfNeeded();
+    await expect(note).toBeVisible();
+    await capture(page, 'approved-commands-panel-output');
   });
 
   test('the revoke confirmation owns keyboard focus', async ({ page }) => {

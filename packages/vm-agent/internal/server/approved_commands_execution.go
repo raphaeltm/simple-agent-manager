@@ -3,16 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"os/exec"
 	"strings"
-	"time"
 
-	"github.com/workspace/vm-agent/internal/diagredact"
-	"github.com/workspace/vm-agent/internal/persistence"
 	"github.com/workspace/vm-agent/internal/secretexec"
 )
 
-func (s *Server) runApprovedCommand(ctx context.Context, state *approvedCommandState, job approvedCommandJob, target approvedCommandContext) {
+func (s *Server) runApprovedCommand(ctx context.Context, state *approvedCommandState, job approvedCommandJob, target sessionExecTarget) {
 	defer close(state.Done)
 	defer state.Cancel()
 	defer state.ReleaseActivity()
@@ -28,7 +24,7 @@ func (s *Server) runApprovedCommand(ctx context.Context, state *approvedCommandS
 		}
 		s.completeApprovedCommand(state, result)
 	}()
-	sha, reason := s.prepareApprovedCommand(ctx, job, target)
+	sha, reason := s.prepareApprovedCommand(ctx, state.Snapshot.WorkspaceID, job, target)
 	if sha != "" {
 		result.CommitSHA = &sha
 	}
@@ -40,27 +36,22 @@ func (s *Server) runApprovedCommand(ctx context.Context, state *approvedCommandS
 		result.Reason = "denied"
 		return
 	}
-	if _, reason = s.approvedCommandGit(ctx, target, &sha); reason != "" {
+	if _, reason = s.approvedCommandGit(ctx, state.Snapshot.WorkspaceID, target, &sha); reason != "" {
 		result.Reason = reason
 		return
 	}
-	env, reason := s.approvedLaunchEnvironment(ctx, state.Snapshot, job, target, sha)
+	secret, reason := s.approvedLaunchSecret(ctx, state.Snapshot, job, target, sha)
 	if reason != "" {
 		result.Reason = reason
 		return
 	}
-	keyed := job.Command.SecretName != ""
-	execution := s.execApprovedCommand(ctx, target, job.Command.Argv, env, keyed, secretExecLimit("APPROVED_COMMAND_OUTPUT_BYTES", defaultSecretExecOutputBytes)/2)
-	// Drop references as soon as the process exits; never put the environment in
-	// a job record, diagnostic or callback.
-	delete(env, "SAM_COMMAND_SECRET")
-	_, reason = s.approvedCommandGit(ctx, target, &sha)
-	if reason != "" {
+	execution := s.execApprovedArgv(ctx, state.Snapshot.WorkspaceID, target, job, secret)
+	// Recorded before the checkout is checked again, so a run that fails, times
+	// out or changes files still shows what it printed.
+	result.recordOutput(execution)
+	if _, reason = s.approvedCommandGit(ctx, state.Snapshot.WorkspaceID, target, &sha); reason != "" {
 		result.Reason = reason
 		return
-	}
-	if !keyed {
-		result.Output = persistence.RedactJobOutput(diagredact.Text(execution.Stdout + execution.Stderr))
 	}
 	if execution.ExitCode != 0 {
 		result.Reason = "command_failed"
@@ -73,7 +64,7 @@ func (s *Server) runApprovedCommand(ctx context.Context, state *approvedCommandS
 	result.Status, result.Reason = "passed", "completed"
 }
 
-func (s *Server) approvedCommandContextCurrent(ctx context.Context, snapshot approvedCommandSnapshot, job approvedCommandJob, target approvedCommandContext) bool {
+func (s *Server) approvedCommandContextCurrent(ctx context.Context, snapshot approvedCommandSnapshot, job approvedCommandJob, target sessionExecTarget) bool {
 	claims, ok := decodeCallbackTokenClaims(s.approvedCommandToken(snapshot.WorkspaceID))
 	if !ok || claims.CallbackGeneration != snapshot.Generation || claims.Workspace != snapshot.WorkspaceID {
 		return false
@@ -93,37 +84,42 @@ func (s *Server) approvedCommandContextCurrent(ctx context.Context, snapshot app
 	runtime := s.workspaces[snapshot.WorkspaceID]
 	return runtime != nil && runtime.ProjectID == job.ProjectID && (runtime.Status == "running" || runtime.Status == "recovery")
 }
-func (s *Server) execApprovedCommand(ctx context.Context, target approvedCommandContext, argv []string, env map[string]string, discard bool, outputLimit int) secretexec.Result {
-	grace := time.Duration(secretExecLimit("SECRET_EXEC_GRACE_MS", defaultSecretExecGraceMs)) * time.Millisecond
-	args := secretexec.ApprovedSupervisorArgs(grace, discard)
-	var cmd *exec.Cmd
-	if target.ContainerID == "" {
-		// This path is used only by the explicit integration-test runtime seam.
-		cmd = exec.Command(args[0], args[1:]...)
-		cmd.Dir = target.Cwd
-		cmd.Env = s.secretExecBaseEnv
-	} else {
-		dockerArgs := []string{"exec", "-i"}
-		if target.User != "" {
-			dockerArgs = append(dockerArgs, "-u", target.User)
-		}
-		dockerArgs = append(dockerArgs, "-w", target.Cwd, target.ContainerID)
-		dockerArgs = append(dockerArgs, args...)
-		cmd = exec.Command(dockerBinaryPath, dockerArgs...)
+
+// execApprovedArgv runs the approved argv with only its reserved key added. The
+// key goes to the runner as a secret, never into a record, log or callback.
+func (s *Server) execApprovedArgv(ctx context.Context, workspaceID string, target sessionExecTarget, job approvedCommandJob, secret string) secretexec.Result {
+	input := secretexec.Input{
+		Argv: job.Command.Argv, TailOutput: true,
+		OutputLimit: secretExecLimit("APPROVED_COMMAND_OUTPUT_BYTES", defaultSecretExecOutputBytes) / 2,
 	}
-	return secretexec.Run(ctx, cmd, secretexec.Input{Argv: argv, Env: env, DiscardOutput: discard, TailOutput: true, OutputLimit: outputLimit, GracePeriod: grace, TransportGracePeriod: time.Duration(secretExecLimit("SECRET_EXEC_TRANSPORT_GRACE_MS", defaultSecretExecTransportGraceMs)) * time.Millisecond})
+	if secret != "" {
+		input.Env = map[string]string{secretexec.CommandSecretEnv: secret}
+		input.Secrets = []string{secret}
+	}
+	return s.execInSession(ctx, workspaceID, target, input)
+}
+
+func (r *approvedCommandResult) recordOutput(execution secretexec.Result) {
+	r.PatternRedacted = redactSessionOutput(&execution)
+	r.Output = execution.Stdout
+	if r.Output != "" && execution.Stderr != "" && !strings.HasSuffix(r.Output, "\n") {
+		// Two partial values must not join up into one across the streams.
+		r.Output += "\n"
+	}
+	r.Output += execution.Stderr
+	r.Redacted, r.Truncated = execution.Redacted, execution.Truncated
 }
 
 // A checkout is verified by Git inside the same container/user/cwd as the
 // command. Disable optional caches and ignore-submodule overrides; report no
 // filenames or Git stderr. Untracked ignored files are intentionally outside v1.
-func (s *Server) approvedCommandGit(ctx context.Context, target approvedCommandContext, expected *string) (string, string) {
+func (s *Server) approvedCommandGit(ctx context.Context, workspaceID string, target sessionExecTarget, expected *string) (string, string) {
 	git := func(args ...string) secretexec.Result {
 		argv := []string{"git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"}
 		// Git evidence is independent of the user-facing log limit. HEAD may
 		// contain 64 hex digits and a trailing newline.
 		const evidenceBytes = 128
-		return s.execApprovedCommand(ctx, target, append(argv, args...), nil, false, evidenceBytes)
+		return s.execInSession(ctx, workspaceID, target, secretexec.Input{Argv: append(argv, args...), OutputLimit: evidenceBytes})
 	}
 	const revParse = "rev-parse"
 	prefix := git(revParse, "--show-prefix")
@@ -141,12 +137,12 @@ func (s *Server) approvedCommandGit(ctx context.Context, target approvedCommandC
 	// Git's normal status deliberately trusts assume-unchanged/skip-worktree
 	// index bits. Refuse those unverifiable entries rather than treating hidden
 	// unstaged edits as clean. Stream the full index; retain no filenames.
-	flags := s.execApprovedCommand(ctx, target, []string{"bash", "--noprofile", "--norc", "-c", `set -o pipefail
+	flags := s.execInSession(ctx, workspaceID, target, secretexec.Input{Argv: []string{"bash", "--noprofile", "--norc", "-c", `set -o pipefail
  git --no-optional-locks -c core.fsmonitor=false ls-files -v -z | (
   while IFS= read -r -d '' entry; do
    case "${entry:0:1}" in [a-zS]) exit 1 ;; esac
   done
- )`}, nil, true, 0)
+ )`}})
 	if flags.ExitCode != 0 {
 		return sha, "git_unavailable"
 	}
@@ -185,51 +181,52 @@ func (s *Server) persistApprovedCommand(snapshot approvedCommandSnapshot) bool {
 	if err != nil || s.store == nil {
 		return false
 	}
-	return s.store.CompleteJob(snapshot.Result.RunID, snapshot.Result.Status, snapshot.Fingerprint, "", string(raw)) == nil
+	return s.store.CompleteJobRedacted(snapshot.Result.RunID, snapshot.Result.Status, snapshot.Fingerprint, string(raw)) == nil
 }
 
-func (s *Server) prepareApprovedCommand(ctx context.Context, job approvedCommandJob, target approvedCommandContext) (string, string) {
-	sha, reason := s.approvedCommandGit(ctx, target, job.ExpectedSHA)
+func (s *Server) prepareApprovedCommand(ctx context.Context, workspaceID string, job approvedCommandJob, target sessionExecTarget) (string, string) {
+	sha, reason := s.approvedCommandGit(ctx, workspaceID, target, job.ExpectedSHA)
 	if reason != "" {
 		return "", reason
 	}
 	if len(job.Command.SetupArgv) == 0 {
 		return sha, ""
 	}
-	setup := s.execApprovedCommand(ctx, target, job.Command.SetupArgv, nil, true, 0)
-	_, reason = s.approvedCommandGit(ctx, target, &sha)
+	setup := s.execInSession(ctx, workspaceID, target, secretexec.Input{Argv: job.Command.SetupArgv})
+	_, reason = s.approvedCommandGit(ctx, workspaceID, target, &sha)
 	if setup.ExitCode != 0 {
 		return sha, "setup_failed"
 	}
 	return sha, reason
 }
 
-func (s *Server) approvedLaunchEnvironment(ctx context.Context, snapshot approvedCommandSnapshot, job approvedCommandJob, target approvedCommandContext, sha string) (map[string]string, string) {
+// approvedLaunchSecret asks the control plane for the go-ahead and returns the
+// command's key, or "" for a command without one.
+func (s *Server) approvedLaunchSecret(ctx context.Context, snapshot approvedCommandSnapshot, job approvedCommandJob, target sessionExecTarget, sha string) (string, string) {
 	launch, ok := s.authorizeApprovedCommand(ctx, snapshot, approvedCommandAuthorization{job.SessionID, job.RevisionID, sha})
 	if !ok {
-		return nil, "denied"
+		return "", "denied"
 	}
 	keyed := job.Command.SecretName != ""
 	if keyed != (launch.Secret != nil) {
-		return nil, "denied"
+		return "", "denied"
 	}
 	// The authorize round trip can race an edit, rotation or cancellation. Check
 	// again before handing a key to any child. No caller assertion earns evidence.
 	if ctx.Err() != nil || !s.approvedCommandContextCurrent(ctx, snapshot, job, target) {
-		return nil, "denied"
+		return "", "denied"
 	}
-	if _, reason := s.approvedCommandGit(ctx, target, &sha); reason != "" {
-		return nil, reason
+	if _, reason := s.approvedCommandGit(ctx, snapshot.WorkspaceID, target, &sha); reason != "" {
+		return "", reason
 	}
 	if ctx.Err() != nil || !s.approvedCommandContextCurrent(ctx, snapshot, job, target) {
-		return nil, "denied"
+		return "", "denied"
 	}
-	env := map[string]string{}
-	if keyed {
-		if strings.ContainsRune(*launch.Secret, 0) {
-			return nil, "denied"
-		}
-		env["SAM_COMMAND_SECRET"] = *launch.Secret
+	if !keyed {
+		return "", ""
 	}
-	return env, ""
+	if *launch.Secret == "" || strings.ContainsRune(*launch.Secret, 0) {
+		return "", "denied"
+	}
+	return *launch.Secret, ""
 }

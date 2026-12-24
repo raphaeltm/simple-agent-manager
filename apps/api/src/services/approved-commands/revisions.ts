@@ -43,7 +43,7 @@ export async function proposeRevision(env: Env, caller: CommandCaller, raw: unkn
   const links = JSON.stringify([{ kind: 'command_revision', id, label: 'Review commands' }]);
   const title = 'Review commands for this chat';
   const body =
-    'Review the commands below or open Commands in the chat. Only approve code you trust. If a command needs a key, enter a disposable, low-risk key in the approval form. Never put it in a reply.';
+    'Review the commands below or open Commands in the chat. A command can do anything the workspace and its key allow. If a command needs a key, enter it in the approval form, never in a reply.';
   const writes = await db.batch([
     db
       .prepare(

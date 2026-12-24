@@ -166,11 +166,23 @@ describe('approved commands on Workers bindings', () => {
           status: 'passed',
           commitSha: SHA,
           reason: 'completed',
+          output: 'read <[REDACTED]>',
+          redacted: true,
         })
       ).status
     ).toBe(200);
     const final = await app.request(path, { headers: { Cookie: s.ownerCookie } }, env);
-    expect(await final.json()).toHaveProperty('runs.0.status', 'passed');
+    expect(await final.json()).toMatchObject({
+      runs: [
+        {
+          status: 'passed',
+          output: 'read <[REDACTED]>',
+          redacted: true,
+          patternRedacted: false,
+          truncated: false,
+        },
+      ],
+    });
     await env.DATABASE.prepare("UPDATE workspaces SET status = 'stopped' WHERE id = ?")
       .bind(s.workspaceId)
       .run();

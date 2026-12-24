@@ -5,8 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -125,15 +125,12 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var req secretExecRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, int64(secretExecLimit("SECRET_EXEC_BODY_BYTES", defaultSecretExecBodyBytes))))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		writeSecretExecError(w, 400, secretExecCodeInvalidRequest, "Invalid execution request")
-		return
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		writeSecretExecError(w, 400, secretExecCodeInvalidRequest, "Execution request must contain one JSON object")
+	if err := decodeOneJSON(http.MaxBytesReader(w, r.Body, int64(secretExecLimit("SECRET_EXEC_BODY_BYTES", defaultSecretExecBodyBytes))), &req); err != nil {
+		message := "Invalid execution request"
+		if errors.Is(err, errTrailingJSON) {
+			message = "Execution request must contain one JSON object"
+		}
+		writeSecretExecError(w, 400, secretExecCodeInvalidRequest, message)
 		return
 	}
 	if err := validateSecretExecRequest(&req); err != nil {
@@ -248,23 +245,14 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 		commandMode = req.Shell
 	}
 	snapshot := secretExecSnapshot{JobID: req.JobID, Status: "running", Result: secretexec.Result{ExitCode: -1}, Execution: secretExecMetadata{ContainerID: containerID, User: user, Cwd: cwd, EnvironmentMode: mode, SecretNames: append([]string(nil), req.SecretNames...), ActorUserID: claims.Subject, WorkspaceID: workspaceID, AgentSessionID: req.SessionID, ProjectID: req.ProjectID, TaskID: req.TaskID, CommandMode: commandMode, CommandFingerprint: req.Fingerprint, StartedAt: time.Now().UTC().Format(time.RFC3339Nano)}}
-	// Register job-owned activity while fenced by the job mutex; explicit stop
-	// removes/stops the host and then cancels any inserted job.
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(req.TimeoutMs)*time.Millisecond)
-	deadline, _ := ctx.Deadline()
-	releaseActivity := func() {}
 	s.sessionHostMu.Lock()
-	owner := s.sessionHosts[workspaceID+":"+req.SessionID]
-	if owner != nil && owner.TrackSecretExecution(req.JobID, deadline, cancel) {
-		releaseActivity = func() { owner.EndSecretExecution(req.JobID) }
-	} else if s.secretExecContextResolver == nil {
-		s.sessionHostMu.Unlock()
-		cancel()
+	ctx, cancel, releaseActivity, leased := s.leaseSessionJobLocked(workspaceID, req.SessionID, req.JobID, time.Duration(req.TimeoutMs)*time.Millisecond)
+	s.sessionHostMu.Unlock()
+	if !leased {
 		s.secretExecMu.Unlock()
 		writeSecretExecError(w, 409, secretExecCodeSessionInactive, "Agent session stopped before job acceptance")
 		return
 	}
-	s.sessionHostMu.Unlock()
 	raw, _ := json.Marshal(snapshot)
 	if err := s.store.UpsertJob(persistence.JobRecord{ID: req.JobID, Kind: secretExecKind, ScopeID: scope, Status: "running", CurrentStep: req.Fingerprint, ResultJSON: string(raw)}); err != nil {
 		cancel()
@@ -273,7 +261,6 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 		writeSecretExecError(w, 503, secretExecCodeStorage, "Job persistence unavailable")
 		return
 	}
-	// This bounded job owns its lifetime after acceptance; never use r.Context().
 	state := &secretExecState{Snapshot: snapshot, Fingerprint: req.Fingerprint, SessionID: req.SessionID, WorkspaceID: workspaceID, Cancel: cancel, Done: make(chan struct{}), ReleaseActivity: releaseActivity}
 	s.secretExecJobs[req.JobID] = state
 	s.secretExecMu.Unlock()

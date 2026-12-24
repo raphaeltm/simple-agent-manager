@@ -382,6 +382,27 @@ describe('chat Commands panel', () => {
     expect(within(runs[0]!).getByText('All 42 tests passed')).toBeTruthy();
   });
 
+  it('shows a keyed run’s redacted output and says what was cut or masked', async () => {
+    current = view({
+      runs: [
+        run({
+          output: 'read <[REDACTED]>',
+          redacted: true,
+          patternRedacted: true,
+          truncated: true,
+        }),
+      ],
+    });
+    renderDrawer();
+    fireEvent.click(await screen.findByRole('button', { name: 'Show output' }));
+    expect(screen.getByText('read <[REDACTED]>')).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Only the end of the output was kept. Text that looks like a credential was masked.'
+      )
+    ).toBeTruthy();
+  });
+
   it('cancels a running command and shows the refreshed view', async () => {
     current = view({
       pending: null,

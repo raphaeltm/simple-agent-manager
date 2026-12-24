@@ -732,7 +732,9 @@ Comment threads and replies accept an optional `mentions: [{ "userId": "..." }]`
 `GET /api/projects/:id/sessions/:sessionId/approved-commands` returns the active and pending
 revisions, whether the viewer can decide, any reason execution is unavailable, prerequisite
 status per command, recent runs and `hasMoreRuns`. Active project members can read the view.
-It excludes key values and output from commands that use a key.
+It excludes key values. A run's `output` is the redacted end of what the command printed, with
+`redacted` (the key's exact value was replaced), `patternRedacted` (other text that looks like a
+generated credential was masked) and `truncated`.
 
 `POST` to the same URL returns the updated view. The project owner uses a browser session,
 the app's origin and JSON. Send `action` and `revisionId` for `approve`, `decline` or `revoke`.

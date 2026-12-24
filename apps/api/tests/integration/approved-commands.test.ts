@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 import { answerInboxItem, type OperationContext } from '@simple-agent-manager/operations';
+import type { ApprovedCommandRun } from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { exportPKCS8, exportSPKI, generateKeyPair } from 'jose';
@@ -29,7 +30,7 @@ import {
 } from '../../src/services/approved-commands/execution';
 import { type CommandCaller, verifiedCaller } from '../../src/services/approved-commands/identity';
 import { scheduleCommandMaintenance } from '../../src/services/approved-commands/maintenance';
-import { loadRun, runView, safeHistory } from '../../src/services/approved-commands/models';
+import { commandLimits, loadRun, safeHistory } from '../../src/services/approved-commands/models';
 import { decideRevision, proposeRevision } from '../../src/services/approved-commands/revisions';
 import { commandsView } from '../../src/services/approved-commands/view';
 import {
@@ -108,18 +109,12 @@ beforeEach(async () => {
   vi.clearAllMocks();
   sql = new Database(':memory:');
   createAllSchemaTables(sql, schema as unknown as Record<string, unknown>);
-  sql.exec(
-    readFileSync(
-      new URL('../../src/db/migrations/0275_approved_commands.sql', import.meta.url),
-      'utf8'
-    )
-  );
-  sql.exec(
-    readFileSync(
-      new URL('../../src/db/migrations/0276_command_notice_retries.sql', import.meta.url),
-      'utf8'
-    )
-  );
+  for (const name of [
+    '0275_approved_commands',
+    '0276_command_notice_retries',
+    '0277_command_output_flags',
+  ])
+    sql.exec(readFileSync(new URL(`../../src/db/migrations/${name}.sql`, import.meta.url), 'utf8'));
   sql.exec(`INSERT INTO users(id,status) VALUES ('owner','active'),('writer','active'),('other','active');
     INSERT INTO projects(id,user_id) VALUES ('p','owner'),('other-p','other');
     INSERT INTO project_members(project_id,user_id,role,status) VALUES ('p','owner','owner','active'),('p','writer','maintainer','active');
@@ -225,6 +220,14 @@ async function callback(runId: string, op: string, body: unknown, bearer?: strin
     },
     env
   );
+}
+
+/** Reports a result as the VM does, then reads the run as the agent does. */
+async function finishedRunForAgent(runId: string, result: Record<string, unknown>) {
+  expect((await callback(runId, 'finish', { runId, commitSha: SHA, ...result })).status).toBe(200);
+  const reply = await handleApprovedCommand(1, { runId }, token, env, 'status');
+  const { content } = reply.result as { content: { text: string }[] };
+  return JSON.parse(content[0]!.text) as ApprovedCommandRun;
 }
 
 describe('approved commands v1 real D1 grants and attempts', () => {
@@ -370,7 +373,7 @@ describe('approved commands v1 real D1 grants and attempts', () => {
     await expect(start('build')).rejects.toThrow('test');
   });
 
-  it('encrypts revision-only keys and discards any raw keyed output before persistence', async () => {
+  it("encrypts revision-only keys and gives the agent a keyed run's redacted output and flags", async () => {
     await approve();
     await pass('test');
     await pass('build');
@@ -381,19 +384,47 @@ describe('approved commands v1 real D1 grants and attempts', () => {
     ).toEqual({ allowed: true, secret: 'synthetic-key' });
     const key = sql.prepare('SELECT * FROM approved_command_secrets').get();
     expect(JSON.stringify(key)).not.toContain('synthetic-key');
-    await finishRun(env, run, {
-      runId: run.id,
+    const result = await finishedRunForAgent(run.id, {
       status: 'passed',
-      commitSha: SHA,
       reason: 'completed',
-      output: 'synthetic-key RAW OUTPUT',
+      output: 'row <[REDACTED]> ok',
+      redacted: true,
     });
-    const result = runView(await loadRun(env, 'p', 'chat', run.id));
-    expect(result.status).toBe('passed');
-    expect(result.output).toBeUndefined();
-    expect(JSON.stringify(await commandsView(env, 'p', 'chat', 'owner'))).not.toContain(
-      'synthetic-key'
-    );
+    expect(result).toMatchObject({
+      status: 'passed',
+      message: 'completed',
+      output: 'row <[REDACTED]> ok',
+      redacted: true,
+      patternRedacted: false,
+      truncated: false,
+    });
+    const view = await commandsView(env, 'p', 'chat', 'owner');
+    expect(view.runs.find((item) => item.id === run.id)).toEqual(result);
+    expect(JSON.stringify(view)).not.toContain('synthetic-key');
+  });
+  it('keeps the output of a keyed run that failed and reports what it cut', async () => {
+    await approve();
+    await pass('test');
+    await pass('build');
+    await pass('lint');
+    const run = await start('check');
+    await authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA });
+    const { output: limit } = await commandLimits(env);
+    const result = await finishedRunForAgent(run.id, {
+      status: 'failed',
+      reason: 'command_failed',
+      output: `start${'.'.repeat(limit)}end`,
+      patternRedacted: true,
+    });
+    expect(result).toMatchObject({
+      status: 'failed',
+      message: 'command_failed',
+      redacted: false,
+      patternRedacted: true,
+      truncated: true,
+    });
+    expect(result.output).not.toContain('start');
+    expect(result.output?.endsWith('end')).toBe(true);
   });
   it('never releases keys on mismatched SHA, generation, owner, member, or agent authority', async () => {
     await approve();

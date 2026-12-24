@@ -1,7 +1,7 @@
 /**
- * The chat's approved-command runs, newest first: status, when, the commit, SAM's message and,
- * for ordinary commands only, the bounded redacted output tail. A running command can be
- * cancelled by whoever may decide on this chat's commands.
+ * The chat's approved-command runs, newest first: status, when, the commit, SAM's message and
+ * the bounded, redacted end of the output. A running command can be cancelled by whoever may
+ * decide on this chat's commands.
  */
 import type { ApprovedCommandRun } from '@simple-agent-manager/shared';
 import { Button, Chip } from '@simple-agent-manager/ui';
@@ -12,8 +12,12 @@ import { formatDateTime, timeAgo } from '../../lib/time-utils';
 import { RUN_STATUS_META, shortSha } from './approved-commands-model';
 import type { ApprovedCommandsBusy } from './useApprovedCommands';
 
-function RunOutput({ output }: { output: string }) {
+function RunOutput({ run }: { run: ApprovedCommandRun }) {
   const [open, setOpen] = useState(false);
+  const changes = [
+    run.truncated && 'Only the end of the output was kept.',
+    run.patternRedacted && 'Text that looks like a credential was masked.',
+  ].filter(Boolean);
   return (
     <div className="min-w-0">
       <button
@@ -31,8 +35,11 @@ function RunOutput({ output }: { output: string }) {
       </button>
       {open && (
         <pre className="sam-well m-0 max-h-64 overflow-auto rounded-xl px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-fg-primary [overflow-wrap:anywhere]">
-          {output}
+          {run.output}
         </pre>
+      )}
+      {open && changes.length > 0 && (
+        <p className="m-0 mt-1.5 text-xs text-fg-muted">{changes.join(' ')}</p>
       )}
     </div>
   );
@@ -76,7 +83,7 @@ function RunRow({
           {run.message}
         </p>
       )}
-      {run.output && <RunOutput output={run.output} />}
+      {run.output && <RunOutput run={run} />}
       {run.status === 'running' && canCancel && (
         <Button
           type="button"

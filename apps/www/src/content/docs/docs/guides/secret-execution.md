@@ -36,7 +36,7 @@ chat and wake it on an updated VM. Instant workspaces don't support these comman
 1. Ask the agent to propose the commands. Say which steps must pass before the sample check.
 2. Open the request in your inbox. Review every command, its arguments, setup steps,
    time limit, dependencies and the names of any keys. Decline if you want changes.
-3. Enter a disposable key in the approval form and approve the set. Keep the key out
+3. If a command needs a key, enter it in the approval form. Approve the set. Keep the key out
    of chat. SAM encrypts it for that revision. It won't appear as a project secret
    that the agent can select for other commands.
 4. Ask the agent to run a step. Each step needs its own request. After a test passes,
@@ -57,12 +57,24 @@ retrying. SAM never automatically repeats a command. The chat shows recent runs 
 indicates when older ones are omitted. For an older run, ask the agent to check its
 status using the run ID.
 
-**Use only trusted code and low-risk keys.** Commands run in the agent's existing container.
-The optional setup step runs without the reserved key. SAM supplies the value to the approved
-command as `SAM_COMMAND_SECRET` and discards that command's output. Other processes in the
-workspace could still access the value, and the approved command can read scripts that
-change between commits. Revoking stops future use and requests cancellation of active work.
-It cannot undo actions already taken.
+**What does the agent see?** The end of the command's output, whether it passed or not. SAM
+redacts it with the same code as [`exec_with_secrets`](#ask-the-agent-to-run-the-command) output:
+the key's exact value becomes `[REDACTED]`, and other text that looks like a generated credential
+is masked. Project members see the same output under **Commands** in the chat.
+
+**What is the risk of giving a command a key?** The command runs in the agent's own container,
+and anyone who gets the key can do whatever it allows.
+
+- SAM supplies the value only to the approved command, as `SAM_COMMAND_SECRET`. The optional
+  setup step runs without it. Other processes in the container could still read it during the run.
+- You approve the command line, not the files behind it. A script it runs can change between commits.
+- The command could print the key encoded or altered, write it to a file or send it over the
+  network. Redaction catches none of these.
+
+A project secret used with `exec_with_secrets` carries the same risks, and the agent chooses that
+command itself. An approved command runs only what you approved, on a clean commit, after its
+prerequisites pass. Revoking stops future use and requests cancellation of active work. It cannot
+undo actions already taken.
 
 ## Mark a variable as Secret
 

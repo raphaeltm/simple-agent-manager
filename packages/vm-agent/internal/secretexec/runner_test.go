@@ -3,7 +3,6 @@ package secretexec
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -153,32 +152,36 @@ func TestEnvironmentCannotClobberSupervisorState(t *testing.T) {
 	}
 }
 
-func TestDiscardOutputAtSource(t *testing.T) {
-	args := ApprovedSupervisorArgs(50*time.Millisecond, true)
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Env = []string{"PATH=/usr/bin:/bin"}
-	result := Run(context.Background(), cmd, Input{Argv: []string{"sh", "-c", "printf synthetic-private; printf synthetic-private >&2; exit 7"}, DiscardOutput: true, OutputLimit: 1024})
-	if result.ExitCode != 7 || result.Stdout != "" || result.Stderr != "" || result.Redacted || result.Truncated {
-		t.Fatalf("discarded output retained: exit=%d bytes=%d", result.ExitCode, len(result.Stdout)+len(result.Stderr))
+func TestInheritedCommandSecretNeverReachesAJob(t *testing.T) {
+	const show = `printf '%s' "${SAM_COMMAND_SECRET-unset}"`
+	run := func(env map[string]string) Result {
+		cmd := localCommand(t, nil)
+		cmd.Env = append(cmd.Env, CommandSecretEnv+"=stale-synthetic")
+		return Run(context.Background(), cmd, Input{Argv: []string{"sh", "-c", show}, Env: env, OutputLimit: 100})
 	}
-	if cmd.Stdout != io.Discard || cmd.Stderr != io.Discard {
-		t.Fatal("discard mode installed a capturing writer")
+	if got := run(nil); got.ExitCode != 0 || got.Stdout != "unset" {
+		t.Fatalf("inherited value reached the job: exit=%d bytes=%d", got.ExitCode, len(got.Stdout))
 	}
-	// The script itself must discard before Docker transport; Run's sink alone
-	// cannot establish this property. Execute it without Run's discard flag too.
-	cmd = exec.Command(args[0], args[1:]...)
-	cmd.Env = []string{"PATH=/usr/bin:/bin"}
-	captured := Run(context.Background(), cmd, Input{Argv: []string{"sh", "-c", "printf private; printf private >&2"}, OutputLimit: 1024})
-	if captured.ExitCode != 0 || captured.Stdout != "" || captured.Stderr != "" {
-		t.Fatal("supervisor forwarded keyed bytes")
+	if got := run(map[string]string{CommandSecretEnv: "assigned"}); got.Stdout != "assigned" {
+		t.Fatalf("framed value lost: exit=%d bytes=%d", got.ExitCode, len(got.Stdout))
 	}
 }
-func TestDiscardOutputStartupFailure(t *testing.T) {
-	result := Run(context.Background(), exec.Command("/synthetic/missing-command"), Input{DiscardOutput: true})
-	if result.ExitCode != -1 || result.Stdout != "" || result.Stderr != "" {
-		t.Fatal("discard mode retained startup diagnostics")
+
+func TestZeroOutputLimitKeepsNothing(t *testing.T) {
+	result := Run(context.Background(), localCommand(t, nil), Input{Argv: []string{"sh", "-c", "printf private; printf private >&2; exit 7"}})
+	if result.ExitCode != 7 || result.Stdout != "" || result.Stderr != "" {
+		t.Fatalf("kept output: exit=%d bytes=%d", result.ExitCode, len(result.Stdout)+len(result.Stderr))
 	}
 }
+
+func TestTailOutputRedactsAcrossTheCut(t *testing.T) {
+	const secret = "synthetic-value-that-is-longer-than-the-limit"
+	result := Run(context.Background(), localCommand(t, nil), Input{Argv: []string{"printf", "start " + secret + " end"}, Secrets: []string{secret}, OutputLimit: 20, TailOutput: true})
+	if result.Stdout != "start [REDACTED] end"[len("start [REDACTED] end")-20:] || !result.Redacted {
+		t.Fatalf("tail=%q redacted=%v", result.Stdout, result.Redacted)
+	}
+}
+
 func TestBoundedTailOutput(t *testing.T) {
 	result := Run(context.Background(), localCommand(t, nil), Input{Argv: []string{"printf", "1234567890end"}, OutputLimit: 5, TailOutput: true})
 	if result.ExitCode != 0 || result.Stdout != "90end" || !result.Truncated {

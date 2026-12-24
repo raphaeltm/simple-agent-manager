@@ -8,19 +8,6 @@ import (
 	"unicode"
 )
 
-// RedactJobOutput applies the store's filters to one output field. It omits
-// output whose serialized form the same filters would damage. The store no longer
-// filters serialized records (redactPersistedJSON), so that part only matters to
-// a caller that does.
-func RedactJobOutput(value string) string {
-	clean := redactPersistedText(value)
-	raw, err := json.Marshal(clean)
-	if err != nil || !json.Valid([]byte(redactPersistedText(string(raw)))) {
-		return "[REDACTED]"
-	}
-	return clean
-}
-
 func redactPersistedText(value string) string {
 	if value == "" {
 		return ""

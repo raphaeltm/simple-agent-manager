@@ -203,24 +203,18 @@ export async function finishRun(env: Env, prior: RunRow, result: ApprovedCommand
   const message =
     status === 'interrupted'
       ? 'Result unconfirmed. Check for side effects before retrying.'
-      : def.secretName
-        ? status === 'passed'
-          ? 'Command succeeded'
-          : 'Command failed'
-        : run.cancel_requested
-          ? run.cancel_status
-          : result.reason;
-  // Keyed stdout/stderr is thrown away before any D1 write, even if a buggy VM sends it.
-  const output =
-    !def.secretName && result.output
-      ? result.output.slice(-(await commandLimits(env)).output)
-      : null;
+      : run.cancel_requested
+        ? run.cancel_status
+        : result.reason;
+  // The VM redacted this before it stored or sent it, with the same code as exec_with_secrets.
+  const output = result.output ? result.output.slice(-(await commandLimits(env)).output) : null;
+  const truncated = result.truncated || (output ?? '').length < (result.output ?? '').length;
   const db = env.DATABASE;
   const resultId = ulid();
   const writes = await db.batch([
     db
       .prepare(
-        `UPDATE approved_command_runs SET status = ?, message = ?, output = ?, commit_sha = ?, released = 1, finished_at = ?, result_id = ?
+        `UPDATE approved_command_runs SET status = ?, message = ?, output = ?, output_redacted = ?, output_pattern_redacted = ?, output_truncated = ?, commit_sha = ?, released = 1, finished_at = ?, result_id = ?
       WHERE id = ? AND released = 0 AND cancel_requested = ?
       ${status === 'passed' ? `AND ${RUN_AUTHORITY_SQL} AND is_latest = 1 AND EXISTS (SELECT 1 FROM approved_command_chains WHERE project_id = ? AND session_id = ? AND version = ?)` : ''}`
       )
@@ -228,6 +222,9 @@ export async function finishRun(env: Env, prior: RunRow, result: ApprovedCommand
         status,
         message,
         output,
+        Number(result.redacted ?? false),
+        Number(result.patternRedacted ?? false),
+        Number(truncated),
         cleanPass && status === 'passed' ? result.commitSha : null,
         new Date().toISOString(),
         resultId,

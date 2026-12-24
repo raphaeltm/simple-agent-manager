@@ -28,7 +28,7 @@ export const APPROVED_COMMAND_TOOLS = [
   {
     name: 'approved_commands_propose',
     description:
-      'Propose an immutable command revision for owner review in this chat. No self approval. All commands run argv from the project root and exit zero means success. Setup runs without the reserved key. secretName needs prerequisites; owner supplies its value securely. The key is available only as SAM_COMMAND_SECRET; keyed output is discarded. Use trusted code and disposable read-only keys.',
+      'Propose an immutable command revision for owner review in this chat. No self approval. All commands run argv from the project root and exit zero means success. Setup runs without the reserved key. secretName needs prerequisites; owner supplies its value securely. The key is available only as SAM_COMMAND_SECRET. Runs return the end of the output with the exact key value redacted (redacted), other text that looks like a generated credential masked (patternRedacted) and a truncated flag. An encoded or transformed key, and files, are not protected: do not print or write the key.',
     inputSchema: {
       type: 'object' as const,
       properties: {

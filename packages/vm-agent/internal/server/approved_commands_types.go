@@ -35,7 +35,12 @@ type approvedCommandResult struct {
 	Status    string  `json:"status"`
 	CommitSHA *string `json:"commitSha"`
 	Reason    string  `json:"reason"`
-	Output    string  `json:"output,omitempty"`
+	// Output is the end of stdout, then of stderr, already redacted. The flags
+	// mean what they mean in an exec_with_secrets result.
+	Output          string `json:"output,omitempty"`
+	Redacted        bool   `json:"redacted,omitempty"`
+	PatternRedacted bool   `json:"patternRedacted,omitempty"`
+	Truncated       bool   `json:"truncated,omitempty"`
 }
 type approvedCommandAuthorization struct {
 	SessionID  string `json:"agentSessionId"`
@@ -65,7 +70,6 @@ type approvedCommandState struct {
 	Done            chan struct{}
 	ReleaseActivity func()
 }
-type approvedCommandContext struct{ ContainerID, User, Cwd string }
 
 const (
 	approvedCommandKind                = "approved-command"

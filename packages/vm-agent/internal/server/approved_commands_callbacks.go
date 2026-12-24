@@ -69,13 +69,7 @@ func (s *Server) authorizeApprovedCommand(ctx context.Context, snapshot approved
 		return approvedCommandLaunch{}, false
 	}
 	var launch approvedCommandLaunch
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&launch) != nil || !launch.Allowed {
-		return approvedCommandLaunch{}, false
-	}
-	var extra any
-	if dec.Decode(&extra) != io.EOF {
+	if decodeOneJSON(bytes.NewReader(body), &launch) != nil || !launch.Allowed {
 		return approvedCommandLaunch{}, false
 	}
 	return launch, true
