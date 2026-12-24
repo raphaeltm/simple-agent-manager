@@ -64,6 +64,9 @@ workspace could still access the value, and the approved command can read script
 change between commits. Revoking stops future use and requests cancellation of active work.
 It cannot undo actions already taken.
 
+An approved command gets no GitHub token from SAM. One that calls `gh` has to reserve a GitHub token
+as its key and set `GH_TOKEN` from `SAM_COMMAND_SECRET` itself.
+
 ## Mark a variable as Secret
 
 - **For a project:** **Settings → Runtime**, under **Environment Variables**. Enter the key and value,
@@ -276,8 +279,10 @@ new token replaces it for that command; naming either in `secretNames` or `env` 
 output shows `[REDACTED]` wherever the token, or the form git sends it in, appears.
 
 The agent's shell has no GitHub token of its own. `GH_TOKEN` there is a placeholder, so `gh` in the
-shell fails with an authentication error, while `git fetch` and `git push` work. A `GH_TOKEN` variable
-you set for the project, profile or skill replaces the placeholder.
+shell fails with an authentication error, while `git fetch` and `git push` work. (A VM workspace
+created before this change keeps signing `gh` in through Git until it is recreated.) A `GH_TOKEN`
+variable you set for the project, profile or skill replaces the placeholder; leave **Secret**
+unticked if it has to work in the shell.
 
 ### Requesting and listing secrets
 

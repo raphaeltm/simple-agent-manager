@@ -145,7 +145,7 @@ func (s *Server) handleMcpWorkspaceInfo(w http.ResponseWriter, r *http.Request) 
 
 // gitHubTokenHint explains a missing GH_TOKEN on a GitHub project: SAM puts none
 // in the environment, and GitHub access works without it.
-const gitHubTokenHint = "Not kept in the environment. git works in the shell. Run gh and GitHub API calls through exec_with_secrets with github: { access: \"read\" }, or \"write\" for a change; that command gets a current token."
+const gitHubTokenHint = "Not kept in the environment. git works in the shell. Run gh and GitHub API calls through exec_with_secrets with github: { access: \"read\" }, or \"write\" plus an idempotencyKey for a change; that command gets a current token. A GH_TOKEN variable set for the project, profile or skill is not shown here."
 
 // handleMcpCredentialStatus checks which credentials are available inside the container.
 // GET /workspaces/{workspaceId}/mcp/credential-status

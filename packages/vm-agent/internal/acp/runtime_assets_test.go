@@ -169,3 +169,12 @@ func TestProviderCollisionFailsInActualStartupPipeline(t *testing.T) {
 		t.Fatal("actual startup did not safely reject credential collision")
 	}
 }
+
+func hasManagedSecretPlaceholder(env []string, key string) bool {
+	for _, entry := range env {
+		if entry == key+"="+managedSecretPlaceholder(key) {
+			return true
+		}
+	}
+	return false
+}

@@ -21,12 +21,12 @@ Out of scope: git transport stays ambient, approved commands are unchanged.
 
 ## Compatibility (rule 54)
 
-| Situation | What happens |
-| --- | --- |
-| Agent already running | Keeps the environment it started with. |
-| VM container built earlier | Keeps its `gh` wrapper, which asks git. In a job, git answers with the job's token, so the job's access holds. A new agent process gets the placeholder. |
-| Instant container with the earlier shim | The shim is deleted when the vm-agent starts. Until then a job's marker makes it use the job's token. |
-| Earlier vm-agent, current API | Unchanged: it still installs its wrapper or shim, and jobs work through them. |
+| Situation                               | What happens                                                                                                                                             |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Agent already running                   | Keeps the environment it started with.                                                                                                                   |
+| VM container built earlier              | Keeps its `gh` wrapper, which asks git. In a job, git answers with the job's token, so the job's access holds. A new agent process gets the placeholder. |
+| Instant container with the earlier shim | The shim is deleted when the vm-agent starts. Until then a job's marker makes it use the job's token.                                                    |
+| Earlier vm-agent, current API           | Unchanged: it still installs its wrapper or shim, and jobs work through them.                                                                            |
 
 `TestGitHubJobEnvironmentReachesGhAndGitOnEveryRuntime` runs both runtimes with and without the earlier scripts.
 
