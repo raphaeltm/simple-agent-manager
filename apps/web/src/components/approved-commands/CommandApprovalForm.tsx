@@ -100,7 +100,13 @@ export function CommandApprovalForm({ revision, busy, error, onDecide }: Command
     if (!complete || deciding) return;
     const secrets: Record<string, string> = {};
     for (const label of labels) secrets[label] = values[label] ?? '';
-    const accepted = await onDecide({ action: 'approve', revisionId: revision.id, secrets });
+    const accepted = await onDecide({
+      action: 'approve',
+      revisionId: revision.id,
+      secrets,
+      // The review above this form says so (`SameContainerWarning`).
+      ...(labels.length > 0 && { outputReturned: true as const }),
+    });
     // Cleared either way: a refused approval is retried with freshly entered values.
     setValues({});
     return accepted;
@@ -118,7 +124,7 @@ export function CommandApprovalForm({ revision, busy, error, onDecide }: Command
         <fieldset className="m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0">
           <legend className="mb-1 p-0 text-[13px] text-fg-secondary">
             Enter each reserved value for version {revisionVersion(revision.id)}. SAM stores it for
-            this revision only and never shows it again.
+            this revision only.
           </legend>
           {labels.map((label) => (
             <SecretField

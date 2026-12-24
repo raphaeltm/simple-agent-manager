@@ -140,11 +140,20 @@ export interface CommandRevision {
   commands: ApprovedCommandDefinition[];
   createdAt: string;
 }
-export interface ApprovedCommandRun extends CommandEvidence {
+/** What SAM changed in a command's output. Means the same as in an exec_with_secrets result. */
+export interface CommandOutputFlags {
+  /** The exact value of the command's key was replaced. */
+  redacted?: boolean;
+  /** Other text that looks like a credential was masked. */
+  patternRedacted?: boolean;
+  /** Only the end of the output is kept; earlier text was dropped. */
+  truncated?: boolean;
+}
+export interface ApprovedCommandRun extends CommandEvidence, CommandOutputFlags {
   startedAt: string;
   finishedAt: string | null;
   message: string;
-  /** Only a bounded, redacted tail of an ordinary command. */
+  /** The bounded, redacted end of the output. The flags above are set when this is. */
   output?: string;
 }
 
@@ -161,7 +170,13 @@ export interface ApprovedCommandsView {
 
 // POST to the same endpoint. Owner only. No secret values in responses.
 export type ApprovedCommandsAction =
-  | { action: 'approve'; revisionId: string; secrets: Record<string, string> }
+  | {
+      action: 'approve';
+      revisionId: string;
+      secrets: Record<string, string>;
+      /** Required with a key: the owner was told that its command's output is returned and kept. */
+      outputReturned?: true;
+    }
   | { action: 'decline' | 'revoke'; revisionId: string }
   | { action: 'cancel'; runId: string };
 
@@ -177,7 +192,7 @@ export interface ApprovedCommandJob {
   command: ApprovedCommandDefinition;
   expectedSha: string | null;
 }
-export interface ApprovedCommandResult {
+export interface ApprovedCommandResult extends CommandOutputFlags {
   runId: string;
   status: CommandRunStatus;
   commitSha: string | null;

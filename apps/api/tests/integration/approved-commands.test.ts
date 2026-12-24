@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 import { answerInboxItem, type OperationContext } from '@simple-agent-manager/operations';
+import type { ApprovedCommandRun } from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { exportPKCS8, exportSPKI, generateKeyPair } from 'jose';
@@ -29,7 +30,12 @@ import {
 } from '../../src/services/approved-commands/execution';
 import { type CommandCaller, verifiedCaller } from '../../src/services/approved-commands/identity';
 import { scheduleCommandMaintenance } from '../../src/services/approved-commands/maintenance';
-import { loadRun, runView, safeHistory } from '../../src/services/approved-commands/models';
+import {
+  commandLimits,
+  loadRun,
+  runView,
+  safeHistory,
+} from '../../src/services/approved-commands/models';
 import { decideRevision, proposeRevision } from '../../src/services/approved-commands/revisions';
 import { commandsView } from '../../src/services/approved-commands/view';
 import {
@@ -37,6 +43,7 @@ import {
   signCurrentWorkspaceCallbackToken,
 } from '../../src/services/jwt';
 import type { McpTokenData } from '../../src/services/mcp-token';
+import { readDbMigration } from '../helpers/capacity-pool-migrations';
 import { createAllSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
 
 const mocks = vi.hoisted(() => ({
@@ -108,18 +115,12 @@ beforeEach(async () => {
   vi.clearAllMocks();
   sql = new Database(':memory:');
   createAllSchemaTables(sql, schema as unknown as Record<string, unknown>);
-  sql.exec(
-    readFileSync(
-      new URL('../../src/db/migrations/0275_approved_commands.sql', import.meta.url),
-      'utf8'
-    )
-  );
-  sql.exec(
-    readFileSync(
-      new URL('../../src/db/migrations/0276_command_notice_retries.sql', import.meta.url),
-      'utf8'
-    )
-  );
+  for (const file of [
+    '0275_approved_commands.sql',
+    '0276_command_notice_retries.sql',
+    '0277_command_output_flags.sql',
+  ])
+    sql.exec(readDbMigration(file));
   sql.exec(`INSERT INTO users(id,status) VALUES ('owner','active'),('writer','active'),('other','active');
     INSERT INTO projects(id,user_id) VALUES ('p','owner'),('other-p','other');
     INSERT INTO project_members(project_id,user_id,role,status) VALUES ('p','owner','owner','active'),('p','writer','maintainer','active');
@@ -198,6 +199,7 @@ async function approve(id = revisionId) {
     action: 'approve',
     revisionId: id,
     secrets: { 'fixture-key': 'synthetic-key' },
+    outputReturned: true,
   });
 }
 async function start(name: string, requestId = crypto.randomUUID()) {
@@ -227,7 +229,153 @@ async function callback(runId: string, op: string, body: unknown, bearer?: strin
   );
 }
 
+/** Reports a result as the VM does, then reads the run as the agent does. */
+async function finishedRunForAgent(runId: string, result: Record<string, unknown>) {
+  expect((await callback(runId, 'finish', { runId, commitSha: SHA, ...result })).status).toBe(200);
+  const reply = await handleApprovedCommand(1, { runId }, token, env, 'status');
+  const { content } = reply.result as { content: { text: string }[] };
+  return JSON.parse(content[0]!.text) as ApprovedCommandRun;
+}
+
+const vmResult = JSON.parse(
+  readFileSync(
+    new URL(
+      '../../../../packages/vm-agent/internal/server/testdata/approved_command_result.json',
+      import.meta.url
+    ),
+    'utf8'
+  )
+) as Record<string, unknown>;
+
 describe('approved commands v1 real D1 grants and attempts', () => {
+  // approved_commands_output_test.go holds the VM agent to writing exactly this file.
+  it('records every field the VM agent writes, for a run cancelled midway', async () => {
+    await approve();
+    const run = await start('test');
+    await authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA });
+    await cancelRun(env, run);
+    expect(await finishedRunForAgent(run.id, { ...vmResult, runId: run.id })).toMatchObject({
+      status: 'cancelled',
+      output: 'saw [REDACTED]',
+      redacted: true,
+      patternRedacted: true,
+      truncated: true,
+    });
+  });
+  it('keeps the output when approval ends while the result is being recorded', async () => {
+    await approve();
+    const run = await start('test');
+    await authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA });
+    let raced = false;
+    const racing = {
+      ...env,
+      DATABASE: {
+        ...env.DATABASE,
+        batch: async (statements: D1PreparedStatement[]) => {
+          if (!raced) {
+            raced = true;
+            sql.exec('UPDATE approved_command_revisions SET authority_json = NULL');
+          }
+          return env.DATABASE.batch(statements);
+        },
+      },
+    } as Env;
+    await finishRun(racing, run, {
+      runId: run.id,
+      status: 'passed',
+      reason: 'completed',
+      commitSha: SHA,
+      output: 'uploaded 3 files',
+      redacted: true,
+    });
+    expect(runView(await loadRun(env, 'p', 'chat', run.id))).toMatchObject({
+      status: 'interrupted',
+      commitSha: null,
+      output: 'uploaded 3 files',
+      redacted: true,
+    });
+  });
+  it('returns the output of a run whose finish callback never arrived', async () => {
+    await approve();
+    const run = await start('test');
+    await authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA });
+    mocks.transport.mockResolvedValueOnce({ ...vmResult, runId: run.id, status: 'failed' });
+    const reply = await handleApprovedCommand(1, { runId: run.id }, token, env, 'status');
+    const { content } = reply.result as { content: { text: string }[] };
+    expect(JSON.parse(content[0]!.text)).toMatchObject({
+      status: 'failed',
+      output: 'saw [REDACTED]',
+      redacted: true,
+    });
+  });
+  it('gives the agent run output through status, not with every listed run', async () => {
+    await approve();
+    const run = await start('test');
+    await authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA });
+    const result = { status: 'failed', reason: 'command_failed', output: 'one failing test' };
+    expect((await finishedRunForAgent(run.id, result)).output).toBe('one failing test');
+    const reply = await handleApprovedCommand(1, {}, token, env, 'list');
+    const { content } = reply.result as { content: { text: string }[] };
+    const [listed] = (JSON.parse(content[0]!.text) as { runs: object[] }).runs;
+    expect(listed).toMatchObject({ id: run.id, status: 'failed', message: 'command_failed' });
+    expect(listed).not.toHaveProperty('output');
+    expect(listed).not.toHaveProperty('truncated');
+  });
+  it('asks again for approvals given while keyed output was discarded', async () => {
+    // What the Worker before this one writes, at any time during the update.
+    const approvedByOldWorker = () =>
+      sql.exec(`UPDATE approved_command_revisions SET authority_json = (
+        SELECT json_array(o.removed_at, m.removed_at, NULL) FROM project_members o, project_members m
+        WHERE o.project_id = 'p' AND o.user_id = 'owner' AND m.project_id = 'p' AND m.user_id = proposer_user_id)
+        WHERE status = 'approved'`);
+    const issue = async () => (await commandsView(env, 'p', 'chat', 'owner')).unavailableReason;
+    await approve();
+    expect(await issue()).toBeNull();
+    const running = await start('test');
+    approvedByOldWorker();
+    expect(await issue()).toContain('review a new revision');
+    // The key is not released to a run that was admitted under the old approval.
+    await expect(
+      authorizeRun(env, running, { agentSessionId: 'a', revisionId, commitSha: SHA })
+    ).rejects.toThrow('Command authority changed before launch');
+    await expect(start('lint')).rejects.toThrow('need a new approval');
+
+    // Without a key nothing about the output changed. The word itself is not a key.
+    const keyless = await proposeRevision(env, caller, [
+      { name: 'secretName', argv: ['echo', '"secretName"'], requires: [], timeoutMs: 10000 },
+    ]);
+    await decideRevision(env, 'p', 'chat', 'owner', {
+      action: 'approve',
+      revisionId: keyless,
+      secrets: {},
+    });
+    approvedByOldWorker();
+    expect(await issue()).toBeNull();
+  });
+  it('refuses to approve a key from a page that said its output is discarded', async () => {
+    const approval = { action: 'approve' as const, revisionId };
+    await expect(
+      decideRevision(env, 'p', 'chat', 'owner', {
+        ...approval,
+        secrets: { 'fixture-key': 'synthetic-key' },
+      })
+    ).rejects.toThrow('Reload this page');
+    expect(sql.prepare('SELECT count(*) AS n FROM approved_command_secrets').get()).toEqual({
+      n: 0,
+    });
+    expect((await commandsView(env, 'p', 'chat', 'owner')).pending?.id).toBe(revisionId);
+    await approve();
+    expect((await commandsView(env, 'p', 'chat', 'owner')).active?.id).toBe(revisionId);
+  });
+  it('never stores half a character at the start of cut output', async () => {
+    await approve();
+    const run = await start('test');
+    await authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA });
+    const result = { status: 'failed', reason: 'command_failed', output: '😀'.repeat(8192) + 'x' };
+    const stored = await finishedRunForAgent(run.id, result);
+    expect(stored.output).toBe('😀'.repeat(4095) + 'x');
+    expect(stored.truncated).toBe(true);
+  });
   it('requires owner review, serves exact pending metadata and creates only a server revision link', async () => {
     await expect(start('test')).rejects.toThrow('approve');
     const view = await commandsView(env, 'p', 'chat', 'owner');
@@ -248,6 +396,7 @@ describe('approved commands v1 real D1 grants and attempts', () => {
         action: 'approve',
         revisionId,
         secrets: { 'fixture-key': 'x' },
+        outputReturned: true,
       })
     ).rejects.toThrow('owner');
     await approve();
@@ -358,7 +507,10 @@ describe('approved commands v1 real D1 grants and attempts', () => {
       reason: 'completed',
       commitSha: SHA,
     });
-    expect((await loadRun(env, 'p', 'chat', neverLaunched.id)).status).toBe('failed');
+    expect(await loadRun(env, 'p', 'chat', neverLaunched.id)).toMatchObject({
+      status: 'failed',
+      message: 'denied',
+    });
     const dirty = await start('test');
     await authorizeRun(env, dirty, { agentSessionId: 'a', revisionId, commitSha: SHA });
     await finishRun(env, dirty, {
@@ -370,7 +522,7 @@ describe('approved commands v1 real D1 grants and attempts', () => {
     await expect(start('build')).rejects.toThrow('test');
   });
 
-  it('encrypts revision-only keys and discards any raw keyed output before persistence', async () => {
+  it("encrypts revision-only keys and gives the agent a keyed run's redacted output and flags", async () => {
     await approve();
     await pass('test');
     await pass('build');
@@ -381,19 +533,47 @@ describe('approved commands v1 real D1 grants and attempts', () => {
     ).toEqual({ allowed: true, secret: 'synthetic-key' });
     const key = sql.prepare('SELECT * FROM approved_command_secrets').get();
     expect(JSON.stringify(key)).not.toContain('synthetic-key');
-    await finishRun(env, run, {
-      runId: run.id,
+    const result = await finishedRunForAgent(run.id, {
       status: 'passed',
-      commitSha: SHA,
       reason: 'completed',
-      output: 'synthetic-key RAW OUTPUT',
+      output: 'row <[REDACTED]> ok',
+      redacted: true,
     });
-    const result = runView(await loadRun(env, 'p', 'chat', run.id));
-    expect(result.status).toBe('passed');
-    expect(result.output).toBeUndefined();
-    expect(JSON.stringify(await commandsView(env, 'p', 'chat', 'owner'))).not.toContain(
-      'synthetic-key'
-    );
+    expect(result).toMatchObject({
+      status: 'passed',
+      message: 'completed',
+      output: 'row <[REDACTED]> ok',
+      redacted: true,
+      patternRedacted: false,
+      truncated: false,
+    });
+    const view = await commandsView(env, 'p', 'chat', 'owner');
+    expect(view.runs.find((item) => item.id === run.id)).toEqual(result);
+    expect(JSON.stringify(view)).not.toContain('synthetic-key');
+  });
+  it('keeps the output of a keyed run that failed and reports what it cut', async () => {
+    await approve();
+    await pass('test');
+    await pass('build');
+    await pass('lint');
+    const run = await start('check');
+    await authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA });
+    const { output: limit } = await commandLimits(env);
+    const result = await finishedRunForAgent(run.id, {
+      status: 'failed',
+      reason: 'command_failed',
+      output: `start${'.'.repeat(limit)}end`,
+      patternRedacted: true,
+    });
+    expect(result).toMatchObject({
+      status: 'failed',
+      message: 'command_failed',
+      redacted: false,
+      patternRedacted: true,
+      truncated: true,
+    });
+    expect(result.output).not.toContain('start');
+    expect(result.output?.endsWith('end')).toBe(true);
   });
   it('never releases keys on mismatched SHA, generation, owner, member, or agent authority', async () => {
     await approve();
@@ -468,9 +648,9 @@ describe('approved commands v1 real D1 grants and attempts', () => {
       "UPDATE project_members SET status='removed',removed_at='2027-01-01T00:00:00.000Z' WHERE project_id='p' AND user_id='owner'"
     );
     sql.exec("UPDATE project_members SET status='active' WHERE project_id='p' AND user_id='owner'");
-    await expect(start('build')).rejects.toThrow('authority changed');
+    await expect(start('build')).rejects.toThrow('need a new approval');
     expect((await commandsView(env, 'p', 'chat', 'owner')).unavailableReason).toContain(
-      'authority changed'
+      'need a new approval'
     );
     const fresh = await proposeRevision(env, caller, defs);
     await approve(fresh);
@@ -492,7 +672,7 @@ describe('approved commands v1 real D1 grants and attempts', () => {
       );
     expect((await transfer('owner', 'writer')).status).toBe(200);
     expect((await transfer('writer', 'owner')).status).toBe(200);
-    await expect(start('build')).rejects.toThrow('authority changed');
+    await expect(start('build')).rejects.toThrow('need a new approval');
     expect(
       sql
         .prepare(
@@ -511,6 +691,7 @@ describe('approved commands v1 real D1 grants and attempts', () => {
         action: 'approve',
         revisionId: edit,
         secrets: { 'fixture-key': 'x' },
+        outputReturned: true,
       })
     ).rejects.toThrow('no longer');
     await decideRevision(env, 'p', 'chat', 'owner', { action: 'decline', revisionId: replacement });
@@ -588,6 +769,7 @@ describe('approved commands v1 real D1 grants and attempts', () => {
       action: 'approve',
       revisionId,
       secrets: { 'fixture-key': 'synthetic-replacement' },
+      outputReturned: true,
     });
     await expect(start('check')).rejects.toThrow();
     for (const name of ['test', 'lint', 'build']) await pass(name);
@@ -1072,6 +1254,7 @@ describe('combined app callback JWT and browser routing', () => {
           action: 'approve',
           revisionId,
           secrets: { 'fixture-key': 'synthetic-key' },
+          outputReturned: true,
         }),
       },
       env

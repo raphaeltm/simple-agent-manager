@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -84,20 +83,13 @@ func (s *Server) acceptApprovedCommand(w http.ResponseWriter, ctx context.Contex
 		denyApprovedStart(w, job)
 		return
 	}
-	s.startApprovedAttempt(w, workspace, job, approvedCommandContext{containerID, user, cwd}, generation.CallbackGeneration, fingerprint)
+	s.startApprovedAttempt(w, workspace, job, sessionExecTarget{containerID, user, cwd}, generation.CallbackGeneration, fingerprint)
 }
 
 func decodeApprovedJob(w http.ResponseWriter, r *http.Request) (approvedCommandJob, bool) {
 	var job approvedCommandJob
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, int64(secretExecLimit("APPROVED_COMMAND_BODY_BYTES", defaultSecretExecBodyBytes))))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&job); err != nil {
+	if err := decodeOneJSON(http.MaxBytesReader(w, r.Body, int64(secretExecLimit("APPROVED_COMMAND_BODY_BYTES", defaultSecretExecBodyBytes))), &job); err != nil {
 		writeError(w, 400, "Invalid approved command job")
-		return job, false
-	}
-	var extra any
-	if dec.Decode(&extra) != io.EOF {
-		writeError(w, 400, "Expected one command object")
 		return job, false
 	}
 	if err := validateApprovedCommandJob(job); err != nil {
@@ -140,29 +132,19 @@ func (s *Server) replyToExistingApprovedCommand(w http.ResponseWriter, workspace
 }
 
 // Caller holds approvedCommandsMu.
-func (s *Server) startApprovedAttempt(w http.ResponseWriter, workspace string, job approvedCommandJob, target approvedCommandContext, generation, fingerprint string) {
-	// This bounded attempt owns its lifetime after acceptance, independently of
-	// the HTTP/chat connection. The host lease and teardown own cancellation.
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(job.Command.TimeoutMs)*time.Millisecond)
-	deadline, _ := ctx.Deadline()
-	release := func() { /* test context resolver has no SessionHost lease */ }
+func (s *Server) startApprovedAttempt(w http.ResponseWriter, workspace string, job approvedCommandJob, target sessionExecTarget, generation, fingerprint string) {
 	s.sessionHostMu.Lock()
-	owner := s.sessionHosts[workspace+":"+job.SessionID]
 	if !s.approvedCommandTaskMatchesLocked(workspace, job) {
 		s.sessionHostMu.Unlock()
-		cancel()
 		denyApprovedStart(w, job)
 		return
 	}
-	if owner != nil && owner.TrackSecretExecution(job.RunID, deadline, cancel) {
-		release = func() { owner.EndSecretExecution(job.RunID) }
-	} else if s.secretExecContextResolver == nil {
-		s.sessionHostMu.Unlock()
-		cancel()
-		denyApprovedStart(w, job)
-		return
-	}
+	ctx, cancel, release, leased := s.leaseSessionJobLocked(workspace, job.SessionID, job.RunID, time.Duration(job.Command.TimeoutMs)*time.Millisecond)
 	s.sessionHostMu.Unlock()
+	if !leased {
+		denyApprovedStart(w, job)
+		return
+	}
 	snapshot := approvedCommandSnapshot{WorkspaceID: workspace, SessionID: job.SessionID, Generation: generation, Fingerprint: fingerprint, Result: approvedCommandResult{RunID: job.RunID, Status: "running", Reason: "running"}}
 	raw, _ := json.Marshal(snapshot)
 	if err := s.store.UpsertJob(persistence.JobRecord{ID: job.RunID, Kind: approvedCommandKind, ScopeID: secretExecScope(workspace, job.SessionID), Status: "running", CurrentStep: fingerprint, ResultJSON: string(raw)}); err != nil {
@@ -278,17 +260,11 @@ func (s *Server) stopApprovedCommands(ctx context.Context) {
 	}
 	s.approvedCommandsMu.Lock()
 	s.approvedStopping = true
-	jobs := make([]*approvedCommandState, 0, len(s.approvedCommands))
+	jobs := make([]<-chan struct{}, 0, len(s.approvedCommands))
 	for _, state := range s.approvedCommands {
 		state.Cancel()
-		jobs = append(jobs, state)
+		jobs = append(jobs, state.Done)
 	}
 	s.approvedCommandsMu.Unlock()
-	for _, state := range jobs {
-		select {
-		case <-state.Done:
-		case <-ctx.Done():
-			return
-		}
-	}
+	awaitSessionJobs(ctx, jobs)
 }

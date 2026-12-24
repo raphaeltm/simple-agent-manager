@@ -8,19 +8,6 @@ import (
 	"unicode"
 )
 
-// RedactJobOutput applies the store's filters to one output field. It omits
-// output whose serialized form the same filters would damage. The store no longer
-// filters serialized records (redactPersistedJSON), so that part only matters to
-// a caller that does.
-func RedactJobOutput(value string) string {
-	clean := redactPersistedText(value)
-	raw, err := json.Marshal(clean)
-	if err != nil || !json.Valid([]byte(redactPersistedText(string(raw)))) {
-		return "[REDACTED]"
-	}
-	return clean
-}
-
 func redactPersistedText(value string) string {
 	if value == "" {
 		return ""
@@ -109,7 +96,8 @@ var commandOutputPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)((?:callbackToken|authorization|jwt|token|password|secret)\\?["']?\s*[:=]\s*` + terminalColour + `\\?["']?)(` + credentialRun + `)`),
 }
 
-// RedactCommandOutput masks text in an exec_with_secrets result that looks like
+// RedactCommandOutput masks text in an exec_with_secrets or approved command
+// result that looks like
 // a generated credential, and reports whether it did. The values the command
 // was given are already replaced exactly, so this only backs that up: unlike
 // redactPersistedText it leaves names, references and short sample values

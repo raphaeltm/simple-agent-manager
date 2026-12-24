@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"os"
-	"os/exec"
 	"time"
 
 	"github.com/workspace/vm-agent/internal/persistence"
@@ -18,28 +16,9 @@ func (s *Server) runSecretExec(ctx context.Context, state *secretExecState, argv
 	if state.ReleaseActivity != nil {
 		defer state.ReleaseActivity()
 	}
-	grace := time.Duration(secretExecLimit("SECRET_EXEC_GRACE_MS", defaultSecretExecGraceMs)) * time.Millisecond
 	metadata := state.Snapshot.Execution
-	args := secretexec.SupervisorArgs(grace)
-	var cmd *exec.Cmd
-	if metadata.ContainerID == "" {
-		cmd = exec.Command(args[0], args[1:]...)
-		cmd.Dir = metadata.Cwd
-		if s.secretExecBaseEnv != nil {
-			cmd.Env = standaloneWorkspaceExecEnv(state.WorkspaceID, s.secretExecBaseEnv, nil)
-		} else {
-			cmd.Env = standaloneWorkspaceExecEnv(state.WorkspaceID, os.Environ(), nil)
-		}
-	} else {
-		dockerArgs := []string{"exec", "-i"}
-		if metadata.User != "" {
-			dockerArgs = append(dockerArgs, "-u", metadata.User)
-		}
-		dockerArgs = append(dockerArgs, "-w", metadata.Cwd, metadata.ContainerID)
-		dockerArgs = append(dockerArgs, args...)
-		cmd = exec.Command(dockerBinaryPath, dockerArgs...)
-	}
-	result := secretexec.Run(ctx, cmd, secretexec.Input{Argv: argv, Env: values, Secrets: secrets, OutputLimit: secretExecLimit("SECRET_EXEC_OUTPUT_BYTES", defaultSecretExecOutputBytes), GracePeriod: grace, TransportGracePeriod: time.Duration(secretExecLimit("SECRET_EXEC_TRANSPORT_GRACE_MS", defaultSecretExecTransportGraceMs)) * time.Millisecond})
+	target := sessionExecTarget{metadata.ContainerID, metadata.User, metadata.Cwd}
+	result := s.execInSession(ctx, state.WorkspaceID, target, secretexec.Input{Argv: argv, Env: values, Secrets: secrets, OutputLimit: secretExecLimit("SECRET_EXEC_OUTPUT_BYTES", defaultSecretExecOutputBytes)})
 	status := "completed"
 	if result.ExitCode != 0 {
 		status = "failed"
@@ -51,13 +30,11 @@ func (s *Server) runSecretExec(ctx context.Context, state *secretExecState, argv
 		status = "timed_out"
 	}
 	state.Cancel()
-	var maskedOut, maskedErr bool
-	result.Stdout, maskedOut = persistence.RedactCommandOutput(result.Stdout)
-	result.Stderr, maskedErr = persistence.RedactCommandOutput(result.Stderr)
+	patternRedacted := redactSessionOutput(&result)
 	s.secretExecMu.Lock()
 	defer s.secretExecMu.Unlock()
 	state.Snapshot.Result = result
-	state.Snapshot.PatternRedacted = maskedOut || maskedErr
+	state.Snapshot.PatternRedacted = patternRedacted
 	state.Snapshot.Status = status
 	state.Snapshot.Execution.CompletedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	if err := s.persistSecretExecResultLocked(state); err != nil {
@@ -168,19 +145,13 @@ func (s *Server) writeSecretExecSnapshot(w http.ResponseWriter, job *persistence
 func (s *Server) stopSecretExecutions(ctx context.Context) {
 	s.stopApprovedCommands(ctx)
 	s.secretExecMu.Lock()
-	jobs := make([]*secretExecState, 0, len(s.secretExecJobs))
+	jobs := make([]<-chan struct{}, 0, len(s.secretExecJobs))
 	for _, state := range s.secretExecJobs {
 		state.Cancel()
-		jobs = append(jobs, state)
+		jobs = append(jobs, state.Done)
 	}
 	s.secretExecMu.Unlock()
-	for _, state := range jobs {
-		select {
-		case <-state.Done:
-		case <-ctx.Done():
-			return
-		}
-	}
+	awaitSessionJobs(ctx, jobs)
 }
 
 func (s *Server) resolveSecretExecContext(ctx context.Context, workspaceID, sessionID string) (string, string, string, error) {
