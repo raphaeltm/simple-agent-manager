@@ -154,10 +154,10 @@ test.describe('Inbox — Mobile', () => {
     const mock = state();
     const params = new URLSearchParams({ item: 'ask:q-vat', project: 'p-billing' });
     await openInbox(page, mock, `/inbox?${params.toString()}`);
-    await expect(page.getByTestId('inbox-stack-counter')).toHaveText(/1 of 3 from/);
+    await expect(page.getByTestId('inbox-stack-counter')).toHaveText(/1 of 3 in this group/);
     await page.getByRole('button', { name: 'Include VAT' }).click();
     await expect(page.getByTestId('inbox-receipt')).toContainText('Sent “Include VAT”');
-    await expect(page.getByTestId('inbox-stack-counter')).toHaveText(/1 of 2 from/);
+    await expect(page.getByTestId('inbox-stack-counter')).toHaveText(/1 of 2 in this group/);
     await expect(
       page.getByRole('heading', { name: 'Add the Stripe live webhook secret' })
     ).toBeVisible();
