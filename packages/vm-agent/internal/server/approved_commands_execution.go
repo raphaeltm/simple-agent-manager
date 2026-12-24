@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/workspace/vm-agent/internal/diagredact"
 	"github.com/workspace/vm-agent/internal/secretexec"
@@ -118,7 +119,7 @@ func (r *approvedCommandResult) recordOutput(execution secretexec.Result) {
 	// credential after it.
 	for _, stream := range []*string{&execution.Stdout, &execution.Stderr} {
 		if over := len(*stream) - approvedOutputLimit(); over > 0 {
-			*stream = (*stream)[over:]
+			*stream = trimPartialRune((*stream)[over:])
 			execution.Truncated = true
 		}
 	}
@@ -129,6 +130,16 @@ func (r *approvedCommandResult) recordOutput(execution secretexec.Result) {
 	}
 	r.Output += execution.Stderr
 	r.Redacted, r.Truncated = execution.Redacted, execution.Truncated
+}
+
+// trimPartialRune drops what a cut left of a character at the start of a tail.
+func trimPartialRune(tail string) string {
+	for i := 0; i < len(tail) && i < utf8.UTFMax; i++ {
+		if utf8.RuneStart(tail[i]) {
+			return tail[i:]
+		}
+	}
+	return tail
 }
 
 // A checkout is verified by Git inside the same container/user/cwd as the

@@ -321,28 +321,44 @@ describe('approved commands v1 real D1 grants and attempts', () => {
     expect(listed).not.toHaveProperty('truncated');
   });
   it('asks again for approvals given while keyed output was discarded', async () => {
+    // What the Worker before this one writes, at any time during the update.
+    const approvedByOldWorker = () =>
+      sql.exec(`UPDATE approved_command_revisions SET authority_json = (
+        SELECT json_array(o.removed_at, m.removed_at, NULL) FROM project_members o, project_members m
+        WHERE o.project_id = 'p' AND o.user_id = 'owner' AND m.project_id = 'p' AND m.user_id = proposer_user_id)
+        WHERE status = 'approved'`);
+    const issue = async () => (await commandsView(env, 'p', 'chat', 'owner')).unavailableReason;
     await approve();
-    const migration = readDbMigration('0277_command_output_flags.sql');
-    const reapproval = migration.slice(migration.indexOf('UPDATE approved_command_revisions'));
-    const keyless = await proposeRevision(
-      env,
-      caller,
-      defs.filter((def) => !('secretName' in def))
-    );
-    expect((await commandsView(env, 'p', 'chat', 'owner')).unavailableReason).toBeNull();
-    sql.exec(reapproval);
-    expect((await commandsView(env, 'p', 'chat', 'owner')).unavailableReason).toContain(
-      'review a new revision'
-    );
-    await expect(start('test')).rejects.toThrow();
-    // An approval without a key keeps working.
+    expect(await issue()).toBeNull();
+    const running = await start('test');
+    approvedByOldWorker();
+    expect(await issue()).toContain('review a new revision');
+    // The key is not released to a run that was admitted under the old approval.
+    await expect(
+      authorizeRun(env, running, { agentSessionId: 'a', revisionId, commitSha: SHA })
+    ).rejects.toThrow('Command authority changed before launch');
+    await expect(start('lint')).rejects.toThrow('need a new approval');
+
+    // Without a key nothing about the output changed. The word itself is not a key.
+    const keyless = await proposeRevision(env, caller, [
+      { name: 'secretName', argv: ['echo', '"secretName"'], requires: [], timeoutMs: 10000 },
+    ]);
     await decideRevision(env, 'p', 'chat', 'owner', {
       action: 'approve',
       revisionId: keyless,
       secrets: {},
     });
-    sql.exec(reapproval);
-    expect((await commandsView(env, 'p', 'chat', 'owner')).unavailableReason).toBeNull();
+    approvedByOldWorker();
+    expect(await issue()).toBeNull();
+  });
+  it('never stores half a character at the start of cut output', async () => {
+    await approve();
+    const run = await start('test');
+    await authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA });
+    const result = { status: 'failed', reason: 'command_failed', output: '😀'.repeat(8192) + 'x' };
+    const stored = await finishedRunForAgent(run.id, result);
+    expect(stored.output).toBe('😀'.repeat(4095) + 'x');
+    expect(stored.truncated).toBe(true);
   });
   it('requires owner review, serves exact pending metadata and creates only a server revision link', async () => {
     await expect(start('test')).rejects.toThrow('approve');

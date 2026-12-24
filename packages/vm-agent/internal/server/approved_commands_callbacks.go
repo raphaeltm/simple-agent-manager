@@ -12,6 +12,10 @@ import (
 	"time"
 )
 
+// approvedOutputRefused stands in for output the control plane would not accept,
+// so a reader can tell it from a command that printed nothing.
+const approvedOutputRefused = "[SAM could not save this command's output]"
+
 // A persisted workspace token may be needed before its SessionHost is restored.
 // Never fall back to a node token or another workspace's configured credential.
 func (s *Server) approvedCommandToken(workspace string) string {
@@ -95,11 +99,12 @@ func (s *Server) finishApprovedCommand(ctx context.Context, snapshot approvedCom
 				break
 			}
 		}
-		if err == nil && status == http.StatusBadRequest && report.Output != "" {
-			// The control plane may accept less output than this, or none while it is
-			// rolled back. The outcome matters more: report that alone.
-			slog.Warn("Approved command output refused; reporting the outcome alone", "runId", report.RunID, "outputBytes", len(report.Output))
-			report.Output, report.Redacted, report.PatternRedacted, report.Truncated = "", false, false, false
+		if err == nil && status == http.StatusBadRequest && report.Output != "" && report.Output != approvedOutputRefused {
+			// The control plane may accept less output than this, or no output flags
+			// while it is rolled back. The outcome matters more: report that, and say
+			// in the output's place that it was lost.
+			slog.Warn("Approved command output refused; reporting the outcome without it", "runId", report.RunID, "outputBytes", len(report.Output))
+			report.Output, report.Redacted, report.PatternRedacted, report.Truncated = approvedOutputRefused, false, false, false
 			continue
 		}
 		if err == nil && status >= 400 && status < 500 {

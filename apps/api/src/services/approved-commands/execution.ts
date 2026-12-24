@@ -209,7 +209,10 @@ export async function finishRun(env: Env, prior: RunRow, result: ApprovedCommand
           ? 'denied' // It exited zero, but SAM could not accept that as a pass.
           : result.reason;
   // The VM redacted this before it stored or sent it, with the same code as exec_with_secrets.
-  const output = result.output ? result.output.slice(-(await commandLimits(env)).output) : null;
+  // A cut inside a surrogate pair would leave half a character at the start.
+  const output = result.output
+    ? result.output.slice(-(await commandLimits(env)).output).replace(/^[\uDC00-\uDFFF]/, '')
+    : null;
   const truncated = result.truncated || (output ?? '').length < (result.output ?? '').length;
   const db = env.DATABASE;
   const resultId = ulid();

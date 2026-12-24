@@ -218,6 +218,22 @@ func TestApprovedCommandMasksBeforeCutting(t *testing.T) {
 	h.assertNowhere(t, j, result, value)
 }
 
+func TestApprovedCommandCutsBetweenCharacters(t *testing.T) {
+	t.Setenv("APPROVED_COMMAND_OUTPUT_BYTES", "16")
+	for printed, want := range map[string]string{
+		"界界界界":       "界界",       // 8 bytes would start inside the second character
+		"😀😀😀x":       "😀x",       // 8 bytes would start inside the second character
+		"abcdefghij": "cdefghij", // one byte each: nothing more is dropped
+	} {
+		h := newApprovedHarness(t)
+		j := h.job()
+		j.Command.Argv = []string{"printf", "%s", printed}
+		if result := h.run(t, j); result.Output != want || !result.Truncated {
+			t.Fatalf("%q was kept as %q, truncated=%v", printed, result.Output, result.Truncated)
+		}
+	}
+}
+
 // apps/api/tests/integration/approved-commands.test.ts posts the same file to
 // the finish route, so neither side can rename a field alone.
 func TestApprovedCommandResultMatchesTheControlPlaneContract(t *testing.T) {
@@ -260,8 +276,8 @@ func TestApprovedCommandReportsTheOutcomeWhenOutputIsRefused(t *testing.T) {
 	if len(h.finishes) != 2 || h.finishes[0].Output != "saw [REDACTED]" {
 		t.Fatalf("finishes %d", len(h.finishes))
 	}
-	if bare := h.finishes[1]; bare.Status != "passed" || bare.CommitSHA == nil || bare.Output != "" || bare.Redacted {
-		t.Fatal("the second report must carry the outcome and nothing else")
+	if bare := h.finishes[1]; bare.Status != "passed" || bare.CommitSHA == nil || bare.Output != approvedOutputRefused || bare.Redacted {
+		t.Fatal("the second report must carry the outcome and say the output was lost")
 	}
 	if result.Output != "saw [REDACTED]" {
 		t.Fatal("the VM lost the output it still holds")

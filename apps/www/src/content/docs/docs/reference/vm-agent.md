@@ -339,7 +339,8 @@ more characters of a multi-line key. Other text that looks like a generated cred
 commands only, so is what follows a word such as `password:` (`recordOutput` in
 `internal/server/approved_commands_execution.go`). All of it happens before output is stored or sent. A partial, encoded
 or altered copy of the key is not caught. Other processes in the container could
-read the key during a run.
+read the key during a run. If the control plane refuses a result because of its output, the VM agent reports the outcome
+with a note in the output's place (`finishApprovedCommand` in `internal/server/approved_commands_callbacks.go`).
 
 | Variable                                 | Default   | Description                                                                                                                              |
 | ---------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
