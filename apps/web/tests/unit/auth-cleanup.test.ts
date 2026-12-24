@@ -11,6 +11,31 @@ import {
   teardownAuthBroadcastListener,
 } from '../../src/lib/auth-cleanup';
 
+function mockBroadcastChannel() {
+  const postMessage = vi.fn();
+  const close = vi.fn();
+  const instances: MockBroadcastChannel[] = [];
+  class MockBroadcastChannel {
+    postMessage = postMessage;
+    close = close;
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    constructor() {
+      instances.push(this);
+    }
+  }
+  vi.stubGlobal('BroadcastChannel', MockBroadcastChannel);
+  initAuthBroadcastListener();
+  return {
+    postMessage,
+    close,
+    receive(type: string) {
+      const listener = instances.at(-1)?.onmessage;
+      if (!listener) throw new Error('BroadcastChannel listener was not initialized');
+      listener(new MessageEvent('message', { data: { type } }));
+    },
+  };
+}
+
 describe('auth-cleanup', () => {
   beforeEach(() => {
     resetAuthRevoked();
@@ -21,6 +46,7 @@ describe('auth-cleanup', () => {
   afterEach(() => {
     resetAuthRevoked();
     teardownAuthBroadcastListener();
+    vi.unstubAllGlobals();
   });
 
   describe('registerAuthCleanup', () => {
@@ -113,178 +139,69 @@ describe('auth-cleanup', () => {
 
   describe('cross-tab BroadcastChannel', () => {
     it('broadcastAuthRevocation sends a message without credential payload', () => {
-      teardownAuthBroadcastListener();
-
-      const postMessageSpy = vi.fn();
-      class MockBC {
-        postMessage = postMessageSpy;
-        close = vi.fn();
-        onmessage: ((event: MessageEvent) => void) | null = null;
-      }
-      vi.stubGlobal('BroadcastChannel', MockBC);
-
-      initAuthBroadcastListener();
+      const channel = mockBroadcastChannel();
       broadcastAuthRevocation();
 
-      expect(postMessageSpy).toHaveBeenCalledWith({ type: 'auth-revoked' });
-      const sentPayload = postMessageSpy.mock.calls[0][0];
+      expect(channel.postMessage).toHaveBeenCalledWith({ type: 'auth-revoked' });
+      const sentPayload = channel.postMessage.mock.calls[0][0];
       expect(Object.keys(sentPayload)).toEqual(['type']);
       expect(sentPayload).not.toHaveProperty('token');
       expect(sentPayload).not.toHaveProperty('userId');
       expect(sentPayload).not.toHaveProperty('session');
-
-      teardownAuthBroadcastListener();
-      vi.unstubAllGlobals();
     });
 
     it('receiving cross-tab revocation triggers local cleanup', () => {
-      teardownAuthBroadcastListener();
-
       const fn = vi.fn();
       const unreg = registerAuthCleanup(fn);
-
-      let messageHandler: ((event: MessageEvent) => void) | null = null;
-      class MockBC {
-        postMessage = vi.fn();
-        close = vi.fn();
-        set onmessage(handler: ((event: MessageEvent) => void) | null) {
-          messageHandler = handler;
-        }
-        get onmessage() {
-          return messageHandler;
-        }
-      }
-      vi.stubGlobal('BroadcastChannel', MockBC);
-
-      initAuthBroadcastListener();
+      const channel = mockBroadcastChannel();
 
       expect(isAuthRevoked()).toBe(false);
-      messageHandler?.({ data: { type: 'auth-revoked' } } as MessageEvent);
-
+      channel.receive('auth-revoked');
       expect(isAuthRevoked()).toBe(true);
       expect(fn).toHaveBeenCalledTimes(1);
-
       unreg();
-      teardownAuthBroadcastListener();
-      vi.unstubAllGlobals();
     });
 
     it('ignores messages with wrong type', () => {
-      teardownAuthBroadcastListener();
-
-      let messageHandler: ((event: MessageEvent) => void) | null = null;
-      class MockBC {
-        postMessage = vi.fn();
-        close = vi.fn();
-        set onmessage(handler: ((event: MessageEvent) => void) | null) {
-          messageHandler = handler;
-        }
-        get onmessage() {
-          return messageHandler;
-        }
-      }
-      vi.stubGlobal('BroadcastChannel', MockBC);
-
-      initAuthBroadcastListener();
-      messageHandler?.({ data: { type: 'something-else' } } as MessageEvent);
-
+      const channel = mockBroadcastChannel();
+      channel.receive('something-else');
       expect(isAuthRevoked()).toBe(false);
-
-      teardownAuthBroadcastListener();
-      vi.unstubAllGlobals();
     });
 
     it('does not loop when already revoked from cross-tab signal', () => {
-      teardownAuthBroadcastListener();
-
       const fn = vi.fn();
       const unreg = registerAuthCleanup(fn);
+      const channel = mockBroadcastChannel();
 
-      let messageHandler: ((event: MessageEvent) => void) | null = null;
-      class MockBC {
-        postMessage = vi.fn();
-        close = vi.fn();
-        set onmessage(handler: ((event: MessageEvent) => void) | null) {
-          messageHandler = handler;
-        }
-        get onmessage() {
-          return messageHandler;
-        }
-      }
-      vi.stubGlobal('BroadcastChannel', MockBC);
-
-      initAuthBroadcastListener();
-
-      messageHandler?.({ data: { type: 'auth-revoked' } } as MessageEvent);
+      channel.receive('auth-revoked');
       resetAuthRevoked();
-      messageHandler?.({ data: { type: 'auth-revoked' } } as MessageEvent);
-
+      channel.receive('auth-revoked');
       expect(fn).toHaveBeenCalledTimes(2);
-
       unreg();
-      teardownAuthBroadcastListener();
-      vi.unstubAllGlobals();
     });
 
     it('cross-tab revocation is idempotent when already revoked', () => {
-      teardownAuthBroadcastListener();
-
       const fn = vi.fn();
       const unreg = registerAuthCleanup(fn);
+      const channel = mockBroadcastChannel();
 
-      let messageHandler: ((event: MessageEvent) => void) | null = null;
-      class MockBC {
-        postMessage = vi.fn();
-        close = vi.fn();
-        set onmessage(handler: ((event: MessageEvent) => void) | null) {
-          messageHandler = handler;
-        }
-        get onmessage() {
-          return messageHandler;
-        }
-      }
-      vi.stubGlobal('BroadcastChannel', MockBC);
-
-      initAuthBroadcastListener();
-
-      messageHandler?.({ data: { type: 'auth-revoked' } } as MessageEvent);
-      messageHandler?.({ data: { type: 'auth-revoked' } } as MessageEvent);
-
+      channel.receive('auth-revoked');
+      channel.receive('auth-revoked');
       expect(fn).toHaveBeenCalledTimes(1);
-
       unreg();
-      teardownAuthBroadcastListener();
-      vi.unstubAllGlobals();
     });
 
     it('teardown closes the channel', () => {
+      const channel = mockBroadcastChannel();
       teardownAuthBroadcastListener();
-
-      const closeSpy = vi.fn();
-      class MockBroadcastChannel {
-        postMessage = vi.fn();
-        close = closeSpy;
-        onmessage: ((event: MessageEvent) => void) | null = null;
-      }
-      vi.stubGlobal('BroadcastChannel', MockBroadcastChannel);
-
-      initAuthBroadcastListener();
-      teardownAuthBroadcastListener();
-
-      expect(closeSpy).toHaveBeenCalledTimes(1);
-
-      vi.unstubAllGlobals();
+      expect(channel.close).toHaveBeenCalledTimes(1);
     });
 
     it('gracefully handles environments without BroadcastChannel', () => {
-      teardownAuthBroadcastListener();
       vi.stubGlobal('BroadcastChannel', undefined);
-
       expect(() => initAuthBroadcastListener()).not.toThrow();
       expect(() => broadcastAuthRevocation()).not.toThrow();
       expect(() => teardownAuthBroadcastListener()).not.toThrow();
-
-      vi.unstubAllGlobals();
     });
   });
 
