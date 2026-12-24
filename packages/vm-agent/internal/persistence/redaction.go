@@ -113,7 +113,9 @@ var commandOutputPatterns = []*regexp.Regexp{
 // a generated credential, and reports whether it did. The values the command
 // was given are already replaced exactly, so this only backs that up: unlike
 // redactPersistedText it leaves names, references and short sample values
-// (`token: ${{ secrets.X }}`, `API_TOKEN="x"`) as the command printed them.
+// (`token: ${{ secrets.X }}`, `API_TOKEN="x"`) as the command printed them. A
+// long value with a letter and a digit is masked even when it is only a path or
+// an expression (`secret = config.v2.credentials`).
 func RedactCommandOutput(value string) (string, bool) {
 	masked := false
 	for _, pattern := range commandOutputPatterns {

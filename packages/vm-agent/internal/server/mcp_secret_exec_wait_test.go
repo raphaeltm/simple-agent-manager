@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -214,15 +215,19 @@ func TestSecretExecStoresReadableOutputAndReportsPatternRedaction(t *testing.T) 
 	if snapshot.Stdout != "API_TOKEN=\"x\"\ntoken: ${{ secrets.X }}\n" || snapshot.PatternRedacted || snapshot.Redacted {
 		t.Fatalf("ordinary output changed: %q pattern=%v exact=%v", snapshot.Stdout, snapshot.PatternRedacted, snapshot.Redacted)
 	}
-	_, first := h.start("ws", 2, "?waitMs=8000", `printf 'Authorization: Bearer `+generated+`' >&2`)
+	_, first := h.start("ws", 2, "?waitMs=8000", `printf 'deploy_token=`+generated+`'; printf 'Authorization: Bearer `+generated+`' >&2`)
 	rec, stored := h.status("ws", 2, "")
 	for _, got := range []secretExecSnapshot{first, stored} {
-		if got.Stderr != "Authorization: Bearer [REDACTED]" || !got.PatternRedacted || got.Redacted {
+		if got.Stdout != "deploy_token=[REDACTED]" || got.Stderr != "Authorization: Bearer [REDACTED]" || !got.PatternRedacted || got.Redacted {
 			t.Fatalf("pattern=%v exact=%v", got.PatternRedacted, got.Redacted)
 		}
 	}
 	if strings.Contains(rec.Body.String(), generated) {
 		t.Fatal("credential-like text stored")
+	}
+	// The name the API reads (secret-exec-tools.ts); it drops fields it does not know.
+	if !strings.Contains(rec.Body.String(), `"patternRedacted":true`) {
+		t.Fatal("the answer does not carry patternRedacted")
 	}
 }
 
@@ -254,6 +259,23 @@ func TestSecretExecErrorsNameTheirCause(t *testing.T) {
 	h.s.secretExecContextResolver = nil
 	if got := secretExecErrorCode(t, post(func(*secretExecRequest) {})); got != secretExecCodeSessionInactive {
 		t.Errorf("code %q, want %q", got, secretExecCodeSessionInactive)
+	}
+}
+
+func TestSecretExecRefusesAnotherContainer(t *testing.T) {
+	h := newSecretExecHarness(t)
+	h.s.config.Role = "standalone" // the workspace's current container is ""
+	h.s.workspaces = map[string]*WorkspaceRuntime{"ws": {ID: "ws", Status: "running", WorkspaceDir: h.dir}}
+	for _, tc := range []struct{ workspace, launched, want string }{
+		{"ws", "", ""},
+		{"ws", "earlier-container", secretExecCodeContainerChanged},
+		{"gone", "", secretExecCodeContainerUnavailable},
+	} {
+		err := h.s.requireSessionContainer(context.Background(), tc.workspace, tc.launched)
+		var refusal secretExecContextError
+		if errors.As(err, &refusal); refusal.code != tc.want || (err == nil) != (tc.want == "") {
+			t.Errorf("%s/%s: %v, want code %q", tc.workspace, tc.launched, err, tc.want)
+		}
 	}
 }
 

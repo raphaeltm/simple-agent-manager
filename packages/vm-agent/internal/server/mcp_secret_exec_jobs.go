@@ -197,15 +197,24 @@ func (s *Server) resolveSecretExecContext(ctx context.Context, workspaceID, sess
 	if !active {
 		return "", "", "", secretExecContextError{secretExecCodeSessionInactive, "Agent process is not active"}
 	}
+	if err := s.requireSessionContainer(ctx, workspaceID, launched); err != nil {
+		return "", "", "", err
+	}
+	return launched, user, cwd, nil
+}
+
+// requireSessionContainer refuses a job when the workspace no longer runs the
+// container the agent was started in.
+func (s *Server) requireSessionContainer(ctx context.Context, workspaceID, launched string) error {
 	current, _, _, err := s.resolveContainerForWorkspaceContext(ctx, workspaceID)
 	if err != nil {
 		slog.Warn("secret exec: session container lookup failed", "workspaceId", workspaceID, "error", err)
-		return "", "", "", secretExecContextError{secretExecCodeContainerUnavailable, "Session container could not be found"}
+		return secretExecContextError{secretExecCodeContainerUnavailable, "Session container could not be found"}
 	}
 	if launched != current {
-		return "", "", "", secretExecContextError{secretExecCodeContainerChanged, "Session container changed"}
+		return secretExecContextError{secretExecCodeContainerChanged, "Session container changed"}
 	}
-	return current, user, cwd, nil
+	return nil
 }
 
 func (s *Server) cancelSecretExecutionsForOwner(workspace, session string) {

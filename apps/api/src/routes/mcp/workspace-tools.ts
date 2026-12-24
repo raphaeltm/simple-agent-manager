@@ -99,6 +99,20 @@ export function vmAgentUrlForPath(env: Env, nodeId: string, path: string): strin
   return `${getNodeBackendBaseUrl(nodeId, env)}${path}`;
 }
 
+async function nodeManagementHeaders(
+  env: Env,
+  userId: string,
+  nodeId: string,
+  workspaceId: string
+): Promise<Record<string, string>> {
+  const { token } = await signNodeManagementToken(userId, nodeId, workspaceId, env);
+  return {
+    Authorization: `Bearer ${token}`,
+    'X-SAM-Node-Id': nodeId,
+    'X-SAM-Workspace-Id': workspaceId,
+  };
+}
+
 function vmAgentToolUrl(
   env: Env,
   nodeId: string,
@@ -191,16 +205,10 @@ export async function proxyToVmAgentWithNodeManagement(
   timeoutOverrideMs?: number
 ): Promise<unknown> {
   const workspace = await lookupWorkspaceForVmAgent(env, workspaceId, projectId);
-  const { token } = await signNodeManagementToken(userId, workspace.nodeId, workspaceId, env);
   const vmUrl = vmAgentToolUrl(env, workspace.nodeId, workspaceId, toolPath);
   const timeoutMs = timeoutOverrideMs ?? getWorkspaceToolTimeout(env);
 
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${token}`,
-    'X-SAM-Node-Id': workspace.nodeId,
-    'X-SAM-Workspace-Id': workspaceId,
-  };
-
+  const headers = await nodeManagementHeaders(env, userId, workspace.nodeId, workspaceId);
   return fetchVmAgentJson(env, workspace.nodeId, vmUrl, method, headers, body, timeoutMs);
 }
 
@@ -215,7 +223,6 @@ export async function startBuildPublishJobOnVm(
   timeoutOverrideMs?: number
 ): Promise<unknown> {
   void projectId;
-  const { token } = await signNodeManagementToken(userId, nodeId, workspaceId, env);
   const path = `/workspaces/${encodeURIComponent(workspaceId)}/mcp/build-and-publish-jobs/${encodeURIComponent(publishJobId)}/start`;
   const vmUrl = vmAgentUrlForPath(env, nodeId, path);
   const timeoutMs = timeoutOverrideMs ?? getWorkspaceToolTimeout(env);
@@ -224,11 +231,7 @@ export async function startBuildPublishJobOnVm(
     nodeId,
     vmUrl,
     'POST',
-    {
-      Authorization: `Bearer ${token}`,
-      'X-SAM-Node-Id': nodeId,
-      'X-SAM-Workspace-Id': workspaceId,
-    },
+    await nodeManagementHeaders(env, userId, nodeId, workspaceId),
     body,
     timeoutMs
   );
@@ -243,18 +246,13 @@ export async function cancelBuildPublishJobOnVm(
   publishJobId: string,
   timeoutMs: number
 ): Promise<unknown> {
-  const { token } = await signNodeManagementToken(userId, nodeId, workspaceId, env);
   const path = `/workspaces/${encodeURIComponent(workspaceId)}/mcp/build-and-publish-jobs/${encodeURIComponent(publishJobId)}/cancel`;
   return fetchVmAgentJson(
     env,
     nodeId,
     vmAgentUrlForPath(env, nodeId, path),
     'POST',
-    {
-      Authorization: `Bearer ${token}`,
-      'X-SAM-Node-Id': nodeId,
-      'X-SAM-Workspace-Id': workspaceId,
-    },
+    await nodeManagementHeaders(env, userId, nodeId, workspaceId),
     {},
     timeoutMs,
     { noWakeContainer: true, recoverContainerOnTimeout: false }
@@ -477,12 +475,6 @@ async function proxyWorkspaceJobOnVm(
   waitMs = 0
 ): Promise<unknown> {
   const workspace = await lookupWorkspaceForVmAgent(env, caller.workspaceId, caller.projectId);
-  const { token } = await signNodeManagementToken(
-    caller.userId,
-    workspace.nodeId,
-    workspace.id,
-    env
-  );
   const base = `/workspaces/${encodeURIComponent(workspace.id)}/mcp/${family}`;
   const query = new URLSearchParams();
   if (operation !== 'start') query.set('agentSessionId', caller.agentSessionId ?? '');
@@ -498,11 +490,7 @@ async function proxyWorkspaceJobOnVm(
     workspace.nodeId,
     vmAgentUrlForPath(env, workspace.nodeId, path),
     operation === 'status' ? 'GET' : 'POST',
-    {
-      Authorization: `Bearer ${token}`,
-      'X-SAM-Node-Id': workspace.nodeId,
-      'X-SAM-Workspace-Id': workspace.id,
-    },
+    await nodeManagementHeaders(env, caller.userId, workspace.nodeId, workspace.id),
     body,
     getWorkspaceToolTimeout(env),
     { noWakeContainer: true, recoverContainerOnTimeout: false }
