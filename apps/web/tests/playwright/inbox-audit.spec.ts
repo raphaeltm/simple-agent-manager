@@ -13,7 +13,13 @@ import {
   screenshot,
   seedTheme,
 } from './audit-helpers';
-import { type InboxMockState, KIND_ITEMS, MANY_ITEMS, setupInboxMocks } from './inbox-fixtures';
+import {
+  ARCHIVED_HISTORY,
+  type InboxMockState,
+  KIND_ITEMS,
+  MANY_ITEMS,
+  setupInboxMocks,
+} from './inbox-fixtures';
 
 function state(items = MANY_ITEMS, extra: Partial<InboxMockState> = {}): InboxMockState {
   return { items, answered: [], archived: [], ...extra };
@@ -41,6 +47,19 @@ async function expectComposerPinned(page: Page) {
     return main ? main.scrollHeight - main.clientHeight : 0;
   });
   expect(mainOverflow).toBeLessThanOrEqual(1);
+}
+
+/**
+ * The Archived list renders in the server's order (newest activity first) and each closed row
+ * says when it was handled, so the top row reads "Answered 4m ago" (5m once a minute of the run has
+ * passed) and the last "Archived 8d ago".
+ */
+async function expectArchiveNewestFirst(page: Page) {
+  const rows = page.getByTestId('inbox-row');
+  await expect(rows.first()).toContainText('Review the archive sort fix before it ships');
+  await expect(rows.first()).toContainText(/Answered \d+m ago/);
+  await expect(rows.last()).toContainText('Weekly cost report');
+  await expect(rows.last()).toContainText('Archived 8d ago');
 }
 
 /** Kinds answered only by a reply (a free-text question) or not at all yet (a human task). */
@@ -113,6 +132,25 @@ test.describe('Inbox — Mobile', () => {
     await assertNoOverflow(page);
     await assertNoClippedOverflow(page);
     await screenshot(page, 'inbox-updates');
+  });
+
+  test('Archived chip: newest activity first, reachable by scrolling the chip row', async ({
+    page,
+  }) => {
+    await openInbox(page, state(MANY_ITEMS, { history: ARCHIVED_HISTORY }));
+    const chip = page
+      .getByRole('group', { name: 'Inbox filters' })
+      .getByRole('button', { name: 'Archived', exact: true });
+    await chip.scrollIntoViewIfNeeded();
+    await chip.click();
+    await expect(chip).toHaveAttribute('aria-pressed', 'true');
+    const box = await chip.boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(375);
+    await expectArchiveNewestFirst(page);
+    await assertNoOverflow(page);
+    await assertNoClippedOverflow(page);
+    await screenshot(page, 'inbox-archived-mobile');
   });
 
   test('empty inbox', async ({ page }) => {
@@ -230,19 +268,18 @@ test.describe('Inbox — Desktop', () => {
     await expectListScrollsInsideFixedPane(page, 'inbox-desktop-list-scrolled');
   });
 
-  test('the ⋯ menu paints over the panes and opens Archived', async ({ page }) => {
-    await openInbox(page, state());
-    await page.getByRole('button', { name: 'More filters' }).click();
-    const archived = page.getByRole('button', { name: 'Archived', exact: true });
-    await expect(archived).toBeVisible();
-    // A real click: fails if a pane paints over the menu.
-    await archived.click({ trial: true });
-    await screenshot(page, 'inbox-desktop-more-menu');
-    await archived.click();
-    await expect(page.getByRole('button', { name: /^Archived/ })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    );
+  test('the Archived chip opens the archive, newest activity first', async ({ page }) => {
+    await openInbox(page, state(MANY_ITEMS, { history: ARCHIVED_HISTORY }));
+    const chip = page
+      .getByRole('group', { name: 'Inbox filters' })
+      .getByRole('button', { name: 'Archived', exact: true });
+    await expect(chip).toBeVisible();
+    await chip.click();
+    await expect(chip).toHaveAttribute('aria-pressed', 'true');
+    await expectArchiveNewestFirst(page);
+    await assertNoOverflow(page);
+    await assertNoClippedOverflow(page);
+    await screenshot(page, 'inbox-desktop-archived');
   });
 
   test('header is one row; the purpose sits behind ?', async ({ page }) => {
@@ -254,18 +291,20 @@ test.describe('Inbox — Desktop', () => {
     const help = page.getByRole('button', { name: 'About the inbox' });
     const helpBox = await help.boundingBox();
     const chips = await page.getByRole('group', { name: 'Inbox filters' }).boundingBox();
-    const more = await page.getByRole('button', { name: 'More filters' }).boundingBox();
+    const archived = await page
+      .getByRole('group', { name: 'Inbox filters' })
+      .getByRole('button', { name: 'Archived', exact: true })
+      .boundingBox();
     const headerBox = await header.boundingBox();
     const centre = (b: { y: number; height: number }) => b.y + b.height / 2;
-    // Title, ?, chips and ⋯ share one row, left to right.
-    for (const box of [helpBox!, chips!, more!]) {
+    // Title, ? and the chips (Archived last) share one row, left to right.
+    for (const box of [helpBox!, chips!, archived!]) {
       expect(Math.abs(centre(box) - centre(title!))).toBeLessThanOrEqual(4);
     }
     expect(title!.x + title!.width).toBeLessThanOrEqual(helpBox!.x + 1);
     expect(helpBox!.x + helpBox!.width).toBeLessThanOrEqual(chips!.x + 1);
-    expect(chips!.x + chips!.width).toBeLessThanOrEqual(more!.x + 1);
-    // ⋯ follows the last chip rather than sitting at the far edge of the row.
-    expect(more!.x - (chips!.x + chips!.width)).toBeLessThanOrEqual(12);
+    // At 1280px every chip, Archived included, is visible without scrolling the row.
+    expect(archived!.x + archived!.width).toBeLessThanOrEqual(chips!.x + chips!.width + 1);
     expect(headerBox!.height).toBeLessThanOrEqual(72);
     await expect(page.getByText(/What your agents need from you/)).toHaveCount(0);
     await screenshot(page, 'inbox-desktop-header');
@@ -291,11 +330,11 @@ test.describe('Inbox — Desktop', () => {
     await page.setViewportSize({ width: 800, height: 700 });
     await openInbox(page, state(), '/projects/p-billing/inbox');
     const title = await page.getByRole('heading', { level: 1, name: 'Inbox' }).boundingBox();
-    const more = await page.getByRole('button', { name: 'More filters' }).boundingBox();
+    const chips = await page.getByRole('group', { name: 'Inbox filters' }).boundingBox();
     expect(
-      Math.abs(title!.y + title!.height / 2 - (more!.y + more!.height / 2))
+      Math.abs(title!.y + title!.height / 2 - (chips!.y + chips!.height / 2))
     ).toBeLessThanOrEqual(4);
-    expect(more!.x + more!.width).toBeLessThanOrEqual(800);
+    expect(chips!.x + chips!.width).toBeLessThanOrEqual(800);
     await assertNoOverflow(page);
     await assertNoClippedOverflow(page);
     await screenshot(page, 'inbox-narrow-desktop-header');
@@ -312,16 +351,15 @@ test.describe('Inbox — Desktop', () => {
       const backBox = await back.boundingBox();
       const title = await page.getByRole('heading', { level: 1, name: 'Inbox' }).boundingBox();
       const chips = await page.getByRole('group', { name: 'Inbox filters' }).boundingBox();
-      const more = await page.getByRole('button', { name: 'More filters' }).boundingBox();
       const centre = (b: { y: number; height: number }) => b.y + b.height / 2;
-      for (const box of [backBox!, chips!, more!]) {
+      for (const box of [backBox!, chips!]) {
         expect(Math.abs(centre(box) - centre(title!))).toBeLessThanOrEqual(4);
       }
       // Icon-only below lg: the label costs no width there.
       expect(backBox!.width).toBeLessThanOrEqual(width < 1024 ? 44 : 200);
       // At least two whole chips stay visible beside the title.
       expect(chips!.width).toBeGreaterThanOrEqual(180);
-      expect(more!.x + more!.width).toBeLessThanOrEqual(width);
+      expect(chips!.x + chips!.width).toBeLessThanOrEqual(width);
       await assertNoOverflow(page);
       await assertNoClippedOverflow(page);
       await screenshot(page, `inbox-from-overview-header-${width}`);

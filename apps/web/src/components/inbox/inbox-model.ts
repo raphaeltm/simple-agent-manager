@@ -40,8 +40,8 @@ import {
 
 /**
  * Pure inbox view model (slice C, spec idea 01M7G03ZCQ6TM6CMEYDRKQ8ST9 section 4.1). Items arrive
- * sorted by the server (live deadlines, then blocking oldest first, then the rest oldest first);
- * this module only groups them into stacks and words them.
+ * sorted by the server (live deadlines, then blocking oldest first, then the rest oldest first;
+ * Archived newest activity first); this module only groups them into stacks and words them.
  */
 
 /** Chips: the server filters plus Updates (the existing FYI notifications). */
@@ -53,16 +53,10 @@ export const INBOX_CHIPS: { value: InboxView; label: string }[] = [
   { value: 'tasks', label: 'Tasks' },
   { value: 'reviews', label: 'Reviews' },
   { value: 'updates', label: 'Updates' },
+  { value: 'archived', label: 'Archived' },
 ];
 
-const VIEWS: readonly InboxView[] = [
-  'needs_you',
-  'blocking',
-  'tasks',
-  'reviews',
-  'updates',
-  'archived',
-];
+const VIEWS: readonly InboxView[] = INBOX_CHIPS.map((chip) => chip.value);
 
 export function parseInboxView(value: string | null): InboxView {
   return (VIEWS as readonly string[]).includes(value ?? '') ? (value as InboxView) : 'needs_you';
@@ -167,6 +161,26 @@ export function agentStateLong(item: InboxItem): string | null {
 /** Compact age of an item ("12m", "3h 5m", "2d"). */
 export function formatAge(iso: string, now: number): string {
   return formatMsSpan(now - Date.parse(iso));
+}
+
+const CLOSED_VERBS: Partial<Record<InboxItem['status'], string>> = {
+  archived: 'Archived',
+  answered: 'Answered',
+  done: 'Done',
+};
+
+/**
+ * The age segment of a row. An open item shows how long it has waited; a closed one (listed only
+ * under Archived, which the server sorts by last activity) shows when it was closed or last
+ * replied to, so the list reads newest first like an email archive.
+ */
+export function rowAge(item: InboxItem, now: number): string {
+  const verb = CLOSED_VERBS[item.status];
+  if (!verb) return formatAge(item.createdAt, now);
+  const times = [item.updatedAt, item.latestReply?.repliedAt, item.createdAt]
+    .map((iso) => (iso ? Date.parse(iso) : Number.NaN))
+    .filter(Number.isFinite);
+  return `${verb} ${formatMsSpan(now - Math.max(...times))} ago`;
 }
 
 /** SAM's actions on an error item (slice E). Unknown action ids are ignored. */

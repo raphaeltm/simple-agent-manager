@@ -9,7 +9,9 @@
  *
  * Sort: tier 0 items with a live deadline (permissions, asks with a due time), tier 1 blocking,
  * tier 2 the rest; inside a tier the items of one chat (or group) stay together as a stack,
- * stacks ordered by their oldest item, items oldest first.
+ * stacks ordered by their oldest item, items oldest first. Archived is read like an email
+ * archive instead: newest activity first (`activity_at`: archived, answered, replied to or acted
+ * on), stacks ordered by their newest item, so what was just handled is on the first page.
  *
  * `attention_json` holds one marker per chat, so a chat lists one permission (or one question
  * asked before slice G) at a time until slice J moves permissions into `asks`.
@@ -245,6 +247,8 @@ export function inboxItemsSql(
         WHERE waiting.project_id = base.project_id AND waiting.item_ref = ${replyRefSql('base')}
           AND waiting.agent_acted_at IS NULL AND waiting.delivery_state = 'pending') AS pending_reply_at,
       COALESCE(lr.permission_rejected, 0) AS permission_rejected, lr.agent_acted_at AS agent_acted_at,
+      MAX(COALESCE(base.updated_at, base.created_at), base.created_at,
+        COALESCE(lr.replied_at, 0), COALESCE(lr.agent_acted_at, 0)) AS activity_at,
       CASE WHEN ${inboxWithAgentSql('base.project_id', replyRefSql('base'), input.pendingReplySince)} THEN 1 ELSE 0 END AS with_agent
       FROM (${parts.map((part) => part.sql).join('\nUNION ALL\n')}) base
       LEFT JOIN inbox_replies lr ON lr.project_id = base.project_id
@@ -263,6 +267,28 @@ function replyRefSql(alias: string): string {
   return `CASE WHEN ${alias}.store = 'attention'
     THEN 'attention:' || ${alias}.item_id || ':' || ${alias}.marker_id
     ELSE ${alias}.store || ':' || ${alias}.item_id END`;
+}
+
+/**
+ * The sort keys of a list page, and the direction the cursor moves in. Every key runs the same
+ * way, so the row-value comparison resumes exactly after the last row of the previous page.
+ */
+function listOrder(filter: InboxFilter) {
+  if (filter === 'archived')
+    return {
+      tier: '0',
+      anchor: 'MAX(activity_at) OVER (PARTITION BY stack_key)',
+      time: 'activity_at',
+      direction: 'DESC',
+      after: '<',
+    } as const;
+  return {
+    tier: 'tier',
+    anchor: 'MIN(created_at) OVER (PARTITION BY tier, stack_key)',
+    time: 'created_at',
+    direction: 'ASC',
+    after: '>',
+  } as const;
 }
 
 function parseCursor(cursor: string | undefined) {
@@ -295,9 +321,13 @@ export async function listInbox(
   });
   // `needs_you` lists what this viewer can act on; the other filters list everything assigned.
   const actable = filter === 'needs_you' ? 'WHERE can_act = 1' : '';
+  const order = listOrder(filter);
+  const keys =
+    'ranked.sort_tier, ranked.stack_anchor, ranked.stack_key, ranked.sort_time, ranked.sort_ref';
   const sql = `WITH items AS (${items.sql}),
     ranked AS (
-      SELECT items.*, MIN(created_at) OVER (PARTITION BY tier, stack_key) AS stack_anchor,
+      SELECT items.*, ${order.tier} AS sort_tier, ${order.anchor} AS stack_anchor,
+        ${order.time} AS sort_time,
         store || ':' || item_id || ':' || COALESCE(marker_id, '') AS sort_ref
       FROM items ${actable}
     )
@@ -307,12 +337,11 @@ export async function listInbox(
     LEFT JOIN projects p ON p.id = ranked.project_id
     LEFT JOIN session_summaries ss ON ss.id = ranked.session_id AND ss.project_id = ranked.project_id
     LEFT JOIN tasks t ON t.id = ranked.task_id AND t.project_id = ranked.project_id
-    ${
-      cursor
-        ? 'WHERE (ranked.tier, ranked.stack_anchor, ranked.stack_key, ranked.created_at, ranked.sort_ref) > (?, ?, ?, ?, ?)'
-        : ''
-    }
-    ORDER BY ranked.tier, ranked.stack_anchor, ranked.stack_key, ranked.created_at, ranked.sort_ref
+    ${cursor ? `WHERE (${keys}) ${order.after} (?, ?, ?, ?, ?)` : ''}
+    ORDER BY ${keys
+      .split(', ')
+      .map((key) => `${key} ${order.direction}`)
+      .join(', ')}
     LIMIT ?`;
   const result = await ctx.env.DATABASE.prepare(sql)
     .bind(...items.params, ...(cursor ?? []), limit + 1)
@@ -345,10 +374,10 @@ export async function listInbox(
     nextCursor:
       rows.length > limit && last
         ? JSON.stringify([
-            last.tier,
+            last.sort_tier,
             last.stack_anchor,
             last.stack_key,
-            last.created_at,
+            last.sort_time,
             last.sort_ref,
           ])
         : null,

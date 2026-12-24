@@ -415,12 +415,96 @@ export const UPDATES = [
   },
 ];
 
+/**
+ * Archived history as the server returns it: newest activity first, whatever order the items were
+ * asked in (the oldest ask was handled last), with a long title, an answered review and a chat
+ * stack of two.
+ */
+export const ARCHIVED_HISTORY: Item[] = [
+  base({
+    ref: 'ask:h-recent',
+    kind: 'review',
+    title: 'Review the archive sort fix before it ships',
+    status: 'answered',
+    createdAt: new Date(NOW - 3 * 24 * 60 * MIN).toISOString(),
+    updatedAt: new Date(NOW - 4 * MIN).toISOString(),
+    answerSpec: { type: 'acknowledge' },
+    canAct: false,
+    canReply: false,
+    // The server reports a closed ask as not blocking anyone.
+    blocking: false,
+    agentState: 'finished',
+  }),
+  base({
+    ref: 'ask:h-stack-2',
+    title: 'Which region should the staging database move to?',
+    status: 'archived',
+    stackKey: 'stack-h-chat',
+    topic: 'Move staging database',
+    createdAt: new Date(NOW - 5 * 60 * MIN).toISOString(),
+    updatedAt: new Date(NOW - 2 * 60 * MIN).toISOString(),
+    canAct: false,
+    canReply: false,
+    // The server reports a closed ask as not blocking anyone.
+    blocking: false,
+    agentState: 'finished',
+  }),
+  base({
+    ref: 'ask:h-stack-1',
+    title: 'Can I drop the unused replica?',
+    status: 'archived',
+    stackKey: 'stack-h-chat',
+    topic: 'Move staging database',
+    createdAt: new Date(NOW - 6 * 60 * MIN).toISOString(),
+    updatedAt: new Date(NOW - 5 * 60 * MIN).toISOString(),
+    canAct: false,
+    canReply: false,
+    // The server reports a closed ask as not blocking anyone.
+    blocking: false,
+    agentState: 'finished',
+  }),
+  base({
+    ref: 'ask:h-long',
+    projectId: 'p-site',
+    title:
+      'A very long archived question title that keeps going so the row has to wrap across several lines on a phone, with a URL https://example.com/a/really/long/path/that/does/not/break/naturally/anywhere',
+    status: 'archived',
+    createdAt: new Date(NOW - 26 * 60 * MIN).toISOString(),
+    updatedAt: new Date(NOW - 25 * 60 * MIN).toISOString(),
+    canAct: false,
+    canReply: false,
+    // The server reports a closed ask as not blocking anyone.
+    blocking: false,
+    agentState: 'finished',
+  }),
+  base({
+    ref: 'ask:h-old',
+    projectId: 'p-x',
+    kind: 'result',
+    title: 'Weekly cost report',
+    status: 'archived',
+    createdAt: new Date(NOW - 9 * 24 * 60 * MIN).toISOString(),
+    updatedAt: new Date(NOW - 8 * 24 * 60 * MIN).toISOString(),
+    answerSpec: { type: 'acknowledge' },
+    canAct: false,
+    canReply: false,
+    // The server reports a closed ask as not blocking anyone.
+    blocking: false,
+    agentState: 'finished',
+  }),
+];
+
 export interface InboxMockState {
   items: Item[];
   /** Fail the list read (error state). */
   listStatus?: number;
   answered: string[];
   archived: string[];
+  /**
+   * Items archived before this run, in the server's Archived order (newest activity first). They
+   * list under Archived after anything archived or replied to this run.
+   */
+  history?: Item[];
   /** Refs replied to this run: they leave Needs you and list under Archived as with the agent. */
   replied?: string[];
   /** Reply request bodies, in order. */
@@ -480,13 +564,16 @@ export async function setupInboxMocks(page: Page, state: InboxMockState) {
             : filter === 'reviews'
               ? scoped.filter((item) => item.kind === 'review')
               : filter === 'archived'
-                ? state.items
-                    .filter((item) => state.archived.includes(item.ref) || withAgent(item))
-                    .map((item) =>
-                      withAgent(item)
-                        ? { ...item, withAgent: true }
-                        : { ...item, status: 'archived' }
-                    )
+                ? [
+                    ...state.items
+                      .filter((item) => state.archived.includes(item.ref) || withAgent(item))
+                      .map((item) =>
+                        withAgent(item)
+                          ? { ...item, withAgent: true }
+                          : { ...item, status: 'archived', updatedAt: new Date().toISOString() }
+                      ),
+                    ...(state.history ?? []),
+                  ].filter((item) => !projectId || item.projectId === projectId)
                 : scoped;
       return respond(200, { items, nextCursor: null, skipped: 0 });
     }

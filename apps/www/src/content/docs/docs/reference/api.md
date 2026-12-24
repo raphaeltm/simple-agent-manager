@@ -631,7 +631,9 @@ The list takes `filter` (`needs_you` by default: open items you can act on; `blo
 `reviews`, or `archived`), `limit` (default `inbox.listPageSize`, at most `inbox.listPageMax`) and
 `cursor`, and returns `{ items, nextCursor, skipped }`. Items with a live deadline (permission
 requests, asks with a due time) come first, then the ones an agent is stopped on, then the rest,
-oldest first; one chat's items stay together (`stackKey`). `skipped` counts stored rows on the page
+oldest first; one chat's items stay together (`stackKey`). `archived` is newest activity first
+instead (when the item was closed, last changed, replied to or acted on), with each chat placed by
+its newest item. `skipped` counts stored rows on the page
 that could not be read. You see an ask assigned to you (or a team ask; one another member took
 is listed but is not counted as needing you), questions in
 chats you created, secret requests your agents made (and, when the member whose agent asked

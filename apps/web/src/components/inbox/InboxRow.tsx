@@ -6,11 +6,11 @@ import { useQueryScope } from '../../hooks/useQueryScope';
 import { rowReplyHint } from './inbox-conversation-model';
 import {
   agentStateShort,
-  formatAge,
   type InboxRowModel,
   type InboxView,
   isPausedOnItem,
   KIND_META,
+  rowAge,
   timeLeft,
 } from './inbox-model';
 
@@ -82,7 +82,7 @@ export function InboxMetaLine({
   if (showProject && item.projectName)
     segments.push({ key: 'project', text: item.projectName, flexible: true });
   if (item.topic) segments.push({ key: 'topic', text: item.topic, flexible: true });
-  segments.push({ key: 'age', text: formatAge(item.createdAt, now) });
+  segments.push({ key: 'age', text: rowAge(item, now) });
   if (state)
     segments.push({ key: 'state', text: state, className: amber ? 'text-warning-fg' : '' });
   return <InboxMetaSegments segments={segments} />;

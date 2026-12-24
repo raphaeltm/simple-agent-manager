@@ -343,6 +343,85 @@ describe('inbox list shape', () => {
     expect(new Set(seen).size).toBe(8);
   });
 
+  // Archived reads like an email archive: what was handled last is on top (Raphaël, 2026-12-24).
+  // The open filters keep their oldest-first order (the control in each case below).
+  describe('archived is newest activity first', () => {
+    const closed = (at: number) => ({
+      status: 'archived',
+      resolved_at: at,
+      updated_at: at,
+      resolved_by_user_id: 'owner',
+    });
+
+    it('lists the last archived item first, whatever order the items were created in', async () => {
+      ask('archived-first', closed(5_000));
+      ask('archived-last', closed(9_000));
+      ask('answered-between', { ...closed(7_000), status: 'answered' });
+      expect(refs(await listInbox(ctx('owner'), { filter: 'archived' }))).toEqual([
+        'ask:archived-last',
+        'ask:answered-between',
+        'ask:archived-first',
+      ]);
+      // Control: an open filter still lists oldest first.
+      ask('open-old');
+      ask('open-new');
+      expect(refs(await listInbox(ctx('owner'), { filter: 'reviews' }))).toEqual([
+        'ask:open-old',
+        'ask:open-new',
+      ]);
+    });
+
+    it('ranks an item waiting on the agent by when the person replied', async () => {
+      ask('archived-recently', closed(6_000));
+      ask('replied-later', { source_session_id: 'chat-r' });
+      insert('inbox_replies', {
+        project_id: P1,
+        item_ref: 'ask:replied-later',
+        user_id: 'owner',
+        message_id: 'msg-1',
+        replied_at: 8_000,
+        delivery_state: 'delivered',
+      });
+      ask('archived-long-ago', closed(2_000));
+      expect(refs(await listInbox(ctx('owner'), { filter: 'archived' }))).toEqual([
+        'ask:replied-later',
+        'ask:archived-recently',
+        'ask:archived-long-ago',
+      ]);
+    });
+
+    it('keeps a chat together, placed by its newest item, newest first inside it', async () => {
+      ask('chat-old-1', { ...closed(3_000), source_session_id: 'chat-a' });
+      ask('alone', closed(5_000));
+      ask('chat-new-2', { ...closed(8_000), source_session_id: 'chat-a' });
+      expect(refs(await listInbox(ctx('owner'), { filter: 'archived' }))).toEqual([
+        'ask:chat-new-2',
+        'ask:chat-old-1',
+        'ask:alone',
+      ]);
+    });
+
+    it('pages through more archived items than one page, newest first, each once', async () => {
+      // a10 is created first and archived first, a00 created last and archived last, so the
+      // oldest-first order lists them in exactly the reverse of the archive order.
+      for (let index = 10; index >= 0; index -= 1)
+        ask(`a${String(index).padStart(2, '0')}`, closed(20_000 - index * 100));
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      do {
+        const page = await listInbox(ctx('owner'), { filter: 'archived', limit: 4, cursor });
+        seen.push(...refs(page));
+        cursor = page.nextCursor ?? undefined;
+        pages += 1;
+      } while (cursor);
+      expect(pages).toBe(3);
+      expect(seen).toEqual(
+        Array.from({ length: 11 }, (_, index) => `ask:a${String(index).padStart(2, '0')}`)
+      );
+    });
+  });
+
   it('skips one malformed row and keeps the others; an all-bad page is empty, not an error', async () => {
     ask('good-1');
     ask('bad', { kind: 'not-a-kind' });

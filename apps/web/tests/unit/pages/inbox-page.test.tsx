@@ -614,7 +614,7 @@ describe('InboxPage — archive', () => {
     await within(await screen.findByRole('region', { name: 'Inbox item' })).findByRole('heading', {
       name: 'Title ask:a',
     });
-    fireEvent.click(screen.getByRole('button', { name: /^Archive/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Archive(?!d)/ }));
     await within(itemPane()).findByRole('heading', { name: 'Title ask:b' });
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await within(itemPane()).findByRole('heading', { name: 'Title ask:a' });
@@ -632,7 +632,7 @@ describe('InboxPage — archive', () => {
     await within(await screen.findByRole('region', { name: 'Inbox item' })).findByRole('heading', {
       name: 'Title ask:a',
     });
-    fireEvent.click(screen.getByRole('button', { name: /^Archive/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Archive(?!d)/ }));
     expect(screen.getByTestId('inbox-receipt')).toHaveTextContent('Archived');
     expect(archiveCalls(server)).toHaveLength(0);
     await act(async () => {
@@ -653,7 +653,7 @@ describe('InboxPage — archive', () => {
     await within(await screen.findByRole('region', { name: 'Inbox item' })).findByRole('heading', {
       name: 'Title ask:a',
     });
-    fireEvent.click(screen.getByRole('button', { name: /^Archive/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Archive(?!d)/ }));
     expect(archiveCalls(server)).toHaveLength(0);
     unmount();
     await waitFor(() => expect(archiveCalls(server)).toHaveLength(1));
@@ -667,7 +667,7 @@ describe('InboxPage — archive', () => {
     await within(await screen.findByRole('region', { name: 'Inbox item' })).findByRole('heading', {
       name: 'Title ask:a',
     });
-    fireEvent.click(screen.getByRole('button', { name: /^Archive/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Archive(?!d)/ }));
     act(() => {
       window.dispatchEvent(new Event('pagehide'));
     });
@@ -687,7 +687,7 @@ describe('InboxPage — archive', () => {
     await within(await screen.findByRole('region', { name: 'Inbox item' })).findByRole('heading', {
       name: 'Title ask:a',
     });
-    fireEvent.click(screen.getByRole('button', { name: /^Archive/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Archive(?!d)/ }));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(INBOX_ARCHIVE_UNDO_MS + 100);
     });
@@ -731,7 +731,7 @@ describe('InboxPage — navigation, filters and freshness', () => {
     );
   });
 
-  it('an item archived this session is listed under Archived (⋯ menu)', async () => {
+  it('an item archived this session is listed under the Archived chip', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     server.items = [item({ ref: 'ask:a' }), item({ ref: 'ask:b' })];
     installFetch(server);
@@ -739,13 +739,18 @@ describe('InboxPage — navigation, filters and freshness', () => {
     await within(await screen.findByRole('region', { name: 'Inbox item' })).findByRole('heading', {
       name: 'Title ask:a',
     });
-    fireEvent.click(screen.getByRole('button', { name: /^Archive/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Archive(?!d)/ }));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(INBOX_ARCHIVE_UNDO_MS + 100);
     });
     await waitFor(() => expect(archiveCalls(server)).toHaveLength(1));
-    fireEvent.click(screen.getByRole('button', { name: 'More filters' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Archived' }));
+    // Archived is a chip in the filter row, one tap away, not behind a menu.
+    expect(screen.queryByRole('button', { name: 'More filters' })).toBeNull();
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Inbox filters' })).getByRole('button', {
+        name: 'Archived',
+      })
+    );
     expect(await screen.findByRole('button', { name: /Title ask:a/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Archived/ })).toHaveAttribute(
       'aria-pressed',

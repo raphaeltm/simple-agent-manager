@@ -11,6 +11,11 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
 
 Most of these arrived in v2026.12.16; the release is named where it's later.
 
+- **The Inbox archive is newest first.** **Archived** is now a filter chip next to the others
+  instead of sitting behind **⋯**, and it lists what you answered, archived or replied to most
+  recently at the top, with when on each row (**Archived 2h ago**). It used to list the oldest
+  first, so with more than 500 archived items the recent ones were past the first load.
+  → [The list](/docs/guides/inbox/#the-list)
 - **Human terminals have been removed.** Ask the agent to run commands in chat. Workspace chat, files, Git, and boot logs remain available.
 - **The Library has no folder limit, and `_` works** (v2026.12.16.2). A project could hold at most
   500 Library folders; now it holds as many as its files need, within its file and storage limits. In a
