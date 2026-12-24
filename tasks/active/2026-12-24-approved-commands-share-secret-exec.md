@@ -26,16 +26,16 @@ Also found: a keyed run hides its `reason` ("dirty", "setup_failed") behind a fi
 
 ## Checklist
 
-- [ ] One helper runs a process in a session's container for both features
-- [ ] One helper redacts a result for both features; `diagredact`/`RedactJobOutput` path removed
-- [ ] Keyed command output returned with the key replaced; flags reported to the agent and stored
-- [ ] Output kept on failure, timeout, cancellation and changed checkout
-- [ ] Discard path removed from the runner and supervisor
-- [ ] Shared strict decoding, lease and shutdown wait
-- [ ] API stores keyed output and flags (migration), and reports the real reason for keyed runs
-- [ ] Wording: docs, approval screen, admin settings, tool description, inbox request
-- [ ] Tests: VM entry point, API integration on real SQL, guard deleted once
-- [ ] Visual audit of the approval screen, mobile and desktop
+- [x] One helper runs a process in a session's container for both features
+- [x] One helper redacts a result for both features; `diagredact`/`RedactJobOutput` path removed
+- [x] Keyed command output returned with the key replaced; flags reported to the agent and stored
+- [x] Output kept on failure, timeout, cancellation and changed checkout
+- [x] Discard path removed from the runner and supervisor
+- [x] Shared strict decoding, lease and shutdown wait
+- [x] API stores keyed output and flags (migration), and reports the real reason for keyed runs
+- [x] Wording: docs, approval screen, admin settings, tool description, inbox request
+- [x] Tests: VM entry point, API integration on real SQL, guard deleted once
+- [x] Visual audit of the approval screen, mobile and desktop
 - [ ] Local security review confirms or corrects the risk statement
 - [ ] Staging: real keyed run on a VM, Instant refusal, annotated MP4
 
