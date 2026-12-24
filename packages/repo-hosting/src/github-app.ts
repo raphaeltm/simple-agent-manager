@@ -19,13 +19,21 @@ export {
   MAX_GITHUB_INSTALLATION_TOKEN_REFRESH_MARGIN_SECONDS,
   type UserAccessibleInstallation,
 } from './github-app-common';
-export { getInstallationAccount, getInstallationRepositories } from './github-app-installation';
+export {
+  getInstallationAccount,
+  getInstallationPermissions,
+  getInstallationRepositories,
+} from './github-app-installation';
 export {
   getRepositoryGitmodules,
   getRepositoryMetadata,
   parseGitmodules,
 } from './github-app-repositories';
-export { generateAppJWT, getInstallationToken } from './github-app-tokens';
+export {
+  generateAppJWT,
+  getInstallationToken,
+  GitHubInstallationTokenError,
+} from './github-app-tokens';
 export {
   getAuthenticatedGitHubUser,
   getAuthenticatedUserOrganizations,

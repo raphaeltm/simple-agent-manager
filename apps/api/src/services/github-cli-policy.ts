@@ -3,5 +3,6 @@
 export {
   GitHubCliPolicyError,
   parseGitHubCliPolicyJson,
-  resolveWorkspaceGitHubTokenOptions,
+  readOnlyGitHubPermissions,
+  resolveProfileGitHubTokenOptions,
 } from '@simple-agent-manager/repo-hosting';

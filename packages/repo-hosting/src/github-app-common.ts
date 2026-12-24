@@ -51,6 +51,7 @@ export const installationDetailSchema = v.object({
       type: v.optional(v.string()),
     })
   ),
+  permissions: v.optional(v.record(v.string(), v.string())),
 });
 
 export const branchSchema = v.object({

@@ -136,6 +136,24 @@ to 8 can run at once on one machine. An operator can change these with `SECRET_E
 `SECRET_EXEC_MAX_TIMEOUT_MS` and `SECRET_EXEC_MAX_ACTIVE` (see
 [VM agent configuration](/docs/reference/vm-agent/#configuration)). While one runs, the session counts as busy, so it won't go to sleep.
 
+## Give a command GitHub access
+
+On a GitHub project, an agent runs `gh` and calls the GitHub API the same way. It asks for `read` or
+`write` access, and SAM creates a GitHub token for that one command:
+
+> Comment on pull request 12 that the build is fixed.
+
+There's nothing to store or set up. Before each command, SAM checks on GitHub that the person the
+chat runs for can still reach the repository. The token then covers the project's repository and
+any other repositories selected in the project's settings:
+
+- **`read`** can look at everything the SAM GitHub App can see there, and change nothing.
+- **`write`** can also make the changes the App is allowed to make.
+
+A profile's **Platform Policy → GitHub CLI access** limits both, for everyone who runs that profile.
+The token lasts at most an hour, so a longer command can lose GitHub access before it finishes.
+Plain `git fetch` and `git push` don't need this; they work in the workspace's shell.
+
 ## What it doesn't cover
 
 `exec_with_secrets` protects against accidents, not against the agent itself: the command can read
@@ -154,6 +172,19 @@ runtime file instead.
   compatibility".** The name isn't a Secret variable for this project, profile, or skill; the chat
   started before your instance updated (start a new chat); or the most commands allowed at once
   (8 by default) are already running on that machine.
+- **"No GitHub token (…)".** The command asked for GitHub access and didn't run. The reason is in the
+  brackets:
+  - `owner_sign_in_required`: the person the chat runs for signs out of SAM and in again with GitHub.
+  - `repository_access_revoked`: that person can't reach the repository on GitHub any more. Restore
+    their access.
+  - `app_not_installed`: the SAM GitHub App is no longer installed for the repository.
+  - `profile_policy_no_write`: the chat's profile allows no GitHub changes. Change **Platform Policy →
+    GitHub CLI access** on the profile.
+  - `profile_policy_invalid`: open that setting on the profile and save it again.
+  - `github_refused`: the profile asks for a permission the GitHub App doesn't have. On a self-hosted
+    instance, see [Let agents open pull requests](/docs/guides/self-hosting/#let-agents-open-pull-requests).
+  - `not_github_repository`: the project's repository is on GitLab or SAM Git.
+  - `github_unavailable` or `internal_error`: ask the agent to try again in a few minutes.
 - **The agent won't start, with "managed secret … conflicts with harness environment
   authentication".** A Secret variable has the same name as the variable the agent's own connected
   credential is passed in, such as `ANTHROPIC_API_KEY`. Rename the variable or delete it.
@@ -201,6 +232,25 @@ after a crash) and are never re-run automatically.
 Starting or restarting an agent fetches its environment from SAM each time. If that request fails,
 the start fails and can be retried, rather than falling back to cached values that might hold real
 secrets.
+
+### GitHub access
+
+Add `github` to run a command with a GitHub token. `write` requires an `idempotencyKey`, so a retried
+call can't repeat the change:
+
+```json
+{
+  "argv": ["gh", "pr", "comment", "12", "--body", "Fixed"],
+  "secretNames": [],
+  "github": { "access": "write" },
+  "idempotencyKey": "comment-pr-12-fixed"
+}
+```
+
+The command gets `GH_TOKEN` and `GITHUB_TOKEN`, and `git` inside it uses the same token for
+`https://github.com`. If the project has a stored variable called `GH_TOKEN` or `GITHUB_TOKEN`, the
+new token replaces it for that command; naming either in `secretNames` or `env` is an error. The
+output shows `[REDACTED]` wherever the token, or the form git sends it in, appears.
 
 ### Requesting and listing secrets
 

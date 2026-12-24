@@ -1,14 +1,56 @@
-import { fetchWithTimeout, log, readResponseJson } from '@simple-agent-manager/worker-core';
+import {
+  fetchWithTimeout,
+  log,
+  parseCacheTtlSeconds,
+  readResponseJson,
+} from '@simple-agent-manager/worker-core';
+import * as v from 'valibot';
 
 import type { Env } from './env';
 import {
+  DEFAULT_GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS,
   type GitHubRepositoryAccess,
   type InstallationAccount,
   installationDetailSchema,
   installationRepositoriesSchema,
   readGitHubError,
 } from './github-app-common';
-import { generateAppJWT, getInstallationToken } from './github-app-tokens';
+import {
+  generateAppJWT,
+  getInstallationToken,
+  GitHubInstallationTokenError,
+} from './github-app-tokens';
+
+const permissionsSchema = v.record(v.string(), v.string());
+
+async function fetchInstallationDetail(installationId: string, env: Env, appJwt?: string) {
+  const jwt = appJwt ?? (await generateAppJWT(env));
+
+  const response = await fetchWithTimeout(
+    `https://api.github.com/app/installations/${installationId}`,
+    {
+      headers: {
+        Authorization: `Bearer ${jwt}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'Simple-Agent-Manager',
+      },
+    }
+  );
+
+  if (response.status === 404) {
+    return null;
+  }
+
+  if (!response.ok) {
+    throw new GitHubInstallationTokenError(
+      await readGitHubError(response, `Failed to get installation: ${response.status}`),
+      response.status
+    );
+  }
+
+  return readResponseJson(response, installationDetailSchema, 'github.installation_detail');
+}
 
 /**
  * Resolve the canonical GitHub account that owns an installation by calling
@@ -30,37 +72,8 @@ export async function getInstallationAccount(
   env: Env,
   appJwt?: string
 ): Promise<InstallationAccount | null> {
-  const jwt = appJwt ?? (await generateAppJWT(env));
-
-  const response = await fetchWithTimeout(
-    `https://api.github.com/app/installations/${installationId}`,
-    {
-      headers: {
-        Authorization: `Bearer ${jwt}`,
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'Simple-Agent-Manager',
-      },
-    }
-  );
-
-  if (response.status === 404) {
-    return null;
-  }
-
-  if (!response.ok) {
-    throw new Error(
-      await readGitHubError(response, `Failed to get installation: ${response.status}`)
-    );
-  }
-
-  const data = await readResponseJson(
-    response,
-    installationDetailSchema,
-    'github.installation_detail'
-  );
-
-  if (!data.account) {
+  const data = await fetchInstallationDetail(installationId, env, appJwt);
+  if (!data?.account) {
     return null;
   }
 
@@ -69,6 +82,35 @@ export async function getInstallationAccount(
     login: typeof data.account.login === 'string' ? data.account.login : null,
     type: typeof data.account.type === 'string' ? data.account.type : null,
   };
+}
+
+/**
+ * The permissions this installation granted the App. Cached for as long as an installation token
+ * may be, because a cached token carries permissions of the same age. Pass `refresh` after GitHub
+ * rejects a request built from the cached copy.
+ */
+export async function getInstallationPermissions(
+  installationId: string,
+  env: Env,
+  refresh = false
+): Promise<Record<string, string>> {
+  const cacheKey = `github-installation-permissions:v1:${installationId}`;
+  if (!refresh) {
+    const cached = v.safeParse(permissionsSchema, await env.KV?.get(cacheKey, 'json'));
+    if (cached.success) return cached.output;
+  }
+  const detail = await fetchInstallationDetail(installationId, env);
+  if (!detail?.permissions) {
+    throw new GitHubInstallationTokenError('GitHub App installation not found', 404);
+  }
+  const ttl = parseCacheTtlSeconds(
+    env.GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS,
+    DEFAULT_GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS
+  );
+  if (ttl > 0) {
+    await env.KV?.put(cacheKey, JSON.stringify(detail.permissions), { expirationTtl: ttl });
+  }
+  return detail.permissions;
 }
 
 /**

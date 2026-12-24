@@ -12,12 +12,6 @@ export interface GitHubInstallationTokenOptions {
   permissions?: Record<string, 'read' | 'write'>;
 }
 
-interface WorkspacePolicyInput {
-  workspaceId: string;
-  userId: string;
-  githubRepoId: number | null;
-}
-
 export class GitHubCliPolicyError extends Error {
   constructor(message: string) {
     super(message);
@@ -133,37 +127,58 @@ export function toInstallationTokenOptions(
   };
 }
 
-export async function resolveWorkspaceGitHubTokenOptions(
+/**
+ * Token limits set by the profile a run uses, or null when that profile sets none. The caller
+ * names the profile: the credential helper passes the workspace's profile hint, a job passes its
+ * running session's. A project profile applies to every member who runs it, whoever created it;
+ * a global profile applies only to its owner.
+ */
+export async function resolveProfileGitHubTokenOptions(
   db: Db,
-  input: WorkspacePolicyInput
+  input: {
+    profileId: string | null;
+    projectId: string | null;
+    userId: string;
+    githubRepoId: number | null;
+  }
 ): Promise<GitHubInstallationTokenOptions | null> {
-  // Read the profile hint directly from the workspace record.
-  // This avoids the D1 tasks table FK constraint issue for DO-only projects.
-  const wsRows = await db
-    .select({
-      agentProfileHint: schema.workspaces.agentProfileHint,
-      projectId: schema.workspaces.projectId,
-    })
-    .from(schema.workspaces)
-    .where(eq(schema.workspaces.id, input.workspaceId))
-    .limit(1);
-
-  const profileId = wsRows[0]?.agentProfileHint;
-  const projectId = wsRows[0]?.projectId;
-  if (!profileId || !projectId) return null;
-
-  const profileRows = await db
+  if (!input.profileId || !input.projectId) return null;
+  const [profile] = await db
     .select({ githubCliPolicy: schema.agentProfiles.githubCliPolicy })
     .from(schema.agentProfiles)
     .where(
       and(
-        eq(schema.agentProfiles.id, profileId),
-        eq(schema.agentProfiles.userId, input.userId),
-        or(eq(schema.agentProfiles.projectId, projectId), isNull(schema.agentProfiles.projectId))
+        eq(schema.agentProfiles.id, input.profileId),
+        or(
+          eq(schema.agentProfiles.projectId, input.projectId),
+          and(isNull(schema.agentProfiles.projectId), eq(schema.agentProfiles.userId, input.userId))
+        )
       )
     )
     .limit(1);
+  return toInstallationTokenOptions(
+    parsePolicy(profile?.githubCliPolicy ?? null),
+    input.githubRepoId
+  );
+}
 
-  const policy = parsePolicy(profileRows[0]?.githubCliPolicy ?? null);
-  return toInstallationTokenOptions(policy, input.githubRepoId);
+/** Permissions GitHub defines without a read level; asking to read them fails the whole request. */
+const WRITE_ONLY_PERMISSIONS: ReadonlySet<string> = new Set(['workflows', 'profile']);
+
+/**
+ * Everything the installation granted, lowered to read and limited to what the profile allows.
+ * Derived from the grant because a fixed list would either drop permissions the App has (checks,
+ * statuses) or ask for ones it lacks, which GitHub rejects.
+ */
+export function readOnlyGitHubPermissions(
+  granted: Record<string, string>,
+  cap: Record<string, 'read' | 'write'> | undefined
+): Record<string, 'read'> {
+  return Object.fromEntries(
+    Object.keys(granted)
+      .filter((name) => !WRITE_ONLY_PERMISSIONS.has(name))
+      .filter((name) => !cap || name === 'metadata' || Object.hasOwn(cap, name))
+      .sort()
+      .map((name) => [name, 'read' as const])
+  );
 }

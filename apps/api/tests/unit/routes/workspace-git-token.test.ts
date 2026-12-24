@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   getInstallationToken: vi.fn(),
   getUserInstallationRepositories: vi.fn(),
   getGitHubUserAccessTokenForOwner: vi.fn(),
-  resolveWorkspaceGitHubTokenOptions: vi.fn(),
+  resolveProfileGitHubTokenOptions: vi.fn(),
   assertRepositoryAccess: vi.fn(),
   verifyWorkspaceCallbackAuth: vi.fn(),
   backfillProjectGithubRepoId: vi.fn(),
@@ -42,6 +42,8 @@ vi.mock('../../../src/routes/workspaces/_helpers', async () => {
   };
 });
 vi.mock('../../../src/services/github-app', () => ({
+  getInstallationPermissions: vi.fn(),
+  GitHubInstallationTokenError: class extends Error {},
   getInstallationToken: mocks.getInstallationToken,
   getUserInstallationRepositories: mocks.getUserInstallationRepositories,
 }));
@@ -60,7 +62,8 @@ vi.mock('../../../src/services/github-cli-policy', () => {
   }
   return {
     GitHubCliPolicyError,
-    resolveWorkspaceGitHubTokenOptions: mocks.resolveWorkspaceGitHubTokenOptions,
+    readOnlyGitHubPermissions: vi.fn(),
+    resolveProfileGitHubTokenOptions: mocks.resolveProfileGitHubTokenOptions,
   };
 });
 vi.mock('../../../src/services/github-repo-id-backfill', () => ({
@@ -178,7 +181,7 @@ describe('workspace git-token GitHub scoping', () => {
     mocks.getGitHubUserAccessTokenForOwner.mockResolvedValue('github-user-oauth-token');
     mocks.getUserInstallationRepositories.mockResolvedValue([]);
     mocks.assertRepositoryAccess.mockResolvedValue({ id: 42, fullName: 'raph/sam' });
-    mocks.resolveWorkspaceGitHubTokenOptions.mockResolvedValue(null);
+    mocks.resolveProfileGitHubTokenOptions.mockResolvedValue(null);
     // Default: self-heal cannot resolve an id (legacy fall-through to name scoping).
     mocks.backfillProjectGithubRepoId.mockResolvedValue({
       status: 'fetch_failed',
@@ -712,9 +715,14 @@ describe('workspace git-token GitHub scoping', () => {
       'project-access',
       mockEnv
     );
-    expect(getInstallationToken).toHaveBeenCalledWith('120081765', mockEnv, {
-      repositoryIds: [42],
-    });
+    expect(getInstallationToken).toHaveBeenCalledWith(
+      '120081765',
+      mockEnv,
+      {
+        repositoryIds: [42],
+      },
+      undefined
+    );
     await expect(res.json()).resolves.toEqual({
       token: 'github-installation-token',
       expiresAt: '2026-06-06T19:00:00.000Z',
@@ -743,9 +751,14 @@ describe('workspace git-token GitHub scoping', () => {
     const res = await app.request('/ws/ws-1/git-token', { method: 'POST' }, mockEnv);
 
     expect(res.status).toBe(200);
-    expect(getInstallationToken).toHaveBeenCalledWith('120081765', mockEnv, {
-      repositoryIds: [42],
-    });
+    expect(getInstallationToken).toHaveBeenCalledWith(
+      '120081765',
+      mockEnv,
+      {
+        repositoryIds: [42],
+      },
+      undefined
+    );
     await expect(res.json()).resolves.toEqual({
       token: 'github-installation-token',
       expiresAt: '2026-06-06T19:00:00.000Z',
@@ -816,9 +829,14 @@ describe('workspace git-token GitHub scoping', () => {
       repository: 'raph/sam',
       externalInstallationId: '120081765',
     });
-    expect(getInstallationToken).toHaveBeenCalledWith('120081765', mockEnv, {
-      repositoryIds: [42],
-    });
+    expect(getInstallationToken).toHaveBeenCalledWith(
+      '120081765',
+      mockEnv,
+      {
+        repositoryIds: [42],
+      },
+      undefined
+    );
   });
 
   it('scopes the token by repositoryIds when self-heal resolves the id but skips persistence (collision)', async () => {
@@ -835,9 +853,14 @@ describe('workspace git-token GitHub scoping', () => {
     const res = await app.request('/ws/ws-1/git-token', { method: 'POST' }, mockEnv);
 
     expect(res.status).toBe(200);
-    expect(getInstallationToken).toHaveBeenCalledWith('120081765', mockEnv, {
-      repositoryIds: [77],
-    });
+    expect(getInstallationToken).toHaveBeenCalledWith(
+      '120081765',
+      mockEnv,
+      {
+        repositoryIds: [77],
+      },
+      undefined
+    );
   });
 
   it('does not 403 under a custom GitHub CLI policy once the id is self-healed before policy resolution', async () => {
@@ -848,7 +871,7 @@ describe('workspace git-token GitHub scoping', () => {
       fullName: 'raph/sam',
     });
     // Custom policy rejects when it has no numeric id; succeeds once self-healed.
-    mocks.resolveWorkspaceGitHubTokenOptions.mockImplementation(
+    mocks.resolveProfileGitHubTokenOptions.mockImplementation(
       async (_db: unknown, opts: { githubRepoId: number | null }) => {
         if (!opts.githubRepoId) {
           throw new GitHubCliPolicyError('custom policy requires a numeric repo id');
@@ -861,13 +884,18 @@ describe('workspace git-token GitHub scoping', () => {
     const res = await app.request('/ws/ws-1/git-token', { method: 'POST' }, mockEnv);
 
     expect(res.status).toBe(200);
-    expect(mocks.resolveWorkspaceGitHubTokenOptions).toHaveBeenCalledWith(
+    expect(mocks.resolveProfileGitHubTokenOptions).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ githubRepoId: 42 })
     );
-    expect(getInstallationToken).toHaveBeenCalledWith('120081765', mockEnv, {
-      repositoryIds: [42],
-    });
+    expect(getInstallationToken).toHaveBeenCalledWith(
+      '120081765',
+      mockEnv,
+      {
+        repositoryIds: [42],
+      },
+      undefined
+    );
   });
 
   it('mints through the project installation row when the running member has repo access', async () => {
@@ -903,9 +931,14 @@ describe('workspace git-token GitHub scoping', () => {
       'project-access',
       mockEnv
     );
-    expect(getInstallationToken).toHaveBeenCalledWith('120081765', mockEnv, {
-      repositoryIds: [42],
-    });
+    expect(getInstallationToken).toHaveBeenCalledWith(
+      '120081765',
+      mockEnv,
+      {
+        repositoryIds: [42],
+      },
+      undefined
+    );
   });
 
   it('mints a token scoped to the primary repo plus accessible additional Repository Access repos', async () => {
@@ -936,9 +969,14 @@ describe('workspace git-token GitHub scoping', () => {
       '120081765',
       expect.objectContaining({ flow: 'project-access', userId: 'user-1' })
     );
-    expect(getInstallationToken).toHaveBeenCalledWith('120081765', mockEnv, {
-      repositoryIds: [42, 70, 80],
-    });
+    expect(getInstallationToken).toHaveBeenCalledWith(
+      '120081765',
+      mockEnv,
+      {
+        repositoryIds: [42, 70, 80],
+      },
+      undefined
+    );
   });
 
   it('excludes additional repos whose access has been revoked from the minted scope', async () => {
@@ -956,9 +994,14 @@ describe('workspace git-token GitHub scoping', () => {
     const res = await app.request('/ws/ws-1/git-token', { method: 'POST' }, mockEnv);
 
     expect(res.status).toBe(200);
-    expect(getInstallationToken).toHaveBeenCalledWith('120081765', mockEnv, {
-      repositoryIds: [42, 70],
-    });
+    expect(getInstallationToken).toHaveBeenCalledWith(
+      '120081765',
+      mockEnv,
+      {
+        repositoryIds: [42, 70],
+      },
+      undefined
+    );
   });
 
   it('degrades to the primary-only scope (never omits scoping) when the accessible set cannot be fetched', async () => {
@@ -971,9 +1014,14 @@ describe('workspace git-token GitHub scoping', () => {
     expect(res.status).toBe(200);
     // Additional repos degrade to empty; the primary clone scope is preserved and
     // repositoryIds is never omitted.
-    expect(getInstallationToken).toHaveBeenCalledWith('120081765', mockEnv, {
-      repositoryIds: [42],
-    });
+    expect(getInstallationToken).toHaveBeenCalledWith(
+      '120081765',
+      mockEnv,
+      {
+        repositoryIds: [42],
+      },
+      undefined
+    );
   });
 
   it('deduplicates an additional repo that resolves to the primary repository id', async () => {
@@ -986,9 +1034,14 @@ describe('workspace git-token GitHub scoping', () => {
     const res = await app.request('/ws/ws-1/git-token', { method: 'POST' }, mockEnv);
 
     expect(res.status).toBe(200);
-    expect(getInstallationToken).toHaveBeenCalledWith('120081765', mockEnv, {
-      repositoryIds: [42],
-    });
+    expect(getInstallationToken).toHaveBeenCalledWith(
+      '120081765',
+      mockEnv,
+      {
+        repositoryIds: [42],
+      },
+      undefined
+    );
   });
   describe('secondary SAM Git credential', () => {
     const remote = 'https://repo.example.test/git/sam-project.git';

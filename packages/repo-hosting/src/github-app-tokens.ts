@@ -10,6 +10,7 @@ import type { Env } from './env';
 import {
   DEFAULT_GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS,
   DEFAULT_GITHUB_INSTALLATION_TOKEN_REFRESH_MARGIN_SECONDS,
+  GITHUB_INSTALLATION_TOKEN_LIFETIME_SECONDS,
   installationTokenSchema,
   MAX_GITHUB_INSTALLATION_TOKEN_REFRESH_MARGIN_SECONDS,
   readGitHubError,
@@ -191,9 +192,23 @@ export async function generateAppJWT(env: Env): Promise<string> {
     .sign(privateKey);
 }
 
+/** GitHub answered a token request and refused it. `status` lets a caller name the reason. */
+export class GitHubInstallationTokenError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = 'GitHubInstallationTokenError';
+  }
+}
+
 /**
  * Get an installation access token for a GitHub App installation.
  * This token is used to access repositories on behalf of the installation.
+ *
+ * `minRemainingSeconds` replaces a cached token that would expire sooner. GitHub's tokens last
+ * one hour, so a longer request is met by any token fresher than the refresh margin allows.
  */
 export async function getInstallationToken(
   installationId: string,
@@ -204,7 +219,8 @@ export async function getInstallationToken(
         permissions?: Record<string, string>;
         repositoryIds?: number[];
         repositories?: string[];
-      }
+      },
+  minRemainingSeconds = 0
 ): Promise<{ token: string; expiresAt: string }> {
   const body = options
     ? JSON.stringify(
@@ -219,7 +235,12 @@ export async function getInstallationToken(
     : undefined;
   const cacheKey = await installationTokenCacheKey(installationId, body);
   const cached = await env.KV?.get<{ token: string; expiresAt: string }>(cacheKey, 'json');
-  if (cachedInstallationTokenIsFresh(cached, resolveInstallationTokenRefreshMarginSeconds(env))) {
+  const margin = resolveInstallationTokenRefreshMarginSeconds(env);
+  const required = Math.min(
+    minRemainingSeconds,
+    GITHUB_INSTALLATION_TOKEN_LIFETIME_SECONDS - margin
+  );
+  if (cachedInstallationTokenIsFresh(cached, Math.max(margin, required))) {
     return cached;
   }
 
@@ -241,8 +262,9 @@ export async function getInstallationToken(
   );
 
   if (!response.ok) {
-    throw new Error(
-      await readGitHubError(response, `Failed to get installation token: ${response.status}`)
+    throw new GitHubInstallationTokenError(
+      await readGitHubError(response, `Failed to get installation token: ${response.status}`),
+      response.status
     );
   }
 

@@ -34,13 +34,28 @@ export const SECRET_EXEC_TOOLS = [
           required: ['audience'],
           additionalProperties: false,
         },
+        github: {
+          type: 'object',
+          properties: {
+            access: {
+              type: 'string',
+              enum: ['read', 'write'],
+              description:
+                'read: look at anything the SAM GitHub App can see in this project’s repository. write: also change it, within the agent profile’s limits; requires idempotencyKey.',
+            },
+          },
+          required: ['access'],
+          additionalProperties: false,
+          description:
+            'For GitHub projects: gives this command a GitHub token created for it, so gh, git and the API (GH_TOKEN, GITHUB_TOKEN) work. Use it for every gh command. It lasts at most one hour, even if timeoutMs is longer. If no token can be issued the command does not run and the error says why. Do not name GH_TOKEN in secretNames or env.',
+        },
         cwd: { type: 'string' },
         env: { type: 'object', additionalProperties: { type: 'string' } },
         timeoutMs: { type: 'integer', minimum: 1 },
         idempotencyKey: {
           type: 'string',
           description:
-            'Reuse for transport retries of the identical request. Changed inputs conflict.',
+            'Reuse for transport retries of the identical request. Changed inputs conflict. Required with github access write: use one key per intended change, so a retry cannot repeat it.',
         },
       },
       required: ['secretNames'],

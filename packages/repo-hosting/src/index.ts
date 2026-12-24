@@ -7,11 +7,13 @@ export {
   ensureBranchExists,
   getAuthenticatedGitHubUser,
   getAuthenticatedUserOrganizations,
+  getInstallationPermissions,
   getInstallationToken,
   getRepositoryBranches,
   getRepositoryGitmodules,
   getUserAccessibleInstallations,
   getUserInstallationRepositories,
+  GitHubInstallationTokenError,
   type GitHubRepositoryAccess,
   type UserAccessibleInstallation,
   verifyUserInstallationAccess,
@@ -20,7 +22,8 @@ export {
 export {
   GitHubCliPolicyError,
   parseGitHubCliPolicyJson,
-  resolveWorkspaceGitHubTokenOptions,
+  readOnlyGitHubPermissions,
+  resolveProfileGitHubTokenOptions,
 } from './github-cli-policy';
 export {
   canonicalInstallationAccountUpsert,
