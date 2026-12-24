@@ -131,6 +131,9 @@ export async function respondToAgentInboxItem(
       throw new OperationError('conflict', 'The inbox item changed while storing the response');
     }
   }
+  // The response returns the item to the person's inbox without a notification: to its
+  // requester, and to whoever wrote the reply it answers.
+  const audience = new Set([source.userId]);
   if (observedReplyId !== 0) {
     const guard =
       parsed.store === 'attention'
@@ -139,12 +142,13 @@ export async function respondToAgentInboxItem(
             values: [source.projectId, source.sessionId],
           }
         : sourceItemQuery(source, input.ref);
-    await markInboxAgentActed(ctx, source.projectId, input.ref, observedReplyId, guard);
+    audience.add(
+      await markInboxAgentActed(ctx, source.projectId, input.ref, observedReplyId, guard)
+    );
   }
-  // The response returns the item to the person's inbox without a notification.
   if (parsed.store === 'ask')
-    await signalAskAudience(ctx, source.projectId, parsed.id, [source.userId]);
-  else await signalPeople(ctx, source.projectId, [source.userId]);
+    await signalAskAudience(ctx, source.projectId, parsed.id, [...audience]);
+  else await signalPeople(ctx, source.projectId, [...audience]);
   return { ref: input.ref, thread: created.thread };
 }
 

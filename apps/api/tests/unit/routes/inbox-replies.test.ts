@@ -1511,6 +1511,45 @@ describe('inbox replies through the real route on SQLite', () => {
     });
   });
 
+  it('tells the teammate who answered a secret request when the agent responds', async () => {
+    // The requester cannot supply secrets, so the request also reaches a member who can.
+    sqlite.prepare("UPDATE project_members SET role = 'maintainer' WHERE user_id = 'owner'").run();
+    insert('runtime_secret_requests', {
+      id: 'secret',
+      project_id: 'p',
+      env_key: 'KEY',
+      reason: 'Need access',
+      requester_user_id: 'owner',
+      requesting_chat_session_id: 'chat',
+      status: 'pending',
+      created_at: 1000,
+      updated_at: 1000,
+      expires_at: Date.now() + 3600000,
+    });
+    const authorize = edge.writer.getMockImplementation()!;
+    edge.writer.mockImplementation(async (workerEnv, projectId, sessionId, actorUserId) => ({
+      ...(await authorize(workerEnv, projectId, sessionId, 'owner')),
+      actorUserId,
+      role: actorUserId === 'owner' ? 'owner' : 'grantee',
+      grantId: actorUserId === 'owner' ? null : 'mate-grant',
+    }));
+    expect(
+      (await req(path('secret:secret', '/reply'), { content: 'Which key?' }, 'mate')).status
+    ).toBe(202);
+    const context = ctx();
+    context.ports.inboxTasks.createComment = vi.fn().mockResolvedValue({ thread: { id: 't' } });
+    const signal = vi.fn().mockResolvedValue(undefined);
+    context.ports.inbox.signalInboxChanged = signal;
+    await respondToAgentInboxItem(context, source, {
+      ref: 'secret:secret',
+      replyMessageId: replyMessageId('secret:secret'),
+      body: 'The deploy key.',
+    });
+    expect((await req('/count', undefined, 'mate')).body.needsYou).toBe(1);
+    expect(signal).toHaveBeenCalledOnce();
+    expect([...signal.mock.lastCall![1]].sort()).toEqual(['mate', 'owner']);
+  });
+
   it('resolve references the latest chat reply, closes only the calling chat’s ask and sends no notice', async () => {
     const ref = ask();
     const sent = await req(path(ref, '/reply'), { content: 'Per project.' });
