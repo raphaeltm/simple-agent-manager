@@ -172,6 +172,12 @@ describe('getInstallationToken KV cache', () => {
       mints: true,
     },
     { name: 'never weakens the refresh margin', needs: 1, minutesLeft: 4, mints: true },
+    {
+      name: 'replaces a nearly new token that a job of almost an hour would outlive',
+      needs: 58 * 60,
+      minutesLeft: 56,
+      mints: true,
+    },
     // No token lasts longer than an hour: demanding one would mint on every call.
     {
       name: 'accepts a nearly new token for a longer job',
