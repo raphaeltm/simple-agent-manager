@@ -219,17 +219,24 @@ func TestApprovedCommandMasksBeforeCutting(t *testing.T) {
 }
 
 // The runner's own cut can hide the word that names a credential. Masking the rest
-// then shrinks the text, which must not bring that unnamed remainder back.
+// then shrinks the text, which must neither bring that unnamed remainder back nor
+// cost the output that follows the masked value.
 func TestApprovedCommandDropsTheContextBeforeTheCut(t *testing.T) {
 	t.Setenv("APPROVED_COMMAND_OUTPUT_BYTES", "8000")
-	h := newApprovedHarness(t)
-	j := h.job()
-	// 8096 bytes are kept: the end of the first value, then 5000 bytes masked to a few.
-	j.Command.Argv = []string{"sh", "-c", `printf 'password=%s' "$(printf '%03000d' 0 | tr 0 x)"
-		printf ' token=%s ' "$(printf '%05000d' 0 | tr 0 y)"; printf '%01000d end' 0`}
-	result := h.run(t, j)
-	if result.Status != "passed" || !result.Truncated || strings.Contains(result.Output, "xxx") {
-		t.Fatalf("status=%s truncated=%v output=%.60q", result.Status, result.Truncated, result.Output)
+	for name, script := range map[string]string{
+		"value inside the context":     `printf 'password=%s' "$(printf '%03000d' 0 | tr 0 x)"; printf ' token=%s row 3 failed' "$(printf '%05500d' 0 | tr 0 y)"`,
+		"value across the context end": `printf 'password=%s' "$(printf '%03000d' 0 | tr 0 x)"; printf ' Bearer %s row 3 failed' "$(printf '%07000d' 0 | tr 0 y)"`,
+	} {
+		h := newApprovedHarness(t)
+		j := h.job()
+		j.Command.Argv = []string{"sh", "-c", script}
+		result := h.run(t, j)
+		if result.Status != "passed" || !result.Truncated || !result.PatternRedacted {
+			t.Fatalf("%s: status=%s truncated=%v pattern=%v", name, result.Status, result.Truncated, result.PatternRedacted)
+		}
+		if strings.Contains(result.Output, "xx") || strings.Contains(result.Output, "yy") || !strings.HasSuffix(result.Output, " row 3 failed") {
+			t.Fatalf("%s: output=%.80q", name, result.Output)
+		}
 	}
 }
 

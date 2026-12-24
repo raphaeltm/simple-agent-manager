@@ -107,39 +107,49 @@ func approvedOutputLimit() int {
 }
 
 func (r *approvedCommandResult) recordOutput(execution secretexec.Result) {
-	streams := []*string{&execution.Stdout, &execution.Stderr}
-	var drop [2]int
-	for i, stream := range streams {
-		if len(*stream) >= approvedOutputLimit()+approvedOutputContext {
-			// The runner cut this stream, so it may start inside a credential that
-			// no mask recognises. Never keep the context, however much masking shrinks.
-			drop[i] = approvedOutputContext
-		}
-	}
-	r.PatternRedacted = redactSessionOutput(&execution)
-	// Unlike exec_with_secrets, SAM keeps this output and project members read it,
-	// so also mask what follows a word such as "password".
-	for _, stream := range streams {
-		if masked := diagredact.Text(*stream); masked != *stream {
-			*stream, r.PatternRedacted = masked, true
-		}
-	}
-	// Cut only now: text before the cut, such as "Bearer ", is what identifies a
-	// credential after it.
-	for i, stream := range streams {
-		over := min(max(len(*stream)-approvedOutputLimit(), drop[i]), len(*stream))
-		if over > 0 {
-			*stream = trimPartialRune((*stream)[over:])
-			execution.Truncated = true
-		}
-	}
-	r.Output = execution.Stdout
-	if r.Output != "" && execution.Stderr != "" && !strings.HasSuffix(r.Output, "\n") {
-		// Two partial values must not join up into one across the streams.
-		r.Output += "\n"
-	}
-	r.Output += execution.Stderr
 	r.Redacted, r.Truncated = execution.Redacted, execution.Truncated
+	for _, raw := range []string{execution.Stdout, execution.Stderr} {
+		tail, masked, cut := approvedOutputTail(raw)
+		if r.Output != "" && tail != "" && !strings.HasSuffix(r.Output, "\n") {
+			// Two partial values must not join up into one across the streams.
+			r.Output += "\n"
+		}
+		r.Output += tail
+		r.PatternRedacted, r.Truncated = r.PatternRedacted || masked, r.Truncated || cut
+	}
+}
+
+// approvedOutputTail masks a whole stream and then keeps its end: text before the
+// cut, such as "Bearer ", is what identifies a credential after it.
+func approvedOutputTail(raw string) (tail string, masked, cut bool) {
+	text, masked := maskApprovedOutput(raw)
+	start := len(text) - approvedOutputLimit()
+	if len(raw) >= approvedOutputLimit()+approvedOutputContext {
+		// The runner cut this stream, so its context may start inside a credential
+		// that nothing names. Drop all that the context became, however short.
+		context, _ := maskApprovedOutput(raw[:approvedOutputContext])
+		start = max(start, commonPrefix(context, text))
+	}
+	if start <= 0 {
+		return text, masked, false
+	}
+	return trimPartialRune(text[start:]), masked, true
+}
+
+// maskApprovedOutput goes further than exec_with_secrets: SAM keeps this output
+// and project members read it, so it also masks what follows a word such as "password".
+func maskApprovedOutput(raw string) (string, bool) {
+	shared, masked := redactCredentialText(raw)
+	text := diagredact.Text(shared)
+	return text, masked || text != shared
+}
+
+func commonPrefix(a, b string) int {
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
+	}
+	return n
 }
 
 // trimPartialRune drops what a cut left of a character at the start of a tail.
