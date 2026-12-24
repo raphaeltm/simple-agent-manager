@@ -94,7 +94,7 @@ the chats and ideas that uploaded, replaced or read it.
 Select the upload button (**Upload** on a wider screen), then drop files onto the box that appears,
 or select the box to pick them. They go into the folder you are in.
 
-- A file can be up to 50 MiB. A project holds up to 10,000 files and 2 GB in total.
+- A file can be up to 50 MiB. A project holds up to 10,000 files and 10 GiB in total.
 - A name must start with a letter or digit and use only letters, digits, spaces, `.`, `_` and
   `-`, up to 255 characters. Rename a file such as `report (1).pdf` before uploading it.
 - If the folder already has a file with the same name, that file is skipped, with no message.
