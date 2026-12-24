@@ -86,11 +86,8 @@ function filter(s: Scene, index: number, dir: string, banner: string) {
 }
 
 function render(p: Plan, out: string) {
-  if (
-    !out.endsWith('.mp4') ||
-    (!p.scenes.some((s) => s.crop) && !p.scenes.some((s) => s.highlight))
-  )
-    throw Error('Use an .mp4 output and zoom or highlight the evidence.');
+  if (!out.endsWith('.mp4') || !p.scenes.some((s) => s.crop) || !p.scenes.some((s) => s.highlight))
+    throw Error('Use an .mp4 output and both zoom and highlight the evidence.');
   const report = timeline(p);
   const title = `PR #${p.pr}    /   ${p.installation}    /   ${report.head.slice(0, 9)}`;
   const dir = mkdtempSync(join(tmpdir(), 'staging-video-'));

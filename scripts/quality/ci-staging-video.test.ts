@@ -12,7 +12,7 @@ import { checkVideo, needsVideo, verifyRecord, videoRecord } from './check-stagi
 import { evaluate, githubContext, loadWorkflow } from './ci-job-simulator';
 
 const library = 'https://sam.example.com/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library';
-const file = '01MAJF6J36EQ1GX9BCFQJ34FTX';
+const file = '01' + 'A'.repeat(24);
 const head = '5f'.repeat(20);
 const report = {
   pr: 73,
@@ -161,8 +161,20 @@ it.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)(
         label,
         text,
         speed: i === 1 ? 2 : 1,
+        crop: [8, 8, 288, 180],
         highlight: [4, 4, 50, 50],
       }));
+      for (const field of ['crop', 'highlight']) {
+        writeFileSync(
+          plan,
+          JSON.stringify({
+            pr: 73,
+            installation: 'staging2',
+            scenes: scenes.map((scene) => ({ ...scene, [field]: undefined })),
+          })
+        );
+        expect(() => run('render', plan, out)).toThrow(/zoom and highlight/);
+      }
       writeFileSync(plan, JSON.stringify({ pr: 73, installation: 'staging2', scenes }));
       run('render', plan, out);
       copyFileSync(out, download);

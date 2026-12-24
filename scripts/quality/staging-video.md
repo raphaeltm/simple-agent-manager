@@ -75,8 +75,8 @@ Replace the example with real observations, times and paths.
 Use `staging` or `staging2`. Repeat labels for extra beats. Pick a start
 in source seconds and a whole number of seconds on screen. Speed 2 consumes
 twice that much footage and labels the cut. Skip dead time by moving the
-next start. Keep decisive actions readable at normal speed. Use a tight
-crop to zoom, then a highlight around the evidence. Both arrays are in
+next start. Keep decisive actions readable at normal speed. Include both a tight
+crop to zoom and a highlight around the evidence. Both arrays are in
 pixels as left, top, width, height. Highlight coordinates start at the
 cropped image's top left. Leave space around the whole control or log line.
 

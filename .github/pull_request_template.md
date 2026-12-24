@@ -31,7 +31,7 @@ Complete these checks for all changes except repository Markdown listed in `scri
 
 <!-- Replace this heading and comment with the verified block from scripts/quality/staging-video.md.
      Record an annotated MP4 on staging, including backend-only fixes. Show why it matters,
-     changes during development and the decisive result. Zoom or highlight the evidence.
+     changes during development and the decisive result. Zoom in and highlight the evidence.
      Keep the file in the project Library. Ready PRs require the current head and reviewed
      playback. Only the guide’s listed Markdown paths are exempt. Keep UI screenshots below. -->
 

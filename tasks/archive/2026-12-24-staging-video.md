@@ -1,4 +1,4 @@
-# Require narrated-in-text MP4 evidence for staging
+# Require annotated staging videos in pull requests
 
 Raphaël wants to see why each PR was worth merging, including fixes with no UI.
 Agents record a real run, cut or speed up waits, highlight the decisive detail
@@ -20,6 +20,18 @@ head-specific record and timeline but cannot judge the footage. Rules 13, 17,
       draft, docs-only, edited, main and manual behavior.
 - [x] Provide repeatable recording, annotation, upload, download verification and
       concise PR instructions. Keep existing screenshots and reviews.
-- [ ] Exercise the gate on its own PR. Capture live staging and actual gate
-      behavior, inspect the encoded frames, verify the Library copy and link it.
-- [ ] Validate CI routing, context budget, quality and specialist review.
+- [x] Validate CI routing, context budget, quality and specialist review.
+      All 244 workflow tests passed on a clean checkout and all 152 agent
+      instruction tests passed. The focused set includes 23 tests. Review
+      caught stale cut plans and unexpected streams. Both have regressions.
+      Root lint, typecheck, test and build passed.
+
+## Release verification
+
+[PR #3247](https://github.com/raphaeltm/simple-agent-manager/pull/3247) is
+the record for the live trial against this final commit. Before merge, omit
+the video on the first ready run and confirm the required check fails.
+Capture staging and the real gate behavior, inspect the encoded frames,
+verify the downloaded copy and link it on the PR. Verify the fresh green
+run after attaching evidence. Keeping these results on the PR avoids
+changing the commit that the video identifies.

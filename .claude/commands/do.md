@@ -221,7 +221,7 @@ Address every bug or correctness issue raised. Push fixes and re-run quality che
 
 Deploy and verify the branch before merging. Skip this phase only for repository Markdown
 listed in `scripts/quality/staging-video.md`. Plan and record the real staging run, including
-non-UI changes. Explain the problem, relevant iterations and outcome in the MP4. Zoom or
+non-UI changes. Explain the problem, relevant iterations and outcome in the MP4. Zoom in and
 highlight decisive details. Review the downloaded Library copy and paste the verified block
 into the PR before merge. Refresh evidence on a new head. Keep screenshot checks.
 No owner viewing pause is required.
