@@ -278,6 +278,16 @@ test.describe('Approved commands — chat panel', () => {
     await capture(page, 'approved-commands-panel-output');
   });
 
+  test('the key warning is readable in the light theme', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('sam-theme', 'light'));
+    const drawer = await openCommands(page);
+    await expect(page.locator('html')).toHaveAttribute('data-ui-theme', 'sam-light');
+    await expect(drawer.getByTestId('approved-commands-trust-warning')).toContainText(
+      'project members can see it'
+    );
+    await capture(page, 'approved-commands-light');
+  });
+
   test('the revoke confirmation owns keyboard focus', async ({ page }) => {
     const drawer = await openCommands(page);
     await drawer.getByRole('button', { name: 'Revoke approval' }).click();

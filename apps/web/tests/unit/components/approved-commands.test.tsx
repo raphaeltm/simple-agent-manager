@@ -398,7 +398,7 @@ describe('chat Commands panel', () => {
     expect(screen.getByText('read <[REDACTED]>')).toBeTruthy();
     expect(
       screen.getByText(
-        'Only the end of the output was kept. The command printed its key. SAM replaced the exact value with [REDACTED]. Text that looks like a credential was masked.'
+        'Only the end of the output was kept. The command printed its key. SAM replaced it with [REDACTED]. Text that looks like a credential was masked.'
       )
     ).toBeTruthy();
   });

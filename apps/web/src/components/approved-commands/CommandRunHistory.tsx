@@ -16,7 +16,7 @@ function RunOutput({ run }: { run: ApprovedCommandRun }) {
   const [open, setOpen] = useState(false);
   const changes = [
     run.truncated && 'Only the end of the output was kept.',
-    run.redacted && 'The command printed its key. SAM replaced the exact value with [REDACTED].',
+    run.redacted && 'The command printed its key. SAM replaced it with [REDACTED].',
     run.patternRedacted && 'Text that looks like a credential was masked.',
   ].filter(Boolean);
   return (
