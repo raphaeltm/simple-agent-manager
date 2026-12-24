@@ -22,7 +22,8 @@ month, so a project that fills the extra 8 GiB adds roughly 12 cents a month.
 - No reason was found to keep 2 GiB for other self-hosted installations: the limit only bounds
   storage a project chooses to use, and an operator can still set a lower value.
 - Outside scope: `replaceFile` checks the per-file cap but not the project total. That was so before
-  this change; tracked as a SAM Idea.
+  this change; tracked as SAM Idea
+  `01MAJWQW90Y8558SZ94R60WX24`.
 
 ## Checklist
 
@@ -36,4 +37,5 @@ month, so a project that fills the extra 8 GiB adds roughly 12 cents a month.
 - [x] With no override, the resolver returns 10 GiB (`file-library-storage-limit.test.ts`)
 - [x] A project holding more than 2 GiB can upload; one byte past 10 GiB is refused (same file)
 - [x] The environment override still wins (same file)
-- [ ] On staging, the deployed Worker has no override and an upload succeeds (recorded in the PR)
+
+Staging verification (deployed Worker has no override, and an upload succeeds) is recorded in the PR.
