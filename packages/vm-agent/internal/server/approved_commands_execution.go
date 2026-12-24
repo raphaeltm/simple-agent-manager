@@ -107,18 +107,28 @@ func approvedOutputLimit() int {
 }
 
 func (r *approvedCommandResult) recordOutput(execution secretexec.Result) {
+	streams := []*string{&execution.Stdout, &execution.Stderr}
+	var drop [2]int
+	for i, stream := range streams {
+		if len(*stream) >= approvedOutputLimit()+approvedOutputContext {
+			// The runner cut this stream, so it may start inside a credential that
+			// no mask recognises. Never keep the context, however much masking shrinks.
+			drop[i] = approvedOutputContext
+		}
+	}
 	r.PatternRedacted = redactSessionOutput(&execution)
 	// Unlike exec_with_secrets, SAM keeps this output and project members read it,
 	// so also mask what follows a word such as "password".
-	for _, stream := range []*string{&execution.Stdout, &execution.Stderr} {
+	for _, stream := range streams {
 		if masked := diagredact.Text(*stream); masked != *stream {
 			*stream, r.PatternRedacted = masked, true
 		}
 	}
 	// Cut only now: text before the cut, such as "Bearer ", is what identifies a
 	// credential after it.
-	for _, stream := range []*string{&execution.Stdout, &execution.Stderr} {
-		if over := len(*stream) - approvedOutputLimit(); over > 0 {
+	for i, stream := range streams {
+		over := min(max(len(*stream)-approvedOutputLimit(), drop[i]), len(*stream))
+		if over > 0 {
 			*stream = trimPartialRune((*stream)[over:])
 			execution.Truncated = true
 		}

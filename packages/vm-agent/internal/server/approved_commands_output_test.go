@@ -218,6 +218,21 @@ func TestApprovedCommandMasksBeforeCutting(t *testing.T) {
 	h.assertNowhere(t, j, result, value)
 }
 
+// The runner's own cut can hide the word that names a credential. Masking the rest
+// then shrinks the text, which must not bring that unnamed remainder back.
+func TestApprovedCommandDropsTheContextBeforeTheCut(t *testing.T) {
+	t.Setenv("APPROVED_COMMAND_OUTPUT_BYTES", "8000")
+	h := newApprovedHarness(t)
+	j := h.job()
+	// 8096 bytes are kept: the end of the first value, then 5000 bytes masked to a few.
+	j.Command.Argv = []string{"sh", "-c", `printf 'password=%s' "$(printf '%03000d' 0 | tr 0 x)"
+		printf ' token=%s ' "$(printf '%05000d' 0 | tr 0 y)"; printf '%01000d end' 0`}
+	result := h.run(t, j)
+	if result.Status != "passed" || !result.Truncated || strings.Contains(result.Output, "xxx") {
+		t.Fatalf("status=%s truncated=%v output=%.60q", result.Status, result.Truncated, result.Output)
+	}
+}
+
 func TestApprovedCommandCutsBetweenCharacters(t *testing.T) {
 	t.Setenv("APPROVED_COMMAND_OUTPUT_BYTES", "16")
 	for printed, want := range map[string]string{
