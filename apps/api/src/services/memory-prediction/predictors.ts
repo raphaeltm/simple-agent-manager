@@ -72,6 +72,13 @@ export const rulesV1: MemoryPredictor = {
   },
 };
 
+/**
+ * The history `project-history-v1` learns from: up to 300 finished tasks among the project's 2,000
+ * newest. The outer cut bounds the read, because ideas are task rows too and a project may hold
+ * thousands of unfinished ones. Part of what v1 is, like the rules' word lists, so not a setting.
+ */
+export const HISTORY_V1_FINISHED_TASKS = 300;
+export const HISTORY_V1_NEWEST_TASKS = 2_000;
 /** Below this many finished tasks of the same kind, the project's whole mix is the better guess. */
 const HISTORY_V1_MIN_SAME_KIND = 10;
 /** Added to every bucket's count, so a size the project has not used yet is unlikely, not impossible. */

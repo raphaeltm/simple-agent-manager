@@ -36,7 +36,7 @@ exact port of the tokenizer, and the other two predictors are useful without it.
 
 - [ ] Export script: writes vocabulary, IDF, one-hot categories, coefficients, intercepts, classes and
       a version to one file. It refuses to write inside the repository.
-- [ ] TypeScript port that matches scikit-learn exactly: lowercase, token pattern `(?u)\b\w\w+\b`
+- [ ] TypeScript port that matches the reference exactly: the same text cleaning, lowercase, token pattern `(?u)\b\w\w+\b`
       (JavaScript's `\w` is ASCII only, so it needs Unicode classes), 1-2 grams, `1 + ln(tf)`, IDF, L2
       norm, softmax.
 - [ ] Parity test: a synthetic model fitted by scikit-learn, with expected probabilities for prompts
@@ -45,11 +45,14 @@ exact port of the tokenizer, and the other two predictors are useful without it.
 - [ ] `text-model-v1` predictor, added to `MEMORY_PREDICTORS`. Put the artifact version in the
       predictor ID, so the scorecard never mixes two models.
 - [ ] Decide what to do about a text model whose training window overlaps the scored window.
+- [ ] Predictors run one after another under one deadline, and the insert comes last. A slow model load
+      would drop the other two rows as well: give this predictor its own shorter limit, or load the
+      model outside the dispatch.
 - [ ] Document it in the admin settings guide.
 
 ## Acceptance criteria
 
 - [ ] With no artifact, a dispatch records exactly the rows it records today.
-- [ ] With the synthetic artifact, a dispatch through the real TaskRunner records a `text-model` row
+- [ ] With the synthetic artifact, a dispatch through the real TaskRunner records a `text-model-v1` row
       that matches scikit-learn to 1e-6.
 - [ ] No weights or vocabulary from real tasks are in the repository.

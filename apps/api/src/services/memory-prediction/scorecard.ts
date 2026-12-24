@@ -3,8 +3,7 @@
  * is the largest working-set peak across all of a task's workspaces, and only finished tasks are
  * scored, because a running task can still grow.
  */
-import { TASK_TERMINAL_STATUSES } from '@simple-agent-manager/shared';
-
+import { TERMINAL_TASK_STATUS_SQL } from '../platform-feedback-incidents/constants';
 import { MEMORY_BUCKET_UPPER_BYTES } from './predictors';
 
 export const DEFAULT_MEMORY_SCORECARD_DAYS = 30;
@@ -12,7 +11,6 @@ export const MAX_MEMORY_SCORECARD_DAYS = 365;
 export const DEFAULT_MEMORY_SCORECARD_CONFIDENCE = 0.8;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const FINISHED = TASK_TERMINAL_STATUSES.map((status) => `'${status}'`).join(', ');
 const [UP_TO_1, UP_TO_2, UP_TO_4, UP_TO_8] = MEMORY_BUCKET_UPPER_BYTES;
 /** Request in GB for each bucket: its upper bound, and 12 for "over 8" as in the offline test. */
 const REQUEST_GB = 'CASE fit WHEN 0 THEN 1 WHEN 1 THEN 2 WHEN 2 THEN 4 WHEN 3 THEN 8 ELSE 12 END';
@@ -36,7 +34,7 @@ export interface MemoryPredictorScore {
   brierScore: number | null;
   /** If SAM had requested the smallest bucket the predictor was `confidence` sure of. */
   predictedRequest: MemoryRequestOutcome;
-  /** What SAM requested for the same tasks. */
+  /** What SAM requested for the same tasks; null when none of them recorded a reservation. */
   actualRequest: MemoryRequestOutcome;
 }
 
@@ -52,7 +50,7 @@ export interface MemoryPredictionScorecard {
 export const MEMORY_SCORECARD_SQL = `
   WITH measured AS MATERIALIZED (
     SELECT prediction.*, ? AS confidence,
-           CASE WHEN task.status IN (${FINISHED}) THEN
+           CASE WHEN task.status IN (${TERMINAL_TASK_STATUS_SQL}) THEN
              (SELECT MAX(summary.memory_working_set_peak_bytes)
                 FROM workspace_resource_summaries AS summary
                WHERE summary.task_id = prediction.task_id)

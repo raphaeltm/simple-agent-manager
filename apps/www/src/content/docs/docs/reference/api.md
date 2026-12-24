@@ -1580,7 +1580,8 @@ tasks really used. Optional `days` (whole number from 1 to 365, default 30) and 
 and below 1, default 0.8); other values return `400`. Returns `from`, `to`, `days`, `confidence` and
 `predictors[]`, each with `predictor`, `predictions`, `scored`, `meanPeakGb`, `topBucketAccuracy`,
 `brierScore`, and `predictedRequest` and `actualRequest` (`underRequestedRate`, `meanRequestGb`). A
-number is `null` when no task could be scored. See
+number is `null` when no task could be scored, and `actualRequest` also when no scored task recorded
+a memory reservation. See
 [Shadow memory predictions](/docs/guides/admin-settings/#shadow-memory-predictions) for how to read it.
 
 ## Health & cost

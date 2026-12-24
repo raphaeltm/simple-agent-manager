@@ -3,20 +3,21 @@
  * would have said and change nothing. `TaskRunner.start()` runs this in `waitUntil` after the
  * dispatch is committed, so it can neither delay nor alter the request, reservation or placement.
  *
- * Cost per dispatch: one D1 batch of two indexed reads (at most `memoryPredictionHistoryTasks`
- * tasks plus their resource summaries) and one insert. Every failure ends here as a log line.
+ * Cost per dispatch: one D1 batch of two indexed reads (at most `HISTORY_V1_NEWEST_TASKS` tasks,
+ * plus the resource summaries of `HISTORY_V1_FINISHED_TASKS`) and one insert. Every failure ends here as a log line.
  *
  * Instant tasks do not come through here: they reserve no memory and are not placed on a VM.
  */
-import { TASK_TERMINAL_STATUSES } from '@simple-agent-manager/shared';
-
 import type { StartTaskInput } from '../../durable-objects/task-runner';
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
 import { resolveAdminSetting } from '../admin-settings-resolution';
 import { withDeadline } from '../fetch-timeout';
 import { resolveOperationsTelemetrySetting } from '../operations-telemetry-settings';
+import { TERMINAL_TASK_STATUS_SQL } from '../platform-feedback-incidents/constants';
 import {
+  HISTORY_V1_FINISHED_TASKS,
+  HISTORY_V1_NEWEST_TASKS,
   MEMORY_PREDICTORS,
   type MemoryPrediction,
   type MemoryPredictionInput,
@@ -25,20 +26,21 @@ import {
 
 export const DEFAULT_MEMORY_PREDICTION_PURGE_BATCH = 1_000;
 
-const FINISHED = TASK_TERMINAL_STATUSES.map((status) => `'${status}'`).join(', ');
-
 /**
- * The window is cut before unfinished tasks are dropped, so a project full of drafts cannot turn
- * this into an unbounded scan. CROSS JOIN fixes the order: recent tasks first, then their
+ * The newest tasks are cut before unfinished ones are dropped, so a project full of drafts cannot
+ * turn this into an unbounded scan. CROSS JOIN fixes the order: recent tasks first, then their
  * summaries by task id. The peak is the largest across all of a task's workspaces.
  */
 export const RECENT_PEAKS_SQL = `
   SELECT recent.parent_task_id IS NOT NULL AS is_subtask,
          MAX(summary.memory_working_set_peak_bytes) AS peak_bytes
-    FROM (SELECT id, parent_task_id, status FROM tasks
-           WHERE project_id = ? ORDER BY created_at DESC LIMIT ?) AS recent
+    FROM (SELECT id, parent_task_id
+            FROM (SELECT id, parent_task_id, status, created_at FROM tasks
+                   WHERE project_id = ? ORDER BY created_at DESC LIMIT ?)
+           WHERE status IN (${TERMINAL_TASK_STATUS_SQL})
+           ORDER BY created_at DESC LIMIT ?) AS recent
    CROSS JOIN workspace_resource_summaries AS summary ON summary.task_id = recent.id
-   WHERE recent.status IN (${FINISHED}) AND summary.memory_working_set_peak_bytes IS NOT NULL
+   WHERE summary.memory_working_set_peak_bytes IS NOT NULL
    GROUP BY recent.id`;
 
 function errorMessage(error: unknown): string {
@@ -60,13 +62,16 @@ async function readPredictionInput(
   env: Env,
   input: StartTaskInput
 ): Promise<MemoryPredictionInput> {
-  const historyTasks = await resolveOperationsTelemetrySetting(env, 'memoryPredictionHistoryTasks');
   const [taskResult, peaksResult] = await env.DATABASE.batch<Record<string, unknown>>([
     env.DATABASE.prepare('SELECT parent_task_id FROM tasks WHERE id = ? AND project_id = ?').bind(
       input.taskId,
       input.projectId
     ),
-    env.DATABASE.prepare(RECENT_PEAKS_SQL).bind(input.projectId, historyTasks),
+    env.DATABASE.prepare(RECENT_PEAKS_SQL).bind(
+      input.projectId,
+      HISTORY_V1_NEWEST_TASKS,
+      HISTORY_V1_FINISHED_TASKS
+    ),
   ]);
   const task = taskResult?.results[0];
   if (!task) throw new Error('Task row not found');

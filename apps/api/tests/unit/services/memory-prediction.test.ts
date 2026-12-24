@@ -15,6 +15,8 @@ import { log } from '../../../src/lib/logger';
 import { runOperationsTelemetryRetention } from '../../../src/scheduled/operations-telemetry-retention';
 import { __resetAdminSettingsCacheForTest } from '../../../src/services/admin-settings-resolution';
 import {
+  HISTORY_V1_FINISHED_TASKS,
+  HISTORY_V1_NEWEST_TASKS,
   memoryBucketIndex,
   type MemoryPredictionInput,
   type MemoryPredictor,
@@ -214,7 +216,8 @@ describe('recordShadowMemoryPredictions', () => {
   });
 
   it('learns only from finished tasks of this project, by their largest working-set peak', async () => {
-    addTask('two-workspaces', 'project', { peaksGb: [0.5, 7] });
+    // Largest 3 GB. The sum (5), the last (2) and the raw peak (40) are all in other buckets.
+    addTask('two-workspaces', 'project', { peaksGb: [3, 2] });
     addTask('still-running', 'project', { status: 'in_progress', peaksGb: [1.5] });
     addTask('no-peak', 'project');
     addTask('other-project', 'other', { peaksGb: [1.5] });
@@ -223,24 +226,43 @@ describe('recordShadowMemoryPredictions', () => {
 
     const history = rows()[0]!;
     expect(history).toMatchObject({ predictor: 'project-history-v1', sample_count: 1 });
-    expect(history.p_4_to_8gb).toBeCloseTo(1.5 / 3.5, 10);
+    expect(history.p_2_to_4gb).toBeCloseTo(1.5 / 3.5, 10);
   });
 
-  it('looks at no more than the configured number of recent tasks, finished or not', async () => {
-    setSetting('operations.memoryPredictionHistoryTasks', 2);
-    addTask('old', 'project', { createdAt: '2026-11-01T00:00:00.000Z', peaksGb: [6] });
-    addTask('recent', 'project', { createdAt: '2026-12-02T00:00:00.000Z', peaksGb: [3] });
+  it('looks past newer unfinished tasks, but only within the newest tasks of the project', async () => {
+    addTask('older', 'project', { createdAt: '2026-11-01T00:00:00.000Z', peaksGb: [6] });
+    sqlite.transaction(() => {
+      // With the task being dispatched, exactly enough newer rows to leave room for one more.
+      for (let index = 0; index < HISTORY_V1_NEWEST_TASKS - 2; index++)
+        addTask(`idea-${index}`, 'project', { status: 'draft' });
+    })();
+
+    await recordShadowMemoryPredictions(env, startInput());
+    expect(rows()[0]).toMatchObject({ predictor: 'project-history-v1', sample_count: 1 });
+
+    sqlite.exec('DELETE FROM task_memory_predictions');
+    addTask('one-idea-more', 'project', { status: 'draft' });
+    await recordShadowMemoryPredictions(env, startInput());
+    expect(rows().map((row) => row.predictor)).toEqual(['rules-v1']);
+  });
+
+  it('learns from no more than the newest finished tasks', async () => {
+    addTask('oldest', 'project', { createdAt: '2026-11-01T00:00:00.000Z', peaksGb: [20] });
+    sqlite.transaction(() => {
+      for (let index = 0; index < HISTORY_V1_FINISHED_TASKS; index++)
+        addTask(`done-${index}`, 'project', { peaksGb: [3] });
+    })();
 
     await recordShadowMemoryPredictions(env, startInput());
 
-    expect(rows()[0]).toMatchObject({ predictor: 'project-history-v1', sample_count: 1 });
-    expect(rows()[0]!.p_2_to_4gb).toBeCloseTo(1.5 / 3.5, 10);
+    expect(rows()[0]).toMatchObject({ sample_count: HISTORY_V1_FINISHED_TASKS });
+    expect(rows()[0]!.p_over_8gb).toBeCloseTo(0.5 / (HISTORY_V1_FINISHED_TASKS + 2.5), 10);
   });
 
   it('reads the history through indexes, without scanning either table', () => {
     const plan = sqlite
       .prepare(`EXPLAIN QUERY PLAN ${RECENT_PEAKS_SQL}`)
-      .all('project', 300) as Array<{ detail: string }>;
+      .all('project', 2000, 300) as Array<{ detail: string }>;
     const details = plan.map((step) => step.detail).join('\n');
     expect(details).toMatch(/SEARCH tasks USING INDEX idx_tasks_project_created_at/);
     expect(details).toMatch(/SEARCH summary USING INDEX \S+ \(task_id=\?\)/);

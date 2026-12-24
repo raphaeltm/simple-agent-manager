@@ -53,7 +53,8 @@ test set every month. Raphaël approved this on 2026-12-24.
 - [x] Predictor interface plus `rules-v1` and `project-history-v1`.
 - [x] Recorder: kill switch, deadline, one read round trip, one multi-row insert, no throw.
 - [x] Call it from `TaskRunner.start()` in `waitUntil`; skip wakes.
-- [x] Settings: switch, retention days, deadline, history window.
+- [x] Settings: switch, retention days, deadline. The history window is part of `project-history-v1`,
+      not a setting, so that stored rows stay comparable.
 - [x] Daily retention purge, and the churning-table entry.
 - [x] Superadmin scorecard endpoint: predicted against actual, per predictor.
 - [x] Docs: admin settings guide, API reference.
@@ -81,6 +82,9 @@ test set every month. Raphaël approved this on 2026-12-24.
 - Dispatch path proof: `apps/api/tests/workers/memory-prediction-shadow.test.ts` dispatches through MCP
   `dispatch_task` and the real TaskRunner, and compares the task row and the runner's stored config
   before and after, with the feature on, off, failing and hanging.
+- Local reviews (2026-12-24) found no critical or high issues. Fixed from them: draft ideas could crowd
+  out the history window, the history window was a setting, and the tests did not prove that dispatch
+  does not wait, that the real task text reaches the rules, or that the largest peak is used.
 - Each guard was removed once and its test went red: switch, wake skip, write after the deadline,
   distribution check, project scope, finished-only, largest peak across workspaces (recorder and
   scorecard), superadmin.

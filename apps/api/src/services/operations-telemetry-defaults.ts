@@ -19,7 +19,6 @@ export const OPERATIONS_TELEMETRY_DEFAULTS = {
   debugAgentTraceWriteTimeoutMs: 5_000,
   memoryPredictionRetentionDays: 180,
   memoryPredictionTimeoutMs: 5_000,
-  memoryPredictionHistoryTasks: 300,
 } as const;
 
 export type OperationsTelemetrySettingKey = keyof typeof OPERATIONS_TELEMETRY_DEFAULTS;
@@ -43,9 +42,8 @@ export const OPERATIONS_TELEMETRY_RANGES: Record<
   actionApprovalRetentionDays: { min: 1, max: 365 },
   debugAgentTraceRetentionDays: { min: 1, max: 365 },
   debugAgentTraceWriteTimeoutMs: { min: 500, max: 30_000 },
-  memoryPredictionRetentionDays: { min: 1, max: 730 },
+  memoryPredictionRetentionDays: { min: 1, max: 365 },
   memoryPredictionTimeoutMs: { min: 100, max: 30_000 },
-  memoryPredictionHistoryTasks: { min: 1, max: 2_000 },
 };
 
 export const OPERATIONS_TELEMETRY_DESCRIPTIONS: Record<OperationsTelemetrySettingKey, string> = {
@@ -76,6 +74,4 @@ export const OPERATIONS_TELEMETRY_DESCRIPTIONS: Record<OperationsTelemetrySettin
   memoryPredictionRetentionDays: 'Days to keep shadow memory predictions.',
   memoryPredictionTimeoutMs:
     'Maximum milliseconds recording shadow memory predictions may take after a task is dispatched.',
-  memoryPredictionHistoryTasks:
-    'Most recent tasks of a project looked at for the project-history memory prediction.',
 };
