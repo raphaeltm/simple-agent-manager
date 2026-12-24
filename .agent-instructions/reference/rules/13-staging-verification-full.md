@@ -180,7 +180,8 @@ stay in Actions, deploy nothing, and target primary `staging` only. Run them whi
 - **GitHub-trigger audit:** prepare and verify locally (`node scripts/e2e/github-trigger-staging.mjs
 --phase=prepare|verify`); send the prepared fixture (signed webhook, or a real GitHub-originated
   issue event, `scripts/e2e/github-originated-audit.mjs`) with
-  `gh workflow run staging-github-trigger-audit.yml --ref <branch> -f github_trigger_audit_fixture='<json>'`.
+  `gh workflow run staging-github-trigger-audit.yml --ref <branch> -f github_trigger_audit_fixture='<json>'`
+  (in a SAM session, through `exec_with_secrets` with `github: { access: "write" }` and an `idempotencyKey`).
 - **Storage activation:** the `Reliability Storage Activation` workflow with `environment: staging`.
   It cannot target `staging2`.
 

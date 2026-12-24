@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/workspace/vm-agent/internal/bootstrap"
 	"github.com/workspace/vm-agent/internal/persistence"
 )
 
@@ -40,9 +40,9 @@ func loadGitHubJobEnv(t *testing.T) gitHubJobEnv {
 	return env
 }
 
-// gitHubJobFixture runs jobs through the real start handler, with the real gh
-// wrapper (VM) or gh shim (Instant) in front of a gh that reports its token.
-// The workspace's own credential helper answers every host and logs each call.
+// gitHubJobFixture runs jobs through the real start handler, with a gh that
+// reports its token. In a container from an earlier vm-agent, that build's gh
+// wrapper (VM) or shim (Instant) is in front of it. The workspace's own credential helper answers every host and logs each call.
 type gitHubJobFixture struct {
 	start       func(secretExecRequest) (int, secretExecSnapshot)
 	dir         string
@@ -50,7 +50,7 @@ type gitHubJobFixture struct {
 	dockerCalls func() []string
 }
 
-func newGitHubJobFixture(t *testing.T, runtime confinementRuntime) gitHubJobFixture {
+func newGitHubJobFixture(t *testing.T, runtime confinementRuntime, earlierContainer bool) gitHubJobFixture {
 	t.Helper()
 	root := t.TempDir()
 	home, repo, bin := filepath.Join(root, "home"), filepath.Join(root, "repo"), filepath.Join(root, "bin")
@@ -78,40 +78,38 @@ func newGitHubJobFixture(t *testing.T, runtime confinementRuntime) gitHubJobFixt
 	t.Cleanup(func() { _ = store.Close() })
 	s.store = store
 	containerID := ""
-	reportToken := "#!/bin/sh\nprintf '%s' \"${GH_TOKEN:-}\"\n"
+	realGh := filepath.Join(bin, "gh")
+	if earlierContainer {
+		realGh = filepath.Join(bin, "gh.real")
+		inFront := map[confinementRuntime]string{confinementStandalone: earlierGhShim, confinementDevcontainer: earlierGhWrapper}[runtime]
+		writeScript(filepath.Join(bin, "gh"), strings.NewReplacer("{{ real_gh }}", realGh, "{{ credential_helper }}", helper).Replace(inFront))
+	}
+	writeScript(realGh, "#!/bin/sh\nprintf '%s' \"${GH_TOKEN:-}\"\n")
 	switch runtime {
 	case confinementStandalone:
 		gitConfig := exec.Command("git", "config", "--file", filepath.Join(home, ".gitconfig"), "credential.helper", helper)
 		if out, err := gitConfig.CombinedOutput(); err != nil {
 			t.Fatalf("git config: %v: %s", err, out)
 		}
-		systemBin := filepath.Join(root, "system-bin")
-		if err := os.MkdirAll(systemBin, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		writeScript(filepath.Join(systemBin, "gh"), reportToken)
-		path := pathList(bin, systemBin, os.Getenv("PATH"))
-		if installShim(t, bin, helper, path) == "" {
-			t.Fatal("gh shim was not installed")
-		}
-		s.secretExecBaseEnv = hermeticEnv("HOME="+home, "PATH="+path, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+filepath.Join(home, ".gitconfig"), "GIT_TERMINAL_PROMPT=0")
+		s.secretExecBaseEnv = hermeticEnv("HOME="+home, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+filepath.Join(home, ".gitconfig"), "GIT_TERMINAL_PROMPT=0")
 	case confinementDevcontainer:
 		containerID = confinementContainerID
-		realGh := filepath.Join(bin, "gh.real")
-		writeScript(realGh, reportToken)
-		writeScript(filepath.Join(bin, "gh"), bootstrap.GhWrapperScript(realGh))
 		devcontainer, calls := fakeDevcontainerDockerCLI(t)
 		f.dockerCalls = calls
-		// The environment files of a container name the session-start token too.
+		// An earlier container names the session-start token in its files and environment.
+		sessionToken := ""
+		if earlierContainer {
+			sessionToken = "session-start-token"
+		}
 		docker := filepath.Join(bin, "docker")
-		writeScript(docker, "#!/bin/sh\nif [ \"$3\" = cat ]; then echo \"export GH_TOKEN='session-start-token'\"; exit 0; fi\nexec '"+devcontainer+"' \"$@\"\n")
+		writeScript(docker, "#!/bin/sh\nif [ \"$3\" = cat ]; then echo \"export GH_TOKEN='"+sessionToken+"'\"; exit 0; fi\nexec '"+devcontainer+"' \"$@\"\n")
 		previous := dockerBinaryPath
 		dockerBinaryPath = docker
 		t.Cleanup(func() { dockerBinaryPath = previous })
 		// docker exec gives a process the container's environment, where SAM's
 		// helper is set through GIT_CONFIG_COUNT (bootstrap's containerEnv).
 		for name, value := range map[string]string{
-			"HOME": home, "PATH": pathList(bin, os.Getenv("PATH")), "GH_TOKEN": "session-start-token", "GITHUB_TOKEN": "session-start-token",
+			"HOME": home, "PATH": bin + string(os.PathListSeparator) + os.Getenv("PATH"), "GH_TOKEN": sessionToken, "GITHUB_TOKEN": sessionToken,
 			"GIT_TERMINAL_PROMPT": "0",
 			"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_PARAMETERS": "",
 			"GIT_CONFIG_COUNT": "2",
@@ -191,26 +189,34 @@ func gitHubJobRequest(env gitHubJobEnv, id string) secretExecRequest {
 	}
 }
 
+func forEachGitHubJobContainer(t *testing.T, check func(t *testing.T, f gitHubJobFixture, earlier bool)) {
+	t.Helper()
+	for _, runtime := range []confinementRuntime{confinementStandalone, confinementDevcontainer} {
+		for _, earlier := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/earlier=%t", runtime, earlier), func(t *testing.T) {
+				check(t, newGitHubJobFixture(t, runtime, earlier), earlier)
+			})
+		}
+	}
+}
+
 // Not parallel: the VM case replaces the process environment and docker path.
 func TestGitHubJobEnvironmentReachesGhAndGitOnEveryRuntime(t *testing.T) {
-	for _, runtime := range []confinementRuntime{confinementStandalone, confinementDevcontainer} {
-		t.Run(string(runtime), func(t *testing.T) {
-			f := newGitHubJobFixture(t, runtime)
-			request := gitHubJobRequest(loadGitHubJobEnv(t), "a")
-			code, snapshot := f.start(request)
-			if code != http.StatusAccepted || snapshot.Status != "completed" {
-				t.Fatalf("start = %d, status = %q, stderr = %q", code, snapshot.Status, snapshot.Stderr)
-			}
-			assertJobUsedGitHubToken(t, f)
-			if snapshot.Stdout != "raw: [REDACTED]\n" || snapshot.Stderr != "header: [REDACTED]\n" || !snapshot.Redacted {
-				t.Errorf("output not redacted: stdout=%q stderr=%q", snapshot.Stdout, snapshot.Stderr)
-			}
-			if f.dockerCalls != nil {
-				assertContainerJobKeptGitConfig(t, f)
-			}
-			assertRetryDoesNotRunAgain(t, f, request)
-		})
-	}
+	forEachGitHubJobContainer(t, func(t *testing.T, f gitHubJobFixture, _ bool) {
+		request := gitHubJobRequest(loadGitHubJobEnv(t), "a")
+		code, snapshot := f.start(request)
+		if code != http.StatusAccepted || snapshot.Status != "completed" {
+			t.Fatalf("start = %d, status = %q, stderr = %q", code, snapshot.Status, snapshot.Stderr)
+		}
+		assertJobUsedGitHubToken(t, f)
+		if snapshot.Stdout != "raw: [REDACTED]\n" || snapshot.Stderr != "header: [REDACTED]\n" || !snapshot.Redacted {
+			t.Errorf("output not redacted: stdout=%q stderr=%q", snapshot.Stdout, snapshot.Stderr)
+		}
+		if f.dockerCalls != nil {
+			assertContainerJobKeptGitConfig(t, f)
+		}
+		assertRetryDoesNotRunAgain(t, f, request)
+	})
 }
 
 func assertJobUsedGitHubToken(t *testing.T, f gitHubJobFixture) {
@@ -255,19 +261,25 @@ func assertRetryDoesNotRunAgain(t *testing.T, f gitHubJobFixture, request secret
 // The control: without the added environment the same job uses the workspace's
 // own credential, so the assertions above observe the injection.
 func TestJobWithoutGitHubEnvironmentKeepsWorkspaceCredentials(t *testing.T) {
-	for _, runtime := range []confinementRuntime{confinementStandalone, confinementDevcontainer} {
-		t.Run(string(runtime), func(t *testing.T) {
-			f := newGitHubJobFixture(t, runtime)
-			code, snapshot := f.start(gitHubJobRequest(gitHubJobEnv{}, "b"))
-			if code != http.StatusAccepted {
-				t.Fatalf("start = %d", code)
-			}
-			if got := f.read(t, filepath.Join(f.dir, "gh-token")); got != "workspace-credential" {
-				t.Errorf("gh token = %q (stderr %q)", got, snapshot.Stderr)
-			}
-			if got := f.read(t, f.ambientLog); got != "github.com\ngithub.com\nsam-git.example\n" {
-				t.Errorf("workspace credential helper calls = %q", got)
-			}
-		})
-	}
+	forEachGitHubJobContainer(t, func(t *testing.T, f gitHubJobFixture, earlier bool) {
+		code, snapshot := f.start(gitHubJobRequest(gitHubJobEnv{}, "b"))
+		if code != http.StatusAccepted {
+			t.Fatalf("start = %d", code)
+		}
+		// git keeps the workspace's credential. gh has it only through an
+		// earlier build's wrapper or shim; now it has none.
+		ghToken, helperCalls := "", "github.com\nsam-git.example\n"
+		if earlier {
+			ghToken, helperCalls = "workspace-credential", "github.com\n"+helperCalls
+		}
+		if got := f.read(t, filepath.Join(f.dir, "gh-token")); got != ghToken {
+			t.Errorf("gh token = %q, want %q (stderr %q)", got, ghToken, snapshot.Stderr)
+		}
+		if got := f.read(t, filepath.Join(f.dir, "git-token")); got != "workspace-credential\n" {
+			t.Errorf("git token = %q", got)
+		}
+		if got := f.read(t, f.ambientLog); got != helperCalls {
+			t.Errorf("workspace credential helper calls = %q, want %q", got, helperCalls)
+		}
+	})
 }

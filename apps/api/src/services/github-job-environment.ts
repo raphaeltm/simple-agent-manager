@@ -1,9 +1,9 @@
 /**
  * The environment that gives one job GitHub access and nothing outside it.
  *
- * `packages/vm-agent/internal/server/github_job_environment_test.go` runs the real `gh` wrapper,
- * the real Instant shim and real git against `testdata/github_job_env.json`, which the unit test
- * for this module pins to what this function returns. Change them together.
+ * `packages/vm-agent/internal/server/github_job_environment_test.go` runs real git, and `gh` with and
+ * without the wrapper and shim of earlier containers, against `testdata/github_job_env.json`, which
+ * the unit test for this module pins to what this function returns. Change them together.
  */
 import type { WorkspaceRuntimeEnvVar } from '@simple-agent-manager/shared';
 
@@ -50,9 +50,8 @@ export function buildGitHubJobEnvironment(
       { key: 'SAM_GITHUB_TOKEN_BASIC', value: btoa(`x-access-token:${token}`), isSecret: true },
     ],
     env: {
-      // Tells the Instant `gh` shim to use this token instead of asking for the workspace's own.
-      // A container started before the shim knew this keeps giving `gh` the workspace's token, as
-      // it does outside a job, until it restarts on the current image.
+      // For Instant containers whose vm-agent still installs a `gh` shim: use this token instead
+      // of asking for the workspace's own. Current ones have no shim and ignore it.
       SAM_GITHUB_TOKEN_INJECTED: '1',
       GIT_CONFIG_PARAMETERS: [gitConfigParameters, GITHUB_GIT_CONFIG].filter(Boolean).join(' '),
     },

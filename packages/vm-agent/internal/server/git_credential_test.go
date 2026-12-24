@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/workspace/vm-agent/internal/agentsessions"
 	"github.com/workspace/vm-agent/internal/auth"
 	"github.com/workspace/vm-agent/internal/bootstrap"
 	"github.com/workspace/vm-agent/internal/config"
@@ -633,12 +634,9 @@ func TestHandleGitCredentialControlPlaneFailure(t *testing.T) {
 	}
 }
 
-// TestPerSessionGitTokenFetcherUsesCorrectWorkspaceID verifies that a
-// per-session closure built from fetchGitTokenForWorkspace hits the correct
-// workspace's git-token endpoint rather than the node-level s.config.WorkspaceID.
-// This is the regression test for the GH_TOKEN-empty-in-workspaces bug where
-// multi-workspace nodes used the wrong workspace ID.
-func TestPerSessionGitTokenFetcherUsesCorrectWorkspaceID(t *testing.T) {
+// fetchGitTokenForWorkspace must ask for the workspace it is given, not the
+// node-level s.config.WorkspaceID, on a node with several workspaces.
+func TestFetchGitTokenUsesCorrectWorkspaceID(t *testing.T) {
 	t.Parallel()
 
 	var requestedPath string
@@ -690,7 +688,7 @@ func TestPerSessionGitTokenFetcherUsesCorrectWorkspaceID(t *testing.T) {
 	}
 }
 
-func TestGitHubTokenFetcherForWorkspaceIsProviderAware(t *testing.T) {
+func TestSessionHostKnowsWhetherItsWorkspaceIsOnGitHub(t *testing.T) {
 	t.Parallel()
 
 	s := &Server{
@@ -713,17 +711,10 @@ func TestGitHubTokenFetcherForWorkspaceIsProviderAware(t *testing.T) {
 		},
 	}
 
-	if fetcher := s.gitHubTokenFetcherForWorkspace("ws-primary"); fetcher == nil {
-		t.Fatal("primary GitHub workspace should get a GitTokenFetcher")
-	}
-	if fetcher := s.gitHubTokenFetcherForWorkspace("ws-github"); fetcher == nil {
-		t.Fatal("secondary GitHub workspace should get a GitTokenFetcher")
-	}
-	if fetcher := s.gitHubTokenFetcherForWorkspace("ws-artifacts"); fetcher != nil {
-		t.Fatal("Artifacts workspace must not get a GH_TOKEN GitTokenFetcher")
-	}
-	if fetcher := s.gitHubTokenFetcherForWorkspace("ws-empty"); fetcher != nil {
-		t.Fatal("workspace without a GitHub repository must not get a GH_TOKEN GitTokenFetcher")
+	for id, want := range map[string]bool{"ws-primary": true, "ws-github": true, "ws-artifacts": false, "ws-empty": false} {
+		if got := s.sessionHostGatewayConfig(id, "session", agentsessions.Session{ID: "session"}, s.workspaces[id]).GitHubProject; got != want {
+			t.Errorf("GitHubProject for %s = %t, want %t", id, got, want)
+		}
 	}
 }
 

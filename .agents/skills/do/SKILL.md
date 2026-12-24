@@ -7,6 +7,10 @@ description: 'End-to-end autonomous task executor. Takes a task description and 
 
 Read the full workflow from `.claude/commands/do.md` and execute it. Use `.claude/rules/00-rule-routing.md` and the nearest `AGENTS.md` to find the rules for the changed paths, and read them before editing.
 
+In a SAM session, run every `gh` command below through `exec_with_secrets` with
+`github: { access: "read" }`, or `"write"` plus an `idempotencyKey` for a change, and
+`cwd` set to your worktree (`CLAUDE.md`, "Git Workflow"). The shell has no GitHub token.
+
 For CI waits, default to `check_suite.completed` + `workflow_run.completed` for the
 full 40-character PR head SHA. Opt in to `check_run.completed` only for early
 per-job failure or job-specific progress. Reconcile all current GitHub checks on

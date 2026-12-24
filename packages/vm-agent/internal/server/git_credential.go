@@ -48,7 +48,8 @@ func (s *Server) handleGitCredential(w http.ResponseWriter, r *http.Request) {
 	// GitLab-bound workspaces vend a broad user OAuth token, so the exchange is
 	// fail-closed: the caller must identify both the host and the repository path
 	// it is requesting credentials for. GitHub/Artifacts keep the empty-allow
-	// behavior because the gh wrapper flow sends host=github.com with no path.
+	// behavior because the gh wrapper of earlier containers sends host=github.com
+	// with no path.
 	boundProvider, _ := s.credentialPathBinding(workspaceID)
 	// Hosted repository write credentials are never valid for a cleartext Git
 	// request. Require the helper's explicit protocol before fetching a token.

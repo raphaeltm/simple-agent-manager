@@ -39,7 +39,7 @@ func (s *Server) sessionHostGatewayConfig(workspaceID, sessionID string, session
 	cfg.OnPromptComplete = nil
 	cfg.OnPromptCompleteWithContext = nil
 
-	cfg.GitTokenFetcher = s.gitHubTokenFetcherForWorkspace(workspaceID)
+	cfg.GitHubProject = s.isGitHubWorkspace(workspaceID)
 
 	chatSessionID := session.RoutedChatSessionID()
 	if chatSessionID == "" && runtime != nil {

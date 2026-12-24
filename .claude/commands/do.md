@@ -13,6 +13,10 @@ You are an autonomous task executor. The user has described a task above. Your j
 
 ---
 
+In a SAM session, run every `gh` command below through `exec_with_secrets` with
+`github: { access: "read" }`, or `"write"` plus an `idempotencyKey` for a change, and
+`cwd` set to your worktree (the main checkout once Phase 7 removes it) (`CLAUDE.md`, "Git Workflow"). The shell has no GitHub token.
+
 For CI waits, default to `check_suite.completed` + `workflow_run.completed` for the
 full 40-character PR head SHA. Opt in to `check_run.completed` only for early
 per-job failure or job-specific progress. Reconcile all current GitHub checks on
@@ -331,10 +335,10 @@ The PR is open as a draft from Phase 3 and ready from Phase 4, so CI and CodeRab
 
 1. **Make sure the PR is open and ready.** It was opened as a draft in Phase 3 and marked ready in Phase 4. If it does not exist yet, create it with `gh pr create` (title under 70 characters, body from `.github/pull_request_template.md`), not as a draft; if it is still a draft, run `gh pr ready <pr-number>`. Update the body with the review tracker and staging evidence.
 
-2. **Push and wait for the full CI run on the ready PR.** Quick-check results from draft runs do not count. The required `Durable Object Workers` check reports only after every job of the ready run has finished, and fails if any of them failed. Check GitHub Actions:
+2. **Push and wait for the full CI run on the ready PR.** Quick-check results from draft runs do not count. The required `Durable Object Workers` check reports only after every job of the ready run has finished, and fails if any of them failed. Check GitHub Actions, and wait on the event subscriptions between checks:
 
    ```
-   gh pr checks <pr-number> --watch
+   gh pr checks <pr-number>
    ```
 
 3. **If CI fails:** inspect logs, fix issues, commit, push, repeat.
@@ -392,10 +396,10 @@ Merging to `main` does not deploy production. Production, like every installatio
    ```bash
    MERGE_SHA=$(gh pr view <pr-number> --json mergeCommit --jq .mergeCommit.oid)
    gh run list --workflow=ci.yml --commit "$MERGE_SHA" --event=push --json databaseId,status,conclusion
-   gh run watch <run-id>
+   gh run view <run-id> --json status,conclusion
    ```
 
-   The run can take a few seconds to appear after the merge: if the list is empty, check again about 30 seconds later. Record `MERGE_SHA` in `.do-state.md`, since shell variables do not survive between tool calls. Prefer a durable wait (`workflow_run.completed` / `check_suite.completed` on the full merge SHA) over a foreground watch when the run is long.
+   The run can take a few seconds to appear after the merge: if the list is empty, check again about 30 seconds later. Record `MERGE_SHA` in `.do-state.md`, since shell variables do not survive between tool calls. Wait with a durable subscription (`workflow_run.completed` / `check_suite.completed` on the full merge SHA), not a foreground watch.
 
 3. **If `main` CI succeeds**: report that the change is merged with green `main` CI and will ship in the next release (the next 06:00 UTC `vYYYY.MM.DD` tag at or after the merge), once Raphaël approves that update on production's installation service. Do not describe it as live in production.
 
