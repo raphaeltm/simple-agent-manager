@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { answerInboxItem, type OperationContext } from '@simple-agent-manager/operations';
 import type { ApprovedCommandRun } from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
@@ -5,7 +7,6 @@ import { Hono } from 'hono';
 import { exportPKCS8, exportSPKI, generateKeyPair } from 'jose';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import vmResult from '../../../../packages/vm-agent/internal/server/testdata/approved_command_result.json';
 import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
 import { AppError } from '../../src/middleware/error';
@@ -234,6 +235,16 @@ async function finishedRunForAgent(runId: string, result: Record<string, unknown
   const { content } = reply.result as { content: { text: string }[] };
   return JSON.parse(content[0]!.text) as ApprovedCommandRun;
 }
+
+const vmResult = JSON.parse(
+  readFileSync(
+    new URL(
+      '../../../../packages/vm-agent/internal/server/testdata/approved_command_result.json',
+      import.meta.url
+    ),
+    'utf8'
+  )
+) as Record<string, unknown>;
 
 describe('approved commands v1 real D1 grants and attempts', () => {
   // approved_commands_output_test.go holds the VM agent to writing exactly this file.
