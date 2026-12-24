@@ -18,18 +18,11 @@ import (
 	"github.com/workspace/vm-agent/internal/container"
 	"github.com/workspace/vm-agent/internal/persistence"
 	"github.com/workspace/vm-agent/internal/ports"
-	"github.com/workspace/vm-agent/internal/pty"
+
 	"github.com/workspace/vm-agent/internal/resourcemon"
 )
 
 func newEvictionTestServer() *Server {
-	ptyManager := pty.NewManager(pty.ManagerConfig{
-		DefaultShell: "/bin/sh",
-		DefaultRows:  24,
-		DefaultCols:  80,
-		WorkDir:      "/tmp",
-		BufferSize:   1024,
-	})
 	return &Server{
 		config: &config.Config{
 			NodeID:                           "node-1",
@@ -61,7 +54,6 @@ func newEvictionTestServer() *Server {
 				ContainerLabelValue: "/workspace/repo",
 				ContainerWorkDir:    "/workspaces/repo",
 				ContainerUser:       "node",
-				PTY:                 ptyManager,
 			},
 		},
 		workspaceEvents:     map[string][]EventRecord{},

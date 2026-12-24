@@ -259,7 +259,7 @@ export interface Env
   RATE_LIMIT_DEVICE_CODE_CREATE?: string;
   RATE_LIMIT_DEVICE_POLL?: string;
   // Optional configurable values (per constitution principle XI)
-  TERMINAL_TOKEN_EXPIRY_MS?: string;
+  WORKSPACE_CONNECTION_TOKEN_EXPIRY_MS?: string;
   CALLBACK_TOKEN_EXPIRY_MS?: string;
   PORT_ACCESS_TOKEN_EXPIRY_MS?: string; // Port access JWT expiry in ms (default: 900000 = 15 min)
   PORT_ACCESS_COOKIE_MAX_AGE_SECONDS?: string; // Port access cookie Max-Age in seconds (default: 14400 = 4 hr)
@@ -360,7 +360,7 @@ export interface Env
   DEPLOY_HEALTH_TIMEOUT?: string; // Deployment health check timeout as Go duration (default: 5m)
   // Rate limiting (per hour)
   RATE_LIMIT_WORKSPACE_CREATE?: string;
-  RATE_LIMIT_TERMINAL_TOKEN?: string;
+  RATE_LIMIT_WORKSPACE_CONNECTION_TOKEN?: string;
   RATE_LIMIT_CREDENTIAL_UPDATE?: string;
   RATE_LIMIT_PUSH_SUBSCRIPTION?: string;
   RATE_LIMIT_ANONYMOUS?: string;

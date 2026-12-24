@@ -36,7 +36,7 @@ describe('keyboard-shortcuts', () => {
       expect(navIds).toContain('toggle-file-browser');
       expect(navIds).toContain('toggle-git-changes');
       expect(navIds).toContain('focus-chat');
-      expect(navIds).toContain('focus-terminal');
+      expect(navIds).not.toContain('focus-terminal');
     });
 
     it('contains tab-1 through tab-9', () => {
@@ -47,7 +47,7 @@ describe('keyboard-shortcuts', () => {
 
     it('contains session management shortcuts', () => {
       expect(getShortcut('new-chat')).toBeDefined();
-      expect(getShortcut('new-terminal')).toBeDefined();
+      expect(getShortcut('new-terminal')).toBeUndefined();
     });
 
     it('contains show-shortcuts', () => {

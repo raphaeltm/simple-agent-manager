@@ -512,7 +512,7 @@ export default function App() {
                       </Route>
                     </Route>
 
-                    {/* Workspace — NO AppShell (full-width terminal) */}
+                    {/* Workspace — NO AppShell (full-width workspace) */}
                     <Route
                       path="/workspaces/:id"
                       element={<ProtectedRoute>{page(<Workspace />)}</ProtectedRoute>}

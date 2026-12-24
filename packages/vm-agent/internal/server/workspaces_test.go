@@ -25,7 +25,6 @@ import (
 	"github.com/workspace/vm-agent/internal/bootlog"
 	"github.com/workspace/vm-agent/internal/bootstrap"
 	"github.com/workspace/vm-agent/internal/config"
-	"github.com/workspace/vm-agent/internal/pty"
 )
 
 func TestWorkspaceManagementSourceContract(t *testing.T) {
@@ -182,9 +181,6 @@ func newWorkspaceBuildQueueDepthTestServer(
 		SessionTTL:               time.Hour,
 		SessionCleanupInterval:   time.Hour,
 		SessionMaxCount:          10,
-		DefaultShell:             "/bin/sh",
-		DefaultRows:              24,
-		DefaultCols:              80,
 		WorkspaceDir:             dir,
 		PersistenceDBPath:        filepath.Join(dir, "persistence.db"),
 		ErrorReportDBPath:        filepath.Join(dir, "errors.db"),
@@ -632,9 +628,6 @@ func newWorkspaceCreateServer(t *testing.T, controlPlaneURL string, validator *a
 		config: &config.Config{
 			NodeID:            "node-1",
 			WorkspaceDir:      t.TempDir(),
-			DefaultShell:      "/bin/sh",
-			DefaultRows:       24,
-			DefaultCols:       80,
 			ContainerLabelKey: "devcontainer.local_folder",
 			ControlPlaneURL:   controlPlaneURL,
 			CallbackToken:     "callback-token",
@@ -764,13 +757,6 @@ func waitForProvisioningInactive(t *testing.T, s *Server, workspaceID string) {
 }
 
 func TestStopAllWorkspacesAndSessions(t *testing.T) {
-	ptyManager := pty.NewManager(pty.ManagerConfig{
-		DefaultShell: "/bin/sh",
-		DefaultRows:  24,
-		DefaultCols:  80,
-		WorkDir:      "/tmp",
-		BufferSize:   1024,
-	})
 
 	sessionManager := agentsessions.NewManager()
 	if _, _, err := sessionManager.Create("ws-1", "sess-1", "Session 1", ""); err != nil {
@@ -787,7 +773,6 @@ func TestStopAllWorkspacesAndSessions(t *testing.T) {
 				Status:    "running",
 				CreatedAt: time.Now().UTC(),
 				UpdatedAt: time.Now().UTC(),
-				PTY:       ptyManager,
 			},
 		},
 		nodeEvents:      make([]EventRecord, 0),
@@ -833,13 +818,6 @@ func TestWorkspaceManagementSourceContractIncludesRebuild(t *testing.T) {
 }
 
 func TestRebuildHandlerRejectsInvalidStatus(t *testing.T) {
-	ptyManager := pty.NewManager(pty.ManagerConfig{
-		DefaultShell: "/bin/sh",
-		DefaultRows:  24,
-		DefaultCols:  80,
-		WorkDir:      "/tmp",
-		BufferSize:   1024,
-	})
 
 	s := &Server{
 		config: &config.Config{
@@ -851,35 +829,30 @@ func TestRebuildHandlerRejectsInvalidStatus(t *testing.T) {
 				Status:    "creating",
 				CreatedAt: time.Now().UTC(),
 				UpdatedAt: time.Now().UTC(),
-				PTY:       ptyManager,
 			},
 			"ws-stopped": {
 				ID:        "ws-stopped",
 				Status:    "stopped",
 				CreatedAt: time.Now().UTC(),
 				UpdatedAt: time.Now().UTC(),
-				PTY:       ptyManager,
 			},
 			"ws-running": {
 				ID:        "ws-running",
 				Status:    "running",
 				CreatedAt: time.Now().UTC(),
 				UpdatedAt: time.Now().UTC(),
-				PTY:       ptyManager,
 			},
 			"ws-error": {
 				ID:        "ws-error",
 				Status:    "error",
 				CreatedAt: time.Now().UTC(),
 				UpdatedAt: time.Now().UTC(),
-				PTY:       ptyManager,
 			},
 			"ws-recovery": {
 				ID:        "ws-recovery",
 				Status:    "recovery",
 				CreatedAt: time.Now().UTC(),
 				UpdatedAt: time.Now().UTC(),
-				PTY:       ptyManager,
 			},
 		},
 		nodeEvents:      make([]EventRecord, 0),

@@ -54,7 +54,7 @@ type workspaceRuntimeOpts struct {
 	// CreateStatus is the status to give the runtime only when this call creates it
 	// (rebuilding it from persisted metadata after an agent restart). An existing
 	// runtime keeps its status. Attach paths use it instead of the positional status,
-	// which overwrites: a browser opening the agent or terminal WebSocket must not turn
+	// which overwrites: a browser opening the agent WebSocket must not turn
 	// a stopped or errored workspace back into "running". Empty means not supplied.
 	// A non-empty positional status takes precedence on create, and persisted state
 	// found while hydrating (a metadata read failure, an evicted flag) overrides both.
@@ -271,8 +271,6 @@ func (s *Server) upsertWorkspaceRuntime(workspaceID, repository, branch, status,
 		containerUser = strings.TrimSpace(s.config.ContainerUser)
 	}
 
-	manager := s.newPTYManagerForWorkspace(workspaceID, workspaceDir, containerWorkDir, containerLabelValue, containerUser)
-
 	runtime = &WorkspaceRuntime{
 		ID:                     workspaceID,
 		Repository:             effectiveRepo,
@@ -303,7 +301,6 @@ func (s *Server) upsertWorkspaceRuntime(workspaceID, repository, branch, status,
 		DevcontainerConfigName: firstNonEmpty(opt.DevcontainerConfigName, persistedDevcontainerConfigName),
 		DefaultBranch:          firstNonEmpty(opt.DefaultBranch, persistedDefaultBranch),
 		DevcontainerCache:      opt.DevcontainerCache,
-		PTY:                    manager,
 	}
 	s.workspaces[workspaceID] = runtime
 	adoptedCallbackToken = runtime.CallbackToken
@@ -346,8 +343,7 @@ func (s *Server) removeWorkspaceRuntime(workspaceID string) {
 		s.clearRemovedWorkspaceRestores(workspaceID)
 	}()
 
-	if runtime, ok := s.workspaces[workspaceID]; ok {
-		runtime.PTY.CloseAllSessions()
+	if _, ok := s.workspaces[workspaceID]; ok {
 		delete(s.workspaces, workspaceID)
 	}
 	delete(s.workspaceEvents, workspaceID)
@@ -358,14 +354,6 @@ func (s *Server) removeWorkspaceRuntime(workspaceID string) {
 			slog.Warn("Failed to delete persisted workspace metadata", "workspace", workspaceID, "error", err)
 		}
 	}
-}
-
-func (s *Server) workspaceSessionCount(workspaceID string) int {
-	runtime, ok := s.getWorkspaceRuntime(workspaceID)
-	if !ok {
-		return 0
-	}
-	return runtime.PTY.SessionCount()
 }
 
 func (s *Server) workspaceDirForRuntime(workspaceID string) string {

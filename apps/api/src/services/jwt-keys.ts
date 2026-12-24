@@ -23,7 +23,8 @@ import { selfHostRotationScopeEnabled } from './encryption-key-fallback';
 export const LEGACY_JWT_KEY_ID = `key-${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
 
 // Audiences for different token types
-export const TERMINAL_AUDIENCE = 'workspace-terminal';
+// Keep the deployed agent wire audience: older running agents validate this exact value.
+export const WORKSPACE_CONNECTION_AUDIENCE = 'workspace-terminal';
 export const CALLBACK_AUDIENCE = 'workspace-callback';
 export const NODE_MANAGEMENT_AUDIENCE = 'node-management';
 export const PORT_ACCESS_AUDIENCE = 'port-access';

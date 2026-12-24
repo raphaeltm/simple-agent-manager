@@ -148,7 +148,7 @@ func (s *Server) configureSessionHostRuntime(cfg *acp.GatewayConfig, workspaceID
 		cfg.ContainerWorkDir = *options.resumeWorkDir
 	}
 	s.configureLegacySessionHostWorktree(cfg, workspaceID, requestedWorktree)
-	if resolver := s.ptyManagerContainerResolverForLabel(runtime.ContainerLabelValue); resolver != nil {
+	if resolver := s.containerResolverForLabel(runtime.ContainerLabelValue); resolver != nil {
 		cfg.ContainerResolver = resolver
 	}
 	// Standalone sessions apply all runtime assets. VM devcontainers still get
@@ -209,7 +209,7 @@ func (s *Server) recoverSessionHostContainer(ctx context.Context, runtime *Works
 	if options.restoreOwner || options.resumeWorkDir != nil {
 		return
 	}
-	if resolver := s.ptyManagerContainerResolverForLabelContext(runtime.ContainerLabelValue); resolver != nil {
+	if resolver := s.containerResolverForLabelContext(runtime.ContainerLabelValue); resolver != nil {
 		if _, resolveErr := resolver(ctx); isContainerUnavailableError(resolveErr) {
 			slog.Warn("SessionHost detected unavailable container, attempting recovery", "workspace", workspaceID, "error", resolveErr)
 			if recoverErr := s.recoverWorkspaceRuntimeLocked(ctx, runtime); recoverErr != nil {

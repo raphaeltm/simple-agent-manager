@@ -1033,7 +1033,10 @@ describe('ProjectData Durable Object', () => {
       ]);
       const { messages } = await stub.getMessages(sessionId);
       expect(messages.map((message) => message.id)).toEqual([promptId, retryId, diagnosticId]);
-      expect(messages[2]?.toolMetadata).toEqual({ promptMessageId: promptId, runtimeReported: true });
+      expect(messages[2]?.toolMetadata).toEqual({
+        promptMessageId: promptId,
+        runtimeReported: true,
+      });
       expect(messages[2]?.sequence).toBeGreaterThan(messages[1]!.sequence);
     });
 
@@ -2235,24 +2238,6 @@ describe('ProjectData Durable Object', () => {
   // =========================================================================
 
   describe('workspace activity tracking', () => {
-    it('records terminal activity via updateTerminalActivity', async () => {
-      const stub = getStub('project-terminal-activity');
-      const sessionId = await stub.createSession('ws-term-1', 'Terminal test');
-
-      // Record terminal activity
-      stub.updateTerminalActivity('ws-term-1', sessionId);
-
-      // Verify: persist a message to ensure the DO processes the terminal update
-      // (updateTerminalActivity is fire-and-forget on the RPC side, but synchronous in the DO)
-      await stub.persistMessage(sessionId, 'user', 'test', null);
-
-      // The workspace_activity table should have a record — verify indirectly
-      // by checking the session is still retrievable (no errors from the activity write)
-      const session = await stub.getSession(sessionId);
-      expect(session).not.toBeNull();
-      expect(session!.workspaceId).toBe('ws-term-1');
-    });
-
     it('message persistence updates workspace activity automatically', async () => {
       const stub = getStub('project-msg-activity');
       const sessionId = await stub.createSession('ws-msg-act', 'Message activity test');
@@ -2300,19 +2285,6 @@ describe('ProjectData Durable Object', () => {
       expect(secondCleanupAt).not.toBeNull();
       expect(secondCleanupAt!).toBeGreaterThan(firstCleanupAt);
     });
-
-    it('terminal activity works without a session id', async () => {
-      const stub = getStub('project-terminal-no-session');
-      // Create a session to ensure the DO is initialized
-      await stub.createSession('ws-nosess', 'No session terminal');
-
-      // Should not throw when sessionId is null
-      stub.updateTerminalActivity('ws-nosess', null);
-
-      // Verify DO is still functional
-      const { sessions } = await stub.listSessions(null);
-      expect(sessions.length).toBeGreaterThanOrEqual(1);
-    });
   });
 
   // =========================================================================
@@ -2335,10 +2307,10 @@ describe('ProjectData Durable Object', () => {
       const updated = await stub.getSession(sessionId);
       expect(updated!.workspaceId).toBe('ws-link-test');
 
-      // Verify workspace_activity was created by sending a terminal heartbeat
+      // Exercise message activity after linking the workspace
       // (if the row didn't exist, this would create it — but we verify by
       // checking that the activity tracking system works for this workspace)
-      stub.updateTerminalActivity('ws-link-test', sessionId);
+      await stub.persistMessage(sessionId, 'user', 'Activity after linking', null);
 
       // DO should still be functional
       const { sessions } = await stub.listSessions(null);
@@ -2352,7 +2324,7 @@ describe('ProjectData Durable Object', () => {
       const sessionId = await stub.createSession('ws-cleanup-test', 'Cleanup session');
 
       // Update activity to ensure row exists
-      stub.updateTerminalActivity('ws-cleanup-test', sessionId);
+      await stub.persistMessage(sessionId, 'user', 'Activity before cleanup', null);
 
       // Clean up the activity row
       stub.cleanupWorkspaceActivity('ws-cleanup-test');

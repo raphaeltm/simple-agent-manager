@@ -171,7 +171,7 @@ Project event pull loop: create a subscription with the narrowest useful filter,
 
 ## Two-Factor Authentication
 
-Sessions of a user with a second factor are *pending* until verified; every route except these challenge routes, `GET /api/auth/get-session`, sign-out and sign-in answers 403 `SECOND_FACTOR_REQUIRED` (`services/two-factor/session-state.ts`). Routes marked *step-up* answer 403 `SECOND_FACTOR_STEP_UP_REQUIRED` unless the session proved a real factor within `security.twoFactorStepUpMaxAgeSeconds` (`requireRecentSecondFactor`, `middleware/two-factor.ts`).
+Sessions of a user with a second factor are _pending_ until verified; every route except these challenge routes, `GET /api/auth/get-session`, sign-out and sign-in answers 403 `SECOND_FACTOR_REQUIRED` (`services/two-factor/session-state.ts`). Routes marked _step-up_ answer 403 `SECOND_FACTOR_STEP_UP_REQUIRED` unless the session proved a real factor within `security.twoFactorStepUpMaxAgeSeconds` (`requireRecentSecondFactor`, `middleware/two-factor.ts`).
 
 - `GET /api/two-factor/challenge` — Pending sessions allowed. `{ pending, methods: { totp, passkey, recoveryCode } }`
 - `POST /api/two-factor/verify/totp` `{ code }`, `POST /api/two-factor/verify/recovery-code` `{ code }` — Pending sessions allowed. → `{ verified: true, method }` and marks the session verified; 400 `INVALID_SECOND_FACTOR`; 429 `SECOND_FACTOR_LOCKED` once `security.twoFactorMaxFailedAttempts` attempts are spent without a success (reserved atomically before checking)
@@ -313,9 +313,9 @@ The MCP `create_trigger` tool creates cron, GitHub, and webhook triggers in the 
 
 - `PUT /session-snapshot-upload-relay?authorizationPath=...` — A current same-user managed VM streams a busy legacy agent's bounded snapshot to the checksum-bound R2 URL returned by the control plane. The relay supplies independent workspace- and node-scoped callback credentials, accepts only the exact relative snapshot authorization route, uses the configurable snapshot-operation deadline, and forwards neither bearer to R2.
 
-## Terminal Access
+## Workspace Connection Access
 
-- `POST /api/terminal/token` — Get terminal WebSocket token
+- `POST /api/workspace-connection/token` — Get workspace connection token for chat, boot logs, files, and Git
 
 ## Git Integration (VM Agent direct — browser calls via ws-{id} subdomain)
 
