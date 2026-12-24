@@ -33,7 +33,9 @@ the item on the Inbox page; **Open inbox** opens the page. On a phone the icon o
 Each row is the ask in one sentence, then the project (in the cross-project Inbox), the chat, how
 long ago, and what the agent is doing: **paused on this** in amber when it is stopped waiting for
 you, or **still working**, **finished** or **never started**. A permission with a deadline shows the
-time left instead. Several asks from one chat are stacked: the row says **3 from** the chat.
+time left instead. An item with Library files says how many beside a paperclip (**3 files**; **100+
+files** when it has more than SAM counts). Several asks from one chat are stacked: the row says
+**3 from** the chat.
 
 The order is: items with a live deadline first, then the ones an agent is stopped on, oldest first,
 then the rest, oldest first.
@@ -166,14 +168,27 @@ mentioned, and **Context** (the messages before the ask and what the agent has d
 answer controls sit inside that message. Your replies, the agent's responses and a note for each
 edit the agent made to the item follow in time order, and once the agent responds or edits the
 item the controls move to that latest entry, so there is only one set. **Show more of the
-conversation** reads earlier replies and later responses. The chat composer is pinned at the bottom
-([Reply to an item](#reply-to-an-item)).
+conversation** reads earlier replies, later responses and older edits. The chat composer is pinned
+at the bottom ([Reply to an item](#reply-to-an-item)).
 
 A Library file on the ask, on a response or on an edit shows as a card: the name the agent gave
 it, the file's own name and size, and a thumbnail when it is a picture. Select it to open the
 preview. Other links stay small chips. A file that was deleted shows as **No longer in the
 library**, and one your access does not reach as **Not available to you**
 (`InboxFileLinkCard`, `apps/web/src/components/inbox/InboxLinks.tsx`).
+
+The paperclip in the item's top bar counts the item's Library files and opens **Files in this
+item**: every file on the ask and in the agent's responses, newest first, each with where it is
+and when it was added. It is a sheet on a phone and a panel at the right edge on a desktop. Select
+a file to open its preview; the arrow beside it shows the message the file came from, reading more
+of the conversation when that message is not on the page yet (`InboxFilesPanel`,
+`apps/web/src/components/inbox/InboxFilesPanel.tsx`; `useInboxEntryJump`,
+`apps/web/src/components/inbox/useInboxEntryJump.ts`). A file attached more than once is listed
+once, where the agent last put it (`inboxItemFiles`,
+`packages/operations/src/inbox-item-files.ts`). The list covers the item's newest
+`inbox.itemFilesMax` responses with links (100 by default); past that the count shows as **100+**
+and the list says older files are in the conversation. Everyone who can see the item sees its
+files, each opened with that person's own Library access.
 
 Everyone who can see the item sees the notes of the agent's edits. A note says what changed
 (title, text, files and links added, links removed) and shows the agent's own line when it gave
@@ -183,7 +198,10 @@ When you open an item you already replied to, the view starts at the first thing
 after your own last reply, not at the top. On a team item where only a teammate replied, it
 starts after their last reply. It stays there while the files above it load, until you scroll
 (`openingEntryKey`, `apps/web/src/components/inbox/inbox-conversation-model.ts`;
-`holdOpeningTurn`, `apps/web/src/components/inbox/inbox-opening-scroll.ts`).
+`holdOpeningTurn`, `apps/web/src/components/inbox/inbox-opening-scroll.ts`). A **New since your
+reply** line sits above the first thing the agent did after your own last reply
+(`newSinceReplyKey`, same model file). While your reply is with the agent, the conversation ends
+with **With the agent. It has not responded yet.** (`threadStatusLine`, same model file).
 
 The answer controls by kind:
 
@@ -309,9 +327,9 @@ retry adds nothing. The same words with other files, or in answer to another rep
 response. A response sent with links is shown only once its links are stored, so nobody reads
 the words without the files (`withConversationEntries`,
 `packages/operations/src/inbox-conversation-entries.ts`); if the agent is told the response
-failed, repeating it unchanged completes it. An item's conversation shows the agent's
-most recent edits, up to `inbox.conversationUpdatesMax` (100 by default), and says so when older
-ones are left out. The agent passes `replyMessageId` from the received SAM header, so
+failed, repeating it unchanged completes it. An item's conversation comes with the agent's
+most recent edits, up to `inbox.conversationUpdatesMax` (100 by default); older ones are read a
+page at a time with **Show more of the conversation**. The agent passes `replyMessageId` from the received SAM header, so
 any other queued reply stays with the agent until it handles that reply too. With no outstanding
 replies, ordinary responses and updates need no message id. Method `resolve` treats the observed reply
 as the answer to a question, review or result and keeps it out of your inbox. It requires that
@@ -451,4 +469,4 @@ Even when false, undelivered replies still require explicit handling: `inbox_rea
 A response without `replyMessageId` names the pending IDs in its refusal and tells the agent how
 to read them. It never acknowledges a reply implicitly.
 
-Conversation pagination reads both streams initially. On continuation, supply only non-null returned cursors: `replyCursor` advances replies and `responseCursor` advances responses. An omitted stream is skipped on that continuation, preventing already-exhausted replies or responses from restarting. `hasMore` covers the streams requested in that call.
+Conversation pagination reads every stream initially. On continuation, supply only non-null returned cursors: `replyCursor` advances replies, `responseCursor` advances responses and `updateCursor` advances update notes towards older ones (`conversationStreams`, `packages/operations/src/inbox-conversation-entries.ts`). An omitted stream is skipped on that continuation, preventing already-exhausted replies, responses or notes from restarting. `hasMore` covers the streams requested in that call.

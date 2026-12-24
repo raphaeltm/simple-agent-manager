@@ -98,7 +98,8 @@ Must not ship: the prototype route `/prototype/inbox-v2` and
 - **Update-note paging.** `updateCursor` in, `nextUpdateCursor` out
   (`<createdAt>:<id>`), newest first within the cap. `conversationStreams()` is the one
   rule for which streams a read advances. `hasMore` includes older notes.
-- **Web.** `InboxFilesPanel` (one dialog, sheet below 768px, right panel from 768px);
+- **Web.** `InboxFilesPanel` in the inbox's existing sheet shell (`InboxBatchSheet`, which
+  gains a `side` option: sheet below 768px, right panel from 768px);
   `IconButton` with the count; jump by entry key, loading more pages a bounded number of
   times when the message is not on the page yet. The divider and the status line come from
   the pure model.
@@ -115,72 +116,86 @@ Must not ship: the prototype route `/prototype/inbox-v2` and
 
 ### Shared and operations
 
-- [ ] `packages/shared`: `InboxItemFile`, `InboxItemResponse.files` / `filesTruncated`,
+- [x] `packages/shared`: `InboxItemFile`, `InboxItemResponse.files` / `filesTruncated`,
       `InboxItem.fileCount` / `filesTruncated`, `InboxConversation.nextUpdateCursor`;
       remove `updatesTruncated`
-- [ ] `inbox.itemFilesMax` setting (definition, limits, docs table)
-- [ ] `conversationStreams()` replaces `readsResponseStream()`; `reply-context.ts` uses it
-- [ ] `withConversationEntries()`: `updateCursor` paging, `nextUpdateCursor`, `hasMore`
-- [ ] Item files: `inboxItemFiles()` and the files statement; `getInboxItem()` returns
+- [x] `inbox.itemFilesMax` setting (definition, limits, docs table)
+- [x] `conversationStreams()` replaces `readsResponseStream()`; `reply-context.ts` uses it
+- [x] `withConversationEntries()`: `updateCursor` paging, `nextUpdateCursor`, `hasMore`
+- [x] Item files: `inboxItemFiles()` and the files statement; `getInboxItem()` returns
       `files`, `filesTruncated`, `item.fileCount` for every reader who can see the item
-- [ ] `listInbox()`: wrapped page select with the response-links subquery; `fileCount`
-- [ ] REST route reads `updateCursor`; `inbox_read get` accepts and describes it
+- [x] `listInbox()`: wrapped page select with the response-links subquery; `fileCount`
+- [x] REST route reads `updateCursor`; `inbox_read get` accepts and describes it
 
 ### Web
 
-- [ ] Split turn components out of `InboxConversation.tsx` (separate commit)
-- [ ] API client, query key and model: `updateCursor`; "Show more" loads older notes;
+- [x] Split turn components out of `InboxConversation.tsx` (separate commit)
+- [x] API client, query key and model: `updateCursor`; "Show more" loads older notes;
       remove the truncation line
-- [ ] Model: `newSinceReplyKey()`, `threadStatusLine()`; render the divider and the line
-- [ ] `InboxFilesPanel` and the paperclip button with count in `InboxItemPane`
-- [ ] Jump from a file to its message, with bounded page loading
-- [ ] File count on list rows
+- [x] Model: `newSinceReplyKey()`, `threadStatusLine()`; render the divider and the line
+- [x] `InboxFilesPanel` and the paperclip button with count in `InboxItemPane`
+- [x] Jump from a file to its message, with bounded page loading
+- [x] File count on list rows
 
 ### Tests
 
-- [ ] Real SQL (`inbox-conversation-entries.test.ts`): three pages of notes through the
+- [x] Real SQL (`inbox-conversation-entries.test.ts`): three pages of notes through the
       person's read and `inbox_read get`; a malformed row on a later page; another
       project's and item's notes never returned; a notes-only continuation restarts no
       other stream; files across ask and responses, de-duplicated, dated, capped with
       disclosure, isolated by project and item, malformed row skipped; reader without chat
       access gets files and no conversation
-- [ ] Real SQL list: `fileCount` per row for ask and non-ask stores, isolation, malformed
+- [x] Real SQL list: `fileCount` per row for ask and non-ask stores, isolation, malformed
       links row, cap disclosure, order and paging unchanged by the wrapper
-- [ ] Workers capability: respond with a file, list shows the count, item read lists it
-- [ ] Web unit: model functions; panel open, open file, jump (loaded and not loaded);
+- [x] Workers capability: respond with a file, list shows the count, item read lists it
+- [x] Web unit: model functions; panel open, open file, jump (loaded and not loaded);
       divider; status line; row count; older notes via "Show more"
-- [ ] Playwright audit at 375x667 and 1280x800, both themes: panel with many files and
+- [x] Playwright audit at 375x667 and 1280x800, both themes: panel with many files and
       long names, empty count hidden, divider, status line; no overflow, including inside
       clipped containers (rule 56)
-- [ ] Mutation checks: delete each new guard once and name the test that goes red
+- [x] Mutation checks: delete each new guard once and name the test that goes red
 
 ### Docs
 
-- [ ] `apps/www/.../guides/inbox.md`, `admin-settings.md`, API reference skill, tool
+- [x] `apps/www/.../guides/inbox.md`, `admin-settings.md`, API reference skill, tool
       description and agent guidance for the cursor
-- [ ] Move `tasks/backlog/2026-12-24-inbox-update-note-paging.md` to archive with this PR
+- [x] Move `tasks/backlog/2026-12-24-inbox-update-note-paging.md` to archive with this PR
 
 ## Acceptance criteria
 
-- [ ] An item with files shows a paperclip and their number in its top bar; an item
+- [x] An item with files shows a paperclip and their number in its top bar; an item
       without files shows neither
-- [ ] The panel lists every Library file attached to the ask or to a response once,
-      newest first, with when it was added; a file that is gone shows "No longer available"
-- [ ] Opening a row previews the file in place; closing returns to the conversation
-- [ ] The arrow closes the panel and brings the file's message into view, including when
+- [x] The panel lists every Library file attached to the ask or to a response once,
+      newest first, with when it was added; a file that is gone shows "No longer in the
+      library"
+- [x] Opening a row previews the file in place; closing returns to the conversation
+- [x] The arrow closes the panel and brings the file's message into view, including when
       that message was not loaded yet
-- [ ] List rows show the same count the item shows
-- [ ] After the reader replied and the agent acted, "New since your reply" sits above the
+- [x] List rows show the same count the item shows
+- [x] After the reader replied and the agent acted, "New since your reply" sits above the
       first thing the agent did; with no reply by the reader there is no line
-- [ ] While the reader's reply is with the agent the conversation ends with "With the
+- [x] While the reader's reply is with the agent the conversation ends with "With the
       agent. It has not responded yet."; a pending or unconfirmed delivery says that instead
-- [ ] An item with more update notes than one read returns lets the person and the agent
+- [x] An item with more update notes than one read returns lets the person and the agent
       read all of them; a cursor for one stream never restarts another
-- [ ] No horizontal overflow at 375px; 44px touch targets; both themes
-- [ ] The backlog task's acceptance criteria all hold
+- [x] No horizontal overflow at 375px; 44px touch targets; both themes
+- [x] The backlog task's acceptance criteria all hold
 
 ## References
 
 - Proposal: Library `01MAK5JBV8QGGZPADQ4A214RDA` (pages 16 and 17 for the build plan)
 - Slice 1: `tasks/archive/2026-12-24-inbox-v2-slice-1-files-in-responses.md`, PR #3256
 - Rules: 11, 18, 24, 48, 50, 56, 59, 60, 62, 64, 65, 79, 80, 81
+
+## Implementation notes
+
+- The files panel reads each listed file's facts with one `GET /library/:id` (the same cached
+  query the cards in the conversation use), so opening it on an item at the cap makes up to
+  `inbox.itemFilesMax` small reads. Typical items have a handful.
+- A stack's head row in the list summarises several items and shows no file count; each
+  member row does.
+- The turn under the "New since your reply" line opens with room for the line
+  (`[[data-new-since]+&]:scroll-mt-12` on the turn), so the line is on screen when the item
+  opens there.
+- Found while cleaning up staging2 after slice 1: a problem item SAM filed could not be
+  archived (403). Filed as `tasks/backlog/2026-12-24-inbox-error-item-archive-refused.md`.

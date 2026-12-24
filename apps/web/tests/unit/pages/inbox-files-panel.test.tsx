@@ -130,6 +130,8 @@ let server: {
   conversation: InboxConversation;
   files?: InboxItemFile[];
   filesTruncated?: boolean;
+  /** More items in the list, each with a conversation that has older pages. */
+  others?: InboxItem[];
   /** Held open until the test lets go: the item read has not arrived. */
   detailGate?: Promise<void>;
   /** Continuation pages by cursor; a promise holds the read open until the test lets go. */
@@ -148,7 +150,11 @@ function installFetch() {
       requests.push(`${method} ${path}${url.search}`);
       if (/\/inbox\/count$/.test(path)) return json(200, { needsYou: 1, blocking: 0 });
       if (/\/inbox$/.test(path))
-        return json(200, { items: [server.item], nextCursor: null, skipped: 0 });
+        return json(200, {
+          items: [server.item, ...(server.others ?? [])],
+          nextCursor: null,
+          skipped: 0,
+        });
       const cursor = url.searchParams.get('responseCursor') ?? url.searchParams.get('updateCursor');
       // A continuation carries no files: the list comes once, with the first read.
       if (/\/inbox\/items\//.test(path) && cursor)
@@ -156,6 +162,13 @@ function installFetch() {
           item: server.item,
           context: null,
           conversation: (await server.pages?.[cursor]) ?? null,
+        });
+      const other = server.others?.find((item) => path.endsWith(`/inbox/items/${item.ref}`));
+      if (other)
+        return json(200, {
+          item: other,
+          context: { before: [], since: { messages: [], activityCount: 0, truncated: false } },
+          conversation: conversation({ nextUpdateCursor: 'other-older', hasMore: true }),
         });
       if (/\/inbox\/items\//.test(path)) {
         await server.detailGate;
@@ -428,6 +441,30 @@ describe('showing the message a file came from', () => {
           expect(scrolled.filter((key) => key === 'response:c1')).toHaveLength(expected)
         );
       }
+    }));
+
+  it('belongs to its item: stepping to the next item looks for nothing there', () =>
+    recordScrolls(async (scrolled) => {
+      threeFiles();
+      server.others = [
+        inboxItem({ ref: 'ask:next', stackKey: 'ask:next', title: 'The next item' }),
+      ];
+      renderInbox();
+      const panel = await openFiles();
+      fireEvent.click(
+        within(panel).getByRole('button', { name: 'Show Walkthrough in the conversation' })
+      );
+      await waitFor(() => expect(scrolled).toContain('response:c1'));
+      fireEvent.click(screen.getByRole('button', { name: 'Next item' }));
+      await screen.findByRole('heading', { name: /The next item/ });
+      await screen.findByRole('button', { name: 'Show more of the conversation' });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+      // The next item has no such message: nothing is read for it and nothing is announced.
+      expect(requests.filter((r) => r.includes('updateCursor='))).toEqual([]);
+      expect(screen.getByTestId('inbox-jump-status').textContent).toBe('');
+      expect(scrolled).not.toContain('inbox-show-more');
     }));
 
   it('reads more of the conversation for a message that is not on the page yet', () =>

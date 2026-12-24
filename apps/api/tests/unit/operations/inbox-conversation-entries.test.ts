@@ -553,10 +553,15 @@ describe('older update notes', () => {
       created_at: createdAt,
     });
   const id = (index: number) => `u${String(index).padStart(3, '0')}`;
-  /** 250 notes: three reads at the default cap of 100. Two share a time, at a page boundary. */
+  /**
+   * 250 notes: three reads at the default cap of 100. Three share a time, and the first page
+   * ends between them: the next page must take up after that exact note, not after its time
+   * (which would skip one) and not at every other note of that time (which would repeat one).
+   */
   function seed() {
     ask('q');
-    for (let index = 1; index <= 250; index += 1) noteRow(id(index), index === 151 ? 150 : index);
+    for (let index = 1; index <= 250; index += 1)
+      noteRow(id(index), index === 151 || index === 152 ? 150 : index);
     // Never this item's: the same times, another project and another item.
     noteRow('foreign-project', 40, { projectId: 'p2' });
     noteRow('other-item', 40, { itemRef: 'ask:other' });

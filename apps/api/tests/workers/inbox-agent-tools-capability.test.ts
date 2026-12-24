@@ -317,7 +317,7 @@ describe('agent inbox tools through the real entry points', () => {
     type Conversation = {
       responses: { body: string; links: unknown[] }[];
       updates: Record<string, unknown>[];
-      updatesTruncated: boolean;
+      nextUpdateCursor: string | null;
     };
     const note = {
       titleChanged: false,
@@ -327,7 +327,12 @@ describe('agent inbox tools through the real entry points', () => {
       note: 'Added the PDF to the item too.',
     };
     // The person, through the real inbox route.
-    const detail = await get<{ item: { body: string }; conversation: Conversation }>(
+    const detail = await get<{
+      item: { body: string; fileCount?: number; filesTruncated?: boolean };
+      conversation: Conversation;
+      files?: { link: unknown; addedAt: number | null; source: Record<string, unknown> }[];
+      filesTruncated?: boolean;
+    }>(
       `/api/projects/${s.projectId}/inbox/items/${encodeURIComponent(item.ref)}`,
       s.ownerCookie
     );
@@ -338,7 +343,25 @@ describe('agent inbox tools through the real entry points', () => {
       expect.objectContaining({ body: 'Here is the PDF.', links: [proposal] }),
     ]);
     expect(detail.body.conversation.updates).toEqual([expect.objectContaining(note)]);
-    expect(detail.body.conversation.updatesTruncated).toBe(false);
+    expect(detail.body.conversation.nextUpdateCursor).toBeNull();
+    // The item's files in one list: the PDF is in the response and on the ask, and is listed
+    // once, where the agent last put it (the edit that added it to the ask).
+    expect(detail.body.files).toEqual([
+      {
+        link: proposal,
+        addedAt: expect.any(Number),
+        source: { kind: 'update', noteId: expect.any(String) },
+      },
+    ]);
+    expect(detail.body.item.fileCount).toBe(1);
+    expect(detail.body.filesTruncated).toBe(false);
+    // The list row carries the same count, from the one list read.
+    const listed = await get<{ items: { ref: string; fileCount?: number }[] }>(
+      `/api/projects/${s.projectId}/inbox`,
+      s.ownerCookie
+    );
+    expect(listed.status).toBe(200);
+    expect(listed.body.items.find((row) => row.ref === item.ref)?.fileCount).toBe(1);
     // The agent, through inbox_read.
     const read = await callTool(s.token, 'inbox_read', { method: 'get', ref: item.ref });
     const conversation = (read.item as { conversation: Conversation }).conversation;
