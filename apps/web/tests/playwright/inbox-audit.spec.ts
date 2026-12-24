@@ -53,7 +53,8 @@ async function expectComposerPinned(page: Page) {
  * The Archived list renders in the server's order (newest activity first) and each handled row
  * says when it was handled: the top row "Answered 4m ago" (5m once a minute of the run has
  * passed), then the item waiting on the agent after your reply, then the stack by its newest
- * member, and last "Archived 8d ago".
+ * member, and last "Archived 8d ago". Fixture times are fixed when the module loads, so a slow
+ * run adds minutes ("2h 5m ago"); the patterns allow that drift.
  */
 async function expectArchiveNewestFirst(page: Page) {
   const rows = page.getByTestId('inbox-row');
@@ -62,9 +63,9 @@ async function expectArchiveNewestFirst(page: Page) {
   await expect(rows.nth(1)).toContainText('Should the export include archived rows?');
   await expect(rows.nth(1)).toContainText(/Replied \d+m ago/);
   await expect(rows.nth(2)).toContainText('Move staging database');
-  await expect(rows.nth(2)).toContainText(/Archived 2h ago/);
+  await expect(rows.nth(2)).toContainText(/Archived 2h( \d+m)? ago/);
   await expect(rows.last()).toContainText('Weekly cost report');
-  await expect(rows.last()).toContainText('Archived 8d ago');
+  await expect(rows.last()).toContainText(/Archived 8d( \d+h)? ago/);
 }
 
 /** The pinned Archived chip, on screen at load with no scrolling of the chip row. */
@@ -227,10 +228,10 @@ test.describe('Inbox — Mobile', () => {
     const mock = state();
     const params = new URLSearchParams({ item: 'ask:q-vat', project: 'p-billing' });
     await openInbox(page, mock, `/inbox?${params.toString()}`);
-    await expect(page.getByTestId('inbox-stack-counter')).toHaveText(/1 of 3 from/);
+    await expect(page.getByTestId('inbox-stack-counter')).toHaveText(/1 of 3 in this group/);
     await page.getByRole('button', { name: 'Include VAT' }).click();
     await expect(page.getByTestId('inbox-receipt')).toContainText('Sent “Include VAT”');
-    await expect(page.getByTestId('inbox-stack-counter')).toHaveText(/1 of 2 from/);
+    await expect(page.getByTestId('inbox-stack-counter')).toHaveText(/1 of 2 in this group/);
     await expect(
       page.getByRole('heading', { name: 'Add the Stripe live webhook secret' })
     ).toBeVisible();

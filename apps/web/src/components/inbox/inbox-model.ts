@@ -221,6 +221,22 @@ export function rowAge(item: InboxItem, now: number): string {
   return handledAge(item, now) ?? formatAge(item.createdAt, now);
 }
 
+/**
+ * When an item arrived, short enough for a phone's header line: "Dec 23, 7:58 PM", with the
+ * year only when it is not this year. The viewer's locale and time zone.
+ */
+export function formatReceivedAt(iso: string, now: number): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(date.getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' }),
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
 /** SAM's actions on an error item (slice E). Unknown action ids are ignored. */
 export const INBOX_ERROR_ACTION_IDS = ['retry', 'wake', 'resume', 'open_chat'] as const;
 export type InboxErrorActionId = (typeof INBOX_ERROR_ACTION_IDS)[number];

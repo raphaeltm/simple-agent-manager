@@ -862,6 +862,8 @@ control-plane availability or repository authorization**.
 - **Access was removed.** If you lost access to the repository on GitHub, or the GitHub App was
   removed from it, restore that access and ask the agent to try again. There's nothing to wait for:
   the change applies to the next Git command.
+- **The agent reports "No GitHub token"** and a reason. See
+  [the list of reasons](/docs/guides/secret-execution/#troubleshooting).
 - **Another host.** SAM's access covers GitHub (and, on GitLab projects, the project's GitLab
   host). Pushing to any other remote needs credentials of your own.
 - **A short SAM outage** is retried automatically for up to about 25 seconds per Git request. If it

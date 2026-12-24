@@ -48,7 +48,8 @@ Instant is the right choice for conversation, planning, code reading, and focuse
 
 `git` and `gh` in an Instant session are signed in to GitHub for your repository, and SAM
 renews that sign-in as it expires, so an agent can still push and open a pull request after the
-session has been running for hours.
+session has been running for hours. Agents run `gh` through `exec_with_secrets`; see
+[Give a command GitHub access](/docs/guides/secret-execution/#give-a-command-github-access).
 
 ### "command not found" — you're probably on Instant
 
