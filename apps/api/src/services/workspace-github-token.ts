@@ -17,6 +17,7 @@ import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { AppError, errors } from '../middleware/error';
 import { assertRepositoryAccess } from '../routes/projects/_helpers';
+import { IoTimeoutError } from './fetch-timeout';
 import {
   getInstallationPermissions,
   getInstallationToken,
@@ -29,7 +30,6 @@ import {
   resolveProfileGitHubTokenOptions,
 } from './github-cli-policy';
 import { getExternalInstallationId } from './github-installation-ids';
-import { IoTimeoutError } from './fetch-timeout';
 import { backfillProjectGithubRepoId } from './github-repo-id-backfill';
 import { getGitHubUserAccessTokenForOwner } from './github-user-access-token';
 
