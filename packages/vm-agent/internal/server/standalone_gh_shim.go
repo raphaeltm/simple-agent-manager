@@ -26,7 +26,15 @@ const standaloneGhShimDir = "/var/lib/vm-agent/agents/bin"
 // When the exchange yields no token, stop before invoking gh. Otherwise gh can
 // fall back to stored credentials that SAM can no longer authorize, even when
 // no token was inherited from the session.
+//
+// Inside an exec_with_secrets job that asked for GitHub access, GH_TOKEN is
+// already the token minted for that job. The control plane says so with
+// SAM_GITHUB_TOKEN_INJECTED, and exchanging here would replace it with the
+// workspace's own, broader token.
 const standaloneGhShimScriptTemplate = `#!/bin/sh
+if [ "${SAM_GITHUB_TOKEN_INJECTED:-}" = 1 ] && [ -n "${GH_TOKEN:-}" ]; then
+  exec {{ real_gh }} "$@"
+fi
 sam_gh_token=$(printf 'protocol=https\nhost=github.com\n\n' | {{ credential_helper }} get 2>/dev/null | sed -n 's/^password=//p' | head -n 1)
 if [ -n "$sam_gh_token" ]; then
   GH_TOKEN=$sam_gh_token
