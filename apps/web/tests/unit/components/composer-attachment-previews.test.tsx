@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { resetPdfCoversForTests } from '../../../src/components/file-card/pdf-cover';
 import {
   ATTACHMENT_PREVIEW_LINE_MAX_CHARS,
   ATTACHMENT_PREVIEW_TEXT_MAX_BYTES,
@@ -13,6 +14,12 @@ import {
   ProjectChatComposer,
   type ProjectChatComposerAttachment,
 } from '../../../src/components/project-chat/ProjectChatComposer';
+import { pdfEngine, resetPdfEngine, stubCanvasDataUrl } from '../../helpers/pdf-engine-mock';
+
+vi.mock('pdfjs-dist', async () =>
+  (await import('../../helpers/pdf-engine-mock')).pdfEngineModule()
+);
+vi.mock('pdfjs-dist/build/pdf.worker.min.mjs?url', () => ({ default: '/pdf.worker.js' }));
 
 // Cloudflare behaviour: every platform service present (absent case: platform-capabilities-ui.test.tsx).
 vi.mock('../../../src/hooks/usePlatformCapabilities', () => ({
@@ -117,6 +124,50 @@ describe('composer attachment cards', () => {
     render(<Harness initial={[complete(zip, 'z')]} />);
     const card = screen.getByRole('button', { name: /^Preview snapshot\.zip, ZIP · Archive/ });
     expect(within(card).getByText('ZIP · 2.0 KB')).toBeInTheDocument();
+  });
+
+  it('shows a PDF with its first page and page count, parsed from the local File', async () => {
+    resetPdfCoversForTests();
+    resetPdfEngine();
+    pdfEngine.pages = 12;
+    const restoreCanvas = stubCanvasDataUrl();
+    const pdf = new File(['%PDF-1.7 local'], 'contract.pdf', { type: 'application/pdf' });
+    render(<Harness initial={[complete(pdf, 'd')]} />);
+
+    const card = screen.getByRole('button', { name: /^Preview contract\.pdf/ });
+    const cover = await within(card).findByTestId('file-pdf-cover');
+    expect(cover.getAttribute('src')).toMatch(/^data:image\/jpeg/);
+    expect(await within(card).findByText('PDF · 12 pages · 14 B')).toBeInTheDocument();
+    // The bytes came from the File itself: nothing was uploaded or downloaded for the cover.
+    expect(new TextDecoder().decode(pdfEngine.opened[0])).toBe('%PDF-1.7 local');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    restoreCanvas();
+  });
+
+  it('shows a video as a frame from the local File, with its length in the facts', async () => {
+    const video = new File([new Uint8Array(4096)], 'demo.mp4', { type: 'video/mp4' });
+    render(<Harness initial={[complete(video, 'v')]} />);
+
+    const card = screen.getByRole('button', { name: /^Preview demo\.mp4/ });
+    const frame = await within(card).findByTestId('file-video-frame');
+    expect(urlFiles.get(frame.getAttribute('src')!.replace('#t=0.1', ''))).toBe(video);
+    Object.defineProperty(frame, 'duration', { value: 75 });
+    fireEvent.loadedMetadata(frame);
+    expect(within(card).getByText('Video · 1:15 · 4.0 KB')).toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('keeps the typed icon for a PDF it cannot parse', async () => {
+    resetPdfCoversForTests();
+    resetPdfEngine();
+    pdfEngine.failOpen = true;
+    const broken = new File(['not a pdf'], 'broken.pdf', { type: 'application/pdf' });
+    render(<Harness initial={[complete(broken, 'b')]} />);
+
+    const card = screen.getByRole('button', { name: /^Preview broken\.pdf/ });
+    await waitFor(() => expect(pdfEngine.destroyed).toBe(1));
+    expect(within(card).queryByTestId('file-pdf-cover')).toBeNull();
+    expect(within(card).getByText('PDF · 9.0 B')).toBeInTheDocument();
   });
 
   it('removes from the corner button without opening the preview', () => {

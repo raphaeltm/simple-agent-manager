@@ -58,7 +58,10 @@ for (const viewport of [
       // The item opens at the first thing the agent did since the reader's reply.
       await expectOpenedAt(page, note);
       const latest = page.getByTestId('inbox-response').last();
-      await expect(latest.getByTestId('inbox-file-card')).toHaveCount(2);
+      // The two pictures are shown as pictures, side by side.
+      await expect(
+        latest.getByTestId('inbox-file-grid').getByTestId('inbox-file-tile')
+      ).toHaveCount(2);
       await expect(latest.getByRole('img', { name: 'Desktop item' })).toBeVisible();
       await expect(latest.getByRole('link', { name: /Slice 1/ })).toBeVisible();
       // One set of controls, on the newest agent turn.

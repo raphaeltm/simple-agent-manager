@@ -101,7 +101,8 @@ export const DocumentCard: FC<DocumentCardProps> = ({ item, projectId }) => {
       <FileSummaryRow
         file={file}
         lead={label}
-        read={!visual}
+        // Nor is a picture that would not draw asked for again as a thumbnail.
+        read={!visual && !stillFailed}
         wrapName={false}
         onGone={() => setGone(true)}
       />

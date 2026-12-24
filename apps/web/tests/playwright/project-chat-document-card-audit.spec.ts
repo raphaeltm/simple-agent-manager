@@ -1,6 +1,7 @@
 import { expect, type Page, type Route, test } from '@playwright/test';
 
 import { assertNoOverflow, screenshot, setupProjectChatMocks } from './audit-helpers';
+import { buildPdf, WEBM_CLIP, WEBM_CLIP_SECONDS } from './fixtures/file-card-media';
 
 const PROJECT_ID = 'proj-doc-1';
 const SESSION_ID = 'sess-doc-cards';
@@ -8,7 +9,7 @@ const SESSION_ID = 'sess-doc-cards';
 // 1x1 transparent PNG so the inline image thumbnail actually loads.
 const TINY_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-  'base64',
+  'base64'
 );
 
 const MARKDOWN_BODY = [
@@ -123,25 +124,52 @@ const MOCK_MESSAGES = [
     sequence: 2,
     toolName: 'mcp__sam-mcp__upload_to_library',
     rawInput: { filePath: '/docs/how-auth-works.md' },
-    result: { fileId: 'md-1', filename: 'how-auth-works.md', mimeType: 'text/markdown', sizeBytes: 2048 },
+    result: {
+      fileId: 'md-1',
+      filename: 'how-auth-works.md',
+      mimeType: 'text/markdown',
+      sizeBytes: 2048,
+    },
   }),
   docToolMsg({
     id: 'img-1',
     sequence: 3,
     toolName: 'mcp__sam-mcp__display_from_library',
     rawInput: { fileId: 'img-1', caption: 'The auth sequence diagram' },
-    result: { fileId: 'img-1', filename: 'auth-sequence-diagram.png', mimeType: 'image/png', sizeBytes: 40000 },
+    result: {
+      fileId: 'img-1',
+      filename: 'auth-sequence-diagram.png',
+      mimeType: 'image/png',
+      sizeBytes: 40000,
+    },
   }),
   docToolMsg({
     id: 'pdf-1',
     sequence: 4,
     toolName: 'mcp__sam-mcp__display_from_library',
     rawInput: { fileId: 'pdf-1', caption: LONG_CAPTION },
-    result: { fileId: 'pdf-1', filename: 'security-review-a-very-long-filename-that-should-truncate-gracefully.pdf', mimeType: 'application/pdf', sizeBytes: 900000 },
+    result: {
+      fileId: 'pdf-1',
+      filename: 'security-review-a-very-long-filename-that-should-truncate-gracefully.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 900000,
+    },
+  }),
+  docToolMsg({
+    id: 'vid-1',
+    sequence: 5,
+    toolName: 'mcp__sam-mcp__upload_to_library',
+    rawInput: { filePath: '/recordings/login-walkthrough.webm' },
+    result: {
+      fileId: 'vid-1',
+      filename: 'login-walkthrough.webm',
+      mimeType: 'video/webm',
+      sizeBytes: 6600000,
+    },
   }),
   docToolMsg({
     id: 'gone-1',
-    sequence: 5,
+    sequence: 6,
     toolName: 'mcp__sam-mcp__display_from_library',
     rawInput: { fileId: 'gone-1' },
     result: { error: 'FILE_NOT_FOUND' },
@@ -153,7 +181,7 @@ const MOCK_MESSAGES = [
     content: 'Done — the write-up and the diagram are above.',
     toolMetadata: null,
     createdAt: Date.now() - 20_000,
-    sequence: 6,
+    sequence: 7,
   },
 ];
 
@@ -184,7 +212,10 @@ const CODEX_MESSAGES = [
       kind: 'execute',
       status: 'in_progress',
       rawInput: {
-        arguments: { fileId: 'codex-html', caption: 'Basic SAM architecture visualization render test.' },
+        arguments: {
+          fileId: 'codex-html',
+          caption: 'Basic SAM architecture visualization render test.',
+        },
         server: 'sam-mcp',
         tool: 'display_from_library',
       },
@@ -221,7 +252,11 @@ const CODEX_MESSAGES = [
     id: 'codex-nomime',
     sequence: 5,
     title: 'sam-mcp/display_from_library',
-    content: JSON.stringify({ fileId: 'codex-nomime', filename: 'notes-no-mimetype.txt', sizeBytes: 42 }),
+    content: JSON.stringify({
+      fileId: 'codex-nomime',
+      filename: 'notes-no-mimetype.txt',
+      sizeBytes: 42,
+    }),
   }),
   // Unusable content → generic fallback, never a broken empty document card.
   codexReconstructMsg({
@@ -244,7 +279,7 @@ async function setupMocks(page: Page) {
     messages: MOCK_MESSAGES,
   });
 
-  // Preview endpoint: serve markdown text and a real PNG per fileId.
+  // Preview endpoint: markdown text, a real PNG, a real PDF and a real video per fileId.
   await page.route(/\/library\/[^/]+\/preview/, (route: Route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.includes('/md-1/')) {
@@ -253,6 +288,16 @@ async function setupMocks(page: Page) {
     if (path.includes('/img-1/')) {
       return route.fulfill({ status: 200, contentType: 'image/png', body: TINY_PNG });
     }
+    if (path.includes('/pdf-1/')) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/pdf',
+        body: buildPdf(12, 'Security review'),
+      });
+    }
+    if (path.includes('/vid-1/')) {
+      return route.fulfill({ status: 200, contentType: 'video/webm', body: WEBM_CLIP });
+    }
     return route.fulfill({ status: 404, body: '' });
   });
 }
@@ -260,17 +305,44 @@ async function setupMocks(page: Page) {
 async function renderAndAudit(page: Page, name: string) {
   await page.goto(`/projects/${PROJECT_ID}/chat/${SESSION_ID}`);
 
-  // Every document tool call renders as its own card (upload/display/tombstone).
-  await expect(page.getByRole('button', { name: 'Open how-auth-works.md' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Open auth-sequence-diagram.png' })).toBeVisible();
+  // Every document tool call renders as its own card (upload/display/tombstone). The chat opens
+  // at its newest message and draws only the messages near the screen: the end first.
   await expect(page.getByRole('button', { name: /Open security-review.*\.pdf/ })).toBeVisible();
   await expect(page.getByText(/No longer in the library/)).toBeVisible();
+  // The PDF's first page is drawn as its cover (decoded pixels, not just an element), and the
+  // card says how many pages it has.
+  const pdf = page.getByRole('button', { name: /Open security-review.*\.pdf/ });
+  await expect
+    .poll(() =>
+      pdf.getByTestId('file-pdf-cover').evaluate((el) => (el as HTMLImageElement).naturalWidth)
+    )
+    .toBeGreaterThan(0);
+  await expect(pdf.getByTestId('file-facts')).toHaveText('PDF · 12 pages · 879 KB');
+  // The video shows one frame with its length, and is not playing.
+  const video = page.getByRole('button', { name: 'Open login-walkthrough.webm' });
+  const frame = video.getByTestId('file-video-frame');
+  await expect
+    .poll(() => frame.evaluate((el) => (el as HTMLVideoElement).videoWidth))
+    .toBeGreaterThan(0);
+  await expect(video.getByTestId('file-video-length')).toHaveText(`0:0${WEBM_CLIP_SECONDS}`);
+  expect(await frame.evaluate((el) => (el as HTMLVideoElement).paused)).toBe(true);
+
+  await screenshot(page, name);
+  await assertNoOverflow(page);
+
+  // Then up to the first cards, the way a reader gets there.
+  const markdown = page.getByRole('button', { name: 'Open how-auth-works.md' });
+  await video.hover();
+  await expect(async () => {
+    await page.mouse.wheel(0, -1200);
+    await expect(markdown).toBeVisible({ timeout: 500 });
+  }).toPass();
+  await expect(page.getByRole('button', { name: 'Open auth-sequence-diagram.png' })).toBeVisible();
   // Caption renders with the display card.
   await expect(page.getByText('The auth sequence diagram')).toBeVisible();
   // Markdown source preview fetched and clamped inline.
   await expect(page.getByText(/# How authentication works/)).toBeVisible();
-
-  await screenshot(page, name);
+  await screenshot(page, `${name}-top`);
   await assertNoOverflow(page);
 }
 
@@ -290,7 +362,9 @@ async function renderAndAuditCodex(page: Page, name: string) {
   await page.goto(`/projects/${PROJECT_ID}/chat/${SESSION_ID}`);
 
   // Slash-title Codex library call is recovered as a DocumentCard (the fix).
-  await expect(page.getByRole('button', { name: 'Open sam-architecture-basic.html' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Open sam-architecture-basic.html' })
+  ).toBeVisible();
   await expect(page.getByText('Basic SAM architecture visualization render test.')).toBeVisible();
   // fileId without mimeType still renders as an (icon-only) document card.
   await expect(page.getByRole('button', { name: 'Open notes-no-mimetype.txt' })).toBeVisible();

@@ -2,9 +2,16 @@ import type { ToolCallItem } from '@simple-agent-manager/acp-client';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { resetPdfCoversForTests } from '../../../src/components/file-card/pdf-cover';
 import { DocumentCard } from '../../../src/components/project-message-view/tool-cards/DocumentCard';
 import { matchToolCard } from '../../../src/components/project-message-view/tool-cards/registry';
+import { pdfEngine, resetPdfEngine, stubCanvasDataUrl } from '../../helpers/pdf-engine-mock';
 import { renderWithPreviewProviders as render } from '../../helpers/preview-providers';
+
+vi.mock('pdfjs-dist', async () =>
+  (await import('../../helpers/pdf-engine-mock')).pdfEngineModule()
+);
+vi.mock('pdfjs-dist/build/pdf.worker.min.mjs?url', () => ({ default: '/pdf.worker.js' }));
 
 // The file preview reads the linked-work query, which is scoped by the signed-in identity.
 // `AuthContext` is module-private, so the hook is mocked rather than the provider mounted.
@@ -298,9 +305,11 @@ describe('DocumentCard', () => {
     // Simulate the preview failing to load (404, auth, network).
     fireEvent.error(img);
 
-    // The thumbnail is removed; the card degrades to the icon tier (filename kept).
+    // The thumbnail is removed; the card degrades to the icon tier (filename kept), and the
+    // picture is not asked for a second time as a small thumbnail.
     expect(screen.queryByAltText('broken.png')).toBeNull();
     expect(screen.getByText('broken.png')).toBeTruthy();
+    expect(document.querySelector('img')).toBeNull();
   });
 
   it('suppresses the inline image tier for files over the inline size cap', () => {
@@ -352,7 +361,7 @@ describe('DocumentCard', () => {
     expect(screen.queryByText(/No longer in the library/)).toBeNull();
   });
 
-  it('renders an icon card (no preview) for PDF documents', () => {
+  const pdfCard = (sizeBytes = 90000) =>
     render(
       <DocumentCard
         projectId="proj-1"
@@ -363,14 +372,85 @@ describe('DocumentCard', () => {
             fileId: 'f-pdf',
             filename: 'report.pdf',
             mimeType: 'application/pdf',
-            sizeBytes: 90000,
+            sizeBytes,
           }),
         })}
       />
     );
 
+  it('shows a PDF with its first page as a cover and its page count', async () => {
+    resetPdfCoversForTests();
+    resetPdfEngine();
+    pdfEngine.pages = 17;
+    const restoreCanvas = stubCanvasDataUrl();
+    const fetchMock = vi.fn(async () => new Response(new Uint8Array([37, 80, 68, 70])));
+    vi.stubGlobal('fetch', fetchMock);
+
+    pdfCard();
+
     expect(screen.getByText('report.pdf')).toBeTruthy();
-    expect(screen.queryByAltText('report.pdf')).toBeNull();
+    const cover = await screen.findByTestId('file-pdf-cover');
+    expect(cover.getAttribute('src')).toMatch(/^data:image\/jpeg/);
+    await waitFor(() =>
+      expect(screen.getByTestId('file-facts').textContent).toBe('PDF · 17 pages · 88 KB')
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://api.test/p/proj-1/f-pdf');
+    restoreCanvas();
+  });
+
+  it('keeps a PDF on its icon when the cover cannot be drawn, and reads no PDF over the cap', async () => {
+    resetPdfCoversForTests();
+    const fetchMock = vi.fn(async () => new Response(null, { status: 500 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const small = pdfCard();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('file-thumb').getAttribute('data-still')).toBe('icon');
+    expect(screen.getByText('report.pdf')).toBeTruthy();
+    small.unmount();
+
+    pdfCard(60 * 1024 * 1024);
+    await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('file-facts').textContent).toBe('PDF · 60 MB');
+  });
+
+  it('shows a tombstone when the PDF turns out to be deleted', async () => {
+    resetPdfCoversForTests();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: 404 }))
+    );
+    pdfCard();
+    await waitFor(() => expect(screen.getByText(/No longer in the library/)).toBeTruthy());
+  });
+
+  it('shows a video as a frame with a play mark and its length', () => {
+    render(
+      <DocumentCard
+        projectId="proj-1"
+        item={toolItem({
+          toolName: 'mcp__sam-mcp__upload_to_library',
+          rawOutput: rawOutput({
+            fileId: 'f-vid',
+            filename: 'walkthrough.mp4',
+            mimeType: 'video/mp4',
+            sizeBytes: 6_000_000,
+          }),
+        })}
+      />
+    );
+
+    const frame = screen.getByTestId('file-video-frame');
+    expect(frame.getAttribute('src')).toBe('https://api.test/p/proj-1/f-vid#t=0.1');
+    expect(frame.getAttribute('preload')).toBe('metadata');
+    expect(frame.hasAttribute('controls')).toBe(false);
+    Object.defineProperty(frame, 'duration', { value: 125 });
+    fireEvent.loadedMetadata(frame);
+    expect(screen.getByTestId('file-video-length').textContent).toBe('2:05');
+    // The row above keeps its typed icon: the video is asked for once, not twice.
+    expect(screen.getAllByTestId('file-video-frame')).toHaveLength(1);
   });
 
   it('keeps HTML documents on the icon tier with an interactive hint', () => {

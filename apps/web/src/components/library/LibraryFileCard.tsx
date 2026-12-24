@@ -151,7 +151,8 @@ export function LibraryFileCard({
         lead={meta && given && meta.filename !== given ? meta.filename : undefined}
         caption={caption}
         size={compact ? 'sm' : 'md'}
-        read={!compact}
+        // A picture that would not draw is not asked for again as a thumbnail.
+        read={!compact && !stillFailed}
         factsId={factsId}
         captionId={captionId}
       />

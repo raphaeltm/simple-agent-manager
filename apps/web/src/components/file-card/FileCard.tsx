@@ -106,17 +106,25 @@ export function FileStillTile({
   const [duration, setDuration] = useState<number | undefined>(undefined);
   if (!isVisualStill(kind)) return null;
   const grid = shape === 'grid';
-  const media = grid
-    ? 'h-full w-full object-cover object-top'
-    : 'block max-h-[210px] w-auto max-w-full object-contain';
+  // A picture alone takes its own shape once it has loaded. A video's shape is not known until
+  // its head is read, and a small recording would be a stamp under its play mark: it gets a
+  // 16:9 box from the start, so nothing moves when the frame arrives.
+  const framed = !grid && kind === 'video';
+  let box = 'inline-block max-w-full min-h-11 min-w-11 align-top';
+  let media = 'block max-h-[210px] w-auto max-w-full object-contain';
+  if (grid) {
+    box = 'block aspect-[4/3] w-full';
+    media = 'h-full w-full object-cover object-top';
+  } else if (framed) {
+    box = 'block aspect-video w-[320px] max-w-full';
+    media = 'h-full w-full object-contain';
+  }
   return (
     <span
       ref={ref}
       data-testid="file-still-tile"
       data-still={kind}
-      className={`relative overflow-hidden rounded-xl border border-[var(--sam-hairline)] bg-[var(--sam-media-well)] ${
-        grid ? 'block aspect-[4/3] w-full' : 'inline-block max-w-full min-h-11 min-w-11 align-top'
-      }`}
+      className={`relative overflow-hidden rounded-xl border border-[var(--sam-hairline)] bg-[var(--sam-media-well)] ${box}`}
     >
       {inView && url && kind === 'image' && (
         <img

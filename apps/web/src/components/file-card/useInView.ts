@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-/** How far outside the viewport a card starts reading, so its picture is there on arrival. */
+/** How far off screen a card starts reading, so its picture is there on arrival. */
 const NEAR_VIEWPORT_MARGIN = '200px';
+
+/**
+ * `rootMargin` widens the viewport only. A card inside a scrolling pane (the inbox thread, the
+ * chat) is clipped by that pane first, and `scrollMargin` is what widens it. A browser without
+ * `scrollMargin` ignores it: there a card starts reading as it enters the pane.
+ */
+const NEAR_SCREEN: IntersectionObserverInit & { scrollMargin: string } = {
+  rootMargin: NEAR_VIEWPORT_MARGIN,
+  scrollMargin: NEAR_VIEWPORT_MARGIN,
+};
 
 /**
  * Whether an element has been on screen (or close to it). It latches: a card that has started
@@ -22,15 +32,12 @@ export function useInView<T extends Element>(): [(node: T | null) => void, boole
       setSeen(true);
       return;
     }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        seenRef.current = true;
-        setSeen(true);
-        observer.disconnect();
-      },
-      { rootMargin: NEAR_VIEWPORT_MARGIN }
-    );
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      seenRef.current = true;
+      setSeen(true);
+      observer.disconnect();
+    }, NEAR_SCREEN);
     observer.observe(node);
     return () => observer.disconnect();
   }, [node]);
