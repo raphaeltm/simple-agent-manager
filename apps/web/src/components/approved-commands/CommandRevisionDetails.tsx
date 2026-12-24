@@ -59,10 +59,17 @@ export function SameContainerWarning() {
         <p className="m-0 font-semibold">A command with a key runs in the agent’s container</p>
         <p className="m-0 mt-1 text-fg-secondary">
           SAM gives the key only to the approved command, but the agent and other code in the
-          container could read it during the run. You approve the command line, not the files it
-          runs, and those can change between commits. The command could save or send the key. SAM
-          replaces its exact value in the output, not an encoded or altered copy. Anyone who gets
-          the key can do whatever it allows.
+          container could read it during the run. The command could also save or send it. Anyone who
+          gets the key can do whatever it allows.
+        </p>
+        <p className="m-0 mt-1.5 text-fg-secondary">
+          You approve the command line, not the files it runs. Those can change between commits, and
+          files Git ignores can change at any time.
+        </p>
+        <p className="m-0 mt-1.5 text-fg-secondary">
+          SAM keeps the end of the output, including any data fetched with the key. The agent, its
+          AI provider and project members can see it, and revoking approval does not delete it. SAM
+          replaces the key in it, but not a partial, encoded or altered copy.
         </p>
       </div>
     </div>

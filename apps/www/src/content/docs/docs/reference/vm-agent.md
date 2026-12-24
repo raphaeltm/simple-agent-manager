@@ -334,9 +334,9 @@ The VM agent runs approved commands in the agent's existing workspace container.
 It checks the task identity, active workspace and clean Git commit before launching
 the command. Setup runs without the reserved key. Commands run and are redacted by the same
 code as `exec_with_secrets` (`execInSession` and `redactSessionOutput` in
-`internal/server/session_exec.go`): the key's exact value is replaced and other text that looks like a generated
-credential is masked before output is stored or sent. An encoded or altered copy of the key is
-not caught. Other processes in the container could
+`internal/server/session_exec.go`): the key is replaced, with or without its surrounding whitespace and line by line, and other text
+that looks like a generated credential is masked before output is stored or sent. A partial, encoded
+or altered copy of the key is not caught. Other processes in the container could
 read the key during a run.
 
 | Variable                                 | Default   | Description                                                                         |
@@ -344,7 +344,7 @@ read the key during a run.
 | `APPROVED_COMMAND_MAX_TIMEOUT_MS`        | `3600000` | Longest allowed run, including setup and Git checks                                 |
 | `APPROVED_COMMAND_MAX_ACTIVE`            | `8`       | Concurrent attempts per VM agent, including completion reporting                    |
 | `APPROVED_COMMAND_BODY_BYTES`            | `1048576` | Maximum start request or callback response size                                     |
-| `APPROVED_COMMAND_OUTPUT_BYTES`          | `65536`   | Command output budget, split equally between the ends of stdout and stderr. SAM then keeps the last `approvedCommands.output` characters |
+| `APPROVED_COMMAND_OUTPUT_BYTES`          | `32768`   | Command output budget, split equally between the ends of stdout and stderr. SAM then keeps the last `approvedCommands.output` characters |
 | `APPROVED_COMMAND_CALLBACK_TIMEOUT_MS`   | `10000`   | Time limit for one authorization or completion request                              |
 | `APPROVED_COMMAND_CALLBACK_RETRY_MS`     | `5000`    | Pause between completion attempts                                                   |
 | `APPROVED_COMMAND_CALLBACK_MAX_ATTEMPTS` | `3`       | Total completion attempts per run, including retries after restart                  |
@@ -352,7 +352,8 @@ read the key during a run.
 | `APPROVED_COMMAND_RECOVERY_BATCH_SIZE`   | `100`     | Stored jobs read per page during recovery                                           |
 
 With the defaults, the VM allows up to 40 seconds to report a result. If it
-loses the acknowledgement, SAM can query the saved result by run ID. Recovery
+loses the acknowledgement, SAM can query the saved result by run ID. If SAM refuses
+the output, the VM reports the result without it. Recovery
 never repeats the command. A run interrupted by a restart requires a new request.
 
 ### Log Retrieval Settings

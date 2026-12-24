@@ -61,17 +61,25 @@ status using the run ID.
 or is cancelled. Setup output isn't kept. SAM stores the last 8,192 characters by default
 (`approvedCommands.output`) of stdout followed by stderr, so a long stderr can push stdout out. SAM
 redacts it with the same code as [`exec_with_secrets`](#ask-the-agent-to-run-the-command) output:
-the key's exact value becomes `[REDACTED]`, and other text that looks like a generated credential
-is masked. Project members see the same output under **Commands** in the chat.
+the key becomes `[REDACTED]`, and other text that looks like a generated credential is masked.
+
+**Who else can see the output?** Project members, under **Commands** in the chat, and the agent's AI
+provider, because the agent reads it. SAM keeps the output with the run. Revoking the approval
+doesn't delete it.
 
 **What is the risk of giving a command a key?** The command runs in the agent's own container,
 and anyone who gets the key can do whatever it allows.
 
 - SAM supplies the value only to the approved command, as `SAM_COMMAND_SECRET`. The optional
   setup step runs without it. Other processes in the container could still read it during the run.
-- You approve the command line, not the files behind it. A script it runs can change between commits.
-- The command could print the key encoded or altered, write it to a file or send it over the
-  network. Redaction catches none of these.
+- You approve the command line, not the files behind it. A script it runs can change between
+  commits. Files Git ignores, such as `node_modules`, can change at any time.
+- The command could write the key to a file or send it over the network.
+- Redaction covers the key as you entered it, without spaces or line breaks around it, and each
+  longer line of a multi-line key. It misses a partial, encoded or altered copy, and can't hide a
+  very short key well.
+- Data the command fetches with the key isn't redacted. If a sample check prints customer records,
+  SAM keeps them in the output.
 
 A project secret used with `exec_with_secrets` carries the same risks, and the agent chooses that
 command itself. An approved command runs only the command line you approved, on a clean commit, after its

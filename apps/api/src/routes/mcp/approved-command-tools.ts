@@ -23,6 +23,25 @@ const runInput = v.strictObject({
 });
 const idInput = v.strictObject({ runId: v.pipe(v.string(), v.regex(/^[0-9A-HJKMNP-TV-Z]{26}$/)) });
 const proposeInput = v.strictObject({ commands: v.unknown() });
+
+/** The chat's commands without each run's output, which together could fill an agent's context. */
+async function commandsForAgent(env: Env, caller: Awaited<ReturnType<typeof verifiedCaller>>) {
+  const view = await commandsView(
+    env,
+    caller.projectId,
+    caller.sessionId,
+    caller.userId,
+    caller.identity
+  );
+  const none = {
+    output: undefined,
+    redacted: undefined,
+    patternRedacted: undefined,
+    truncated: undefined,
+  };
+  return { ...view, runs: view.runs.map((run) => ({ ...run, ...none })) };
+}
+
 export async function handleApprovedCommand(
   requestId: string | number | null,
   params: Record<string, unknown>,
@@ -36,24 +55,12 @@ export async function handleApprovedCommand(
     let result: unknown;
     if (method === 'list') {
       if (Object.keys(params).length) throw errors.badRequest('list accepts no overrides');
-      result = await commandsView(
-        env,
-        caller.projectId,
-        caller.sessionId,
-        caller.userId,
-        caller.identity
-      );
+      result = await commandsForAgent(env, caller);
     } else if (method === 'propose') {
       const p = v.safeParse(proposeInput, params);
       if (!p.success) throw errors.badRequest('Supply only commands; identity is derived by SAM');
       await proposeRevision(env, caller, p.output.commands);
-      result = await commandsView(
-        env,
-        caller.projectId,
-        caller.sessionId,
-        caller.userId,
-        caller.identity
-      );
+      result = await commandsForAgent(env, caller);
     } else if (method === 'run') {
       const p = v.safeParse(runInput, params);
       if (!p.success)

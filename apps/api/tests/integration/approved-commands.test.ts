@@ -5,6 +5,7 @@ import { Hono } from 'hono';
 import { exportPKCS8, exportSPKI, generateKeyPair } from 'jose';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import vmResult from '../../../../packages/vm-agent/internal/server/testdata/approved_command_result.json';
 import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
 import { AppError } from '../../src/middleware/error';
@@ -28,7 +29,12 @@ import {
 } from '../../src/services/approved-commands/execution';
 import { type CommandCaller, verifiedCaller } from '../../src/services/approved-commands/identity';
 import { scheduleCommandMaintenance } from '../../src/services/approved-commands/maintenance';
-import { commandLimits, loadRun, safeHistory } from '../../src/services/approved-commands/models';
+import {
+  commandLimits,
+  loadRun,
+  runView,
+  safeHistory,
+} from '../../src/services/approved-commands/models';
 import { decideRevision, proposeRevision } from '../../src/services/approved-commands/revisions';
 import { commandsView } from '../../src/services/approved-commands/view';
 import {
@@ -230,6 +236,90 @@ async function finishedRunForAgent(runId: string, result: Record<string, unknown
 }
 
 describe('approved commands v1 real D1 grants and attempts', () => {
+  // approved_commands_output_test.go holds the VM agent to writing exactly this file.
+  it('records every field the VM agent writes, for a run cancelled midway', async () => {
+    await approve();
+    const run = await start('test');
+    await authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA });
+    await cancelRun(env, run);
+    expect(await finishedRunForAgent(run.id, { ...vmResult, runId: run.id })).toMatchObject({
+      status: 'cancelled',
+      output: 'saw [REDACTED]',
+      redacted: true,
+      patternRedacted: true,
+      truncated: true,
+    });
+  });
+  it('keeps the output when approval ends while the result is being recorded', async () => {
+    await approve();
+    const run = await start('test');
+    await authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA });
+    let raced = false;
+    const racing = {
+      ...env,
+      DATABASE: {
+        ...env.DATABASE,
+        batch: async (statements: D1PreparedStatement[]) => {
+          if (!raced) {
+            raced = true;
+            sql.exec('UPDATE approved_command_revisions SET authority_json = NULL');
+          }
+          return env.DATABASE.batch(statements);
+        },
+      },
+    } as Env;
+    await finishRun(racing, run, {
+      runId: run.id,
+      status: 'passed',
+      reason: 'completed',
+      commitSha: SHA,
+      output: 'uploaded 3 files',
+      redacted: true,
+    });
+    expect(runView(await loadRun(env, 'p', 'chat', run.id))).toMatchObject({
+      status: 'interrupted',
+      commitSha: null,
+      output: 'uploaded 3 files',
+      redacted: true,
+    });
+  });
+  it('gives the agent run output through status, not with every listed run', async () => {
+    await approve();
+    const run = await start('test');
+    await authorizeRun(env, run, { agentSessionId: 'a', revisionId, commitSha: SHA });
+    const result = { status: 'failed', reason: 'command_failed', output: 'one failing test' };
+    expect((await finishedRunForAgent(run.id, result)).output).toBe('one failing test');
+    const reply = await handleApprovedCommand(1, {}, token, env, 'list');
+    const { content } = reply.result as { content: { text: string }[] };
+    const [listed] = (JSON.parse(content[0]!.text) as { runs: object[] }).runs;
+    expect(listed).toMatchObject({ id: run.id, status: 'failed', message: 'command_failed' });
+    expect(listed).not.toHaveProperty('output');
+    expect(listed).not.toHaveProperty('truncated');
+  });
+  it('asks again for approvals given while keyed output was discarded', async () => {
+    await approve();
+    const migration = readDbMigration('0277_command_output_flags.sql');
+    const reapproval = migration.slice(migration.indexOf('UPDATE approved_command_revisions'));
+    const keyless = await proposeRevision(
+      env,
+      caller,
+      defs.filter((def) => !('secretName' in def))
+    );
+    expect((await commandsView(env, 'p', 'chat', 'owner')).unavailableReason).toBeNull();
+    sql.exec(reapproval);
+    expect((await commandsView(env, 'p', 'chat', 'owner')).unavailableReason).toContain(
+      'review a new revision'
+    );
+    await expect(start('test')).rejects.toThrow();
+    // An approval without a key keeps working.
+    await decideRevision(env, 'p', 'chat', 'owner', {
+      action: 'approve',
+      revisionId: keyless,
+      secrets: {},
+    });
+    sql.exec(reapproval);
+    expect((await commandsView(env, 'p', 'chat', 'owner')).unavailableReason).toBeNull();
+  });
   it('requires owner review, serves exact pending metadata and creates only a server revision link', async () => {
     await expect(start('test')).rejects.toThrow('approve');
     const view = await commandsView(env, 'p', 'chat', 'owner');

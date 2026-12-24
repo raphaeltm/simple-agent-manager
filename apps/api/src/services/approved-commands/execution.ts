@@ -242,9 +242,10 @@ export async function finishRun(env: Env, prior: RunRow, result: ApprovedCommand
   ]);
   if (writes[0]?.meta.changes === 1) await notifyCommand(env, 'run', run.id);
   if (writes[0]?.meta.changes !== 1 && !run.cancel_requested) {
-    // Grant/revocation/cancellation won while result reporting was suspended. Record no pass.
+    // Grant/revocation/cancellation won while result reporting was suspended. Record no pass,
+    // and keep the output: it shows what the command did.
     await finishRun(env, run, {
-      runId: run.id,
+      ...result,
       status: 'interrupted',
       reason: 'denied',
       commitSha: null,

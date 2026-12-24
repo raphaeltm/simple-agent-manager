@@ -77,7 +77,7 @@ export const APPROVED_COMMAND_SETTINGS: AdminSettingDefinition[] = [
     'approvedCommands.enabled',
     false,
     'Operations',
-    'Allow workspace agents to propose and run commands reviewed by a project owner. Needs a VM workspace. A command with a key runs in the agent’s container, where the agent and other code could read the key during the run.',
+    'Allow workspace agents to propose and run commands reviewed by a project owner. Needs a VM workspace. A command with a key runs in the agent’s container, where the agent and other code could read the key during the run. SAM keeps command output and shows it to the agent and project members.',
     { unavailableValue: false }
   ),
   ...COMMAND_LIMITS.map(([key, defaultValue, min, max, description]) =>
