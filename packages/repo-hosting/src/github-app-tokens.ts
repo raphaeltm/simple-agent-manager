@@ -196,7 +196,7 @@ export async function generateAppJWT(env: Env): Promise<string> {
  * This token is used to access repositories on behalf of the installation.
  *
  * `minRemainingSeconds` replaces a cached token that would expire sooner. GitHub's tokens last
- * one hour, so a longer request is met by any token fresher than the refresh margin allows.
+ * one hour, so a request for an hour or more is met by any token fresher than the margin allows.
  */
 export async function getInstallationToken(
   installationId: string,
@@ -224,10 +224,10 @@ export async function getInstallationToken(
   const cacheKey = await installationTokenCacheKey(installationId, body);
   const cached = await env.KV?.get<{ token: string; expiresAt: string }>(cacheKey, 'json');
   const margin = resolveInstallationTokenRefreshMarginSeconds(env);
-  const required = Math.min(
-    minRemainingSeconds,
-    GITHUB_INSTALLATION_TOKEN_LIFETIME_SECONDS - margin
-  );
+  const required =
+    minRemainingSeconds < GITHUB_INSTALLATION_TOKEN_LIFETIME_SECONDS
+      ? minRemainingSeconds
+      : GITHUB_INSTALLATION_TOKEN_LIFETIME_SECONDS - margin;
   if (cachedInstallationTokenIsFresh(cached, Math.max(margin, required))) {
     return cached;
   }

@@ -253,8 +253,12 @@ export async function handleSecretExec(
         selectedNames.push(WORKLOAD_IDENTITY_TOKEN_ENV);
       }
       let jobEnv = request.env;
+      let timeoutMs = request.timeoutMs;
       if (request.github) {
         const { access } = request.github;
+        // Sent with the job: a VM's own default could outlast the token chosen for this one.
+        const gitHubTimeoutMs = request.timeoutMs ?? DEFAULT_SECRET_EXEC_TIMEOUT_MS;
+        timeoutMs = gitHubTimeoutMs;
         const details = {
           workspaceId: token.workspaceId,
           projectId: token.projectId,
@@ -271,7 +275,7 @@ export async function handleSecretExec(
             // The running session's profile, which can differ from the workspace's.
             profileId: context.agentProfileId,
             access,
-            minRemainingSeconds: (request.timeoutMs ?? DEFAULT_SECRET_EXEC_TIMEOUT_MS) / 1000,
+            minRemainingSeconds: gitHubTimeoutMs / 1000,
           });
         } catch (err) {
           const reason = gitHubTokenRefusal(err);
@@ -313,7 +317,7 @@ export async function handleSecretExec(
         shell: request.shell,
         cwd: request.cwd,
         env: jobEnv,
-        timeoutMs: request.timeoutMs,
+        timeoutMs,
         secretNames: selectedNames,
         managedEnv: envVars,
       });

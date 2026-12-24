@@ -687,6 +687,9 @@ describe('cached state', () => {
     expect(gitHub.mints).toHaveLength(1);
     await exec(read);
     expect(gitHub.mints).toHaveLength(2);
+    // Sent along, or a VM with a longer default would run past the token. Other jobs keep the VM's.
+    await exec({ argv: ['true'], secretNames: [] });
+    expect(sentToVm().map((job) => job.timeoutMs)).toEqual([600_000, 60_000, 600_000, undefined]);
   });
 
   it('still answers when GitHub’s answers cannot be cached', async () => {
