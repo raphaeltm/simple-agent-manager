@@ -19,7 +19,7 @@ image in the text only works as a raw URL to some other site.
 
 - One set of card parts (`apps/web/src/components/file-card/`) used by the inbox, the chat's
   document card and the composer:
-  - a picture tile: an image, or a video poster with a play mark and its length;
+  - a picture tile: an image, or a video frame with a play mark and its length;
   - a summary row: a cover or a typed icon, the name on up to two lines, then one line of
     facts ("PDF · 17 pages · 2.4 MB", "Video · 0:40 · 6.6 MB", "Audio · 0:22 · 1.1 MB");
   - the compact row the files panel uses.
@@ -93,8 +93,8 @@ this item" (the list is built from links on the server; an embed is part of the 
 - A cover or poster read starts only for a card that is on screen, for a file at or under
   10 MB (`FILE_PREVIEW_INLINE_MAX_BYTES`), and never for a compact row. Above the ceiling the
   card is the typed icon and its facts.
-- PDF: one `GET preview` per PDF card (whole file, at most 10 MB), first page only, drawn at
-  most 480 px wide. The result is kept in memory for the page's lifetime (32 newest covers), so
+- PDF: one `GET preview` per PDF card (whole file, at most 10 MB), first page only, drawn
+  240 px wide (`VITE_PDF_COVER_WIDTH_PX`). The result is kept in memory for the page's lifetime (32 newest covers), so
   a card that scrolls away and back does not read again.
 - Video: the browser's own metadata requests (typically one or two ranged requests), each of
   which the Worker serves by reading the whole file (at most 10 MB).
@@ -108,64 +108,82 @@ this item" (the list is built from links on the server; an embed is part of the 
 
 ### Dependency
 
-- [ ] `pdfjs-dist` in `apps/web/package.json`, lockfile limited to its own entries
-- [ ] `scripts/quality/direct-dependency-evidence.json` entry; `pnpm quality:direct-dependency-evidence`
+- [x] `pdfjs-dist` in `apps/web/package.json`, lockfile limited to its own entries
+- [x] `scripts/quality/direct-dependency-evidence.json` entry; `pnpm quality:direct-dependency-evidence`
 
 ### Shared card parts (`apps/web/src/components/file-card/`)
 
-- [ ] `describeFile({ name, type })` in `attachment-kind.ts`; `describeAttachment(file)` calls it
-- [ ] `file-facts.ts`: type word, pages, length, size on one line; `formatMediaDuration`
-- [ ] `useInView` (IntersectionObserver; visible when the API is missing)
-- [ ] `pdf-cover.ts`: lazy `pdfjs-dist` chunk and worker, first page to an image, page count,
+- [x] `describeAttachment` in `attachment-kind.ts` takes a `FileIdentity` (`{ name, type }`), so
+      one function classifies a browser `File` and a Library file's stored name and type
+- [x] `file-facts.ts`: type word, pages, length, size on one line; `formatMediaDuration`
+- [x] `useInView` (IntersectionObserver, latching; visible when the API is missing; 200 px
+      ahead, also inside a scrolling pane where the browser supports `scrollMargin`)
+- [x] `pdf-cover.ts`: lazy `pdfjs-dist` chunk and worker, first page to an image, page count,
       bounded in-memory cache, one read per file however many cards ask
-- [ ] `useFileStill`: image, video poster and length, PDF cover and pages, audio length for a
-      local file; on-screen and size gates; 404 reports the file gone
-- [ ] `FileStillTile`, `FileSummaryRow`, `FileThumb` (cover, thumbnail or typed icon tile)
-- [ ] `LibraryFileCardBody` and the card use of `getFileIcon` removed (no second copy)
+- [x] `file-still.ts`: what may be drawn for a file (`stillKindOf`, with the size ceiling), the
+      source URL, the PDF cover hook, audio length for a local file; 404 reports the file gone
+- [x] `FileStillTile`, `FileSummaryRow`, `FileThumb` (cover, thumbnail or typed icon tile)
+- [x] `LibraryFileCardBody` removed; cards no longer use `getFileIcon`. The Library page's own
+      list and grid (`FileListItem`, `FileGridCard`) still use it: they are not cards and this
+      slice does not restyle the Library page
 
 ### Inbox
 
-- [ ] `InboxLinks`: pictures and videos as tiles, neighbours in a two-column grid, documents as
+- [x] `InboxLinks`: pictures and videos as tiles, neighbours in a two-column grid, documents as
       cards with a cover; tombstones kept; compact rows read nothing
-- [ ] Files panel rows use the compact row with the typed icon and the type word
+- [x] Files panel rows use the compact row with the typed icon and the type word
 
 ### Chat
 
-- [ ] `DocumentCard` uses the shared parts: cover for a PDF, poster and length for a video,
+- [x] `DocumentCard` uses the shared parts: cover for a PDF, frame and length for a video,
       picture for an image, markdown snippet kept
-- [ ] `ComposerAttachmentList` uses the shared parts for local files (cover, poster, lengths)
+- [x] `ComposerAttachmentList` uses the shared parts for local files (cover, frame, lengths)
 
 ### Media inside text
 
-- [ ] `MarkdownEmbedScope` (project, and whether outside images load)
-- [ ] `img` override and image-only paragraphs in `MARKDOWN_COMPONENTS`, hoisted, plus a
+- [x] `MarkdownEmbedScope` (the project the text belongs to). Inside it, an image that is not a
+      Library file is a plain link; there is no option to load it
+- [x] `img` override and image-only paragraphs in `MARKDOWN_COMPONENTS`, hoisted, plus a
       `urlTransform` that lets `library:<fileId>` through for image sources only
-- [ ] `LibraryFileEmbed`: reads the file with the reader's access; image or video in place with
-      its caption; another type as a card; gone or forbidden says so
-- [ ] Inbox ask and responses provide the scope; outside images there are plain links
+- [x] The generic `LibraryFileCard` shows an embed: reads the file with the reader's access;
+      image or video in place with its caption; another type as a card; gone or forbidden says so
+- [x] The inbox thread provides the scope (`InboxConversation`)
 
 ### Agent guidance
 
-- [ ] Inbox instruction paragraph and `why` / `body` descriptions: how to embed, and when
-- [ ] Docs that describe inbox items or the file card updated (rule 01)
+- [x] How to embed, and when, in the `why` field description and the `respond` method summary
+      of `inbox_write`. Not in `INBOX_TURN_END_INSTRUCTION`: that text is in every session, and
+      the syntax is only needed while writing an item
+- [x] Docs that describe inbox items or the file card updated (rule 01): `guides/inbox.md`,
+      `guides/chat-features.md`
 
 ### Tests
 
-- [ ] Unit: facts and durations; `describeFile` equals `describeAttachment`
-- [ ] Unit: stills: gates (off screen, over the ceiling, compact) proven with a controllable
-      observer, each gate deleted once to see its test fail (rule 62)
-- [ ] Unit: PDF code is not imported until a PDF card is on screen; one read for two cards of
+- [x] Unit: facts and durations; classification of local and Library files
+- [x] Unit: gates (off screen, over the ceiling, compact) proven with a driven observer; each
+      guard deleted once to see its test fail (rule 62): 43 of 43 deletions caught
+- [x] Unit: PDF code is not imported until a PDF card is on screen; one read for two cards of
       the same file; failure falls back to the icon; 404 reports gone
-- [ ] Unit: markdown: Library embed in scope; outside image in the inbox is a link and no
+- [x] Unit: markdown: Library embed in scope; outside image in the inbox is a link and no
       `<img>` requests it; outside the inbox unchanged; `javascript:` and other schemes still
       dropped; node identity survives a parent re-render (rule 64)
-- [ ] Unit: inbox grid grouping, document cards, tombstones; chat card; composer cards
-- [ ] Playwright (375 and 1280): inbox item with image, video, PDF, audio, long names, a gone
-      file, many files; embeds in the ask; chat document cards; composer with a PDF. Measured:
-      grid tiles side by side, the PDF cover has pixels, the PDF chunk is requested only once a
-      PDF card is on screen, no overflow
+- [x] Unit: inbox grid grouping, document cards, tombstones; chat card; composer cards
+- [x] Playwright (375, 1280 and 320): inbox item with pictures, a video, PDFs, a CSV, files
+      over the ceiling, a damaged PDF, a gone and a forbidden file; embeds in the ask and in a
+      response; chat document cards; composer with a PDF and a video. Measured: grid tiles side
+      by side, the cover and the frame have pixels, the PDF chunk is requested only once a PDF
+      card is on screen, nothing is asked of another site, no overflow
 - [ ] Capability: a real agent files an item with a PDF, a video and an embed on staging; the
-      covers, poster, length and embed show, and each opens the Library preview
+      covers, frame, length and embed show, and each opens the Library preview
+
+## Found while testing
+
+- `project-chat-composer-audit.spec.ts`, "restored provisioning session shows staged progress",
+  fails on `main` too (checked against `b1aef6166`'s own sources). The spec is quarantined in
+  CI. Filed: `tasks/backlog/2026-12-24-composer-audit-provisioning-progress-test-fails.md`.
+- An opened inbox item holds its opening turn in place until the reader touches the page
+  (`holdOpeningTurn`, slice 1). Media in the ask above that turn is off screen and is not read
+  until the reader scrolls up to it. The audit scrolls the way a reader does.
 
 ## Acceptance criteria
 
@@ -183,7 +201,7 @@ this item" (the list is built from links on the server; an embed is part of the 
    (unit, Playwright, staging)
 7. A deleted or inaccessible file says so, as a card and as an embed. (unit, Playwright)
 8. The composer, the chat card and the inbox use the same parts and the same classification.
-   (code: one `describeFile`, no `getFileIcon` on cards)
+   (code: one `describeAttachment`, no `getFileIcon` on cards)
 9. No horizontal overflow at 375 px with long names. (Playwright `assertNoOverflow`)
 
 ## References
