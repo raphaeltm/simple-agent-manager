@@ -175,7 +175,7 @@ export function createRolloutApi(
 function latest(rollouts: Rollout[]): Rollout | undefined {
   return [...rollouts].sort((a, b) => b.target_version - a.target_version)[0];
 }
-export async function snapshotApplications(api: RolloutApi, names: string[]): Promise<Snapshot[]> {
+async function readSnapshot(api: RolloutApi, names: string[]): Promise<Snapshot[]> {
   const applications = await api.applications(names);
   return Promise.all(
     names.map(async (name) => {
@@ -188,6 +188,42 @@ export async function snapshotApplications(api: RolloutApi, names: string[]): Pr
       };
     })
   );
+}
+/**
+ * The pre-deploy baseline. It runs before the Worker is published, so a re-read only moves the
+ * baseline earlier in the same unchanged state. A transient read (transport, 429, 5xx) is
+ * retried every poll interval until the rollout deadline, the same policy as the wait gate:
+ * one Cloudflare 500 here stopped a production update on 2026-12-24 after the web app was
+ * already live. Anything else (401/403, unreadable or duplicate records) still fails at once.
+ */
+export async function snapshotApplications(
+  api: RolloutApi,
+  names: string[],
+  options: {
+    timeoutMs: number;
+    pollIntervalMs: number;
+    now?: () => number;
+    sleep?: (ms: number) => Promise<void>;
+    log?: (line: string) => void;
+  }
+): Promise<Snapshot[]> {
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const log = options.log ?? console.log;
+  const deadline = now() + options.timeoutMs;
+  for (;;) {
+    try {
+      return await readSnapshot(api, names);
+    } catch (error) {
+      if (!(error instanceof TransientRolloutReadError)) throw error;
+      if (now() >= deadline)
+        throw new Error(
+          `Container snapshot timed out after ${options.timeoutMs}ms; last read error ${error.message}`
+        );
+      log(`Container snapshot read failed; retry at next poll: ${error.message}`);
+      await sleep(Math.min(options.pollIntervalMs, Math.max(0, deadline - now())));
+    }
+  }
 }
 interface Target {
   applicationId: string;

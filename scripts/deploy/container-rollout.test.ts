@@ -88,7 +88,7 @@ describe('container rollout deploy gate', () => {
   it('accepts an unchanged-image retry with a completed rollout and stale list', async () => {
     const h = harness();
     h.set(rollout(), 4);
-    const saved = await snapshotApplications(h.api, [before[0].name]);
+    const saved = await snapshotApplications(h.api, [before[0].name], h.options);
     await waitForContainerRollouts(h.api, saved, h.options);
     expect(h.options.sleep).not.toHaveBeenCalled();
     expect(h.options.log).toHaveBeenLastCalledWith(
@@ -210,7 +210,7 @@ describe('container rollout deploy gate', () => {
   it('records absent apps for first install', async () => {
     const h = harness();
     vi.mocked(h.api.applications).mockResolvedValue([]);
-    expect(await snapshotApplications(h.api, [before[0].name])).toEqual([
+    expect(await snapshotApplications(h.api, [before[0].name], h.options)).toEqual([
       { name: before[0].name, applicationId: null, version: null, rollouts: [] },
     ]);
   });
@@ -404,17 +404,62 @@ describe('Cloudflare response boundary', () => {
     expect(h.options.sleep).not.toHaveBeenCalled();
   });
 
-  it('keeps snapshot failures immediate even when the response is transient', async () => {
+  // The snapshot precedes publication, so re-reading cannot hide a deployment's own change.
+  it.each(['applications', 'rollouts'] as const)(
+    'retries a transient pre-deploy snapshot %s read',
+    async (endpoint) => {
+      const h = harness();
+      const { api, fetcher } = pollingApi(
+        h,
+        endpoint,
+        async () => new Response('do-not-log', { status: 500 })
+      );
+      await h.options.sleep(10);
+      expect(await snapshotApplications(api, [before[0].name], h.options)).toEqual([
+        {
+          name: before[0].name,
+          applicationId: 'app',
+          version: 5,
+          rollouts: [{ id: 'new', target_version: 5 }],
+        },
+      ]);
+      expect(h.options.sleep).toHaveBeenLastCalledWith(10);
+      expect(fetcher).toHaveBeenCalledTimes(endpoint === 'applications' ? 3 : 4);
+      expect(h.options.log).toHaveBeenCalledWith(
+        'Container snapshot read failed; retry at next poll: Container rollout API HTTP 500'
+      );
+      expect(JSON.stringify(h.options.log.mock.calls)).not.toContain('do-not-log');
+    }
+  );
+  it('fails a snapshot that stays unavailable at the deadline', async () => {
+    const h = harness();
+    const { api } = pollingApi(
+      h,
+      'applications',
+      async () => new Response('do-not-log', { status: 503 }),
+      true
+    );
+    await h.options.sleep(10);
+    await expect(snapshotApplications(api, [before[0].name], h.options)).rejects.toThrow(
+      'Container snapshot timed out after 100ms; last read error Container rollout API HTTP 503'
+    );
+    expect(h.options.now()).toBe(110);
+  });
+  it.each([401, 403])('keeps a %s snapshot failure immediate', async (status) => {
     const h = harness();
     const { api, fetcher } = pollingApi(
       h,
       'applications',
-      async () => new Response('do-not-log', { status: 500 }),
+      async () => new Response('do-not-log', { status }),
       true
     );
     await h.options.sleep(10);
-    await expect(snapshotApplications(api, [before[0].name])).rejects.toThrow('HTTP 500');
+    h.options.sleep.mockClear();
+    await expect(snapshotApplications(api, [before[0].name], h.options)).rejects.toThrow(
+      `HTTP ${status}`
+    );
     expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(h.options.sleep).not.toHaveBeenCalled();
   });
 
   it('accepts completed pinned rollout when list is stale and application GET is current', async () => {
@@ -470,7 +515,9 @@ describe('Cloudflare response boundary', () => {
       fetcher as typeof fetch
     );
     const saved = parseSnapshot(
-      JSON.parse(JSON.stringify(await snapshotApplications(api, [before[0].name])))
+      JSON.parse(
+        JSON.stringify(await snapshotApplications(api, [before[0].name], harness().options))
+      )
     );
     records = [rollout('progressing'), ...records];
     const h = harness();
@@ -593,7 +640,9 @@ describe('Cloudflare response boundary', () => {
       new AbortController().signal,
       fetcher as typeof fetch
     );
-    expect(await snapshotApplications(real, ['name', 'not-created-yet'])).toEqual([
+    expect(
+      await snapshotApplications(real, ['name', 'not-created-yet'], harness().options)
+    ).toEqual([
       { name: 'name', applicationId: 'app', version: 7, rollouts: [] },
       { name: 'not-created-yet', applicationId: null, version: null, rollouts: [] },
     ]);

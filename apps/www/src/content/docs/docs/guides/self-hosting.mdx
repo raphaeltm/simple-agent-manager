@@ -660,10 +660,10 @@ would hold the secret.
 
 ### Deploys wait for container rollout
 
-Deployments through the deploy workflow wait for container application rollouts to reach
-100% before reporting success. The installer's deployment engine does not wait yet: when it
-reports success, a rollout may still be in progress. Wrangler returning successfully only means the
-rollout started; the workflow's **Wait for container rollout completion** step
+Deployments wait for container application rollouts to reach 100% before reporting success:
+the deploy workflow's **Wait for container rollout completion** step, and the installation
+service's engine (`deployEngineApi` in `scripts/deploy/installer-engine-deploy.ts`). Wrangler
+returning successfully only means the rollout started; the gate
 compares rollout records before/after deployment and requires the exact pinned
 rollout to complete every step through 100% at its target. The application list
 can retain the previous version after completion; the gate logs this disagreement
@@ -674,7 +674,11 @@ Gradual rollout behavior
 is preserved. During polling, HTTP 429, 5xx and network errors are logged and retried at the
 configured poll interval within the existing deadline. Other API errors, unreadable
 state and rollout failures remain immediate failures. Timeout diagnostics include
-the last read error. Pre-deploy snapshot errors remain immediate failures.
+the last read error. The pre-deploy snapshot (`snapshotApplications`) retries the same
+transient errors under the same deadline and poll interval: it runs before the Worker is
+published, so a re-read cannot hide the deployment's own change, and failing there would stop an
+update after the web app was already published. Other snapshot errors fail at once, and the
+Worker is not published.
 The wait closes the window where deployment reports success mid-rollout; it does
 not prove every running instance's binary version. The authenticated `/ready`
 callback logs `instant_session.agent_version_mismatch` with expected and reported
