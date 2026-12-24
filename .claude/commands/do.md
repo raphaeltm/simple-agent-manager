@@ -219,9 +219,12 @@ Address every bug or correctness issue raised. Push fixes and re-run quality che
 
 > **Checkpoint**: Before entering Phase 6, re-read `.do-state.md` and verify the "Phase 5: Review Tracker" has ZERO reviewers with status `PENDING`. Every reviewer must show `PASS` or `ADDRESSED`. If any reviewer is still outstanding, STOP — go back to Phase 5 and wait for it. If you have lost track of reviewer status due to context compaction, assume they are NOT complete — re-read `.do-state.md` to recover state. If `.do-state.md` is also incomplete, add `needs-human-review` label and do NOT merge.
 
-If this PR includes **any code changes** (not just docs/tasks), deploy to staging and verify before merging the PR.
-
-> **Skip this phase** only for documentation-only, config-only, or task-file-only changes.
+Deploy and verify the branch before merging. Skip this phase only for repository Markdown
+listed in `scripts/quality/staging-video.md`. Plan and record the real staging run, including
+non-UI changes. Explain the problem, relevant iterations and outcome in the MP4. Zoom or
+highlight decisive details. Review the downloaded Library copy and paste the verified block
+into the PR before merge. Refresh evidence on a new head. Keep screenshot checks.
+No owner viewing pause is required.
 
 ### 6a. Standard Verification (All Code Changes)
 
