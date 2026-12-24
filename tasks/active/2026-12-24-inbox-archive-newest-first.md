@@ -33,16 +33,25 @@ unreachable. Archived also sat behind a ⋯ "More filters" menu.
 - [x] Unit tests for `rowAge`; page tests updated for the chip
 - [x] Playwright: Archived newest first at 375px and 1280px, overflow checks, screenshots
 - [x] Docs: inbox guide, API reference, recent product changes
-- [ ] Local reviewers (task-completion-validator, ui-ux-specialist, performance-reviewer)
+- [x] Local reviewers (task-completion-validator, ui-ux-specialist, performance-reviewer)
+- [x] Review fixes: activity clock is `asks.resolved_at` (recovery sweeps bump `updated_at` on
+      archived rows); `activityAt` on list items; stacks show their newest member's handled time;
+      items with the agent read "Replied X ago"; "just now" under a minute; Archived pinned at the
+      end of the filter row (icon below lg) so it is on screen at 375/768px; tool description
+- [x] Discrimination: with `activity_at` on `updated_at`, "keeps an archived problem in place when
+      it recovers later" goes red
+- [x] Deferred (MEDIUM): handled kinds missing from Archived →
+      `tasks/backlog/2026-12-24-inbox-archived-misses-handled-kinds.md`; cramped 768px item pane
+      (pre-existing) → `tasks/backlog/2026-12-24-inbox-item-pane-crushed-at-tablet-width.md`
 - [ ] Staging: archive an item, confirm it tops Archived; annotated MP4
 - [ ] PR, CodeRabbit request and wait, merge, main CI
 
 ## Acceptance Criteria
 
 - [ ] Archived lists the most recently closed/replied item first (server test + staging)
-- [ ] With more than one page, paging walks newest to oldest with no duplicates (server test)
-- [ ] Archived is reachable from the filter row in one tap on mobile and desktop (Playwright)
-- [ ] Other filters keep their existing order (server control test)
+- [x] With more than one page, paging walks newest to oldest with no duplicates (server test)
+- [x] Archived is reachable from the filter row in one tap on mobile and desktop (Playwright)
+- [x] Other filters keep their existing order (server control test)
 
 ## Notes
 

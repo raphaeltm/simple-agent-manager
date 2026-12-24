@@ -428,12 +428,32 @@ export const ARCHIVED_HISTORY: Item[] = [
     status: 'answered',
     createdAt: new Date(NOW - 3 * 24 * 60 * MIN).toISOString(),
     updatedAt: new Date(NOW - 4 * MIN).toISOString(),
+    activityAt: new Date(NOW - 4 * MIN).toISOString(),
     answerSpec: { type: 'acknowledge' },
     canAct: false,
     canReply: false,
     // The server reports a closed ask as not blocking anyone.
     blocking: false,
     agentState: 'finished',
+  }),
+  base({
+    ref: 'ask:h-with-agent',
+    title: 'Should the export include archived rows?',
+    status: 'open',
+    createdAt: new Date(NOW - 2 * 24 * 60 * MIN).toISOString(),
+    updatedAt: new Date(NOW - 30 * MIN).toISOString(),
+    activityAt: new Date(NOW - 30 * MIN).toISOString(),
+    canAct: false,
+    canReply: true,
+    blocking: false,
+    agentState: 'working',
+    withAgent: true,
+    latestReply: {
+      userId: 'u-me',
+      name: 'You',
+      messageId: 'm-h-reply',
+      repliedAt: new Date(NOW - 30 * MIN).toISOString(),
+    },
   }),
   base({
     ref: 'ask:h-stack-2',
@@ -443,6 +463,7 @@ export const ARCHIVED_HISTORY: Item[] = [
     topic: 'Move staging database',
     createdAt: new Date(NOW - 5 * 60 * MIN).toISOString(),
     updatedAt: new Date(NOW - 2 * 60 * MIN).toISOString(),
+    activityAt: new Date(NOW - 2 * 60 * MIN).toISOString(),
     canAct: false,
     canReply: false,
     // The server reports a closed ask as not blocking anyone.
@@ -457,6 +478,7 @@ export const ARCHIVED_HISTORY: Item[] = [
     topic: 'Move staging database',
     createdAt: new Date(NOW - 6 * 60 * MIN).toISOString(),
     updatedAt: new Date(NOW - 5 * 60 * MIN).toISOString(),
+    activityAt: new Date(NOW - 5 * 60 * MIN).toISOString(),
     canAct: false,
     canReply: false,
     // The server reports a closed ask as not blocking anyone.
@@ -471,6 +493,7 @@ export const ARCHIVED_HISTORY: Item[] = [
     status: 'archived',
     createdAt: new Date(NOW - 26 * 60 * MIN).toISOString(),
     updatedAt: new Date(NOW - 25 * 60 * MIN).toISOString(),
+    activityAt: new Date(NOW - 25 * 60 * MIN).toISOString(),
     canAct: false,
     canReply: false,
     // The server reports a closed ask as not blocking anyone.
@@ -485,6 +508,7 @@ export const ARCHIVED_HISTORY: Item[] = [
     status: 'archived',
     createdAt: new Date(NOW - 9 * 24 * 60 * MIN).toISOString(),
     updatedAt: new Date(NOW - 8 * 24 * 60 * MIN).toISOString(),
+    activityAt: new Date(NOW - 8 * 24 * 60 * MIN).toISOString(),
     answerSpec: { type: 'acknowledge' },
     canAct: false,
     canReply: false,
@@ -570,7 +594,12 @@ export async function setupInboxMocks(page: Page, state: InboxMockState) {
                       .map((item) =>
                         withAgent(item)
                           ? { ...item, withAgent: true }
-                          : { ...item, status: 'archived', updatedAt: new Date().toISOString() }
+                          : {
+                              ...item,
+                              status: 'archived',
+                              updatedAt: new Date().toISOString(),
+                              activityAt: new Date().toISOString(),
+                            }
                       ),
                     ...(state.history ?? []),
                   ].filter((item) => !projectId || item.projectId === projectId)

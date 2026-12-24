@@ -50,16 +50,40 @@ async function expectComposerPinned(page: Page) {
 }
 
 /**
- * The Archived list renders in the server's order (newest activity first) and each closed row
- * says when it was handled, so the top row reads "Answered 4m ago" (5m once a minute of the run has
- * passed) and the last "Archived 8d ago".
+ * The Archived list renders in the server's order (newest activity first) and each handled row
+ * says when it was handled: the top row "Answered 4m ago" (5m once a minute of the run has
+ * passed), then the item waiting on the agent after your reply, then the stack by its newest
+ * member, and last "Archived 8d ago".
  */
 async function expectArchiveNewestFirst(page: Page) {
   const rows = page.getByTestId('inbox-row');
   await expect(rows.first()).toContainText('Review the archive sort fix before it ships');
   await expect(rows.first()).toContainText(/Answered \d+m ago/);
+  await expect(rows.nth(1)).toContainText('Should the export include archived rows?');
+  await expect(rows.nth(1)).toContainText(/Replied \d+m ago/);
+  await expect(rows.nth(2)).toContainText('Move staging database');
+  await expect(rows.nth(2)).toContainText(/Archived 2h ago/);
   await expect(rows.last()).toContainText('Weekly cost report');
   await expect(rows.last()).toContainText('Archived 8d ago');
+}
+
+/** The pinned Archived chip, on screen at load with no scrolling of the chip row. */
+async function expectArchivedChipOnScreen(page: Page, viewportWidth: number) {
+  const chip = page
+    .getByRole('group', { name: 'Inbox filters' })
+    .getByRole('button', { name: 'Archived', exact: true });
+  await expect(chip).toBeVisible();
+  const box = await chip.boundingBox();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(viewportWidth);
+  // A real hit test: nothing (the scroller, a fade) covers the chip's centre.
+  const hit = await page.evaluate(
+    ({ x, y }) =>
+      document.elementFromPoint(x, y)?.closest('button')?.getAttribute('aria-label') ?? null,
+    { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 }
+  );
+  expect(hit).toBe('Archived');
+  return chip;
 }
 
 /** Kinds answered only by a reply (a free-text question) or not at all yet (a human task). */
@@ -134,23 +158,34 @@ test.describe('Inbox — Mobile', () => {
     await screenshot(page, 'inbox-updates');
   });
 
-  test('Archived chip: newest activity first, reachable by scrolling the chip row', async ({
+  test('Archived chip: on screen at load, one tap opens the archive newest first', async ({
     page,
   }) => {
     await openInbox(page, state(MANY_ITEMS, { history: ARCHIVED_HISTORY }));
-    const chip = page
-      .getByRole('group', { name: 'Inbox filters' })
-      .getByRole('button', { name: 'Archived', exact: true });
-    await chip.scrollIntoViewIfNeeded();
+    const chip = await expectArchivedChipOnScreen(page, 375);
     await chip.click();
     await expect(chip).toHaveAttribute('aria-pressed', 'true');
-    const box = await chip.boundingBox();
-    expect(box!.x).toBeGreaterThanOrEqual(0);
-    expect(box!.x + box!.width).toBeLessThanOrEqual(375);
     await expectArchiveNewestFirst(page);
     await assertNoOverflow(page);
     await assertNoClippedOverflow(page);
     await screenshot(page, 'inbox-archived-mobile');
+
+    // The selected chip is still on screen after a reload of the Archived view.
+    await page.reload();
+    const reloaded = await expectArchivedChipOnScreen(page, 375);
+    await expect(reloaded).toHaveAttribute('aria-pressed', 'true');
+    await expectArchiveNewestFirst(page);
+  });
+
+  test('Archived chip is on screen at tablet width too', async ({ page }) => {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await openInbox(page, state(MANY_ITEMS, { history: ARCHIVED_HISTORY }));
+    const chip = await expectArchivedChipOnScreen(page, 768);
+    await chip.click();
+    await expectArchiveNewestFirst(page);
+    await assertNoOverflow(page);
+    await assertNoClippedOverflow(page);
+    await screenshot(page, 'inbox-archived-tablet');
   });
 
   test('empty inbox', async ({ page }) => {

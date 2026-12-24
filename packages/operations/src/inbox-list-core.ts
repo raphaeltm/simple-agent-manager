@@ -10,8 +10,12 @@
  * Sort: tier 0 items with a live deadline (permissions, asks with a due time), tier 1 blocking,
  * tier 2 the rest; inside a tier the items of one chat (or group) stay together as a stack,
  * stacks ordered by their oldest item, items oldest first. Archived is read like an email
- * archive instead: newest activity first (`activity_at`: archived, answered, replied to or acted
- * on), stacks ordered by their newest item, so what was just handled is on the first page.
+ * archive instead: newest activity first, stacks ordered by their newest item, so what was just
+ * handled is on the first page. `activity_at` is the latest of when the person closed the item
+ * (`asks.resolved_at`), replied to it, or the agent acted on that reply. It is not `updated_at`:
+ * recovery sweeps and reminders write that on rows already archived, which would lift an item
+ * handled weeks ago to the top. Every `resolved_at` writer sets it only on the open-to-closed
+ * transition.
  *
  * `attention_json` holds one marker per chat, so a chat lists one permission (or one question
  * asked before slice G) at a time until slice J moves permissions into `asks`.
@@ -114,7 +118,7 @@ export function inboxItemsSql(
           a.source_session_id AS session_id, a.source_task_id AS task_id, a.kind AS kind,
           a.blocking AS blocking, a.title AS title, a.body_md AS body, a.status AS status,
           a.created_at AS created_at, a.expires_at AS expires_at, a.due_at AS due_at,
-          a.updated_at AS updated_at, a.failure_count AS failure_count,
+          a.updated_at AS updated_at, a.resolved_at AS resolved_at, a.failure_count AS failure_count,
           a.answer_spec_json AS extra_json, a.links_json AS links_json,
           CASE WHEN a.status = 'open' AND pm.role IN (${taskWriters.sql})
             AND (a.assignee_kind = 'user' OR a.claimed_by_user_id IS NULL OR a.claimed_by_user_id = ?)
@@ -143,7 +147,7 @@ export function inboxItemsSql(
           ss.id AS session_id, ss.task_id AS task_id, NULL AS kind, 1 AS blocking,
           NULL AS title, NULL AS body, 'open' AS status,
           COALESCE(CASE WHEN ${valid} THEN ${field('createdAt')} END, ss.updated_at) AS created_at,
-          CASE WHEN ${valid} THEN ${field('expiresAt')} END AS expires_at, NULL AS due_at, NULL AS updated_at, NULL AS failure_count,
+          CASE WHEN ${valid} THEN ${field('expiresAt')} END AS expires_at, NULL AS due_at, NULL AS updated_at, NULL AS resolved_at, NULL AS failure_count,
           ss.attention_json AS extra_json, NULL AS links_json,
           CASE WHEN pm.role IN (${taskWriters.sql}) THEN 1 ELSE 0 END AS can_act,
           CASE WHEN ${valid} AND ${isInteraction} THEN 0 ELSE 1 END AS tier,
@@ -164,7 +168,7 @@ export function inboxItemsSql(
       sql: `SELECT 'attention' AS store, ss.id AS item_id, ${historyMarker} AS marker_id,
         ss.project_id, ss.id AS session_id, ss.task_id, NULL AS kind, 0 AS blocking,
         NULL AS title, NULL AS body, 'done' AS status, history.asked_at AS created_at,
-        NULL AS expires_at, NULL AS due_at, NULL AS updated_at, NULL AS failure_count,
+        NULL AS expires_at, NULL AS due_at, NULL AS updated_at, NULL AS resolved_at, NULL AS failure_count,
         json_object('markerId', ${historyMarker}, 'kind', 'needs_input', 'createdAt', history.asked_at,
           'expiresAt', NULL, 'reason', 'acp_interaction_pending', 'source', 'acp_interaction',
           'interactionKind', 'permission') AS extra_json, NULL AS links_json,
@@ -189,7 +193,7 @@ export function inboxItemsSql(
       sql: `SELECT 'secret' AS store, r.id AS item_id, NULL AS marker_id, r.project_id AS project_id,
           r.requesting_chat_session_id AS session_id, r.requesting_task_id AS task_id,
           'secret' AS kind, 1 AS blocking, r.env_key AS title, r.reason AS body, 'open' AS status,
-          r.created_at AS created_at, r.expires_at AS expires_at, NULL AS due_at, NULL AS updated_at, NULL AS failure_count,
+          r.created_at AS created_at, r.expires_at AS expires_at, NULL AS due_at, NULL AS updated_at, NULL AS resolved_at, NULL AS failure_count,
           NULL AS extra_json, NULL AS links_json,
           CASE WHEN pm.role IN (${secretWriters.sql}) THEN 1 ELSE 0 END AS can_act,
           1 AS tier, r.requesting_chat_session_id AS stack_key
@@ -217,7 +221,7 @@ export function inboxItemsSql(
           ap.action AS title, ap.reason AS body, 'open' AS status,
           COALESCE(CAST(ROUND((julianday(ap.created_at) - 2440587.5) * 86400000) AS INTEGER), 0) AS created_at,
           CAST(ROUND((julianday(ap.expires_at) - 2440587.5) * 86400000) AS INTEGER) AS expires_at,
-          NULL AS due_at, NULL AS updated_at, NULL AS failure_count,
+          NULL AS due_at, NULL AS updated_at, NULL AS resolved_at, NULL AS failure_count,
           json_object('targetType', ap.target_type, 'targetId', ap.target_id) AS extra_json,
           NULL AS links_json,
           CASE WHEN pm.role IN (${taskWriters.sql}) THEN 1 ELSE 0 END AS can_act, 1 AS tier,
@@ -247,7 +251,7 @@ export function inboxItemsSql(
         WHERE waiting.project_id = base.project_id AND waiting.item_ref = ${replyRefSql('base')}
           AND waiting.agent_acted_at IS NULL AND waiting.delivery_state = 'pending') AS pending_reply_at,
       COALESCE(lr.permission_rejected, 0) AS permission_rejected, lr.agent_acted_at AS agent_acted_at,
-      MAX(COALESCE(base.updated_at, base.created_at), base.created_at,
+      MAX(COALESCE(base.resolved_at, base.created_at), base.created_at,
         COALESCE(lr.replied_at, 0), COALESCE(lr.agent_acted_at, 0)) AS activity_at,
       CASE WHEN ${inboxWithAgentSql('base.project_id', replyRefSql('base'), input.pendingReplySince)} THEN 1 ELSE 0 END AS with_agent
       FROM (${parts.map((part) => part.sql).join('\nUNION ALL\n')}) base
@@ -272,6 +276,9 @@ function replyRefSql(alias: string): string {
 /**
  * The sort keys of a list page, and the direction the cursor moves in. Every key runs the same
  * way, so the row-value comparison resumes exactly after the last row of the previous page.
+ * Under Archived a stack's anchor is its newest item, so new activity on a chat whose items span
+ * a page boundary moves that chat above the cursor while you page: its later items are left out
+ * of the walk until the next refetch from page one (the client removes duplicates).
  */
 function listOrder(filter: InboxFilter) {
   if (filter === 'archived')

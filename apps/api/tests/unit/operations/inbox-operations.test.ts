@@ -12,6 +12,7 @@ import {
   createAsk,
   getInboxItem,
   listInbox,
+  resolveSystemError,
 } from '@simple-agent-manager/operations';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -399,6 +400,50 @@ describe('inbox list shape', () => {
         'ask:chat-old-1',
         'ask:alone',
       ]);
+    });
+
+    it('keeps an archived problem in place when it recovers later', async () => {
+      // A recovery writes `updated_at` on a row that is already archived (resolveSystemError);
+      // the archive orders by when the person closed it, so the problem stays where it was.
+      ask('problem', {
+        ...closed(2_000),
+        kind: 'error',
+        dedupe_key: 'error:task:task-1',
+        answer_spec_json: JSON.stringify({
+          type: 'actions',
+          actions: [{ id: 'retry', label: 'Retry' }],
+        }),
+      });
+      ask('archived-since', closed(5_000));
+      await expect(
+        resolveSystemError(
+          { env },
+          { projectId: P1, source: 'task', subjectId: 'task-1', resolution: 'recovered' }
+        )
+      ).resolves.toBe(1);
+      expect(Number(askRow('problem').updated_at)).toBeGreaterThan(5_000);
+      const page = await listInbox(ctx('owner'), { filter: 'archived' });
+      expect(refs(page)).toEqual(['ask:archived-since', 'ask:problem']);
+      expect(page.items.find((item) => item.ref === 'ask:problem')?.activityAt).toBe(
+        new Date(2_000).toISOString()
+      );
+    });
+
+    it('counts a reply sent after archiving, and the agent acting on it', async () => {
+      ask('replied-after', { ...closed(1_000), source_session_id: 'chat-x' });
+      insert('inbox_replies', {
+        project_id: P1,
+        item_ref: 'ask:replied-after',
+        user_id: 'owner',
+        message_id: 'msg-x',
+        replied_at: 4_000,
+        agent_acted_at: 9_500,
+        delivery_state: 'delivered',
+      });
+      ask('archived-between', closed(6_000));
+      const page = await listInbox(ctx('owner'), { filter: 'archived' });
+      expect(refs(page)).toEqual(['ask:replied-after', 'ask:archived-between']);
+      expect(page.items[0]?.activityAt).toBe(new Date(9_500).toISOString());
     });
 
     it('pages through more archived items than one page, newest first, each once', async () => {
