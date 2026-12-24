@@ -79,6 +79,19 @@ export interface InboxLink {
 }
 
 /**
+ * Whether a link is a Library file: the kind agents attach (`file`), or `library` on items SAM
+ * files. `.` and `..` are never file ids (they would resolve as path segments).
+ */
+export function isInboxFileLink(link: Pick<InboxLink, 'kind' | 'id'>): boolean {
+  return (
+    (link.kind === 'file' || link.kind === 'library') &&
+    Boolean(link.id) &&
+    link.id !== '.' &&
+    link.id !== '..'
+  );
+}
+
+/**
  * Fixes an `error` item can offer (inbox slice E). `retry`, `wake` and `resume` run the existing
  * retry / wake / resume operation with the answering person's authority; `open_chat` is handled
  * by the client (navigate to the item's chat) and the answer route refuses it.
@@ -146,6 +159,13 @@ export interface InboxItem {
   dueAt: string | null;
   answerSpec: InboxAnswerSpec;
   links: InboxLink[];
+  /**
+   * How many Library files the agent attached to the ask or to its responses, each file once
+   * (`inboxItemFiles`, `packages/operations/src/inbox-item-files.ts`). Zero when there are none.
+   */
+  fileCount?: number;
+  /** True when the item has more linked responses than one read covers: `fileCount` is a floor. */
+  filesTruncated?: boolean;
   /** Whether this viewer may answer or archive it. */
   canAct: boolean;
   /** Reply is available on an open item, or a settled permission conversation. Send still checks chat access. */
@@ -211,6 +231,25 @@ export interface InboxItemUpdateNote {
   note: string | null;
 }
 
+/**
+ * One Library file of an item, for "Files in this item". A file attached more than once is
+ * listed once, at its newest place.
+ */
+export interface InboxItemFile {
+  /** The file reference (`kind: 'file'`), with the label the agent gave it there. */
+  link: InboxLink;
+  /**
+   * When the agent attached it (ms). Null when it is on the ask and the edit that added it is
+   * older than the update notes this read covers.
+   */
+  addedAt: number | null;
+  /** Where it is shown: on the ask, on a response, or in the note of the edit that added it. */
+  source:
+    | { kind: 'ask' }
+    | { kind: 'response'; threadId: string }
+    | { kind: 'update'; noteId: string };
+}
+
 /** Kinds of `inbox_conversation_entries` rows (D1, migration 0278). */
 export const INBOX_CONVERSATION_ENTRY_KINDS = ['update', 'response_links'] as const;
 
@@ -218,17 +257,17 @@ export interface InboxConversation {
   replies: InboxReplyMessage[];
   responses: InboxConversationResponse[];
   /**
-   * The item's newest update notes, oldest first. Returned by the first read only (no cursor);
-   * continuation pages carry none, so a long conversation does not repeat them.
+   * Update notes, oldest first: the item's newest on the first read (no cursor), the next older
+   * page on a read with `updateCursor`. Other continuation pages carry none.
    */
   updates: InboxItemUpdateNote[];
-  /** True when the item has older update notes than `updates` holds. */
-  updatesTruncated: boolean;
+  /** Pass as updateCursor to read the update notes older than `updates`; null when none are. */
+  nextUpdateCursor: string | null;
   /** Pass as replyCursor to the item detail endpoint to scan earlier canonical chat history. */
   nextReplyCursor: string | null;
   /** Pass as responseCursor to read later anchored responses. */
   nextResponseCursor: number | null;
-  /** Reply/context or comment read is partial. */
+  /** A cursor above is set: replies, responses or update notes remain to be read. */
   hasMore: boolean;
 }
 
@@ -278,6 +317,13 @@ export interface InboxItemResponse {
   context: InboxItemContext | null;
   /** Null if the person cannot read the source chat. */
   conversation?: InboxConversation | null;
+  /**
+   * The item's Library files, newest first. First read only (no cursor), for every reader who
+   * can see the item: a file is a reference each reader opens with their own Library access.
+   */
+  files?: InboxItemFile[];
+  /** True when the item has more linked responses than this read covers. */
+  filesTruncated?: boolean;
 }
 
 /** POST .../inbox/items/:ref/answer. Fields by `answerSpec.type`. */

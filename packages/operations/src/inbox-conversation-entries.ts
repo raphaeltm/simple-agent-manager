@@ -16,35 +16,68 @@ import {
   INBOX_CONVERSATION_ENTRY_KINDS,
   type InboxConversation,
   type InboxItemCommentThread,
+  type InboxItemFile,
   type InboxItemUpdateNote,
   type InboxLink,
 } from '@simple-agent-manager/shared';
 import { ulid } from '@simple-agent-manager/worker-core';
 import * as v from 'valibot';
 
+import { OperationError } from './errors';
+import {
+  inboxItemFiles,
+  type InboxResponseLinks,
+  itemResponseLinksStatement,
+  ResponseLinksDetailSchema,
+} from './inbox-item-files';
 import { InboxLinksSchema, parseInboxLinks } from './inbox-rows';
 import type { OperationContext } from './types';
 
 /** A conversation page before its update notes and response links are attached. */
 export type InboxConversationPage = Omit<
   InboxConversation,
-  'responses' | 'updates' | 'updatesTruncated'
+  'responses' | 'updates' | 'nextUpdateCursor'
 > & { responses: InboxItemCommentThread[] };
 
-/** The cursors of one conversation read; both absent on the first read. */
+/** The cursors of one conversation read; all absent on the first read. */
 export interface InboxConversationCursors {
   replyCursor?: string;
   responseCursor?: number;
+  updateCursor?: string;
 }
 
 /**
- * Whether a read includes the response stream: the first read, and every continuation that
- * names a response cursor. The transcript read (`readInboxConversation`) and the links read here
- * share this one rule, so a response page always carries its links and a reply-only
- * continuation adds no D1 read.
+ * Which streams a conversation read advances: all three on the first read, and on a continuation
+ * exactly the ones whose cursor it names. The transcript read (`readInboxConversation`) and the
+ * entries read here share this one rule, so a cursor for one stream never restarts another, a
+ * response page always carries its links, and a continuation that names no D1 stream adds no D1
+ * read.
  */
-export function readsResponseStream(input: InboxConversationCursors): boolean {
-  return input.replyCursor === undefined || input.responseCursor !== undefined;
+export function conversationStreams(input: InboxConversationCursors): {
+  /** No cursor at all: the read that opens the item. */
+  first: boolean;
+  replies: boolean;
+  responses: boolean;
+  updates: boolean;
+} {
+  const first =
+    input.replyCursor === undefined &&
+    input.responseCursor === undefined &&
+    input.updateCursor === undefined;
+  return {
+    first,
+    replies: first || input.replyCursor !== undefined,
+    responses: first || input.responseCursor !== undefined,
+    updates: first || input.updateCursor !== undefined,
+  };
+}
+
+/** Where the update notes continue: before this note, newest first. */
+const UPDATE_CURSOR = /^(\d{1,16}):([0-9A-Za-z_-]{1,64})$/;
+function parseUpdateCursor(cursor: string): { createdAt: number; id: string } {
+  const match = UPDATE_CURSOR.exec(cursor);
+  if (!match?.[1] || !match[2]) throw new OperationError('invalid_input', 'Invalid update cursor');
+  return { createdAt: Number(match[1]), id: match[2] };
 }
 
 /**
@@ -75,7 +108,6 @@ const UpdateDetailSchema = v.object({
   removedLinkCount: v.pipe(v.number(), v.integer(), v.minValue(0)),
   note: v.nullable(v.string()),
 });
-const ResponseLinksDetailSchema = v.object({ links: InboxLinksSchema });
 
 /**
  * A link as the person sees it: the same target under another label is a different card, so a
@@ -220,22 +252,33 @@ function skipped(projectId: string, itemRef: string, row: unknown, error: unknow
 
 type Statement = ReturnType<OperationContext['env']['DATABASE']['prepare']>;
 
+/** What the item read needs to list the item's files (`inboxItemFiles`). */
+export interface InboxItemFilesInput {
+  /** Linked responses read, newest kept (`inbox.itemFilesMax`). */
+  max: number;
+  askLinks: InboxLink[];
+  /** When the item was filed (ms). */
+  askCreatedAt: number;
+}
+
 /**
- * Give a conversation page each response's links and, on the first read, the item's update
- * notes. One D1 batch (one round trip) of at most three statements:
+ * Give a conversation page each response's links and its update notes, and list the item's
+ * files. One D1 batch (one round trip) of at most four statements:
  *
  * - the links of exactly the responses on this page, whenever the page reads the response
- *   stream (`readsResponseStream`). A response sent with links whose links row is not stored
+ *   stream (`conversationStreams`). A response sent with links whose links row is not stored
  *   yet is left out of the page, so nobody reads a file handoff without its files; the agent
  *   was told that response failed and repeating it stores the row. A row that exists but
  *   cannot be read costs the response only its links (rule 50);
- * - the item's newest `updatesMax` update notes, on the first read only (`updatesTruncated`
- *   says when older ones exist, rule 65). They are not paged, so continuation pages do not
- *   repeat them;
+ * - update notes, newest first, at most `updatesMax`: the item's newest on the first read, the
+ *   next older page on a read with `updateCursor`. `nextUpdateCursor` continues them (rule 65);
+ * - when `files` is given (the person's first read), the item's newest linked responses, to
+ *   list its files. They are listed for a reader without the conversation too (`page` null):
+ *   a file is a reference each reader opens with their own access;
  * - `alongside`, a statement of the caller's that reads one row for the same request, so the
  *   entries cost the request no extra round trip (rule 60). Its first row is returned.
  *
- * A reply-only continuation without `alongside` reads nothing.
+ * A continuation that names only the reply stream reads nothing here but `alongside`.
  */
 export async function withConversationEntries(
   ctx: Pick<OperationContext, 'env'>,
@@ -244,13 +287,22 @@ export async function withConversationEntries(
     itemRef: string;
     updatesMax: number;
     cursors: InboxConversationCursors;
+    files?: InboxItemFilesInput;
   },
-  page: InboxConversationPage,
+  page: InboxConversationPage | null,
   alongside?: Statement
-): Promise<{ conversation: InboxConversation; alongside: Record<string, unknown> | null }> {
-  const readLinks = readsResponseStream(input.cursors) && page.responses.length > 0;
-  const readUpdates =
-    input.cursors.replyCursor === undefined && input.cursors.responseCursor === undefined;
+): Promise<{
+  conversation: InboxConversation | null;
+  files: { files: InboxItemFile[]; truncated: boolean } | null;
+  alongside: Record<string, unknown> | null;
+}> {
+  const streams = conversationStreams(input.cursors);
+  const after =
+    input.cursors.updateCursor === undefined ? null : parseUpdateCursor(input.cursors.updateCursor);
+  // Files belong to the first read; they need the newest notes to date what is on the ask.
+  const listFiles = input.files !== undefined && streams.first;
+  const readLinks = page !== null && streams.responses && page.responses.length > 0;
+  const readUpdates = streams.updates && (page !== null || listFiles);
   const db = ctx.env.DATABASE;
   const statements: Statement[] = [];
   const at = (wanted: boolean, statement: () => Statement): number =>
@@ -265,38 +317,67 @@ export async function withConversationEntries(
       .bind(
         input.projectId,
         input.itemRef,
-        JSON.stringify(page.responses.map((thread) => thread.id))
+        JSON.stringify((page?.responses ?? []).map((thread) => thread.id))
       )
   );
   const updatesAt = at(readUpdates, () =>
-    db
-      .prepare(
-        `SELECT id, kind, thread_id, detail_json, created_at FROM inbox_conversation_entries
-          WHERE project_id = ? AND item_ref = ? AND kind = 'update'
-          ORDER BY created_at DESC, id DESC LIMIT ?`
-      )
-      .bind(input.projectId, input.itemRef, input.updatesMax + 1)
+    after === null
+      ? db
+          .prepare(
+            `SELECT id, kind, thread_id, detail_json, created_at FROM inbox_conversation_entries
+              WHERE project_id = ? AND item_ref = ? AND kind = 'update'
+              ORDER BY created_at DESC, id DESC LIMIT ?`
+          )
+          .bind(input.projectId, input.itemRef, input.updatesMax + 1)
+      : db
+          .prepare(
+            `SELECT id, kind, thread_id, detail_json, created_at FROM inbox_conversation_entries
+              WHERE project_id = ? AND item_ref = ? AND kind = 'update'
+                AND (created_at < ? OR (created_at = ? AND id < ?))
+              ORDER BY created_at DESC, id DESC LIMIT ?`
+          )
+          .bind(
+            input.projectId,
+            input.itemRef,
+            after.createdAt,
+            after.createdAt,
+            after.id,
+            input.updatesMax + 1
+          )
+  );
+  const filesAt = at(listFiles, () =>
+    itemResponseLinksStatement(ctx, {
+      projectId: input.projectId,
+      itemRef: input.itemRef,
+      max: input.files?.max ?? 0,
+    })
   );
   const alongsideAt = alongside ? statements.push(alongside) - 1 : -1;
   const results = statements.length > 0 ? await db.batch<Record<string, unknown>>(statements) : [];
   const rows = (index: number) => (index < 0 ? [] : (results[index]?.results ?? []));
 
+  const readResponseLinks = (raw: Record<string, unknown>): InboxResponseLinks | null => {
+    try {
+      const row = v.parse(RowSchema, raw);
+      if (!row.thread_id) return null;
+      const detail = v.parse(ResponseLinksDetailSchema, JSON.parse(row.detail_json) as unknown);
+      return { threadId: row.thread_id, createdAt: row.created_at, links: detail.links };
+    } catch (error) {
+      skipped(input.projectId, input.itemRef, raw, error);
+      return null;
+    }
+  };
   const linksByThread = new Map<string, InboxLink[]>();
   const threadsWithLinksRow = new Set<string>();
   for (const raw of rows(linksAt)) {
     if (typeof raw.thread_id === 'string') threadsWithLinksRow.add(raw.thread_id);
-    try {
-      const row = v.parse(RowSchema, raw);
-      if (!row.thread_id) continue;
-      const detail = v.parse(ResponseLinksDetailSchema, JSON.parse(row.detail_json) as unknown);
-      linksByThread.set(row.thread_id, detail.links);
-    } catch (error) {
-      skipped(input.projectId, input.itemRef, raw, error);
-    }
+    const read = readResponseLinks(raw);
+    if (read) linksByThread.set(read.threadId, read.links);
   }
   const newest = rows(updatesAt);
+  const notePage = newest.slice(0, input.updatesMax);
   const updates: InboxItemUpdateNote[] = [];
-  for (const raw of newest.slice(0, input.updatesMax)) {
+  for (const raw of notePage) {
     try {
       const row = v.parse(RowSchema, raw);
       const detail = v.parse(UpdateDetailSchema, JSON.parse(row.detail_json) as unknown);
@@ -313,31 +394,64 @@ export async function withConversationEntries(
       skipped(input.projectId, input.itemRef, raw, error);
     }
   }
-  const responses: InboxConversation['responses'] = [];
-  for (const { clientMutationId, ...thread } of page.responses) {
-    if (
-      clientMutationId?.startsWith(LINKED_RESPONSE_PREFIX) &&
-      !threadsWithLinksRow.has(thread.id)
-    ) {
-      console.warn(
-        JSON.stringify({
-          event: 'inbox.response_withheld_until_links_stored',
-          projectId: input.projectId,
-          itemRef: input.itemRef,
-          threadId: thread.id,
-        })
-      );
-      continue;
+  // Continue after the oldest row of this page, readable or not: a malformed note is skipped,
+  // never a place the paging stops at.
+  const oldest = notePage.at(-1);
+  const nextUpdateCursor =
+    newest.length > input.updatesMax &&
+    oldest &&
+    typeof oldest.created_at === 'number' &&
+    typeof oldest.id === 'string'
+      ? `${oldest.created_at}:${oldest.id}`
+      : null;
+
+  let files: { files: InboxItemFile[]; truncated: boolean } | null = null;
+  if (listFiles && input.files) {
+    const linked = rows(filesAt);
+    const responses: InboxResponseLinks[] = [];
+    for (const raw of linked.slice(0, input.files.max)) {
+      const read = readResponseLinks(raw);
+      if (read) responses.push(read);
     }
-    responses.push({ ...thread, links: linksByThread.get(thread.id) ?? [] });
+    files = {
+      files: inboxItemFiles({
+        askLinks: input.files.askLinks,
+        askCreatedAt: input.files.askCreatedAt,
+        responses,
+        updates,
+        olderUpdatesExist: nextUpdateCursor !== null,
+      }),
+      truncated: linked.length > input.files.max,
+    };
   }
-  return {
-    conversation: {
+
+  let conversation: InboxConversation | null = null;
+  if (page !== null) {
+    const responses: InboxConversation['responses'] = [];
+    for (const { clientMutationId, ...thread } of page.responses) {
+      if (
+        clientMutationId?.startsWith(LINKED_RESPONSE_PREFIX) &&
+        !threadsWithLinksRow.has(thread.id)
+      ) {
+        console.warn(
+          JSON.stringify({
+            event: 'inbox.response_withheld_until_links_stored',
+            projectId: input.projectId,
+            itemRef: input.itemRef,
+            threadId: thread.id,
+          })
+        );
+        continue;
+      }
+      responses.push({ ...thread, links: linksByThread.get(thread.id) ?? [] });
+    }
+    conversation = {
       ...page,
       responses,
       updates: updates.reverse(),
-      updatesTruncated: newest.length > input.updatesMax,
-    },
-    alongside: rows(alongsideAt)[0] ?? null,
-  };
+      nextUpdateCursor,
+      hasMore: page.hasMore || nextUpdateCursor !== null,
+    };
+  }
+  return { conversation, files, alongside: rows(alongsideAt)[0] ?? null };
 }

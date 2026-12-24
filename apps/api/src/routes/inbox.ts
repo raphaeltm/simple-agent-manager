@@ -7,7 +7,8 @@
  *   GET  /api/inbox/count                                         — badge counts
  *   GET  /api/projects/:projectId/inbox?filter=&limit=&cursor=   — one project's list
  *   GET  /api/projects/:projectId/inbox/count
- *   GET  /api/projects/:projectId/inbox/items/:ref?context=true  — one item (+ transcript context)
+ *   GET  /api/projects/:projectId/inbox/items/:ref?context=true  — one item (+ transcript context,
+ *     its files); `replyCursor`, `responseCursor`, `updateCursor` continue its conversation
  *   POST /api/projects/:projectId/inbox/items/:ref/answer         — answer through the item's store
  *     (a system error item takes `{action}`: retry, wake or resume, `inbox-error-core.ts`)
  *   POST /api/projects/:projectId/inbox/items/:ref/archive        — close; the agent is told
@@ -215,6 +216,7 @@ projectInboxRoutes.get('/items/:ref', ...session, async (c) => {
         context: c.req.query('context') === 'true',
         replyCursor: c.req.query('replyCursor') || undefined,
         responseCursor: limitParam(c.req.query('responseCursor')),
+        updateCursor: c.req.query('updateCursor') || undefined,
       })
     )
   );

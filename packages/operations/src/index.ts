@@ -102,7 +102,7 @@ export {
 } from './inbox-agent-tasks';
 export { createAsk, type CreateAskInput } from './inbox-ask-create-core';
 export type { InboxConversationPage } from './inbox-conversation-entries';
-export { readsResponseStream } from './inbox-conversation-entries';
+export { conversationStreams } from './inbox-conversation-entries';
 export {
   fileSystemError,
   quotedName,

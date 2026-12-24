@@ -76,7 +76,14 @@ export const INBOX_SETTINGS = [
     name: 'inbox.conversationUpdatesMax',
     defaultValue: 100,
     description:
-      'Update notes one read of an inbox item returns, newest kept. An agent writes one note each time it edits its item; the item says when older notes exist.',
+      'Update notes one read of an inbox item returns, newest first. An agent writes one note each time it edits its item; older notes are read a page at a time.',
+    range: { min: 10, max: 500 },
+  },
+  {
+    name: 'inbox.itemFilesMax',
+    defaultValue: 100,
+    description:
+      'Responses with links read to list and count the files of one inbox item, newest kept. Past it the count shows as a minimum and the item says older files are not listed. The inbox list reads at most this many rows for each item on a page.',
     range: { min: 10, max: 500 },
   },
   {

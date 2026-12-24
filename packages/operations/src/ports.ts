@@ -506,6 +506,8 @@ export interface OperationInboxPort {
     inboxRef?: string;
     replyCursor?: string;
     responseCursor?: number;
+    /** Names the update-note stream only (D1); the port reads no chat stream for it. */
+    updateCursor?: string;
     includeContext?: boolean;
   }): Promise<(InboxItemContext & { conversation?: InboxConversationPage }) | null>;
   /**

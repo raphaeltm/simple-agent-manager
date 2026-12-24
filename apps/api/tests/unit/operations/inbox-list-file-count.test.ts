@@ -1,0 +1,247 @@
+/**
+ * The file count on inbox list rows (`listInbox`, `listRowFileCount`), on a real SQLite engine:
+ * the count is a subquery correlated on the page row's project and item ref, so the binding
+ * order, the correlation and the cap are evaluated rather than assumed (rule 28). The same
+ * fixture is read through the item read to prove the row and the item agree.
+ */
+import { getInboxItem, listInbox, type OperationContext } from '@simple-agent-manager/operations';
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import * as schema from '../../../src/db/schema';
+import type { Env } from '../../../src/env';
+import { createOperationPorts } from '../../../src/operation-ports';
+import { createAllSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
+
+let sqlite: Database.Database;
+let env: Env;
+
+function insert(table: string, row: Record<string, unknown>) {
+  const keys = Object.keys(row);
+  sqlite
+    .prepare(`INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`)
+    .run(...Object.values(row));
+}
+function ctx(userId = 'owner'): OperationContext {
+  return {
+    env,
+    ports: createOperationPorts(env),
+    actor: { userId, via: 'web', scopes: new Set(['sam.read', 'sam.write']) },
+    requestId: 'test',
+  };
+}
+let clock = 1_000;
+function ask(id: string, over: Record<string, unknown> = {}) {
+  clock += 1;
+  insert('asks', {
+    id,
+    project_id: 'p',
+    assignee_kind: 'user',
+    assignee_user_id: 'owner',
+    kind: 'review',
+    blocking: 0,
+    status: 'open',
+    title: `Title ${id}`,
+    created_at: clock,
+    updated_at: clock,
+    ...over,
+  });
+}
+const fileLink = (id: string, label: string | null = null) => ({ kind: 'file', id, label });
+let entry = 0;
+function linksRow(
+  itemRef: string,
+  links: unknown,
+  over: { projectId?: string; createdAt?: number } = {}
+) {
+  entry += 1;
+  insert('inbox_conversation_entries', {
+    id: `e${String(entry).padStart(4, '0')}`,
+    project_id: over.projectId ?? 'p',
+    item_ref: itemRef,
+    kind: 'response_links',
+    thread_id: `t${entry}`,
+    session_id: 'chat',
+    detail_json: typeof links === 'string' ? links : JSON.stringify({ links }),
+    created_at: over.createdAt ?? entry,
+  });
+}
+const counts = (result: { items: { ref: string; fileCount?: number }[] }) =>
+  Object.fromEntries(result.items.map((item) => [item.ref, item.fileCount]));
+
+beforeEach(() => {
+  clock = 1_000;
+  entry = 0;
+  sqlite = new Database(':memory:');
+  createAllSchemaTables(sqlite, schema);
+  for (const id of ['owner', 'outsider'])
+    insert('users', { id, name: id, email: `${id}@x.test`, status: 'active' });
+  insert('projects', { id: 'p', user_id: 'owner', name: 'Project' });
+  insert('projects', { id: 'p2', user_id: 'owner', name: 'Other project' });
+  for (const project of ['p', 'p2'])
+    insert('project_members', {
+      project_id: project,
+      user_id: 'owner',
+      role: 'owner',
+      status: 'active',
+    });
+  env = { DATABASE: createSqliteD1(sqlite) } as unknown as Env;
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  sqlite.close();
+});
+
+describe('file count on list rows', () => {
+  it('counts each file of the ask and its responses once, and zero for an item without files', async () => {
+    ask('with-files', {
+      links_json: JSON.stringify([
+        fileLink('brief'),
+        { kind: 'idea', id: 'idea-1', label: 'Idea' },
+        fileLink('draft'),
+      ]),
+    });
+    ask('bare');
+    // One new file, one the ask already has, and a link that is not a file.
+    linksRow('ask:with-files', [
+      fileLink('final'),
+      fileLink('brief', 'Brief again'),
+      { kind: 'pr', id: 'https://github.com/o/r/pull/1', label: null },
+    ]);
+    linksRow('ask:with-files', [fileLink('final', 'Final, resent')]);
+    const result = await listInbox(ctx(), {});
+    expect(counts(result)).toEqual({ 'ask:with-files': 3, 'ask:bare': 0 });
+    expect(result.items.every((item) => item.filesTruncated === undefined)).toBe(true);
+  });
+
+  it('the row and the item read give the same number', async () => {
+    ask('q', { links_json: JSON.stringify([fileLink('brief'), fileLink('draft')]) });
+    linksRow('ask:q', [fileLink('final'), fileLink('draft')]);
+    const row = (await listInbox(ctx(), {})).items.find((item) => item.ref === 'ask:q');
+    const read = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
+    expect(row?.fileCount).toBe(3);
+    expect(read.item.fileCount).toBe(3);
+    expect(read.files).toHaveLength(3);
+  });
+
+  it("counts a row's own responses only: not another item's, not another project's", async () => {
+    ask('a');
+    ask('b');
+    ask('same-id-elsewhere', { id: 'a2', project_id: 'p2' });
+    linksRow('ask:a', [fileLink('a-file')]);
+    linksRow('ask:b', [fileLink('b-one'), fileLink('b-two')]);
+    // The same item ref in another project: never this row's.
+    linksRow('ask:a', [fileLink('x'), fileLink('y'), fileLink('z')], { projectId: 'p2' });
+    linksRow('ask:a2', [fileLink('p2-file')], { projectId: 'p2' });
+    expect(counts(await listInbox(ctx(), {}))).toEqual({
+      'ask:a': 1,
+      'ask:b': 2,
+      'ask:a2': 1,
+    });
+    // One project's list reads only that project's rows.
+    expect(counts(await listInbox(ctx(), { projectId: 'p2' }))).toEqual({ 'ask:a2': 1 });
+  });
+
+  it('counts response files on items of other stores, keyed by their own ref', async () => {
+    insert('tasks', {
+      id: 'task-1',
+      project_id: 'p',
+      user_id: 'owner',
+      title: 'Task',
+      status: 'in_progress',
+      chat_session_id: 'chat-1',
+    });
+    insert('runtime_secret_requests', {
+      id: 'sec',
+      project_id: 'p',
+      env_key: 'KEY',
+      reason: 'Need it',
+      status: 'pending',
+      requester_user_id: 'owner',
+      requesting_task_id: 'task-1',
+      requesting_authority_task_id: 'task-1',
+      requesting_chat_session_id: 'chat-1',
+      expires_at: Date.now() + 3_600_000,
+      created_at: Date.now(),
+      updated_at: Date.now(),
+    });
+    insert('session_summaries', {
+      id: 'chat-2',
+      project_id: 'p',
+      user_id: 'owner',
+      created_by_user_id: 'owner',
+      status: 'active',
+      started_at: 1,
+      updated_at: 1,
+      attention_json: JSON.stringify({
+        markerId: 'm1',
+        kind: 'needs_input',
+        createdAt: 1,
+        expiresAt: null,
+        reason: 'A question?',
+        options: [],
+      }),
+    });
+    linksRow('secret:sec', [fileLink('how-to')]);
+    linksRow('attention:chat-2:m1', [fileLink('one'), fileLink('two')]);
+    // A ref that only starts like the attention item's is another item.
+    linksRow('attention:chat-2:m10', [fileLink('other-marker')]);
+    expect(counts(await listInbox(ctx(), {}))).toEqual({
+      'secret:sec': 1,
+      'attention:chat-2:m1': 2,
+    });
+  });
+
+  it('a response whose links cannot be read costs the row only those files', async () => {
+    ask('q', { links_json: JSON.stringify([fileLink('brief')]) });
+    ask('other');
+    linksRow('ask:q', [fileLink('kept')]);
+    linksRow('ask:q', '{not json');
+    linksRow('ask:q', { links: 'none' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const result = await listInbox(ctx(), {});
+    expect(counts(result)).toEqual({ 'ask:q': 2, 'ask:other': 0 });
+    expect(result.skipped).toBe(0);
+    expect(
+      warn.mock.calls.filter(([line]) =>
+        String(line).includes('inbox.list_response_links_unreadable')
+      )
+    ).toHaveLength(2);
+  });
+
+  it('reads the newest linked responses up to the cap and marks the count as a minimum past it', async () => {
+    ask('q');
+    for (let index = 1; index <= 100; index += 1) linksRow('ask:q', [fileLink(`f${index}`)]);
+    const atCap = (await listInbox(ctx(), {})).items[0];
+    expect(atCap).toMatchObject({ fileCount: 100 });
+    expect(atCap?.filesTruncated).toBeUndefined();
+    linksRow('ask:q', [fileLink('f101')]);
+    const pastCap = (await listInbox(ctx(), {})).items[0];
+    expect(pastCap).toMatchObject({ fileCount: 100, filesTruncated: true });
+  });
+
+  it('keeps the order and the paging of the list, with counts on every page', async () => {
+    for (let index = 0; index < 5; index += 1) {
+      ask(`a${index}`, { source_session_id: `chat-${index}` });
+      for (let file = 0; file < index; file += 1)
+        linksRow(`ask:a${index}`, [fileLink(`a${index}-f${file}`)]);
+    }
+    const seen: Array<[string, number | undefined]> = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const page = await listInbox(ctx(), { limit: 2, cursor });
+      seen.push(...page.items.map((item): [string, number | undefined] => [item.ref, item.fileCount]));
+      cursor = page.nextCursor ?? undefined;
+      pages += 1;
+    } while (cursor && pages < 10);
+    expect(pages).toBe(3);
+    expect(seen).toEqual([
+      ['ask:a0', 0],
+      ['ask:a1', 1],
+      ['ask:a2', 2],
+      ['ask:a3', 3],
+      ['ask:a4', 4],
+    ]);
+  });
+});
