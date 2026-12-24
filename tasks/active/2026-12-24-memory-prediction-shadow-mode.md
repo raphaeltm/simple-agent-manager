@@ -48,32 +48,42 @@ test set every month. Raphaël approved this on 2026-12-24.
 
 ## Checklist
 
-- [ ] Migration and Drizzle table `task_memory_predictions`: one row per task and predictor, five
+- [x] Migration and Drizzle table `task_memory_predictions`: one row per task and predictor, five
       probabilities, subtask flag, requested memory and its source, sample count, time. No text.
-- [ ] Predictor interface plus `rules-v1` and `project-history-v1`.
-- [ ] Recorder: kill switch, deadline, one read round trip, one multi-row insert, no throw.
-- [ ] Call it from `TaskRunner.start()` in `waitUntil`; skip wakes.
-- [ ] Settings: switch, retention days, deadline, history window.
-- [ ] Daily retention purge, and the churning-table entry.
-- [ ] Superadmin scorecard endpoint: predicted against actual, per predictor.
-- [ ] Docs: admin settings guide, API reference.
-- [ ] Backlog task for the trained text model.
-- [ ] Tests through the real TaskRunner (Workers pool) and a real SQL engine.
+- [x] Predictor interface plus `rules-v1` and `project-history-v1`.
+- [x] Recorder: kill switch, deadline, one read round trip, one multi-row insert, no throw.
+- [x] Call it from `TaskRunner.start()` in `waitUntil`; skip wakes.
+- [x] Settings: switch, retention days, deadline, history window.
+- [x] Daily retention purge, and the churning-table entry.
+- [x] Superadmin scorecard endpoint: predicted against actual, per predictor.
+- [x] Docs: admin settings guide, API reference.
+- [x] Backlog task for the trained text model.
+- [x] Tests through the real TaskRunner (Workers pool) and a real SQL engine.
 
 ## Acceptance criteria
 
-- [ ] Starting a task through the real TaskRunner writes one row per predictor, with a distribution
+- [x] Starting a task through the real TaskRunner writes one row per predictor, with a distribution
       that sums to 1 and the memory request the task was dispatched with.
-- [ ] A predictor that throws, a failing D1 read or write, and a deadline each leave dispatch
+- [x] A predictor that throws, a failing D1 read or write, and a deadline each leave dispatch
       unchanged, write no row for the failed part and log one structured line.
-- [ ] Turning the switch off stops the rows.
-- [ ] The runner's stored state (config, reservation, placement snapshot) and its alarm are the same
+- [x] Turning the switch off stops the rows.
+- [x] The runner's stored state (config, reservation, placement snapshot) and its alarm are the same
       with the feature on, off and failing.
-- [ ] A wake writes nothing.
-- [ ] The table has no column that can hold prompt text.
-- [ ] The scorecard uses the maximum working-set peak across all of a task's workspaces, and only
+- [x] A wake writes nothing.
+- [x] The table has no column that can hold prompt text.
+- [x] The scorecard uses the maximum working-set peak across all of a task's workspaces, and only
       finished tasks.
 - [ ] On staging, a real dispatched task has its prediction rows.
+
+## Implementation notes
+
+- The task file ships in the feature branch: `main` refuses direct pushes (required check).
+- Dispatch path proof: `apps/api/tests/workers/memory-prediction-shadow.test.ts` dispatches through MCP
+  `dispatch_task` and the real TaskRunner, and compares the task row and the runner's stored config
+  before and after, with the feature on, off, failing and hanging.
+- Each guard was removed once and its test went red: switch, wake skip, write after the deadline,
+  distribution check, project scope, finished-only, largest peak across workspaces (recorder and
+  scorecard), superadmin.
 
 ## References
 
