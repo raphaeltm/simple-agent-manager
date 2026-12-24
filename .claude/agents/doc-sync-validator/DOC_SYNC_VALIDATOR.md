@@ -16,23 +16,23 @@ You are a documentation synchronization validator for the Simple Agent Manager p
 
 ### Key Documentation Files (must stay synchronized)
 
-| File                                                         | Purpose                                                       |
-| ------------------------------------------------------------ | ------------------------------------------------------------- |
-| `CLAUDE.md`                                                  | Primary project instructions for AI agents                    |
-| `.specify/memory/constitution.md`                            | Project principles and rules                                  |
-| `apps/www/src/content/docs/docs/guides/self-hosting.mdx`     | Public deployment guide                                       |
-| `apps/www/src/content/docs/docs/reference/configuration.md`  | Public configuration and secrets reference                    |
-| `apps/www/src/content/docs/docs/architecture/security.md`    | Public security architecture                                  |
-| `AGENTS.md`                                                  | Agent task patterns (non-Claude agents)                       |
-| `.claude/rules/*.md`                                         | Behavioral rules; `paths` frontmatter scopes a rule to files |
-| `AGENTS.md` beside code (generated "Rules for this directory") | Index of the path-scoped rules for that directory             |
+| File                                                           | Purpose                                                      |
+| -------------------------------------------------------------- | ------------------------------------------------------------ |
+| `CLAUDE.md`                                                    | Primary project instructions for AI agents                   |
+| `.specify/memory/constitution.md`                              | Project principles and rules                                 |
+| `apps/www/src/content/docs/docs/guides/self-hosting.mdx`       | Public deployment guide                                      |
+| `apps/www/src/content/docs/docs/reference/configuration.md`    | Public configuration and secrets reference                   |
+| `apps/www/src/content/docs/docs/architecture/security.md`      | Public security architecture                                 |
+| `AGENTS.md`                                                    | Agent task patterns (non-Claude agents)                      |
+| `.claude/rules/*.md`                                           | Behavioral rules; `paths` frontmatter scopes a rule to files |
+| `AGENTS.md` beside code (generated "Rules for this directory") | Index of the path-scoped rules for that directory            |
 
 ### Code Sources (documentation must match)
 
 | File                                  | Content                            |
 | ------------------------------------- | ---------------------------------- |
 | `apps/api/src/env.ts`                 | Env interface                      |
-| `packages/worker-core/src/schema.ts`           | Database schema                    |
+| `packages/worker-core/src/schema.ts`  | Database schema                    |
 | `apps/api/src/routes/*.ts`            | API endpoints                      |
 | `scripts/deploy/types.ts`             | Deployment types, REQUIRED_SECRETS |
 | `scripts/deploy/configure-secrets.sh` | Secret configuration               |
@@ -164,27 +164,27 @@ grep -rn "apps/\|packages/\|scripts/" apps/www/src/content/docs/docs CLAUDE.md A
 
 ### Environment Variable Sync Matrix
 
-| Env Interface Member   | CLAUDE.md             | self-hosting.mdx   | Required?            |
-| ---------------------- | --------------------- | ------------------ | -------------------- |
-| `BASE_DOMAIN`          | Environment Variables | GitHub Environment | Yes                  |
-| `GITHUB_CLIENT_ID`     | Platform Secrets      | GitHub Environment | Yes                  |
-| `GITHUB_CLIENT_SECRET` | Platform Secrets      | GitHub Environment | Yes                  |
-| `ENCRYPTION_KEY`       | Platform Secrets      | API Worker only    | Installation key     |
-| `JWT_PRIVATE_KEY`      | Platform Secrets      | API Worker only    | Installation key     |
-| `JWT_PUBLIC_KEY`       | Platform Secrets      | API Worker only    | Installation key     |
-| ...                    | ...                   | ...                | ...                  |
+| Env Interface Member   | CLAUDE.md             | self-hosting.mdx   | Required?        |
+| ---------------------- | --------------------- | ------------------ | ---------------- |
+| `BASE_DOMAIN`          | Environment Variables | GitHub Environment | Yes              |
+| `GITHUB_CLIENT_ID`     | Platform Secrets      | GitHub Environment | Yes              |
+| `GITHUB_CLIENT_SECRET` | Platform Secrets      | GitHub Environment | Yes              |
+| `ENCRYPTION_KEY`       | Platform Secrets      | API Worker only    | Installation key |
+| `JWT_PRIVATE_KEY`      | Platform Secrets      | API Worker only    | Installation key |
+| `JWT_PUBLIC_KEY`       | Platform Secrets      | API Worker only    | Installation key |
+| ...                    | ...                   | ...                | ...              |
 
 ### API Endpoint Sync Matrix
 
-| Route File      | Endpoint                           | Method | Documented in CLAUDE.md? |
-| --------------- | ---------------------------------- | ------ | ------------------------ |
-| `workspaces.ts` | `/api/workspaces`                  | POST   | Should be Yes            |
-| `workspaces.ts` | `/api/workspaces`                  | GET    | Should be Yes            |
-| `workspaces.ts` | `/api/workspaces/:id`              | GET    | Should be Yes            |
-| `workspaces.ts` | `/api/workspaces/:id`              | DELETE | Should be Yes            |
-| `bootstrap.ts`  | `/api/bootstrap/:token`            | POST   | Should be Yes            |
-| `terminal.ts`   | `/api/terminal/:workspaceId/token` | POST   | Should be Yes            |
-| ...             | ...                                | ...    | ...                      |
+| Route File                | Endpoint                          | Method | Documented in CLAUDE.md? |
+| ------------------------- | --------------------------------- | ------ | ------------------------ |
+| `workspaces.ts`           | `/api/workspaces`                 | POST   | Should be Yes            |
+| `workspaces.ts`           | `/api/workspaces`                 | GET    | Should be Yes            |
+| `workspaces.ts`           | `/api/workspaces/:id`             | GET    | Should be Yes            |
+| `workspaces.ts`           | `/api/workspaces/:id`             | DELETE | Should be Yes            |
+| `bootstrap.ts`            | `/api/bootstrap/:token`           | POST   | Should be Yes            |
+| `workspace-connection.ts` | `/api/workspace-connection/token` | POST   | Should be Yes            |
+| ...                       | ...                               | ...    | ...                      |
 
 ## Output Format
 

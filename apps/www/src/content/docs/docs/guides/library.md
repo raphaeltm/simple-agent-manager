@@ -94,7 +94,7 @@ the chats and ideas that uploaded, replaced or read it.
 Select the upload button (**Upload** on a wider screen), then drop files onto the box that appears,
 or select the box to pick them. They go into the folder you are in.
 
-- A file can be up to 50 MiB. A project holds up to 10,000 files and 2 GB in total.
+- A file can be up to 50 MiB. A project holds up to 10,000 files and 10 GiB in total.
 - A name must start with a letter or digit and use only letters, digits, spaces, `.`, `_` and
   `-`, up to 255 characters. Rename a file such as `report (1).pdf` before uploading it.
 - If the folder already has a file with the same name, that file is skipped, with no message.
@@ -117,6 +117,17 @@ Agents in the project's workspaces use the Library through their SAM tools:
   uploaded. It lists by folder, tag or file type, not by name, so to hand an agent a file, upload
   it and tell it the file's name and folder.
 - `display_from_library` shows an existing file in the chat.
+- `update_library_file` moves or renames a file, changes or clears its description, and adds or
+  removes tags.
+- `delete_library_file` deletes one file, and `delete_library_files` deletes many: a list of files,
+  or everything in a folder, optionally only files older than a date or uploaded by agents. A dry
+  run first lists exactly what would go, with the total size. One call deletes at most 500 files
+  (a superadmin can change this with `library.mcpBulkDeleteMaxFiles` in **Admin → Settings**) and
+  says how many matching files remain. Deleting frees the space at once.
+
+Deleting cannot be undone. Agents can update and delete Library files only when the person running
+them can edit the project (an owner or admin), the same rule as the Library page. Every delete and
+update is logged with the file, its folder and size, and the task and chat that made it.
 
 When an agent adds, replaces or shows a file, the chat shows it as a document card you can open.
 The card keeps working after the workspace is gone; see

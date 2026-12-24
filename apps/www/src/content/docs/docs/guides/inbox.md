@@ -38,12 +38,23 @@ time left instead. Several asks from one chat are stacked: the row says **3 from
 The order is: items with a live deadline first, then the ones an agent is stopped on, oldest first,
 then the rest, oldest first.
 
-The title, the filter chips and the **⋯** menu share one row at the top; **?** beside the title opens a
+The title and the filter chips share one row at the top; **?** beside the title opens a
 short note on what the Inbox holds. The chips filter the list: **Needs you** (everything you can act
-on), **Blocking** (agents stopped on you), **Tasks**, **Reviews**, and **Updates**. Results have no chip of their own: they are
-under **Needs you**. **Updates** holds the notifications that are not
-asks: finished tasks, pull requests, mentions, comments, shared chats and failures. Selecting one
-marks it read and opens it. **Archived**, in the **⋯** menu, lists what you archived.
+on), **Blocking** (agents stopped on you), **Tasks**, **Reviews**, **Updates** and **Archived**.
+**Archived** is pinned at the end of the row, so it is on screen without scrolling the chips; on
+phones and tablets it shows as an archive-box icon. Results have no chip of their own: they are under **Needs you**. **Updates** holds the notifications
+that are not asks: finished tasks, pull requests, mentions, comments, shared chats and failures.
+Selecting one marks it read and opens it.
+
+**Archived** works like an email archive: what you archived, answered or replied to most recently
+is at the top, and each row says when (**Archived 2h ago**, **Answered 4m ago**, **Replied just
+now**). It holds the questions, reviews and results you archived or answered, tasks you archived,
+and the items still with the agent after your reply. One chat's items stay together, placed by the newest of
+them. Open an item there to check on it after the agent has had time to act on your reply.
+
+Tasks marked done, problems closed by **Retry** or **Resume** (or that recovered on their own),
+permission requests you archived, and secret or approval requests you decided are not listed under
+**Archived** yet.
 
 Under the chips (except in **Updates**), the Inbox page has a search box and filters for narrowing
 the list and clearing many items at once ([Clear many at once](#clear-many-at-once)).
@@ -130,7 +141,8 @@ then.
 ### Limits
 
 To make the filters cover every item, the Inbox page reads the whole list, up to 500 items. Past
-that, the count says how many were loaded and **Load more** reads the rest.
+that, the count says how many were loaded and **Load more** reads the rest. Under **Archived** the
+list is read newest first, so what waits behind **Load more** is older history.
 
 The 500-item limit (`VITE_INBOX_LIST_MAX_ITEMS`), the cleanup ages
 (`VITE_INBOX_CLEANUP_PROBLEM_DAYS`, `VITE_INBOX_CLEANUP_OLD_DAYS`) and how many archives are sent at

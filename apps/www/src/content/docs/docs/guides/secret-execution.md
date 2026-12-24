@@ -25,6 +25,45 @@ Nothing else changed: variables without **Secret** ticked keep their real values
 [MCP servers you add in SAM](/docs/guides/mcp-servers/) work as before. Chats that were already running when your instance updated keep their real values;
 a new chat, or one that wakes from sleep, gets placeholders.
 
+## Approve commands for a chat
+
+Suppose you want the agent to test an export, build it, then check a sample with a read-only key.
+The project owner can approve those commands once for that agent and chat. An administrator
+first needs to turn on `approvedCommands.enabled` under **Admin → Settings → Operations**.
+Use a VM workspace with a Git checkout. If SAM reports an outdated VM agent, sleep the
+chat and wake it on an updated VM. Instant workspaces don't support these commands.
+
+1. Ask the agent to propose the commands. Say which steps must pass before the sample check.
+2. Open the request in your inbox. Review every command, its arguments, setup steps,
+   time limit, dependencies and the names of any keys. Decline if you want changes.
+3. Enter a disposable key in the approval form and approve the set. Keep the key out
+   of chat. SAM encrypts it for that revision. It won't appear as a project secret
+   that the agent can select for other commands.
+4. Ask the agent to run a step. Each step needs its own request. After a test passes,
+   the agent can inspect the result before asking for the build. Approval covers repeat runs.
+5. Open **Commands** in the chat to see recent results, cancel a run or revoke approval.
+   A replacement takes effect only when approved. Approving a replacement starts with
+   no passing results and requires you to supply the keys again.
+
+**What counts as a pass?** The command must exit successfully and leave the same clean Git
+commit. Staged edits, unstaged changes and untracked files count as changes. If you rerun
+a test, a build that depended on the earlier test needs to run again. Sleep alone leaves
+completed passes intact. Waking on the same clean commit can reuse them, even though
+ignored files such as local build outputs might be missing.
+
+A pass counts once SAM has recorded it. If the workspace stops before SAM can confirm
+the result, the command may already have taken effect. Check what happened before
+retrying. SAM never automatically repeats a command. The chat shows recent runs and
+indicates when older ones are omitted. For an older run, ask the agent to check its
+status using the run ID.
+
+**Use only trusted code and low-risk keys.** Commands run in the agent's existing container.
+The optional setup step runs without the reserved key. SAM supplies the value to the approved
+command as `SAM_COMMAND_SECRET` and discards that command's output. Other processes in the
+workspace could still access the value, and the approved command can read scripts that
+change between commits. Revoking stops future use and requests cancellation of active work.
+It cannot undo actions already taken.
+
 ## Mark a variable as Secret
 
 - **For a project:** **Settings → Runtime**, under **Environment Variables**. Enter the key and value,
@@ -89,13 +128,34 @@ Tell the agent which command needs which secret, for example:
 The command runs in the same workspace, as the same user, with the same files and network; only the
 named secrets are filled in. Any agent with SAM's tools can do this, on a VM or on
 [Instant](/docs/guides/instant-sessions/). The result comes back when the command finishes, and
-wherever a secret's exact value appears in the output, it's replaced with `[REDACTED]`. The chat
-shows the command and the secret names, never the values.
+wherever a secret's exact value appears in the output, it's replaced with `[REDACTED]`. Other text
+that looks like a generated key, such as a long `Bearer` token, is masked too. The chat shows the
+command and the secret names, never the values.
 
-By default a command can run for up to an hour (10 minutes unless the agent asks for longer), and up
-to 8 can run at once on one machine. An operator can change these with `SECRET_EXEC_TIMEOUT_MS`,
-`SECRET_EXEC_MAX_TIMEOUT_MS` and `SECRET_EXEC_MAX_ACTIVE` (see
+By default a command can run for up to an hour (10 minutes unless the agent asks for longer). Up to 8
+can run at once on one machine, and up to 6 of those in one workspace. An operator can change these
+with `SECRET_EXEC_TIMEOUT_MS`, `SECRET_EXEC_MAX_TIMEOUT_MS`, `SECRET_EXEC_MAX_ACTIVE` and
+`SECRET_EXEC_MAX_ACTIVE_PER_WORKSPACE` (see
 [VM agent configuration](/docs/reference/vm-agent/#configuration)). While one runs, the session counts as busy, so it won't go to sleep.
+
+## Give a command GitHub access
+
+On a GitHub project, an agent runs `gh` and calls the GitHub API the same way. It asks for `read` or
+`write` access, and SAM gives that one command a current GitHub token:
+
+> Comment on pull request 12 that the build is fixed.
+
+There's nothing to store or set up. Before each command, SAM checks on GitHub that the person the
+chat runs for can still reach the repository. The token then covers the project's repository and
+any other repositories selected in the project's settings:
+
+- **`read`** can look at everything the SAM GitHub App can see there, and change nothing.
+- **`write`** can also make the changes the App is allowed to make.
+
+A profile's **Platform Policy → GitHub CLI access** limits both, for everyone who runs that profile.
+A chat opened without a profile gets the limits of the workspace it runs in.
+The token lasts at most an hour, so a longer command can lose GitHub access before it finishes.
+Plain `git fetch` and `git push` don't need this; they work in the workspace's shell.
 
 ## What it doesn't cover
 
@@ -103,7 +163,7 @@ to 8 can run at once on one machine. An operator can change these with `SECRET_E
 the values it's given, and a value written to a file, encoded, or transformed isn't redacted.
 
 A program that reads the variable when it starts, outside `exec_with_secrets`, sees the
-placeholder. That includes a dev server you start in the terminal, an MCP server from the
+placeholder. That includes a dev server the agent starts outside that tool, an MCP server from the
 repository's own config, and hooks. Either start it through `exec_with_secrets` (its one-hour limit
 applies), save the variable again under the same name with **Secret** unticked (SAM never shows a
 secret's value, so enter it again; chats started after that can read it), or deliver the value as a
@@ -112,9 +172,38 @@ runtime file instead.
 ## Troubleshooting
 
 - **"Secret execution unavailable: verify the active session, selected names and VM
-  compatibility".** The name isn't a Secret variable for this project, profile, or skill; the chat
-  started before your instance updated (start a new chat); or the most commands allowed at once
-  (8 by default) are already running on that machine.
+  compatibility".** The name isn't a Secret variable for this project, profile, or skill, the
+  workspace isn't running or can't be reached, or the chat started before your instance updated
+  (start a new chat).
+- **"Secret execution did not answer in time".** The machine was too slow to answer, and the command
+  may have started. The message contains the job ID: have the agent check that job before it runs the
+  command again.
+- **"Secret execution refused (…)".** The workspace turned the command down. The reason is in the
+  brackets:
+  - `workspace_busy` or `node_busy`: as many commands as allowed are already running in this
+    workspace, or on its machine. Have the agent wait for one to finish.
+  - `session_inactive`: the agent isn't running. Send a message to wake the chat.
+  - `container_changed`: the workspace's container was replaced. Start a new chat.
+  - `container_unavailable`: the machine couldn't find the workspace's container. Have the agent try
+    again; if it keeps failing, start a new chat.
+  - `key_conflict`, `invalid_request`, `secret_unavailable` or `job_not_found`: the agent's request
+    was wrong; the message tells it what to change.
+  - `storage_unavailable`: the machine couldn't save or read the result. Have the agent check the
+    job's status before it repeats a change.
+- **"No GitHub token (…)".** The command asked for GitHub access and SAM didn't start it. If the agent
+  was repeating a change whose first answer got lost, the first one may still have run, so have it
+  check. The reason is in the brackets:
+  - `owner_sign_in_required`: the person the chat runs for signs out of SAM and in again with GitHub.
+  - `repository_access_revoked`: that person can't reach the repository on GitHub any more, or it was
+    removed from the repositories the SAM GitHub App can use. Restore whichever is missing.
+  - `app_not_installed`: the SAM GitHub App is no longer installed for the repository.
+  - `profile_policy_no_write`: the chat's profile allows no GitHub changes. Change **Platform Policy →
+    GitHub CLI access** on the profile.
+  - `profile_policy_invalid`: open that setting on the profile and save it again.
+  - `github_refused`: the profile asks for a permission the GitHub App doesn't have. On a self-hosted
+    instance, see [Let agents open pull requests](/docs/guides/self-hosting/#let-agents-open-pull-requests).
+  - `not_github_repository`: the project's repository is on GitLab or SAM Git.
+  - `github_unavailable` or `internal_error`: ask the agent to try again in a few minutes.
 - **The agent won't start, with "managed secret … conflicts with harness environment
   authentication".** A Secret variable has the same name as the variable the agent's own connected
   credential is passed in, such as `ANTHROPIC_API_KEY`. Rename the variable or delete it.
@@ -123,15 +212,16 @@ runtime file instead.
   `BASHOPTS`, `BASH_VERSINFO` or `SAM_OIDC_TOKEN`, so every `exec_with_secrets` call fails. Rename
   it.
 - **The output says `environmentMode: legacy`.** The workspace's environment predates the Secret
-  setting: it started before your instance updated, or the variable was added or marked Secret after
-  it started. Start a new chat, or, in a **Chat**, select **Sleep** and then send a message to wake
-  it, to get placeholders.
+  setting: it started before your instance updated, or the variable was marked Secret after it
+  started. SAM also answers `legacy` when it can't read the workspace's environment files. Start a
+  new chat, or, in a **Chat**, select **Sleep** and then send a message to wake it, to get
+  placeholders.
 
 ## Details for agents
 
 `exec_with_secrets` takes either `argv` (a literal command, without shell expansion) or `command`
 with an explicit `shell` of `bash` or `sh`, plus `secretNames`, an optional absolute `cwd`, an
-optional `timeoutMs`, and an optional `idempotencyKey`:
+optional `timeoutMs`, an optional `waitMs`, and an optional `idempotencyKey`:
 
 ```json
 {
@@ -139,16 +229,20 @@ optional `timeoutMs`, and an optional `idempotencyKey`:
   "secretNames": ["SERVICE_TOKEN"],
   "cwd": "/workspaces/my-project",
   "timeoutMs": 60000,
+  "waitMs": 7000,
   "idempotencyKey": "deploy-attempt-1"
 }
 ```
 
-The call returns a job ID; poll `exec_with_secrets_status` until the result is final, and use
-`exec_with_secrets_cancel` to stop a job (then poll until it reports the end). Reuse an idempotency
+The call returns a job ID. With `waitMs` it waits up to that long for the command to finish, so a
+quick command returns its result in one call; `exec_with_secrets_status` takes `waitMs` too. The wait
+is capped at half of `WORKSPACE_TOOL_TIMEOUT_MS` (7.5 seconds by default) and at the VM agent's
+`SECRET_EXEC_MAX_WAIT_MS` (8 seconds), and it never stops the command. If the status is still `running`, poll `exec_with_secrets_status` until the result is
+final. Use `exec_with_secrets_cancel` to stop a job (then poll until it reports the end). Reuse an idempotency
 key only to retry the identical request. Output is kept to 64 KiB per stream by default (`SECRET_EXEC_OUTPUT_BYTES`), from the beginning.
 
-Each job is a new non-interactive process: terminal exports, aliases, functions, activated
-environments, and the terminal's current directory don't carry over, so source any setup the command
+Each job is a new non-interactive process: exports, aliases, functions, activated
+environments, and the agent shell's current directory don't carry over, so source any setup the command
 needs. Environment overrides are for non-secret values. `ENV`, `BASH_ENV`, `UID`, `EUID`, `PPID`,
 `SHELLOPTS`, `BASHOPTS`, `BASH_VERSINFO` and `SAM_OIDC_TOKEN` can't be selected or overridden, and a managed variable
 with one of these names makes every call fail. The container needs Bash and `setsid`; without them
@@ -162,6 +256,25 @@ after a crash) and are never re-run automatically.
 Starting or restarting an agent fetches its environment from SAM each time. If that request fails,
 the start fails and can be retried, rather than falling back to cached values that might hold real
 secrets.
+
+### GitHub access
+
+Add `github` to run a command with a GitHub token. `write` requires an `idempotencyKey`, so a retried
+call can't repeat the change:
+
+```json
+{
+  "argv": ["gh", "pr", "comment", "12", "--body", "Fixed"],
+  "secretNames": [],
+  "github": { "access": "write" },
+  "idempotencyKey": "comment-pr-12-fixed"
+}
+```
+
+The command gets `GH_TOKEN` and `GITHUB_TOKEN`, and `git` inside it uses the same token for
+`https://github.com`. If the project has a stored variable called `GH_TOKEN` or `GITHUB_TOKEN`, the
+new token replaces it for that command; naming either in `secretNames` or `env` is an error. The
+output shows `[REDACTED]` wherever the token, or the form git sends it in, appears.
 
 ### Requesting and listing secrets
 

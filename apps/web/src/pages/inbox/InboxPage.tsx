@@ -173,8 +173,8 @@ export function InboxPage({
       <Pane
         as="header"
         variant="slab"
-        // relative z-20: the ⋯ menu and the ? note drop out of this pane and must paint over the
-        // panes below. Desktop keeps everything on one row (title, ?, chips, ⋯) so the header
+        // relative z-20: the ? note drops out of this pane and must paint over the panes
+        // below. Desktop keeps everything on one row (title, ?, chips) so the header
         // does not spend lines on chrome; the page's purpose sits behind the ?.
         className={`relative z-20 shrink-0 flex-col gap-3 px-3 py-3 md:flex md:flex-row md:items-center md:gap-3 md:px-5 ${itemOpenOnPhone ? 'hidden' : 'flex'}`}
       >

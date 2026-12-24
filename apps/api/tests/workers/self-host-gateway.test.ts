@@ -15,7 +15,7 @@ import worker from '../../src/index';
 import leaseDdl from '../../src/selfhost/migrations/0255_node_reverse_tunnel_leases.sql?raw';
 import { withReverseTunnel } from '../../src/selfhost/reverse-tunnel/entry';
 import { ensureReverseTunnelLease } from '../../src/selfhost/reverse-tunnel/leases';
-import { signPortAccessToken, signTerminalToken } from '../../src/services/jwt';
+import { signPortAccessToken, signWorkspaceConnectionToken } from '../../src/services/jwt';
 import { seedNode, seedSignedInUser, seedUser, seedWorkspace } from './helpers/seed-d1';
 
 // Built at runtime so no secret-shaped literal sits in the source (gitleaks).
@@ -285,7 +285,7 @@ describe('node WebSocket forward_auth', () => {
     expect(port.status).toBe(401);
     expect(port.headers.get('X-SAM-Upstream')).toBeNull();
     const terminal = await call(
-      gatewayCall(`ws-${workspaceId.toLowerCase()}.${env.BASE_DOMAIN}`, '/terminal/ws')
+      gatewayCall(`ws-${workspaceId.toLowerCase()}.${env.BASE_DOMAIN}`, '/agent/ws')
     );
     expect(terminal.status).toBe(401);
     expect(terminal.headers.get('X-SAM-Upstream')).toBeNull();
@@ -589,30 +589,29 @@ describe('gateway attack cases', () => {
     expect(response.headers.get('X-SAM-Upstream')).toBeNull();
   });
 
-  it('authorizes a terminal socket with a terminal token for its workspace only', async () => {
+  it('authorizes a terminal socket with a workspace connection token for its workspace only', async () => {
     await seedUser('rt-tt');
     const node = await seedReverseNode('T', 'rt-tt');
     const a = await seedWorkspaceOn(node, 'rt-tt', 'TA1');
     const b = await seedWorkspaceOn(node, 'rt-tt', 'TB1');
     const sessionToken = sessionTokenOf(await seedSignedInUser('rt-tt'));
-    const { token } = await signTerminalToken('rt-tt', a, testEnv(), { sessionToken });
+    const { token } = await signWorkspaceConnectionToken('rt-tt', a, testEnv(), { sessionToken });
     const ok = await call(
-      gatewayCall(`ws-${a.toLowerCase()}.${env.BASE_DOMAIN}`, `/terminal/ws?token=${token}`)
+      gatewayCall(`ws-${a.toLowerCase()}.${env.BASE_DOMAIN}`, `/agent/ws?token=${token}`)
     );
     expect(ok.status).toBe(200);
-    expect(ok.headers.get('X-SAM-Upstream-Uri')).toBe(`/terminal/ws?token=${token}`);
+    expect(ok.headers.get('X-SAM-Upstream-Uri')).toBe(`/agent/ws?token=${token}`);
     expect(ok.headers.get('X-SAM-Upstream-Cookie')).toBe('');
     const otherWorkspace = await call(
-      gatewayCall(`ws-${b.toLowerCase()}.${env.BASE_DOMAIN}`, `/terminal/ws?token=${token}`)
+      gatewayCall(`ws-${b.toLowerCase()}.${env.BASE_DOMAIN}`, `/agent/ws?token=${token}`)
     );
     expect(otherWorkspace.status).toBe(401);
     expect(otherWorkspace.headers.get('X-SAM-Upstream')).toBeNull();
-    const portProxy = await signTerminalToken('port-proxy', a, testEnv(), { sessionToken });
+    const portProxy = await signWorkspaceConnectionToken('port-proxy', a, testEnv(), {
+      sessionToken,
+    });
     const asPortProxy = await call(
-      gatewayCall(
-        `ws-${a.toLowerCase()}.${env.BASE_DOMAIN}`,
-        `/terminal/ws?token=${portProxy.token}`
-      )
+      gatewayCall(`ws-${a.toLowerCase()}.${env.BASE_DOMAIN}`, `/agent/ws?token=${portProxy.token}`)
     );
     expect(asPortProxy.status).toBe(401);
   });

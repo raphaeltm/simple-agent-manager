@@ -20,7 +20,6 @@ import (
 	"github.com/workspace/vm-agent/internal/messagereport"
 	"github.com/workspace/vm-agent/internal/persistence"
 	"github.com/workspace/vm-agent/internal/ports"
-	"github.com/workspace/vm-agent/internal/pty"
 	"github.com/workspace/vm-agent/internal/resourcehistory"
 	"github.com/workspace/vm-agent/internal/resourcemon"
 	"github.com/workspace/vm-agent/internal/sysinfo"
@@ -53,49 +52,29 @@ func New(cfg *config.Config) (*Server, error) {
 		CookieDomain:    cookieDomain,
 	})
 
-	// Setup container discovery for devcontainer exec
-	var containerResolver pty.ContainerResolver
-	var containerDiscoveryInstance *container.Discovery
-	containerWorkDir := "/workspace" // host fallback
+	// ACP still needs its execution directory, user and container resolver.
+	var containerResolver func() (string, error)
+	containerWorkDir := "/workspace"
 	containerUser := ""
-
 	if cfg.IsStandaloneMode() {
-		containerWorkDir = cfg.WorkspaceDir
-		if containerWorkDir == "" {
-			containerWorkDir = "/workspace"
+		if cfg.WorkspaceDir != "" {
+			containerWorkDir = cfg.WorkspaceDir
 		}
-		slog.Info("Standalone mode enabled: PTY and ACP sessions will run locally", "workDir", containerWorkDir)
 	} else if cfg.ContainerMode {
-		discovery := container.NewDiscovery(container.Config{
+		containerWorkDir = cfg.ContainerWorkDir
+		containerUser = cfg.ContainerUser
+	}
+	// Container discovery is shared by port proxy and agent sessions.
+	var containerDiscoveryInstance *container.Discovery
+	if cfg.ContainerMode && !cfg.IsStandaloneMode() {
+		containerDiscoveryInstance = container.NewDiscovery(container.Config{
 			LabelKey:    cfg.ContainerLabelKey,
 			LabelValue:  cfg.ContainerLabelValue,
 			CacheTTL:    cfg.ContainerCacheTTL,
 			BridgeIPTTL: cfg.PortProxyCacheTTL,
 		})
-		containerResolver = discovery.GetContainerID
-		containerDiscoveryInstance = discovery
-		containerWorkDir = cfg.ContainerWorkDir
-		containerUser = cfg.ContainerUser
-		slog.Info("Container mode enabled", "user", containerUser, "workDir", containerWorkDir)
-	} else {
-		slog.Info("Container mode disabled: PTY sessions will run on host")
+		containerResolver = containerDiscoveryInstance.GetContainerID
 	}
-
-	// Create PTY manager
-	ptyManager := pty.NewManager(pty.ManagerConfig{
-		DefaultShell:       cfg.DefaultShell,
-		DefaultRows:        cfg.DefaultRows,
-		DefaultCols:        cfg.DefaultCols,
-		WorkDir:            containerWorkDir,
-		Env:                standalonePTYEnvironment(cfg, cfg.WorkspaceID),
-		ContainerResolver:  containerResolver,
-		ContainerUser:      containerUser,
-		ProcessGroup:       cfg.IsStandaloneMode(),
-		GracePeriod:        cfg.PTYOrphanGracePeriod,
-		BufferSize:         cfg.PTYOutputBufferSize,
-		SessionIDMaxLength: cfg.TerminalSessionIDMaxLength,
-		CloseGrace:         cfg.PTYCloseGracePeriod,
-	})
 
 	// Create error reporter for sending VM agent errors to CF observability.
 	errorReporter := errorreport.New(cfg.ControlPlaneURL, cfg.NodeID, cfg.CallbackToken, errorreport.Config{
@@ -287,7 +266,6 @@ func New(cfg *config.Config) (*Server, error) {
 		config:              cfg,
 		jwtValidator:        jwtValidator,
 		sessionManager:      sessionManager,
-		ptyManager:          ptyManager,
 		sysInfoCollector:    sysInfoCollector,
 		workspaces:          make(map[string]*WorkspaceRuntime),
 		buildQueue:          make(chan struct{}, configuredWorkspaceBuildQueueDepth(cfg)),
@@ -352,7 +330,7 @@ func New(cfg *config.Config) (*Server, error) {
 		)
 	}
 
-	if err := s.initializeBootWorkspace(cfg, ptyManager); err != nil {
+	if err := s.initializeBootWorkspace(cfg); err != nil {
 		return nil, err
 	}
 	s.configureIncidentCollectors()
@@ -362,6 +340,9 @@ func New(cfg *config.Config) (*Server, error) {
 	s.setupRoutes(mux)
 
 	s.buildHTTPServers(mux)
+
+	// Server-lifetime recovery reports interrupted approved jobs; execution is never replayed.
+	s.startApprovedCommandRecovery()
 
 	return s, nil
 }

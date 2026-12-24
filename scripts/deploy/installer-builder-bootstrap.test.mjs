@@ -56,8 +56,8 @@ test('pinned Wrangler passes host networking to its actual Docker build command'
   const end = bundle.indexOf('\nasync function startContainerBuild', start);
   assert.ok(start > 0 && end > start, 'Wrangler build adapter changed; inspect before upgrading');
   const constructor = new Function(
-    'fs14',
-    'logger3',
+    'node_fs$1',
+    'logger$3',
     bundle.slice(start, end) + ';return constructBuildCommand;'
   )({ readFileSync: () => 'FROM scratch\n' }, { debug: () => {} });
   const old = process.env.WRANGLER_CI_OVERRIDE_NETWORK_MODE_HOST;
@@ -84,8 +84,7 @@ test('pinned Wrangler passes host networking to its actual Docker build command'
     assert.ok(spawnStart > 0 && spawnEnd > spawnStart);
     let invocation;
     const dockerBuild = new Function(
-      'childProcess',
-      '__name5',
+      'node_child_process',
       bundle.slice(spawnStart, spawnEnd) + ';return dockerBuild;'
     )(
       {
@@ -100,8 +99,7 @@ test('pinned Wrangler passes host networking to its actual Docker build command'
           };
           return child;
         },
-      },
-      (value) => value
+      }
     );
     const build = await dockerBuild('/usr/bin/docker', { ...after, verifyDockerIsRunning: false });
     await build.ready;

@@ -1,6 +1,6 @@
 /**
  * Browser traffic for workspace subdomains (`ws-{id}.*` and `ws-{id}--{port}.*`): authenticate
- * (session, terminal token, port-access cookie/token, public-port setting), authorize against
+ * (session, workspace connection token, port-access cookie/token, public-port setting), authorize against
  * D1, then proxy to the node's vm-agent or the Instant container. Moved verbatim out of
  * `index.ts` (rule 18); `index.ts` mounts it with `app.use('*', workspaceSubdomainProxy)` at
  * the same position in the middleware chain.
@@ -17,7 +17,7 @@ import { log, serializeError } from '../lib/logger';
 import { stripPreviewAuthCookies } from '../lib/preview-cookies';
 import { parseWorkspaceSubdomain } from '../lib/workspace-subdomain';
 import { isPastHardExpiry } from '../services/agent-sign-in/session-cap';
-import { signTerminalToken, verifyTerminalToken } from '../services/jwt';
+import { signWorkspaceConnectionToken, verifyWorkspaceConnectionToken } from '../services/jwt';
 import { getNodeBackendBaseUrl } from '../services/node-agent-readiness';
 import {
   type NodeAgentRoute,
@@ -31,13 +31,13 @@ import {
 } from '../services/node-websocket-gateway';
 import { assertSessionUserApproved } from '../services/signup-approval';
 import { recordNodeRoutingMetric } from '../services/telemetry';
-import { assertTerminalTokenSessionLive } from '../services/terminal-token-liveness';
 import { isSecondFactorPending } from '../services/two-factor/session-state';
 import {
   fetchVmAgentContainer,
   getVmAgentContainerConfig,
   SAM_PROXIED_REQUEST_HEADER,
 } from '../services/vm-agent-container';
+import { assertWorkspaceConnectionTokenSessionLive } from '../services/workspace-connection-token-liveness';
 import { resolveWorkspacePortAccess } from './workspace-port-access';
 import {
   isExpectedWorkspacePortsUpstreamUnavailable,
@@ -71,9 +71,22 @@ export async function workspaceSubdomainProxy(
   }
   const { workspaceId, targetPort } = parsed;
 
+  // Deny removed human-terminal routes here as well as on new agents. Busy older
+  // agents keep their chat/boot-log connections during rollout, but no browser
+  // request may reach their retained terminal handlers. Preview app paths are unrelated.
+  let agentPath: string;
+  try {
+    agentPath = decodeURIComponent(url.pathname);
+  } catch {
+    return c.json({ error: 'BAD_REQUEST', message: 'Invalid workspace path' }, 400);
+  }
+  if (targetPort === null && /^(?:\/workspaces\/[^/]+)?\/terminal(?:\/|$)/.test(agentPath)) {
+    return c.json({ error: 'NOT_FOUND', message: 'Terminal access has been removed' }, 404);
+  }
+
   // --- Port-access authentication (cookie + token handshake) ---
   // For port-specific subdomains (ws-{id}--{port}), check the port-access cookie
-  // and ?port_token= query param BEFORE the normal session/terminal-token paths.
+  // and ?port_token= query param BEFORE the normal session/workspace-connection-token paths.
   // This is necessary because BetterAuth cookies are scoped to api.{BASE_DOMAIN}
   // and are NOT sent to ws-{id}--{port}.{BASE_DOMAIN} subdomains.
   let userId: string | null = null;
@@ -87,7 +100,7 @@ export async function workspaceSubdomainProxy(
     // The 302 is returned after the D1 ownership check below passes.
   }
 
-  // --- Standard session/terminal-token authentication (non-port or fallback) ---
+  // --- Standard session/workspace-connection-token authentication (non-port or fallback) ---
   if (!userId) {
     const auth = await createAuth(c.env);
     const session = await auth.api.getSession({
@@ -113,11 +126,11 @@ export async function workspaceSubdomainProxy(
     }
 
     try {
-      const payload = await verifyTerminalToken(token, c.env);
+      const payload = await verifyWorkspaceConnectionToken(token, c.env);
       if (payload.workspace !== workspaceId || payload.subject === 'port-proxy') {
         return c.json({ error: 'UNAUTHORIZED', message: 'Invalid workspace token' }, 401);
       }
-      await assertTerminalTokenSessionLive(c.env, payload);
+      await assertWorkspaceConnectionTokenSessionLive(c.env, payload);
       userId = payload.subject;
     } catch (err) {
       log.warn('ws_proxy_terminal_token_rejected', {
@@ -223,7 +236,7 @@ export async function workspaceSubdomainProxy(
       containerUrl.pathname = `/workspaces/${workspaceId}/ports/${targetPort}${subPath}`;
       containerUrl.searchParams.delete('port_token');
       try {
-        const { token } = await signTerminalToken('port-proxy', workspaceId, c.env);
+        const { token } = await signWorkspaceConnectionToken('port-proxy', workspaceId, c.env);
         containerUrl.searchParams.set('token', token);
       } catch (err) {
         log.error('cf_container_port_proxy_token_error', {
@@ -382,7 +395,7 @@ export async function workspaceSubdomainProxy(
     // workspace session cookie or token. The Worker is a trusted intermediary that has
     // already validated the workspace exists and is running.
     try {
-      const { token } = await signTerminalToken('port-proxy', workspaceId, c.env);
+      const { token } = await signWorkspaceConnectionToken('port-proxy', workspaceId, c.env);
       vmUrl.searchParams.set('token', token);
     } catch (err) {
       log.error('port_proxy_token_error', {

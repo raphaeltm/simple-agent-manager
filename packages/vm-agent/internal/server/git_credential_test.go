@@ -1023,3 +1023,45 @@ func signGitCredentialCallbackToken(
 	}
 	return signed
 }
+
+func TestInternalGitCredentialBoundToWorkspaceRemote(t *testing.T) {
+	const remote = "https://repo.example.test:8443/git/sam-project.git"
+	var calls atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/workspaces/ws/git-token" || r.URL.Query().Get("target") != "internal" || r.URL.Query().Get("remote") != remote || r.Header.Get("Authorization") != "Bearer callback" {
+			t.Error("unexpected exchange")
+			http.Error(w, "bad request", 400)
+			return
+		}
+		if calls.Add(1) == 2 {
+			_, _ = w.Write([]byte(`{"token":"wrong","provider":"github"}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"provider": "artifacts", "token": "secondary", "cloneUrl": remote})
+	}))
+	defer api.Close()
+	s := &Server{config: &config.Config{ControlPlaneURL: api.URL, WorkspaceID: "ws", CallbackToken: "callback"},
+		workspaces: map[string]*WorkspaceRuntime{"ws": {ID: "ws", CallbackToken: "callback", RepoProvider: "gitlab", RepositoryHost: "gitlab.example.test", RepositoryPath: "org/main", InternalGitURL: remote}}}
+	request := func(query string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/git-credential?workspaceId=ws&"+query, nil)
+		req.Header.Set("Authorization", "Bearer callback")
+		rec := httptest.NewRecorder()
+		s.handleGitCredential(rec, req)
+		return rec
+	}
+	const valid = "protocol=https&host=repo.example.test:8443&path=git/sam-project.git"
+	for _, bad := range []string{strings.Replace(valid, "https", "http", 1), strings.Replace(valid, "8443", "8444", 1), strings.Replace(valid, "sam-project", "other", 1), strings.Replace(valid, "sam-project", "Sam-project", 1), strings.Split(valid, "&path")[0]} {
+		if rec := request(bad); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+			t.Fatal("unexpected credential")
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatal("unbound exchange")
+	}
+	if rec := request(valid); rec.Code != 200 || !strings.Contains(rec.Body.String(), "username=x\npassword=secondary\n") {
+		t.Fatalf("internal credential missing, status %d", rec.Code)
+	}
+	if rec := request(valid); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		t.Fatal("accepted primary credential")
+	}
+}

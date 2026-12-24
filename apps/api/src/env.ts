@@ -259,7 +259,7 @@ export interface Env
   RATE_LIMIT_DEVICE_CODE_CREATE?: string;
   RATE_LIMIT_DEVICE_POLL?: string;
   // Optional configurable values (per constitution principle XI)
-  TERMINAL_TOKEN_EXPIRY_MS?: string;
+  WORKSPACE_CONNECTION_TOKEN_EXPIRY_MS?: string;
   CALLBACK_TOKEN_EXPIRY_MS?: string;
   PORT_ACCESS_TOKEN_EXPIRY_MS?: string; // Port access JWT expiry in ms (default: 900000 = 15 min)
   PORT_ACCESS_COOKIE_MAX_AGE_SECONDS?: string; // Port access cookie Max-Age in seconds (default: 14400 = 4 hr)
@@ -360,7 +360,7 @@ export interface Env
   DEPLOY_HEALTH_TIMEOUT?: string; // Deployment health check timeout as Go duration (default: 5m)
   // Rate limiting (per hour)
   RATE_LIMIT_WORKSPACE_CREATE?: string;
-  RATE_LIMIT_TERMINAL_TOKEN?: string;
+  RATE_LIMIT_WORKSPACE_CONNECTION_TOKEN?: string;
   RATE_LIMIT_CREDENTIAL_UPDATE?: string;
   RATE_LIMIT_PUSH_SUBSCRIPTION?: string;
   RATE_LIMIT_ANONYMOUS?: string;
@@ -1339,7 +1339,7 @@ export interface Env
   LIBRARY_UPLOAD_MAX_BYTES?: string; // Max file size per upload (default: 50MB)
   FILE_PREVIEW_MAX_BYTES?: string; // Max file size for inline preview (default: 50MB)
   LIBRARY_MAX_FILES_PER_PROJECT?: string; // Max files per project (default: 10000)
-  LIBRARY_MAX_TOTAL_BYTES_PER_PROJECT?: string; // Max total storage bytes per project (default: 2GB)
+  LIBRARY_MAX_TOTAL_BYTES_PER_PROJECT?: string; // Max total storage bytes per project (default: 10GiB)
   LIBRARY_MAX_TAGS_PER_FILE?: string; // Max tags per file (default: 20)
   LIBRARY_MAX_TAG_LENGTH?: string; // Max tag length in chars (default: 50)
   LIBRARY_MAX_FILENAME_LENGTH?: string; // Max filename length in chars (default: 255)

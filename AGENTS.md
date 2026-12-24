@@ -55,7 +55,7 @@ Skills are invoked with `$skill-name` (Codex) or dispatched as subagents (Claude
 - `$constitution-validator` — No hardcoded values compliance
 - `$doc-sync-validator` — Documentation matches code
 - `$env-validator` — GH* vs GITHUB* consistency
-- `$go-specialist` — Go code review (PTY, WebSocket, JWT)
+- `$go-specialist` — Go review (WebSocket, JWT)
 - `$security-auditor` — Credential safety, OWASP, JWT
 - `$task-completion-validator` — Planned vs actual work validation (mandatory before archive)
 - `$test-engineer` — Test generation and TDD compliance
@@ -75,6 +75,8 @@ Skills are invoked with `$skill-name` (Codex) or dispatched as subagents (Claude
 ## Operational Guardrails
 
 These are Codex-facing reminders for recurring SAM workflow failures. The durable source of truth remains `CLAUDE.md`, `.claude/rules/*.md`, and the rules each directory's `AGENTS.md` lists for the code being changed.
+
+<!-- prettier-ignore -->
 
 | Situation                                                                                                  | Do                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -96,7 +98,7 @@ These are Codex-facing reminders for recurring SAM workflow failures. The durabl
 | Deployment setup/config changes                                                                            | Installation keys are created once into the API Worker (`scripts/deploy/installation-keys.ts`), never in Pulumi or CI. Do not add manual GitHub Environment prerequisites for keys or values SAM can create itself.                                                                                                                                                                                                                                                                             |
 | Profile/default-profile work                                                                               | Fresh installs should not seed multiple provider-specific built-in agent profiles. Prefer a setup wizard, templates, or at most one conversational default so users learn profiles intentionally instead of inheriting clutter.                                                                                                                                                                                                                                                            |
 | Security review or scanner finding about workspace containers                                              | The node VM, not the devcontainer, is the security boundary, and each node belongs to one user. Nested containers (privileged Docker-in-Docker) are a product requirement, so never "fix" a finding by stripping repository devcontainer settings. See `packages/vm-agent/AGENTS.md`.                                                                                                                                                                                                      |
-| Verification screenshots, recordings or other evidence files | Never commit them. Upload to the SAM project Library (`upload_to_library`, `/pr-evidence/<pr-number>/`) and link the Library preview from the PR; keep scratch copies in `.tmp/`. `pnpm quality:large-binaries` blocks large binaries outside its allowlist. See `.claude/rules/17-ui-visual-testing.md`. |
+| PR evidence | Require an annotated staging MP4 even for backend fixes (`scripts/quality/staging-video.md`). Never commit evidence. Use `upload_to_library` in `/pr-evidence/<pr-number>/`, link previews in the PR and keep scratch files in `.tmp/`. See rule 17 and `pnpm quality:large-binaries`. |
 | Incidental bug found                                                                                       | If it is not blocking and not a small adjacent fix, file a backlog task with reproduction/evidence and continue the assigned work.                                                                                                                                                                                                                                                                                                                                                         |
 
 ## Prompts

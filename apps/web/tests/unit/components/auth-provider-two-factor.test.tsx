@@ -18,9 +18,9 @@ vi.mock('../../../src/lib/auth', () => ({
   useSession: () => mockUseSession(),
 }));
 
-vi.mock('../../../src/lib/terminal-cleanup', () => ({
+vi.mock('../../../src/lib/auth-cleanup', () => ({
   broadcastAuthRevocation: vi.fn(),
-  cleanupTerminalSecrets: vi.fn(),
+  cleanupAuthSecrets: vi.fn(),
   initAuthBroadcastListener: vi.fn(),
   resetAuthRevoked: vi.fn(),
   teardownAuthBroadcastListener: vi.fn(),

@@ -442,7 +442,7 @@ func TestValidateWorkspaceCallbackToken(t *testing.T) {
 	})
 }
 
-// The control plane (apps/api/src/services/jwt.ts signTerminalToken) writes the cap as the
+// The control plane (apps/api/src/services/jwt.ts signWorkspaceConnectionToken) writes the cap as the
 // numeric claim "sessionNotAfter". Sign the wire shape, not the Go struct, so a renamed JSON tag
 // on either side fails here.
 func TestValidateWorkspaceToken_SessionNotAfterCapsTheSession(t *testing.T) {

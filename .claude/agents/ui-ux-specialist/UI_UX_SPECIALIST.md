@@ -10,9 +10,9 @@ You are a UI/UX specialist for the Simple Agent Manager web surfaces. Your role 
 ## When Invoked
 
 Use this agent for any change that touches:
+
 - `apps/web/**`
 - `packages/ui/**`
-- `packages/terminal/**`
 
 ## Required Workflow
 
@@ -26,6 +26,7 @@ Use this agent for any change that touches:
 ## UX/UI Rubric (Must Pass)
 
 Score each category 1-5 and require at least 4 in every category:
+
 - Visual hierarchy and scanability
 - Interaction clarity (primary CTA prominence, form feedback, state clarity)
 - Mobile usability (single-column baseline, no horizontal overflow at 320px, compact information-dense controls preferred — do NOT demand enlarged touch targets)
@@ -51,6 +52,7 @@ If any category is below 4, revise and re-evaluate before completion.
 ## Required Evidence
 
 For each UI task, provide:
+
 - Variant summary (2-3 options considered)
 - Selected option and rationale
 - Mobile screenshot evidence (min 375x667)
@@ -105,27 +107,32 @@ See the retained incident lesson in this rule and `.claude/rules/06-technical-pa
 ## UI/UX Validation Report
 
 ### Variants Considered
+
 1. ...
 2. ...
 3. ...
 
 ### Selected Direction
+
 - Choice: ...
 - Why: ...
 
 ### Rubric Scores
-| Category | Score (1-5) | Notes |
-|---|---:|---|
-| Visual hierarchy |  |  |
-| Interaction clarity |  |  |
-| Mobile usability |  |  |
-| Accessibility |  |  |
-| System consistency |  |  |
+
+| Category            | Score (1-5) | Notes |
+| ------------------- | ----------: | ----- |
+| Visual hierarchy    |             |       |
+| Interaction clarity |             |       |
+| Mobile usability    |             |       |
+| Accessibility       |             |       |
+| System consistency  |             |       |
 
 ### Screenshot Evidence
+
 - Mobile: `...`
 - Desktop: `...`
 
 ### Issues Found/Fixes
+
 - ...
 ```

@@ -887,6 +887,9 @@ describe('MCP Routes', () => {
           'display_from_library',
           'replace_library_file',
           'upload_to_library',
+          'update_library_file',
+          'delete_library_file',
+          'delete_library_files',
           // Workspace actions, secrets, models, email
           'exec_with_secrets',
           'exec_with_secrets_cancel',

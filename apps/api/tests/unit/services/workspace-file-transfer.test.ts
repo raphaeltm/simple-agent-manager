@@ -6,11 +6,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   fetchNodeAgent: vi.fn(),
-  signTerminalToken: vi.fn(async () => ({ token: 'terminal-token' })),
+  signWorkspaceConnectionToken: vi.fn(async () => ({ token: 'workspace-connection-token' })),
 }));
 
 vi.mock('../../../src/services/node-agent', () => ({ fetchNodeAgent: mocks.fetchNodeAgent }));
-vi.mock('../../../src/services/jwt', () => ({ signTerminalToken: mocks.signTerminalToken }));
+vi.mock('../../../src/services/jwt', () => ({
+  signWorkspaceConnectionToken: mocks.signWorkspaceConnectionToken,
+}));
 
 import type { Env } from '../../../src/env';
 import {

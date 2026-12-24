@@ -213,7 +213,6 @@ func (s *Server) applyProvisionedContainerUser(workspaceID string, detected stri
 	runtime.ContainerUser = nextUser
 	s.workspaceMu.Unlock()
 
-	s.rebuildWorkspacePTYManager(runtime)
 }
 
 type createWorkspaceRequest struct {
@@ -225,6 +224,7 @@ type createWorkspaceRequest struct {
 	RepoProvider           string `json:"repoProvider,omitempty"`
 	CloneURL               string `json:"cloneUrl,omitempty"`
 	RepositoryHost         string `json:"repositoryHost,omitempty"`
+	InternalGitURL         string `json:"internalGitUrl,omitempty"`
 	RepositoryPath         string `json:"repositoryPath,omitempty"`
 	CallbackToken          string `json:"callbackToken,omitempty"`
 	ProjectID              string `json:"projectId,omitempty"`

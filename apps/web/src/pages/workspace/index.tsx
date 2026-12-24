@@ -1,11 +1,6 @@
 import '../../styles/workspace-chrome.css';
 
-import type {
-  MultiTerminalHandle,
-  MultiTerminalSessionSnapshot,
-} from '@simple-agent-manager/terminal';
-import { MultiTerminal, Terminal } from '@simple-agent-manager/terminal';
-import { Button, Spinner } from '@simple-agent-manager/ui';
+import { Alert, Button, Spinner } from '@simple-agent-manager/ui';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
@@ -18,15 +13,13 @@ import type { SidebarTab } from '../../components/WorkspaceSidebar';
 import { WorkspaceSidebar } from '../../components/WorkspaceSidebar';
 import type { WorkspaceTabItem } from '../../components/WorkspaceTabStrip';
 import { WorkspaceTabStrip } from '../../components/WorkspaceTabStrip';
-import { useFeatureFlags } from '../../config/features';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { useTabOrder } from '../../hooks/useTabOrder';
 import { getFileIndex } from '../../lib/api';
 import { isSessionActive } from '../../lib/session-utils';
-import { isAuthRevoked, TERMINAL_SESSION_STORAGE_PREFIX } from '../../lib/terminal-cleanup';
 import { LegacyChatSessionsView } from './LegacyChatSessionsView';
 import { MobileErrorBanner } from './MobileErrorBanner';
-import type { ViewMode, WorkspaceTab } from './types';
+import type { WorkspaceTab } from './types';
 import { ACTIVITY_THROTTLE_MS } from './types';
 import { useSessionState } from './useSessionState';
 import { useWorkspaceCore } from './useWorkspaceCore';
@@ -41,18 +34,14 @@ import { BootProgress, CenteredStatus, MinimalToolbar } from './WorkspaceStatus'
 
 /**
  * Workspace detail page — unified layout for desktop and mobile.
- * Tab strip at top, terminal/chat content below, sidebar on desktop only.
+ * Tab strip at top, chat content below, sidebar on desktop only.
  */
 export function Workspace() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const featureFlags = useFeatureFlags();
   const isMobile = useIsMobile();
-  const viewParam = searchParams.get('view');
   const sessionIdParam = searchParams.get('sessionId');
-  const viewOverride: ViewMode | null =
-    viewParam === 'terminal' || viewParam === 'conversation' ? viewParam : null;
   const gitParam = searchParams.get('git');
   const gitFileParam = searchParams.get('file');
   const gitStagedParam = searchParams.get('staged');
@@ -60,7 +49,7 @@ export function Workspace() {
   const filesPathParam = searchParams.get('path');
 
   // ── Core workspace state ──
-  const core = useWorkspaceCore(id, featureFlags.multiTerminal);
+  const core = useWorkspaceCore(id);
 
   // ── Navigation (git, files, worktrees) ──
   const nav = useWorkspaceNavigation(
@@ -68,22 +57,18 @@ export function Workspace() {
     navigate,
     searchParams,
     core.workspace?.url,
-    core.terminalToken,
+    core.connectionToken,
     core.isRunning
   );
 
   // ── UI state ──
-  const [viewMode, setViewMode] = useState<ViewMode>(viewOverride ?? 'terminal');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
-  const [terminalTabs, setTerminalTabs] = useState<MultiTerminalSessionSnapshot[]>([]);
-  const [activeTerminalSessionId, setActiveTerminalSessionId] = useState<string | null>(null);
   const [paletteFileIndex, setPaletteFileIndex] = useState<string[]>([]);
   const [paletteFileIndexLoading, setPaletteFileIndexLoading] = useState(false);
 
-  const multiTerminalRef = useRef<MultiTerminalHandle | null>(null);
   const createMenuRef = useRef<HTMLDivElement | null>(null);
   const chatSessionRefs = useRef<Map<string, ChatSessionHandle>>(new Map());
   const paletteFileIndexLoaded = useRef(false);
@@ -95,8 +80,6 @@ export function Workspace() {
     id,
     navigate,
     searchParams,
-    viewMode,
-    setViewMode,
     core.isRunning,
     core.agentSessions,
     core.setAgentSessions,
@@ -107,23 +90,10 @@ export function Workspace() {
     tabOrder.assignOrder
   );
 
-  // ── View mode auto-selection ──
-  useEffect(() => {
-    if (sessionIdParam && viewMode !== 'conversation') setViewMode('conversation');
-    // Mount-only: applies the initial URL intent once. Re-running on every
-    // sessionIdParam/viewMode change would fight deliberate user tab switches
-    // (see the ref-guarded effect below for the async-data equivalent of this
-    // one-time-apply pattern).
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional mount-only effect; sessionIdParam/viewMode are read only for their initial-mount values
-  }, []);
-
+  // Select the initial linked chat once; later tab switches remain user-owned.
   const initialViewResolvedRef = useRef(false);
   useEffect(() => {
     if (initialViewResolvedRef.current) return;
-    if (viewOverride) {
-      initialViewResolvedRef.current = true;
-      return;
-    }
     if (sessionIdParam) {
       initialViewResolvedRef.current = true;
       return;
@@ -135,7 +105,6 @@ export function Workspace() {
       params.set('view', 'conversation');
       params.set('sessionId', core.workspace.chatSessionId);
       navigate(`/workspaces/${id}?${params.toString()}`, { replace: true });
-      setViewMode('conversation');
       return;
     }
     if (core.agentSessions.length === 0) return;
@@ -148,14 +117,12 @@ export function Workspace() {
       params.set('view', 'conversation');
       params.set('sessionId', firstActive.id);
       navigate(`/workspaces/${id}?${params.toString()}`, { replace: true });
-      setViewMode('conversation');
     } else {
       initialViewResolvedRef.current = true;
     }
   }, [
     core.agentSessions,
     core.workspace?.chatSessionId,
-    viewOverride,
     sessionIdParam,
     id,
     navigate,
@@ -164,14 +131,15 @@ export function Workspace() {
   ]);
 
   // ── Activity throttle ──
+  const loadWorkspaceState = core.loadWorkspaceState;
   const activityThrottleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const handleTerminalActivity = useCallback(() => {
+  const handleSessionActivity = useCallback(() => {
     if (!id || activityThrottleRef.current) return;
     activityThrottleRef.current = setTimeout(() => {
       activityThrottleRef.current = null;
     }, ACTIVITY_THROTTLE_MS);
-    void core.loadWorkspaceState();
-  }, [id, core.loadWorkspaceState]);
+    void loadWorkspaceState();
+  }, [id, loadWorkspaceState]);
   useEffect(
     () => () => {
       if (activityThrottleRef.current) clearTimeout(activityThrottleRef.current);
@@ -184,13 +152,6 @@ export function Workspace() {
     id,
     navigate,
     searchParams,
-    viewMode,
-    setViewMode,
-    isRunning: core.isRunning,
-    multiTerminalEnabled: featureFlags.multiTerminal,
-    terminalTabs,
-    activeTerminalSessionId,
-    setActiveTerminalSessionId,
     worktrees: nav.worktrees,
     projectId: core.workspace?.projectId,
     chatSessionId: core.workspace?.chatSessionId,
@@ -204,8 +165,6 @@ export function Workspace() {
     handleAttachSession: sessions.handleAttachSession,
     handleStopSession: sessions.handleStopSession,
     tabOrder,
-    multiTerminalRef,
-    setCreateMenuOpen,
   });
 
   // ── Keyboard shortcuts & menus ──
@@ -229,7 +188,7 @@ export function Workspace() {
 
   const shortcutHandlers = useWorkspaceShortcuts({
     isRunning: core.isRunning,
-    terminalToken: core.terminalToken,
+    connectionToken: core.connectionToken,
     filesParam,
     gitParam,
     handleCloseFileBrowser: nav.handleCloseFileBrowser,
@@ -238,33 +197,29 @@ export function Workspace() {
     handleOpenGitChanges: nav.handleOpenGitChanges,
     worktrees: nav.worktrees,
     activeChatSessionId: sessions.activeChatSessionId,
-    handleAttachSession: sessions.handleAttachSession,
     handleCreateSession: sessions.handleCreateSession,
     defaultAgentId: sessions.defaultAgentId,
-    viewMode,
     chatSessionRefs,
     workspaceTabs: tabState.workspaceTabs,
     activeTabId: tabState.activeTabId,
     handleSelectWorkspaceTab: tabState.handleSelectWorkspaceTab,
-    multiTerminalRef,
-    handleCreateTerminalTab: tabState.handleCreateTerminalTab,
     setShowCommandPalette,
     setShowShortcutsHelp,
   });
 
   useEffect(() => {
     if (!showCommandPalette || paletteFileIndexLoaded.current) return;
-    if (!core.workspace?.url || !core.terminalToken || !id || !core.isRunning) return;
+    if (!core.workspace?.url || !core.connectionToken || !id || !core.isRunning) return;
     paletteFileIndexLoaded.current = true;
     setPaletteFileIndexLoading(true);
-    getFileIndex(core.workspace.url, id, core.terminalToken, nav.activeWorktree ?? undefined)
+    getFileIndex(core.workspace.url, id, core.connectionToken, nav.activeWorktree ?? undefined)
       .then((f) => setPaletteFileIndex(f))
       .catch((e) => console.warn('[palette] Failed:', e))
       .finally(() => setPaletteFileIndexLoading(false));
   }, [
     showCommandPalette,
     core.workspace?.url,
-    core.terminalToken,
+    core.connectionToken,
     id,
     core.isRunning,
     nav.activeWorktree,
@@ -275,8 +230,7 @@ export function Workspace() {
       const wt = tabState.workspaceTabs.find((t) => t.id === tab.id);
       if (wt) {
         tabState.handleSelectWorkspaceTabRef.current(wt);
-        if (wt.kind === 'terminal') multiTerminalRef.current?.focus?.();
-        else chatSessionRefs.current.get(wt.sessionId)?.focusInput?.();
+        chatSessionRefs.current.get(wt.sessionId)?.focusInput?.();
       }
     },
     [tabState.workspaceTabs, tabState.handleSelectWorkspaceTabRef]
@@ -334,7 +288,7 @@ export function Workspace() {
         workspace={core.workspace}
         isMobile={isMobile}
         isRunning={core.isRunning}
-        terminalToken={core.terminalToken}
+        connectionToken={core.connectionToken}
         error={core.error}
         gitChangeCount={nav.gitChangeCount}
         gitStatusStale={nav.gitStatusStale}
@@ -358,6 +312,31 @@ export function Workspace() {
         onRemoveWorktree={nav.handleRemoveWorktree}
         onRequestBranches={nav.fetchRemoteBranches}
       />
+
+      {core.isRunning &&
+        (core.connectionError || (!core.connectionToken && core.connectionLoading)) && (
+          <Alert variant={core.connectionError ? 'error' : 'info'} className="mx-3 my-2 shrink-0">
+            <div className="flex min-w-0 flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+              <div className="min-w-0 flex-1 break-words">
+                <p className="m-0 font-medium">
+                  {core.connectionError
+                    ? 'Workspace tools could not connect.'
+                    : 'Connecting workspace tools…'}
+                </p>
+                {core.connectionError && <p className="m-0 mt-1">{core.connectionError}</p>}
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={core.connectionLoading}
+                disabled={core.connectionLoading}
+                onClick={() => void core.refreshConnectionToken()}
+              >
+                Retry Connection
+              </Button>
+            </div>
+          </Alert>
+        )}
 
       {isMobile && core.error && (
         <MobileErrorBanner error={core.error} onClear={() => core.setError(null)} />
@@ -392,7 +371,6 @@ export function Workspace() {
                   configuredAgents={sessions.configuredAgents}
                   defaultAgentId={sessions.defaultAgentId}
                   defaultAgentName={sessions.defaultAgentName}
-                  onCreateTerminalTab={tabState.handleCreateTerminalTab}
                   onCreateSession={(agentId) => void sessions.handleCreateSession(agentId)}
                 />
               }
@@ -401,70 +379,10 @@ export function Workspace() {
           <div className="flex flex-col flex-1 min-h-0 relative">
             {core.isRunning ? (
               <>
-                <div
-                  className="h-full"
-                  style={{ display: viewMode === 'terminal' ? 'block' : 'none' }}
-                >
-                  {core.wsUrl ? (
-                    featureFlags.multiTerminal ? (
-                      <MultiTerminal
-                        ref={multiTerminalRef}
-                        wsUrl={core.wsUrl}
-                        resolveWsUrl={core.resolveTerminalWsUrl}
-                        defaultWorkDir={nav.activeWorktree ?? undefined}
-                        onActivity={handleTerminalActivity}
-                        className="h-full"
-                        persistenceKey={id ? `${TERMINAL_SESSION_STORAGE_PREFIX}${id}` : undefined}
-                        hideTabBar
-                        onSessionsChange={(s: MultiTerminalSessionSnapshot[], a: string | null) => {
-                          setTerminalTabs(s);
-                          setActiveTerminalSessionId(a);
-                        }}
-                        shouldSuppressReconnect={isAuthRevoked}
-                      />
-                    ) : (
-                      <Terminal
-                        wsUrl={core.wsUrl}
-                        resolveWsUrl={core.resolveTerminalWsUrl}
-                        onActivity={handleTerminalActivity}
-                        className="h-full"
-                        shouldSuppressReconnect={isAuthRevoked}
-                      />
-                    )
-                  ) : core.terminalLoading ? (
-                    <CenteredStatus
-                      color="var(--sam-color-info)"
-                      title="Connecting to Terminal..."
-                      subtitle="Establishing secure connection"
-                      loading
-                    />
-                  ) : (
-                    <CenteredStatus
-                      color="var(--sam-color-danger-fg)"
-                      title="Connection Failed"
-                      subtitle={core.terminalError || 'Unable to connect to terminal'}
-                      action={
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => {
-                            core.terminalWsUrlCacheRef.current = null;
-                            void core.refreshTerminalToken();
-                          }}
-                          disabled={core.terminalLoading}
-                        >
-                          Retry Connection
-                        </Button>
-                      }
-                    />
-                  )}
-                </div>
                 {/* Chat view — use ProjectMessageView when workspace is linked to a project chat session.
                     This reuses the stable project chat component, avoiding the render-loop crashes
                     that plagued the workspace-specific ChatSession component. */}
-                {viewMode === 'conversation' &&
-                core.workspace?.projectId &&
-                core.workspace?.chatSessionId ? (
+                {core.workspace?.projectId && core.workspace?.chatSessionId ? (
                   <div className="flex flex-col flex-1 min-h-0">
                     <WorkspaceChatView
                       projectId={core.workspace.projectId}
@@ -472,7 +390,13 @@ export function Workspace() {
                       resumeAgent={tabState.resumeLinkedChatAgent}
                     />
                   </div>
-                ) : viewMode === 'conversation' && id && core.workspace?.url ? (
+                ) : sessions.runningChatSessions.length === 0 ? (
+                  <CenteredStatus
+                    color="var(--sam-color-fg-muted)"
+                    title="No chats yet"
+                    subtitle="Use + above to start a chat, or browse files and Git changes."
+                  />
+                ) : id && core.workspace?.url ? (
                   /* Fallback: workspace without a linked project session — use legacy ChatSession */
                   <LegacyChatSessionsView
                     workspaceId={id}
@@ -481,7 +405,7 @@ export function Workspace() {
                     preferredAgentsBySession={sessions.preferredAgentsBySession}
                     configuredAgents={sessions.configuredAgents}
                     activeChatSessionId={sessions.activeChatSessionId}
-                    onActivity={handleTerminalActivity}
+                    onActivity={handleSessionActivity}
                     onUsageChange={sessions.handleUsageChange}
                     chatSessionRefs={chatSessionRefs}
                   />
@@ -503,7 +427,7 @@ export function Workspace() {
               <CenteredStatus
                 color="var(--sam-color-fg-muted)"
                 title="Workspace Stopped"
-                subtitle="Restart to access the terminal."
+                subtitle="Restart to access chat and workspace tools."
                 action={
                   <Button
                     variant="primary"
@@ -647,7 +571,7 @@ export function Workspace() {
         gitStagedParam={gitStagedParam}
         filesParam={filesParam}
         filesPathParam={filesPathParam}
-        terminalToken={core.terminalToken}
+        connectionToken={core.connectionToken}
         workspaceUrl={core.workspace?.url}
         workspaceId={id}
         activeWorktree={nav.activeWorktree}

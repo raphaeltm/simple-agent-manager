@@ -27,7 +27,7 @@ The reference covers:
 - Notifications (`/api/notifications/*`)
 - Automation triggers (`/api/projects/:projectId/triggers/*`, `/api/webhooks/ingest`, signed `/api/webhooks/in/:triggerId`)
 - VM Communication callbacks
-- Terminal Access
+- Workspace Connection Access
 - Git Integration (VM Agent direct)
 - File Browser (VM Agent direct)
 - Voice Transcription
