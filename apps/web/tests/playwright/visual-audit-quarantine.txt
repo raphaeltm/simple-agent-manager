@@ -89,7 +89,6 @@ settings-vultr-credential-audit.spec.ts
 shared-session-ux-audit.spec.ts
 skills-ui-audit.spec.ts
 slice-e-theme-audit.spec.ts
-terminal-logout-cleanup-audit.spec.ts
 theme-foundation-audit.spec.ts
 theme-switcher-audit.spec.ts
 uncovered-pages-audit.spec.ts

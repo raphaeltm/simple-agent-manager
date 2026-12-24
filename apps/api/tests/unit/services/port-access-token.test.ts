@@ -5,8 +5,8 @@
  * - signPortAccessToken / verifyPortAccessToken round-trip
  * - Wrong workspace → rejected
  * - Wrong port → rejected
- * - Port-access token rejected by verifyTerminalToken (audience mismatch)
- * - Terminal token rejected by verifyPortAccessToken (audience mismatch)
+ * - Port-access token rejected by verifyWorkspaceConnectionToken (audience mismatch)
+ * - Workspace connection token rejected by verifyPortAccessToken (audience mismatch)
  * - Expired → rejected
  */
 import { importPKCS8, SignJWT } from 'jose';
@@ -87,18 +87,20 @@ describe('port access token — sign/verify', () => {
 });
 
 describe('port access token — audience isolation', () => {
-  it('port-access token rejected by verifyTerminalToken', async () => {
-    const { signPortAccessToken, verifyTerminalToken } = await import('../../../src/services/jwt');
+  it('port-access token rejected by verifyWorkspaceConnectionToken', async () => {
+    const { signPortAccessToken, verifyWorkspaceConnectionToken } =
+      await import('../../../src/services/jwt');
     const env = makeTestEnv();
     const token = await signPortAccessToken('user-1', 'ws-abc', 3000, env);
 
-    await expect(verifyTerminalToken(token, env)).rejects.toThrow();
+    await expect(verifyWorkspaceConnectionToken(token, env)).rejects.toThrow();
   });
 
-  it('terminal token rejected by verifyPortAccessToken', async () => {
-    const { signTerminalToken, verifyPortAccessToken } = await import('../../../src/services/jwt');
+  it('workspace connection token rejected by verifyPortAccessToken', async () => {
+    const { signWorkspaceConnectionToken, verifyPortAccessToken } =
+      await import('../../../src/services/jwt');
     const env = makeTestEnv();
-    const { token } = await signTerminalToken('user-1', 'ws-abc', env);
+    const { token } = await signWorkspaceConnectionToken('user-1', 'ws-abc', env);
 
     await expect(verifyPortAccessToken(token, env)).rejects.toThrow();
   });

@@ -21,6 +21,7 @@ import {
   MessageSquareQuote,
   ReceiptText,
   RotateCcw,
+  SquareTerminal,
   Users,
   Workflow,
   XCircle,
@@ -67,6 +68,7 @@ export type SessionToolId =
   | 'timeline'
   | 'resources'
   | 'automation'
+  | 'commands'
   | 'related'
   | 'receipt'
   | 'comments'
@@ -129,6 +131,13 @@ export interface BuildSessionToolActionsInput {
   hasTimelineHandler: boolean;
   hasResourcesHandler: boolean;
   hasAutomationHandler: boolean;
+  /**
+   * The chat has approved commands, a revision to review, or runs (the server view says so).
+   * Absent until that view loads, and on installations where the feature is off.
+   */
+  hasCommandsHandler?: boolean;
+  /** A pending command revision this viewer decides: the Commands badge turns amber. */
+  commandsNeedYou?: boolean;
   hasRelatedHandler: boolean;
   /** The Run receipt (Insights slice R); offered only for a task-backed chat. */
   hasReceiptHandler?: boolean;
@@ -206,6 +215,8 @@ function buildWorkspaceGroup(input: BuildSessionToolActionsInput): SessionToolSp
     hasTimelineHandler,
     hasResourcesHandler,
     hasAutomationHandler,
+    hasCommandsHandler = false,
+    commandsNeedYou = false,
     hasRelatedHandler,
     hasCommentsHandler,
     canBrowseWorkspace = true,
@@ -279,6 +290,20 @@ function buildWorkspaceGroup(input: BuildSessionToolActionsInput): SessionToolSp
       label: 'Automation',
       hint: 'What this chat waits for, and reminders',
       icon: Workflow,
+    });
+  }
+
+  // Beside Automation: both are about what runs for this chat without a person typing.
+  if (hasCommandsHandler) {
+    actions.push({
+      id: 'commands',
+      label: 'Commands',
+      hint: commandsNeedYou
+        ? 'Approved commands — a revision is waiting for your review'
+        : 'Approved commands, their status and runs',
+      icon: SquareTerminal,
+      badge: commandsNeedYou ? 1 : undefined,
+      badgeNeedsAttention: commandsNeedYou,
     });
   }
 

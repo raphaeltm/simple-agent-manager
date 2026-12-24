@@ -75,12 +75,7 @@ function selectLocalCandidatePage(
            COALESCE(ics.workspace_id, cs.workspace_id) AS workspace_id,
            COALESCE(ics.task_id, cs.task_id) AS task_id,
            COALESCE(
-             CASE
-               WHEN wa.last_message_at IS NULL THEN wa.last_terminal_activity_at
-               WHEN wa.last_terminal_activity_at IS NULL THEN wa.last_message_at
-               WHEN wa.last_terminal_activity_at > wa.last_message_at THEN wa.last_terminal_activity_at
-               ELSE wa.last_message_at
-             END,
+             wa.last_message_at,
              wa.created_at,
              cs.updated_at,
              cs.created_at,

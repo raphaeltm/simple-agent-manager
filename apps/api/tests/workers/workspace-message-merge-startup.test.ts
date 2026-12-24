@@ -106,23 +106,33 @@ it('keeps historical same-incarnation retries byte-identical across changed batc
   expect(await contents(f)).toEqual(before);
 });
 
-it('treats null-to-rotated callback generation as a new identity and rejects the retired callback', async () => {
-  const f = await startup();
-  await deliver(f, chunks(f, ['initial ', 'reply']));
-  const generation = crypto.randomUUID();
-  await env.DATABASE.prepare('UPDATE workspaces SET callback_generation = ? WHERE id = ?')
-    .bind(generation, f.workspace)
-    .run();
-  const token = await signCurrentWorkspaceCallbackToken(f.workspace, env);
-  await deliver(f, chunks(f, ['rotated ', 'reply'], 1, 'rotated'), f.incarnation, token);
-  expect(await contents(f)).toEqual(['initial reply', 'rotated reply']);
-  const retired = await SELF.fetch(
-    `https://api.test.example.com/api/workspaces/${f.workspace}/messages`,
-    {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${f.token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: chunks(f, ['retired'], 3, 'retired') }),
+it.each(['legacy', 'fresh'])(
+  'treats rotation of a %s workspace as a new identity and rejects the retired callback',
+  async (kind) => {
+    const f = await startup();
+    if (kind === 'legacy') {
+      // Older, never-rotated workspaces predate generation assignment at placement.
+      await env.DATABASE.prepare('UPDATE workspaces SET callback_generation = NULL WHERE id = ?')
+        .bind(f.workspace)
+        .run();
+      f.token = await signCurrentWorkspaceCallbackToken(f.workspace, env);
     }
-  );
-  expect(retired.status).toBe(401);
-});
+    await deliver(f, chunks(f, ['initial ', 'reply']));
+    const generation = crypto.randomUUID();
+    await env.DATABASE.prepare('UPDATE workspaces SET callback_generation = ? WHERE id = ?')
+      .bind(generation, f.workspace)
+      .run();
+    const token = await signCurrentWorkspaceCallbackToken(f.workspace, env);
+    await deliver(f, chunks(f, ['rotated ', 'reply'], 1, 'rotated'), f.incarnation, token);
+    expect(await contents(f)).toEqual(['initial reply', 'rotated reply']);
+    const retired = await SELF.fetch(
+      `https://api.test.example.com/api/workspaces/${f.workspace}/messages`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${f.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: chunks(f, ['retired'], 3, 'retired') }),
+      }
+    );
+    expect(retired.status).toBe(401);
+  }
+);

@@ -35,9 +35,12 @@ The environment variable \`SAM_WORKSPACE_ID\` is present when running inside a S
 - \`SAM_CHAT_SESSION_ID\` — The chat session
 - \`SAM_REPOSITORY\` — The repository (e.g., \`owner/repo\`)
 - \`SAM_BRANCH\` — The git branch
-- \`GH_TOKEN\` — GitHub token for git operations and API calls
 
 These variables are set automatically by SAM's workspace bootstrap. Agents don't need to configure anything to receive them.
+
+### GitHub Access
+
+Plain \`git fetch\` and \`git push\` work in the shell. On a GitHub project, run \`gh\` and other GitHub API calls through the \`exec_with_secrets\` tool with \`github: { access: "read" }\`, or \`"write"\` plus an \`idempotencyKey\` for a change. SAM gives that command a current token, limited by the agent profile. Don't write instructions that read \`GH_TOKEN\` in the shell.
 
 ### The Ephemeral Reality
 

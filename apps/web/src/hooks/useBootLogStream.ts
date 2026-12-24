@@ -1,8 +1,8 @@
 import type { BootLogEntry } from '@simple-agent-manager/shared';
 import { useEffect, useRef, useState } from 'react';
 
-import { getTerminalToken } from '../lib/api';
-import { getAuthEpoch, isAuthRevoked, registerTerminalCleanup } from '../lib/terminal-cleanup';
+import { getWorkspaceConnectionToken } from '../lib/api';
+import { getAuthEpoch, isAuthRevoked, registerAuthCleanup } from '../lib/auth-cleanup';
 
 interface BootLogWSMessage {
   type: 'log' | 'complete';
@@ -61,7 +61,7 @@ export function useBootLogStream(
 
   // Close boot log WebSocket on logout/account switch
   useEffect(() => {
-    return registerTerminalCleanup(() => {
+    return registerAuthCleanup(() => {
       cleanupWebSocket(wsRef, setConnected);
     });
   }, []);
@@ -79,7 +79,7 @@ export function useBootLogStream(
     const connect = async () => {
       try {
         const epochAtStart = getAuthEpoch();
-        const { token } = await getTerminalToken(workspaceId);
+        const { token } = await getWorkspaceConnectionToken(workspaceId);
         if (cancelled || !mountedRef.current || isAuthRevoked() || getAuthEpoch() !== epochAtStart) return;
 
         const url = new URL(workspaceUrl);

@@ -425,6 +425,7 @@ func (s *Server) writeSecretExecSnapshot(w http.ResponseWriter, job *persistence
 
 // Shutdown owns cancellation before the persistence store is closed.
 func (s *Server) stopSecretExecutions(ctx context.Context) {
+	s.stopApprovedCommands(ctx)
 	s.secretExecMu.Lock()
 	jobs := make([]*secretExecState, 0, len(s.secretExecJobs))
 	for _, state := range s.secretExecJobs {
@@ -463,6 +464,7 @@ func (s *Server) resolveSecretExecContext(ctx context.Context, workspaceID, sess
 }
 
 func (s *Server) cancelSecretExecutionsForOwner(workspace, session string) {
+	s.cancelApprovedCommandsForOwner(workspace, session)
 	s.secretExecMu.Lock()
 	defer s.secretExecMu.Unlock()
 	for _, job := range s.secretExecJobs {

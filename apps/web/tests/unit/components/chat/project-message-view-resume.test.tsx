@@ -37,7 +37,7 @@ const mockResetIdleTimer = vi.fn();
 const mockGetChatSession = vi.fn();
 const mockGetWorkspace = vi.fn();
 const mockGetNode = vi.fn();
-const mockGetTerminalToken = vi.fn();
+const mockGetWorkspaceConnectionToken = vi.fn();
 const mockSendFollowUpPrompt = vi.fn();
 const mockCancelAgentPrompt = vi.fn();
 const mockGetTranscribeApiUrl = vi.fn().mockReturnValue('https://api.example.com/transcribe');
@@ -54,7 +54,7 @@ vi.mock('../../../../src/lib/api', async (importOriginal) => ({
   getChatSession: (...args: unknown[]) => mockGetChatSession(...args),
   getWorkspace: (...args: unknown[]) => mockGetWorkspace(...args),
   getNode: (...args: unknown[]) => mockGetNode(...args),
-  getTerminalToken: (...args: unknown[]) => mockGetTerminalToken(...args),
+  getWorkspaceConnectionToken: (...args: unknown[]) => mockGetWorkspaceConnectionToken(...args),
   sendFollowUpPrompt: (...args: unknown[]) => mockSendFollowUpPrompt(...args),
   cancelAgentPrompt: (...args: unknown[]) => mockCancelAgentPrompt(...args),
   getTranscribeApiUrl: () => mockGetTranscribeApiUrl(),
@@ -209,7 +209,7 @@ describe('ProjectMessageView — auto-resume', () => {
     });
     mockGetWorkspace.mockResolvedValue({ id: WORKSPACE_ID, nodeId: 'node-1' });
     mockGetNode.mockResolvedValue({ id: 'node-1', name: 'test-node' });
-    mockGetTerminalToken.mockResolvedValue({ token: 'test-token' });
+    mockGetWorkspaceConnectionToken.mockResolvedValue({ token: 'test-token' });
     mockResetIdleTimer.mockResolvedValue({ cleanupAt: Date.now() + 1800_000 });
     mockResumeAgentSession.mockResolvedValue({ id: AGENT_SESSION_ID, status: 'running' });
     mockSendFollowUpPrompt.mockResolvedValue({ status: 'accepted', sessionId: AGENT_SESSION_ID });
@@ -363,7 +363,7 @@ describe('ProjectMessageView — auto-resume on page visit', () => {
     });
     mockGetWorkspace.mockResolvedValue({ id: WORKSPACE_ID, nodeId: 'node-1' });
     mockGetNode.mockResolvedValue({ id: 'node-1', name: 'test-node' });
-    mockGetTerminalToken.mockResolvedValue({ token: 'test-token' });
+    mockGetWorkspaceConnectionToken.mockResolvedValue({ token: 'test-token' });
     mockResetIdleTimer.mockResolvedValue({ cleanupAt: Date.now() + 1800_000 });
     mockResumeAgentSession.mockResolvedValue({ id: AGENT_SESSION_ID, status: 'running' });
     mockSendFollowUpPrompt.mockResolvedValue({ status: 'accepted', sessionId: AGENT_SESSION_ID });
@@ -593,7 +593,7 @@ describe('ProjectMessageView — runtime recovery messages (real ApiClientError)
     mockActiveSession();
     mockGetWorkspace.mockResolvedValue({ id: WORKSPACE_ID, nodeId: 'node-1' });
     mockGetNode.mockResolvedValue({ id: 'node-1', name: 'test-node' });
-    mockGetTerminalToken.mockResolvedValue({ token: 'test-token' });
+    mockGetWorkspaceConnectionToken.mockResolvedValue({ token: 'test-token' });
     mockResetIdleTimer.mockResolvedValue({ cleanupAt: Date.now() + 1800_000 });
     mockResumeAgentSession.mockResolvedValue({ id: AGENT_SESSION_ID, status: 'running' });
     mockSendFollowUpPrompt.mockResolvedValue({ status: 'accepted', sessionId: AGENT_SESSION_ID });
@@ -677,7 +677,7 @@ describe('ProjectMessageView — delivery/resume failure UX', () => {
     mockActiveSession();
     mockGetWorkspace.mockResolvedValue({ id: WORKSPACE_ID, nodeId: 'node-1' });
     mockGetNode.mockResolvedValue({ id: 'node-1', name: 'test-node' });
-    mockGetTerminalToken.mockResolvedValue({ token: 'test-token' });
+    mockGetWorkspaceConnectionToken.mockResolvedValue({ token: 'test-token' });
     mockResetIdleTimer.mockResolvedValue({ cleanupAt: Date.now() + 1800_000 });
     mockResumeAgentSession.mockResolvedValue({ id: AGENT_SESSION_ID, status: 'running' });
     mockSendFollowUpPrompt.mockResolvedValue({ status: 'accepted', sessionId: AGENT_SESSION_ID });
@@ -805,7 +805,7 @@ describe('ProjectMessageView — resume re-entrancy (UX4)', () => {
     });
     mockGetWorkspace.mockResolvedValue({ id: WORKSPACE_ID, nodeId: 'node-1' });
     mockGetNode.mockResolvedValue({ id: 'node-1', name: 'test-node' });
-    mockGetTerminalToken.mockResolvedValue({ token: 'test-token' });
+    mockGetWorkspaceConnectionToken.mockResolvedValue({ token: 'test-token' });
     mockResetIdleTimer.mockResolvedValue({ cleanupAt: Date.now() + 1800_000 });
     mockResumeAgentSession.mockResolvedValue({ id: AGENT_SESSION_ID, status: 'running' });
     mockSendFollowUpPrompt.mockResolvedValue({ status: 'accepted', sessionId: AGENT_SESSION_ID });

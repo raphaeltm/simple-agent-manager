@@ -1,6 +1,6 @@
 ---
 title: Architecture Overview
-description: How SAM's components fit together — from the browser to the VM terminal.
+description: How SAM's components fit together — from the browser to the VM agent.
 ---
 
 SAM is a serverless platform for ephemeral AI coding environments. The architecture splits into three layers: **edge** (Cloudflare), **compute** (cloud VMs — Hetzner, Scaleway, Vultr, Infomaniak, DigitalOcean, UpCloud, or GCP), and **external services** (GitHub, DNS).
@@ -15,7 +15,6 @@ The optional [SAM account assistant](/docs/architecture/sam-account-assistant/) 
 graph TD
     subgraph Browser
         SPA["React SPA<br/>(app.domain)"]
-        XTERM["xterm.js"]
         CHAT["Agent Chat"]
         NOTIF["Notifications"]
         CMDK["Command Palette"]
@@ -46,7 +45,6 @@ graph TD
 
     subgraph VM["Cloud VM (Hetzner / Scaleway / Vultr / Infomaniak / DigitalOcean / UpCloud / GCP)"]
         subgraph AGENT["VM Agent (Go, :8443)"]
-            PTY["PTY Manager"]
             CM["Container Manager"]
             ACP["ACP Gateway"]
             PS["Port Scanner"]
@@ -103,22 +101,22 @@ The API Worker (`apps/api/`) is a Hono application handling:
 
 ### Key Route Groups
 
-| Route                   | Purpose                                                                        |
-| ----------------------- | ------------------------------------------------------------------------------ |
-| `/api/auth/*`           | GitHub OAuth sign-in/out, sessions                                             |
-| `/api/nodes/*`          | Node CRUD, lifecycle, health callbacks                                         |
-| `/api/workspaces/*`     | Workspace CRUD, lifecycle, boot logs, agent sessions                           |
-| `/api/projects/*`       | Project CRUD, runtime config, ideas, chat sessions, file proxy                 |
-| `/api/credentials/*`    | Cloud provider + agent API key management                                      |
-| `/api/notifications/*`  | Notification list, preferences, WebSocket, and Web Push subscriptions          |
-| `/api/tasks/*`          | Idea submission, lifecycle, status updates                                     |
-| `/api/github/*`         | GitHub App installations, repos                                                |
-| `/api/terminal/token`   | Workspace JWT for WebSocket auth                                               |
-| `/api/agent/*`          | VM Agent binary download (VM/cloud-init path; container image has it baked in) |
-| `/api/bootstrap/:token` | One-time credential injection                                                  |
-| `/api/admin/*`          | Admin dashboard, error logs, real-time log stream                              |
-| `/api/tts/*`            | Text-to-speech synthesis                                                       |
-| `/api/transcribe`       | Voice-to-text transcription                                                    |
+| Route                             | Purpose                                                                        |
+| --------------------------------- | ------------------------------------------------------------------------------ |
+| `/api/auth/*`                     | GitHub OAuth sign-in/out, sessions                                             |
+| `/api/nodes/*`                    | Node CRUD, lifecycle, health callbacks                                         |
+| `/api/workspaces/*`               | Workspace CRUD, lifecycle, boot logs, agent sessions                           |
+| `/api/projects/*`                 | Project CRUD, runtime config, ideas, chat sessions, file proxy                 |
+| `/api/credentials/*`              | Cloud provider + agent API key management                                      |
+| `/api/notifications/*`            | Notification list, preferences, WebSocket, and Web Push subscriptions          |
+| `/api/tasks/*`                    | Idea submission, lifecycle, status updates                                     |
+| `/api/github/*`                   | GitHub App installations, repos                                                |
+| `/api/workspace-connection/token` | Workspace JWT for WebSocket auth                                               |
+| `/api/agent/*`                    | VM Agent binary download (VM/cloud-init path; container image has it baked in) |
+| `/api/bootstrap/:token`           | One-time credential injection                                                  |
+| `/api/admin/*`                    | Admin dashboard, error logs, real-time log stream                              |
+| `/api/tts/*`                      | Text-to-speech synthesis                                                       |
+| `/api/transcribe`                 | Voice-to-text transcription                                                    |
 
 Instant images bake the agent and a version manifest readable by the image's `node` user
 (`apps/api/Dockerfile.vm-agent-container`). A failed baked-artifact check returns `baked_artifact_missing`
@@ -391,7 +389,6 @@ The VM Agent (`packages/vm-agent/`) is a Go binary running on each node:
 
 | Subsystem         | Package                   | Responsibility                                                  |
 | ----------------- | ------------------------- | --------------------------------------------------------------- |
-| PTY Manager       | `internal/pty/`           | Terminal multiplexing, ring buffer replay                       |
 | Container Manager | `internal/container/`     | Docker exec, devcontainer CLI                                   |
 | ACP Gateway       | `internal/acp/`           | Agent protocol, streaming responses, notification serialization |
 | Port Scanner      | `internal/ports/`         | Auto-detect listening ports, build proxy URLs                   |

@@ -11,6 +11,7 @@ export {
   GITHUB_REPOSITORY_MAX_PAGE,
   GITHUB_REPOSITORY_PAGE_SIZE,
   GITHUB_REPOSITORY_SCAN_LIMIT,
+  GitHubInstallationTokenError,
   type GitHubRepositoryAccess,
   type GitHubRepositoryMetadata,
   type GitHubUserOrganization,
@@ -19,7 +20,11 @@ export {
   MAX_GITHUB_INSTALLATION_TOKEN_REFRESH_MARGIN_SECONDS,
   type UserAccessibleInstallation,
 } from './github-app-common';
-export { getInstallationAccount, getInstallationRepositories } from './github-app-installation';
+export {
+  getInstallationAccount,
+  getInstallationPermissions,
+  getInstallationRepositories,
+} from './github-app-installation';
 export {
   getRepositoryGitmodules,
   getRepositoryMetadata,

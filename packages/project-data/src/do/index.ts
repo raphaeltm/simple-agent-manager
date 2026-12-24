@@ -2914,9 +2914,6 @@ export class ProjectData extends DurableObject<Env> {
     this.broadcastEvent('session.agent_completed', { sessionId, agentCompletedAt: now }, sessionId);
   }
 
-  updateTerminalActivity(workspaceId: string, sessionId: string | null): void {
-    activity.updateTerminalActivity(this.sql, workspaceId, sessionId);
-  }
   cleanupWorkspaceActivity(workspaceId: string): void {
     activity.cleanupWorkspaceActivity(this.sql, workspaceId);
   }
