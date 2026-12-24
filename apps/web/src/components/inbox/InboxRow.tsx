@@ -88,7 +88,8 @@ export function InboxMetaLine({
   if (item.topic) segments.push({ key: 'topic', text: item.topic, flexible: true });
   segments.push({ key: 'age', text: rowAge(item, now) });
   const files = item.fileCount ?? 0;
-  if (files > 0)
+  // Shown at zero too when older files were left out of the count (rule 65).
+  if (files > 0 || item.filesTruncated)
     segments.push({
       key: 'files',
       // The same number the item's paperclip shows ("3+" when older files are not counted).

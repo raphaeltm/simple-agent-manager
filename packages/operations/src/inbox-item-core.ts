@@ -298,7 +298,7 @@ export async function getInboxItem(
     context: input.context && context ? { before: context.before, since: context.since } : null,
     task,
     conversation: read.conversation,
-    ...(read.files ? { files: read.files.files, filesTruncated: read.files.truncated } : {}),
+    ...(read.files ? { files: read.files.files } : {}),
   };
 }
 

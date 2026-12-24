@@ -47,6 +47,7 @@ export function InboxFileLinkCard({
 }) {
   const queryScope = useQueryScope();
   const factsId = useId();
+  const captionId = useId();
   const file = useQuery({
     ...libraryFileQueryOptions(queryScope, projectId, link.id),
     enabled: Boolean(queryScope),
@@ -61,12 +62,12 @@ export function InboxFileLinkCard({
   const card = compact ? `${CARD} max-w-none` : CARD;
   if (refused !== null)
     return (
-      <div data-testid="inbox-file-card-unavailable">
+      <div data-testid="inbox-file-card-unavailable" className={card}>
         <LibraryFileTombstone
           fileName={given ?? 'File'}
-          className={card}
           reason={refused === 403 ? 'forbidden' : 'gone'}
         />
+        {caption && <div className="mt-1 text-xs break-words text-fg-secondary">{caption}</div>}
       </div>
     );
   const title = given ?? meta?.filename ?? 'File';
@@ -76,8 +77,9 @@ export function InboxFileLinkCard({
       fileId={link.id}
       filename={meta?.filename ?? given ?? undefined}
       aria-label={`Open ${title}`}
-      // The name alone would hide what the file is and how big: the facts line describes it.
-      aria-describedby={factsId}
+      // The name alone would hide what the file is and how big, and where it is in the
+      // conversation: the facts line and the caption describe it.
+      aria-describedby={caption ? `${factsId} ${captionId}` : factsId}
       data-testid="inbox-file-card"
       onClick={onOpen}
       className={`${card} cursor-pointer hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring`}
@@ -95,6 +97,7 @@ export function InboxFileLinkCard({
         markdownPreview={false}
         wrapName
         factsId={factsId}
+        captionId={captionId}
       />
     </LibraryFileLink>
   );

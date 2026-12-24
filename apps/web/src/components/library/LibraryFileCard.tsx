@@ -42,6 +42,8 @@ export interface LibraryFileCardBodyProps {
   wrapName?: boolean;
   /** An id for the facts line (label and size), so the control around the card can be described by it. */
   factsId?: string;
+  /** An id for the caption, for the same reason. */
+  captionId?: string;
 }
 
 /**
@@ -63,6 +65,7 @@ export const LibraryFileCardBody: FC<LibraryFileCardBodyProps> = ({
   onGone,
   wrapName = false,
   factsId,
+  captionId,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
   const [mdText, setMdText] = useState<string | null>(null);
@@ -167,7 +170,11 @@ export const LibraryFileCardBody: FC<LibraryFileCardBodyProps> = ({
         </div>
       )}
 
-      {caption && <div className="text-xs text-fg-secondary break-words">{caption}</div>}
+      {caption && (
+        <div id={captionId} className="text-xs text-fg-secondary break-words">
+          {caption}
+        </div>
+      )}
 
       {isHtml && <div className="text-xs text-fg-muted">Interactive · tap to open</div>}
     </div>

@@ -562,9 +562,12 @@ describe('older update notes', () => {
     ask('q');
     for (let index = 1; index <= 250; index += 1)
       noteRow(id(index), index === 151 || index === 152 ? 150 : index);
-    // Never this item's: the same times, another project and another item.
-    noteRow('foreign-project', 40, { projectId: 'p2' });
-    noteRow('other-item', 40, { itemRef: 'ask:other' });
+    // Never this item's: another project and another item, at the times the pages end at and
+    // with ids that sort before this item's, so a cursor that lost its scope would return them.
+    for (const at of [40, 51, 150]) {
+      noteRow(`a-foreign-project-${at}`, at, { projectId: 'p2' });
+      noteRow(`a-other-item-${at}`, at, { itemRef: 'ask:other' });
+    }
   }
   const expected = Array.from({ length: 250 }, (_, index) => id(250 - index));
 
@@ -752,7 +755,7 @@ describe('files of an item', () => {
       .run(note.created_at + 20, responses[1]!.id);
 
     const read = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
-    expect(read.filesTruncated).toBe(false);
+    expect(read.item.filesTruncated).toBeUndefined();
     expect(read.files).toEqual([
       {
         link: fileLink('brief', 'Brief, again'),
@@ -834,7 +837,7 @@ describe('files of an item', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const read = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
     expect(read.files?.map((entry) => entry.link.id)).toEqual(['kept']);
-    expect(read.filesTruncated).toBe(false);
+    expect(read.item.filesTruncated).toBeUndefined();
     warn.mockRestore();
   });
 
@@ -844,7 +847,6 @@ describe('files of an item', () => {
       linksRow(`t${index}`, index, [fileLink(`f${index}`)]);
     const atCap = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
     expect(atCap.files).toHaveLength(100);
-    expect(atCap.filesTruncated).toBe(false);
     expect(atCap.item.filesTruncated).toBeUndefined();
     linksRow('t101', 101, [fileLink('f101')]);
     const pastCap = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
@@ -852,16 +854,15 @@ describe('files of an item', () => {
     expect(pastCap.files?.[0]?.link.id).toBe('f101');
     // The oldest is the one left out.
     expect(pastCap.files?.map((entry) => entry.link.id)).not.toContain('f1');
-    expect(pastCap.filesTruncated).toBe(true);
     expect(pastCap.item.filesTruncated).toBe(true);
   });
 
-  it('a reader who cannot read the chat still gets the files, and nothing of the conversation', async () => {
+  it('readers of an item whose chat is gone still get its files, and nothing of the conversation', async () => {
     insert('users', { id: 'mate', name: 'Mate', email: 'mate@x.test', status: 'active' });
     insert('project_members', {
       project_id: 'p',
       user_id: 'mate',
-      role: 'member',
+      role: 'viewer',
       status: 'active',
     });
     ask('q', {
@@ -873,31 +874,48 @@ describe('files of an item', () => {
     payload(await update({ why: 'Changed.', note: 'For the chat readers.' }));
     payload(await respond({ links: [{ kind: 'file', id: 'report' }] }));
     edge.comments.mockResolvedValue({ threads: [...stored.values()], hasMore: false });
-    edge.access.mockImplementation(
-      async (_env: unknown, _project: string, _session: string, userId: string) => ({
-        session: { id: 'chat' },
-        access: { found: userId === 'owner' },
-      })
-    );
-    const mate = await getInboxItem(ctx('mate'), { projectId: 'p', ref: 'ask:q' });
-    expect(mate.conversation).toBeNull();
-    expect(mate.context).toBeNull();
-    expect(mate.files?.map((entry) => entry.link.id).sort()).toEqual(['brief', 'report']);
-    expect(mate.item.fileCount).toBe(2);
-    // Control: the chat's reader gets the same files and the conversation.
-    const owner = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
-    expect(owner.files).toEqual(mate.files);
-    expect(owner.conversation?.responses).toHaveLength(1);
-    expect(owner.conversation?.updates).toHaveLength(1);
+    // Control: with the chat there, both readers get the files and the conversation.
+    for (const reader of ['owner', 'mate']) {
+      const read = await getInboxItem(ctx(reader), { projectId: 'p', ref: 'ask:q' });
+      expect(read.files?.map((entry) => entry.link.id).sort()).toEqual(['brief', 'report']);
+      expect(read.conversation?.responses).toHaveLength(1);
+      expect(read.conversation?.updates).toHaveLength(1);
+    }
+    // The chat is gone (`loadSessionReadAccess` finds no session): nobody reads a conversation.
+    edge.access.mockResolvedValue({ session: null, access: { found: false } });
+    for (const reader of ['owner', 'mate']) {
+      const read = await getInboxItem(ctx(reader), { projectId: 'p', ref: 'ask:q' });
+      expect(read.conversation).toBeNull();
+      expect(read.context).toBeNull();
+      expect(read.files?.map((entry) => entry.link.id).sort()).toEqual(['brief', 'report']);
+      expect(read.item.fileCount).toBe(2);
+    }
   });
 
-  it('a continuation read lists no files and reads none', async () => {
+  it('a continuation read lists no files, whichever stream it continues', async () => {
     ask('q');
     linksRow('t1', 10, [fileLink('mine')]);
     const prepare = vi.spyOn(env.DATABASE, 'prepare');
-    const next = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q', replyCursor: '5000' });
-    expect(next.files).toBeUndefined();
-    expect(next.item.fileCount).toBeUndefined();
+    for (const cursor of [
+      { replyCursor: '5000' },
+      { responseCursor: 1 },
+      { updateCursor: '5:u1' },
+    ]) {
+      prepare.mockClear();
+      const next = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q', ...cursor });
+      expect(next.files).toBeUndefined();
+      expect(next.item.fileCount).toBeUndefined();
+      // The statement that lists files orders the item's linked responses; no continuation runs it.
+      expect(
+        prepare.mock.calls.filter(
+          ([sql]) =>
+            String(sql).includes("kind = 'response_links'") && String(sql).includes('ORDER BY')
+        )
+      ).toEqual([]);
+    }
+    // A reply continuation reads nothing from the table at all.
+    prepare.mockClear();
+    await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q', replyCursor: '5000' });
     expect(
       prepare.mock.calls.filter(([sql]) => String(sql).includes('inbox_conversation_entries'))
     ).toEqual([]);

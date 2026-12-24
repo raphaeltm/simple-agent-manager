@@ -98,8 +98,10 @@ export function InboxItemPane({
   const canArchive = item.status === 'open' && item.canAct;
   // The freshest read wins: a reply sent from the list's copy must not wait for the list.
   const canReply = (detail?.item.canReply ?? item.canReply) === true;
-  // A turn asked for from "Files in this item". It names its item: stepping drops it.
+  // A turn asked for from "Files in this item". It belongs to the item it was asked on: stepping
+  // away drops it, so coming back opens the item where it normally opens.
   const [jump, setJump] = useState<(InboxEntryJump & { ref: string }) | null>(null);
+  if (jump && jump.ref !== item.ref) setJump(null);
   const jumpSeq = useRef(0);
   const showTurn = useCallback(
     (target: Omit<InboxEntryJump, 'seq'>) => {
@@ -161,8 +163,9 @@ export function InboxItemPane({
           key={item.ref}
           projectId={item.projectId}
           files={detail?.files ?? null}
-          truncated={(detail ? detail.filesTruncated : item.filesTruncated) === true}
+          truncated={(detail ? detail.item.filesTruncated : item.filesTruncated) === true}
           listedCount={item.fileCount ?? 0}
+          conversationReadable={!detail || detail.conversation != null}
           now={now}
           onJump={showTurn}
         />
@@ -199,7 +202,7 @@ export function InboxItemPane({
             viewerId={viewerId}
             stackPosition={position}
             headingRef={headingRef}
-            jump={jump?.ref === item.ref ? jump : null}
+            jump={jump}
             detail={
               item.answerSpec.type === 'interaction' ? (
                 <InboxPermissionSummary detail={permission.detail} />

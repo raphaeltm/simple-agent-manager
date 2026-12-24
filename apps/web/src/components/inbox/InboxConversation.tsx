@@ -18,7 +18,7 @@ import {
   openingEntryKey,
   threadStatusLine,
 } from './inbox-conversation-model';
-import { holdOpeningTurn } from './inbox-opening-scroll';
+import { findConversationTurn, holdOpeningTurn } from './inbox-opening-scroll';
 import {
   AgentTurn,
   CommentTurn,
@@ -29,12 +29,7 @@ import {
 import { InboxItemBody } from './InboxItemView';
 import { ASK_CONTROLS_SLOT, useAnswerControlsHost } from './useAnswerControlsHost';
 import { useInboxConversation } from './useInboxConversation';
-import {
-  ASK_JUMP_HIGHLIGHT,
-  type InboxEntryJump,
-  SHOW_MORE_TEST_ID,
-  useInboxEntryJump,
-} from './useInboxEntryJump';
+import { ASK_JUMP_HIGHLIGHT, type InboxEntryJump, useInboxEntryJump } from './useInboxEntryJump';
 
 /**
  * Opening an item starts at `opening`: the first thing the agent did since the reader's last
@@ -48,31 +43,27 @@ function useAgentArrivals(
   settled: boolean,
   latest: string | null,
   opening: string | null,
-  threadRef: RefObject<HTMLDivElement | null>
+  threadRef: RefObject<HTMLDivElement | null>,
+  hold: RefObject<(() => void) | null>
 ): string {
   const seen = useRef<string | null | undefined>(undefined);
   const [announcement, setAnnouncement] = useState('');
-  const releaseHold = useRef<(() => void) | null>(null);
   const pendingAnnouncement = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(
     () => () => {
-      releaseHold.current?.();
+      hold.current?.();
       clearTimeout(pendingAnnouncement.current);
     },
-    []
+    [hold]
   );
   useEffect(() => {
     if (!settled) return;
     if (seen.current === undefined) {
       seen.current = latest;
-      if (!opening) return;
       const thread = threadRef.current;
-      if (!thread) return;
-      for (const turn of thread.querySelectorAll<HTMLElement>('[data-entry-key]'))
-        if (turn.dataset.entryKey === opening) {
-          releaseHold.current = holdOpeningTurn(thread, turn);
-          break;
-        }
+      const turn = opening && thread ? findConversationTurn(thread, opening) : null;
+      // Not over a turn the reader already asked for (`useInboxEntryJump` holds that one).
+      if (thread && turn && !hold.current) hold.current = holdOpeningTurn(thread, turn);
       return;
     }
     if (latest && latest !== seen.current) {
@@ -86,7 +77,7 @@ function useAgentArrivals(
       clearTimeout(pendingAnnouncement.current);
       pendingAnnouncement.current = setTimeout(() => setAnnouncement(text), 0);
     }
-  }, [settled, latest, opening, threadRef]);
+  }, [settled, latest, opening, threadRef, hold]);
   return announcement;
 }
 
@@ -129,25 +120,31 @@ export function InboxConversationThread({
   });
   const lastAgentTurn = latestAgentEntryKey(thread.entries);
   const latestReply = item.latestReply;
-  const repliedAt = latestReply ? Date.parse(latestReply.repliedAt) : Number.NaN;
-  const opening = openingEntryKey(
-    thread.entries,
-    viewerId,
-    Number.isFinite(repliedAt) ? repliedAt : null
-  );
-  const newSince = newSinceReplyKey(
-    thread.entries,
-    viewerId,
-    latestReply && Number.isFinite(repliedAt) ? { userId: latestReply.userId, at: repliedAt } : null
-  );
-  const status = threadStatusLine(item, thread.entries);
+  // The item's own record of its latest reply: the same mark for where the item opens and for
+  // the "New since your reply" line, so the two cannot disagree.
+  const replyMark = useMemo(() => {
+    const at = latestReply ? Date.parse(latestReply.repliedAt) : Number.NaN;
+    return latestReply && Number.isFinite(at) ? { userId: latestReply.userId, at } : null;
+  }, [latestReply]);
+  const opening = openingEntryKey(thread.entries, viewerId, replyMark);
+  const newSince = newSinceReplyKey(thread.entries, viewerId, replyMark);
+  const status = threadStatusLine(item, thread.entries, viewerId);
   const names = useMemo(
     () => new Map(latestReply ? [[latestReply.userId, latestReply.name]] : []),
     [latestReply]
   );
   const threadRef = useRef<HTMLDivElement>(null);
-  const announcement = useAgentArrivals(thread.settled, lastAgentTurn, opening, threadRef);
-  const jumped = useInboxEntryJump(threadRef, jump, thread);
+  // The one turn held in place while what is above it loads: the opening turn, then any turn
+  // the reader jumps to.
+  const hold = useRef<(() => void) | null>(null);
+  const announcement = useAgentArrivals(thread.settled, lastAgentTurn, opening, threadRef, hold);
+  const jumped = useInboxEntryJump(
+    threadRef,
+    jump,
+    // Without a conversation there is no page to wait for.
+    { ...thread, settled: thread.settled || conversation === null },
+    hold
+  );
   const hasControls = controls !== null && controls !== undefined && controls !== false;
   const controlsHost = useAnswerControlsHost(
     threadRef,
@@ -178,7 +175,9 @@ export function InboxConversationThread({
           <button
             type="button"
             onClick={thread.loadMore}
-            data-testid={SHOW_MORE_TEST_ID}
+            data-testid="inbox-show-more"
+            // Where a jump ends when it cannot reach its turn (`useInboxEntryJump`).
+            data-show-more=""
             aria-disabled={thread.loadingMore}
             aria-busy={thread.loadingMore}
             className="min-h-11 cursor-pointer rounded-md border-0 bg-transparent px-1 text-sm text-accent hover:underline aria-disabled:cursor-default aria-disabled:text-fg-muted aria-disabled:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
@@ -200,14 +199,22 @@ export function InboxConversationThread({
       })}
       {status && (
         <p
-          className="m-0 flex items-center justify-center gap-2 text-center text-[13px] text-fg-muted"
+          className={`m-0 flex items-center justify-center gap-2 text-center text-[13px] ${
+            status.tone === 'problem' ? 'text-warning-fg' : 'text-fg-muted'
+          }`}
           data-testid="inbox-thread-status"
+          data-tone={status.tone}
         >
+          {/* Amber is for what needs the reader; a reply the agent has is work in progress. */}
           <span
             aria-hidden="true"
-            className="h-2 w-2 shrink-0 rounded-full bg-[var(--sam-color-warning)]"
+            className={`h-2 w-2 shrink-0 rounded-full ${
+              status.tone === 'problem'
+                ? 'bg-[var(--sam-color-warning)]'
+                : 'bg-[var(--sam-count-active)]'
+            }`}
           />
-          {status}
+          {status.text}
         </p>
       )}
     </div>
@@ -264,8 +271,8 @@ function NewSinceReply() {
   return (
     <div
       className="flex items-center gap-2"
-      role="separator"
-      // The turn after it opens with room for this line (`AgentTurn`).
+      // No separator role: that would hide the words from a screen reader. The turn after it
+      // opens with room for this line (`AgentTurn`).
       data-new-since=""
       data-testid="inbox-new-since"
     >

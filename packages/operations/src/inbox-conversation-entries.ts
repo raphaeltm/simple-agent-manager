@@ -25,9 +25,9 @@ import * as v from 'valibot';
 
 import { OperationError } from './errors';
 import {
-  inboxItemFiles,
   type InboxResponseLinks,
   itemResponseLinksStatement,
+  listedItemFiles,
   ResponseLinksDetailSchema,
 } from './inbox-item-files';
 import { InboxLinksSchema, parseInboxLinks } from './inbox-rows';
@@ -321,29 +321,22 @@ export async function withConversationEntries(
       )
   );
   const updatesAt = at(readUpdates, () =>
-    after === null
-      ? db
-          .prepare(
-            `SELECT id, kind, thread_id, detail_json, created_at FROM inbox_conversation_entries
-              WHERE project_id = ? AND item_ref = ? AND kind = 'update'
-              ORDER BY created_at DESC, id DESC LIMIT ?`
-          )
-          .bind(input.projectId, input.itemRef, input.updatesMax + 1)
-      : db
-          .prepare(
-            `SELECT id, kind, thread_id, detail_json, created_at FROM inbox_conversation_entries
-              WHERE project_id = ? AND item_ref = ? AND kind = 'update'
-                AND (created_at < ? OR (created_at = ? AND id < ?))
-              ORDER BY created_at DESC, id DESC LIMIT ?`
-          )
-          .bind(
-            input.projectId,
-            input.itemRef,
-            after.createdAt,
-            after.createdAt,
-            after.id,
-            input.updatesMax + 1
-          )
+    db
+      .prepare(
+        // A row value, so an older page seeks to its place in the index instead of re-reading
+        // every newer note. The project and item stay outside it: a cursor only ever moves
+        // within the item it was issued for.
+        `SELECT id, kind, thread_id, detail_json, created_at FROM inbox_conversation_entries
+          WHERE project_id = ? AND item_ref = ? AND kind = 'update'
+            ${after === null ? '' : 'AND (created_at, id) < (?, ?)'}
+          ORDER BY created_at DESC, id DESC LIMIT ?`
+      )
+      .bind(
+        input.projectId,
+        input.itemRef,
+        ...(after === null ? [] : [after.createdAt, after.id]),
+        input.updatesMax + 1
+      )
   );
   const filesAt = at(listFiles, () =>
     itemResponseLinksStatement(ctx, {
@@ -405,25 +398,16 @@ export async function withConversationEntries(
       ? `${oldest.created_at}:${oldest.id}`
       : null;
 
-  let files: { files: InboxItemFile[]; truncated: boolean } | null = null;
-  if (listFiles && input.files) {
-    const linked = rows(filesAt);
-    const responses: InboxResponseLinks[] = [];
-    for (const raw of linked.slice(0, input.files.max)) {
-      const read = readResponseLinks(raw);
-      if (read) responses.push(read);
-    }
-    files = {
-      files: inboxItemFiles({
-        askLinks: input.files.askLinks,
-        askCreatedAt: input.files.askCreatedAt,
-        responses,
-        updates,
-        olderUpdatesExist: nextUpdateCursor !== null,
-      }),
-      truncated: linked.length > input.files.max,
-    };
-  }
+  const files =
+    listFiles && input.files
+      ? listedItemFiles({
+          ...input.files,
+          linkedRows: rows(filesAt),
+          readRow: readResponseLinks,
+          updates,
+          olderUpdatesExist: nextUpdateCursor !== null,
+        })
+      : null;
 
   let conversation: InboxConversation | null = null;
   if (page !== null) {

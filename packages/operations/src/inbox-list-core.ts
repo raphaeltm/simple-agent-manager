@@ -30,7 +30,7 @@ import type {
 import * as v from 'valibot';
 
 import { OperationError } from './errors';
-import { listRowFileCount, listRowResponseLinksSql } from './inbox-item-files';
+import { listRowFileCount, listRowResponseLinks } from './inbox-item-files';
 import { inboxPendingDeliverySql, inboxWithAgentSql } from './inbox-reply-visibility';
 import { inboxItemFromRow, InboxRowSchema } from './inbox-rows';
 import { getInboxLimits } from './inbox-settings';
@@ -335,7 +335,7 @@ export async function listInbox(
   // The page is selected first and each of its rows then reads its own linked responses, for
   // the file count. Inside the ordered select the subquery could run for every ranked row before
   // the sort; here it runs for the page's rows only (at most `limit + 1`), each an index seek
-  // that returns at most `itemFilesMax + 1` rows.
+  // that reads at most `itemFilesMax + 1` rows and returns file ids, not the rows.
   const sql = `WITH items AS (${items.sql}),
     ranked AS (
       SELECT items.*, ${order.tier} AS sort_tier, ${order.anchor} AS stack_anchor,
@@ -343,7 +343,7 @@ export async function listInbox(
         store || ':' || item_id || ':' || COALESCE(marker_id, '') AS sort_ref
       FROM items ${actable}
     )
-    SELECT page.*, ${listRowResponseLinksSql('page.project_id', replyRefSql('page'))} AS response_links_json
+    SELECT page.*, ${listRowResponseLinks.sql('page.project_id', replyRefSql('page'))} AS response_links_json
     FROM (
       SELECT ranked.*, p.name AS project_name, ss.topic AS topic,
         t.status AS task_status, t.execution_step AS task_step
@@ -357,8 +357,13 @@ export async function listInbox(
     ) page
     ORDER BY ${keys.map((key) => `page.${key} ${order.direction}`).join(', ')}`;
   const result = await ctx.env.DATABASE.prepare(sql)
-    // In the order the placeholders appear: the items, the subquery's cap, then the page.
-    .bind(...items.params, limits.itemFilesMax + 1, ...(cursor ?? []), limit + 1)
+    // In the order the placeholders appear: the items, the subquery's caps, then the page.
+    .bind(
+      ...items.params,
+      ...listRowResponseLinks.params(limits.itemFilesMax),
+      ...(cursor ?? []),
+      limit + 1
+    )
     .all<Record<string, unknown>>();
   const rows = result.results ?? [];
   const page = rows.slice(0, limit);

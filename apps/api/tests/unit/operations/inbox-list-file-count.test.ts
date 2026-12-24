@@ -5,6 +5,7 @@
  * fixture is read through the item read to prove the row and the item agree.
  */
 import { getInboxItem, listInbox, type OperationContext } from '@simple-agent-manager/operations';
+import { listRowResponseLinks } from '@simple-agent-manager/operations/internal/inbox-item-files';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -197,16 +198,43 @@ describe('file count on list rows', () => {
     ask('other');
     linksRow('ask:q', [fileLink('kept')]);
     linksRow('ask:q', '{not json');
+    // Readable JSON that is not a list of links: nothing in it counts, nothing fails.
     linksRow('ask:q', { links: 'none' });
+    linksRow('ask:q', JSON.stringify({ links: ['text', 7, null, { kind: 'file', id: 9 }] }));
+    linksRow('ask:q', '"just text"');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const result = await listInbox(ctx(), {});
     expect(counts(result)).toEqual({ 'ask:q': 2, 'ask:other': 0 });
     expect(result.skipped).toBe(0);
-    expect(
-      warn.mock.calls.filter(([line]) =>
-        String(line).includes('inbox.list_response_links_unreadable')
-      )
-    ).toHaveLength(2);
+    const logged = warn.mock.calls
+      .map(([line]) => String(line))
+      .filter((line) => line.includes('inbox.list_response_links_unreadable'));
+    expect(logged).toHaveLength(1);
+    expect(JSON.parse(logged[0]!)).toMatchObject({
+      projectId: 'p',
+      itemRef: 'ask:q',
+      responses: 1,
+    });
+  });
+
+  it('counts a library link as a file, and never an id that is a path segment', async () => {
+    ask('q', {
+      links_json: JSON.stringify([
+        fileLink('brief'),
+        { kind: 'library', id: 'lib-ask', label: null },
+        fileLink('.'),
+        fileLink('..'),
+      ]),
+    });
+    linksRow('ask:q', [{ kind: 'library', id: 'lib-response', label: null }, fileLink('..')]);
+    const row = (await listInbox(ctx(), {})).items[0];
+    const read = await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' });
+    expect(row?.fileCount).toBe(3);
+    expect(read.files?.map((entry) => entry.link.id).sort()).toEqual([
+      'brief',
+      'lib-ask',
+      'lib-response',
+    ]);
   });
 
   it('reads the newest linked responses up to the cap and marks the count as a minimum past it', async () => {
@@ -220,6 +248,102 @@ describe('file count on list rows', () => {
     expect(pastCap).toMatchObject({ fileCount: 100, filesTruncated: true });
   });
 
+  describe('with inbox.itemFilesMax set to 10', () => {
+    beforeEach(() =>
+      insert('platform_settings', {
+        key: 'inbox.itemFilesMax',
+        value: '10',
+        updated_at: '2026-12-24T00:00:00Z',
+      })
+    );
+    const both = async () => ({
+      row: (await listInbox(ctx(), {})).items[0],
+      read: await getInboxItem(ctx(), { projectId: 'p', ref: 'ask:q' }),
+    });
+
+    it('a response older than the newest ten is not read, and the row and the item say so', async () => {
+      ask('q');
+      linksRow('ask:q', [fileLink('too-old')]);
+      for (let index = 0; index < 10; index += 1) linksRow('ask:q', [fileLink('current')]);
+      const { row, read } = await both();
+      expect(row).toMatchObject({ fileCount: 1, filesTruncated: true });
+      expect(read.files?.map((entry) => entry.link.id)).toEqual(['current']);
+      expect(read.item).toMatchObject({ fileCount: 1, filesTruncated: true });
+    });
+
+    it('exactly ten linked responses are all read, with nothing left out', async () => {
+      ask('q');
+      for (let index = 0; index < 10; index += 1) linksRow('ask:q', [fileLink(`f${index}`)]);
+      const { row, read } = await both();
+      expect(row?.fileCount).toBe(10);
+      expect(row?.filesTruncated).toBeUndefined();
+      expect(read.files).toHaveLength(10);
+      expect(read.item.filesTruncated).toBeUndefined();
+    });
+
+    it('lists and counts at most ten files, newest kept, however many a few responses carry', async () => {
+      ask('q', { links_json: JSON.stringify([fileLink('on-the-ask')]) });
+      const six = (prefix: string) =>
+        ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => fileLink(`${prefix}-${id}`));
+      // Both after the item was filed.
+      linksRow('ask:q', six('old'), { createdAt: 2_000 });
+      linksRow('ask:q', six('new'), { createdAt: 3_000 });
+      const { row, read } = await both();
+      expect(row).toMatchObject({ fileCount: 10, filesTruncated: true });
+      expect(read.item).toMatchObject({ fileCount: 10, filesTruncated: true });
+      expect(read.files).toHaveLength(10);
+      // Newest first: the newer response's six, then four of the older one's.
+      expect(read.files?.slice(0, 6).every((entry) => entry.link.id.startsWith('new-'))).toBe(true);
+      expect(read.files?.map((entry) => entry.link.id)).not.toContain('on-the-ask');
+    });
+
+    it('an item whose newest responses carry no file still says older files were left out', async () => {
+      ask('q');
+      linksRow('ask:q', [fileLink('early')]);
+      for (let index = 0; index < 10; index += 1)
+        linksRow('ask:q', [
+          { kind: 'pr', id: `https://github.com/o/r/pull/${index}`, label: null },
+        ]);
+      const { row, read } = await both();
+      expect(row).toMatchObject({ fileCount: 0, filesTruncated: true });
+      expect(read.files).toEqual([]);
+      expect(read.item).toMatchObject({ fileCount: 0, filesTruncated: true });
+    });
+  });
+
+  it('selects a small value for a row however large the links of its responses are', async () => {
+    // D1 fails a statement whose string passes 2,000,000 bytes, and local SQLite does not: so
+    // the size of what the subquery returns is measured here, at the limits of what a response
+    // can hold (`inbox.linksMax` at its ceiling of 100, a 500-character id, a 200-character
+    // label, text that takes three bytes a character).
+    ask('q');
+    const wide = (length: number) => '\u6f22'.repeat(length);
+    for (let response = 0; response < 101; response += 1)
+      linksRow('ask:q', [
+        fileLink(`file-${response}`, wide(200)),
+        ...Array.from({ length: 99 }, (_, index) => ({
+          kind: 'pr',
+          id: `https://github.com/o/r/pull/${index}?q=${wide(460)}`,
+          label: wide(200),
+        })),
+      ]);
+    const stored = sqlite
+      .prepare(
+        'SELECT SUM(LENGTH(CAST(detail_json AS BLOB))) AS bytes FROM inbox_conversation_entries'
+      )
+      .get() as { bytes: number };
+    expect(stored.bytes).toBeGreaterThan(2_000_000);
+    const selected = sqlite
+      .prepare(`SELECT ${listRowResponseLinks.sql("'p'", "'ask:q'")} AS value`)
+      .get(...listRowResponseLinks.params(100)) as { value: string };
+    expect(Buffer.byteLength(selected.value)).toBeLessThan(10_000);
+    expect(JSON.parse(selected.value)).toMatchObject({ rows: 101, bad: 0 });
+    expect((await listInbox(ctx(), {})).items[0]).toMatchObject({
+      fileCount: 100,
+      filesTruncated: true,
+    });
+  });
+
   it('keeps the order and the paging of the list, with counts on every page', async () => {
     for (let index = 0; index < 5; index += 1) {
       ask(`a${index}`, { source_session_id: `chat-${index}` });
@@ -231,7 +355,9 @@ describe('file count on list rows', () => {
     let pages = 0;
     do {
       const page = await listInbox(ctx(), { limit: 2, cursor });
-      seen.push(...page.items.map((item): [string, number | undefined] => [item.ref, item.fileCount]));
+      seen.push(
+        ...page.items.map((item): [string, number | undefined] => [item.ref, item.fileCount])
+      );
       cursor = page.nextCursor ?? undefined;
       pages += 1;
     } while (cursor && pages < 10);

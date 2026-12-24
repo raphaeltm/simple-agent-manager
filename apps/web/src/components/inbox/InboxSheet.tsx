@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
  * kept there, the page behind is inert and does not scroll, Escape and the backdrop close it, and
  * focus goes back to what opened it. With `side`, it is a panel at the right edge from 768px.
  */
-export function InboxBatchSheet({
+export function InboxSheet({
   open,
   onClose,
   label,
@@ -44,7 +44,7 @@ export function InboxBatchSheet({
         tabIndex={-1}
         aria-label={`Close ${label.toLowerCase()}`}
         onClick={onClose}
-        className={`absolute inset-0 cursor-default border-0 bg-black/50 ${side ? 'md:bg-black/25' : ''}`}
+        className="sam-scrim absolute inset-0 cursor-default border-0"
       />
       <div
         ref={sheetRef}

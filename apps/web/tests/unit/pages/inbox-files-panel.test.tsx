@@ -127,9 +127,13 @@ function json(status: number, body: unknown) {
 
 let server: {
   item: InboxItem;
-  conversation: InboxConversation;
+  /** Null: the reader sees the item without its conversation. */
+  conversation: InboxConversation | null;
   files?: InboxItemFile[];
-  filesTruncated?: boolean;
+  /** Continuation cursors whose read fails. */
+  failing?: Set<string>;
+  /** The item read fails. */
+  detailFails?: boolean;
   /** More items in the list, each with a conversation that has older pages. */
   others?: InboxItem[];
   /** Held open until the test lets go: the item read has not arrived. */
@@ -157,6 +161,8 @@ function installFetch() {
         });
       const cursor = url.searchParams.get('responseCursor') ?? url.searchParams.get('updateCursor');
       // A continuation carries no files: the list comes once, with the first read.
+      if (/\/inbox\/items\//.test(path) && cursor && server.failing?.has(cursor))
+        return json(500, { error: 'INTERNAL', message: 'Could not read' });
       if (/\/inbox\/items\//.test(path) && cursor)
         return json(200, {
           item: server.item,
@@ -172,12 +178,15 @@ function installFetch() {
         });
       if (/\/inbox\/items\//.test(path)) {
         await server.detailGate;
+        if (server.detailFails) return json(500, { error: 'INTERNAL', message: 'Could not read' });
+        // As the server sends it: the item carries the count of the files listed beside it.
         return json(200, {
-          item: server.item,
-          context: { before: [], since: { messages: [], activityCount: 0, truncated: false } },
+          item: server.files ? { ...server.item, fileCount: server.files.length } : server.item,
+          context: server.conversation
+            ? { before: [], since: { messages: [], activityCount: 0, truncated: false } }
+            : null,
           conversation: server.conversation,
           ...(server.files ? { files: server.files } : {}),
-          ...(server.filesTruncated ? { filesTruncated: true } : {}),
         });
       }
       const file = /^\/api\/projects\/p1\/library\/([A-Z0-9]+)$/.exec(path)?.[1];
@@ -326,7 +335,7 @@ describe('the paperclip in an item’s top bar', () => {
       'Open Proposal',
     ]);
     expect(rows[0]?.textContent).toMatch(/In a response · [56]m ago/);
-    expect(rows[1]?.textContent).toMatch(/Added by an edit · 3[01]m ago/);
+    expect(rows[1]?.textContent).toMatch(/Added in an update · 3[01]m ago/);
     expect(rows[2]?.textContent).toMatch(/On the request · 2h( 1m)? ago/);
     expect(within(panel).queryByTestId('inbox-files-truncated')).toBeNull();
     // One list read: opening the files asked the server for nothing about the item again.
@@ -357,14 +366,133 @@ describe('the paperclip in an item’s top bar', () => {
   it('says when the item has more files than the list holds', async () => {
     threeFiles();
     server.item = { ...server.item, fileCount: 3, filesTruncated: true };
-    server.filesTruncated = true;
     renderInbox();
     const panel = await openFiles();
     expect((await filesButton()).getAttribute('aria-label')).toBe('Files in this item, 3+');
     expect(within(panel).getByTestId('inbox-files-count').textContent).toBe('3+');
-    expect(within(panel).getByTestId('inbox-files-truncated').textContent).toContain(
-      'more files than are listed here'
+    expect(within(panel).getByTestId('inbox-files-truncated').textContent).toBe(
+      'Older files are not listed here. They are in the conversation.'
     );
+  });
+
+  it('is there with "0+" when no file was counted but older ones were left out', async () => {
+    server.item = inboxItem({ fileCount: 0, filesTruncated: true });
+    server.files = [];
+    renderInbox();
+    const panel = await openFiles();
+    expect((await filesButton()).getAttribute('aria-label')).toBe('Files in this item, 0+');
+    expect(within(panel).queryAllByTestId('inbox-files-row')).toEqual([]);
+    expect(within(panel).getByTestId('inbox-files-truncated')).toBeTruthy();
+  });
+
+  it('follows the item read when it disagrees with the count the list row had', async () => {
+    // The row knew of none; the read lists two.
+    threeFiles();
+    server.item = { ...server.item, fileCount: 0 };
+    server.files = server.files?.slice(0, 2);
+    const first = renderInbox();
+    await waitFor(async () =>
+      expect((await filesButton()).getAttribute('aria-label')).toBe('Files in this item, 2')
+    );
+    first.unmount();
+
+    // The row said three; by the time the item is read it has none.
+    server.item = inboxItem({ fileCount: 3 });
+    server.files = [];
+    let arrive!: () => void;
+    server.detailGate = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    renderInbox();
+    expect((await filesButton()).getAttribute('aria-label')).toBe('Files in this item, 3');
+    await act(async () => arrive());
+    await waitFor(() => expect(screen.queryByTestId('inbox-files-button')).toBeNull());
+    // The rest of the top bar is still there.
+    expect(screen.getByRole('button', { name: 'Open chat' })).toBeTruthy();
+  });
+
+  it('stays closed with the row’s count when the item cannot be read', async () => {
+    threeFiles();
+    server.detailFails = true;
+    renderInbox();
+    const button = (await filesButton()) as HTMLButtonElement;
+    await waitFor(() => expect(requests.some((r) => r.includes('/inbox/items/'))).toBe(true));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(button.getAttribute('aria-label')).toBe('Files in this item, 3');
+    expect(button.disabled).toBe(true);
+  });
+
+  it('lists a long item a page at a time, reading only the files it shows', async () => {
+    const many = Array.from({ length: 35 }, (_, index) => `M${String(index).padStart(2, '0')}`);
+    server.item = inboxItem({ fileCount: 35 });
+    server.files = many.map((id, index) => ({
+      link: link(id, `File ${index}`),
+      addedAt: minutesAgo(index + 1),
+      source: { kind: 'ask' as const },
+    }));
+    renderInbox();
+    const panel = await openFiles();
+    expect(within(panel).getByTestId('inbox-files-count').textContent).toBe('35');
+    expect(within(panel).getAllByTestId('inbox-files-row')).toHaveLength(30);
+    const read = () => new Set(requests.filter((r) => /\/library\/M\d\d$/.test(r))).size;
+    await waitFor(() => expect(read()).toBe(30));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Show more files (5)' }));
+    expect(within(panel).getAllByTestId('inbox-files-row')).toHaveLength(35);
+    expect(within(panel).queryByTestId('inbox-files-more')).toBeNull();
+    await waitFor(() => expect(read()).toBe(35));
+  });
+
+  it('names a file the agent gave no label by its filename, on the card and on its arrow', async () => {
+    server.item = inboxItem({ links: [link('PDF', null), link('PNG', null)], fileCount: 2 });
+    server.files = [
+      // When it was added is not known (the item has older edits than were read): no age.
+      { link: link('PDF', null), addedAt: null, source: { kind: 'ask' } },
+      { link: link('PNG', null), addedAt: minutesAgo(120), source: { kind: 'ask' } },
+    ];
+    renderInbox();
+    const panel = await openFiles();
+    expect(
+      await within(panel).findByRole('button', {
+        name: 'Show inbox-v2-proposal.pdf in the conversation',
+      })
+    ).toBeTruthy();
+    expect(
+      within(panel).getByRole('button', { name: 'Show today-failure.png in the conversation' })
+    ).toBeTruthy();
+    const rows = within(panel).getAllByTestId('inbox-files-row');
+    expect(rows[0]?.textContent).toMatch(/On the request$/);
+    expect(rows[1]?.textContent).toMatch(/On the request · 2h( 1m)? ago$/);
+    // The caption is part of what the card's link is described by.
+    const card = within(rows[1]!).getByRole('link');
+    const described = (card.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent ?? '');
+    expect(described.some((text) => /On the request/.test(text))).toBe(true);
+  });
+
+  it('keeps where a file was for one that is no longer in the Library', async () => {
+    server.item = inboxItem({ fileCount: 1 });
+    server.conversation = conversation({
+      responses: [response('c1', 'Here it is.', 5, [link('GONE', 'Old report')])],
+    });
+    server.files = [
+      {
+        link: link('GONE', 'Old report'),
+        addedAt: minutesAgo(5),
+        source: { kind: 'response', threadId: 'c1' },
+      },
+    ];
+    renderInbox();
+    const panel = await openFiles();
+    const row = within(panel).getByTestId('inbox-files-row');
+    await waitFor(() => expect(row.textContent).toContain('No longer in the library'));
+    expect(row.textContent).toMatch(/In a response · [56]m ago/);
+    // Its message is still there to go to.
+    expect(
+      within(row).getByRole('button', { name: 'Show Old report in the conversation' })
+    ).toBeTruthy();
   });
 
   it('opens a file’s preview from the list, with the list out of the way', async () => {
@@ -376,11 +504,55 @@ describe('the paperclip in an item’s top bar', () => {
     const preview = await screen.findByRole('dialog');
     expect(preview.getAttribute('data-testid')).not.toBe('inbox-files-panel');
     await within(preview).findAllByText(/walkthrough\.mp4/);
+    // Closing the preview leaves the reader in the conversation, not back in the list.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByText('Here is the walkthrough.')).toBeTruthy();
+    expect(screen.queryByTestId('inbox-files-panel')).toBeNull();
   });
 });
 
+const jumpStatus = () => screen.getByTestId('inbox-jump-status').textContent;
+
+/**
+ * An item with many response pages, as the server pages them: the item read brings the first,
+ * each later page one more response (`c1`, `c2`, …). The conversation reads ten of those on its
+ * own (`VITE_INBOX_RESPONSE_AUTO_PAGES`); the file is in the response `fileThread`.
+ */
+function manyResponsePages(total: number, fileThread: string) {
+  server.item = inboxItem({ fileCount: 1 });
+  server.conversation = conversation({
+    responses: [response('c0', 'The first response.', 500)],
+    nextResponseCursor: 1,
+    hasMore: true,
+  });
+  server.files = [
+    {
+      link: link('PNG', 'Screenshot'),
+      addedAt: minutesAgo(3),
+      source: { kind: 'response', threadId: fileThread },
+    },
+  ];
+  const pages: Record<string, InboxConversation> = {};
+  for (let index = 1; index <= total; index += 1)
+    pages[String(index)] = conversation({
+      responses: [
+        response(
+          `c${index}`,
+          `Response ${index}.`,
+          500 - index,
+          `c${index}` === fileThread ? [link('PNG', 'Screenshot')] : []
+        ),
+      ],
+      nextResponseCursor: index < total ? index + 1 : null,
+      hasMore: index < total,
+    });
+  server.pages = pages;
+}
+const responseReads = () => requests.filter((r) => r.includes('responseCursor=')).length;
+
 describe('showing the message a file came from', () => {
-  it('goes to the response, marks it and says so', () =>
+  it('goes to the response, marks it, moves focus to it and says so', () =>
     recordScrolls(async (scrolled) => {
       threeFiles();
       renderInbox();
@@ -397,9 +569,9 @@ describe('showing the message a file came from', () => {
       await waitFor(() => expect(turn.hasAttribute('data-jump-highlight')).toBe(true));
       // Only that turn.
       expect(document.querySelectorAll('[data-jump-highlight]')).toHaveLength(1);
-      expect(screen.getByTestId('inbox-jump-status').textContent).toBe(
-        'Showing the message with Walkthrough.'
-      );
+      // The next Tab continues from the message, not from the paperclip.
+      expect(document.activeElement).toBe(turn);
+      await waitFor(() => expect(jumpStatus()).toBe('Showing the message with Walkthrough.'));
     }));
 
   it('goes to the edit that added a file, and to the request for a file that came with it', () =>
@@ -418,13 +590,13 @@ describe('showing the message a file came from', () => {
         within(panel).getByRole('button', { name: 'Show Proposal in the conversation' })
       );
       await waitFor(() => expect(scrolled).toEqual(['update:u1', 'inbox-ask']));
-      expect(screen.getByTestId('inbox-jump-status').textContent).toBe('Showing the request.');
-      await waitFor(() =>
-        expect(screen.getByTestId('inbox-ask').hasAttribute('data-jump-highlight')).toBe(true)
-      );
+      await waitFor(() => expect(jumpStatus()).toBe('Showing the request.'));
+      const ask = screen.getByTestId('inbox-ask');
+      await waitFor(() => expect(ask.hasAttribute('data-jump-highlight')).toBe(true));
+      expect(document.activeElement).toBe(ask);
     }));
 
-  it('asks for the same message twice and goes there both times', () =>
+  it('asks for the same message twice: goes there and says so both times', () =>
     recordScrolls(async (scrolled) => {
       threeFiles();
       renderInbox();
@@ -440,6 +612,9 @@ describe('showing the message a file came from', () => {
         await waitFor(() =>
           expect(scrolled.filter((key) => key === 'response:c1')).toHaveLength(expected)
         );
+        // Emptied first, so a screen reader reads the same line again.
+        expect(jumpStatus()).toBe('');
+        await waitFor(() => expect(jumpStatus()).toBe('Showing the message with Walkthrough.'));
       }
     }));
 
@@ -463,103 +638,173 @@ describe('showing the message a file came from', () => {
       });
       // The next item has no such message: nothing is read for it and nothing is announced.
       expect(requests.filter((r) => r.includes('updateCursor='))).toEqual([]);
-      expect(screen.getByTestId('inbox-jump-status').textContent).toBe('');
+      expect(jumpStatus()).toBe('');
       expect(scrolled).not.toContain('inbox-show-more');
     }));
 
-  it('reads more of the conversation for a message that is not on the page yet', () =>
+  it('is forgotten once the reader steps away: coming back opens the item as usual', () =>
     recordScrolls(async (scrolled) => {
-      // The edit that added the screenshot is older than the notes the first read brought.
-      server.item = inboxItem({ links: [link('PNG', 'Screenshot')], fileCount: 1 });
-      server.conversation = conversation({
-        updates: [update('u9', 5, { textChanged: true, note: 'The newest edit.' })],
-        nextUpdateCursor: 'older-notes',
-        hasMore: true,
-      });
-      server.files = [
-        {
-          link: link('PNG', 'Screenshot'),
-          addedAt: minutesAgo(90),
-          source: { kind: 'update', noteId: 'u1' },
-        },
+      threeFiles();
+      server.others = [
+        inboxItem({ ref: 'ask:next', stackKey: 'ask:next', title: 'The next item' }),
       ];
-      let release!: (page: InboxConversation) => void;
-      server.pages = {
-        'older-notes': new Promise<InboxConversation>((resolve) => {
-          release = resolve;
-        }),
-      };
       renderInbox();
-      await screen.findByText('The newest edit.');
+      // To the request: not where the item opens (that is its newest response).
+      const panel = await openFiles();
+      fireEvent.click(
+        within(panel).getByRole('button', { name: 'Show Proposal in the conversation' })
+      );
+      await waitFor(() => expect(scrolled).toContain('inbox-ask'));
+      await waitFor(() => expect(jumpStatus()).toBe('Showing the request.'));
+      fireEvent.click(screen.getByRole('button', { name: 'Next item' }));
+      await screen.findByRole('heading', { name: /The next item/ });
+      scrolled.length = 0;
+      fireEvent.click(screen.getByRole('button', { name: 'Previous item' }));
+      await screen.findByText('Here is the walkthrough.');
+      // It opens where it opens (the newest response); the old request is not replayed.
+      await waitFor(() => expect(scrolled).toContain('response:c1'));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+      expect(scrolled).not.toContain('inbox-ask');
+      expect(jumpStatus()).toBe('');
+      expect(document.querySelectorAll('[data-jump-highlight]')).toHaveLength(0);
+    }));
+
+  it('reads further pages of the conversation for a response that is not on the page yet', () =>
+    recordScrolls(async (scrolled) => {
+      // Fourteen pages: ten are read on opening, the file's response is on the twelfth.
+      manyResponsePages(14, 'c12');
+      let release!: (page: InboxConversation) => void;
+      const twelfth = (server.pages as Record<string, InboxConversation>)['12']!;
+      (server.pages as Record<string, unknown>)['12'] = new Promise<InboxConversation>(
+        (resolve) => {
+          release = resolve;
+        }
+      );
+      renderInbox();
+      await screen.findByText('Response 10.');
+      expect(responseReads()).toBe(10);
       const panel = await openFiles();
       scrolled.length = 0;
       fireEvent.click(
         within(panel).getByRole('button', { name: 'Show Screenshot in the conversation' })
       );
-      // The older page is asked for by the jump itself; nothing is scrolled to while it is read.
-      await waitFor(() =>
-        expect(requests.some((r) => r.includes('updateCursor=older-notes'))).toBe(true)
-      );
+      // The jump itself asks for the next pages: the eleventh, then the twelfth.
+      await waitFor(() => expect(requests.some((r) => r.includes('responseCursor=12'))).toBe(true));
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 30));
       });
+      // Nothing is scrolled to, marked or said while the page is being read.
       expect(scrolled).toEqual([]);
-      expect(screen.getByTestId('inbox-jump-status').textContent).toBe('');
-      await act(async () => {
-        release(
-          conversation({
-            updates: [update('u1', 90, { addedLinks: [link('PNG', 'Screenshot')] })],
-          })
-        );
-      });
-      await waitFor(() => expect(scrolled).toEqual(['update:u1']));
-      expect(screen.getByTestId('inbox-jump-status').textContent).toBe(
-        'Showing the message with Screenshot.'
-      );
+      expect(jumpStatus()).toBe('');
+      await act(async () => release(twelfth));
+      await waitFor(() => expect(scrolled).toEqual(['response:c12']));
+      await waitFor(() => expect(jumpStatus()).toBe('Showing the message with Screenshot.'));
+      // It stopped at the page that had the message.
+      expect(responseReads()).toBe(12);
     }));
 
   it('stops at "Show more" when the message is further back than it reads on its own', () =>
     recordScrolls(async (scrolled) => {
-      server.item = inboxItem({ links: [link('PNG', 'Screenshot')], fileCount: 1 });
-      server.conversation = conversation({
-        updates: [update('u-first', 1, { textChanged: true, note: 'The newest edit.' })],
-        nextUpdateCursor: 'page-1',
-        hasMore: true,
-      });
-      server.files = [
-        {
-          link: link('PNG', 'Screenshot'),
-          addedAt: minutesAgo(900),
-          source: { kind: 'update', noteId: 'never-reached' },
-        },
-      ];
-      // Every page has an older one: the walk has to stop by itself.
-      const pages: Record<string, InboxConversation> = {};
-      for (let index = 1; index <= 40; index += 1)
-        pages[`page-${index}`] = conversation({
-          updates: [update(`u-${index}`, index * 10, { textChanged: true })],
-          nextUpdateCursor: `page-${index + 1}`,
-          hasMore: true,
-        });
-      server.pages = pages;
+      // Forty pages and the file's response on none of the first twenty.
+      manyResponsePages(40, 'c35');
       renderInbox();
-      await screen.findByText('The newest edit.');
+      await screen.findByText('Response 10.');
       const panel = await openFiles();
       scrolled.length = 0;
       fireEvent.click(
         within(panel).getByRole('button', { name: 'Show Screenshot in the conversation' })
       );
       await waitFor(() => expect(scrolled).toEqual(['inbox-show-more']));
-      expect(screen.getByTestId('inbox-jump-status').textContent).toBe(
-        'the message with Screenshot is further back. Show more of the conversation to reach it.'
+      await waitFor(() =>
+        expect(jumpStatus()).toBe(
+          'The message with Screenshot is further back. Show more of the conversation to reach it.'
+        )
       );
-      // Bounded: the pages it read on its own, far fewer than there are.
-      const read = requests.filter((r) => r.includes('updateCursor=')).length;
-      expect(read).toBeGreaterThan(0);
-      expect(read).toBeLessThanOrEqual(10);
+      // Bounded: ten pages on opening and ten for the jump, of forty.
+      expect(responseReads()).toBe(20);
       expect(document.querySelectorAll('[data-jump-highlight]')).toHaveLength(0);
-      // The reader can still go on by hand.
-      expect(screen.getByRole('button', { name: 'Show more of the conversation' })).toBeTruthy();
+      // Focus is on the control that goes on by hand.
+      const more = screen.getByRole('button', { name: 'Show more of the conversation' });
+      expect(document.activeElement).toBe(more);
+    }));
+
+  it('says so, once, when the page it needs cannot be read', () =>
+    recordScrolls(async (scrolled) => {
+      manyResponsePages(14, 'c12');
+      server.failing = new Set(['11']);
+      renderInbox();
+      await screen.findByText('Response 10.');
+      const panel = await openFiles();
+      scrolled.length = 0;
+      fireEvent.click(
+        within(panel).getByRole('button', { name: 'Show Screenshot in the conversation' })
+      );
+      await waitFor(() =>
+        expect(jumpStatus()).toBe(
+          'Could not load more of the conversation to reach the message with Screenshot.'
+        )
+      );
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      });
+      // One attempt at the page that fails: no retries in a row, and nothing read past it.
+      expect(requests.filter((r) => r.includes('responseCursor=11'))).toHaveLength(1);
+      expect(responseReads()).toBe(11);
+      expect(scrolled).toEqual(['inbox-show-more']);
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Could not load more. Try again' })
+      );
+    }));
+
+  it('says so at once when the conversation already failed to load its next page', () =>
+    recordScrolls(async (scrolled) => {
+      // The first automatic page fails before the reader asks for anything.
+      manyResponsePages(14, 'c12');
+      server.failing = new Set(['1']);
+      renderInbox();
+      await screen.findByRole('button', { name: 'Could not load more. Try again' });
+      const before = responseReads();
+      const panel = await openFiles();
+      scrolled.length = 0;
+      fireEvent.click(
+        within(panel).getByRole('button', { name: 'Show Screenshot in the conversation' })
+      );
+      await waitFor(() =>
+        expect(jumpStatus()).toBe(
+          'Could not load more of the conversation to reach the message with Screenshot.'
+        )
+      );
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      });
+      // The jump asked for nothing more.
+      expect(responseReads()).toBe(before);
+    }));
+});
+
+describe('a reader who sees the item without its conversation', () => {
+  it('is shown the request for a file an update put there, and no arrow for a response’s file', () =>
+    recordScrolls(async (scrolled) => {
+      threeFiles();
+      server.conversation = null;
+      renderInbox();
+      const panel = await openFiles();
+      const rows = within(panel).getAllByTestId('inbox-files-row');
+      expect(rows).toHaveLength(3);
+      // The response is not on their page: its file can be opened, and there is nowhere to go.
+      expect(within(rows[0]!).getByRole('link', { name: 'Open Walkthrough' })).toBeTruthy();
+      expect(within(rows[0]!).queryByRole('button')).toBeNull();
+      // The update's note is not on their page either, but the file it added is on the request.
+      scrolled.length = 0;
+      fireEvent.click(
+        within(rows[1]!).getByRole('button', { name: 'Show Screenshot in the conversation' })
+      );
+      await waitFor(() => expect(scrolled).toEqual(['inbox-ask']));
+      await waitFor(() => expect(jumpStatus()).toBe('Showing the request.'));
+      expect(document.activeElement).toBe(screen.getByTestId('inbox-ask'));
+      expect(requests.filter((r) => /Cursor=/.test(r))).toEqual([]);
     }));
 });
 
@@ -649,9 +894,37 @@ describe('the conversation says where the item is', () => {
     renderInbox();
     await screen.findByText('Can you send the PDF?');
     const status = await screen.findByTestId('inbox-thread-status');
-    expect(status.textContent).toBe('With the agent. It has not responded yet.');
+    // It responded before, so "has not responded yet" alone would read as false.
+    expect(status.textContent).toBe(
+      'With the agent. It has not responded to the latest reply yet.'
+    );
+    expect(status.getAttribute('data-tone')).toBe('working');
     // The last thing in the conversation.
     expect(screen.getByTestId('inbox-conversation').lastElementChild).toBe(status);
+  });
+
+  it('says the agent has not responded yet when it never has', async () => {
+    server.item = inboxItem({ latestReply: latestReply(5), withAgent: true });
+    server.conversation = conversation({ replies: [reply('m1', 'Can you send the PDF?', 5)] });
+    renderInbox();
+    await screen.findByText('Can you send the PDF?');
+    expect((await screen.findByTestId('inbox-thread-status')).textContent).toBe(
+      'With the agent. It has not responded yet.'
+    );
+  });
+
+  it('marks a reply that may not have reached the agent as something to look into', async () => {
+    server.item = inboxItem({
+      latestReply: { ...latestReply(5), deliveryState: 'failed' },
+      withAgent: true,
+    });
+    server.conversation = conversation({ replies: [reply('m1', 'Can you send the PDF?', 5)] });
+    renderInbox();
+    const status = await screen.findByTestId('inbox-thread-status');
+    expect(status.textContent).toBe(
+      'Reply delivery not confirmed. Open the chat to check before resending.'
+    );
+    expect(status.getAttribute('data-tone')).toBe('problem');
   });
 
   it('says nothing once the agent has responded and the item is back', async () => {
@@ -683,6 +956,12 @@ describe('the list row', () => {
     const third = renderInbox(false);
     expect((await screen.findByTestId('inbox-row')).textContent).toContain('100+ files');
     third.unmount();
+
+    // None counted, but older files were left out: the row still says so.
+    server.item = inboxItem({ fileCount: 0, filesTruncated: true });
+    const fourth = renderInbox(false);
+    expect((await screen.findByTestId('inbox-row')).textContent).toContain('0+ files');
+    fourth.unmount();
 
     server.item = inboxItem();
     renderInbox(false);

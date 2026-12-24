@@ -23,8 +23,9 @@ export const INBOX_RESPONSE_AUTO_PAGES =
 
 /**
  * An item's conversation: the first page comes with the item read (`first`). When that page has
- * later responses, they are read straight away (bounded); older replies and older update notes
- * are read when the person asks for more. Background refetches keep the merged turns on screen.
+ * later responses, they are read straight away (bounded); each of those pages also brings the
+ * next older replies and update notes, and the rest are read when the person asks for more.
+ * Background refetches keep the merged turns on screen.
  */
 export function useInboxConversation({
   projectId,

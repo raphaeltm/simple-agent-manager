@@ -79,16 +79,19 @@ export interface InboxLink {
 }
 
 /**
- * Whether a link is a Library file: the kind agents attach (`file`), or `library` on items SAM
- * files. `.` and `..` are never file ids (they would resolve as path segments).
+ * The link kinds shown as a Library file. Agents attach `file`; the inbox has always shown a
+ * stored `library` link the same way, so both are listed and counted.
  */
+export const INBOX_FILE_LINK_KINDS: readonly string[] = ['file', 'library'];
+
+/** Whether `id` can be a Library file id. `.` and `..` would resolve as path segments. */
+export function isInboxFileId(id: unknown): id is string {
+  return typeof id === 'string' && id !== '' && id !== '.' && id !== '..';
+}
+
+/** Whether a link is a Library file (`INBOX_FILE_LINK_KINDS`, with an id that can be one). */
 export function isInboxFileLink(link: Pick<InboxLink, 'kind' | 'id'>): boolean {
-  return (
-    (link.kind === 'file' || link.kind === 'library') &&
-    Boolean(link.id) &&
-    link.id !== '.' &&
-    link.id !== '..'
-  );
+  return INBOX_FILE_LINK_KINDS.includes(link.kind) && isInboxFileId(link.id);
 }
 
 /**
@@ -164,7 +167,10 @@ export interface InboxItem {
    * (`inboxItemFiles`, `packages/operations/src/inbox-item-files.ts`). Zero when there are none.
    */
   fileCount?: number;
-  /** True when the item has more linked responses than one read covers: `fileCount` is a floor. */
+  /**
+   * True when the item has more files, or more responses with links, than SAM reads for it
+   * (`inbox.itemFilesMax`): `fileCount` is a floor, and older files are not listed.
+   */
   filesTruncated?: boolean;
   /** Whether this viewer may answer or archive it. */
   canAct: boolean;
@@ -245,9 +251,7 @@ export interface InboxItemFile {
   addedAt: number | null;
   /** Where it is shown: on the ask, on a response, or in the note of the edit that added it. */
   source:
-    | { kind: 'ask' }
-    | { kind: 'response'; threadId: string }
-    | { kind: 'update'; noteId: string };
+    { kind: 'ask' } | { kind: 'response'; threadId: string } | { kind: 'update'; noteId: string };
 }
 
 /** Kinds of `inbox_conversation_entries` rows (D1, migration 0278). */
@@ -322,8 +326,6 @@ export interface InboxItemResponse {
    * can see the item: a file is a reference each reader opens with their own Library access.
    */
   files?: InboxItemFile[];
-  /** True when the item has more linked responses than this read covers. */
-  filesTruncated?: boolean;
 }
 
 /** POST .../inbox/items/:ref/answer. Fields by `answerSpec.type`. */

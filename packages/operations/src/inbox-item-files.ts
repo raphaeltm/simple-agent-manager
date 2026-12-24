@@ -3,14 +3,16 @@
  *
  * Nothing is stored for this: an item's files are the file links on the ask (`asks.links_json`)
  * and on each of its responses (D1 `inbox_conversation_entries`, kind `response_links`). The
- * item read and the list both derive them here, so the count on a row and the list in the item
- * cannot disagree. A person's own reply attachments are not part of it: they are not readable
- * after sending.
+ * item read and the list both derive them here, from the same rows under the same cap
+ * (`inbox.itemFilesMax`), so the count on a row and the list in the item agree. A person's own
+ * reply attachments are not part of it: they are not readable after sending.
  */
 import {
+  INBOX_FILE_LINK_KINDS,
   type InboxItemFile,
   type InboxItemUpdateNote,
   type InboxLink,
+  isInboxFileId,
   isInboxFileLink,
 } from '@simple-agent-manager/shared';
 import * as v from 'valibot';
@@ -106,34 +108,93 @@ export function itemResponseLinksStatement(
 }
 
 /**
- * The subquery the inbox list selects for each row of a page: the `detail_json` of the item's
- * newest linked responses as a JSON array of strings (`listRowFileCount` reads it). Its one
- * placeholder takes `max + 1`. Strings, not parsed JSON: SQLite's `json()` raises on a
- * malformed value, which would fail the whole list for one bad row (rule 50).
+ * The files of an item for its first read, from the rows `itemResponseLinksStatement` returned.
+ * At most `max` linked responses are read and at most `max` files are listed, newest kept;
+ * `truncated` says either cap left something out (rule 65).
  */
-export function listRowResponseLinksSql(projectIdSql: string, itemRefSql: string): string {
-  return `(SELECT json_group_array(linked.detail_json) FROM (
-      SELECT e.detail_json FROM inbox_conversation_entries e
-       WHERE e.project_id = ${projectIdSql} AND e.item_ref = ${itemRefSql}
-         AND e.kind = 'response_links'
-       ORDER BY e.created_at DESC, e.id DESC LIMIT ?) linked)`;
+export function listedItemFiles(input: {
+  askLinks: InboxLink[];
+  askCreatedAt: number;
+  max: number;
+  /** Up to `max + 1` rows, newest first. */
+  linkedRows: Record<string, unknown>[];
+  /** Reads one row; null for a row that cannot be read (it is skipped and logged there). */
+  readRow: (raw: Record<string, unknown>) => InboxResponseLinks | null;
+  updates: Pick<InboxItemUpdateNote, 'id' | 'createdAt' | 'addedLinks'>[];
+  olderUpdatesExist: boolean;
+}): { files: InboxItemFile[]; truncated: boolean } {
+  const responses: InboxResponseLinks[] = [];
+  for (const raw of input.linkedRows.slice(0, input.max)) {
+    const read = input.readRow(raw);
+    if (read) responses.push(read);
+  }
+  const files = inboxItemFiles({
+    askLinks: input.askLinks,
+    askCreatedAt: input.askCreatedAt,
+    responses,
+    updates: input.updates,
+    olderUpdatesExist: input.olderUpdatesExist,
+  });
+  return {
+    files: files.slice(0, input.max),
+    truncated: input.linkedRows.length > input.max || files.length > input.max,
+  };
 }
 
-function unreadable(where: { projectId: string; itemRef: string }, error: unknown): void {
-  console.warn(
-    JSON.stringify({
-      event: 'inbox.list_response_links_unreadable',
-      projectId: where.projectId,
-      itemRef: where.itemRef,
-      error: error instanceof Error ? error.message : String(error),
-    })
-  );
-}
+const FILE_KINDS_SQL = INBOX_FILE_LINK_KINDS.map((kind) => `'${kind}'`).join(', ');
 
 /**
- * How many files a list row has, from its ask links and the value `listRowResponseLinksSql`
- * selected. A response whose links cannot be read counts for none and is logged; the row and
- * its other files stay (rule 50). `truncated`: the item has more linked responses than `max`.
+ * What the inbox list selects for each row of a page, to count the row's files: a JSON object
+ * with `rows` (how many linked responses the item has, counted up to `max + 1`), `bad` (how many
+ * of those hold unreadable JSON) and `ids` (distinct file ids on the newest `max` of them, at
+ * most `max + 1`). `params(max)` are its three placeholders, in order.
+ *
+ * Only ids leave SQLite, and a bounded number of them. Selecting the rows' whole `detail_json`
+ * would build one string of up to `max + 1` link documents per list row, and D1 fails a
+ * statement whose string passes 2 MB: one heavily linked item would take the whole inbox list
+ * down with it. A stored id is at most 500 characters, so the value is at most about
+ * `(max + 1) * 500` bytes: 250 KB at the setting's ceiling, a few KB at the default with real
+ * file ids (`inbox-list-file-count.test.ts` measures it).
+ *
+ * Nothing here can raise on a stored value (rule 50): `json_each` only reads text `json_valid`
+ * accepts, and `json_extract` only reads a link that is an object. The item read also checks
+ * each link against the link schema; these rows have one writer, which validates them.
+ */
+export const listRowResponseLinks = {
+  sql(projectIdSql: string, itemRefSql: string): string {
+    const newest = (columns: string) =>
+      `SELECT ${columns} FROM inbox_conversation_entries e
+        WHERE e.project_id = ${projectIdSql} AND e.item_ref = ${itemRefSql}
+          AND e.kind = 'response_links'
+        ORDER BY e.created_at DESC, e.id DESC LIMIT ?`;
+    return `(SELECT json_object('rows', counted.n, 'bad', counted.bad, 'ids', json(COALESCE((
+        SELECT json_group_array(found.file_id) FROM (
+          SELECT DISTINCT link.file_id FROM (
+            SELECT CASE WHEN l.type = 'object' THEN
+                CASE WHEN json_extract(l.value, '$.kind') IN (${FILE_KINDS_SQL})
+                      AND json_type(l.value, '$.id') = 'text'
+                     THEN json_extract(l.value, '$.id') END END AS file_id
+              FROM (${newest('e.detail_json')}) linked,
+                   json_each(CASE WHEN json_valid(linked.detail_json)
+                                  THEN linked.detail_json ELSE '{}' END, '$.links') l) link
+           WHERE link.file_id IS NOT NULL LIMIT ?) found), '[]')))
+      FROM (SELECT COUNT(*) AS n, COALESCE(SUM(NOT json_valid(probe.detail_json)), 0) AS bad
+              FROM (${newest('e.detail_json')}) probe) counted)`;
+  },
+  params: (max: number): number[] => [max, max + 1, max + 1],
+};
+
+const ListRowLinksSchema = v.object({
+  rows: v.number(),
+  bad: v.number(),
+  ids: v.array(v.unknown()),
+});
+
+/**
+ * How many files a list row has, from its ask links and the value `listRowResponseLinks`
+ * selected: each file once, at most `max`. `truncated`: the item has more linked responses, or
+ * more files, than `max`. A value that cannot be read counts the ask's files only and is
+ * logged; the row stays (rule 50).
  */
 export function listRowFileCount(
   askLinks: InboxLink[],
@@ -141,31 +202,21 @@ export function listRowFileCount(
   max: number,
   where: { projectId: string; itemRef: string }
 ): { count: number; truncated: boolean } {
-  let details: unknown[] = [];
-  if (typeof responseLinksJson === 'string') {
-    try {
-      const parsed: unknown = JSON.parse(responseLinksJson);
-      if (Array.isArray(parsed)) details = parsed;
-    } catch (error) {
-      unreadable(where, error);
-    }
+  const ids = new Set<string>();
+  for (const link of askLinks) if (isInboxFileLink(link)) ids.add(link.id);
+  let rows = 0;
+  const unreadable = (detail: Record<string, unknown>) =>
+    console.warn(
+      JSON.stringify({ event: 'inbox.list_response_links_unreadable', ...where, ...detail })
+    );
+  try {
+    if (typeof responseLinksJson !== 'string') throw new Error('links value is not text');
+    const read = v.parse(ListRowLinksSchema, JSON.parse(responseLinksJson) as unknown);
+    rows = read.rows;
+    for (const id of read.ids) if (isInboxFileId(id)) ids.add(id);
+    if (read.bad > 0) unreadable({ responses: read.bad });
+  } catch (error) {
+    unreadable({ error: error instanceof Error ? error.message : String(error) });
   }
-  const responses: InboxResponseLinks[] = [];
-  for (const detail of details.slice(0, max)) {
-    try {
-      if (typeof detail !== 'string') throw new Error('links entry is not text');
-      const { links } = v.parse(ResponseLinksDetailSchema, JSON.parse(detail) as unknown);
-      responses.push({ threadId: '', createdAt: 0, links });
-    } catch (error) {
-      unreadable(where, error);
-    }
-  }
-  const files = inboxItemFiles({
-    askLinks,
-    askCreatedAt: 0,
-    responses,
-    updates: [],
-    olderUpdatesExist: false,
-  });
-  return { count: files.length, truncated: details.length > max };
+  return { count: Math.min(ids.size, max), truncated: rows > max || ids.size > max };
 }

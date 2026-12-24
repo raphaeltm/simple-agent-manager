@@ -71,7 +71,10 @@ export function AgentTurn({
       }`}
       data-testid={testId}
       data-entry-key={turnKey}
+      data-ask-turn={turnKey === undefined ? '' : undefined}
       data-jump-highlight={highlighted || undefined}
+      // A jump from "Files in this item" moves focus here (`useInboxEntryJump`).
+      tabIndex={-1}
     >
       {mark ?? <AgentAvatar />}
       <div className="flex min-w-0 flex-1 flex-col gap-2.5">

@@ -83,7 +83,7 @@ export const INBOX_SETTINGS = [
     name: 'inbox.itemFilesMax',
     defaultValue: 100,
     description:
-      'Responses with links read to list and count the files of one inbox item, newest kept. Past it the count shows as a minimum and the item says older files are not listed. The inbox list reads at most this many rows for each item on a page.',
+      'Files listed and counted for one inbox item, and how many of its newest responses with links are read to find them. Past either, the count shows as a minimum and the item says older files are not listed. The inbox list reads at most this many rows for each item on a page.',
     range: { min: 10, max: 500 },
   },
   {
