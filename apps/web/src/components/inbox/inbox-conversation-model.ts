@@ -2,6 +2,7 @@ import type {
   InboxConversation,
   InboxConversationResponse,
   InboxItem,
+  InboxItemFile,
   InboxItemUpdateNote,
   InboxLink,
   InboxReplyMessage,
@@ -100,8 +101,8 @@ export function conversationEntries(
 }
 
 /**
- * Where to continue after `page`, or null when neither stream has more. Only streams with a
- * cursor advance: the server would restart a stream whose cursor is omitted alongside the other.
+ * Where to continue after `page`, or null when no stream has more. Only streams with a cursor
+ * advance: replies and older update notes walk back in time, responses forward.
  */
 export function nextConversationCursor(
   page: InboxConversation | null | undefined
@@ -110,7 +111,8 @@ export function nextConversationCursor(
   const cursor: InboxConversationCursor = {};
   if (page.nextReplyCursor) cursor.replyCursor = page.nextReplyCursor;
   if (typeof page.nextResponseCursor === 'number') cursor.responseCursor = page.nextResponseCursor;
-  return cursor.replyCursor !== undefined || cursor.responseCursor !== undefined ? cursor : null;
+  if (page.nextUpdateCursor) cursor.updateCursor = page.nextUpdateCursor;
+  return Object.keys(cursor).length > 0 ? cursor : null;
 }
 
 /**
@@ -161,11 +163,67 @@ export function openingEntryKey(
   return target ? entryKey(target) : null;
 }
 
-/** True when any page read so far says the item has older update notes than it returned. */
-export function hasOlderUpdateNotes(
-  pages: ReadonlyArray<InboxConversation | null | undefined>
-): boolean {
-  return pages.some((page) => page?.updatesTruncated === true);
+/**
+ * The turn "New since your reply" sits above: the first thing the agent did after the reader's
+ * own last reply. Null when the reader has not replied, or the agent has done nothing since.
+ * The reader's reply can be on a page of chat history not read yet; the item's own record of its
+ * latest reply (`latestReply`) still says where the new part starts when that reply is theirs.
+ */
+export function newSinceReplyKey(
+  entries: InboxConversationEntry[],
+  viewerId: string,
+  latestReply: { userId: string; at: number } | null = null
+): string | null {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry?.kind !== 'reply' || entry.reply.userId !== viewerId) continue;
+    const since = entries.slice(index + 1).find(isAgentEntry);
+    return since ? entryKey(since) : null;
+  }
+  if (latestReply?.userId !== viewerId) return null;
+  const since = entries.find((entry) => isAgentEntry(entry) && entry.at > latestReply.at);
+  return since ? entryKey(since) : null;
+}
+
+/**
+ * What the conversation ends with while a reply is on its way to the agent or with it; null
+ * once the agent has acted, or when nobody replied. Derived from the item's reply state: there
+ * is no item status for it.
+ */
+export function threadStatusLine(
+  item: Pick<InboxItem, 'latestReply' | 'withAgent'>,
+  entries: InboxConversationEntry[]
+): string | null {
+  const latest = item.latestReply;
+  if (!latest) return null;
+  if (latest.deliveryState === 'failed')
+    return 'Reply delivery not confirmed. Open the chat to check before resending.';
+  if (latest.deliveryState === 'pending')
+    return item.withAgent
+      ? 'Delivering your reply…'
+      : 'Reply not yet delivered. Open the chat to check.';
+  if (!item.withAgent) return null;
+  // The agent can have acted on an earlier reply while a later one is still with it.
+  return isAgentEntry(entries.at(-1))
+    ? 'With the agent. It has not responded to the latest reply yet.'
+    : 'With the agent. It has not responded yet.';
+}
+
+/** The key of the turn a file of the item is shown in (`data-entry-key`); null is the ask. */
+export function fileEntryKey(file: Pick<InboxItemFile, 'source'>): string | null {
+  switch (file.source.kind) {
+    case 'response':
+      return `response:${file.source.threadId}`;
+    case 'update':
+      return `update:${file.source.noteId}`;
+    default:
+      return null;
+  }
+}
+
+/** "3" or, when the item has more linked responses than a read covers, "3+". */
+export function fileCountLabel(count: number, truncated: boolean | undefined): string {
+  return truncated ? `${count}+` : String(count);
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

@@ -4,11 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
 import { inboxConversationQueryOptions } from '../../lib/query-options';
-import {
-  conversationEntries,
-  hasOlderUpdateNotes,
-  nextConversationCursor,
-} from './inbox-conversation-model';
+import { conversationEntries, nextConversationCursor } from './inbox-conversation-model';
 
 /**
  * Pages read on their own to reach the newest agent response. Response pages run oldest first,
@@ -20,15 +16,15 @@ const configuredAutoPages = Number.parseInt(
   import.meta.env.VITE_INBOX_RESPONSE_AUTO_PAGES ?? '',
   10
 );
-const INBOX_RESPONSE_AUTO_PAGES =
+export const INBOX_RESPONSE_AUTO_PAGES =
   Number.isFinite(configuredAutoPages) && configuredAutoPages >= 0
     ? configuredAutoPages
     : DEFAULT_INBOX_RESPONSE_AUTO_PAGES;
 
 /**
  * An item's conversation: the first page comes with the item read (`first`). When that page has
- * later responses, they are read straight away (bounded); older replies are read when the person
- * asks for more. Background refetches keep the merged turns on screen.
+ * later responses, they are read straight away (bounded); older replies and older update notes
+ * are read when the person asks for more. Background refetches keep the merged turns on screen.
  */
 export function useInboxConversation({
   projectId,
@@ -72,8 +68,6 @@ export function useInboxConversation({
   };
   return {
     entries,
-    /** The item has older update notes than the reads returned (the server keeps the newest). */
-    olderUpdateNotes: hasOlderUpdateNotes(allPages),
     hasMore,
     loadingMore: reading && (more.isLoading || isFetchingNextPage),
     loadError: more.error,

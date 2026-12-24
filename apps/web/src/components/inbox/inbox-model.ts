@@ -4,6 +4,7 @@ import {
   type InboxItem,
   type InboxItemKind,
   type InboxLink,
+  isInboxFileLink,
   OPERATIONS_IRREVERSIBLE_ACTIONS,
   type OperationsAction,
 } from '@simple-agent-manager/shared';
@@ -382,12 +383,8 @@ export function chipLinks(item: Pick<InboxItem, 'links'>): InboxLink[] {
 
 /** A link the inbox shows as a Library file: a card, or a chip that opens the preview. */
 export function isLibraryFileLink(link: InboxLink): boolean {
-  return (
-    (link.kind === 'file' || link.kind === 'library') &&
-    Boolean(link.id) &&
-    link.id !== '.' &&
-    link.id !== '..'
-  );
+  // One rule with the server, which lists and counts an item's files by it.
+  return isInboxFileLink(link);
 }
 
 export function linkTarget(

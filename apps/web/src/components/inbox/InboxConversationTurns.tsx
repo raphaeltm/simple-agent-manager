@@ -50,6 +50,7 @@ export function AgentTurn({
   testId,
   turnKey,
   mark,
+  highlighted = false,
 }: {
   children: ReactNode;
   meta?: string;
@@ -58,9 +59,19 @@ export function AgentTurn({
   turnKey?: string;
   /** Replaces the agent avatar (an update note). */
   mark?: ReactNode;
+  /** The reader just jumped here from "Files in this item": marked for a moment. */
+  highlighted?: boolean;
 }) {
   return (
-    <div className="flex min-w-0 items-start gap-2.5" data-testid={testId} data-entry-key={turnKey}>
+    <div
+      // scroll-mt: a turn brought into view keeps a little air above it.
+      className={`flex min-w-0 scroll-mt-3 items-start gap-2.5 rounded-xl ${
+        highlighted ? 'outline-2 outline-offset-4 outline-[var(--sam-count-active)]' : ''
+      }`}
+      data-testid={testId}
+      data-entry-key={turnKey}
+      data-jump-highlight={highlighted || undefined}
+    >
       {mark ?? <AgentAvatar />}
       <div className="flex min-w-0 flex-1 flex-col gap-2.5">
         {children}
@@ -144,6 +155,7 @@ export function ResponseTurn({
   links,
   at,
   now,
+  highlighted,
 }: {
   projectId: string;
   turnKey: string;
@@ -151,11 +163,13 @@ export function ResponseTurn({
   links: InboxLink[];
   at: number;
   now: number;
+  highlighted?: boolean;
 }) {
   return (
     <AgentTurn
       testId="inbox-response"
       turnKey={turnKey}
+      highlighted={highlighted}
       meta={`Responded on this item · ${ago(at, now)}`}
     >
       <span className="sr-only">The agent responded:</span>
@@ -179,15 +193,22 @@ export function UpdateTurn({
   update,
   at,
   now,
+  highlighted,
 }: {
   projectId: string;
   turnKey: string;
   update: InboxItemUpdateNote;
   at: number;
   now: number;
+  highlighted?: boolean;
 }) {
   return (
-    <AgentTurn testId="inbox-update" turnKey={turnKey} mark={<UpdateMark />}>
+    <AgentTurn
+      testId="inbox-update"
+      turnKey={turnKey}
+      mark={<UpdateMark />}
+      highlighted={highlighted}
+    >
       <p className="m-0 pt-1 text-[13px] break-words text-fg-muted [overflow-wrap:anywhere]">
         <span className="font-medium text-fg-secondary">The agent updated this item.</span>{' '}
         {updateNoteSummary(update)} · {ago(at, now)}

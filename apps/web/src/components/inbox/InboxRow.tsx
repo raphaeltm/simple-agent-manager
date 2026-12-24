@@ -1,9 +1,9 @@
 import type { InboxItem } from '@simple-agent-manager/shared';
-import { Check, Inbox, Minus } from 'lucide-react';
+import { Check, Inbox, Minus, Paperclip } from 'lucide-react';
 import { memo, type MouseEvent, type ReactNode } from 'react';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
-import { rowReplyHint } from './inbox-conversation-model';
+import { fileCountLabel, rowReplyHint } from './inbox-conversation-model';
 import {
   agentStateShort,
   type InboxRowModel,
@@ -40,6 +40,8 @@ interface MetaSegment {
   /** Long, agent- or user-written text that may truncate; short facts never do. */
   flexible?: boolean;
   className?: string;
+  /** A small mark before the text (the paperclip of a file count). */
+  icon?: ReactNode;
 }
 
 /**
@@ -54,6 +56,7 @@ export function InboxMetaSegments({ segments }: { segments: MetaSegment[] }) {
           key={segment.key}
           className={`inline-flex items-center gap-1 ${segment.flexible ? 'min-w-0 max-w-full' : 'shrink-0'}`}
         >
+          {segment.icon}
           <span
             className={`${segment.flexible ? 'min-w-0 truncate' : ''} ${segment.className ?? ''}`}
           >
@@ -84,6 +87,14 @@ export function InboxMetaLine({
     segments.push({ key: 'project', text: item.projectName, flexible: true });
   if (item.topic) segments.push({ key: 'topic', text: item.topic, flexible: true });
   segments.push({ key: 'age', text: rowAge(item, now) });
+  const files = item.fileCount ?? 0;
+  if (files > 0)
+    segments.push({
+      key: 'files',
+      // The same number the item's paperclip shows ("3+" when older files are not counted).
+      text: `${fileCountLabel(files, item.filesTruncated)} ${files === 1 && !item.filesTruncated ? 'file' : 'files'}`,
+      icon: <Paperclip size={11} aria-hidden="true" className="shrink-0" />,
+    });
   if (state)
     segments.push({ key: 'state', text: state, className: amber ? 'text-warning-fg' : '' });
   return <InboxMetaSegments segments={segments} />;

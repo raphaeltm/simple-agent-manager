@@ -100,7 +100,7 @@ const conversation = (overrides: Partial<InboxConversation> = {}): InboxConversa
   replies: [],
   responses: [],
   updates: [],
-  updatesTruncated: false,
+  nextUpdateCursor: null,
   nextReplyCursor: null,
   nextResponseCursor: null,
   hasMore: false,
@@ -117,7 +117,7 @@ function json(status: number, body: unknown) {
 let server: {
   item: InboxItem;
   conversation: InboxConversation;
-  /** Continuation pages by response cursor; a promise holds the read open until the test lets go. */
+  /** Continuation pages by response cursor (or update cursor); a promise holds the read open until the test lets go. */
   pages?: Record<string, InboxConversation | Promise<InboxConversation>>;
 };
 let requests: string[];
@@ -134,7 +134,8 @@ function installFetch() {
       if (/\/inbox\/count$/.test(path)) return json(200, { needsYou: 1, blocking: 0 });
       if (/\/inbox$/.test(path))
         return json(200, { items: [server.item], nextCursor: null, skipped: 0 });
-      const responseCursor = url.searchParams.get('responseCursor');
+      const responseCursor =
+        url.searchParams.get('responseCursor') ?? url.searchParams.get('updateCursor');
       if (/\/inbox\/items\//.test(path) && responseCursor)
         return json(200, {
           item: server.item,
@@ -427,19 +428,30 @@ describe('update notes', () => {
     expect(turns).toEqual(['inbox-reply', 'inbox-update']);
   });
 
-  it('says when only the most recent edits are shown, and nothing when all are', async () => {
-    server.conversation = conversation({ updates: [update('u1', 10, { textChanged: true })] });
-    const first = renderInbox();
-    await screen.findByTestId('inbox-update');
-    expect(screen.queryByTestId('inbox-updates-truncated')).toBeNull();
-    first.unmount();
-
+  it('reads older edits when asked for more, and offers nothing once all are read', async () => {
     server.conversation = conversation({
-      updates: [update('u1', 10, { textChanged: true })],
-      updatesTruncated: true,
+      updates: [update('u2', 10, { textChanged: true, note: 'The newer edit.' })],
+      nextUpdateCursor: 'older-notes',
+      hasMore: true,
     });
+    server.pages = {
+      'older-notes': conversation({
+        updates: [update('u1', 50, { titleChanged: true, note: 'The older edit.' })],
+      }),
+    };
     renderInbox();
-    expect(await screen.findByTestId('inbox-updates-truncated')).toBeTruthy();
+    await screen.findByText('The newer edit.');
+    // Older notes are read on request, not on their own.
+    expect(screen.queryByText('The older edit.')).toBeNull();
+    expect(requests.filter((r) => r.includes('/inbox/items/'))).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Show more of the conversation' }));
+    await screen.findByText('The older edit.');
+    const notes = screen.getAllByTestId('inbox-update').map((node) => node.textContent ?? '');
+    expect(notes[0]).toContain('The older edit.');
+    expect(notes[1]).toContain('The newer edit.');
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /Show more of the conversation/ })).toBeNull()
+    );
   });
 
   it('announces an update that arrives while the item is open', async () => {

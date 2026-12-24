@@ -90,7 +90,7 @@ const conversation = (overrides: Record<string, unknown>) => ({
   replies: [],
   responses: [],
   updates: [],
-  updatesTruncated: false,
+  nextUpdateCursor: null,
   nextReplyCursor: null,
   nextResponseCursor: null,
   hasMore: false,
