@@ -292,3 +292,12 @@ nothing carried; the old first page not carried; no reading again; a carried cop
 a fresh one; no focus move; no size fit in the Connector; the fit keeping one file too few; the
 fit not marking the item; the Connector not declaring `updateCursor`. Removing `pages` from the
 read-next effect's dependencies turns four "showing the message a file came from" tests red.
+
+Follow-up on the Connector cursors (`12818992a` → next commit): the full local API run on
+`12818992a` failed 23 tests in `tests/unit/connector/protocol.test.ts` and
+`tests/unit/routes/idea-write-limits.test.ts`. `responseCursor` was declared as
+`number, integer, minValue(0)`, and the Connector's JSON Schema conversion refuses `minValue`
+after `integer`, so building the tool catalog threw and every Connector call answered 500. The
+order is now `number, minValue(0), integer`, as the other operations write it. The narrower run
+made before pushing `12818992a` covered `tests/unit/operations` and `tests/unit/routes/connector`
+but not `tests/unit/connector`; "constructs every operation schema" is the test that goes red.

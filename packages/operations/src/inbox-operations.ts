@@ -71,7 +71,8 @@ export const samInboxItemGet = defineOperation({
     ref,
     context: v.optional(v.boolean()),
     replyCursor: v.optional(conversationCursor),
-    responseCursor: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
+    // minValue before integer: the Connector's JSON Schema conversion refuses the other order.
+    responseCursor: v.optional(v.pipe(v.number(), v.minValue(0), v.integer())),
     updateCursor: v.optional(conversationCursor),
   }),
   async run(ctx, input) {
