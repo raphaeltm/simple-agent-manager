@@ -15,70 +15,9 @@ import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm';
 
 import { importWithRetry } from '../lib/lazy-with-retry';
-import { parseLibraryFileHref } from '../lib/project-routes';
-import { useLibraryPreview } from './library/library-preview-context';
-import { LibraryFileLink } from './library/LibraryFileLink';
-
-const SAFE_MARKDOWN_URL_PROTOCOLS = new Set(['http:', 'https:']);
-
-function sanitizeMarkdownHref(href: string | undefined): string {
-  if (!href) return '#';
-  const trimmed = href.trim();
-  if (!trimmed) return '#';
-  if (
-    trimmed.startsWith('#') ||
-    (trimmed.startsWith('/') && !trimmed.startsWith('//')) ||
-    trimmed.startsWith('./') ||
-    trimmed.startsWith('../')
-  ) {
-    return trimmed;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    return SAFE_MARKDOWN_URL_PROTOCOLS.has(parsed.protocol) ? trimmed : '#';
-  } catch {
-    return '#';
-  }
-}
-
-const MARKDOWN_LINK_STYLE: CSSProperties = { overflowWrap: 'anywhere' };
-
-/**
- * A markdown link. A link to a Library file in this app opens the file's preview over the page
- * (`LibraryFileLink`) instead of a new tab on the Library; every other link opens in a new tab.
- */
-function MarkdownLink({ href, children }: Readonly<{ href?: string; children?: ReactNode }>) {
-  const safeHref = sanitizeMarkdownHref(href);
-  const openLibraryFile = useLibraryPreview();
-  const libraryFile =
-    openLibraryFile && safeHref !== '#'
-      ? parseLibraryFileHref(safeHref, window.location.origin, window.location.href)
-      : null;
-  if (libraryFile) {
-    return (
-      <LibraryFileLink
-        projectId={libraryFile.projectId}
-        fileId={libraryFile.fileId}
-        commentThreadId={libraryFile.commentThreadId}
-        className="text-tn-blue"
-        style={MARKDOWN_LINK_STYLE}
-      >
-        {children}
-      </LibraryFileLink>
-    );
-  }
-  return (
-    <a
-      href={safeHref}
-      target="_blank"
-      rel="noreferrer noopener"
-      className="text-tn-blue"
-      style={MARKDOWN_LINK_STYLE}
-    >
-      {children}
-    </a>
-  );
-}
+import { markdownUrlTransform } from './markdown/markdown-embed-ref';
+import { MarkdownImage, MarkdownParagraph } from './markdown/MarkdownEmbeds';
+import { MarkdownLink } from './markdown/MarkdownLink';
 
 // ---------- Mermaid Loading ----------
 
@@ -289,11 +228,10 @@ export const MARKDOWN_COMPONENTS: Components = {
       {children}
     </h3>
   ),
-  p: ({ children }) => (
-    <p className="mb-3" style={{ margin: '0 0 12px' }}>
-      {children}
-    </p>
-  ),
+  p: MarkdownParagraph,
+  // A Library file named by an image shows in place where the reader's surface allows it
+  // (`MarkdownEmbedScope`); elsewhere an image is the plain `<img>` it always was.
+  img: ({ src, alt, title }) => <MarkdownImage src={src} alt={alt} title={title} />,
   // `listStyleType` is explicit because Tailwind's preflight sets `list-style: none` on every
   // ul/ol. Without it the padding is there but the bullets and numbers are not, which is how
   // every markdown surface lost its list markers (idea 01M0JQBW9E0T5PJZXY0K72V9BX).
@@ -398,7 +336,11 @@ export const RenderedMarkdownImpl: FC<{
       style={{ ...style, overflowWrap: 'anywhere' }}
       data-testid="rendered-markdown"
     >
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={MARKDOWN_COMPONENTS}
+        urlTransform={markdownUrlTransform}
+      >
         {content}
       </ReactMarkdown>
     </div>

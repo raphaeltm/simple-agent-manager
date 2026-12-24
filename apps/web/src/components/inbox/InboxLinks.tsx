@@ -1,106 +1,37 @@
 /**
  * The references an agent attached: to the item, to one of its responses, or added by an
- * update. A Library file is a card the reader can open in place; every other kind is a chip.
- * Each one resolves with the reader's own access.
+ * update. A Library file is shown in place: a picture or a video as a picture, anything else as
+ * a card the reader can open. Every other kind is a chip. Each one resolves with the reader's
+ * own access.
  */
 import type { InboxLink } from '@simple-agent-manager/shared';
-import { useQuery } from '@tanstack/react-query';
-import { useId } from 'react';
+import { useQueries } from '@tanstack/react-query';
 import { Link } from 'react-router';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
-import { ApiClientError } from '../../lib/api/client';
-import { getLibraryFilePreviewUrl } from '../../lib/api/library';
-import { libraryFileQueryOptions } from '../../lib/query-options';
-import { LibraryFileCardBody, LibraryFileTombstone } from '../library/LibraryFileCard';
+import { isVisualStill, stillKindOf } from '../file-card/file-still';
+import { libraryCardFile, libraryFileFactsQuery } from '../library/library-card-file';
+import { LibraryFileCard } from '../library/LibraryFileCard';
 import { LibraryFileLink } from '../library/LibraryFileLink';
 import { isLibraryFileLink, linkIcon, linkLabel, linkTarget } from './inbox-model';
 
-/** Gone (404) and not yours (403) are answers, not faults: asking again changes nothing. */
-const isRefusal = (error: unknown) =>
-  error instanceof ApiClientError && (error.status === 404 || error.status === 403);
-
-const CARD =
-  'sam-raised block w-full max-w-[440px] min-w-0 rounded-xl px-3 py-2.5 text-left no-underline';
-
-/**
- * One Library file as a card: what the agent called it, the file's own name and size, and a
- * thumbnail when it is a picture. The facts are read with the reader's access (one request per
- * file, shared with the preview it opens); a file that is gone, or not theirs to see, says which.
- * Any other failure leaves the card a working link to the file.
- */
+/** One attached Library file: the shared card, called what the agent called the file. */
 export function InboxFileLinkCard({
-  projectId,
   link,
-  caption,
-  compact = false,
-  onOpen,
+  ...card
 }: {
   projectId: string;
   link: InboxLink;
   /** A line under the facts: where the file is in the conversation ("Files in this item"). */
   caption?: string;
-  /** A row in a list of files: the full width, and no thumbnail read for each row. */
+  /** A row in a list of files: the full width, and nothing read from the file for each row. */
   compact?: boolean;
+  /** `grid` crops a picture to a cell shared with its neighbours. */
+  shape?: 'natural' | 'grid';
   /** Called when the reader opens the file, before its preview shows. */
   onOpen?: () => void;
 }) {
-  const queryScope = useQueryScope();
-  const factsId = useId();
-  const captionId = useId();
-  const file = useQuery({
-    ...libraryFileQueryOptions(queryScope, projectId, link.id),
-    enabled: Boolean(queryScope),
-    // One retry for a fault, as everywhere in the app; none for a refusal.
-    retry: (failures, error) => !isRefusal(error) && failures < 1,
-  });
-  const given = link.label?.trim() || null;
-  const meta = file.data;
-  // A refusal counts even over facts read earlier: a file deleted since must not stay a live card.
-  const refused =
-    file.error instanceof ApiClientError && isRefusal(file.error) ? file.error.status : null;
-  const card = compact ? `${CARD} max-w-none` : CARD;
-  if (refused !== null)
-    return (
-      <div data-testid="inbox-file-card-unavailable" className={card}>
-        <LibraryFileTombstone
-          fileName={given ?? 'File'}
-          reason={refused === 403 ? 'forbidden' : 'gone'}
-        />
-        {caption && <div className="mt-1 text-xs break-words text-fg-secondary">{caption}</div>}
-      </div>
-    );
-  const title = given ?? meta?.filename ?? 'File';
-  return (
-    <LibraryFileLink
-      projectId={projectId}
-      fileId={link.id}
-      filename={meta?.filename ?? given ?? undefined}
-      aria-label={`Open ${title}`}
-      // The name alone would hide what the file is and how big, and where it is in the
-      // conversation: the facts line and the caption describe it.
-      aria-describedby={caption ? `${factsId} ${captionId}` : factsId}
-      data-testid="inbox-file-card"
-      onClick={onOpen}
-      className={`${card} cursor-pointer hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring`}
-    >
-      <LibraryFileCardBody
-        fileName={meta?.filename}
-        title={title}
-        mimeType={meta?.mimeType}
-        sizeBytes={meta?.sizeBytes}
-        // The agent wrote the label; the filename says what the file really is.
-        label={meta && given && meta.filename !== given ? meta.filename : 'Library file'}
-        caption={caption}
-        // A list of files reads no picture per row: the preview is one tap away.
-        previewUrl={meta && !compact ? getLibraryFilePreviewUrl(projectId, link.id) : undefined}
-        markdownPreview={false}
-        wrapName
-        factsId={factsId}
-        captionId={captionId}
-      />
-    </LibraryFileLink>
-  );
+  return <LibraryFileCard {...card} fileId={link.id} label={link.label} testId="inbox-file" />;
 }
 
 /** Links as one scrolling row of chips. */
@@ -162,9 +93,21 @@ export function InboxLinkChips({ projectId, links }: { projectId: string; links:
   );
 }
 
+/** Files in the order given; pictures and videos that follow one another share a grid. */
+function groupFiles(files: InboxLink[], visual: boolean[]): { links: InboxLink[]; at: number }[] {
+  const groups: { links: InboxLink[]; at: number; visual: boolean }[] = [];
+  files.forEach((link, index) => {
+    const last = groups[groups.length - 1];
+    if (visual[index] && last?.visual) last.links.push(link);
+    else groups.push({ links: [link], at: index, visual: Boolean(visual[index]) });
+  });
+  return groups;
+}
+
 /**
- * Library files first, as cards one under another, then the other references as chips.
- * `label` names the group for assistive technology ("Files and links on this response").
+ * Library files first, in the order the agent gave: pictures and videos as pictures (two or
+ * more in a row share a two-column grid), other files as cards. Then the other references as
+ * chips. `label` names the group for assistive technology ("Files and links on this response").
  */
 export function InboxLinks({
   projectId,
@@ -175,9 +118,22 @@ export function InboxLinks({
   links: InboxLink[];
   label: string;
 }) {
+  const queryScope = useQueryScope();
   const files = links.filter(isLibraryFileLink);
   const others = links.filter((link) => !isLibraryFileLink(link));
+  // The same reads the cards make (one per file, shared): here they say which files are
+  // pictures, so neighbours can be laid out together.
+  const facts = useQueries({
+    queries: files.map((link) => libraryFileFactsQuery(queryScope, projectId, link.id)),
+  });
   if (links.length === 0) return null;
+  const visual = files.map((link, index) => {
+    const meta = facts[index]?.data;
+    if (!meta || facts[index]?.error) return false;
+    return isVisualStill(stillKindOf(libraryCardFile(projectId, link.id, meta, true)));
+  });
+  // The same reference can be attached twice, so its position is part of its key.
+  const keyOf = (link: InboxLink, index: number) => `${index}:${link.kind}:${link.id}`;
   return (
     <div
       role="group"
@@ -187,11 +143,26 @@ export function InboxLinks({
     >
       {files.length > 0 && (
         <ul className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
-          {files.map((link, index) => (
-            <li key={`${index}:${link.kind}:${link.id}`} className="min-w-0">
-              <InboxFileLinkCard projectId={projectId} link={link} />
-            </li>
-          ))}
+          {groupFiles(files, visual).map((group) =>
+            group.links.length === 1 ? (
+              <li key={keyOf(group.links[0] as InboxLink, group.at)} className="min-w-0">
+                <InboxFileLinkCard projectId={projectId} link={group.links[0] as InboxLink} />
+              </li>
+            ) : (
+              <li key={keyOf(group.links[0] as InboxLink, group.at)} className="min-w-0">
+                <ul
+                  data-testid="inbox-file-grid"
+                  className="m-0 grid w-full max-w-[440px] list-none grid-cols-2 gap-2 p-0"
+                >
+                  {group.links.map((link, offset) => (
+                    <li key={keyOf(link, group.at + offset)} className="min-w-0">
+                      <InboxFileLinkCard projectId={projectId} link={link} shape="grid" />
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            )
+          )}
         </ul>
       )}
       <InboxLinkChips projectId={projectId} links={others} />

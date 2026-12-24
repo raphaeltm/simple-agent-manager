@@ -66,6 +66,13 @@
   /* The dimmed void behind an open drawer or sheet. Dims only; the overlay blurs what it covers. */
   --sam-scrim: rgb(1 4 3 / 0.55);
 
+  /* Marks drawn over a picture or a video frame (play mark, length). The media underneath can be
+     any colour in either theme, so these do not follow the theme: white on a dark backing. */
+  --sam-media-mark-bg: rgb(0 0 0 / 0.72);
+  --sam-media-mark-fg: #ffffff;
+  /* Behind a picture that does not fill its tile, and behind a frame that has not loaded. */
+  --sam-media-well: rgb(0 0 0 / 0.4);
+
   /* Frosted panes. The app's panes are see-through: the void's edge glow shows through each
      one, blurred. These override the shared glass.css fills (which the marketing site keeps nearly
      opaque) because glass.css is imported into a cascade layer and these tokens are not. */
@@ -121,6 +128,9 @@
   --sam-knob: #ffffff;
   --sam-nav-fg: #23362d;
   --sam-scrim: rgb(16 40 28 / 0.22);
+  --sam-media-mark-bg: rgb(0 0 0 / 0.72);
+  --sam-media-mark-fg: #ffffff;
+  --sam-media-well: rgb(16 40 28 / 0.12);
 
   --sam-glass-v2-fill: rgb(250 253 251 / 0.5);
   --sam-glass-v2-fill-quiet: rgb(250 253 251 / 0.36);

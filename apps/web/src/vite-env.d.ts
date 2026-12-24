@@ -4,6 +4,9 @@ interface ImportMetaEnv {
   readonly VITE_API_URL?: string;
   readonly VITE_FILE_PREVIEW_INLINE_MAX_BYTES?: string;
   readonly VITE_FILE_PREVIEW_LOAD_MAX_BYTES?: string;
+  readonly VITE_PDF_COVER_WIDTH_PX?: string;
+  readonly VITE_PDF_COVER_CACHE_ENTRIES?: string;
+  readonly VITE_FILE_STILL_READ_TIMEOUT_MS?: string;
   readonly VITE_ATTACHMENT_SNIFF_BYTES?: string;
   readonly VITE_ATTACHMENT_PREVIEW_TEXT_MAX_BYTES?: string;
   readonly VITE_ATTACHMENT_PREVIEW_TEXT_MAX_LINES?: string;

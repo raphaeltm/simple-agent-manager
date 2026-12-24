@@ -1,0 +1,174 @@
+/**
+ * What a file card may read to draw a file: where the bytes are, which kind of picture they
+ * give, and the two reads that are not a plain `<img>` or `<video>` (a PDF's cover, a
+ * recording's length).
+ *
+ * A Library file is read from its preview URL, which costs the API a full read of the stored
+ * file per request, so nothing is read above the inline ceiling. A local file (the composer)
+ * costs nothing to read except a PDF, which has to be parsed.
+ */
+import { useEffect, useRef, useState } from 'react';
+
+import {
+  FILE_PREVIEW_INLINE_MAX_BYTES,
+  isPdfMime,
+  isPreviewableImageMime,
+  isVideoMime,
+} from '../../lib/file-utils';
+import {
+  type AttachmentInfo,
+  describeAttachment,
+  positiveIntEnv,
+} from '../project-chat/attachments/attachment-kind';
+import { useObjectUrl } from '../project-chat/attachments/useLocalFilePreview';
+import { type PdfCover, pdfCoverFor } from './pdf-cover';
+
+export const DEFAULT_FILE_STILL_READ_TIMEOUT_MS = 20_000;
+/** How long a cover waits for the file's bytes before the card stays on its icon. */
+const FILE_STILL_READ_TIMEOUT_MS = positiveIntEnv(
+  import.meta.env.VITE_FILE_STILL_READ_TIMEOUT_MS,
+  DEFAULT_FILE_STILL_READ_TIMEOUT_MS
+);
+
+export type FileSource =
+  /** A Library file's preview URL. `version` changes when the file's bytes do. */
+  | { from: 'library'; url: string; version?: string }
+  /** A file the person picked, not uploaded or not read back. */
+  | { from: 'local'; file: File };
+
+/** One file as a card sees it. Without a `source` the card shows its type and facts only. */
+export interface CardFile {
+  /** The stored filename: with the type it decides the icon and what can be drawn. */
+  name: string;
+  mimeType: string;
+  sizeBytes?: number;
+  source?: FileSource;
+}
+
+export type StillKind = 'image' | 'video' | 'pdf' | 'audio';
+
+export function fileInfo(file: Pick<CardFile, 'name' | 'mimeType'>): AttachmentInfo {
+  return describeAttachment({ name: file.name, type: file.mimeType });
+}
+
+/**
+ * What can be drawn or measured for this file, or null for the typed icon alone. Over the
+ * ceiling the answer is null: large media is never read for a card.
+ */
+export function stillKindOf(file: CardFile): StillKind | null {
+  const { source, name, mimeType } = file;
+  if (!source) return null;
+  const local = source.from === 'local';
+  const info = fileInfo(file);
+  let kind: StillKind | null = null;
+  // A local SVG draws through <img>, where its scripts never run; the Library does not serve one.
+  if (local ? info.kind === 'image' : isPreviewableImageMime(mimeType, name)) kind = 'image';
+  else if (isVideoMime(mimeType, name)) kind = 'video';
+  else if (isPdfMime(mimeType, name)) kind = 'pdf';
+  // The Library's preview does not serve audio, so only a local recording can give its length.
+  else if (local && info.category === 'audio') kind = 'audio';
+  if (!kind) return null;
+  const size = file.sizeBytes ?? (local ? source.file.size : undefined);
+  const costsARead = !local || kind === 'pdf';
+  if (costsARead && size !== undefined && size > FILE_PREVIEW_INLINE_MAX_BYTES) return null;
+  return kind;
+}
+
+/** A picture or a video frame: shown as a picture, not as a card. */
+export function isVisualStill(kind: StillKind | null): kind is 'image' | 'video' {
+  return kind === 'image' || kind === 'video';
+}
+
+/** The URL an `<img>` or `<video>` reads a file from: the preview URL, or a `blob:` URL. */
+export function useSourceUrl(source: FileSource | undefined): string | null {
+  const objectUrl = useObjectUrl(source?.from === 'local' ? source.file : null);
+  if (!source) return null;
+  return source.from === 'library' ? source.url : objectUrl;
+}
+
+/** The file is no longer there (404), as opposed to a read that failed. */
+export class FileGoneError extends Error {
+  constructor() {
+    super('file gone');
+    this.name = 'FileGoneError';
+  }
+}
+
+async function readBytes(source: FileSource): Promise<ArrayBuffer> {
+  if (source.from === 'local') return source.file.arrayBuffer();
+  // No abort on unmount: the read is shared by every card showing this file. Only the clock
+  // ends it.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FILE_STILL_READ_TIMEOUT_MS);
+  try {
+    const response = await fetch(source.url, { credentials: 'include', signal: controller.signal });
+    if (response.status === 404) throw new FileGoneError();
+    if (!response.ok) throw new Error(`preview ${response.status}`);
+    return await response.arrayBuffer();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * A PDF's cover once `enabled` (the card is a PDF, on screen, within the ceiling). Null while
+ * it loads and when it cannot be drawn: the card keeps its typed icon. `onGone` is told when
+ * the file turned out to be deleted.
+ */
+export function usePdfCover(
+  file: CardFile,
+  enabled: boolean,
+  onGone?: () => void
+): PdfCover | null {
+  const { source, sizeBytes } = file;
+  const local = source?.from === 'local' ? source.file : null;
+  const remoteKey =
+    source?.from === 'library' ? `${source.url}|${source.version ?? ''}|${sizeBytes ?? ''}` : null;
+  const [drawn, setDrawn] = useState<{ of: string | File; cover: PdfCover } | null>(null);
+  const onGoneRef = useRef(onGone);
+  useEffect(() => {
+    onGoneRef.current = onGone;
+  });
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
+
+  const key = local ?? remoteKey;
+  useEffect(() => {
+    const current = sourceRef.current;
+    if (!enabled || key === null || !current) return;
+    let cancelled = false;
+    pdfCoverFor(key, () => readBytes(current))
+      .then((cover) => {
+        if (!cancelled) setDrawn({ of: key, cover });
+      })
+      .catch((error: unknown) => {
+        if (!cancelled && error instanceof FileGoneError) onGoneRef.current?.();
+        // Anything else (not a PDF after all, a damaged file, a timeout): the icon stays.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, key]);
+
+  return drawn && drawn.of === key ? drawn.cover : null;
+}
+
+/** A local recording's length in seconds, read from its metadata; undefined until known. */
+export function useAudioDuration(url: string | null): number | undefined {
+  const [measured, setMeasured] = useState<{ of: string; seconds: number } | null>(null);
+  useEffect(() => {
+    if (!url) return;
+    const audio = document.createElement('audio');
+    audio.preload = 'metadata';
+    const onMetadata = () => {
+      if (Number.isFinite(audio.duration)) setMeasured({ of: url, seconds: audio.duration });
+    };
+    audio.addEventListener('loadedmetadata', onMetadata);
+    audio.src = url;
+    return () => {
+      audio.removeEventListener('loadedmetadata', onMetadata);
+      audio.removeAttribute('src');
+    };
+  }, [url]);
+  return measured && measured.of === url ? measured.seconds : undefined;
+}

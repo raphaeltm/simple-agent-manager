@@ -1,9 +1,11 @@
 /**
- * Classifies a composer attachment (a browser `File`) for display: how to preview it
- * (image / video / text / other), which icon and short badge to show, and what to call it.
+ * Classifies a file for display from its name and type: how to preview it (image / video / text /
+ * other), which icon and short badge to show, and what to call it. One classification for the
+ * composer's attachments (a browser `File`) and for the file cards in the chat and the inbox
+ * (a Library file's stored name and type).
  *
- * Everything here reads the local file the user picked. Nothing is fetched back from R2, so a
- * file that failed to upload, or was too large to upload, can still be identified.
+ * Nothing here reads bytes or the network, so a file that failed to upload, or was too large to
+ * upload, can still be identified.
  */
 import { resolveEffectiveMimeType } from '@simple-agent-manager/shared';
 import {
@@ -21,7 +23,7 @@ import {
 
 import { isPreviewableImageMime, isVideoMime } from '../../../lib/file-utils';
 
-function positiveIntEnv(raw: string | undefined, fallback: number): number {
+export function positiveIntEnv(raw: string | undefined, fallback: number): number {
   const parsed = Number(raw);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
@@ -60,8 +62,16 @@ export const ATTACHMENT_LINE_COUNT_MAX_BYTES = positiveIntEnv(
 
 export type AttachmentKind = 'image' | 'video' | 'text' | 'other';
 
-type Category =
+export type FileCategory =
   'image' | 'video' | 'audio' | 'text' | 'code' | 'data' | 'sheet' | 'pdf' | 'archive' | 'binary';
+type Category = FileCategory;
+
+/** What a file is classified from. A browser `File` is one. */
+export interface FileIdentity {
+  name: string;
+  /** The MIME type as stored or reported; may be empty or `application/octet-stream`. */
+  type: string;
+}
 
 /** Name the composer gives a long paste (`ProjectChatComposer` onPaste). */
 const PASTED_NAME = /^pasted-\d+\.txt$/;
@@ -184,6 +194,9 @@ const CATEGORY_TONE: Readonly<Record<Category, string>> = {
 
 export interface AttachmentInfo {
   kind: AttachmentKind;
+  category: FileCategory;
+  /** Lowercase extension without the dot, or '' when the name has none. */
+  extension: string;
   Icon: LucideIcon;
   /** Short uppercase badge such as "PNG", "ZIP" or "TXT". */
   badge: string;
@@ -207,7 +220,7 @@ function extensionCategory(ext: string): Category | undefined {
   return Object.hasOwn(EXTENSION_CATEGORY, ext) ? EXTENSION_CATEGORY[ext] : undefined;
 }
 
-function categorize(file: File, ext: string): Category {
+function categorize(file: FileIdentity, ext: string): Category {
   const type = resolveEffectiveMimeType(file.type, file.name);
   if (type.startsWith('image/')) return 'image';
   if (type.startsWith('video/')) return 'video';
@@ -227,7 +240,7 @@ function categorize(file: File, ext: string): Category {
  * `sniffedText` upgrades an unknown binary (a `Dockerfile`, `Makefile`, `.env.example`) to text
  * once `looksLikeText` has read its head.
  */
-export function describeAttachment(file: File, sniffedText = false): AttachmentInfo {
+export function describeAttachment(file: FileIdentity, sniffedText = false): AttachmentInfo {
   const ext = extensionOf(file.name);
   let category = categorize(file, ext);
   if (category === 'binary' && sniffedText) category = 'text';
@@ -248,6 +261,8 @@ export function describeAttachment(file: File, sniffedText = false): AttachmentI
   const label = CATEGORY_LABEL[category];
   return {
     kind,
+    category,
+    extension: ext,
     Icon: CATEGORY_ICON[category],
     badge: (isPaste ? 'TXT' : ext || label).slice(0, 4).toUpperCase(),
     displayName: isPaste ? 'Pasted text' : file.name || 'Untitled',

@@ -16,8 +16,10 @@ characters of text or more turns it into a text-file attachment (`pasted-….txt
 in the input.
 
 Files upload while you compose. Each one appears above the message input: an image as a thumbnail,
-anything else as a card with a file-type icon, its name and its size. A paste shows its first line and
-how many lines it has, so two pastes are easy to tell apart. A ring or bar shows upload progress.
+anything else as a card with its name, type and size. A PDF's card shows its first page and how many
+pages it has, a video's a frame and its length, an audio file's its length; other types show a
+file-type icon. A paste shows its first line and how many lines it has, so two pastes are easy to
+tell apart. A ring or bar shows upload progress.
 
 Tap an attachment to check it before you send. Images open fitted to the panel (switch between
 **Fit to panel** and **Actual size (1:1)**), videos play, and text files show numbered lines with a
@@ -568,9 +570,14 @@ row. Cards appear for three agent tools:
 
 Each card shows a tiered inline preview based on the file type:
 
-- **Images** render as an inline thumbnail.
+- **Images** render as an inline picture.
+- **Videos** render as a frame with a play mark and the video's length.
+- **PDFs** show their first page as a small cover, with the page count beside the size.
 - **Markdown** shows a clamped source preview with a fade.
-- **Videos, PDFs and other types** show an icon with the file name and size.
+- **Other types** show an icon with the file name, type and size.
+
+A picture, video or PDF over 10 MB shows its icon instead: nothing that large is read for a card.
+The Inbox shows Library files with the same card ([Inbox](/docs/guides/inbox/)).
 
 Click a card to open the document full-screen. Markdown renders (switch between **Rendered** and
 **Source**), images open in the image viewer, videos play with a seek bar, PDFs open in your
