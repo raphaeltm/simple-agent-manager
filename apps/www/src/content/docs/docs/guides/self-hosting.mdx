@@ -675,10 +675,10 @@ is preserved. During polling, HTTP 429, 5xx and network errors are logged and re
 configured poll interval within the existing deadline. Other API errors, unreadable
 state and rollout failures remain immediate failures. Timeout diagnostics include
 the last read error. The pre-deploy snapshot (`snapshotApplications`) retries the same
-transient errors under the same deadline and poll interval: it runs before the Worker is
-published, so a re-read cannot hide the deployment's own change, and failing there would stop an
-update after the web app was already published. Other snapshot errors fail at once, and the
-Worker is not published.
+transient errors at the same poll interval, for up to its own timeout of the same length. It
+runs before the Worker is published, so a re-read cannot hide the deployment's own change, and
+failing there would stop an update after the web app was already published. Other snapshot
+errors fail at once, and the Worker is not published.
 The wait closes the window where deployment reports success mid-rollout; it does
 not prove every running instance's binary version. The authenticated `/ready`
 callback logs `instant_session.agent_version_mismatch` with expected and reported

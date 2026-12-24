@@ -190,11 +190,13 @@ async function readSnapshot(api: RolloutApi, names: string[]): Promise<Snapshot[
   );
 }
 /**
- * The pre-deploy baseline. It runs before the Worker is published, so a re-read only moves the
- * baseline earlier in the same unchanged state. A transient read (transport, 429, 5xx) is
- * retried every poll interval until the rollout deadline, the same policy as the wait gate:
- * one Cloudflare 500 here stopped a production update on 2026-12-24 after the web app was
- * already live. Anything else (401/403, unreadable or duplicate records) still fails at once.
+ * The pre-deploy baseline. It runs before the Worker is published, so a re-read only takes the
+ * baseline a little later in the same unchanged state. A transient read (transport, 429, 5xx) is
+ * retried every poll interval for up to the rollout timeout (a budget of its own, separate from
+ * the wait gate's): one Cloudflare 500 here stopped a production update on 2026-12-24 after the
+ * web app was already live. Anything else (401/403, unreadable or duplicate records) still fails
+ * at once. No read starts at or past the deadline, where the API's abort signal has usually fired
+ * and would replace the real status with a transport error.
  */
 export async function snapshotApplications(
   api: RolloutApi,
@@ -216,12 +218,14 @@ export async function snapshotApplications(
       return await readSnapshot(api, names);
     } catch (error) {
       if (!(error instanceof TransientRolloutReadError)) throw error;
-      if (now() >= deadline)
-        throw new Error(
+      const timedOut = () =>
+        new Error(
           `Container snapshot timed out after ${options.timeoutMs}ms; last read error ${error.message}`
         );
+      if (now() >= deadline) throw timedOut();
       log(`Container snapshot read failed; retry at next poll: ${error.message}`);
-      await sleep(Math.min(options.pollIntervalMs, Math.max(0, deadline - now())));
+      await sleep(Math.min(options.pollIntervalMs, deadline - now()));
+      if (now() >= deadline) throw timedOut();
     }
   }
 }

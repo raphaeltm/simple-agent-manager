@@ -445,6 +445,44 @@ describe('Cloudflare response boundary', () => {
     );
     expect(h.options.now()).toBe(110);
   });
+  it('clamps the last snapshot retry sleep to the deadline', async () => {
+    const h = harness();
+    const { api } = pollingApi(
+      h,
+      'applications',
+      async () => new Response('do-not-log', { status: 503 }),
+      true
+    );
+    await h.options.sleep(10);
+    await expect(
+      snapshotApplications(api, [before[0].name], { ...h.options, timeoutMs: 95 })
+    ).rejects.toThrow('Container snapshot timed out after 95ms');
+    expect(h.options.sleep).toHaveBeenLastCalledWith(5);
+    expect(h.options.now()).toBe(105);
+  });
+  // The API's AbortSignal.timeout fires at about the deadline; a read started then would fail as
+  // a transport error and hide the status Cloudflare actually returned.
+  it('starts no snapshot read once the deadline has passed', async () => {
+    const h = harness();
+    const controller = new AbortController();
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      if (init?.signal?.aborted) throw new TypeError('aborted');
+      return new Response('do-not-log', { status: 503 });
+    });
+    const sleep = h.options.sleep;
+    const options = {
+      ...h.options,
+      sleep: async (ms: number) => {
+        await sleep(ms);
+        if (h.options.now() >= 100) controller.abort();
+      },
+    };
+    const api = createRolloutApi('account', 'secret-token', controller.signal, fetcher);
+    await expect(snapshotApplications(api, [before[0].name], options)).rejects.toThrow(
+      'Container snapshot timed out after 100ms; last read error Container rollout API HTTP 503'
+    );
+    expect(fetcher).toHaveBeenCalledTimes(10);
+  });
   it.each([401, 403])('keeps a %s snapshot failure immediate', async (status) => {
     const h = harness();
     const { api, fetcher } = pollingApi(
