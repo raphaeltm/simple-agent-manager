@@ -206,7 +206,7 @@ func TestRunDoesNotWaitForALeftoverProcess(t *testing.T) {
 	args := SupervisorArgs(DefaultGracePeriod)
 	started := time.Now()
 	result := Run(context.Background(), exec.Command(args[0], args[1:]...), Input{
-		Argv: []string{"sh", "-c", "printf done; setsid sleep 20 &"}, OutputLimit: 100, TransportGracePeriod: 200 * time.Millisecond,
+		Argv: []string{"sh", "-c", "printf done; setsid sleep 20 & sleep 0.3"}, OutputLimit: 100, TransportGracePeriod: 200 * time.Millisecond,
 	})
 	if result.ExitCode != 0 || result.Stdout != "done" || time.Since(started) > 5*time.Second {
 		t.Fatalf("exit=%d stdout=%q after %s", result.ExitCode, result.Stdout, time.Since(started))

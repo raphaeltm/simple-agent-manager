@@ -278,7 +278,7 @@ func TestApprovedCommandReportsOutputAfterARestart(t *testing.T) {
 
 func TestApprovedCommandSetupMayLeaveAProcessRunning(t *testing.T) {
 	h, j := keyedApproved(t, `printf ok`)
-	j.Command.SetupArgv = []string{"sh", "-c", "setsid sleep 20 &"}
+	j.Command.SetupArgv = []string{"sh", "-c", "setsid sleep 20 & sleep 0.3"}
 	// Longer than the run may take, so only the discard can let it pass.
 	t.Setenv("SECRET_EXEC_TRANSPORT_GRACE_MS", "8000")
 	j.Command.TimeoutMs = 4000
