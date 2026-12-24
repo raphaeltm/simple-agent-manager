@@ -171,9 +171,9 @@ func TestResolveProjectUppercaseNameNotMistaken(t *testing.T) {
 }
 
 func TestProjectCommandsRequireAuthBeforeResolvingName(t *testing.T) {
-	for _, cmd := range []string{"tasks", "ideas"} {
-		t.Run(cmd, func(t *testing.T) {
-			runtime, _, stderr := testRuntime(t, []string{"--project", "example", cmd, "list"}, nil, map[string]string{})
+	for _, args := range [][]string{{"tasks", "list"}, {"ideas"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			runtime, _, stderr := testRuntime(t, append(args, "--project", "example"), noRequestDoer(t), map[string]string{})
 			if code := Run(context.Background(), runtime); code != 1 || !strings.Contains(stderr.String(), "not authenticated") {
 				t.Fatalf("expected authentication error, got exit %d: %s", code, stderr.String())
 			}
