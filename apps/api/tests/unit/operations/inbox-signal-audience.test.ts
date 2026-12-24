@@ -115,6 +115,27 @@ describe('inbox task changes signal everyone who sees the task', () => {
     expect(lastAudience()).toEqual(['mate', 'owner', 'third']);
   });
 
+  it('in a request, the step responds without waiting for the signal, which runs after it', async () => {
+    task('t', null);
+    let release!: () => void;
+    signal.mockReturnValue(new Promise<void>((resolve) => (release = resolve)));
+    const background: Promise<unknown>[] = [];
+    const request = {
+      ...ctx('mate'),
+      execCtx: {
+        waitUntil: (p: Promise<unknown>) => background.push(p),
+        passThroughOnException() {},
+      },
+    } as unknown as OperationContext;
+    // Resolves while the NotificationService RPC is still pending.
+    const detail = await setTaskStep(request, { projectId: 'p', askId: 't', index: 0, done: true });
+    expect(detail).toBeTruthy();
+    expect(background).toHaveLength(1);
+    release();
+    await Promise.all(background);
+    expect(lastAudience()).toEqual(['mate', 'owner', 'third']);
+  });
+
   it('taking a team task reaches every member', async () => {
     task('t', null);
     await claimTask(ctx('third'), { projectId: 'p', askId: 't' });

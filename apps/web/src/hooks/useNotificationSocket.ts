@@ -1,5 +1,5 @@
 import { NOTIFICATION_WS_PING } from '@simple-agent-manager/shared';
-import { useQueryClient } from '@tanstack/react-query';
+import { type Query, type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import * as v from 'valibot';
 
@@ -39,6 +39,26 @@ export const NOTIFICATION_REFRESH_DEBOUNCE_MS =
  */
 const MAX_FLUSH_DEFERRALS = 4;
 
+/** Projects whose inbox changed since the last flush: `'all'` when unknown, null for none. */
+type InboxChange = ReadonlySet<string> | 'all' | null;
+
+function mergeInboxChange(current: InboxChange, next: InboxChange): InboxChange {
+  if (current === 'all' || next === 'all') return 'all';
+  if (!current) return next;
+  if (!next) return current;
+  return new Set([...current, ...next]);
+}
+
+/**
+ * Inbox list, count and item keys, and approved-command views, carry their project at index 4
+ * (`'all'` for the global inbox): `['auth', scope, 'inbox', 'list', projectId, ...]`.
+ */
+function touchesProjects(key: QueryKey, change: Exclude<InboxChange, null>): boolean {
+  if (change === 'all') return true;
+  const project = key[4];
+  return typeof project !== 'string' || project === 'all' || change.has(project);
+}
+
 /**
  * The app's one notification WebSocket, mounted by `AppShell`. It holds no state of its own: a
  * `notification.*` frame marks the cached notification lists (the inbox's Updates) stale, and an
@@ -65,7 +85,12 @@ const MAX_FLUSH_DEFERRALS = 4;
 export function useNotificationSocket(): void {
   const queryScope = useQueryScope();
   const queryClient = useQueryClient();
-  const pending = useRef({ notifications: false, inbox: false });
+  // `inbox` is the projects whose inbox changed: `'all'` when unknown (a missed frame, a change
+  // without a project), null when nothing did.
+  const pending = useRef<{ notifications: boolean; inbox: InboxChange }>({
+    notifications: false,
+    inbox: null,
+  });
   const flushTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => {
@@ -88,10 +113,18 @@ export function useNotificationSocket(): void {
       flushTimer.current = undefined;
       // Hidden: keep what changed for when the tab is shown (`wake`), refetch nothing now.
       if (document.hidden) return;
+      // An inbox read in flight: invalidating would cancel and restart a refetch, so wait for it,
+      // up to the cap. A first read (no data yet) is never restarted, only joined, and could
+      // return a list from before the change, so wait for that one however long it takes.
+      const inFlight = pending.current.inbox
+        ? queryClient
+            .getQueryCache()
+            .findAll({ queryKey: inboxQueryKeys.all(queryScope), fetchStatus: 'fetching' })
+        : [];
       if (
-        pending.current.inbox &&
-        deferrals < MAX_FLUSH_DEFERRALS &&
-        queryClient.isFetching({ queryKey: inboxQueryKeys.all(queryScope) }) > 0
+        inFlight.length > 0 &&
+        (deferrals < MAX_FLUSH_DEFERRALS ||
+          inFlight.some((query) => query.state.data === undefined))
       ) {
         deferrals++;
         flushTimer.current = setTimeout(flush, NOTIFICATION_REFRESH_DEBOUNCE_MS);
@@ -99,22 +132,36 @@ export function useNotificationSocket(): void {
       }
       deferrals = 0;
       const { notifications, inbox } = pending.current;
-      pending.current = { notifications: false, inbox: false };
+      pending.current = { notifications: false, inbox: null };
       if (notifications)
         void queryClient.invalidateQueries({ queryKey: notificationQueryKeys.all(queryScope) });
       if (inbox) {
-        void queryClient.invalidateQueries({ queryKey: inboxQueryKeys.lists(queryScope) });
-        void queryClient.invalidateQueries({ queryKey: inboxQueryKeys.counts(queryScope) });
+        // Only reads that can show a changed project: the global ones, and that project's.
+        const predicate = (query: Query) => touchesProjects(query.queryKey, inbox);
+        void queryClient.invalidateQueries({
+          queryKey: inboxQueryKeys.lists(queryScope),
+          predicate,
+        });
+        void queryClient.invalidateQueries({
+          queryKey: inboxQueryKeys.counts(queryScope),
+          predicate,
+        });
         // The open item too: an agent's response lands in its conversation. Only a mounted
         // item read refetches; cached ones are marked stale.
-        void queryClient.invalidateQueries({ queryKey: inboxQueryKeys.items(queryScope) });
+        void queryClient.invalidateQueries({
+          queryKey: inboxQueryKeys.items(queryScope),
+          predicate,
+        });
         // A proposal can arrive while a chat is open and its Commands button is still hidden.
-        void queryClient.invalidateQueries({ queryKey: approvedCommandsQueryKeys.all(queryScope) });
+        void queryClient.invalidateQueries({
+          queryKey: approvedCommandsQueryKeys.all(queryScope),
+          predicate,
+        });
       }
     };
-    const schedule = (what: { notifications?: boolean; inbox?: boolean }) => {
+    const schedule = (what: { notifications?: boolean; inbox?: InboxChange }) => {
       if (what.notifications) pending.current.notifications = true;
-      if (what.inbox) pending.current.inbox = true;
+      if (what.inbox) pending.current.inbox = mergeInboxChange(pending.current.inbox, what.inbox);
       if (flushTimer.current === undefined)
         flushTimer.current = setTimeout(flush, NOTIFICATION_REFRESH_DEBOUNCE_MS);
     };
@@ -192,7 +239,7 @@ export function useNotificationSocket(): void {
         connectTimer = undefined;
         if (opened || missed) {
           // Anything sent while the socket was down was missed: catch up once.
-          schedule({ notifications: true, inbox: true });
+          schedule({ notifications: true, inbox: 'all' });
         } else {
           // A proposal can arrive between the first chat read and this handshake.
           const queryKey = approvedCommandsQueryKeys.all(queryScope);
@@ -227,7 +274,8 @@ export function useNotificationSocket(): void {
         }
         const msg = result.output;
         if (msg.type === 'pong') return;
-        if (msg.type === 'inbox.changed') schedule({ inbox: true });
+        if (msg.type === 'inbox.changed')
+          schedule({ inbox: msg.projectId ? new Set([msg.projectId]) : 'all' });
         else schedule({ notifications: true });
       };
       socket.onclose = () => {

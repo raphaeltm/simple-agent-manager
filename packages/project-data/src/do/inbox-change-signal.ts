@@ -7,8 +7,10 @@
  * `summary-sync-schedule.ts`). An inbox read before that write cannot see the item, so the
  * sync tells the chat owners once the batch has landed (`signalInboxChanged` in worker-core).
  *
- * Only delta syncs signal (a backfill rewrites old rows nobody is waiting on), and only for
- * markers created, resolved or archived from the inbox since the previous sync. Every marker
+ * Delta syncs signal markers created, resolved or archived from the inbox since the previous
+ * sync. A completed backfill (a project's first sync) signals the owners of open markers: until
+ * it lands D1 holds none of them, so each is new to the inbox, including the permission request
+ * that made the first sync happen. Every marker
  * kind counts: the inbox shows a chat's newest unresolved marker, so a new marker of another
  * kind can hide a listed one. Overlapping watermarks can signal a session twice; a repeat costs
  * one debounced refetch in an open inbox and nothing otherwise.
@@ -34,6 +36,24 @@ export const ATTENTION_CHANGED_OWNERS_SQL = `SELECT s.created_by_user_id AS user
 export function attentionChangedOwners(sql: SqlStorage, since: number): string[] {
   return sql
     .exec(ATTENTION_CHANGED_OWNERS_SQL, since, since, since)
+    .toArray()
+    .map((row) => row.user_id)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0);
+}
+
+/** Owners of sessions with an open attention marker (unresolved, not archived from the inbox). */
+export const ATTENTION_OPEN_OWNERS_SQL = `SELECT DISTINCT s.created_by_user_id AS user_id
+  FROM session_attention_markers m JOIN chat_sessions s ON s.id = m.session_id
+  WHERE m.resolved_at IS NULL AND m.inbox_archived_at IS NULL
+    AND s.created_by_user_id IS NOT NULL`;
+
+/**
+ * Run once per completed backfill, which already reads every session; one Durable Object RPC
+ * per distinct owner follows.
+ */
+export function attentionOpenOwners(sql: SqlStorage): string[] {
+  return sql
+    .exec(ATTENTION_OPEN_OWNERS_SQL)
     .toArray()
     .map((row) => row.user_id)
     .filter((id): id is string => typeof id === 'string' && id.length > 0);

@@ -29,7 +29,28 @@ async function connect(userId: string) {
   return { ws, frames };
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+/** Bounded wait until the socket has received `count` frames. */
+async function framesArrive(frames: Frame[], count: number) {
+  for (let i = 0; i < 100 && frames.length < count; i++)
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(frames.length).toBeGreaterThanOrEqual(count);
+}
+
+/**
+ * A completion barrier for absence checks: signal this user directly and wait for that frame.
+ * An earlier signal from the sync was sent before it, so it would have arrived by then.
+ */
+async function barrier(userId: string, frames: Frame[]) {
+  const before = frames.length;
+  await (
+    testEnv.NOTIFICATION.get(
+      testEnv.NOTIFICATION.idFromName(userId)
+    ) as unknown as DurableObjectStub<NotificationService>
+  ).signalInboxChanged('barrier');
+  await framesArrive(frames, before + 1);
+  expect(frames.at(-1)).toEqual({ type: 'inbox.changed', projectId: 'barrier' });
+  frames.pop();
+}
 
 type ProjectDataInternals = {
   runSummarySyncLocked(): Promise<void>;
@@ -88,11 +109,12 @@ describe('summary sync → inbox.changed', () => {
       });
     });
     // Nothing is signalled before the item is readable in D1.
-    await settle();
+    await barrier(owner, ownerSocket.frames);
     expect(ownerSocket.frames).toEqual([]);
 
     await sync();
-    await settle();
+    await framesArrive(ownerSocket.frames, 1);
+    await barrier(other, otherSocket.frames);
 
     // The item is in the D1 index the inbox reads...
     const row = await testEnv.DATABASE.prepare(
@@ -107,10 +129,48 @@ describe('summary sync → inbox.changed', () => {
 
     // A sync with nothing new about attention tells no one.
     await sync();
-    await settle();
+    await barrier(owner, ownerSocket.frames);
     expect(ownerSocket.frames).toHaveLength(1);
 
     ownerSocket.ws.close();
     otherSocket.ws.close();
+  });
+
+  it('tells the owner when a project’s first sync makes an existing item readable', async () => {
+    // The first attention item of a project arrives before any sync: that sync is a backfill.
+    const suffix = crypto.randomUUID();
+    const owner = `sync-first-owner-${suffix}`;
+    const installationId = `sync-first-installation-${suffix}`;
+    const projectId = `sync-first-project-${suffix}`;
+    await seedUser(owner);
+    await seedInstallation(installationId, owner);
+    await seedProject(projectId, owner, installationId);
+    const sessionId = await projectDataService.createSession(
+      testEnv,
+      projectId,
+      null,
+      'First question',
+      null,
+      owner
+    );
+    const project = testEnv.PROJECT_DATA.get(testEnv.PROJECT_DATA.idFromName(projectId));
+    const ownerSocket = await connect(owner);
+    await runInDurableObject(project, async (instance) => {
+      const internals = instance as unknown as ProjectDataInternals;
+      await internals.createAttentionMarker({
+        sessionId,
+        taskId: null,
+        workspaceId: null,
+        kind: 'needs_input',
+        source: 'agent',
+        reason: 'Which region?',
+      });
+      if (internals.summarySync.timer !== null) clearTimeout(internals.summarySync.timer);
+      internals.summarySync.timer = null;
+      await internals.runSummarySyncLocked();
+    });
+    await framesArrive(ownerSocket.frames, 1);
+    expect(ownerSocket.frames).toEqual([{ type: 'inbox.changed', projectId }]);
+    ownerSocket.ws.close();
   });
 });

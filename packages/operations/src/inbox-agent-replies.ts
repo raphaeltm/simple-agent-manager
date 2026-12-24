@@ -7,7 +7,7 @@ import type { AgentInboxSource } from './inbox-agent-reads';
 import { parseRefOrNotFound } from './inbox-item-core';
 import { inboxObservedReplyId, markInboxAgentActed } from './inbox-reply-core';
 import { getInboxLimits } from './inbox-settings';
-import { signalAskAudience } from './inbox-signal';
+import { signalAskAudience, signalPeople } from './inbox-signal';
 import { sanitizeUserInput } from './sanitize-user-input';
 import type { OperationContext } from './types';
 
@@ -144,7 +144,7 @@ export async function respondToAgentInboxItem(
   // The response returns the item to the person's inbox without a notification.
   if (parsed.store === 'ask')
     await signalAskAudience(ctx, source.projectId, parsed.id, [source.userId]);
-  else await ctx.ports.inbox.signalInboxChanged(source.projectId, [source.userId]);
+  else await signalPeople(ctx, source.projectId, [source.userId]);
   return { ref: input.ref, thread: created.thread };
 }
 

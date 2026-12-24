@@ -319,10 +319,19 @@ describe('ProjectData session summary sync', () => {
         .prepare(`EXPLAIN QUERY PLAN ${ATTENTION_CHANGED_OWNERS_SQL}`)
         .all(490, 490, 490)
         .map((row) => (row as { detail: string }).detail);
-      expect(ownersPlan.some((step) => step.startsWith('SCAN session_attention_markers'))).toBe(
-        false
+      // SQLite names the aliases (`SCAN m`, `SCAN s`), so check those, and each arm's index.
+      expect(
+        ownersPlan.filter((step) =>
+          /^SCAN (m|s|session_attention_markers|chat_sessions)\b/.test(step)
+        )
+      ).toEqual([]);
+      expect(ownersPlan).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('USING INDEX idx_attention_created_at'),
+          expect.stringContaining('USING INDEX idx_attention_resolved_at'),
+          expect.stringContaining('USING INDEX idx_attention_inbox_archived_at'),
+        ])
       );
-      expect(ownersPlan.some((step) => step.startsWith('SCAN chat_sessions'))).toBe(false);
     } finally {
       source.db.close();
     }

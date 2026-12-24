@@ -165,6 +165,34 @@ describe('useNotificationSocket', () => {
     expect(invalidated).toEqual(INBOX);
   });
 
+  it('a change in one project leaves another project’s inbox reads alone', async () => {
+    const socket = setup();
+    const keys = {
+      p1List: [...INBOX_LISTS, 'p1', 'needs-you', 'default'],
+      p2List: [...INBOX_LISTS, 'p2', 'needs-you', 'default'],
+      allList: [...INBOX_LISTS, 'all', 'needs-you', 'default'],
+      p1Count: [...INBOX_COUNTS, 'p1'],
+      allCount: [...INBOX_COUNTS, 'all'],
+      p1Item: [...INBOX_ITEMS, 'p1', 'ask:a'],
+      p2Item: [...INBOX_ITEMS, 'p2', 'ask:b'],
+      p1Commands: [...COMMANDS, 'view', 'p1', 'chat'],
+    };
+    for (const key of Object.values(keys)) client.setQueryData(key, {});
+    const stale = () =>
+      Object.entries(keys)
+        .filter(([, key]) => client.getQueryState(key)?.isInvalidated)
+        .map(([name]) => name)
+        .sort();
+    await frame(socket, { type: 'inbox.changed', projectId: 'p2' });
+    await settle();
+    // Liveness: the global reads and project p2's went stale; project p1's did not.
+    expect(stale()).toEqual(['allCount', 'allList', 'p2Item', 'p2List']);
+    // A change without a project refreshes every inbox read.
+    await frame(socket, { type: 'inbox.changed', projectId: null });
+    await settle();
+    expect(stale()).toEqual(Object.keys(keys).sort());
+  });
+
   it('a notification frame refreshes only the notification lists, even for an ask type', async () => {
     // The inbox refresh comes from the server's inbox.changed frame, which it sends for every
     // notification that touches an inbox, including update types (a system error, a task).
@@ -299,6 +327,34 @@ describe('useNotificationSocket', () => {
     expect(invalidated).toEqual([]);
     await act(async () => finish({ pages: [] }));
     await settle();
+    expect(invalidated).toEqual(INBOX);
+  });
+
+  it('waits out a slow first read however long it takes, then refreshes', async () => {
+    // A first read (no data yet) is joined, not restarted, by an invalidation: refreshing
+    // while it runs could leave the list from before the change.
+    const socket = setup();
+    let finish!: (value: unknown) => void;
+    void client.fetchQuery({
+      queryKey: [...INBOX_LISTS, 'all', 'needs_you', 'default'],
+      queryFn: () => new Promise((resolve) => (finish = resolve)),
+    });
+    await frame(socket, { type: 'inbox.changed', projectId: 'p1' });
+    for (let i = 0; i < 10; i++) await settle();
+    expect(invalidated).toEqual([]);
+    await act(async () => finish({ pages: [] }));
+    await settle();
+    expect(invalidated).toEqual(INBOX);
+  });
+
+  it('gives up waiting for a slow refetch after the cap', async () => {
+    // A refetch of data already shown would be cancelled and restarted, so it is safe to go.
+    const socket = setup();
+    const key = [...INBOX_LISTS, 'all', 'needs_you', 'default'];
+    client.setQueryData(key, { pages: [] });
+    void client.fetchQuery({ queryKey: key, queryFn: () => new Promise(() => {}), staleTime: 0 });
+    await frame(socket, { type: 'inbox.changed', projectId: 'p1' });
+    for (let i = 0; i < 6; i++) await settle();
     expect(invalidated).toEqual(INBOX);
   });
 

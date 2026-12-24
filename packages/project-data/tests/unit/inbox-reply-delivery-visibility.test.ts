@@ -187,6 +187,25 @@ describe('inbox reply projection row isolation', () => {
     expect(signalled).toEqual([['person', 'project']]);
   });
 
+  it('still tells the people of batches that committed when a later batch fails', async () => {
+    reply('a');
+    reply('b');
+    sql.exec("UPDATE session_inbox SET delivery_state = 'failed' WHERE id IN ('a', 'b')");
+    ledger.exec("UPDATE inbox_replies SET user_id = 'second' WHERE message_id = 'b'");
+    // One statement per batch; the second batch fails after the first committed.
+    const batch = env.DATABASE.batch as unknown as ReturnType<typeof vi.fn>;
+    const original = batch.getMockImplementation()!;
+    batch.mockImplementationOnce(original).mockRejectedValueOnce(new Error('D1 overloaded'));
+    const oneAtATime = { ...env, PROMPT_DELIVERY_MAX_CANDIDATES_PER_ALARM: '1' } as unknown as Env;
+    await syncInboxReplyDeliveryVisibility(sql, oneAtATime, 'project', ['a', 'b']);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(states()).toEqual([
+      { message_id: 'a', delivery_state: 'failed' },
+      { message_id: 'b', delivery_state: 'pending' },
+    ]);
+    expect(signalled).toEqual([['person', 'project']]);
+  });
+
   it('tells no one when every reply was delivered', async () => {
     reply('a');
     await syncInboxReplyDeliveryVisibility(sql, env, 'project', ['a']);

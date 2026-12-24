@@ -46,6 +46,7 @@ export async function syncInboxReplyDeliveryVisibility(
   deliveryIds: string[]
 ): Promise<void> {
   if (!projectId || deliveryIds.length === 0) return;
+  const returnedTo = new Set<string>();
   try {
     // Snapshot synchronously: later awaits cannot change which canonical verdict we project.
     const statements: D1PreparedStatement[] = [];
@@ -54,7 +55,6 @@ export async function syncInboxReplyDeliveryVisibility(
       if (statement) statements.push(statement);
     }
     const batchSize = resolveDurableExecutionConfig(env).maxCandidatesPerAlarm;
-    const returnedTo = new Set<string>();
     for (let offset = 0; offset < statements.length; offset += batchSize) {
       // Deliberately await each bounded batch: one D1 request in flight applies backpressure
       // during mass expiry/cancellation instead of issuing a burst proportional to queue size.
@@ -65,8 +65,6 @@ export async function syncInboxReplyDeliveryVisibility(
         for (const row of result.results ?? [])
           if (typeof row.returned_to === 'string') returnedTo.add(row.returned_to);
     }
-    // One RPC per person, not awaited: the projection is already written.
-    if (returnedTo.size > 0) void signalInboxChanged(env.NOTIFICATION, returnedTo, projectId);
   } catch (error) {
     // Lost projection leaves a pending reply visible after the bounded wait, never hidden forever.
     log.warn('inbox.reply_delivery_projection_failed', {
@@ -74,5 +72,9 @@ export async function syncInboxReplyDeliveryVisibility(
       deliveryCount: deliveryIds.length,
       errorName: error instanceof Error ? error.name : 'Error',
     });
+  } finally {
+    // Batches that committed before a failure stay committed, and a retry no longer returns
+    // their rows: tell those people now. One RPC per person, not awaited.
+    if (returnedTo.size > 0) void signalInboxChanged(env.NOTIFICATION, returnedTo, projectId);
   }
 }

@@ -172,8 +172,20 @@ export function useInboxWalk({
     itemParam && paramHidden && handedOver.current.has(itemParam)
       ? (handedOver.current.get(itemParam) ?? null)
       : itemParam;
-  const selectedRef =
-    effectiveParam ?? (!isMobile && view !== 'updates' ? (order[0]?.ref ?? null) : null);
+  // With no ?item=, desktop opens the first item. That choice holds while the item is still listed
+  // in this view: a live refresh that sorts something new first must not swap the pane (and its
+  // draft, answer buttons and focus) under the person.
+  const defaultPin = useRef<{ view: string; ref: string } | null>(null);
+  let defaultRef: string | null = null;
+  if (!effectiveParam && !isMobile && view !== 'updates') {
+    const pin = defaultPin.current;
+    defaultRef =
+      pin && pin.view === view && order.some((item) => item.ref === pin.ref)
+        ? pin.ref
+        : (order[0]?.ref ?? null);
+  }
+  defaultPin.current = defaultRef ? { view, ref: defaultRef } : null;
+  const selectedRef = effectiveParam ?? defaultRef;
   const listed = order.find((item) => item.ref === selectedRef) ?? null;
   const detail = useInboxItem(
     listed?.projectId ?? projectParam,
@@ -281,11 +293,14 @@ export function useInboxWalk({
     [invalidate, onAnswered, showReceipt, view]
   );
 
+  // Each closure is handled once: keyed by the closed copy's version, so an item reopened and
+  // closed elsewhere again in this session is handled again.
   const staleHandled = useRef(new Set<string>());
   const onStale = useCallback(
-    (ref: string) => {
-      if (staleHandled.current.has(ref)) return;
-      staleHandled.current.add(ref);
+    (ref: string, version = 'gone') => {
+      const key = `${ref}\u0000${version}`;
+      if (staleHandled.current.has(key)) return;
+      staleHandled.current.add(key);
       showReceipt('Already handled somewhere else', 'success');
       advancePast(ref);
       invalidate();
@@ -299,20 +314,23 @@ export function useInboxWalk({
   useEffect(() => {
     // A refetch in flight can replace what the cached copy says, so decide on settled data.
     if (!selectedRef || view === 'archived' || detail.isFetching) return;
-    const closed =
-      (detail.error && isStaleInboxError(detail.error)) ||
-      (detail.data &&
-        detail.data.item.ref === selectedRef &&
-        detail.data.item.status !== 'open' &&
-        detail.data.item.canReply !== true &&
-        seenInList.current.has(selectedRef));
-    if (closed) onStale(selectedRef);
+    if (detail.error && isStaleInboxError(detail.error)) {
+      onStale(selectedRef);
+      return;
+    }
+    const item = detail.data?.item;
+    if (
+      item &&
+      item.ref === selectedRef &&
+      item.status !== 'open' &&
+      item.canReply !== true &&
+      seenInList.current.has(selectedRef)
+    )
+      onStale(selectedRef, hiddenVersion(item));
   }, [detail.data, detail.error, detail.isFetching, onStale, selectedRef, view]);
 
   /** Archives that failed since the last batch settled, for one combined error receipt. */
   const failuresRef = useRef(0);
-  /** The batch still in its Undo window when an earlier one settles: it stays in flight. */
-  const pendingArchiveRef = useRef<readonly InboxItem[] | null>(null);
   const {
     pending: pendingArchive,
     schedule: scheduleArchive,
@@ -320,9 +338,10 @@ export function useInboxWalk({
   } = usePendingArchive({
     // Once per batch, when every request has finished: the server list then catches up with
     // what this session hid, and a stale (409/404) item simply is not listed any more.
-    onSettled: () => {
+    // The batch still in its Undo window when an earlier one settles stays hidden as in flight.
+    onSettled: (stillPending) => {
       failuresRef.current = 0;
-      settleArchives(new Set(pendingArchiveRef.current?.map((item) => item.ref)));
+      settleArchives(new Set(stillPending.map((item) => item.ref)));
       invalidate();
     },
     onFailed: (item, error) => {
@@ -340,8 +359,6 @@ export function useInboxWalk({
       );
     },
   });
-
-  pendingArchiveRef.current = pendingArchive;
 
   const archiveItem = useCallback(
     (item: InboxItem) => {

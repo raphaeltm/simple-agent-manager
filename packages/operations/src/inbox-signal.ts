@@ -10,7 +10,8 @@
  *
  * Cost: one indexed D1 read and one Durable Object RPC per person. A team item reaches every
  * active member, bounded by the project's membership (an installation's team, usually a few
- * people). Never throws.
+ * people). In a request it runs after the response (`waitUntil`), so a slow NotificationService
+ * never delays a write that has already committed. Never throws.
  */
 import type { OperationContext } from './types';
 
@@ -26,12 +27,38 @@ const ASK_AUDIENCE_SQL = `SELECT a.assignee_user_id AS user_id FROM asks a
  * `also` adds people who saw the item before the change (a previous assignee); `wasTeam` adds
  * every active member, for a team item just handed to one person.
  */
-export async function signalAskAudience(
+export function signalAskAudience(
   ctx: OperationContext,
   projectId: string,
   askId: string,
   also: readonly (string | null | undefined)[] = [],
   wasTeam = false
+): Promise<void> {
+  return afterResponse(ctx, signalAudienceNow(ctx, projectId, askId, also, wasTeam));
+}
+
+/** Signals these people, after the response when the request allows it. Never throws. */
+export function signalPeople(
+  ctx: OperationContext,
+  projectId: string,
+  userIds: readonly string[]
+): Promise<void> {
+  return afterResponse(ctx, ctx.ports.inbox.signalInboxChanged(projectId, userIds));
+}
+
+function afterResponse(ctx: OperationContext, work: Promise<void>): Promise<void> {
+  const execCtx = ctx.execCtx;
+  if (!execCtx) return work;
+  execCtx.waitUntil(work);
+  return Promise.resolve();
+}
+
+async function signalAudienceNow(
+  ctx: OperationContext,
+  projectId: string,
+  askId: string,
+  also: readonly (string | null | undefined)[],
+  wasTeam: boolean
 ): Promise<void> {
   const people = new Set(also.filter((id): id is string => Boolean(id)));
   try {

@@ -510,6 +510,36 @@ describe('InboxPage — answering', () => {
     expect(screen.getByRole('button', { name: /Title ask:next/ })).toBeTruthy();
   });
 
+  it('keeps the open item and its draft when a live refresh sorts a new item first', async () => {
+    // Desktop with no ?item=: the pane opens the first item. A question that sorts above it
+    // arriving through a refresh must not swap the pane while the person is typing.
+    server.items = [
+      item({
+        ref: 'ask:res',
+        kind: 'result',
+        blocking: false,
+        agentState: 'finished',
+        canReply: true,
+        answerSpec: { type: 'acknowledge' },
+      }),
+    ];
+    installFetch(server);
+    const { client } = renderInbox();
+    const composer = await screen.findByRole('combobox', { name: 'Reply to the agent' });
+    fireEvent.change(composer, { target: { value: 'Half-written reply' } });
+    server.items = [item({ ref: 'ask:urgent', title: 'Title ask:urgent' }), ...server.items];
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    // Liveness: the new item is listed, and it sorts first.
+    const rows = await screen.findAllByRole('button', { name: /Title ask:(urgent|res)/ });
+    expect(rows[0]?.textContent).toContain('Title ask:urgent');
+    expect(within(itemPane()).getByRole('heading', { name: 'Title ask:res' })).toBeInTheDocument();
+    expect(
+      (screen.getByRole('combobox', { name: 'Reply to the agent' }) as HTMLTextAreaElement).value
+    ).toBe('Half-written reply');
+  });
+
   it('keeps an answered item hidden while the server still lists it unchanged', async () => {
     // A permission answered here reaches the D1 index after a debounce: until then the list
     // still has it, unchanged, and it must not flash back.
@@ -687,6 +717,37 @@ describe('InboxPage — the walk', () => {
         name: 'Yes',
       })
     );
+    await within(itemPane()).findByRole('heading', { name: 'Title ask:b' });
+    expect(screen.getByTestId('inbox-receipt')).toHaveTextContent('Already handled somewhere else');
+  });
+
+  it('closes an item again when it is reopened and then closed elsewhere a second time', async () => {
+    const t = (minutes: number) => new Date(Date.UTC(2026, 11, 1, 0, minutes)).toISOString();
+    server.items = [item({ ref: 'ask:a', updatedAt: t(1) }), item({ ref: 'ask:b' })];
+    let detail = item({ ref: 'ask:a', status: 'answered', updatedAt: t(2) });
+    server.override = (method, path) =>
+      method === 'GET' && path.endsWith('/items/ask:a')
+        ? { status: 200, body: { item: detail, context: null } }
+        : undefined;
+    installFetch(server);
+    const { client } = renderInbox(openUrl('ask:a'));
+    // First closure elsewhere: the walk moves on.
+    await within(await screen.findByRole('region', { name: 'Inbox item' })).findByRole('heading', {
+      name: 'Title ask:b',
+    });
+    // Reopened elsewhere: it is listed again, changed, and the person opens it.
+    server.items = [item({ ref: 'ask:a', updatedAt: t(3) }), item({ ref: 'ask:b' })];
+    detail = server.items[0]!;
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /Title ask:a/ }));
+    await within(itemPane()).findByRole('heading', { name: 'Title ask:a' });
+    // Closed elsewhere a second time: handled again, not skipped as already seen.
+    detail = item({ ref: 'ask:a', status: 'answered', updatedAt: t(4) });
+    await act(async () => {
+      await client.invalidateQueries();
+    });
     await within(itemPane()).findByRole('heading', { name: 'Title ask:b' });
     expect(screen.getByTestId('inbox-receipt')).toHaveTextContent('Already handled somewhere else');
   });
