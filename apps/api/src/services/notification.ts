@@ -110,32 +110,6 @@ export async function sendNotification(
 }
 
 /**
- * Tell each person's open tabs that their inbox changed (`inbox.changed` on the notification
- * socket) when no notification announces it. One RPC per person, no storage. Never throws: the
- * change is already stored, and a missed signal is caught by the next focus or reconnect read.
- */
-export async function signalInboxChanged(
-  env: Pick<NotificationEnv, 'NOTIFICATION'>,
-  userIds: readonly string[],
-  projectId: string | null
-): Promise<void> {
-  if (!env.NOTIFICATION) return;
-  await Promise.all(
-    [...new Set(userIds)].map(async (userId) => {
-      try {
-        await getStub(env as NotificationEnv, userId).signalInboxChanged(projectId);
-      } catch (error) {
-        log.warn('notification.inbox_signal_failed', {
-          userId,
-          projectId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    })
-  );
-}
-
-/**
  * Send only after atomically claiming an expiring key in the per-user DO.
  * KV may be used as a coarse outer cache, but this claim is the strict
  * concurrency boundary for notification throttles.

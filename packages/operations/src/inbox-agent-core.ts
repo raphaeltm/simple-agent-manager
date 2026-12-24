@@ -30,6 +30,7 @@ import { questionSchedule } from './inbox-question-schedule';
 import { inboxObservedReplyId } from './inbox-reply-core';
 import { inboxTitle } from './inbox-rows';
 import { getInboxLimits, type InboxLimits } from './inbox-settings';
+import { signalAskAudience } from './inbox-signal';
 import { recordActivity } from './inbox-task-rows';
 import { sanitizeUserInput } from './sanitize-user-input';
 import type { OperationContext } from './types';
@@ -380,6 +381,8 @@ export async function updateAgentAsk(
     ),
   ]);
   if ((results[0]?.meta?.changes ?? 0) !== 1) await explainNoMatch(ctx, source, askId);
+  // An edit sends no notification: refresh the open inboxes of the people who see it.
+  await signalAskAudience(ctx, source.projectId, askId, [source.userId]);
   return { ref: input.ref, status: 'open' };
 }
 
@@ -460,5 +463,8 @@ export async function cancelAgentAsk(
       askId,
     });
   }
+  // A task's cancel was signalled with its activity row (`recordActivity`).
+  if (closed.kind !== 'task')
+    await signalAskAudience(ctx, source.projectId, askId, [source.userId]);
   return { ref: input.ref, status: 'cancelled' };
 }

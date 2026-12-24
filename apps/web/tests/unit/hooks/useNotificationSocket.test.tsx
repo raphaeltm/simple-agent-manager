@@ -2,8 +2,10 @@
  * The app's notification socket (slice C): it refreshes instead of polling. An `inbox.changed`
  * frame refreshes the inbox lists, counts and open item; a notification frame refreshes only the
  * notification lists; a burst is coalesced into one refresh; any reopen after a gap catches up;
- * malformed frames are dropped. The socket stays alive: a missing pong drops and reconnects it, a
- * hidden tab parks reconnects until it is visible, and a visible tab never gives up.
+ * malformed frames are dropped; a hidden tab refetches nothing until it is shown; a refresh waits
+ * for an inbox read in flight. The socket stays alive: a missing pong or a hung handshake drops
+ * and reconnects it, a hidden tab parks reconnects until it is visible, backoff resets only once
+ * the server answered, and a run of failures parks until the tab wakes.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
@@ -18,7 +20,7 @@ vi.mock('../../../src/hooks/useQueryScope', () => ({ useQueryScope: () => 'user-
 
 const { useNotificationSocket, NOTIFICATION_REFRESH_DEBOUNCE_MS } =
   await import('../../../src/hooks/useNotificationSocket');
-const { PING_INTERVAL_MS, PONG_TIMEOUT_MS, MAX_RECONNECT_DELAY } =
+const { PING_INTERVAL_MS, PONG_TIMEOUT_MS, MAX_RECONNECT_DELAY, MAX_RETRIES } =
   await import('../../../src/hooks/chat-websocket-config');
 const { NOTIFICATION_WS_PING } = await import('@simple-agent-manager/shared');
 
@@ -137,6 +139,17 @@ async function advance(ms: number) {
   });
 }
 
+/** Advance until the next reconnect attempt creates a socket, and return it. */
+async function nextSocket(): Promise<FakeWebSocket> {
+  const before = FakeWebSocket.sockets.length;
+  for (let waited = 0; waited <= MAX_RECONNECT_DELAY; waited += 250) {
+    if (FakeWebSocket.sockets.length > before) break;
+    await advance(250);
+  }
+  expect(FakeWebSocket.sockets.length).toBe(before + 1);
+  return FakeWebSocket.sockets.at(-1)!;
+}
+
 describe('useNotificationSocket', () => {
   it('catches a proposal missed between the chat read and initial connection', () => {
     setup(true);
@@ -196,9 +209,8 @@ describe('useNotificationSocket', () => {
     expect(invalidated).toEqual([NOTIFICATIONS, ...INBOX]);
   });
 
-  it('pings with the auto-response frame and reconnects when no pong comes back', async () => {
+  it('pings with the auto-response frame as it opens and reconnects when no pong comes back', async () => {
     const socket = setup();
-    await advance(PING_INTERVAL_MS);
     expect(socket.sent).toEqual([NOTIFICATION_WS_PING]);
     await advance(PONG_TIMEOUT_MS);
     expect(socket.closed).toBe(true);
@@ -206,15 +218,88 @@ describe('useNotificationSocket', () => {
     expect(FakeWebSocket.sockets).toHaveLength(2);
   });
 
-  it('keeps a socket that answers its ping', async () => {
+  it('keeps a socket that answers its pings', async () => {
     const socket = setup();
+    await frame(socket, { type: 'pong' });
     await advance(PING_INTERVAL_MS);
+    expect(socket.sent).toEqual([NOTIFICATION_WS_PING, NOTIFICATION_WS_PING]);
     await frame(socket, { type: 'pong' });
     await advance(PONG_TIMEOUT_MS + 1_000);
     expect(socket.closed).toBe(false);
     expect(FakeWebSocket.sockets).toHaveLength(1);
     await settle();
     expect(invalidated).toEqual([]);
+  });
+
+  it('drops a handshake that never finishes and tries again', async () => {
+    renderHook(() => useNotificationSocket(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+      ),
+    });
+    const hung = FakeWebSocket.sockets.at(-1)!;
+    await advance(PONG_TIMEOUT_MS - 1);
+    expect(hung.closed).toBe(false);
+    await advance(1);
+    expect(hung.closed).toBe(true);
+    await advance(1_000);
+    expect(FakeWebSocket.sockets).toHaveLength(2);
+  });
+
+  it('a socket that opens and drops before answering keeps backing off', async () => {
+    setup();
+    for (let i = 0; i < 5; i++) {
+      act(() => FakeWebSocket.sockets.at(-1)!.drop());
+      const next = await nextSocket();
+      act(() => next.open());
+    }
+    const before = FakeWebSocket.sockets.length;
+    act(() => FakeWebSocket.sockets.at(-1)!.drop());
+    await advance(1_000);
+    expect(FakeWebSocket.sockets).toHaveLength(before);
+  });
+
+  it('a socket the server answered reconnects quickly after it drops', async () => {
+    setup();
+    for (let i = 0; i < 5; i++) {
+      act(() => FakeWebSocket.sockets.at(-1)!.drop());
+      const next = await nextSocket();
+      act(() => next.open());
+    }
+    await frame(FakeWebSocket.sockets.at(-1)!, { type: 'pong' });
+    const before = FakeWebSocket.sockets.length;
+    act(() => FakeWebSocket.sockets.at(-1)!.drop());
+    await advance(1_000);
+    expect(FakeWebSocket.sockets).toHaveLength(before + 1);
+  });
+
+  it('a hidden tab refetches nothing until it is shown, then catches up once', async () => {
+    const socket = setup();
+    await frame(socket, { type: 'pong' });
+    hidden = true;
+    await frame(socket, { type: 'inbox.changed', projectId: 'p1' });
+    await settle();
+    await advance(PING_INTERVAL_MS * 2);
+    expect(invalidated).toEqual([]);
+    hidden = false;
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    await settle();
+    expect(invalidated).toEqual(INBOX);
+  });
+
+  it('waits for an inbox read already in flight instead of cancelling it', async () => {
+    const socket = setup();
+    let finish!: (value: unknown) => void;
+    void client.fetchQuery({
+      queryKey: [...INBOX_LISTS, 'all', 'needs_you', 'default'],
+      queryFn: () => new Promise((resolve) => (finish = resolve)),
+    });
+    await frame(socket, { type: 'inbox.changed', projectId: 'p1' });
+    await settle();
+    expect(invalidated).toEqual([]);
+    await act(async () => finish({ pages: [] }));
+    await settle();
+    expect(invalidated).toEqual(INBOX);
   });
 
   it('parks reconnects while hidden and reconnects at once when visible', async () => {
@@ -234,7 +319,8 @@ describe('useNotificationSocket', () => {
   it('becoming visible pings an open socket instead of replacing it', async () => {
     const socket = setup();
     act(() => document.dispatchEvent(new Event('visibilitychange')));
-    expect(socket.sent).toEqual([NOTIFICATION_WS_PING]);
+    // The second ping: the first went as the socket opened.
+    expect(socket.sent).toEqual([NOTIFICATION_WS_PING, NOTIFICATION_WS_PING]);
     expect(FakeWebSocket.sockets).toHaveLength(1);
   });
 
@@ -242,7 +328,7 @@ describe('useNotificationSocket', () => {
     const socket = setup();
     for (let i = 0; i < 4; i++) {
       act(() => FakeWebSocket.sockets.at(-1)!.drop());
-      await advance(MAX_RECONNECT_DELAY);
+      await nextSocket();
     }
     const before = FakeWebSocket.sockets.length;
     act(() => FakeWebSocket.sockets.at(-1)!.drop());
@@ -251,13 +337,18 @@ describe('useNotificationSocket', () => {
     expect(socket).toBe(FakeWebSocket.sockets[0]);
   });
 
-  it('keeps retrying while visible, past the old ten-attempt cap', async () => {
+  it('parks after MAX_RETRIES failed attempts in a row until the tab wakes', async () => {
     setup();
-    for (let i = 0; i < 15; i++) {
+    for (let i = 0; i < MAX_RETRIES; i++) {
       act(() => FakeWebSocket.sockets.at(-1)!.drop());
-      await advance(MAX_RECONNECT_DELAY);
+      await nextSocket();
     }
-    expect(FakeWebSocket.sockets).toHaveLength(16);
+    act(() => FakeWebSocket.sockets.at(-1)!.drop());
+    await advance(MAX_RECONNECT_DELAY * 5);
+    // The first socket plus MAX_RETRIES attempts, then nothing (a signed-out session).
+    expect(FakeWebSocket.sockets).toHaveLength(MAX_RETRIES + 1);
+    act(() => window.dispatchEvent(new Event('focus')));
+    expect(FakeWebSocket.sockets).toHaveLength(MAX_RETRIES + 2);
   });
 
   it('ignores frames from a socket it has replaced', async () => {

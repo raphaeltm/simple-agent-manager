@@ -63,10 +63,13 @@ The question goes to the person who started the chat. A teammate the chat is
 ## Delivery Channels
 
 Notifications are delivered via WebSocket for instant updates. The same connection keeps an open
-[Inbox](/docs/guides/inbox/) and the number on the inbox icon current, without a page refresh:
-the server tells your open tabs whenever your inbox changes (a new item, an agent's response, edit
-or cancel, a permission request), and they read it again. A tab that was in the background or
-offline reconnects when you return to it and catches up on anything it missed.
+[Inbox](/docs/guides/inbox/) and the number on the inbox icon current, without a page refresh.
+Your open tabs read the inbox again when an agent or SAM changes it: a new item, an agent's
+response, edit or cancel, a permission request or question from a chat, a task step, comment or
+hand-off, or a reply that could not be delivered. A tab in the background waits and reads it when
+you return; a tab that was offline reconnects and catches up on anything it missed. A change you
+make yourself on another device (answering or archiving an item) shows in this tab the next time
+you switch back to it.
 
 Web Push is available for medium- and high-urgency notifications. Enable it under
 **Settings → Notifications** to receive the questions agents send with `request_human_input`, and

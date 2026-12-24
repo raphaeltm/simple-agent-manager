@@ -90,62 +90,66 @@ export function useInboxWalk({
       return;
     void fetchNextPage({ cancelRefetch: false });
   }, [view, hasNextPage, isFetching, isFetchNextPageError, itemLimit, fetchNextPage, loadedCount]);
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
-  // `hidden` holds what this session answered or archived until the server list catches up. The
-  // Archived view lists exactly those archives, so it must not filter them out.
-  // How each hidden item looked when it was hidden (`hiddenVersion`), and the archives not yet
-  // settled. A settled list releases a hidden ref once it no longer lists the item, or lists it
-  // changed: an item an agent brought back (it responded to a reply) must show again, not stay
-  // counted in the badge and missing from the list. An unchanged item stays hidden, because the
-  // server can lag (a permission answered in a chat reaches the D1 index after a debounce).
-  const hiddenAs = useRef(new Map<string, string>());
-  const archiving = useRef(new Set<string>());
+  // What this session answered or archived, until the server list catches up: each ref with how
+  // its item looked when hidden (`hiddenVersion`), and whether its archive is still in flight.
+  // An item stays hidden while the server lists it unchanged (the server can lag: a permission
+  // answered in a chat reaches the D1 index after a debounce), and shows again once it changes
+  // (an agent responded to a reply), so it is never counted in the badge and missing from the
+  // list. An archive in flight hides its item whatever it looks like. Decided during render, so
+  // no effect races the walk's navigation. The Archived view lists exactly those archives, so it
+  // does not filter by this.
+  const [hidden, setHidden] = useState<ReadonlyMap<string, HiddenEntry>>(() => new Map());
+  const isHidden = useCallback(
+    (item: InboxItem) => {
+      const entry = hidden.get(item.ref);
+      return entry !== undefined && (entry.archiving || entry.version === hiddenVersion(item));
+    },
+    [hidden]
+  );
+  // The version compared later is the listed copy's (the detail copy can differ), so it is read
+  // from the list; an unlisted ref (opened by a link) hides only while it stays unlisted.
   const listItemsRef = useRef(list.items);
   listItemsRef.current = list.items;
-  const rememberHidden = useCallback((refs: Iterable<string>) => {
+  const hide = useCallback((refs: Iterable<string>, archiving: boolean) => {
     const wanted = new Set(refs);
+    const versions = new Map<string, string>();
     for (const item of listItemsRef.current)
-      if (wanted.has(item.ref)) hiddenAs.current.set(item.ref, hiddenVersion(item));
-    setHidden((current) => new Set([...current, ...wanted]));
-  }, []);
-  const listSettled = !isFetching;
-  useEffect(() => {
-    if (!listSettled || hidden.size === 0) return;
-    const byRef = new Map(list.items.map((item) => [item.ref, item]));
-    const release: string[] = [];
-    for (const ref of hidden) {
-      // The URL moves to the next item a render after the hide; until it has, the hidden ref
-      // still resolves to its successor through `handedOver`, so it must stay hidden.
-      if (archiving.current.has(ref) || ref === itemParam) continue;
-      const item = byRef.get(ref);
-      // Absent from a partial list can mean a later page: only a complete list proves it gone.
-      if (item ? hiddenVersion(item) !== hiddenAs.current.get(ref) : !hasNextPage)
-        release.push(ref);
-    }
-    if (release.length === 0) return;
-    for (const ref of release) {
-      hiddenAs.current.delete(ref);
-      handedOver.current.delete(ref);
-    }
+      if (wanted.has(item.ref)) versions.set(item.ref, hiddenVersion(item));
     setHidden((current) => {
-      const next = new Set(current);
-      for (const ref of release) next.delete(ref);
+      const next = new Map(current);
+      for (const ref of wanted) next.set(ref, { version: versions.get(ref) ?? '', archiving });
       return next;
     });
-  }, [listSettled, list.items, hidden, hasNextPage, itemParam]);
+  }, []);
+  const unhide = useCallback((refs: Iterable<string>) => {
+    setHidden((current) => {
+      const next = new Map(current);
+      for (const ref of refs) next.delete(ref);
+      return next;
+    });
+  }, []);
+  /** Archives no longer in flight keep hiding their item only while it is listed unchanged. */
+  const settleArchives = useCallback((except: ReadonlySet<string>) => {
+    setHidden((current) => {
+      const next = new Map(current);
+      for (const [ref, entry] of current)
+        if (entry.archiving && !except.has(ref)) next.set(ref, { ...entry, archiving: false });
+      return next;
+    });
+  }, []);
   /** The list before the batch filters, for their counts. */
   const available = useMemo(
-    () => (view === 'archived' ? listItems : listItems.filter((item) => !hidden.has(item.ref))),
-    [listItems, hidden, view]
+    () => (view === 'archived' ? listItems : listItems.filter((item) => !isHidden(item))),
+    [listItems, isHidden, view]
   );
   const order = useMemo(
     () =>
       walkOrder(
         listItems.filter(
-          (item) => (view === 'archived' || !hidden.has(item.ref)) && (!matches || matches(item))
+          (item) => (view === 'archived' || !isHidden(item)) && (!matches || matches(item))
         )
       ),
-    [listItems, hidden, view, matches]
+    [listItems, isHidden, view, matches]
   );
   const orderRef = useRef(order);
   orderRef.current = order;
@@ -157,8 +161,15 @@ export function useInboxWalk({
   // Where each answered or archived item handed over to. The URL catches up a render later; until
   // then the hidden ref in the URL resolves to its successor, so no "nothing open" frame flashes.
   const handedOver = useRef(new Map<string, string | null>());
+  // A ref is hidden when its listed item is, or, unlisted, when this session hid it.
+  const listedParam = itemParam ? list.items.find((item) => item.ref === itemParam) : undefined;
+  const paramHidden = itemParam
+    ? listedParam
+      ? view !== 'archived' && isHidden(listedParam)
+      : hidden.has(itemParam)
+    : false;
   const effectiveParam =
-    itemParam && hidden.has(itemParam) && handedOver.current.has(itemParam)
+    itemParam && paramHidden && handedOver.current.has(itemParam)
       ? (handedOver.current.get(itemParam) ?? null)
       : itemParam;
   const selectedRef =
@@ -166,7 +177,7 @@ export function useInboxWalk({
   const listed = order.find((item) => item.ref === selectedRef) ?? null;
   const detail = useInboxItem(
     listed?.projectId ?? projectParam,
-    selectedRef && !hidden.has(selectedRef) ? selectedRef : null
+    selectedRef && (listed || !hidden.has(selectedRef)) ? selectedRef : null
   );
   const selected: InboxItem | null =
     listed ?? (detail.data && detail.data.item.ref === selectedRef ? detail.data.item : null);
@@ -235,23 +246,14 @@ export function useInboxWalk({
 
   /** Take `ref` out of the walk and open what comes after it (or nothing: the empty state). */
   const advancePast = useCallback(
-    (ref: string) => {
+    (ref: string, archiving = false) => {
       const next = nextAfter(orderRef.current, ref);
       handedOver.current.set(ref, next?.ref ?? null);
-      rememberHidden([ref]);
+      hide([ref], archiving);
       navigateTo(next, true);
     },
-    [navigateTo, rememberHidden]
+    [hide, navigateTo]
   );
-
-  const unhide = useCallback((ref: string) => {
-    hiddenAs.current.delete(ref);
-    setHidden((current) => {
-      const next = new Set(current);
-      next.delete(ref);
-      return next;
-    });
-  }, []);
 
   const onAnswered = useCallback(
     (ref: string, text: string) => {
@@ -295,7 +297,8 @@ export function useInboxWalk({
   // item that still takes replies (a permission declined by a reply, then responded on) is a
   // conversation, not a closed item; nor is a closed item this list never showed (opened by link).
   useEffect(() => {
-    if (!selectedRef || view === 'archived') return;
+    // A refetch in flight can replace what the cached copy says, so decide on settled data.
+    if (!selectedRef || view === 'archived' || detail.isFetching) return;
     const closed =
       (detail.error && isStaleInboxError(detail.error)) ||
       (detail.data &&
@@ -304,10 +307,12 @@ export function useInboxWalk({
         detail.data.item.canReply !== true &&
         seenInList.current.has(selectedRef));
     if (closed) onStale(selectedRef);
-  }, [detail.data, detail.error, onStale, selectedRef, view]);
+  }, [detail.data, detail.error, detail.isFetching, onStale, selectedRef, view]);
 
   /** Archives that failed since the last batch settled, for one combined error receipt. */
   const failuresRef = useRef(0);
+  /** The batch still in its Undo window when an earlier one settles: it stays in flight. */
+  const pendingArchiveRef = useRef<readonly InboxItem[] | null>(null);
   const {
     pending: pendingArchive,
     schedule: scheduleArchive,
@@ -317,13 +322,13 @@ export function useInboxWalk({
     // what this session hid, and a stale (409/404) item simply is not listed any more.
     onSettled: () => {
       failuresRef.current = 0;
-      archiving.current.clear();
+      settleArchives(new Set(pendingArchiveRef.current?.map((item) => item.ref)));
       invalidate();
     },
     onFailed: (item, error) => {
-      archiving.current.delete(item.ref);
+      // Stale (409/404): closed elsewhere, so it stays hidden until the list stops showing it.
       if (isStaleInboxError(error)) return;
-      unhide(item.ref);
+      unhide([item.ref]);
       failuresRef.current += 1;
       const reason = error instanceof Error ? error.message : 'request failed';
       // One error receipt for the batch, counting the items that came back.
@@ -336,10 +341,11 @@ export function useInboxWalk({
     },
   });
 
+  pendingArchiveRef.current = pendingArchive;
+
   const archiveItem = useCallback(
     (item: InboxItem) => {
-      archiving.current.add(item.ref);
-      advancePast(item.ref);
+      advancePast(item.ref, true);
       scheduleArchive([item]);
       showReceipt('Archived', 'success', item.ref);
     },
@@ -357,8 +363,7 @@ export function useInboxWalk({
       if (items.length === 1) {
         if (first.ref === effectiveParam) archiveItem(first);
         else {
-          archiving.current.add(first.ref);
-          rememberHidden([first.ref]);
+          hide([first.ref], true);
           scheduleArchive([first]);
           showReceipt('Archived', 'success', first.ref);
         }
@@ -375,30 +380,21 @@ export function useInboxWalk({
         handedOver.current.set(effectiveParam, next?.ref ?? null);
         navigateTo(next, true);
       }
-      for (const ref of refs) archiving.current.add(ref);
-      rememberHidden(refs);
+      hide(refs, true);
       scheduleArchive(items);
       showReceipt(`Archived ${items.length} items`, 'success', first.ref);
     },
-    [archiveItem, effectiveParam, navigateTo, rememberHidden, scheduleArchive, showReceipt]
+    [archiveItem, effectiveParam, hide, navigateTo, scheduleArchive, showReceipt]
   );
 
   const undoArchive = useCallback(() => {
     const restored = undoPendingArchive();
     const first = restored?.[0];
     if (!restored || !first) return;
-    for (const item of restored) {
-      archiving.current.delete(item.ref);
-      hiddenAs.current.delete(item.ref);
-    }
-    setHidden((current) => {
-      const next = new Set(current);
-      for (const item of restored) next.delete(item.ref);
-      return next;
-    });
+    unhide(restored.map((item) => item.ref));
     if (restored.length === 1) navigateTo(first, true);
     setReceipt(null);
-  }, [navigateTo, undoPendingArchive]);
+  }, [navigateTo, undoPendingArchive, unhide]);
 
   const open = useCallback((item: InboxItem) => navigateTo(item, false), [navigateTo]);
   const step = useCallback((item: InboxItem) => navigateTo(item, true), [navigateTo]);
@@ -441,6 +437,13 @@ export function useInboxWalk({
     itemLimit,
     loadMore,
   };
+}
+
+interface HiddenEntry {
+  /** `hiddenVersion` of the item when it was hidden. */
+  version: string;
+  /** Its archive is still in its Undo window or in flight. */
+  archiving: boolean;
 }
 
 /**

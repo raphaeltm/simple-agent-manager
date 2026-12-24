@@ -4,11 +4,11 @@
  * WebSocket on the DO, as `GET /api/notifications/ws` connects one.
  */
 import { NOTIFICATION_WS_PING, NOTIFICATION_WS_PONG } from '@simple-agent-manager/shared';
+import { signalInboxChanged } from '@simple-agent-manager/worker-core';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 
 import type { NotificationService } from '../../src/durable-objects/notification';
-import { signalInboxChanged } from '../../src/services/notification';
 
 type Frame = { type: string } & Record<string, unknown>;
 
@@ -101,7 +101,7 @@ describe('NotificationService inbox.changed', () => {
     const userId = `inbox-signal-${crypto.randomUUID()}`;
     const { ws, frames } = await connect(stub(userId));
 
-    await signalInboxChanged(env, [userId, userId], 'p3');
+    await signalInboxChanged(env.NOTIFICATION, [userId, userId], 'p3');
     await settle();
 
     expect(frames).toEqual([{ type: 'inbox.changed', projectId: 'p3' }]);
@@ -122,6 +122,12 @@ describe('NotificationService inbox.changed', () => {
     ws.send(NOTIFICATION_WS_PING);
     await settle();
     expect(raw).toEqual([NOTIFICATION_WS_PONG]);
+    // The runtime answered it (the auto-response is stamped), not the DO's message handler.
+    const answeredAt = await runInDurableObject(notification, (_instance, state) => {
+      const [server] = state.getWebSockets();
+      return server ? state.getWebSocketAutoResponseTimestamp(server) : null;
+    });
+    expect(answeredAt).toBeInstanceOf(Date);
     ws.close();
   });
 });

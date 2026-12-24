@@ -13,6 +13,7 @@ import {
 import {
   BASE_RECONNECT_DELAY,
   MAX_RECONNECT_DELAY,
+  MAX_RETRIES,
   PING_INTERVAL_MS,
   PONG_TIMEOUT_MS,
 } from './chat-websocket-config';
@@ -33,18 +34,33 @@ export const NOTIFICATION_REFRESH_DEBOUNCE_MS =
     : DEFAULT_NOTIFICATION_REFRESH_DEBOUNCE_MS;
 
 /**
+ * How many times a flush waits for an inbox read already in flight (it would otherwise cancel
+ * it and start again), one debounce each, before it refetches anyway.
+ */
+const MAX_FLUSH_DEFERRALS = 4;
+
+/**
  * The app's one notification WebSocket, mounted by `AppShell`. It holds no state of its own: a
  * `notification.*` frame marks the cached notification lists (the inbox's Updates) stale, and an
- * `inbox.changed` frame, which the server sends whenever someone's inbox changes (an item filed,
- * an agent's reply, edit or cancel, a permission request synced to D1), marks the inbox lists,
- * counts and open item stale. Bursts are coalesced into one refetch.
+ * `inbox.changed` frame marks the inbox lists, counts and open item stale. The server sends it
+ * when an agent or SAM changes someone's inbox: a notification that names an item, an agent's
+ * response, edit, cancel, resolve or comment, a task changed by a teammate, a permission request
+ * or question synced to D1, a reply that could not be delivered. A person's own actions on
+ * another device are not signalled; inbox reads refetch on window focus. Bursts are coalesced into one refetch.
  *
- * The socket must stay alive for that to work. A ping every `PING_INTERVAL_MS` is answered by
- * the runtime without waking the Durable Object; no answer within `PONG_TIMEOUT_MS` drops the
- * socket and reconnects. A closed socket reconnects with capped backoff while the tab is visible
- * and parks while it is hidden; becoming visible or coming back online reconnects at once. Events
- * sent while the socket was down are lost, so any reopen after a gap refetches everything once.
- * This replaces polling (slice C, idea 01M7G03ZCQ6TM6CMEYDRKQ8ST9).
+ * A hidden tab refetches nothing: what changed is remembered and refetched when it is shown
+ * again. A refresh that would cancel an inbox read already in flight waits for it instead.
+ *
+ * The socket must stay alive for that to work. A ping right after opening and then every
+ * `PING_INTERVAL_MS` is answered by the runtime without waking the Durable Object; no answer
+ * within `PONG_TIMEOUT_MS` drops the socket and reconnects, as does a handshake that has not
+ * finished by then. A closed socket reconnects with capped, jittered backoff while the tab is
+ * visible, parks while it is hidden, and parks after `MAX_RETRIES` attempts in a row with no
+ * answer (a signed-out session); becoming visible, focused or coming back online reconnects at
+ * once. The backoff resets only once the server has answered, so a socket that opens and drops
+ * at once keeps backing off. Events sent while the socket was down are lost, so any reopen after
+ * a gap refetches everything once. This replaces polling (slice C, idea
+ * 01M7G03ZCQ6TM6CMEYDRKQ8ST9).
  */
 export function useNotificationSocket(): void {
   const queryScope = useQueryScope();
@@ -63,9 +79,25 @@ export function useNotificationSocket(): void {
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     let pingTimer: ReturnType<typeof setInterval> | undefined;
     let pongTimer: ReturnType<typeof setTimeout> | undefined;
+    let connectTimer: ReturnType<typeof setTimeout> | undefined;
+    // The current socket has had an answer from the server.
+    let answered = false;
+    let deferrals = 0;
 
     const flush = () => {
       flushTimer.current = undefined;
+      // Hidden: keep what changed for when the tab is shown (`wake`), refetch nothing now.
+      if (document.hidden) return;
+      if (
+        pending.current.inbox &&
+        deferrals < MAX_FLUSH_DEFERRALS &&
+        queryClient.isFetching({ queryKey: inboxQueryKeys.all(queryScope) }) > 0
+      ) {
+        deferrals++;
+        flushTimer.current = setTimeout(flush, NOTIFICATION_REFRESH_DEBOUNCE_MS);
+        return;
+      }
+      deferrals = 0;
       const { notifications, inbox } = pending.current;
       pending.current = { notifications: false, inbox: false };
       if (notifications)
@@ -90,8 +122,10 @@ export function useNotificationSocket(): void {
     const stopKeepAlive = () => {
       if (pingTimer) clearInterval(pingTimer);
       if (pongTimer) clearTimeout(pongTimer);
+      if (connectTimer) clearTimeout(connectTimer);
       pingTimer = undefined;
       pongTimer = undefined;
+      connectTimer = undefined;
     };
     // Forget a socket: its late events must not touch the current one.
     const detach = (socket: WebSocket) => {
@@ -107,12 +141,13 @@ export function useNotificationSocket(): void {
 
     const scheduleReconnect = () => {
       missed = true;
-      // A hidden tab waits for `visibilitychange` (or `online`) instead of retrying.
-      if (!mounted || reconnectTimer !== undefined || document.hidden) return;
-      const delay = Math.min(
-        BASE_RECONNECT_DELAY * 2 ** Math.min(retries, 10),
-        MAX_RECONNECT_DELAY
-      );
+      // A hidden tab waits for `wake` instead of retrying, and so does one that has failed
+      // `MAX_RETRIES` times in a row.
+      if (!mounted || reconnectTimer !== undefined || document.hidden || retries >= MAX_RETRIES)
+        return;
+      const ceiling = Math.min(BASE_RECONNECT_DELAY * 2 ** retries, MAX_RECONNECT_DELAY);
+      // Jitter, so every tab of an installation does not reconnect in the same instant.
+      const delay = ceiling / 2 + Math.random() * (ceiling / 2);
       retries++;
       reconnectTimer = setTimeout(() => {
         reconnectTimer = undefined;
@@ -143,9 +178,18 @@ export function useNotificationSocket(): void {
         return;
       }
       ws = socket;
+      answered = false;
+      connectTimer = setTimeout(() => {
+        connectTimer = undefined;
+        // Still connecting: the handshake hung.
+        if (ws !== socket || socket.readyState !== WebSocket.CONNECTING) return;
+        detach(socket);
+        scheduleReconnect();
+      }, PONG_TIMEOUT_MS);
       socket.onopen = () => {
         if (!mounted || ws !== socket) return;
-        retries = 0;
+        if (connectTimer) clearTimeout(connectTimer);
+        connectTimer = undefined;
         if (opened || missed) {
           // Anything sent while the socket was down was missed: catch up once.
           schedule({ notifications: true, inbox: true });
@@ -157,6 +201,8 @@ export function useNotificationSocket(): void {
         }
         opened = true;
         missed = false;
+        // Prove the connection now, so one that opens and is dropped keeps backing off.
+        sendPing(socket);
         pingTimer = setInterval(() => sendPing(socket), PING_INTERVAL_MS);
       };
       socket.onmessage = (event: MessageEvent) => {
@@ -164,6 +210,10 @@ export function useNotificationSocket(): void {
         // Any frame proves the connection is alive.
         if (pongTimer) clearTimeout(pongTimer);
         pongTimer = undefined;
+        if (!answered) {
+          answered = true;
+          retries = 0;
+        }
         let parsed: unknown;
         try {
           parsed = JSON.parse(String(event.data));
@@ -190,9 +240,15 @@ export function useNotificationSocket(): void {
       };
     };
 
-    // Back in view or back online: check an open socket, or reconnect a dead one now.
+    // Back in view, focused or back online: refetch what changed while hidden, check an open
+    // socket, or reconnect a dead one now.
     const wake = () => {
       if (!mounted || document.hidden) return;
+      if (
+        (pending.current.inbox || pending.current.notifications) &&
+        flushTimer.current === undefined
+      )
+        flushTimer.current = setTimeout(flush, NOTIFICATION_REFRESH_DEBOUNCE_MS);
       if (ws?.readyState === WebSocket.OPEN) {
         sendPing(ws);
         return;
@@ -208,11 +264,13 @@ export function useNotificationSocket(): void {
 
     document.addEventListener('visibilitychange', wake);
     window.addEventListener('online', wake);
+    window.addEventListener('focus', wake);
     connect();
     return () => {
       mounted = false;
       document.removeEventListener('visibilitychange', wake);
       window.removeEventListener('online', wake);
+      window.removeEventListener('focus', wake);
       if (ws) detach(ws);
       stopKeepAlive();
       if (reconnectTimer) clearTimeout(reconnectTimer);

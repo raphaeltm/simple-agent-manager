@@ -878,7 +878,8 @@ describe('inbox replies through the real route on SQLite', () => {
       context.ports.inboxTasks.createComment = vi
         .fn()
         .mockResolvedValue({ thread: { id: 'response-a' } });
-      // Neither action sends a notification: each tells the person's open inbox to refresh.
+      // Neither action sends a notification: each tells the open inbox of everyone who sees this
+      // team item to refresh, the teammate included.
       const signal = vi.fn().mockResolvedValue(undefined);
       context.ports.inbox.signalInboxChanged = signal;
       await respondToAgentInboxItem(context, source, {
@@ -886,7 +887,8 @@ describe('inbox replies through the real route on SQLite', () => {
         replyMessageId: a.message_id,
         body: 'Now I have read A',
       });
-      expect(signal).toHaveBeenLastCalledWith('p', ['owner']);
+      expect(signal).toHaveBeenLastCalledWith('p', expect.arrayContaining(['owner', 'mate']));
+      expect(signal.mock.lastCall?.[1]).not.toContain('stranger');
       await expect(
         resolveAgentInboxItem(context, source, { ref, replyMessageId: replyMessageId(ref)! })
       ).resolves.toMatchObject({ status: 'answered' });

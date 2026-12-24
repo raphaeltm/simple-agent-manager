@@ -29,6 +29,7 @@ import {
   NOTIFICATION_WS_PONG,
   notificationTouchesInbox,
 } from '@simple-agent-manager/shared';
+import type { InboxSignalTarget } from '@simple-agent-manager/worker-core';
 import { DurableObject } from 'cloudflare:workers';
 
 import { getAppOrigin } from '../lib/app-origin';
@@ -74,7 +75,7 @@ function generateId(): string {
 
 const log = createModuleLogger('notification');
 
-export class NotificationService extends DurableObject<Env> {
+export class NotificationService extends DurableObject<Env> implements InboxSignalTarget {
   private sql: SqlStorage;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -602,20 +603,11 @@ export class NotificationService extends DurableObject<Env> {
     return new Response('Not found', { status: 404 });
   }
 
-  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    if (typeof message !== 'string') return;
-
-    try {
-      const parsed = JSON.parse(message);
-
-      if (parsed.type === 'ping') {
-        ws.send(NOTIFICATION_WS_PONG);
-        return;
-      }
-    } catch {
-      // Ignore non-JSON messages
-    }
-  }
+  /**
+   * Clients send nothing but the keepalive ping, which the runtime answers itself
+   * (`setWebSocketAutoResponse` in the constructor) without waking this object.
+   */
+  async webSocketMessage(_ws: WebSocket, _message: string | ArrayBuffer): Promise<void> {}
 
   async webSocketClose(
     _ws: WebSocket,

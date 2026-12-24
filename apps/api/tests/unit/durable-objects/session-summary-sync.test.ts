@@ -317,7 +317,7 @@ describe('ProjectData session summary sync', () => {
       // The owners lookup that follows a delta sync stays on the marker indexes too.
       const ownersPlan = source.db
         .prepare(`EXPLAIN QUERY PLAN ${ATTENTION_CHANGED_OWNERS_SQL}`)
-        .all(490, 490)
+        .all(490, 490, 490)
         .map((row) => (row as { detail: string }).detail);
       expect(ownersPlan.some((step) => step.startsWith('SCAN session_attention_markers'))).toBe(
         false

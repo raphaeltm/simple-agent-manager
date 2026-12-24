@@ -7,6 +7,7 @@ import type { AgentInboxSource } from './inbox-agent-reads';
 import { parseRefOrNotFound } from './inbox-item-core';
 import { inboxObservedReplyId, markInboxAgentActed } from './inbox-reply-core';
 import { getInboxLimits } from './inbox-settings';
+import { signalAskAudience } from './inbox-signal';
 import { sanitizeUserInput } from './sanitize-user-input';
 import type { OperationContext } from './types';
 
@@ -141,7 +142,9 @@ export async function respondToAgentInboxItem(
     await markInboxAgentActed(ctx, source.projectId, input.ref, observedReplyId, guard);
   }
   // The response returns the item to the person's inbox without a notification.
-  await ctx.ports.inbox.signalInboxChanged(source.projectId, [source.userId]);
+  if (parsed.store === 'ask')
+    await signalAskAudience(ctx, source.projectId, parsed.id, [source.userId]);
+  else await ctx.ports.inbox.signalInboxChanged(source.projectId, [source.userId]);
   return { ref: input.ref, thread: created.thread };
 }
 
@@ -244,6 +247,6 @@ export async function resolveAgentInboxItem(
       sessionId: source.sessionId,
       askId: parsed.id,
     });
-  await ctx.ports.inbox.signalInboxChanged(source.projectId, [source.userId]);
+  await signalAskAudience(ctx, source.projectId, parsed.id, [source.userId]);
   return { ref: input.ref, status: 'answered', messageId: answer.messageId };
 }
