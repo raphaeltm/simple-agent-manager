@@ -311,15 +311,15 @@ func TestSecretExecEnvironmentModeReadsTheContainer(t *testing.T) {
 	}
 }
 
-// The caller already has these results, so nobody asks for them again. They must
-// not hold the workspace's places once the store works.
-func TestSecretExecUnsavedResultsDoNotHoldTheBudget(t *testing.T) {
+// A restart would lose an unsaved result, so no answer may call it finished. It
+// must not hold the workspace's places once the store works, asked for or not.
+func TestSecretExecUnsavedResultsAreRefusedAndDoNotHoldTheBudget(t *testing.T) {
 	h := newSecretExecHarness(t)
 	t.Setenv("SECRET_EXEC_MAX_ACTIVE_PER_WORKSPACE", "2")
 	h.sql(`CREATE TRIGGER refuse_save BEFORE UPDATE ON vm_jobs BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
 	for n := 1; n <= 2; n++ {
-		if rec, got := h.start("ws", n, "?waitMs=8000", "echo done"); rec.Code != http.StatusOK || got.Stdout != "done\n" {
-			t.Fatalf("start %d = %d %q", n, rec.Code, got.Status)
+		if rec, got := h.start("ws", n, "?waitMs=8000", "echo done"); rec.Code != http.StatusServiceUnavailable || secretExecErrorCode(t, rec) != secretExecCodeStorage || got.Stdout != "" {
+			t.Fatalf("unsaved start %d = %d %q", n, rec.Code, got.Status)
 		}
 	}
 	// The control: while nothing can be saved, the results stay in memory and count.
