@@ -307,7 +307,7 @@ const EMPTY_COPY: Record<InboxView, { title: string; body: string }> = {
   },
   archived: {
     title: 'Nothing archived',
-    body: 'Items you archive, and items you replied to that are with the agent, are listed here.',
+    body: 'Items you answer or archive, and replies still with the agent, are listed here.',
   },
 };
 

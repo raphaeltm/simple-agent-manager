@@ -53,13 +53,14 @@ describe('inbox model', () => {
       expect(rowAge(row({ status: 'answered', updatedAt: at(4) }), now)).toBe('Answered 4m ago');
     });
 
-    it('a later reply counts as the last activity, and names the row', () => {
+    it('a reply before archiving does not rename an archived row', () => {
+      // Replies are accepted only on open items, so on an archived row the reply came first.
       const replied = row({
         status: 'archived',
-        updatedAt: at(120),
-        latestReply: { userId: 'u', name: 'U', messageId: 'm', repliedAt: at(10) },
+        activityAt: at(120),
+        latestReply: { userId: 'u', name: 'U', messageId: 'm', repliedAt: at(200) },
       });
-      expect(rowAge(replied, now)).toBe('Replied 10m ago');
+      expect(rowAge(replied, now)).toBe('Archived 2h ago');
     });
 
     it('prefers the server activity time over the row change time', () => {

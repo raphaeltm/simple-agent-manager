@@ -504,7 +504,7 @@ describe('InboxPage — when an item is from', () => {
     await within(itemPane()).findByRole('heading', { name: 'Title ask:old' });
     const stamp = within(itemPane()).getByTestId('inbox-item-created');
     expect(stamp.tagName).toBe('TIME');
-    expect(stamp).toHaveTextContent('3h 5m ago');
+    expect(stamp).toHaveTextContent('filed 3h 5m ago');
     expect(stamp).toHaveAttribute('datetime', createdAt);
     expect(stamp.getAttribute('title')).toBeTruthy();
     expect(stamp.getAttribute('title')).not.toBe(createdAt);
@@ -756,6 +756,8 @@ describe('InboxPage — navigation, filters and freshness', () => {
       'aria-pressed',
       'true'
     );
+    // The count line names the view, since below lg the chip is an icon.
+    expect(screen.getByText(/^Archived · \d+ items?$/)).toBeInTheDocument();
   });
 
   it("keeps the page's purpose behind the ? instead of a subtitle", async () => {

@@ -39,8 +39,9 @@ export function InboxFilterBar({
   const archived = value === 'archived';
   return (
     <div role="group" aria-label="Inbox filters" className="flex min-w-0 items-center gap-1.5">
-      {/* p-1 leaves room for the 2px focus ring and its 2px offset inside the scroller. */}
-      <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto p-1 [scrollbar-width:none]">
+      {/* p-1 leaves room for the 2px focus ring and its 2px offset inside the scroller. The fade at
+          the end hints that more chips scroll in; pr-5 lets the last chip scroll clear of it. */}
+      <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto p-1 pr-5 [mask-image:linear-gradient(to_right,black_calc(100%-20px),transparent)] [scrollbar-width:none]">
         {INBOX_CHIPS.filter((chip) => chip.value !== 'archived').map((chip) => {
           const current = chip.value === value;
           const count = counts[chip.value];

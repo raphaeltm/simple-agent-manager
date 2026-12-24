@@ -429,14 +429,16 @@ describe('inbox list shape', () => {
       );
     });
 
-    it('counts a reply sent after archiving, and the agent acting on it', async () => {
+    it('counts the agent acting on your reply after you archived the item', async () => {
+      // Replies are only accepted on open items (inbox-reply-core.ts): reply, then archive, then
+      // the agent acts on the reply later.
       ask('replied-after', { ...closed(1_000), source_session_id: 'chat-x' });
       insert('inbox_replies', {
         project_id: P1,
         item_ref: 'ask:replied-after',
         user_id: 'owner',
         message_id: 'msg-x',
-        replied_at: 4_000,
+        replied_at: 600,
         agent_acted_at: 9_500,
         delivery_state: 'delivered',
       });

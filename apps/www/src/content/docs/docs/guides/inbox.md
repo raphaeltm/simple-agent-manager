@@ -48,12 +48,13 @@ Selecting one marks it read and opens it.
 
 **Archived** works like an email archive: what you archived, answered or replied to most recently
 is at the top, and each row says when (**Archived 2h ago**, **Answered 4m ago**, **Replied just
-now**). It holds the questions, reviews, results and tasks you archived or answered, and the items
-still with the agent after your reply. One chat's items stay together, placed by the newest of
+now**). It holds the questions, reviews and results you archived or answered, tasks you archived,
+and the items still with the agent after your reply. One chat's items stay together, placed by the newest of
 them. Open an item there to check on it after the agent has had time to act on your reply.
 
-Tasks marked done, permission requests you archived, and secret or approval requests you decided are
-not listed under **Archived** yet.
+Tasks marked done, problems closed by **Retry** or **Resume** (or that recovered on their own),
+permission requests you archived, and secret or approval requests you decided are not listed under
+**Archived** yet.
 
 Under the chips (except in **Updates**), the Inbox page has a search box and filters for narrowing
 the list and clearing many items at once ([Clear many at once](#clear-many-at-once)).

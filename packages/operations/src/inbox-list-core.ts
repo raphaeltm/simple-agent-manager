@@ -14,8 +14,9 @@
  * handled is on the first page. `activity_at` is the latest of when the person closed the item
  * (`asks.resolved_at`), replied to it, or the agent acted on that reply. It is not `updated_at`:
  * recovery sweeps and reminders write that on rows already archived, which would lift an item
- * handled weeks ago to the top. Every `resolved_at` writer sets it only on the open-to-closed
- * transition.
+ * handled weeks ago to the top. Writers set `resolved_at` when a person (or the agent) closes an
+ * open item; the one exception is revoking an approved command (`approved-commands/revisions.ts`),
+ * which re-archives its item and stamps the revoke, so a deliberate revoke lists as just handled.
  *
  * `attention_json` holds one marker per chat, so a chat lists one permission (or one question
  * asked before slice G) at a time until slice J moves permissions into `asks`.

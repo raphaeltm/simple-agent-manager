@@ -338,8 +338,17 @@ test.describe('Inbox — Desktop', () => {
     }
     expect(title!.x + title!.width).toBeLessThanOrEqual(helpBox!.x + 1);
     expect(helpBox!.x + helpBox!.width).toBeLessThanOrEqual(chips!.x + 1);
-    // At 1280px every chip, Archived included, is visible without scrolling the row.
+    // At 1280px every chip, Archived included, is visible without scrolling the row: each
+    // chip's right edge sits inside the scroller's visible box (clipped chips report beyond it).
     expect(archived!.x + archived!.width).toBeLessThanOrEqual(chips!.x + chips!.width + 1);
+    const group = page.getByRole('group', { name: 'Inbox filters' });
+    const scroller = await group.locator('> div').first().boundingBox();
+    const chipButtons = group.locator('> div').first().getByRole('button');
+    expect(await chipButtons.count()).toBeGreaterThanOrEqual(5);
+    for (const chip of await chipButtons.all()) {
+      const box = await chip.boundingBox();
+      expect(box!.x + box!.width).toBeLessThanOrEqual(scroller!.x + scroller!.width + 1);
+    }
     expect(headerBox!.height).toBeLessThanOrEqual(72);
     await expect(page.getByText(/What your agents need from you/)).toHaveCount(0);
     await screenshot(page, 'inbox-desktop-header');
@@ -392,8 +401,16 @@ test.describe('Inbox — Desktop', () => {
       }
       // Icon-only below lg: the label costs no width there.
       expect(backBox!.width).toBeLessThanOrEqual(width < 1024 ? 44 : 200);
-      // At least two whole chips stay visible beside the title.
-      expect(chips!.width).toBeGreaterThanOrEqual(180);
+      // At least two whole chips stay visible beside the title, inside the scroller's box.
+      const scrollerLocator = page
+        .getByRole('group', { name: 'Inbox filters' })
+        .locator('> div')
+        .first();
+      const scroller = await scrollerLocator.boundingBox();
+      for (const index of [0, 1]) {
+        const box = await scrollerLocator.getByRole('button').nth(index).boundingBox();
+        expect(box!.x + box!.width).toBeLessThanOrEqual(scroller!.x + scroller!.width + 1);
+      }
       expect(chips!.x + chips!.width).toBeLessThanOrEqual(width);
       await assertNoOverflow(page);
       await assertNoClippedOverflow(page);

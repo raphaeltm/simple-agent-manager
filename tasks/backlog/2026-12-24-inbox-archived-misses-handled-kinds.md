@@ -5,7 +5,8 @@
 The Inbox **Archived** view lists questions, reviews, results and tasks you archived or answered,
 plus items still with the agent after your reply. It does not list:
 
-- tasks marked done (`asks.status = 'done'`),
+- tasks marked done (`asks.status = 'done'`), including tasks you answered,
+- problems closed by Retry or Resume, or that recovered while open (also `done`),
 - permission requests you archived (the permission history part of `inboxItemsSql`),
 - secret requests and approval requests you decided.
 
