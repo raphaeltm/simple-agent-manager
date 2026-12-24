@@ -40,8 +40,8 @@ import {
 
 /**
  * Pure inbox view model (slice C, spec idea 01M7G03ZCQ6TM6CMEYDRKQ8ST9 section 4.1). Items arrive
- * sorted by the server (live deadlines, then blocking oldest first, then the rest oldest first);
- * this module only groups them into stacks and words them.
+ * sorted by the server (live deadlines, then blocking oldest first, then the rest oldest first;
+ * Archived newest activity first); this module only groups them into stacks and words them.
  */
 
 /** Chips: the server filters plus Updates (the existing FYI notifications). */
@@ -53,16 +53,10 @@ export const INBOX_CHIPS: { value: InboxView; label: string }[] = [
   { value: 'tasks', label: 'Tasks' },
   { value: 'reviews', label: 'Reviews' },
   { value: 'updates', label: 'Updates' },
+  { value: 'archived', label: 'Archived' },
 ];
 
-const VIEWS: readonly InboxView[] = [
-  'needs_you',
-  'blocking',
-  'tasks',
-  'reviews',
-  'updates',
-  'archived',
-];
+const VIEWS: readonly InboxView[] = INBOX_CHIPS.map((chip) => chip.value);
 
 export function parseInboxView(value: string | null): InboxView {
   return (VIEWS as readonly string[]).includes(value ?? '') ? (value as InboxView) : 'needs_you';
@@ -167,6 +161,64 @@ export function agentStateLong(item: InboxItem): string | null {
 /** Compact age of an item ("12m", "3h 5m", "2d"). */
 export function formatAge(iso: string, now: number): string {
   return formatMsSpan(now - Date.parse(iso));
+}
+
+const CLOSED_VERBS: Partial<Record<InboxItem['status'], string>> = {
+  archived: 'Archived',
+  answered: 'Answered',
+  done: 'Done',
+};
+
+/**
+ * When a handled item was last handled, in the words the row shows: "Archived 2h ago",
+ * "Answered just now", "Replied 4m ago". Handled means closed, or open while the agent works on your
+ * reply; both are listed under Archived, which the server sorts by `activityAt`, so the label and
+ * the order use the same time. Null for an item still waiting on you.
+ */
+export function handledAge(item: InboxItem, now: number): string | null {
+  const at = handledAt(item);
+  if (at === null) return null;
+  const verb = CLOSED_VERBS[item.status];
+  const reply = item.latestReply?.repliedAt;
+  // A reply that is the latest thing to happen names the row, whatever the item's status.
+  const label = !verb || (reply && Date.parse(reply) >= at) ? 'Replied' : verb;
+  const span = now - at;
+  return span < 60_000 ? `${label} just now` : `${label} ${formatMsSpan(span)} ago`;
+}
+
+/**
+ * When a handled item was last acted on, in ms: the server's activity time (archive, answer,
+ * reply or agent action), else the latest of change, reply and creation. Null when the item is
+ * neither closed nor waiting on the agent after a reply.
+ */
+function handledAt(item: InboxItem): number | null {
+  const reply = item.latestReply?.repliedAt;
+  if (!CLOSED_VERBS[item.status] && !(item.withAgent && reply)) return null;
+  if (item.activityAt) return Date.parse(item.activityAt);
+  return Math.max(
+    ...[item.updatedAt, reply, item.createdAt]
+      .map((iso) => (iso ? Date.parse(iso) : Number.NaN))
+      .filter(Number.isFinite)
+  );
+}
+
+/** A stack's age under Archived: when its most recently handled member was handled. */
+export function stackHandledAge(stack: InboxItem[], now: number): string | null {
+  let newest: InboxItem | null = null;
+  let newestAt = -Infinity;
+  for (const member of stack) {
+    const at = handledAt(member);
+    if (at !== null && at > newestAt) {
+      newest = member;
+      newestAt = at;
+    }
+  }
+  return newest ? handledAge(newest, now) : null;
+}
+
+/** The age segment of a row: how long an open item has waited, or when a handled one was handled. */
+export function rowAge(item: InboxItem, now: number): string {
+  return handledAge(item, now) ?? formatAge(item.createdAt, now);
 }
 
 /**

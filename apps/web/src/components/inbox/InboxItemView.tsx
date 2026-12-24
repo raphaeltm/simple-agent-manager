@@ -323,7 +323,7 @@ export function InboxItemBody({
           title={formatDateTime(item.createdAt)}
           data-testid="inbox-item-created"
         >
-          {formatReceivedAt(item.createdAt, now)} ({formatAge(item.createdAt, now)} ago)
+          filed {formatReceivedAt(item.createdAt, now)} ({formatAge(item.createdAt, now)} ago)
         </time>
       </p>
       <h2

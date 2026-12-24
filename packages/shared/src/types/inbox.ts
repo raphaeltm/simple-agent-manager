@@ -135,6 +135,11 @@ export interface InboxItem {
   createdAt: string;
   /** Last change; for an `error` item, when it last failed. */
   updatedAt: string;
+  /**
+   * List pages only: when the item was last handled, the latest of when the person closed it, replied
+   * to it, or the agent acted on that reply. Archived is ordered by it, newest first.
+   */
+  activityAt?: string;
   /** `error` items: how many times the thing failed while the item was open. Null otherwise. */
   failureCount: number | null;
   expiresAt: string | null;
