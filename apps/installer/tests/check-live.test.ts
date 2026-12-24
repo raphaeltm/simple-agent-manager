@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../scripts/git-head.mjs', () => ({ checkedOutCommit: () => 'd'.repeat(40) }));
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -193,6 +194,22 @@ async function check(options: Options = {}) {
   await import('../scripts/check-live.mjs');
   return logs.join('\n');
 }
+/**
+ * Runs a check on a clock the test owns. The tests that count requests inside a window need
+ * it: a real timer can fire a millisecond before the clock reaches the deadline (seen in CI
+ * on 2026-12-24), and one more request then starts just inside the window.
+ */
+async function checkOnControlledClock(options: Options) {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+  let settled = false;
+  const run = check(options).finally(() => {
+    settled = true;
+  });
+  // Observed here so the rejection is never unhandled while the clock is being advanced.
+  run.catch(() => undefined);
+  while (!settled) await vi.advanceTimersByTimeAsync(10);
+  return run;
+}
 describe('live check of a deployed installer', () => {
   it('passes when the installer runs the checked-out commit and Cloudflare accepts its sign-in', async () => {
     expect(await check()).toContain(`Installer live at ${ORIGIN}`);
@@ -232,7 +249,7 @@ describe('live check of a deployed installer', () => {
   it('starts no readiness probe once its window has ended', async () => {
     // Probes at 0 and 200 ms; the wait that follows ends the 300 ms window.
     await expect(
-      check({ staleHealthChecks: 1e6, timeoutMs: '300', pollMs: '200' })
+      checkOnControlledClock({ staleHealthChecks: 1e6, timeoutMs: '300', pollMs: '200' })
     ).rejects.toThrow('is not ready');
     const probes = vi
       .mocked(fetch)
@@ -254,8 +271,9 @@ describe('live check of a deployed installer', () => {
     expect(events).toEqual(['/health start', '/api/config start', '/health end']);
   });
   it('starts no sign-in request once its window has ended', async () => {
+    // Attempts at 0 and 200 ms; the wait that follows ends the 300 ms window.
     await expect(
-      check({ unconfiguredStarts: 1e6, timeoutMs: '300', pollMs: '200' })
+      checkOnControlledClock({ unconfiguredStarts: 1e6, timeoutMs: '300', pollMs: '200' })
     ).rejects.toThrow('Sign-in did not redirect to Cloudflare (status 503)');
     const starts = vi
       .mocked(fetch)
