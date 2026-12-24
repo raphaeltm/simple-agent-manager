@@ -369,8 +369,14 @@ describe('reserveWorkspacePlacement', () => {
         operation === 'attach' ? attachPrecreatedWorkspacePlacement : reserveWorkspacePlacement;
       await expect(claim(database, input, policy)).resolves.toBe(true);
       expect(
-        sqlite?.prepare('SELECT node_id, status FROM workspaces WHERE id = ?').get(input.id)
-      ).toEqual({ node_id: 'node-1', status: 'creating' });
+        sqlite
+          ?.prepare('SELECT node_id, status, callback_generation FROM workspaces WHERE id = ?')
+          .get(input.id)
+      ).toEqual({
+        node_id: 'node-1',
+        status: 'creating',
+        callback_generation: expect.stringMatching(/^[a-f0-9]{32}$/),
+      });
 
       // Occupancy is re-read at the final claim, even on the same heartbeat.
       await expect(

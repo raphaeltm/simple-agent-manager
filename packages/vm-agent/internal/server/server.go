@@ -119,6 +119,11 @@ type Server struct {
 	stopOnce               sync.Once
 	stopErrMu              sync.Mutex
 	stopErr                error
+	approvedCommandsMu     sync.Mutex
+	approvedStopping       bool
+	approvedRecoveryCancel context.CancelFunc
+	approvedRecoveryDone   chan struct{}
+	approvedCommands       map[string]*approvedCommandState
 	secretExecMu           sync.Mutex
 	secretExecJobs         map[string]*secretExecState
 	// Optional external runtime observation hook for integration tests.

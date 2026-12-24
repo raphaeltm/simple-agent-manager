@@ -200,6 +200,11 @@ async function answerAsk(
   askId: string,
   input: InboxAnswerInput
 ): Promise<InboxActionResponse> {
+  if (item.links.some((link) => link.kind === 'command_revision'))
+    throw new OperationError(
+      'invalid_input',
+      'Decide this revision in the Commands review. Generic acknowledgement cannot approve commands'
+    );
   // Length was checked against `inbox.answerMaxChars` by `answerInboxItem`.
   const answer = input.answer?.trim();
   if (item.kind === 'task') {

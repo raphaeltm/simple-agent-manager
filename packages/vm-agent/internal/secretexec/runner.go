@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -38,14 +39,21 @@ apply_env() {
  for item in "$@"; do unset "${item%%=*}" || return 125; done
  if (( $# > 0 )); then export "$@" || return 125; fi
 }
-( set -- "${argv[@]}"
+( if [[ ${2:-} == discard ]]; then exec >/dev/null 2>&1 || exit 125; fi
+  set -- "${argv[@]}"
   apply_env "${env_entries[@]}" || exit 125
   exec /usr/bin/setsid --wait /usr/bin/env -u BASH_ENV -u ENV "$@"
 ) </dev/null 3<&- &
 child=$!
 cleanup() { if kill -0 -- "-$child" 2>/dev/null; then kill -TERM -- "-$child" 2>/dev/null; /bin/sleep "$1"; kill -KILL -- "-$child" 2>/dev/null; fi; }
 trap 'cleanup "$1"; exit 125' HUP INT TERM
-( IFS= read -r signal <&3; cleanup "$1" ) 3<&3 &
+(
+ IFS= read -r signal <&3
+ # EOF can race the child before setsid. Stop the direct child in that
+ # window, then clean the group too if setsid won the race.
+ if ! kill -0 -- "-$child" 2>/dev/null; then kill -KILL "$child" 2>/dev/null; fi
+ cleanup "$1"
+) 3<&3 &
 watcher=$!
 wait "$child"
 code=$?
@@ -62,6 +70,8 @@ type Input struct {
 	Argv                 []string
 	Env                  map[string]string
 	Secrets              []string
+	TailOutput           bool // bounded tail instead of prefix for approved ordinary commands
+	DiscardOutput        bool // discard before buffering; pair with SupervisorArgsDiscard for container-side discard
 	OutputLimit          int
 	GracePeriod          time.Duration
 	TransportGracePeriod time.Duration
@@ -78,13 +88,25 @@ type Result struct {
 // Run owns cmd and stdin until exit. Cancellation is delivered to the in-container
 // supervisor first; the host CLI is killed only after its cleanup budget expires.
 func Run(ctx context.Context, cmd *exec.Cmd, input Input) Result {
-	out := NewRedactor(input.Secrets, input.OutputLimit)
-	errOut := NewRedactor(input.Secrets, input.OutputLimit)
-	cmd.Stdout = out
-	cmd.Stderr = errOut
+	if ctx.Err() != nil {
+		return Result{ExitCode: -1, TimedOut: ctx.Err() == context.DeadlineExceeded}
+	}
+	var out, errOut *Redactor
+	if input.DiscardOutput {
+		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	} else {
+		out = NewRedactor(input.Secrets, input.OutputLimit)
+		errOut = NewRedactor(input.Secrets, input.OutputLimit)
+		out.tail, errOut.tail = input.TailOutput, input.TailOutput
+		cmd.Stdout, cmd.Stderr = out, errOut
+	}
 	writer, pipeErr := cmd.StdinPipe()
 	if pipeErr != nil {
-		return Result{ExitCode: -1, Stderr: "Execution stdin unavailable"}
+		result := Result{ExitCode: -1}
+		if !input.DiscardOutput {
+			result.Stderr = "Execution stdin unavailable"
+		}
+		return result
 	}
 	if input.GracePeriod <= 0 {
 		input.GracePeriod = DefaultGracePeriod
@@ -95,7 +117,9 @@ func Run(ctx context.Context, cmd *exec.Cmd, input Input) Result {
 	result := Result{ExitCode: -1}
 	if err := cmd.Start(); err != nil {
 		_ = writer.Close()
-		_, _ = errOut.Write([]byte("Unable to start execution supervisor"))
+		if errOut != nil {
+			_, _ = errOut.Write([]byte("Unable to start execution supervisor"))
+		}
 		return finish(result, out, errOut)
 	}
 	feedDone := make(chan struct{})
@@ -126,7 +150,9 @@ func Run(ctx context.Context, cmd *exec.Cmd, input Input) Result {
 		result.ExitCode = cmd.ProcessState.ExitCode()
 	}
 	if runErr != nil && result.ExitCode == -1 {
-		_, _ = errOut.Write([]byte("Execution transport failed"))
+		if errOut != nil {
+			_, _ = errOut.Write([]byte("Execution transport failed"))
+		}
 	}
 	return finish(result, out, errOut)
 }
@@ -150,6 +176,9 @@ func frame(input Input) []byte {
 	return b.Bytes()
 }
 func finish(result Result, out, errOut *Redactor) Result {
+	if out == nil || errOut == nil {
+		return result
+	}
 	var r1, r2, t1, t2 bool
 	result.Stdout, r1, t1 = out.Finish()
 	result.Stderr, r2, t2 = errOut.Finish()
@@ -169,6 +198,9 @@ type Redactor struct {
 	limit     int
 	redacted  bool
 	truncated bool
+	tail      bool
+	tailBytes []byte
+	tailNext  int
 }
 
 func NewRedactor(secrets []string, limit int) *Redactor {
@@ -214,6 +246,18 @@ func (w *Redactor) drain(final bool) {
 	}
 }
 func (w *Redactor) append(s string) {
+	if w.tail && w.limit > 0 {
+		for i := 0; i < len(s); i++ {
+			if len(w.tailBytes) < w.limit {
+				w.tailBytes = append(w.tailBytes, s[i])
+			} else {
+				w.truncated = true
+				w.tailBytes[w.tailNext] = s[i]
+				w.tailNext = (w.tailNext + 1) % w.limit
+			}
+		}
+		return
+	}
 	remaining := w.limit - w.output.Len()
 	if remaining < len(s) {
 		w.truncated = true
@@ -228,9 +272,25 @@ func (w *Redactor) Finish() (string, bool, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.drain(true)
+	if w.tail {
+		output := append([]byte(nil), w.tailBytes[w.tailNext:]...)
+		output = append(output, w.tailBytes[:w.tailNext]...)
+		return string(output), w.redacted, w.truncated
+	}
 	return w.output.String(), w.redacted, w.truncated
 }
 
 func SupervisorArgs(grace time.Duration) []string {
 	return []string{"env", "-u", "BASH_ENV", "-u", "ENV", "bash", "--noprofile", "--norc", "-c", SupervisorScript, "sam-secret-exec", fmt.Sprintf("%.3f", grace.Seconds())}
+}
+
+// ApprovedSupervisorArgs clears inherited keys before starting bash. Only the
+// private stdin frame can supply the reserved value. Redirect in the child
+// before applying its environment, upstream of the container transport.
+func ApprovedSupervisorArgs(grace time.Duration, discard bool) []string {
+	args := append([]string{"env", "-u", "SAM_COMMAND_SECRET"}, SupervisorArgs(grace)...)
+	if discard {
+		args = append(args, "discard")
+	}
+	return args
 }

@@ -341,5 +341,8 @@ func New(cfg *config.Config) (*Server, error) {
 
 	s.buildHTTPServers(mux)
 
+	// Server-lifetime recovery reports interrupted approved jobs; execution is never replayed.
+	s.startApprovedCommandRecovery()
+
 	return s, nil
 }

@@ -25,6 +25,45 @@ Nothing else changed: variables without **Secret** ticked keep their real values
 [MCP servers you add in SAM](/docs/guides/mcp-servers/) work as before. Chats that were already running when your instance updated keep their real values;
 a new chat, or one that wakes from sleep, gets placeholders.
 
+## Approve commands for a chat
+
+Suppose you want the agent to test an export, build it, then check a sample with a read-only key.
+The project owner can approve those commands once for that agent and chat. An administrator
+first needs to turn on `approvedCommands.enabled` under **Admin → Settings → Operations**.
+Use a VM workspace with a Git checkout. If SAM reports an outdated VM agent, sleep the
+chat and wake it on an updated VM. Instant workspaces don't support these commands.
+
+1. Ask the agent to propose the commands. Say which steps must pass before the sample check.
+2. Open the request in your inbox. Review every command, its arguments, setup steps,
+   time limit, dependencies and the names of any keys. Decline if you want changes.
+3. Enter a disposable key in the approval form and approve the set. Keep the key out
+   of chat. SAM encrypts it for that revision. It won't appear as a project secret
+   that the agent can select for other commands.
+4. Ask the agent to run a step. Each step needs its own request. After a test passes,
+   the agent can inspect the result before asking for the build. Approval covers repeat runs.
+5. Open **Commands** in the chat to see recent results, cancel a run or revoke approval.
+   A replacement takes effect only when approved. Approving a replacement starts with
+   no passing results and requires you to supply the keys again.
+
+**What counts as a pass?** The command must exit successfully and leave the same clean Git
+commit. Staged edits, unstaged changes and untracked files count as changes. If you rerun
+a test, a build that depended on the earlier test needs to run again. Sleep alone leaves
+completed passes intact. Waking on the same clean commit can reuse them, even though
+ignored files such as local build outputs might be missing.
+
+A pass counts once SAM has recorded it. If the workspace stops before SAM can confirm
+the result, the command may already have taken effect. Check what happened before
+retrying. SAM never automatically repeats a command. The chat shows recent runs and
+indicates when older ones are omitted. For an older run, ask the agent to check its
+status using the run ID.
+
+**Use only trusted code and low-risk keys.** Commands run in the agent's existing container.
+The optional setup step runs without the reserved key. SAM supplies the value to the approved
+command as `SAM_COMMAND_SECRET` and discards that command's output. Other processes in the
+workspace could still access the value, and the approved command can read scripts that
+change between commits. Revoking stops future use and requests cancellation of active work.
+It cannot undo actions already taken.
+
 ## Mark a variable as Secret
 
 - **For a project:** **Settings → Runtime**, under **Environment Variables**. Enter the key and value,

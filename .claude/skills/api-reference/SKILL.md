@@ -493,6 +493,12 @@ harness history is unsupported. Safe diagnostics return allowlisted categories,
 never raw errors/logs/output. Pending and settled interaction reads do not approve
 anything; every agent answer still requires explicit user confirmation.
 
+## Approved workspace commands
+
+- `GET|POST /api/projects/:id/sessions/:sessionId/approved-commands` returns the view or applies a browser owner decision (approve, decline, revoke, cancel). See `apps/api/src/routes/projects/approved-commands.ts`.
+- Workspace MCP `approved_commands_read` (list, status) and `approved_commands_write` (propose, run, cancel) use `handleApprovedCommand` in `routes/mcp/approved-command-tools.ts`. Off by default via `approvedCommands.enabled`. See `apps/www/src/content/docs/docs/reference/api.md` for payloads.
+- Node management uses `POST /workspaces/:workspaceId/mcp/approved-commands`, `GET .../:runId` and `POST .../:runId/cancel` (`proxyApprovedCommandOnVm`). The VM posts to `/api/workspaces/:id/approved-commands/:runId/authorize` and `.../finish` with a current workspace callback JWT (`routes/workspaces/approved-command-callback.ts`). Never record authorization bodies.
+
 ## Managed runtime secret execution
 
 `exec_with_secrets` accepts literal `argv` OR `command` + explicit `shell` (`bash`/`sh`), `secretNames`, optional absolute `cwd`, nonsecret `env`, `timeoutMs`, and `idempotencyKey`. `exec_with_secrets_status(jobId)` and `exec_with_secrets_cancel(jobId)` are scoped to the caller's verified workspace and agent session. See `specs/001-mvp/contracts/api.md` and public guide `guides/secret-execution.md` for the lifecycle and compatibility scope.

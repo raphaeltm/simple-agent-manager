@@ -156,6 +156,7 @@ export {
   upsertSkillRuntimeEnvVar,
   upsertSkillRuntimeFile,
 } from './agents';
+export { getApprovedCommands, postApprovedCommandsAction } from './approved-commands';
 export {
   fetchInstallationDefaultCapacityPools,
   fetchProjectDefaultCapacityPools,
@@ -449,9 +450,7 @@ export {
 export type { ListPoliciesResponse, ProjectPolicy } from './policies';
 export { deletePolicy, getPolicy, listPolicies, updatePolicy } from './policies';
 export { getProjectOverview } from './project-overview';
-export type {
-  AccountMapResponse,
-} from './projects';
+export type { AccountMapResponse } from './projects';
 export {
   addProjectRepository,
   applyProjectMemberOffboarding,

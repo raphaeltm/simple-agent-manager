@@ -17,6 +17,8 @@ export interface McpToolAnnotations {
 }
 
 const READ_ONLY_TOOLS = new Set([
+  'approved_commands_list',
+  'approved_commands_status',
   'exec_with_secrets_status',
   'get_channel_history',
   'get_event',
@@ -59,6 +61,8 @@ const READ_ONLY_TOOLS = new Set([
 ]);
 
 const DESTRUCTIVE_TOOLS = new Set([
+  'approved_commands_run',
+  'approved_commands_cancel',
   'cancel_mission',
   'cancel_publish',
   'cancel_project_event_subscription',
@@ -84,6 +88,8 @@ const DESTRUCTIVE_TOOLS = new Set([
 ]);
 
 const OPEN_WORLD_TOOLS = new Set([
+  'approved_commands_write',
+  'approved_commands_run',
   'deployments_write',
   'exec_with_secrets',
   'expose_port',
