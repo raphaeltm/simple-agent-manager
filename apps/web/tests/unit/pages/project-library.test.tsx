@@ -302,10 +302,15 @@ describe('ProjectLibrary (client-side index)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Upload files' }));
     const oversized = new File([], 'here.txt');
     Object.defineProperty(oversized, 'size', { value: LIBRARY_DEFAULTS.UPLOAD_MAX_BYTES + 1 });
-    const files = [oversized, new File([], 'here.txt'), new File(['a'], 'there.txt'), new File(['b'], 'there.txt')];
-    fireEvent.drop(screen.getByRole('button', { name: /Drop files here/ }), { dataTransfer: { files } });
+    const first = new File(['a'], 'there.txt');
+    const second = new File(['b'], 'there.txt');
+    fireEvent.drop(screen.getByRole('button', { name: /Drop files here/ }), {
+      dataTransfer: { files: [oversized, new File([], 'here.txt'), first, second] },
+    });
     expect(await screen.findByTitle(/Exceeds .* limit/)).toBeInTheDocument();
-    expect(mocks.uploadLibraryFile.mock.calls.map((call) => call[1])).toEqual(files.slice(2));
+    expect(mocks.uploadLibraryFile).toHaveBeenCalledTimes(2);
+    expect(mocks.uploadLibraryFile.mock.calls[0]?.[1]).toBe(first);
+    expect(mocks.uploadLibraryFile.mock.calls[1]?.[1]).toBe(second);
   });
 
   it('toggles the filter panel', async () => {
