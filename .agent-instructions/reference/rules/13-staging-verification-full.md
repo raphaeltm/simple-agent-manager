@@ -468,6 +468,12 @@ See `.claude/rules/30-never-ship-broken-features.md` for the full anti-rationali
 - "Staging is currently broken by something else" → distinguish your changes from pre-existing issues; your PR must not make it worse
 - "This is the fix for the broken staging" → that's the STRONGEST reason to verify — confirm your fix actually works
 
+## Annotated MP4 required before merge
+
+Plan the recording before the live test. Include real staging evidence for backend work too.
+Follow [the video guide](../../../scripts/quality/staging-video.md) for capture, privacy,
+zoom, annotation, verification and the PR timeline. Keep the existing UI screenshots.
+
 ## PR Template Checkboxes
 
 The PR template includes mandatory staging verification checkboxes. These are not ceremonial — they represent actual verification that was performed:

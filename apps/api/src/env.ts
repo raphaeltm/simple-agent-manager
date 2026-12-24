@@ -1339,7 +1339,7 @@ export interface Env
   LIBRARY_UPLOAD_MAX_BYTES?: string; // Max file size per upload (default: 50MB)
   FILE_PREVIEW_MAX_BYTES?: string; // Max file size for inline preview (default: 50MB)
   LIBRARY_MAX_FILES_PER_PROJECT?: string; // Max files per project (default: 10000)
-  LIBRARY_MAX_TOTAL_BYTES_PER_PROJECT?: string; // Max total storage bytes per project (default: 2GB)
+  LIBRARY_MAX_TOTAL_BYTES_PER_PROJECT?: string; // Max total storage bytes per project (default: 10GiB)
   LIBRARY_MAX_TAGS_PER_FILE?: string; // Max tags per file (default: 20)
   LIBRARY_MAX_TAG_LENGTH?: string; // Max tag length in chars (default: 50)
   LIBRARY_MAX_FILENAME_LENGTH?: string; // Max filename length in chars (default: 255)

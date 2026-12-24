@@ -119,6 +119,7 @@ type ProvisionState struct {
 	RepoProvider           string
 	CloneURL               string
 	RepositoryHost         string
+	InternalGitURL         string
 	RepositoryPath         string
 	ProjectEnvVars         []ProjectRuntimeEnvVar
 	ProjectFiles           []ProjectRuntimeFile
@@ -317,6 +318,7 @@ func PrepareWorkspace(ctx context.Context, cfg *config.Config, state ProvisionSt
 	cfg.RepoProvider = strings.TrimSpace(state.RepoProvider)
 	cfg.CloneURL = strings.TrimSpace(state.CloneURL)
 	cfg.RepositoryHost = strings.TrimSpace(state.RepositoryHost)
+	cfg.InternalGitURL = strings.TrimSpace(state.InternalGitURL)
 	cfg.RepositoryPath = strings.TrimSpace(state.RepositoryPath)
 
 	// Create a named Docker volume for container-mode workspaces.
@@ -864,6 +866,8 @@ func ensureRepositoryReady(ctx context.Context, cfg *config.Config, state *boots
 		// selection, so failures here must not block the primary clone.
 		initSubmodules(ctx, cfg.WorkspaceDir, cloneToken)
 	}
+
+	gitrepo.ConfigureInternalRemote(ctx, cfg.WorkspaceDir, cfg.InternalGitURL)
 
 	// When using a Docker volume, populate it from the host clone. The host clone
 	// stays for devcontainer CLI config discovery; the volume copy is what the
@@ -2118,6 +2122,18 @@ func ensureGitCredentialHelper(ctx context.Context, cfg *config.Config) error {
 		return fmt.Errorf("failed to locate devcontainer for credential helper setup: %w", err)
 	}
 
+	if cfg.InternalGitURL != "" && cfg.ContainerWorkDir != "" {
+		gitrepo.ConfigureInternalRemoteWith(cfg.InternalGitURL, func(args ...string) (string, error) {
+			cmd := []string{"exec"}
+			if cfg.ContainerUser != "" {
+				cmd = append(cmd, "--user", cfg.ContainerUser)
+			}
+			cmd = append(cmd, "--workdir", cfg.ContainerWorkDir, containerID, "git")
+			out, err := exec.CommandContext(ctx, "/usr/bin/docker", append(cmd, args...)...).Output()
+			return string(out), err
+		})
+	}
+
 	// The host helper is the canonical carrier of the workspace's exchange
 	// bearer, so the in-container copy installed below embeds the same bearer
 	// as any bind-mounted copy. Preparing it here also installs the digest
@@ -2316,7 +2332,7 @@ func renderGitCredentialHelperScript(cfg *config.Config, exchangeToken string) (
 	// Hosted Artifacts authority checks have one owner: the authenticated local
 	// exchange validates both the workspace binding and the resolved credential.
 	// Forward the raw host rather than duplicating Go's port parser in POSIX sh.
-	delegateHostedArtifacts := isBoundHostedArtifactsHost(cfg, cfg.RepositoryHost)
+	delegateHostedArtifacts := isBoundHostedArtifactsHost(cfg, cfg.RepositoryHost) || cfg.InternalGitURL != ""
 
 	// When TLS is enabled on the VM agent, the credential helper must use https://
 	// with -k (skip cert verification) because the TLS cert is issued for the

@@ -41,6 +41,7 @@ type Config struct {
 	RepoProvider                        string
 	CloneURL                            string
 	RepositoryHost                      string
+	InternalGitURL                      string
 	RepositoryPath                      string
 	WorkspaceDir                        string
 	BootstrapStatePath                  string

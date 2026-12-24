@@ -399,6 +399,13 @@ remain in place. The canonical ownership implementation is
 `apps/api/src/services/library-memory.ts`; multipart parsing is in
 `apps/api/src/routes/library-upload-request.ts`.
 
+Two settings bound the agent tools that manage Library files:
+
+| Runtime setting                   | Default | Purpose                                                                                                                                                                                                   |
+| --------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `library.mcpBulkDeleteMaxFiles`   | `500`   | Most files one `delete_library_files` call deletes or previews (1 to 1,000). A larger match is reported as remaining for a later call. On the Workers Free plan keep it at or below 500 (50 subrequests). |
+| `library.mcpDescriptionMaxLength` | `2000`  | Longest description, in characters, `update_library_file` accepts.                                                                                                                                        |
+
 ### Project file library cleanup
 
 | Variable                                    | Default | Description                                                                                                                                          |

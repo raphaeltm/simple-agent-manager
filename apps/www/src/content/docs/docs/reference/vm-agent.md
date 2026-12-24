@@ -348,6 +348,30 @@ The agent reads the following environment variables. Cloud-init supplies node id
 | `SECRET_EXEC_OUTPUT_BYTES`                       | `65536`                                       | Output kept per stream (stdout and stderr), from the start                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `SECRET_EXEC_MAX_ACTIVE`                         | `8`                                           | Commands that can run at once on one VM agent                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
+### Approved commands
+
+The VM agent runs approved commands in the agent's existing workspace container.
+It checks the task identity, active workspace and clean Git commit before launching
+the command. Setup runs without the reserved key. Commands that use a key discard
+both output streams in the container. Use trusted code and low-risk keys only,
+since other processes in the container may have access to the key during a run.
+
+| Variable                                 | Default   | Description                                                                         |
+| ---------------------------------------- | --------- | ----------------------------------------------------------------------------------- |
+| `APPROVED_COMMAND_MAX_TIMEOUT_MS`        | `3600000` | Longest allowed run, including setup and Git checks                                 |
+| `APPROVED_COMMAND_MAX_ACTIVE`            | `8`       | Concurrent attempts per VM agent, including completion reporting                    |
+| `APPROVED_COMMAND_BODY_BYTES`            | `1048576` | Maximum start request or callback response size                                     |
+| `APPROVED_COMMAND_OUTPUT_BYTES`          | `65536`   | Ordinary command output budget, split equally between the ends of stdout and stderr |
+| `APPROVED_COMMAND_CALLBACK_TIMEOUT_MS`   | `10000`   | Time limit for one authorization or completion request                              |
+| `APPROVED_COMMAND_CALLBACK_RETRY_MS`     | `5000`    | Pause between completion attempts                                                   |
+| `APPROVED_COMMAND_CALLBACK_MAX_ATTEMPTS` | `3`       | Total completion attempts per run, including retries after restart                  |
+| `APPROVED_COMMAND_RECOVERY_TIMEOUT_MS`   | `120000`  | Total time available to reconcile jobs at startup                                   |
+| `APPROVED_COMMAND_RECOVERY_BATCH_SIZE`   | `100`     | Stored jobs read per page during recovery                                           |
+
+With the defaults, the VM allows up to 40 seconds to report a result. If it
+loses the acknowledgement, SAM can query the saved result by run ID. Recovery
+never repeats the command. A run interrupted by a restart requires a new request.
+
 ### Log Retrieval Settings
 
 | Variable                      | Default | Description                        |

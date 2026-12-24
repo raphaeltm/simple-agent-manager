@@ -90,7 +90,7 @@ export async function startup() {
   )
     .bind(workspace)
     .first<{ callback_generation: string | null }>();
-  expect(identity).toEqual({ callback_generation: null });
+  expect(identity).toEqual({ callback_generation: expect.stringMatching(/^[a-f0-9]{32}$/) });
   vi.spyOn(projectDataPorts().operations, 'messageMergeConfig').mockResolvedValue({
     enabled: true,
     maxRowBytes: 65536,

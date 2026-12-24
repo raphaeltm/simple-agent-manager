@@ -33,6 +33,10 @@ import {
   projectLibraryFilePath,
 } from '../../lib/project-routes';
 import { formatMsSpan } from '../../lib/time-utils';
+import {
+  COMMAND_REVISION_LINK_KIND,
+  commandRevisionLinkId,
+} from '../approved-commands/approved-commands-model';
 
 /**
  * Pure inbox view model (slice C, spec idea 01M7G03ZCQ6TM6CMEYDRKQ8ST9 section 4.1). Items arrive
@@ -201,12 +205,18 @@ export function hasAnswerControls(item: InboxItem): boolean {
   if (!item.canAct) return true;
   if (readErrorActions(item)) return true;
   if (item.answerSpec.type === 'text') return !item.canReply;
+  // A command revision review is decided by its own controls, never by acknowledging it.
+  if (commandRevisionLinkId(item)) return true;
   return !(item.answerSpec.type === 'acknowledge' && !isAcknowledgeable(item));
 }
 
-/** Reviews and results are answered from the inbox: "Looks good" / "Got it", or a reply. */
+/**
+ * Reviews and results are answered from the inbox: "Looks good" / "Got it", or a reply.
+ * Not a command revision review: acknowledging one would approve nothing, so it is decided
+ * through `InboxCommandRevisionControls` instead.
+ */
 export function isAcknowledgeable(item: InboxItem): boolean {
-  return item.kind === 'review' || item.kind === 'result';
+  return (item.kind === 'review' || item.kind === 'result') && !commandRevisionLinkId(item);
 }
 
 /** The one-tap acknowledgement for a review or a result. */
@@ -294,6 +304,14 @@ export function linkIcon(link: InboxLink): LucideIcon {
  * Where a link chip goes, resolved with the reader's own access (the target page checks it).
  * `external` links open in a new tab; null means the reference has no page (shown as text).
  */
+/**
+ * The links a chip row shows. The server-created command revision link is not a chip: the review
+ * it names is rendered by the item's own controls.
+ */
+export function chipLinks(item: Pick<InboxItem, 'links'>): InboxLink[] {
+  return item.links.filter((link) => link.kind !== COMMAND_REVISION_LINK_KIND);
+}
+
 export function linkTarget(
   projectId: string,
   link: InboxLink

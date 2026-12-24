@@ -990,4 +990,65 @@ describe('workspace git-token GitHub scoping', () => {
       repositoryIds: [42],
     });
   });
+  describe('secondary SAM Git credential', () => {
+    const remote = 'https://repo.example.test/git/sam-project.git';
+    const binding = { artifactsRepoId: 'sam-project', internalGitUrl: remote };
+    const endpoint = '/ws/ws-1/git-token?target=internal&remote=' + encodeURIComponent(remote);
+    function exchange(path = endpoint) {
+      const createToken = vi.fn().mockResolvedValue({ plaintext: 'internal-token' });
+      const get = vi.fn().mockResolvedValue({ remote: '', createToken });
+      const response = app.request(
+        path,
+        { method: 'POST' },
+        { ...mockEnv, ARTIFACTS_ENABLED: 'true', ARTIFACTS: { get } }
+      );
+      return { response, createToken, get };
+    }
+    it.each(['github', 'gitlab'])(
+      'checks %s source access, then returns only the secondary credential',
+      async (provider) => {
+        if (provider === 'github') queueWorkspaceProjectLookup(binding);
+        else
+          limitResponses.push(
+            [workspaceRow()],
+            [githubProjectRow({ ...binding, repoProvider: provider, repository: 'group/project' })]
+          );
+        limitResponses.push([{ role: 'owner' }]);
+        const { response, createToken, get } = exchange();
+        const res = await response;
+        expect(await res.json()).toMatchObject({
+          provider: 'artifacts',
+          cloneUrl: remote,
+          token: 'internal-token',
+          username: 'x',
+        });
+        expect(res.status).toBe(200);
+        expect(get).toHaveBeenCalledWith(binding.artifactsRepoId);
+        expect(createToken).toHaveBeenCalledTimes(1);
+        expect(
+          provider === 'github' ? mocks.assertRepositoryAccess : mocks.verifyGitLabProjectAccess
+        ).toHaveBeenCalledTimes(1);
+        expect(getInstallationToken).not.toHaveBeenCalled();
+      }
+    );
+    it.each(['other', 'missing', 'revoked', 'source changed', 'retired'])(
+      'refuses %s without minting either credential',
+      async (reason) => {
+        queueWorkspaceProjectLookup(binding);
+        limitResponses.push(reason === 'revoked' ? [] : [{ role: 'owner' }]);
+        if (reason === 'source changed') mocks.assertRepositoryAccess.mockResolvedValue({ id: 99 });
+        if (reason === 'retired') jitIdentityResponses.push(workspaceRow({ status: 'stopped' }));
+        const { response, createToken } = exchange(
+          reason === 'other'
+            ? endpoint.replace('sam-project', 'other')
+            : reason === 'missing'
+              ? endpoint.split('&')[0]
+              : endpoint
+        );
+        expect([403, 410]).toContain((await response).status);
+        expect(createToken).not.toHaveBeenCalled();
+        expect(getInstallationToken).not.toHaveBeenCalled();
+      }
+    );
+  });
 });

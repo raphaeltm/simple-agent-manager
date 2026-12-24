@@ -239,6 +239,7 @@ func (s *Server) prepareStandaloneWorkspaceRuntime(ctx context.Context, runtime 
 		return err
 	}
 	if repositoryPresent {
+		gitrepo.ConfigureInternalRemote(ctx, workDir, runtime.InternalGitURL)
 		slog.Info("Standalone repository already present, skipping clone", "workspace", runtime.ID, "workDir", workDir)
 		s.persistWorkspaceMetadata(runtime)
 		return nil
@@ -255,6 +256,7 @@ func (s *Server) prepareStandaloneWorkspaceRuntime(ctx context.Context, runtime 
 		return err
 	}
 
+	gitrepo.ConfigureInternalRemote(ctx, workDir, runtime.InternalGitURL)
 	s.persistWorkspaceMetadata(runtime)
 	return nil
 }

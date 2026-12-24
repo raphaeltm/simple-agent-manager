@@ -5,7 +5,11 @@ import * as v from 'valibot';
 import { isUpdateNotification } from '../components/notifications/notification-type-config';
 import { getNotificationWsUrl } from '../lib/api';
 import { notificationWsMessageSchema } from '../lib/notification-validation';
-import { inboxQueryKeys, notificationQueryKeys } from '../lib/query-options';
+import {
+  approvedCommandsQueryKeys,
+  inboxQueryKeys,
+  notificationQueryKeys,
+} from '../lib/query-options';
 import { useQueryScope } from './useQueryScope';
 
 const RECONNECT_BASE_DELAY = 1000;
@@ -62,6 +66,8 @@ export function useNotificationSocket(): void {
         // The open item too: an agent's response lands in its conversation. Only a mounted
         // item read refetches; cached ones are marked stale.
         void queryClient.invalidateQueries({ queryKey: inboxQueryKeys.items(queryScope) });
+        // A proposal can arrive while a chat is open and its Commands button is still hidden.
+        void queryClient.invalidateQueries({ queryKey: approvedCommandsQueryKeys.all(queryScope) });
       }
     };
     const schedule = (inbox: boolean) => {
@@ -91,6 +97,12 @@ export function useNotificationSocket(): void {
           retries = 0;
           // Anything sent while the socket was down was missed: catch up once.
           if (opened) schedule(true);
+          else {
+            // A proposal can arrive between the first chat read and this handshake.
+            const queryKey = approvedCommandsQueryKeys.all(queryScope);
+            if (queryClient.getQueryCache().find({ queryKey, exact: false }))
+              void queryClient.invalidateQueries({ queryKey });
+          }
           opened = true;
           pingTimer = setInterval(() => {
             if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'ping' }));
