@@ -89,6 +89,7 @@ export type AdminSettingName =
   | RepositorySettingName
   | OutboundSettingName
   | 'operations.projectDataRowUsageIntervalMs'
+  | 'operations.memoryPredictionShadowEnabled'
   | 'chat.profileUsageWindowDays'
   | 'nodes.usageWindowMinutes'
   | 'nodes.usageChunkLookbackMinutes'

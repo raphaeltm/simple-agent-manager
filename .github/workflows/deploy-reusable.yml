@@ -246,6 +246,8 @@ jobs:
           DEPLOY_ENV: ${{ steps.deploy_resources.outputs.environment }}
           CONTAINER_ROLLOUT_TIMEOUT_MS: ${{ vars.CONTAINER_ROLLOUT_TIMEOUT_MS }}
           CONTAINER_ROLLOUT_POLL_INTERVAL_MS: ${{ vars.CONTAINER_ROLLOUT_POLL_INTERVAL_MS }}
+          CONTAINER_SNAPSHOT_RETRY_INITIAL_MS: ${{ vars.CONTAINER_SNAPSHOT_RETRY_INITIAL_MS }}
+          CONTAINER_SNAPSHOT_RETRY_MAX_MS: ${{ vars.CONTAINER_SNAPSHOT_RETRY_MAX_MS }}
 
       # Opt-in only: legacy mutations below are disabled for the whole job when
       # this path is selected. Production callers retain the false default.
