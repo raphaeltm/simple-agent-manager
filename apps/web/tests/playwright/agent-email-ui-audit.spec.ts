@@ -61,7 +61,6 @@ const PROJECT = {
     activeSessionCount: 0,
     lastActivityAt: null,
     taskCountsByStatus: {},
-    linkedWorkspaces: 0,
   },
 };
 

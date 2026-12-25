@@ -60,7 +60,6 @@ const PROJECT = {
     activeSessionCount: 3,
     lastActivityAt: '2026-09-14T08:12:00Z',
     taskCountsByStatus: { in_progress: 2, completed: 41 },
-    linkedWorkspaces: 2,
   },
 };
 

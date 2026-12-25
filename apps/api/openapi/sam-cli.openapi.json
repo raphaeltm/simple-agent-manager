@@ -6107,9 +6107,6 @@
             "properties": {},
             "required": [],
             "additionalProperties": true
-          },
-          "linkedWorkspaces": {
-            "type": "integer"
           }
         },
         "required": [
