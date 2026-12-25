@@ -185,6 +185,13 @@ describe('notification question reader route', () => {
       expect.objectContaining({ before: 1000, limit: 5 })
     );
   });
+  it('does not ask the transcript for what the chat stored beside a message', async () => {
+    await app().request(path + '?context=true', {}, MARKER_ERA_ENV);
+    expect(mocks.messages).toHaveBeenCalled();
+    for (const call of mocks.messages.mock.calls) {
+      expect(call[3]).toMatchObject({ userMetadataMaxChars: 0 });
+    }
+  });
   it.each(['', 'bad', '0', '-1'])(
     'uses the context default for invalid limit %j',
     async (limit) => {

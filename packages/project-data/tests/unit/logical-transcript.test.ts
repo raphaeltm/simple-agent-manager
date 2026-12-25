@@ -18,10 +18,7 @@ import {
   type LogicalTranscriptRequest,
   readSourceLogicalTranscript,
 } from '../../src/do/logical-transcript';
-import {
-  assembleMessage,
-  type Run,
-} from '../../src/do/logical-transcript-model';
+import { assembleMessage, type Run } from '../../src/do/logical-transcript-model';
 import { runMigrations } from '../../src/do/migrations';
 import type { Env } from '../../src/do/types';
 import { createSqlStorage } from '../fixtures/sql-storage';
@@ -371,6 +368,94 @@ describe('logical transcript', () => {
     const result = await page();
 
     expect(messages(result.entries)[0]).toMatchObject({ origin: 'system' });
+  });
+
+  describe('user message metadata', () => {
+    const files = { attachments: [{ uploadId: 'up-1', filename: 'chart.png', size: 14575 }] };
+    const rows: SeedRow[] = [
+      { id: 'u1', role: 'user', content: 'Here is the chart', toolMetadata: files },
+      {
+        id: 't1',
+        role: 'tool',
+        toolMetadata: { toolCallId: 'call-1', toolName: 'Bash', title: 'ls', status: 'completed' },
+      },
+      { id: 'a1', role: 'assistant', content: 'Got ', toolMetadata: { secret: 'never' } },
+      { id: 'a2', role: 'assistant', content: 'it.' },
+      { id: 'u2', role: 'user', content: 'Thanks' },
+    ];
+
+    it('returns none unless the request asks for it', async () => {
+      seed(rows);
+
+      const result = await page();
+
+      expect(messages(result.entries)).toHaveLength(3);
+      for (const message of messages(result.entries))
+        expect(message).not.toHaveProperty('toolMetadata');
+    });
+
+    it('returns a user message its row metadata, and no other role any', async () => {
+      seed(rows);
+
+      const result = await page({ userMetadataMaxChars: 10_000 });
+      const byId = new Map(messages(result.entries).map((message) => [message.messageId, message]));
+
+      expect(byId.get('u1')?.toolMetadata).toEqual(files);
+      // A user message with no metadata says so, rather than leaving the field out.
+      expect(byId.get('u2')).toHaveProperty('toolMetadata', null);
+      // Nothing was left out of either: the flag is for metadata that exists and is too large.
+      expect(byId.get('u1')).not.toHaveProperty('toolMetadataOmitted');
+      expect(byId.get('u2')).not.toHaveProperty('toolMetadataOmitted');
+      expect(byId.get('a1')).not.toHaveProperty('toolMetadata');
+      expect(JSON.stringify(result.entries)).not.toContain('never');
+    });
+
+    it('leaves out metadata larger than the request allows instead of cutting it', async () => {
+      seed([{ id: 'u1', role: 'user', toolMetadata: { note: 'x'.repeat(500) } }]);
+
+      const small = await page({ userMetadataMaxChars: 100 });
+      const large = await page({ userMetadataMaxChars: 1_000 });
+
+      // Left out, and said so: without it nothing tells whose message this is.
+      expect(messages(small.entries)[0]).toMatchObject({
+        messageId: 'u1',
+        toolMetadata: null,
+        toolMetadataOmitted: true,
+      });
+      expect(messages(large.entries)[0]?.toolMetadata).toEqual({ note: 'x'.repeat(500) });
+      expect(messages(large.entries)[0]).not.toHaveProperty('toolMetadataOmitted');
+    });
+
+    it('returns a message whose stored metadata is not an object, with none', async () => {
+      seed([
+        { id: 'u1', role: 'user', toolMetadata: ['not', 'an', 'object'] as never },
+        { id: 'a1', role: 'assistant' },
+        { id: 'u2', role: 'user', toolMetadata: 'a string' as never },
+        { id: 'a2', role: 'assistant' },
+        { id: 'u3', role: 'user' },
+      ]);
+      sql.exec(`UPDATE chat_messages SET tool_metadata = '{"cut": ' WHERE id = 'u3'`);
+
+      const result = await page({ userMetadataMaxChars: 10_000 });
+      const users = messages(result.entries).filter((message) => message.role === 'user');
+
+      // The row read already drops a row whose metadata is an array, alone (it logs
+      // `messages.list_row_skipped`); the page still comes back, and neither of the other two
+      // is marked as cut for size.
+      expect(users.map((message) => message.messageId).sort()).toEqual(['u2', 'u3']);
+      for (const message of users) {
+        expect(message).toHaveProperty('toolMetadata', null);
+        expect(message).not.toHaveProperty('toolMetadataOmitted');
+      }
+    });
+
+    it('never reports it on the latest messages a caller did not page to', async () => {
+      seed(rows);
+
+      const result = await page({ includeLatest: true, limit: 1, userMetadataMaxChars: 10_000 });
+
+      expect(result.latest?.user).not.toHaveProperty('toolMetadata');
+    });
   });
 
   describe('single message', () => {
