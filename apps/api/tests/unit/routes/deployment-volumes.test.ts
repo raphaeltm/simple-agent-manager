@@ -11,9 +11,7 @@ const deploymentEnvironments = {
 };
 
 type Condition =
-  | { op: 'eq'; col: unknown; val: unknown }
-  | { op: 'and'; conds: Condition[] }
-  | undefined;
+  { op: 'eq'; col: unknown; val: unknown } | { op: 'and'; conds: Condition[] } | undefined;
 
 interface EnvironmentRow {
   id: string;
@@ -173,6 +171,29 @@ describe('deployment volume routes', () => {
         providerName: opts.targetProvider ?? 'hetzner',
       })
     );
+  });
+
+  it.each([
+    ['POST', 'attach', mockAttachEnvironmentVolumesToLinkedNode],
+    ['POST', 'detach', mockDetachEnvironmentVolumesFromLinkedNode],
+    ['DELETE', 'vol-1', mockDeleteEnvironmentVolume],
+  ] as const)('scopes %s /%s to an authorized environment', async (method, path, operation) => {
+    const run = (project: string) =>
+      createApp().request(
+        `/api/projects/${project}/environments/env-1/volumes/${path}`,
+        { method },
+        { DATABASE: {} } as Env
+      );
+    expect((await run('other')).status).toBe(404);
+    expect(operation).not.toHaveBeenCalled();
+    expect((await run('proj-1')).status).toBe(200);
+    expect(mockRequireProjectCapability).toHaveBeenCalledWith(
+      expect.anything(),
+      'proj-1',
+      'user-1',
+      'deployment:manage'
+    );
+    expect(operation).toHaveBeenCalledOnce();
   });
 
   it('creates manual volumes on the existing environment volume provider', async () => {
