@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import { MarkdownEmbedScope } from '../markdown/MarkdownEmbeds';
 import {
   entryKey,
   type InboxConversationEntry,
@@ -145,74 +146,77 @@ export function InboxConversationThread({
     hasControls ? (lastAgentTurn ?? ASK_CONTROLS_SLOT) : null
   );
   return (
-    <div ref={threadRef} className="flex min-w-0 flex-col gap-5" data-testid="inbox-conversation">
-      <p role="status" className="sr-only">
-        {announcement}
-      </p>
-      <p role="status" className="sr-only" data-testid="inbox-jump-status">
-        {jumped.announcement}
-      </p>
-      {hasControls && createPortal(controls, controlsHost)}
-      <AgentTurn testId="inbox-ask" highlighted={jumped.highlight === ASK_JUMP_HIGHLIGHT}>
-        <InboxItemBody
-          item={item}
-          context={context}
-          now={now}
-          stackPosition={stackPosition}
-          detail={detail}
-          headingRef={headingRef}
-        />
-      </AgentTurn>
-      {(thread.hasMore || thread.loadingMore || thread.loadError) && (
-        <div className="flex flex-wrap items-center gap-2 pl-[38px]">
-          {/* One button throughout, so focus stays on it while the next page loads. */}
-          <button
-            type="button"
-            onClick={thread.loadMore}
-            data-testid="inbox-show-more"
-            // Where a jump ends when it cannot reach its turn (`useInboxEntryJump`).
-            data-show-more=""
-            aria-disabled={thread.loadingMore}
-            aria-busy={thread.loadingMore}
-            className="min-h-11 cursor-pointer rounded-md border-0 bg-transparent px-1 text-sm text-accent hover:underline aria-disabled:cursor-default aria-disabled:text-fg-muted aria-disabled:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-          >
-            {thread.loadingMore
-              ? 'Loading more of the conversation…'
-              : thread.loadError
-                ? 'Could not load more. Try again'
-                : 'Show more of the conversation'}
-          </button>
-        </div>
-      )}
-      {/* A flat list: the line is a sibling of the turns, so a turn keeps its place (and the
-          answer controls moved into it) when the line appears or goes. */}
-      {thread.entries.flatMap((entry: InboxConversationEntry) => {
-        const key = entryKey(entry);
-        const turn = renderTurn(entry, key);
-        return key === newSince ? [<NewSinceReply key="new-since-reply" />, turn] : [turn];
-      })}
-      {status && (
-        <p
-          className={`m-0 text-center text-[13px] text-pretty ${
-            status.tone === 'problem' ? 'text-warning-fg' : 'text-fg-muted'
-          }`}
-          data-testid="inbox-thread-status"
-          data-tone={status.tone}
-        >
-          {/* Amber is for what needs the reader; a reply the agent has is work in progress.
-              Inline, so the dot stays with the first word when the line wraps on a phone. */}
-          <span
-            aria-hidden="true"
-            className={`mr-2 inline-block h-2 w-2 rounded-full align-[0.05em] ${
-              status.tone === 'problem'
-                ? 'bg-[var(--sam-color-warning)]'
-                : 'bg-[var(--sam-count-active)]'
-            }`}
-          />
-          {status.text}
+    // Agent text here may place Library files in place; no other image is ever requested.
+    <MarkdownEmbedScope projectId={item.projectId}>
+      <div ref={threadRef} className="flex min-w-0 flex-col gap-5" data-testid="inbox-conversation">
+        <p role="status" className="sr-only">
+          {announcement}
         </p>
-      )}
-    </div>
+        <p role="status" className="sr-only" data-testid="inbox-jump-status">
+          {jumped.announcement}
+        </p>
+        {hasControls && createPortal(controls, controlsHost)}
+        <AgentTurn testId="inbox-ask" highlighted={jumped.highlight === ASK_JUMP_HIGHLIGHT}>
+          <InboxItemBody
+            item={item}
+            context={context}
+            now={now}
+            stackPosition={stackPosition}
+            detail={detail}
+            headingRef={headingRef}
+          />
+        </AgentTurn>
+        {(thread.hasMore || thread.loadingMore || thread.loadError) && (
+          <div className="flex flex-wrap items-center gap-2 pl-[38px]">
+            {/* One button throughout, so focus stays on it while the next page loads. */}
+            <button
+              type="button"
+              onClick={thread.loadMore}
+              data-testid="inbox-show-more"
+              // Where a jump ends when it cannot reach its turn (`useInboxEntryJump`).
+              data-show-more=""
+              aria-disabled={thread.loadingMore}
+              aria-busy={thread.loadingMore}
+              className="min-h-11 cursor-pointer rounded-md border-0 bg-transparent px-1 text-sm text-accent hover:underline aria-disabled:cursor-default aria-disabled:text-fg-muted aria-disabled:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+            >
+              {thread.loadingMore
+                ? 'Loading more of the conversation…'
+                : thread.loadError
+                  ? 'Could not load more. Try again'
+                  : 'Show more of the conversation'}
+            </button>
+          </div>
+        )}
+        {/* A flat list: the line is a sibling of the turns, so a turn keeps its place (and the
+            answer controls moved into it) when the line appears or goes. */}
+        {thread.entries.flatMap((entry: InboxConversationEntry) => {
+          const key = entryKey(entry);
+          const turn = renderTurn(entry, key);
+          return key === newSince ? [<NewSinceReply key="new-since-reply" />, turn] : [turn];
+        })}
+        {status && (
+          <p
+            className={`m-0 text-center text-[13px] text-pretty ${
+              status.tone === 'problem' ? 'text-warning-fg' : 'text-fg-muted'
+            }`}
+            data-testid="inbox-thread-status"
+            data-tone={status.tone}
+          >
+            {/* Amber is for what needs the reader; a reply the agent has is work in progress.
+                Inline, so the dot stays with the first word when the line wraps on a phone. */}
+            <span
+              aria-hidden="true"
+              className={`mr-2 inline-block h-2 w-2 rounded-full align-[0.05em] ${
+                status.tone === 'problem'
+                  ? 'bg-[var(--sam-color-warning)]'
+                  : 'bg-[var(--sam-count-active)]'
+              }`}
+            />
+            {status.text}
+          </p>
+        )}
+      </div>
+    </MarkdownEmbedScope>
   );
 
   function renderTurn(entry: InboxConversationEntry, key: string) {

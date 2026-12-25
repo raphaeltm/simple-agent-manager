@@ -10,7 +10,7 @@ import { CornerDownRight, Paperclip, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
-import { libraryFileQueryOptions } from '../../lib/query-options';
+import { libraryFileFactsQuery } from '../library/library-card-file';
 import { fileCountLabel, fileEntryKey } from './inbox-conversation-model';
 import { inboxEnvInt } from './inbox-env';
 import { formatAge } from './inbox-model';
@@ -212,11 +212,7 @@ function FileRow({
   const queryScope = useQueryScope();
   // The card's own read, shared: a file the agent gave no label is named by its filename here
   // too, so two arrows in one list never read the same.
-  const facts = useQuery({
-    ...libraryFileQueryOptions(queryScope, projectId, file.link.id),
-    enabled: Boolean(queryScope),
-    retry: false,
-  });
+  const facts = useQuery(libraryFileFactsQuery(queryScope, projectId, file.link.id));
   const name = file.link.label?.trim() || facts.data?.filename || null;
   return (
     <li className="flex min-w-0 items-center gap-0.5" data-testid="inbox-files-row">

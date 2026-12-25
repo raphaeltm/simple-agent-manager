@@ -35,6 +35,7 @@
     "idb-keyval": "^6.2.1",
     "lucide-react": "catalog:",
     "mermaid": "12.4.0",
+    "pdfjs-dist": "6.5.438",
     "prism-react-renderer": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",

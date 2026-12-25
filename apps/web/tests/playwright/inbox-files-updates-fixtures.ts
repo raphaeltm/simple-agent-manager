@@ -22,7 +22,15 @@ const LONG_URL =
 /** Library files by id: metadata, and the picture a preview read returns. */
 export const FILES: Record<
   string,
-  { filename: string; mimeType: string; sizeBytes: number; svg?: string; status?: number }
+  {
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+    svg?: string;
+    /** Real bytes for the preview read (a PDF to draw a cover from, a video to take a frame of). */
+    body?: Buffer;
+    status?: number;
+  }
 > = {
   FPDF: { filename: 'inbox-v2-proposal.pdf', mimeType: 'application/pdf', sizeBytes: 2_560_000 },
   FVIDEO: { filename: 'inbox-v2-walkthrough.mp4', mimeType: 'video/mp4', sizeBytes: 6_600_000 },
@@ -53,11 +61,15 @@ export const FILES: Record<
   FDENIED: { filename: 'budget.xlsx', mimeType: 'application/pdf', sizeBytes: 1, status: 403 },
 };
 
-function picture(width: number, height: number, fill: string, text: string): string {
+export function picture(width: number, height: number, fill: string, text: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="${fill}"/><rect x="24" y="24" width="${width - 48}" height="${Math.min(160, height - 48)}" rx="16" fill="#ffffff22"/><text x="48" y="110" fill="#fff" font-family="sans-serif" font-size="40">${text}</text></svg>`;
 }
 
-const file = (id: string, label: string | null = null): Link => ({ kind: 'file', id, label });
+export const file = (id: string, label: string | null = null): Link => ({
+  kind: 'file',
+  id,
+  label,
+});
 
 /** Files of several kinds for an item with many of them: `G00`, `G01`, … */
 const GENERATED_KINDS = [
@@ -81,14 +93,14 @@ for (let index = 0; index < 33; index += 1) {
   };
 }
 
-const reply = (id: string, content: string, minutes: number) => ({
+export const reply = (id: string, content: string, minutes: number) => ({
   id,
   content,
   createdAt: at(minutes),
   userId: 'user-inbox',
   attachments: [],
 });
-const response = (id: string, body: string, minutes: number, links: Link[] = []) => ({
+export const response = (id: string, body: string, minutes: number, links: Link[] = []) => ({
   id,
   itemId: 'q',
   author: { kind: 'agent', id: 'agent', name: 'Agent' },
@@ -121,7 +133,7 @@ const MANY_UPDATE_NOTES = Array.from({ length: 32 }, (_, index) =>
   })
 );
 
-const conversation = (overrides: Record<string, unknown>) => ({
+export const conversation = (overrides: Record<string, unknown>) => ({
   replies: [],
   responses: [],
   updates: [],
@@ -132,7 +144,7 @@ const conversation = (overrides: Record<string, unknown>) => ({
   ...overrides,
 });
 
-const item = (overrides: Record<string, unknown> & { ref: string }) => ({
+export const item = (overrides: Record<string, unknown> & { ref: string }) => ({
   ...REPLY_ITEMS[0]!,
   kind: 'review',
   projectId: 'p-billing',
@@ -504,7 +516,7 @@ export async function setupInboxFileMocks(
       return route.fulfill({
         status: 200,
         contentType: found.svg ? 'image/svg+xml' : found.mimeType,
-        body: found.svg ?? '',
+        body: found.body ?? found.svg ?? '',
       });
     return route.fulfill({
       status: 200,

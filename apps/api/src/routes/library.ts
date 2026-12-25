@@ -342,7 +342,17 @@ libraryRoutes.get('/:fileId/preview', requireAuth(), requireApproved(), async (c
     c.env.FILE_PREVIEW_MAX_BYTES ?? String(LIBRARY_DEFAULTS.FILE_PREVIEW_MAX_BYTES),
     10
   );
-  if (file.sizeBytes > previewMaxBytes) {
+  // A file card states the most it will take (`maxBytes`), below the general ceiling: what it
+  // knows of the file's size may describe an earlier version. It can only lower the ceiling,
+  // and the file as stored now is refused here, before anything is read from storage.
+  const askedMaxBytes = c.req.query('maxBytes');
+  if (askedMaxBytes !== undefined && !/^[1-9]\d{0,14}$/.test(askedMaxBytes)) {
+    throw errors.badRequest('maxBytes must be a positive integer');
+  }
+  const maxBytes = askedMaxBytes
+    ? Math.min(previewMaxBytes, Number(askedMaxBytes))
+    : previewMaxBytes;
+  if (file.sizeBytes > maxBytes) {
     throw errors.badRequest('File is too large for inline preview');
   }
 

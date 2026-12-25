@@ -9,13 +9,14 @@ import { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
 import { formatFileSize } from '../../../lib/file-utils';
+import type { AttachmentInfo } from '../../file-card/attachment-kind';
+import { useObjectUrl } from '../../file-card/useObjectUrl';
 import { ImageViewer } from '../../shared-file-viewer/ImageViewer';
 import { VideoViewer } from '../../shared-file-viewer/VideoViewer';
 import type { ProjectChatComposerAttachment } from '../ProjectChatComposer';
-import type { AttachmentInfo } from './attachment-kind';
 import { AttachmentPreviewFallback } from './AttachmentPreviewFallback';
 import { AttachmentTextPreview } from './AttachmentTextPreview';
-import { textMeta, useAttachmentInfo, useObjectUrl } from './useLocalFilePreview';
+import { textMeta, useAttachmentInfo } from './useLocalFilePreview';
 
 /** Stable stand-in while the composer closes a viewer whose attachment just went away. */
 const EMPTY_FILE = new File([], '');

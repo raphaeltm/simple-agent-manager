@@ -143,7 +143,8 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroup[] = [
       },
       respond: {
         tool: 'inbox_respond',
-        summary: 'respond on an item from this chat, with files as links; returns it to the inbox',
+        summary:
+          'respond on an item from this chat, with files as links (the markdown body can show a Library picture or video too: `![caption](library:<fileId>)`); returns it to the inbox',
       },
       resolve: {
         tool: 'inbox_resolve',

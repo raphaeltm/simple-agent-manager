@@ -129,6 +129,10 @@ export type InboxTestServer = {
   others?: InboxItem[];
   /** Held open until the test lets go: the item read has not arrived. */
   detailGate?: Promise<void>;
+  /** A file's facts are held open until the test lets go. */
+  fileGate?: Record<string, Promise<void>>;
+  /** Files deleted since the page first read them: their facts are 404 from now on. */
+  gone?: Set<string>;
   /** Continuation pages by cursor; a promise holds the read open until the test lets go. */
   pages?: Record<string, InboxConversation | Promise<InboxConversation>>;
 };
@@ -188,7 +192,8 @@ export function resetInboxServer() {
         });
       }
       const file = /^\/api\/projects\/p1\/library\/([A-Z0-9]+)$/.exec(path)?.[1];
-      if (file && FILES[file])
+      if (file) await server.fileGate?.[file];
+      if (file && FILES[file] && !server.gone?.has(file))
         return json(200, {
           file: {
             id: file,

@@ -1,185 +1,17 @@
 /**
- * The inside of a Library file card, shared by the chat's document card and the inbox: icon,
- * name, one line of facts, then an inline preview tier (an image thumbnail, or the first lines
- * of a markdown file). Presentational: the caller owns the surface, what a click does and where
- * the file's facts come from (a tool call in the chat, the file's metadata in the inbox).
+ * A Library file shown in place, wherever one is referenced: attached to an inbox item or a
+ * response, listed in "Files in this item", or placed in the text of a message. A picture or a
+ * video is shown as a picture; anything else is a card. A tap opens the Library preview.
  */
+import { useQuery } from '@tanstack/react-query';
 import { FileWarning } from 'lucide-react';
-import { type FC, useEffect, useRef, useState } from 'react';
+import { type FC, useId, useRef, useState } from 'react';
 
-import {
-  FILE_PREVIEW_INLINE_MAX_BYTES,
-  formatFileSize,
-  isHtmlMime,
-  isMarkdownMime,
-  isPreviewableImageMime,
-} from '../../lib/file-utils';
-import { getFileIcon } from './types';
-
-/** Timeout for the inline markdown preview fetch (ms). Override via VITE_DOC_CARD_MD_FETCH_TIMEOUT_MS. */
-const DEFAULT_DOC_CARD_MD_FETCH_TIMEOUT_MS = 15_000;
-const MD_FETCH_TIMEOUT_MS = import.meta.env.VITE_DOC_CARD_MD_FETCH_TIMEOUT_MS
-  ? parseInt(import.meta.env.VITE_DOC_CARD_MD_FETCH_TIMEOUT_MS, 10)
-  : DEFAULT_DOC_CARD_MD_FETCH_TIMEOUT_MS;
-
-export interface LibraryFileCardBodyProps {
-  /** The stored filename: it decides the icon and the preview tier, and is the default title. */
-  fileName?: string;
-  /** What the card is called when that is not the filename (a label someone gave the file). */
-  title?: string;
-  mimeType?: string;
-  sizeBytes?: number;
-  /** Shown before the size: what happened to the file, or its filename under a given title. */
-  label?: string;
-  caption?: string;
-  /** Where the file's bytes are read for the inline tiers. Omit for the icon tier only. */
-  previewUrl?: string;
-  /** Show the first lines of a markdown file. Default true. */
-  markdownPreview?: boolean;
-  /** The preview read found the file gone (404). */
-  onGone?: () => void;
-  /** Let a long name run to a second line instead of cutting it at one. Default false. */
-  wrapName?: boolean;
-  /** An id for the facts line (label and size), so the control around the card can be described by it. */
-  factsId?: string;
-  /** An id for the caption, for the same reason. */
-  captionId?: string;
-}
-
-/**
- * Tiered body:
- *   - image    → lazy-loaded thumbnail
- *   - markdown → clamped source preview with a fade
- *   - other    → icon, name and facts only
- * Every tier degrades to the icon tier on error, oversize or an unknown type.
- */
-export const LibraryFileCardBody: FC<LibraryFileCardBodyProps> = ({
-  fileName,
-  title,
-  mimeType,
-  sizeBytes,
-  label,
-  caption,
-  previewUrl,
-  markdownPreview = true,
-  onGone,
-  wrapName = false,
-  factsId,
-  captionId,
-}) => {
-  const [imgFailed, setImgFailed] = useState(false);
-  const [mdText, setMdText] = useState<string | null>(null);
-  const name = title ?? fileName;
-  // The newest callback without making it a reason to read the preview again.
-  const onGoneRef = useRef(onGone);
-  useEffect(() => {
-    onGoneRef.current = onGone;
-  });
-
-  // Pass the filename so an octet-stream/empty stored type still resolves to its
-  // real previewable type from the extension (agent-uploaded markdown, etc.).
-  const isImage = Boolean(mimeType && isPreviewableImageMime(mimeType, fileName));
-  const isMarkdown = Boolean(mimeType && isMarkdownMime(mimeType, fileName));
-  const isHtml = Boolean(mimeType && isHtmlMime(mimeType, fileName));
-  const withinInlineCap = sizeBytes === undefined || sizeBytes <= FILE_PREVIEW_INLINE_MAX_BYTES;
-
-  const showImageTier = Boolean(previewUrl) && isImage && withinInlineCap && !imgFailed;
-  const showMarkdownTier = Boolean(previewUrl) && markdownPreview && isMarkdown && withinInlineCap;
-
-  // Fetch markdown source for the clamped inline preview. Only visible/near-
-  // visible cards mount (the chat list is virtualized), so this is effectively
-  // lazy. A 404 means the file was deleted.
-  useEffect(() => {
-    if (!showMarkdownTier || !previewUrl) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), MD_FETCH_TIMEOUT_MS);
-    fetch(previewUrl, { credentials: 'include', signal: controller.signal })
-      .then((resp) => {
-        if (resp.status === 404) {
-          onGoneRef.current?.();
-          return null;
-        }
-        if (!resp.ok) throw new Error(`preview ${resp.status}`);
-        return resp.text();
-      })
-      .then((text) => {
-        if (text !== null && !controller.signal.aborted) setMdText(text);
-      })
-      .catch(() => {
-        // Network/timeout — fall back to the icon tier (leave mdText null).
-      })
-      .finally(() => clearTimeout(timer));
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [showMarkdownTier, previewUrl]);
-
-  return (
-    <div className="flex flex-col gap-2 min-w-0">
-      <div className="flex items-center gap-2.5 min-w-0">
-        <span className="shrink-0">{getFileIcon(mimeType ?? '', fileName)}</span>
-        <div className="min-w-0 flex-1">
-          <div
-            className={`text-sm font-medium text-fg-primary ${wrapName ? 'line-clamp-2 break-words' : 'truncate'}`}
-            title={name}
-          >
-            {name ?? 'Document'}
-          </div>
-          <div id={factsId} className="text-xs text-fg-muted flex items-center gap-1.5 min-w-0">
-            {label && <span className="min-w-0 truncate">{label}</span>}
-            {sizeBytes !== undefined && sizeBytes > 0 && (
-              <>
-                {label && <span aria-hidden="true">·</span>}
-                <span className="shrink-0">{formatFileSize(sizeBytes)}</span>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {showImageTier && previewUrl && (
-        <img
-          src={previewUrl}
-          alt={name ?? 'Document preview'}
-          loading="lazy"
-          onError={() => setImgFailed(true)}
-          className="rounded-md max-h-64 w-auto max-w-full object-contain self-start border border-border-default"
-        />
-      )}
-
-      {showMarkdownTier && mdText !== null && (
-        <div className="relative max-h-32 overflow-hidden rounded-md bg-surface-inset px-3 py-2">
-          {/* aria-hidden: the source preview is decorative — the control's
-              accessible name ("Open <file>") names the card, and the full
-              document is available in the preview. */}
-          <pre
-            aria-hidden="true"
-            className="text-xs text-fg-secondary whitespace-pre-wrap break-words m-0 font-sans leading-relaxed"
-          >
-            {mdText}
-          </pre>
-          {/* Fade-out to signal truncation */}
-          <div
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-8"
-            style={{
-              background: 'linear-gradient(to bottom, transparent, var(--sam-glass-bg-surface))',
-            }}
-            aria-hidden="true"
-          />
-        </div>
-      )}
-
-      {caption && (
-        <div id={captionId} className="text-xs text-fg-secondary break-words">
-          {caption}
-        </div>
-      )}
-
-      {isHtml && <div className="text-xs text-fg-muted">Interactive · tap to open</div>}
-    </div>
-  );
-};
+import { useQueryScope } from '../../hooks/useQueryScope';
+import { isVisualStill, stillKindOf } from '../file-card/file-still';
+import { FILE_CARD_WIDTH, FileStillTile, FileSummaryRow } from '../file-card/FileCard';
+import { libraryCardFile, libraryFileFactsQuery, refusalStatus } from './library-card-file';
+import { LibraryFileLink } from './LibraryFileLink';
 
 /**
  * The referenced file cannot be shown: its name, and why. `gone` (the default) is a deleted
@@ -206,3 +38,156 @@ export const LibraryFileTombstone: FC<{
     </div>
   </div>
 );
+
+// The ring is drawn inside the card: a card sits flush in a column that clips what leaves it,
+// and a ring outside would lose its edges there.
+const FOCUS =
+  'cursor-pointer hover:brightness-110 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring';
+
+const CARD = `sam-raised block w-full ${FILE_CARD_WIDTH} min-w-0 rounded-xl px-3 py-2.5 text-left no-underline`;
+
+/**
+ * One Library file. A picture or a video is shown as a picture (a frame with a play mark and
+ * its length for a video); anything else is a card: a PDF's cover or a typed icon, what the
+ * file was called by whoever referenced it, its own name, type and size. The facts are read
+ * with the reader's access; a file that is gone, or not theirs to see, says which. Any other
+ * failure leaves the card a working link to the file.
+ */
+export function LibraryFileCard({
+  projectId,
+  fileId,
+  label,
+  showLabel = false,
+  caption,
+  compact = false,
+  shape = 'natural',
+  onOpen,
+  onStillFailed,
+  testId = 'library-file',
+}: {
+  projectId: string;
+  fileId: string;
+  /** What the person or agent referencing the file called it. */
+  label?: string | null;
+  /** Show the label under a picture, as its caption (a picture placed in text). */
+  showLabel?: boolean;
+  /** A line under the facts: where the file is in the conversation ("Files in this item"). */
+  caption?: string;
+  /** A row in a list of files: the full width, and nothing read from the file for each row. */
+  compact?: boolean;
+  /** `grid` crops a picture to a cell shared with its neighbours; a card takes the full row. */
+  shape?: 'natural' | 'grid';
+  /** Called when the reader opens the file, before its preview shows. */
+  onOpen?: () => void;
+  /** The file's picture would not draw, so it is a card now: a grid can give it the full row. */
+  onStillFailed?: () => void;
+  /** Prefix of the test ids: `<testId>-card`, `<testId>-tile`, `<testId>-card-unavailable`. */
+  testId?: string;
+}) {
+  const queryScope = useQueryScope();
+  const factsId = useId();
+  const captionId = useId();
+  const lengthId = useId();
+  // The version whose picture would not draw. A file replaced since is tried afresh.
+  const [failedVersion, setFailedVersion] = useState<string | null>(null);
+  const askedAgain = useRef(false);
+  const query = useQuery(libraryFileFactsQuery(queryScope, projectId, fileId));
+  const given = label?.trim() || null;
+  const meta = query.data;
+  // A refusal counts even over facts read earlier: a file deleted since must not stay a live card.
+  const refused = refusalStatus(query.error);
+  const row = shape === 'grid' ? 'col-span-2' : '';
+  const card = `${CARD} ${compact ? 'max-w-none' : ''} ${row}`;
+  if (refused !== null)
+    return (
+      <div data-testid={`${testId}-card-unavailable`} className={card}>
+        <LibraryFileTombstone
+          fileName={given ?? 'File'}
+          reason={refused === 403 ? 'forbidden' : 'gone'}
+        />
+        {caption && (
+          <div className="mt-1 max-w-full text-xs text-fg-secondary [overflow-wrap:anywhere]">
+            {caption}
+          </div>
+        )}
+      </div>
+    );
+  const title = given ?? meta?.filename ?? 'File';
+  // A list of files reads nothing per row: the preview is one tap away.
+  const file = libraryCardFile(projectId, fileId, meta, !compact);
+  const link = {
+    projectId,
+    fileId,
+    filename: meta?.filename ?? given ?? undefined,
+    onClick: onOpen,
+  };
+  const still = stillKindOf(file);
+  const version = meta?.updatedAt ?? '';
+  const stillFailed = failedVersion === version;
+  if (isVisualStill(still) && !stillFailed) {
+    const tile = (
+      <LibraryFileLink
+        {...link}
+        // The name replaces what is inside the link, so it has to say a video is one; its
+        // length, once known, describes it.
+        aria-label={still === 'video' ? `Open video ${title}` : `Open ${title}`}
+        aria-describedby={still === 'video' ? lengthId : undefined}
+        title={title}
+        data-testid={`${testId}-tile`}
+        className={`${shape === 'grid' ? 'block w-full' : 'inline-block max-w-full'} rounded-xl align-top no-underline ${FOCUS}`}
+      >
+        <FileStillTile
+          file={file}
+          alt={title}
+          shape={shape}
+          lengthId={lengthId}
+          onFailed={() => {
+            setFailedVersion(version);
+            onStillFailed?.();
+          }}
+        />
+      </LibraryFileLink>
+    );
+    if (!showLabel || !given) return tile;
+    return (
+      <figure className="m-0 flex max-w-full min-w-0 flex-col items-start gap-1">
+        {tile}
+        <figcaption className="max-w-full text-xs text-fg-secondary [overflow-wrap:anywhere]">
+          {given}
+        </figcaption>
+      </figure>
+    );
+  }
+  return (
+    <LibraryFileLink
+      {...link}
+      aria-label={`Open ${title}`}
+      // The name alone would hide what the file is and how big, and where it is in the
+      // conversation: the facts line and the caption describe it.
+      aria-describedby={caption ? `${factsId} ${captionId}` : factsId}
+      data-testid={`${testId}-card`}
+      className={`${card} ${FOCUS}`}
+    >
+      <FileSummaryRow
+        file={file}
+        title={title}
+        // The label was given by someone else; the filename says what the file really is.
+        lead={meta && given && meta.filename !== given ? meta.filename : undefined}
+        caption={caption}
+        size={compact ? 'sm' : 'md'}
+        // A picture that would not draw is not asked for again as a thumbnail.
+        read={!compact && !stillFailed}
+        // The facts said the file is there, and reading it said it is not: it was deleted
+        // since. Asking for the facts again turns the card into "No longer in the library".
+        // Once: if the facts still say it is there, the card stays a link to it.
+        onGone={() => {
+          if (askedAgain.current) return;
+          askedAgain.current = true;
+          void query.refetch();
+        }}
+        factsId={factsId}
+        captionId={captionId}
+      />
+    </LibraryFileLink>
+  );
+}

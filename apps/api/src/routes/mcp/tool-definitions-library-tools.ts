@@ -107,7 +107,7 @@ export const LIBRARY_TOOLS = [
     description:
       'Surface an existing library file to the user as a rich document card in the chat. Use this to show the user a document ' +
       'that already exists in the library — for example, re-answering a question that a previously written explanation already covers. ' +
-      'The card renders an inline preview (image thumbnail or clamped markdown) and opens full-screen on click. ' +
+      'The card renders an inline preview (picture, video frame, PDF cover or clamped markdown) and opens full-screen on click. ' +
       'Does not require a workspace. Use list_library_files first to find the file ID.',
     inputSchema: {
       type: 'object' as const,

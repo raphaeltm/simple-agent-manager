@@ -51,7 +51,8 @@ describe('files in agent responses', () => {
     const card = await within(turn).findByRole('link', { name: 'Open Proposal' });
     // The agent wrote the label; the facts come from the file itself, read as this reader.
     await within(card).findByText('inbox-v2-proposal.pdf');
-    expect(within(card).getByText(formatFileSize(2_560_000))).toBeTruthy();
+    // Type and size on one line; the page count joins them once the cover is drawn.
+    expect(within(card).getByText(`PDF · ${formatFileSize(2_560_000)}`)).toBeTruthy();
     expect(requests).toContain('GET /api/projects/p1/library/PDF');
     // The pull request stays a chip that names its host.
     const chip = within(turn).getByRole('link', { name: /PR 12/ });

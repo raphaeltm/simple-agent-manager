@@ -454,6 +454,7 @@ Library files, repository files, workspace files, and chat messages can all be w
 
 - Only images, PDFs, markdown, and HTML (served as inert `text/plain`) preview inline. Every response is `nosniff`, and no preview CSP allows script.
 - `frame-ancestors` names the app origin (`https://app.BASE_DOMAIN`, from `appFrameAncestors` in `apps/api/src/lib/app-origin.ts`). Previews come from the API origin, so `'self'` or `X-Frame-Options: SAMEORIGIN` would block the app's own PDF viewer.
+- A request may lower the size ceiling for itself with `maxBytes`, and never raise it: a file card states the most it will take for a picture or cover nobody asked to open, and a larger file is refused before it is read from storage (`apps/api/src/routes/library.ts`).
 - Only a PDF gets the looser policy the browser's viewer needs (`object-src 'self'`, inline styles). It gets it only when its bytes start with the `%PDF-` signature; a file that merely claims to be a PDF is refused.
 - The app frames PDFs without an iframe `sandbox`, because Chromium refuses to render a PDF inside any sandboxed frame. The response headers above keep that frame inert (`apps/web/src/components/library/FilePreviewModal.tsx`).
 - A browser's PDF viewer runs a PDF's own scripts in its own engine, which no response header governs. In Chromium, such a script can show an alert, but its actions that open a URL, submit a form, or fetch one made no request in testing.

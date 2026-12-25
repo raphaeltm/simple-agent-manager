@@ -19,7 +19,7 @@ const title = {
 const why = {
   type: 'string',
   description:
-    'Always give it: brief, easy-to-read context in markdown (short paragraphs, bullet lists, bold for what matters) and clear, simple language, so the person can understand and act without opening the chat.',
+    'Always give it: brief, easy-to-read context in markdown (short paragraphs, bullet lists, bold for what matters) and clear, simple language, so the person can understand and act without opening the chat. To show a Library picture or video in the text, write `![caption](library:<fileId>)`; embed only what they need to see while reading.',
 };
 const links = {
   type: 'array',
