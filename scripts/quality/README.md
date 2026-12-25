@@ -261,6 +261,24 @@ over 1 MB. Every finding is the incident class, so the check started blocking ra
 (policy f9ae7f88). The test `keeps every legitimate binary in the current tree within policy` keeps
 the tree itself at zero findings.
 
+## API Worker bundle
+
+`pnpm quality:worker-bundle` (`scripts/quality/check-worker-bundle.ts`, ceilings in
+`scripts/quality/worker-bundle-budget.json`) bundles `apps/api` the way a deploy does (a Wrangler dry
+run; nothing is uploaded and no container image is built) and checks two numbers. It needs the
+workspace packages built and takes about 10 seconds.
+
+- `maxBytes`: every isolate keeps the whole bundle source in its 128 MB heap and parses it before its
+  first request. The ceiling is about 5% above the size when it was set. Raise it in the PR that needs
+  it, and say what was added.
+- `maxWideCharacters`: V8 stores source at one byte per character, but at two bytes for the whole file
+  as soon as one character is above U+00FF. Minification strips comments and esbuild escapes strings,
+  so what is left are regular expressions, which it copies as written. Write such characters as
+  `\uXXXX`. The check prints the surroundings of each one.
+
+Measured 2026-12-25 in workerd: heap after start 106 MB unminified, 61 MB minified. It starts advisory
+(`continue-on-error` in Build and Type Check, policy f9ae7f88) until its noise on real PRs is known.
+
 ## No secret readback in CI code (policy 795e72a6)
 
 `pnpm quality:no-secret-readback` (`scripts/quality/check-no-secret-readback.ts`) is blocking in

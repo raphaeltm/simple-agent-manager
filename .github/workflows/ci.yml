@@ -602,6 +602,11 @@ jobs:
       - name: Build packages
         run: pnpm build
 
+      # Advisory while its noise is measured (scripts/quality/README.md, "API Worker bundle").
+      - name: API Worker bundle budget
+        continue-on-error: true
+        run: pnpm quality:worker-bundle
+
       - name: Type check
         run: pnpm typecheck
 

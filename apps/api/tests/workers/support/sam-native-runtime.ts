@@ -35,6 +35,8 @@ export async function startSamRuntime(outbound: (request: Request) => Promise<Re
       main: resolve(root, 'tests/workers/support/sam-native-entry.ts'),
       compatibility_date: '2026-01-01',
       compatibility_flags: ['nodejs_compat'],
+      // Same as apps/api/wrangler.toml: the agent libraries must work in the bundle that ships.
+      minify: true,
       alias: { 'unicorn-magic': resolve(root, 'src/shims/unicorn-magic.ts') },
     })
   );

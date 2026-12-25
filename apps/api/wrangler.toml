@@ -5,8 +5,15 @@ compatibility_date = "2026-01-01"
 # Report handled multi-tick stream failures after the microtask checkpoint.
 compatibility_flags = ["nodejs_compat", "unhandled_rejection_after_microtask_checkpoint", "durable_object_io_tasks_prevent_eviction"]
 port = 8787
+# Every isolate keeps the whole bundle source in its 128 MB heap: unminified that is 72 MB.
+# Function and class names survive (wrangler's `keep_names` default), so stacks stay readable.
+# `pnpm quality:worker-bundle` holds the size.
+minify = true
 # Preserve pre-4.150 upload behavior: this Worker's generated source maps exceed
 # Cloudflare's 60 MiB upload limit. Runtime logging and traces remain enabled.
+# To turn an `index.js:<line>:<column>` frame into a source line, check out the deployed commit,
+# build, and run `wrangler deploy --dry-run --containers-rollout=none --upload-source-maps
+# --outdir <dir>`: it uploads nothing and writes the same index.js with its index.js.map.
 upload_source_maps = false
 
 # Paid Workers and sub-hour Cron Triggers default to 30s CPU. Declaring that
