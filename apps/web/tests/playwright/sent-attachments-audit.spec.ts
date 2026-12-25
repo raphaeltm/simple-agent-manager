@@ -318,6 +318,9 @@ for (const viewport of [
     test('a sent file opens again: picture, PDF, video, recording, download, gone', async ({
       page,
     }) => {
+      // One walk through six files, with five full-page screenshots and the browser's PDF
+      // viewer: 12.6 s to 15.2 s on a CI runner, against the 15 s default.
+      test.setTimeout(45_000);
       await openInboxItem(page, 'ask:sent');
       const mixed = page.getByTestId('inbox-reply').first();
       await mixed.getByRole('button', { name: /^Open retry-graph-week-46\.png/ }).click();
