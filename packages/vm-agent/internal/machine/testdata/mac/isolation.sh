@@ -10,7 +10,7 @@ try allowed "write in its own workspace" touch "$HOME/x"
 try allowed "write in /tmp" touch "/tmp/sam-poc-$$"
 try denied "list the owner's home" ls /Users/runner
 try denied "write in the owner's home" touch /Users/runner/x
-try denied "write in /Users/Shared" touch /Users/Shared/x
+try allowed "write in /Users/Shared, which is open to every user of a Mac" touch /Users/Shared/x
 try denied "list another workspace" ls "$OTHER_SLOT"
 try denied "list all workspaces" ls /opt/sam/slots
 try denied "read SAM's machine key" cat /opt/sam/state/machine.json

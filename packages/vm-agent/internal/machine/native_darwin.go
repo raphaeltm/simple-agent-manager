@@ -2,6 +2,7 @@ package machine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,18 +13,21 @@ import (
 	"syscall"
 )
 
-// sandboxLauncher runs a slot as its own hidden macOS user inside a Seatbelt sandbox. The user
-// keeps slots apart; the sandbox keeps a slot out of the owner's files.
-type sandboxLauncher struct{ layout Layout }
+// userLauncher runs a slot as its own hidden macOS user, alone in its own group. There is no Seatbelt
+// sandbox around it: Xcode runs every Swift macro, #Preview and @Observable included, in a sandbox of
+// its own, and macOS refuses a sandbox inside a sandbox. The group must not be staff, which can open
+// the home folder of everyone who uses the Mac.
+type userLauncher struct{ layout Layout }
 
-func newNativeLauncher(layout Layout) launcher { return sandboxLauncher{layout} }
+func newNativeLauncher(layout Layout) launcher { return userLauncher{layout} }
 
 const firstSlotUID = 5200
 
 func slotUser(index int) string { return fmt.Sprintf("_samws%d", index) }
 
 func deleteSlotUser(ctx context.Context, name string) error {
-	return command(ctx, "/usr/bin/dscl", ".", "-delete", "/Users/"+name)
+	return errors.Join(command(ctx, "/usr/bin/dscl", ".", "-delete", "/Users/"+name),
+		command(ctx, "/usr/bin/dscl", ".", "-delete", "/Groups/"+name))
 }
 
 // xcrunCache holds Apple's lookup of its own tools. /usr/bin/git and the other tools in /usr/bin ask
@@ -53,15 +57,16 @@ func warmPlatform(ctx context.Context, layout Layout) error {
 	return os.Rename(fresh, layout.xcrunCache())
 }
 
-func (s sandboxLauncher) Prepare(ctx context.Context, spec launchSpec) error {
+func (s userLauncher) Prepare(ctx context.Context, spec launchSpec) error {
 	name := slotUser(spec.Index)
 	if _, err := user.Lookup(name); err != nil {
 		uid := strconv.Itoa(firstSlotUID + spec.Index)
 		record := "/Users/" + name
 		for _, args := range [][]string{
+			{"-create", "/Groups/" + name, "PrimaryGroupID", uid},
 			{"-create", record},
 			{"-create", record, "UniqueID", uid},
-			{"-create", record, "PrimaryGroupID", "20"}, // staff
+			{"-create", record, "PrimaryGroupID", uid},
 			{"-create", record, "UserShell", "/bin/zsh"},
 			{"-create", record, "NFSHomeDirectory", filepath.Join(spec.Dir, "home")},
 			{"-create", record, "IsHidden", "1"},
@@ -81,28 +86,14 @@ func (s sandboxLauncher) Prepare(ctx context.Context, spec launchSpec) error {
 			return err
 		}
 	}
-	return command(ctx, "/usr/sbin/chown", "-R", name+":staff", spec.Dir)
+	return command(ctx, "/usr/sbin/chown", "-R", name+":"+name, spec.Dir)
 }
 
-// sandboxProfile starts from "allow": Xcode and the Simulator use too much of the system to list.
-// It takes away writing outside the slot, and reading other people's homes and SAM's own state.
-func (s sandboxLauncher) sandboxProfile(dir string) string {
-	quote := strconv.Quote
-	return `(version 1)
-(allow default)
-(deny file-write* (subpath "/"))
-(allow file-write* (subpath ` + quote(dir) + `) (subpath "/private/tmp") (subpath "/private/var/folders") (regex #"^/dev/"))
-(deny file-read* (subpath "/Users") (subpath ` + quote(s.layout.State()) + `))
-(allow file-read-metadata (subpath "/Users"))
-(allow file-read* (subpath "/Users/Shared"))
-`
-}
-
-func (s sandboxLauncher) Start(ctx context.Context, spec launchSpec) error {
+func (s userLauncher) Start(ctx context.Context, spec launchSpec) error {
 	if err := s.Stop(ctx, spec.WorkspaceID, spec.Index); err != nil {
 		return err
 	}
-	cmd, err := s.confined(spec, spec.Binary, spec.Args...)
+	cmd, err := s.asSlot(spec, spec.Binary, spec.Args...)
 	if err != nil {
 		return err
 	}
@@ -119,9 +110,9 @@ func (s sandboxLauncher) Start(ctx context.Context, spec launchSpec) error {
 	return nil
 }
 
-// confined is a command that runs as the slot's user inside its sandbox. It is not bound to a
+// asSlot is a command that runs as the slot's user. It is not bound to a
 // context: a slot must outlive the call that started it, and the supervisor.
-func (s sandboxLauncher) confined(spec launchSpec, name string, args ...string) (*exec.Cmd, error) {
+func (s userLauncher) asSlot(spec launchSpec, name string, args ...string) (*exec.Cmd, error) {
 	account, err := user.Lookup(slotUser(spec.Index))
 	if err != nil {
 		return nil, err
@@ -131,7 +122,7 @@ func (s sandboxLauncher) confined(spec launchSpec, name string, args ...string) 
 	if uidErr != nil || gidErr != nil || uid == 0 {
 		return nil, fmt.Errorf("unusable slot user %s", account.Username)
 	}
-	cmd := exec.Command("/usr/bin/sandbox-exec", append([]string{"-p", s.sandboxProfile(spec.Dir), name}, args...)...)
+	cmd := exec.Command(name, args...)
 	cmd.Env, cmd.Dir = spec.Env, spec.Dir
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
 	return cmd, nil
@@ -139,7 +130,7 @@ func (s sandboxLauncher) confined(spec launchSpec, name string, args ...string) 
 
 // Stop ends everything the slot's user runs: macOS has no control groups, and an agent's children
 // can leave its process group but not its user.
-func (sandboxLauncher) Stop(ctx context.Context, _ string, index int) error {
+func (userLauncher) Stop(ctx context.Context, _ string, index int) error {
 	name := slotUser(index)
 	account, err := user.Lookup(name)
 	if err != nil {

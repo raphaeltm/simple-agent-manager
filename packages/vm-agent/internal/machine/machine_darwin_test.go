@@ -20,7 +20,7 @@ import (
 //
 //	SAM_MAC_PROOF=<variant> SAM_MAC_AGENT=<agent binary> SAM_MAC_OUT=<dir>
 //
-// The variant says how the iOS part runs: slot (as shipped), nosandbox, asuser, or none.
+// The variant says how the iOS part runs: slot (as shipped), asuser, or none.
 func TestMacMachine(t *testing.T) {
 	variant, agent, out := os.Getenv("SAM_MAC_PROOF"), os.Getenv("SAM_MAC_AGENT"), os.Getenv("SAM_MAC_OUT")
 	if variant == "" {
@@ -53,7 +53,7 @@ func TestMacMachine(t *testing.T) {
 		// Everything needed to explain a failure, because nobody can log in to this Mac.
 		state, _ := exec.Command("/bin/bash", "-c", `cd "$0" && tail -n 60 state/machine.log state/slots/*.log; ls -laR slots | head -60
 			for i in 0 1; do id _samws$i; dscl . -read /Users/_samws$i UniqueID NFSHomeDirectory; ps -U _samws$i -o pid,args; done
-			/usr/bin/sudo -u _samws0 /usr/bin/sandbox-exec -p '(version 1)(allow default)' "$0/bin/vm-agent" --version; true`, layout.Root).CombinedOutput()
+			/usr/bin/sudo -u _samws0 "$0/bin/vm-agent" --version; true`, layout.Root).CombinedOutput()
 		_ = os.WriteFile(filepath.Join(out, "machine.log"), state, 0o644)
 		text, err := exec.Command(layout.Binary(), "machine", "uninstall").CombinedOutput()
 		_, left := os.Stat(layout.Root)
@@ -91,7 +91,7 @@ func TestMacMachine(t *testing.T) {
 		measured["workspaceReadySeconds"+strconv.Itoa(i+1)] = seconds(started)
 	}
 
-	launcher := sandboxLauncher{layout}
+	launcher := userLauncher{layout}
 	slots := newSlotManager(layout, &enrolled, launcher)
 	slot := &Slot{WorkspaceID: "WS1", ProjectID: "P", Index: 0, Secret: "not-the-real-one"}
 	spec := launchSpec{WorkspaceID: "WS1", Index: 0, Dir: layout.SlotDir("WS1"), Env: append(slots.environment(slot), "OTHER_SLOT="+layout.SlotDir("WS2"))}
@@ -104,15 +104,13 @@ func TestMacMachine(t *testing.T) {
 		if err := os.WriteFile(file, body, 0o755); err != nil {
 			return err
 		}
-		cmd, err := launcher.confined(spec, "/bin/bash", file)
+		cmd, err := launcher.asSlot(spec, "/bin/bash", file)
 		if err != nil {
 			return err
 		}
 		uid := strconv.Itoa(int(cmd.SysProcAttr.Credential.Uid))
 		switch how {
-		case "nosandbox":
-			cmd.Path, cmd.Args = "/bin/bash", []string{"bash", file}
-		case "asuser": // the same sandbox and user, but in that user's own launchd domain
+		case "asuser": // the same user, but in that user's own launchd domain
 			args := append([]string{"asuser", uid, "/usr/bin/sudo", "-u", slotUser(0), "/usr/bin/env", "-i"}, spec.Env...)
 			cmd = exec.Command("/bin/launchctl", append(append(args, cmd.Path), cmd.Args[1:]...)...)
 			cmd.Dir = spec.Dir

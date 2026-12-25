@@ -18,19 +18,22 @@ schemes:
   Hello: {build: {targets: {Hello: all, HelloUITests: [test]}}, test: {targets: [HelloUITests]}}
 Y
 cat > App/Hello.swift <<'S'
+import Observation
 import SwiftUI
 @main struct Hello: App { var body: some Scene { WindowGroup { Counter() } } }
+@Observable final class Taps { var count = 0 } // a macro, and a preview below: both need Xcode's own sandbox
 struct Counter: View {
-  @State private var taps = 0
+  @State private var taps = Taps()
   var body: some View {
     VStack(spacing: 28) {
       Image(systemName: "leaf.circle.fill").font(.system(size: 96)).foregroundStyle(.green)
       Text("Built by an agent on this Mac").font(.title2).bold()
-      Text("No containers. Taps: \(taps)").accessibilityIdentifier("count")
-      Button("Tap me") { taps += 1 }.buttonStyle(.borderedProminent).tint(.green).controlSize(.large)
+      Text("No containers. Taps: \(taps.count)").accessibilityIdentifier("count")
+      Button("Tap me") { taps.count += 1 }.buttonStyle(.borderedProminent).tint(.green).controlSize(.large)
     }.padding()
   }
 }
+#Preview { Counter() }
 S
 cat > UITests/HelloUITests.swift <<'S'
 import XCTest
