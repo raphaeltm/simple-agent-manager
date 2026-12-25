@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rsa"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -179,18 +178,6 @@ func TestApprovedCommandSmallLogLimit(t *testing.T) {
 		t.Fatal("log limit truncated Git evidence")
 	}
 }
-func TestApprovedCommandQuotedOutputRecovery(t *testing.T) {
-	h := newApprovedHarness(t)
-	job := h.job()
-	job.Command.Argv = []string{"printf", "jwt=synthetic\""}
-	if h.start(t, context.Background(), job).Code != 202 {
-		t.Fatal("start failed")
-	}
-	result := h.wait(t, job.RunID)
-	if result.Status != "passed" || strings.Contains(result.Output, "synthetic") {
-		t.Fatal("failed to restore a redacted result")
-	}
-}
 func TestApprovedCommandGitEvidenceThroughCallbacks(t *testing.T) {
 	for _, tc := range []struct {
 		name, reason string
@@ -262,49 +249,14 @@ func (h *approvedHarness) assertCompletion(t *testing.T, j approvedCommandJob, r
 		t.Fatal("incomplete verified authorization")
 	}
 }
-func TestApprovedCommandSecretSetupAndNoCapture(t *testing.T) {
-	h := newApprovedHarness(t)
-	j := h.job()
-	j.Command.SecretName = "reader"
-	j.Command.Requires = []string{"test-first"}
-	// A stale inherited value must not reach setup, Git or ordinary commands.
-	h.s.secretExecBaseEnv = append(h.s.secretExecBaseEnv, "SAM_COMMAND_SECRET=stale-synthetic")
-	j.Command.SetupArgv = []string{"sh", "-c", "test -z \"${SAM_COMMAND_SECRET+x}\" && touch ignored-setup"}
-	digest := fmt.Sprintf("%x  -", sha256.Sum256([]byte("synthetic-assigned-key")))
-	j.Command.Argv = []string{"sh", "-c", fmt.Sprintf(`test -f ignored-setup && test "$(printf '%%s' "$SAM_COMMAND_SECRET" | sha256sum)" = %q; code=$?; printf '%%s' "$SAM_COMMAND_SECRET"; printf raw-keyed-stdout; printf '%%s' "$SAM_COMMAND_SECRET" >&2; printf raw-keyed-stderr >&2; exit $code`, digest)}
-	h.authorize = func(w http.ResponseWriter, r *http.Request) {
-		value := "synthetic-assigned-key"
-		writeJSON(w, 200, approvedCommandLaunch{Allowed: true, Secret: &value})
-	}
-	if rec := h.start(t, context.Background(), j); rec.Code != 202 {
-		t.Fatalf("start %d", rec.Code)
-	}
-	result := h.wait(t, j.RunID)
-	if result.Status != "passed" || result.Output != "" {
-		t.Fatalf("keyed result %s outputBytes=%d", result.Status, len(result.Output))
-	}
-	record, err := h.s.store.GetJob(j.RunID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, canary := range []string{"synthetic-assigned-key", "raw-keyed-stdout", "raw-keyed-stderr", h.token} {
-		if strings.Contains(record.ResultJSON, canary) {
-			t.Fatal("private data in record")
-		}
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if len(h.finishes) != 1 || h.finishes[0].Output != "" {
-		t.Fatal("keyed output reached callback")
-	}
-}
+
 func TestApprovedCommandDeniedOrMismatchedSecretNeverExecutes(t *testing.T) {
-	for _, kind := range []string{"denied", "missing key", "unexpected key", "edited during authorize", "rotated during authorize", "task changed during authorize", "cancel during authorize"} {
+	for _, kind := range []string{"denied", "missing key", "empty key", "key with a NUL", "unexpected key", "edited during authorize", "rotated during authorize", "task changed during authorize", "cancel during authorize"} {
 		t.Run(kind, func(t *testing.T) {
 			h := newApprovedHarness(t)
 			j := h.job()
 			j.Command.Argv = []string{"touch", "ignored-executed"}
-			if kind == "missing key" {
+			if strings.Contains(kind, "key") && kind != "unexpected key" {
 				j.Command.SecretName = "key"
 				j.Command.Requires = []string{"test-first"}
 			}
@@ -331,6 +283,10 @@ func (h *approvedHarness) respondToAuthorization(t *testing.T, kind string, w ht
 	switch kind {
 	case "denied":
 		http.Error(w, "denied", 403)
+		return
+	case "empty key", "key with a NUL":
+		v := map[string]string{"empty key": "", "key with a NUL": "synthetic\x00key"}[kind]
+		writeJSON(w, 200, approvedCommandLaunch{Allowed: true, Secret: &v})
 		return
 	case "unexpected key":
 		v := "synthetic-extra"

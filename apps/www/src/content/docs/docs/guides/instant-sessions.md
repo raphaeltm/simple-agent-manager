@@ -46,9 +46,10 @@ The practical trade: an Instant session needs **no cloud provider credential**, 
 
 Instant is the right choice for conversation, planning, code reading, and focused edits. Reach for a VM when the agent needs to build or test locally, start services, or use Docker. Instant can [publish a Compose application](/docs/guides/app-deployments/) through a separate Cloudflare builder.
 
-`git` and `gh` in an Instant session are signed in to GitHub for your repository, and SAM
-renews that sign-in as it expires, so an agent can still push and open a pull request after the
-session has been running for hours. Agents run `gh` through `exec_with_secrets`; see
+`git` in an Instant session is signed in to GitHub for your repository, and SAM renews that
+sign-in as it expires, so an agent can still push after the session has been running for hours.
+The shell has no token for `gh`: agents run it through `exec_with_secrets`, which gets a current
+one for each command. See
 [Give a command GitHub access](/docs/guides/secret-execution/#give-a-command-github-access).
 
 ### "command not found" — you're probably on Instant
@@ -167,7 +168,9 @@ the follow-up. See
 Initial Instant uploads keep their staged source until the installation’s temporary-upload
 retention expires (one day by default, configurable with `tempUploadTtlDays`). This also keeps
 the upload source available while startup preservation runs. **Retry** does not automatically
-restore these uploads; attach them again when starting a new task.
+restore these uploads; attach them again when starting a new task. The copy you can
+[open again from the chat](/docs/guides/chat-features/#attach-files-to-a-message) is kept
+separately and does not expire with the staged upload.
 
 If container sleep cannot be confirmed after the checkpoint, the workspace can show
 **Stopping** while durable cleanup retries: one minute initially, then

@@ -138,7 +138,14 @@ export async function verifiedCaller(env: Env, token: McpTokenData): Promise<Com
 // These are the canonical offboarding and transfer writers' own durable markers.
 // A remove/re-add or ownership round-trip must never resurrect the old approval.
 const ownershipEpoch = `(SELECT id FROM project_ownership_transfers WHERE project_id = p.id ORDER BY completed_at DESC, id DESC LIMIT 1)`;
-export const GRANT_AUTHORITY_SNAPSHOT_SQL = `SELECT json_array(o.removed_at, m.removed_at, ${ownershipEpoch})
+// A revision with a key also records that its owner approved returned output. Approvals from
+// when SAM discarded that output lack the mark, whenever an old Worker wrote them, and are
+// never current.
+const authoritySnapshot = (owner: string, member: string, grant: string) => `(CASE
+ WHEN EXISTS (SELECT 1 FROM json_each(${grant}.commands_json) command WHERE json_extract(command.value, '$.secretName') IS NOT NULL)
+ THEN json_array(${owner}.removed_at, ${member}.removed_at, ${ownershipEpoch}, 'keyed_output_returned')
+ ELSE json_array(${owner}.removed_at, ${member}.removed_at, ${ownershipEpoch}) END)`;
+export const GRANT_AUTHORITY_SNAPSHOT_SQL = `SELECT ${authoritySnapshot('o', 'm', 'approved_command_revisions')}
  FROM projects p JOIN project_members o ON o.project_id = p.id AND o.user_id = p.user_id AND o.role = 'owner' AND o.status = 'active'
  JOIN users owner_user ON owner_user.id = o.user_id AND owner_user.status = 'active'
  JOIN project_members m ON m.project_id = p.id AND m.user_id = approved_command_revisions.proposer_user_id AND m.status = 'active' AND m.role IN ('owner','admin','maintainer')
@@ -169,7 +176,7 @@ export const RUN_AUTHORITY_SQL = `EXISTS (
  JOIN agent_sessions a ON a.id = approved_command_runs.agent_session_id
  WHERE c.project_id = approved_command_runs.project_id AND c.session_id = approved_command_runs.session_id
  AND g.proposer_user_id = approved_command_runs.user_id AND g.id = approved_command_runs.revision_id AND g.status = 'approved' AND g.identity = approved_command_runs.identity
- AND g.approved_by_user_id = p.user_id AND g.authority_json = json_array(owner.removed_at, member.removed_at, ${ownershipEpoch}) AND owner.role = 'owner' AND owner.status = 'active' AND reviewer.status = 'active'
+ AND g.approved_by_user_id = p.user_id AND g.authority_json = ${authoritySnapshot('owner', 'member', 'g')} AND owner.role = 'owner' AND owner.status = 'active' AND reviewer.status = 'active'
  AND member.status = 'active' AND member.role IN ('owner','admin','maintainer') AND actor.status = 'active'
  AND w.project_id = c.project_id AND w.user_id = member.user_id AND w.status IN ('running','recovery') AND n.runtime = 'vm'
  AND approved_command_runs.generation IS NOT NULL AND w.callback_generation IS approved_command_runs.generation AND n.status = 'running'

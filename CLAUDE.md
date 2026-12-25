@@ -211,6 +211,7 @@ Environment-specific `[env.*]` sections are NOT checked into the repository. The
 - **Push early and often** — environments are ephemeral. Unpushed work can be lost at any time.
 - **Pull and rebase frequently** — before starting work and before pushing, run `git fetch origin && git rebase origin/main` to stay current and avoid conflicts.
 - After pushing, check CI and fix any failures before moving on.
+- **`gh` in SAM**: no shell token. Run each `gh` via `exec_with_secrets` + `github: { access: "read" }` (`"write"` + `idempotencyKey` to change), `cwd` = worktree, even if your schema omits `github`. Not Git's token.
 
 ## Development Guidelines
 

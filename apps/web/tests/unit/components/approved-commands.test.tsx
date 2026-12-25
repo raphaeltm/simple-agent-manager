@@ -300,7 +300,12 @@ describe('inbox review of a command revision', () => {
     expect(post).toEqual({
       method: 'POST',
       path: VIEW_PATH,
-      body: { action: 'approve', revisionId: revision().id, secrets: { READER_KEY: SECRET } },
+      body: {
+        action: 'approve',
+        revisionId: revision().id,
+        secrets: { READER_KEY: SECRET },
+        outputReturned: true,
+      },
     });
     // The generic answer route is never used to approve commands.
     expect(calls.some((c) => c.path.endsWith('/answer'))).toBe(false);
@@ -380,6 +385,39 @@ describe('chat Commands panel', () => {
     const runs = screen.getAllByTestId('approved-command-run');
     expect(runs).toHaveLength(1);
     expect(within(runs[0]!).getByText('All 42 tests passed')).toBeTruthy();
+  });
+
+  it('shows a keyed run’s redacted output and says what was cut or masked', async () => {
+    current = view({
+      runs: [
+        run({
+          output: 'read <[REDACTED]>',
+          redacted: true,
+          patternRedacted: true,
+          truncated: true,
+        }),
+      ],
+    });
+    renderDrawer();
+    fireEvent.click(await screen.findByRole('button', { name: 'Show output' }));
+    expect(screen.getByText('read <[REDACTED]>')).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Only the end of the output was kept. The command printed its key. SAM replaced it with [REDACTED]. Text that looks like a credential was masked.'
+      )
+    ).toBeTruthy();
+  });
+
+  it('adds no note to output SAM did not change', async () => {
+    current = view({
+      runs: [run({ redacted: false, patternRedacted: false, truncated: false })],
+    });
+    renderDrawer();
+    fireEvent.click(await screen.findByRole('button', { name: 'Show output' }));
+    expect(screen.getByRole('region', { name: 'Output of test-export' }).textContent).toBe(
+      'ok 42 tests'
+    );
+    expect(screen.queryByText(/end of the output was kept|SAM replaced|was masked/)).toBeNull();
   });
 
   it('cancels a running command and shows the refreshed view', async () => {

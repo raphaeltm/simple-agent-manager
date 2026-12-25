@@ -16,6 +16,7 @@ import { operationDeps } from '../operation-ports';
 import { startSamAwareAgentSession } from './agent-session-bootstrap';
 import { explicitRuntimeAdapterSnapshot } from './canonical-vm-allocation';
 import { capacityPlacementSnapshotDbValues } from './capacity-placement-snapshot';
+import { keepChatAttachments } from './chat-attachments';
 import { signCurrentNodeCallbackToken, signCurrentWorkspaceCallbackToken } from './jwt';
 import {
   type AgentSessionOverrides,
@@ -357,13 +358,22 @@ export async function acceptInstantSession(
       { source: CHAT_CONTEXT_SUMMARY_SOURCE }
     );
   }
+  // Kept for the life of the chat so the person can open them again, and before the message
+  // exists so a card never reads a file that is not there yet. It never throws.
+  await keepChatAttachments(env, {
+    projectId: input.project.id,
+    sessionId: chatSessionId,
+    uploaderUserId: input.userId,
+    attachments: input.attachments ?? [],
+  });
   await projectDataService.persistMessage(
     env,
     input.project.id,
     chatSessionId,
     'user',
     input.displayMessage ?? input.initialPrompt,
-    null,
+    // The chat shows a card for each file from this, as it does for a follow-up's.
+    input.attachments?.length ? { attachments: input.attachments } : null,
     ...(input.initialMessageId ? ([input.initialMessageId] as const) : ([] as const))
   );
   await db

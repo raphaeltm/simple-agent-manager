@@ -4,7 +4,7 @@
  *
  * Nothing here invents policy. Every rule shown to the owner comes from the shared contract
  * (`packages/shared/src/approved-commands.ts`): commands run from the project root, exit zero is
- * success, a keyed command's output is discarded, and passes need a clean commit.
+ * success, a key's exact value is redacted from the output, and passes need a clean commit.
  */
 import type {
   ApprovedCommandDefinition,

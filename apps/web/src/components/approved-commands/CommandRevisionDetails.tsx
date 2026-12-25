@@ -42,6 +42,7 @@ export function CommandRules() {
         it.
       </li>
       <li>Passes on exit code 0. A pass never starts the next command by itself.</li>
+      <li>The agent and project members can see the end of its output.</li>
     </ul>
   );
 }
@@ -55,11 +56,20 @@ export function SameContainerWarning() {
     >
       <ShieldAlert size={18} aria-hidden="true" className="mt-0.5 shrink-0 text-danger-fg" />
       <div className="min-w-0 text-[13px] text-fg-primary">
-        <p className="m-0 font-semibold">The secret runs in the agent’s own container</p>
+        <p className="m-0 font-semibold">A command with a key runs in the agent’s container</p>
         <p className="m-0 mt-1 text-fg-secondary">
-          SAM gives the value only to the approved command, but other code in the same container
-          could read it while that command runs. Use a disposable, low-risk read-only key and code
-          you trust.
+          SAM gives the key only to the approved command, but the agent and other code in the
+          container could read it during the run. The command could also save or send it. Anyone who
+          gets the key can do whatever it allows.
+        </p>
+        <p className="m-0 mt-1.5 text-fg-secondary">
+          You approve the command line, not the files it runs. Those can change between commits, and
+          files Git ignores can change at any time.
+        </p>
+        <p className="m-0 mt-1.5 text-fg-secondary">
+          SAM keeps the end of the output, including any data fetched with the key. The agent, its
+          AI provider and project members can see it, and revoking approval does not delete it. SAM
+          replaces the key in it, but not a partial, encoded or altered copy.
         </p>
       </div>
     </div>
@@ -170,13 +180,11 @@ function CommandCard({ entry, revisionId }: { entry: CommandDiffEntry; revisionI
                   </span>
                 </span>
                 <span className="text-xs text-fg-secondary">
-                  Output is discarded. Only a fixed pass or fail message comes back.
+                  If the output contains this exact value, SAM replaces it with [REDACTED].
                 </span>
               </span>
             ) : (
-              <span className="text-fg-secondary">
-                None. A short, redacted tail of the output is kept.
-              </span>
+              <span className="text-fg-secondary">None</span>
             )}
             {previous && changedFields.includes('secretName') && (
               <span className="mt-1 block text-xs text-fg-muted">

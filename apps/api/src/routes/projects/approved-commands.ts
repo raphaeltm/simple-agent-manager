@@ -22,6 +22,7 @@ const actionSchema = v.variant('action', [
     action: v.literal('approve'),
     revisionId: v.string(),
     secrets: v.record(v.string(), v.string()),
+    outputReturned: v.optional(v.literal(true)),
   }),
   v.strictObject({ action: v.picklist(['decline', 'revoke']), revisionId: v.string() }),
   v.strictObject({ action: v.literal('cancel'), runId: v.string() }),

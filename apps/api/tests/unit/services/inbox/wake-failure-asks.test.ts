@@ -7,7 +7,7 @@ import { closeChatErrorAsksForHumanMessage } from '@simple-agent-manager/project
 import { preferAttention, readOpenQuestionAttention } from '@simple-agent-manager/worker-core';
 import * as schema from '@simple-agent-manager/worker-core/schema';
 import Database from 'better-sqlite3';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createSchemaTables, createSqliteD1 } from '../../../helpers/sqlite-d1';
 
@@ -129,11 +129,27 @@ describe('a person writing in the chat closes its system error items', () => {
     ask('other-chat', { session: 'chat-2' });
     ask('other-project', { project: 'p2' });
 
-    const closed = await closeChatErrorAsksForHumanMessage({ DATABASE: db } as never, {
+    const signalled: [string, string | null][] = [];
+    const notification = {
+      idFromName: (name: string) => name,
+      get: (name: string) => ({
+        signalInboxChanged: async (projectId: string | null) => {
+          signalled.push([name, projectId]);
+        },
+      }),
+    };
+    const env = { DATABASE: db, NOTIFICATION: notification } as never;
+    const closed = await closeChatErrorAsksForHumanMessage(env, {
       projectId: 'p1',
       sessionId: 'chat-1',
     });
     expect(closed).toBe(3);
+    // The assignee's open inbox is told once; a second message with nothing left to close is silent.
+    await vi.waitFor(() => expect(signalled).toEqual([['owner', 'p1']]));
+    expect(
+      await closeChatErrorAsksForHumanMessage(env, { projectId: 'p1', sessionId: 'chat-1' })
+    ).toBe(0);
+    expect(signalled).toHaveLength(1);
     const rows = Object.fromEntries(
       (
         sqlite.prepare('SELECT id, status, dedupe_key, notified_at FROM asks').all() as Array<{

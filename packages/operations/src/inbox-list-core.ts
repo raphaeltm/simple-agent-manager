@@ -30,6 +30,7 @@ import type {
 import * as v from 'valibot';
 
 import { OperationError } from './errors';
+import { listRowFileCount, listRowResponseLinks } from './inbox-item-files';
 import { inboxPendingDeliverySql, inboxWithAgentSql } from './inbox-reply-visibility';
 import { inboxItemFromRow, InboxRowSchema } from './inbox-rows';
 import { getInboxLimits } from './inbox-settings';
@@ -163,19 +164,25 @@ export function inboxItemsSql(
 
     // A rejected permission's live attention summary is gone. Derive its stable reference
     // from the reply ledger and chat index; its body/detail still lives only in ProjectData.
+    // Archiving it stamps archived_at on its rejection row (`archiveInboxItem`): it then
+    // leaves "needs you" and the badge and lists under Archived, by its archive time.
+    const historyArchived = input.filter === 'archived' ? '' : ' AND history.archived_at IS NULL';
     const historyScope = projectScope('ir.project_id');
     const historyMarker = "substr(history.item_ref, 11 + instr(substr(history.item_ref, 11), ':'))";
     parts.push({
       sql: `SELECT 'attention' AS store, ss.id AS item_id, ${historyMarker} AS marker_id,
         ss.project_id, ss.id AS session_id, ss.task_id, NULL AS kind, 0 AS blocking,
-        NULL AS title, NULL AS body, 'done' AS status, history.asked_at AS created_at,
-        NULL AS expires_at, NULL AS due_at, NULL AS updated_at, NULL AS resolved_at, NULL AS failure_count,
+        NULL AS title, NULL AS body,
+        CASE WHEN history.archived_at IS NULL THEN 'done' ELSE 'archived' END AS status,
+        history.asked_at AS created_at, NULL AS expires_at, NULL AS due_at, NULL AS updated_at,
+        history.archived_at AS resolved_at, NULL AS failure_count,
         json_object('markerId', ${historyMarker}, 'kind', 'needs_input', 'createdAt', history.asked_at,
           'expiresAt', NULL, 'reason', 'acp_interaction_pending', 'source', 'acp_interaction',
           'interactionKind', 'permission') AS extra_json, NULL AS links_json,
         CASE WHEN pm.role IN (${taskWriters.sql}) THEN 1 ELSE 0 END AS can_act,
         2 AS tier, ss.id AS stack_key
-      FROM (SELECT ir.project_id, ir.item_ref, MIN(ir.replied_at) AS asked_at FROM inbox_replies ir
+      FROM (SELECT ir.project_id, ir.item_ref, MIN(ir.replied_at) AS asked_at,
+          MAX(ir.archived_at) AS archived_at FROM inbox_replies ir
         WHERE ir.permission_rejected = 1${historyScope.sql}
           AND ir.project_id IN (SELECT project_id FROM project_members
             WHERE user_id = ? AND status = 'active')
@@ -183,7 +190,7 @@ export function inboxItemsSql(
       JOIN session_summaries ss ON ss.project_id = history.project_id
         AND ss.id = substr(history.item_ref, 11, instr(substr(history.item_ref, 11), ':') - 1)
       ${member('ss.project_id')}
-      WHERE ss.created_by_user_id = ?${input.filter === 'blocking' ? ' AND 0' : ''}
+      WHERE ss.created_by_user_id = ?${input.filter === 'blocking' ? ' AND 0' : ''}${historyArchived}
         AND (ss.attention_json IS NULL OR NOT json_valid(ss.attention_json)
           OR json_extract(ss.attention_json, '$.markerId') IS NOT ${historyMarker})`,
       params: [...taskWriters.params, ...historyScope.params, me, me, me],
@@ -330,8 +337,11 @@ export async function listInbox(
   // `needs_you` lists what this viewer can act on; the other filters list everything assigned.
   const actable = filter === 'needs_you' ? 'WHERE can_act = 1' : '';
   const order = listOrder(filter);
-  const keys =
-    'ranked.sort_tier, ranked.stack_anchor, ranked.stack_key, ranked.sort_time, ranked.sort_ref';
+  const keys = ['sort_tier', 'stack_anchor', 'stack_key', 'sort_time', 'sort_ref'];
+  // The page is selected first and each of its rows then reads its own linked responses, for
+  // the file count. Inside the ordered select the subquery could run for every ranked row before
+  // the sort; here it runs for the page's rows only (at most `limit + 1`), each an index seek
+  // that reads at most `itemFilesMax + 1` rows and returns file ids, not the rows.
   const sql = `WITH items AS (${items.sql}),
     ranked AS (
       SELECT items.*, ${order.tier} AS sort_tier, ${order.anchor} AS stack_anchor,
@@ -339,20 +349,27 @@ export async function listInbox(
         store || ':' || item_id || ':' || COALESCE(marker_id, '') AS sort_ref
       FROM items ${actable}
     )
-    SELECT ranked.*, p.name AS project_name, ss.topic AS topic,
-      t.status AS task_status, t.execution_step AS task_step
-    FROM ranked
-    LEFT JOIN projects p ON p.id = ranked.project_id
-    LEFT JOIN session_summaries ss ON ss.id = ranked.session_id AND ss.project_id = ranked.project_id
-    LEFT JOIN tasks t ON t.id = ranked.task_id AND t.project_id = ranked.project_id
-    ${cursor ? `WHERE (${keys}) ${order.after} (?, ?, ?, ?, ?)` : ''}
-    ORDER BY ${keys
-      .split(', ')
-      .map((key) => `${key} ${order.direction}`)
-      .join(', ')}
-    LIMIT ?`;
+    SELECT page.*, ${listRowResponseLinks.sql('page.project_id', replyRefSql('page'))} AS response_links_json
+    FROM (
+      SELECT ranked.*, p.name AS project_name, ss.topic AS topic,
+        t.status AS task_status, t.execution_step AS task_step
+      FROM ranked
+      LEFT JOIN projects p ON p.id = ranked.project_id
+      LEFT JOIN session_summaries ss ON ss.id = ranked.session_id AND ss.project_id = ranked.project_id
+      LEFT JOIN tasks t ON t.id = ranked.task_id AND t.project_id = ranked.project_id
+      ${cursor ? `WHERE (${keys.map((key) => `ranked.${key}`).join(', ')}) ${order.after} (?, ?, ?, ?, ?)` : ''}
+      ORDER BY ${keys.map((key) => `ranked.${key} ${order.direction}`).join(', ')}
+      LIMIT ?
+    ) page
+    ORDER BY ${keys.map((key) => `page.${key} ${order.direction}`).join(', ')}`;
   const result = await ctx.env.DATABASE.prepare(sql)
-    .bind(...items.params, ...(cursor ?? []), limit + 1)
+    // In the order the placeholders appear: the items, the subquery's caps, then the page.
+    .bind(
+      ...items.params,
+      ...listRowResponseLinks.params(limits.itemFilesMax),
+      ...(cursor ?? []),
+      limit + 1
+    )
     .all<Record<string, unknown>>();
   const rows = result.results ?? [];
   const page = rows.slice(0, limit);
@@ -360,7 +377,14 @@ export async function listInbox(
   let skipped = 0;
   for (const raw of page) {
     try {
-      mapped.push(inboxItemFromRow(v.parse(InboxRowSchema, raw), now));
+      const item = inboxItemFromRow(v.parse(InboxRowSchema, raw), now);
+      const files = listRowFileCount(item.links, raw.response_links_json, limits.itemFilesMax, {
+        projectId: item.projectId,
+        itemRef: item.ref,
+      });
+      item.fileCount = files.count;
+      if (files.truncated) item.filesTruncated = true;
+      mapped.push(item);
     } catch (error) {
       // One malformed row must not hide the others (rule 50).
       skipped += 1;

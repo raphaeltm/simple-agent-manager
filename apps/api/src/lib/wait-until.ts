@@ -27,3 +27,22 @@ export function resolveWaitUntil(
     });
   };
 }
+
+/**
+ * Await work a request started and should finish even when its caller goes away. A Worker may
+ * cancel a request's pending work once the client disconnects; work handed to `waitUntil` may
+ * go on for a limited time after that (30 seconds on Cloudflare), which covers the rest of a
+ * send. The caller still gets the result, or the error, of the work itself.
+ */
+export function finishIfClientLeaves<T>(
+  c: { executionCtx: { waitUntil(promise: Promise<unknown>): void } },
+  work: Promise<T>
+): Promise<T> {
+  resolveWaitUntil(c)(
+    work.then(
+      () => undefined,
+      () => undefined
+    )
+  );
+  return work;
+}

@@ -95,7 +95,7 @@ function runs(count: number) {
     const status = STATUSES[index % STATUSES.length]!;
     return {
       id: `01RUN${String(index).padStart(21, '0')}`,
-      name: ['test-export', 'build', 'lint'][index % 3]!,
+      name: ['test-export', 'check-sample', 'lint'][index % 3]!,
       revisionId: ACTIVE.id,
       status,
       commitSha: SHA,
@@ -111,7 +111,12 @@ function runs(count: number) {
               ? 'Running'
               : 'All 42 tests passed',
       output:
-        status === 'failed' ? `FAIL exporter/src/columns.test.ts\n  ${LONG_ARG}\n` : undefined,
+        status === 'failed'
+          ? `FAIL exporter/src/columns.test.ts\n  Authorization: Bearer [REDACTED]\n  ${LONG_ARG}\n${Array.from({ length: 30 }, (_, line) => `row ${line}: key [REDACTED] ok`).join('\n')}`
+          : undefined,
+      redacted: status === 'failed',
+      patternRedacted: status === 'failed',
+      truncated: status === 'failed',
     };
   });
 }
@@ -266,6 +271,21 @@ test.describe('Approved commands — chat panel', () => {
     // The panel scrolls inside the sheet: reach the runs and capture them too.
     await drawer.getByTestId('approved-commands-runs').scrollIntoViewIfNeeded();
     await capture(page, 'approved-commands-panel-runs');
+    await drawer.getByRole('button', { name: 'Show output' }).click();
+    const note = drawer.getByText(/Only the end of the output was kept/);
+    await note.scrollIntoViewIfNeeded();
+    await expect(note).toBeVisible();
+    await capture(page, 'approved-commands-panel-output');
+  });
+
+  test('the key warning is readable in the light theme', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('sam-theme', 'light'));
+    const drawer = await openCommands(page);
+    await expect(page.locator('html')).toHaveAttribute('data-ui-theme', 'sam-light');
+    await expect(drawer.getByTestId('approved-commands-trust-warning')).toContainText(
+      'project members can see it'
+    );
+    await capture(page, 'approved-commands-light');
   });
 
   test('the revoke confirmation owns keyboard focus', async ({ page }) => {
@@ -309,6 +329,7 @@ test.describe('Approved commands — chat panel', () => {
         action: 'approve',
         revisionId: '01REVPENDING00000000000002',
         secrets: { READER_KEY: 'synthetic-reader-key' },
+        outputReturned: true,
       },
     ]);
   });

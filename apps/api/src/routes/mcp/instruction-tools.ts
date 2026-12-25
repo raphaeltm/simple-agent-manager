@@ -386,8 +386,8 @@ export async function handleGetInstructions(
       ...((project.repoProvider || 'github') === 'github' && tokenData.workspaceId
         ? [
             'Run every `gh` command and GitHub API call through the SAM MCP `exec_with_secrets` tool with `github: { access: "read" }`, or `github: { access: "write" }` plus an `idempotencyKey` when it changes something. ' +
-              'SAM gives each command a current token, so you never depend on one that expired in your shell. Example: `{ "argv": ["gh", "pr", "view", "12"], "secretNames": [], "github": { "access": "read" }, "waitMs": 7000 }`. If the answer says `running`, poll `exec_with_secrets_status`. ' +
-              'Plain `git fetch` and `git push` work in the shell as usual.',
+              'The shell has no GitHub token, so `gh` fails there; SAM gives each of these commands a current one. Example: `{ "argv": ["gh", "pr", "view", "12"], "secretNames": [], "github": { "access": "read" }, "waitMs": 7000 }`. If the answer says `running`, poll `exec_with_secrets_status`. ' +
+              'Plain `git fetch` and `git push` work in the shell as usual; never run `gh auth login` or `gh auth setup-git`, which would replace the sign-in Git uses.',
           ]
         : []),
       ...(project.repoProvider === 'artifacts'

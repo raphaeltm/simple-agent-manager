@@ -12,6 +12,10 @@ import (
 	"time"
 )
 
+// approvedOutputRefused stands in for output the control plane would not accept,
+// so a reader can tell it from a command that printed nothing.
+const approvedOutputRefused = "[SAM could not save this command's output]"
+
 // A persisted workspace token may be needed before its SessionHost is restored.
 // Never fall back to a node token or another workspace's configured credential.
 func (s *Server) approvedCommandToken(workspace string) string {
@@ -69,13 +73,7 @@ func (s *Server) authorizeApprovedCommand(ctx context.Context, snapshot approved
 		return approvedCommandLaunch{}, false
 	}
 	var launch approvedCommandLaunch
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&launch) != nil || !launch.Allowed {
-		return approvedCommandLaunch{}, false
-	}
-	var extra any
-	if dec.Decode(&extra) != io.EOF {
+	if decodeOneJSON(bytes.NewReader(body), &launch) != nil || !launch.Allowed {
 		return approvedCommandLaunch{}, false
 	}
 	return launch, true
@@ -85,12 +83,13 @@ func (s *Server) finishApprovedCommand(ctx context.Context, snapshot approvedCom
 	// 5s: <=40s total. After exhaustion the API must reconcile retained VM status;
 	// never rerun a command to repair a missing completion acknowledgement.
 	attempts := secretExecLimit("APPROVED_COMMAND_CALLBACK_MAX_ATTEMPTS", defaultApprovedCallbackMaxAttempts)
+	report := snapshot.Result
 	for ctx.Err() == nil && !snapshot.FinishTerminal && !snapshot.FinishReported && snapshot.FinishAttempts < attempts {
 		snapshot.FinishAttempts++
 		if !s.persistApprovedCommand(snapshot) {
 			return snapshot
 		}
-		body, status, err := s.approvedCommandCallback(ctx, snapshot, "finish", snapshot.Result)
+		body, status, err := s.approvedCommandCallback(ctx, snapshot, "finish", report)
 		if err == nil && status == http.StatusOK {
 			var ack struct {
 				OK bool `json:"ok"`
@@ -100,7 +99,16 @@ func (s *Server) finishApprovedCommand(ctx context.Context, snapshot approvedCom
 				break
 			}
 		}
+		if err == nil && status == http.StatusBadRequest && report.Output != "" && report.Output != approvedOutputRefused {
+			// The control plane may accept less output than this, or no output flags
+			// while it is rolled back. The outcome matters more: report that, and say
+			// in the output's place that it was lost.
+			slog.Warn("Approved command output refused; reporting the outcome without it", "runId", report.RunID, "outputBytes", len(report.Output))
+			report.Output, report.Redacted, report.PatternRedacted, report.Truncated = approvedOutputRefused, false, false, false
+			continue
+		}
 		if err == nil && status >= 400 && status < 500 {
+			slog.Warn("Approved command finish refused", "runId", report.RunID, "status", status)
 			snapshot.FinishTerminal = true // terminal for this run, never node-wide
 			break
 		}

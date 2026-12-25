@@ -1,165 +1,21 @@
 import type { InboxItem, InboxItemContext } from '@simple-agent-manager/shared';
-import {
-  Check,
-  ChevronDown,
-  CircleAlert,
-  FolderKanban,
-  MessageSquare,
-  Undo2,
-  X,
-} from 'lucide-react';
-import { type ReactNode, type Ref, useState } from 'react';
-import { Link } from 'react-router';
+import { Check, CircleAlert, FolderKanban, MessageSquare, Undo2, X } from 'lucide-react';
+import type { ReactNode, Ref } from 'react';
 
 import { formatDateTime } from '../../lib/time-utils';
-import { LibraryFileLink } from '../library/LibraryFileLink';
 import { RenderedMarkdown } from '../MarkdownRenderer';
 import {
   agentStateLong,
   chipLinks,
-  contextSummary,
   formatAge,
   formatReceivedAt,
   isIrreversibleApproval,
   isPausedOnItem,
   KIND_META,
-  linkIcon,
-  linkLabel,
-  linkTarget,
   timeLeft,
 } from './inbox-model';
-
-/** Agent-chosen links as one scrolling row of chips; each resolves with the reader's access. */
-export function InboxLinkChips({ item }: { item: InboxItem }) {
-  const links = chipLinks(item);
-  if (links.length === 0) return null;
-  const chip =
-    'flex h-11 max-w-[16rem] shrink-0 items-center gap-1.5 rounded-full border border-[var(--sam-chip-edge)] bg-[var(--sam-chip-bg)] px-3 text-[13px] text-fg-primary no-underline sm:h-9';
-  return (
-    <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none]">
-      {links.map((link) => {
-        const Icon = linkIcon(link);
-        const target = linkTarget(item.projectId, link);
-        const content = (
-          <>
-            <Icon size={13} aria-hidden="true" className="shrink-0 text-fg-muted" />
-            <span className="min-w-0 truncate">{linkLabel(link)}</span>
-          </>
-        );
-        const key = `${link.kind}:${link.id}`;
-        if (!target)
-          return (
-            <span key={key} className={chip}>
-              {content}
-            </span>
-          );
-        return target.external ? (
-          <a
-            key={key}
-            href={target.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={chip}
-            title={target.href}
-          >
-            {content}
-            {/* The agent wrote the label; the host says where the link really goes. */}
-            {target.host && (
-              <span className="shrink-0 text-[11px] text-fg-muted">· {target.host}</span>
-            )}
-          </a>
-        ) : target.libraryFileId ? (
-          <LibraryFileLink
-            key={key}
-            projectId={item.projectId}
-            fileId={target.libraryFileId}
-            filename={link.label?.trim() || undefined}
-            className={chip}
-          >
-            {content}
-          </LibraryFileLink>
-        ) : (
-          <Link key={key} to={target.href} className={chip}>
-            {content}
-          </Link>
-        );
-      })}
-    </div>
-  );
-}
-
-/** Messages before the ask and what the agent did since, collapsed to one line. */
-export function InboxContextDisclosure({ context }: { context: InboxItemContext }) {
-  const [open, setOpen] = useState(false);
-  const sinceCount = context.since.messages.length + context.since.activityCount;
-  return (
-    <div className="rounded-xl border border-[var(--sam-hairline)]">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-xl border-0 bg-transparent px-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-      >
-        <span className="font-medium text-fg-primary">Context</span>
-        <span className="min-w-0 flex-1 text-fg-muted">
-          {contextSummary(context.before.length, sinceCount)}
-        </span>
-        <ChevronDown
-          size={16}
-          aria-hidden="true"
-          className={`shrink-0 text-fg-muted transition-transform ${open ? 'rotate-180' : ''}`}
-        />
-      </button>
-      {open && (
-        <div className="flex flex-col gap-3 border-t border-[var(--sam-hairline)] px-3 py-3">
-          {context.before.length > 0 && (
-            <div className="flex flex-col gap-2">
-              {context.before.map((message) => (
-                <p
-                  key={message.id}
-                  className="m-0 text-sm whitespace-pre-wrap break-words text-fg-secondary [overflow-wrap:anywhere]"
-                >
-                  <span className="font-medium text-fg-primary">
-                    {message.role === 'user' ? 'You' : 'Agent'}:{' '}
-                  </span>
-                  {message.content}
-                  {message.truncated ? '…' : ''}
-                </p>
-              ))}
-            </div>
-          )}
-          <div>
-            <p className="m-0 mb-1 text-xs font-medium tracking-wide text-fg-muted uppercase">
-              Since it asked
-            </p>
-            {sinceCount === 0 ? (
-              <p className="m-0 text-sm text-fg-muted">Nothing yet.</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {context.since.messages.map((message) => (
-                  <p
-                    key={message.id}
-                    className="m-0 text-sm whitespace-pre-wrap break-words text-fg-secondary [overflow-wrap:anywhere]"
-                  >
-                    {message.content}
-                    {message.truncated ? '…' : ''}
-                  </p>
-                ))}
-                {context.since.activityCount > 0 && (
-                  <p className="m-0 text-xs text-fg-muted">
-                    {context.since.activityCount} tool run
-                    {context.since.activityCount === 1 ? '' : 's'}
-                    {context.since.truncated ? ' and more' : ''}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
+import { InboxContextDisclosure } from './InboxContextDisclosure';
+import { InboxLinks } from './InboxLinks';
 
 /**
  * Where an item comes from, the first line of an open item: the project, the chat (or group) it
@@ -357,8 +213,18 @@ export function InboxItemBody({
         </p>
       )}
       {detail}
-      <InboxLinkChips item={item} />
-      {context && <InboxContextDisclosure context={context} />}
+      <InboxLinks
+        projectId={item.projectId}
+        links={chipLinks(item)}
+        label="Files and links on this item"
+      />
+      {context && item.sessionId && (
+        <InboxContextDisclosure
+          context={context}
+          projectId={item.projectId}
+          sessionId={item.sessionId}
+        />
+      )}
     </div>
   );
 }

@@ -50,6 +50,7 @@ import {
 } from './file-library-config';
 import { likeContains, likePrefix, notLikePrefix, startsWith } from './file-library-like';
 import { rowToProjectFile } from './file-library-mapper';
+import { deleteR2ObjectsUnderPrefix, type R2PrefixCleanupStats } from './r2-prefix-cleanup';
 
 // Re-export config, validation, and directory functions for consumers
 export {
@@ -72,11 +73,7 @@ export {
 } from './file-library-config';
 export { listDirectories, moveFile } from './file-library-directories';
 
-export interface ProjectLibraryObjectCleanupStats {
-  prefix: string;
-  listedObjects: number;
-  deletedObjects: number;
-}
+export type ProjectLibraryObjectCleanupStats = R2PrefixCleanupStats;
 
 /** Build the canonical project-owned R2 prefix and reject hierarchy injection. */
 export function buildProjectLibraryR2Prefix(projectId: string): string {
@@ -108,37 +105,12 @@ export async function deleteProjectLibraryObjects(
   projectId: string,
   batchSize: number
 ): Promise<ProjectLibraryObjectCleanupStats> {
-  const prefix = buildProjectLibraryR2Prefix(projectId);
-  const stats: ProjectLibraryObjectCleanupStats = {
-    prefix,
-    listedObjects: 0,
-    deletedObjects: 0,
-  };
-  let cursor: string | undefined;
-
-  do {
-    const page = await r2.list({ prefix, cursor, limit: batchSize });
-    const keys = page.objects.map((object) => object.key);
-    stats.listedObjects += keys.length;
-
-    // Defence in depth: never trust a storage adapter that returns keys outside the
-    // requested tenant prefix. Abort before deleting any key from that page.
-    if (keys.some((key) => !key.startsWith(prefix))) {
-      throw new Error('R2 returned an object outside the requested project library prefix');
-    }
-
-    if (keys.length > 0) {
-      await r2.delete(keys);
-      stats.deletedObjects += keys.length;
-    }
-
-    if (page.truncated && !page.cursor) {
-      throw new Error('R2 returned a truncated project library listing without a cursor');
-    }
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
-
-  return stats;
+  return deleteR2ObjectsUnderPrefix(
+    r2,
+    buildProjectLibraryR2Prefix(projectId),
+    batchSize,
+    'project library'
+  );
 }
 
 function rowToTag(row: schema.ProjectFileTagRow): ProjectFileTag {

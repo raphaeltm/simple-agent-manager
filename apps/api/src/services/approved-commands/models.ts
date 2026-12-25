@@ -53,6 +53,9 @@ export const resultSchema = v.strictObject({
     'interrupted',
   ]),
   output: v.optional(v.string()),
+  redacted: v.optional(v.boolean()),
+  patternRedacted: v.optional(v.boolean()),
+  truncated: v.optional(v.boolean()),
 }) satisfies v.GenericSchema<ApprovedCommandResult>;
 const revisionSchema = v.object({
   id: v.string(),
@@ -88,6 +91,9 @@ export const runSchema = v.object({
   status: v.picklist(['running', 'passed', 'failed', 'cancelled', 'timed_out', 'interrupted']),
   message: v.string(),
   output: v.nullable(v.string()),
+  output_redacted: v.number(),
+  output_pattern_redacted: v.number(),
+  output_truncated: v.number(),
   next_check_at: v.nullable(v.number()),
   reconcile_attempts: v.number(),
   is_latest: v.number(),
@@ -140,7 +146,14 @@ export function runView(row: RunRow): ApprovedCommandRun {
     startedAt: row.started_at,
     finishedAt: row.finished_at,
     message: row.message,
-    ...(row.output === null ? {} : { output: row.output }),
+    ...(row.output === null
+      ? {}
+      : {
+          output: row.output,
+          redacted: row.output_redacted === 1,
+          patternRedacted: row.output_pattern_redacted === 1,
+          truncated: row.output_truncated === 1,
+        }),
   };
 }
 export async function loadRun(

@@ -16,19 +16,19 @@ export const APPROVED_COMMAND_TOOLS = [
   {
     name: 'approved_commands_list',
     description:
-      'List this chat’s approved/pending commands, exact definitions, latest results and prerequisite blockers. Every command needs owner approval. Keys are revision-only and never available to exec_with_secrets.',
+      'List this chat’s approved/pending commands, exact definitions, latest results and prerequisite blockers. Use status with a runId for a run’s output. Every command needs owner approval. Keys are revision-only and never available to exec_with_secrets.',
     inputSchema: { type: 'object' as const, properties: {}, additionalProperties: false },
   },
   {
     name: 'approved_commands_status',
     description:
-      'Reconcile the original command run with the VM. Never blindly rerun an unknown outcome. Completed clean passes survive sleep under the same grant and commit.',
+      'Reconcile the original command run with the VM and return its result and output. Never blindly rerun an unknown outcome. Completed clean passes survive sleep under the same grant and commit.',
     inputSchema: id,
   },
   {
     name: 'approved_commands_propose',
     description:
-      'Propose an immutable command revision for owner review in this chat. No self approval. All commands run argv from the project root and exit zero means success. Setup runs without the reserved key. secretName needs prerequisites; owner supplies its value securely. The key is available only as SAM_COMMAND_SECRET; keyed output is discarded. Use trusted code and disposable read-only keys.',
+      'Propose an immutable command revision for owner review in this chat. No self approval. All commands run argv from the project root and exit zero means success. Setup runs without the reserved key. secretName needs prerequisites; owner supplies its value securely. The key is available only as SAM_COMMAND_SECRET. Runs that launch return the end of stdout then stderr, with the exact key value redacted (redacted), other text that looks like a credential, or follows a word such as "password:", masked (patternRedacted) and a truncated flag. SAM keeps this output and project members can read it. A partial, encoded or altered key, data fetched with the key, and files are not protected: do not print or write them.',
     inputSchema: {
       type: 'object' as const,
       properties: {

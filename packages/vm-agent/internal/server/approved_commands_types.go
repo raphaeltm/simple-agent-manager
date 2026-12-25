@@ -35,7 +35,12 @@ type approvedCommandResult struct {
 	Status    string  `json:"status"`
 	CommitSHA *string `json:"commitSha"`
 	Reason    string  `json:"reason"`
-	Output    string  `json:"output,omitempty"`
+	// Output is the end of stdout, then of stderr, already redacted. The flags
+	// mean what they mean in an exec_with_secrets result.
+	Output          string `json:"output,omitempty"`
+	Redacted        bool   `json:"redacted,omitempty"`
+	PatternRedacted bool   `json:"patternRedacted,omitempty"`
+	Truncated       bool   `json:"truncated,omitempty"`
 }
 type approvedCommandAuthorization struct {
 	SessionID  string `json:"agentSessionId"`
@@ -65,11 +70,15 @@ type approvedCommandState struct {
 	Done            chan struct{}
 	ReleaseActivity func()
 }
-type approvedCommandContext struct{ ContainerID, User, Cwd string }
 
 const (
-	approvedCommandKind                = "approved-command"
-	defaultApprovedCallbackTimeoutMs   = 10000
+	approvedCommandKind              = "approved-command"
+	defaultApprovedCallbackTimeoutMs = 10000
+	// JSON can write one byte as six ("\u0000"), and the control plane accepts a
+	// 256 KiB callback body by default.
+	defaultApprovedOutputBytes = 32 << 10
+	// approvedOutputContext is read ahead of the kept output for masking only.
+	approvedOutputContext              = 4 << 10
 	defaultApprovedCallbackRetryMs     = 5000
 	defaultApprovedCallbackMaxAttempts = 3
 	defaultApprovedRecoveryTimeoutMs   = 120000

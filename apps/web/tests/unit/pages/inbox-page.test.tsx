@@ -7,7 +7,13 @@
  * stack landing on the next stack, the last item overall landing on the empty state, and a
  * refetch never unmounting the open item.
  */
-import type { InboxConversation, InboxItem } from '@simple-agent-manager/shared';
+import {
+  ATTACHED_FILES_SECTION_END,
+  ATTACHED_FILES_SECTION_START,
+  type InboxConversation,
+  type InboxItem,
+  type InboxItemContext,
+} from '@simple-agent-manager/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
@@ -61,8 +67,12 @@ interface Server {
   calls: Call[];
   /** The `conversation` an item read returns, by ref (the first page; cursors continue it). */
   conversations?: Record<string, InboxConversation>;
+  /** The `context` an item read returns, by ref. */
+  contexts?: Record<string, InboxItemContext>;
   /** Continuation pages by `replyCursor|responseCursor`. */
   conversationPages?: Record<string, InboxConversation>;
+  /** Set by `installFetch`: the agent acted on a reply to `ref`. */
+  agentResponded?: (ref: string) => void;
   /** Override a response: return undefined to fall through. */
   override?: (method: string, path: string) => { status: number; body: unknown } | undefined;
 }
@@ -80,6 +90,25 @@ function installFetch(server: Server) {
   // Replied items leave Needs you and are listed under Archived as with the agent, as the server
   // does (`inbox-list-core.ts`); the conversation gains the reply.
   const replied = new Set<string>();
+  // The agent acted on a reply: the item returns to Needs you, changed, as the server lists it.
+  server.agentResponded = (ref: string) => {
+    replied.delete(ref);
+    server.items = server.items.map((candidate) =>
+      candidate.ref === ref
+        ? {
+            ...candidate,
+            updatedAt: new Date(Date.now() + 60_000).toISOString(),
+            latestReply: {
+              userId: 'user-1',
+              name: null,
+              messageId: 'msg-1',
+              repliedAt: new Date().toISOString(),
+              deliveryState: null,
+            },
+          }
+        : candidate
+    );
+  };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -127,6 +156,8 @@ function installFetch(server: Server) {
           const conversation = (server.conversations ??= {})[ref] ?? {
             replies: [],
             responses: [],
+            updates: [],
+            nextUpdateCursor: null,
             nextReplyCursor: null,
             nextResponseCursor: null,
             hasMore: false,
@@ -172,7 +203,10 @@ function installFetch(server: Server) {
           });
         return json(200, {
           item: replied.has(ref) ? { ...found, withAgent: true } : found,
-          context: { before: [], since: { messages: [], activityCount: 0, truncated: false } },
+          context: server.contexts?.[ref] ?? {
+            before: [],
+            since: { messages: [], activityCount: 0, truncated: false },
+          },
           conversation: server.conversations?.[ref] ?? null,
         });
       }
@@ -461,6 +495,83 @@ describe('InboxPage — answering', () => {
     expect(screen.getByRole('button', { name: /Title ask:next/ })).toBeTruthy();
   });
 
+  it('shows a replied item again when the agent responds and the list refreshes', async () => {
+    server.items = [
+      item({
+        ref: 'ask:res',
+        kind: 'result',
+        blocking: false,
+        canReply: true,
+        answerSpec: { type: 'acknowledge' },
+      }),
+      item({ ref: 'ask:next' }),
+    ];
+    installFetch(server);
+    const { client } = renderInbox();
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Reply to the agent' }), {
+      target: { value: 'Do production next week.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Send/ }));
+    await waitFor(() => expect(location).toContain('item=ask%3Anext'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Title ask:res/ })).toBeNull());
+    // The server's inbox.changed frame after the agent's response invalidates the inbox.
+    server.agentResponded?.('ask:res');
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    expect(await screen.findByRole('button', { name: /Title ask:res/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Title ask:next/ })).toBeTruthy();
+  });
+
+  it('keeps the open item and its draft when a live refresh sorts a new item first', async () => {
+    // Desktop with no ?item=: the pane opens the first item. A question that sorts above it
+    // arriving through a refresh must not swap the pane while the person is typing.
+    server.items = [
+      item({
+        ref: 'ask:res',
+        kind: 'result',
+        blocking: false,
+        agentState: 'finished',
+        canReply: true,
+        answerSpec: { type: 'acknowledge' },
+      }),
+    ];
+    installFetch(server);
+    const { client } = renderInbox();
+    const composer = await screen.findByRole('combobox', { name: 'Reply to the agent' });
+    fireEvent.change(composer, { target: { value: 'Half-written reply' } });
+    server.items = [item({ ref: 'ask:urgent', title: 'Title ask:urgent' }), ...server.items];
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    // Liveness: the new item is listed, and it sorts first.
+    const rows = await screen.findAllByRole('button', { name: /Title ask:(urgent|res)/ });
+    expect(rows[0]?.textContent).toContain('Title ask:urgent');
+    expect(within(itemPane()).getByRole('heading', { name: 'Title ask:res' })).toBeInTheDocument();
+    expect(
+      (screen.getByRole('combobox', { name: 'Reply to the agent' }) as HTMLTextAreaElement).value
+    ).toBe('Half-written reply');
+  });
+
+  it('keeps an answered item hidden while the server still lists it unchanged', async () => {
+    // A permission answered here reaches the D1 index after a debounce: until then the list
+    // still has it, unchanged, and it must not flash back.
+    server.items = [item({ ref: 'ask:a' }), item({ ref: 'ask:b' })];
+    server.override = (method, path) =>
+      method === 'POST' && path.endsWith('/answer')
+        ? { status: 200, body: { ref: 'ask:a', outcome: 'answered', agentNotified: true } }
+        : undefined;
+    installFetch(server);
+    const { client } = renderInbox();
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes' }));
+    await waitFor(() => expect(location).toContain('item=ask%3Ab'));
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    expect(screen.getByRole('button', { name: /Title ask:b/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Title ask:a/ })).toBeNull();
+  });
+
   it('types a different answer beside the options', async () => {
     server.items = [
       item({ ref: 'ask:a', answerSpec: { type: 'options', options: ['Yes'], allowText: true } }),
@@ -623,6 +734,37 @@ describe('InboxPage — the walk', () => {
     expect(screen.getByTestId('inbox-receipt')).toHaveTextContent('Already handled somewhere else');
   });
 
+  it('closes an item again when it is reopened and then closed elsewhere a second time', async () => {
+    const t = (minutes: number) => new Date(Date.UTC(2026, 11, 1, 0, minutes)).toISOString();
+    server.items = [item({ ref: 'ask:a', updatedAt: t(1) }), item({ ref: 'ask:b' })];
+    let detail = item({ ref: 'ask:a', status: 'answered', updatedAt: t(2) });
+    server.override = (method, path) =>
+      method === 'GET' && path.endsWith('/items/ask:a')
+        ? { status: 200, body: { item: detail, context: null } }
+        : undefined;
+    installFetch(server);
+    const { client } = renderInbox(openUrl('ask:a'));
+    // First closure elsewhere: the walk moves on.
+    await within(await screen.findByRole('region', { name: 'Inbox item' })).findByRole('heading', {
+      name: 'Title ask:b',
+    });
+    // Reopened elsewhere: it is listed again, changed, and the person opens it.
+    server.items = [item({ ref: 'ask:a', updatedAt: t(3) }), item({ ref: 'ask:b' })];
+    detail = server.items[0]!;
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /Title ask:a/ }));
+    await within(itemPane()).findByRole('heading', { name: 'Title ask:a' });
+    // Closed elsewhere a second time: handled again, not skipped as already seen.
+    detail = item({ ref: 'ask:a', status: 'answered', updatedAt: t(4) });
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await within(itemPane()).findByRole('heading', { name: 'Title ask:b' });
+    expect(screen.getByTestId('inbox-receipt')).toHaveTextContent('Already handled somewhere else');
+  });
+
   it('a refetch keeps the open item mounted', async () => {
     server.items = [item({ ref: 'ask:a' }), item({ ref: 'ask:b' })];
     installFetch(server);
@@ -729,6 +871,49 @@ describe('InboxPage — archive', () => {
     });
     expect(await screen.findByTestId('inbox-receipt')).toHaveTextContent('Agent wake not allowed');
     expect(screen.getByRole('button', { name: /Title ask:a/ })).toBeInTheDocument();
+  });
+});
+
+describe('InboxPage — archiving a permission declined by a reply', () => {
+  const declined = (ref: string, canReply: boolean) =>
+    item({
+      ref,
+      store: 'attention',
+      kind: 'permission',
+      status: 'done',
+      canAct: false,
+      canReply,
+      answerSpec: { type: 'interaction', interactionId: null, interactionKind: 'permission' },
+    });
+
+  it('offers Archive once the agent has responded, and sends it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    server.items = [declined('attention:s1:m1', true), item({ ref: 'ask:b' })];
+    installFetch(server);
+    renderInbox();
+    await within(await screen.findByRole('region', { name: 'Inbox item' })).findByRole('heading', {
+      name: 'Title attention:s1:m1',
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Archive(?!d)/ }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(INBOX_ARCHIVE_UNDO_MS + 100);
+    });
+    await waitFor(() => expect(archiveCalls(server)).toHaveLength(1));
+    expect(archiveCalls(server)[0]).toMatchObject({
+      method: 'POST',
+      path: '/api/projects/p1/inbox/items/attention:s1:m1/archive',
+    });
+  });
+
+  it('a done permission that was not declined by a reply has no Archive', async () => {
+    server.items = [declined('attention:s2:m2', false)];
+    installFetch(server);
+    renderInbox();
+    // Liveness: the item rendered before asserting the button is absent.
+    await within(await screen.findByRole('region', { name: 'Inbox item' })).findByRole('heading', {
+      name: 'Title attention:s2:m2',
+    });
+    expect(screen.queryByRole('button', { name: /^Archive(?!d)/ })).not.toBeInTheDocument();
   });
 });
 
@@ -1130,10 +1315,13 @@ describe('InboxPage — the item as a conversation', () => {
     createdAt: minutesAgo(minutes),
     updatedAt: minutesAgo(minutes),
     replies: [],
+    links: [],
   });
   const empty = {
     replies: [],
     responses: [],
+    updates: [],
+    nextUpdateCursor: null,
     nextReplyCursor: null,
     nextResponseCursor: null,
     hasMore: false,
@@ -1255,13 +1443,17 @@ describe('InboxPage — the item as a conversation', () => {
   });
 
   it('shows a reply without the file list the chat appends for the agent', async () => {
-    server.items = [item({ ref: 'ask:q', canReply: true })];
+    server.items = [item({ ref: 'ask:q', canReply: true, sessionId: 's-reply' })];
     server.conversations = {
       'ask:q': {
         ...empty,
         replies: [
           {
-            ...reply('m1', 'See the graph.\n\n## Attached Files\n\nThe following files…', 4),
+            ...reply(
+              'm1',
+              `See the graph.${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/u1/retry-graph.png\` (240000 bytes, image/png)\n${ATTACHED_FILES_SECTION_END}`,
+              4
+            ),
             attachments: [
               {
                 uploadId: 'u1',
@@ -1277,8 +1469,69 @@ describe('InboxPage — the item as a conversation', () => {
     installFetch(server);
     renderInbox();
     await screen.findByText('See the graph.');
-    expect(screen.getByText('retry-graph.png')).toBeTruthy();
+    // The picture is a thumbnail named by its file.
+    expect(screen.getByTestId('sent-attachment').getAttribute('title')).toBe('retry-graph.png');
+    // Read from the item's own chat, where the reply's files are kept.
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('sent-attachment').querySelector('img')?.getAttribute('src')
+      ).toContain('/api/projects/p1/sessions/s-reply/attachments/u1')
+    );
     expect(screen.queryByText(/Attached Files/)).toBeNull();
+  });
+
+  it("opens an item's Context as chat messages of that item's own chat", async () => {
+    // The item's project and chat differ from every default here, so a file read from any other
+    // chat would show in the address.
+    server.items = [item({ ref: 'ask:q', projectId: 'p-ctx', sessionId: 's-ctx' })];
+    server.contexts = {
+      'ask:q': {
+        before: [
+          {
+            id: 'm1',
+            role: 'user',
+            content: 'Compare **these**',
+            createdAt: Date.now() - 60_000,
+            truncated: false,
+            toolMetadata: {
+              attachments: [
+                {
+                  uploadId: 'U-PIC',
+                  filename: 'chart.png',
+                  size: 40_000,
+                  contentType: 'image/png',
+                },
+              ],
+            },
+          },
+          {
+            id: 'm2',
+            role: 'assistant',
+            content: 'A long reply that was cut',
+            createdAt: Date.now() - 30_000,
+            truncated: true,
+          },
+        ],
+        since: { messages: [], activityCount: 0, truncated: false },
+      },
+    };
+    installFetch(server);
+    renderInbox(openUrl('ask:q', 'p-ctx'));
+    const pane = within(await screen.findByRole('region', { name: 'Inbox item' }));
+
+    fireEvent.click(await pane.findByRole('button', { name: /^Context\s*2 messages before/ }));
+
+    const body = within(await pane.findByTestId('inbox-context-messages', {}, { timeout: 15_000 }));
+    expect(body.getByText('these').tagName).toBe('STRONG');
+    await waitFor(() =>
+      expect(
+        body.getByTestId('sent-attachment').querySelector('img')?.getAttribute('src')
+      ).toContain('/api/projects/p-ctx/sessions/s-ctx/attachments/U-PIC')
+    );
+    expect(body.getByRole('link', { name: 'Read it in the chat' })).toHaveAttribute(
+      'href',
+      '/projects/p-ctx/chat/s-ctx'
+    );
   });
 
   it('says a reply declines a pending permission, and sends it through the reply route', async () => {

@@ -4,6 +4,7 @@ import {
   type InboxItem,
   type InboxItemKind,
   type InboxLink,
+  isInboxFileLink,
   OPERATIONS_IRREVERSIBLE_ACTIONS,
   type OperationsAction,
 } from '@simple-agent-manager/shared';
@@ -138,11 +139,32 @@ export function agentStateShort(item: InboxItem): string | null {
   }
 }
 
+/**
+ * Where the item's latest reply is on its way to the agent; null when nobody replied or the
+ * agent has acted on it. The one reading of `latestReply.deliveryState` and `withAgent`: the
+ * item's meta line, its list row and the end of its conversation each word it their own way.
+ */
+export type ReplyDeliveryPhase = 'unconfirmed' | 'delivering' | 'undelivered' | 'with_agent';
+export function replyDeliveryPhase(
+  item: Pick<InboxItem, 'latestReply' | 'withAgent'>
+): ReplyDeliveryPhase | null {
+  const state = item.latestReply?.deliveryState;
+  if (state === 'failed') return 'unconfirmed';
+  if (state === 'pending') return item.withAgent ? 'delivering' : 'undelivered';
+  return item.latestReply && item.withAgent ? 'with_agent' : null;
+}
+
+const REPLY_PHASE_LONG: Record<ReplyDeliveryPhase, string> = {
+  unconfirmed: 'Reply delivery not confirmed',
+  delivering: 'Delivering your reply…',
+  undelivered: 'Reply not yet delivered',
+  with_agent: 'With the agent',
+};
+
 /** Long agent state for the item meta line ("Paused, waiting on this"). */
 export function agentStateLong(item: InboxItem): string | null {
-  if (item.latestReply?.deliveryState === 'failed') return 'Reply delivery not confirmed';
-  if (item.latestReply?.deliveryState === 'pending')
-    return item.withAgent ? 'Delivering your reply…' : 'Reply not yet delivered';
+  const phase = replyDeliveryPhase(item);
+  if (phase) return REPLY_PHASE_LONG[phase];
   if (item.withAgent) return 'With the agent';
   switch (item.agentState) {
     case 'waiting':
@@ -279,6 +301,20 @@ export function hasAnswerControls(item: InboxItem): boolean {
 }
 
 /**
+ * A permission the person declined by replying from the inbox, still listed. Its request is
+ * gone (the server allows a reply only on such a "done" permission: `canReply`), so it is no
+ * longer a live request and closes when archived (`archiveInboxItem`, packages/operations).
+ */
+export function isDeclinedPermission(item: InboxItem): boolean {
+  return item.kind === 'permission' && item.status === 'done' && item.canReply === true;
+}
+
+/** Whether the person may archive the item: an open item they can act on, or a declined permission. */
+export function canArchiveItem(item: InboxItem): boolean {
+  return (item.status === 'open' && item.canAct) || isDeclinedPermission(item);
+}
+
+/**
  * Reviews and results are answered from the inbox: "Looks good" / "Got it", or a reply.
  * Not a command revision review: acknowledging one would approve nothing, so it is decided
  * through `InboxCommandRevisionControls` instead.
@@ -344,9 +380,12 @@ export function stackPosition(
 }
 
 /** Context summary: "2 messages before · 3 things done since". */
-export function contextSummary(before: number, since: number): string {
+export function contextSummary(before: number, since: number, more = false): string {
   const parts = [`${before} message${before === 1 ? '' : 's'} before`];
-  if (since > 0) parts.push(`${since} thing${since === 1 ? '' : 's'} done since`);
+  // `more`: the read stopped before it reached back to the ask, so the count is a floor.
+  if (since > 0)
+    parts.push(`${since}${more ? '+' : ''} thing${since === 1 && !more ? '' : 's'} done since`);
+  else if (more) parts.push('more done since');
   return parts.join(' · ');
 }
 
@@ -378,6 +417,12 @@ export function linkIcon(link: InboxLink): LucideIcon {
  */
 export function chipLinks(item: Pick<InboxItem, 'links'>): InboxLink[] {
   return item.links.filter((link) => link.kind !== COMMAND_REVISION_LINK_KIND);
+}
+
+/** A link the inbox shows as a Library file: a card, or a chip that opens the preview. */
+export function isLibraryFileLink(link: InboxLink): boolean {
+  // One rule with the server, which lists and counts an item's files by it.
+  return isInboxFileLink(link);
 }
 
 export function linkTarget(

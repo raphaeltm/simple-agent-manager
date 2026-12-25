@@ -249,6 +249,12 @@ Notes for client developers:
   `nextCursor` continues all three. `sam_inbox_list`, `sam_inbox_count`, `sam_inbox_item_get`,
   `sam_inbox_answer` and `sam_inbox_archive` read and act on single inbox items. Secret values
   cannot be supplied through an app: `sam_inbox_answer` only declines a secret request.
+- `sam_inbox_item_get` returns the item with its conversation and its files. Pass the
+  conversation's `nextReplyCursor`, `nextResponseCursor` or `nextUpdateCursor` back as
+  `replyCursor`, `responseCursor` or `updateCursor` to read on. The list of files gives way to
+  the response size limit before the item does: the newest files that fit are listed, and
+  `item.filesTruncated` says when older ones are not (`fitItemFiles()` in
+  `packages/operations/src/inbox-item-files.ts`).
 - `sam_team_status` takes one of `taskId`, `sessionId` or `channel`. A team too large for one
   response lists as many tasks as fit (`truncated`, `omitted`) and shortens agent text only when
   that lists more (`agentTextShortenedTo`); `counts` and `usage` cover every task read. A task
@@ -578,6 +584,32 @@ bypass the queued fallback for a stock Claude ACP. The control plane calls
 prompt returns its existing receipt, and with a different prompt returns `409`. The VM agent bounds
 one steering request to the adapter with `ACP_STEER_TIMEOUT` (default `20s`).
 
+### Files sent in a chat
+
+`GET` or `HEAD /api/projects/:id/sessions/:sessionId/attachments/:uploadId` returns a file a
+person sent in that chat, in a message or an inbox reply
+(`apps/api/src/routes/chat-attachments.ts`). It needs `task:read` on the project, so any active
+member who can read the chat can read its files, a teammate's uploads included. The file is the
+copy `keepChatAttachments` (`apps/api/src/services/chat-attachments.ts`) made just before the
+message was accepted.
+
+- Without `download`, a picture (PNG, JPEG, GIF, WebP, AVIF), a video, audio or a PDF is served
+  inline under the file serving policy (`inlinePreviewResponseHeaders`). `?maxBytes=N` lowers the
+  inline size ceiling (`FILE_PREVIEW_MAX_BYTES`, 50 MB by default) for that request and cannot
+  raise it.
+- `?download=1` serves any kept file as an attachment with `nosniff`. It sends the stored content
+  type, or `application/octet-stream` for a type a browser could run (`downloadResponseHeaders`).
+- A `GET` for an inline file honours a single `Range`: `206` with `Content-Range`, or `416` with
+  `Content-Range: bytes */<size>` when the range starts past the end. `HEAD` returns the same
+  status and headers as a whole-file `GET`, with no body, and ignores `Range`.
+- `400`: the type is not shown inline, the file is larger than the inline ceiling, a file named as
+  a PDF does not start with the PDF signature, or `maxBytes` is not a positive integer. In the
+  first three cases, `?download=1` still serves the file.
+- `404`: the chat is not in that project, the upload id was not sent in that chat, or no copy is
+  kept.
+
+Responses that describe or carry a file are `Cache-Control: private, no-store`.
+
 ### Agent requests
 
 The permission requests, questions, and links an agent puts in a chat while it waits (see [When the Agent Needs You](/docs/guides/chat-features/#when-the-agent-needs-you)).
@@ -605,9 +637,32 @@ approvals. Nothing is copied.
 | GET    | `/api/inbox/count`                                  | `{ needsYou, blocking }`: items you can act on |
 | GET    | `/api/projects/:projectId/inbox`                    | One project's items (same query parameters)    |
 | GET    | `/api/projects/:projectId/inbox/count`              | One project's counts                           |
-| GET    | `/api/projects/:projectId/inbox/items/:ref`         | One item; `?context=true` adds the transcript  |
+| GET    | `/api/projects/:projectId/inbox/items/:ref`         | One item, its conversation and its files       |
 | POST   | `/api/projects/:projectId/inbox/items/:ref/answer`  | Answer it through the path its store uses      |
 | POST   | `/api/projects/:projectId/inbox/items/:ref/archive` | Close it; no agent is told                     |
+
+The item read returns `{ item, conversation, context }`. `conversation` holds the replies, the
+agent's responses and the notes of its edits, with `nextReplyCursor`, `nextResponseCursor` and
+`nextUpdateCursor`; pass them back as `replyCursor`, `responseCursor` and `updateCursor` to read
+more. It is `null` for someone who can see the item but cannot read its chat. The first read (no
+cursor) also returns `files`: the item's Library files from the ask and the responses, newest
+first, one row per file, each with `link`, `addedAt` and `source`, at most `inbox.itemFilesMax`.
+`?context=true` adds the chat messages around the ask (`getInboxItem`,
+`packages/operations/src/inbox-item-core.ts`): `context.before` and `context.since.messages`, each
+`{ id, role, content, createdAt, truncated, origin, toolMetadata, toolMetadataOmitted }`. `origin`
+is `system` for a prompt SAM injected. `toolMetadata` is what the chat stored beside a user-role
+message (yours, a teammate's or one SAM delivered): the files sent with it, who sent it, a SAM
+notice. The app uses it to draw the message as the chat does (`readAskContext`,
+`apps/api/src/services/inbox/ask-context.ts`); agent replies never carry it. On this route it is
+always stated for a user-role message and is `null` when there is none; the app does not draw a
+user-role message that arrives without it (`contextTurns`,
+`apps/web/src/components/inbox/inbox-context-items.ts`). When it is larger than the per-message text limit
+(`connector.transcriptMessageChars`) it is `null` and `toolMetadataOmitted` is `true`
+(`userMessageMetadata`, `packages/project-data/src/do/logical-transcript-model.ts`): the app then
+shows a line linking to the chat instead of the message, because without it a message SAM
+delivered could not be told from your own. Only this route returns either field:
+`sam_inbox_item_get` (`samInboxItemGet`, used by the Connector) leaves them out
+(`getInboxItem`), and an agent's `inbox_read` `get` returns no Context.
 
 A human task (`ask:<id>` of kind `task`) adds its own routes beside these
 (`apps/api/src/routes/inbox-tasks.ts`, operations in `packages/operations/src/inbox-task-core.ts`).
@@ -647,7 +702,8 @@ Each item has a `ref` naming its store (`ask:<id>`, `attention:<sessionId>:<mark
 `approval`, `review`, `result`, `task`, `error`), project and chat, `title` and `body` (agent text, untrusted),
 `blocking`, `agentState` (`waiting`, `working`, `finished`, `not_started`, `unknown`), `status`,
 `createdAt`, `updatedAt`, `failureCount` (error items only, otherwise `null`), `expiresAt`, `dueAt`,
-`links`, `canAct`, and `answerSpec`, which says what an answer
+`links`, `fileCount` (distinct Library files on the ask and in the responses; `filesTruncated: true`
+when that number is a minimum), `canAct`, and `answerSpec`, which says what an answer
 looks like: `options` or `text` (`{ "answer": "…" }`), `interaction` (`{ "optionId": "…" }`,
 `{ "decline": true }` or `{ "formContent": {…} }`), `secret`
 (`{ "secret": { "value": "…", "replaceExisting": true, "expectedExistingVersion": "…" } }` or
@@ -667,7 +723,10 @@ Archive closes an item for every kind and tells no agent (`agentNotified` is alw
 question, review, result or task becomes `archived` (a question asked before questions moved to
 inbox asks is resolved with reason `archived`); a secret request becomes `declined` and an approval
 `denied`; a pending permission, form or link request leaves the inbox without an answer and stays
-answerable in its chat (SAM's check-ins still treat that chat as waiting on a person). Archiving a
+answerable in its chat (SAM's check-ins still treat that chat as waiting on a person). A permission
+already declined by an inbox reply (`done`, `canReply: true`) becomes `archived` and is listed under
+`filter=archived`; it then refuses further replies (`409`), and the agent's `inbox_read` `get` and
+`inbox_write` `respond` on it return not found. Archiving a
 question also holds SAM's automatic check-ins off that chat until someone writes in it, for at most
 `inbox.archiveCheckinHoldHours`. Both writes return `{ ref, outcome, agentNotified }`; for an
 answer, `agentNotified: false` means the notice was not queued yet, and SAM retries it for
@@ -676,7 +735,8 @@ answer): it closes the item without telling the agent, by design, so nothing is 
 non-empty reply to a review or result whose agent has finished returns `400`, because it could not
 be delivered. Writes must come from the app's own origin with
 `Content-Type: application/json`, like the other answer routes. A missing item and one in another
-project both return `404`; an item that is already closed returns `409`, and one you cannot act
+project both return `404`; an item that is already closed (including a declined permission already
+archived) returns `409`, and one you cannot act
 on returns `403`. The transcript context is returned only to a member who can read the source chat.
 
 #### System error items
@@ -713,7 +773,7 @@ Archiving an error item tells no agent.
 
 ### Shared chat access
 
-A chat's creator can give another project member the same controls in that one chat (see [Share a chat](/docs/guides/collaboration/#share-a-chat)). Every route that drives a chat — `POST .../prompt`, cancel, stop, archive, `POST .../comments/:threadId/send`, idle reset, answering agent requests, and the two below — accepts the creator or an active grantee, and returns `403` to other members. For a grantee, the server also requires that the grantee and the creator are both still active members with `task:write`; nothing else is checked. Grantee prompts must use durable delivery (`409` when it is off); their attachments must be the grantee's own uploads (`400` otherwise) and are copied only into the chat's workspace. Work still resolves resources and credentials as the session's creator; the grantee is recorded as the sender.
+A chat's creator can give another project member the same controls in that one chat (see [Share a chat](/docs/guides/collaboration/#share-a-chat)). Every route that drives a chat — `POST .../prompt`, cancel, stop, archive, `POST .../comments/:threadId/send`, idle reset, answering agent requests, and the two below — accepts the creator or an active grantee, and returns `403` to other members. For a grantee, the server also requires that the grantee and the creator are both still active members with `task:write`; nothing else is checked. Grantee prompts must use durable delivery (`409` when it is off); their attachments must be the grantee's own uploads (`400` otherwise) and are copied only into the chat's workspace. SAM also keeps a copy with the chat, which everyone who can read the chat can open (see [Files sent in a chat](#files-sent-in-a-chat)). Work still resolves resources and credentials as the session's creator; the grantee is recorded as the sender.
 
 | Method | Endpoint                                                                      | Purpose                                               |
 | ------ | ----------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -734,12 +794,15 @@ Comment threads and replies accept an optional `mentions: [{ "userId": "..." }]`
 `GET /api/projects/:id/sessions/:sessionId/approved-commands` returns the active and pending
 revisions, whether the viewer can decide, any reason execution is unavailable, prerequisite
 status per command, recent runs and `hasMoreRuns`. Active project members can read the view.
-It excludes key values and output from commands that use a key.
+It excludes stored key values. A run's `output` is the redacted end of what the command printed, with
+`redacted` (the key's exact value was replaced), `patternRedacted` (other text that looks like a
+credential was masked) and `truncated`.
 
 `POST` to the same URL returns the updated view. The project owner uses a browser session,
 the app's origin and JSON. Send `action` and `revisionId` for `approve`, `decline` or `revoke`.
 Approval also requires a `secrets` object with exactly the requested names, empty for an
-unkeyed proposal. For `cancel`, send `runId` instead of `revisionId`. Agent sign-in sessions
+unkeyed proposal. With a key it also requires `outputReturned: true`, which states that the owner
+was told the command's output is returned and kept. For `cancel`, send `runId` instead of `revisionId`. Agent sign-in sessions
 cannot decide. See `apps/api/src/routes/projects/approved-commands.ts` and
 `services/approved-commands/revisions.ts` (`decideRevision`).
 
@@ -1551,6 +1614,19 @@ Rate-limited to 20 submissions per clock hour per user (`RATE_LIMIT_REPORT_ISSUE
 ### `POST /api/admin/observability/feedback-triage`
 
 Superadmin only. Runs a platform-error triage sweep immediately instead of waiting for the hourly cron. The Operations project itself is configured from **Admin → Integrations** or the environment fallback; this endpoint remains the manual way to verify automated triage without waiting up to an hour.
+
+## Memory prediction scorecard
+
+### `GET /api/admin/memory-predictions/scorecard`
+
+Superadmin only. Compares the shadow memory predictions recorded at dispatch with the memory finished
+tasks really used. Optional `days` (whole number from 1 to 365, default 30) and `confidence` (above 0
+and below 1, default 0.8); other values return `400`. Returns `from`, `to`, `days`, `confidence` and
+`predictors[]`, each with `predictor`, `predictions`, `scored`, `meanPeakGb`, `topBucketAccuracy`,
+`brierScore`, and `predictedRequest` and `actualRequest` (`underRequestedRate`, `meanRequestGb`). A
+number is `null` when no task could be scored, and `actualRequest` also when no scored task recorded
+a memory reservation. See
+[Shadow memory predictions](/docs/guides/admin-settings/#shadow-memory-predictions) for how to read it.
 
 ## Health & cost
 

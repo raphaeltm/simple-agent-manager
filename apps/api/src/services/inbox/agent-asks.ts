@@ -2,7 +2,8 @@
  * The worker side of what an agent files in the inbox (slice D, idea 01M7G03ZCQ6TM6CMEYDRKQ8ST9):
  * telling the person, showing a blocking question in the chat, withdrawing one the agent
  * cancelled, and checking that each link names a thing of the project. The rules about what may
- * be filed live in `packages/operations/src/inbox-agent-core.ts`; this file only reaches the
+ * be filed live in `packages/operations/src/inbox-agent-core.ts` (edits in `inbox-agent-edits.ts`);
+ * this file only reaches the
  * stores and services the operations layer cannot.
  */
 import type { ArchiveCheckinHold, InboxAskAnnouncement } from '@simple-agent-manager/operations';
@@ -152,7 +153,26 @@ function previewWorkspaceId(url: URL, baseDomain: string): string | null {
   return match?.[1] ?? null;
 }
 
-async function checkOne(env: Env, projectId: string, link: InboxLink): Promise<string | null> {
+/**
+ * Which of `ids` are Library files of this project: one read for any number of file links, so
+ * handing over several files costs the same as handing over one (rule 60).
+ */
+async function projectFileIds(env: Env, projectId: string, ids: string[]): Promise<Set<string>> {
+  const rows = await env.DATABASE.prepare(
+    `SELECT id FROM project_files
+      WHERE project_id = ? AND id IN (SELECT value FROM json_each(?))`
+  )
+    .bind(projectId, JSON.stringify(ids))
+    .all<{ id: string }>();
+  return new Set(rows.results.map((row) => row.id));
+}
+
+async function checkOne(
+  env: Env,
+  projectId: string,
+  link: InboxLink,
+  files: Promise<Set<string>>
+): Promise<string | null> {
   const db = env.DATABASE;
   const exists = async (sql: string, ...params: unknown[]) =>
     Boolean(
@@ -171,13 +191,7 @@ async function checkOne(env: Env, projectId: string, link: InboxLink): Promise<s
         ? null
         : NOT_IN_PROJECT;
     case 'file':
-      return (await exists(
-        `SELECT 1 FROM project_files WHERE id = ? AND project_id = ?`,
-        link.id,
-        projectId
-      ))
-        ? null
-        : NOT_IN_PROJECT;
+      return (await files).has(link.id) ? null : NOT_IN_PROJECT;
     case 'chat':
       return (await projectDataService.getSession(env, projectId, link.id)) ? null : NOT_IN_PROJECT;
     case 'policy':
@@ -247,17 +261,25 @@ async function checkOne(env: Env, projectId: string, link: InboxLink): Promise<s
 /**
  * Whether each link names a thing of this project, in order: null when it does, else why not.
  * A check that fails to run refuses the link (fail closed): the agent can retry or drop it.
- * Cost: one D1 read or one ProjectData call per link, bounded by `inbox.linksMax`.
+ * Cost: one D1 read for all the file links together, and one D1 read or one ProjectData call
+ * per link of another kind, bounded by `inbox.linksMax`.
  */
 export async function checkAgentLinkTargets(
   env: Env,
   projectId: string,
   links: readonly InboxLink[]
 ): Promise<Array<string | null>> {
+  const fileIds = [...new Set(links.filter((link) => link.kind === 'file').map((link) => link.id))];
+  const files =
+    fileIds.length > 0
+      ? projectFileIds(env, projectId, fileIds)
+      : Promise.resolve(new Set<string>());
+  // Each file link awaits this below, inside its own try: a failed read refuses those links.
+  files.catch(() => undefined);
   return Promise.all(
     links.map(async (link) => {
       try {
-        return await checkOne(env, projectId, link);
+        return await checkOne(env, projectId, link, files);
       } catch (error) {
         log.warn('inbox.agent_ask.link_check_failed', {
           projectId,

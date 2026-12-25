@@ -85,6 +85,13 @@ const LinkSchema = v.object({
 });
 export const InboxLinksSchema = v.array(LinkSchema);
 
+/** Stored links as the inbox shows them. Throws on a malformed value; callers isolate it. */
+export function parseInboxLinks(value: unknown): InboxLink[] {
+  return v
+    .parse(InboxLinksSchema, value)
+    .map((link) => ({ kind: link.kind, id: link.id, label: link.label }));
+}
+
 export const AskAnswerSpecSchema = v.variant('type', [
   v.object({
     type: v.literal('options'),
@@ -175,13 +182,7 @@ export function inboxItemFromRow(row: InboxRow, now: number): InboxItem {
         : kind === 'question'
           ? { type: 'text' }
           : { type: 'acknowledge' };
-      links = row.links_json
-        ? v.parse(InboxLinksSchema, parseJson(row.links_json, 'links_json')).map((link) => ({
-            kind: link.kind,
-            id: link.id,
-            label: link.label ?? null,
-          }))
-        : [];
+      links = row.links_json ? parseInboxLinks(parseJson(row.links_json, 'links_json')) : [];
       break;
     }
     case 'attention': {

@@ -231,7 +231,48 @@ const agentResponse = (id: string, body: string, minutesAgo: number) => ({
   createdAt: NOW - minutesAgo * MIN,
   updatedAt: NOW - minutesAgo * MIN,
   replies: [],
+  links: [],
 });
+interface SentFile {
+  uploadId: string;
+  filename: string;
+  size: number;
+  contentType: string;
+}
+
+/**
+ * The list the API appends to the agent's copy of a message with files, written out as
+ * `buildVisibleInitialPrompt` writes it. The app cuts exactly this and nothing looser, so a
+ * fixture that drifts from it shows the list and fails the audit.
+ */
+export function generatedFileList(files: readonly SentFile[]): string {
+  return (
+    '\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\n' +
+    files
+      .map(
+        (file) =>
+          `- \`/workspaces/.private/${file.uploadId}/${file.filename}\` (${file.size} bytes, ${file.contentType})\n`
+      )
+      .join('') +
+    '\nThese are absolute paths inside your workspace container, outside the repository. Open the exact paths listed above to read the attachments; do not look for them relative to the repository.\n'
+  );
+}
+
+const GRAPH_AND_EXPORT: SentFile[] = [
+  {
+    uploadId: 'u-1',
+    filename: 'retry-graph-week-46.png',
+    size: 240_000,
+    contentType: 'image/png',
+  },
+  {
+    uploadId: 'u-2',
+    filename: 'a-very-long-attachment-file-name-from-the-ops-export-2026-11-19.csv',
+    size: 1_800_000,
+    contentType: 'text/csv',
+  },
+];
+
 const personReply = (
   id: string,
   content: string,
@@ -320,22 +361,9 @@ export const CONVERSATIONS: Record<string, Record<string, unknown>> = {
       ),
       personReply(
         'r-2',
-        `${LONG_REPLY}\n\n## Attached Files\n\nThe following files have been uploaded…`,
+        `${LONG_REPLY}${generatedFileList(GRAPH_AND_EXPORT)}`,
         40,
-        [
-          {
-            uploadId: 'u-1',
-            filename: 'retry-graph-week-46.png',
-            size: 240_000,
-            contentType: 'image/png',
-          },
-          {
-            uploadId: 'u-2',
-            filename: 'a-very-long-attachment-file-name-from-the-ops-export-2026-11-19.csv',
-            size: 1_800_000,
-            contentType: 'text/csv',
-          },
-        ]
+        GRAPH_AND_EXPORT
       ),
       personReply('r-3', 'Ok, go with per node.', 6, [], 'user-dana'),
     ],
@@ -348,6 +376,8 @@ export const CONVERSATIONS: Record<string, Record<string, unknown>> = {
       ),
       agentResponse('c-3', 'Noted. One last check before I push: per node it is?', 4),
     ],
+    updates: [],
+    nextUpdateCursor: null,
     nextReplyCursor: null,
     nextResponseCursor: null,
     hasMore: false,
@@ -361,6 +391,8 @@ export const CONVERSATIONS: Record<string, Record<string, unknown>> = {
         12
       ),
     ],
+    updates: [],
+    nextUpdateCursor: null,
     nextReplyCursor: null,
     nextResponseCursor: null,
     hasMore: false,
@@ -533,6 +565,8 @@ export interface InboxMockState {
   replied?: string[];
   /** Reply request bodies, in order. */
   replyBodies?: unknown[];
+  /** The item read's `context` by item ref, in place of the default two messages. */
+  contexts?: Record<string, unknown>;
 }
 
 export async function setupInboxMocks(page: Page, state: InboxMockState) {
@@ -638,11 +672,13 @@ export async function setupInboxMocks(page: Page, state: InboxMockState) {
         conversation: CONVERSATIONS[ref] ?? {
           replies: [],
           responses: [],
+          updates: [],
+          nextUpdateCursor: null,
           nextReplyCursor: null,
           nextResponseCursor: null,
           hasMore: false,
         },
-        context: {
+        context: state.contexts?.[ref] ?? {
           before: [
             {
               id: 'm1',
@@ -650,6 +686,7 @@ export async function setupInboxMocks(page: Page, state: InboxMockState) {
               content: 'Ship the Stripe billing flow this week. Live mode, EU customers first.',
               createdAt: NOW - 30 * MIN,
               truncated: false,
+              toolMetadata: null,
             },
             {
               id: 'm2',

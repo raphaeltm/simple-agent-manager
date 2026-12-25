@@ -36,7 +36,7 @@ chat and wake it on an updated VM. Instant workspaces don't support these comman
 1. Ask the agent to propose the commands. Say which steps must pass before the sample check.
 2. Open the request in your inbox. Review every command, its arguments, setup steps,
    time limit, dependencies and the names of any keys. Decline if you want changes.
-3. Enter a disposable key in the approval form and approve the set. Keep the key out
+3. If a command needs a key, enter it in the approval form. Approve the set. Keep the key out
    of chat. SAM encrypts it for that revision. It won't appear as a project secret
    that the agent can select for other commands.
 4. Ask the agent to run a step. Each step needs its own request. After a test passes,
@@ -57,12 +57,38 @@ retrying. SAM never automatically repeats a command. The chat shows recent runs 
 indicates when older ones are omitted. For an older run, ask the agent to check its
 status using the run ID.
 
-**Use only trusted code and low-risk keys.** Commands run in the agent's existing container.
-The optional setup step runs without the reserved key. SAM supplies the value to the approved
-command as `SAM_COMMAND_SECRET` and discards that command's output. Other processes in the
-workspace could still access the value, and the approved command can read scripts that
-change between commits. Revoking stops future use and requests cancellation of active work.
-It cannot undo actions already taken.
+**What does the agent see?** The end of the command's output, including when it fails, times out
+or is cancelled. Setup output isn't kept. SAM stores the last 8,192 characters by default
+(`approvedCommands.output`) of stdout followed by stderr, so a long stderr can push stdout out. SAM
+redacts it with the same code as [`exec_with_secrets`](#ask-the-agent-to-run-the-command) output:
+the key becomes `[REDACTED]`, and other text that looks like a generated credential is masked. Because
+SAM keeps this output, it also masks what follows a word such as `password:` or `token=`.
+
+**Who else can see the output?** Project members, under **Commands** in the chat, and the agent's AI
+provider, because the agent reads it. SAM keeps the output with the run. Revoking the approval
+doesn't delete it.
+
+**What is the risk of giving a command a key?** The command runs in the agent's own container,
+and anyone who gets the key can do whatever it allows.
+
+- SAM supplies the value only to the approved command, as `SAM_COMMAND_SECRET`. The optional
+  setup step runs without it. Other processes in the container could still read it during the run.
+- You approve the command line, not the files behind it. A script it runs can change between
+  commits. Files Git ignores, such as `node_modules`, can change at any time.
+- The command could write the key to a file or send it over the network.
+- Redaction covers the key as you entered it, without spaces or line breaks around it, and each
+  line of 20 or more characters of a multi-line key. It misses a partial, encoded or altered copy, and can't hide a
+  very short key well.
+- Data the command fetches with the key isn't redacted. If a sample check prints customer records,
+  SAM keeps them in the output.
+
+A project secret used with `exec_with_secrets` carries the same risks, and the agent chooses that
+command itself. An approved command runs only the command line you approved, on a clean commit, after its
+prerequisites pass. Revoking stops future use and requests cancellation of active work. It cannot
+undo actions already taken.
+
+An approved command gets no GitHub token from SAM. One that calls `gh` has to reserve a GitHub token
+as its key and set `GH_TOKEN` from `SAM_COMMAND_SECRET` itself.
 
 ## Mark a variable as Secret
 
@@ -128,7 +154,8 @@ Tell the agent which command needs which secret, for example:
 The command runs in the same workspace, as the same user, with the same files and network; only the
 named secrets are filled in. Any agent with SAM's tools can do this, on a VM or on
 [Instant](/docs/guides/instant-sessions/). The result comes back when the command finishes, and
-wherever a secret's exact value appears in the output, it's replaced with `[REDACTED]`. Other text
+wherever a secret's exact value appears in the output, it's replaced with `[REDACTED]`. So is
+each line of 20 or more characters of a multi-line secret. Other text
 that looks like a generated key, such as a long `Bearer` token, is masked too. The chat shows the
 command and the secret names, never the values.
 
@@ -275,6 +302,12 @@ The command gets `GH_TOKEN` and `GITHUB_TOKEN`, and `git` inside it uses the sam
 `https://github.com`. If the project has a stored variable called `GH_TOKEN` or `GITHUB_TOKEN`, the
 new token replaces it for that command; naming either in `secretNames` or `env` is an error. The
 output shows `[REDACTED]` wherever the token, or the form git sends it in, appears.
+
+The agent's shell has no GitHub token of its own. `GH_TOKEN` there is a placeholder, so `gh` in the
+shell fails with an authentication error, while `git fetch` and `git push` work. (A VM workspace
+created before this change keeps signing `gh` in through Git until it is recreated.) A `GH_TOKEN`
+variable you set for the project, profile or skill replaces the placeholder; leave **Secret**
+unticked if it has to work in the shell.
 
 ### Requesting and listing secrets
 
