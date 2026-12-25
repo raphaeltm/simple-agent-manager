@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -460,35 +459,44 @@ func TestSleepSurvivesOptionalFilesThatVanish(t *testing.T) {
 	})
 }
 
-// tar exits non-zero for a file that changed or vanished while it was read, depending on its
-// version. That may cost nothing for optional files, and must fail the save for required ones.
-func TestTarWarningsOnlyFailTheRequiredFiles(t *testing.T) {
-	realTar, err := exec.LookPath("tar")
-	if err != nil {
-		t.Fatal(err)
-	}
+// growingHomeSource appends to a file while tar is in the middle of it. tar then finishes the
+// archive but exits with 1, "file changed as we read it".
+type growingHomeSource struct {
+	snapshotHomeSource
+	home, rel string
+}
+
+func (s growingHomeSource) stream(ctx context.Context, root snapshotArchiveRoot, rels []string, tolerant bool, visit snapshotEntryVisitor) error {
+	return s.snapshotHomeSource.stream(ctx, root, rels, tolerant, func(rel string, header *tar.Header, body io.Reader) error {
+		if rel == s.rel {
+			file, err := os.OpenFile(filepath.Join(s.home, rel), os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				return err
+			}
+			_, writeErr := file.WriteString("more")
+			if err := errors.Join(writeErr, file.Close()); err != nil {
+				return err
+			}
+		}
+		return visit(rel, header, body)
+	})
+}
+
+func TestFileThatChangesWhileReadOnlyFailsRequiredState(t *testing.T) {
 	home := t.TempDir()
 	isolateStartupSnapshotHome(t, home)
-	writeNestedHomeFile(t, home, ".codex/state", "state")
-	writeNestedHomeFile(t, home, "notes.txt", "a note")
-	source := containerSnapshotHomeSource{server: &Server{config: &config.Config{Role: config.RoleStandalone}}, target: &containerSnapshotTarget{}}
-	useTar := func(failWhen string) {
-		bin := t.TempDir()
-		script := "#!/bin/sh\n" + realTar + " \"$@\" || exit $?\ncase \"$*\" in " + failWhen + ") exit 1;; esac\n"
-		if err := os.WriteFile(filepath.Join(bin, "tar"), []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	}
-	useTar("*--ignore-failed-read*")
-	saved := mustSaveTestHome(t, source, zstdHomeLimits(testMiB, testMiB))
+	content := incompressible(1, 2*testMiB)
+	writeNestedHomeFile(t, home, ".codex/log", content)
+	writeNestedHomeFile(t, home, "data/log", content)
+	container := containerSnapshotHomeSource{server: &Server{config: &config.Config{Role: config.RoleStandalone}}, target: &containerSnapshotTarget{}}
+	limits := zstdHomeLimits(8*testMiB, 8*testMiB)
+	saved := mustSaveTestHome(t, growingHomeSource{container, home, "data/log"}, limits)
 	defer os.Remove(saved.path)
-	if names := savedNames(t, saved); !slices.Contains(names, "notes.txt") || len(saved.leftOut) != 0 {
+	if names := savedNames(t, saved); !slices.Contains(names, "data/log") || len(saved.leftOut) != 0 {
 		t.Fatalf("saved %v left out %#v, want the optional file kept", names, saved.leftOut)
 	}
-	useTar("*")
-	if _, err := saveTestHome(context.Background(), source, zstdHomeLimits(testMiB, testMiB)); err == nil {
-		t.Fatal("a failed read of conversation state was accepted")
+	if _, err := saveTestHome(context.Background(), growingHomeSource{container, home, ".codex/log"}, limits); err == nil {
+		t.Fatal("conversation state that changed while it was read was accepted")
 	}
 }
 

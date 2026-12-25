@@ -7,8 +7,8 @@ import (
 )
 
 const (
-	// defaultSnapshotUncompressedMaxBytes mirrors SESSION_SNAPSHOT_UNCOMPRESSED_MAX_BYTES in the
-	// admin settings registry, for a control plane that compresses but reports no limit.
+	// defaultSnapshotUncompressedMaxBytes mirrors the sessionSnapshots.uncompressedMaxMb admin
+	// setting, for a control plane that asks for compression but reports no limit.
 	defaultSnapshotUncompressedMaxBytes int64 = 2 * 1024 * 1024 * 1024
 	// snapshotLeftOutNoteEntries is how many left-out folders the note to the agent names.
 	snapshotLeftOutNoteEntries = 10
