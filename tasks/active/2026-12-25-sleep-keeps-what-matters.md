@@ -70,6 +70,7 @@ capture is one attempt; nothing is deferred to a later tick.
 ## Implementation Checklist
 
 ### VM agent
+
 - [x] Tier and group classification, shared by both runtimes, incl. `.gemini/antigravity-acp`
 - [x] Streaming archive writer: frames per group, rollback, byte limit, uncompressed limit
 - [x] Container capture uses it; optional errors and caps never fail the required tier
@@ -82,6 +83,7 @@ capture is one attempt; nothing is deferred to a later tick.
       agent to, so workspaces that never need it stay clean
 
 ### Control plane
+
 - [x] Manifest schema, sanitizer, types; `leftOut` stays sleepable
 - [x] Prepare advertises compression and the uncompressed limit (admin setting)
 - [x] Restore gate for agents that cannot read zstd
@@ -89,6 +91,7 @@ capture is one attempt; nothing is deferred to a later tick.
 - [x] Sleep guidance in `get_instructions`
 
 ### Docs
+
 - [x] `instant-sessions.md`, `configuration.md`, `concepts.mdx`, `admin-settings.md`, env-reference, rule 78
 
 ## Acceptance Criteria
