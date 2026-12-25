@@ -101,6 +101,38 @@ describe('keepChatAttachments', () => {
     );
   });
 
+  it('tries a failed copy once more from a fresh read, and lets go of the read that failed', async () => {
+    const { env, r2, kept } = bucket({ 'temp-uploads/user-1/upload-1/notes.txt': 'first' });
+    const cancelled: boolean[] = [];
+    const read = r2.get.getMockImplementation()!;
+    r2.get.mockImplementation(async (key: string) => {
+      const object = await read(key);
+      if (object) {
+        const cancel = object.body.cancel.bind(object.body);
+        object.body.cancel = async (reason?: unknown) => {
+          cancelled.push(true);
+          return cancel(reason);
+        };
+      }
+      return object;
+    });
+    const write = r2.put.getMockImplementation()!;
+    r2.put.mockImplementationOnce(async () => {
+      throw new Error('R2 hiccup');
+    });
+    r2.put.mockImplementation(write);
+
+    const result = await keepChatAttachments(env, { ...sent, attachments: [file('upload-1')] });
+
+    expect(result).toEqual({ kept: 1, alreadyKept: 0, failed: 0 });
+    expect(kept.get(buildChatAttachmentKey('project-1', 'chat-1', 'upload-1'))?.body).toBe('first');
+    // Two reads: a stream that failed half-way cannot be sent again.
+    expect(r2.get).toHaveBeenCalledTimes(2);
+    expect(r2.put).toHaveBeenCalledTimes(2);
+    expect(cancelled).toEqual([true]);
+    expect(mocks.log.error).not.toHaveBeenCalled();
+  });
+
   it('does not copy a file whose id could leave its chat, and still does not throw', async () => {
     const { env, r2 } = bucket({ 'temp-uploads/user-1/../other/notes.txt': 'x' });
 

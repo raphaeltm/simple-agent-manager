@@ -11,7 +11,6 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { parsePositiveInt, requireRouteParam } from '../lib/route-helpers';
 import { ulid } from '../lib/ulid';
-import { finishIfClientLeaves } from '../lib/wait-until';
 import { getUserId, requireApproved, requireAuth } from '../middleware/auth';
 import { errors } from '../middleware/error';
 import { requireProjectCapability } from '../middleware/project-auth';
@@ -247,8 +246,7 @@ chatStartRoutes.post(
       },
     };
     try {
-      // A first message with files waits for their copies; closing the tab must not drop it.
-      accepted = await finishIfClientLeaves(c, acceptInstantSession(db, c.env, launchInput));
+      accepted = await acceptInstantSession(db, c.env, launchInput);
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);
       await markTaskFailedIfNonTerminal(c.env.DATABASE, taskId, errorMessage, undefined, {

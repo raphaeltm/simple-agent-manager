@@ -133,9 +133,11 @@ and the result item, with the follow-up options (a retention rule on the prefix)
       (`send-chat-attachments.test.ts`, `instant-session.test.ts`, and
       `tests/workers/chat-attachments.test.ts` with a real Durable Object; the task test
       fails with the copy moved after the message)
-- [x] A send that waits on copies finishes when the client goes away
-      (`finishIfClientLeaves`, `apps/api/src/lib/wait-until.ts`; prompt, inbox reply, task
-      submit, chat start)
+- [x] A send that waits on copies is not cancelled when the client goes away: the routes
+      that take files hand the send to `waitUntil` (`finishIfClientLeaves`,
+      `apps/api/src/lib/wait-until.ts`; prompt, inbox reply, task submit), which gives it up
+      to 30 more seconds. Chat start takes no files and is left alone
+      (`chat-prompt-route-disconnect.test.ts`)
 - [x] Copy: one retry from a fresh read, the staged stream is let go on failure, bytes and
       duration logged (`chat_attachments.kept`)
 - [x] No copy deadline. The bound is the message's own limits (20 files, 200 MB by default),
@@ -163,6 +165,12 @@ and the result item, with the follow-up options (a retention rule on the prefix)
       `2026-12-25-durable-r2-prefix-cleanup-on-project-delete.md`,
       `2026-12-25-kept-chat-attachment-removal-and-expiry.md`,
       `2026-12-25-pdf-viewer-on-phones.md`
+- [x] Validator follow-ups: tests for the copy's retry and the read it lets go
+      (`tests/unit/services/chat-attachments.test.ts`), the ceiling's fallback
+      (`file-serving-policy-ceiling.test.ts`), the reserved prefix in the API's list
+      (`diagnostic-incidents.test.ts`) and the kept-alive send
+      (`chat-prompt-route-disconnect.test.ts`); `chat-attachments` added to the reserved
+      namespaces named in `reference/configuration.md` and `guides/self-hosting.mdx`
 
 ### Docs
 
