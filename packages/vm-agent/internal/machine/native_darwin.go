@@ -65,29 +65,39 @@ func (s sandboxLauncher) Start(ctx context.Context, spec launchSpec) error {
 	if err := s.Stop(ctx, spec.WorkspaceID, spec.Index); err != nil {
 		return err
 	}
-	account, err := user.Lookup(slotUser(spec.Index))
+	cmd, err := s.confined(spec, spec.Binary, spec.Args...)
 	if err != nil {
 		return err
-	}
-	uid, uidErr := strconv.ParseUint(account.Uid, 10, 32)
-	gid, gidErr := strconv.ParseUint(account.Gid, 10, 32)
-	if uidErr != nil || gidErr != nil || uid == 0 {
-		return fmt.Errorf("unusable slot user %s", account.Username)
 	}
 	log, err := os.OpenFile(filepath.Join(s.layout.State(), "slots", spec.WorkspaceID+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	defer log.Close()
-	// Not CommandContext: the slot must outlive this call and the supervisor.
-	cmd := exec.Command("/usr/bin/sandbox-exec", append([]string{"-p", s.sandboxProfile(spec.Dir), spec.Binary}, spec.Args...)...)
-	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = spec.Env, spec.Dir, log, log
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+// confined is a command that runs as the slot's user inside its sandbox. It is not bound to a
+// context: a slot must outlive the call that started it, and the supervisor.
+func (s sandboxLauncher) confined(spec launchSpec, name string, args ...string) (*exec.Cmd, error) {
+	account, err := user.Lookup(slotUser(spec.Index))
+	if err != nil {
+		return nil, err
+	}
+	uid, uidErr := strconv.ParseUint(account.Uid, 10, 32)
+	gid, gidErr := strconv.ParseUint(account.Gid, 10, 32)
+	if uidErr != nil || gidErr != nil || uid == 0 {
+		return nil, fmt.Errorf("unusable slot user %s", account.Username)
+	}
+	cmd := exec.Command("/usr/bin/sandbox-exec", append([]string{"-p", s.sandboxProfile(spec.Dir), name}, args...)...)
+	cmd.Env, cmd.Dir = spec.Env, spec.Dir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+	return cmd, nil
 }
 
 // Stop ends everything the slot's user runs: macOS has no control groups, and an agent's children

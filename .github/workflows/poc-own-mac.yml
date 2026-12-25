@@ -1,0 +1,54 @@
+# Prototype only, on its own branch: proves the machine installer and slots on a real Mac.
+# It uses no secrets and talks to no SAM installation.
+name: Prototype on a Mac
+on:
+  push:
+    branches: [sam/weve-previously-talked-setting-sqd01j]
+    paths: ['packages/vm-agent/**', '.github/workflows/poc-own-mac.yml']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [slot, nosandbox, asuser]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: packages/vm-agent/go.mod, cache: false}
+      - run: brew install --quiet cloudflared xcodegen
+      - name: Run the proof as a system service, the way a real machine starts it
+        env: {VARIANT: '${{ matrix.variant }}'}
+        run: |
+          mkdir -p /tmp/poc/out /tmp/poc/scripts && cd packages/vm-agent
+          CGO_ENABLED=0 go build -o /tmp/poc/vm-agent .
+          CGO_ENABLED=0 go test -c -o /tmp/poc/proof ./internal/machine
+          cp internal/machine/testdata/mac/*.sh /tmp/poc/scripts/
+          cat > /tmp/poc/proof.plist <<P
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>Label</key><string>poc.proof</string><key>RunAtLoad</key><true/>
+          <key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string>
+          <string>/tmp/poc/proof -test.v -test.timeout 40m -test.run TestMacMachine; echo "code=\$?" > /tmp/poc/done</string></array>
+          <key>EnvironmentVariables</key><dict>
+          <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+          <key>SAM_MAC_PROOF</key><string>$VARIANT</string><key>SAM_MAC_AGENT</key><string>/tmp/poc/vm-agent</string>
+          <key>SAM_MAC_OUT</key><string>/tmp/poc/out</string><key>SAM_MAC_SCRIPTS</key><string>/tmp/poc/scripts</string></dict>
+          <key>StandardOutPath</key><string>/tmp/poc/out/proof.log</string><key>StandardErrorPath</key><string>/tmp/poc/out/proof.log</string>
+          </dict></plist>
+          P
+          sudo cp /tmp/poc/proof.plist /Library/LaunchDaemons/poc.proof.plist
+          sudo chown root:wheel /Library/LaunchDaemons/poc.proof.plist
+          sudo launchctl bootstrap system /Library/LaunchDaemons/poc.proof.plist
+          until [ -f /tmp/poc/done ]; do sleep 2; done
+          sudo chmod -R a+rX /tmp/poc/out
+          for f in proof.log isolation.log ios.log; do echo "::group::$f"; cat "/tmp/poc/out/$f" || true; echo "::endgroup::"; done
+          grep -qx code=0 /tmp/poc/done
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: 'mac-${{ matrix.variant }}', path: /tmp/poc/out, retention-days: 5}

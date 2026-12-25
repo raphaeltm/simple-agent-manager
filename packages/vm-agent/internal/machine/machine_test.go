@@ -35,6 +35,8 @@ type fakeSAM struct {
 	key *rsa.PrivateKey
 	mu  sync.Mutex
 	got []seen
+	// answers replaces the usual answer for some paths.
+	answers map[string]any
 }
 
 func newFakeSAM(t *testing.T) *fakeSAM {
@@ -54,6 +56,10 @@ func newFakeSAM(t *testing.T) *fakeSAM {
 		f.mu.Lock()
 		f.got = append(f.got, seen{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(body)})
 		f.mu.Unlock()
+		if answer := f.answers[r.URL.Path]; answer != nil {
+			reply(w, 200, answer)
+			return
+		}
 		reply(w, 200, map[string]string{"answer": "from SAM"})
 	}))
 	t.Cleanup(f.Close)
