@@ -59,7 +59,6 @@ step install xcrun simctl install "$DEVICE" dd/Build/Products/Debug-iphonesimula
 step launch limit 60 xcrun simctl launch "$DEVICE" org.example.hello.Hello
 sleep 4
 step screenshot limit 60 xcrun simctl io "$DEVICE" screenshot "$OUT/simulator.png"
-ps -axo user,rss,command | awk -v u="$(id -un)" '$1==u {n++; s+=$2} END {printf "MEMORY %d processes, %.0f MB\n", n, s/1024}'
 xcrun simctl shutdown "$DEVICE"
 rm -rf "$OUT/result.xcresult"
 exit $FAILED

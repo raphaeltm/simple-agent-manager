@@ -1,0 +1,79 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/workspace/vm-agent/internal/acp"
+	"github.com/workspace/vm-agent/internal/agentsessions"
+	"github.com/workspace/vm-agent/internal/persistence"
+)
+
+// The agent process ends without warning, as in a power cut, and a new one starts on the same disk.
+func TestChatResumesAfterTheMachineRestarts(t *testing.T) {
+	s, _ := newRestoreRetryTestServer(t)
+	s.config.PersistenceDBPath = filepath.Join(t.TempDir(), "state.db")
+	s.config.ResumeSessionsOnStart = true
+	key := "ws:session"
+	mcp := []acp.McpServerEntry{{Name: acp.SamMcpServerName, URL: "https://api.example.test/mcp", Token: "test-session-token"}}
+	profile := profileOverrides{SettingsResolved: true, Model: "test-model", Effort: "high"}
+	task := taskCallbackContext{ProjectID: "project", TaskID: "task", WorkspaceID: "ws", TaskMode: "task", FreshWorkspace: true}
+	s.registerSessionMcpServers("ws", "session", mcp)
+	s.sessionProfileOvr[key], s.sessionTaskCtx = profile, map[string]taskCallbackContext{key: task}
+	if err := s.store.InsertTab(persistence.Tab{ID: "session", WorkspaceID: "ws", Type: "chat", AcpSessionID: "conversation-1"}); err != nil {
+		t.Fatal(err)
+	}
+	s.rememberSession("ws", "session", "claude-code", acp.AcpInteractionRuntimeConfig{})
+	files, _ := filepath.Glob(filepath.Join(s.rememberedSessionsDir(), "*"))
+	if len(files) != 1 {
+		t.Fatalf("saved %v", files)
+	}
+	if info, _ := os.Stat(files[0]); info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", info.Mode())
+	}
+
+	s.agentSessions = agentsessions.NewManager()
+	s.sessionHosts, s.sessionMcpServers = map[string]*acp.SessionHost{}, map[string][]acp.McpServerEntry{}
+	s.sessionProfileOvr, s.sessionTaskCtx = map[string]profileOverrides{}, nil
+
+	original, delay := restoreResumedSessionAgent, sessionResumeDelay
+	sessionResumeDelay = 0
+	defer func() {
+		restoreResumedSessionAgent, sessionResumeDelay = original, delay
+		s.stopSessionHost("ws", "session")
+	}()
+	var asked []string
+	restoreResumedSessionAgent = func(_ context.Context, _ *acp.SessionHost, agentType, conversation, _ string) error {
+		asked = append(asked, agentType+" "+conversation)
+		if len(asked) == 1 {
+			return errors.New("network is not up yet")
+		}
+		return nil
+	}
+	s.resumeRememberedSession(files[0])
+
+	if want := []string{"claude-code conversation-1", "claude-code conversation-1"}; !reflect.DeepEqual(asked, want) {
+		t.Fatalf("asked for %v", asked)
+	}
+	session, ok := s.agentSessions.Get("ws", "session")
+	if !ok || session.Status != agentsessions.StatusRunning || session.RoutedChatSessionID() != "chat" {
+		t.Errorf("session %+v", session)
+	}
+	task.FreshWorkspace = false
+	if s.sessionProfileOvr[key] != profile || s.sessionTaskCtx[key] != task || !reflect.DeepEqual(s.sessionMcpServers[key], mcp) || s.sessionHosts[key] == nil {
+		t.Errorf("settings lost: %+v %+v %+v", s.sessionProfileOvr[key], s.sessionTaskCtx[key], s.sessionMcpServers[key])
+	}
+}
+
+func TestChatSettingsStayOffDiskElsewhere(t *testing.T) {
+	s, _ := newRestoreRetryTestServer(t)
+	s.config.PersistenceDBPath = filepath.Join(t.TempDir(), "state.db")
+	s.rememberSession("ws", "session", "claude-code", acp.AcpInteractionRuntimeConfig{})
+	if _, err := os.Stat(s.rememberedSessionsDir()); !os.IsNotExist(err) {
+		t.Fatalf("a cloud workspace saved its chat settings: %v", err)
+	}
+}

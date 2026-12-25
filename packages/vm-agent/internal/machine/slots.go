@@ -175,9 +175,16 @@ func (m *slotManager) environment(slot *Slot) []string {
 		"METRICS_DB_PATH=" + filepath.Join(state, "metrics.db"),
 		"BOOTSTRAP_STATE_PATH=" + filepath.Join(state, "bootstrap-state.json"),
 		"RESOURCE_HISTORY_SPOOL_DIR=" + filepath.Join(state, "resource-history"),
+		"RESUME_SESSIONS_ON_START=true",
 		"HOME=" + home,
+		// Tools such as XcodeGen refuse to run without a user name.
+		"USER=" + slotUser(slot.Index),
+		"LOGNAME=" + slotUser(slot.Index),
 		"NPM_CONFIG_PREFIX=" + filepath.Join(home, ".npm-global"),
 		"SAM_AGENT_HOME=" + filepath.Join(home, ".local"),
+		// xcrun keeps its lookup cache here. Without a TMPDIR of its own a hidden Mac user has none,
+		// and every git, xcodebuild and simctl call spends about 20 seconds searching again.
+		"TMPDIR=" + filepath.Join(dir, "tmp"),
 		"SHELL=/bin/bash",
 		"LANG=C.UTF-8",
 		"PATH=" + path,
@@ -188,7 +195,7 @@ func (m *slotManager) environment(slot *Slot) []string {
 // after a reboot: the repository and the agent's own state are still in its directory.
 func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	dir := m.layout.SlotDir(slot.WorkspaceID)
-	for _, sub := range []string{"", "home", "work", "state", "bin"} {
+	for _, sub := range []string{"", "home", "work", "state", "bin", "tmp"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
 			return err
 		}

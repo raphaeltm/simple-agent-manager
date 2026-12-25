@@ -82,6 +82,7 @@ func runStandaloneMode(cfg *config.Config) {
 	}()
 
 	srv.SendNodeReady()
+	srv.ResumeRememberedSessions()
 
 	select {
 	case err := <-errCh:

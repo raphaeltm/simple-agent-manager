@@ -23,7 +23,10 @@ type Config struct {
 	// workspace slot on a registered machine, where it is the machine supervisor's broker:
 	// the slot then never holds the node token (internal/machine/broker.go).
 	NodeControlPlaneURL string
-	JWKSEndpoint        string
+	// ResumeSessionsOnStart keeps what a chat needs on disk and resumes it when the agent starts.
+	// Set where a workspace's disk outlives its agent: a slot on someone's own machine.
+	ResumeSessionsOnStart bool
+	JWKSEndpoint          string
 	// GitCredentialHelperPath is where standalone mode installs its git credential helper.
 	// Several slots share one machine, so each has its own.
 	GitCredentialHelperPath string
