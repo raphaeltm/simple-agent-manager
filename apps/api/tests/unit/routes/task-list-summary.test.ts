@@ -332,3 +332,28 @@ describe('GET /api/projects/:projectId/tasks?fields=summary', () => {
     expect(summary.length).toBeLessThan(100_000);
   });
 });
+
+describe('GET /api/projects/:projectId/tasks without fields', () => {
+  it('names the agent profile of each task and keeps a hint it cannot resolve', async () => {
+    const at = new Date(START).toISOString();
+    insert('agent_profiles', {
+      id: 'profile-1',
+      project_id: PROJECT,
+      user_id: OWNER,
+      name: 'Backend Implementation',
+      created_at: at,
+      updated_at: at,
+    });
+    seedTask(1, { agent_profile_hint: 'profile-1' });
+    seedTask(2, { agent_profile_hint: 'profile-deleted' });
+    seedTask(3);
+
+    const { tasks } = await list('');
+
+    expect(tasks.map((task) => [task.id, task.agentProfileHint])).toEqual([
+      [taskId(3), null],
+      [taskId(2), 'profile-deleted'],
+      [taskId(1), 'Backend Implementation'],
+    ]);
+  });
+});

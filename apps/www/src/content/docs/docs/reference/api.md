@@ -1337,7 +1337,8 @@ Connector lists; sam-mcp tool `project_insights`, `apps/api/src/routes/mcp/proje
 
 List the project's tasks, newest first. Optional query parameters: `status`, `minPriority`, `sort`
 (`createdAtDesc`, `updatedAtDesc` or `priorityDesc`), `limit` and `cursor`. The response is
-`{ tasks, nextCursor }`.
+`{ tasks, nextCursor }`. Page with `cursor` only in the default order: it continues by task ID, so with
+another `sort` later pages can miss tasks.
 
 Full tasks include descriptions, results and placement data, so a long page can be several
 megabytes. Add `fields=summary` when you only need to label, group or show the state of tasks: each
