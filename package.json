@@ -126,5 +126,11 @@
   "engines": {
     "node": "^22.23.4 || >=24.0.0",
     "pnpm": ">=9.5.0"
+  },
+  "pnpm": {
+    "patchedDependencies": {
+      "isomorphic-git@1.44.15": "patches/isomorphic-git@1.44.15.patch",
+      "@mastra/core@1.85.0": "patches/@mastra__core@1.85.0.patch"
+    }
   }
 }

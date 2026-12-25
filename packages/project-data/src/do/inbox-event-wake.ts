@@ -72,7 +72,7 @@ function line(event: ProjectEventRecord): string {
     actor && actor.kind !== 'system' && typeof actor.name === 'string'
       ? actor.name
           // eslint-disable-next-line no-control-regex -- stripping control characters is the point
-          .replace(/[\u0000-\u001f\u007f()[\]{}"“”<>]/g, ' ')
+          .replace(/[\u0000-\u001f\u007f()[\]{}"\u201c\u201d<>]/g, ' ')
           .replace(/\s+/g, ' ')
           .trim()
           .slice(0, 60)

@@ -122,7 +122,7 @@ function proseIsAllowed(words: string): boolean {
 }
 
 /** Punctuation that attaches to the word before it, so no space goes in front of it. */
-const ATTACHES_LEFT = /^[,.;:!?)'’]/;
+const ATTACHES_LEFT = /^[,.;:!?)'\u2019]/;
 /** How a sentence's last text part must end: terminal punctuation, then optional space. */
 const SENTENCE_END = /[.!?]\s*$/;
 

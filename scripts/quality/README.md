@@ -274,10 +274,15 @@ workspace packages built and takes about 10 seconds.
 - `maxWideCharacters`: V8 stores source at one byte per character, but at two bytes for the whole file
   as soon as one character is above U+00FF. Minification strips comments and esbuild escapes strings,
   so what is left are regular expressions, which it copies as written. Write such characters as
-  `\uXXXX`. The check prints the surroundings of each one.
+  `\uXXXX`. The check prints the surroundings of each one. For a dependency, use `pnpm patch`:
+  `patches/` holds two that only rewrite such characters. When either package is upgraded,
+  `pnpm install` stops with `ERR_PNPM_PATCH_NOT_APPLIED`: remove its entry from
+  `pnpm.patchedDependencies` in `package.json`, run this check, and patch the new version only if the
+  check still finds characters.
 
-Measured 2026-12-25 in workerd: heap after start 106 MB unminified, 61 MB minified. It starts advisory
-(`continue-on-error` in Build and Type Check, policy f9ae7f88) until its noise on real PRs is known.
+Measured 2026-12-25 in workerd: heap after start 106 MB unminified, 61 MB minified, 43 MB minified
+with no such character. It starts advisory (`continue-on-error` in Build and Type Check, policy
+f9ae7f88) until its noise on real PRs is known.
 
 ## No secret readback in CI code (policy 795e72a6)
 

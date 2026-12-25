@@ -1,0 +1,45 @@
+diff --git a/dist/run-registry-Ca8idv6o.js b/dist/run-registry-Ca8idv6o.js
+index fcc2c950a195bf84fdf38834041935dc8bb75e91..592d8042453209e9d73935a6d1a2d48f5d855f2f 100644
+--- a/dist/run-registry-Ca8idv6o.js
++++ b/dist/run-registry-Ca8idv6o.js
+@@ -1171,7 +1171,7 @@ const MAX_EXTENSION_LENGTH = 16;
+ const MAX_DISPLAY_LENGTH = 200;
+ const ANSI_ESCAPE_SEQUENCES = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+ const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/g;
+-const DIACRITICS = /[̀-ͯ]/g;
++const DIACRITICS = /[\u0300-\u036f]/g;
+ /** Extensions for files sent without a name; anything else is written without one. */
+ const EXTENSIONS_BY_MIME_TYPE = {
+ 	"application/json": "json",
+@@ -32712,7 +32712,7 @@ function listTool(host) {
+ 		}
+ 	});
+ }
+-const NUMBERED_LINE = /^\s*\d+│/;
++const NUMBERED_LINE = /^\s*\d+\u2502/;
+ /**
+ * The body a write stores. With `range`, its text spliced into the body read at `expectedVersion`.
+ * Without one, a body longer than one read returns is refused: the writer can only have seen part
+diff --git a/dist/workspace-DfOCXDG0.js b/dist/workspace-DfOCXDG0.js
+index df1a6ae7e887f032c38ddff43493d9bc7ec370c7..d624574ec5fa693abc8042e6f5446a562a58b7a2 100644
+--- a/dist/workspace-DfOCXDG0.js
++++ b/dist/workspace-DfOCXDG0.js
+@@ -6481,15 +6481,15 @@ const SHORT_TOKEN_THRESHOLD = 3;
+ const KANA_CHARS_PER_TOKEN = 1.35;
+ const DEFAULT_LANGUAGE_CONFIGS = [
+ 	{
+-		pattern: /[äöüßẞ]/i,
++		pattern: /[äöüß\u1e9e]/i,
+ 		averageCharsPerToken: 2.6
+ 	},
+ 	{
+-		pattern: /[éèêëàâîïôûùüÿçœæáíóúñ]/i,
++		pattern: /[éèêëàâîïôûùüÿç\u0153æáíóúñ]/i,
+ 		averageCharsPerToken: 3
+ 	},
+ 	{
+-		pattern: /[ąćęłńóśźżěščřžýůúďťň]/i,
++		pattern: /[\u0105\u0107\u0119\u0142\u0144ó\u015b\u017a\u017c\u011b\u0161\u010d\u0159\u017eý\u016fú\u010f\u0165\u0148]/i,
+ 		averageCharsPerToken: 2.5
+ 	},
+ 	{

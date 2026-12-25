@@ -59,7 +59,7 @@ export function normalizeProviderPrice(
     };
   }
 
-  const match = priceDisplay.match(/([$€£])\s*([0-9]+(?:\.[0-9]+)?)/);
+  const match = priceDisplay.match(/([$\u20ac£])\s*([0-9]+(?:\.[0-9]+)?)/);
   if (!match) {
     return {
       priceDisplay,

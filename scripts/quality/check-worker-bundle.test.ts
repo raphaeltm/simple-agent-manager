@@ -53,5 +53,7 @@ describe('worker bundle budget', () => {
     expect(config.keep_names ?? true).toBe(true);
     // The unminified bundle was 36 MB; a budget that admits it would not notice minify going away.
     expect(readWorkerBundleBudget().maxBytes).toBeLessThan(20_000_000);
+    // One is enough to double the source, so any allowance above zero protects nothing.
+    expect(readWorkerBundleBudget().maxWideCharacters).toBe(0);
   });
 });

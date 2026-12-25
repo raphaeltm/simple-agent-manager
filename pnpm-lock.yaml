@@ -139,6 +139,14 @@ catalogs:
       specifier: 3.25.76
       version: 3.25.76
 
+patchedDependencies:
+  '@mastra/core@1.85.0':
+    hash: 6sdcemgdaq7w2nmt6ab6npyq4m
+    path: patches/@mastra__core@1.85.0.patch
+  isomorphic-git@1.44.15:
+    hash: hu2luw626kk7gi2lhoo3x4ekqy
+    path: patches/isomorphic-git@1.44.15.patch
+
 importers:
 
   .:
@@ -257,7 +265,7 @@ importers:
         version: 0.6.2(hono@4.13.4)(valibot@1.5.0(typescript@5.9.3))
       '@mastra/core':
         specifier: 1.85.0
-        version: 1.85.0(@grpc/grpc-js@1.14.6)(@opentelemetry/api@1.10.0)(@valibot/to-json-schema@1.3.0(valibot@1.5.0(typescript@5.9.3)))(ai@7.0.173(zod@4.5.4))(express@5.3.0)(valibot@1.5.0(typescript@5.9.3))(zod-to-json-schema@3.25.2(zod@4.5.4))(zod@4.5.4)
+        version: 1.85.0(patch_hash=6sdcemgdaq7w2nmt6ab6npyq4m)(@grpc/grpc-js@1.14.6)(@opentelemetry/api@1.10.0)(@valibot/to-json-schema@1.3.0(valibot@1.5.0(typescript@5.9.3)))(ai@7.0.173(zod@4.5.4))(express@5.3.0)(valibot@1.5.0(typescript@5.9.3))(zod-to-json-schema@3.25.2(zod@4.5.4))(zod@4.5.4)
       '@modelcontextprotocol/server':
         specifier: 2.3.1
         version: 2.3.1
@@ -1065,7 +1073,7 @@ importers:
         version: 0.45.2(@cloudflare/workers-types@5.20260707.1)(@opentelemetry/api@1.10.0)(@types/better-sqlite3@7.6.13)(better-sqlite3@13.0.3)(kysely@0.28.17)
       isomorphic-git:
         specifier: 1.44.15
-        version: 1.44.15
+        version: 1.44.15(patch_hash=hu2luw626kk7gi2lhoo3x4ekqy)
       jose:
         specifier: 'catalog:'
         version: 6.2.17
@@ -12687,7 +12695,7 @@ snapshots:
     dependencies:
       '@lukeed/csprng': 1.1.0
 
-  '@mastra/core@1.85.0(@grpc/grpc-js@1.14.6)(@opentelemetry/api@1.10.0)(@valibot/to-json-schema@1.3.0(valibot@1.5.0(typescript@5.9.3)))(ai@7.0.173(zod@4.5.4))(express@5.3.0)(valibot@1.5.0(typescript@5.9.3))(zod-to-json-schema@3.25.2(zod@4.5.4))(zod@4.5.4)':
+  '@mastra/core@1.85.0(patch_hash=6sdcemgdaq7w2nmt6ab6npyq4m)(@grpc/grpc-js@1.14.6)(@opentelemetry/api@1.10.0)(@valibot/to-json-schema@1.3.0(valibot@1.5.0(typescript@5.9.3)))(ai@7.0.173(zod@4.5.4))(express@5.3.0)(valibot@1.5.0(typescript@5.9.3))(zod-to-json-schema@3.25.2(zod@4.5.4))(zod@4.5.4)':
     dependencies:
       '@a2a-js/sdk-v0_3': '@a2a-js/sdk@0.3.14(@grpc/grpc-js@1.14.6)(express@5.3.0)'
       '@a2a-js/sdk-v1': '@a2a-js/sdk@1.0.1(@grpc/grpc-js@1.14.6)(express@5.3.0)'
@@ -17316,7 +17324,7 @@ snapshots:
 
   isexe@4.0.0: {}
 
-  isomorphic-git@1.44.15:
+  isomorphic-git@1.44.15(patch_hash=hu2luw626kk7gi2lhoo3x4ekqy):
     dependencies:
       async-lock: 1.5.0
       clean-git-ref: 2.0.1
