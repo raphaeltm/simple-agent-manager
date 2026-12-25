@@ -5,10 +5,16 @@
  * A browser must never run those bytes as script, or render them as an active
  * document, on the API origin.
  */
-import { normalizeMimeType, OCTET_STREAM_MIME } from '@simple-agent-manager/shared';
+import {
+  LIBRARY_DEFAULTS,
+  normalizeMimeType,
+  OCTET_STREAM_MIME,
+} from '@simple-agent-manager/shared';
 
 import type { Env } from '../env';
 import { appFrameAncestors } from '../lib/app-origin';
+import { parsePositiveInt } from '../lib/route-helpers';
+import { errors } from '../middleware/error';
 
 /** Replace characters that could break out of a quoted Content-Disposition filename. */
 export function contentDispositionFilename(filename: string): string {
@@ -63,9 +69,9 @@ export function downloadContentType(storedMimeType: string): string {
  */
 export const INERT_DOCUMENT_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
-/** MIME types safe to render inline in a browser (images, PDF, markdown, inert HTML text, video).
- *  Keep in sync with PREVIEWABLE_IMAGE_MIMES + PREVIEWABLE_VIDEO_MIMES + PREVIEWABLE_MIMES in
- *  apps/web/src/lib/file-utils.ts */
+/** MIME types safe to render inline in a browser (images, PDF, markdown, inert HTML text, video,
+ *  audio). Keep in sync with PREVIEWABLE_IMAGE_MIMES + PREVIEWABLE_VIDEO_MIMES +
+ *  PREVIEWABLE_AUDIO_MIMES + PREVIEWABLE_MIMES in apps/web/src/lib/file-utils.ts */
 const PREVIEWABLE_MIMES = new Set([
   'image/png',
   'image/jpeg',
@@ -79,6 +85,18 @@ const PREVIEWABLE_MIMES = new Set([
   'video/webm',
   'video/quicktime',
   'video/ogg',
+  // A browser only ever decodes these as sound. The second name of a pair is what some
+  // browsers and phones report for the same format.
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/aac',
+  'audio/ogg',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/webm',
+  'audio/flac',
 ]);
 
 export function isInlinePreviewable(effectiveMimeType: string): boolean {
@@ -86,6 +104,9 @@ export function isInlinePreviewable(effectiveMimeType: string): boolean {
 }
 
 const PDF_SIGNATURE = new TextEncoder().encode('%PDF-');
+
+/** Leading bytes `hasPreviewableContent` needs to tell whether a stored PDF is one. */
+export const PDF_SIGNATURE_BYTES = PDF_SIGNATURE.length;
 
 function startsWithPdfSignature(bytes: ArrayBuffer): boolean {
   if (bytes.byteLength < PDF_SIGNATURE.length) return false;
@@ -102,7 +123,7 @@ export function hasPreviewableContent(effectiveMimeType: string, bytes: ArrayBuf
   return effectiveMimeType !== 'application/pdf' || startsWithPdfSignature(bytes);
 }
 
-/** No preview runs script: they only ever render images, PDFs, video and text. */
+/** No preview runs script: they only ever render images, PDFs, video, audio and text. */
 function previewSources(effectiveMimeType: string): string {
   switch (effectiveMimeType) {
     // Browser PDF viewers embed the document as an object and style their own
@@ -134,6 +155,60 @@ export function previewHeaders(
     contentType:
       effectiveMimeType === 'text/html' ? 'text/plain; charset=utf-8' : effectiveMimeType,
     contentSecurityPolicy: `${previewSources(effectiveMimeType)}; ${appFrameAncestors(env)}`,
+  };
+}
+
+/**
+ * The most an inline preview serves for this request. A file card states the most it will take
+ * (`maxBytes`), below the general ceiling (`FILE_PREVIEW_MAX_BYTES`): what it knows of the
+ * file's size may describe an earlier version. It can only lower the ceiling. The caller
+ * compares the file as stored now, before anything is read from storage.
+ */
+export function inlinePreviewCeiling(
+  env: Pick<Env, 'FILE_PREVIEW_MAX_BYTES'>,
+  askedMaxBytes: string | undefined
+): number {
+  // A value that is not a positive number must not switch the ceiling off (NaN compares false).
+  const general = parsePositiveInt(
+    env.FILE_PREVIEW_MAX_BYTES,
+    LIBRARY_DEFAULTS.FILE_PREVIEW_MAX_BYTES
+  );
+  if (askedMaxBytes === undefined) return general;
+  if (!/^[1-9]\d{0,14}$/.test(askedMaxBytes)) {
+    throw errors.badRequest('maxBytes must be a positive integer');
+  }
+  return Math.min(general, Number(askedMaxBytes));
+}
+
+/** Headers of an inline preview of a file with the given effective type, before any range. */
+export function inlinePreviewResponseHeaders(
+  effectiveMimeType: string,
+  filename: string,
+  env: Pick<Env, 'BASE_DOMAIN'>
+): Record<string, string> {
+  const { contentType, contentSecurityPolicy } = previewHeaders(effectiveMimeType, env);
+  return {
+    'Content-Type': contentType,
+    'Content-Disposition': `inline; filename="${contentDispositionFilename(filename)}"`,
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': contentSecurityPolicy,
+    'Accept-Ranges': 'bytes',
+  };
+}
+
+/** Headers of a download of a stored file: never rendered, whatever its type. */
+export function downloadResponseHeaders(
+  storedMimeType: string,
+  filename: string,
+  size: number
+): Record<string, string> {
+  return {
+    'Content-Type': downloadContentType(storedMimeType),
+    'Content-Length': String(size),
+    'Content-Disposition': `attachment; filename="${contentDispositionFilename(filename)}"`,
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
   };
 }
 

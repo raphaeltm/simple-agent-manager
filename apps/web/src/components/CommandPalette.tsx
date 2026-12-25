@@ -338,7 +338,7 @@ export function CommandPalette({
                     )}
                     {result.kind === 'tab' && (
                       <span className="text-xs text-tn-fg-dim shrink-0">
-                        {result.tab.kind === 'terminal' ? 'terminal' : 'chat'}
+                        chat
                       </span>
                     )}
                   </div>
@@ -369,7 +369,7 @@ function resultKey(result: PaletteResult): string {
 function resultIcon(result: PaletteResult): string {
   switch (result.kind) {
     case 'tab':
-      return result.tab.kind === 'terminal' ? '>' : '#';
+      return '#';
     case 'file':
       return '~';
     case 'command':

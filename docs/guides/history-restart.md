@@ -5,6 +5,11 @@ Raphaël approved restarting SAM's history in the same GitHub repository (idea
 the old `main` stays reachable under an archive tag so existing permalinks keep working. This page
 is the cut-over procedure. It has **not** been run; it needs Raphaël's timing.
 
+In a SAM session the shell has no GitHub token. An agent runs the read-only steps (`plan` and the
+`gh api` checks) through `exec_with_secrets` with `github: { access: "read" }`.
+`ruleset-open`, `ruleset-restore` and `run` change the ruleset, force-push `main`, push tags and
+create a release, so they need a repository admin's token: Raphaël runs those three.
+
 ## What already handles a new root
 
 | Path                                                     | How it copes                                                                                                                                                                                                                                                                       |

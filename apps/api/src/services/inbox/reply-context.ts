@@ -1,9 +1,6 @@
 /** Reuse the canonical, archive-aware transcript read; never copy a chat reply to D1/comments. */
-import {
-  formatMessageCursor,
-  type InboxConversation,
-  type TaskAttachment,
-} from '@simple-agent-manager/shared';
+import { conversationStreams, type InboxConversationPage } from '@simple-agent-manager/operations';
+import { formatMessageCursor, type TaskAttachment } from '@simple-agent-manager/shared';
 import { log, maybeJsonRecord } from '@simple-agent-manager/worker-core';
 import * as v from 'valibot';
 
@@ -20,14 +17,15 @@ export async function readInboxConversation(
     inboxRef: string;
     replyCursor?: string;
     responseCursor?: number;
+    /** Update notes are read from D1 by the caller; naming them here only keeps the rule whole. */
+    updateCursor?: string;
   }
-): Promise<InboxConversation> {
+): Promise<InboxConversationPage> {
   const before = getMessageCursor('before', input.replyCursor);
   const anchor = input.inboxRef.startsWith('ask:') ? input.inboxRef.slice(4) : input.inboxRef;
   // A continuation names the streams to advance. An omitted cursor must not restart
-  // an exhausted stream while the other still has pages. The initial read includes both.
-  const readReplies = input.responseCursor === undefined || input.replyCursor !== undefined;
-  const readResponses = input.replyCursor === undefined || input.responseCursor !== undefined;
+  // an exhausted stream while another still has pages. The initial read includes all of them.
+  const { replies: readReplies, responses: readResponses } = conversationStreams(input);
   const [page, comments] = await Promise.all([
     readReplies
       ? projectDataService.getMessages(
@@ -49,7 +47,7 @@ export async function readInboxConversation(
         })
       : { threads: [], hasMore: false, scanCursor: null },
   ]);
-  const replies: InboxConversation['replies'] = [];
+  const replies: InboxConversationPage['replies'] = [];
   for (const row of page.messages) {
     try {
       const reply = parseInboxReply(row, input.inboxRef);
@@ -88,7 +86,7 @@ export async function readInboxConversation(
 function parseInboxReply(
   row: Record<string, unknown>,
   inboxRef: string
-): InboxConversation['replies'][number] | null {
+): InboxConversationPage['replies'][number] | null {
   const raw = row.toolMetadata;
   const metadata = maybeJsonRecord(typeof raw === 'string' ? (JSON.parse(raw) as unknown) : raw);
   if (metadata?.source !== 'inbox_reply' || metadata.inboxRef !== inboxRef) return null;

@@ -135,7 +135,7 @@ or set a GitHub Environment variable when the name is forwarded. See `.claude/ru
 - `WRANGLER_PORT` — Local dev port (default: 8787)
 - `BASE_DOMAIN` — Set automatically by sync scripts
 - `SAM_INSTALLATION_ID` — Pulumi-generated, non-secret exact installation identity injected by generated deployment config. Missing or malformed values disable destructive provider-side orphan reconciliation; operators do not set this manually.
-- `GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS` — KV cache TTL for GitHub App installation tokens minted for workspace git access (default: `3000`)
+- `GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS` — KV cache TTL for GitHub App installation tokens minted for workspace git access, and for the App's granted permissions (default: `3000`)
 - `GITHUB_INSTALLATION_TOKEN_REFRESH_MARGIN_SECONDS` — Cached GitHub App installation tokens at or inside this margin before `expiresAt` are ignored and refreshed (default: `300`; capped at `1800`, half the one-hour token lifetime)
 - `CF_CONTAINER_ENABLED` — Enables Cloudflare Container instant-session runtime in generated deployment envs (default: `true`; set `false` to force VM runtime)
 - `CF_CONTAINER_SLEEP_AFTER` — Container idle sleep duration for instant-session runtime (default: `1h`)
@@ -266,7 +266,7 @@ Activity coalescing and binding caches are per Worker isolate. Delayed flushes c
 - `IDLE_CLEANUP_MAX_CANDIDATES_PER_SWEEP` — Maximum idle-cleanup schedules or workspace idle checks one ProjectData alarm pass takes, and maximum reporter-scoped task candidates inspected per check (default: `5`)
 - `WORKSPACE_RESOURCE_TIMELINE_MAX_CHUNKS` — Max chunks the session resource timeline lists; older ones are disclosed as omitted (default: `1000`)
 - `WORKSPACE_RESOURCE_ROLLUP_BUCKET_MS` / `WORKSPACE_RESOURCE_ROLLUP_MAX_BUCKETS` — Per-chunk rollup bucket width computed on upload, and the bucket cap that widens it (defaults: `60000` / `60`)
-- `WORKSPACE_IDLE_TIMEOUT_MS` — Installation default for how long an active chat session's workspace can go without messages or terminal activity before ProjectData retires it, once its runtime is conclusively dead; the project Workspace Idle Timeout setting overrides it (default: `7200000`)
+- `WORKSPACE_IDLE_TIMEOUT_MS` — Installation default for how long an active chat session's workspace can go without messages before ProjectData retires it, once its runtime is conclusively dead; the project Workspace Idle Timeout setting overrides it (default: `7200000`)
 - `WORKSPACE_IDLE_BACKOFF_BASE_MS` — First retry delay after a ProjectData workspace-idle check finds an idle workspace it cannot retire yet: inconclusive task candidates, a live or unprovable runtime, a missing project identity, or a failed check (default: `600000`; `packages/project-data/src/do/workspace-idle-timeouts.ts`)
 - `WORKSPACE_IDLE_BACKOFF_MAX_MS` — Maximum workspace-idle retry delay; the delay doubles from the base and resets on new activity or when the session wakes (default: `21600000`)
 - `DIAGNOSIS_COMPLETED_STEP_MIN_DELAY_MS` — Minimum re-arm delay for completed diagnosis steps (default: `1000`)
@@ -729,7 +729,7 @@ Transfer is counted before Git buffers a body. Expanded bytes include delta inst
 - `LIBRARY_LIST_DEFAULT_PAGE_SIZE` — Default file-list page size (default: 50)
 - `LIBRARY_LIST_MAX_PAGE_SIZE` — Maximum file-list page size (default: 200)
 - `LIBRARY_TAG_QUERY_BATCH_SIZE` — File IDs per tag metadata lookup query (default: 80, capped below D1 bind-variable limits)
-- `LIBRARY_PROJECT_DELETE_CLEANUP_BATCH_SIZE` — Maximum project-owned R2 library objects listed and deleted per page after project deletion (default: `1000`, capped at R2's page maximum)
+- `LIBRARY_PROJECT_DELETE_CLEANUP_BATCH_SIZE` — Maximum project-owned library and chat-attachment objects listed and deleted per R2 page after project deletion (default: `1000`, capped at R2's page maximum)
 - Other library upload, directory, search, preview, and encryption settings are listed in `apps/api/.env.example`.
 
 ### Codex OAuth Refresh Proxy (`CodexRefreshLock` DO + `/api/auth/codex-refresh`)
@@ -1005,17 +1005,19 @@ Connector protocol overrides (optional GitHub environment variables are forwarde
 
 The `exec_with_secrets` job supervisor reads these VM-agent process environment overrides (not Worker bindings):
 
-| Variable                         | Default   | Purpose                                                            |
-| -------------------------------- | --------- | ------------------------------------------------------------------ |
-| `SECRET_EXEC_TIMEOUT_MS`         | `600000`  | Default command deadline                                           |
-| `SECRET_EXEC_MAX_TIMEOUT_MS`     | `3600000` | Maximum caller deadline                                            |
-| `SECRET_EXEC_OUTPUT_BYTES`       | `65536`   | Returned/persisted bytes per output stream                         |
-| `SECRET_EXEC_MAX_ACTIVE`         | `8`       | Concurrent secret execution jobs per VM-agent process              |
-| `SECRET_EXEC_BODY_BYTES`         | `1048576` | Private start request body limit                                   |
-| `SECRET_EXEC_TRANSPORT_GRACE_MS` | `2000`    | Additional host transport cleanup grace after in-container cleanup |
-| `SECRET_EXEC_GRACE_MS`           | `1000`    | TERM-to-KILL grace for the in-container process group              |
+| Variable                               | Default   | Purpose                                                            |
+| -------------------------------------- | --------- | ------------------------------------------------------------------ |
+| `SECRET_EXEC_TIMEOUT_MS`               | `600000`  | Default command deadline                                           |
+| `SECRET_EXEC_MAX_TIMEOUT_MS`           | `3600000` | Maximum caller deadline                                            |
+| `SECRET_EXEC_OUTPUT_BYTES`             | `65536`   | Returned/persisted bytes per output stream                         |
+| `SECRET_EXEC_MAX_ACTIVE`               | `8`       | Concurrent secret execution jobs per VM-agent process              |
+| `SECRET_EXEC_MAX_ACTIVE_PER_WORKSPACE` | `6`       | How many of those jobs one workspace may hold                      |
+| `SECRET_EXEC_MAX_WAIT_MS`              | `8000`    | Longest a start or status call waits (`waitMs`) for a job to end   |
+| `SECRET_EXEC_BODY_BYTES`               | `1048576` | Private start request body limit                                   |
+| `SECRET_EXEC_TRANSPORT_GRACE_MS`       | `2000`    | Additional host transport cleanup grace after in-container cleanup |
+| `SECRET_EXEC_GRACE_MS`                 | `1000`    | TERM-to-KILL grace for the in-container process group              |
 
-Positive integer values override defaults. These are local VM-agent service/container configuration; generated cloud-init does not forward additional Worker variables for them. Existing `WORKSPACE_TOOL_TIMEOUT_MS` bounds start/status/cancel transport calls, not the accepted job lifetime. Project/profile/skill managed `isSecret` env values are placeholders in fresh ordinary delivery. Harness credentials and runtime secret files retain existing paths.
+Positive integer values override defaults. These are local VM-agent service/container configuration; generated cloud-init does not forward additional Worker variables for them. Existing `WORKSPACE_TOOL_TIMEOUT_MS` bounds start/status/cancel transport calls, not the accepted job lifetime; half of it also caps `waitMs`. Project/profile/skill managed `isSecret` env values are placeholders in fresh ordinary delivery. Harness credentials and runtime secret files retain existing paths.
 
 ## Durable GitHub trigger recovery
 
@@ -1044,3 +1046,17 @@ Archived chat Fork context: `ARCHIVED_FORK_HISTORY_MAX_CHARS` bounds retained hu
 ### External workload identity
 
 - `operations.workloadIdentityTokenTtlSeconds` — runtime Admin Settings → Operations control (not an environment variable) for exec_with_secrets OIDC lifetime; default `300`, allowed integer range `1`–`600`. Invalid values reject issuance. No additional keys; uses the installation RSA key under the distinct `/oidc` issuer.
+
+### Workspace connection tokens
+
+Browser chat, boot logs, files and Git use `POST /api/workspace-connection/token`
+(`apps/api/src/routes/workspace-connection.ts`). Human terminal routes are removed.
+
+| Variable                                | Default            | Description                                                                     |
+| --------------------------------------- | ------------------ | ------------------------------------------------------------------------------- |
+| `WORKSPACE_CONNECTION_TOKEN_EXPIRY_MS`  | `3600000` (1 hour) | Workspace connection JWT lifetime, capped by the signing session's hard expiry. |
+| `RATE_LIMIT_WORKSPACE_CONNECTION_TOKEN` | `60`               | Token requests per authenticated user per hour.                                 |
+
+These replace `TERMINAL_TOKEN_EXPIRY_MS` and `RATE_LIMIT_TERMINAL_TOKEN`; update any custom
+configuration using the old names. The JWT audience remains `workspace-terminal` for older
+running VM agents (`apps/api/src/services/jwt-keys.ts`).

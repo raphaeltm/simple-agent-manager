@@ -15,11 +15,6 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 	// Health check
 	register("GET /health", s.handleHealth)
 
-	// Terminal WebSocket (single-session and multi-session)
-	register("GET /terminal/ws", s.handleTerminalWS)
-	register("GET /terminal/ws/multi", s.handleMultiTerminalWS)
-	register("POST /terminal/resize", s.handleTerminalResize)
-
 	// Node/workspace management routes (control-plane authenticated).
 	register("GET /workspaces", s.handleListWorkspaces)
 	register("POST /workspaces", s.handleCreateWorkspace)
@@ -95,6 +90,9 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 	register("POST /workspaces/{workspaceId}/mcp/build-and-publish-jobs/{jobId}/collect", s.handleMcpBuildContextCollect)
 	register("POST /workspaces/{workspaceId}/mcp/build-and-publish-jobs/{jobId}/cancel", s.handleMcpBuildAndPublishJobCancel)
 
+	register("POST /workspaces/{workspaceId}/mcp/approved-commands", s.handleApprovedCommandStart)
+	register("GET /workspaces/{workspaceId}/mcp/approved-commands/{runId}", s.handleApprovedCommandStatus)
+	register("POST /workspaces/{workspaceId}/mcp/approved-commands/{runId}/cancel", s.handleApprovedCommandCancel)
 	register("POST /workspaces/{workspaceId}/mcp/secret-exec", s.handleMcpSecretExecStart)
 	register("GET /workspaces/{workspaceId}/mcp/secret-exec/{jobId}", s.handleMcpSecretExecStatus)
 	register("POST /workspaces/{workspaceId}/mcp/secret-exec/{jobId}/cancel", s.handleMcpSecretExecCancel)

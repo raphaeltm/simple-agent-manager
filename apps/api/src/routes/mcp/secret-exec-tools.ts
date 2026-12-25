@@ -1,4 +1,5 @@
 import {
+  DEFAULT_SECRET_EXEC_TIMEOUT_MS,
   type SecretExecRequest,
   type SecretExecResult,
   WORKLOAD_IDENTITY_AUDIENCE_MAX_LENGTH,
@@ -9,8 +10,13 @@ import * as v from 'valibot';
 
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
+import { log } from '../../lib/logger';
 import { getCredentialEncryptionKey } from '../../lib/secrets';
 import { errors } from '../../middleware/error';
+import {
+  buildGitHubJobEnvironment,
+  GITHUB_JOB_RESERVED_ENV_NAMES,
+} from '../../services/github-job-environment';
 import { recordOperationalJob } from '../../services/operational-job-observations';
 import { UNSUPPORTED_SECRET_EXEC_ENV_NAMES } from '../../services/secret-exec-env-names';
 import { getWorkloadIdentityMetadata } from '../../services/workload-identity-context';
@@ -18,6 +24,12 @@ import {
   signWorkloadIdentityToken,
   validateWorkloadAudience,
 } from '../../services/workload-identity-token';
+import {
+  type GitHubTokenRefusal,
+  gitHubTokenRefusal,
+  gitHubTokenRefusalCause,
+  mintWorkspaceGitHubToken,
+} from '../../services/workspace-github-token';
 import {
   getSecretExecutionEnv,
   resolveWorkspaceRuntimeAssetContext,
@@ -30,6 +42,7 @@ import {
   jsonRpcSuccess,
   type McpTokenData,
 } from './_helpers';
+import { secretExecErrorMessage, secretExecFailureCause } from './secret-exec-failures';
 import { proxySecretExecOnVm } from './workspace-tools';
 
 const literal = v.pipe(
@@ -38,6 +51,7 @@ const literal = v.pipe(
 );
 const unsupportedEnvNames = UNSUPPORTED_SECRET_EXEC_ENV_NAMES;
 const envKey = v.pipe(v.string(), v.regex(/^[A-Za-z_][A-Za-z0-9_]*$/));
+const waitMs = v.optional(v.pipe(v.number(), v.integer(), v.minValue(0)));
 export const SecretExecSchema = v.pipe(
   v.strictObject({
     argv: v.optional(v.pipe(v.array(literal), v.minLength(1))),
@@ -53,6 +67,7 @@ export const SecretExecSchema = v.pipe(
         ),
       })
     ),
+    github: v.optional(v.strictObject({ access: v.picklist(['read', 'write']) })),
     cwd: v.optional(
       v.pipe(
         literal,
@@ -61,6 +76,7 @@ export const SecretExecSchema = v.pipe(
     ),
     env: v.optional(v.record(envKey, literal)),
     timeoutMs: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1))),
+    waitMs,
     idempotencyKey: v.optional(v.pipe(literal, v.minLength(1))),
   }),
   v.check((r) => (r.argv !== undefined) !== (r.command !== undefined)),
@@ -70,7 +86,9 @@ export const SecretExecSchema = v.pipe(
       ![...r.secretNames, ...Object.keys(r.env ?? {})].some((name) => unsupportedEnvNames.has(name))
   )
 );
-const JobSchema = v.strictObject({ jobId: v.pipe(v.string(), v.regex(/^sx-[a-f0-9]{64}$/)) });
+const jobId = v.pipe(v.string(), v.regex(/^sx-[a-f0-9]{64}$/));
+const JobSchema = v.strictObject({ jobId });
+const JobStatusSchema = v.strictObject({ jobId, waitMs });
 
 const ResultSchema = v.object({
   jobId: v.string(),
@@ -80,6 +98,7 @@ const ResultSchema = v.object({
   exitCode: v.number(),
   timedOut: v.boolean(),
   redacted: v.boolean(),
+  patternRedacted: v.optional(v.boolean()),
   truncated: v.boolean(),
   execution: v.object({
     containerId: v.string(),
@@ -103,6 +122,7 @@ async function hash(value: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return [...new Uint8Array(digest)].map((n) => n.toString(16).padStart(2, '0')).join('');
 }
+/** What makes two requests the same command. waitMs is left out: it only changes how long to wait. */
 function stableRequest(request: SecretExecRequest): string {
   return JSON.stringify({
     argv: request.argv,
@@ -118,7 +138,44 @@ function stableRequest(request: SecretExecRequest): string {
     ),
     timeoutMs: request.timeoutMs,
     oidc: request.oidc,
+    github: request.github,
   });
+}
+
+/** What the agent is told. Fixed text only: an upstream message can carry credential material. */
+const GITHUB_REFUSAL_MESSAGES: Record<GitHubTokenRefusal, string> = {
+  not_github_repository: 'this project’s repository is not on GitHub.',
+  app_not_installed:
+    'the SAM GitHub App is not set up for this repository. A project owner can reconnect it in the project settings.',
+  owner_sign_in_required:
+    'the person this chat runs for must sign in to SAM with GitHub again. Ask them, then retry.',
+  repository_access_revoked:
+    'GitHub did not confirm that the person this chat runs for can still access this repository, or the SAM GitHub App no longer includes it.',
+  profile_policy_no_write:
+    'this chat’s agent profile allows no GitHub write access. Use access "read", or ask a person to change the profile’s GitHub access.',
+  profile_policy_invalid:
+    'this chat’s agent profile has a GitHub access setting that cannot be applied. Ask a person to save it again.',
+  github_refused:
+    'GitHub refused the token request. The profile may ask for a permission the GitHub App does not have.',
+  github_unavailable: 'GitHub is unavailable or rate limiting. Retry in a few minutes.',
+  internal_error: 'SAM could not get a token. Retry once, then report it.',
+};
+
+/** A keyed request may be a retry of a call that did start the command before its answer was lost. */
+const notStarted = (request: SecretExecRequest) =>
+  request.idempotencyKey
+    ? 'This call did not start the command. If an earlier call with this idempotencyKey got no answer, that one may have run it: check before you repeat the change, and keep the same key.'
+    : 'The command did not run.';
+
+/** A request problem `github` adds, or null. Checked before anything is resolved or minted. */
+function gitHubRequestProblem(request: SecretExecRequest): string | null {
+  if (!request.github) return null;
+  if (request.github.access === 'write' && !request.idempotencyKey) {
+    return 'github access "write" requires an idempotencyKey, so a retried call cannot repeat the change';
+  }
+  const named = new Set([...request.secretNames, ...Object.keys(request.env ?? {})]);
+  const reserved = GITHUB_JOB_RESERVED_ENV_NAMES.find((name) => named.has(name));
+  return reserved ? `github sets ${reserved} itself: remove it from secretNames and env` : null;
 }
 /** Future decision/classifier seam: validation and authorization precede secret resolution. */
 export async function handleSecretExec(
@@ -136,6 +193,7 @@ export async function handleSecretExec(
     );
   }
   const input = { workspaceId: token.workspaceId, agentSessionId: token.agentSessionId };
+  let sentJobId: string | null = null;
   try {
     const db = drizzle(env.DATABASE, { schema });
     const context = await resolveWorkspaceRuntimeAssetContext(db, input);
@@ -163,9 +221,11 @@ export async function handleSecretExec(
           );
         }
       }
+      const gitHubProblem = gitHubRequestProblem(request);
+      if (gitHubProblem) return jsonRpcError(requestId, INVALID_PARAMS, gitHubProblem);
       const fingerprint = await hash(stableRequest(request));
       const jobId = `sx-${await hash(`${token.workspaceId}\0${token.agentSessionId}\0${request.idempotencyKey ?? crypto.randomUUID()}`)}`;
-      const { envVars } = await getSecretExecutionEnv(
+      let { envVars } = await getSecretExecutionEnv(
         db,
         input,
         getCredentialEncryptionKey(env),
@@ -200,7 +260,60 @@ export async function handleSecretExec(
         envVars.push({ key: WORKLOAD_IDENTITY_TOKEN_ENV, value, isSecret: true });
         selectedNames.push(WORKLOAD_IDENTITY_TOKEN_ENV);
       }
-      result = await proxySecretExecOnVm(env, token, 'start', jobId, {
+      let jobEnv = request.env;
+      let timeoutMs = request.timeoutMs;
+      if (request.github) {
+        const { access } = request.github;
+        // Sent with the job: a VM's own default could outlast the token chosen for this one.
+        const gitHubTimeoutMs = request.timeoutMs ?? DEFAULT_SECRET_EXEC_TIMEOUT_MS;
+        timeoutMs = gitHubTimeoutMs;
+        const details = {
+          workspaceId: token.workspaceId,
+          projectId: token.projectId,
+          userId: token.userId,
+          agentSessionId: token.agentSessionId,
+          profileId: context.agentProfileId,
+          jobId,
+          access,
+        };
+        let minted: { token: string; expiresAt: string };
+        try {
+          minted = await mintWorkspaceGitHubToken(env, db, {
+            workspaceId: token.workspaceId,
+            // The running session's profile, which can differ from the workspace's.
+            profileId: context.agentProfileId,
+            access,
+            minRemainingSeconds: gitHubTimeoutMs / 1000,
+          });
+        } catch (err) {
+          const reason = gitHubTokenRefusal(err);
+          log.warn('secret_exec.github_token_refused', {
+            ...details,
+            reason,
+            ...gitHubTokenRefusalCause(err),
+          });
+          return jsonRpcError(
+            requestId,
+            INTERNAL_ERROR,
+            `No GitHub token (${reason}): ${GITHUB_REFUSAL_MESSAGES[reason]} ${notStarted(request)}`
+          );
+        }
+        log.info('secret_exec.github_token_issued', { ...details, expiresAt: minted.expiresAt });
+        const gitHub = buildGitHubJobEnvironment(
+          minted.token,
+          request.env?.GIT_CONFIG_PARAMETERS ??
+            envVars.find((item) => item.key === 'GIT_CONFIG_PARAMETERS' && !item.isSecret)?.value
+        );
+        // The minted token replaces a stored variable of the same name for this job.
+        const injected = new Set([
+          ...gitHub.secrets.map((item) => item.key),
+          ...Object.keys(gitHub.env),
+        ]);
+        envVars = [...envVars.filter((item) => !injected.has(item.key)), ...gitHub.secrets];
+        selectedNames.push(...gitHub.secrets.map((item) => item.key));
+        jobEnv = { ...request.env, ...gitHub.env };
+      }
+      const body = {
         jobId,
         agentSessionId: token.agentSessionId,
         userId: token.userId,
@@ -211,16 +324,19 @@ export async function handleSecretExec(
         command: request.command,
         shell: request.shell,
         cwd: request.cwd,
-        env: request.env,
-        timeoutMs: request.timeoutMs,
+        env: jobEnv,
+        timeoutMs,
         secretNames: selectedNames,
         managedEnv: envVars,
-      });
+      };
+      sentJobId = jobId;
+      result = await proxySecretExecOnVm(env, token, 'start', jobId, body, request.waitMs);
     } else {
-      const parsed = v.safeParse(JobSchema, params);
+      const parsed = v.safeParse(operation === 'status' ? JobStatusSchema : JobSchema, params);
       if (!parsed.success)
-        return jsonRpcError(requestId, INVALID_PARAMS, 'Invalid execution jobId');
-      result = await proxySecretExecOnVm(env, token, operation, parsed.output.jobId);
+        return jsonRpcError(requestId, INVALID_PARAMS, 'Invalid execution jobId or waitMs');
+      const job: v.InferOutput<typeof JobStatusSchema> = parsed.output;
+      result = await proxySecretExecOnVm(env, token, operation, job.jobId, undefined, job.waitMs);
     }
     const snapshot = v.safeParse(ResultSchema, result);
     if (!snapshot.success) throw new Error('Invalid execution response');
@@ -245,12 +361,16 @@ export async function handleSecretExec(
     return jsonRpcSuccess(requestId, {
       content: [{ type: 'text', text: JSON.stringify(snapshot.output) }],
     });
-  } catch {
+  } catch (err) {
     // No remote body/exception echo: transport and decryption failures can carry secrets.
-    return jsonRpcError(
-      requestId,
-      INTERNAL_ERROR,
-      'Secret execution unavailable: verify the active session, selected names and VM compatibility'
-    );
+    log.warn('secret_exec.failed', {
+      operation,
+      workspaceId: token.workspaceId,
+      projectId: token.projectId,
+      agentSessionId: token.agentSessionId,
+      ...(sentJobId ? { jobId: sentJobId } : {}),
+      ...secretExecFailureCause(err),
+    });
+    return jsonRpcError(requestId, INTERNAL_ERROR, secretExecErrorMessage(err, sentJobId));
   }
 }

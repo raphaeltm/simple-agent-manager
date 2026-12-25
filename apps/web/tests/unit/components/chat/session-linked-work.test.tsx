@@ -52,7 +52,7 @@ vi.mock('../../../../src/lib/api', async (importOriginal) => ({
   getChatSession: (...args: unknown[]) => mockGetChatSession(...args),
   getWorkspace: (...args: unknown[]) => mockGetWorkspace(...args),
   getNode: (...args: unknown[]) => mockGetNode(...args),
-  getTerminalToken: vi.fn().mockResolvedValue({ token: 'test-token' }),
+  getWorkspaceConnectionToken: vi.fn().mockResolvedValue({ token: 'test-token' }),
   resetIdleTimer: vi.fn().mockResolvedValue({ cleanupAt: Date.now() + 1_800_000 }),
   sendFollowUpPrompt: vi.fn(),
   cancelAgentPrompt: vi.fn(),

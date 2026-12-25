@@ -150,6 +150,9 @@ func TestSecretExecReadonlyNamesRejected(t *testing.T) {
 
 func TestSecretExecAcceptedJobSurvivesRequestAndRetriesDoNotReplay(t *testing.T) {
 	s, key := secretExecTestServer(t)
+	// Run through the shipped HTTP router with no human-terminal machinery.
+	mux := http.NewServeMux()
+	s.setupRoutes(mux)
 	store, err := persistence.Open(filepath.Join(t.TempDir(), "jobs.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -166,12 +169,11 @@ func TestSecretExecAcceptedJobSurvivesRequestAndRetriesDoNotReplay(t *testing.T)
 	call := func(ctx context.Context, input secretExecRequest) *httptest.ResponseRecorder {
 		raw, _ := json.Marshal(input)
 		req := httptest.NewRequest(http.MethodPost, "/workspaces/ws/mcp/secret-exec", bytes.NewReader(raw)).WithContext(ctx)
-		req.SetPathValue("workspaceId", "ws")
 		req.Header.Set("Authorization", "Bearer "+signWorkspaceCreateNodeToken(t, key, s.config.NodeID, "ws"))
 		req.Header.Set("X-SAM-Node-Id", s.config.NodeID)
 		req.Header.Set("X-SAM-Workspace-Id", "ws")
 		rec := httptest.NewRecorder()
-		s.handleMcpSecretExecStart(rec, req)
+		mux.ServeHTTP(rec, req)
 		return rec
 	}
 	ctx, cancel := context.WithCancel(context.Background())

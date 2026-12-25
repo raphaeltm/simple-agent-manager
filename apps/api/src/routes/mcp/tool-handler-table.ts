@@ -6,6 +6,7 @@ import type { Env } from '../../env';
 import type { JsonRpcResponse, McpTokenData } from './_helpers';
 import { handleReplyToEmail } from './agent-email-tools';
 import { handleListAiModels, handleRunAiModel } from './agent-model-tools';
+import { handleApprovedCommand } from './approved-command-tools';
 import {
   handleBuildAndPublish,
   handleCancelPublish,
@@ -60,6 +61,7 @@ import {
   handleSearchKnowledge,
   handleUpdateKnowledge,
 } from './knowledge-tools';
+import { handleDeleteLibraryFile, handleDeleteLibraryFiles } from './library-delete-tools';
 import {
   handleDisplayFromLibrary,
   handleDownloadLibraryFile,
@@ -67,6 +69,7 @@ import {
   handleReplaceLibraryFile,
   handleUploadToLibrary,
 } from './library-tools';
+import { handleUpdateLibraryFile } from './library-update-tool';
 import {
   handleAckMessage,
   handleGetPendingMessages,
@@ -210,6 +213,12 @@ export const MCP_TOOL_HANDLERS: ReadonlyMap<string, McpToolHandler> = new Map<
   McpToolHandler
 >([
   ...OPERATIONS_TOOL_HANDLERS,
+  ...(['list', 'status', 'propose', 'run', 'cancel'] as const).map(
+    (method): [string, McpToolHandler] => [
+      `approved_commands_${method}`,
+      (id, args, token, env) => handleApprovedCommand(id, args, token, env, method),
+    ]
+  ),
   ['list_ai_models', handleListAiModels],
   ['run_ai_model', handleRunAiModel],
   ['update_task_status', handleUpdateTaskStatus],
@@ -276,6 +285,9 @@ export const MCP_TOOL_HANDLERS: ReadonlyMap<string, McpToolHandler> = new Map<
   ['upload_to_library', handleUploadToLibrary],
   ['replace_library_file', handleReplaceLibraryFile],
   ['display_from_library', handleDisplayFromLibrary],
+  ['delete_library_file', handleDeleteLibraryFile],
+  ['delete_library_files', handleDeleteLibraryFiles],
+  ['update_library_file', handleUpdateLibraryFile],
   ['list_triggers', handleListTriggers],
   ['get_trigger', handleGetTrigger],
   ['create_trigger', handleCreateTrigger],

@@ -3,7 +3,7 @@ import { MigrationSafetyError } from './d1-migration-io.js';
 /**
  * Code-reviewed tables that legitimately shrink between deploys (retention purges, TTL
  * cleanup), so the post-migration row-count gate allows a bounded decrease for them. The
- * Operations telemetry and approval tables are purged daily by
+ * Operations telemetry (including shadow memory predictions) and approval tables are purged daily by
  * `apps/api/src/scheduled/operations-telemetry-retention.ts`. Pull request check
  * observations are pruned by ordinary GitHub webhook traffic when a head commit is replaced
  * or no tracked pull request matches it (`apps/api/src/services/github-pull-request-events.ts`,
@@ -32,6 +32,7 @@ export const DEFAULT_D1_MIGRATION_CHURNING_TABLES = [
   'DATABASE.session_snapshot_traces',
   'DATABASE.session_snapshots',
   'DATABASE.sessions',
+  'DATABASE.task_memory_predictions',
   'DATABASE.trigger_executions',
   'DATABASE.verifications',
   'DATABASE.vm_provisioning_leases',

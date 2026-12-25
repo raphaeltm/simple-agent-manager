@@ -1,6 +1,10 @@
 import { DEFAULT_ROW_USAGE_INTERVAL_MS } from '@simple-agent-manager/project-data';
 
-import { type AdminSettingDefinition, integerDefinition } from './admin-setting-definitions';
+import {
+  type AdminSettingDefinition,
+  integerDefinition,
+  switchDefinition,
+} from './admin-setting-definitions';
 import {
   OPERATIONS_TELEMETRY_DEFAULTS,
   OPERATIONS_TELEMETRY_DESCRIPTIONS,
@@ -21,6 +25,14 @@ export const OPERATIONS_TELEMETRY_SETTINGS: AdminSettingDefinition[] = (
 );
 
 OPERATIONS_TELEMETRY_SETTINGS.push(
+  // A kill switch: an unusable stored value stops the predictions.
+  switchDefinition(
+    'operations.memoryPredictionShadowEnabled',
+    true,
+    'Operations',
+    'Record memory predictions when a VM task is dispatched. They are only compared later with real use and never change a task.',
+    { unavailableValue: false }
+  ),
   integerDefinition(
     'operations.projectDataRowUsageIntervalMs',
     DEFAULT_ROW_USAGE_INTERVAL_MS,

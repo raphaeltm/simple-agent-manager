@@ -20,7 +20,6 @@ type startupPreservationState struct {
 	workspaceID, sessionID, id, generation string
 	next                                   uint64
 	active                                 map[uint64]*startupPreservationRequest
-	ptyDrained                             chan struct{}
 	drained                                chan struct{}
 }
 type startupPreservationRequest struct {
@@ -112,9 +111,6 @@ func (s *Server) quiesceStartupPreservation(ctx context.Context, input *sessionS
 	if err := s.fenceStartupSessionHost(input); err != nil {
 		return err
 	}
-	if err := s.drainStartupPTY(ctx, input.runtime); err != nil {
-		return err
-	}
 	check := s.startupPreservationProcessCheck
 	if check == nil {
 		check = verifyStandalonePreservationProcesses
@@ -142,37 +138,6 @@ func (s *Server) fenceStartupSessionHost(input *sessionSnapshotHandlerInput) err
 	return nil
 }
 
-// A timed-out close remains owned by this fence. A retry must wait for the
-// same close loop, so no delayed signal can race a later capture's helpers.
-func (s *Server) drainStartupPTY(ctx context.Context, runtime *WorkspaceRuntime) error {
-	gate := &s.startupPreservation
-	gate.mu.Lock()
-	if gate.ptyDrained == nil {
-		gate.ptyDrained = make(chan struct{})
-		done := gate.ptyDrained
-		go func() {
-			if runtime.PTY != nil {
-				runtime.PTY.CloseAllSessions()
-			}
-			close(done)
-		}()
-	}
-	done := gate.ptyDrained
-	gate.mu.Unlock()
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("drain startup terminals: %w", ctx.Err())
-	}
-}
-
-// The common route fence drains sync writes and existing WebSockets. Known
-// async jobs refuse capture; host startup is fenced at its common restart path.
-// Standalone heartbeat deployment work is disabled by RoleStandalone; remaining
-// callback/report/token loops write only network/state.db, outside repo/HOME.
-// Capture holds the ordinary chat/workspace locks. Unknown child/orphan writers
-// then fail the PID-1 inventory proof rather than being killed or discarded.
 func (s *Server) holdAndDrainStartupRequests(ctx context.Context, input *sessionSnapshotHandlerInput) error {
 	gate := &s.startupPreservation
 	gate.mu.Lock()

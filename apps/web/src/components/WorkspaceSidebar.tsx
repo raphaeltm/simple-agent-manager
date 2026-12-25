@@ -27,7 +27,7 @@ export interface SessionTokenUsage {
 
 export interface SidebarTab {
   id: string;
-  kind: 'terminal' | 'chat';
+  kind: 'chat';
   sessionId: string;
   /** The agent session Stop acts on; chat rows without one cannot be stopped. */
   agentSessionId?: string | null;

@@ -196,6 +196,8 @@ export async function notifyTaskFailed(
       : buildActionUrl(opts.projectId, opts.sessionId),
     metadata: {
       projectName: opts.projectName,
+      // Names the item, so the person's inbox is read again (`notificationTouchesInbox`).
+      ...(opts.inboxRef ? { inboxRef: opts.inboxRef } : {}),
     },
   });
 }

@@ -1,4 +1,6 @@
-import { expect, type Page, type Route,test } from '@playwright/test';
+import { expect, type Page, type Route, test } from '@playwright/test';
+
+import { assertNoOverflow, screenshot } from './audit-helpers';
 
 // ---------------------------------------------------------------------------
 // Mock Data
@@ -272,28 +274,36 @@ async function setupMocks(page: Page, options: {
     fileError = false,
   } = options;
 
+  await page.addInitScript(() => {
+    localStorage.setItem('sam-onboarding-wizard-dismissed-user-test-1', 'true');
+  });
+
   await page.route('**/api/**', async (route: Route) => {
     const url = route.request().url();
 
     // Auth
-    if (url.includes('/api/auth/me')) {
+    if (url.includes('/api/auth/')) {
       return route.fulfill({ json: MOCK_USER });
     }
+
+    const path = new URL(url).pathname;
+    if (path === '/api/credentials') return route.fulfill({ json: [] });
+    if (path === '/api/agents') return route.fulfill({ json: { agents: [] } });
+    if (path === '/api/projects') return route.fulfill({ json: { projects: [MOCK_PROJECT], nextCursor: null } });
+    if (path.endsWith('/members')) return route.fulfill({ json: { members: [], inviteLinks: [], accessRequests: [] } });
+    if (path.endsWith('/agent-profiles') || path.endsWith('/skills')) return route.fulfill({ json: { items: [] } });
 
     // Project detail
     if (url.match(/\/api\/projects\/[^/]+$/) && !url.includes('sessions') && !url.includes('files') && !url.includes('git')) {
       return route.fulfill({ json: { ...MOCK_PROJECT, sessions: [session] } });
     }
 
-    // Session detail
-    if (url.includes('/sessions/') && url.includes('/detail')) {
-      return route.fulfill({
-        json: {
-          ...session,
-          messages: messages,
-          hasMore: false,
-        },
-      });
+    // Session state and detail use the current project-chat response envelope.
+    if (url.includes(`/sessions/${session.id}/state`)) {
+      return route.fulfill({ json: { state: null, agentSessionId: session.agentSessionId, agentType: 'claude-code' } });
+    }
+    if (new URL(url).pathname === `/api/projects/proj-test-1/sessions/${session.id}`) {
+      return route.fulfill({ json: { session, messages, hasMore: false, state: null } });
     }
 
     // Session list
@@ -356,8 +366,8 @@ async function setupMocks(page: Page, options: {
       return route.fulfill({ json: gitDiff });
     }
 
-    // Terminal token (for workspace ports)
-    if (url.includes('/terminal/token')) {
+    // Workspace connection token (for workspace ports)
+    if (url.includes('/workspace-connection/token')) {
       return route.fulfill({ json: { token: 'mock-token', expiresAt: new Date(Date.now() + 86400000).toISOString(), workspaceUrl: 'https://ws-test-1.example.com' } });
     }
 
@@ -372,18 +382,6 @@ async function setupMocks(page: Page, options: {
 
   // Block WebSocket connections to prevent real connection attempts
   await page.route('**/ws/**', (route) => route.abort());
-}
-
-async function assertNoOverflow(page: Page) {
-  const overflow = await page.evaluate(() => ({
-    docOverflow: document.documentElement.scrollWidth > window.innerWidth,
-    bodyOverflow: document.body.scrollWidth > window.innerWidth,
-    docWidth: document.documentElement.scrollWidth,
-    bodyWidth: document.body.scrollWidth,
-    viewportWidth: window.innerWidth,
-  }));
-  expect(overflow.docOverflow, `Document scrollWidth (${overflow.docWidth}) exceeds viewport (${overflow.viewportWidth})`).toBe(false);
-  expect(overflow.bodyOverflow, `Body scrollWidth (${overflow.bodyWidth}) exceeds viewport (${overflow.viewportWidth})`).toBe(false);
 }
 
 /**
@@ -408,11 +406,7 @@ async function expandSessionHeader(page: Page) {
 }
 
 async function takeScreenshot(page: Page, name: string) {
-  await page.waitForTimeout(600);
-  await page.screenshot({
-    path: `../../.codex/tmp/playwright-screenshots/${name}.png`,
-    fullPage: true,
-  });
+  await screenshot(page, name, { scopeToProject: true });
 }
 
 // ===========================================================================

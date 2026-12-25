@@ -577,12 +577,23 @@ describe('a typed chat message answers the chat’s open questions', () => {
       updated_at: 1,
     });
     const broadcast = vi.fn();
+    // The asked person's open inbox is told; the other chat's and other project's are not.
+    const signalled: [string, string | null][] = [];
+    const notification = {
+      idFromName: (name: string) => name,
+      get: (name: string) => ({
+        signalInboxChanged: async (projectId: string | null) => {
+          signalled.push([name, projectId]);
+        },
+      }),
+    };
     const closed = await closeQuestionAsksForHumanMessage(
-      env as never,
+      { ...env, NOTIFICATION: notification } as never,
       { projectId: P1, sessionId: 'chat-1', messageId: 'msg-1', messageCreatedAt: Date.now() },
       broadcast
     );
     expect(closed).toBe(2);
+    await vi.waitFor(() => expect(signalled).toEqual([['owner', P1]]));
     for (const id of [a.id, b.id]) {
       expect(askRow(id)).toMatchObject({ status: 'answered' });
       expect(askRow(id).notified_at).not.toBeNull();

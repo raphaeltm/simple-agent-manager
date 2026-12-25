@@ -192,13 +192,13 @@ Do not tell the human you are blocked because of an environment assumption you h
 ### Required Procedure Before Reporting a Blocker
 
 1. **Name the suspected blocker.** Example: "GitHub CLI may not be authenticated" or "the API tests may fail because dependencies are missing."
-2. **Run the direct check.** Examples: `gh auth status`, `git remote -v`, `pnpm install`, documented package build order, `test -f <path>`, `which <binary>`.
+2. **Run the direct check.** Examples: `gh repo view` through `exec_with_secrets` with `github: { access: "read" }` (the shell has no GitHub token), `git remote -v`, `pnpm install`, documented package build order, `test -f <path>`, `which <binary>`.
 3. **Try the obvious local recovery path** if the first failure has a standard remedy documented in the repo or tool output.
 4. **Only then report the blocker**, including the exact check performed and why the result really prevents progress.
 
 ### Never Do This
 
-- Assume GitHub auth is missing without running `gh auth status`
+- Assume GitHub access is missing because `gh` fails in the shell, without trying it through `exec_with_secrets`
 - Assume validation cannot run without trying `pnpm install` or the repo's documented build order
 - Assume a file/path/config is absent without checking the filesystem
 - Give up after the first failed command when the failure itself points to the next verification step
