@@ -334,6 +334,11 @@ func TestOwnerLimitAndFailureReport(t *testing.T) {
 
 	broken := newRig(t, &stubLauncher{fail: fmt.Errorf("no space left")})
 	broken.create(t, "WS9")
+	broken.create(t, "WS8")
+	eventually(t, "workspaces that never started give their places back", func() bool { return len(broken.slots.list()) == 0 })
+	if w := broken.create(t, "WS7"); w.Code != http.StatusAccepted {
+		t.Fatalf("a new workspace after two failed ones: %d %s", w.Code, w.Body)
+	}
 	eventually(t, "the failure is reported to SAM", func() bool {
 		calls := broken.sam.calls("/api/workspaces/WS9/provisioning-failed")
 		return len(calls) == 1 && calls[0].auth == "Bearer cb-WS9" && strings.Contains(calls[0].body, "no space left")

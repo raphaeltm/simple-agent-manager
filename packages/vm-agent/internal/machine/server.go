@@ -162,7 +162,14 @@ func (s *server) provision(slot *Slot, req createRequest, body []byte, header ht
 		return
 	}
 	slog.Error("machine: workspace could not start", "workspaceId", slot.WorkspaceID, "error", err)
-	// The slot stays until SAM deletes the workspace, so its files can still be looked at.
+	if s.base.Err() != nil {
+		return // The service is restarting. The next one adopts the slot.
+	}
+	// Free the place now: SAM does not always delete a workspace that never started, and a slot left
+	// behind would count against the owner's limit for good. The reason is in the log and in SAM.
+	if err := s.slots.remove(s.base, slot); err != nil {
+		slog.Error("machine: failed workspace not removed", "workspaceId", slot.WorkspaceID, "error", err)
+	}
 	path := "/api/workspaces/" + url.PathEscape(slot.WorkspaceID) + "/provisioning-failed"
 	message := map[string]string{"errorMessage": "This machine could not start the workspace: " + err.Error()}
 	if err := retry(s.base, 5, func() error { return s.cp.post(s.base, path, req.CallbackToken, message, nil) }); err != nil {
