@@ -37,6 +37,7 @@ import {
  */
 export {
   buildQueryPersistStorageKey,
+  isSavedProjectCopy,
   PERSISTED_QUERY_OPERATIONS,
   QUERY_PERSIST_MAX_AGE_MS,
   QUERY_PERSIST_RESTORE_TIMEOUT_MS,
@@ -111,7 +112,12 @@ function isCurrent(written: WrittenState | undefined, state: DehydratedQuery['st
 
 export function createIdbQueryPersister(
   storageKey: string,
-  options: { throttleMs?: number; store?: UseStore } = {}
+  options: {
+    throttleMs?: number;
+    store?: UseStore;
+    /** Records to leave as they are: not restored, and so never rewritten or deleted. */
+    ignores?: (query: DehydratedQuery) => boolean;
+  } = {}
 ): CancellablePersister {
   const throttleMs = options.throttleMs ?? QUERY_PERSIST_THROTTLE_MS;
   const store = options.store ?? defaultStore;
@@ -238,11 +244,12 @@ export function createIdbQueryPersister(
           (key) => !key.startsWith(`${QUERY_PERSIST_KEY_PREFIX}:${QUERY_PERSIST_SCHEMA_VERSION}:`)
         ).catch(() => undefined);
 
-        // Everything found is tracked, restored or not, so the next write deletes
+        // Everything else found is tracked, restored or not, so the next write deletes
         // the records that did not make it into the cache.
         const found: DehydratedQuery[] = [];
         records.forEach((query, index) => {
           const key = String(keys[index]);
+          if (Array.isArray(query?.queryKey) && options.ignores?.(query)) return;
           written.set(key, query?.state ?? {});
           if (query?.state && Array.isArray(query.queryKey) && recordKey(query.queryHash) === key) {
             found.push(query);

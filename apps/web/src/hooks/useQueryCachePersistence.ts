@@ -5,6 +5,7 @@ import { queryClient } from '../lib/query-client';
 // idb-keyval. See the doc comment below.
 import { QUERY_PERSIST_RESTORE_TIMEOUT_MS } from '../lib/query-persist-config';
 import { untilRequestsReleased } from '../lib/request-gate';
+import { savedChatFirstAllowed } from '../lib/saved-identity';
 
 /**
  * Drives query-cache persistence for the currently authenticated identity.
@@ -119,6 +120,9 @@ export function useQueryCachePersistence(
 
         const persister = persistence.createIdbQueryPersister(storageKey, {
           store: persistence.storeWritingAfter(untilRequestsReleased()),
+          // A browser tab shares its storage with the installed app. It leaves the app's project
+          // copies alone: loaded, they would open a chat early here and be written back.
+          ignores: savedChatFirstAllowed() ? undefined : persistence.isSavedProjectCopy,
         });
         const [unsubscribe, restored] = persistQueryClient({
           queryClient,

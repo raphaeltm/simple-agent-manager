@@ -64,6 +64,8 @@ import type { DehydratedState, Query } from '@tanstack/react-query';
  * response body before adding one; the query key will not tell you.
  */
 
+const SAVED_PROJECT_COPY_OPERATION = 'projects/saved-copy';
+
 /** Query-key `domain/operation` pairs (`key[2]/key[3]`) approved for persistence.
  *
  * Adding an entry writes that endpoint's response to the user's disk and requires
@@ -93,7 +95,7 @@ import type { DehydratedState, Query } from '@tanstack/react-query';
 export const PERSISTED_QUERY_OPERATIONS: ReadonlySet<string> = new Set([
   'library/index',
   'projects/list',
-  'projects/saved-copy',
+  SAVED_PROJECT_COPY_OPERATION,
   'sessions/messages',
 ]);
 
@@ -246,6 +248,11 @@ export type DehydratedQuery = DehydratedState['queries'][number];
 function persistedOperationOf(query: DehydratedQuery): string {
   const [, , domain, operation] = query.queryKey;
   return `${String(domain)}/${String(operation)}`;
+}
+
+/** Whether a record is the project copy that only the installed app uses. */
+export function isSavedProjectCopy(query: DehydratedQuery): boolean {
+  return persistedOperationOf(query) === SAVED_PROJECT_COPY_OPERATION;
 }
 
 /**

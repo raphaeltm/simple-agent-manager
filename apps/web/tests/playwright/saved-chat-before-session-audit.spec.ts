@@ -552,7 +552,8 @@ test.describe('Saved chat before the session check, installed app', () => {
 /** What the installed app keeps on the device to show a chat first; a browser tab adds none of it. */
 async function savedForChatFirst(page: Page): Promise<{ hint: string | null; copies: string[] }> {
   const { records, hint } = await readDisk(page);
-  return { hint, copies: Object.keys(records).filter((key) => key.includes('saved-copy')) };
+  const copies = Object.entries(records).filter(([key]) => key.includes('saved-copy'));
+  return { hint, copies: copies.map(([, copy]) => copy) };
 }
 
 /** Before the session check answers, a browser tab names neither the chat, the project nor the user. */
@@ -612,14 +613,15 @@ test.describe('Saved chat before the session check, browser tab', () => {
       const answer = backend.holdSession();
       await page.goto(CHAT);
       await expectOnlyTheWait(page);
-      const { hint, copies } = await savedForChatFirst(page);
-      expect(hint).toContain(ALICE.user.name);
-      expect(copies).toHaveLength(1);
+      const left = await savedForChatFirst(page);
+      expect(left.hint).toContain(ALICE.user.name);
+      expect(left.copies).toHaveLength(1);
 
       answer(signedInAs(ALICE));
       await expect(composer(page)).toBeEnabled();
-      // The tab does not renew what the installed app remembered.
-      expect((await savedForChatFirst(page)).hint).toBe(hint);
+      // Longer than the gap between two writes. The tab renews nothing the installed app saved.
+      await page.waitForTimeout(1_500);
+      expect(await savedForChatFirst(page)).toEqual(left);
     });
 
     test('still opens the chat only once the project details arrive', async ({ page }) => {
