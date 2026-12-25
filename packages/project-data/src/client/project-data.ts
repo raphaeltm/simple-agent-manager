@@ -2097,26 +2097,44 @@ function optionalProjectEvent<K extends EventOperation>(operation: K, defaults: 
 export const publishProjectEventChannel = projectEvent('publishProjectEventChannel');
 /** Preview: send an ordinary agent message over its SAM-managed pair channel. */
 export const sendAgentChannelMessage = projectEvent('sendAgentChannelMessage');
-export const listProjectEventChannelSubscribers = projectEvent('listProjectEventChannelSubscribers');
+export const listProjectEventChannelSubscribers = projectEvent(
+  'listProjectEventChannelSubscribers'
+);
 export const listProjectEventChannels = optionalProjectEvent('listProjectEventChannels', {});
 export const getProjectEventChannelHistory = projectEvent('getProjectEventChannelHistory');
 export const followProjectEventChannel = projectEvent('followProjectEventChannel');
 export const catchUpProjectEventChannel = projectEvent('catchUpProjectEventChannel');
 export const admitProjectEvent = projectEvent('admitProjectEvent');
 export const createProjectEventSubscription = projectEvent('createProjectEventSubscription');
-export const listProjectEventSubscriptions = optionalProjectEvent('listProjectEventSubscriptions', {});
+export const listProjectEventSubscriptions = optionalProjectEvent(
+  'listProjectEventSubscriptions',
+  {}
+);
 export const getProjectEventSubscription = projectEvent('getProjectEventSubscription');
 export const cancelProjectEventSubscription = projectEvent('cancelProjectEventSubscription');
-export const expireProjectEventSubscriptions = optionalProjectEvent('expireProjectEventSubscriptions', {});
+export const expireProjectEventSubscriptions = optionalProjectEvent(
+  'expireProjectEventSubscriptions',
+  {}
+);
 export const createProjectEventDeliveryBatch = projectEvent('createProjectEventDeliveryBatch');
-export const listProjectEventSubscriptionEvents = projectEvent('listProjectEventSubscriptionEvents');
+export const listProjectEventSubscriptionEvents = projectEvent(
+  'listProjectEventSubscriptionEvents'
+);
 export const getProjectEvent = projectEvent('getProjectEvent');
 export const ackProjectEventDelivery = projectEvent('ackProjectEventDelivery');
-export const listProjectEventDeliveryBatches = optionalProjectEvent('listProjectEventDeliveryBatches', {});
+export const listProjectEventDeliveryBatches = optionalProjectEvent(
+  'listProjectEventDeliveryBatches',
+  {}
+);
 export const recordProjectEventDeliveryAttempt = projectEvent('recordProjectEventDeliveryAttempt');
-export const listProjectEventDeliveryAttempts = optionalProjectEvent('listProjectEventDeliveryAttempts', {});
+export const listProjectEventDeliveryAttempts = optionalProjectEvent(
+  'listProjectEventDeliveryAttempts',
+  {}
+);
 export const getProjectEventRecentStatus = optionalProjectEvent('getProjectEventRecentStatus', {});
-export const validateProjectEventWakeRecoveryAuthority = projectEvent('validateProjectEventWakeRecoveryAuthority');
+export const validateProjectEventWakeRecoveryAuthority = projectEvent(
+  'validateProjectEventWakeRecoveryAuthority'
+);
 export const runProjectEventRetention = optionalProjectEvent('runProjectEventRetention', {});
 
 // --- Inbox item comments (inbox slice H1) ------------------------------------
