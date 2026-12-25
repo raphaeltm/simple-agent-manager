@@ -9,9 +9,10 @@
 import { createContext, type CSSProperties, type ReactNode, useContext, useMemo } from 'react';
 import type { ExtraProps } from 'react-markdown';
 
+import { FILE_CARD_WIDTH } from '../file-card/FileCard';
 import { LibraryFileCard } from '../library/LibraryFileCard';
 import { libraryEmbedRef, shortLibraryRef } from './markdown-embed-ref';
-import { MarkdownLink, sanitizeMarkdownHref } from './MarkdownLink';
+import { InsideMarkdownLinkContext, MarkdownLink, sanitizeMarkdownHref } from './MarkdownLink';
 
 const EmbedScopeContext = createContext<{ projectId: string } | null>(null);
 /** `grid` inside a paragraph of two or more embeds, which share a two-column grid. */
@@ -36,12 +37,15 @@ export function MarkdownImage({
 }: Readonly<{ src?: string; alt?: string; title?: string }>) {
   const scope = useContext(EmbedScopeContext);
   const shape = useContext(EmbedShapeContext);
+  const insideLink = useContext(InsideMarkdownLinkContext);
   const caption = alt?.trim() || title?.trim() || null;
   if (!scope) {
     // Nothing here says which project a `library:` id belongs to: its caption stands in.
     if (shortLibraryRef(src) !== null) return <span>{caption}</span>;
     return <img src={src} alt={alt ?? ''} title={title} />;
   }
+  // The link the image is written in is the one target: the image is that link's words.
+  if (insideLink) return <span>{caption ?? ''}</span>;
   const file = libraryEmbedRef(src, scope.projectId);
   if (file) {
     return (
@@ -103,7 +107,7 @@ export function MarkdownParagraph({
     <EmbedShapeContext.Provider value={grid ? 'grid' : 'natural'}>
       <div
         data-testid="markdown-embeds"
-        className={grid ? 'mb-3 grid w-full max-w-[440px] grid-cols-2 gap-2' : 'mb-3'}
+        className={grid ? `mb-3 grid w-full ${FILE_CARD_WIDTH} grid-cols-2 gap-2` : 'mb-3'}
         style={PARAGRAPH_STYLE}
       >
         {children}

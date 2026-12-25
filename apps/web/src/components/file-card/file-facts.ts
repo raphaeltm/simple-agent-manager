@@ -3,7 +3,7 @@
  * "PDF · 17 pages · 2.4 MB", "Video · 0:40 · 6.6 MB", "Audio · 0:22 · 1.1 MB", "CSV · 4 MB".
  */
 import { formatFileSize } from '../../lib/file-utils';
-import type { AttachmentInfo } from '../project-chat/attachments/attachment-kind';
+import type { AttachmentInfo } from './attachment-kind';
 
 /** What a card learned by reading the file: a PDF's page count, a video's or a recording's length. */
 export interface FileMedia {
@@ -12,10 +12,13 @@ export interface FileMedia {
   duration?: number;
 }
 
-/** "0:07", "12:05", "1:02:03". Empty for a length the browser could not tell (live or damaged). */
+/**
+ * "0:07", "12:05", "1:02:03". Empty for a length the browser could not tell (live or damaged).
+ * Whole seconds, rounded down as the players do, so a card and the player it opens agree.
+ */
 export function formatMediaDuration(seconds: number | undefined): string {
   if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return '';
-  const total = Math.round(seconds);
+  const total = Math.floor(seconds);
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
   const secs = String(total % 60).padStart(2, '0');

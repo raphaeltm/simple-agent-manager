@@ -5,13 +5,16 @@
  * fetched until the first cover is asked for, and file cards ask only once a PDF card is on
  * screen, so a session that never shows a PDF never downloads it.
  *
- * Covers are kept for the life of the page, newest first up to a bound: a card that scrolls away
- * and back, or the same file shown in two places, reads the file once.
+ * Covers are kept for a while, newest first up to a bound: a card that scrolls away and back,
+ * or the same file shown in two places, reads the file once. A kept cover is read again after
+ * `PDF_COVER_CACHE_TTL_MS`, so a file deleted or withdrawn since stops being shown from memory.
  */
-import { positiveIntEnv } from '../project-chat/attachments/attachment-kind';
+import { positiveIntEnv } from '../../lib/positive-int-env';
 
 export const DEFAULT_PDF_COVER_WIDTH_PX = 240;
 export const DEFAULT_PDF_COVER_CACHE_ENTRIES = 32;
+export const DEFAULT_PDF_COVER_CACHE_TTL_MS = 5 * 60_000;
+export const DEFAULT_PDF_COVER_DRAW_TIMEOUT_MS = 10_000;
 
 /** Width the first page is drawn at. A cover is shown about 44 CSS px wide. */
 const PDF_COVER_WIDTH_PX = positiveIntEnv(
@@ -23,8 +26,28 @@ const PDF_COVER_CACHE_ENTRIES = positiveIntEnv(
   import.meta.env.VITE_PDF_COVER_CACHE_ENTRIES,
   DEFAULT_PDF_COVER_CACHE_ENTRIES
 );
+/** How long a kept cover of a Library file is shown without reading the file again. */
+const PDF_COVER_CACHE_TTL_MS = positiveIntEnv(
+  import.meta.env.VITE_PDF_COVER_CACHE_TTL_MS,
+  DEFAULT_PDF_COVER_CACHE_TTL_MS
+);
+/**
+ * The longest one cover may take to parse and draw. Pages are drawn one at a time, so a file
+ * built to be slow would otherwise hold up every cover after it.
+ */
+const PDF_COVER_DRAW_TIMEOUT_MS = positiveIntEnv(
+  import.meta.env.VITE_PDF_COVER_DRAW_TIMEOUT_MS,
+  DEFAULT_PDF_COVER_DRAW_TIMEOUT_MS
+);
 /** A page is never drawn larger than twice its own size, however small it is. */
 const MAX_UPSCALE = 2;
+/**
+ * A cover is never taller than this many times its width. A page shaped like a ribbon would
+ * otherwise ask for a canvas as tall as the page is long.
+ */
+const MAX_COVER_HEIGHT_RATIO = 4;
+/** JPEG quality of the cover: small, and sharp enough at the size a cover is shown. */
+const COVER_JPEG_QUALITY = 0.82;
 
 export interface PdfCover {
   /** A `data:` URL, so it needs no revoking and survives the card that asked for it. */
@@ -65,31 +88,61 @@ async function drawCover(data: ArrayBuffer): Promise<PdfCover> {
     enableXfa: false,
     useWorkerFetch: false,
   });
-  try {
+  const draw = async (): Promise<PdfCover> => {
     const document_ = await task.promise;
     const page = await document_.getPage(1);
     const natural = page.getViewport({ scale: 1 });
-    const scale = Math.min(PDF_COVER_WIDTH_PX / natural.width, MAX_UPSCALE);
+    const scale = Math.min(
+      PDF_COVER_WIDTH_PX / natural.width,
+      (PDF_COVER_WIDTH_PX * MAX_COVER_HEIGHT_RATIO) / natural.height,
+      MAX_UPSCALE
+    );
     const viewport = page.getViewport({ scale });
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.ceil(viewport.width));
     canvas.height = Math.max(1, Math.ceil(viewport.height));
     // Annotations (links, form fields) are not part of a cover.
     await page.render({ canvas, viewport, annotationMode: engine.AnnotationMode.DISABLE }).promise;
-    return { url: canvas.toDataURL('image/jpeg', 0.82), pages: document_.numPages };
+    return { url: canvas.toDataURL('image/jpeg', COVER_JPEG_QUALITY), pages: document_.numPages };
+  };
+  let clock: ReturnType<typeof setTimeout> | undefined;
+  const outOfTime = new Promise<never>((_, reject) => {
+    clock = setTimeout(() => reject(new Error('cover took too long')), PDF_COVER_DRAW_TIMEOUT_MS);
+  });
+  const drawing = draw();
+  // Ended by the clock, the drawing fails later, when its worker is destroyed below.
+  drawing.catch(() => undefined);
+  try {
+    return await Promise.race([drawing, outOfTime]);
   } finally {
+    clearTimeout(clock);
+    // Destroying the task stops its worker: the work ends with the budget, not only the wait.
     await task.destroy();
   }
 }
 
+/** One page is drawn at a time: each drawing starts its own worker and holds the file's bytes. */
+let lastDrawing: Promise<unknown> = Promise.resolve();
+function drawInTurn(data: ArrayBuffer): Promise<PdfCover> {
+  const drawing = lastDrawing.then(() => drawCover(data));
+  lastDrawing = drawing.catch(() => undefined);
+  return drawing;
+}
+
+interface Kept {
+  cover: Promise<PdfCover>;
+  /** When the file was read for it. */
+  at: number;
+}
+
 /** Remote files by key, oldest first (a Map keeps insertion order). */
-const byKey = new Map<string, Promise<PdfCover>>();
+const byKey = new Map<string, Kept>();
 /** Local files by identity: gone with the `File` itself. */
 const byFile = new WeakMap<File, Promise<PdfCover>>();
 
-function remember(key: string, cover: Promise<PdfCover>): void {
+function remember(key: string, kept: Kept): void {
   byKey.delete(key);
-  byKey.set(key, cover);
+  byKey.set(key, kept);
   while (byKey.size > PDF_COVER_CACHE_ENTRIES) {
     const oldest = byKey.keys().next().value;
     if (oldest === undefined) break;
@@ -106,17 +159,22 @@ export function pdfCoverFor(
   key: string | File,
   read: () => Promise<ArrayBuffer>
 ): Promise<PdfCover> {
-  const known = typeof key === 'string' ? byKey.get(key) : byFile.get(key);
-  if (known) {
-    if (typeof key === 'string') remember(key, known);
-    return known;
+  if (typeof key === 'string') {
+    const kept = byKey.get(key);
+    if (kept && Date.now() - kept.at <= PDF_COVER_CACHE_TTL_MS) {
+      remember(key, kept);
+      return kept.cover;
+    }
+  } else {
+    const known = byFile.get(key);
+    if (known) return known;
   }
-  const cover = read().then(drawCover);
-  if (typeof key === 'string') remember(key, cover);
+  const cover = read().then(drawInTurn);
+  if (typeof key === 'string') remember(key, { cover, at: Date.now() });
   else byFile.set(key, cover);
   cover.catch(() => {
     if (typeof key === 'string') {
-      if (byKey.get(key) === cover) byKey.delete(key);
+      if (byKey.get(key)?.cover === cover) byKey.delete(key);
     } else if (byFile.get(key) === cover) {
       byFile.delete(key);
     }
@@ -128,4 +186,5 @@ export function pdfCoverFor(
 export function resetPdfCoversForTests(): void {
   byKey.clear();
   enginePromise = null;
+  lastDrawing = Promise.resolve();
 }

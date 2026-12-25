@@ -81,12 +81,16 @@ export const DocumentCard: FC<DocumentCardProps> = ({ item, projectId }) => {
 
   const clickable = canPreview && state === 'ready';
 
-  // The file is read only once the tool has produced it.
+  // The file is read only once the tool has produced it. A tool result carries no version of
+  // the file, so the card for a replacement names its own call: its cover is drawn from the
+  // file as replaced, not taken from the one kept for the file before.
+  const version = tool === 'replace_library_file' ? item.toolCallId : undefined;
   const file: CardFile = {
     name: fileName ?? '',
     mimeType: mimeType ?? '',
     sizeBytes,
-    source: state === 'ready' && previewUrl ? { from: 'library', url: previewUrl } : undefined,
+    source:
+      state === 'ready' && previewUrl ? { from: 'library', url: previewUrl, version } : undefined,
   };
   const visual = isVisualStill(stillKindOf(file)) && !stillFailed;
   const withinInlineCap = sizeBytes === undefined || sizeBytes <= FILE_PREVIEW_INLINE_MAX_BYTES;

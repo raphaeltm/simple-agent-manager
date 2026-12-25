@@ -312,6 +312,8 @@ async function renderAndAudit(page: Page, name: string) {
   // The PDF's first page is drawn as its cover (decoded pixels, not just an element), and the
   // card says how many pages it has.
   const pdf = page.getByRole('button', { name: /Open security-review.*\.pdf/ });
+  // A cover is drawn only for a card on screen.
+  await pdf.scrollIntoViewIfNeeded();
   await expect
     .poll(() =>
       pdf.getByTestId('file-pdf-cover').evaluate((el) => (el as HTMLImageElement).naturalWidth)

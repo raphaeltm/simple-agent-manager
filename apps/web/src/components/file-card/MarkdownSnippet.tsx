@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 
-import { positiveIntEnv } from '../project-chat/attachments/attachment-kind';
+import { positiveIntEnv } from '../../lib/positive-int-env';
 
 /** Timeout for the snippet's read (ms). Override via VITE_DOC_CARD_MD_FETCH_TIMEOUT_MS. */
 export const DEFAULT_DOC_CARD_MD_FETCH_TIMEOUT_MS = 15_000;

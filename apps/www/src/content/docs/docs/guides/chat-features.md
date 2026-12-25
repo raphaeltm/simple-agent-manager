@@ -16,9 +16,9 @@ characters of text or more turns it into a text-file attachment (`pasted-….txt
 in the input.
 
 Files upload while you compose. Each one appears above the message input: an image as a thumbnail,
-anything else as a card with its name, type and size. A PDF's card shows its first page and how many
-pages it has, a video's a frame and its length, an audio file's its length; other types show a
-file-type icon. A paste shows its first line and how many lines it has, so two pastes are easy to
+anything else as a card: text files with their line count and size, other files with their type and
+size. A PDF up to 10 MB also shows its first page and page count, a video a frame and its length,
+and an audio file its length; other types show a file-type icon. A paste shows its first line and how many lines it has, so two pastes are easy to
 tell apart. A ring or bar shows upload progress.
 
 Tap an attachment to check it before you send. Images open fitted to the panel (switch between
@@ -576,8 +576,10 @@ Each card shows a tiered inline preview based on the file type:
 - **Markdown** shows a clamped source preview with a fade.
 - **Other types** show an icon with the file name, type and size.
 
-A picture, video or PDF over 10 MB shows its icon instead: nothing that large is read for a card.
-The Inbox shows Library files with the same card ([Inbox](/docs/guides/inbox/)).
+A picture or PDF over 3 MB, or a video over 10 MB, shows its icon instead: nothing that large is
+read for a card. It still opens in the preview.
+The Inbox builds its Library file cards from the same parts, without the Markdown preview, and
+shows pictures and videos on their own ([Inbox](/docs/guides/inbox/)).
 
 Click a card to open the document full-screen. Markdown renders (switch between **Rendered** and
 **Source**), images open in the image viewer, videos play with a seek bar, PDFs open in your

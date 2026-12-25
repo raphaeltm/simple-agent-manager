@@ -4,7 +4,7 @@
  *
  * Driven through the real inbox page and conversation, with the network mocked at `fetch`.
  */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mobile = vi.hoisted(() => ({ value: false }));
@@ -18,6 +18,8 @@ const harness = await import('./inbox-files-harness');
 const { conversation, inboxItem, link, minutesAgo, renderInbox, requests, response } = harness;
 const { resetInboxServer, server } = harness;
 const { installIntersectionObserver } = await import('../../helpers/intersection-observer');
+const { failStillTwice } = await import('../../helpers/still-read');
+const { resetStillTurnsForTests } = await import('../../../src/components/file-card/still-queue');
 
 const previewOf = (id: string) => `/api/projects/p1/library/${id}/preview`;
 const responseTurn = async (text: string) =>
@@ -29,6 +31,7 @@ const mediaSources = () =>
 beforeEach(() => {
   mobile.value = false;
   resetInboxServer();
+  resetStillTurnsForTests();
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -44,7 +47,8 @@ describe('attached pictures and videos', () => {
 
     const tile = await within(turn).findByTestId('inbox-file-tile');
     expect(tile).toHaveAttribute('aria-label', 'Open The failure');
-    const img = within(tile).getByRole('img', { name: 'The failure' });
+    // The picture is asked for once its turn comes (`still-queue.ts`).
+    const img = await within(tile).findByRole('img', { name: 'The failure' });
     expect(img.getAttribute('src')).toContain(previewOf('PNG'));
     // A picture replaces the card: there is no second, card-shaped copy of the file.
     expect(within(turn).queryByTestId('inbox-file-card')).toBeNull();
@@ -58,14 +62,18 @@ describe('attached pictures and videos', () => {
     const turn = await responseTurn('Here is the walkthrough.');
 
     const tile = await within(turn).findByTestId('inbox-file-tile');
-    expect(tile).toHaveAttribute('aria-label', 'Open Walkthrough');
-    const frame = within(tile).getByTestId('file-video-frame');
-    expect(frame.getAttribute('src')).toContain(`${previewOf('MP4')}#t=0.1`);
+    // The name says it is a video, and its length describes it once known.
+    expect(tile).toHaveAttribute('aria-label', 'Open video Walkthrough');
+    const frame = await within(tile).findByTestId('file-video-frame');
+    expect(frame.getAttribute('src')).toContain(`${previewOf('MP4')}?maxBytes=`);
+    expect(frame.getAttribute('src')).toMatch(/#t=0\.1$/);
     expect(frame).toHaveAttribute('preload', 'metadata');
     expect(frame).not.toHaveAttribute('controls');
     Object.defineProperty(frame, 'duration', { value: 40 });
     fireEvent.loadedMetadata(frame);
-    expect(within(tile).getByTestId('file-video-length')).toHaveTextContent('0:40');
+    const length = within(tile).getByTestId('file-video-length');
+    expect(length).toHaveTextContent('0:40');
+    expect(tile.getAttribute('aria-describedby')).toBe(length.id);
   });
 
   it('puts pictures that follow one another in a grid, and leaves a document a card', async () => {
@@ -81,15 +89,46 @@ describe('attached pictures and videos', () => {
     renderInbox();
     const turn = await responseTurn('Three files.');
 
-    const grid = await within(turn).findByTestId('inbox-file-grid');
-    expect(
-      within(grid)
-        .getAllByRole('link')
-        .map((tile) => tile.getAttribute('aria-label'))
-    ).toEqual(['Open Before', 'Open After']);
+    await waitFor(() => expect(within(turn).getAllByTestId('inbox-file-cell')).toHaveLength(2));
+    const cells = within(turn).getAllByTestId('inbox-file-cell');
+    expect(cells.map((cell) => within(cell).getByRole('link').getAttribute('aria-label'))).toEqual([
+      'Open Before',
+      'Open video After',
+    ]);
+    for (const cell of cells) {
+      expect(cell.className).not.toContain('col-span-2');
+      expect(within(cell).getByTestId('file-still-tile').className).toContain('aspect-[4/3]');
+    }
+    // The document takes the full row, under the pair.
     const card = within(turn).getByRole('link', { name: 'Open Report' });
     expect(card).toHaveAttribute('data-testid', 'inbox-file-card');
-    expect(grid.contains(card)).toBe(false);
+    expect(card.closest('li')!.className).toContain('col-span-2');
+    // One list, in the agent's order.
+    expect(within(turn).getByTestId('inbox-file-list').children).toHaveLength(3);
+  });
+
+  it('never takes a picture off the page to make room for its neighbour', async () => {
+    let letGo = () => {};
+    server.fileGate = { MP4: new Promise<void>((resolve) => (letGo = resolve)) };
+    server.conversation = conversation({
+      responses: [response('c1', 'Two files.', 5, [link('PNG', 'Before'), link('MP4', 'After')])],
+    });
+    renderInbox();
+    const turn = await responseTurn('Two files.');
+
+    // The first file's facts are in and its picture is being read; the second's are not.
+    const before = await within(turn).findByRole('img', { name: 'Before' });
+    const item = before.closest('li')!;
+    expect(item.className).toContain('col-span-2');
+    expect(within(turn).queryByTestId('inbox-file-cell')).toBeNull();
+
+    letGo();
+    await waitFor(() => expect(within(turn).getAllByTestId('inbox-file-cell')).toHaveLength(2));
+    // The same element, in the same list item: it was laid out again, not read again.
+    expect(within(turn).getByRole('img', { name: 'Before' })).toBe(before);
+    expect(before.closest('li')).toBe(item);
+    expect(before.isConnected).toBe(true);
+    expect(mediaSources().filter((src) => src.includes(previewOf('PNG')))).toHaveLength(1);
   });
 
   it('does not group pictures a document stands between', async () => {
@@ -106,7 +145,7 @@ describe('attached pictures and videos', () => {
     const turn = await responseTurn('Apart.');
 
     await waitFor(() => expect(within(turn).getAllByTestId('inbox-file-tile')).toHaveLength(2));
-    expect(within(turn).queryByTestId('inbox-file-grid')).toBeNull();
+    expect(within(turn).queryByTestId('inbox-file-cell')).toBeNull();
     // The agent's order is kept.
     expect(
       within(turn)
@@ -121,14 +160,77 @@ describe('attached pictures and videos', () => {
     });
     renderInbox();
     const turn = await responseTurn('Broken picture.');
-    const tile = await within(turn).findByTestId('inbox-file-tile');
+    await within(turn).findByRole('img');
 
-    fireEvent.error(within(tile).getByRole('img'));
+    await failStillTwice(() => within(turn).getByRole('img'));
 
     const card = await within(turn).findByTestId('inbox-file-card');
     expect(card).toHaveAttribute('aria-label', 'Open The failure');
     expect(within(card).getByText('today-failure.png')).toBeInTheDocument();
     expect(within(turn).queryByTestId('inbox-file-tile')).toBeNull();
+    // The picture that would not draw is not asked for a third time as a thumbnail.
+    expect(within(card).getByTestId('file-thumb')).toHaveAttribute('data-still', 'icon');
+    expect(turn.querySelector('img, video')).toBeNull();
+  });
+
+  it('gives a picture that will not draw the full row, and its neighbour too', async () => {
+    server.conversation = conversation({
+      responses: [response('c1', 'A pair.', 5, [link('PNG', 'Before'), link('MP4', 'After')])],
+    });
+    renderInbox();
+    const turn = await responseTurn('A pair.');
+    await waitFor(() => expect(within(turn).getAllByTestId('inbox-file-cell')).toHaveLength(2));
+    await within(turn).findByRole('img', { name: 'Before' });
+
+    await failStillTwice(() => within(turn).getByRole('img', { name: 'Before' }));
+
+    const card = await within(turn).findByTestId('inbox-file-card');
+    expect(card.closest('li')!.className).toContain('col-span-2');
+    // Alone now, the video is at its own shape and width.
+    expect(within(turn).queryByTestId('inbox-file-cell')).toBeNull();
+    expect(within(turn).getByTestId('file-still-tile').className).toContain('aspect-video');
+  });
+
+  it('tries a picture again once the file behind it has been replaced', async () => {
+    server.conversation = conversation({
+      responses: [response('c1', 'One.', 5, [link('PNG', 'Before')])],
+    });
+    const { client } = renderInbox();
+    const turn = await responseTurn('One.');
+    const first = await within(turn).findByRole('img', { name: 'Before' });
+    const asked = first.getAttribute('src');
+
+    await failStillTwice(() => within(turn).getByRole('img', { name: 'Before' }));
+    await within(turn).findByTestId('inbox-file-card');
+    expect(within(turn).queryByRole('img', { name: 'Before' })).toBeNull();
+
+    // Replaced under the same id: the harness stamps a new version on every read of the facts.
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+
+    const again = await within(turn).findByRole('img', { name: 'Before' });
+    expect(again.getAttribute('src')).toContain(`${previewOf('PNG')}?maxBytes=`);
+    expect(again.getAttribute('src')).not.toBe(asked);
+  });
+
+  it('says a PDF is gone when reading it finds it deleted since its facts were read', async () => {
+    server.conversation = conversation({
+      responses: [response('c1', 'The report.', 5, [link('PDF', 'Report')])],
+    });
+    const screenEdge = installIntersectionObserver();
+    renderInbox();
+    const turn = await responseTurn('The report.');
+    await within(turn).findByRole('link', { name: 'Open Report' });
+
+    // Deleted while the reader had the item open. The harness answers every read of a file's
+    // bytes with 404.
+    server.gone = new Set(['PDF']);
+    screenEdge.reveal(turn);
+
+    const gone = await within(turn).findByTestId('inbox-file-card-unavailable');
+    expect(gone).toHaveTextContent('No longer in the library');
+    expect(within(turn).queryByRole('link', { name: 'Open Report' })).toBeNull();
   });
 
   it('requests no picture for a turn that is not on screen yet', async () => {
@@ -178,7 +280,7 @@ describe('Library pictures placed in the text', () => {
     // A working link from the first paint; a picture once the file's facts say it is one.
     const tile = await screen.findByTestId('markdown-embed-tile');
     expect(tile).toHaveAttribute('aria-label', 'Open The failure on 24 Dec');
-    expect(within(tile).getByRole('img').getAttribute('src')).toContain(previewOf('PNG'));
+    expect((await within(tile).findByRole('img')).getAttribute('src')).toContain(previewOf('PNG'));
     // The caption is on the page, not only in the picture's name.
     expect(tile.closest('figure')?.querySelector('figcaption')).toHaveTextContent(
       'The failure on 24 Dec'
@@ -203,7 +305,7 @@ describe('Library pictures placed in the text', () => {
     const turn = (await screen.findByTestId('inbox-response')) as HTMLElement;
 
     const frame = await within(turn).findByTestId('file-video-frame');
-    expect(frame.closest('a')).toHaveAttribute('aria-label', 'Open The fix');
+    expect(frame.closest('a')).toHaveAttribute('aria-label', 'Open video The fix');
     await waitFor(() => expect(within(turn).getAllByTestId('markdown-embed-tile')).toHaveLength(2));
     expect(within(turn).getByRole('link', { name: 'Open Before' })).toBeInTheDocument();
     // Each in its own paragraph: each at its own shape, not in a grid.
@@ -225,7 +327,7 @@ describe('Library pictures placed in the text', () => {
       within(blocks[0]!)
         .getAllByTestId('markdown-embed-tile')
         .map((tile) => tile.getAttribute('aria-label'))
-    ).toEqual(['Open Before', 'Open After']);
+    ).toEqual(['Open Before', 'Open video After']);
     expect(within(blocks[0]!).getAllByTestId('file-still-tile')[0]!.className).toContain(
       'aspect-[4/3]'
     );
@@ -277,6 +379,64 @@ describe('Library pictures placed in the text', () => {
     expect(screen.getByText(/A tracker:/)).toBeInTheDocument();
     expect(mediaSources().filter((src) => src.includes('tracker.example'))).toEqual([]);
     expect(requests.filter((request) => request.includes('tracker.example'))).toEqual([]);
+  });
+
+  // An embed is read as soon as it is on the page, with the reader's access. The text must not
+  // choose where that request goes.
+  it('does not read a file of another project, or any other path, for a picture in the text', async () => {
+    const origin = window.location.origin;
+    server.item = inboxItem({
+      body: [
+        'Three pictures:',
+        `![theirs](${origin}/projects/p2/library?preview=PNG)`,
+        '![steered](/projects/..%2F..%2Fauth%2Ffoo%3Fa%3Db%23/library?preview=x)',
+        '![ours](library:PNG)',
+      ].join('\n\n'),
+    });
+    renderInbox();
+
+    // Liveness: the picture of this project's file is shown.
+    const ours = await screen.findByTestId('markdown-embed-tile');
+    expect(ours).toHaveAttribute('aria-label', 'Open ours');
+    // The other two are links the reader may follow, and nothing was asked for them.
+    expect(screen.getByRole('link', { name: 'theirs' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'steered' })).toBeInTheDocument();
+    expect(screen.getAllByTestId('markdown-embed-tile')).toHaveLength(1);
+    expect(requests.filter((request) => request.includes('/projects/p2'))).toEqual([]);
+    expect(requests.filter((request) => /auth|foo|\.\./.test(request))).toEqual([]);
+    expect(requests.filter((request) => request.includes('/library/'))).toEqual([
+      'GET /api/projects/p1/library/PNG',
+    ]);
+  });
+
+  it('keeps a picture written inside a link the words of that one link', async () => {
+    server.item = inboxItem({
+      body: [
+        'Badges:',
+        '[![build status](https://tracker.example/badge.png)](https://ci.example/run/1)',
+        '[![the chart](library:PNG)](https://docs.example/chart)',
+        'And ![alone](library:PNG) outside a link.',
+      ].join('\n\n'),
+    });
+    renderInbox();
+
+    // Liveness: the picture outside a link is still shown in place.
+    expect(await screen.findByTestId('markdown-embed-tile')).toHaveAttribute(
+      'aria-label',
+      'Open alone'
+    );
+    expect(screen.getByRole('link', { name: 'build status' })).toHaveAttribute(
+      'href',
+      'https://ci.example/run/1'
+    );
+    expect(screen.getByRole('link', { name: 'the chart' })).toHaveAttribute(
+      'href',
+      'https://docs.example/chart'
+    );
+    // One target each: no link inside a link, and no card inside one.
+    expect(document.querySelector('a a')).toBeNull();
+    expect(screen.getAllByTestId('markdown-embed-tile')).toHaveLength(1);
+    expect(mediaSources().filter((src) => src.includes('tracker.example'))).toEqual([]);
   });
 
   it('renders an image with an unsafe target as its caption only', async () => {

@@ -4,8 +4,11 @@
  * recording's length).
  *
  * A Library file is read from its preview URL, which costs the API a full read of the stored
- * file per request, so nothing is read above the inline ceiling. A local file (the composer)
- * costs nothing to read except a PDF, which has to be parsed.
+ * file per request. A picture or a PDF is downloaded whole to be drawn, so a card reads one only
+ * up to `FILE_STILL_MAX_BYTES`; a video is asked for its head, up to the preview's inline
+ * ceiling. The request states that ceiling (`cardReadUrl`), so the API refuses a file that has
+ * grown past it since the card learned its size. A local file (the composer) costs nothing to
+ * read except a PDF, which is parsed.
  */
 import { useEffect, useRef, useState } from 'react';
 
@@ -15,20 +18,15 @@ import {
   isPreviewableImageMime,
   isVideoMime,
 } from '../../lib/file-utils';
-import {
-  type AttachmentInfo,
-  describeAttachment,
-  positiveIntEnv,
-} from '../project-chat/attachments/attachment-kind';
-import { useObjectUrl } from '../project-chat/attachments/useLocalFilePreview';
+import { type AttachmentInfo, describeAttachment } from './attachment-kind';
 import { type PdfCover, pdfCoverFor } from './pdf-cover';
-
-export const DEFAULT_FILE_STILL_READ_TIMEOUT_MS = 20_000;
-/** How long a cover waits for the file's bytes before the card stays on its icon. */
-const FILE_STILL_READ_TIMEOUT_MS = positiveIntEnv(
-  import.meta.env.VITE_FILE_STILL_READ_TIMEOUT_MS,
-  DEFAULT_FILE_STILL_READ_TIMEOUT_MS
-);
+import {
+  FILE_STILL_MAX_BYTES,
+  FILE_STILL_READ_TIMEOUT_MS,
+  stillRetryPause,
+  withStillTurn,
+} from './still-queue';
+import { useObjectUrl } from './useObjectUrl';
 
 export type FileSource =
   /** A Library file's preview URL. `version` changes when the file's bytes do. */
@@ -52,7 +50,7 @@ export function fileInfo(file: Pick<CardFile, 'name' | 'mimeType'>): AttachmentI
 }
 
 /**
- * What can be drawn or measured for this file, or null for the typed icon alone. Over the
+ * What can be drawn or measured for this file, or null for the typed icon alone. Over its
  * ceiling the answer is null: large media is never read for a card.
  */
 export function stillKindOf(file: CardFile): StillKind | null {
@@ -75,7 +73,27 @@ export function stillKindOf(file: CardFile): StillKind | null {
   // read anything else (an older tool result has no size). A PDF or a video of unknown size
   // is not read: the ceiling cannot be shown to hold.
   if (size === undefined) return kind === 'image' ? kind : null;
-  return size > FILE_PREVIEW_INLINE_MAX_BYTES ? null : kind;
+  return size > (local ? FILE_PREVIEW_INLINE_MAX_BYTES : stillCeiling(kind)) ? null : kind;
+}
+
+/** The most a card reads of a Library file: a picture or a PDF comes whole, a video by its head. */
+function stillCeiling(kind: StillKind): number {
+  return kind === 'video' ? FILE_PREVIEW_INLINE_MAX_BYTES : FILE_STILL_MAX_BYTES;
+}
+
+/**
+ * The URL a card reads a Library file from. It states the ceiling, which the preview route
+ * enforces against the file as stored now (`maxBytes`, `apps/api/src/routes/library.ts`): the
+ * size a card was told can describe an earlier version. It names the version too, so a file
+ * replaced under the same id is asked for again instead of shown from the browser's memory.
+ */
+export function cardReadUrl(
+  source: Extract<FileSource, { from: 'library' }>,
+  kind: StillKind
+): string {
+  const query = new URLSearchParams({ maxBytes: String(stillCeiling(kind)) });
+  if (source.version) query.set('v', source.version);
+  return `${source.url}${source.url.includes('?') ? '&' : '?'}${query.toString()}`;
 }
 
 /** A picture or a video frame: shown as a picture, not as a card. */
@@ -84,10 +102,13 @@ export function isVisualStill(kind: StillKind | null): kind is 'image' | 'video'
 }
 
 /** The URL an `<img>` or `<video>` reads a file from: the preview URL, or a `blob:` URL. */
-export function useSourceUrl(source: FileSource | undefined): string | null {
+export function useSourceUrl(
+  source: FileSource | undefined,
+  kind: StillKind | null
+): string | null {
   const objectUrl = useObjectUrl(source?.from === 'local' ? source.file : null);
-  if (!source) return null;
-  return source.from === 'library' ? source.url : objectUrl;
+  if (!source || !kind) return null;
+  return source.from === 'library' ? cardReadUrl(source, kind) : objectUrl;
 }
 
 /** The file is no longer there (404), as opposed to a read that failed. */
@@ -98,19 +119,38 @@ export class FileGoneError extends Error {
   }
 }
 
-async function readBytes(source: FileSource): Promise<ArrayBuffer> {
-  if (source.from === 'local') return source.file.arrayBuffer();
+/** The API had no room for the read just then (429), or was briefly unavailable (503). */
+class BusyError extends Error {}
+
+async function fetchBytes(url: string): Promise<ArrayBuffer> {
   // No abort on unmount: the read is shared by every card showing this file. Only the clock
   // ends it.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FILE_STILL_READ_TIMEOUT_MS);
   try {
-    const response = await fetch(source.url, { credentials: 'include', signal: controller.signal });
+    const response = await fetch(url, { credentials: 'include', signal: controller.signal });
     if (response.status === 404) throw new FileGoneError();
+    if (response.status === 429 || response.status === 503) throw new BusyError();
     if (!response.ok) throw new Error(`preview ${response.status}`);
     return await response.arrayBuffer();
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * A file's bytes. A Library file is read in its turn (`still-queue.ts`); a read the API had no
+ * room for is tried once more after a pause, in a new turn.
+ */
+async function readBytes(source: FileSource): Promise<ArrayBuffer> {
+  if (source.from === 'local') return source.file.arrayBuffer();
+  const url = cardReadUrl(source, 'pdf');
+  try {
+    return await withStillTurn(() => fetchBytes(url));
+  } catch (error) {
+    if (!(error instanceof BusyError)) throw error;
+    await stillRetryPause();
+    return withStillTurn(() => fetchBytes(url));
   }
 }
 

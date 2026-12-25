@@ -185,20 +185,25 @@ Select one to open the preview; a video plays there. Other links stay small chip
 was deleted shows as **No longer in the library**, and one your access does not reach as
 **Not available to you**.
 
-Nothing is read for a card until it is near the screen, and a picture, video or PDF over 10 MB
-is never read for its card: it shows as a card with its type icon, and opens in the preview
-(`stillKindOf`, `apps/web/src/components/file-card/file-still.ts`). A PDF's cover is drawn in
+A card's name, type and size are read straight away, but the file's contents are not read until
+the card is near the screen, and at most three files are read at a time (`useStillRead`,
+`apps/web/src/components/file-card/still-queue.ts`). A picture or PDF over 3 MB, or a video over
+10 MB, is never read for its card: it shows as a card with its type icon, and opens in the preview
+(`stillKindOf`, `apps/web/src/components/file-card/file-still.ts`). The request states that limit,
+so a file replaced by a larger one since is refused before it is read (`cardReadUrl` in the same
+file; `maxBytes` on the preview route, `apps/api/src/routes/library.ts`). A PDF's cover is drawn in
 your browser from the file, and the code that draws it is loaded only when a PDF card is on
 screen (`pdfCoverFor`, `apps/web/src/components/file-card/pdf-cover.ts`). The rows of **Files in
 this item** read nothing but each file's name, type and size.
 
 An agent can also place a Library picture or video inside the text of its ask or of a response,
 by writing a markdown image whose target is `library:` followed by the file's id, or the file's
-own link in the app. It shows between the paragraphs with its caption, and opens the same
+own link in the app. The file must be in the item's own project: a link to another project's file
+stays a link (`libraryEmbedRef`, `apps/web/src/components/markdown/markdown-embed-ref.ts`). It shows between the paragraphs with its caption, and opens the same
 preview; two or more alone in one paragraph share the grid (`MarkdownImage` and
 `MarkdownParagraph`, `apps/web/src/components/markdown/MarkdownEmbeds.tsx`). Only Library files
 are shown this way. Any other image in an inbox item's text stays a plain link and is never
-loaded, so opening an item requests nothing from another site. Agents are told to embed only
+loaded, so a picture in the text cannot make your browser call another site. Agents are told to embed only
 what you need to see while reading, and to attach the files you should keep. A file placed in
 the text is not counted by the paperclip unless the agent also attached it.
 
@@ -353,7 +358,8 @@ decline a secret request, or approve an Operations action. Replying to a pending
 An agent uses `inbox_write` method `respond` with `ref` and `body` to respond on that item, or
 `update` to change its ask. A response can carry `links`, in the same shape and with the same
 checks as when filing: to hand you a file, the agent uploads it to the Library and attaches it to
-the response as a `file` link, and it shows as a card under the response
+the response as a `file` link, and it shows under the response: a picture or video as a picture,
+any other file as a card
 (`respondToAgentInboxItem`, `packages/operations/src/inbox-agent-replies.ts`). A link that is not
 the project's is refused before the response is stored. Sending the same words again with the
 same links, in answer to the same reply (the same `replyMessageId`), is the same response: a

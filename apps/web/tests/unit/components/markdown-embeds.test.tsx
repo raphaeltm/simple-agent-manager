@@ -63,6 +63,13 @@ describe('outside an embed scope (chat, ideas, the Library)', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('leaves an image written inside a link the image it always was', () => {
+    outside('[![badge](https://cdn.example/badge.png)](https://ci.example/run/1)');
+    const img = screen.getByRole('img', { name: 'badge' });
+    expect(img).toHaveAttribute('src', 'https://cdn.example/badge.png');
+    expect(img.closest('a')).toHaveAttribute('href', 'https://ci.example/run/1');
+  });
+
   it('does not turn an app Library link used as an image into an embed', () => {
     outside(`![chart](${window.location.origin}/projects/p1/library?preview=F1)`);
     expect(screen.getByRole('img', { name: 'chart' })).toBeInTheDocument();
@@ -126,11 +133,19 @@ describe('the URL check', () => {
     expect(shortLibraryRef(undefined)).toBeNull();
   });
 
-  it('names the file in the project being read, or the project its own link names', () => {
+  it('names a file only in the project being read', () => {
     expect(libraryEmbedRef('library:F1', 'p1')).toEqual({ projectId: 'p1', fileId: 'F1' });
     expect(
+      libraryEmbedRef(`${window.location.origin}/projects/p1/library?preview=F2`, 'p1')
+    ).toEqual({ projectId: 'p1', fileId: 'F2' });
+    // The text does not choose the project: another project's file is a link, not an embed.
+    expect(
       libraryEmbedRef(`${window.location.origin}/projects/p2/library?preview=F2`, 'p1')
-    ).toMatchObject({ projectId: 'p2', fileId: 'F2' });
+    ).toBeNull();
+    // Nor any other path of the API.
+    expect(
+      libraryEmbedRef('/projects/..%2F..%2Fauth%2Ffoo%3Fa%3Db%23/library?preview=x', 'p1')
+    ).toBeNull();
     // Another site's URL shaped like a Library link is not one.
     expect(libraryEmbedRef('https://evil.example/projects/p1/library?preview=F1', 'p1')).toBeNull();
     expect(libraryEmbedRef('https://cdn.example/a.png', 'p1')).toBeNull();

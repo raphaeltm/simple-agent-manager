@@ -82,7 +82,8 @@ this item" (the list is built from links on the server; an embed is part of the 
   which this slice does not change.
 - Agent guidance lives in `INBOX_TURN_END_INSTRUCTION`
   (`apps/api/src/routes/mcp/instruction-inbox-guidance.ts`, size-pinned by tests) and the
-  `why` / `body` field descriptions of the inbox operations (`packages/operations`).
+  `why` / `body` field descriptions of the inbox tools
+  (`apps/api/src/routes/mcp/tool-definitions-inbox-tools.ts`).
 - Existing coverage to extend: `apps/web/tests/unit/components/` (`markdown-*.test.tsx`,
   `composer-attachment-previews.test.tsx`, inbox link tests), Playwright
   `inbox-files-updates-audit.spec.ts`, `project-chat-document-card-audit.spec.ts`,
@@ -90,19 +91,30 @@ this item" (the list is built from links on the server; an embed is part of the 
 
 ## Work bounds (rule 81) and request cost (rule 60)
 
-- A cover or poster read starts only for a card that is on screen, for a file at or under
-  10 MB (`FILE_PREVIEW_INLINE_MAX_BYTES`), and never for a compact row. Above the ceiling the
-  card is the typed icon and its facts.
-- PDF: one `GET preview` per PDF card (whole file, at most 10 MB), first page only, drawn
-  240 px wide (`VITE_PDF_COVER_WIDTH_PX`). The result is kept in memory for the page's lifetime (32 newest covers), so
-  a card that scrolls away and back does not read again.
-- Video: the browser's own metadata requests (typically one or two ranged requests), each of
-  which the Worker serves by reading the whole file (at most 10 MB).
-- An inbox item with N file links already makes N metadata reads (slice 1). This slice adds at
-  most one preview read per PDF and the metadata requests per video, only for cards scrolled
-  into view. An item with 30 PDFs of 10 MB each reads at most 300 MB over the time it takes to
-  scroll past all of them; the files panel reads none.
-- No API route changes: the round-trip count of every endpoint is unchanged.
+Revised after review (see "Review outcomes" below).
+
+- A read for a card starts only for a card that is on screen, and never for a compact row.
+- Ceilings: a Library picture or PDF is read whole, so only up to 3 MiB
+  (`VITE_FILE_STILL_MAX_BYTES`). A video is asked for its head, up to the 10 MB inline ceiling
+  (`VITE_FILE_PREVIEW_INLINE_MAX_BYTES`). A PDF or video of unknown size is not read. Above the
+  ceiling the card is the typed icon and its facts.
+- The request states the ceiling (`?maxBytes=`), and the preview route refuses a larger file
+  before reading storage. The size a card was told can describe an earlier version of the file.
+- At most 3 Library reads at once (`VITE_FILE_STILL_MAX_CONCURRENT_READS`). Each read reserves
+  its size plus 256 KiB of the API's 50 MiB per-isolate budget, so three video reads at the
+  ceiling hold about 31 MiB. A turn ends when the read settles or after 20 s
+  (`VITE_FILE_STILL_READ_TIMEOUT_MS`); the read itself is not cancelled.
+- One retry: a picture or frame that will not draw, or a cover read refused with 429 or 503, is
+  tried once more after 2 s (`VITE_FILE_STILL_RETRY_DELAY_MS`), then the card keeps its icon.
+- PDF: one `GET preview` per cover, first page only, drawn 240 px wide and at most 960 px tall,
+  one page at a time, each within 10 s (`VITE_PDF_COVER_DRAW_TIMEOUT_MS`). The 32 newest covers
+  are kept for 5 minutes (`VITE_PDF_COVER_CACHE_TTL_MS`), then read again.
+- Throughput at the outer limit: an item with 30 PDFs at the ceiling reads at most 90 MiB, three
+  at a time, only as the reader scrolls past them. 30 PDFs built to be slow take at most
+  30 x 10 s, one after another; a cover asked for later waits for them. The files panel reads
+  none.
+- Request cost: the preview route's round trips are unchanged (about six D1 reads and one R2
+  read). The new `maxBytes` check adds none and can only remove the R2 read.
 
 ## Implementation checklist
 
@@ -192,6 +204,42 @@ PASS, no critical or high finding. What it raised, and what was done:
 - Not changed: a chat card's cover is kept per file and size for the page's lifetime, so a PDF
   replaced by one of the same byte size shows the old cover until the page reloads. A chat tool
   card is a record of what the agent showed at that moment.
+
+## Review outcomes (2026-12-24, after head d222dddc3)
+
+Eight local reviewers and CodeRabbit. Three HIGH findings, all fixed:
+
+- Security: a full app link in an embed took its project from the text, so a crafted link made
+  the reader's browser send a signed-in GET to a path the agent chose. Embeds now only show a
+  file of the item's own project, ids must look like ids (`parseLibraryFileHref`), and the URL
+  builders encode the project id.
+- Architecture: the inbox file list regrouped when a neighbour's facts arrived, taking a card
+  off the page and putting it back. It is one flat list with stable keys now.
+- Performance: whole pictures and PDFs up to 10 MiB were read on scroll. Bounds as above.
+
+Also fixed: at most three reads at once with one retry, serial and time-limited cover drawing,
+a bounded cover height, covers re-read after five minutes, a failed picture taking the full row,
+a failed picture or stale page count not outliving a replaced file, a replaced file asked for
+again (`v=` on the read URL), nested links in text, video tiles named as videos, long names and
+captions wrapping, a deleted PDF in the inbox becoming the tombstone, and the docs.
+
+Accepted, not changed:
+
+- A card is a typed card for a moment before its facts say it is a picture (one small request).
+- A video frame that never arrives leaves a dark tile that still opens the preview.
+- In chat, a deleted picture or video shows an icon card, not the tombstone (as before).
+- An older chat card of a PDF replaced with one of the same byte size shows the kept cover for up
+  to five minutes. The "Document updated" card always draws the file as replaced.
+- A `library:` embed in the chat's inbox item card shows its caption only.
+- Covers are kept by a small cache in `pdf-cover.ts`, not TanStack Query: they are derived
+  pictures shared by in-flight reads, bounded by count and age, and never persisted.
+- A chat picture between 3 and 10 MB is now a typed card that opens the preview (it was shown
+  inline before this slice).
+
+Follow-ups filed:
+
+- `tasks/backlog/2026-12-24-mermaid-image-nodes-load-third-party-images.md`
+- `tasks/backlog/2026-12-24-library-preview-conditional-requests.md`
 
 ## Found while testing
 

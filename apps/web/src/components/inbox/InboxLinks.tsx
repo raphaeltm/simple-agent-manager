@@ -6,11 +6,17 @@
  */
 import type { InboxLink } from '@simple-agent-manager/shared';
 import { useQueries } from '@tanstack/react-query';
+import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
 import { isVisualStill, stillKindOf } from '../file-card/file-still';
-import { libraryCardFile, libraryFileFactsQuery } from '../library/library-card-file';
+import { FILE_CARD_WIDTH } from '../file-card/FileCard';
+import {
+  libraryCardFile,
+  libraryFileFactsQuery,
+  refusalStatus,
+} from '../library/library-card-file';
 import { LibraryFileCard } from '../library/LibraryFileCard';
 import { LibraryFileLink } from '../library/LibraryFileLink';
 import { isLibraryFileLink, linkIcon, linkLabel, linkTarget } from './inbox-model';
@@ -30,9 +36,13 @@ export function InboxFileLinkCard({
   shape?: 'natural' | 'grid';
   /** Called when the reader opens the file, before its preview shows. */
   onOpen?: () => void;
+  /** The file's picture would not draw, so it is a card now. */
+  onStillFailed?: () => void;
 }) {
   return <LibraryFileCard {...card} fileId={link.id} label={link.label} testId="inbox-file" />;
 }
+
+const NONE: ReadonlySet<string> = new Set();
 
 /** Links as one scrolling row of chips. */
 export function InboxLinkChips({ projectId, links }: { projectId: string; links: InboxLink[] }) {
@@ -93,21 +103,14 @@ export function InboxLinkChips({ projectId, links }: { projectId: string; links:
   );
 }
 
-/** Files in the order given; pictures and videos that follow one another share a grid. */
-function groupFiles(files: InboxLink[], visual: boolean[]): { links: InboxLink[]; at: number }[] {
-  const groups: { links: InboxLink[]; at: number; visual: boolean }[] = [];
-  files.forEach((link, index) => {
-    const last = groups[groups.length - 1];
-    if (visual[index] && last?.visual) last.links.push(link);
-    else groups.push({ links: [link], at: index, visual: Boolean(visual[index]) });
-  });
-  return groups;
-}
-
 /**
  * Library files first, in the order the agent gave: pictures and videos as pictures (two or
- * more in a row share a two-column grid), other files as cards. Then the other references as
+ * more in a row share the two columns), other files as cards. Then the other references as
  * chips. `label` names the group for assistive technology ("Files and links on this response").
+ *
+ * The files are one list whose items never change place or key. What a file turns out to be
+ * only changes how wide its item is, so a card that has started reading its file is never
+ * taken off the page and put back to make room for a neighbour.
  */
 export function InboxLinks({
   projectId,
@@ -126,14 +129,25 @@ export function InboxLinks({
   const facts = useQueries({
     queries: files.map((link) => libraryFileFactsQuery(queryScope, projectId, link.id)),
   });
+  // Pictures that would not draw: each is a card now, and takes the full row like one.
+  const [undrawn, setUndrawn] = useState<ReadonlySet<string>>(NONE);
   if (links.length === 0) return null;
-  const visual = files.map((link, index) => {
-    const meta = facts[index]?.data;
-    if (!meta || facts[index]?.error) return false;
-    return isVisualStill(stillKindOf(libraryCardFile(projectId, link.id, meta, true)));
-  });
   // The same reference can be attached twice, so its position is part of its key.
   const keyOf = (link: InboxLink, index: number) => `${index}:${link.kind}:${link.id}`;
+  // A picture that would not draw is one version of a file: a file replaced since is tried again.
+  const drawKeyOf = (link: InboxLink, index: number) =>
+    `${keyOf(link, index)}@${facts[index]?.data?.updatedAt ?? ''}`;
+  const visual = files.map((link, index) => {
+    const meta = facts[index]?.data;
+    // As the card decides it: facts once read stand through a failed re-read, and only a
+    // refusal (deleted, or not the reader's) takes the picture away.
+    if (!meta || refusalStatus(facts[index]?.error) !== null) return false;
+    if (undrawn.has(drawKeyOf(link, index))) return false;
+    return isVisualStill(stillKindOf(libraryCardFile(projectId, link.id, meta, true)));
+  });
+  const shared = visual.map(
+    (is, index) => is && (visual[index - 1] === true || visual[index + 1] === true)
+  );
   return (
     <div
       role="group"
@@ -142,27 +156,29 @@ export function InboxLinks({
       data-testid="inbox-links"
     >
       {files.length > 0 && (
-        <ul className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
-          {groupFiles(files, visual).map((group) =>
-            group.links.length === 1 ? (
-              <li key={keyOf(group.links[0] as InboxLink, group.at)} className="min-w-0">
-                <InboxFileLinkCard projectId={projectId} link={group.links[0] as InboxLink} />
+        <ul
+          data-testid="inbox-file-list"
+          className={`m-0 grid w-full ${FILE_CARD_WIDTH} list-none grid-cols-2 gap-2 p-0`}
+        >
+          {files.map((link, index) => {
+            const key = keyOf(link, index);
+            return (
+              <li
+                key={key}
+                data-testid={shared[index] ? 'inbox-file-cell' : undefined}
+                className={shared[index] ? 'min-w-0' : 'col-span-2 min-w-0'}
+              >
+                <InboxFileLinkCard
+                  projectId={projectId}
+                  link={link}
+                  shape={shared[index] ? 'grid' : 'natural'}
+                  onStillFailed={() =>
+                    setUndrawn((before) => new Set(before).add(drawKeyOf(link, index)))
+                  }
+                />
               </li>
-            ) : (
-              <li key={keyOf(group.links[0] as InboxLink, group.at)} className="min-w-0">
-                <ul
-                  data-testid="inbox-file-grid"
-                  className="m-0 grid w-full max-w-[440px] list-none grid-cols-2 gap-2 p-0"
-                >
-                  {group.links.map((link, offset) => (
-                    <li key={keyOf(link, group.at + offset)} className="min-w-0">
-                      <InboxFileLinkCard projectId={projectId} link={link} shape="grid" />
-                    </li>
-                  ))}
-                </ul>
-              </li>
-            )
-          )}
+            );
+          })}
         </ul>
       )}
       <InboxLinkChips projectId={projectId} links={others} />

@@ -13,10 +13,15 @@ type Callback = (
  */
 export function installIntersectionObserver() {
   const observers = new Set<FakeObserver>();
+  const options: unknown[] = [];
   class FakeObserver {
     readonly elements = new Set<Element>();
-    constructor(readonly callback: Callback) {
+    constructor(
+      readonly callback: Callback,
+      init?: unknown
+    ) {
       observers.add(this);
+      options.push(init);
     }
     observe(element: Element) {
       this.elements.add(element);
@@ -34,6 +39,8 @@ export function installIntersectionObserver() {
   }
   vi.stubGlobal('IntersectionObserver', FakeObserver);
   return {
+    /** What each observer was created with: how far off screen counts as near. */
+    options: () => [...options],
     /** How many elements are waiting to come on screen. */
     watching: () => [...observers].reduce((sum, observer) => sum + observer.elements.size, 0),
     /** Scrolls every watched element (inside `within`, when given) onto the screen. */

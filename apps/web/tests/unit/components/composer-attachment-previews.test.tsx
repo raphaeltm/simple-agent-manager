@@ -2,13 +2,13 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { resetPdfCoversForTests } from '../../../src/components/file-card/pdf-cover';
 import {
   ATTACHMENT_PREVIEW_LINE_MAX_CHARS,
   ATTACHMENT_PREVIEW_TEXT_MAX_BYTES,
   describeAttachment,
   looksLikeText,
-} from '../../../src/components/project-chat/attachments/attachment-kind';
+} from '../../../src/components/file-card/attachment-kind';
+import { resetPdfCoversForTests } from '../../../src/components/file-card/pdf-cover';
 import { prepareTextPreview } from '../../../src/components/project-chat/attachments/AttachmentTextPreview';
 import {
   ProjectChatComposer,
@@ -53,7 +53,14 @@ beforeEach(() => {
   Object.assign(URL, { createObjectURL, revokeObjectURL });
   vi.stubGlobal('fetch', fetchSpy);
 });
-afterEach(() => vi.unstubAllGlobals());
+// Undone after every test, also one that failed part-way.
+let restoreCanvas = () => {};
+afterEach(() => {
+  restoreCanvas();
+  restoreCanvas = () => {};
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const png = () =>
   new File([new Uint8Array([137, 80, 78, 71])], 'CleanShot.png', { type: 'image/png' });
@@ -130,7 +137,7 @@ describe('composer attachment cards', () => {
     resetPdfCoversForTests();
     resetPdfEngine();
     pdfEngine.pages = 12;
-    const restoreCanvas = stubCanvasDataUrl();
+    restoreCanvas = stubCanvasDataUrl();
     const pdf = new File(['%PDF-1.7 local'], 'contract.pdf', { type: 'application/pdf' });
     render(<Harness initial={[complete(pdf, 'd')]} />);
 
@@ -141,7 +148,6 @@ describe('composer attachment cards', () => {
     // The bytes came from the File itself: nothing was uploaded or downloaded for the cover.
     expect(new TextDecoder().decode(pdfEngine.opened[0])).toBe('%PDF-1.7 local');
     expect(fetchSpy).not.toHaveBeenCalled();
-    restoreCanvas();
   });
 
   it('shows a video as a frame from the local File, with its length in the facts', async () => {
@@ -161,7 +167,7 @@ describe('composer attachment cards', () => {
     // The length is read by an <audio> element that is never put in the page.
     const players: HTMLAudioElement[] = [];
     const createElement = document.createElement.bind(document);
-    const spy = vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => {
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => {
       const element = createElement(tag);
       if (tag === 'audio') players.push(element as HTMLAudioElement);
       return element;
@@ -179,7 +185,6 @@ describe('composer attachment cards', () => {
     fireEvent.loadedMetadata(player);
     expect(await within(card).findByText('Audio · 0:22 · 2.0 KB')).toBeInTheDocument();
     expect(fetchSpy).not.toHaveBeenCalled();
-    spy.mockRestore();
   });
 
   it('keeps the typed icon for a PDF it cannot parse', async () => {

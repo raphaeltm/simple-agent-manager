@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   DEFAULT_PDF_COVER_CACHE_ENTRIES,
+  DEFAULT_PDF_COVER_CACHE_TTL_MS,
+  DEFAULT_PDF_COVER_DRAW_TIMEOUT_MS,
   DEFAULT_PDF_COVER_WIDTH_PX,
   pdfCoverFor,
   resetPdfCoversForTests,
@@ -21,7 +23,11 @@ beforeEach(() => {
   resetPdfEngine();
   restoreCanvas = stubCanvasDataUrl();
 });
-afterEach(() => restoreCanvas());
+afterEach(() => {
+  restoreCanvas();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe('pdfCoverFor', () => {
   it('draws page one at the cover width and reports the page count', async () => {
@@ -37,6 +43,55 @@ describe('pdfCoverFor', () => {
     // Annotations are not part of a cover, and the document is let go once drawn.
     expect(pdfEngine.rendered[0]!.annotationMode).toBe(0);
     expect(pdfEngine.destroyed).toBe(1);
+    // Forms and the engine's own fetches stay off: a cover needs page one's drawing only.
+    expect(pdfEngine.options[0]).toMatchObject({ enableXfa: false, useWorkerFetch: false });
+  });
+
+  it('never draws a cover taller than four times its width', async () => {
+    // A page shaped like a ribbon: 100 wide, 100,000 long.
+    pdfEngine.page = { width: 100, height: 100_000 };
+    await pdfCoverFor('ribbon', async () => bytes(1));
+    const drawn = pdfEngine.rendered[0]!;
+    expect(drawn.height).toBeLessThanOrEqual(DEFAULT_PDF_COVER_WIDTH_PX * 4);
+    expect(drawn.width).toBeGreaterThanOrEqual(1);
+  });
+
+  it('draws one page at a time, however many covers are asked for at once', async () => {
+    await Promise.all(['a', 'b', 'c', 'd'].map((key) => pdfCoverFor(key, async () => bytes(1))));
+    expect(pdfEngine.opened).toHaveLength(4);
+    expect(pdfEngine.mostOpen).toBe(1);
+  });
+
+  it('carries on drawing after a page that could not be drawn', async () => {
+    pdfEngine.failOpen = true;
+    await expect(pdfCoverFor('broken', async () => bytes(1))).rejects.toThrow();
+    pdfEngine.failOpen = false;
+    await expect(pdfCoverFor('fine', async () => bytes(1))).resolves.toMatchObject({ pages: 3 });
+  });
+
+  it('gives up on a page that will not finish drawing, and draws the next', async () => {
+    // The engine is loaded first, so the clock below times the drawing alone.
+    await pdfCoverFor('warm', async () => bytes(0));
+    vi.useFakeTimers();
+    pdfEngine.stuckRender = true;
+    const stuck = pdfCoverFor('slow', async () => bytes(1));
+    const failed = expect(stuck).rejects.toThrow('cover took too long');
+    const next = pdfCoverFor('fine', async () => bytes(2));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pdfEngine.rendered).toHaveLength(2);
+
+    await vi.advanceTimersByTimeAsync(DEFAULT_PDF_COVER_DRAW_TIMEOUT_MS - 1);
+    // Still the slow one's turn: one page is drawn at a time.
+    expect(pdfEngine.opened).toHaveLength(2);
+    expect(pdfEngine.destroyed).toBe(1);
+
+    pdfEngine.stuckRender = false;
+    await vi.advanceTimersByTimeAsync(1);
+    await failed;
+    // Its document is let go, which is what stops the work, and the next cover is drawn.
+    expect((await next).pages).toBe(3);
+    expect(pdfEngine.destroyed).toBe(3);
+    expect(pdfEngine.openNow).toBe(0);
   });
 
   it('never draws a small page at more than twice its size', async () => {
@@ -57,6 +112,24 @@ describe('pdfCoverFor', () => {
     expect(pdfEngine.opened).toHaveLength(1);
     expect(second).toBe(first);
     expect(later).toBe(first);
+  });
+
+  it('reads a kept cover again once it is old, so a deleted file stops being shown', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const read = vi.fn(async () => bytes(1));
+    await pdfCoverFor('file-1', read);
+
+    now.mockReturnValue(1_000_000 + DEFAULT_PDF_COVER_CACHE_TTL_MS);
+    await pdfCoverFor('file-1', read);
+    expect(read).toHaveBeenCalledTimes(1);
+
+    // Deleted since: the read that the old cover would have hidden is what says so.
+    now.mockReturnValue(1_000_000 + DEFAULT_PDF_COVER_CACHE_TTL_MS + 1);
+    const gone = vi.fn(async (): Promise<ArrayBuffer> => {
+      throw new Error('file gone');
+    });
+    await expect(pdfCoverFor('file-1', gone)).rejects.toThrow('file gone');
+    expect(gone).toHaveBeenCalledTimes(1);
   });
 
   it('reads again for another version of the file', async () => {
@@ -112,6 +185,16 @@ describe('pdfCoverFor', () => {
     await pdfCoverFor(file, read);
     expect(read).toHaveBeenCalledTimes(1);
     await pdfCoverFor(copy, read);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not keep a local file that would not parse: it is tried again', async () => {
+    const file = new File(['not a pdf'], 'a.pdf', { type: 'application/pdf' });
+    const read = vi.fn(async () => bytes(1));
+    pdfEngine.failOpen = true;
+    await expect(pdfCoverFor(file, read)).rejects.toThrow();
+    pdfEngine.failOpen = false;
+    await expect(pdfCoverFor(file, read)).resolves.toMatchObject({ pages: 3 });
     expect(read).toHaveBeenCalledTimes(2);
   });
 });

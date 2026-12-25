@@ -181,7 +181,7 @@ export function watchRequests(page: Page) {
     /** The PDF engine's own chunk and its worker. */
     pdfEngine: () => urls.filter((url) => /\/assets\/pdf[^/]*\.m?js/.test(url)),
     previewsOf: (fileId: string) =>
-      urls.filter((url) => url.endsWith(`/library/${fileId}/preview`)),
+      urls.filter((url) => new URL(url).pathname.endsWith(`/library/${fileId}/preview`)),
     to: (host: string) => urls.filter((url) => new URL(url).hostname === host),
   };
 }

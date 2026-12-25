@@ -93,9 +93,9 @@ for (const viewport of [
       // A page, taller than wide.
       expect(cover.height).toBeGreaterThan(cover.width);
 
-      // The video and the two pictures follow one another: one grid, two columns.
-      const grid = ask.getByTestId('inbox-file-grid');
-      const tiles = grid.getByTestId('inbox-file-tile');
+      // The video and the two pictures follow one another: they share the two columns.
+      const grid = ask.getByTestId('inbox-file-list');
+      const tiles = grid.getByTestId('inbox-file-cell').getByTestId('inbox-file-tile');
       await expect(tiles).toHaveCount(3);
       await tiles.nth(2).scrollIntoViewIfNeeded();
       const [first, second, third] = await Promise.all([0, 1, 2].map((i) => box(tiles.nth(i))));
@@ -272,7 +272,7 @@ for (const viewport of [
       const ask = page.getByTestId('inbox-ask');
       await ask.scrollIntoViewIfNeeded();
       await expectDrawn(ask.getByRole('img', { name: 'Desktop rendering' }));
-      await expect(ask.getByTestId('inbox-file-grid').getByTestId('inbox-file-tile')).toHaveCount(
+      await expect(ask.getByTestId('inbox-file-list').getByTestId('inbox-file-tile')).toHaveCount(
         2
       );
       await page.waitForTimeout(500);
@@ -288,8 +288,9 @@ for (const viewport of [
 
       // The last one is a video until its bytes turn out not to play, once it is on screen.
       await ask
-        .getByRole('link', { name: 'Open A video this browser cannot play' })
+        .getByRole('link', { name: /Open (video )?A video this browser cannot play/ })
         .scrollIntoViewIfNeeded();
+      // A picture or frame that will not draw is tried once more after a pause, then is a card.
       await expect(ask.getByTestId('inbox-file-card')).toHaveCount(5);
       await expect(ask.getByTestId('inbox-file-tile')).toHaveCount(0);
       await expect(ask.getByRole('link', { name: 'Open Full-resolution scan' })).toContainText(
@@ -340,7 +341,7 @@ for (const viewport of [
       const cover = ask.getByRole('link', { name: 'Open The proposal' });
       await cover.scrollIntoViewIfNeeded();
       await expectDrawn(cover.getByTestId('file-pdf-cover'));
-      await ask.getByTestId('inbox-file-grid').scrollIntoViewIfNeeded();
+      await ask.getByTestId('inbox-file-list').scrollIntoViewIfNeeded();
       await expectFrame(ask.getByTestId('file-video-frame'));
       await cover.scrollIntoViewIfNeeded();
       await check(page, `inbox-file-card-media-ask-light-${viewport.label}`);
@@ -364,7 +365,7 @@ test.describe('Inbox file cards — 320px phone', () => {
   test('the grid, the cover and a long caption fit the narrowest phone', async ({ page }) => {
     await openFileCardItem(page, 'ask:media');
     const ask = page.getByTestId('inbox-ask');
-    const tiles = ask.getByTestId('inbox-file-grid').getByTestId('inbox-file-tile');
+    const tiles = ask.getByTestId('inbox-file-list').getByTestId('inbox-file-tile');
     await expect(tiles).toHaveCount(3);
     const [first, second] = await Promise.all([box(tiles.nth(0)), box(tiles.nth(1))]);
     expect(Math.abs(first.y - second.y)).toBeLessThanOrEqual(1);

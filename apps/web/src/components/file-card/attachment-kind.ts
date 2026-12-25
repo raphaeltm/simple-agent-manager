@@ -21,12 +21,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
-import { isPreviewableImageMime, isVideoMime } from '../../../lib/file-utils';
-
-export function positiveIntEnv(raw: string | undefined, fallback: number): number {
-  const parsed = Number(raw);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
-}
+import { isPreviewableImageMime, isVideoMime } from '../../lib/file-utils';
+import { positiveIntEnv } from '../../lib/positive-int-env';
 
 export const DEFAULT_ATTACHMENT_SNIFF_BYTES = 4096;
 export const DEFAULT_ATTACHMENT_PREVIEW_TEXT_MAX_BYTES = 256 * 1024;
@@ -64,7 +60,6 @@ export type AttachmentKind = 'image' | 'video' | 'text' | 'other';
 
 export type FileCategory =
   'image' | 'video' | 'audio' | 'text' | 'code' | 'data' | 'sheet' | 'pdf' | 'archive' | 'binary';
-type Category = FileCategory;
 
 /** What a file is classified from. A browser `File` is one. */
 export interface FileIdentity {
@@ -82,7 +77,7 @@ const PASTED_NAME = /^pasted-\d+\.txt$/;
  * which decides what previews and how files are served. Adding a previewable type? Add it there
  * too.
  */
-const EXTENSION_CATEGORY: Readonly<Record<string, Category>> = {
+const EXTENSION_CATEGORY: Readonly<Record<string, FileCategory>> = {
   txt: 'text',
   md: 'text',
   markdown: 'text',
@@ -148,11 +143,11 @@ const EXTENSION_CATEGORY: Readonly<Record<string, Category>> = {
 };
 
 /** Categories whose content the viewer shows as text. */
-const TEXT_CATEGORIES: ReadonlySet<Category> = new Set(['text', 'code', 'data']);
+const TEXT_CATEGORIES: ReadonlySet<FileCategory> = new Set(['text', 'code', 'data']);
 /** Binary spreadsheet formats; csv/tsv are text. */
 const BINARY_SHEET_EXTENSIONS: ReadonlySet<string> = new Set(['xlsx', 'xls', 'ods']);
 
-const CATEGORY_ICON: Readonly<Record<Category, LucideIcon>> = {
+const CATEGORY_ICON: Readonly<Record<FileCategory, LucideIcon>> = {
   image: FileImage,
   video: FileVideo,
   audio: FileAudio,
@@ -165,7 +160,7 @@ const CATEGORY_ICON: Readonly<Record<Category, LucideIcon>> = {
   binary: FileIcon,
 };
 
-const CATEGORY_LABEL: Readonly<Record<Category, string>> = {
+const CATEGORY_LABEL: Readonly<Record<FileCategory, string>> = {
   image: 'Image',
   video: 'Video',
   audio: 'Audio',
@@ -179,7 +174,7 @@ const CATEGORY_LABEL: Readonly<Record<Category, string>> = {
 };
 
 /** Accent per category, from status tokens so both themes work. */
-const CATEGORY_TONE: Readonly<Record<Category, string>> = {
+const CATEGORY_TONE: Readonly<Record<FileCategory, string>> = {
   image: 'var(--sam-status-success-fg)',
   video: 'var(--sam-status-info-fg)',
   audio: 'var(--sam-status-info-fg)',
@@ -216,11 +211,11 @@ function extensionOf(name: string): string {
 }
 
 /** Own-property lookup: a file name is user input, so `constructor` must not resolve. */
-function extensionCategory(ext: string): Category | undefined {
+function extensionCategory(ext: string): FileCategory | undefined {
   return Object.hasOwn(EXTENSION_CATEGORY, ext) ? EXTENSION_CATEGORY[ext] : undefined;
 }
 
-function categorize(file: FileIdentity, ext: string): Category {
+function categorize(file: FileIdentity, ext: string): FileCategory {
   const type = resolveEffectiveMimeType(file.type, file.name);
   if (type.startsWith('image/')) return 'image';
   if (type.startsWith('video/')) return 'video';

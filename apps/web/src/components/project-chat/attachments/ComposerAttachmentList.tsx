@@ -11,11 +11,11 @@ import { AlertCircle, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { formatFileSize } from '../../../lib/file-utils';
+import type { AttachmentInfo } from '../../file-card/attachment-kind';
 import { fileFacts, type FileMedia } from '../../file-card/file-facts';
 import type { CardFile } from '../../file-card/file-still';
 import { FileThumb } from '../../file-card/FileCard';
 import type { ProjectChatComposerAttachment } from '../ProjectChatComposer';
-import type { AttachmentInfo } from './attachment-kind';
 import { firstLine, textMeta, type TextStats, useAttachmentInfo } from './useLocalFilePreview';
 
 /** Above this many attachments the row gets a count + total size line. */

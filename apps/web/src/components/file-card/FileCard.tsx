@@ -12,7 +12,7 @@
 import { Play } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { AttachmentInfo } from '../project-chat/attachments/attachment-kind';
+import type { AttachmentInfo } from './attachment-kind';
 import { fileFacts, type FileMedia, formatMediaDuration } from './file-facts';
 import {
   type CardFile,
@@ -23,7 +23,11 @@ import {
   usePdfCover,
   useSourceUrl,
 } from './file-still';
+import { useStillRead } from './still-queue';
 import { useInView } from './useInView';
+
+/** How wide a card, or a grid of pictures, may be in a column of text. */
+export const FILE_CARD_WIDTH = 'max-w-[440px]';
 
 /** Where in a video the frame is taken: just past the start, so a fade-in is not all black. */
 const POSTER_TIME = '#t=0.1';
@@ -32,11 +36,14 @@ function VideoFrame({
   url,
   className,
   onDuration,
+  onFrame,
   onError,
 }: {
   url: string;
   className: string;
   onDuration: (seconds: number) => void;
+  /** The frame is there to show: nothing more is needed from the file. */
+  onFrame: () => void;
   onError: () => void;
 }) {
   return (
@@ -55,12 +62,21 @@ function VideoFrame({
       data-testid="file-video-frame"
       className={className}
       onLoadedMetadata={(event) => onDuration(event.currentTarget.duration)}
+      onLoadedData={onFrame}
       onError={onError}
     />
   );
 }
 
-function PlayMark({ duration, small = false }: { duration?: number; small?: boolean }) {
+function PlayMark({
+  duration,
+  small = false,
+  lengthId,
+}: {
+  duration?: number;
+  small?: boolean;
+  lengthId?: string;
+}) {
   const length = formatMediaDuration(duration);
   return (
     <>
@@ -73,6 +89,7 @@ function PlayMark({ duration, small = false }: { duration?: number; small?: bool
       </span>
       {!small && length && (
         <span
+          id={lengthId}
           data-testid="file-video-length"
           className="pointer-events-none absolute right-1.5 bottom-1.5 rounded-md bg-[var(--sam-media-mark-bg)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--sam-media-mark-fg)]"
         >
@@ -94,17 +111,22 @@ export function FileStillTile({
   alt,
   shape = 'natural',
   onFailed,
+  lengthId,
 }: {
   file: CardFile;
   alt: string;
   shape?: 'natural' | 'grid';
   onFailed?: () => void;
+  /** An id for the video's length, so the control around the tile can be described by it. */
+  lengthId?: string;
 }) {
   const kind = stillKindOf(file);
-  const url = useSourceUrl(file.source);
+  const url = useSourceUrl(file.source, kind);
   const [ref, inView] = useInView<HTMLSpanElement>();
   const [duration, setDuration] = useState<number | undefined>(undefined);
-  if (!isVisualStill(kind)) return null;
+  const visual = isVisualStill(kind);
+  const read = useStillRead(inView && visual, file.source?.from === 'library', onFailed);
+  if (!visual) return null;
   const grid = shape === 'grid';
   // A picture alone takes its own shape once it has loaded. A video's shape is not known until
   // its head is read, and a small recording would be a stamp under its play mark: it gets a
@@ -114,7 +136,8 @@ export function FileStillTile({
   let media = 'block max-h-[210px] w-auto max-w-full object-contain';
   if (grid) {
     box = 'block aspect-[4/3] w-full';
-    media = 'h-full w-full object-cover object-top';
+    // A screenshot's text starts at its top left: the crop keeps that corner.
+    media = 'h-full w-full object-cover object-left-top';
   } else if (framed) {
     box = 'block aspect-video w-[320px] max-w-full';
     media = 'h-full w-full object-contain';
@@ -126,29 +149,32 @@ export function FileStillTile({
       data-still={kind}
       className={`relative overflow-hidden rounded-xl border border-[var(--sam-hairline)] bg-[var(--sam-media-well)] ${box}`}
     >
-      {inView && url && kind === 'image' && (
+      {read.show && url && kind === 'image' && (
         <img
+          key={read.attempt}
           src={url}
           alt={alt}
           draggable={false}
-          loading="lazy"
           decoding="async"
-          onError={onFailed}
+          onLoad={read.settled}
+          onError={read.failed}
           className={media}
         />
       )}
-      {inView && url && kind === 'video' && (
+      {read.show && url && kind === 'video' && (
         <>
           <VideoFrame
+            key={read.attempt}
             url={url}
             className={media}
             onDuration={setDuration}
-            onError={() => onFailed?.()}
+            onFrame={read.settled}
+            onError={read.failed}
           />
           <span className="sr-only">{alt}</span>
         </>
       )}
-      {kind === 'video' && <PlayMark duration={duration} />}
+      {kind === 'video' && <PlayMark duration={duration} lengthId={lengthId} />}
     </span>
   );
 }
@@ -188,11 +214,16 @@ export function FileThumb({
   const kind = read ? stillKindOf(file) : null;
   const [ref, inView] = useInView<HTMLSpanElement>();
   const active = kind !== null && inView;
-  const url = useSourceUrl(active ? file.source : undefined);
+  const url = useSourceUrl(active ? file.source : undefined, kind);
   const cover = usePdfCover(file, active && kind === 'pdf', onGone);
   const audioSeconds = useAudioDuration(active && kind === 'audio' ? url : null);
   const [videoSeconds, setVideoSeconds] = useState<number | undefined>(undefined);
-  const [failed, setFailed] = useState(false);
+  // What would not draw, by the URL it was read from: a replaced file is tried afresh.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const failed = url !== null && failedUrl === url;
+  const turn = useStillRead(active && isVisualStill(kind), file.source?.from === 'library', () =>
+    setFailedUrl(url)
+  );
 
   const pages = cover?.pages;
   const duration = kind === 'video' ? videoSeconds : audioSeconds;
@@ -200,8 +231,12 @@ export function FileThumb({
   useEffect(() => {
     onMediaRef.current = onMedia;
   });
+  // Nothing is said until something is known. After that every change is, unknown included:
+  // a file replaced by another kind must not keep the pages or length of the one before.
+  const told = useRef(false);
   useEffect(() => {
-    if (pages === undefined && duration === undefined) return;
+    if (pages === undefined && duration === undefined && !told.current) return;
+    told.current = true;
     onMediaRef.current?.({ pages, duration });
   }, [pages, duration]);
 
@@ -216,25 +251,29 @@ export function FileThumb({
           className="h-full w-full object-cover object-top"
         />
       );
-    } else if (kind === 'image' && url) {
+    } else if (kind === 'image' && url && turn.show) {
       picture = (
         <img
+          key={turn.attempt}
           src={url}
           alt=""
           draggable={false}
           decoding="async"
-          onError={() => setFailed(true)}
+          onLoad={turn.settled}
+          onError={turn.failed}
           className="h-full w-full object-cover"
         />
       );
-    } else if (kind === 'video' && url) {
+    } else if (kind === 'video' && url && turn.show) {
       picture = (
         <>
           <VideoFrame
+            key={turn.attempt}
             url={url}
             className="h-full w-full object-cover"
             onDuration={setVideoSeconds}
-            onError={() => setFailed(true)}
+            onFrame={turn.settled}
+            onError={turn.failed}
           />
           <PlayMark small />
         </>
@@ -313,19 +352,26 @@ export function FileSummaryRow({
         >
           {name}
         </div>
-        <div id={factsId} className="flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
+        {/* On a narrow card the facts go under the lead, so neither is squeezed out. */}
+        <div
+          id={factsId}
+          className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-fg-muted"
+        >
           {lead && (
-            <>
+            <span className="flex max-w-full min-w-0 items-center gap-1.5">
               <span className="min-w-0 truncate">{lead}</span>
               <span aria-hidden="true">·</span>
-            </>
+            </span>
           )}
-          <span className="shrink-0" data-testid="file-facts">
+          <span className="max-w-full min-w-0 truncate" data-testid="file-facts">
             {fileFacts(info, file.sizeBytes, media)}
           </span>
         </div>
         {caption && (
-          <div id={captionId} className="text-xs break-words text-fg-secondary">
+          <div
+            id={captionId}
+            className="max-w-full text-xs text-fg-secondary [overflow-wrap:anywhere]"
+          >
             {caption}
           </div>
         )}

@@ -1,6 +1,6 @@
 import { AlertTriangle } from 'lucide-react';
 
-import type { AttachmentInfo } from './attachment-kind';
+import type { AttachmentInfo } from '../../file-card/attachment-kind';
 
 /** The viewer body for a file it can't show: a typed icon, what it is, and what happens to it. */
 export function AttachmentPreviewFallback({

@@ -60,7 +60,7 @@ for (const viewport of [
       const latest = page.getByTestId('inbox-response').last();
       // The two pictures are shown as pictures, side by side.
       await expect(
-        latest.getByTestId('inbox-file-grid').getByTestId('inbox-file-tile')
+        latest.getByTestId('inbox-file-cell').getByTestId('inbox-file-tile')
       ).toHaveCount(2);
       await expect(latest.getByRole('img', { name: 'Desktop item' })).toBeVisible();
       await expect(latest.getByRole('link', { name: /Slice 1/ })).toBeVisible();

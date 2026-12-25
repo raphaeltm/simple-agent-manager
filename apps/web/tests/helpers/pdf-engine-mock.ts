@@ -12,6 +12,11 @@ export const pdfEngine = {
   loads: 0,
   /** The bytes handed to `getDocument`, one entry per document opened. */
   opened: [] as Uint8Array[],
+  /** What else `getDocument` was told, one entry per document opened. */
+  options: [] as Record<string, unknown>[],
+  /** Documents open and not yet let go, and the most there were at once. */
+  openNow: 0,
+  mostOpen: 0,
   /** What `render` was asked to draw. */
   rendered: [] as { width: number; height: number; annotationMode: unknown }[],
   destroyed: 0,
@@ -21,17 +26,23 @@ export const pdfEngine = {
   page: { width: 600, height: 800 },
   /** Opening a document fails: the bytes are not a PDF. */
   failOpen: false,
+  /** Drawing a page never finishes: a file built to be slow. */
+  stuckRender: false,
   workerSrc: '',
 };
 
 export function resetPdfEngine() {
   Object.assign(pdfEngine, {
     opened: [],
+    options: [],
+    openNow: 0,
+    mostOpen: 0,
     rendered: [],
     destroyed: 0,
     pages: 3,
     page: { width: 600, height: 800 },
     failOpen: false,
+    stuckRender: false,
   });
 }
 
@@ -47,8 +58,11 @@ export function pdfEngineModule() {
       },
     },
     AnnotationMode: { DISABLE: 0, ENABLE: 1 },
-    getDocument: ({ data }: { data: Uint8Array }) => {
+    getDocument: ({ data, ...options }: { data: Uint8Array } & Record<string, unknown>) => {
       pdfEngine.opened.push(data);
+      pdfEngine.options.push(options);
+      pdfEngine.openNow += 1;
+      pdfEngine.mostOpen = Math.max(pdfEngine.mostOpen, pdfEngine.openNow);
       return {
         promise: pdfEngine.failOpen
           ? Promise.reject(new Error('Invalid PDF structure'))
@@ -71,11 +85,16 @@ export function pdfEngineModule() {
                     height: canvas.height,
                     annotationMode,
                   });
-                  return { promise: Promise.resolve() };
+                  return {
+                    promise: pdfEngine.stuckRender
+                      ? new Promise<void>(() => {})
+                      : Promise.resolve(),
+                  };
                 },
               }),
             }),
         destroy: async () => {
+          pdfEngine.openNow -= 1;
           pdfEngine.destroyed += 1;
         },
       };

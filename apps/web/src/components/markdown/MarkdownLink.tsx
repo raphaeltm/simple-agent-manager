@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { createContext, type CSSProperties, type ReactNode } from 'react';
 
 import { parseLibraryFileHref } from '../../lib/project-routes';
 import { useLibraryPreview } from '../library/library-preview-context';
@@ -30,6 +30,12 @@ export function sanitizeMarkdownHref(href: string | undefined): string {
 const MARKDOWN_LINK_STYLE: CSSProperties = { overflowWrap: 'anywhere' };
 
 /**
+ * True for what is written inside a markdown link. An image there must not become a link or a
+ * card of its own: a link inside a link has two targets and no way to tell which a tap means.
+ */
+export const InsideMarkdownLinkContext = createContext(false);
+
+/**
  * A markdown link. A link to a Library file in this app opens the file's preview over the page
  * (`LibraryFileLink`) instead of a new tab on the Library; every other link opens in a new tab.
  */
@@ -52,7 +58,7 @@ export function MarkdownLink({
         className="text-tn-blue"
         style={MARKDOWN_LINK_STYLE}
       >
-        {children}
+        <InsideMarkdownLinkContext.Provider value>{children}</InsideMarkdownLinkContext.Provider>
       </LibraryFileLink>
     );
   }
@@ -64,7 +70,7 @@ export function MarkdownLink({
       className="text-tn-blue"
       style={MARKDOWN_LINK_STYLE}
     >
-      {children}
+      <InsideMarkdownLinkContext.Provider value>{children}</InsideMarkdownLinkContext.Provider>
     </a>
   );
 }

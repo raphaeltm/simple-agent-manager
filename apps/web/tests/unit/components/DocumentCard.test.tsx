@@ -3,10 +3,15 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { resetPdfCoversForTests } from '../../../src/components/file-card/pdf-cover';
+import {
+  FILE_STILL_MAX_BYTES,
+  resetStillTurnsForTests,
+} from '../../../src/components/file-card/still-queue';
 import { DocumentCard } from '../../../src/components/project-message-view/tool-cards/DocumentCard';
 import { matchToolCard } from '../../../src/components/project-message-view/tool-cards/registry';
 import { pdfEngine, resetPdfEngine, stubCanvasDataUrl } from '../../helpers/pdf-engine-mock';
 import { renderWithPreviewProviders as render } from '../../helpers/preview-providers';
+import { failStillTwice } from '../../helpers/still-read';
 
 vi.mock('pdfjs-dist', async () =>
   (await import('../../helpers/pdf-engine-mock')).pdfEngineModule()
@@ -138,7 +143,12 @@ describe('matchToolCard registry', () => {
 });
 
 describe('DocumentCard', () => {
+  // Undone after every test, also one that failed part-way.
+  let restoreCanvas = () => {};
   afterEach(() => {
+    restoreCanvas();
+    restoreCanvas = () => {};
+    resetStillTurnsForTests();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     downloadLibraryFile.mockClear();
@@ -162,8 +172,9 @@ describe('DocumentCard', () => {
     );
 
     const img = screen.getByAltText('diagram.png') as HTMLImageElement;
-    expect(img.getAttribute('src')).toBe('https://api.test/p/proj-1/f-img');
-    expect(img.getAttribute('loading')).toBe('lazy');
+    expect(img.getAttribute('src')).toBe(
+      `https://api.test/p/proj-1/f-img?maxBytes=${FILE_STILL_MAX_BYTES}`
+    );
   });
 
   it('renders from legacy title + content JSON when raw metadata is absent', () => {
@@ -189,7 +200,9 @@ describe('DocumentCard', () => {
     );
 
     const img = screen.getByAltText('legacy.png') as HTMLImageElement;
-    expect(img.getAttribute('src')).toBe('https://api.test/p/proj-1/f-legacy');
+    expect(img.getAttribute('src')).toBe(
+      `https://api.test/p/proj-1/f-legacy?maxBytes=${FILE_STILL_MAX_BYTES}`
+    );
     expect(screen.getByText('Recovered from a stale VM agent row')).toBeTruthy();
   });
 
@@ -284,7 +297,7 @@ describe('DocumentCard', () => {
     });
   });
 
-  it('degrades an image to the icon tier when the thumbnail fails to load', () => {
+  it('degrades an image to the icon tier when the thumbnail fails to load', async () => {
     render(
       <DocumentCard
         projectId="proj-1"
@@ -301,9 +314,8 @@ describe('DocumentCard', () => {
       />
     );
 
-    const img = screen.getByAltText('broken.png');
-    // Simulate the preview failing to load (404, auth, network).
-    fireEvent.error(img);
+    // The preview fails to load (404, auth, network), and again on the one second try.
+    await failStillTwice(() => screen.getByAltText('broken.png'));
 
     // The thumbnail is removed; the card degrades to the icon tier (filename kept), and the
     // picture is not asked for a second time as a small thumbnail.
@@ -333,6 +345,46 @@ describe('DocumentCard', () => {
     // No inline thumbnail; icon card with the filename instead.
     expect(screen.queryByAltText('huge.png')).toBeNull();
     expect(screen.getByText('huge.png')).toBeTruthy();
+  });
+
+  const markdownCard = (sizeBytes: number) =>
+    render(
+      <DocumentCard
+        projectId="proj-1"
+        item={toolItem({
+          toolName: 'mcp__sam-mcp__upload_to_library',
+          rawInput: { filePath: '/docs/notes.md' },
+          rawOutput: rawOutput({
+            fileId: 'f-md',
+            filename: 'notes.md',
+            mimeType: 'text/markdown',
+            sizeBytes,
+          }),
+        })}
+      />
+    );
+
+  it('reads no markdown over the inline size cap for its preview', async () => {
+    const fetchMock = vi.fn(async () => new Response('# Notes'));
+    vi.stubGlobal('fetch', fetchMock);
+    markdownCard(60 * 1024 * 1024);
+
+    expect(await screen.findByText('notes.md')).toBeTruthy();
+    await Promise.resolve();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(document.querySelector('pre')).toBeNull();
+  });
+
+  it('does not show an error page as the markdown preview', async () => {
+    const fetchMock = vi.fn(async () => new Response('Internal error: stack', { status: 500 }));
+    vi.stubGlobal('fetch', fetchMock);
+    markdownCard(40);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(screen.getByText('notes.md')).toBeTruthy();
+    expect(screen.queryByText(/Internal error/)).toBeNull();
+    expect(screen.queryByText(/No longer in the library/)).toBeNull();
   });
 
   it('degrades markdown to the icon tier when the preview fetch errors (non-404)', async () => {
@@ -382,7 +434,7 @@ describe('DocumentCard', () => {
     resetPdfCoversForTests();
     resetPdfEngine();
     pdfEngine.pages = 17;
-    const restoreCanvas = stubCanvasDataUrl();
+    restoreCanvas = stubCanvasDataUrl();
     const fetchMock = vi.fn(async () => new Response(new Uint8Array([37, 80, 68, 70])));
     vi.stubGlobal('fetch', fetchMock);
 
@@ -395,8 +447,45 @@ describe('DocumentCard', () => {
       expect(screen.getByTestId('file-facts').textContent).toBe('PDF · 17 pages · 88 KB')
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://api.test/p/proj-1/f-pdf');
-    restoreCanvas();
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      `https://api.test/p/proj-1/f-pdf?maxBytes=${FILE_STILL_MAX_BYTES}`
+    );
+  });
+
+  it('draws the cover of a replaced PDF from the file as replaced', async () => {
+    resetPdfCoversForTests();
+    resetPdfEngine();
+    restoreCanvas = stubCanvasDataUrl();
+    const fetchMock = vi.fn(async () => new Response(new Uint8Array([37, 80, 68, 70])));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = rawOutput({
+      fileId: 'f-pdf',
+      filename: 'report.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 90000,
+    });
+
+    pdfCard();
+    await screen.findByTestId('file-pdf-cover');
+    // The same id and the same size, with other pages: the cover kept for the file before
+    // must not stand in for it.
+    render(
+      <DocumentCard
+        projectId="proj-1"
+        item={toolItem({
+          toolCallId: 'tc-replace',
+          toolName: 'mcp__sam-mcp__replace_library_file',
+          rawInput: { fileId: 'f-pdf' },
+          rawOutput: result,
+        })}
+      />
+    );
+
+    await waitFor(() => expect(screen.getAllByTestId('file-pdf-cover')).toHaveLength(2));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(
+      `https://api.test/p/proj-1/f-pdf?maxBytes=${FILE_STILL_MAX_BYTES}&v=tc-replace`
+    );
   });
 
   it('keeps a PDF on its icon when the cover cannot be drawn, and reads no PDF over the cap', async () => {
@@ -443,7 +532,10 @@ describe('DocumentCard', () => {
     );
 
     const frame = screen.getByTestId('file-video-frame');
-    expect(frame.getAttribute('src')).toBe('https://api.test/p/proj-1/f-vid#t=0.1');
+    // A video is asked for its head, up to the preview's inline ceiling (10 MB).
+    expect(frame.getAttribute('src')).toBe(
+      `https://api.test/p/proj-1/f-vid?maxBytes=${10 * 1024 * 1024}#t=0.1`
+    );
     expect(frame.getAttribute('preload')).toBe('metadata');
     expect(frame.hasAttribute('controls')).toBe(false);
     Object.defineProperty(frame, 'duration', { value: 125 });

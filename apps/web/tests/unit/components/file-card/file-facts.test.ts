@@ -11,6 +11,10 @@ import {
   isVisualStill,
   stillKindOf,
 } from '../../../../src/components/file-card/file-still';
+import {
+  DEFAULT_FILE_STILL_MAX_BYTES,
+  FILE_STILL_MAX_BYTES,
+} from '../../../../src/components/file-card/still-queue';
 import { FILE_PREVIEW_INLINE_MAX_BYTES, formatFileSize } from '../../../../src/lib/file-utils';
 
 const info = (name: string, mimeType: string) => fileInfo({ name, mimeType });
@@ -19,7 +23,9 @@ describe('formatMediaDuration', () => {
   it.each([
     [0, '0:00'],
     [7.4, '0:07'],
-    [59.6, '1:00'],
+    // Rounded down, as the players do: a card and the player it opens read the same.
+    [59.6, '0:59'],
+    [60, '1:00'],
     [65, '1:05'],
     [725, '12:05'],
     [3723, '1:02:03'],
@@ -84,19 +90,31 @@ describe('stillKindOf', () => {
     return { name, mimeType: type, source: { from: 'local', file } };
   };
 
-  it('draws a Library picture, video and PDF within the inline ceiling', () => {
+  it('draws a Library picture, video and PDF within their ceilings', () => {
     expect(stillKindOf(remote('a.png', 'image/png', 5_000))).toBe('image');
     expect(stillKindOf(remote('a.mp4', 'video/mp4', 5_000))).toBe('video');
     expect(stillKindOf(remote('a.pdf', 'application/pdf', 5_000))).toBe('pdf');
-    expect(stillKindOf(remote('a.pdf', 'application/pdf', FILE_PREVIEW_INLINE_MAX_BYTES))).toBe(
-      'pdf'
-    );
+    expect(stillKindOf(remote('a.png', 'image/png', FILE_STILL_MAX_BYTES))).toBe('image');
+    expect(stillKindOf(remote('a.pdf', 'application/pdf', FILE_STILL_MAX_BYTES))).toBe('pdf');
+    expect(stillKindOf(remote('a.mp4', 'video/mp4', FILE_PREVIEW_INLINE_MAX_BYTES))).toBe('video');
   });
 
-  it('reads nothing from the Library above the ceiling', () => {
-    const over = FILE_PREVIEW_INLINE_MAX_BYTES + 1;
+  // A picture or a PDF is downloaded whole to be drawn: a card reads one only when it is small.
+  it('does not download a Library picture or PDF above the card ceiling', () => {
+    expect(FILE_STILL_MAX_BYTES).toBe(DEFAULT_FILE_STILL_MAX_BYTES);
+    expect(DEFAULT_FILE_STILL_MAX_BYTES).toBe(3 * 1024 * 1024);
+    expect(FILE_STILL_MAX_BYTES).toBeLessThan(FILE_PREVIEW_INLINE_MAX_BYTES);
+    const over = FILE_STILL_MAX_BYTES + 1;
     expect(stillKindOf(remote('a.png', 'image/png', over))).toBeNull();
+    expect(stillKindOf(remote('a.pdf', 'application/pdf', over))).toBeNull();
+    // A video is asked for its head only, so it keeps the preview's ceiling.
+    expect(stillKindOf(remote('a.mp4', 'video/mp4', over))).toBe('video');
+  });
+
+  it('reads no Library video above the inline ceiling', () => {
+    const over = FILE_PREVIEW_INLINE_MAX_BYTES + 1;
     expect(stillKindOf(remote('a.mp4', 'video/mp4', over))).toBeNull();
+    expect(stillKindOf(remote('a.png', 'image/png', over))).toBeNull();
     expect(stillKindOf(remote('a.pdf', 'application/pdf', over))).toBeNull();
   });
 
@@ -130,6 +148,8 @@ describe('stillKindOf', () => {
     expect(stillKindOf(local('a.mp4', 'video/mp4', over))).toBe('video');
     expect(stillKindOf(local('a.mp3', 'audio/mpeg', over))).toBe('audio');
     expect(stillKindOf(local('a.pdf', 'application/pdf', 10))).toBe('pdf');
+    // A local PDF costs no download, so it keeps the wider ceiling.
+    expect(stillKindOf(local('a.pdf', 'application/pdf', FILE_STILL_MAX_BYTES + 1))).toBe('pdf');
     expect(stillKindOf(local('a.pdf', 'application/pdf', over))).toBeNull();
   });
 
