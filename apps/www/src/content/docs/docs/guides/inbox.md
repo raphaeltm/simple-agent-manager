@@ -355,7 +355,8 @@ that exceed the live steering size limit use that next-prompt path.
 
 Your reply shows on the item as you wrote it, with Markdown rendered (bold, lists, links) and the
 line breaks you typed. Files you sent with it show under it as thumbnails and cards, and open
-again in a viewer, as they do [in the chat](/docs/guides/chat-features/#attach-files-to-a-message).
+again in a viewer, as they do [in the chat](/docs/guides/chat-features/#attach-files-to-a-message)
+(`ReplyTurn` in `apps/web/src/components/inbox/InboxConversationTurns.tsx`).
 **Files in this item** and the paperclip count stay the agent's files only.
 
 While your reply is **with the agent**, the open item leaves Needs you and Blocking and appears in

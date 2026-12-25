@@ -586,6 +586,14 @@ export const ATTACHMENT_DEFAULTS = {
   PRESIGN_EXPIRY_SECONDS: 900,
 } as const;
 
+/**
+ * How the list of workspace paths SAM appends to the agent's copy of a message with files
+ * begins. The API writes it (`buildVisibleInitialPrompt`); the app cuts the list from what a
+ * person reads, because they see the files as cards. One definition, so the two cannot drift.
+ */
+export const ATTACHED_FILES_SECTION_START =
+  '\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\n';
+
 /** Regex for safe filenames — matches the VM agent pattern. */
 export const SAFE_FILENAME_REGEX = /^[a-zA-Z0-9._\- ]+$/;
 

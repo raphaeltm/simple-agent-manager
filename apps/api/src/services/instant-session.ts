@@ -358,6 +358,14 @@ export async function acceptInstantSession(
       { source: CHAT_CONTEXT_SUMMARY_SOURCE }
     );
   }
+  // Kept for the life of the chat so the person can open them again, and before the message
+  // exists so a card never reads a file that is not there yet. It never throws.
+  await keepChatAttachments(env, {
+    projectId: input.project.id,
+    sessionId: chatSessionId,
+    uploaderUserId: input.userId,
+    attachments: input.attachments ?? [],
+  });
   await projectDataService.persistMessage(
     env,
     input.project.id,
@@ -368,13 +376,6 @@ export async function acceptInstantSession(
     input.attachments?.length ? { attachments: input.attachments } : null,
     ...(input.initialMessageId ? ([input.initialMessageId] as const) : ([] as const))
   );
-  // Kept for the life of the chat so the person can open them again. It never throws.
-  await keepChatAttachments(env, {
-    projectId: input.project.id,
-    sessionId: chatSessionId,
-    uploaderUserId: input.userId,
-    attachments: input.attachments ?? [],
-  });
   await db
     .update(schema.workspaces)
     .set({ chatSessionId, updatedAt: now })

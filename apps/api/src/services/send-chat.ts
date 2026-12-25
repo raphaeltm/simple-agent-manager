@@ -133,6 +133,18 @@ export async function sendChat(
     writer.ownerUserId,
     env
   );
+  // Keep the message's files for the life of the chat, so the person can open them again from
+  // the chat and the inbox. This comes before acceptance, not after: acceptance tells every
+  // open chat about the message, and its cards read these copies at once. It also comes before
+  // the checks below, which must stay next to the effects they guard: a large copy takes
+  // seconds. A failed copy is logged and never thrown; a copy whose message is then refused is
+  // listed by no message and goes with the project.
+  await keepChatAttachments(env, {
+    projectId,
+    sessionId,
+    uploaderUserId: userId,
+    attachments,
+  });
   // A follow-up is an immediate keep-awake gesture. Cancel only an unclaimed
   // idle sleep; durable delivery wakes a sleep that has already begun.
   await assertEffectAllowed?.();
@@ -196,18 +208,7 @@ Their message:
         ...(attachments.length > 0 ? { attachments } : {}),
       },
     });
-    try {
-      await inboxReply?.afterAcceptance?.();
-    } finally {
-      // The message is sent. Keep its files for the life of the chat, so the person can open
-      // them again from the chat and the inbox; a failed copy is logged and never thrown.
-      await keepChatAttachments(env, {
-        projectId,
-        sessionId,
-        uploaderUserId: userId,
-        attachments,
-      });
-    }
+    await inboxReply?.afterAcceptance?.();
     return {
       accepted: true,
       status: 'queued',

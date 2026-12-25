@@ -29,6 +29,12 @@ import { useInView } from './useInView';
 /** How wide a card, or a grid of pictures, may be in a column of text. */
 export const FILE_CARD_WIDTH = 'max-w-[440px]';
 
+/**
+ * The small card of a file beside a message: above the message box before it is sent, under
+ * the message after. One box, so a file looks the same on both sides of sending.
+ */
+export const FILE_CARD_BOX = 'flex h-14 w-[212px] items-center gap-2.5 py-0 pl-2 pr-3';
+
 /** Where in a video the frame is taken: just past the start, so a fade-in is not all black. */
 const POSTER_TIME = '#t=0.1';
 

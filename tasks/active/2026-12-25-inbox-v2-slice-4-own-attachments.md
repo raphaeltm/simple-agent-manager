@@ -49,12 +49,15 @@ Slices 1 to 3 are PRs #3256, #3259 and #3261.
 
 ## Design
 
-- **Keep a copy at send.** When a message with attachments is accepted, the API copies each
-  staged object to `chat-attachments/{projectId}/{sessionId}/{uploadId}` (content type, filename
+- **Keep a copy at send.** Just before a message with attachments is accepted, the API copies
+  each staged object to `chat-attachments/{projectId}/{sessionId}/{uploadId}` (content type, filename
   and uploader in the object's metadata). The bucket rule does not cover that prefix. Delivery to
-  the workspace is unchanged and still reads the staged copy. The copy never overwrites
-  (`If-None-Match: *`), so a retried send is harmless. A failed copy is logged and does not fail
-  the send: the card then says the file is no longer available.
+  the workspace is unchanged and still reads the staged copy. The copy checks for an existing
+  object (`head`) and then writes (`put`), in two steps (`copyOnce`), so a retried send finds its
+  copy and leaves it. Two sends racing can both write; they write the same bytes, because an
+  upload id is minted by the server and staged under its uploader. A failed copy is logged and
+  does not fail the send: the card then says the file is no longer available. A copy whose
+  message is then refused is listed by no message and is deleted with the project.
 - **One read route**: `GET /api/projects/:projectId/sessions/:sessionId/attachments/:uploadId`
   (`?maxBytes`, `?download=1`). Auth: `task:read` on the project and the session exists in it.
   The object key is built from the route's project and session, so a caller can only reach what
@@ -88,10 +91,11 @@ and the result item, with the follow-up options (a retention rule on the prefix)
 ## Implementation checklist
 
 ### API and packages
+
 - [x] `packages/shared/src/mime.ts`: audio extensions; audio helpers in web `file-utils`
 - [x] `apps/api/src/services/chat-attachments.ts`: key builder, `keepChatAttachments`,
       `readChatAttachment`, prefix cleanup (shared with the Library's prefix cleanup)
-- [x] `sendChat`: keep after acceptance (follow-ups and inbox replies)
+- [x] `sendChat`: keep just before acceptance (follow-ups and inbox replies)
 - [x] First message: `attachments` on the row and keep (VM submit, Instant)
 - [x] Route `GET .../sessions/:sessionId/attachments/:uploadId` with range, `maxBytes`,
       `download`, HEAD
@@ -107,6 +111,7 @@ and the result item, with the follow-up options (a retention rule on the prefix)
       so it keeps its existing tests (`tests/unit/operations/inbox-list-file-count.test.ts`)
 
 ### Web
+
 - [x] `lib/api/chat-attachments.ts`: attachment URL builders (ids are URL-encoded; the API refuses unsafe ones)
 - [x] `file-card`: a stored source that is not a Library file. A stored recording's length is
       not read for a card (a Library read costs the API the whole file); it plays in the viewer
@@ -120,7 +125,47 @@ and the result item, with the follow-up options (a retention rule on the prefix)
 - [x] Found in the audit and fixed: pictures come first so thumbnails form one row; a file that
       is gone offers no download; the reply bubble had a trailing gap under its last paragraph
 
+### Review fixes (local reviewers, 25 Dec)
+
+- [x] The copy is made before the message exists in every path (follow-up, inbox reply, task
+      first message, Instant), and before the effect checks in `sendChat`: a card reads the
+      copy as soon as the message is shown. Order proven by tests on each path
+      (`send-chat-attachments.test.ts`, `instant-session.test.ts`, and
+      `tests/workers/chat-attachments.test.ts` with a real Durable Object; the task test
+      fails with the copy moved after the message)
+- [x] A send that waits on copies finishes when the client goes away
+      (`finishIfClientLeaves`, `apps/api/src/lib/wait-until.ts`; prompt, inbox reply, task
+      submit, chat start)
+- [x] Copy: one retry from a fresh read, the staged stream is let go on failure, bytes and
+      duration logged (`chat_attachments.kept`)
+- [x] No copy deadline. The bound is the message's own limits (20 files, 200 MB by default),
+      checked before the copy; the send already waits on R2 and Durable Object calls with no
+      deadline of their own. The copy time is logged and measured on staging (see the PR)
+- [x] `HEAD` ignores `Range`; the PDF signature length has one definition; a malformed
+      `FILE_PREVIEW_MAX_BYTES` falls back to the default instead of switching the ceiling off
+- [x] `chat-attachments` is a reserved R2 prefix (infra, API, test), so a diagnostic lifecycle
+      rule can never be pointed at it
+- [x] The generated "Attached Files" list has one definition in `packages/shared`
+      (`ATTACHED_FILES_SECTION_START`); the app cuts only that list, so a heading the person
+      typed stays
+- [x] The chat hosts the sent-file viewer above its list (`SentAttachmentViewerHost`), so it
+      stays open when the message's row is no longer drawn
+- [x] Viewer: one download per screen, 44px download target, "Try again" when the check
+      fails, the file name announced on paging, the gone text makes no claim about the agent
+- [x] Reuse: `TaskAttachment`, `previewKindOf`, `FILE_CARD_BOX`, the stale time in
+      `query-stale-times.ts`
+- [x] More tests: HEAD answers, anonymous 401, SVG is a download, a follow-up's row lists its
+      files and each opens, 20 files in one message, paged prefix cleanup, a teammate's file
+      in a shared chat, an inbox reply through the real reply route
+      (`tests/workers/inbox-reply-attachments.test.ts`)
+- [x] Docs corrected (who can read sent files, copy timing, route reference, retention row,
+      audio list) and follow-ups filed: `tasks/backlog/2026-12-25-kept-chat-attachment-read-caching.md`,
+      `2026-12-25-durable-r2-prefix-cleanup-on-project-delete.md`,
+      `2026-12-25-kept-chat-attachment-removal-and-expiry.md`,
+      `2026-12-25-pdf-viewer-on-phones.md`
+
 ### Docs
+
 - [x] `guides/chat-features.md`, `guides/inbox.md`, `guides/library.md`,
       `guides/instant-sessions.md`, `guides/collaboration.md`, `reference/configuration.md`,
       `reference/api.md`, `architecture/security.md`

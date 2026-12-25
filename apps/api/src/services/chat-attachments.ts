@@ -2,15 +2,16 @@
  * Files a person sent in a chat, kept so they can be opened again (inbox v2, decision D3).
  *
  * An upload is staged at `temp-uploads/{userId}/{uploadId}/{filename}` and the bucket deletes
- * that prefix after a day (`expire-temp-uploads`, `infra/resources/storage.ts`). When a message
- * that carries attachments is accepted, `keepChatAttachments` copies each one to
+ * that prefix after a day (`expire-temp-uploads`, `infra/resources/storage.ts`). Just before a
+ * message that carries attachments is accepted, `keepChatAttachments` copies each one to
  * `chat-attachments/{projectId}/{sessionId}/{uploadId}`, which no bucket rule covers. Delivery to
  * the agent's workspace is unchanged and still reads the staged copy.
  *
  * The key is the authorization: the server builds it from the project and the chat the message
- * was accepted in, and the read route builds it from the project and chat it authorized. So a
- * caller reaches only files sent in a chat they may read. Kept files go with the project
- * (`deleteProjectChatAttachments`); a chat is never deleted alone.
+ * is sent in, and the read route builds it from the project and chat it authorized. So a caller
+ * reaches only files sent in a chat they may read. Kept files go with the project
+ * (`deleteProjectChatAttachments`); a chat is never deleted alone. A copy whose message is then
+ * refused is listed by no message, so nothing links to it; it goes with the project too.
  */
 import type { TaskAttachment } from '@simple-agent-manager/shared';
 
@@ -71,38 +72,61 @@ export interface KeepChatAttachmentsResult {
   failed: number;
 }
 
-async function keepOne(
+type KeptOne = { outcome: 'kept' | 'alreadyKept'; bytes: number };
+
+async function copyOnce(
   r2: R2Bucket,
   input: KeepChatAttachmentsInput,
   attachment: TaskAttachment
-): Promise<'kept' | 'alreadyKept'> {
+): Promise<KeptOne> {
   const key = buildChatAttachmentKey(input.projectId, input.sessionId, attachment.uploadId);
-  // A repeated send (a retried request, a resumed inbox reply) finds its copy and leaves it:
-  // the first copy of an upload id is the one that stays.
-  if (await r2.head(key)) return 'alreadyKept';
+  // A repeated send (a retried request, a resumed inbox reply) finds its copy and leaves it.
+  // The check and the write are two steps, so two sends racing can both write: they write the
+  // same bytes, because an upload id is minted by the server and staged under its uploader.
+  if (await r2.head(key)) return { outcome: 'alreadyKept', bytes: 0 };
   const staged = await r2.get(
     buildAttachmentR2Key(input.uploaderUserId, attachment.uploadId, attachment.filename)
   );
   if (!staged) throw new Error('staged upload not found');
-  // R2 to R2 as a stream: the Worker never holds the file.
-  await r2.put(key, staged.body, {
-    httpMetadata: {
-      contentType: staged.httpMetadata?.contentType || attachment.contentType,
-    },
-    customMetadata: { filename: attachment.filename, uploaderUserId: input.uploaderUserId },
-  });
-  return 'kept';
+  try {
+    // R2 to R2 as a stream: the Worker never holds the file.
+    await r2.put(key, staged.body, {
+      httpMetadata: {
+        contentType: staged.httpMetadata?.contentType || attachment.contentType,
+      },
+      customMetadata: { filename: attachment.filename, uploaderUserId: input.uploaderUserId },
+    });
+  } catch (err) {
+    // Let go of the staged read; a stream nobody drains holds its connection.
+    await staged.body.cancel().catch(() => undefined);
+    throw err;
+  }
+  return { outcome: 'kept', bytes: staged.size };
+}
+
+/** One copy, tried again once from a fresh read: a stream that failed cannot be reused. */
+async function keepOne(
+  r2: R2Bucket,
+  input: KeepChatAttachmentsInput,
+  attachment: TaskAttachment
+): Promise<KeptOne> {
+  try {
+    return await copyOnce(r2, input, attachment);
+  } catch {
+    return copyOnce(r2, input, attachment);
+  }
 }
 
 /**
- * Keep a copy of each attachment of a message that was just accepted. Never throws: the message
- * is already sent and its files still reach the agent from the staged copy, so a copy that
- * fails only means the card later says the file is no longer available. Each failure is logged
- * with its ids.
+ * Keep a copy of each attachment of a message that is about to be accepted. Callers await it
+ * before the message exists, because the message's cards read these copies as soon as it is
+ * shown. Never throws: the files still reach the agent from the staged copy, so a copy that
+ * fails only means the card later says the file is not kept. Each failure is logged with its ids.
  *
  * Bound (rule 81): one message carries at most `ATTACHMENT_MAX_FILES` files and
  * `ATTACHMENT_UPLOAD_BATCH_MAX_BYTES` in total, checked before this runs (`validateAttachments`),
- * and every file is copied before this returns. `KEEP_CONCURRENCY` copies run at a time.
+ * and every file is copied before this returns. `KEEP_CONCURRENCY` copies run at a time. The
+ * send waits for the copy, so its time is logged with the bytes copied (`chat_attachments.kept`).
  */
 export async function keepChatAttachments(
   env: Pick<Env, 'R2'>,
@@ -110,9 +134,9 @@ export async function keepChatAttachments(
 ): Promise<KeepChatAttachmentsResult> {
   const result: KeepChatAttachmentsResult = { kept: 0, alreadyKept: 0, failed: 0 };
   if (input.attachments.length === 0) return result;
-  const outcomes = new Array<PromiseSettledResult<'kept' | 'alreadyKept'>>(
-    input.attachments.length
-  );
+  const startedAt = Date.now();
+  let bytes = 0;
+  const outcomes = new Array<PromiseSettledResult<KeptOne>>(input.attachments.length);
   let next = 0;
   const worker = async () => {
     while (next < input.attachments.length) {
@@ -130,7 +154,8 @@ export async function keepChatAttachments(
   );
   outcomes.forEach((outcome, index) => {
     if (outcome.status === 'fulfilled') {
-      result[outcome.value] += 1;
+      result[outcome.value.outcome] += 1;
+      bytes += outcome.value.bytes;
       return;
     }
     result.failed += 1;
@@ -147,6 +172,8 @@ export async function keepChatAttachments(
       projectId: input.projectId,
       sessionId: input.sessionId,
       ...result,
+      bytes,
+      durationMs: Date.now() - startedAt,
     });
   }
   return result;

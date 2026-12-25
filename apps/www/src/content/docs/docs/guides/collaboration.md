@@ -310,7 +310,7 @@ While their access lasts, a teammate can also:
 
 - **Attach files** to their messages. The files are their own uploads, and they go only into this
   chat's workspace. Like anyone's sent files, they stay under the message, where everyone who can
-  read the chat can open them again.
+  read the chat can open them again. That includes project members the chat is not shared with.
 - **Open the Files and Git panels**, read-only and limited to the repository folder: they can list,
   view, download and diff any file in it, including untracked files such as `.env`, but nothing
   outside it and nothing in a `.git` folder. This limits the panels only; the agent itself can still

@@ -123,10 +123,11 @@ export function ReplyTurn({
       <span className="sr-only">{who} replied:</span>
       {text && (
         // The person's own markdown, as the chat shows it: the renderer never renders raw HTML
-        // and sanitizes links. A paragraph keeps the line breaks they typed.
+        // and sanitizes links. A paragraph keeps the line breaks they typed, and a heading is
+        // held to the size of a bubble: the renderer's own are sized for a page.
         <div
           data-testid="inbox-reply-text"
-          className="sam-raised max-w-[85%] min-w-0 rounded-2xl rounded-br-md px-3 py-2 text-[15px] break-words text-fg-primary [overflow-wrap:anywhere] [&_[data-testid=rendered-markdown]]:text-[15px] [&_[data-testid=rendered-markdown]>:last-child]:mb-0! [&_p]:whitespace-pre-wrap"
+          className="sam-raised max-w-[85%] min-w-0 rounded-2xl rounded-br-md px-3 py-2 text-[15px] break-words text-fg-primary [overflow-wrap:anywhere] [&_[data-testid=rendered-markdown]]:text-[15px] [&_[data-testid=rendered-markdown]>:last-child]:mb-0! [&_[data-testid=rendered-markdown]>:first-child]:mt-0! [&_:is(h1,h2,h3)]:my-1.5! [&_:is(h1,h2,h3)]:text-[16px]! [&_p]:whitespace-pre-wrap"
         >
           <RenderedMarkdown content={text} inline />
         </div>

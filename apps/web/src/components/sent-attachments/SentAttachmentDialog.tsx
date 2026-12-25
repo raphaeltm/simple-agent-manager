@@ -3,13 +3,15 @@
  * back from the chat it was sent in; any other kind as a download. It asks first whether the
  * file is still kept, so a file that is gone says so instead of showing a broken player.
  */
-import { Spinner } from '@simple-agent-manager/ui';
+import { Button, Spinner } from '@simple-agent-manager/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
 import { checkSentAttachment } from '../../lib/api/chat-attachments';
 import { formatFileSize } from '../../lib/file-utils';
+import { SENT_ATTACHMENT_CHECK_STALE_TIME_MS } from '../../lib/query-stale-times';
 import { fileInfo } from '../file-card/file-still';
 import { PdfPreview } from '../library/FilePreviewContent';
 import { AttachmentPreviewFallback } from '../project-chat/attachments/AttachmentPreviewFallback';
@@ -19,11 +21,8 @@ import { ImageViewer } from '../shared-file-viewer/ImageViewer';
 import { VideoViewer } from '../shared-file-viewer/VideoViewer';
 import type { SentFile } from './sent-file';
 
-/** How long an answer about one file is reused while paging back and forth (ms). */
-const SENT_ATTACHMENT_CHECK_STALE_MS = 60_000;
-
 const DOWNLOAD_LINK =
-  'sam-raised inline-flex min-h-11 items-center gap-1.5 rounded-[var(--sam-radius-control)] px-3 text-[13px] font-medium text-fg-primary no-underline hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring';
+  'sam-raised inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[var(--sam-radius-control)] px-3 text-[13px] font-medium text-fg-primary no-underline hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring';
 
 function DownloadLink({ file, compact = false }: { file: SentFile; compact?: boolean }) {
   if (!file.downloadUrl) return null;
@@ -48,9 +47,22 @@ function useSentCheck({ url, downloadUrl, viewer }: SentFile) {
     queryKey: [queryScope, 'sent-attachment', url],
     queryFn: () => checkSentAttachment(url ?? '', downloadUrl ?? '', viewer !== null),
     enabled: Boolean(queryScope) && url !== null,
-    staleTime: SENT_ATTACHMENT_CHECK_STALE_MS,
-    retry: 1,
+    staleTime: SENT_ATTACHMENT_CHECK_STALE_TIME_MS,
   });
+}
+
+/** The check failed and there is no earlier answer to go on. */
+function checkFailed(check: ReturnType<typeof useSentCheck>): boolean {
+  return check.isError && check.data === undefined;
+}
+
+/**
+ * Whether the body offers the download itself, as the one thing to do: a file with no player,
+ * one the API will only hand over as a download, or one that could not be checked. The header
+ * then leaves its own link out, so a screen never shows two.
+ */
+function bodyOffersDownload(file: SentFile, check: ReturnType<typeof useSentCheck>): boolean {
+  return file.viewer === null || check.data === 'download' || checkFailed(check);
 }
 
 function SentBody({ file }: { file: SentFile }) {
@@ -64,7 +76,7 @@ function SentBody({ file }: { file: SentFile }) {
       <AttachmentPreviewFallback
         info={info}
         title="No longer available"
-        body="This file is not kept any more. The agent received it when the message was sent."
+        body="This file is not kept any more."
       />
     );
   }
@@ -75,26 +87,42 @@ function SentBody({ file }: { file: SentFile }) {
       </div>
     );
   }
-  if (check.isError) {
+  if (checkFailed(check)) {
     return (
       <AttachmentPreviewFallback
         info={info}
         title="This file could not be loaded"
-        body="Check your connection and open it again, or download it."
-        action={download}
+        body="Check your connection and try again, or download it."
+        action={
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button
+              variant="raised"
+              className="min-h-11"
+              loading={check.isFetching}
+              onClick={() => void check.refetch()}
+            >
+              Try again
+            </Button>
+            {download}
+          </div>
+        }
       />
     );
   }
-  const cannotShow = (title: string) => (
+  // A player that fails leaves the download to the header, which is still showing it.
+  const cannotShow = (title: string, action?: ReactNode) => (
     <AttachmentPreviewFallback
       info={info}
       title={title}
       body="Download it to open it."
-      action={download}
+      action={action}
     />
   );
   if (check.data === 'download' || viewer === null) {
-    return cannotShow(viewer === null ? info.typeLabel : "This file can't be shown here");
+    return cannotShow(
+      viewer === null ? 'No preview for this file type' : "This file can't be shown here",
+      download
+    );
   }
   switch (viewer) {
     case 'image':
@@ -179,8 +207,9 @@ function SentViewer({
   onClose: () => void;
 }) {
   const info = fileInfo(file.card);
+  const check = useSentCheck(file);
   // A file that is gone has nothing to download: the link would open an error page.
-  const gone = useSentCheck(file).data === 'gone';
+  const noHeaderDownload = check.data === 'gone' || bodyOffersDownload(file, check);
   return (
     <AttachmentViewerFrame
       title={file.attachment.filename}
@@ -190,7 +219,7 @@ function SentViewer({
       onNavigate={onNavigate}
       onClose={onClose}
       testId="sent-attachment-viewer"
-      actions={gone ? null : <DownloadLink file={file} compact />}
+      actions={noHeaderDownload ? null : <DownloadLink file={file} compact />}
     >
       {/* Remounts per file, so zoom, playback and a failed load never carry over. */}
       <SentBody key={file.attachment.uploadId} file={file} />

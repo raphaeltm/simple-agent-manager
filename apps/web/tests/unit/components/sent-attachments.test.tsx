@@ -31,6 +31,8 @@ const { chatMessagesToConversationItems } =
   await import('../../../src/components/project-message-view/types');
 const { SentAttachments } =
   await import('../../../src/components/sent-attachments/SentAttachments');
+const { SentAttachmentViewerHost } =
+  await import('../../../src/components/sent-attachments/SentAttachmentViewerHost');
 const { ReplyTurn } = await import('../../../src/components/inbox/InboxConversationTurns');
 const { previewKindOf } = await import('../../../src/components/library/FilePreviewContent');
 const { API_URL } = await import('../../../src/lib/api/client');
@@ -140,7 +142,8 @@ describe('a chat message sent with files', () => {
         serverTextToSpeech
         projectId="p1"
         item={rowFor({
-          content: '\n\n## Attached Files\n\n- `/workspaces/.private/U-PIC/chart.png`\n',
+          content:
+            '\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\n- `/workspaces/.private/U-PIC/chart.png`\n',
           toolMetadata: { attachments: [picture] },
         })}
       />
@@ -163,6 +166,32 @@ describe('a chat message sent with files', () => {
 
     expect(screen.getAllByTestId('sent-attachment')).toHaveLength(1);
     expect(screen.getByRole('button', { name: /^Open report\.pdf/ })).toBeVisible();
+  });
+
+  it('keeps the whole text when the files are not a list it can read', () => {
+    wrap(
+      <AcpConversationItemView
+        serverTextToSpeech
+        projectId="p1"
+        item={rowFor({ toolMetadata: { attachments: {} } })}
+      />
+    );
+
+    // No cards to stand in for the list, so the list is what the person reads.
+    expect(screen.queryByTestId('sent-attachments')).toBeNull();
+    expect(document.querySelector('.glass-msg-user')!.textContent).toContain('Attached Files');
+  });
+
+  it('keeps the whole text where there is no project to read the files from', () => {
+    wrap(
+      <AcpConversationItemView
+        serverTextToSpeech
+        item={rowFor({ toolMetadata: { attachments: [picture] } })}
+      />
+    );
+
+    expect(screen.queryByTestId('sent-attachments')).toBeNull();
+    expect(document.querySelector('.glass-msg-user')!.textContent).toContain('chart.png');
   });
 });
 
@@ -249,7 +278,9 @@ describe('SentAttachments', () => {
       method: 'HEAD',
       credentials: 'include',
     });
-    expect(viewer.getAllByRole('link', { name: 'Download logs.zip' }).length).toBeGreaterThan(0);
+    expect(viewer.getByText('No preview for this file type')).toBeVisible();
+    // One download on the screen: the body offers it, so the header leaves its own out.
+    expect(viewer.getAllByRole('link', { name: 'Download logs.zip' })).toHaveLength(1);
   });
 
   it('offers a download when the API will not show the file in place', async () => {
@@ -261,6 +292,37 @@ describe('SentAttachments', () => {
     const viewer = within(await screen.findByTestId('sent-attachment-viewer'));
     expect(await viewer.findByText("This file can't be shown here")).toBeVisible();
     expect(viewer.queryByTitle(/Preview of/)).toBeNull();
+    const links = viewer.getAllByRole('link', { name: 'Download report.pdf' });
+    expect(links).toHaveLength(1);
+    expect(links[0]!.getAttribute('href')).toBe(`${fileUrl('U-PDF')}?download=1`);
+  });
+
+  it('lets the person try again when the file could not be checked, and shows it once it can', async () => {
+    heads[fileUrl('U-PIC')] = 500;
+    wrap(<SentAttachments projectId="p1" sessionId="sess-1" attachments={[picture]} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /^Open chart\.png/ }));
+
+    const viewer = within(await screen.findByTestId('sent-attachment-viewer'));
+    expect(await viewer.findByText('This file could not be loaded')).toBeVisible();
+    expect(viewer.getAllByRole('link', { name: 'Download chart.png' })).toHaveLength(1);
+    heads[fileUrl('U-PIC')] = 200;
+    fireEvent.click(viewer.getByRole('button', { name: 'Try again' }));
+
+    expect((await viewer.findByAltText('chart.png')).getAttribute('src')).toBe(fileUrl('U-PIC'));
+    expect(viewer.queryByText('This file could not be loaded')).toBeNull();
+  });
+
+  it('says which file the viewer paged to, for someone who cannot see it', async () => {
+    wrap(<SentAttachments projectId="p1" sessionId="sess-1" attachments={[picture, archive]} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /^Open chart\.png/ }));
+
+    const viewer = within(await screen.findByTestId('sent-attachment-viewer'));
+    const position = viewer.getByText('1 of 2', { exact: false }).closest('[aria-live]')!;
+    expect(position.textContent).toBe('chart.png, 1 of 2');
+    fireEvent.click(viewer.getByRole('button', { name: 'Next attachment' }));
+    expect(position.textContent).toBe('logs.zip, 2 of 2');
   });
 
   it('lists the files without opening them when the chat is not known', () => {
@@ -270,6 +332,52 @@ describe('SentAttachments', () => {
     expect(screen.getByTestId('sent-attachment').textContent).toContain('report.pdf');
     expect(screen.queryByRole('button')).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('the viewer of a file sent in the chat', () => {
+  /** A message row the chat list can stop drawing, as it does for rows far from the screen. */
+  function Row({ drawn }: { drawn: boolean }) {
+    return drawn ? (
+      <SentAttachments projectId="p1" sessionId="sess-1" attachments={[picture, archive]} />
+    ) : null;
+  }
+  const tree = (drawn: boolean, hosted: boolean) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const row = <Row drawn={drawn} />;
+    return (
+      <QueryClientProvider client={client}>
+        {hosted ? <SentAttachmentViewerHost>{row}</SentAttachmentViewerHost> : row}
+      </QueryClientProvider>
+    );
+  };
+
+  it('stays open when the list stops drawing the message that opened it', async () => {
+    const view = render(tree(true, true));
+    fireEvent.click(screen.getByRole('button', { name: /^Open chart\.png/ }));
+    await screen.findByTestId('sent-attachment-viewer');
+
+    view.rerender(tree(false, true));
+
+    // The row is gone; the viewer is not, and it still pages and closes.
+    expect(screen.queryByTestId('sent-attachments')).toBeNull();
+    const viewer = within(screen.getByTestId('sent-attachment-viewer'));
+    expect(viewer.getByRole('heading', { name: 'chart.png' })).toBeVisible();
+    fireEvent.click(viewer.getByRole('button', { name: 'Next attachment' }));
+    expect(viewer.getByRole('heading', { name: 'logs.zip' })).toBeVisible();
+    fireEvent.click(viewer.getByRole('button', { name: 'Close preview' }));
+    expect(screen.queryByTestId('sent-attachment-viewer')).toBeNull();
+  });
+
+  it('would close with its message without a host above the list', async () => {
+    // Control: the same steps with the viewer kept by the row itself.
+    const view = render(tree(true, false));
+    fireEvent.click(screen.getByRole('button', { name: /^Open chart\.png/ }));
+    await screen.findByTestId('sent-attachment-viewer');
+
+    view.rerender(tree(false, false));
+
+    expect(screen.queryByTestId('sent-attachment-viewer')).toBeNull();
   });
 });
 

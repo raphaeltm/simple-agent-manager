@@ -20,3 +20,14 @@ Not caused by that PR; the chat renderer behaved this way before it.
 - [ ] If it follows the inbox: an outside image in a chat message makes no request until the
       person asks for it, with a test that fails on a request to another origin.
 - [ ] `apps/www/src/content/docs/docs/guides/chat-features.md` says what the chat does.
+
+## Also: an image named in a Mermaid diagram
+
+A Mermaid diagram node that contains an `img` tag can also load an outside image. Mermaid lays
+the diagram out in the live page before its SVG is sanitized (`renderMermaidSvg` in
+`packages/acp-client/src/mermaid.ts`), so the image can be fetched once while the diagram
+renders. `apps/www/src/content/docs/docs/architecture/security.md` records this under "Mermaid
+diagrams". Cover it in the same fix.
+
+- [ ] A diagram whose node names an outside image makes no request to another origin, in the
+      chat and in Library markdown, with a test that fails on such a request.

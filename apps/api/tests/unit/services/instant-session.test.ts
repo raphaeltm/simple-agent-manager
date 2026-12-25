@@ -639,6 +639,10 @@ describe('launchInstantSession', () => {
         // The person can open the file again from the chat: a copy is kept under the chat,
         // and the first message says which files it carried.
         expect([...kept]).toEqual([['chat-attachments/project-1/chat-session-1/upload-1', 'test']]);
+        // Before the message exists: its card reads the copy as soon as the message is shown.
+        expect(put.mock.invocationCallOrder[0]).toBeLessThan(
+          mocks.projectData.persistMessage.mock.invocationCallOrder[0]!
+        );
         expect(mocks.projectData.persistMessage).toHaveBeenCalledWith(
           attachmentEnv,
           'project-1',

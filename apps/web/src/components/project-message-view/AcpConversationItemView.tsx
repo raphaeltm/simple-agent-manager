@@ -92,7 +92,8 @@ function UserMessageBody({
         />
       )}
       {sent && projectId && (
-        <div className="mb-4 flex min-w-0 justify-end">
+        // Pulled up under the bubble's own bottom margin: the files belong to the message.
+        <div className={`mb-4 flex min-w-0 justify-end ${text ? '-mt-2' : ''}`}>
           <SentAttachments
             projectId={projectId}
             sessionId={sent.sessionId}

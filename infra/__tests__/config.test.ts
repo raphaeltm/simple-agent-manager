@@ -163,6 +163,7 @@ describe('infra config parsing', () => {
 
   it.each([
     'agents',
+    'chat-attachments',
     'cli',
     'compose-image-artifacts',
     'library',

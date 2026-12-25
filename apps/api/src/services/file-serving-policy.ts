@@ -13,6 +13,7 @@ import {
 
 import type { Env } from '../env';
 import { appFrameAncestors } from '../lib/app-origin';
+import { parsePositiveInt } from '../lib/route-helpers';
 import { errors } from '../middleware/error';
 
 /** Replace characters that could break out of a quoted Content-Disposition filename. */
@@ -104,6 +105,9 @@ export function isInlinePreviewable(effectiveMimeType: string): boolean {
 
 const PDF_SIGNATURE = new TextEncoder().encode('%PDF-');
 
+/** Leading bytes `hasPreviewableContent` needs to tell whether a stored PDF is one. */
+export const PDF_SIGNATURE_BYTES = PDF_SIGNATURE.length;
+
 function startsWithPdfSignature(bytes: ArrayBuffer): boolean {
   if (bytes.byteLength < PDF_SIGNATURE.length) return false;
   const header = new Uint8Array(bytes, 0, PDF_SIGNATURE.length);
@@ -164,9 +168,10 @@ export function inlinePreviewCeiling(
   env: Pick<Env, 'FILE_PREVIEW_MAX_BYTES'>,
   askedMaxBytes: string | undefined
 ): number {
-  const general = parseInt(
-    env.FILE_PREVIEW_MAX_BYTES ?? String(LIBRARY_DEFAULTS.FILE_PREVIEW_MAX_BYTES),
-    10
+  // A value that is not a positive number must not switch the ceiling off (NaN compares false).
+  const general = parsePositiveInt(
+    env.FILE_PREVIEW_MAX_BYTES,
+    LIBRARY_DEFAULTS.FILE_PREVIEW_MAX_BYTES
   );
   if (askedMaxBytes === undefined) return general;
   if (!/^[1-9]\d{0,14}$/.test(askedMaxBytes)) {

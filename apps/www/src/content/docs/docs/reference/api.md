@@ -544,12 +544,6 @@ interrupt.
 - `POST /api/projects/:id/sessions/:sessionId/prompt` accepts `"deliveryIntent": "steer"`. It
   returns `409` when durable delivery is off and `400` with attachments, which travel only with a
   queued prompt. The response echoes `deliveryIntent`.
-- `GET /api/projects/:id/sessions/:sessionId/attachments/:uploadId` returns a file a person sent
-  in that chat (`apps/api/src/routes/chat-attachments.ts`). It needs `task:read`. A picture, a
-  video, audio or a real PDF is served inline under the file serving policy, with byte ranges;
-  any other type returns `400` unless `?download=1` asks for it as a download. `?maxBytes=N`
-  lowers the inline size ceiling for that request. An upload id that was not sent in that chat,
-  a chat of another project, or a file whose copy is gone returns `404`.
 - The MCP tool `send_durable_message` takes `deliveryIntent` (`queue` or `steer`); `steer` is
   accepted only with the `notify` and `deliver` classes. The message travels over the pair channel
   either way (see [Agent messages over shared channels](#agent-messages-over-shared-channels)), and
@@ -589,6 +583,32 @@ bypass the queued fallback for a stock Claude ACP. The control plane calls
 `in_flight`, `injected`, `not_consumed` or `ambiguous`; a repeated `deliveryId` with the same
 prompt returns its existing receipt, and with a different prompt returns `409`. The VM agent bounds
 one steering request to the adapter with `ACP_STEER_TIMEOUT` (default `20s`).
+
+### Files sent in a chat
+
+`GET` or `HEAD /api/projects/:id/sessions/:sessionId/attachments/:uploadId` returns a file a
+person sent in that chat, in a message or an inbox reply
+(`apps/api/src/routes/chat-attachments.ts`). It needs `task:read` on the project, so any active
+member who can read the chat can read its files, a teammate's uploads included. The file is the
+copy `keepChatAttachments` (`apps/api/src/services/chat-attachments.ts`) made just before the
+message was accepted.
+
+- Without `download`, a picture (PNG, JPEG, GIF, WebP, AVIF), a video, audio or a PDF is served
+  inline under the file serving policy (`inlinePreviewResponseHeaders`). `?maxBytes=N` lowers the
+  inline size ceiling (`FILE_PREVIEW_MAX_BYTES`, 50 MB by default) for that request and cannot
+  raise it.
+- `?download=1` serves any kept file as an attachment with `nosniff`. It sends the stored content
+  type, or `application/octet-stream` for a type a browser could run (`downloadResponseHeaders`).
+- A `GET` for an inline file honours a single `Range`: `206` with `Content-Range`, or `416` with
+  `Content-Range: bytes */<size>` when the range starts past the end. `HEAD` returns the same
+  status and headers as a whole-file `GET`, with no body, and ignores `Range`.
+- `400`: the type is not shown inline, the file is larger than the inline ceiling, a file named as
+  a PDF does not start with the PDF signature, or `maxBytes` is not a positive integer. In the
+  first three cases, `?download=1` still serves the file.
+- `404`: the chat is not in that project, the upload id was not sent in that chat, or no copy is
+  kept.
+
+Responses that describe or carry a file are `Cache-Control: private, no-store`.
 
 ### Agent requests
 
@@ -739,7 +759,7 @@ Archiving an error item tells no agent.
 
 ### Shared chat access
 
-A chat's creator can give another project member the same controls in that one chat (see [Share a chat](/docs/guides/collaboration/#share-a-chat)). Every route that drives a chat — `POST .../prompt`, cancel, stop, archive, `POST .../comments/:threadId/send`, idle reset, answering agent requests, and the two below — accepts the creator or an active grantee, and returns `403` to other members. For a grantee, the server also requires that the grantee and the creator are both still active members with `task:write`; nothing else is checked. Grantee prompts must use durable delivery (`409` when it is off); their attachments must be the grantee's own uploads (`400` otherwise) and are copied only into the chat's workspace. Work still resolves resources and credentials as the session's creator; the grantee is recorded as the sender.
+A chat's creator can give another project member the same controls in that one chat (see [Share a chat](/docs/guides/collaboration/#share-a-chat)). Every route that drives a chat — `POST .../prompt`, cancel, stop, archive, `POST .../comments/:threadId/send`, idle reset, answering agent requests, and the two below — accepts the creator or an active grantee, and returns `403` to other members. For a grantee, the server also requires that the grantee and the creator are both still active members with `task:write`; nothing else is checked. Grantee prompts must use durable delivery (`409` when it is off); their attachments must be the grantee's own uploads (`400` otherwise) and are copied only into the chat's workspace. SAM also keeps a copy with the chat, which everyone who can read the chat can open (see [Files sent in a chat](#files-sent-in-a-chat)). Work still resolves resources and credentials as the session's creator; the grantee is recorded as the sender.
 
 | Method | Endpoint                                                                      | Purpose                                               |
 | ------ | ----------------------------------------------------------------------------- | ----------------------------------------------------- |

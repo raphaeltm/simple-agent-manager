@@ -94,6 +94,16 @@ export async function persistVmTaskSession(
       );
     }
 
+    // The copy the person can open again is made before the message exists, so a card never
+    // reads a file that is not there yet, and now, because the runner deletes the staged
+    // uploads once they reach the workspace. It never throws.
+    await keepChatAttachments(env, {
+      projectId,
+      sessionId,
+      uploaderUserId: userId,
+      attachments: validatedAttachments,
+    });
+
     setOperation('initial_message_persist');
     // Require initial-message persistence before returning.
     await projectDataService.persistMessage(
@@ -106,15 +116,6 @@ export async function persistVmTaskSession(
       validatedAttachments.length > 0 ? { attachments: validatedAttachments } : null,
       ...(samReservation ? ([samReservation.initialMessageId] as const) : ([] as const))
     );
-
-    // The runner deletes the staged uploads once they reach the workspace, so the copy the
-    // person can open again is made now. It never throws.
-    await keepChatAttachments(env, {
-      projectId,
-      sessionId,
-      uploaderUserId: userId,
-      attachments: validatedAttachments,
-    });
   } catch (err) {
     markTaskSubmitOperation(err, getOperation());
     if (samReservation) throw err;

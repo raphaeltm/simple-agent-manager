@@ -1432,13 +1432,17 @@ describe('InboxPage — the item as a conversation', () => {
   });
 
   it('shows a reply without the file list the chat appends for the agent', async () => {
-    server.items = [item({ ref: 'ask:q', canReply: true })];
+    server.items = [item({ ref: 'ask:q', canReply: true, sessionId: 's-reply' })];
     server.conversations = {
       'ask:q': {
         ...empty,
         replies: [
           {
-            ...reply('m1', 'See the graph.\n\n## Attached Files\n\nThe following files…', 4),
+            ...reply(
+              'm1',
+              'See the graph.\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\n- `/workspaces/.private/u1/retry-graph.png`\n',
+              4
+            ),
             attachments: [
               {
                 uploadId: 'u1',
@@ -1456,6 +1460,12 @@ describe('InboxPage — the item as a conversation', () => {
     await screen.findByText('See the graph.');
     // The picture is a thumbnail named by its file.
     expect(screen.getByTestId('sent-attachment').getAttribute('title')).toBe('retry-graph.png');
+    // Read from the item's own chat, where the reply's files are kept.
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('sent-attachment').querySelector('img')?.getAttribute('src')
+      ).toContain('/api/projects/p1/sessions/s-reply/attachments/u1')
+    );
     expect(screen.queryByText(/Attached Files/)).toBeNull();
   });
 

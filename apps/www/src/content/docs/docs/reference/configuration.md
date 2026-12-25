@@ -408,9 +408,9 @@ Two settings bound the agent tools that manage Library files:
 
 ### Project file library cleanup
 
-| Variable                                    | Default | Description                                                                                                                                          |
-| ------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LIBRARY_PROJECT_DELETE_CLEANUP_BATCH_SIZE` | `1000`  | Maximum project-owned library objects listed and deleted per R2 page after project deletion. Values above R2's 1,000-object page maximum are capped. |
+| Variable                                    | Default | Description                                                                                                                                                              |
+| ------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `LIBRARY_PROJECT_DELETE_CLEANUP_BATCH_SIZE` | `1000`  | Maximum project-owned library and chat-attachment objects listed and deleted per R2 page after project deletion. Values above R2's 1,000-object page maximum are capped. |
 
 ### Deployment release and compose artifact retention
 
@@ -445,20 +445,23 @@ then re-derives references from the remaining manifests
 Pulumi updates the existing assets bucket lifecycle resource on upgrades and creates
 the same rules on clean installs (`infra/resources/storage.ts:r2BucketLifecycle`).
 `temp-uploads/` is transient browser-upload staging; `tts/` is a regenerable audio
-cache. Durable `library/` content is deleted only with its project, and reachable
+cache. Durable `library/` content is deleted only with its project, as are the files
+people sent in chats under `chat-attachments/` (`deleteProjectChatAttachments`,
+`apps/api/src/services/chat-attachments.ts`). Reachable
 `compose-image-artifacts/` are governed by deployment release retention. Archived
 ProjectData tool payloads stay private and retrievable through Worker/MCP access
 paths while message rows retain their text in the Durable Object, so these durable
 prefixes do not have age-only lifecycle rules.
 
-| Pulumi option               | Default | Object prefix                 | Description                                                        |
-| --------------------------- | ------- | ----------------------------- | ------------------------------------------------------------------ |
-| `sessionSnapshotTtlDays`    | `7`     | `session-snapshots/`          | Worker-owned retention from actual sleep; no age-only R2 lifecycle |
-| `diagnosticIncidentTtlDays` | `7`     | configured private            | Private diagnostic artifact retention                              |
-| `tempUploadTtlDays`         | `1`     | `temp-uploads/`               | Abandoned presigned browser upload retention                       |
-| `ttsTtlDays`                | `30`    | `tts/`                        | Regenerable TTS audio-cache retention                              |
-| n/a                         | n/a     | `project-data/tool-payloads/` | Private ProjectData archive; Worker-owned retention only           |
-| n/a                         | n/a     | `resource-history/`           | Private workspace resource chunks; Worker-owned retention only     |
+| Pulumi option               | Default | Object prefix                 | Description                                                               |
+| --------------------------- | ------- | ----------------------------- | ------------------------------------------------------------------------- |
+| `sessionSnapshotTtlDays`    | `7`     | `session-snapshots/`          | Worker-owned retention from actual sleep; no age-only R2 lifecycle        |
+| `diagnosticIncidentTtlDays` | `7`     | configured private            | Private diagnostic artifact retention                                     |
+| `tempUploadTtlDays`         | `1`     | `temp-uploads/`               | Abandoned presigned browser upload retention                              |
+| `ttsTtlDays`                | `30`    | `tts/`                        | Regenerable TTS audio-cache retention                                     |
+| n/a                         | n/a     | `project-data/tool-payloads/` | Private ProjectData archive; Worker-owned retention only                  |
+| n/a                         | n/a     | `resource-history/`           | Private workspace resource chunks; Worker-owned retention only            |
+| n/a                         | n/a     | `chat-attachments/`           | Files people sent in chats; kept until the project is deleted, no setting |
 
 All TTL options must be positive integers. Set overrides with `pulumi config set`
 against the target stack before running its deployment workflow.
@@ -1881,8 +1884,8 @@ enforces the built-in size and count limits as well, so lowering those takes eff
 them doesn't; the upload-link lifetime isn't checked in the browser. Set them in `wrangler.toml`
 `[vars]`.
 
-The staged upload is temporary (`temp-uploads/`, removed after `tempUploadTtlDays`). When a message
-is accepted, SAM also keeps a copy of each of its files under `chat-attachments/<projectId>/`
+The staged upload is temporary (`temp-uploads/`, removed after `tempUploadTtlDays`). Just before a
+message is accepted, SAM also keeps a copy of each of its files under `chat-attachments/<projectId>/`
 (`keepChatAttachments()` in `apps/api/src/services/chat-attachments.ts`) so the sender and the
 project's members can open them again from the chat and the inbox. Kept copies have no setting
 of their own: the limits below bound what can be sent, the copies do not count against the

@@ -424,7 +424,8 @@ describe('files of an item', () => {
 describe('replyDisplayText', () => {
   it('drops the file list only when the reply has attachments', () => {
     const files = [{ uploadId: 'u', filename: 'a.png', size: 1, contentType: 'image/png' }];
-    const text = 'Look\n\n## Attached Files\n\n- a.png';
+    const text =
+      'Look\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\n- a.png';
     expect(replyDisplayText({ ...reply('r', 1, text), attachments: files })).toBe('Look');
     expect(replyDisplayText(reply('r', 1, text))).toBe(text);
   });
@@ -433,10 +434,20 @@ describe('replyDisplayText', () => {
     const own = 'Notes\n\n## Attached Files\n\nmine';
     expect(
       replyDisplayText({
-        ...reply('r', 1, `${own}\n\n## Attached Files\n\n- a.png`),
+        ...reply(
+          'r',
+          1,
+          `${own}\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\n- a.png`
+        ),
         attachments: files,
       })
     ).toBe(own);
+  });
+  it('keeps that heading in a message stored as typed, which has no generated list', () => {
+    // A first message is stored without the list; its files are in the metadata alone.
+    const files = [{ uploadId: 'u', filename: 'a.png', size: 1, contentType: 'image/png' }];
+    const own = 'Notes\n\n## Attached Files\n\nmine';
+    expect(replyDisplayText({ ...reply('r', 1, own), attachments: files })).toBe(own);
   });
 });
 

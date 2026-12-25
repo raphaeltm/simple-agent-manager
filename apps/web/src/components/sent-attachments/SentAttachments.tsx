@@ -4,18 +4,21 @@
  * anything else as a card with its thumb (a PDF's cover, a video frame or a typed icon), its
  * name and its facts. Pictures come first, so they form one row of thumbnails instead of
  * breaking up the cards. A tap opens the file again (`SentAttachmentDialog`), which pages in
- * the order shown.
+ * the order shown. In the chat the viewer belongs to `SentAttachmentViewerHost`, above the
+ * list, so it stays open when this message's row is no longer drawn.
  *
  * The bytes come from the copy kept when the message was sent
  * (`apps/api/src/services/chat-attachments.ts`), read with the reader's own access.
  */
+import type { TaskAttachment } from '@simple-agent-manager/shared';
 import { useMemo, useState } from 'react';
 
 import { fileFacts, type FileMedia } from '../file-card/file-facts';
 import { fileInfo, stillKindOf } from '../file-card/file-still';
-import { FileThumb } from '../file-card/FileCard';
-import { type SentAttachment, type SentFile, sentFile } from './sent-file';
+import { FILE_CARD_BOX, FileThumb } from '../file-card/FileCard';
+import { type SentFile, sentFile } from './sent-file';
 import { SentAttachmentDialog } from './SentAttachmentDialog';
+import { useSentAttachmentViewerHost } from './SentAttachmentViewerHost';
 
 const TRIGGER =
   'relative overflow-hidden rounded-[10px] border border-[var(--sam-hairline)] bg-[var(--sam-form-bg)] p-0 text-left';
@@ -41,9 +44,7 @@ function SentItem({ file, onOpen }: { file: SentFile; onOpen: (() => void) | nul
       </span>
     </>
   );
-  const box = picture
-    ? 'block h-14 w-14'
-    : 'flex h-14 w-[212px] max-w-full items-center gap-2.5 py-0 pl-2 pr-3';
+  const box = picture ? 'block h-14 w-14' : `${FILE_CARD_BOX} max-w-full`;
   if (!onOpen) {
     return (
       <div className={`${TRIGGER} ${box}`} title={filename} data-testid="sent-attachment">
@@ -77,10 +78,11 @@ export function SentAttachments({
   projectId: string;
   /** The chat the message was sent in: the files are kept under it. */
   sessionId: string | null;
-  attachments: readonly SentAttachment[];
+  attachments: readonly TaskAttachment[];
   align?: 'start' | 'end';
   label?: string;
 }) {
+  const host = useSentAttachmentViewerHost();
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const files = useMemo(() => {
     const all = attachments.map((attachment) => sentFile(projectId, sessionId, attachment));
@@ -99,7 +101,10 @@ export function SentAttachments({
       >
         {files.map((file, index) => (
           <li key={file.attachment.uploadId} className="max-w-full min-w-0">
-            <SentItem file={file} onOpen={file.url ? () => setOpenIndex(index) : null} />
+            <SentItem
+              file={file}
+              onOpen={file.url ? () => (host ? host(files, index) : setOpenIndex(index)) : null}
+            />
           </li>
         ))}
       </ul>

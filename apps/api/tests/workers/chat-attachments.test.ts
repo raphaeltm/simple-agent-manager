@@ -6,7 +6,8 @@
  * The object key is the scope, so the attack cases ask for the same upload through another
  * project and another chat, beside an owner control that reads it.
  */
-import { env } from 'cloudflare:test';
+import { ATTACHMENT_DEFAULTS } from '@simple-agent-manager/shared';
+import { env, runInDurableObject } from 'cloudflare:test';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
@@ -223,6 +224,129 @@ describe('a sent attachment can be opened again', () => {
     expect((await head.arrayBuffer()).byteLength).toBe(0);
   });
 
+  it('answers HEAD for the whole file whatever range it names, and as GET would otherwise', async () => {
+    const { f, cookie } = await chat();
+    const picture = await stage(f.userId, 'chart.png', PNG_BYTES, 'image/png');
+    const fake = await stage(
+      f.userId,
+      'fake.pdf',
+      new TextEncoder().encode('not a pdf'),
+      'application/pdf'
+    );
+    await send(f, cookie, [picture, fake]);
+    const url = (id: string) => `${sessionPath(f)}/attachments/${id}`;
+
+    // A range belongs to GET alone: neither a part nor a refusal.
+    const ranged = await request(cookie, 'HEAD', url(picture.uploadId), undefined, {
+      Range: 'bytes=4-11',
+    });
+    const past = await request(cookie, 'HEAD', url(picture.uploadId), undefined, {
+      Range: 'bytes=9999-',
+    });
+    const download = await request(cookie, 'HEAD', `${url(picture.uploadId)}?download=1`);
+    const unknown = await request(cookie, 'HEAD', url('upload-none'));
+    const notPdf = await request(cookie, 'HEAD', url(fake.uploadId));
+
+    for (const whole of [ranged, past]) {
+      expect(whole.status).toBe(200);
+      expect(whole.headers.get('Content-Length')).toBe(String(PNG_BYTES.byteLength));
+      expect(whole.headers.get('Content-Range')).toBeNull();
+    }
+    expect(download.status).toBe(200);
+    expect(download.headers.get('Content-Disposition')).toContain('attachment');
+    expect(download.headers.get('Content-Length')).toBe(String(PNG_BYTES.byteLength));
+    expect((await download.arrayBuffer()).byteLength).toBe(0);
+    expect(unknown.status).toBe(404);
+    expect(notPdf.status).toBe(400);
+  });
+
+  it('asks who is reading before it says anything about a file', async () => {
+    const { f, cookie } = await chat();
+    const picture = await stage(f.userId, 'chart.png', PNG_BYTES, 'image/png');
+    await send(f, cookie, [picture]);
+    const url = `${sessionPath(f)}/attachments/${picture.uploadId}`;
+
+    const anonymous = await app().request(url, { method: 'GET' }, testEnv);
+    const anonymousMissing = await app().request(
+      `${sessionPath(f)}/attachments/upload-none`,
+      { method: 'GET' },
+      testEnv
+    );
+
+    expect(anonymous.status).toBe(401);
+    expect(anonymousMissing.status).toBe(401);
+    // Control: signed in, the same address is the file.
+    expect((await request(cookie, 'GET', url)).status).toBe(200);
+  });
+
+  it('never draws an SVG a person sent: it is a download a browser cannot run', async () => {
+    const { f, cookie } = await chat();
+    const drawing = new TextEncoder().encode(
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>fetch("/api/me")</script></svg>'
+    );
+    const svg = await stage(f.userId, 'logo.svg', drawing, 'image/svg+xml');
+    await send(f, cookie, [svg]);
+    const url = `${sessionPath(f)}/attachments/${svg.uploadId}`;
+
+    const inline = await request(cookie, 'GET', url);
+    const download = await request(cookie, 'GET', `${url}?download=1`);
+
+    expect(inline.status).toBe(400);
+    expect(download.status).toBe(200);
+    expect(download.headers.get('Content-Disposition')).toContain('attachment');
+    expect(download.headers.get('Content-Type')).toBe('application/octet-stream');
+    expect(download.headers.get('X-Content-Type-Options')).toBe('nosniff');
+  });
+
+  it('lists a follow-up’s files on its chat row, and each one listed opens', async () => {
+    const { f, cookie } = await chat();
+    const picture = await stage(f.userId, 'chart.png', PNG_BYTES, 'image/png');
+    const report = await stage(f.userId, 'report.pdf', PDF_BYTES, 'application/pdf');
+    await send(f, cookie, [picture, report]);
+    await expireStaged(f.userId, picture);
+    await expireStaged(f.userId, report);
+
+    const listed = await request(cookie, 'GET', `${sessionPath(f)}/messages`);
+    const { messages } = (await listed.json()) as {
+      messages: Array<{ role: string; content: string; toolMetadata: unknown }>;
+    };
+    const row = messages.find(
+      (message) => message.role === 'user' && message.content.startsWith('Here are the files')
+    );
+    const metadata = (
+      typeof row?.toolMetadata === 'string' ? JSON.parse(row.toolMetadata) : row?.toolMetadata
+    ) as { attachments?: Array<{ uploadId: string; filename: string }> } | undefined;
+
+    // What the app reads to draw the cards: the ids the read route serves.
+    expect(metadata?.attachments).toEqual([picture, report]);
+    for (const attachment of metadata?.attachments ?? []) {
+      const file = await request(
+        cookie,
+        'GET',
+        `${sessionPath(f)}/attachments/${attachment.uploadId}`
+      );
+      expect(file.status, attachment.filename).toBe(200);
+    }
+  });
+
+  it('keeps every file of a message that carries as many as one message may', async () => {
+    const { f, cookie } = await chat();
+    // More files than are copied at a time, so the copy has to go round more than once.
+    const files = [];
+    for (let index = 0; index < ATTACHMENT_DEFAULTS.MAX_FILES; index += 1) {
+      const bytes = new TextEncoder().encode(`file ${index}`);
+      files.push(await stage(f.userId, `notes-${index}.txt`, bytes, 'text/plain'));
+    }
+    await send(f, cookie, files);
+
+    for (const [index, file] of files.entries()) {
+      const kept = await testEnv.R2.get(
+        buildChatAttachmentKey(f.projectId, f.chatSessionId, file.uploadId)
+      );
+      expect(await kept?.text(), file.filename).toBe(`file ${index}`);
+    }
+  });
+
   it('holds a card to the size it asked for, and rejects a size that is not a number', async () => {
     const { f, cookie } = await chat();
     const picture = await stage(f.userId, 'chart.png', PNG_BYTES, 'image/png');
@@ -302,8 +426,32 @@ describe('the first message of a task', () => {
     const picture = await stage(f.userId, 'mock.png', PNG_BYTES, 'image/png');
     const taskId = `task-${crypto.randomUUID()}`;
     let operation = '';
+    // How many rows of this message the chat held each time a copy was written.
+    const rowsWhenCopied: number[] = [];
+    const messageRows = () =>
+      runInDurableObject(f.stub, async (_instance, state) => {
+        const [row] = state.storage.sql
+          .exec(
+            `SELECT COUNT(*) AS n FROM chat_messages WHERE role = 'user' AND content = ?`,
+            'Build this screen'
+          )
+          .toArray();
+        return Number(row?.n);
+      });
+    const r2 = new Proxy(testEnv.R2, {
+      get(target, property) {
+        if (property === 'put') {
+          return async (...args: Parameters<R2Bucket['put']>) => {
+            rowsWhenCopied.push(await messageRows());
+            return target.put(...args);
+          };
+        }
+        const value = Reflect.get(target, property) as unknown;
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
     const input = {
-      env: testEnv,
+      env: { ...testEnv, R2: r2 },
       projectId: f.projectId,
       taskId,
       user: { id: f.userId },
@@ -322,6 +470,10 @@ describe('the first message of a task', () => {
       drizzle(testEnv.DATABASE, { schema }),
       'Build this screen'
     );
+    // The copy was written before the message existed: a card that reads it as soon as the
+    // message is shown finds the file.
+    expect(rowsWhenCopied).toEqual([0]);
+    expect(await messageRows()).toBe(1);
     // The task runner deletes the staged upload once it reaches the workspace.
     await expireStaged(f.userId, picture);
 
@@ -352,9 +504,21 @@ describe('deleting a project', () => {
     await send(f, cookie, [mine]);
     await send(other.f, other.cookie, [theirs]);
 
+    const more = [
+      await stage(f.userId, 'a.png', PNG_BYTES, 'image/png'),
+      await stage(f.userId, 'b.png', PNG_BYTES, 'image/png'),
+    ];
+    await send(f, cookie, more);
+
+    // One object a batch, so three objects take three listings.
     const stats = await deleteProjectChatAttachments(testEnv.R2, f.projectId, 1);
 
-    expect(stats.deletedObjects).toBe(1);
+    expect(stats.deletedObjects).toBe(3);
+    for (const file of more) {
+      expect(
+        await testEnv.R2.head(buildChatAttachmentKey(f.projectId, f.chatSessionId, file.uploadId))
+      ).toBeNull();
+    }
     expect(
       await testEnv.R2.head(buildChatAttachmentKey(f.projectId, f.chatSessionId, mine.uploadId))
     ).toBeNull();

@@ -38,13 +38,21 @@ The agent receives the files only when you send the message, together with each 
 its workspace. You can attach files to a sleeping chat without waking it; sending the message wakes
 it, and the files are delivered once it's up.
 
-After you send, the files stay under your message as the same thumbnails and cards. Tap one to
-open it again: a picture, a video, an audio recording or a PDF opens in a viewer, and any other
-type is offered as a **Download**. SAM keeps a copy of each file with the chat for this
-(`keepChatAttachments`, `apps/api/src/services/chat-attachments.ts`), so it works after the
-upload itself has expired, and for anyone who can read the chat. The copies are deleted with the
-project. A file sent before SAM kept copies, or one whose copy could not be made, opens as **No
-longer available**; the agent still received it.
+After you send, the files stay under your message as thumbnails and cards, pictures first
+(`SentAttachments`, `apps/web/src/components/sent-attachments/SentAttachments.tsx`). A sent card
+shows less than the one above the message input: no line count or paste preview, no audio length,
+and a picture or PDF over 3 MB is a card with a file-type icon. Tap one to open it again: a picture
+(PNG, JPEG, GIF, WebP or AVIF), a video, an audio recording or a PDF opens in a viewer, up to the
+inline preview limit (50 MB by default). Any other type, including SVG, HEIC, BMP and TIFF
+pictures, is offered as a **Download** (`sentViewerKind`,
+`apps/web/src/components/sent-attachments/sent-file.ts`).
+
+SAM keeps a copy of each file with the chat for this (`keepChatAttachments`,
+`apps/api/src/services/chat-attachments.ts`), so it works after the upload itself has expired, and
+for anyone who can read the chat. Keeping a copy does not change how files are delivered to the
+agent. The copies are deleted with the project. A file sent before SAM kept copies, or one whose
+copy could not be made, opens as **No longer available** with no download; the agent still received
+it. A first message sent before SAM kept copies lists no files.
 
 Limits: up to 20 files and 200 MB per message, and 50 MB per file. Any file name is accepted: SAM
 renames the file to safe characters before it uploads, so the agent sees the new name. Accents are

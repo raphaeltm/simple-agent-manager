@@ -321,7 +321,7 @@ export const CONVERSATIONS: Record<string, Record<string, unknown>> = {
       ),
       personReply(
         'r-2',
-        `${LONG_REPLY}\n\n## Attached Files\n\nThe following files have been uploaded…`,
+        `${LONG_REPLY}\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\n- \`/workspaces/.private/u-1/retry-graph-week-46.png\` (240000 bytes, image/png)\n`,
         40,
         [
           {

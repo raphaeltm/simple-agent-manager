@@ -2,10 +2,12 @@
  * GET /api/projects/:projectId/sessions/:sessionId/attachments/:uploadId
  *
  * The bytes of a file a person sent in this chat (a chat message or an inbox reply), so their
- * browser can show it again. Kept by `keepChatAttachments` when the message was accepted.
+ * browser can show it again. Kept by `keepChatAttachments` just before the message was accepted.
+ * `HEAD` answers with the same status and headers and no body, and ignores `Range`.
  *
  * Who may read: whoever may read the chat's messages, which is a project member with
- * `task:read` (the rule of the messages route and of the inbox's context read). The object key
+ * `task:read` (the rule of the messages route and of the inbox's context read), so in a shared
+ * chat a teammate's uploads too. The object key
  * is built from this route's project and chat, so no id in the request can reach a file sent
  * elsewhere.
  *
@@ -35,11 +37,9 @@ import {
   inlinePreviewResponseHeaders,
   isInlinePreviewable,
   parseByteRange,
+  PDF_SIGNATURE_BYTES,
 } from '../services/file-serving-policy';
 import * as projectDataService from '../services/project-data';
-
-/** Bytes that decide whether a stored PDF is one (`hasPreviewableContent`). */
-const SIGNATURE_BYTES = 5;
 
 /**
  * A sent attachment is shown only as a picture, a video, sound or a PDF: the kinds its viewer
@@ -87,14 +87,17 @@ export function registerChatAttachmentRoute(chatRoutes: Hono<{ Bindings: Env }>)
     }
     if (effectiveMime === 'application/pdf') {
       // A PDF is served under a looser CSP than anything else, so it must be one.
-      const head = await c.env.R2.get(kept.key, { range: { offset: 0, length: SIGNATURE_BYTES } });
+      const head = await c.env.R2.get(kept.key, {
+        range: { offset: 0, length: PDF_SIGNATURE_BYTES },
+      });
       if (!head || !hasPreviewableContent(effectiveMime, await head.arrayBuffer())) {
         throw errors.badRequest('File type is not supported for inline preview');
       }
     }
 
     const headers = inlinePreviewResponseHeaders(effectiveMime, kept.filename, c.env);
-    const range = parseByteRange(c.req.header('Range'), kept.size);
+    // A range applies to GET only (RFC 9110 §14.2): HEAD describes the whole file.
+    const range = c.req.method === 'GET' ? parseByteRange(c.req.header('Range'), kept.size) : null;
     if (range === 'unsatisfiable') {
       headers['Content-Range'] = `bytes */${kept.size}`;
       return new Response(null, { status: 416, headers });

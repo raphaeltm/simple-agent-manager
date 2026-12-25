@@ -27,3 +27,21 @@ export function resolveWaitUntil(
     });
   };
 }
+
+/**
+ * Await work a request started and must finish even when its caller goes away. A Worker may
+ * cancel a request's pending work once the client disconnects; work handed to `waitUntil` is
+ * allowed to finish. The caller still gets the result, or the error, of the work itself.
+ */
+export function finishIfClientLeaves<T>(
+  c: { executionCtx: { waitUntil(promise: Promise<unknown>): void } },
+  work: Promise<T>
+): Promise<T> {
+  resolveWaitUntil(c)(
+    work.then(
+      () => undefined,
+      () => undefined
+    )
+  );
+  return work;
+}

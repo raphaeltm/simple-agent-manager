@@ -135,7 +135,9 @@ Raw log line: https://logs.example.com/a/very/long/unbroken/path/segment/that/sh
 Second line, typed right under the first.
 
 ![a picture from another site](https://elsewhere.example/pixel.png)`;
-const AGENT_LIST = '\n\n## Attached Files\n\nThe following files have been uploaded…';
+// As `buildVisibleInitialPrompt` writes it: the app cuts exactly this list.
+const AGENT_LIST =
+  '\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\n- `/workspaces/.private/u-picture/chart.png` (240000 bytes, image/png)\n';
 
 const SENT_ITEM = item({
   ref: 'ask:sent',
@@ -358,9 +360,11 @@ for (const viewport of [
       // The long CSV name wraps in the header; the file is a download.
       await expect(viewer.getByRole('heading', { name: CSV.filename })).toBeVisible();
       await expect(viewer.getByText('Download it to open it.')).toBeVisible();
-      await expect(
-        viewer.getByRole('link', { name: `Download ${CSV.filename}` }).first()
-      ).toBeVisible();
+      // One download on the screen, in the body, at a size a thumb can hit.
+      const download = viewer.getByRole('link', { name: `Download ${CSV.filename}` });
+      await expect(download).toHaveCount(1);
+      const box = await download.boundingBox();
+      expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
       await check(page, `sent-viewer-download-${viewport.label}`);
       await viewer.getByRole('button', { name: 'Close preview' }).click();
       await expect(viewer).toHaveCount(0);

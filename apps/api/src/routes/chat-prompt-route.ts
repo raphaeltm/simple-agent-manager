@@ -2,6 +2,7 @@ import type { Hono } from 'hono';
 
 import type { Env } from '../env';
 import { requireRouteParam } from '../lib/route-helpers';
+import { finishIfClientLeaves } from '../lib/wait-until';
 import { getUserId } from '../middleware/auth';
 import { errors } from '../middleware/error';
 import { parseOptionalBody, SendChatMessageSchema } from '../schemas';
@@ -37,13 +38,17 @@ export function registerChatPromptRoute(chatRoutes: Hono<{ Bindings: Env }>): vo
       const authorized = c.get('sendChatAuthorization');
       if (!authorized) throw errors.internal('Prompt authorization did not run');
       const body = await parseOptionalBody(c.req.raw, SendChatMessageSchema, {});
-      const result = await sendChat(
-        c.env,
-        getUserId(c),
-        requireRouteParam(c, 'projectId'),
-        requireRouteParam(c, 'sessionId'),
-        body,
-        authorized
+      // A message with files waits for their copies; closing the tab must not drop the send.
+      const result = await finishIfClientLeaves(
+        c,
+        sendChat(
+          c.env,
+          getUserId(c),
+          requireRouteParam(c, 'projectId'),
+          requireRouteParam(c, 'sessionId'),
+          body,
+          authorized
+        )
       );
       return c.json(result, 'accepted' in result ? 202 : 200);
     }

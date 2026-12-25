@@ -110,6 +110,8 @@ export function AttachmentViewerFrame({
               onClick={() => onNavigate((index - 1 + count) % count)}
             />
             <span className="text-xs tabular-nums text-fg-muted" aria-live="polite">
+              {/* Paging says which file it landed on, not only its number. */}
+              <span className="sr-only">{title}, </span>
               {index + 1} of {count}
             </span>
             <IconButton

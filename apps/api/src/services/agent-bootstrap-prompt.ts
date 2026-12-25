@@ -1,3 +1,5 @@
+import { ATTACHED_FILES_SECTION_START } from '@simple-agent-manager/shared';
+
 import type { McpInstructionContextType } from './mcp-token';
 
 export interface VisibleInitialPromptAttachment {
@@ -23,7 +25,7 @@ export function buildVisibleInitialPrompt(input: BuildVisibleInitialPromptInput)
       )
       .join('\n');
     attachmentContext =
-      `\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\n${fileList}\n` +
+      `${ATTACHED_FILES_SECTION_START}${fileList}\n` +
       `\nThese are absolute paths inside your workspace container, outside the repository. Open the exact paths listed above to read the attachments; do not look for them relative to the repository.\n`;
   }
 
