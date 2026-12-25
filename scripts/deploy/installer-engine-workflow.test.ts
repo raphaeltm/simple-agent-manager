@@ -112,6 +112,8 @@ describe('shared deployment workflow routing', () => {
     expect(wait?.env?.CONTAINER_ROLLOUT_POLL_INTERVAL_MS).toBe(
       '${{ vars.CONTAINER_ROLLOUT_POLL_INTERVAL_MS }}'
     );
+    for (const name of ['CONTAINER_SNAPSHOT_RETRY_INITIAL_MS', 'CONTAINER_SNAPSHOT_RETRY_MAX_MS'])
+      expect(snapshot?.env?.[name]).toBe(`\${{ vars.${name} }}`);
   });
   it('verifies the deployed commit after every deploy, as the final check', () => {
     const verify = steps.find((step) => step.name === 'Verify deployed commit');

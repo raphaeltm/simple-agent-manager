@@ -7,12 +7,19 @@ import {
   ATTACHMENT_PREVIEW_TEXT_MAX_BYTES,
   describeAttachment,
   looksLikeText,
-} from '../../../src/components/project-chat/attachments/attachment-kind';
+} from '../../../src/components/file-card/attachment-kind';
+import { resetPdfCoversForTests } from '../../../src/components/file-card/pdf-cover';
 import { prepareTextPreview } from '../../../src/components/project-chat/attachments/AttachmentTextPreview';
 import {
   ProjectChatComposer,
   type ProjectChatComposerAttachment,
 } from '../../../src/components/project-chat/ProjectChatComposer';
+import { pdfEngine, resetPdfEngine, stubCanvasDataUrl } from '../../helpers/pdf-engine-mock';
+
+vi.mock('pdfjs-dist', async () =>
+  (await import('../../helpers/pdf-engine-mock')).pdfEngineModule()
+);
+vi.mock('pdfjs-dist/build/pdf.worker.min.mjs?url', () => ({ default: '/pdf.worker.js' }));
 
 // Cloudflare behaviour: every platform service present (absent case: platform-capabilities-ui.test.tsx).
 vi.mock('../../../src/hooks/usePlatformCapabilities', () => ({
@@ -46,7 +53,14 @@ beforeEach(() => {
   Object.assign(URL, { createObjectURL, revokeObjectURL });
   vi.stubGlobal('fetch', fetchSpy);
 });
-afterEach(() => vi.unstubAllGlobals());
+// Undone after every test, also one that failed part-way.
+let restoreCanvas = () => {};
+afterEach(() => {
+  restoreCanvas();
+  restoreCanvas = () => {};
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const png = () =>
   new File([new Uint8Array([137, 80, 78, 71])], 'CleanShot.png', { type: 'image/png' });
@@ -117,6 +131,73 @@ describe('composer attachment cards', () => {
     render(<Harness initial={[complete(zip, 'z')]} />);
     const card = screen.getByRole('button', { name: /^Preview snapshot\.zip, ZIP · Archive/ });
     expect(within(card).getByText('ZIP · 2.0 KB')).toBeInTheDocument();
+  });
+
+  it('shows a PDF with its first page and page count, parsed from the local File', async () => {
+    resetPdfCoversForTests();
+    resetPdfEngine();
+    pdfEngine.pages = 12;
+    restoreCanvas = stubCanvasDataUrl();
+    const pdf = new File(['%PDF-1.7 local'], 'contract.pdf', { type: 'application/pdf' });
+    render(<Harness initial={[complete(pdf, 'd')]} />);
+
+    const card = screen.getByRole('button', { name: /^Preview contract\.pdf/ });
+    const cover = await within(card).findByTestId('file-pdf-cover');
+    expect(cover.getAttribute('src')).toMatch(/^data:image\/jpeg/);
+    expect(await within(card).findByText('PDF · 12 pages · 14 B')).toBeInTheDocument();
+    // The bytes came from the File itself: nothing was uploaded or downloaded for the cover.
+    expect(new TextDecoder().decode(pdfEngine.opened[0])).toBe('%PDF-1.7 local');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('shows a video as a frame from the local File, with its length in the facts', async () => {
+    const video = new File([new Uint8Array(4096)], 'demo.mp4', { type: 'video/mp4' });
+    render(<Harness initial={[complete(video, 'v')]} />);
+
+    const card = screen.getByRole('button', { name: /^Preview demo\.mp4/ });
+    const frame = await within(card).findByTestId('file-video-frame');
+    expect(urlFiles.get(frame.getAttribute('src')!.replace('#t=0.1', ''))).toBe(video);
+    Object.defineProperty(frame, 'duration', { value: 75 });
+    fireEvent.loadedMetadata(frame);
+    expect(within(card).getByText('Video · 1:15 · 4.0 KB')).toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('measures a recording from the local File and shows its length', async () => {
+    // The length is read by an <audio> element that is never put in the page.
+    const players: HTMLAudioElement[] = [];
+    const createElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => {
+      const element = createElement(tag);
+      if (tag === 'audio') players.push(element as HTMLAudioElement);
+      return element;
+    }) as typeof document.createElement);
+    const note = new File([new Uint8Array(2048)], 'voice-note.mp3', { type: 'audio/mpeg' });
+    render(<Harness initial={[complete(note, 'n')]} />);
+
+    const card = screen.getByRole('button', { name: /^Preview voice-note\.mp3/ });
+    await waitFor(() => expect(players).toHaveLength(1));
+    const player = players[0]!;
+    expect(player.preload).toBe('metadata');
+    expect(urlFiles.get(player.getAttribute('src')!)).toBe(note);
+    expect(within(card).getByText('Audio · 2.0 KB')).toBeInTheDocument();
+    Object.defineProperty(player, 'duration', { value: 22 });
+    fireEvent.loadedMetadata(player);
+    expect(await within(card).findByText('Audio · 0:22 · 2.0 KB')).toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('keeps the typed icon for a PDF it cannot parse', async () => {
+    resetPdfCoversForTests();
+    resetPdfEngine();
+    pdfEngine.failOpen = true;
+    const broken = new File(['not a pdf'], 'broken.pdf', { type: 'application/pdf' });
+    render(<Harness initial={[complete(broken, 'b')]} />);
+
+    const card = screen.getByRole('button', { name: /^Preview broken\.pdf/ });
+    await waitFor(() => expect(pdfEngine.destroyed).toBe(1));
+    expect(within(card).queryByTestId('file-pdf-cover')).toBeNull();
+    expect(within(card).getByText('PDF · 9.0 B')).toBeInTheDocument();
   });
 
   it('removes from the corner button without opening the preview', () => {

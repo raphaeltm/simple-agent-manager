@@ -454,7 +454,7 @@ async function closeTask(
     at: now,
   });
   if (silent) {
-    // No event, so the watches wind down here, as a moot task's do (`inbox-agent-core.ts`).
+    // No event, so the watches wind down here, as a moot task's do (`inbox-agent-edits.ts`).
     await ctx.ports.inboxTasks.closeWatches(
       row.projectId,
       row.id,

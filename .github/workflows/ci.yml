@@ -171,7 +171,6 @@ jobs:
               - 'apps/web/**'
               - 'packages/acp-client/**'
               - 'packages/shared/**'
-              - 'packages/terminal/**'
               - 'packages/ui/**'
               - 'tests/fixtures/diagnostic-secret-canaries.json'
               # The self-host access-log redaction guard scans App.tsx against this filter.
@@ -206,7 +205,6 @@ jobs:
               - 'packages/repo-hosting/**'
               - 'packages/scheduler-core/**'
               - 'packages/shared/**'
-              - 'packages/terminal/**'
               - 'packages/ui/**'
               - 'packages/worker-core/**'
               # apps/installer reads the installer protocol and source cache.
@@ -304,6 +302,7 @@ jobs:
               - 'scripts/quality/ci*.test.ts'
               - 'scripts/ci/check-ui-compliance.mjs'
               - 'scripts/quality/check-ci-skip-markers.ts'
+              - 'scripts/quality/*staging-video*.ts'
               - 'scripts/quality/check-type-boundaries*.ts'
               - 'scripts/ci/run-with-apt-mirror-fallback.sh'
             repo-quality:
@@ -339,7 +338,6 @@ jobs:
             web-ui:
               - 'apps/web/**'
               - 'packages/ui/**'
-              - 'packages/terminal/**'
               - 'packages/acp-client/**'
             # The helper every browser job installs Chromium through. A change to it
             # must run those jobs, or it is never exercised against a real runner.
@@ -571,6 +569,14 @@ jobs:
         env:
           SAM_GITLEAKS_BIN: ${{ runner.temp }}/gitleaks/gitleaks
         run: pnpm quality:gitleaks:pr
+
+      # Keep the media private. This job gates the required aggregate even for backend-only PRs.
+      - name: Require annotated staging MP4
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+        run: pnpm exec tsx scripts/quality/check-staging-video.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SAM_VIDEO_LIBRARY: ${{ vars.SAM_VIDEO_LIBRARY || 'https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library' }}
 
   # Quick check (also runs on draft PRs). `pnpm build` is this job's first step, so a
   # separate Build job would only repeat it on another runner.
@@ -1089,7 +1095,7 @@ jobs:
         run: pnpm quality:node-pool-boundary
 
       - name: CI workflow wiring tests
-        run: pnpm exec vitest run --config scripts/quality/vitest.config.ts ci-quality-program.test.ts ci-worker-suite.test.ts check-runtime-tunables.test.ts ci-workspace-surfaces.test.ts ci-browser-install.test.ts ci-evidence-token-wiring.test.ts ci-test-shards.test.ts ci-draft-and-gate.test.ts ci-suite-selection.test.ts ci-pr-guards.test.ts ci-skip-markers.test.ts ci-smoke-quality.test.ts check-type-boundaries.test.ts
+        run: pnpm exec vitest run --config scripts/quality/vitest.config.ts ci-quality-program.test.ts ci-worker-suite.test.ts check-runtime-tunables.test.ts ci-workspace-surfaces.test.ts ci-browser-install.test.ts ci-evidence-token-wiring.test.ts ci-test-shards.test.ts ci-draft-and-gate.test.ts ci-suite-selection.test.ts ci-pr-guards.test.ts ci-skip-markers.test.ts ci-staging-video.test.ts ci-smoke-quality.test.ts check-type-boundaries.test.ts
 
   go-vulnerability-diff:
     name: Go Vulnerability Diff
@@ -1697,7 +1703,7 @@ jobs:
 
             # Verify pnpm build ran (check for built package outputs)
             BUILD_FAIL=0
-            for pkg in packages/shared packages/ui packages/terminal packages/acp-client; do
+            for pkg in packages/shared packages/ui packages/acp-client; do
               if [ -d "$pkg/dist" ]; then
                 echo "OK: $pkg/dist exists"
               else

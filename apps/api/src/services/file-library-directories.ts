@@ -99,7 +99,7 @@ export async function moveFile(
   await db
     .update(schema.projectFiles)
     .set({ directory: newDirectory, filename: newFilename, updatedAt: now })
-    .where(eq(schema.projectFiles.id, fileId));
+    .where(and(eq(schema.projectFiles.id, fileId), eq(schema.projectFiles.projectId, projectId)));
 
   log.info('file_library_move', {
     projectId,
@@ -113,7 +113,7 @@ export async function moveFile(
   const updated = await db
     .select()
     .from(schema.projectFiles)
-    .where(eq(schema.projectFiles.id, fileId))
+    .where(and(eq(schema.projectFiles.id, fileId), eq(schema.projectFiles.projectId, projectId)))
     .limit(1);
   const updatedRow = updated[0];
   if (!updatedRow) {

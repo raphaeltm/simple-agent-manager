@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
-const mockVerifyTerminalToken = vi.fn();
-const mockSignTerminalToken = vi.fn();
+const mockVerifyWorkspaceConnectionToken = vi.fn();
+const mockSignWorkspaceConnectionToken = vi.fn();
 let workspaceResult: { nodeId: string; status: string } | null = null;
 let terminalSessionResult: {
   sessionId: string;
@@ -26,8 +26,8 @@ vi.mock('../../src/auth', () => ({
 }));
 
 vi.mock('../../src/services/jwt', () => ({
-  verifyTerminalToken: mockVerifyTerminalToken,
-  signTerminalToken: mockSignTerminalToken,
+  verifyWorkspaceConnectionToken: mockVerifyWorkspaceConnectionToken,
+  signWorkspaceConnectionToken: mockSignWorkspaceConnectionToken,
 }));
 
 vi.mock(
@@ -96,12 +96,12 @@ describe('workspace subdomain proxy ownership', () => {
       user: { id: 'user-owner', role: 'user', status: 'active' },
       session: { id: 'session-owner', token: 'token-owner', expiresAt: new Date() },
     });
-    mockVerifyTerminalToken.mockResolvedValue({
+    mockVerifyWorkspaceConnectionToken.mockResolvedValue({
       workspace: OWNER_WORKSPACE_ID,
       subject: 'user-owner',
       sessionToken: 'token-owner',
     });
-    mockSignTerminalToken.mockResolvedValue({
+    mockSignWorkspaceConnectionToken.mockResolvedValue({
       token: 'backend-port-token',
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
     });
@@ -111,11 +111,27 @@ describe('workspace subdomain proxy ownership', () => {
     );
   });
 
+  it.each([
+    '/terminal',
+    '/terminal/ws',
+    '/terminal/ws/multi',
+    '/terminal/resize',
+    '/terminal%2fws',
+    '/workspaces/old-agent/terminal/ws',
+  ])('refuses removed terminal route %s before an old agent can receive it', async (path) => {
+    const response = await worker.default.fetch(
+      new Request(`https://ws-${OWNER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com${path}`),
+      env
+    );
+    expect(response.status).toBe(404);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
   it('rejects unauthenticated workspace subdomain requests', async () => {
     mockGetSession.mockResolvedValue(null);
 
     const response = await worker.default.fetch(
-      new Request(`https://ws-${OWNER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com/terminal`),
+      new Request(`https://ws-${OWNER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com/agent/ws`),
       env
     );
 
@@ -130,7 +146,7 @@ describe('workspace subdomain proxy ownership', () => {
     });
 
     const response = await worker.default.fetch(
-      new Request(`https://ws-${OWNER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com/terminal`),
+      new Request(`https://ws-${OWNER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com/agent/ws`),
       env
     );
 
@@ -141,33 +157,36 @@ describe('workspace subdomain proxy ownership', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  it('proxies workspace subdomain requests authorized by terminal token when no app session cookie is present', async () => {
+  it('proxies workspace subdomain requests authorized by workspace connection token when no app session cookie is present', async () => {
     mockGetSession.mockResolvedValue(null);
 
     const response = await worker.default.fetch(
       new Request(
-        `https://ws-${OWNER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com/agent/ws?token=valid-terminal-token`
+        `https://ws-${OWNER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com/agent/ws?token=valid-workspace-connection-token`
       ),
       env
     );
 
     expect(response.status).toBe(200);
-    expect(mockVerifyTerminalToken).toHaveBeenCalledWith('valid-terminal-token', env);
+    expect(mockVerifyWorkspaceConnectionToken).toHaveBeenCalledWith(
+      'valid-workspace-connection-token',
+      env
+    );
     expect(globalThis.fetch).toHaveBeenCalledOnce();
     const firstFetchCall = vi.mocked(globalThis.fetch).mock.calls.at(0);
     expect(firstFetchCall).toBeDefined();
     const proxiedUrl = new URL(String(firstFetchCall?.[0]));
     expect(proxiedUrl.hostname).toBe('node-owner.vm.workspaces.example.com');
-    expect(proxiedUrl.searchParams.get('token')).toBe('valid-terminal-token');
+    expect(proxiedUrl.searchParams.get('token')).toBe('valid-workspace-connection-token');
   });
 
-  it('rejects a captured terminal token after the minting session row is gone', async () => {
+  it('rejects a captured workspace connection token after the minting session row is gone', async () => {
     mockGetSession.mockResolvedValue(null);
     terminalSessionResult = null;
 
     const response = await worker.default.fetch(
       new Request(
-        `https://ws-${OWNER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com/terminal/ws/multi?token=logout-revoked-token`
+        `https://ws-${OWNER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com/agent/ws?token=logout-revoked-token`
       ),
       env
     );
@@ -176,16 +195,16 @@ describe('workspace subdomain proxy ownership', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  it('rejects a terminal token without a minting session claim', async () => {
+  it('rejects a workspace connection token without a minting session claim', async () => {
     mockGetSession.mockResolvedValue(null);
-    mockVerifyTerminalToken.mockResolvedValue({
+    mockVerifyWorkspaceConnectionToken.mockResolvedValue({
       workspace: OWNER_WORKSPACE_ID,
       subject: 'user-owner',
     });
 
     const response = await worker.default.fetch(
       new Request(
-        `https://ws-${OWNER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com/terminal/ws/multi?token=legacy-token`
+        `https://ws-${OWNER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com/agent/ws?token=legacy-token`
       ),
       env
     );
@@ -194,7 +213,7 @@ describe('workspace subdomain proxy ownership', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  it('rejects a terminal token for a suspended user even when its session row exists', async () => {
+  it('rejects a workspace connection token for a suspended user even when its session row exists', async () => {
     mockGetSession.mockResolvedValue(null);
     terminalSessionResult = {
       sessionId: 'session-owner',
@@ -206,7 +225,7 @@ describe('workspace subdomain proxy ownership', () => {
 
     const response = await worker.default.fetch(
       new Request(
-        `https://ws-${OWNER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com/terminal/ws/multi?token=suspended-token`
+        `https://ws-${OWNER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com/agent/ws?token=suspended-token`
       ),
       env
     );
@@ -215,9 +234,9 @@ describe('workspace subdomain proxy ownership', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  it('rejects terminal tokens for a different workspace', async () => {
+  it('rejects workspace connection tokens for a different workspace', async () => {
     mockGetSession.mockResolvedValue(null);
-    mockVerifyTerminalToken.mockResolvedValue({
+    mockVerifyWorkspaceConnectionToken.mockResolvedValue({
       workspace: OTHER_WORKSPACE_ID,
       subject: 'user-owner',
     });
@@ -233,9 +252,9 @@ describe('workspace subdomain proxy ownership', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  it('rejects terminal tokens when the token subject does not own the workspace', async () => {
+  it('rejects workspace connection tokens when the token subject does not own the workspace', async () => {
     mockGetSession.mockResolvedValue(null);
-    mockVerifyTerminalToken.mockResolvedValue({
+    mockVerifyWorkspaceConnectionToken.mockResolvedValue({
       workspace: OTHER_WORKSPACE_ID,
       subject: 'user-other',
       sessionToken: 'token-other',
@@ -264,7 +283,7 @@ describe('workspace subdomain proxy ownership', () => {
     workspaceResult = null;
 
     const response = await worker.default.fetch(
-      new Request(`https://ws-${OTHER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com/terminal`),
+      new Request(`https://ws-${OTHER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com/agent/ws`),
       env
     );
 
@@ -274,7 +293,7 @@ describe('workspace subdomain proxy ownership', () => {
 
   it('proxies workspace subdomain requests owned by the authenticated user', async () => {
     const response = await worker.default.fetch(
-      new Request(`https://ws-${OWNER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com/terminal`),
+      new Request(`https://ws-${OWNER_WORKSPACE_ID.toLowerCase()}.workspaces.example.com/agent/ws`),
       env
     );
 

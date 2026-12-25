@@ -18,7 +18,6 @@ export interface WorkspaceCreateMenuProps {
   configuredAgents: AgentInfo[];
   defaultAgentId: AgentType | null;
   defaultAgentName: string | null;
-  onCreateTerminalTab: () => void;
   onCreateSession: (agentId?: AgentInfo['id']) => void;
 }
 
@@ -31,7 +30,6 @@ export function WorkspaceCreateMenu({
   configuredAgents,
   defaultAgentId,
   defaultAgentName,
-  onCreateTerminalTab,
   onCreateSession,
 }: WorkspaceCreateMenuProps) {
   const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
@@ -73,11 +71,6 @@ export function WorkspaceCreateMenu({
     };
   }, [createMenuOpen, updateMenuPosition]);
 
-  const handleCreateTerminalTab = () => {
-    onCreateTerminalTab();
-    setCreateMenuOpen(false);
-  };
-
   const handleCreateSession = (agentId?: AgentInfo['id']) => {
     onCreateSession(agentId);
     setCreateMenuOpen(false);
@@ -105,7 +98,7 @@ export function WorkspaceCreateMenu({
           padding: 0,
           opacity: sessionsLoading ? 0.6 : 1,
         }}
-        aria-label="Create terminal or chat session"
+        aria-label="Create chat session"
         aria-expanded={createMenuOpen}
       >
         +
@@ -120,26 +113,6 @@ export function WorkspaceCreateMenu({
             onMouseDown={(event) => event.stopPropagation()}
             style={menuStyle}
           >
-            <button
-              onClick={handleCreateTerminalTab}
-              disabled={sessionsLoading}
-              style={{
-                width: '100%',
-                textAlign: 'left',
-                border: 'none',
-                background: 'transparent',
-                color: 'var(--sam-color-fg-primary)',
-                padding: isMobile ? '14px 16px' : '10px 12px',
-                fontSize: isMobile
-                  ? 'var(--sam-type-secondary-size)'
-                  : 'var(--sam-type-caption-size)',
-                cursor: sessionsLoading ? 'not-allowed' : 'pointer',
-                opacity: sessionsLoading ? 0.65 : 1,
-              }}
-            >
-              Terminal
-            </button>
-
             {configuredAgents.length <= 1 ? (
               <button
                 onClick={() => handleCreateSession(defaultAgentId ?? undefined)}

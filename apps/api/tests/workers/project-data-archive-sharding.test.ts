@@ -36,10 +36,10 @@ async function settleFixtureSummary(
 ): Promise<void> {
   await runInDurableObject(source, (instance) => {
     const owned = instance as unknown as {
-      summarySyncTimer: ReturnType<typeof setTimeout> | null;
+      summarySync: { timer: ReturnType<typeof setTimeout> | null };
     };
-    if (owned.summarySyncTimer !== null) clearTimeout(owned.summarySyncTimer);
-    owned.summarySyncTimer = null;
+    if (owned.summarySync.timer !== null) clearTimeout(owned.summarySync.timer);
+    owned.summarySync.timer = null;
   });
   // The existing RPC awaits the same serialized path as the production callback,
   // including any sync that had already started before the timer was cancelled.
@@ -1060,7 +1060,7 @@ describe('ProjectData archive-sharding bridge in the Workers runtime', () => {
     const debounceMs = parseInt(testEnv.DO_SUMMARY_SYNC_DEBOUNCE_MS || '5000', 10);
     await runInDurableObject(previous.source, async (instance) => {
       const owned = instance as unknown as {
-        summarySyncTimer: ReturnType<typeof setTimeout> | null;
+        summarySync: { timer: ReturnType<typeof setTimeout> | null };
         heldSummaryCallback?: () => Promise<void>;
       };
       const schedule = globalThis.setTimeout;
@@ -1079,7 +1079,7 @@ describe('ProjectData archive-sharding bridge in the Workers runtime', () => {
         globalThis.setTimeout = schedule;
       }
       expect(owned.heldSummaryCallback).toBeTypeOf('function');
-      expect(owned.summarySyncTimer).not.toBeNull();
+      expect(owned.summarySync.timer).not.toBeNull();
     });
     await settleFixtureSummary(previous.source);
     const current = await newArchiveProject('archive-isolated-summary');
@@ -1090,11 +1090,11 @@ describe('ProjectData archive-sharding bridge in the Workers runtime', () => {
     // left it queued. No wall-clock sleep decides whether the unrelated row reappears.
     await runInDurableObject(previous.source, async (instance) => {
       const owned = instance as unknown as {
-        summarySyncTimer: ReturnType<typeof setTimeout> | null;
+        summarySync: { timer: ReturnType<typeof setTimeout> | null };
         heldSummaryCallback?: () => Promise<void>;
       };
-      if (owned.summarySyncTimer !== null) {
-        clearTimeout(owned.summarySyncTimer);
+      if (owned.summarySync.timer !== null) {
+        clearTimeout(owned.summarySync.timer);
         await owned.heldSummaryCallback!();
       }
       delete owned.heldSummaryCallback;

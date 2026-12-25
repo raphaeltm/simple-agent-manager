@@ -10,7 +10,7 @@ Read the full workflow from `.claude/commands/prioritize.md` and execute it.
 ## Quick Summary
 
 1. **Step 0 — Reconcile (GATE, run FIRST)** — cross-check every candidate against merged code
-   (`git log --grep`, `gh pr list --state merged`). Drop SHIPPED, re-scope PARTIAL, admit only
+   (`git log --grep`, `gh pr list --state merged` through `exec_with_secrets` with `github: { access: "read" }`). Drop SHIPPED, re-scope PARTIAL, admit only
    OPEN work to ranking. SAM idea/task `status` and `priority` fields are unreliable — trust the
    code on main over the board.
 2. **Step 1 — Gather signal** — four tiers, highest authority first: human intent (policies,

@@ -7,7 +7,7 @@ packages:
 catalog:
   # === Build & Dev Tooling ===
   typescript: 5.9.3
-  vite: 8.3.8
+  vite: 8.4.4
   vitest: 5.1.2
   tsx: 4.23.1
   '@eslint/js': 9.39.5
@@ -69,8 +69,6 @@ catalog:
   remark-gfm: 4.0.1
 
   # === Terminal ===
-  '@xterm/xterm': 6.0.0
-  '@xterm/addon-fit': 0.11.0
 
   # === Types ===
   '@types/node': 22.19.7

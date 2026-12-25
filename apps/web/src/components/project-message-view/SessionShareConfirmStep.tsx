@@ -91,7 +91,7 @@ export function SessionShareConfirmStep({
           archive the chat — just like you.
         </li>
         <li>
-          They can also look through the repository&apos;s files and changes. The terminal, open
+          They can also look through the repository&apos;s files and changes. Open
           ports and the workspace page stay yours.
         </li>
         <li>

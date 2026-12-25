@@ -28,4 +28,13 @@ export const D1_MIGRATION_ALIAS_REPAIRS: readonly D1MigrationAliasRepair[] = [
     currentName: '0143_project_data_storage_relief_preflight.sql',
     requiredColumns: ['plan_id', 'project_id', 'status', 'cutoff_created_at'],
   },
+  {
+    // Renumbered 0279 -> 0280 on 2026-12-25 after main took 0279; staging had applied it as
+    // 0279. Not idempotent (ALTER TABLE ADD COLUMN), so the alias must be recorded, not replayed.
+    binding: 'DATABASE',
+    table: 'inbox_replies',
+    legacyName: '0279_inbox_declined_permission_archive.sql',
+    currentName: '0280_inbox_declined_permission_archive.sql',
+    requiredColumns: ['archived_at'],
+  },
 ] as const;

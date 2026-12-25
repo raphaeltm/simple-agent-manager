@@ -209,7 +209,7 @@ func TestEvictedWorkspaceReconnectAndRecoveryRemainBlockedAfterAgentRestart(t *t
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, handler := range []http.HandlerFunc{s.handleTerminalWS, s.handleMultiTerminalWS, s.handleAgentWS} {
+			for _, handler := range []http.HandlerFunc{s.handleAgentWS} {
 				req := httptest.NewRequest(http.MethodGet, "/ws", nil)
 				req.Header.Set("X-SAM-Workspace-Id", "ws-restart")
 				req.AddCookie(&http.Cookie{Name: "session", Value: session.ID})
@@ -362,7 +362,7 @@ func TestWorkspaceBootstrapRestoresFenceAndSkipsPreservedEvictedOverlay(t *testi
 	cfg.BootstrapToken = "configured-bootstrap-token"
 	// Real bootstrap.Run would fail on this state path if the guard let it run.
 	cfg.BootstrapStatePath = t.TempDir()
-	if err := s.initializeBootWorkspace(&cfg, s.workspaces["ws-restart"].PTY); err != nil {
+	if err := s.initializeBootWorkspace(&cfg); err != nil {
 		t.Fatal(err)
 	}
 	runtime := s.workspaces[workspaceID]

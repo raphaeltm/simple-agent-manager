@@ -83,6 +83,11 @@ export interface LibraryFileReference {
 }
 
 const LIBRARY_PATH = /^\/projects\/([^/]+)\/library\/?$/;
+/**
+ * What a project or file id looks like. Both end up in an API path, so a link whose ids carry
+ * anything else (an encoded slash, `..`, a query) is not a Library link.
+ */
+const LIBRARY_LINK_ID = /^[0-9A-Za-z_-]{1,64}$/;
 
 /**
  * The file a Library preview link points at, or null when `href` is anything else.
@@ -113,6 +118,7 @@ export function parseLibraryFileHref(
   } catch {
     return null;
   }
+  if (!LIBRARY_LINK_ID.test(projectId) || !LIBRARY_LINK_ID.test(fileId)) return null;
   return {
     projectId,
     fileId,

@@ -158,7 +158,6 @@ func (s *Server) handleListWorkspaces(w http.ResponseWriter, r *http.Request) {
 		Status     string `json:"status"`
 		CreatedAt  string `json:"createdAt"`
 		UpdatedAt  string `json:"updatedAt"`
-		Sessions   int    `json:"sessions"`
 	}
 
 	result := make([]workspaceSummary, 0, len(s.workspaces))
@@ -170,7 +169,6 @@ func (s *Server) handleListWorkspaces(w http.ResponseWriter, r *http.Request) {
 			Status:     runtime.Status,
 			CreatedAt:  runtime.CreatedAt.Format(timeRFC3339),
 			UpdatedAt:  runtime.UpdatedAt.Format(timeRFC3339),
-			Sessions:   runtime.PTY.SessionCount(),
 		})
 	}
 

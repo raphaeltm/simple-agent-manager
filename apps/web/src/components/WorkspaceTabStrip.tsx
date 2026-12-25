@@ -15,7 +15,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 
 export interface WorkspaceTabItem {
   id: string;
-  kind: 'terminal' | 'chat';
+  kind: 'chat';
   sessionId: string;
   title: string;
   statusColor: string;
@@ -350,7 +350,7 @@ function SortableTabWrapper({
       }}
       role="tab"
       aria-selected={active}
-      aria-label={`${tab.kind === 'terminal' ? 'Terminal' : 'Chat'} tab: ${tab.title}${tab.dimmed ? ' (suspended — click to resume)' : ''}`}
+      aria-label={`Chat tab: ${tab.title}${tab.dimmed ? ' (suspended — click to resume)' : ''}`}
       aria-roledescription="sortable"
       tabIndex={0}
       title={tab.dimmed ? `${tab.title} (suspended — click to resume)` : tab.title}
@@ -474,7 +474,7 @@ function SortableTabWrapper({
             opacity: isMobile ? 1 : active || hovered ? 1 : 0,
             transition: 'background-color 0.15s, color 0.15s',
           }}
-          aria-label={tab.kind === 'terminal' ? `Close ${tab.title}` : `Stop ${tab.title}`}
+          aria-label={`Stop ${tab.title}`}
         >
           ×
         </button>

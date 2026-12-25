@@ -16,8 +16,10 @@ characters of text or more turns it into a text-file attachment (`pasted-….txt
 in the input.
 
 Files upload while you compose. Each one appears above the message input: an image as a thumbnail,
-anything else as a card with a file-type icon, its name and its size. A paste shows its first line and
-how many lines it has, so two pastes are easy to tell apart. A ring or bar shows upload progress.
+anything else as a card: text files with their line count and size, other files with their type and
+size. A PDF up to 10 MB also shows its first page and page count, a video a frame and its length,
+and an audio file its length; other types show a file-type icon. A paste shows its first line and how many lines it has, so two pastes are easy to
+tell apart. A ring or bar shows upload progress.
 
 Tap an attachment to check it before you send. Images open fitted to the panel (switch between
 **Fit to panel** and **Actual size (1:1)**), videos play, and text files show numbered lines with a
@@ -35,6 +37,25 @@ the agent is asked to read them.
 The agent receives the files only when you send the message, together with each file's exact path in
 its workspace. You can attach files to a sleeping chat without waking it; sending the message wakes
 it, and the files are delivered once it's up.
+
+After you send, the files stay under your message as thumbnails and cards, pictures first
+(`SentAttachments`, `apps/web/src/components/sent-attachments/SentAttachments.tsx`). A sent card
+shows less than the one above the message input: no line count or paste preview, no audio length,
+and a picture or PDF over 3 MB is a card with a file-type icon. Tap one to open it again: a picture
+(PNG, JPEG, GIF, WebP or AVIF), a video, an audio recording or a PDF opens in a viewer, up to the
+inline preview limit (50 MB by default). Any other type, including SVG, HEIC, BMP and TIFF
+pictures, is offered as a **Download** (`sentViewerKind`,
+`apps/web/src/components/sent-attachments/sent-file.ts`).
+
+SAM keeps a copy of each file with the chat for this (`keepChatAttachments`,
+`apps/api/src/services/chat-attachments.ts`), so it works after the upload itself has expired, and
+for anyone who can read the chat. Keeping a copy and delivering the file to the agent are separate
+steps: a copy that could not be made does not stop the message, and a missing copy says nothing
+about whether the agent received the file. A file sent before SAM kept copies, or one whose copy
+could not be made (it is tried twice), opens as **No longer available** with no download. A first
+message sent before SAM kept copies lists no files. Deleting the project deletes its copies; that
+cleanup runs once (see
+[R2 object lifecycle retention](/docs/reference/configuration/#r2-object-lifecycle-retention)).
 
 Limits: up to 20 files and 200 MB per message, and 50 MB per file. Any file name is accepted: SAM
 renames the file to safe characters before it uploads, so the agent sees the new name. Accents are
@@ -568,9 +589,16 @@ row. Cards appear for three agent tools:
 
 Each card shows a tiered inline preview based on the file type:
 
-- **Images** render as an inline thumbnail.
+- **Images** render as an inline picture.
+- **Videos** render as a frame with a play mark and the video's length.
+- **PDFs** show their first page as a small cover, with the page count beside the size.
 - **Markdown** shows a clamped source preview with a fade.
-- **Videos, PDFs and other types** show an icon with the file name and size.
+- **Other types** show an icon with the file name, type and size.
+
+A picture or PDF over 3 MB, or a video over 10 MB, shows its icon instead: nothing that large is
+read for a card. It still opens in the preview.
+The Inbox builds its Library file cards from the same parts, without the Markdown preview, and
+shows pictures and videos on their own ([Inbox](/docs/guides/inbox/)).
 
 Click a card to open the document full-screen. Markdown renders (switch between **Rendered** and
 **Source**), images open in the image viewer, videos play with a seek bar, PDFs open in your
