@@ -19,9 +19,10 @@
  * sidebar.
  */
 import { DEFAULT_SESSION_INDEX_MAX_ROWS } from '@simple-agent-manager/shared';
-import { createModuleLogger } from '@simple-agent-manager/worker-core';
+import { createModuleLogger, signalInboxChanged } from '@simple-agent-manager/worker-core';
 
 import { getAttentionSummary } from './attention';
+import { attentionChangedOwners, attentionOpenOwners } from './inbox-change-signal';
 import type { Env } from './types';
 
 const log = createModuleLogger('session_summary_sync');
@@ -211,6 +212,25 @@ export async function syncSessionSummariesToD1(
     backfillStartedAt: !isDelta && !backfillComplete ? backfillStartedAt : null,
     backfillCompletedAt: !isDelta && backfillComplete ? syncedAt : null,
   });
+
+  // Attention items are read from the rows just written: tell their owners' open inboxes. The
+  // index is already written, so a failure here must not fail the sync, and the RPCs are not
+  // awaited so a slow NotificationService cannot hold the summary sync lock. A completed
+  // backfill (a project's first sync) makes every open marker readable for the first time.
+  const signalled = isDelta
+    ? rows.length > 0
+      ? () => attentionChangedOwners(sql, coverage.synced_at)
+      : null
+    : backfillComplete
+      ? () => attentionOpenOwners(sql)
+      : null;
+  if (signalled) {
+    try {
+      void signalInboxChanged(env.NOTIFICATION, signalled(), projectId);
+    } catch (error) {
+      log.warn('session_summary_inbox_signal_skipped', { projectId, error: String(error) });
+    }
+  }
 
   log.info('session_summaries_synced', {
     projectId,

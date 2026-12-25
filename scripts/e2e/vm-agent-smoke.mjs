@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
@@ -549,33 +550,14 @@ function startVmAgent(privateKeyPem, issuer, binaryPath) {
   };
 }
 
-async function runTerminalSmoke(jwtToken) {
-  const terminalWsUrl = `ws://127.0.0.1:${VM_AGENT_PORT}/terminal/ws?token=${encodeURIComponent(jwtToken)}&rows=24&cols=80`;
-  const ws = await connectWebSocket(terminalWsUrl);
-
-  try {
-    await waitForJsonMessage(ws, (msg) => msg.type === 'session');
-
-    ws.send(
-      JSON.stringify({
-        type: 'input',
-        data: { data: 'echo terminal-smoke\n' },
-      })
-    );
-
-    await waitForJsonMessage(
-      ws,
-      (msg) =>
-        msg.type === 'output' &&
-        typeof msg.data?.data === 'string' &&
-        msg.data.data.includes('terminal-smoke'),
-      15_000
-    );
-
-    log('Terminal smoke test passed');
-  } finally {
-    ws.close();
+async function verifyRemovedTerminalRoutes() {
+  for (const path of ['/terminal/ws', '/terminal/ws/multi', '/terminal/resize']) {
+    const response = await fetch(`http://127.0.0.1:${VM_AGENT_PORT}${path}`, {
+      method: path.endsWith('resize') ? 'POST' : 'GET',
+    });
+    assert.equal(response.status, 404, `removed endpoint ${path}`);
   }
+  log('Removed terminal endpoints return 404');
 }
 
 async function runAcpSmoke(jwtToken, controlPlane) {
@@ -823,7 +805,7 @@ async function main() {
     vmAgent = startVmAgent(privateKeyPem, issuer, vmAgentBinary);
     await waitForHttpReady(`http://127.0.0.1:${VM_AGENT_PORT}/health`);
 
-    await runTerminalSmoke(vmAgent.sampleToken);
+    await verifyRemovedTerminalRoutes();
     await runGitCredentialSmoke(controlPlane);
     await runAcpSmoke(vmAgent.sampleToken, controlPlane);
     await runOpenCodeNoKeySmoke(vmAgent.sampleToken, controlPlane);

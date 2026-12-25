@@ -1,11 +1,13 @@
 import type { InboxItem } from '@simple-agent-manager/shared';
 import { Button } from '@simple-agent-manager/ui';
 import { MessageSquare, RefreshCw } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { answerInboxItem } from '../../lib/api';
+import { importWithRetry } from '../../lib/lazy-with-retry';
 import { projectChatPath } from '../../lib/project-routes';
+import { commandRevisionLinkId } from '../approved-commands/approved-commands-model';
 import { AttentionAnswerControls } from '../notifications/AttentionAnswerControls';
 import { ApprovalDecisionButtons } from '../operations-approvals/ApprovalItem';
 import { PermissionOptions } from '../project-message-view/AcpPermissionOptions';
@@ -31,6 +33,14 @@ import {
   isIrreversibleApproval,
   readErrorActions,
 } from './inbox-model';
+
+// Loaded when a command revision review opens: its review UI stays out of the chat's bundle,
+// which also renders inbox cards through these controls.
+const InboxCommandRevisionControls = lazy(async () => ({
+  default: (
+    await importWithRetry(() => import('../approved-commands/InboxCommandRevisionControls'))
+  ).InboxCommandRevisionControls,
+}));
 
 /** What the agent wants to run lives in the body; only the buttons are pinned. */
 export function InboxPermissionSummary({ detail }: { detail: PermissionDetail | null }) {
@@ -308,6 +318,19 @@ export function InboxAnswerControls({
   if (errorActions)
     return (
       <ErrorActionControls key={item.ref} item={item} actions={errorActions} handlers={handlers} />
+    );
+  // Before the generic kinds: a command revision review must never fall through to "Looks good".
+  if (commandRevisionLinkId(item))
+    return (
+      <Suspense
+        fallback={
+          <p role="status" className="m-0 text-sm text-fg-muted">
+            Loading the commands to review…
+          </p>
+        }
+      >
+        <InboxCommandRevisionControls key={item.ref} item={item} handlers={handlers} />
+      </Suspense>
     );
   const spec = item.answerSpec;
   switch (spec.type) {

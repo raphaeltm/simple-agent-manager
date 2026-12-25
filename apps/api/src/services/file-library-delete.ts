@@ -2,7 +2,7 @@
  * Project library deletes. D1 rows go first (an orphaned R2 object is benign, an orphaned D1
  * row is an error), then the R2 objects, best-effort.
  */
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, type SQL } from 'drizzle-orm';
 
 import * as schema from '../db/schema';
 import { log } from '../lib/logger';
@@ -47,14 +47,19 @@ export async function deleteFiles(
   db: AppDb,
   r2: R2Bucket,
   projectId: string,
-  fileIds: readonly string[]
+  fileIds: readonly string[],
+  /**
+   * Extra predicates the rows must still satisfy at delete time, so a file that changed after
+   * the caller selected it (moved into a hidden folder, replaced) is skipped, not deleted.
+   */
+  stillMatching: readonly SQL[] = []
 ): Promise<string[]> {
   if (fileIds.length === 0) return [];
   const files = schema.projectFiles;
   const rows = await db
     .select({ id: files.id, r2Key: files.r2Key })
     .from(files)
-    .where(and(eq(files.projectId, projectId), inArray(files.id, [...fileIds])));
+    .where(and(eq(files.projectId, projectId), inArray(files.id, [...fileIds]), ...stillMatching));
   if (rows.length === 0) return [];
 
   const ids = rows.map((row) => row.id);

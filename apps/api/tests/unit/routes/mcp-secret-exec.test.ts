@@ -139,7 +139,7 @@ describe('secret execution MCP authorization and contract', () => {
     await handleSecretExec(1, { jobId }, token, env, 'status');
     await handleSecretExec(2, { jobId }, token, env, 'cancel');
     expect(mocks.secrets).not.toHaveBeenCalled();
-    expect(mocks.proxy).toHaveBeenCalledWith(env, token, 'cancel', jobId);
+    expect(mocks.proxy).toHaveBeenCalledWith(env, token, 'cancel', jobId, undefined, undefined);
   });
 });
 

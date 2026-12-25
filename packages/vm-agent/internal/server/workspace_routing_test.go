@@ -7,7 +7,6 @@ import (
 
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/persistence"
-	"github.com/workspace/vm-agent/internal/pty"
 )
 
 func TestContainerLabelCandidates(t *testing.T) {
@@ -30,45 +29,6 @@ func TestContainerLabelCandidates(t *testing.T) {
 
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("containerLabelCandidates() = %#v, want %#v", got, want)
-	}
-}
-
-func TestShouldReusePrimaryPTYManager(t *testing.T) {
-	t.Parallel()
-
-	legacyManager := pty.NewManager(pty.ManagerConfig{
-		DefaultShell: "/bin/bash",
-		DefaultRows:  24,
-		DefaultCols:  80,
-	})
-
-	s := &Server{
-		config: &config.Config{
-			ContainerMode:       true,
-			WorkspaceID:         "WS_LEGACY",
-			WorkspaceDir:        "/workspace",
-			ContainerWorkDir:    "/workspaces",
-			ContainerLabelValue: "/workspace",
-		},
-		ptyManager: legacyManager,
-		workspaces: map[string]*WorkspaceRuntime{},
-	}
-
-	if !s.shouldReusePrimaryPTYManager("WS_LEGACY", "/workspace", "/workspaces", "/workspace") {
-		t.Fatal("expected primary PTY manager reuse for exact legacy runtime match")
-	}
-
-	if s.shouldReusePrimaryPTYManager(
-		"WS_LEGACY",
-		"/workspace/repo-one",
-		"/workspaces/repo-one",
-		"/workspace/repo-one",
-	) {
-		t.Fatal("expected no reuse when runtime paths diverge from legacy config")
-	}
-
-	if s.shouldReusePrimaryPTYManager("WS_OTHER", "/workspace/WS_OTHER", "/workspaces/WS_OTHER", "/workspace/WS_OTHER") {
-		t.Fatal("expected no reuse for non-legacy workspace IDs")
 	}
 }
 
@@ -197,14 +157,6 @@ func TestUpsertWorkspaceRuntimeUsesCanonicalWorkspaceIdentityForPathsAndLabels(t
 func TestCasWorkspaceStatus(t *testing.T) {
 	t.Parallel()
 
-	ptyManager := pty.NewManager(pty.ManagerConfig{
-		DefaultShell: "/bin/sh",
-		DefaultRows:  24,
-		DefaultCols:  80,
-		WorkDir:      "/tmp",
-		BufferSize:   1024,
-	})
-
 	s := &Server{
 		config: &config.Config{
 			NodeID: "node-1",
@@ -213,17 +165,14 @@ func TestCasWorkspaceStatus(t *testing.T) {
 			"ws-running": {
 				ID:     "ws-running",
 				Status: "running",
-				PTY:    ptyManager,
 			},
 			"ws-creating": {
 				ID:     "ws-creating",
 				Status: "creating",
-				PTY:    ptyManager,
 			},
 			"ws-stopped": {
 				ID:     "ws-stopped",
 				Status: "stopped",
-				PTY:    ptyManager,
 			},
 		},
 		nodeEvents:      make([]EventRecord, 0),
@@ -288,40 +237,6 @@ func TestAppendNodeEventRespectsConfigLimits(t *testing.T) {
 	}
 	if wsLen != 2 {
 		t.Fatalf("expected 2 workspace events, got %d", wsLen)
-	}
-}
-
-func TestNewPTYManagerForWorkspaceSkipsLegacyReuseAfterRuntimeUpdate(t *testing.T) {
-	t.Parallel()
-
-	legacyManager := pty.NewManager(pty.ManagerConfig{
-		DefaultShell: "/bin/bash",
-		DefaultRows:  24,
-		DefaultCols:  80,
-	})
-
-	s := &Server{
-		config: &config.Config{
-			ContainerMode:       true,
-			WorkspaceID:         "WS_LEGACY",
-			WorkspaceDir:        "/workspace",
-			ContainerWorkDir:    "/workspaces",
-			ContainerLabelValue: "/workspace",
-			ContainerLabelKey:   "devcontainer.local_folder",
-		},
-		ptyManager: legacyManager,
-		workspaces: map[string]*WorkspaceRuntime{},
-	}
-
-	migratedManager := s.newPTYManagerForWorkspace(
-		"WS_LEGACY",
-		"/workspace/repo-one",
-		"/workspaces/repo-one",
-		"/workspace/repo-one",
-		"",
-	)
-	if migratedManager == legacyManager {
-		t.Fatal("expected migrated runtime to receive a workspace-specific PTY manager")
 	}
 }
 

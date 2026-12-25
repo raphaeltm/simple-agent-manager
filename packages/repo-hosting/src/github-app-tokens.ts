@@ -8,11 +8,12 @@ import { importPKCS8, SignJWT } from 'jose';
 
 import type { Env } from './env';
 import {
-  DEFAULT_GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS,
+  cacheGitHubValue,
   DEFAULT_GITHUB_INSTALLATION_TOKEN_REFRESH_MARGIN_SECONDS,
+  GITHUB_INSTALLATION_TOKEN_LIFETIME_SECONDS,
+  GitHubInstallationTokenError,
   installationTokenSchema,
   MAX_GITHUB_INSTALLATION_TOKEN_REFRESH_MARGIN_SECONDS,
-  readGitHubError,
 } from './github-app-common';
 import { repoHostingPorts } from './ports';
 
@@ -22,9 +23,8 @@ export async function installationTokenCacheKey(
 ): Promise<string> {
   if (!body) return `github-installation-token:v1:${installationId}:default`;
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
-  const hash = Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, '0')
-  ).join('');
+  const bytes = Array.from(new Uint8Array(digest));
+  const hash = bytes.map((byte) => byte.toString(16).padStart(2, '0')).join('');
   return `github-installation-token:v1:${installationId}:${hash}`;
 }
 
@@ -194,6 +194,9 @@ export async function generateAppJWT(env: Env): Promise<string> {
 /**
  * Get an installation access token for a GitHub App installation.
  * This token is used to access repositories on behalf of the installation.
+ *
+ * `minRemainingSeconds` replaces a cached token that would expire sooner. GitHub's tokens last
+ * one hour, so a request for an hour or more is met by any token fresher than the margin allows.
  */
 export async function getInstallationToken(
   installationId: string,
@@ -204,7 +207,8 @@ export async function getInstallationToken(
         permissions?: Record<string, string>;
         repositoryIds?: number[];
         repositories?: string[];
-      }
+      },
+  minRemainingSeconds = 0
 ): Promise<{ token: string; expiresAt: string }> {
   const body = options
     ? JSON.stringify(
@@ -219,7 +223,12 @@ export async function getInstallationToken(
     : undefined;
   const cacheKey = await installationTokenCacheKey(installationId, body);
   const cached = await env.KV?.get<{ token: string; expiresAt: string }>(cacheKey, 'json');
-  if (cachedInstallationTokenIsFresh(cached, resolveInstallationTokenRefreshMarginSeconds(env))) {
+  const margin = resolveInstallationTokenRefreshMarginSeconds(env);
+  const required =
+    minRemainingSeconds < GITHUB_INSTALLATION_TOKEN_LIFETIME_SECONDS
+      ? minRemainingSeconds
+      : GITHUB_INSTALLATION_TOKEN_LIFETIME_SECONDS - margin;
+  if (cachedInstallationTokenIsFresh(cached, Math.max(margin, required))) {
     return cached;
   }
 
@@ -241,9 +250,7 @@ export async function getInstallationToken(
   );
 
   if (!response.ok) {
-    throw new Error(
-      await readGitHubError(response, `Failed to get installation token: ${response.status}`)
-    );
+    throw await GitHubInstallationTokenError.fromResponse(response, 'get installation token');
   }
 
   const data = await readResponseJson(
@@ -255,14 +262,6 @@ export async function getInstallationToken(
     token: data.token,
     expiresAt: data.expires_at,
   };
-  const cacheTtl = parseCacheTtlSeconds(
-    env.GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS,
-    DEFAULT_GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS
-  );
-  if (cacheTtl > 0) {
-    await env.KV?.put(cacheKey, JSON.stringify(token), {
-      expirationTtl: cacheTtl,
-    });
-  }
+  await cacheGitHubValue(env, cacheKey, token);
   return token;
 }

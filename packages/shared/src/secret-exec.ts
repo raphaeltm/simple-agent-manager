@@ -1,3 +1,6 @@
+/** How long a job may run when the request names no timeout. The VM agent applies the same default. */
+export const DEFAULT_SECRET_EXEC_TIMEOUT_MS = 10 * 60 * 1000;
+
 /** Managed runtime env secrets are delivered only to the selected job process. */
 export interface SecretExecRequest {
   argv?: string[];
@@ -6,9 +9,13 @@ export interface SecretExecRequest {
   secretNames: string[];
   /** Mint a provider-neutral identity only for this execution. */
   oidc?: { audience: string };
+  /** Mint a GitHub token for the project's repository only for this execution. */
+  github?: { access: 'read' | 'write' };
   cwd?: string;
   env?: Record<string, string>;
   timeoutMs?: number;
+  /** How long the call may wait for the command to finish before it answers `running`. */
+  waitMs?: number;
   idempotencyKey?: string;
 }
 export interface SecretExecResult {
@@ -18,7 +25,10 @@ export interface SecretExecResult {
   stderr: string;
   exitCode: number;
   timedOut: boolean;
+  /** A value given to this command was masked. */
   redacted: boolean;
+  /** Other text that looks like a credential was masked. Absent from older VM agents. */
+  patternRedacted?: boolean;
   truncated: boolean;
   execution: {
     containerId: string;

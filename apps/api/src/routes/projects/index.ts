@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import type { Env } from '../../env';
 import { requireApproved, requireAuth } from '../../middleware/auth';
 import { acpSessionRoutes } from './acp-sessions';
+import { approvedCommandsRoutes } from './approved-commands';
 import { capacityPoolRoutes } from './capacity-pools';
 import { credentialHealthRoutes } from './credential-health';
 import { credentialLimitRoutes } from './credential-limits';
@@ -17,6 +18,7 @@ import { projectResourceHistoryRoutes } from './workspace-resource-history';
 
 const projectsRoutes = new Hono<{ Bindings: Env }>();
 projectsRoutes.use('/*', requireAuth(), requireApproved());
+projectsRoutes.route('/', approvedCommandsRoutes);
 projectsRoutes.route('/', crudRoutes);
 projectsRoutes.route('/', acpSessionRoutes);
 projectsRoutes.route('/', capacityPoolRoutes);

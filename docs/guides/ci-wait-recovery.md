@@ -1,5 +1,8 @@
 # CI waits and PR shepherd recovery
 
+In a SAM session, run the `gh` commands here through `exec_with_secrets` with
+`github: { access: "read" }` (`"write"` plus an `idempotencyKey` for a change).
+
 GitHub event types include their action. Subscription matching is exact, including
 commit subjects. Obtain `headRefOid` using `gh pr view <PR> --json headRefOid`;
 never copy an abbreviated SHA from a log. For ordinary all-CI waits, default to terminal suite/workflow events:

@@ -95,6 +95,8 @@ export interface InboxItemCommentThread {
   createdAt: number;
   updatedAt: number;
   replies: CommentReply[];
+  /** The idempotency key the thread was created with, when it had one. */
+  clientMutationId?: string | null;
 }
 
 /** What a task view needs beyond the inbox item itself. */

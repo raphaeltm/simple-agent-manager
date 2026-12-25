@@ -4,9 +4,6 @@
  */
 
 export interface FeatureFlags {
-  /** Enable multi-terminal UI with tabs (default on; VITE_FEATURE_MULTI_TERMINAL=false turns it off) */
-  multiTerminal: boolean;
-
   /** Enable conversation view (future feature) */
   conversationView: boolean;
 
@@ -22,7 +19,6 @@ export interface FeatureFlags {
  */
 export function getFeatureFlags(): FeatureFlags {
   return {
-    multiTerminal: import.meta.env.VITE_FEATURE_MULTI_TERMINAL !== 'false', // Default true
     conversationView: import.meta.env.VITE_FEATURE_CONVERSATION_VIEW === 'true',
     mobileOptimized: import.meta.env.VITE_FEATURE_MOBILE_OPTIMIZED !== 'false', // Default true
     debugMode: import.meta.env.VITE_DEBUG === 'true',

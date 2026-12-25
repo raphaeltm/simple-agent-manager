@@ -180,7 +180,8 @@ stay in Actions, deploy nothing, and target primary `staging` only. Run them whi
 - **GitHub-trigger audit:** prepare and verify locally (`node scripts/e2e/github-trigger-staging.mjs
 --phase=prepare|verify`); send the prepared fixture (signed webhook, or a real GitHub-originated
   issue event, `scripts/e2e/github-originated-audit.mjs`) with
-  `gh workflow run staging-github-trigger-audit.yml --ref <branch> -f github_trigger_audit_fixture='<json>'`.
+  `gh workflow run staging-github-trigger-audit.yml --ref <branch> -f github_trigger_audit_fixture='<json>'`
+  (in a SAM session, through `exec_with_secrets` with `github: { access: "write" }` and an `idempotencyKey`).
 - **Storage activation:** the `Reliability Storage Activation` workflow with `environment: staging`.
   It cannot target `staging2`.
 
@@ -467,6 +468,12 @@ See `.claude/rules/30-never-ship-broken-features.md` for the full anti-rationali
 - "The tests pass" → tests passed for the TLS YAML bug too; staging is the real gate
 - "Staging is currently broken by something else" → distinguish your changes from pre-existing issues; your PR must not make it worse
 - "This is the fix for the broken staging" → that's the STRONGEST reason to verify — confirm your fix actually works
+
+## Annotated MP4 required before merge
+
+Plan the recording before the live test. Include real staging evidence for backend work too.
+Follow [the video guide](../../../scripts/quality/staging-video.md) for capture, privacy,
+zoom, annotation, verification and the PR timeline. Keep the existing UI screenshots.
 
 ## PR Template Checkboxes
 

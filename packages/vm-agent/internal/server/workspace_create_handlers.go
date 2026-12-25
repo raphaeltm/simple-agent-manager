@@ -37,6 +37,7 @@ func createWorkspaceRuntimeOptions(body createWorkspaceRequest, devcontainerConf
 		BaseBranch:             strings.TrimSpace(body.BaseBranch),
 		CloneURL:               strings.TrimSpace(body.CloneURL),
 		RepositoryHost:         strings.TrimSpace(body.RepositoryHost),
+		InternalGitURL:         strings.TrimSpace(body.InternalGitURL),
 		RepositoryPath:         strings.TrimSpace(body.RepositoryPath),
 		Lightweight:            lightweightOpt(body.Lightweight),
 		DevcontainerConfigName: devcontainerConfigName,
