@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
     signCurrentWorkspaceCallbackToken: vi.fn(),
     signNodeCallbackToken: vi.fn(),
     signCurrentNodeCallbackToken: vi.fn(),
-    signTerminalToken: vi.fn(),
+    signWorkspaceConnectionToken: vi.fn(),
   },
   mcp: {
     generateMcpToken: vi.fn(),
@@ -136,7 +136,9 @@ describe('launchInstantSession', () => {
       .mockReturnValueOnce('agent-session-1');
     mocks.jwt.signCallbackToken.mockResolvedValue('workspace-callback-token');
     mocks.jwt.signNodeCallbackToken.mockResolvedValue('node-callback-token');
-    mocks.jwt.signTerminalToken.mockResolvedValue({ token: 'attachment-terminal-token' });
+    mocks.jwt.signWorkspaceConnectionToken.mockResolvedValue({
+      token: 'attachment-workspace-connection-token',
+    });
     mocks.nodeAgent.fetchNodeAgent.mockResolvedValue(new Response('{}'));
     mocks.mcp.generateMcpToken.mockReturnValue('mcp-token');
     mocks.mcp.revokeMcpToken.mockResolvedValue(undefined);
@@ -607,7 +609,12 @@ describe('launchInstantSession', () => {
       const remove = vi.fn(async (objectKey: string) => {
         objects.delete(objectKey);
       });
-      const attachmentEnv = { ...env, R2: { get, delete: remove } } as never;
+      const kept = new Map<string, string>();
+      const head = vi.fn(async (objectKey: string) => (kept.has(objectKey) ? {} : null));
+      const put = vi.fn(async (objectKey: string, body: ReadableStream) => {
+        kept.set(objectKey, await new Response(body).text());
+      });
+      const attachmentEnv = { ...env, R2: { get, head, put, delete: remove } } as never;
       const attachment = {
         uploadId: 'upload-1',
         filename: 'debug.txt',
@@ -629,6 +636,21 @@ describe('launchInstantSession', () => {
           workspaceId: 'workspace-1',
           chatSessionId: 'chat-session-1',
         });
+        // The person can open the file again from the chat: a copy is kept under the chat,
+        // and the first message says which files it carried.
+        expect([...kept]).toEqual([['chat-attachments/project-1/chat-session-1/upload-1', 'test']]);
+        // Before the message exists: its card reads the copy as soon as the message is shown.
+        expect(put.mock.invocationCallOrder[0]).toBeLessThan(
+          mocks.projectData.persistMessage.mock.invocationCallOrder[0]!
+        );
+        expect(mocks.projectData.persistMessage).toHaveBeenCalledWith(
+          attachmentEnv,
+          'project-1',
+          'chat-session-1',
+          'user',
+          'Read debug.txt',
+          { attachments: [attachment] }
+        );
         expect(mocks.nodeAgent.fetchNodeAgent.mock.invocationCallOrder[0]).toBeLessThan(
           mocks.nodeAgent.startAgentSessionOnNode.mock.invocationCallOrder[0]!
         );

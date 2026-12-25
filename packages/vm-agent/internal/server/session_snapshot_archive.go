@@ -355,8 +355,8 @@ var homeExcludePrefixes = []string{
 	snapshotExternalRootsPrefix,
 }
 
-// homeCaptureExcludePrefixes are regenerable HOME subtrees that a new snapshot
-// skips but restore still accepts:
+// homeCaptureExcludePrefixes are regenerable HOME subtrees, and one credential
+// file, that a new snapshot skips but restore still accepts:
 //   - Codex's downloaded remote plugin catalog and tools cache (.codex/cache)
 //   - globally installed npm packages, including the agent CLIs reinstalled at
 //     session start (.npm-global)
@@ -381,6 +381,10 @@ var homeExcludePrefixes = []string{
 var homeCaptureExcludePrefixes = []string{
 	".codex/cache", ".npm-global", ".local/share/uv",
 	".gemini/antigravity/bin", ".config/antigravity",
+	// Where `git credential store` keeps plaintext tokens when it uses the XDG
+	// path (~/.git-credentials is in homeExcludeFiles). Capture-only: sessions
+	// asleep since before this line can hold the file and must still wake.
+	".config/git/credentials",
 }
 
 // homeExcludeFiles are exact HOME-relative files excluded from the tar. Their

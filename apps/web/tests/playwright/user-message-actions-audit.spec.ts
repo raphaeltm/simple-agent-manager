@@ -575,7 +575,7 @@ async function openWorkspaceChat(page: Page, theme: 'dark' | 'light') {
     const json = (body: unknown) => route.fulfill({ status: 200, json: body });
     if (path.includes('/api/auth/')) return json(WORKSPACE_USER);
     if (path.startsWith('/api/notifications')) return json({ notifications: [], unreadCount: 0 });
-    if (path === '/api/terminal/token') {
+    if (path === '/api/workspace-connection/token') {
       return json({
         token: 'workspace-token',
         expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
@@ -602,7 +602,6 @@ async function openWorkspaceChat(page: Page, theme: 'dark' | 'light') {
     }
     return route.fulfill({ status: 200, json: {} });
   });
-  await page.route('**/terminal/ws**', (route) => route.abort());
 
   await page.routeWebSocket(/\/agent\/ws/, (ws) => {
     ws.onMessage((raw) => {

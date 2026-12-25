@@ -37,7 +37,7 @@ export const JWT_OVERLAP_MARGIN_HOURS = 1;
  * callback token for renewal only once it has used MAX_AGENT_RENEWAL_RATIO of its lifetime at
  * the latest, so the overlap covers that point of the deployed lifetime (the bundle's
  * CALLBACK_TOKEN_EXPIRY_MS, else the Worker default) plus a margin: 23 h with the defaults.
- * Terminal, port and local-forward tokens never use the old key. 0 is a hard cut: running nodes
+ * Workspace connection, port and local-forward tokens never use the old key. 0 is a hard cut: running nodes
  * lose their control-plane connection and must be replaced.
  */
 export function defaultJwtOverlapHours(bundle: Readonly<Record<string, string>>): number {

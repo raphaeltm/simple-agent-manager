@@ -152,14 +152,6 @@ func sanitizedRuntimePath(path string) string {
 func managedSecretPlaceholder(key string) string {
 	return "__SAM_SECRET_REQUIRES_EXEC_WITH_SECRETS__" + key + "__"
 }
-func hasManagedSecretPlaceholder(env []string, key string) bool {
-	for _, entry := range env {
-		if entry == key+"="+managedSecretPlaceholder(key) {
-			return true
-		}
-	}
-	return false
-}
 
 // Run after harness injection: separate auth files remain usable, but an env
 // credential must never silently replace a managed protected name.

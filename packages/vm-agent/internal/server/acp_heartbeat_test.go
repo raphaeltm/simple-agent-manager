@@ -13,7 +13,6 @@ import (
 	"github.com/workspace/vm-agent/internal/agentsessions"
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/messagereport"
-	"github.com/workspace/vm-agent/internal/pty"
 )
 
 func TestActiveProjectIDs_ReturnsUniqueRunningProjects(t *testing.T) {
@@ -141,14 +140,6 @@ func TestStartAcpHeartbeatReporter_StopsOnDoneChannel(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	ptyManager := pty.NewManager(pty.ManagerConfig{
-		DefaultShell: "/bin/sh",
-		DefaultRows:  24,
-		DefaultCols:  80,
-		WorkDir:      "/tmp",
-		BufferSize:   1024,
-	})
-
 	s := &Server{
 		config: &config.Config{
 			NodeID:               "node-test",
@@ -159,7 +150,6 @@ func TestStartAcpHeartbeatReporter_StopsOnDoneChannel(t *testing.T) {
 		workspaces: map[string]*WorkspaceRuntime{
 			"ws-1": {ID: "ws-1", ProjectID: "proj-a", Status: "running"},
 		},
-		ptyManager:       ptyManager,
 		agentSessions:    agentsessions.NewManager(),
 		callbackToken:    "test-token",
 		httpClient:       &http.Client{Timeout: 5 * time.Second},

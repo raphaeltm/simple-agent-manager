@@ -158,7 +158,7 @@ function resolveProjectSubPath(subPath: string, taskDetail: Record<string, unkno
 
 function resolveApiResponse(path: string, taskDetail: Record<string, unknown>): unknown {
   if (path.includes('/api/auth/')) return MOCK_USER;
-  if (path === '/api/terminal/token') {
+  if (path === '/api/workspace-connection/token') {
     return { token: 'terminal-token', expiresAt: new Date(NOW + 600000).toISOString() };
   }
   if (path.startsWith('/api/notifications')) return { notifications: [], unreadCount: 0 };

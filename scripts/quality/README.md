@@ -38,6 +38,10 @@ head changes and incomplete listings fail closed. Title/body `edited` events rer
 path-selected full suite in the same PR concurrency group: stale metadata must not leave
 a green aggregate gate, and an abbreviated edit-only run must not satisfy that gate. No commit text is printed on rejection.
 
+Ready PRs also run [staging video verification](staging-video.md) in Secret Scan.
+The test matrix covers the blocking job, Git diff, live PR edits and stale evidence.
+Keep private MP4 bytes and credentials out of CI.
+
 Smoke specs and helpers under `tests/smoke/` run through root `pnpm lint` and the
 blocking type-boundary ratchet, including specs normally excluded as test code. The
 `repo-quality` filter selects Lint and Code Quality Checks for smoke-only changes on

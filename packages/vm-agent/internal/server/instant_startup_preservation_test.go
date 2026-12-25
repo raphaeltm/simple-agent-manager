@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,7 +19,6 @@ import (
 	"github.com/workspace/vm-agent/internal/auth"
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/messagereport"
-	"github.com/workspace/vm-agent/internal/pty"
 )
 
 type startupSnapshotStore struct {
@@ -67,16 +67,16 @@ func (store *startupSnapshotStore) serve(w http.ResponseWriter, r *http.Request)
 }
 
 // The startup error is triggered by the real accepted start endpoint and ACP
-// handshake. During that handshake a real authenticated PTY writes then closes.
+// handshake. During that handshake an ordinary workspace command writes then exits.
 // The production capture and restore handlers must preserve those bytes and
 // report restored only after a real fresh ACP session becomes ready.
-func TestInstantStartupFailurePreservesTerminalWorkThroughFreshHarnessRoundTrip(t *testing.T) {
+func TestInstantStartupFailurePreservesCommandWorkThroughFreshHarnessRoundTrip(t *testing.T) {
 	repo, remote := initSnapshotRemoteRepo(t)
 	home := t.TempDir()
 	isolateStartupSnapshotHome(t, home)
 	mustWriteSnapshotFile(t, home, "personal-notes.txt", "home work survives")
 	store := &startupSnapshotStore{artifacts: make(map[string][]byte)}
-	f := newInstantStartupFixture(t, instantStartupScenario{mode: config.TaskModeConversation, freshWorkspace: true, terminalDuringHandshake: true, handleExtra: store.serve})
+	f := newInstantStartupFixture(t, instantStartupScenario{mode: config.TaskModeConversation, freshWorkspace: true, holdHandshake: true, handleExtra: store.serve})
 	f.prepareSession(t, instantStartupScenario{})
 	s := f.server
 	runtime := s.workspaces["workspace-1"]
@@ -92,7 +92,7 @@ func TestInstantStartupFailurePreservesTerminalWorkThroughFreshHarnessRoundTrip(
 	case <-time.After(5 * time.Second):
 		t.Fatal("ACP handshake barrier not reached")
 	}
-	writeAndCloseStartupTerminal(t, s, runtime, "printf 'terminal work survives' > terminal-edit.txt\n")
+	runStartupWorkspaceCommand(t, runtime, "printf 'command work survives' > command-edit.txt\n")
 	f.releaseHandshake()
 	select {
 	case body := <-f.received:
@@ -119,47 +119,50 @@ func TestInstantStartupFailurePreservesTerminalWorkThroughFreshHarnessRoundTrip(
 	if restored["status"] != "restored" {
 		t.Fatalf("wake did not establish a fresh ready harness: %#v", restored)
 	}
-	assertStartupPreservedFile(t, filepath.Join(destination, "terminal-edit.txt"), "terminal work survives")
+	assertStartupPreservedFile(t, filepath.Join(destination, "command-edit.txt"), "command work survives")
 	assertStartupPreservedFile(t, filepath.Join(destinationHome, "personal-notes.txt"), "home work survives")
 }
 
-func writeAndCloseStartupTerminal(t *testing.T, s *Server, runtime *WorkspaceRuntime, command string) {
+// A command does not need a browser terminal or VM PTY to create workspace state.
+func runStartupWorkspaceCommand(t *testing.T, runtime *WorkspaceRuntime, command string) {
 	t.Helper()
-	conn := openStartupPreservationTerminal(t, s, runtime)
-	readMsgOfType(t, conn, MessageTypeSession)
-	if err := conn.WriteJSON(map[string]any{"type": "input", "data": map[string]string{"data": command}}); err != nil {
-		t.Fatal(err)
+	cmd := exec.Command("/bin/sh", "-c", command)
+	cmd.Dir = runtime.WorkspaceDir
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("workspace command: %v", err)
 	}
-	waitUntil(t, func() bool {
-		body, err := os.ReadFile(filepath.Join(runtime.WorkspaceDir, "terminal-edit.txt"))
-		return err == nil && string(body) == "terminal work survives"
-	}, "terminal edit persisted")
-	conn.Close()
-	waitUntil(t, func() bool { return runtime.PTY.SessionCount() == 0 }, "terminal closed before startup failure")
 }
 
-func openStartupPreservationTerminal(t *testing.T, s *Server, runtime *WorkspaceRuntime) *websocket.Conn {
+// Keep a real boot-log upgrade active while the final-capture fence drains connections.
+func openStartupPreservationLog(t *testing.T, s *Server, runtime *WorkspaceRuntime) *websocket.Conn {
 	t.Helper()
 	s.config.AllowedOrigins = []string{"*"}
-	s.config.DefaultShell = "/bin/sh"
-	s.config.TerminalWSMaxMessageBytes = config.DefaultTerminalWSMaxMessageBytes
-	s.config.TerminalWSReadTimeout = config.DefaultTerminalWSReadTimeout
-	s.config.TerminalWSPingInterval = config.DefaultTerminalWSPingInterval
 	s.sessionManager = auth.NewSessionManager("session", false, time.Hour)
 	session, err := s.sessionManager.CreateSession(&auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: "test-user"}, Workspace: runtime.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime.PTY = pty.NewManager(pty.ManagerConfig{ProcessGroup: true, DefaultShell: "/bin/sh", WorkDir: runtime.WorkspaceDir, DefaultRows: 24, DefaultCols: 80})
-	t.Cleanup(runtime.PTY.CloseAllSessions)
-	server := httptest.NewServer(s.startupPreservationHandler(s.handleTerminalWS))
+	if s.bootLogBroadcasters == nil {
+		s.bootLogBroadcasters = NewBootLogBroadcasterManager()
+	}
+	broadcaster := s.bootLogBroadcasters.GetOrCreate(runtime.ID)
+	broadcaster.Broadcast("bootstrap", "running", "capture fixture connected")
+	server := httptest.NewServer(s.startupPreservationHandler(s.handleBootLogWS))
 	t.Cleanup(server.Close)
 	header := http.Header{"Cookie": {"session=" + session.ID}, "X-SAM-Workspace-Id": {runtime.ID}}
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), header)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/boot-log/ws", header)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
+	var entry BootLogWSEntry
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if err := conn.ReadJSON(&entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry.Message != "capture fixture connected" {
+		t.Fatalf("missing boot-log fixture: %#v", entry)
+	}
 	return conn
 }
 

@@ -10,7 +10,7 @@ export interface WorkspaceOverlayPanelsProps {
   gitStagedParam: string | null;
   filesParam: string | null;
   filesPathParam: string | null;
-  terminalToken: string | null;
+  connectionToken: string | null;
   workspaceUrl: string | undefined;
   workspaceId: string | undefined;
   activeWorktree: string | null;
@@ -40,7 +40,7 @@ export function WorkspaceOverlayPanels({
   gitStagedParam,
   filesParam,
   filesPathParam,
-  terminalToken,
+  connectionToken,
   workspaceUrl,
   workspaceId,
   activeWorktree,
@@ -59,11 +59,11 @@ export function WorkspaceOverlayPanels({
 }: WorkspaceOverlayPanelsProps) {
   return (
     <>
-      {gitParam === 'changes' && terminalToken && workspaceUrl && workspaceId && (
+      {gitParam === 'changes' && connectionToken && workspaceUrl && workspaceId && (
         <GitChangesPanel
           workspaceUrl={workspaceUrl}
           workspaceId={workspaceId}
-          token={terminalToken}
+          token={connectionToken}
           worktree={activeWorktree}
           isMobile={isMobile}
           onClose={onCloseGitPanel}
@@ -72,11 +72,11 @@ export function WorkspaceOverlayPanels({
           onStatusFetchError={onMarkGitStatusStale}
         />
       )}
-      {gitParam === 'diff' && gitFileParam && terminalToken && workspaceUrl && workspaceId && (
+      {gitParam === 'diff' && gitFileParam && connectionToken && workspaceUrl && workspaceId && (
         <GitDiffView
           workspaceUrl={workspaceUrl}
           workspaceId={workspaceId}
-          token={terminalToken}
+          token={connectionToken}
           worktree={activeWorktree}
           filePath={gitFileParam}
           staged={gitStagedParam === 'true'}
@@ -86,11 +86,11 @@ export function WorkspaceOverlayPanels({
           onViewInFileBrowser={onGitDiffToFileBrowser}
         />
       )}
-      {filesParam === 'browse' && terminalToken && workspaceUrl && workspaceId && (
+      {filesParam === 'browse' && connectionToken && workspaceUrl && workspaceId && (
         <FileBrowserPanel
           workspaceUrl={workspaceUrl}
           workspaceId={workspaceId}
-          token={terminalToken}
+          token={connectionToken}
           worktree={activeWorktree}
           initialPath={filesPathParam ?? '.'}
           isMobile={isMobile}
@@ -99,11 +99,11 @@ export function WorkspaceOverlayPanels({
           onNavigate={onFileBrowserNavigate}
         />
       )}
-      {filesParam === 'view' && filesPathParam && terminalToken && workspaceUrl && workspaceId && (
+      {filesParam === 'view' && filesPathParam && connectionToken && workspaceUrl && workspaceId && (
         <FileViewerPanel
           workspaceUrl={workspaceUrl}
           workspaceId={workspaceId}
-          token={terminalToken}
+          token={connectionToken}
           worktree={activeWorktree}
           filePath={filesPathParam}
           isMobile={isMobile}

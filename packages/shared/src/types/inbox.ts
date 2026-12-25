@@ -79,6 +79,22 @@ export interface InboxLink {
 }
 
 /**
+ * The link kinds shown as a Library file. Agents attach `file`; the inbox has always shown a
+ * stored `library` link the same way, so both are listed and counted.
+ */
+export const INBOX_FILE_LINK_KINDS: readonly string[] = ['file', 'library'];
+
+/** Whether `id` can be a Library file id. `.` and `..` would resolve as path segments. */
+export function isInboxFileId(id: unknown): id is string {
+  return typeof id === 'string' && id !== '' && id !== '.' && id !== '..';
+}
+
+/** Whether a link is a Library file (`INBOX_FILE_LINK_KINDS`, with an id that can be one). */
+export function isInboxFileLink(link: Pick<InboxLink, 'kind' | 'id'>): boolean {
+  return INBOX_FILE_LINK_KINDS.includes(link.kind) && isInboxFileId(link.id);
+}
+
+/**
  * Fixes an `error` item can offer (inbox slice E). `retry`, `wake` and `resume` run the existing
  * retry / wake / resume operation with the answering person's authority; `open_chat` is handled
  * by the client (navigate to the item's chat) and the answer route refuses it.
@@ -135,12 +151,27 @@ export interface InboxItem {
   createdAt: string;
   /** Last change; for an `error` item, when it last failed. */
   updatedAt: string;
+  /**
+   * List pages only: when the item was last handled, the latest of when the person closed it, replied
+   * to it, or the agent acted on that reply. Archived is ordered by it, newest first.
+   */
+  activityAt?: string;
   /** `error` items: how many times the thing failed while the item was open. Null otherwise. */
   failureCount: number | null;
   expiresAt: string | null;
   dueAt: string | null;
   answerSpec: InboxAnswerSpec;
   links: InboxLink[];
+  /**
+   * How many Library files the agent attached to the ask or to its responses, each file once
+   * (`inboxItemFiles`, `packages/operations/src/inbox-item-files.ts`). Zero when there are none.
+   */
+  fileCount?: number;
+  /**
+   * True when the item has more files, or more responses with links, than SAM reads for it
+   * (`inbox.itemFilesMax`): `fileCount` is a floor, and older files are not listed.
+   */
+  filesTruncated?: boolean;
   /** Whether this viewer may answer or archive it. */
   canAct: boolean;
   /** Reply is available on an open item, or a settled permission conversation. Send still checks chat access. */
@@ -182,14 +213,65 @@ export interface InboxReplyMessage {
   attachments: TaskAttachment[];
 }
 
+/**
+ * An agent response on an item, with the references it attached (`inbox_write respond` `links`).
+ * A file link is shown as a preview card under the response; other kinds as chips.
+ */
+export interface InboxConversationResponse extends InboxItemCommentThread {
+  links: InboxLink[];
+}
+
+/**
+ * What `inbox_write update` changed, recorded by SAM in the same write as the edit so an update
+ * is never silent in the item's conversation. Only what changed is described, never the old text.
+ */
+export interface InboxItemUpdateNote {
+  id: string;
+  createdAt: number;
+  titleChanged: boolean;
+  textChanged: boolean;
+  /** Links the update added, with the labels the agent gave them. */
+  addedLinks: InboxLink[];
+  removedLinkCount: number;
+  /** The agent's own short reason, when it gave one. */
+  note: string | null;
+}
+
+/**
+ * One Library file of an item, for "Files in this item". A file attached more than once is
+ * listed once, at its newest place.
+ */
+export interface InboxItemFile {
+  /** The file reference (`kind: 'file'`), with the label the agent gave it there. */
+  link: InboxLink;
+  /**
+   * When the agent attached it (ms). Null when it is on the ask and the edit that added it is
+   * older than the update notes this read covers.
+   */
+  addedAt: number | null;
+  /** Where it is shown: on the ask, on a response, or in the note of the edit that added it. */
+  source:
+    { kind: 'ask' } | { kind: 'response'; threadId: string } | { kind: 'update'; noteId: string };
+}
+
+/** Kinds of `inbox_conversation_entries` rows (D1, migration 0278). */
+export const INBOX_CONVERSATION_ENTRY_KINDS = ['update', 'response_links'] as const;
+
 export interface InboxConversation {
   replies: InboxReplyMessage[];
-  responses: InboxItemCommentThread[];
+  responses: InboxConversationResponse[];
+  /**
+   * Update notes, oldest first: the item's newest on the first read (no cursor), the next older
+   * page on a read with `updateCursor`. Other continuation pages carry none.
+   */
+  updates: InboxItemUpdateNote[];
+  /** Pass as updateCursor to read the update notes older than `updates`; null when none are. */
+  nextUpdateCursor: string | null;
   /** Pass as replyCursor to the item detail endpoint to scan earlier canonical chat history. */
   nextReplyCursor: string | null;
   /** Pass as responseCursor to read later anchored responses. */
   nextResponseCursor: number | null;
-  /** Reply/context or comment read is partial. */
+  /** A cursor above is set: replies, responses or update notes remain to be read. */
   hasMore: boolean;
 }
 
@@ -215,6 +297,19 @@ export interface InboxContextMessage {
   content: string;
   createdAt: number;
   truncated: boolean;
+  /** `system` marks a user-role prompt SAM injected; anything else was typed by a person. */
+  origin?: string | null;
+  /**
+   * A user message's stored row metadata, as the chat's own message read returns it: what the
+   * chat renderer needs to draw the message (a SAM notice, the files sent with it, the inbox
+   * item it replies to). Null when the row has none. Never set for another role.
+   */
+  toolMetadata?: Record<string, unknown> | null;
+  /**
+   * True when the row has metadata that was too large to return. Nothing then says who sent the
+   * message, so it must not be drawn as the reader's own.
+   */
+  toolMetadataOmitted?: boolean;
 }
 
 /** Transcript around the ask. Present only for a reader with access to the source chat. */
@@ -239,6 +334,11 @@ export interface InboxItemResponse {
   context: InboxItemContext | null;
   /** Null if the person cannot read the source chat. */
   conversation?: InboxConversation | null;
+  /**
+   * The item's Library files, newest first. First read only (no cursor), for every reader who
+   * can see the item: a file is a reference each reader opens with their own Library access.
+   */
+  files?: InboxItemFile[];
 }
 
 /** POST .../inbox/items/:ref/answer. Fields by `answerSpec.type`. */

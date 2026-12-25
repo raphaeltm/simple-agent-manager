@@ -14,8 +14,8 @@ import (
 	"github.com/workspace/vm-agent/internal/auth"
 )
 
-// signWorkspaceTerminalToken signs a browser-style workspace token (audience workspace-terminal).
-func signWorkspaceTerminalToken(t *testing.T, key *rsa.PrivateKey, workspaceID string) string {
+// signWorkspaceConnectionToken signs a browser-style workspace token (audience workspace-terminal).
+func signWorkspaceConnectionToken(t *testing.T, key *rsa.PrivateKey, workspaceID string) string {
 	t.Helper()
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, auth.Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -69,10 +69,10 @@ func TestWorkspaceReadRoutesAcceptManagementToken(t *testing.T) {
 		{name: "workspace cookie", apply: func(r *http.Request) { r.AddCookie(fx.workspaceCookieA) }, wantCode: http.StatusOK},
 		{name: "no credentials", apply: func(*http.Request) {}, wantCode: http.StatusUnauthorized},
 		{name: "workspace token", apply: func(r *http.Request) {
-			r.Header.Set("Authorization", "Bearer "+signWorkspaceTerminalToken(t, fx.signingKey, workspaceAID))
+			r.Header.Set("Authorization", "Bearer "+signWorkspaceConnectionToken(t, fx.signingKey, workspaceAID))
 		}, wantCode: http.StatusOK},
 		{name: "workspace token for another workspace", apply: func(r *http.Request) {
-			r.Header.Set("Authorization", "Bearer "+signWorkspaceTerminalToken(t, fx.signingKey, workspaceBID))
+			r.Header.Set("Authorization", "Bearer "+signWorkspaceConnectionToken(t, fx.signingKey, workspaceBID))
 		}, wantCode: http.StatusUnauthorized},
 		{name: "node-wide management token without workspace claim", apply: func(r *http.Request) {
 			r.Header.Set("Authorization", "Bearer "+fx.nodeToken)

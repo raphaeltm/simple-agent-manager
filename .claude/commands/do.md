@@ -13,6 +13,10 @@ You are an autonomous task executor. The user has described a task above. Your j
 
 ---
 
+In a SAM session, run every `gh` command below through `exec_with_secrets` with
+`github: { access: "read" }`, or `"write"` plus an `idempotencyKey` for a change, and
+`cwd` set to your worktree (the main checkout once Phase 7 removes it) (`CLAUDE.md`, "Git Workflow"). The shell has no GitHub token.
+
 For CI waits, default to `check_suite.completed` + `workflow_run.completed` for the
 full 40-character PR head SHA. Opt in to `check_run.completed` only for early
 per-job failure or job-specific progress. Reconcile all current GitHub checks on
@@ -139,7 +143,7 @@ Execute the checklist from the task file. Follow these rules:
    - `pnpm lint` after any code changes
    - `pnpm test` after adding/modifying tests
 
-5. **Playwright visual audit (MANDATORY for UI changes).** If this PR touches any files in `apps/web/`, `packages/ui/`, or `packages/terminal/`, you MUST run a local Playwright visual audit before proceeding to Phase 4. See `.claude/rules/17-ui-visual-testing.md` for full requirements.
+5. **Playwright visual audit (MANDATORY for UI changes).** If this PR touches any files in `apps/web/` or `packages/ui/`, you MUST run a local Playwright visual audit before proceeding to Phase 4. See `.claude/rules/17-ui-visual-testing.md` for full requirements.
    - Use mock data covering: normal data, long text (200+ char titles), empty states, many items (30+), error states
    - Capture screenshots at both mobile (375x667) and desktop (1280x800) viewports
    - Store screenshots in `.codex/tmp/playwright-screenshots/` (gitignored); upload the ones reviewers need to the SAM project Library under `/pr-evidence/<pr-number>/` and link them. Never commit screenshots or evidence files.
@@ -219,9 +223,12 @@ Address every bug or correctness issue raised. Push fixes and re-run quality che
 
 > **Checkpoint**: Before entering Phase 6, re-read `.do-state.md` and verify the "Phase 5: Review Tracker" has ZERO reviewers with status `PENDING`. Every reviewer must show `PASS` or `ADDRESSED`. If any reviewer is still outstanding, STOP — go back to Phase 5 and wait for it. If you have lost track of reviewer status due to context compaction, assume they are NOT complete — re-read `.do-state.md` to recover state. If `.do-state.md` is also incomplete, add `needs-human-review` label and do NOT merge.
 
-If this PR includes **any code changes** (not just docs/tasks), deploy to staging and verify before merging the PR.
-
-> **Skip this phase** only for documentation-only, config-only, or task-file-only changes.
+Deploy and verify the branch before merging. Skip this phase only for repository Markdown
+listed in `scripts/quality/staging-video.md`. Plan and record the real staging run, including
+non-UI changes. Explain the problem, relevant iterations and outcome in the MP4. Zoom in and
+highlight decisive details. Review the downloaded Library copy and paste the verified block
+into the PR before merge. Refresh evidence on a new head. Keep screenshot checks.
+No owner viewing pause is required.
 
 ### 6a. Standard Verification (All Code Changes)
 
@@ -328,10 +335,10 @@ The PR is open as a draft from Phase 3 and ready from Phase 4, so CI and CodeRab
 
 1. **Make sure the PR is open and ready.** It was opened as a draft in Phase 3 and marked ready in Phase 4. If it does not exist yet, create it with `gh pr create` (title under 70 characters, body from `.github/pull_request_template.md`), not as a draft; if it is still a draft, run `gh pr ready <pr-number>`. Update the body with the review tracker and staging evidence.
 
-2. **Push and wait for the full CI run on the ready PR.** Quick-check results from draft runs do not count. The required `Durable Object Workers` check reports only after every job of the ready run has finished, and fails if any of them failed. Check GitHub Actions:
+2. **Push and wait for the full CI run on the ready PR.** Quick-check results from draft runs do not count. The required `Durable Object Workers` check reports only after every job of the ready run has finished, and fails if any of them failed. Check GitHub Actions, and wait on the event subscriptions between checks:
 
    ```
-   gh pr checks <pr-number> --watch
+   gh pr checks <pr-number>
    ```
 
 3. **If CI fails:** inspect logs, fix issues, commit, push, repeat.
@@ -389,10 +396,10 @@ Merging to `main` does not deploy production. Production, like every installatio
    ```bash
    MERGE_SHA=$(gh pr view <pr-number> --json mergeCommit --jq .mergeCommit.oid)
    gh run list --workflow=ci.yml --commit "$MERGE_SHA" --event=push --json databaseId,status,conclusion
-   gh run watch <run-id>
+   gh run view <run-id> --json status,conclusion
    ```
 
-   The run can take a few seconds to appear after the merge: if the list is empty, check again about 30 seconds later. Record `MERGE_SHA` in `.do-state.md`, since shell variables do not survive between tool calls. Prefer a durable wait (`workflow_run.completed` / `check_suite.completed` on the full merge SHA) over a foreground watch when the run is long.
+   The run can take a few seconds to appear after the merge: if the list is empty, check again about 30 seconds later. Record `MERGE_SHA` in `.do-state.md`, since shell variables do not survive between tool calls. Wait with a durable subscription (`workflow_run.completed` / `check_suite.completed` on the full merge SHA), not a foreground watch.
 
 3. **If `main` CI succeeds**: report that the change is merged with green `main` CI and will ship in the next release (the next 06:00 UTC `vYYYY.MM.DD` tag at or after the merge), once Raphaël approves that update on production's installation service. Do not describe it as live in production.
 

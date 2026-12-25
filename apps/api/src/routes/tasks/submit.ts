@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
 import { markTaskSubmitOperation } from '../../lib/task-submit-diagnostics';
+import { finishIfClientLeaves } from '../../lib/wait-until';
 import { getAuth, requireApproved, requireAuth } from '../../middleware/auth';
 import { AppError, errors } from '../../middleware/error';
 import { jsonValidator, SubmitTaskSchema } from '../../schemas';
@@ -52,22 +53,26 @@ submitRoutes.post(
   async (c) => {
     const projectId = c.req.param('projectId');
     if (!projectId) throw errors.badRequest('projectId is required');
+    // A first message with files waits for their copies; closing the tab must not drop it.
     return c.json(
-      await submitTask(
-        c.env,
-        getAuth(c).user,
-        projectId,
-        c.req.valid('json'),
-        (promise) => c.executionCtx.waitUntil(promise),
-        'web',
-        undefined,
-        (project) =>
-          requireRepositoryUserAccess(
-            c,
-            drizzle(c.env.DATABASE, { schema }),
-            project,
-            getAuth(c).user.id
-          )
+      await finishIfClientLeaves(
+        c,
+        submitTask(
+          c.env,
+          getAuth(c).user,
+          projectId,
+          c.req.valid('json'),
+          (promise) => c.executionCtx.waitUntil(promise),
+          'web',
+          undefined,
+          (project) =>
+            requireRepositoryUserAccess(
+              c,
+              drizzle(c.env.DATABASE, { schema }),
+              project,
+              getAuth(c).user.id
+            )
+        )
       ),
       202
     );

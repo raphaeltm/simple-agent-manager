@@ -222,7 +222,7 @@ func (s *Server) handleBootLogWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Authenticate using the same mechanism as terminal WebSocket.
+	// Authenticate using the same mechanism as agent WebSocket.
 	wsScope := defaultWorkspaceScope(workspaceID, s.config.NodeID)
 	_, ok := s.authenticateWorkspaceWebsocket(w, r, wsScope)
 	if !ok {

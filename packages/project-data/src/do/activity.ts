@@ -70,32 +70,6 @@ export function listActivityEvents(
 }
 
 /**
- * Update terminal activity for a workspace.
- */
-export function updateTerminalActivity(
-  sql: SqlStorage,
-  workspaceId: string,
-  sessionId: string | null
-): void {
-  const now = Date.now();
-  sql.exec(
-    `INSERT INTO workspace_activity (workspace_id, session_id, last_terminal_activity_at, created_at)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT(workspace_id) DO UPDATE SET
-       last_terminal_activity_at = ?,
-       session_id = COALESCE(?, session_id),
-       idle_check_retry_count = 0,
-       next_idle_check_at = NULL`,
-    workspaceId,
-    sessionId,
-    now,
-    now,
-    now,
-    sessionId
-  );
-}
-
-/**
  * Forget the workspace idle sweep's recorded check for a session that just woke: it was a verdict
  * about the runtime that slept, so the woken session starts a new idle cycle.
  */

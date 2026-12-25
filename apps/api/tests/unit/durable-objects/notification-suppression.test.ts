@@ -190,8 +190,20 @@ function createFakeDOState(sql: MockSqlStorage, _env: Record<string, string> = {
     waitUntil: vi.fn(),
     acceptWebSocket: vi.fn(),
     getWebSockets: vi.fn().mockReturnValue([]),
+    setWebSocketAutoResponse: vi.fn(),
   };
 }
+
+// The Workers runtime global the constructor uses for its keepalive auto-response.
+vi.stubGlobal(
+  'WebSocketRequestResponsePair',
+  class {
+    constructor(
+      readonly request: string,
+      readonly response: string
+    ) {}
+  }
+);
 
 // We import the class under test. The DO module imports from 'cloudflare:workers',
 // so we need to mock that module first.
@@ -637,11 +649,17 @@ describe('NotificationService suppression logic', () => {
     });
   });
 
-  it('schedules push on the main insert path without consulting WebSockets', async () => {
+  it('schedules push on the main insert path even while a tab is connected', async () => {
     const pushOnlyService = makeNotificationService(sql);
     vi.spyOn(pushOnlyService, 'isNotificationEnabled').mockImplementation(
       async (_userId, _type, _projectId, channel = 'in_app') => channel === 'web_push'
     );
+    const tab = { send: vi.fn() };
+    (
+      pushOnlyService as unknown as {
+        ctx: { getWebSockets: ReturnType<typeof vi.fn> };
+      }
+    ).ctx.getWebSockets.mockReturnValue([tab]);
 
     await pushOnlyService.createNotification('user-1', {
       type: 'needs_input',
@@ -652,12 +670,9 @@ describe('NotificationService suppression logic', () => {
     });
 
     expect(waitUntilSpy(pushOnlyService)).toHaveBeenCalledOnce();
-    expect(
-      (
-        pushOnlyService as unknown as {
-          ctx: { getWebSockets: ReturnType<typeof vi.fn> };
-        }
-      ).ctx.getWebSockets
-    ).not.toHaveBeenCalled();
+    // In-app is off, so the tab gets no notification, only the inbox refresh.
+    expect(tab.send.mock.calls.map(([frame]) => JSON.parse(frame as string))).toEqual([
+      { type: 'inbox.changed', projectId: 'proj-1' },
+    ]);
   });
 });
