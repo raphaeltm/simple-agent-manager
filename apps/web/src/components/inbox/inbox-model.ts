@@ -380,9 +380,12 @@ export function stackPosition(
 }
 
 /** Context summary: "2 messages before · 3 things done since". */
-export function contextSummary(before: number, since: number): string {
+export function contextSummary(before: number, since: number, more = false): string {
   const parts = [`${before} message${before === 1 ? '' : 's'} before`];
-  if (since > 0) parts.push(`${since} thing${since === 1 ? '' : 's'} done since`);
+  // `more`: the read stopped before it reached back to the ask, so the count is a floor.
+  if (since > 0)
+    parts.push(`${since}${more ? '+' : ''} thing${since === 1 && !more ? '' : 's'} done since`);
+  else if (more) parts.push('more done since');
   return parts.join(' · ');
 }
 
