@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
+import { requestsHeld } from '../lib/request-gate';
+
 /**
  * Hook to manage the global command palette open/close state.
  *
@@ -27,6 +29,8 @@ export function useGlobalCommandPalette() {
         e.stopPropagation();
         setIsOpen((prev) => {
           if (prev) return false;
+          // A saved chat is on screen and nobody is confirmed yet: every other control is off too.
+          if (requestsHeld()) return false;
           // Another overlay (a drawer, sheet or dialog) is open: opening the palette over it
           // would put a second live blur on screen (SAM Glass allows one), so the shortcut
           // waits until that overlay is closed. The palette never marks itself as a modal

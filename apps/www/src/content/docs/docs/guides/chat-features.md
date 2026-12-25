@@ -905,7 +905,13 @@ A chat you opened in the last 24 hours opens at once from a cache in your browse
 
 Each chat opens on its newest messages. Scroll to the top, or select **Load earlier messages**, to load older history. Jumping to a timeline entry or a comment loads the history it needs first.
 
-An unsent message in the composer stays with its chat when you switch to another chat in the project and back. Drafts are kept in memory only, never on disk, so a page reload discards them. The transcript cache belongs to your account, is only read after the sign-in check completes, and is deleted when you sign out. Its lifetime and size are configurable; see [query cache persistence](/docs/reference/configuration/#query-cache-persistence).
+An unsent message in the composer stays with its chat when you switch to another chat in the project and back. Drafts are kept in memory only, never on disk, so a page reload discards them. The transcript cache belongs to your account and is deleted when you sign out. In a browser tab it is only read after the sign-in check completes. [The installed app](#reopening-a-chat-in-the-installed-app) reads it first. Its lifetime and size are configurable; see [query cache persistence](/docs/reference/configuration/#query-cache-persistence).
+
+### Reopening a chat in the installed app
+
+When SAM is installed on your device, reopening it on a chat you opened in the last 24 hours shows the copy saved on the device before SAM has checked that you are still signed in. Until that check answers, you can read and scroll the chat, but every button and the message box are off, and SAM sends nothing except the check itself. If SAM can't be reached, a notice says so and the chat stays readable.
+
+If the check finds that you were signed out, that your access was withdrawn, or that somebody else is signed in, the saved copy is deleted and the usual page appears. Until then, and for as long as the device is offline (up to 24 hours after the last successful check), anyone who can open the installed app on that device can read the chats saved on it. To remove them, sign out while the device is online. Browser tabs don't do this: they show a chat only after the check.
 
 ## Session Filters (Shared Projects)
 

@@ -4,6 +4,7 @@ import { queryClient } from '../lib/query-client';
 // Pure policy/config only — deliberately NOT `./query-persistence`, which pulls in
 // idb-keyval. See the doc comment below.
 import { QUERY_PERSIST_RESTORE_TIMEOUT_MS } from '../lib/query-persist-config';
+import { untilRequestsReleased } from '../lib/request-gate';
 
 /**
  * Drives query-cache persistence for the currently authenticated identity.
@@ -43,15 +44,24 @@ import { QUERY_PERSIST_RESTORE_TIMEOUT_MS } from '../lib/query-persist-config';
  * inside the gated subtree. With no identity there is nothing to restore, so a
  * signed-out session resolves on the very first render and never blanks.
  *
+ * ## Reading before the identity is confirmed
+ *
+ * The installed app may show a saved chat before the session check answers
+ * (`lib/saved-identity.ts`). It passes the remembered user's namespace: the record
+ * is read at once, and every write or deletion waits until the server has confirmed
+ * that user (`storeWritingAfter`). If it does not, none ever happens.
+ *
  * @param namespace resolved identity namespace, or `null` when signed out.
  *   `undefined` means "not resolved yet" — do nothing.
  * @param scope the active `queryScope` (`user.id`), used by the allowlist
+ * @param isConfirmed whether the server has confirmed this identity
  * @returns `true` while the restore for `namespace` is still outstanding. Callers
  *   should gate rendering on this so the first paint can come from cache.
  */
 export function useQueryCachePersistence(
   namespace: string | null | undefined,
-  scope: string
+  scope: string,
+  isConfirmed = true
 ): boolean {
   // Seeded from the namespace so a signed-out session is never reported as
   // restoring — no state update, no extra paint, no blank frame for a visitor who
@@ -59,6 +69,17 @@ export function useQueryCachePersistence(
   const [restoredFor, setRestoredFor] = useState<string | null | undefined>(() =>
     namespace ? undefined : namespace
   );
+  const isRestoring = restoredFor !== namespace;
+
+  // Rendering is gated on the restore, so a hung or pathologically slow
+  // IndexedDB must not hang the app, and neither may a stalled chunk fetch.
+  // Before the identity is confirmed there is nothing to fail open to (the page
+  // is the spinner either way), so the budget starts at confirmation.
+  useEffect(() => {
+    if (!namespace || !isConfirmed || !isRestoring) return;
+    const timer = setTimeout(() => setRestoredFor(namespace), QUERY_PERSIST_RESTORE_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [namespace, isConfirmed, isRestoring]);
 
   // `namespace` and `scope` both derive from `user.id`, so they always change
   // together — listing both keeps exhaustive-deps happy without causing an extra
@@ -76,22 +97,11 @@ export function useQueryCachePersistence(
     }
 
     let cancelled = false;
-    let settleTimer: ReturnType<typeof setTimeout> | null = null;
     let teardown: (() => void) | null = null;
 
     const settle = () => {
-      if (cancelled) return;
-      if (settleTimer !== null) {
-        clearTimeout(settleTimer);
-        settleTimer = null;
-      }
-      setRestoredFor(namespace);
+      if (!cancelled) setRestoredFor(namespace);
     };
-
-    // Rendering is gated on the restore, so a hung or pathologically slow
-    // IndexedDB must not hang the app. Armed BEFORE awaiting the dynamic import so
-    // a stalled chunk fetch cannot hold the gate open either.
-    settleTimer = setTimeout(settle, QUERY_PERSIST_RESTORE_TIMEOUT_MS);
 
     void (async () => {
       try {
@@ -107,7 +117,9 @@ export function useQueryCachePersistence(
           return;
         }
 
-        const persister = persistence.createIdbQueryPersister(storageKey);
+        const persister = persistence.createIdbQueryPersister(storageKey, {
+          store: persistence.storeWritingAfter(untilRequestsReleased()),
+        });
         const [unsubscribe, restored] = persistQueryClient({
           queryClient,
           persister,
@@ -154,12 +166,11 @@ export function useQueryCachePersistence(
 
     return () => {
       cancelled = true;
-      if (settleTimer !== null) clearTimeout(settleTimer);
       teardown?.();
     };
   }, [namespace, scope]);
 
-  return restoredFor !== namespace;
+  return isRestoring;
 }
 
 /**

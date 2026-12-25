@@ -1,9 +1,12 @@
 import { Button, Spinner } from '@simple-agent-manager/ui';
-import { type ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Navigate, useLocation } from 'react-router';
 
+import { queryClient } from '../lib/query-client';
+import { hasSavedChat } from '../lib/saved-chat';
 import { PendingApproval } from '../pages/PendingApproval';
 import { useAuth } from './AuthProvider';
+import { SavedChatFrame } from './SavedChatFrame';
 
 interface ProtectedRouteProps {
   children: ReactNode;
@@ -12,8 +15,33 @@ interface ProtectedRouteProps {
 }
 
 export function ProtectedRoute({ children, skipApprovalCheck }: ProtectedRouteProps) {
-  const { isAuthenticated, isLoading, isApproved, isRefetching, user, sessionError, retrySession } = useAuth();
+  const {
+    isAuthenticated,
+    isLoading,
+    isApproved,
+    isRefetching,
+    user,
+    sessionError,
+    retrySession,
+    isUnconfirmed = false,
+  } = useAuth();
   const location = useLocation();
+  // A page that started on a saved chat keeps its frame, so confirming the session does not mount
+  // the chat again. Any other page never has one.
+  const [startedUnconfirmed] = useState(isUnconfirmed);
+  const page = startedUnconfirmed ? (
+    <SavedChatFrame
+      isUnconfirmed={isUnconfirmed}
+      checkFailed={Boolean(sessionError)}
+      onRetry={retrySession}
+    >
+      {children}
+    </SavedChatFrame>
+  ) : (
+    <>{children}</>
+  );
+
+  if (isUnconfirmed && hasSavedChat(queryClient, user?.id ?? '', location.pathname)) return page;
 
   // Show spinner during initial load or while re-checking session (e.g. after tab regains focus).
   // This prevents false redirects to login during transient network errors on mobile app resume.
@@ -50,5 +78,5 @@ export function ProtectedRoute({ children, skipApprovalCheck }: ProtectedRoutePr
     return <PendingApproval />;
   }
 
-  return <>{children}</>;
+  return page;
 }

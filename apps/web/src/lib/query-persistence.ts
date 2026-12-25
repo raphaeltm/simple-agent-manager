@@ -279,6 +279,19 @@ export function createIdbQueryPersister(
 }
 
 /**
+ * The app's store, except that writes wait for `allowed`.
+ *
+ * For a cache read before the server has confirmed whose it is: even the clean-up a restore does
+ * on its own (outdated records, an expired cache) must not touch the disk until then.
+ */
+export function storeWritingAfter(allowed: Promise<void>): UseStore {
+  return async (mode, callback) => {
+    if (mode === 'readwrite') await allowed;
+    return defaultStore(mode, callback);
+  };
+}
+
+/**
  * Delete a namespace's persisted records, of every schema version, without
  * constructing a persister.
  *

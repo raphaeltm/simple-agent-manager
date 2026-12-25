@@ -47,6 +47,7 @@ describe('persisted query allowlist', () => {
     expect([...PERSISTED_QUERY_OPERATIONS]).toEqual([
       'library/index',
       'projects/list',
+      'projects/saved-copy',
       'sessions/messages',
     ]);
   });

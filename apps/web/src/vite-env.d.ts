@@ -41,6 +41,10 @@ interface ImportMetaEnv {
   readonly VITE_QUERY_PERSIST_MAX_AGE_MS?: string;
   readonly VITE_QUERY_PERSIST_THROTTLE_MS?: string;
   readonly VITE_QUERY_PERSIST_RESTORE_TIMEOUT_MS?: string;
+  readonly VITE_CHAT_PAINT_BEFORE_AUTH?: string;
+  readonly VITE_IDENTITY_HINT_MAX_AGE_MS?: string;
+  readonly VITE_SESSION_CONFIRM_NOTICE_MS?: string;
+  readonly VITE_SESSION_CONFIRM_RETRY_MS?: string;
   readonly VITE_CHAT_TRANSCRIPT_CACHE_TTL_MS?: string;
   readonly VITE_CHAT_TRANSCRIPT_CACHE_MAX_SESSIONS?: string;
   readonly VITE_CHAT_TRANSCRIPT_PERSIST_MAX_ROWS?: string;

@@ -5,6 +5,7 @@ import {
   mapBackendMessageCommentThread,
   type MessageCommentRealtimeEvent,
 } from '../lib/api/comments';
+import { useRequestsHeld } from '../lib/request-gate';
 import { expectJsonRecord } from '../lib/runtime-validation';
 import { publishSessionAccessChanged } from '../lib/session-access-events';
 import { useCommentSubscriptionRefresh } from './useCommentSubscriptionRefresh';
@@ -75,6 +76,7 @@ export function useProjectWebSocket({
   onCommentEvent,
   onReconnected,
 }: UseProjectWebSocketOptions): UseProjectWebSocketReturn {
+  const held = useRequestsHeld();
   const refreshComments = useCommentSubscriptionRefresh(projectId);
   const refreshCommentsRef = useRef(refreshComments);
   refreshCommentsRef.current = refreshComments;
@@ -243,6 +245,7 @@ export function useProjectWebSocket({
 
   // Connection lifecycle
   useEffect(() => {
+    if (held) return;
     mountedRef.current = true;
     connectRef.current();
 
@@ -254,7 +257,7 @@ export function useProjectWebSocket({
         wsRef.current = null;
       }
     };
-  }, [projectId]);
+  }, [held, projectId]);
 
   return { connectionState };
 }

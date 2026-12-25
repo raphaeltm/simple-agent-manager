@@ -75,6 +75,11 @@ import type { DehydratedState, Query } from '@tanstack/react-query';
  *  - `github/installations` — installation identifiers are connection
  *    configuration, which the backlog task lists as review-gated.
  *
+ * `projects/saved-copy` is the client's own short version of `projects/detail`, written only in
+ * the installed app so a saved chat can be shown before the session check answers. It is an
+ * allow-list of fields (`savedProjectCopy` in `lib/query-options/projects.ts`): never the session
+ * topics, the activity text or the installation id.
+ *
  * `projects/list` is included because `ProjectSummary` is names, counts and
  * timestamps only — no free-text user or agent content.
  *
@@ -88,6 +93,7 @@ import type { DehydratedState, Query } from '@tanstack/react-query';
 export const PERSISTED_QUERY_OPERATIONS: ReadonlySet<string> = new Set([
   'library/index',
   'projects/list',
+  'projects/saved-copy',
   'sessions/messages',
 ]);
 
@@ -100,7 +106,8 @@ export const QUERY_PERSIST_KEY_PREFIX = 'sam-query-cache';
 /**
  * Generation marker for the persisted payload. Bump whenever the dehydrated shape
  * or the allowlist changes so previously written records are discarded instead of
- * hydrated into a cache that no longer understands them.
+ * hydrated into a cache that no longer understands them. Adding an operation needs no bump: older
+ * records stay valid, and an older release restores the extra entry without reading it.
  *
  * Hand-maintained on purpose, following the `sam-shell-v3` precedent in
  * `src/sw.ts`: no build hash or version string reaches the web bundle today
@@ -109,7 +116,8 @@ export const QUERY_PERSIST_KEY_PREFIX = 'sam-query-cache';
  */
 export const QUERY_PERSIST_SCHEMA_VERSION = 'v2';
 
-function readPositiveIntEnv(raw: string | undefined, fallback: number): number {
+/** A positive number from a build-time variable, or the fallback. */
+export function readPositiveIntEnv(raw: string | undefined, fallback: number): number {
   const parsed = raw ? Number(raw) : Number.NaN;
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }

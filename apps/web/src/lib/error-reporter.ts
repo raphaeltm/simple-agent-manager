@@ -6,6 +6,8 @@
  * reports are silently dropped.
  */
 
+import { requestsHeld } from './request-gate';
+
 interface ErrorEntry {
   level: 'error' | 'warn' | 'info';
   message: string;
@@ -58,7 +60,7 @@ function enrich(info: ErrorInfo): ErrorEntry {
 }
 
 function flush(): void {
-  if (_queue.length === 0 || _isFlushing || !_apiUrl) return;
+  if (_queue.length === 0 || _isFlushing || !_apiUrl || requestsHeld()) return;
 
   _isFlushing = true;
   const batch = _queue.splice(0, FLUSH_THRESHOLD);
@@ -79,7 +81,7 @@ function flush(): void {
 }
 
 function flushBeacon(): void {
-  if (_queue.length === 0 || !_apiUrl) return;
+  if (_queue.length === 0 || !_apiUrl || requestsHeld()) return;
 
   const batch = _queue.splice(0, FLUSH_THRESHOLD);
   const blob = new Blob([JSON.stringify({ errors: batch })], {
@@ -106,7 +108,8 @@ function handleUnhandledRejection(event: PromiseRejectionEvent): void {
   const reason = event.reason;
   reportError({
     level: 'error',
-    message: reason instanceof Error ? reason.message : String(reason ?? 'Unhandled promise rejection'),
+    message:
+      reason instanceof Error ? reason.message : String(reason ?? 'Unhandled promise rejection'),
     source: 'unhandledrejection',
     stack: reason instanceof Error ? reason.stack : undefined,
   });
