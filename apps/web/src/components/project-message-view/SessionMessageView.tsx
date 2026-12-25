@@ -8,6 +8,7 @@ import { usePlatformCapabilities } from '../../hooks/usePlatformCapabilities';
 import { useAuth } from '../AuthProvider';
 import { ChatFilePanel } from '../chat/ChatFilePanel';
 import { LoadingPane } from '../LoadingPane';
+import { SentAttachmentViewerHost } from '../sent-attachments/SentAttachmentViewerHost';
 import { CommentableConversationItem } from './comments/CommentableConversationItem';
 import { DesktopCommentRail } from './comments/MessageCommentPanels';
 import { useMessageComments } from './comments/useMessageComments';
@@ -412,19 +413,22 @@ export const SessionMessageView: FC<ProjectMessageViewProps> = ({
 
         {floatingHeader}
 
-        <ConversationPane
-          lc={lc}
-          displayItems={displayItems}
-          chatLogRef={chatLogRef}
-          virtuosoRef={virtuosoRef}
-          renderItem={renderConversationItem}
-          listContext={chatListContext}
-          selectionControls={commentUi.selectionControls}
-          commentRail={desktopCommentRail}
-          toolRail={isMobile ? sessionToolRail : null}
-          tail={chatListContext.footer}
-          statusCapsules={<SessionStatusCapsules lc={lc} />}
-        />
+        {/* Above the list: a sent file's viewer outlives the row that opened it. */}
+        <SentAttachmentViewerHost>
+          <ConversationPane
+            lc={lc}
+            displayItems={displayItems}
+            chatLogRef={chatLogRef}
+            virtuosoRef={virtuosoRef}
+            renderItem={renderConversationItem}
+            listContext={chatListContext}
+            selectionControls={commentUi.selectionControls}
+            commentRail={desktopCommentRail}
+            toolRail={isMobile ? sessionToolRail : null}
+            tail={chatListContext.footer}
+            statusCapsules={<SessionStatusCapsules lc={lc} />}
+          />
+        </SentAttachmentViewerHost>
 
         <SessionFooter
           projectId={projectId}

@@ -40,7 +40,10 @@ export async function deployEngineApi(
     config.environment
   );
   // Snapshot before every publication, including bootstrap revisions and retries.
-  const before = await snapshotApplications(api(), names);
+  const before = await snapshotApplications(api(), names, {
+    ...timing,
+    sleep: (ms) => runner.sleep(ms),
+  });
   const diagnostics = await runner.run(
     {
       executable: 'pnpm',

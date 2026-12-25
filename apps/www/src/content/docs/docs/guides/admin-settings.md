@@ -309,7 +309,7 @@ items agents file (`packages/operations/src/inbox-settings-definition.ts`).
 | `inbox.listPageMax`                | 100     | 1–200      | Most items one list page returns                                                                                        |
 | `inbox.titleMaxChars`              | 200     | 40–1,000   | Characters of an item title; longer titles are refused when the item is filed                                           |
 | `inbox.bodyMaxChars`               | 4,000   | 200–20,000 | Characters of an item body (the agent's reason)                                                                         |
-| `inbox.linksMax`                   | 20      | 0–100      | Links one item may carry                                                                                                |
+| `inbox.linksMax`                   | 20      | 0–100      | Links one item, or one agent response, may carry                                                                        |
 | `inbox.openItemsPerChat`           | 20      | 1–500      | Open items one chat may have at once; filing past it is refused                                                         |
 | `inbox.answerMaxChars`             | 4,000   | 100–20,000 | Characters of a typed answer or comment                                                                                 |
 | `inbox.similarMatchesMax`          | 3       | 0–20       | Similar open items an agent is shown when it files an ask, review or result; 0 turns it off                             |
@@ -325,6 +325,9 @@ items agents file (`packages/operations/src/inbox-settings-definition.ts`).
 | `inbox.taskActivityMax`            | 100     | 10–500     | Lifecycle rows a task view returns, newest kept; the view says when older ones exist                                    |
 | `inbox.archiveCheckinHoldHours`    | 168     | 1–2,160    | Hours SAM's automatic check-ins stay off a chat after its question is archived, unless someone writes in the chat first |
 | `inbox.closedTaskWatchHours`       | 168     | 1–2,160    | Hours a finished, archived or cancelled task still wakes the chats watching it                                          |
+| `inbox.conversationUpdatesMax`     | 100     | 10–500     | The newest update notes one read of an item returns; older ones are read a page at a time                               |
+| `inbox.itemFilesMax`               | 100     | 10–500     | Files listed and counted for one item, and newest responses with links read for them; past either, a minimum is shown   |
+| `inbox.updateNoteMaxChars`         | 300     | 40–2,000   | Characters of the short line an agent may add to an update note                                                         |
 
 A question an agent asks with `request_human_input` is an inbox item, and these settings set its
 schedule (`apps/api/src/services/inbox/sweep.ts`, every five minutes):
@@ -1127,6 +1130,50 @@ again once one has expired.
 | `operations.actionApprovalRetentionDays`        | 90        | 1–365           | Days decided, expired and executed approval records are kept                                                                                                         |
 | `operations.debugAgentTraceRetentionDays`       | 180       | 1–365           | Days full debugging-agent run traces are kept                                                                                                                        |
 | `operations.debugAgentTraceWriteTimeoutMs`      | 5,000     | 500–30,000      | Longest saving a debugging-agent trace may add to a diagnosis                                                                                                        |
+| `operations.memoryPredictionShadowEnabled`      | On        | On or off       | Whether SAM records a memory prediction for each task it dispatches to a VM                                                                                          |
+| `operations.memoryPredictionRetentionDays`      | 180       | 1–365           | Days shadow memory predictions are kept                                                                                                                              |
+| `operations.memoryPredictionTimeoutMs`          | 5,000     | 100–30,000      | Longest a memory prediction may run after a dispatch; after that it is abandoned                                                                                     |
+
+### Shadow memory predictions
+
+SAM is testing whether it can predict how much memory a task will need. When a task is dispatched to
+a VM, SAM records what each predictor would have said (`recordShadowMemoryPredictions()` in
+`apps/api/src/services/memory-prediction/shadow.ts`). It changes nothing else: the memory request, the
+reservation and the machine stay the same. It runs after the dispatch is saved, so it cannot delay a
+task. A predictor that fails leaves no record and one warning in the logs.
+
+Turn it off with `operations.memoryPredictionShadowEnabled` (on by default). Each record holds the
+predictor's probability for five memory sizes (up to 1 GB, 1–2, 2–4, 4–8 and over 8 GB), whether the
+task was a subtask, and the memory SAM really requested. It never holds text from the task. Records
+are deleted with their task. Instant tasks are not predicted, because SAM reserves no memory for them.
+
+| Predictor            | What it uses                                                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `rules-v1`           | Words in the title and description, such as "implement" or "investigate", and whether the task is a subtask                                                        |
+| `project-history-v1` | Memory peaks of up to 300 finished tasks among the project's 2,000 newest, split by subtask when there are at least 10 of that kind. No record without any history |
+
+To compare the predictions with what tasks really used, sign in as a superadmin and open
+`https://api.<your-domain>/api/admin/memory-predictions/scorecard`. Add `?days=` (1–365, default 30)
+to change the period, and `?confidence=` (between 0 and 1, default 0.8) to change how sure a predictor
+must be. The answer has one entry per predictor:
+
+| Field                                                      | Meaning                                                                                                                               |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `predictions`, `scored`                                    | Tasks predicted, and those that have finished with a measured peak. Every other number covers only the scored ones                    |
+| `meanPeakGb`                                               | Average memory peak: the largest working set across all of a task's workspaces                                                        |
+| `topBucketAccuracy`                                        | Share of tasks whose peak was in the predictor's most likely size                                                                     |
+| `brierScore`                                               | Error of the whole set of probabilities. 0 is perfect, 0.8 is an even guess, 2 is worst                                               |
+| `predictedRequest`, `actualRequest` → `underRequestedRate` | Share of tasks that used more than the request: the one the predictor would have made at that confidence, and the one SAM really made |
+| `predictedRequest`, `actualRequest` → `meanRequestGb`      | Average size of those requests. `predictedRequest` counts "over 8 GB" as 12; `actualRequest` uses the real size                       |
+
+A predictor is better than today's requests when both its `underRequestedRate` and its
+`meanRequestGb` are lower. Compare two predictors only when they scored a similar number of tasks:
+`project-history-v1` skips projects without history. `actualRequest` is empty when none of the scored
+tasks recorded a memory reservation.
+
+The measured peaks are kept 180 days, and are deleted with their workspace. After that a task still
+counts in `predictions` but no longer in `scored`, or is scored on the workspaces that are left. Read
+the scorecard for recent periods, and note the numbers you want to compare later.
 
 ## If the database can't be read
 
@@ -1134,7 +1181,7 @@ The page shows an error instead of guessing. Meanwhile SAM fails safe: the Conne
 off, and cron sweeps, alarms, and the stalled-turn check stay switched off if they already
 were. Sign-in and security checks refuse rather than fall back, and so does anything that needs the
 linked-work, Account Map, GitHub trigger queue or workload identity limits. The SAM assistant
-switches off. The collaboration, chat, workflow, email and Connector read limits, and the AI-model
+switches off, and shadow memory predictions stop. The collaboration, chat, workflow, email and Connector read limits, and the AI-model
 settings, fall back to their code defaults; that includes the AI-model monthly limits, even ones you
 lowered. A single saved value that SAM can't read stops the whole page from loading.
 

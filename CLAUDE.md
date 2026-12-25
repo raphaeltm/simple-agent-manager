@@ -20,14 +20,14 @@ Keep startup context small and load detail only when the current task needs it. 
 
 Route common questions to the smallest durable source first:
 
-| Need                                               | Load first                                                                   | Avoid                                    |
-| -------------------------------------------------- | ---------------------------------------------------------------------------- | ---------------------------------------- |
-| Recent implementation history                      | `/changelog` skill, then `git log --oneline -20`                             | Long history blocks in root instructions |
-| API routes or HTTP contracts                       | `api-reference` skill, then exact files under `apps/api/`                    | Reading the whole API tree               |
-| Environment variables or secrets                   | `env-reference` skill and `apps/api/.env.example`                            | Scanning deploy docs first               |
+| Need                                               | Load first                                                                    | Avoid                                    |
+| -------------------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------- |
+| Recent implementation history                      | `/changelog` skill, then `git log --oneline -20`                              | Long history blocks in root instructions |
+| API routes or HTTP contracts                       | `api-reference` skill, then exact files under `apps/api/`                     | Reading the whole API tree               |
+| Environment variables or secrets                   | `env-reference` skill and `apps/api/.env.example`                             | Scanning deploy docs first               |
 | UI behavior or layout                              | Nearest `apps/web/AGENTS.md` / `packages/ui/AGENTS.md` and the rules it lists | Loading API/DO incident rules            |
-| Durable Object, D1, KV, R2, or Cloudflare behavior | `apps/api/AGENTS.md`, the rules it lists, and `cloudflare-specialist`       | Generic root troubleshooting             |
-| Active work state                                  | Current task file, `.do-state.md`, and PR body                               | Reconstructing from full chat history    |
+| Durable Object, D1, KV, R2, or Cloudflare behavior | `apps/api/AGENTS.md`, the rules it lists, and `cloudflare-specialist`         | Generic root troubleshooting             |
+| Active work state                                  | Current task file, `.do-state.md`, and PR body                                | Reconstructing from full chat history    |
 
 A serverless monorepo platform for ephemeral AI coding agent environments on Cloudflare Workers + Hetzner Cloud VMs.
 
@@ -54,13 +54,12 @@ packages/
 ├── ai-proxy/     # AI proxy billing auth, gateway logs and costs, token budgets
 ├── agent-email/  # Agent email: inbound delivery, replies, setup and recovery
 ├── repo-hosting/ # GitHub App and OAuth, GitLab, repository browsing
-├── terminal/     # Shared terminal component
 ├── cloud-init/   # Cloud-init template generator
 ├── cron/         # Cron parsing for triggers
 ├── acp-client/   # Shared ACP React components (MessageBubble, MessageActions, AudioPlayer)
 ├── eslint-plugin-sam/ # Unpublished repository-specific ESLint boundary rules
 ├── ui/           # Design system tokens and shared UI components
-└── vm-agent/     # Go VM agent (PTY, WebSocket, ACP, MCP tool endpoints)
+└── vm-agent/     # Go VM agent (WebSocket, ACP, MCP tool endpoints)
 tasks/            # Task tracking (backlog -> active -> archive)
 specs/            # Feature specifications
 ```
@@ -96,10 +95,10 @@ The API worker resolves these packages through their built `dist/`. After editin
 
 This monorepo has TWO separate web surfaces. Do NOT confuse them:
 
-| Surface                 | Directory   | Domain                         | Stack             | What it is                                            |
-| ----------------------- | ----------- | ------------------------------ | ----------------- | ----------------------------------------------------- |
-| **Marketing website**   | `apps/www/` | `simple-agent-manager.org`     | Astro + Starlight | Public website, landing pages, blog, docs             |
-| **App (control plane)** | `apps/web/` | `app.simple-agent-manager.org` | React + Vite      | Authenticated app UI (dashboard, projects, settings)  |
+| Surface                 | Directory   | Domain                         | Stack             | What it is                                           |
+| ----------------------- | ----------- | ------------------------------ | ----------------- | ---------------------------------------------------- |
+| **Marketing website**   | `apps/www/` | `simple-agent-manager.org`     | Astro + Starlight | Public website, landing pages, blog, docs            |
+| **App (control plane)** | `apps/web/` | `app.simple-agent-manager.org` | React + Vite      | Authenticated app UI (dashboard, projects, settings) |
 
 When the user mentions **website, marketing, landing page, blog, docs site, or public pages** → look in `apps/www/`.
 When the user mentions **app, dashboard, projects, settings, or UI** → look in `apps/web/`.
@@ -212,6 +211,7 @@ Environment-specific `[env.*]` sections are NOT checked into the repository. The
 - **Push early and often** — environments are ephemeral. Unpushed work can be lost at any time.
 - **Pull and rebase frequently** — before starting work and before pushing, run `git fetch origin && git rebase origin/main` to stay current and avoid conflicts.
 - After pushing, check CI and fix any failures before moving on.
+- **`gh` in SAM**: no shell token. Run each `gh` via `exec_with_secrets` + `github: { access: "read" }` (`"write"` + `idempotencyKey` to change), `cwd` = worktree, even if your schema omits `github`. Not Git's token.
 
 ## Development Guidelines
 
@@ -225,7 +225,7 @@ Environment-specific `[env.*]` sections are NOT checked into the repository. The
 - **Playwright screenshots** go in `.codex/tmp/playwright-screenshots/` (gitignored)
 - **Scratch files go in `.tmp/`** (gitignored, see `.tmp/README.md`): dumps, logs, notes, fixtures; never the repo root or package directories. Screenshots and recordings never go in git: upload them to the SAM Library and link them (rule 17; `pnpm quality:large-binaries` enforces it).
 - **No strategy docs in this repo** — this is a public repository; business/marketing/competitive strategy documents are intentionally kept out of it. Do not create a `strategy/` directory.
-- **Playwright visual audit required for UI changes** — any PR touching `apps/web/`, `packages/ui/`, or `packages/terminal/` must run Playwright visual tests with diverse mock data on mobile (375px) and desktop (1280px) viewports. See `.claude/rules/17-ui-visual-testing.md`.
+- **Playwright visual audit required for UI changes** — any PR touching `apps/web/`, `packages/ui/`, must run Playwright visual tests with diverse mock data on mobile (375px) and desktop (1280px) viewports. See `.claude/rules/17-ui-visual-testing.md`.
 - **No duplicate UI controls** — before adding any new settings control or form field, search for existing controls managing the same API field. Consolidate into one canonical location. See `.claude/rules/24-no-duplicate-ui-controls.md`.
 - **Stale-while-revalidate UI** — context provider values must be memoized (ESLint-enforced), loading spinners may only gate rendering when there is no data yet, refetches must never unmount visible content, and new fetch surfaces in `apps/web/` use TanStack Query. See `.claude/rules/48-stale-while-revalidate-ui.md`.
 
@@ -285,7 +285,7 @@ Tasks tracked as markdown in `tasks/` (backlog -> active -> archive). See `tasks
 - Cloudflare Workers SDK (Durable Objects, D1, KV, R2, Workers AI)
 - Tailwind CSS v4 (Web), Astro + Starlight (Marketing site)
 - @mastra/core (AI agent orchestration), workers-ai-provider (Workers AI bridge)
-- ACP Go SDK, `creack/pty` + `gorilla/websocket` (VM Agent)
+- ACP Go SDK, `agent subprocess management` + `gorilla/websocket` (VM Agent)
 
 ## Recent Changes
 

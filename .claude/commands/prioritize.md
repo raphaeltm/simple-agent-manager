@@ -21,6 +21,9 @@ work that is already done.
 
 ## Step 0 — Reconcile against ground truth (GATE — run FIRST, before any ranking)
 
+In a SAM session, run `gh` through `exec_with_secrets` with `github: { access: "read" }`; the shell has no
+GitHub token.
+
 For every candidate (idea, backlog task, remembered request), BEFORE it is allowed into ranking:
 
 1. **Cross-check against merged code.** Take the candidate's title and any code paths/functions it

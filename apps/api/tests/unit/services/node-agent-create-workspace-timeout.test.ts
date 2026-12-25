@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   jwt: {
     signNodeManagementToken: vi.fn(),
-    signTerminalToken: vi.fn(),
+    signWorkspaceConnectionToken: vi.fn(),
   },
   telemetry: {
     recordNodeRoutingMetric: vi.fn(),

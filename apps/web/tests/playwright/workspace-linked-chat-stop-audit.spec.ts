@@ -133,7 +133,7 @@ async function setupMocks(page: Page, scenario: Scenario, stopCalls: string[]) {
         state: null,
       });
     }
-    if (path === '/api/terminal/token') {
+    if (path === '/api/workspace-connection/token') {
       return fulfill(route, {
         token: 'workspace-token',
         expiresAt: new Date(Date.now() + 86400000).toISOString(),
@@ -157,7 +157,6 @@ async function setupMocks(page: Page, scenario: Scenario, stopCalls: string[]) {
       return fulfill(route, { staged: [], unstaged: [], untracked: [] });
     return fulfill(route, {});
   });
-  await page.route('**/terminal/ws**', (route) => route.abort());
   await page.routeWebSocket('**/api/projects/**/sessions/ws**', (socket) => {
     socket.onMessage((value) => {
       if (String(value).includes('ping')) socket.send(JSON.stringify({ type: 'pong' }));

@@ -127,22 +127,21 @@ Each card shows the task's status, the project it belongs to, when you submitted
 
 A sleeping conversation still counts as active — you can wake it for up to a week — which is why the list is ranked by recent messages rather than by start time: whatever you touched most recently stays on top, and dormant work drops off. The list only includes your own tasks that are queued, in progress, or asleep: finished, cancelled, and failed tasks are left out (even a failed task whose chat you can still wake), and so are teammates' tasks in a shared project. Find those in the project's session list. Anything an agent needs from you (a question, a permission, a secret, a review) lands in your [Inbox](/docs/guides/inbox/), with a notification; so do the **Problems** SAM files when a task fails to start or a chat can't wake. Open **Inbox** in the navigation to answer from one list instead of visiting each chat. A project's [Overview](/docs/guides/project-overview/) shows its share under **Needs you**. To choose which notifications you get, see [Notifications](/docs/guides/notifications/).
 
-That's the whole loop: **pick a repository → chat → ask for a pull request → review it.** No terminal or server setup required.
+That's the whole loop: **pick a repository → chat → ask for a pull request → review it.** No server setup required.
 
 ## Self-Hosting
 
 To run your own SAM you need a Cloudflare account on the **Workers Paid plan** ($5/month, for
 Durable Objects and Containers) and a domain whose DNS Cloudflare manages.
 
-Install with **the installer**: sign in with Cloudflare, pick a domain, approve, and about half an
-hour later your SAM is live, with no GitHub fork and no secrets to copy. For now the hosted
-installer only works for a few accounts, so most people first host the installer in their own
-Cloudflare account, which takes a terminal and a Cloudflare API token. See
-[Install SAM with the installer](/docs/guides/installer/).
+Install with **the installer**. One command puts the installer in your own Cloudflare account,
+which takes a terminal and a small Cloudflare API token. Then, in your browser, you sign in with
+Cloudflare, pick a domain, approve, and about half an hour later your SAM is live, with no GitHub
+fork and no secrets to copy. See [Install SAM with the installer](/docs/guides/installer/).
 
 **Already run SAM from a GitHub fork?** Installing and updating through a fork's GitHub Actions is
 being retired, because it runs your installation's deploy in public CI logs. An installer from 27
-November 2026 or later (for most people, one you host yourself) can
+November 2026 or later, in your own Cloudflare account, can
 [take over](/docs/guides/installer/#move-an-existing-sam-to-the-installer) the SAM your fork deployed, so
 updates come from the installation service in your own account instead. Until you move, the fork
 keeps working as described in the [Self-Hosting Guide](/docs/guides/self-hosting/).

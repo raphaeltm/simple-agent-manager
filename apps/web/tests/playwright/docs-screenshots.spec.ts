@@ -235,7 +235,7 @@ async function setupRecoveryMocks(page: Page) {
       return respond(200, { notifications: [], unreadCount: 0 });
     if (path.startsWith('/api/credentials')) return respond(200, []);
     if (path === '/api/agents') return respond(200, { agents: [] });
-    if (path === '/api/terminal/token') return respond(200, { token: 'docs-token' });
+    if (path === '/api/workspace-connection/token') return respond(200, { token: 'docs-token' });
     if (path === `/api/workspaces/${RECOVERY_WORKSPACE_ID}`) {
       return respond(200, { ...REPORT_WORKSPACE, status: 'running' });
     }

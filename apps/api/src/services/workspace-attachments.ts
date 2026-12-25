@@ -3,7 +3,7 @@ import type { TaskAttachment } from '@simple-agent-manager/shared';
 import type { Env } from '../env';
 import { parsePositiveInt } from '../lib/route-helpers';
 import { cleanupAttachments, getAttachmentFromR2 } from './attachment-upload';
-import { signTerminalToken } from './jwt';
+import { signWorkspaceConnectionToken } from './jwt';
 import { fetchNodeAgent } from './node-agent';
 import { getNodeBackendBaseUrl } from './node-agent-readiness';
 
@@ -29,7 +29,7 @@ export async function transferWorkspaceAttachments(input: {
   const { env, userId, nodeId, workspaceId, attachments } = input;
   if (attachments.length === 0) return;
   const uploaderUserId = input.uploaderUserId ?? userId;
-  const { token } = await signTerminalToken(userId, workspaceId, env);
+  const { token } = await signWorkspaceConnectionToken(userId, workspaceId, env);
   const timeoutMs = parsePositiveInt(
     env.ATTACHMENT_TRANSFER_TIMEOUT_MS,
     DEFAULT_ATTACHMENT_TRANSFER_TIMEOUT_MS

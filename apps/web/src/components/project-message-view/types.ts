@@ -9,6 +9,7 @@ import { isExpiredTask, type SessionUndeliveredPrompt } from '@simple-agent-mana
 import type { ChatMessageResponse, ChatSessionResponse, SessionStateSnapshot } from '../../lib/api';
 import { maybeJsonRecord } from '../../lib/runtime-validation';
 import {
+  userMessageAttachments,
   userMessageAttribution,
   userMessageDelivery,
   userMessageInboxReply,
@@ -240,6 +241,7 @@ export function chatMessagesToConversationItems(
       const attribution = userMessageAttribution(msg, undelivered.get(msg.id));
       const delivery = userMessageDelivery(msg);
       const inboxReply = userMessageInboxReply(msg);
+      const attachments = userMessageAttachments(msg);
       const item: ConversationItem = {
         kind: 'user_message',
         id: msg.id,
@@ -249,6 +251,7 @@ export function chatMessagesToConversationItems(
         ...(attribution ? { attribution } : {}),
         ...(delivery ? { delivery } : {}),
         ...(inboxReply ? { inboxReply } : {}),
+        ...(attachments ? { attachments } : {}),
       };
       // A message SAM delivered renders as a notice row, not as the owner's bubble.
       const notice = samNoticeForMessage(msg);

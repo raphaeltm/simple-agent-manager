@@ -25,22 +25,30 @@ import {
   DEFAULT_WEB_PUSH_MAX_SUBSCRIPTIONS_PER_USER,
   DEFAULT_WEB_PUSH_USER_AGENT_MAX_LENGTH,
   MAX_NOTIFICATION_PAGE_SIZE,
+  NOTIFICATION_WS_PING,
+  NOTIFICATION_WS_PONG,
+  notificationTouchesInbox,
 } from '@simple-agent-manager/shared';
+import type { InboxSignalTarget } from '@simple-agent-manager/worker-core';
 import { DurableObject } from 'cloudflare:workers';
 
 import { getAppOrigin } from '../lib/app-origin';
 import { createModuleLogger } from '../lib/logger';
 import { validateWebPushSubscription } from '../lib/web-push';
 import { runNotificationMigrationsAtomically } from './notification-migrations';
+import {
+  type NotificationPreferenceRow,
+  readNotificationPreferences,
+  resolveNotificationEnabled,
+  writeNotificationPreference,
+} from './notification-preferences';
 import type { WebPushEnv } from './notification-push';
 import { deliverNotificationWebPush } from './notification-push';
 import {
   parseIdRow,
-  parseNotificationPreferenceRow,
   parseNotificationRow,
   parsePushSubscriptionRow,
   parsePushSubscriptionRows,
-  toStoredPreferenceProjectId,
 } from './notification-row-schemas';
 import { parseCountCnt, parseEnabled } from './project-data/row-schemas';
 
@@ -67,7 +75,7 @@ function generateId(): string {
 
 const log = createModuleLogger('notification');
 
-export class NotificationService extends DurableObject<Env> {
+export class NotificationService extends DurableObject<Env> implements InboxSignalTarget {
   private sql: SqlStorage;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -77,6 +85,11 @@ export class NotificationService extends DurableObject<Env> {
     ctx.blockConcurrencyWhile(async () => {
       runNotificationMigrationsAtomically(ctx.storage);
     });
+    // The browser pings every 30 s per open tab. The runtime answers that exact frame itself,
+    // so a keepalive never wakes this object from hibernation (no duration billed for it).
+    ctx.setWebSocketAutoResponse(
+      new WebSocketRequestResponsePair(NOTIFICATION_WS_PING, NOTIFICATION_WS_PONG)
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -100,8 +113,39 @@ export class NotificationService extends DurableObject<Env> {
     });
   }
 
-  /** Create a new notification and broadcast to connected WebSocket clients. */
+  /**
+   * Create a new notification and broadcast to connected WebSocket clients. A notification that
+   * announces an inbox item (`notificationTouchesInbox`) also tells this person's tabs to read the
+   * inbox again (`inbox.changed`), whatever happens to the notification itself: in-app turned off
+   * in preferences, folded into an earlier one, or suppressed as a duplicate. The item is already
+   * stored when its notification is sent, so the inbox read that follows finds it.
+   */
   async createNotification(
+    userId: string,
+    request: CreateNotificationRequest
+  ): Promise<NotificationResponse> {
+    try {
+      return await this.storeNotification(userId, request);
+    } finally {
+      if (notificationTouchesInbox(request.type, request.metadata))
+        this.signalInboxChangedNow(request.projectId ?? null);
+    }
+  }
+
+  /**
+   * This person's inbox changed without a notification (an agent responded on an item, edited it,
+   * closed it, or a chat's attention item reached D1): tell their open tabs to read it again. No
+   * storage; a person with no open tab costs one short invocation.
+   */
+  async signalInboxChanged(projectId: string | null): Promise<void> {
+    this.signalInboxChangedNow(projectId);
+  }
+
+  private signalInboxChangedNow(projectId: string | null): void {
+    this.broadcast({ type: 'inbox.changed', projectId });
+  }
+
+  private async storeNotification(
     userId: string,
     request: CreateNotificationRequest
   ): Promise<NotificationResponse> {
@@ -391,19 +435,8 @@ export class NotificationService extends DurableObject<Env> {
   }
 
   /** Get notification preferences for a user. */
-  async getPreferences(userId: string): Promise<
-    Array<{
-      notificationType: string;
-      projectId: string | null;
-      channel: string;
-      enabled: boolean;
-    }>
-  > {
-    const rows = this.sql
-      .exec(`SELECT * FROM notification_preferences WHERE user_id = ?`, userId)
-      .toArray();
-
-    return rows.map((row) => parseNotificationPreferenceRow(row));
+  async getPreferences(userId: string): Promise<NotificationPreferenceRow[]> {
+    return readNotificationPreferences(this.sql, userId);
   }
 
   /** Update a notification preference. */
@@ -414,18 +447,7 @@ export class NotificationService extends DurableObject<Env> {
     enabled: boolean,
     projectId?: string | null
   ): Promise<void> {
-    const projId = toStoredPreferenceProjectId(projectId);
-    this.sql.exec(
-      `INSERT INTO notification_preferences (user_id, notification_type, project_id, channel, enabled)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (user_id, notification_type, project_id, channel)
-       DO UPDATE SET enabled = excluded.enabled`,
-      userId,
-      notificationType,
-      projId,
-      channel,
-      enabled ? 1 : 0
-    );
+    writeNotificationPreference(this.sql, userId, notificationType, channel, enabled, projectId);
   }
 
   /** Check if a notification type is enabled for a user. */
@@ -435,57 +457,7 @@ export class NotificationService extends DurableObject<Env> {
     projectId?: string | null,
     channel: NotificationChannel = 'in_app'
   ): Promise<boolean> {
-    const storedProjectId = toStoredPreferenceProjectId(projectId);
-    const globalScope = toStoredPreferenceProjectId(null);
-
-    // Check project-specific preference first (only for a real, non-global scope)
-    if (storedProjectId !== globalScope) {
-      const rows = this.sql
-        .exec(
-          `SELECT enabled FROM notification_preferences
-           WHERE user_id = ? AND notification_type = ? AND project_id = ? AND channel = ?`,
-          userId,
-          notificationType,
-          storedProjectId,
-          channel
-        )
-        .toArray();
-      if (rows.length > 0) {
-        return parseEnabled(rows[0], 'notification.pref_project');
-      }
-    }
-
-    // Check type-specific global preference
-    const typeRows = this.sql
-      .exec(
-        `SELECT enabled FROM notification_preferences
-         WHERE user_id = ? AND notification_type = ? AND project_id = ? AND channel = ?`,
-        userId,
-        notificationType,
-        globalScope,
-        channel
-      )
-      .toArray();
-    if (typeRows.length > 0) {
-      return parseEnabled(typeRows[0], 'notification.pref_type');
-    }
-
-    // Check wildcard global preference
-    const globalRows = this.sql
-      .exec(
-        `SELECT enabled FROM notification_preferences
-         WHERE user_id = ? AND notification_type = '*' AND project_id = ? AND channel = ?`,
-        userId,
-        globalScope,
-        channel
-      )
-      .toArray();
-    if (globalRows.length > 0) {
-      return parseEnabled(globalRows[0], 'notification.pref_global');
-    }
-
-    // Default: enabled
-    return true;
+    return resolveNotificationEnabled(this.sql, userId, notificationType, projectId, channel);
   }
 
   /** Add or refresh a browser PushSubscription, keyed by its endpoint. */
@@ -631,20 +603,11 @@ export class NotificationService extends DurableObject<Env> {
     return new Response('Not found', { status: 404 });
   }
 
-  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    if (typeof message !== 'string') return;
-
-    try {
-      const parsed = JSON.parse(message);
-
-      if (parsed.type === 'ping') {
-        ws.send(JSON.stringify({ type: 'pong' }));
-        return;
-      }
-    } catch {
-      // Ignore non-JSON messages
-    }
-  }
+  /**
+   * Clients send nothing but the keepalive ping, which the runtime answers itself
+   * (`setWebSocketAutoResponse` in the constructor) without waking this object.
+   */
+  async webSocketMessage(_ws: WebSocket, _message: string | ArrayBuffer): Promise<void> {}
 
   async webSocketClose(
     _ws: WebSocket,

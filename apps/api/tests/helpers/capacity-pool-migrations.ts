@@ -6,7 +6,7 @@ type SqliteMigrationTarget = {
   prepare?(sql: string): { get(): unknown };
 };
 
-function readDbMigration(filename: string): string {
+export function readDbMigration(filename: string): string {
   return readFileSync(join(process.cwd(), 'src/db/migrations', filename), 'utf8');
 }
 

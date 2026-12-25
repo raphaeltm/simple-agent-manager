@@ -12,7 +12,6 @@ import (
 	"github.com/workspace/vm-agent/internal/agentsessions"
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/messagereport"
-	"github.com/workspace/vm-agent/internal/pty"
 
 	_ "modernc.org/sqlite"
 )
@@ -39,21 +38,12 @@ func newServerWithoutReporter(t *testing.T) (*Server, string) {
 	t.Helper()
 	dbPath, _ := openTestSQLiteDB(t)
 
-	ptyManager := pty.NewManager(pty.ManagerConfig{
-		DefaultShell: "/bin/sh",
-		DefaultRows:  24,
-		DefaultCols:  80,
-		WorkDir:      "/tmp",
-		BufferSize:   1024,
-	})
-
 	s := &Server{
 		config: &config.Config{
 			NodeID:            "node-test",
 			PersistenceDBPath: dbPath,
 			ControlPlaneURL:   "http://localhost:8787",
 		},
-		ptyManager:          ptyManager,
 		workspaces:          make(map[string]*WorkspaceRuntime),
 		nodeEvents:          make([]EventRecord, 0),
 		workspaceEvents:     map[string][]EventRecord{},

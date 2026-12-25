@@ -61,7 +61,7 @@ func runStandaloneMode(cfg *config.Config) {
 		os.Exit(1)
 	}
 
-	// Configure git and gh to authenticate by exchanging through the local
+	// Configure git to authenticate by exchanging through the local
 	// vm-agent endpoint. Without this, the agent's `git` commands prompt for a username
 	// and fail in the non-interactive container. Non-fatal — the agent can still
 	// run without git access.

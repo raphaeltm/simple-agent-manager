@@ -4,6 +4,8 @@
  * source chat. Each store is read where it lives; nothing is copied.
  */
 import {
+  formatInboxRef,
+  type InboxContextMessage,
   type InboxItem,
   type InboxItemResponse,
   type ParsedInboxRef,
@@ -13,10 +15,11 @@ import * as v from 'valibot';
 
 import { authorizeProjectOperation } from './authorization';
 import { OperationError } from './errors';
+import { withConversationEntries } from './inbox-conversation-entries';
 import { SECRET_VISIBLE } from './inbox-list-core';
 import { inboxPendingDeliverySql, inboxWithAgentSql } from './inbox-reply-visibility';
 import { inboxItemFromRow, InboxRowSchema } from './inbox-rows';
-import { getInboxLimits } from './inbox-settings';
+import { getInboxLimits, type InboxLimits } from './inbox-settings';
 import { getTaskDetailForPerson } from './inbox-task-core';
 import { TASK_FILER_SQL } from './inbox-task-rows';
 import type { OperationContext } from './types';
@@ -150,13 +153,19 @@ async function readAttentionItem(
   );
   // Same people the list shows it to: the chat's creator, plus anyone it is shared with to write.
   if (!marker || !marker.canWrite || marker.sessionId !== ref.sessionId) return null;
+  // A permission declined by an inbox reply is archived in D1, on its rejection row: its
+  // marker is resolved, so ProjectData cannot record the archive (`archiveInboxItem`).
   const extra = await ctx.env.DATABASE.prepare(
-    `SELECT p.name AS project_name, t.status AS task_status, t.execution_step AS task_step
+    `SELECT p.name AS project_name, t.status AS task_status, t.execution_step AS task_step,
+        (SELECT MAX(ir.archived_at) FROM inbox_replies ir WHERE ir.project_id = p.id
+          AND ir.item_ref = ? AND ir.permission_rejected = 1) AS declined_archived_at
        FROM projects p LEFT JOIN tasks t ON t.id = ? AND t.project_id = p.id
       WHERE p.id = ?`
   )
-    .bind(marker.taskId, projectId)
+    .bind(formatInboxRef(ref), marker.taskId, projectId)
     .first<Record<string, unknown>>();
+  const declinedArchived =
+    marker.resolvedAt !== null && typeof extra?.declined_archived_at === 'number';
   const row = v.parse(InboxRowSchema, {
     store: 'attention',
     item_id: ref.sessionId,
@@ -168,8 +177,13 @@ async function readAttentionItem(
     blocking: 1,
     title: null,
     body: null,
-    status:
-      marker.resolvedAt !== null ? 'done' : marker.inboxArchivedAt !== null ? 'archived' : 'open',
+    status: declinedArchived
+      ? 'archived'
+      : marker.resolvedAt !== null
+        ? 'done'
+        : marker.inboxArchivedAt !== null
+          ? 'archived'
+          : 'open',
     created_at: marker.createdAt,
     expires_at: marker.expiresAt,
     due_at: null,
@@ -234,6 +248,14 @@ export async function resolveInboxItem(
   return { item, ref };
 }
 
+/** The port is asked for none; this holds even if an implementation returns some anyway. */
+function withoutRowMetadata(message: InboxContextMessage): InboxContextMessage {
+  const rest = { ...message };
+  delete rest.toolMetadata;
+  delete rest.toolMetadataOmitted;
+  return rest;
+}
+
 export async function getInboxItem(
   ctx: OperationContext,
   input: {
@@ -242,7 +264,15 @@ export async function getInboxItem(
     context?: boolean;
     replyCursor?: string;
     responseCursor?: number;
-  }
+    updateCursor?: string;
+  },
+  /**
+   * `contextRowMetadata` reads and returns each context message's stored row metadata
+   * (`InboxContextMessage.toolMetadata`). Only the SAM app asks, to draw the messages as the chat
+   * does. It is apart from `input` on purpose: an operation hands its input here, and a model
+   * reading an item through the Connector must never be able to ask for it.
+   */
+  options: { contextRowMetadata?: boolean } = {}
 ): Promise<InboxItemResponse> {
   const { item, ref } = await resolveInboxItem(ctx, input);
   // A human task's steps, assignee, claim, activity and discussion (slice H1). The transcript
@@ -260,30 +290,70 @@ export async function getInboxItem(
         inboxRef: item.ref,
         replyCursor: input.replyCursor,
         responseCursor: input.responseCursor,
+        updateCursor: input.updateCursor,
         includeContext: input.context === true,
+        rowMetadata: options.contextRowMetadata === true,
       })
     : null;
-  await applyReplyAttribution(ctx, item);
-  const conversation = context?.conversation ?? null;
+  // One settings read, shared by reply attribution, the conversation entries and the files.
+  const limits = await getInboxLimits(ctx);
+  // The entries and the files ride in the batch that reads the reply attribution: no extra
+  // round trip. The files are listed for every reader who can see the item, with or without
+  // the conversation (`withConversationEntries`); a continuation read lists none.
+  const read = await withConversationEntries(
+    ctx,
+    {
+      projectId: item.projectId,
+      itemRef: item.ref,
+      updatesMax: limits.conversationUpdatesMax,
+      cursors: input,
+      files: {
+        max: limits.itemFilesMax,
+        askLinks: item.links,
+        askCreatedAt: Date.parse(item.createdAt),
+      },
+    },
+    context?.conversation ?? null,
+    replyAttributionStatement(ctx, item, limits)
+  );
+  applyReplyAttribution(item, read.alongside);
+  if (read.files) {
+    item.fileCount = read.files.files.length;
+    if (read.files.truncated) item.filesTruncated = true;
+  }
   // Conversation is top-level only; context keeps its existing before/since contract.
   return {
     item,
-    context: input.context && context ? { before: context.before, since: context.since } : null,
+    context:
+      input.context && context
+        ? options.contextRowMetadata
+          ? { before: context.before, since: context.since }
+          : {
+              before: context.before.map(withoutRowMetadata),
+              since: { ...context.since, messages: context.since.messages.map(withoutRowMetadata) },
+            }
+        : null,
     task,
-    conversation,
+    conversation: read.conversation,
+    ...(read.files ? { files: read.files.files } : {}),
   };
 }
 
-async function applyReplyAttribution(ctx: OperationContext, item: InboxItem): Promise<void> {
-  const replyLimits = await getInboxLimits(ctx);
-  const latest = await ctx.env.DATABASE.prepare(
+/** The item's latest reply: who sent it, its delivery, and whether the agent still has it. */
+function replyAttributionStatement(
+  ctx: OperationContext,
+  item: InboxItem,
+  replyLimits: InboxLimits
+) {
+  return ctx.env.DATABASE.prepare(
     `SELECT r.user_id, u.name, r.message_id, r.replied_at, r.permission_rejected, r.agent_acted_at, ${inboxPendingDeliverySql('r.project_id', 'r.item_ref')} AS delivery_state,
       ${inboxWithAgentSql('r.project_id', 'r.item_ref', Date.now() - replyLimits.replyDeliveryWaitMinutes * 60_000)} AS with_agent
      FROM inbox_replies r LEFT JOIN users u ON u.id = r.user_id
      WHERE r.project_id = ? AND r.item_ref = ? ORDER BY r.id DESC LIMIT 1`
-  )
-    .bind(item.projectId, item.ref)
-    .first<Record<string, unknown>>();
+  ).bind(item.projectId, item.ref);
+}
+
+function applyReplyAttribution(item: InboxItem, latest: Record<string, unknown> | null): void {
   if (
     latest &&
     typeof latest.user_id === 'string' &&
