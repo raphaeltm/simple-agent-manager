@@ -48,7 +48,8 @@ Reported by Raphaël, 2026-12-24 (EffProp project, screenshot in the request cha
 - [x] Web: shared `isArchivable` / declined-permission predicate; Archive button, bulk plan and cleanups use it
 - [x] MCP/Connector tool description and docs mention the declined-permission archive
 - [x] Tests: real-SQL operations test through list → archive → list/count/get; reply refused after archive; web predicate + pane test
-- [ ] Playwright visual audit of the item pane with a declined permission (mobile + desktop)
+- [x] Playwright visual audit of the item pane with a declined permission (mobile + desktop)
+- [x] Review fixes: archive during settle sticks, reply race refused at insert, agent source check aligned, covering index, grantee audit deferred (tasks/backlog/2026-12-24-grantee-declined-permission-archive-audit.md)
 
 ## Acceptance criteria
 
@@ -56,9 +57,18 @@ Reported by Raphaël, 2026-12-24 (EffProp project, screenshot in the request cha
 - [x] Archiving it removes it from "needs you" and the badge count, and it appears under Archived as archived
 - [x] Archiving it twice is a conflict, and an archived one cannot be replied to
 - [x] Open permissions, questions and results archive exactly as before
-- [ ] Verified end-to-end on staging with a real permission request
+- [x] Verified end-to-end on staging with a real permission request
 
 ## References
 
 - `.claude/rules/31-migration-safety.md`, `.claude/rules/28-credential-resolution-fallback-tests.md` (real SQL for predicates)
 - `.claude/rules/17-ui-visual-testing.md`
+
+## Notes
+
+- Staging E2E on `staging`, commit `60e333ed2` (2026-12-25): a Claude Code Instant profile with
+  `permissionMode=default` ran Bash and MCP tools without asking (claude-agent-acp 0.119.0), so it
+  raised no permission. A `permissionMode=plan` profile did: its ExitPlanMode request reached the
+  inbox. Replying declined it, the agent answered "OK, skipped." on the item, which brought it back
+  to "needs you" as done, and Archive then moved it to Archived (not in needs you; a further reply
+  got 409). Recorded in the PR's Staging video section.
