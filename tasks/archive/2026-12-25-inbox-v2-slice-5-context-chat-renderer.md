@@ -71,6 +71,7 @@ Slices 1 to 4: PRs #3256, #3259, #3261, #3264.
 ## Implementation checklist
 
 ### ProjectData and API
+
 - [x] `userMetadataMaxChars` on the logical transcript request (absent or 0 = none); `toolMetadata` on user messages only, size-bounded, null on a malformed row
 - [x] Every other caller of `getLogicalTranscriptPage` omits it (only `readAskContext` with `rowMetadata` sets it; the chat question route does not, `chat-attention-reader.test.ts`), and a test shows no metadata leaves through the agent and Connector item read
 - [x] `readAskContext` returns `origin`, and `toolMetadata` when asked (`rowMetadata`)
@@ -79,6 +80,7 @@ Slices 1 to 4: PRs #3256, #3259, #3261, #3264.
 - [x] Workers test against a real ProjectData object: a chat with a person's message with files, a SAM notice row, an injected prompt, a chunked agent reply and tool rows; the item read returns each with what the renderer needs
 
 ### Web
+
 - [x] Mapper from context messages to the chat converter's input, with unit tests
 - [x] Open Context drawn with `AcpConversationItemView`; loaded on demand
 - [x] Tool runs as one count line; "Since it asked" kept; a cut message marked, with a link to the chat
@@ -87,8 +89,9 @@ Slices 1 to 4: PRs #3256, #3259, #3261, #3264.
 - [x] The prototype route `/prototype/inbox-v2` and `apps/web/src/pages/inbox-v2-prototype` are not in the diff
 
 ### Docs
+
 - [x] Public docs that describe the inbox item's Context updated in the same commit
-- [ ] Idea `01M7N16AF5HDPH1ZND4D4RJ00J` updated once merged
+- [ ] Idea `01M7N16AF5HDPH1ZND4D4RJ00J` updated once merged (after the merge; nothing to commit)
 
 ## Acceptance criteria
 
@@ -99,7 +102,27 @@ Slices 1 to 4: PRs #3256, #3259, #3261, #3264.
 - [x] The item read makes no more ProjectData or D1 round trips than before (stated count, test or trace)
 - [x] Row metadata does not reach the Connector transcript read or the agent's item read (tests)
 - [x] No sideways overflow at 375 px with a wide table and a long unbroken line in Context (audit)
-- [ ] On staging, a real item's Context is opened and matches the chat for the same messages
+- [ ] On staging, a real item's Context is opened and matches the chat for the same messages (done after this file was archived, because the staging video is tied to the head commit: evidence in PR #3276)
+
+## Decisions taken in review
+
+- Stored metadata over the size bound is left out and said to be (`toolMetadataOmitted`), and the
+  app draws such a message as a line linking to the chat, never a bubble: without the metadata a
+  message SAM delivered could not be told from the reader's own (`userMessageMetadata`,
+  `contextTurns`).
+- Agent and Connector reads do not ask the Durable Object for row metadata (`rowMetadata` on the
+  inbox context port), and the flag that asks is a separate argument of `getInboxItem`, never part
+  of an operation's input.
+- In Context a message carries no actions of its own (`messageActions={false}` on
+  `AcpConversationItemView`); copying and read-aloud stay in the chat.
+- Open on a phone, the panel takes the width under the agent's avatar; folded, it stays in the
+  item's text column.
+- A long message cut inside the generated file list shows none of the list and is not marked as
+  cut: the person's own words are all there (`withoutCutOffAttachedFilesList`).
+- Not changed: no cap on a page's total metadata (bounded by the message limit times the
+  per-message bound); a stored value that is not an object is treated as no metadata, as in the
+  chat; file links inside an agent's reply are not clickable in Context, as in a chat whose
+  workspace is not open.
 
 ## References
 
