@@ -35,6 +35,10 @@ earlier picture the reader had to close the viewer, scroll and open the other on
 - [x] Review: unread turns are disclosed in the count ("3 of 9+")
 - [x] Review: Tab reaches a lone player; a dictation in progress also holds paging
 - [x] Review: the browser spec runs in CI (named `*-audit.spec.ts`)
+- [x] CodeRabbit: a gallery keeps its name over a reload, so a file from an older page finds its
+      place; ends are checked against the file already asked for; "1 of 1+"; Tab stays inside
+- [x] Found while testing that: an item loading behind an open file no longer takes its focus
+      (`InboxItemPane`), and closing after a reload returns to the file's card
 
 ## Acceptance criteria
 

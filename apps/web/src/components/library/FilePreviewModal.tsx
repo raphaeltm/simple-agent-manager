@@ -20,6 +20,7 @@ import {
 import {
   GalleryFooter,
   type GalleryPaging,
+  hasGalleryPlace,
   useGalleryKeys,
   useHoldForUnsentText,
 } from '../shared-file-viewer/GalleryNav';
@@ -174,7 +175,7 @@ export function FilePreviewModal({
       dialogRef={dialogRef}
       onClose={onClose}
       aria-labelledby={titleId}
-      aria-describedby={heldPaging && heldPaging.count > 1 ? positionId : undefined}
+      aria-describedby={hasGalleryPlace(heldPaging) ? positionId : undefined}
       outside={
         selection &&
         (coarsePointer ? (
@@ -353,7 +354,7 @@ export function FilePreviewModal({
         )}
       </div>
 
-      {heldPaging && heldPaging.count > 1 && (
+      {hasGalleryPlace(heldPaging) && (
         <GalleryFooter
           title={file.filename}
           paging={heldPaging}

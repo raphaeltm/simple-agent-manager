@@ -78,7 +78,7 @@ const opened = (name: string) => screen.findByRole('dialog', { name });
 describe('a gallery of files', () => {
   it('pages across an agent’s and a person’s files, and lands on the last one', async () => {
     show(
-      <FileGalleryScope>
+      <FileGalleryScope id="thread">
         {agentFile('first')}
         {sent}
         {agentFile('last')}
@@ -114,7 +114,7 @@ describe('a gallery of files', () => {
       const [earlier, setEarlier] = useState(false);
       addEarlier = () => setEarlier(true);
       return (
-        <FileGalleryScope>
+        <FileGalleryScope id="thread">
           {earlier && agentFile('earlier')}
           {agentFile('one')}
           {agentFile('two')}
@@ -133,11 +133,11 @@ describe('a gallery of files', () => {
   it('keeps two galleries apart, and a file outside any opens alone', async () => {
     show(
       <>
-        <FileGalleryScope>
+        <FileGalleryScope id="thread">
           {agentFile('a1')}
           {agentFile('a2')}
         </FileGalleryScope>
-        <FileGalleryScope>{agentFile('b1')}</FileGalleryScope>
+        <FileGalleryScope id="other">{agentFile('b1')}</FileGalleryScope>
         {agentFile('alone')}
       </>
     );
@@ -152,7 +152,7 @@ describe('a gallery of files', () => {
   });
 
   const three = (
-    <FileGalleryScope>
+    <FileGalleryScope id="thread">
       {agentFile('first')}
       {agentFile('middle')}
       {agentFile('last')}
@@ -180,6 +180,7 @@ describe('a gallery of files', () => {
               projectId: 'p1',
               fileId: 'last',
               filename: 'last.png',
+              galleryId: 'thread',
               galleryItemId: whose === 'no card’s' ? 'gone' : saved.galleryItemId,
             },
           },
@@ -232,7 +233,7 @@ describe('a gallery of files', () => {
 
   it('says there may be more files while the conversation is not all on the page', async () => {
     const thread = (more: boolean) => (
-      <FileGalleryScope more={more}>
+      <FileGalleryScope id="thread" more={more}>
         {agentFile('one')}
         {agentFile('two')}
       </FileGalleryScope>
@@ -262,7 +263,7 @@ describe('a gallery of files', () => {
       )
     );
     show(
-      <FileGalleryScope>
+      <FileGalleryScope id="thread">
         {agentFile('gone')}
         {agentFile('one')}
         {agentFile('two')}
@@ -272,5 +273,49 @@ describe('a gallery of files', () => {
     refuse();
     await screen.findByTestId('library-file-card-unavailable');
     expect(await opened('two.png')).toHaveTextContent('2 of 2');
+  });
+
+  it('steps back to the end when both presses come before the first has shown', async () => {
+    show(three);
+    await openByClick('last');
+    const dialog = document.activeElement!;
+    act(() => {
+      fireEvent.keyDown(dialog, { key: 'ArrowLeft' });
+      fireEvent.keyDown(dialog, { key: 'ArrowRight' });
+    });
+    expect(await opened('last.png')).toHaveTextContent('3 of 3');
+    expect(screen.queryByRole('dialog', { name: 'middle.png' })).toBeNull();
+  });
+
+  it('says a lone file may not be the only one', async () => {
+    show(
+      <FileGalleryScope id="thread" more>
+        {agentFile('one')}
+      </FileGalleryScope>
+    );
+    expect(await openByClick('one')).toHaveTextContent('1 of 1+');
+  });
+
+  // After a reload the card can be on a page of the conversation that is not loaded yet.
+  it('knows a file of its own is open before its card is on the page', async () => {
+    const onOpenChange = vi.fn();
+    const openFrom = (galleryId: string) =>
+      act(() =>
+        router.navigate('/inbox', {
+          state: {
+            samLibraryPreview: { projectId: 'p1', fileId: 'x', filename: 'x.png', galleryId },
+          },
+        })
+      );
+    show(
+      <FileGalleryScope id="thread" onOpenChange={onOpenChange}>
+        {agentFile('one')}
+      </FileGalleryScope>
+    );
+    await openFrom('other');
+    await opened('x.png');
+    expect(onOpenChange).not.toHaveBeenCalledWith(true);
+    await openFrom('thread');
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
   });
 });

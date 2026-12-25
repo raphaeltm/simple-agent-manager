@@ -49,7 +49,12 @@ export function AttachmentViewerFrame({
   useModalInteraction({ enabled: true, modalRef, onEscape: onClose });
 
   const paging = useMemo(
-    () => ({ index, count, onNavigate, wrap: true }),
+    () => ({
+      index,
+      count,
+      wrap: true,
+      onStep: (by: 1 | -1) => onNavigate((index + by + count) % count),
+    }),
     [index, count, onNavigate]
   );
   useGalleryKeys(modalRef, paging);

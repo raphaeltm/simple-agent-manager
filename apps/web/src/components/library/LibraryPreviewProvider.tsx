@@ -85,7 +85,6 @@ export function LibraryPreviewProvider({ children }: Readonly<{ children: ReactN
   // replace it with another file; focus must still go back to the page control, not to a link in
   // a viewer that no longer exists.
   const openerRef = useRef<HTMLElement | null>(null);
-  const openedCardRef = useRef(false);
 
   const openLibraryFile = useCallback(
     (request: FilePreviewRequest) => {
@@ -98,17 +97,17 @@ export function LibraryPreviewProvider({ children }: Readonly<{ children: ReactN
         openerRef.current =
           (request.galleryItemId ? gallery.element(request.galleryItemId) : null) ??
           (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-        openedCardRef.current = Boolean(request.galleryItemId);
         pagedRef.current = false;
       }
       targetRef.current = request.galleryItemId;
+      const galleryId = gallery.galleryOf(request.galleryItemId) ?? undefined;
       const base = withoutPreview(current.state) ?? {};
       navigate(
         { pathname: current.pathname, search: current.search, hash: current.hash },
         // Opening over an open preview replaces it, so one Back still returns to the page.
         {
           replace: replacing,
-          state: { ...base, [LIBRARY_PREVIEW_STATE_KEY]: request },
+          state: { ...base, [LIBRARY_PREVIEW_STATE_KEY]: { ...request, galleryId } },
         }
       );
     },
@@ -139,12 +138,11 @@ export function LibraryPreviewProvider({ children }: Readonly<{ children: ReactN
     pagedRef.current = false;
     targetRef.current = undefined;
     if (!opener?.isConnected) return;
-    const isCard = openedCardRef.current;
-    if (document.activeElement !== opener) opener.focus({ preventScroll: isCard });
+    if (document.activeElement !== opener) opener.focus({ preventScroll: true });
     if (paged) {
       opener.scrollIntoView?.({ block: 'center' });
       markLanding(opener);
-    } else if (isCard) {
+    } else {
       // Earlier turns read meanwhile can have pushed it off the screen, in a browser that does
       // not hold the page still for content added above. A no-op while it is in view.
       opener.scrollIntoView?.({ block: 'nearest' });
@@ -229,7 +227,7 @@ function OpenPreview({
       more: place.more,
       wrap: false,
       navFocus,
-      onNavigate: (index) => onPageBy(index - place.index, itemId),
+      onStep: (by) => onPageBy(by, itemId),
     };
   }, [gallery, itemId, onPageBy, version]);
 
@@ -237,9 +235,10 @@ function OpenPreview({
   // viewers' own effects: the one replaced has handed focus back to the page by now.
   useEffect(() => {
     const card = itemId ? gallery.element(itemId) : null;
-    if (!card || !pagedRef.current) return;
+    if (!card) return;
+    // Also after a reload, which forgets what opened the file: closing still returns to it.
     openerRef.current = card;
-    card.scrollIntoView?.({ block: 'center' });
+    if (pagedRef.current) card.scrollIntoView?.({ block: 'center' });
   }, [gallery, itemId, openerRef, pagedRef, version]);
 
   return (

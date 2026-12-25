@@ -8,14 +8,17 @@ function Dialog({ player }: { player: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useDialogFocusTrap(ref, vi.fn());
   return (
-    <div ref={ref} role="dialog" aria-label="File" tabIndex={-1}>
-      <button type="button">Download</button>
-      <button type="button">Close</button>
-      {player && (
-        // eslint-disable-next-line jsx-a11y/media-has-caption -- a stand-in for the viewer's player
-        <video controls data-testid="player" />
-      )}
-    </div>
+    <>
+      <div ref={ref} role="dialog" aria-label="File" tabIndex={-1}>
+        <button type="button">Download</button>
+        <button type="button">Close</button>
+        {player && (
+          // eslint-disable-next-line jsx-a11y/media-has-caption -- a stand-in for the viewer's player
+          <video controls data-testid="player" />
+        )}
+      </div>
+      <button type="button">Behind</button>
+    </>
   );
 }
 
@@ -41,5 +44,15 @@ describe('useDialogFocusTrap', () => {
     player.tabIndex = 0; // jsdom does not focus a player by itself.
     player.focus();
     expect(tabTaken()).toBe(false);
+    // The player's own last button: the browser has moved focus out of the dialog.
+    screen.getByRole('button', { name: 'Behind' }).focus();
+    expect(screen.getByRole('button', { name: 'Download' })).toHaveFocus();
+  });
+
+  it('keeps Shift+Tab inside from the dialog itself, where focus starts', () => {
+    render(<Dialog player={false} />);
+    expect(screen.getByRole('dialog')).toHaveFocus();
+    expect(tabTaken(true)).toBe(true);
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
   });
 });

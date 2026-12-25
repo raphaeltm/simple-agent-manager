@@ -13,7 +13,11 @@ export interface GalleryPaging {
   count: number;
   /** There may be files that are not counted yet: "3 of 9+". */
   more?: boolean;
-  onNavigate: (index: number) => void;
+  /**
+   * One file on or back. The owner stops it at the ends, not the viewer: with two quick presses
+   * the file on screen is one behind the file already asked for.
+   */
+  onStep: (by: 1 | -1) => void;
   /**
    * Past the last file comes the first. Right for the few files of one message; in a whole
    * conversation it would jump the reader from one end to the other, so there the ends stop.
@@ -27,10 +31,14 @@ export interface GalleryPaging {
   navFocus?: RefObject<GallerySide | null>;
 }
 
-function step({ index, count, wrap }: GalleryPaging, by: 1 | -1): number | null {
+function canStep({ index, count, wrap }: GalleryPaging, by: 1 | -1): boolean {
   const next = index + by;
-  if (next >= 0 && next < count) return next;
-  return wrap ? (next + count) % count : null;
+  return wrap === true || (next >= 0 && next < count);
+}
+
+/** Whether there is a place to show: other files, or turns that may hold some ("1 of 1+"). */
+export function hasGalleryPlace(paging: GalleryPaging | undefined): paging is GalleryPaging {
+  return paging !== undefined && (paging.count > 1 || paging.more === true);
 }
 
 /**
@@ -66,13 +74,8 @@ export function useGalleryKeys(
         target === document.body ||
         (target instanceof Element && target.closest('[data-gallery-nav]') !== null);
       if (!onChrome) return;
-      const to =
-        event.key === 'ArrowLeft'
-          ? step(paging, -1)
-          : event.key === 'ArrowRight'
-            ? step(paging, 1)
-            : null;
-      if (to !== null) paging.onNavigate(to);
+      if (event.key === 'ArrowLeft') paging.onStep(-1);
+      else if (event.key === 'ArrowRight') paging.onStep(1);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -96,15 +99,16 @@ export function useHoldForUnsentText(
     () =>
       paging && {
         ...paging,
-        onNavigate: (index) => {
+        onStep: (by) => {
           const fields = modalRef.current?.querySelectorAll('textarea') ?? [];
           const unsent = [...fields].find(
             (field) => field.value.trim() !== '' || field.dataset.dictating !== undefined
           );
           if (!unsent) {
-            paging.onNavigate(index);
+            paging.onStep(by);
             return;
           }
+          if (!canStep(paging, by)) return;
           setHolding(true);
           unsent.focus();
         },
@@ -140,8 +144,6 @@ export function GalleryFooter({
   positionId?: string;
   className?: string;
 }) {
-  const previous = step(paging, -1);
-  const next = step(paging, 1);
   const ownId = useId();
   const position = positionId ?? ownId;
   return (
@@ -151,10 +153,10 @@ export function GalleryFooter({
         label="Previous attachment"
         icon={<ChevronLeft size={18} />}
         // Not `disabled`: at the end it would drop the focus of whoever just pressed it.
-        aria-disabled={previous === null}
+        aria-disabled={!canStep(paging, -1)}
         aria-describedby={position}
         className={NAV_END}
-        onClick={() => previous !== null && paging.onNavigate(previous)}
+        onClick={() => paging.onStep(-1)}
       />
       <div className="flex min-w-0 flex-col items-center px-2 text-center text-xs text-fg-muted">
         <span className="tabular-nums" aria-live="polite">
@@ -173,10 +175,10 @@ export function GalleryFooter({
         data-gallery-nav="next"
         label="Next attachment"
         icon={<ChevronRight size={18} />}
-        aria-disabled={next === null}
+        aria-disabled={!canStep(paging, 1)}
         aria-describedby={position}
         className={NAV_END}
-        onClick={() => next !== null && paging.onNavigate(next)}
+        onClick={() => paging.onStep(1)}
       />
     </footer>
   );

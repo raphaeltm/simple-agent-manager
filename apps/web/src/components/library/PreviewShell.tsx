@@ -12,6 +12,7 @@ import { useDialogFocusTrap } from '../chat/useDialogFocusTrap';
 import {
   GalleryFooter,
   type GalleryPaging,
+  hasGalleryPlace,
   useGalleryKeys,
 } from '../shared-file-viewer/GalleryNav';
 import { isTopmostPreview, PreviewFrame, type PreviewPresentation } from './PreviewFrame';
@@ -61,7 +62,7 @@ export function PreviewShell({
       dialogRef={dialogRef}
       onClose={onClose}
       aria-labelledby={titleId}
-      aria-describedby={paging && paging.count > 1 ? positionId : undefined}
+      aria-describedby={hasGalleryPlace(paging) ? positionId : undefined}
       data-testid={testId}
     >
       <header
@@ -90,7 +91,7 @@ export function PreviewShell({
       >
         {children}
       </section>
-      {paging && paging.count > 1 && (
+      {hasGalleryPlace(paging) && (
         <GalleryFooter title={title} paging={paging} positionId={positionId} />
       )}
     </PreviewFrame>

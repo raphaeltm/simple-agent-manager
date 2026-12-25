@@ -152,7 +152,11 @@ export function InboxConversationThread({
     // Agent text here may place Library files in place; no other image is ever requested.
     <MarkdownEmbedScope projectId={item.projectId}>
       {/* One gallery: an open file pages to every other file of the conversation. */}
-      <FileGalleryScope more={thread.hasMore} onOpenChange={onFileOpenChange}>
+      <FileGalleryScope
+        id={`inbox:${item.projectId}:${item.ref}`}
+        more={thread.hasMore}
+        onOpenChange={onFileOpenChange}
+      >
         <div
           ref={threadRef}
           className="flex min-w-0 flex-col gap-5"

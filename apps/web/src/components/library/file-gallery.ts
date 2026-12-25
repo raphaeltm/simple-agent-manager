@@ -67,17 +67,19 @@ export class FileGalleryStore {
   }
 
   /**
-   * The card an open file belongs to. The id it was opened with outlives the page (history state
-   * survives a reload) and card ids do not: after a reload it can be another file's card. So the
-   * id counts only for the same file, and the file's first card stands in for it otherwise.
+   * The card an open file belongs to. The card id it was opened with outlives the page (history
+   * state survives a reload) and the cards do not: after a reload it can be another file's card.
+   * So it counts only for the same file, and the file's first card in the gallery stands in for
+   * it otherwise.
    */
   itemOf(preview: FilePreviewRequest | null): string | undefined {
-    const id = preview?.galleryItemId;
-    if (!preview || !id) return undefined;
-    const own = this.items.get(id);
-    if (own && sameFile(own.request(), preview)) return id;
-    for (const [itemId, item] of this.items)
-      if (item.element() && sameFile(item.request(), preview)) return itemId;
+    const galleryId = preview?.galleryId;
+    if (!preview || !galleryId) return undefined;
+    const isIt = (item: GalleryItem | undefined) =>
+      item?.galleryId === galleryId && sameFile(item.request(), preview);
+    const id = preview.galleryItemId;
+    if (id && isIt(this.items.get(id))) return id;
+    for (const [itemId, item] of this.items) if (item.element() && isIt(item)) return itemId;
     return undefined;
   }
 

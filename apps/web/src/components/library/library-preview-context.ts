@@ -12,6 +12,8 @@ export interface LibraryPreviewRequest {
   commentThreadId?: string | null;
   /** The card it was opened from, when that card is in a gallery (`useFileGalleryItem`). */
   galleryItemId?: string;
+  /** That gallery (`FileGalleryScope`'s `id`), filled in when it opens; it outlives a reload. */
+  galleryId?: string;
 }
 
 /** One file a person sent, opened from a gallery so it can be paged to and from. */
@@ -21,6 +23,7 @@ export interface SentPreviewRequest {
   sessionId: string;
   attachment: TaskAttachment;
   galleryItemId?: string;
+  galleryId?: string;
 }
 
 /** What the app's one viewer can show. */
@@ -53,6 +56,7 @@ const PreviewStateSchema = v.object({
   filename: v.optional(v.string()),
   commentThreadId: v.optional(v.nullable(v.string())),
   galleryItemId: v.optional(v.string()),
+  galleryId: v.optional(v.string()),
 });
 
 const SentPreviewStateSchema = v.object({
@@ -65,6 +69,7 @@ const SentPreviewStateSchema = v.object({
     contentType: v.string(),
   }),
   galleryItemId: v.optional(v.string()),
+  galleryId: v.optional(v.string()),
 });
 
 /** The preview a history entry's state holds open, or null. */

@@ -6,7 +6,7 @@
  */
 import { expect, type Page, test } from '@playwright/test';
 
-import { assertNoOverflow, screenshot } from './audit-helpers';
+import { assertNoClippedOverflow, assertNoOverflow, screenshot } from './audit-helpers';
 import {
   conversation,
   file,
@@ -79,6 +79,13 @@ async function open(page: Page) {
 
 const dialog = (page: Page) => page.getByRole('dialog');
 
+/** Nothing of the open viewer runs off the side, also where a clipping parent would hide it. */
+async function assertViewerFits(page: Page) {
+  await expect(dialog(page)).toBeVisible();
+  await assertNoOverflow(page);
+  await assertNoClippedOverflow(page);
+}
+
 for (const viewport of [
   { label: 'mobile', width: 375, height: 667, isMobile: true },
   { label: 'desktop', width: 1280, height: 800, isMobile: false },
@@ -110,6 +117,7 @@ for (const viewport of [
       await expect(dialog(page)).toHaveAccessibleName('my-sketch.png');
       await expect(dialog(page).getByText('3 of 6')).toBeVisible();
       await expect(dialog(page)).toHaveCount(1);
+      await assertViewerFits(page);
       await screenshot(page, `gallery-sent-${viewport.label}`);
 
       await page.keyboard.press('Escape');
@@ -128,6 +136,7 @@ for (const viewport of [
       const url = page.url();
       await page.getByRole('link', { name: 'Open Last two' }).click();
       await expect(dialog(page).getByText('6 of 6')).toBeVisible();
+      await assertViewerFits(page);
       await expect(dialog(page).getByRole('button', { name: 'Next attachment' })).toBeDisabled();
       await page.keyboard.press('ArrowRight');
       await expect(dialog(page).getByText('6 of 6')).toBeVisible();
@@ -157,6 +166,7 @@ for (const viewport of [
       await dialog(page).getByRole('button', { name: 'Show comments' }).click();
       // An empty box: nothing is held back for unsent text, the box just keeps its arrow keys.
       const box = dialog(page).getByRole('textbox').first();
+      await assertViewerFits(page);
       await box.press('ArrowLeft');
       await box.press('ArrowRight');
       await expect(box).toBeFocused();
@@ -176,15 +186,41 @@ for (const viewport of [
       // The same picture is in the text and in the last message: whichever card it is found by,
       // the place is one of that file's and the neighbours are its neighbours.
       await expect(dialog(page).getByText(/^(4|6) of 6$/)).toBeVisible();
+      await assertViewerFits(page);
       await page.keyboard.press('ArrowLeft');
       await expect(dialog(page)).not.toHaveAccessibleName('mobile-end-of-thread.png');
       await expect(dialog(page).getByText(/^(3|5) of 6$/)).toBeVisible();
+    });
+
+    test('a reload keeps the place of a file from an older page', async ({ page }) => {
+      await open(page);
+      await page.getByRole('link', { name: 'Open Last one' }).click();
+      await expect(dialog(page).getByText('5 of 6')).toBeVisible();
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('ArrowLeft');
+      await expect(dialog(page).getByText('3 of 6')).toBeVisible();
+      // The item arrives after the viewer is open: its title must not take the focus from it.
+      await page.route('**/inbox/**', async (route) => {
+        await new Promise((done) => setTimeout(done, 700));
+        await route.fallback();
+      });
+      await page.reload();
+      await expect(dialog(page)).toHaveAccessibleName('my-sketch.png');
+      await expect(dialog(page).getByText('3 of 6')).toBeVisible();
+      await assertViewerFits(page);
+      await page.keyboard.press('ArrowRight');
+      await expect(dialog(page).getByText('4 of 6')).toBeVisible();
+      await page.keyboard.press('ArrowLeft');
+      await expect(dialog(page).getByText('3 of 6')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('button', { name: /^Open my-sketch\.png/ })).toBeFocused();
     });
 
     test('Enter on a paging button can be pressed again and again', async ({ page }) => {
       await open(page);
       await page.getByRole('link', { name: 'Open Last two' }).click();
       const previous = dialog(page).getByRole('button', { name: 'Previous attachment' });
+      await assertViewerFits(page);
       await previous.focus();
       for (const place of [5, 4, 3, 2, 1]) {
         await page.keyboard.press('Enter');
@@ -199,6 +235,7 @@ for (const viewport of [
       await expect(dialog(page).getByText('6 of 6')).toBeVisible();
       for (let presses = 0; presses < 4; presses += 1) await page.keyboard.press('ArrowLeft');
       await expect(dialog(page).getByText('2 of 6')).toBeVisible();
+      await assertViewerFits(page);
       await page.keyboard.press('Escape');
       await expect(dialog(page)).toHaveCount(0);
       await expect(page.getByRole('link', { name: 'Open Ask export' })).toBeInViewport();
@@ -217,7 +254,7 @@ for (const viewport of [
       await expect(box).toBeFocused();
       await expect(box).toHaveValue('Not posted yet');
       await expect(dialog(page).getByText('5 of 6')).toBeVisible();
-      await assertNoOverflow(page);
+      await assertViewerFits(page);
       await screenshot(page, `gallery-unsent-${viewport.label}`);
 
       // The arrow keys too, once focus has left the box.
@@ -244,6 +281,7 @@ for (const viewport of [
       await page.keyboard.press('ArrowLeft');
       await expect(dialog(page)).toHaveAccessibleName('my-sketch.png');
       await expect(dialog(page).getByAltText('my-sketch.png')).toBeVisible();
+      await assertViewerFits(page);
       await expect.poll(() => dialog(page).boundingBox()).toEqual(agents);
       // The buttons stay under the pointer or thumb while paging across both kinds.
       await expect.poll(() => next.boundingBox()).toEqual(agentsNext);
@@ -257,6 +295,7 @@ for (const viewport of [
       const link = page.getByRole('link', { name: 'Open Last one' });
       await link.click();
       await expect(dialog(page).getByText('5 of 6')).toBeVisible();
+      await assertViewerFits(page);
       const top = (await link.boundingBox())!.y;
       await dialog(page).getByRole('button', { name: 'Close preview' }).click();
       await expect(dialog(page)).toHaveCount(0);
