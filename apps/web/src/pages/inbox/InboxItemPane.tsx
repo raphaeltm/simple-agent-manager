@@ -5,7 +5,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { useInboxPermissionDetail } from '../../components/inbox/inbox-actions';
-import { hasAnswerControls, stackPosition } from '../../components/inbox/inbox-model';
+import {
+  canArchiveItem,
+  hasAnswerControls,
+  stackPosition,
+} from '../../components/inbox/inbox-model';
 import {
   InboxAnswerControls,
   InboxPermissionSummary,
@@ -95,7 +99,7 @@ export function InboxItemPane({
   );
   const handleGone = useCallback(() => onStale(item.ref), [item.ref, onStale]);
   const detail = walk.detail.data?.item.ref === item.ref ? walk.detail.data : null;
-  const canArchive = item.status === 'open' && item.canAct;
+  const canArchive = canArchiveItem(item);
   // The freshest read wins: a reply sent from the list's copy must not wait for the list.
   const canReply = (detail?.item.canReply ?? item.canReply) === true;
   // A turn asked for from "Files in this item". It belongs to the item it was asked on: stepping

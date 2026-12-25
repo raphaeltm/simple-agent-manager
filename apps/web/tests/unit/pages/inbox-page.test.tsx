@@ -863,6 +863,49 @@ describe('InboxPage — archive', () => {
   });
 });
 
+describe('InboxPage — archiving a permission declined by a reply', () => {
+  const declined = (ref: string, canReply: boolean) =>
+    item({
+      ref,
+      store: 'attention',
+      kind: 'permission',
+      status: 'done',
+      canAct: false,
+      canReply,
+      answerSpec: { type: 'interaction', interactionId: null, interactionKind: 'permission' },
+    });
+
+  it('offers Archive once the agent has responded, and sends it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    server.items = [declined('attention:s1:m1', true), item({ ref: 'ask:b' })];
+    installFetch(server);
+    renderInbox();
+    await within(await screen.findByRole('region', { name: 'Inbox item' })).findByRole('heading', {
+      name: 'Title attention:s1:m1',
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Archive(?!d)/ }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(INBOX_ARCHIVE_UNDO_MS + 100);
+    });
+    await waitFor(() => expect(archiveCalls(server)).toHaveLength(1));
+    expect(archiveCalls(server)[0]).toMatchObject({
+      method: 'POST',
+      path: '/api/projects/p1/inbox/items/attention:s1:m1/archive',
+    });
+  });
+
+  it('a done permission that was not declined by a reply has no Archive', async () => {
+    server.items = [declined('attention:s2:m2', false)];
+    installFetch(server);
+    renderInbox();
+    // Liveness: the item rendered before asserting the button is absent.
+    await within(await screen.findByRole('region', { name: 'Inbox item' })).findByRole('heading', {
+      name: 'Title attention:s2:m2',
+    });
+    expect(screen.queryByRole('button', { name: /^Archive(?!d)/ })).not.toBeInTheDocument();
+  });
+});
+
 describe('InboxPage — navigation, filters and freshness', () => {
   it('steps with previous / next and goes back to the list on a phone', async () => {
     mobile.value = true;

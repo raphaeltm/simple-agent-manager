@@ -6552,6 +6552,8 @@ export const inboxReplies = sqliteTable(
     repliedAt: integer('replied_at').notNull(),
     agentActedAt: integer('agent_acted_at'),
     permissionRejected: integer('permission_rejected').notNull().default(0),
+    /** Set on the rejection row when the person archives the declined permission (0280). */
+    archivedAt: integer('archived_at'),
     deliveryState: text('delivery_state', { enum: ['pending', 'delivered', 'failed'] })
       .notNull()
       .default('pending'),
@@ -6564,7 +6566,7 @@ export const inboxReplies = sqliteTable(
     ),
     latestIdx: index('idx_inbox_replies_latest').on(table.projectId, table.itemRef, table.id),
     permissionIdx: index('idx_inbox_replies_permissions')
-      .on(table.projectId, table.itemRef, table.repliedAt)
+      .on(table.projectId, table.itemRef, table.repliedAt, table.archivedAt)
       .where(sql`permission_rejected = 1`),
   })
 );

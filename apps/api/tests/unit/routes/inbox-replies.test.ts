@@ -261,6 +261,13 @@ beforeEach(() => {
     sqlite,
     new URL('../../../src/db/migrations/0271_inbox_reply_delivery.sql', import.meta.url)
   );
+  applySqliteMigration(
+    sqlite,
+    new URL(
+      '../../../src/db/migrations/0280_inbox_declined_permission_archive.sql',
+      import.meta.url
+    )
+  );
   for (const id of ['owner', 'mate', 'stranger'])
     insert('users', { id, name: id, email: `${id}@x.test`, role: 'superadmin', status: 'active' });
   insert('projects', { id: 'p', user_id: 'owner', name: 'Project' });
