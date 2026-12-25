@@ -28,6 +28,9 @@ function toMessages(page: TranscriptPage, keep: (createdAt: number) => boolean) 
               content: entry.content,
               createdAt: entry.createdAt,
               truncated: entry.truncated || !entry.complete,
+              origin: entry.origin,
+              ...(entry.toolMetadata === undefined ? {} : { toolMetadata: entry.toolMetadata }),
+              ...(entry.toolMetadataOmitted ? { toolMetadataOmitted: true } : {}),
             },
           ]
         : []
@@ -37,7 +40,14 @@ function toMessages(page: TranscriptPage, keep: (createdAt: number) => boolean) 
 
 export async function readAskContext(
   env: Env,
-  input: { projectId: string; sessionId: string; askedAt: number; requestedLimit?: number }
+  input: {
+    projectId: string;
+    sessionId: string;
+    askedAt: number;
+    requestedLimit?: number;
+    /** Also return what the chat stored beside a person's message (`InboxContextMessage`). */
+    rowMetadata?: boolean;
+  }
 ): Promise<InboxItemContext> {
   const [context, bounds] = await Promise.all([
     getCommentContextLimits(env),
@@ -60,6 +70,9 @@ export async function readAskContext(
     maxPageChars: bounds.transcriptPageChars,
     includeLatest: false,
     includeToolTitles: false,
+    // What the chat renderer needs to draw a person's message. Only the app's read of an inbox
+    // item asks for it (`getInboxItem` with `contextRowMetadata`), never a model's.
+    userMetadataMaxChars: input.rowMetadata ? bounds.transcriptMessageChars : 0,
   };
   const [beforePage, latestPage] = await Promise.all([
     projectDataService.getLogicalTranscriptPage(env, input.projectId, input.sessionId, {
