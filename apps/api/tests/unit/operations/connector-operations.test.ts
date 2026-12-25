@@ -123,6 +123,8 @@ describe('connector operations current membership and creator authority', () => 
     createSchemaTables(sqlite, [
       schema.users,
       schema.inboxReplies,
+      // The inbox list counts each row's files from its linked responses.
+      schema.inboxConversationEntries,
       schema.projects,
       schema.projectMembers,
       schema.tasks,

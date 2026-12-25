@@ -8,7 +8,7 @@ vi.mock('@simple-agent-manager/acp-client', () => ({
 
 vi.mock('../../lib/api', () => ({
   getTranscribeApiUrl: vi.fn(() => 'https://api.example.com/transcribe'),
-  getTerminalToken: vi.fn(() => Promise.resolve({ token: 'test-token' })),
+  getWorkspaceConnectionToken: vi.fn(() => Promise.resolve({ token: 'test-token' })),
 }));
 
 vi.mock('../../lib/error-reporter', () => ({

@@ -101,6 +101,11 @@ function fakeD1(task: Record<string, unknown> | null | Error) {
           if (/UPDATE asks/.test(query)) closes.push(args);
           return { meta: { changes: 1 } };
         },
+        // The ask close returns the closed rows' assignees.
+        all: async () => {
+          if (/UPDATE asks/.test(query)) closes.push(args);
+          return { results: [{ assignee_user_id: 'owner' }] };
+        },
       }),
     }),
   } as unknown as D1Database;

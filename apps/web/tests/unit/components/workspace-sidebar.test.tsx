@@ -29,7 +29,7 @@ function makeWorkspace(overrides?: Partial<WorkspaceResponse>): WorkspaceRespons
 
 function makeTabs(): SidebarTab[] {
   return [
-    { id: 'terminal:t1', kind: 'terminal', sessionId: 't1', title: 'Terminal 1', status: 'connected' },
+    { id: 'chat:c0', kind: 'chat', sessionId: 't1', title: 'Chat 0', status: 'running' },
     { id: 'chat:c1', kind: 'chat', sessionId: 'c1', title: 'Claude Code 1', status: 'running' },
   ];
 }
@@ -77,7 +77,7 @@ const defaultProps = {
   onRename: vi.fn(),
   renaming: false,
   workspaceTabs: makeTabs(),
-  activeTabId: 'terminal:t1',
+  activeTabId: 'chat:c0',
   onSelectTab: vi.fn(),
   gitStatus: makeGitStatus(),
   onOpenGitChanges: vi.fn(),
@@ -165,28 +165,28 @@ describe('WorkspaceSidebar', () => {
 
   it('renders session tabs with status dots', () => {
     render(<WorkspaceSidebar {...defaultProps} />);
-    expect(screen.getByText('Terminal 1')).toBeInTheDocument();
+    expect(screen.getByText('Chat 0')).toBeInTheDocument();
     // "Claude Code 1" appears in both Sessions and Token Usage — use getAllByText
     expect(screen.getAllByText('Claude Code 1').length).toBeGreaterThanOrEqual(1);
   });
 
   it('shows active indicator on selected tab', () => {
-    render(<WorkspaceSidebar {...defaultProps} activeTabId="terminal:t1" />);
+    render(<WorkspaceSidebar {...defaultProps} activeTabId="chat:c0" />);
     expect(screen.getByText('active')).toBeInTheDocument();
   });
 
   it('calls onSelectTab when a session row is clicked', () => {
     const onSelectTab = vi.fn();
-    // Use only terminal tabs to avoid "Claude Code 1" duplicate
+    // Use only chat tabs to avoid "Claude Code 1" duplicate
     const tabs: SidebarTab[] = [
-      { id: 'terminal:t1', kind: 'terminal', sessionId: 't1', title: 'Terminal 1', status: 'connected' },
-      { id: 'terminal:t2', kind: 'terminal', sessionId: 't2', title: 'Terminal 2', status: 'connected' },
+      { id: 'chat:c0', kind: 'chat', sessionId: 't1', title: 'Chat 0', status: 'running' },
+      { id: 'chat:c2', kind: 'chat', sessionId: 't2', title: 'Chat 2', status: 'running' },
     ];
     render(<WorkspaceSidebar {...defaultProps} workspaceTabs={tabs} sessionTokenUsages={[]} onSelectTab={onSelectTab} />);
-    fireEvent.click(screen.getByText('Terminal 2'));
+    fireEvent.click(screen.getByText('Chat 2'));
     expect(onSelectTab).toHaveBeenCalledOnce();
     expect(onSelectTab).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'terminal:t2', kind: 'terminal' })
+      expect.objectContaining({ id: 'chat:c2', kind: 'chat' })
     );
   });
 

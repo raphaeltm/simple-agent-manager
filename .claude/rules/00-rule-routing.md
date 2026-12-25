@@ -74,12 +74,12 @@ These rules are not in context at launch. Claude Code loads each one when a file
 its scope is read, written or edited. Before creating a new file, running shell-only
 work, or planning in one of these areas, open the rule yourself.
 
-- `04-ui-standards.md`: UI Standards. Loads for: apps/web; packages/ui; packages/acp-client; packages/terminal; apps/www (src/content/docs/docs/**)
+- `04-ui-standards.md`: UI Standards. Loads for: apps/web; packages/ui; packages/acp-client; apps/www (src/content/docs/docs/**)
 - `06-api-patterns.md`: API Technical Patterns. Loads for: apps/api
 - `06-vm-agent-patterns.md`: VM Agent Technical Patterns. Loads for: packages/cloud-init; packages/vm-agent; scripts (vm/**)
 - `15-nav-parity.md`: Desktop–Mobile Navigation Parity. Loads for: apps/web (src/components/NavSidebar.tsx, src/components/MobileNavDrawer.tsx, src/components/AppShell.tsx, +1 more)
 - `16-no-page-reload-on-mutation.md`: No Page Reload on Mutation. Loads for: apps/web
-- `17-ui-visual-testing.md`: Mandatory Playwright Visual Testing for UI Changes. Loads for: apps/web; packages/acp-client; packages/terminal; packages/ui; scripts (quality/check-preflight-evidence.ts)
+- `17-ui-visual-testing.md`: Mandatory Playwright Visual Testing for UI Changes. Loads for: apps/web; packages/acp-client; packages/ui; scripts (quality/check-preflight-evidence.ts)
 - `24-no-duplicate-ui-controls.md`: No Duplicate Implementations. Loads for: apps/api; apps/web; packages/operations; packages/shared
 - `26-project-chat-first.md`: Project Chat First. Loads for: apps/api; apps/web
 - `27-vm-agent-staging-refresh.md`: VM Agent Binary Refresh for Staging Tests. Loads for: packages/vm-agent; apps/api
@@ -105,14 +105,14 @@ work, or planning in one of these areas, open the rule yourself.
 - `53-scheduled-handler-isolation-and-liveness-signals.md`: Scheduled Handlers: Isolate Every Step, and Never Use a Liveness Timestamp as an Idleness Signal. Loads for: apps/api; packages/project-data; packages/vm-agent (internal/deploy/artifact_client.go, internal/deploy/compose.go, internal/server/health.go); packages/ai-proxy (src/ai-monthly-cost-cron.ts); packages/app-deployment (src/scheduled/**); packages/repo-hosting (src/github-installation-leak-sweep.ts); packages/agent-email (src/recovery.ts)
 - `54-vm-agent-rollout-compatibility.md`: VM Agent Rollout Compatibility. Loads for: packages/vm-agent; scripts (deploy/resolve-vm-agent-release.sh, quality/deploy-reusable-workflow.test.ts, ci/verify-vm-agent-reproducible-build.sh)
 - `55-runaway-cost-emergency-ops.md`: Runaway-Cost Emergency Operations. Loads for: apps/api
-- `56-clipped-overflow-is-invisible-to-document-checks.md`: Horizontal Overflow Inside `overflow-x-hidden` Is Invisible to Document-Level Checks. Loads for: apps/web; packages/acp-client; packages/terminal; packages/ui
+- `56-clipped-overflow-is-invisible-to-document-checks.md`: Horizontal Overflow Inside `overflow-x-hidden` Is Invisible to Document-Level Checks. Loads for: apps/web; packages/acp-client; packages/ui
 - `56-destructive-provider-ownership-proof.md`: Destructive Provider Ownership Proof. Loads for: packages/providers
 - `57-write-only-cross-boundary-state.md`: Cross-Boundary State With Multiple Consumers Must Be Reconciled, Not Just Reported. Loads for: apps/api; packages/project-data
 - `58-terminal-verdicts-must-match-the-resumer.md`: A "Work Is Unrecoverable" Verdict Must Read The Same Record The Resumer Reads. Loads for: apps/api; packages/project-data (src/do/reconciliation-dead-target.ts)
 - `61-guards-must-cover-every-runtime.md`: A Guard Added for One Runtime Must Be Enforced for Every Runtime. Loads for: apps/api; packages/vm-agent
 - `61-per-cycle-budget-counters.md`: Per-Cycle Budget Counters Must Reset on Success. Loads for: apps/api; packages/project-data
 - `63-widening-a-table-can-delete-an-auth-check.md`: Making a Scoping Column Nullable Silently Deletes Every Check That Used It. Loads for: apps/api; packages/worker-core; packages/project-data; packages/operations
-- `64-unstable-prop-identity-remounts-subtrees.md`: An Object Literal in a Render Body Can Remount an Entire Subtree. Loads for: apps/web; packages/acp-client; packages/terminal; packages/ui; packages/eslint-plugin-sam (src/rules/no-inline-markdown-components.js)
+- `64-unstable-prop-identity-remounts-subtrees.md`: An Object Literal in a Render Body Can Remount an Entire Subtree. Loads for: apps/web; packages/acp-client; packages/ui; packages/eslint-plugin-sam (src/rules/no-inline-markdown-components.js)
 - `65-capped-selection-must-rank-and-disclose.md`: A Capped Selection Must Rank By Its Purpose, And Must Disclose What It Dropped. Loads for: apps/api; packages/project-data; packages/operations; packages/shared (src/types/comments.ts)
 - `66-ownership-handoff-must-record-the-supersession.md`: An Ownership Handoff Must Record That It Happened. Loads for: apps/api
 - `67-shared-predicates-that-trigger-actions.md`: Never Widen a Shared Predicate That Drives an Action. Loads for: apps/api; packages/vm-agent (internal/server/session_snapshot_coordinator.go, internal/server/session_snapshot_coordinator_test.go, internal/server/session_snapshot_errors.go, +1 more); packages/operations (src/idea-identity.ts)

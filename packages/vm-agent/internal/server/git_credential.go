@@ -48,11 +48,31 @@ func (s *Server) handleGitCredential(w http.ResponseWriter, r *http.Request) {
 	// GitLab-bound workspaces vend a broad user OAuth token, so the exchange is
 	// fail-closed: the caller must identify both the host and the repository path
 	// it is requesting credentials for. GitHub/Artifacts keep the empty-allow
-	// behavior because the gh wrapper flow sends host=github.com with no path.
+	// behavior because the gh wrapper of earlier containers sends host=github.com
+	// with no path.
 	boundProvider, _ := s.credentialPathBinding(workspaceID)
 	// Hosted repository write credentials are never valid for a cleartext Git
 	// request. Require the helper's explicit protocol before fetching a token.
 	requestedProtocol := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("protocol")))
+	// The secondary credential must never fall back to the primary
+	// provider, even if an older API ignores the target selector.
+	if remote := s.internalGitRemote(workspaceID); remote != nil && gitrepo.HTTPSAuthoritiesEqual(remote.Host, requestedHost) {
+		if requestedProtocol != "https" || requestedPath != strings.TrimPrefix(remote.Path, "/") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		resp, err := s.fetchGitTokenForTarget(r.Context(), workspaceID, callbackToken, remote.String())
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "failed to fetch internal Git credential")
+			return
+		}
+		if resp.Provider != "artifacts" || resp.CloneURL != remote.String() || resp.Token == "" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		writeGitCredential(w, remote.Host, "x", resp.Token)
+		return
+	}
 	if strings.EqualFold(boundProvider, "artifacts") && requestedProtocol != "https" {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -143,9 +163,22 @@ func (s *Server) handleGitCredential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	writeGitCredential(w, host, username, resp.Token)
+}
+
+func writeGitCredential(w http.ResponseWriter, host, username, token string) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = fmt.Fprintf(w, "protocol=https\nhost=%s\nusername=%s\npassword=%s\n\n", host, username, resp.Token)
+	_, _ = fmt.Fprintf(w, "protocol=https\nhost=%s\nusername=%s\npassword=%s\n\n", host, username, token)
+}
+
+func (s *Server) internalGitRemote(id string) *url.URL {
+	s.workspaceMu.RLock()
+	defer s.workspaceMu.RUnlock()
+	if runtime := s.workspaces[id]; runtime != nil {
+		return gitrepo.InternalRemote(runtime.InternalGitURL)
+	}
+	return nil
 }
 
 func credentialHostMatchesRequest(resolvedHost, requestedHost string) bool {
@@ -243,6 +276,10 @@ func (s *Server) fetchGitTokenForWorkspace(ctx context.Context, workspaceID, cal
 }
 
 func (s *Server) fetchGitTokenResponseForWorkspace(ctx context.Context, workspaceID, callbackToken string) (*gitTokenResponse, error) {
+	return s.fetchGitTokenForTarget(ctx, workspaceID, callbackToken, "")
+}
+
+func (s *Server) fetchGitTokenForTarget(ctx context.Context, workspaceID, callbackToken, internalURL string) (*gitTokenResponse, error) {
 	targetWorkspaceID, effectiveToken, err := s.gitTokenRequestCredentials(workspaceID, callbackToken)
 	if err != nil {
 		return nil, err
@@ -253,6 +290,9 @@ func (s *Server) fetchGitTokenResponseForWorkspace(ctx context.Context, workspac
 		strings.TrimRight(s.config.ControlPlaneURL, "/"),
 		targetWorkspaceID,
 	)
+	if internalURL != "" {
+		endpoint += "?target=internal&remote=" + url.QueryEscape(internalURL)
+	}
 	total, attemptTimeout, attempts, delay := s.gitTokenRetryConfig()
 	ctx, cancel := context.WithTimeout(ctx, total)
 	defer cancel()

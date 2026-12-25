@@ -9,7 +9,7 @@ import {
   ATTACHMENT_PREVIEW_TEXT_MAX_LINES,
   type AttachmentInfo,
   pluralLines,
-} from './attachment-kind';
+} from '../../file-card/attachment-kind';
 import { AttachmentPreviewFallback } from './AttachmentPreviewFallback';
 import type { TextStats } from './useLocalFilePreview';
 

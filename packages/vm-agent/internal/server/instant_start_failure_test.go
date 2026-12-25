@@ -93,7 +93,7 @@ type instantStartupScenario struct {
 	name, mode                                                               string
 	freshWorkspace, previousPrompt, previousACP, restored, sibling, retry503 bool
 	siblingDuringHandshake, stoppedSibling                                   bool
-	terminalDuringHandshake                                                  bool
+	holdHandshake                                                            bool
 	handleExtra                                                              func(http.ResponseWriter, *http.Request) bool
 }
 
@@ -194,7 +194,7 @@ func newInstantStartupFixture(t *testing.T, tc instantStartupScenario) *instantS
 	s.config.ACPTerminalActivityReportBackoff = time.Millisecond
 	s.config.ACPActivityReportTimeout = time.Second
 	launcher := instantRejectedACPLauncher{}
-	if tc.siblingDuringHandshake || tc.terminalDuringHandshake {
+	if tc.siblingDuringHandshake || tc.holdHandshake {
 		launcher.handshakeBarrierURL = control.URL + "/handshake-barrier"
 	}
 	s.acpConfig = acp.GatewayConfig{ControlPlaneURL: control.URL, CallbackToken: "test-token", NodeID: "node-test", ProcessLauncher: launcher, ContainerWorkDir: bin, SettingsResolved: true, TerminalActivityReportAttempts: 1, ActivityReportTimeout: time.Second}

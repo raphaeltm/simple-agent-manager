@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   getWorkspace: vi.fn(),
-  getTerminalToken: vi.fn(),
+  getWorkspaceConnectionToken: vi.fn(),
   listAgentSessions: vi.fn(),
   listWorkspaceEvents: vi.fn(),
   listAgents: vi.fn(),
@@ -26,7 +26,7 @@ vi.mock('../../../src/components/AuthProvider', () => ({
 vi.mock('../../../src/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/lib/api')>()),
   getWorkspace: mocks.getWorkspace,
-  getTerminalToken: mocks.getTerminalToken,
+  getWorkspaceConnectionToken: mocks.getWorkspaceConnectionToken,
   listAgentSessions: mocks.listAgentSessions,
   listWorkspaceEvents: mocks.listWorkspaceEvents,
   listAgents: mocks.listAgents,
@@ -58,10 +58,6 @@ vi.mock('../../../src/config/features', () => ({
   useFeatureFlags: () => ({}),
 }));
 
-vi.mock('@simple-agent-manager/terminal', () => ({
-  Terminal: () => <div data-testid="terminal" />,
-  MultiTerminal: () => <div data-testid="multi-terminal" />,
-}));
 
 import { Workspace } from '../../../src/pages/workspace';
 import { QueryTestWrapper } from '../../test-utils/query-test-utils';
@@ -86,7 +82,7 @@ describe('Workspace toolbar declutter', () => {
       updatedAt: '2026-01-01T00:00:00.000Z',
       url: 'https://ws-ws-1.example.com',
     });
-    mocks.getTerminalToken.mockResolvedValue({ token: 'test-token' });
+    mocks.getWorkspaceConnectionToken.mockResolvedValue({ token: 'test-token' });
     mocks.listAgentSessions.mockResolvedValue([]);
     mocks.listWorkspaceEvents.mockResolvedValue({ events: [], nextCursor: null });
     mocks.listAgents.mockResolvedValue([]);

@@ -90,6 +90,8 @@ export async function reserveWorkspacePlacement(
   }
   const admission = buildWorkspaceAdmissionSql(input, policy, policy.lifetimeAdmissionCutoffAgeMs);
   const taskLifecyclePredicate = buildTaskLifecyclePlacementPredicate(input.taskLifecycleGuard);
+  // Bind the first VM runtime before dispatch signs the workspace token and
+  // agent bootstrap issues its MCP token. Restarts rotate this value separately.
   const result = await database
     .prepare(
       `${admission.sql}
@@ -100,14 +102,14 @@ export async function reserveWorkspacePlacement(
           resource_requirements_json,
           resolved_reservation_json,
           ${CAPACITY_PLACEMENT_SNAPSHOT_SQL_COLUMNS},
-          creating_started_at, created_at, updated_at)
+          creating_started_at, created_at, updated_at, callback_generation)
        -- vm_location is where the workspace actually runs: ranking can choose a node outside the
        -- requested (default) location, and a later wake prefers this value.
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'creating', ?, COALESCE(n.vm_location, ?), ?, ?, ?,
           ?,
           requested.reservation_json,
           ${CAPACITY_PLACEMENT_SNAPSHOT_SQL_PLACEHOLDERS},
-          ?, ?, ?
+          ?, ?, ?, lower(hex(randomblob(16)))
        FROM node_scope n, requested_reservation requested, active_reservations active, admission_policy policy
          WHERE ${workspaceAdmissionEligibilitySql()}
          AND (? IS NULL OR active.startup_backlog <= ?)
@@ -176,6 +178,7 @@ export async function attachPrecreatedWorkspacePlacement(
        )
        UPDATE workspaces
        SET node_id = ?,
+           callback_generation = COALESCE(callback_generation, lower(hex(randomblob(16)))),
            status = 'creating',
            vm_size = ?,
            vm_location = COALESCE((SELECT vm_location FROM node_scope), ?),

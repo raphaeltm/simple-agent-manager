@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   getWorkspace: vi.fn(),
-  getTerminalToken: vi.fn(),
+  getWorkspaceConnectionToken: vi.fn(),
   listWorkspaceEvents: vi.fn(),
   listAgentSessions: vi.fn(),
   listAgentSessionsLive: vi.fn(),
@@ -33,7 +33,7 @@ vi.mock('../../../../src/components/AuthProvider', () => ({
 vi.mock('../../../../src/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../src/lib/api')>()),
   getWorkspace: mocks.getWorkspace,
-  getTerminalToken: mocks.getTerminalToken,
+  getWorkspaceConnectionToken: mocks.getWorkspaceConnectionToken,
   listWorkspaceEvents: mocks.listWorkspaceEvents,
   listAgentSessions: mocks.listAgentSessions,
   listAgentSessionsLive: mocks.listAgentSessionsLive,
@@ -49,10 +49,6 @@ vi.mock('../../../../src/lib/api', async (importOriginal) => ({
   getClientErrorsApiUrl: () => 'https://api.example.com/api/client-errors',
 }));
 
-vi.mock('@simple-agent-manager/terminal', () => ({
-  Terminal: () => <div data-testid="terminal">terminal</div>,
-  MultiTerminal: () => <div data-testid="multi-terminal">multi-terminal</div>,
-}));
 
 vi.mock('@simple-agent-manager/acp-client', () => ({
   useAcpMessages: () => ({
@@ -120,7 +116,6 @@ vi.mock('../../../../src/components/UserMenu', () => ({
 
 vi.mock('../../../../src/config/features', () => ({
   useFeatureFlags: () => ({
-    multiTerminal: false,
     conversationView: false,
     mobileOptimized: true,
     debugMode: false,
@@ -226,7 +221,7 @@ describe('Workspace page: Stop on a chat-linked workspace', () => {
       })),
     });
     mocks.getWorkspace.mockResolvedValue(workspace());
-    mocks.getTerminalToken.mockResolvedValue({
+    mocks.getWorkspaceConnectionToken.mockResolvedValue({
       token: 'tok_123',
       expiresAt: '2026-02-08T01:00:00.000Z',
       workspaceUrl: 'https://ws-ws-123.example.com',

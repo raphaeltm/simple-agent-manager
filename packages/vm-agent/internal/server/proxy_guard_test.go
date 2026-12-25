@@ -117,7 +117,7 @@ func (h *relayHarness) sign(claims auth.Claims) string {
 	return signed
 }
 
-// portProxyToken mirrors signTerminalToken('port-proxy', workspaceId) in the API.
+// portProxyToken mirrors signWorkspaceConnectionToken('port-proxy', workspaceId) in the API.
 func (h *relayHarness) portProxyToken() string {
 	return h.sign(auth.Claims{
 		RegisteredClaims: jwt.RegisteredClaims{

@@ -271,7 +271,7 @@ async function setupMocks(page: Page) {
     if (path === '/api/projects/proj-theme-1') return fulfill(route, MOCK_PROJECT);
     if (path === '/api/projects/proj-theme-1/sessions')
       return fulfill(route, { sessions: [], total: 0, hasMore: false });
-    if (path === '/api/terminal/token') {
+    if (path === '/api/workspace-connection/token') {
       return fulfill(route, {
         token: 'workspace-token',
         expiresAt: new Date(Date.now() + 86400000).toISOString(),
@@ -327,7 +327,6 @@ async function setupMocks(page: Page) {
     return fulfill(route, {});
   });
 
-  await page.route('**/terminal/ws**', (route) => route.abort());
   await page.route('**/api/nodes/*/logs/stream**', (route) => route.abort());
 }
 

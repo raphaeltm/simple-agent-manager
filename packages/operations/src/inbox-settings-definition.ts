@@ -42,7 +42,7 @@ export const INBOX_SETTINGS = [
   {
     name: 'inbox.linksMax',
     defaultValue: 20,
-    description: 'Links one inbox item may carry.',
+    description: 'Links one inbox item, or one agent response, may carry.',
     range: { min: 0, max: 100 },
   },
   {
@@ -71,6 +71,27 @@ export const INBOX_SETTINGS = [
     defaultValue: 4_000,
     description: 'Characters of a typed inbox answer or comment.',
     range: { min: 100, max: 20_000 },
+  },
+  {
+    name: 'inbox.conversationUpdatesMax',
+    defaultValue: 100,
+    description:
+      'Update notes one read of an inbox item returns: the newest ones, oldest first. An agent writes one note each time it edits its item; older notes are read a page at a time.',
+    range: { min: 10, max: 500 },
+  },
+  {
+    name: 'inbox.itemFilesMax',
+    defaultValue: 100,
+    description:
+      'Files listed and counted for one inbox item, and how many of its newest responses with links are read to find them. Past either, the count shows as a minimum and the item says older files are not listed. The inbox list reads at most this many rows for each item on a page.',
+    range: { min: 10, max: 500 },
+  },
+  {
+    name: 'inbox.updateNoteMaxChars',
+    defaultValue: 300,
+    description:
+      'Characters of the short reason an agent may add when it edits its inbox item. Longer notes are refused.',
+    range: { min: 40, max: 2_000 },
   },
   // System error items (slice E, `inbox-error-core.ts`).
   {

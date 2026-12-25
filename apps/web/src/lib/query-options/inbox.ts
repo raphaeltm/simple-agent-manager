@@ -16,7 +16,12 @@ export const inboxQueryKeys = {
   lists: (queryScope: string) => [...inboxQueryKeys.all(queryScope), 'list'] as const,
   /** `pageSize` is part of the key: the Inbox page reads bigger pages than the Overview. */
   list: (queryScope: string, projectId: string | null, filter: InboxFilter, pageSize?: number) =>
-    [...inboxQueryKeys.lists(queryScope), projectId ?? 'all', filter, pageSize ?? 'default'] as const,
+    [
+      ...inboxQueryKeys.lists(queryScope),
+      projectId ?? 'all',
+      filter,
+      pageSize ?? 'default',
+    ] as const,
   counts: (queryScope: string) => [...inboxQueryKeys.all(queryScope), 'count'] as const,
   count: (queryScope: string, projectId: string | null) =>
     [...inboxQueryKeys.counts(queryScope), projectId ?? 'all'] as const,
@@ -35,6 +40,7 @@ export const inboxQueryKeys = {
       'conversation',
       from.replyCursor ?? null,
       from.responseCursor ?? null,
+      from.updateCursor ?? null,
     ] as const,
 };
 
