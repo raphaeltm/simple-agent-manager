@@ -1,5 +1,5 @@
 /**
- * A permission declined by an inbox reply stays listed until the person archives it (0279).
+ * A permission declined by an inbox reply stays listed until the person archives it (0280).
  * Real browser routes → operations → D1 / ProjectData / interaction store, plus the real MCP
  * agent tools: the request comes from the VM callback route, the decline from the reply route,
  * the agent's response from `inbox_write respond`, and the archive from the archive route.
@@ -316,6 +316,58 @@ describe('archiving a permission declined by an inbox reply', () => {
     // The agent can no longer bring it back by responding.
     expect(await agentRespondError(s, ref)).toMatch(/not found/i);
     expect(await needsYou(s)).toEqual({ refs: [], count: 0 });
+  });
+
+  it('an archive whose ledger stamp failed can be retried to completion, once', async () => {
+    const s = await seed();
+    const ref = await requestPermission(s, 'Stamp-failure request');
+    const reply = await post(`${itemPath(s, ref)}/reply`, s.ownerCookie, {
+      content: 'No, not that one.',
+    });
+    expect(reply.status, JSON.stringify(reply.body)).toBe(202);
+    expect((await post(`${itemPath(s, ref)}/archive`, s.ownerCookie)).status).toBe(200);
+    // The interaction archive committed; the D1 stamp after it did not.
+    await testEnv.DATABASE.prepare(
+      'UPDATE inbox_replies SET archived_at = NULL WHERE project_id = ? AND item_ref = ?'
+    )
+      .bind(s.projectId, ref)
+      .run();
+
+    const retried = await post(`${itemPath(s, ref)}/archive`, s.ownerCookie);
+    expect(retried.status, JSON.stringify(retried.body)).toBe(200);
+    const unstamped = await testEnv.DATABASE.prepare(
+      'SELECT COUNT(*) AS n FROM inbox_replies WHERE project_id = ? AND item_ref = ? AND archived_at IS NULL'
+    )
+      .bind(s.projectId, ref)
+      .first<{ n: number }>();
+    expect(unstamped?.n).toBe(0);
+    // A completed archive stays refused.
+    expect((await post(`${itemPath(s, ref)}/archive`, s.ownerCookie)).status).toBe(409);
+
+    await settle(s);
+    const detail = await get<InboxItemResponse>(itemPath(s, ref), s.ownerCookie);
+    expect(detail.body.item.status).toBe('archived');
+    expect(await needsYou(s)).toEqual({ refs: [], count: 0 });
+  });
+
+  it('a live-permission archive that finds its decline already archived is a conflict', async () => {
+    const s = await seed();
+    const ref = await requestPermission(s, 'Concurrent archive request');
+    const reply = await post(`${itemPath(s, ref)}/reply`, s.ownerCookie, {
+      content: 'Not now.',
+    });
+    expect(reply.status, JSON.stringify(reply.body)).toBe(202);
+    // A concurrent archive of the settled decline stamped every row first.
+    await testEnv.DATABASE.prepare(
+      'UPDATE inbox_replies SET archived_at = ? WHERE project_id = ? AND item_ref = ?'
+    )
+      .bind(Date.now(), s.projectId, ref)
+      .run();
+    const open = await get<InboxItemResponse>(itemPath(s, ref), s.ownerCookie);
+    expect(open.body.item.status).toBe('open');
+
+    const archived = await post(`${itemPath(s, ref)}/archive`, s.ownerCookie);
+    expect(archived.status, JSON.stringify(archived.body)).toBe(409);
   });
 
   it('a follow-up reply adds a rejection row, and the archive closes them all', async () => {

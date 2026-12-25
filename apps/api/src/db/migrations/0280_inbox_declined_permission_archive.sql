@@ -4,6 +4,11 @@
 -- archived it, so it leaves "needs you" and lists under Archived.
 --
 -- Additive: one nullable column. Existing rows read as not archived, exactly as before.
+--
+-- Renumbered 0279 -> 0280 after main took 0279. Staging applied this migration as
+-- 0279_inbox_declined_permission_archive.sql; D1_MIGRATION_ALIAS_REPAIRS
+-- (scripts/deploy/d1-migration-aliases.ts) records this file as applied there instead of
+-- re-running the ADD COLUMN.
 ALTER TABLE inbox_replies ADD COLUMN archived_at INTEGER;
 
 -- The inbox list and badge count read MAX(archived_at) beside replied_at for every rejected

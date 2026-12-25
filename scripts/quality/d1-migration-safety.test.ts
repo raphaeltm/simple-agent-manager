@@ -1,5 +1,9 @@
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it, vi } from 'vitest';
 
+import { D1_MIGRATION_ALIAS_REPAIRS } from '../deploy/d1-migration-aliases';
 import {
   type D1MigrationSafetyRunner,
   type D1TableCount,
@@ -395,6 +399,55 @@ describe('D1 migration safety gates', () => {
     expect(runner.commands.filter((command) => command.includes('migrations apply'))).toHaveLength(
       1
     );
+  });
+
+  it('records the renumbered declined-permission archive migration when staging applied it as 0279', () => {
+    const runner = new FakeRunner(
+      { main: ['d1_migrations', 'inbox_replies'] },
+      { 'main:inbox_replies': [2] },
+      { main: 0 },
+      { main: ['0279_inbox_declined_permission_archive.sql'] },
+      { 'main:inbox_replies': ['id', 'project_id', 'item_ref', 'archived_at'] }
+    );
+
+    runSafeRemoteMigrations({
+      environment: 'staging',
+      databases: [{ binding: 'DATABASE', name: 'main' }],
+      runner,
+    });
+
+    const commands = runner.commands.join('\n');
+    expect(commands).toContain('INSERT INTO "d1_migrations" (name, applied_at)');
+    expect(commands).toContain('0280_inbox_declined_permission_archive.sql');
+  });
+
+  it('replays nothing for the declined-permission archive alias when the column is missing', () => {
+    const runner = new FakeRunner(
+      { main: ['d1_migrations', 'inbox_replies'] },
+      { 'main:inbox_replies': [2] },
+      { main: 0 },
+      { main: ['0279_inbox_declined_permission_archive.sql'] },
+      { 'main:inbox_replies': ['id', 'project_id', 'item_ref'] }
+    );
+
+    runSafeRemoteMigrations({
+      environment: 'staging',
+      databases: [{ binding: 'DATABASE', name: 'main' }],
+      runner,
+    });
+
+    expect(runner.commands.join('\n')).not.toContain(
+      'INSERT INTO "d1_migrations" (name, applied_at)'
+    );
+  });
+
+  it('points every alias at a migration file that exists, and never at its legacy name', () => {
+    expect(D1_MIGRATION_ALIAS_REPAIRS.length).toBeGreaterThanOrEqual(3);
+    const files = new Set(readdirSync(join(process.cwd(), 'apps/api/src/db/migrations')));
+    for (const alias of D1_MIGRATION_ALIAS_REPAIRS) {
+      expect(files.has(alias.currentName), alias.currentName).toBe(true);
+      expect(files.has(alias.legacyName), alias.legacyName).toBe(false);
+    }
   });
 
   it('does not record the corrected workspace eviction migration without the legacy ledger entry', () => {
