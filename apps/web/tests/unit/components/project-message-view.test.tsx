@@ -2569,7 +2569,11 @@ describe('ProjectMessageView — inline idle indicator', () => {
     vi.useRealTimers();
   });
 
-  function renderIdleConversation(sessionId: string, status: 'active' | 'sleeping', taskId: string) {
+  function renderIdleConversation(
+    sessionId: string,
+    status: 'active' | 'sleeping',
+    taskId: string
+  ) {
     const session = {
       ...makeSession(sessionId, status),
       isIdle: true,

@@ -289,7 +289,13 @@ describe('useSessionReducer hook (batching)', () => {
       [{ type: 'attention.resolved', payload: { sessionId, markerId: 'stale' } }, 0],
       [{ type: 'session.failed', payload: { sessionId: 'missing' } }, 0],
       [{ type: 'session.updated', payload: { sessionId, topic: 'new' } }, 1],
-      [{ type: 'session.created', payload: { id: 'other', createdAt: 1, status: 'active', messageCount: 0 } }, 2],
+      [
+        {
+          type: 'session.created',
+          payload: { id: 'other', createdAt: 1, status: 'active', messageCount: 0 },
+        },
+        2,
+      ],
       [{ type: 'session.agent_completed', payload: { sessionId, agentCompletedAt: 2 } }, 3],
     ];
     let sessions = [row];
