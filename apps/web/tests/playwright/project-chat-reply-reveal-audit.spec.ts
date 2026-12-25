@@ -1,6 +1,7 @@
-import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
-import { assertNoOverflow, screenshot, setupProjectChatMocks } from './audit-helpers';
+import { assertNoOverflow, screenshot } from './audit-helpers';
+import { setupLiveChat } from './live-chat-fixture';
 
 const projectId = 'reveal-audit-project';
 const sessionId = 'reveal-audit-session';
@@ -33,40 +34,10 @@ async function watchReply(page: Page) {
 }
 
 test('a reply on screen keeps its text and place while a new batch is typed', async ({ page }) => {
-  let socket: WebSocketRoute | undefined;
-  await page.routeWebSocket(/\/api\/projects\/[^/]+\/sessions\/ws/, (ws) => {
-    if (new URL(ws.url()).searchParams.get('sessionId') === sessionId) socket = ws;
-    ws.onMessage((raw) => {
-      if (JSON.parse(String(raw)).type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
-    });
-  });
-  await setupProjectChatMocks(page, {
+  const socket = await setupLiveChat(page, {
     projectId,
-    project: {
-      id: projectId,
-      name: 'Reveal audit',
-      repository: 'example/audit',
-      repoProvider: 'github',
-    },
-    session: {
-      id: sessionId,
-      workspaceId: null,
-      taskId: null,
-      topic: 'A reply in progress',
-      status: 'active',
-      messageCount: 1,
-      startedAt: Date.now() - 1000,
-      lastMessageAt: Date.now(),
-      createdAt: 100,
-      updatedAt: 100,
-      endedAt: null,
-      cleanupAt: null,
-      isIdle: false,
-      agentCompletedAt: null,
-      agentSessionId: null,
-      viewerAccess: 'owner',
-      agentType: 'openai-codex',
-    },
+    sessionId,
+    topic: 'A reply in progress',
     messages: [
       {
         id: 'reply',
@@ -81,14 +52,14 @@ test('a reply on screen keeps its text and place while a new batch is typed', as
   });
   await page.goto(`/projects/${projectId}/chat/${sessionId}`);
   await expect(page.getByRole('heading', { name: 'What I found' })).toBeVisible();
-  await expect.poll(() => socket !== undefined).toBe(true);
+  await expect.poll(() => socket() !== undefined).toBe(true);
   await page.waitForTimeout(500);
 
   const scroller = page.locator('[data-sam-conversation-scroller]');
   const scrollTop = () => scroller.evaluate((element) => element.scrollTop);
   const placeBefore = await scrollTop();
   const readLengths = await watchReply(page);
-  const send = (type: string, payload: object) => socket!.send(JSON.stringify({ type, payload }));
+  const send = (type: string, payload: object) => socket()!.send(JSON.stringify({ type, payload }));
 
   // The VM agent reports `prompting` again about once a minute; the next batch follows it.
   send('session.activity', { sessionId, activity: 'prompting', promptStartedAt: Date.now() });
