@@ -408,9 +408,9 @@ Two settings bound the agent tools that manage Library files:
 
 ### Project file library cleanup
 
-| Variable                                    | Default | Description                                                                                                                                          |
-| ------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LIBRARY_PROJECT_DELETE_CLEANUP_BATCH_SIZE` | `1000`  | Maximum project-owned library objects listed and deleted per R2 page after project deletion. Values above R2's 1,000-object page maximum are capped. |
+| Variable                                    | Default | Description                                                                                                                                                              |
+| ------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `LIBRARY_PROJECT_DELETE_CLEANUP_BATCH_SIZE` | `1000`  | Maximum project-owned library and chat-attachment objects listed and deleted per R2 page after project deletion. Values above R2's 1,000-object page maximum are capped. |
 
 ### Deployment release and compose artifact retention
 
@@ -445,20 +445,31 @@ then re-derives references from the remaining manifests
 Pulumi updates the existing assets bucket lifecycle resource on upgrades and creates
 the same rules on clean installs (`infra/resources/storage.ts:r2BucketLifecycle`).
 `temp-uploads/` is transient browser-upload staging; `tts/` is a regenerable audio
-cache. Durable `library/` content is deleted only with its project, and reachable
+cache. Durable `library/` content is deleted only with its project, as are the files
+people sent in chats under `chat-attachments/` (`deleteProjectChatAttachments`,
+`apps/api/src/services/chat-attachments.ts`). That deletion is one attempt, made after
+the project's rows are gone (the project delete route,
+`apps/api/src/routes/projects/crud.ts`), and is not retried. If it fails, the API logs
+`project_delete.library_cleanup_failed` or
+`project_delete.chat_attachment_cleanup_failed` with the project ID; a cleanup the
+platform ends early logs neither that nor its `..._cleanup_completed` line. Objects
+left behind can no longer be read through SAM, but they stay in the bucket until an
+operator deletes the `library/<projectId>/` and `chat-attachments/<projectId>/`
+prefixes with an S3-compatible tool. Reachable
 `compose-image-artifacts/` are governed by deployment release retention. Archived
 ProjectData tool payloads stay private and retrievable through Worker/MCP access
 paths while message rows retain their text in the Durable Object, so these durable
 prefixes do not have age-only lifecycle rules.
 
-| Pulumi option               | Default | Object prefix                 | Description                                                        |
-| --------------------------- | ------- | ----------------------------- | ------------------------------------------------------------------ |
-| `sessionSnapshotTtlDays`    | `7`     | `session-snapshots/`          | Worker-owned retention from actual sleep; no age-only R2 lifecycle |
-| `diagnosticIncidentTtlDays` | `7`     | configured private            | Private diagnostic artifact retention                              |
-| `tempUploadTtlDays`         | `1`     | `temp-uploads/`               | Abandoned presigned browser upload retention                       |
-| `ttsTtlDays`                | `30`    | `tts/`                        | Regenerable TTS audio-cache retention                              |
-| n/a                         | n/a     | `project-data/tool-payloads/` | Private ProjectData archive; Worker-owned retention only           |
-| n/a                         | n/a     | `resource-history/`           | Private workspace resource chunks; Worker-owned retention only     |
+| Pulumi option               | Default | Object prefix                 | Description                                                               |
+| --------------------------- | ------- | ----------------------------- | ------------------------------------------------------------------------- |
+| `sessionSnapshotTtlDays`    | `7`     | `session-snapshots/`          | Worker-owned retention from actual sleep; no age-only R2 lifecycle        |
+| `diagnosticIncidentTtlDays` | `7`     | configured private            | Private diagnostic artifact retention                                     |
+| `tempUploadTtlDays`         | `1`     | `temp-uploads/`               | Abandoned presigned browser upload retention                              |
+| `ttsTtlDays`                | `30`    | `tts/`                        | Regenerable TTS audio-cache retention                                     |
+| n/a                         | n/a     | `project-data/tool-payloads/` | Private ProjectData archive; Worker-owned retention only                  |
+| n/a                         | n/a     | `resource-history/`           | Private workspace resource chunks; Worker-owned retention only            |
+| n/a                         | n/a     | `chat-attachments/`           | Files people sent in chats; kept until the project is deleted, no setting |
 
 All TTL options must be positive integers. Set overrides with `pulumi config set`
 against the target stack before running its deployment workflow.
@@ -561,7 +572,7 @@ VM failures use a durable local SQLite outbox and a private R2 artifact. Generat
 
 The VM Agent process accepts the corresponding `ERROR_REPORT_*` overrides for flush interval, batch size/bytes, outbox size and path, SQLite busy timeout, HTTP timeout, retry bounds, attempts, spool path/bytes, artifact bytes, retention, collector timeout/count/concurrency, document bytes, recursive value depth/items, string bytes, structured event limit, response-read bytes, and persisted-error bytes. Generated deployments pass these validated values through cloud-init into the VM Agent systemd service, so overrides apply to newly provisioned nodes. Defaults are listed in `apps/api/.env.example`; the common defaults are a 32 KiB error batch, 1,000-row outbox, 2 MiB artifact, 20 MiB spool, and 24-hour local retention.
 
-Pulumi options `diagnosticIncidentPrefix` (default `diagnostic-incidents`) and `diagnosticIncidentTtlDays` (default `7`, any positive integer) configure the private prefix and an independent R2 lifecycle rule. They do not require a separate bucket or manually managed Worker variable. The prefix cannot begin with the application-owned namespaces `agents`, `cli`, `compose-image-artifacts`, `library`, `resource-history`, `session-snapshots`, `temp-uploads`, or `tts`, because the lifecycle would otherwise expire unrelated objects.
+Pulumi options `diagnosticIncidentPrefix` (default `diagnostic-incidents`) and `diagnosticIncidentTtlDays` (default `7`, any positive integer) configure the private prefix and an independent R2 lifecycle rule. They do not require a separate bucket or manually managed Worker variable. The prefix cannot begin with the application-owned namespaces `agents`, `chat-attachments`, `cli`, `compose-image-artifacts`, `library`, `resource-history`, `session-snapshots`, `temp-uploads`, or `tts`, because the lifecycle would otherwise expire unrelated objects.
 
 ### Platform Feedback Triage
 
@@ -1880,6 +1891,17 @@ Files attached to a project chat message are staged in R2 and delivered with the
 enforces the built-in size and count limits as well, so lowering those takes effect but raising
 them doesn't; the upload-link lifetime isn't checked in the browser. Set them in `wrangler.toml`
 `[vars]`.
+
+The staged upload is temporary (`temp-uploads/`, removed after `tempUploadTtlDays`). Just before a
+message is accepted, SAM also keeps a copy of each of its files under `chat-attachments/<projectId>/`
+(`keepChatAttachments()` in `apps/api/src/services/chat-attachments.ts`) so the sender and the
+project's members can open them again from the chat and the inbox. The copy is best effort: it
+is tried twice, and if both tries fail the message is still sent, the API logs
+`chat_attachments.keep_failed`, and the file's card says it is no longer available. A copy is
+written once and never replaced. Kept copies have no setting of their own: the limits below
+bound what can be sent, the copies do not count against the Library storage limit, and they are
+deleted with the project (one attempt; see
+[R2 object lifecycle retention](#r2-object-lifecycle-retention)).
 
 | Variable                            | Default              | Description                  |
 | ----------------------------------- | -------------------- | ---------------------------- |

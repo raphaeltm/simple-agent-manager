@@ -3,8 +3,8 @@
  * give, and the two reads that are not a plain `<img>` or `<video>` (a PDF's cover, a
  * recording's length).
  *
- * A Library file is read from its preview URL, which costs the API a full read of the stored
- * file per request. A picture or a PDF is downloaded whole to be drawn, so a card reads one only
+ * A stored file (a Library file, or a file a person sent in a chat) is read from the API, which
+ * for a Library file costs a full read of the stored file per request. A picture or a PDF is downloaded whole to be drawn, so a card reads one only
  * up to `FILE_STILL_MAX_BYTES`; a video is asked for its head, up to the preview's inline
  * ceiling. The request states that ceiling (`cardReadUrl`), so the API refuses a file that has
  * grown past it since the card learned its size. A local file (the composer) costs nothing to
@@ -29,8 +29,11 @@ import {
 import { useObjectUrl } from './useObjectUrl';
 
 export type FileSource =
-  /** A Library file's preview URL. `version` changes when the file's bytes do. */
-  | { from: 'library'; url: string; version?: string }
+  /**
+   * A stored file's read URL: a Library file's preview, or a file a person sent in a chat. Both
+   * take `maxBytes` and answer 404 once the file is gone. `version` changes when the bytes do.
+   */
+  | { from: 'stored'; url: string; version?: string }
   /** A file the person picked, not uploaded or not read back. */
   | { from: 'local'; file: File };
 
@@ -59,11 +62,12 @@ export function stillKindOf(file: CardFile): StillKind | null {
   const local = source.from === 'local';
   const info = fileInfo(file);
   let kind: StillKind | null = null;
-  // A local SVG draws through <img>, where its scripts never run; the Library does not serve one.
+  // A local SVG draws through <img>, where its scripts never run; the API does not serve one.
   if (local ? info.kind === 'image' : isPreviewableImageMime(mimeType, name)) kind = 'image';
   else if (isVideoMime(mimeType, name)) kind = 'video';
   else if (isPdfMime(mimeType, name)) kind = 'pdf';
-  // The Library's preview does not serve audio, so only a local recording can give its length.
+  // Only a local recording gives its length: a stored one is not read for a card (a Library
+  // read costs the API the whole file), it plays in the viewer.
   else if (local && info.category === 'audio') kind = 'audio';
   if (!kind) return null;
   const size = file.sizeBytes ?? (local ? source.file.size : undefined);
@@ -76,19 +80,20 @@ export function stillKindOf(file: CardFile): StillKind | null {
   return size > (local ? FILE_PREVIEW_INLINE_MAX_BYTES : stillCeiling(kind)) ? null : kind;
 }
 
-/** The most a card reads of a Library file: a picture or a PDF comes whole, a video by its head. */
+/** The most a card reads of a stored file: a picture or a PDF comes whole, a video by its head. */
 function stillCeiling(kind: StillKind): number {
   return kind === 'video' ? FILE_PREVIEW_INLINE_MAX_BYTES : FILE_STILL_MAX_BYTES;
 }
 
 /**
- * The URL a card reads a Library file from. It states the ceiling, which the preview route
- * enforces against the file as stored now (`maxBytes`, `apps/api/src/routes/library.ts`): the
- * size a card was told can describe an earlier version. It names the version too, so a file
+ * The URL a card reads a stored file from. It states the ceiling, which the route enforces
+ * against the file as stored now (`maxBytes`, `inlinePreviewCeiling` in
+ * `apps/api/src/services/file-serving-policy.ts`): the size a card was told can describe an
+ * earlier version. It names the version too, so a file
  * replaced under the same id is asked for again instead of shown from the browser's memory.
  */
 export function cardReadUrl(
-  source: Extract<FileSource, { from: 'library' }>,
+  source: Extract<FileSource, { from: 'stored' }>,
   kind: StillKind
 ): string {
   const query = new URLSearchParams({ maxBytes: String(stillCeiling(kind)) });
@@ -108,7 +113,7 @@ export function useSourceUrl(
 ): string | null {
   const objectUrl = useObjectUrl(source?.from === 'local' ? source.file : null);
   if (!source || !kind) return null;
-  return source.from === 'library' ? cardReadUrl(source, kind) : objectUrl;
+  return source.from === 'stored' ? cardReadUrl(source, kind) : objectUrl;
 }
 
 /** The file is no longer there (404), as opposed to a read that failed. */
@@ -139,7 +144,7 @@ async function fetchBytes(url: string): Promise<ArrayBuffer> {
 }
 
 /**
- * A file's bytes. A Library file is read in its turn (`still-queue.ts`); a read the API had no
+ * A file's bytes. A stored file is read in its turn (`still-queue.ts`); a read the API had no
  * room for is tried once more after a pause, in a new turn.
  */
 async function readBytes(source: FileSource): Promise<ArrayBuffer> {
@@ -167,7 +172,7 @@ export function usePdfCover(
   const { source, sizeBytes } = file;
   const local = source?.from === 'local' ? source.file : null;
   const remoteKey =
-    source?.from === 'library' ? `${source.url}|${source.version ?? ''}|${sizeBytes ?? ''}` : null;
+    source?.from === 'stored' ? `${source.url}|${source.version ?? ''}|${sizeBytes ?? ''}` : null;
   const [drawn, setDrawn] = useState<{ of: string | File; cover: PdfCover } | null>(null);
   const onGoneRef = useRef(onGone);
   useEffect(() => {
