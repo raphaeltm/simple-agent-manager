@@ -189,6 +189,14 @@ and the result item, with the follow-up options (a retention rule on the prefix)
       (`ATTACHED_FILES_SECTION_END`), so a person's own words after a look-alike list are never
       hidden; Tab is left to the browser inside a player, so its own controls are reachable; two
       files written on two lines still sit side by side
+- [x] Found on staging2 with a real agent (`73587f95c`): a task's first message sent with a file
+      was stored and shown twice, the second time as the agent's copy ending with the workspace
+      path list. The duplicate is older than this slice (the row at submit holds the message
+      alone, the agent is sent the message plus the list), but the slice promises the list is not
+      shown. Fixed in `persistMessageBatch`: the agent's copy is the same message when the text
+      before the generated list is a stored message that has files. Test with three copies and
+      two controls in `project-data-do.test.ts`; both parts of the guard removed once. Related
+      cases not reproduced: `2026-12-25-first-message-shown-twice-with-profile-instructions.md`
 
 ### Docs
 
