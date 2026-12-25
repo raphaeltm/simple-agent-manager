@@ -216,6 +216,11 @@
       "homepageUrl": "https://github.com/nodeca/pako",
       "necessity": "Incremental zlib Inflate callbacks let the self-host-only git engine enforce output budgets before retaining decompressed objects; native one-shot decompression cannot apply those bounds. Excluded from the Cloudflare import graph."
     },
+    "pdfjs-dist": {
+      "registryUrl": "https://www.npmjs.com/package/pdfjs-dist",
+      "homepageUrl": "https://mozilla.github.io/pdf.js/",
+      "necessity": "Draws the first page of a PDF as the cover of its file card in the inbox, the chat and the composer, and reads its page count (apps/web/src/components/file-card/pdf-cover.ts). Loaded as its own chunk only when a PDF card is on screen; browsers have no API that renders a PDF page to an image."
+    },
     "postal-mime": {
       "registryUrl": "https://www.npmjs.com/package/postal-mime",
       "homepageUrl": "https://github.com/postalsys/postal-mime",

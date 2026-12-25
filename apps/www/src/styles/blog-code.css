@@ -34,3 +34,21 @@
   --ec-frm-edTabBrdRad: var(--radius-md);
   margin: 28px 0;
 }
+
+/* A frame's tab bar is `figcaption.header`. The site navigation's unlayered `.header` rule
+   (packages/ui/src/brand/header.css) beats Expressive Code's layered one, which fixed every tab
+   behind the navigation. Hand those properties back to Expressive Code. */
+.post-body .expressive-code .frame > .header {
+  position: revert-layer;
+  top: revert-layer;
+  left: revert-layer;
+  z-index: revert-layer;
+  display: revert-layer;
+  align-items: revert-layer;
+  gap: revert-layer;
+  width: revert-layer;
+  height: revert-layer;
+  padding: revert-layer;
+  border-radius: revert-layer;
+  transform: revert-layer;
+}

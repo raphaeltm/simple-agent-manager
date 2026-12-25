@@ -19,7 +19,7 @@ import { maybeJsonRecord } from '@simple-agent-manager/worker-core';
 import * as v from 'valibot';
 
 import { OperationError } from './errors';
-import { InboxLinksSchema } from './inbox-rows';
+import { parseInboxLinks } from './inbox-rows';
 import { getInboxLimits, type InboxLimits } from './inbox-settings';
 import type { OperationContext } from './types';
 
@@ -81,9 +81,7 @@ function answerFields(answerJson: string | null): {
 
 function parseLinks(linksJson: string | null): InboxLink[] {
   if (!linksJson) return [];
-  return v
-    .parse(InboxLinksSchema, JSON.parse(linksJson) as unknown)
-    .map((link) => ({ kind: link.kind, id: link.id, label: link.label ?? null }));
+  return parseInboxLinks(JSON.parse(linksJson) as unknown);
 }
 
 /** One row as the agent reads it; throws on a malformed row (callers isolate it, rule 50). */

@@ -7,7 +7,9 @@
  *   GET  /api/inbox/count                                         — badge counts
  *   GET  /api/projects/:projectId/inbox?filter=&limit=&cursor=   — one project's list
  *   GET  /api/projects/:projectId/inbox/count
- *   GET  /api/projects/:projectId/inbox/items/:ref?context=true  — one item (+ transcript context)
+ *   GET  /api/projects/:projectId/inbox/items/:ref               — one item with its conversation
+ *     and its files; `?context=true` adds transcript context; `replyCursor`, `responseCursor`,
+ *     `updateCursor` continue its conversation
  *   POST /api/projects/:projectId/inbox/items/:ref/answer         — answer through the item's store
  *     (a system error item takes `{action}`: retry, wake or resume, `inbox-error-core.ts`)
  *   POST /api/projects/:projectId/inbox/items/:ref/archive        — close; the agent is told
@@ -39,6 +41,7 @@ import { type Context, Hono } from 'hono';
 import type { Env } from '../env';
 import { readBoundedRequestBody, RequestBodyTooLargeError } from '../lib/bounded-request-body';
 import { requireRouteParam } from '../lib/route-helpers';
+import { finishIfClientLeaves } from '../lib/wait-until';
 import {
   assertNotAgentSignInSession,
   getUserId,
@@ -209,13 +212,19 @@ projectInboxRoutes.get('/items/:ref', ...session, async (c) => {
   const ctx = webOperationContext(c, getUserId(c));
   return c.json(
     await run(() =>
-      getInboxItem(ctx, {
-        projectId: requireRouteParam(c, 'projectId'),
-        ref: requireRouteParam(c, 'ref'),
-        context: c.req.query('context') === 'true',
-        replyCursor: c.req.query('replyCursor') || undefined,
-        responseCursor: limitParam(c.req.query('responseCursor')),
-      })
+      getInboxItem(
+        ctx,
+        {
+          projectId: requireRouteParam(c, 'projectId'),
+          ref: requireRouteParam(c, 'ref'),
+          context: c.req.query('context') === 'true',
+          replyCursor: c.req.query('replyCursor') || undefined,
+          responseCursor: limitParam(c.req.query('responseCursor')),
+          updateCursor: c.req.query('updateCursor') || undefined,
+        },
+        // The app draws Context with the chat's renderer, which reads a message's row metadata.
+        { contextRowMetadata: true }
+      )
     )
   );
 });
@@ -269,14 +278,18 @@ projectInboxRoutes.post(
     assertBrowserJsonWrite(c, 'inbox');
     const body = c.req.valid('json');
     const ctx = webOperationContext(c, getUserId(c));
+    // A reply with files waits for their copies; closing the tab must not drop the reply.
     return c.json(
-      await run(() =>
-        replyToInboxItem(ctx, {
-          content: body.content ?? '',
-          attachments: body.attachments,
-          projectId: requireRouteParam(c, 'projectId'),
-          ref: requireRouteParam(c, 'ref'),
-        })
+      await finishIfClientLeaves(
+        c,
+        run(() =>
+          replyToInboxItem(ctx, {
+            content: body.content ?? '',
+            attachments: body.attachments,
+            projectId: requireRouteParam(c, 'projectId'),
+            ref: requireRouteParam(c, 'ref'),
+          })
+        )
       ),
       202
     );

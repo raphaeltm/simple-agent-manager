@@ -11,14 +11,15 @@ This page summarizes recent changes that affect how people use SAM. Use it as a 
 
 Most of these arrived in v2026.12.16; the release is named where it's later.
 
-- **Terminal tabs everywhere** (v2026.12.21.2). A workspace's page shows its shells as tabs beside
-  the agent chat: open another shell with **+** → **Terminal**, rename a shell's tab by
-  double-clicking it, and close a shell from its **×**. Installations deployed by the installer
-  used to show a single shell with no tabs. Each shell's tab shows its branch, which can crowd out
-  the shell's name: hover the tab, or look under **Sessions** in the sidebar, to see which is which.
-  → [Terminal](/docs/guides/creating-workspaces/#terminal)
+- **The Inbox archive is newest first.** **Archived** is now a chip pinned at the end of the filter
+  row (an icon on phones) instead of sitting behind **⋯**, and it lists what you archived, answered
+  or replied to most recently at the top, with when on each row (**Archived 2h ago**). It used to
+  list the oldest first, so with more than 500 archived items the recent ones were past the first
+  load.
+  → [The list](/docs/guides/inbox/#the-list)
+- **Human terminals have been removed.** Ask the agent to run commands in chat. Workspace chat, files, Git, and boot logs remain available.
 - **The Library has no folder limit, and `_` works** (v2026.12.16.2). A project could hold at most
-  500 Library folders; now it holds as many as its files need (up to 10,000 files and 2 GB). In a
+  500 Library folders; now it holds as many as its files need, within its file and storage limits. In a
   Library of 300 files or more, a search containing `_` found nothing; listing a folder whose name
   contains `_` together with its subfolders, as agents do, returned nothing; and folders inside
   such a folder did not show. All three work now. The Library also has its own guide.
@@ -120,9 +121,6 @@ Also for self-hosters and admins:
   Cloudflare API error; it now returns the matching logs (v2026.12.16).
 - **Deploy Production runs only when you start it**: it has no automatic trigger at all. No action
   needed.
-- **Terminal tabs are on in every deploy** (v2026.12.21.2; see **For everyone**). Only a web app
-  you build yourself with `VITE_FEATURE_MULTI_TERMINAL=false` shows one shell.
-  → [Web UI (Build-Time)](/docs/reference/configuration/#web-ui-build-time)
 - **`LIBRARY_MAX_DIRECTORIES_PER_PROJECT` is gone** with the folder limit; a value you set is
   ignored.
 - **New Worker variables bound Files browsing of SAM-native repositories**
@@ -200,6 +198,8 @@ held releases at v2026.11.24 for two weeks). What each one brings:
   the service, and takeovers that no longer stop on unused Pages build settings.
 - **v2026.12.14.1**: VM agent builds identified by their content (see below), the OpenCode model
   refresh.
+- **After v2026.12.23.1** (not in a release when this was written): a one-command deploy of the
+  installer into your own Cloudflare account.
 
 What changed in the installer's installation service, the page in your Cloudflare account where
 you update SAM:
@@ -344,7 +344,6 @@ Also changed:
   Mode map to Vibe's own modes, and Manual or Don't Ask to asking first.
   → [AI Agents](/docs/guides/agents/)
 - **Amp chats, and chats using an MCP server configured without headers, no longer fail to start.**
-- **The terminal moved to xterm 6.** Nothing to do; a hidden terminal tab no longer shrinks.
 
 ### For self-hosters & admins
 
@@ -363,7 +362,7 @@ Which release brought what, if you update a self-hosted instance:
   spike escalation.
 - **v2026.11.22**: the debug agent and AI proxy moved off retired Workers AI models.
 - **v2026.11.23**: the agent model refresh, release of deployment servers deleted at the provider,
-  DNS cleanup for released deployment nodes, xterm 6.
+  DNS cleanup for released deployment nodes.
 - **v2026.11.24**: project chats check access before streaming.
 - **v2026.12.12** (the next release after v2026.11.24): installer takeover of an existing
   SAM, installation keys kept only in the API Worker, the AI spending ceiling on AI Gateway
@@ -383,10 +382,9 @@ What to do when you update:
   → [Updating an existing self-hosted instance](/docs/guides/self-hosting/#updating-an-existing-self-hosted-instance)
 - **Moving off a GitHub fork.** Installing and updating through a fork's GitHub Actions is being
   retired. An installer from 27 November 2026 or later can take over the SAM a fork deployed, so it
-  is updated from an installation service in your Cloudflare account. The hosted installer's sign-in
-  is still private, so for now most people [host the installer
-  themselves](/docs/guides/installer/#host-the-installer-yourself) first. Afterwards, disable the
-  fork's workflows and retire its credentials. The fork keeps working until you move.
+  is updated from an installation service in your Cloudflare account. You put the installer in that
+  account first, with [one command](/docs/guides/installer/#put-the-installer-in-your-account).
+  Afterwards, disable the fork's workflows and retire its credentials. The fork keeps working until you move.
   → [Move an existing SAM to the installer](/docs/guides/installer/#move-an-existing-sam-to-the-installer)
 - **Google Cloud workload identity.** A workload identity pool now has one owner: saving a
   credential for a pool someone else owns is refused. Setup now scopes access to your user; to narrow
@@ -591,8 +589,8 @@ Nothing needs doing when you update: every new permission and setting above is o
   update run a Claude Code version that supports it. → [Agent profiles](/docs/guides/agents/#agent-profiles)
 - **Install your own SAM from the browser.** The installer signs in with Cloudflare, builds a
   complete SAM in your account in about half an hour, then hands you a setup link, and later offers
-  updates. No GitHub fork or secrets to copy. The hosted installer's Cloudflare sign-in isn't open
-  to everyone yet, so check the guide first.
+  updates. No GitHub fork or secrets to copy. You run the installer in your own Cloudflare account:
+  one command puts it there.
   → [Install SAM with the installer](/docs/guides/installer/)
 - **SAM sets you up on your first visit.** It asks only what your instance leaves open (where agents
   should work, where your code should live), connects your agent, creates your first project and

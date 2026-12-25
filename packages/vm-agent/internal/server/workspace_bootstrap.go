@@ -10,12 +10,11 @@ import (
 	"github.com/workspace/vm-agent/internal/bootlog"
 	"github.com/workspace/vm-agent/internal/bootstrap"
 	"github.com/workspace/vm-agent/internal/config"
-	"github.com/workspace/vm-agent/internal/pty"
 )
 
 // initializeBootWorkspace runs before HTTP serving and restores the durable
 // eviction fence even for the legacy workspace prepopulated from node config.
-func (s *Server) initializeBootWorkspace(cfg *config.Config, ptyManager *pty.Manager) error {
+func (s *Server) initializeBootWorkspace(cfg *config.Config) error {
 	if cfg.WorkspaceID != "" {
 		s.workspaces[cfg.WorkspaceID] = &WorkspaceRuntime{
 			ID:                  cfg.WorkspaceID,
@@ -34,7 +33,6 @@ func (s *Server) initializeBootWorkspace(cfg *config.Config, ptyManager *pty.Man
 			ChatSessionID:       strings.TrimSpace(cfg.ChatSessionID),
 			TaskID:              strings.TrimSpace(cfg.TaskID),
 			Lightweight:         cfg.IsStandaloneMode(),
-			PTY:                 ptyManager,
 		}
 		meta, err := s.store.GetWorkspaceMetadata(cfg.WorkspaceID)
 		if err != nil {

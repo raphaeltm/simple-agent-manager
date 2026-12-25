@@ -14,6 +14,7 @@ describe('inbox reply projection row isolation', () => {
   let ledger: Database.Database;
   let sql: SqlStorage;
   let env: Env;
+  let signalled: [string, string | null][];
 
   beforeEach(() => {
     db = new Database(':memory:');
@@ -32,19 +33,35 @@ describe('inbox reply projection row isolation', () => {
     );
     ledger.exec(`CREATE TABLE inbox_replies (
       project_id TEXT NOT NULL, item_ref TEXT NOT NULL, message_id TEXT NOT NULL,
-      delivery_state TEXT NOT NULL DEFAULT 'pending',
+      delivery_state TEXT NOT NULL DEFAULT 'pending', user_id TEXT NOT NULL DEFAULT 'person',
       PRIMARY KEY (project_id, item_ref, message_id))`);
     // Execute the helper's actual D1 statements against SQLite rather than recreating its
     // WHERE predicate in a fake. The boundary adapter only binds and batches statements.
     const database = {
       prepare: (query: string) => ({
-        bind: (...values: unknown[]) => ({ execute: () => ledger.prepare(query).run(...values) }),
+        bind: (...values: unknown[]) => ({
+          execute: () => {
+            const statement = ledger.prepare(query);
+            return statement.reader
+              ? { results: statement.all(...values) }
+              : statement.run(...values);
+          },
+        }),
       }),
       batch: vi.fn(async (statements: { execute: () => unknown }[]) =>
         statements.map((statement) => statement.execute())
       ),
     };
-    env = { DATABASE: database } as unknown as Env;
+    signalled = [];
+    const notification = {
+      idFromName: (name: string) => name,
+      get: (userId: string) => ({
+        signalInboxChanged: async (projectId: string | null) => {
+          signalled.push([userId, projectId]);
+        },
+      }),
+    };
+    env = { DATABASE: database, NOTIFICATION: notification } as unknown as Env;
     vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
@@ -155,5 +172,45 @@ describe('inbox reply projection row isolation', () => {
     ).toEqual([{ delivery_state: 'failed' }]);
     await syncInboxReplyDeliveryVisibility(sql, env, 'project', retiredIds);
     expect(states()).toEqual([{ message_id: 'old-reply', delivery_state: 'failed' }]);
+  });
+
+  it('tells the person whose reply failed, since the item is back in their Needs you', async () => {
+    reply('a');
+    reply('b');
+    sql.exec("UPDATE session_inbox SET delivery_state = 'failed' WHERE id = 'b'");
+    await syncInboxReplyDeliveryVisibility(sql, env, 'project', ['a', 'b']);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(states()).toEqual([
+      { message_id: 'a', delivery_state: 'delivered' },
+      { message_id: 'b', delivery_state: 'failed' },
+    ]);
+    expect(signalled).toEqual([['person', 'project']]);
+  });
+
+  it('still tells the people of batches that committed when a later batch fails', async () => {
+    reply('a');
+    reply('b');
+    sql.exec("UPDATE session_inbox SET delivery_state = 'failed' WHERE id IN ('a', 'b')");
+    ledger.exec("UPDATE inbox_replies SET user_id = 'second' WHERE message_id = 'b'");
+    // One statement per batch; the second batch fails after the first committed.
+    const batch = env.DATABASE.batch as unknown as ReturnType<typeof vi.fn>;
+    const original = batch.getMockImplementation()!;
+    batch.mockImplementationOnce(original).mockRejectedValueOnce(new Error('D1 overloaded'));
+    const oneAtATime = { ...env, PROMPT_DELIVERY_MAX_CANDIDATES_PER_ALARM: '1' } as unknown as Env;
+    await syncInboxReplyDeliveryVisibility(sql, oneAtATime, 'project', ['a', 'b']);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(states()).toEqual([
+      { message_id: 'a', delivery_state: 'failed' },
+      { message_id: 'b', delivery_state: 'pending' },
+    ]);
+    expect(signalled).toEqual([['person', 'project']]);
+  });
+
+  it('tells no one when every reply was delivered', async () => {
+    reply('a');
+    await syncInboxReplyDeliveryVisibility(sql, env, 'project', ['a']);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(states()).toEqual([{ message_id: 'a', delivery_state: 'delivered' }]);
+    expect(signalled).toEqual([]);
   });
 });

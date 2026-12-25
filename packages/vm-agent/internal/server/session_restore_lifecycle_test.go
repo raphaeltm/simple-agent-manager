@@ -13,8 +13,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/workspace/vm-agent/internal/pty"
 )
 
 func awaitRestoreLifecycleSignal(t *testing.T, signal <-chan struct{}, message string) {
@@ -134,7 +132,6 @@ func TestSessionRestoreSerializesWorkspaceDeleteAfterCallerDisconnect(t *testing
 	s.config.NodeUserID = "user-1"
 	s.config.NodeRuntimeIncarnationID = "incarnation-1"
 	s.workspaces["ws"].Status = "running"
-	s.workspaces["ws"].PTY = pty.NewManager(pty.ManagerConfig{})
 	// Stub only the external Docker executable used by the real delete handler.
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
@@ -192,7 +189,6 @@ func TestSessionRestoreServerStopCancelsAndJoinsBeforeStoreClose(t *testing.T) {
 	s.sessionManager, s.jwtValidator = lifecycle.sessionManager, lifecycle.jwtValidator
 	s.errorReporter, s.httpServer, s.done = lifecycle.errorReporter, lifecycle.httpServer, lifecycle.done
 	s.workspaces["ws"].Status = "running"
-	s.workspaces["ws"].PTY = pty.NewManager(pty.ManagerConfig{})
 	started, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
 	releaseRestore := func() { releaseOnce.Do(func() { close(release) }) }

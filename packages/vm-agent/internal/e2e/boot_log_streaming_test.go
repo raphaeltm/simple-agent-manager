@@ -138,12 +138,6 @@ func buildTestConfig(t *testing.T, port int, mockServerURL, workspaceID, bootstr
 		WSWriteBufferSize: 4096,
 		AllowedOrigins:    []string{"*"},
 
-		// PTY
-		DefaultShell:        "/bin/sh",
-		DefaultRows:         24,
-		DefaultCols:         80,
-		PTYOutputBufferSize: 262144,
-
 		// ACP
 		ACPInitTimeoutMs:      30000,
 		ACPMaxRestartAttempts: 3,

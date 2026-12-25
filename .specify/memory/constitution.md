@@ -788,21 +788,18 @@ ui:
 - The VM agent has no embedded web UI (removed — the control plane app at `apps/web` provides all user-facing interfaces)
 - The Go binary is a pure API server with no static file serving
 
-### PTY Management
+### Agent Process Management
 
 **Rules:**
 
-- Use `github.com/creack/pty` for PTY spawning
-- Shell command: `devcontainer exec --workspace-folder /workspace bash`
-- Support terminal resize (SIGWINCH handling)
-- Multiple concurrent sessions per workspace
-- Clean session teardown on disconnect
+- Human terminal access is removed; commands run through agent tools.
+- Preserve guided sign-in, command execution and chat subprocess lifecycles.
+- Multiple concurrent agent sessions per workspace remain supported.
 
 **WebSocket Protocol:**
 
 - Use `github.com/gorilla/websocket`
-- Binary frames for terminal I/O
-- JSON frames for control messages (resize, heartbeat)
+- JSON frames for agent chat and boot-log messages
 - Heartbeat every 30 seconds, timeout after 90 seconds
 
 ### Distribution Strategy

@@ -44,7 +44,10 @@
 //
 // =============================================================================
 
-import { DEFAULT_WORKSPACE_PROFILE } from '@simple-agent-manager/shared';
+import {
+  DEFAULT_WORKSPACE_PROFILE,
+  INBOX_CONVERSATION_ENTRY_KINDS,
+} from '@simple-agent-manager/shared';
 import { sql } from 'drizzle-orm';
 import {
   index,
@@ -553,8 +556,9 @@ export const projects = sqliteTable(
     defaultBranch: text('default_branch').notNull().default('main'),
     /** Repo provider: 'github' (default) or 'artifacts' (Cloudflare Artifacts). */
     repoProvider: text('repo_provider').notNull().default('github'),
-    /** Cloudflare Artifacts repo ID. Null for GitHub-backed projects. */
+    /** SAM Git repository name, including a reservation before creation completes. */
     artifactsRepoId: text('artifacts_repo_id'),
+    internalGitUrl: text('internal_git_url'),
     githubRepoId: integer('github_repo_id'),
     githubRepoNodeId: text('github_repo_node_id'),
     // Per-project defaults (null = use platform defaults from env vars).
@@ -2542,6 +2546,35 @@ export const workspaceResourceSummaries = sqliteTable(
       table.taskId,
       table.endedAt
     ),
+  })
+);
+
+/**
+ * Shadow memory predictions made at dispatch, one row per task and predictor (migration 0279).
+ * Compared later with `workspaceResourceSummaries`; nothing decides anything from them. No column
+ * may hold the title or prompt.
+ */
+export const taskMemoryPredictions = sqliteTable(
+  'task_memory_predictions',
+  {
+    taskId: text('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    predictor: text('predictor').notNull(),
+    pUpTo1Gb: real('p_up_to_1gb').notNull(),
+    p1To2Gb: real('p_1_to_2gb').notNull(),
+    p2To4Gb: real('p_2_to_4gb').notNull(),
+    p4To8Gb: real('p_4_to_8gb').notNull(),
+    pOver8Gb: real('p_over_8gb').notNull(),
+    sampleCount: integer('sample_count'),
+    isSubtask: integer('is_subtask', { mode: 'boolean' }).notNull(),
+    requestedMemoryMb: integer('requested_memory_mb'),
+    requestedMemorySource: text('requested_memory_source'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.taskId, table.predictor] }),
+    createdIdx: index('idx_task_memory_predictions_created').on(table.createdAt),
   })
 );
 
@@ -6473,6 +6506,38 @@ export const installationCostSync = sqliteTable('installation_cost_sync', {
   rowsWritten: integer('rows_written').notNull().default(0),
 });
 
+/**
+ * What an inbox item's conversation shows beyond chat messages and comment bodies (0278): the
+ * note of each `inbox_write update` and the links attached to each agent response.
+ */
+export const inboxConversationEntries = sqliteTable(
+  'inbox_conversation_entries',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    itemRef: text('item_ref').notNull(),
+    kind: text('kind', { enum: INBOX_CONVERSATION_ENTRY_KINDS }).notNull(),
+    threadId: text('thread_id'),
+    sessionId: text('session_id').notNull(),
+    detailJson: text('detail_json').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => ({
+    itemIdx: index('idx_inbox_conversation_entries_item').on(
+      table.projectId,
+      table.itemRef,
+      table.kind,
+      table.createdAt,
+      table.id
+    ),
+    threadIdx: uniqueIndex('idx_inbox_conversation_entries_thread')
+      .on(table.projectId, table.threadId)
+      .where(sql`thread_id IS NOT NULL`),
+  })
+);
+
 /** Inbox visibility ledger; bodies remain canonical ProjectData chat messages (0263). */
 export const inboxReplies = sqliteTable(
   'inbox_replies',
@@ -6487,6 +6552,8 @@ export const inboxReplies = sqliteTable(
     repliedAt: integer('replied_at').notNull(),
     agentActedAt: integer('agent_acted_at'),
     permissionRejected: integer('permission_rejected').notNull().default(0),
+    /** Set on the rejection row when the person archives the declined permission (0280). */
+    archivedAt: integer('archived_at'),
     deliveryState: text('delivery_state', { enum: ['pending', 'delivered', 'failed'] })
       .notNull()
       .default('pending'),
@@ -6499,7 +6566,7 @@ export const inboxReplies = sqliteTable(
     ),
     latestIdx: index('idx_inbox_replies_latest').on(table.projectId, table.itemRef, table.id),
     permissionIdx: index('idx_inbox_replies_permissions')
-      .on(table.projectId, table.itemRef, table.repliedAt)
+      .on(table.projectId, table.itemRef, table.repliedAt, table.archivedAt)
       .where(sql`permission_rejected = 1`),
   })
 );

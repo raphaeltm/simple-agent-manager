@@ -29,7 +29,7 @@ export const CONNECTOR_READ_SETTINGS = [
     name: 'connector.transcriptMessageChars',
     defaultValue: 6_000,
     description:
-      'Characters of each message in a transcript page. Longer messages say so and continue with sam_chat_message_get.',
+      "Characters of each message in a transcript page. Longer messages say so and continue with sam_chat_message_get. Also the size limit for what the chat stored beside a message (its files, a SAM notice) in an inbox item's Context: above it, the message is not drawn there and links to the chat.",
     range: { min: 500, max: 40_000 },
   },
   {

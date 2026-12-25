@@ -18,6 +18,7 @@ import { cancelScheduledSessionSleep } from '../services/session-snapshots';
 import { buildVisibleInitialPrompt } from './agent-bootstrap-prompt';
 import { authorizeAgentWake } from './agent-wake-authorization';
 import { validateAttachments } from './attachment-upload';
+import { keepChatAttachments } from './chat-attachments';
 import type { SessionWriterContext } from './session-access';
 import { buildSharedSessionSpeakerLine, loadSharedSessionNames } from './shared-session-names';
 
@@ -132,6 +133,18 @@ export async function sendChat(
     writer.ownerUserId,
     env
   );
+  // Keep the message's files for the life of the chat, so the person can open them again from
+  // the chat and the inbox. This comes before acceptance, not after: acceptance tells every
+  // open chat about the message, and its cards read these copies at once. It also comes before
+  // the checks below, which must stay next to the effects they guard: a large copy takes
+  // seconds. A failed copy is logged and never thrown; a copy whose message is then refused is
+  // listed by no message and goes with the project.
+  await keepChatAttachments(env, {
+    projectId,
+    sessionId,
+    uploaderUserId: userId,
+    attachments,
+  });
   // A follow-up is an immediate keep-awake gesture. Cancel only an unclaimed
   // idle sleep; durable delivery wakes a sleep that has already begun.
   await assertEffectAllowed?.();
@@ -149,7 +162,7 @@ export async function sendChat(
       ? `The person replied about your inbox item ${JSON.stringify(inboxReply.title)} (${inboxReply.ref}).
 Reply message id: ${inboxReply.deliveryId}. Pass this exact id as replyMessageId when responding, updating or resolving this reply; never acknowledge a reply you have not received.
 It can return to their inbox if delivery is unconfirmed; its pending reply IDs still need acknowledgement.
-Decide what it means: if it answers the item, call inbox_write resolve { ref, replyMessageId } (asks only; secrets and approvals need the person). To respond, call inbox_write respond { ref, body, replyMessageId }; to change the ask, call update { ref, replyMessageId, title / why / links }. A response or update brings it back once all outstanding replies are handled. If the tool reports other outstanding replies, use inbox_read get { ref }, follow conversation cursors, and handle the pendingReplyIds you have read, including earlier failed deliveries. Check pendingReplyIds even when withAgent is false: that flag describes delivery visibility, not acknowledgement. Reading does not acknowledge replies. Do not file a new item for the same thing.
+Decide what it means: if it answers the item, call inbox_write resolve { ref, replyMessageId } (asks only; secrets and approvals need the person). To respond, call inbox_write respond { ref, body, links, replyMessageId }; to give them a file, upload it to the Library and pass it as a file link on that response. To change the ask, call update { ref, replyMessageId, title / why / links }. A response or update brings it back once all outstanding replies are handled. If the tool reports other outstanding replies, use inbox_read get { ref }, follow conversation cursors, and handle the pendingReplyIds you have read, including earlier failed deliveries. Check pendingReplyIds even when withAgent is false: that flag describes delivery visibility, not acknowledgement. Reading does not acknowledge replies. Do not file a new item for the same thing.
 
 Their message:
 

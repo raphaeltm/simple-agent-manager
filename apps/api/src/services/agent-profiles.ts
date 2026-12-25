@@ -35,7 +35,7 @@ type ProfileEnv = Pick<Env, 'DEFAULT_TASK_AGENT_TYPE'>;
 
 /**
  * Parse a stored `github_cli_policy` column value for API response display.
- * Unlike `resolveWorkspaceGitHubTokenOptions` (github-cli-policy.ts), this
+ * Unlike `resolveProfileGitHubTokenOptions` (github-cli-policy.ts), this
  * accepts either policy mode ('inherit' or 'custom') and never throws —
  * malformed or missing data degrades to `null` so a corrupted row cannot
  * break profile listing/resolution.

@@ -1,4 +1,4 @@
-import type { NotificationResponse } from '@simple-agent-manager/shared';
+import { isUpdateNotification, type NotificationResponse } from '@simple-agent-manager/shared';
 import { Spinner } from '@simple-agent-manager/ui';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, X } from 'lucide-react';
@@ -10,10 +10,7 @@ import { dismissNotification, listNotifications, markNotificationRead } from '..
 import { parseNotificationListItems } from '../../lib/notification-validation';
 import { notificationQueryKeys } from '../../lib/query-options';
 import { maybeJsonRecord } from '../../lib/runtime-validation';
-import {
-  isUpdateNotification,
-  notificationTypeConfig,
-} from '../notifications/notification-type-config';
+import { notificationTypeConfig } from '../notifications/notification-type-config';
 import { formatAge } from './inbox-model';
 
 /** Page size of the Updates list (the same first page the notification socket keeps fresh). */

@@ -28,7 +28,7 @@ vi.mock('../../../src/lib/api', async (importOriginal) => ({
   getSessionAccess: mocks.getSessionAccess,
   getWorkspace: vi.fn(),
   getNode: vi.fn(),
-  getTerminalToken: vi.fn(),
+  getWorkspaceConnectionToken: vi.fn(),
   getTranscribeApiUrl: vi.fn(() => 'https://api.test/api/transcribe'),
   resetIdleTimer: vi.fn(),
   sendFollowUpPrompt: vi.fn(),

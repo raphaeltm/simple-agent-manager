@@ -1,25 +1,16 @@
 import type { ToolCallItem } from '@simple-agent-manager/acp-client';
 import { Spinner } from '@simple-agent-manager/ui';
-import { FileWarning } from 'lucide-react';
-import { type FC, useEffect, useMemo, useState } from 'react';
+import { type FC, useMemo, useState } from 'react';
 
 import { downloadLibraryFile, getLibraryFilePreviewUrl } from '../../../lib/api/library';
-import {
-  FILE_PREVIEW_INLINE_MAX_BYTES,
-  formatFileSize,
-  isHtmlMime,
-  isMarkdownMime,
-  isPreviewableImageMime,
-} from '../../../lib/file-utils';
+import { FILE_PREVIEW_INLINE_MAX_BYTES, isHtmlMime, isMarkdownMime } from '../../../lib/file-utils';
+import { type CardFile, isVisualStill, stillKindOf } from '../../file-card/file-still';
+import { FileStillTile, FileSummaryRow } from '../../file-card/FileCard';
+import { MarkdownSnippet } from '../../file-card/MarkdownSnippet';
 import { FilePreviewModal } from '../../library/FilePreviewModal';
-import { type FileWithTags, FOCUS_RING, getFileIcon } from '../../library/types';
+import { LibraryFileTombstone } from '../../library/LibraryFileCard';
+import { type FileWithTags, FOCUS_RING } from '../../library/types';
 import { extractDocumentCardData } from './document-card-data';
-
-/** Timeout for the inline markdown preview fetch (ms). Override via VITE_DOC_CARD_MD_FETCH_TIMEOUT_MS. */
-const DEFAULT_DOC_CARD_MD_FETCH_TIMEOUT_MS = 15_000;
-const MD_FETCH_TIMEOUT_MS = import.meta.env.VITE_DOC_CARD_MD_FETCH_TIMEOUT_MS
-  ? parseInt(import.meta.env.VITE_DOC_CARD_MD_FETCH_TIMEOUT_MS, 10)
-  : DEFAULT_DOC_CARD_MD_FETCH_TIMEOUT_MS;
 
 export interface DocumentCardProps {
   item: ToolCallItem;
@@ -35,20 +26,20 @@ const TOOL_LABELS: Record<string, string> = {
 };
 
 /**
- * Renders a library document tool call (upload / replace / display_from_library)
- * as a rich card with a tiered inline preview:
- *   - image  → lazy-loaded thumbnail
- *   - markdown → clamped source preview with a fade
- *   - other  → icon card
- * Every tier degrades to the icon card on error/oversize/unknown type. Clicking
+ * Renders a library document tool call (upload / replace / display_from_library) as a card
+ * built from the shared file-card parts: the typed icon, name and facts, then
+ *   - image    → the picture
+ *   - video    → a frame with a play mark and the video's length
+ *   - PDF      → its first page as the cover, and its page count
+ *   - markdown → the first lines of the source, with a fade
+ * Every tier degrades to the icon and facts on error, oversize or an unknown type. Clicking
  * the card opens the full-screen FilePreviewModal.
  */
 export const DocumentCard: FC<DocumentCardProps> = ({ item, projectId }) => {
   const data = useMemo(() => extractDocumentCardData(item), [item]);
   const [modalOpen, setModalOpen] = useState(false);
-  const [imgFailed, setImgFailed] = useState(false);
-  const [mdText, setMdText] = useState<string | null>(null);
-  const [mdDeleted, setMdDeleted] = useState(false);
+  const [gone, setGone] = useState(false);
+  const [stillFailed, setStillFailed] = useState(false);
 
   const { state, fileId, fileName, mimeType, sizeBytes, caption, tool } = data;
   const label = TOOL_LABELS[tool] ?? 'Document';
@@ -58,64 +49,17 @@ export const DocumentCard: FC<DocumentCardProps> = ({ item, projectId }) => {
     ? getLibraryFilePreviewUrl(projectId as string, fileId as string)
     : undefined;
 
-  // Pass the filename so an octet-stream/empty stored type still resolves to its
-  // real previewable type from the extension (agent-uploaded markdown, etc.).
-  const isImage = Boolean(mimeType && isPreviewableImageMime(mimeType, fileName));
-  const isMarkdown = Boolean(mimeType && isMarkdownMime(mimeType, fileName));
-  const isHtml = Boolean(mimeType && isHtmlMime(mimeType, fileName));
-  const withinInlineCap = sizeBytes === undefined || sizeBytes <= FILE_PREVIEW_INLINE_MAX_BYTES;
-
-  const showImageTier = state === 'ready' && canPreview && isImage && withinInlineCap && !imgFailed;
-  const showMarkdownTier =
-    state === 'ready' && canPreview && isMarkdown && withinInlineCap && !mdDeleted;
-
-  // Fetch markdown source for the clamped inline preview. Only visible/near-
-  // visible cards mount (the chat list is virtualized), so this is effectively
-  // lazy. A 404 means the file was deleted → tombstone.
-  useEffect(() => {
-    if (!showMarkdownTier || !previewUrl) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), MD_FETCH_TIMEOUT_MS);
-    fetch(previewUrl, { credentials: 'include', signal: controller.signal })
-      .then((resp) => {
-        if (resp.status === 404) {
-          setMdDeleted(true);
-          return null;
-        }
-        if (!resp.ok) throw new Error(`preview ${resp.status}`);
-        return resp.text();
-      })
-      .then((text) => {
-        if (text !== null && !controller.signal.aborted) setMdText(text);
-      })
-      .catch(() => {
-        // Network/timeout — fall back to the icon tier (leave mdText null).
-      })
-      .finally(() => clearTimeout(timer));
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [showMarkdownTier, previewUrl]);
-
   const openModal = () => {
     if (canPreview) setModalOpen(true);
   };
 
   // ── Tombstone: the referenced file is gone ────────────────────────────────
-  if (state === 'tombstone' || mdDeleted) {
+  if (state === 'tombstone' || gone) {
     return (
-      <div
-        className="glass-surface rounded-md border border-border-default px-3 py-2.5 flex items-center gap-2.5 my-1"
-        role="note"
-        aria-label="Document no longer available"
-      >
-        <FileWarning size={18} className="text-fg-muted shrink-0" aria-hidden="true" />
-        <div className="min-w-0">
-          <div className="text-sm text-fg-primary truncate">{fileName ?? 'Document'}</div>
-          <div className="text-xs text-fg-muted">No longer in the library</div>
-        </div>
-      </div>
+      <LibraryFileTombstone
+        fileName={fileName}
+        className="glass-surface rounded-md border border-border-default px-3 py-2.5 my-1"
+      />
     );
   }
 
@@ -137,65 +81,47 @@ export const DocumentCard: FC<DocumentCardProps> = ({ item, projectId }) => {
 
   const clickable = canPreview && state === 'ready';
 
-  const Header = (
-    <div className="flex items-center gap-2.5 min-w-0">
-      <span className="shrink-0">{getFileIcon(mimeType ?? '', fileName)}</span>
-      <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium text-fg-primary truncate" title={fileName}>
-          {fileName ?? 'Document'}
-        </div>
-        <div className="text-xs text-fg-muted flex items-center gap-1.5">
-          <span>{label}</span>
-          {sizeBytes !== undefined && sizeBytes > 0 && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span>{formatFileSize(sizeBytes)}</span>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
-  );
+  // The file is read only once the tool has produced it. A tool result carries no version of
+  // the file, so the card for a replacement names its own call: its cover is drawn from the
+  // file as replaced, not taken from the one kept for the file before.
+  const version = tool === 'replace_library_file' ? item.toolCallId : undefined;
+  const file: CardFile = {
+    name: fileName ?? '',
+    mimeType: mimeType ?? '',
+    sizeBytes,
+    source:
+      state === 'ready' && previewUrl ? { from: 'stored', url: previewUrl, version } : undefined,
+  };
+  const visual = isVisualStill(stillKindOf(file)) && !stillFailed;
+  const withinInlineCap = sizeBytes === undefined || sizeBytes <= FILE_PREVIEW_INLINE_MAX_BYTES;
+  const snippetUrl =
+    file.source && withinInlineCap && isMarkdownMime(file.mimeType, file.name)
+      ? previewUrl
+      : undefined;
 
   const body = (
-    <div className="flex flex-col gap-2 min-w-0">
-      {Header}
-
-      {showImageTier && previewUrl && (
-        <img
-          src={previewUrl}
+    <div className="flex min-w-0 flex-col gap-2">
+      {/* A picture is shown below at its own shape, so the row keeps its typed icon. */}
+      <FileSummaryRow
+        file={file}
+        lead={label}
+        // Nor is a picture that would not draw asked for again as a thumbnail.
+        read={!visual && !stillFailed}
+        wrapName={false}
+        onGone={() => setGone(true)}
+      />
+      {visual && (
+        <FileStillTile
+          file={file}
           alt={fileName ?? 'Document preview'}
-          loading="lazy"
-          onError={() => setImgFailed(true)}
-          className="rounded-md max-h-64 w-auto max-w-full object-contain self-start border border-border-default"
+          onFailed={() => setStillFailed(true)}
         />
       )}
-
-      {showMarkdownTier && mdText !== null && (
-        <div className="relative max-h-32 overflow-hidden rounded-md bg-surface-inset px-3 py-2">
-          {/* aria-hidden: the source preview is decorative — the button's
-              aria-label ("Open <file>") is the accessible name, and the full
-              document is available in the modal. */}
-          <pre
-            aria-hidden="true"
-            className="text-xs text-fg-secondary whitespace-pre-wrap break-words m-0 font-sans leading-relaxed"
-          >
-            {mdText}
-          </pre>
-          {/* Fade-out to signal truncation */}
-          <div
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-8"
-            style={{
-              background: 'linear-gradient(to bottom, transparent, var(--sam-glass-bg-surface))',
-            }}
-            aria-hidden="true"
-          />
-        </div>
+      {snippetUrl && <MarkdownSnippet previewUrl={snippetUrl} onGone={() => setGone(true)} />}
+      {caption && <div className="text-xs break-words text-fg-secondary">{caption}</div>}
+      {isHtmlMime(file.mimeType, file.name) && (
+        <div className="text-xs text-fg-muted">Interactive · tap to open</div>
       )}
-
-      {caption && <div className="text-xs text-fg-secondary break-words">{caption}</div>}
-
-      {isHtml && <div className="text-xs text-fg-muted">Interactive · tap to open</div>}
     </div>
   );
 

@@ -404,11 +404,7 @@ func (s *Server) finishLocalWorkspaceEviction(result resourcemon.EvictionResult)
 	current.ProvisioningActive = false
 	current.ReadyCallbackPending = false
 	current.UpdatedAt = nowUTC()
-	ptyManager := current.PTY
 	s.workspaceMu.Unlock()
-	if ptyManager != nil {
-		ptyManager.CloseAllSessions()
-	}
 
 	if s.agentSessions != nil {
 		for _, session := range s.agentSessions.List(workspaceID) {

@@ -14,7 +14,6 @@ import {
   stopAgentSession,
 } from '../../lib/api';
 import { isOrphanedSession, isSessionActive } from '../../lib/session-utils';
-import type { ViewMode } from './types';
 
 export interface UseSessionStateResult {
   sessionsLoading: boolean;
@@ -45,8 +44,6 @@ export function useSessionState(
   id: string | undefined,
   navigate: NavigateFunction,
   searchParams: URLSearchParams,
-  viewMode: ViewMode,
-  setViewMode: (mode: ViewMode) => void,
   isRunning: boolean,
   agentSessions: AgentSession[],
   setAgentSessions: React.Dispatch<React.SetStateAction<AgentSession[]>>,
@@ -83,11 +80,9 @@ export function useSessionState(
   const defaultAgentName = defaultAgentId ? (agentNameById.get(defaultAgentId) ?? null) : null;
 
   const activeChatSessionId =
-    viewMode === 'conversation'
-      ? sessionIdParam ||
-        agentSessions.find((s) => isSessionActive(s) && !recentlyStopped.has(s.id))?.id ||
-        null
-      : null;
+    sessionIdParam ||
+    agentSessions.find((s) => isSessionActive(s) && !recentlyStopped.has(s.id))?.id ||
+    null;
 
   // Derived session lists
   const runningChatSessions = useMemo(
@@ -132,7 +127,6 @@ export function useSessionState(
     params.set('view', 'conversation');
     params.set('sessionId', sessionId);
     navigate(`/workspaces/${id}?${params.toString()}`, { replace: true });
-    setViewMode('conversation');
   };
 
   const handleCreateSession = async (preferredAgentId?: AgentInfo['id']) => {
@@ -159,7 +153,6 @@ export function useSessionState(
       params.set('view', 'conversation');
       params.set('sessionId', created.id);
       navigate(`/workspaces/${id}?${params.toString()}`, { replace: true });
-      setViewMode('conversation');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create session');
     } finally {
@@ -184,10 +177,9 @@ export function useSessionState(
       setSessionTokenUsages((prev) => prev.filter((s) => s.sessionId !== sessionId));
       if (sessionIdParam === sessionId) {
         const params = new URLSearchParams(searchParams);
-        params.set('view', 'terminal');
+        params.set('view', 'conversation');
         params.delete('sessionId');
         navigate(`/workspaces/${id}?${params.toString()}`, { replace: true });
-        setViewMode('terminal');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to stop session');

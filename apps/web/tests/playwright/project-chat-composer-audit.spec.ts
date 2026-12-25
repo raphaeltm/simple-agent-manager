@@ -1,6 +1,7 @@
 import { expect, type Page, type Route, test } from '@playwright/test';
 
 import { assertNoOverflow, getProjectSuffix, makeMockUser, screenshot } from './audit-helpers';
+import { buildPdf } from './fixtures/file-card-media';
 
 type AuditMode =
   'new' | 'active' | 'provisioning' | 'wizard' | 'single-wizard' | 'no-agents' | 'duplicate';
@@ -1035,6 +1036,52 @@ for (const mode of ['new', 'active'] as const) {
       .poll(() => video.evaluate((el: HTMLVideoElement) => el.readyState >= 1 && el.videoWidth))
       .toBe(320);
     await screenshot(page, `attachment-previews-${mode}-video-viewer-${suffix}`);
+    await assertNoOverflow(page);
+  });
+
+  test(`attachment previews ${mode}: a PDF shows its first page, a video a frame and its length`, async ({
+    page,
+  }, testInfo) => {
+    const suffix = getProjectSuffix(testInfo.project.name);
+    await openMockedChat(page, mode, mode === 'active' ? ACTIVE_SESSION.id : undefined);
+    await mockUploads(page);
+    const engine: string[] = [];
+    page.on('request', (request) => {
+      if (/\/assets\/pdf[^/]*\.m?js/.test(request.url())) engine.push(request.url());
+    });
+
+    await pasteFiles(page, [{ kind: 'video', name: 'screen-recording.webm' }]);
+    const video = page.getByRole('button', { name: /^Preview screen-recording\.webm/ });
+    const frame = video.getByTestId('file-video-frame');
+    await expect.poll(() => frame.evaluate((el: HTMLVideoElement) => el.videoWidth)).toBe(320);
+    expect(await frame.getAttribute('src')).toMatch(/^blob:.*#t=0\.1$/);
+    // No PDF attached yet: the PDF engine has not been fetched.
+    expect(engine).toEqual([]);
+
+    await page.locator('input[type=file]').setInputFiles([
+      { name: 'contract.pdf', mimeType: 'application/pdf', buffer: buildPdf(5, 'Contract') },
+      { name: 'not-really.pdf', mimeType: 'application/pdf', buffer: Buffer.from('plain text') },
+    ]);
+    const pdf = page.getByRole('button', { name: /^Preview contract\.pdf/ });
+    await expect
+      .poll(() =>
+        pdf.getByTestId('file-pdf-cover').evaluate((el: HTMLImageElement) => el.naturalWidth)
+      )
+      .toBeGreaterThan(0);
+    await expect(pdf).toContainText(/PDF · 5 pages · /);
+    expect(engine.length).toBeGreaterThanOrEqual(2);
+    // A file that only claims to be a PDF keeps its typed icon and its size.
+    const damaged = page.getByRole('button', { name: /^Preview not-really\.pdf/ });
+    await expect(damaged.getByTestId('file-thumb')).toHaveAttribute('data-still', 'icon');
+    await expect(damaged).toContainText('PDF · 10 B');
+
+    // The cards keep their size: a cover does not make the row taller.
+    const heights = await page
+      .getByTestId('composer-attachments')
+      .locator('li')
+      .evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().height)));
+    expect(new Set(heights).size).toBe(1);
+    await screenshot(page, `attachment-previews-${mode}-covers-${suffix}`);
     await assertNoOverflow(page);
   });
 

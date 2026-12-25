@@ -1,4 +1,4 @@
-// Package container provides devcontainer discovery for PTY sessions.
+// Package container provides devcontainer discovery for agent sessions and workspace tools.
 package container
 
 import (

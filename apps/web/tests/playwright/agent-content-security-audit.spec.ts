@@ -151,12 +151,12 @@ async function setupMocks(page: Page, messages: unknown[]): Promise<string[]> {
     if (new URL(request.url()).hostname === ATTACKER_HOST) attackerRequests.push(request.url());
   });
   await page.route(`https://${ATTACKER_HOST}/**`, (route) => route.fulfill({ status: 204 }));
-  await page.route(`**/api/projects/${PROJECT_ID}/library/diagrams-file/preview`, (route) =>
+  await page.route(`**/api/projects/${PROJECT_ID}/library/diagrams-file/preview*`, (route) =>
     route.fulfill({ status: 200, contentType: 'text/markdown', body: DIAGRAM_MARKDOWN })
   );
   // The headers /preview sends for a real PDF. The app and this mocked API share an
   // origin here, so 'self' plays the part of https://app.<domain>.
-  await page.route(`**/api/projects/${PROJECT_ID}/library/pdf-file/preview`, (route) =>
+  await page.route(`**/api/projects/${PROJECT_ID}/library/pdf-file/preview*`, (route) =>
     route.fulfill({
       status: 200,
       body: PDF_BYTES,

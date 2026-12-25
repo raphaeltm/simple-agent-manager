@@ -10,11 +10,7 @@ func runAttentionAnswer(ctx context.Context, runtime Runtime, p parsedArgs, args
 	if len(args) != 2 || p.Flags["answer"] == "" {
 		return fail(runtime.Stderr, fmt.Errorf("chat answer requires <session-id> <marker-id> --answer <exact-option>"))
 	}
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
-	if err != nil {
-		return fail(runtime.Stderr, err)
-	}
-	project, _, err := resolveProjectRef(ctx, client, p, config)
+	client, project, err := projectClient(ctx, runtime, p)
 	if err != nil {
 		return fail(runtime.Stderr, err)
 	}

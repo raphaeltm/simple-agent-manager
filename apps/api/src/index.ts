@@ -1,6 +1,8 @@
 // Configure @simple-agent-manager/repo-hosting's ports before any route or Durable Object can use it.
 import './repo-hosting-wiring';
 
+import { approvedCommandCallbackRoutes } from './routes/workspaces/approved-command-callback';
+
 export { McpRateCounter } from './durable-objects/mcp-rate-counter';
 export { WorkspaceBootLog } from './durable-objects/workspace-boot-log';
 // SDK 0.3.7 requires this helper when reconstructing a running Container.
@@ -60,6 +62,7 @@ import { adminCostRoutes } from './routes/admin-costs';
 import { adminGithubInstallationLeakSweepRoutes } from './routes/admin-github-installation-leak-sweep';
 import { adminGithubRepoIdBackfillRoutes } from './routes/admin-github-repo-id-backfill';
 import { adminHealthCostRoutes } from './routes/admin-health-cost';
+import { adminMemoryPredictionRoutes } from './routes/admin-memory-predictions';
 import { adminOperationsApprovalRoutes } from './routes/admin-operations-approvals';
 import { adminPlatformConfigRoutes } from './routes/admin-platform-config';
 import { adminPlatformCredentialRoutes } from './routes/admin-platform-credentials';
@@ -174,7 +177,6 @@ import { setupRoutes } from './routes/setup';
 import { skillRuntimeRoutes } from './routes/skill-runtime';
 import { skillRoutes } from './routes/skills';
 import { taskCallbackRoute, tasksRoutes } from './routes/tasks';
-import { terminalRoutes } from './routes/terminal';
 import { transcribeRoutes } from './routes/transcribe';
 import { trialRoutes } from './routes/trial';
 import { triggerWebhookRoutes } from './routes/trigger-webhooks';
@@ -186,6 +188,7 @@ import { twoFactorSettingsRoutes } from './routes/two-factor-settings';
 import { uiGovernanceRoutes } from './routes/ui-governance';
 import { usageRoutes } from './routes/usage';
 import { workflowRoutes } from './routes/workflows';
+import { workspaceConnectionRoutes } from './routes/workspace-connection';
 import { workspaceSubdomainProxy } from './routes/workspace-subdomain-proxy';
 import { workspacesRoutes } from './routes/workspaces';
 import { scheduled } from './scheduled/handler';
@@ -402,8 +405,10 @@ app.route('/api/nodes', deploymentReleaseEventsCallbackRoute); // Deploy node re
 app.route('/api/nodes', nodeBootFailureRoutes);
 app.route('/api/nodes', nodesRoutes);
 app.route('/api/nodes', nodeLifecycleRoutes);
+// Workspace callback JWT routes MUST precede session-cookie workspace routes.
+app.route('/api/workspaces', approvedCommandCallbackRoutes);
 app.route('/api/workspaces', workspacesRoutes);
-app.route('/api/terminal', terminalRoutes);
+app.route('/api/workspace-connection', workspaceConnectionRoutes);
 app.route('/api/agent', agentRoutes);
 app.route('/api/acp/codex-runtime', codexRuntimeRoutes);
 app.route('/api/agents', agentsCatalogRoutes);
@@ -506,6 +511,7 @@ app.route('/api/admin/settings', adminSettingsRoutes);
 app.route('/api/admin/usage', adminUsageRoutes);
 app.route('/api/admin/costs', adminCostRoutes);
 app.route('/api/admin/health-cost', adminHealthCostRoutes);
+app.route('/api/admin/memory-predictions', adminMemoryPredictionRoutes);
 app.route('/api/admin/cc-backfill', adminCcBackfillRoutes);
 app.route('/api/admin/github-repo-id-backfill', adminGithubRepoIdBackfillRoutes);
 app.route('/api/admin/github-installation-leak-sweep', adminGithubInstallationLeakSweepRoutes);

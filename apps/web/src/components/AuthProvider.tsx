@@ -20,18 +20,18 @@ import { setUserId } from '../lib/analytics';
 import { GITHUB_REAUTH_REQUIRED_EVENT } from '../lib/api/client';
 import { signOut, useSession } from '../lib/auth';
 import {
+  broadcastAuthRevocation,
+  cleanupAuthSecrets,
+  initAuthBroadcastListener,
+  resetAuthRevoked,
+  teardownAuthBroadcastListener,
+} from '../lib/auth-cleanup';
+import {
   buildLibraryCacheNamespace,
   clearLegacyLibraryCache,
   clearLibraryCache,
 } from '../lib/library-cache';
 import { queryClient } from '../lib/query-client';
-import {
-  broadcastAuthRevocation,
-  cleanupTerminalSecrets,
-  initAuthBroadcastListener,
-  resetAuthRevoked,
-  teardownAuthBroadcastListener,
-} from '../lib/terminal-cleanup';
 import { SecondFactorChallenge } from './two-factor/SecondFactorChallenge';
 
 interface User {
@@ -145,7 +145,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   );
   const secondFactorPending = isSecondFactorPending(effectiveSession);
   // Until the second factor is verified, nothing of the account's is unlocked: caches,
-  // analytics and terminal secrets treat the browser as signed out.
+  // analytics and connection secrets treat the browser as signed out.
   const identityId = secondFactorPending ? undefined : enrichedUser?.id;
 
   // Initialize BroadcastChannel listener for cross-tab auth revocation
@@ -182,7 +182,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     const isInitialNamespaceResolution = previousNamespace === undefined;
 
     if (!isInitialNamespaceResolution) {
-      cleanupTerminalSecrets();
+      cleanupAuthSecrets();
       broadcastAuthRevocation();
       if (previousNamespace) clearLibraryCache(previousNamespace);
       // The persisted query cache is namespaced by identity, so the next user
@@ -201,13 +201,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, [activeCacheNamespace, canResolveCacheNamespace, nextCacheNamespace]);
 
   // Handle bfcache restoration: when the page is restored from cache,
-  // proactively clean up terminal state. cleanupTerminalSecrets() is
+  // proactively clean up connection state. cleanupAuthSecrets() is
   // idempotent, so calling it unconditionally on restore is safe — a
   // still-authenticated user will resetAuthRevoked and re-fetch tokens.
   useEffect(() => {
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
-        cleanupTerminalSecrets();
+        cleanupAuthSecrets();
         if (identityId) resetAuthRevoked();
       }
     };

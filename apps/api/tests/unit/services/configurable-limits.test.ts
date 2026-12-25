@@ -228,8 +228,8 @@ describe('DEFAULT_RATE_LIMITS', () => {
     expect(DEFAULT_RATE_LIMITS.CREDENTIAL_UPDATE).toBe(30);
   });
 
-  it('TERMINAL_TOKEN is 60', () => {
-    expect(DEFAULT_RATE_LIMITS.TERMINAL_TOKEN).toBe(60);
+  it('WORKSPACE_CONNECTION_TOKEN is 60', () => {
+    expect(DEFAULT_RATE_LIMITS.WORKSPACE_CONNECTION_TOKEN).toBe(60);
   });
 
   it('ANONYMOUS is 100', () => {
@@ -246,7 +246,10 @@ describe('DEFAULT_RATE_LIMITS', () => {
 // =============================================================================
 
 describe('task submit — configurable MAX_TASK_MESSAGE_LENGTH', () => {
-  const submitSource = readFileSync(resolve(process.cwd(), 'src/services/submit-task-implementation.ts'), 'utf8');
+  const submitSource = readFileSync(
+    resolve(process.cwd(), 'src/services/submit-task-implementation.ts'),
+    'utf8'
+  );
 
   it('reads max message length from MAX_TASK_MESSAGE_LENGTH env var', () => {
     expect(submitSource).toContain('env.MAX_TASK_MESSAGE_LENGTH');
