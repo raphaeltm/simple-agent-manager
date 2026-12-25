@@ -143,9 +143,11 @@ export class FakeAccount {
   async deploy(job: Job = {}): Promise<JobResult> {
     const root = this.checkout(job);
     const c = { ...config, ...job.config } as InstallerEngineConfig;
-    const release = createHash('sha1')
+    // Stands in for a 40-character commit ID.
+    const release = createHash('sha256')
       .update(job.vmAgent ?? 'v1')
-      .digest('hex');
+      .digest('hex')
+      .slice(0, 40);
     const names = Object.fromEntries(
       Object.keys(DOCKERFILES).map((className) => [
         className,
