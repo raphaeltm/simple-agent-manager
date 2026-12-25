@@ -32,10 +32,6 @@ function withoutGeneratedFileList(content: string): string | null {
   return at > 0 ? content.slice(0, at) : null;
 }
 
-/** True for a stored message whose metadata lists attachments. Malformed metadata is false. */
-const ROW_HAS_ATTACHMENTS = `CASE WHEN json_valid(tool_metadata)
-  THEN json_type(tool_metadata, '$.attachments') = 'array' ELSE 0 END`;
-
 export function persistMessageBatch(
   sql: SqlStorage,
   env: Env,
@@ -216,8 +212,11 @@ export function persistMessageBatch(
       }
       const contentDup = sql
         .exec(
+          // The second arm matches only a stored message whose metadata lists attachments;
+          // malformed metadata counts as none.
           `SELECT id FROM chat_messages WHERE session_id = ? AND role = ?
-             AND (content = ? OR (content = ? AND ${ROW_HAS_ATTACHMENTS})) LIMIT 1`,
+             AND (content = ? OR (content = ? AND CASE WHEN json_valid(tool_metadata)
+               THEN json_type(tool_metadata, '$.attachments') = 'array' ELSE 0 END)) LIMIT 1`,
           sessionId,
           msg.role,
           msg.content,
