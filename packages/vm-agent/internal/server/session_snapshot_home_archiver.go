@@ -103,7 +103,11 @@ func (a *snapshotHomeArchiver) captureOptional(ctx context.Context, archiveBytes
 	for _, part := range a.optionalParts() {
 		entries, truncated, err := a.source.inventory(ctx, part.root, part.scope)
 		if err != nil {
-			a.leftOut = append(a.leftOut, snapshotLeftOutEntry{Path: part.label, Reason: snapshotLeftOutUnreadable})
+			reason := snapshotLeftOutUnreadable
+			if len(entries) > 0 {
+				reason = snapshotLeftOutPartly
+			}
+			a.leftOut = append(a.leftOut, snapshotLeftOutEntry{Path: part.label, Reason: reason})
 		}
 		if truncated {
 			a.leftOut = append(a.leftOut, snapshotLeftOutEntry{Path: part.label, Reason: snapshotLeftOutTooMany})

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/workspace/vm-agent/internal/config"
@@ -34,6 +35,7 @@ type sleepRoundTrip struct {
 	home      string
 	server    *Server
 	store     *startupSnapshotStore
+	repoFile  string // contents of an extra uncommitted file
 }
 
 func forEachSnapshotRuntime(t *testing.T, config map[string]any, run func(t *testing.T, trip *sleepRoundTrip)) {
@@ -66,6 +68,9 @@ func (trip *sleepRoundTrip) sleep() snapshotManifest {
 	trip.t.Helper()
 	repo, _, _ := initSnapshotRemoteRepoWithHistory(trip.t, 4096)
 	writeLocalTaskWork(trip.t, repo, "sam/keeps")
+	if trip.repoFile != "" {
+		mustWriteSnapshotFile(trip.t, repo, "uncommitted.bin", trip.repoFile)
+	}
 	input := &sessionSnapshotHandlerInput{
 		workspaceID: "ws-1", sessionID: "agent-1", chatSessionID: "chat-1", runtimeName: "vm",
 		runtime: &WorkspaceRuntime{ID: "ws-1", WorkspaceDir: repo}, callbackToken: "token",
@@ -195,6 +200,56 @@ func TestSleepPrefersKeepOverOtherFilesOfAnySize(t *testing.T) {
 
 // The log is larger than the budget, larger than one required chunk, and stores each image twice
 // in one line the way Claude does.
+// The repository and the home archive share one budget, and the repository comes first.
+func TestUncommittedWorkTakesRoomBeforeOptionalFiles(t *testing.T) {
+	forEachSnapshotRuntime(t, compressedSnapshotConfig(2*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
+		trip.repoFile = incompressible(9, testMiB)
+		writeNestedHomeFile(t, trip.home, "fits/a", incompressible(1, testMiB/2))
+		writeNestedHomeFile(t, trip.home, "too-much/b", incompressible(2, 3*testMiB/4))
+		manifest := trip.mustSleepCompletely()
+		if manifest.Artifacts["wip"].SizeBytes < testMiB {
+			t.Fatalf("saved %d bytes of uncommitted work, want the whole file", manifest.Artifacts["wip"].SizeBytes)
+		}
+		if total := manifest.Artifacts["home"].SizeBytes + manifest.Artifacts["wip"].SizeBytes; total > 2*testMiB {
+			t.Fatalf("artifacts take %d bytes, over the budget", total)
+		}
+		if got := leftOutPaths(manifest.LeftOut); !slices.Equal(got, []string{"~/too-much"}) {
+			t.Fatalf("left out %v, want only ~/too-much", got)
+		}
+	})
+}
+
+// A link is never followed, so data behind one is not saved. The agent must hear about it.
+func TestOptionalLinkToOutsideDataIsReported(t *testing.T) {
+	prefixes := snapshotNoDataLinkPrefixes
+	snapshotNoDataLinkPrefixes = nil // Links into /tmp count as disposable, and the test runs there.
+	t.Cleanup(func() { snapshotNoDataLinkPrefixes = prefixes })
+	forEachSnapshotRuntime(t, compressedSnapshotConfig(2*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
+		if err := os.Symlink(t.TempDir(), filepath.Join(trip.home, "dataset")); err != nil {
+			t.Fatal(err)
+		}
+		manifest := trip.mustSleepCompletely()
+		if len(manifest.LeftOut) != 1 || manifest.LeftOut[0].Path != "~/dataset" || manifest.LeftOut[0].Reason != snapshotLeftOutLink {
+			t.Fatalf("left out %#v, want the link", manifest.LeftOut)
+		}
+	})
+}
+
+// The control plane gives up on a capture that goes quiet, so both halves of the home save report.
+func TestSleepReportsProgressWhileItSavesHome(t *testing.T) {
+	forEachSnapshotRuntime(t, compressedSnapshotConfig(64*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
+		trip.server.config.SessionSnapshotProgressReportInterval = time.Millisecond
+		writeNestedHomeFile(t, trip.home, ".codex/log", incompressible(1, 12*testMiB))
+		writeNestedHomeFile(t, trip.home, "data/log", incompressible(2, 12*testMiB))
+		trip.mustSleepCompletely()
+		calls := trip.store.calls
+		upload := slices.Index(calls, "/upload/wip")
+		if upload < 0 || !slices.Contains(calls[:upload], "home-copy") || !slices.Contains(calls[upload:], "home-copy") {
+			t.Fatalf("calls = %v, want home-copy before and after the repository upload", calls)
+		}
+	})
+}
+
 func TestSleepSavesAConversationLogLargerThanTheBudget(t *testing.T) {
 	forEachSnapshotRuntime(t, compressedSnapshotConfig(5*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
 		var log strings.Builder
@@ -246,6 +301,10 @@ func TestSleepSurvivesUnreadableOptionalFiles(t *testing.T) {
 		manifest := trip.mustSleepCompletely()
 		if !slices.Contains(leftOutPaths(manifest.LeftOut), "~/data") {
 			t.Fatalf("left out %#v, want ~/data reported", manifest.LeftOut)
+		}
+		// The folder that could not be listed is only known to be somewhere in HOME.
+		if !slices.Contains(manifest.LeftOut, snapshotLeftOutEntry{Path: "~", Reason: snapshotLeftOutPartly}) {
+			t.Fatalf("left out %#v, want the unlistable folder reported", manifest.LeftOut)
 		}
 		home := trip.wake()
 		assertStartupPreservedFile(t, filepath.Join(home, "data/fine.txt"), "readable")
@@ -582,6 +641,55 @@ func TestFileThatChangesWhileReadOnlyFailsRequiredState(t *testing.T) {
 	}
 	if _, err := saveTestHome(context.Background(), growingHomeSource{container, home, ".codex/log"}, limits); err == nil {
 		t.Fatal("conversation state that changed while it was read was accepted")
+	}
+}
+
+// On Instant the agent writes the entries itself. A file that shrinks after its size went into the
+// header must be padded, or the whole archive is invalid.
+func TestFileThatShrinksWhileReadKeepsTheArchiveValid(t *testing.T) {
+	home := t.TempDir()
+	writeNestedHomeFile(t, home, ".codex/state", "state")
+	writeNestedHomeFile(t, home, "a/log", strings.Repeat("x", 5000))
+	writeNestedHomeFile(t, home, "b/after", "after")
+	source := scriptedHomeSource{homeOnlySource: localTestHome(home), streamHook: func(rel string, body io.Reader) (io.Reader, error) {
+		if rel == "a/log" {
+			return body, os.Truncate(filepath.Join(home, rel), 100)
+		}
+		return body, nil
+	}}
+	saved := mustSaveTestHome(t, source, zstdHomeLimits(testMiB, testMiB))
+	defer os.Remove(saved.path)
+	if names := savedNames(t, saved); !slices.Contains(names, "a/log") || !slices.Contains(names, "b/after") || len(saved.leftOut) != 0 {
+		t.Fatalf("saved %v left out %#v, want every file", names, saved.leftOut)
+	}
+}
+
+type deadlineRecordingSource struct {
+	homeOnlySource
+	optional *time.Time
+}
+
+func (s deadlineRecordingSource) inventory(ctx context.Context, root snapshotArchiveRoot, scope snapshotScope) ([]snapshotInventoryEntry, bool, error) {
+	if scope == snapshotScopeRest {
+		*s.optional, _ = ctx.Deadline()
+	}
+	return s.homeOnlySource.inventory(ctx, root, scope)
+}
+
+// Optional files must not use up the time the upload of the conversation needs.
+func TestOptionalFilesLeaveTimeForTheUpload(t *testing.T) {
+	home := t.TempDir()
+	writeNestedHomeFile(t, home, ".codex/state", "state")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	var optional time.Time
+	saved, err := saveTestHome(ctx, deadlineRecordingSource{localTestHome(home), &optional}, zstdHomeLimits(testMiB, testMiB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(saved.path)
+	if left := time.Until(optional); optional.IsZero() || left > 31*time.Minute || left < 25*time.Minute {
+		t.Fatalf("optional files may run for %v of the hour, want half", left)
 	}
 }
 

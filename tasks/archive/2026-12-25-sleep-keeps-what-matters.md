@@ -98,15 +98,30 @@ limit adds well under a minute. A capture is one attempt; nothing is deferred to
 
 ## Acceptance Criteria
 
-- [ ] HOME with a Go toolchain and module cache over the budget sleeps `available`/`none`; the
+- [x] HOME with a Go toolchain and module cache over the budget sleeps `available`/`none`; the
       conversation, `~/keep` and repository work return; what was left out is recorded
-- [ ] A conversation log over 256 MB that compresses under the budget survives a sleep
-- [ ] A vanished or unreadable optional file does not fail the save
-- [ ] Required state that does not fit still degrades and takes the existing fallback
-- [ ] Attached files are present after a VM wake
-- [ ] An uncompressed snapshot from before this change still restores
-- [ ] A woken agent is told what was left out
-- [ ] Staging: repeated real sleep/wake cycles of these cases, with evidence
+      (`TestSleepLeavesOutAnOversizedToolchainAndKeepsTheRest`, `TestReadOnlyFoldersAndFilesWake`)
+- [x] A conversation log over 256 MB that compresses under the budget survives a sleep
+      (`TestSleepSavesAConversationLogLargerThanTheBudget`, at a reduced budget; full size on staging)
+- [x] A vanished or unreadable optional file does not fail the save
+      (`TestSleepSurvivesOptionalFilesThatVanish`, `TestSleepSurvivesUnreadableOptionalFiles`)
+- [x] Required state that does not fit still degrades and takes the existing fallback
+      (`TestSleepStillDegradesWhenConversationStateDoesNotFit`, `session-sleep-bounded-fallback.test.ts`)
+- [x] Attached files are present after a wake (`TestAttachedFilesSurviveSleep`)
+- [x] An uncompressed snapshot from before this change still restores
+      (`TestSleepWithoutAdvertisedCompressionStaysAPlainTar`)
+- [x] A woken agent is told what was left out (`TestWokenAgentIsToldOnceWhatWasLeftOut`)
+
+Repeated real sleeps and wakes of these cases on staging, on both runtimes, are a merge gate. The
+evidence is in PR #3283.
+
+## Review findings
+
+Seven local reviewers; the results are in PR #3283. Fixed in the branch: a cut-short listing of
+conversation files was accepted; read-only folders (a Go module cache) broke an Instant wake; state
+behind a linked folder, or moved within HOME with `CODEX_HOME`, was treated as optional; a killed
+`tar` could look like a complete archive. Deferred, because it predates this work:
+`tasks/backlog/2026-12-25-snapshot-credential-exclusions-other-harnesses.md`.
 
 ## References
 

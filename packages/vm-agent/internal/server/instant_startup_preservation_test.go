@@ -26,6 +26,7 @@ type startupSnapshotStore struct {
 	manifest  snapshotManifest
 	artifacts map[string][]byte
 	config    map[string]any // prepare and restore config; nil for the default
+	calls     []string       // progress steps and uploads, in order
 }
 
 func (store *startupSnapshotStore) serve(w http.ResponseWriter, r *http.Request) bool {
@@ -38,7 +39,15 @@ func (store *startupSnapshotStore) serve(w http.ResponseWriter, r *http.Request)
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/session-snapshot/prepare"):
 		json.NewEncoder(w).Encode(map[string]any{"generation": "startup-generation", "config": snapshotConfig, "upload": map[string]string{"home": "/upload/home", "wip": "/upload/wip"}})
+	case strings.HasSuffix(r.URL.Path, "/session-snapshot/progress"):
+		var body struct {
+			Step string `json:"step"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		store.calls = append(store.calls, body.Step)
+		w.Write([]byte(`{}`))
 	case strings.HasPrefix(r.URL.Path, "/upload/"):
+		store.calls = append(store.calls, r.URL.Path)
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			http.Error(w, "upload failed", http.StatusInternalServerError)
@@ -57,6 +66,11 @@ func (store *startupSnapshotStore) serve(w http.ResponseWriter, r *http.Request)
 		store.manifest = body.Manifest
 		json.NewEncoder(w).Encode(map[string]string{"status": body.Manifest.Status, "degradation": body.Manifest.Degradation})
 	case strings.HasSuffix(r.URL.Path, "/session-snapshot/restore"):
+		// Like requireReadableHomeCompression in the Worker.
+		if saved := store.manifest.Artifacts["home"].Compression; saved != "" && r.URL.Query().Get("homeCompression") != saved {
+			http.Error(w, "agent cannot read the saved session", http.StatusServiceUnavailable)
+			return true
+		}
 		base := "http://" + r.Host
 		restore := snapshotRestoreResponse{Available: true, Status: store.manifest.Status, Degradation: store.manifest.Degradation, BaseCommit: store.manifest.BaseCommit, Manifest: &store.manifest, Download: struct {
 			Home     string `json:"home"`
