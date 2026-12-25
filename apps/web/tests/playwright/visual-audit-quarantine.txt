@@ -65,7 +65,6 @@ profile-form-dialog-audit.spec.ts
 profiles-ui-audit.spec.ts
 project-agent-chat-audit.spec.ts
 project-chat-composer-audit.spec.ts
-project-chat-document-card-audit.spec.ts
 project-chat-recoverable-error-audit.spec.ts
 project-chat-streaming-poll-audit.spec.ts
 project-chat-system-context-audit.spec.ts
@@ -89,7 +88,6 @@ settings-vultr-credential-audit.spec.ts
 shared-session-ux-audit.spec.ts
 skills-ui-audit.spec.ts
 slice-e-theme-audit.spec.ts
-terminal-logout-cleanup-audit.spec.ts
 theme-foundation-audit.spec.ts
 theme-switcher-audit.spec.ts
 uncovered-pages-audit.spec.ts

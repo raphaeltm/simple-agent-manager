@@ -864,7 +864,7 @@ async function setupChatChromeMocks(page: Page) {
     }
     if (path === '/api/providers/catalog') return respond(route, 200, { catalogs: [] });
     if (path === '/api/report-issue/config') return respond(route, 200, { enabled: false });
-    if (path === '/api/terminal/token') return respond(route, 200, { token: 'marketing-token' });
+    if (path === '/api/workspace-connection/token') return respond(route, 200, { token: 'marketing-token' });
     if (path === '/api/nodes') return respond(route, 200, [HERO_NODE]);
     if (path === '/api/dashboard/active-tasks') return respond(route, 200, { tasks: [] });
     if (path === '/api/chats' || path === '/api/chats/recent') return respond(route, 200, { chats: [] });

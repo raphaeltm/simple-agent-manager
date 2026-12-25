@@ -148,7 +148,7 @@ async function setupMocks(page: Page, scenario: RecoveryScenario) {
         status: scenario === 'waking' ? 'sleeping' : 'ready',
       });
     }
-    if (path === '/api/terminal/token') {
+    if (path === '/api/workspace-connection/token') {
       return respond(route, 200, { token: 'visual-audit-token' });
     }
     if (path.endsWith('/idle-reset')) {

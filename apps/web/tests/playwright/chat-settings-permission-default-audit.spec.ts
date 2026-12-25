@@ -112,7 +112,7 @@ async function setupMocks(page: Page, savedPermissionMode: string | null) {
       return fulfill(route, { notifications: [], unreadCount: 0 });
     }
     if (path === '/api/projects') return fulfill(route, { projects: [], nextCursor: null });
-    if (path === '/api/terminal/token') {
+    if (path === '/api/workspace-connection/token') {
       return fulfill(route, {
         token: 'workspace-token',
         expiresAt: new Date(Date.now() + 86_400_000).toISOString(),

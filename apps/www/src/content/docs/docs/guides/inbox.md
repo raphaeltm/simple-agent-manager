@@ -33,17 +33,32 @@ the item on the Inbox page; **Open inbox** opens the page. On a phone the icon o
 Each row is the ask in one sentence, then the project (in the cross-project Inbox), the chat, how
 long ago, and what the agent is doing: **paused on this** in amber when it is stopped waiting for
 you, or **still working**, **finished** or **never started**. A permission with a deadline shows the
-time left instead. Several asks from one chat are stacked: the row says **3 from** the chat.
+time left instead. An item with Library files says how many beside a paperclip (**3 files**). A plus
+sign (**3+ files**) means the item has more files, or more responses with links, than SAM reads for
+it, so the number is a minimum. Several asks from one chat are stacked: the row says **3 from** the
+chat.
 
 The order is: items with a live deadline first, then the ones an agent is stopped on, oldest first,
 then the rest, oldest first.
 
-The title, the filter chips and the **⋯** menu share one row at the top; **?** beside the title opens a
+The title and the filter chips share one row at the top; **?** beside the title opens a
 short note on what the Inbox holds. The chips filter the list: **Needs you** (everything you can act
-on), **Blocking** (agents stopped on you), **Tasks**, **Reviews**, and **Updates**. Results have no chip of their own: they are
-under **Needs you**. **Updates** holds the notifications that are not
-asks: finished tasks, pull requests, mentions, comments, shared chats and failures. Selecting one
-marks it read and opens it. **Archived**, in the **⋯** menu, lists what you archived.
+on), **Blocking** (agents stopped on you), **Tasks**, **Reviews**, **Updates** and **Archived**.
+**Archived** is pinned at the end of the row, so it is on screen without scrolling the chips; on
+phones and tablets it shows as an archive-box icon. Results have no chip of their own: they are under **Needs you**. **Updates** holds the notifications
+that are not asks: finished tasks, pull requests, mentions, comments, shared chats and failures.
+Selecting one marks it read and opens it.
+
+**Archived** works like an email archive: what you archived, answered or replied to most recently
+is at the top, and each row says when (**Archived 2h ago**, **Answered 4m ago**, **Replied just
+now**). It holds the questions, reviews and results you archived or answered, tasks you archived,
+permissions you declined by replying and then archived, and the items still with the agent after
+your reply. One chat's items stay together, placed by the newest of
+them. Open an item there to check on it after the agent has had time to act on your reply.
+
+Tasks marked done, problems closed by **Retry** or **Resume** (or that recovered on their own),
+pending permission requests you archived, and secret or approval requests you decided are not
+listed under **Archived** yet.
 
 Under the chips (except in **Updates**), the Inbox page has a search box and filters for narrowing
 the list and clearing many items at once ([Clear many at once](#clear-many-at-once)).
@@ -119,7 +134,8 @@ will do:
   Left out, they expire on their own: permissions after 30 minutes in a task or 2 hours in a
   conversation, secret requests after 24 hours, Operations approvals after an hour. If you tick
   it, a secret request is declined and an approval denied, and a permission leaves your inbox but can
-  still be answered in its chat.
+  still be answered in its chat. A permission you already declined by replying is not a request
+  any more, and is archived with the rest.
 - **A team task someone else took** is left alone.
 
 Archiving many works like archiving one ([Archive](#archive)): one receipt with **Undo**, and
@@ -130,7 +146,8 @@ then.
 ### Limits
 
 To make the filters cover every item, the Inbox page reads the whole list, up to 500 items. Past
-that, the count says how many were loaded and **Load more** reads the rest.
+that, the count says how many were loaded and **Load more** reads the rest. Under **Archived** the
+list is read newest first, so what waits behind **Load more** is older history.
 
 The 500-item limit (`VITE_INBOX_LIST_MAX_ITEMS`), the cleanup ages
 (`VITE_INBOX_CLEANUP_PROBLEM_DAYS`, `VITE_INBOX_CLEANUP_OLD_DAYS`) and how many archives are sent at
@@ -150,11 +167,89 @@ item. On a desktop the open item sits beside the list.
 The item reads as a conversation with the agent. Its first message is the ask: the kind, the
 agent's state and how long ago it was filed (on a desktop, point at it for the exact date and
 time), the ask, the agent's reason, links to the ideas, files or pull requests it
-mentioned, and **Context** (the messages before the ask and what the agent has done since). The
-answer controls sit inside that message. Your replies and the agent's responses follow in time
-order, and once the agent responds the controls move to its latest response, so there is only one
-set. **Show more of the conversation** reads earlier replies and later responses. The chat
-composer is pinned at the bottom ([Reply to an item](#reply-to-an-item)).
+mentioned, and **Context** (the messages before the ask and what the agent has done since). Open
+Context and those messages look as they do in the chat: the agent's replies formatted, your own
+messages as your bubbles with the files you sent as cards, and what SAM wrote to the agent as a
+notice or folded under **Show system context** (`InboxContextMessages`,
+`apps/web/src/components/inbox/InboxContextMessages.tsx`). A message too long to show whole is
+cut, with a link to read it in the chat; copying a message or having it read aloud is done in
+the chat. A picture a message names by address stays a link there, so opening Context asks no
+other site for anything (`images="link"`). **Hide context** at the end folds it again. The
+answer controls sit inside that message. Your replies, the agent's responses and a note for each
+edit the agent made to the item follow in time order, and once the agent responds or edits the
+item the controls move to that latest entry, so there is only one set. **Show more of the
+conversation** reads earlier replies, later responses and older edits. The chat composer is pinned
+at the bottom ([Reply to an item](#reply-to-an-item)).
+
+A Library file on the ask, on a response or on an edit is shown in place
+(`LibraryFileCard`, `apps/web/src/components/library/LibraryFileCard.tsx`):
+
+- A **picture** shows as the picture. A **video** shows as a frame with a play mark and its
+  length. Two or more that follow one another share a two-column grid (`InboxLinks`,
+  `apps/web/src/components/inbox/InboxLinks.tsx`).
+- Any other file shows as a card: the name the agent gave it, then the file's own name, type and
+  size, for example **PDF · 17 pages · 2.4 MB**. A PDF's card carries its first page as a cover.
+
+Select one to open the preview; a video plays there. Other links stay small chips. A file that
+was deleted shows as **No longer in the library**, and one your access does not reach as
+**Not available to you**.
+
+A card's name, type and size are read straight away, but the file's contents are not read until
+the card is near the screen, and at most three files are read at a time (`useStillRead`,
+`apps/web/src/components/file-card/still-queue.ts`). A picture or PDF over 3 MB, or a video over
+10 MB, is never read for its card: it shows as a card with its type icon, and opens in the preview
+(`stillKindOf`, `apps/web/src/components/file-card/file-still.ts`). The request states that limit,
+so a file replaced by a larger one since is refused before it is read (`cardReadUrl` in the same
+file; `maxBytes` on the preview route, `apps/api/src/routes/library.ts`). A PDF's cover is drawn in
+your browser from the file, and the code that draws it is loaded only when a PDF card is on
+screen (`pdfCoverFor`, `apps/web/src/components/file-card/pdf-cover.ts`). The rows of **Files in
+this item** read nothing but each file's name, type and size.
+
+An agent can also place a Library picture or video inside the text of its ask or of a response,
+by writing a markdown image whose target is `library:` followed by the file's id, or the file's
+own link in the app. The file must be in the item's own project: a link to another project's file
+stays a link (`libraryEmbedRef`, `apps/web/src/components/markdown/markdown-embed-ref.ts`). It shows between the paragraphs with its caption, and opens the same
+preview; two or more alone in one paragraph share the grid (`MarkdownImage` and
+`MarkdownParagraph`, `apps/web/src/components/markdown/MarkdownEmbeds.tsx`). Only Library files
+are shown this way. Any other image in an inbox item's text stays a plain link and is never
+loaded, so a picture in the text cannot make your browser call another site. Agents are told to embed only
+what you need to see while reading, and to attach the files you should keep. A file placed in
+the text is not counted by the paperclip unless the agent also attached it.
+
+The paperclip in the item's top bar counts the item's Library files and opens **Files in this
+item**: every file on the ask and in the agent's responses, newest first, each with where it is
+and when it was added. It is a sheet on a phone and a panel at the right edge on a desktop, and
+shows 30 files at a time with **Show more files** under them (`InboxFilesPanel`,
+`apps/web/src/components/inbox/InboxFilesPanel.tsx`). Select a file to open its preview. The arrow
+beside it shows the message the file came from and moves keyboard focus there. When that message
+is not on the page yet, SAM reads further pages of the conversation for it, ten at most; past
+that, or when a page cannot be read, it stops at **Show more of the conversation** and says so
+(`useInboxEntryJump`, `apps/web/src/components/inbox/useInboxEntryJump.ts`). A file attached more
+than once is listed once, where the agent last put it (`inboxItemFiles`,
+`packages/operations/src/inbox-item-files.ts`). The list holds at most `inbox.itemFilesMax` files
+(100 by default) from the item's newest `inbox.itemFilesMax` responses with links; past either,
+the count gets a plus sign (for example **3+**) and the list says older files are in the
+conversation (`listedItemFiles`, same file). Everyone who can see the item sees its files, each
+opened with that person's own Library access. Someone who can see the item but cannot read its
+chat has no arrow for a file from a response, and the arrow for a file an update added shows the
+request (`fileEntryKey`, `apps/web/src/components/inbox/inbox-conversation-model.ts`).
+
+Everyone who can read the item's chat sees the notes of the agent's edits. A note says what changed
+(title, text, files and links added, links removed) and shows the agent's own line when it gave
+one; it does not show the earlier wording.
+
+When you open an item you already replied to, the view starts at the first thing the agent did
+after your own last reply, not at the top. On a team item where only a teammate replied, it
+starts after their last reply. It stays there while the files above it load, until you scroll
+(`openingEntryKey`, `apps/web/src/components/inbox/inbox-conversation-model.ts`;
+`holdOpeningTurn`, `apps/web/src/components/inbox/inbox-opening-scroll.ts`). A **New since your
+reply** line sits above the first thing the agent did after your own last reply
+(`newSinceReplyKey`, same model file). While a delivered reply is with the agent, the conversation
+ends with **With the agent. It has not responded yet.**, or **It has not responded to the latest
+reply yet.** when the agent responded before that reply. While delivery is pending it says
+**Delivering your reply…**. A failed or overdue delivery says **Reply delivery not confirmed. Open
+the chat to check before resending.** or **Reply not yet delivered. Open the chat to check.**, in
+the warning colour (`threadStatusLine`, same model file).
 
 The answer controls by kind:
 
@@ -183,7 +278,8 @@ given in the chat card is the same answer, so the Inbox catches up.
 ## What agents file
 
 Agents file items with their `inbox_write` tool, and read what is already open with `inbox_read`
-(`apps/api/src/routes/mcp/inbox-tools.ts`, over `packages/operations/src/inbox-agent-core.ts`).
+(`apps/api/src/routes/mcp/inbox-tools.ts`, over `packages/operations/src/inbox-agent-core.ts` and
+`inbox-agent-edits.ts`).
 Every session is told that nobody reads its chat: you see only what the agent puts in your inbox
 (`apps/api/src/routes/mcp/instruction-inbox-guidance.ts`). So an agent files the answer or finished
 work you asked for as a result, something to check as a review, and a decision it needs as an ask.
@@ -211,9 +307,13 @@ a chat opened directly on a workspace has no inbox to file into.
 - **Task** (`assign`): work only a person can do, such as adding a production secret or deciding a
   price. It never blocks the agent and never expires; a soft due date only sorts and highlights it.
   See [Tasks for people](#tasks-for-people).
-- The agent may edit the wording or links of its own open item, or withdraw it when it is no longer
-  needed (`cancel`, with a reason). A withdrawn item leaves your inbox and the agent is not told
-  anything new.
+- The agent may edit the wording or links of its own open item (`update`), or withdraw it when it
+  is no longer needed (`cancel`, with a reason). Every edit leaves a note in the item's
+  conversation, written by SAM from what changed: the title, the text, links added and removed,
+  plus a short `note` from the agent when it gave one (`updateAgentAsk`,
+  `packages/operations/src/inbox-agent-edits.ts`). The note is stored in the same write as the
+  edit, so an edit never happens without one. A withdrawn item leaves your inbox and the agent is
+  not told anything new.
 
 Each item carries a one-sentence title, the agent's context (markdown), and links to ideas, Library files,
 policies, knowledge, other chats, pull requests of the project's repository, or previews of its
@@ -241,7 +341,8 @@ then leaves Needs you. In the agent's chat your message carries a small **Re:** 
 item; select it to open the item. On a pending permission the composer says
 **Sending declines this request** before you send: your message goes to the agent as the reason.
 A permission you declined this way keeps its conversation, without the permission buttons, and you
-can still reply to it.
+can still reply to it. **Archive** closes it whenever you are done, whether or not the agent has
+responded; after that the agent can no longer respond on it.
 
 In the list, an item that came back shows a green dot and **The agent responded**, with who
 replied. Items still with the agent are listed under **Archived** with a **With the agent** label.
@@ -259,13 +360,34 @@ Text replies join a running turn through live steering when supported, including
 is recreated. An idle or unsupported agent gets the next prompt instead. Attachments and replies
 that exceed the live steering size limit use that next-prompt path.
 
+Your reply shows on the item as you wrote it, with Markdown rendered (bold, lists, links) and the
+line breaks you typed. Files you sent with it show under it as thumbnails and cards, and open
+again in a viewer, as they do [in the chat](/docs/guides/chat-features/#attach-files-to-a-message)
+(`ReplyTurn` in `apps/web/src/components/inbox/InboxConversationTurns.tsx`).
+**Files in this item** and the paperclip count stay the agent's files only.
+
 While your reply is **with the agent**, the open item leaves Needs you and Blocking and appears in
 Archived with who replied. A team item leaves everyone’s inbox. This does not close the ask,
 decline a secret request, or approve an Operations action. Replying to a pending permission does
-**decline that permission first**, so the agent can read your message.
+**decline that permission first**, so the agent can read your message. Once you archive a permission
+declined this way, the agent's `inbox_read` method `get` and `inbox_write` method `respond` on it
+return not found.
 
 An agent uses `inbox_write` method `respond` with `ref` and `body` to respond on that item, or
-`update` to change its ask. The agent passes `replyMessageId` from the received SAM header, so
+`update` to change its ask. A response can carry `links`, in the same shape and with the same
+checks as when filing: to hand you a file, the agent uploads it to the Library and attaches it to
+the response as a `file` link, and it shows under the response: a picture or video as a picture,
+any other file as a card
+(`respondToAgentInboxItem`, `packages/operations/src/inbox-agent-replies.ts`). A link that is not
+the project's is refused before the response is stored. Sending the same words again with the
+same links, in answer to the same reply (the same `replyMessageId`), is the same response: a
+retry adds nothing. The same words with other files, or in answer to another reply, is a new
+response. A response sent with links is shown only once its links are stored, so nobody reads
+the words without the files (`withConversationEntries`,
+`packages/operations/src/inbox-conversation-entries.ts`); if the agent is told the response
+failed, repeating it unchanged completes it. An item's conversation comes with the agent's
+most recent edits, up to `inbox.conversationUpdatesMax` (100 by default); older ones are read a
+page at a time with **Show more of the conversation**. The agent passes `replyMessageId` from the received SAM header, so
 any other queued reply stays with the agent until it handles that reply too. With no outstanding
 replies, ordinary responses and updates need no message id. Method `resolve` treats the observed reply
 as the answer to a question, review or result and keeps it out of your inbox. It requires that
@@ -382,6 +504,8 @@ up to `inbox.archiveCheckinHoldHours`, a week by default), so nothing nudges the
 - A secret request closes as declined and an approval as denied, without telling the agent.
 - A permission request leaves your inbox but is not answered: it stays pending in its chat, where
   you can still answer it, and the agent keeps waiting until it gives up on it.
+- A permission you already declined by replying closes, and is listed under **Archived**. You can
+  no longer reply to it and the agent can no longer respond on it; write in the chat instead.
 - A Problem has no agent to tell.
 
 For a few seconds the
@@ -400,9 +524,9 @@ with an inspectable conflict. SAM does not retry the conflicting decision. The i
 Needs you as undelivered; inspect the chat before sending another reply.
 
 Agent responses and updates return `withAgent`. It stays true only while outstanding replies are delivered or within the bounded pending window.
-Even when false, undelivered replies still require explicit handling: `inbox_read` method `get` on the item returns the source chat’s canonical `conversation` and `pendingReplyIds` visible on that page. Follow `replyCursor` / `responseCursor` with the returned conversation cursors to read more, including earlier failed deliveries. Reading acknowledges nothing; handle each observed reply explicitly before resolving the ask. Other chats’ existing item reads do not expose the source conversation.
+Even when false, undelivered replies still require explicit handling: `inbox_read` method `get` on the item returns the source chat’s canonical `conversation` and `pendingReplyIds` visible on that page. Follow `replyCursor` / `responseCursor` / `updateCursor` with the returned conversation cursors to read more, including earlier failed deliveries. Reading acknowledges nothing; handle each observed reply explicitly before resolving the ask. Other chats’ existing item reads do not expose the source conversation. Once a person archives a permission they declined by replying, `get` and `respond` on it return not found, so its outstanding replies need no further handling.
 
 A response without `replyMessageId` names the pending IDs in its refusal and tells the agent how
 to read them. It never acknowledges a reply implicitly.
 
-Conversation pagination reads both streams initially. On continuation, supply only non-null returned cursors: `replyCursor` advances replies and `responseCursor` advances responses. An omitted stream is skipped on that continuation, preventing already-exhausted replies or responses from restarting. `hasMore` covers the streams requested in that call.
+Conversation pagination reads every stream initially. On continuation, supply only non-null returned cursors: `replyCursor` advances replies, `responseCursor` advances responses and `updateCursor` advances update notes towards older ones (`conversationStreams`, `packages/operations/src/inbox-conversation-entries.ts`). An omitted stream is skipped on that continuation, preventing already-exhausted replies, responses or notes from restarting. `hasMore` covers the streams requested in that call.

@@ -3,7 +3,7 @@
  *
  * Level 1 (this card) answers "is something happening?" in one compact line.
  * Level 2 is the EXISTING `ToolCallCard`, rendered unchanged in the expanded
- * body, so lazy content loading, diff/terminal rendering and the file-click
+ * body, so lazy content loading, diff/command-output rendering and the file-click
  * wiring keep working exactly as before.
  *
  * Collapsing unmounts the per-call cards, which own their fetched content, so a

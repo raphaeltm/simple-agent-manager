@@ -75,6 +75,8 @@ export function ConfirmDialog({
         return;
       }
       if (e.key === 'Escape' && !loading) {
+        // Closing can re-enable an underlying drawer's window listener in the same event.
+        e.stopPropagation();
         onClose();
         return;
       }

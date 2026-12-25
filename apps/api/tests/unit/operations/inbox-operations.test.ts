@@ -12,8 +12,11 @@ import {
   createAsk,
   getInboxItem,
   listInbox,
+  resolveSystemError,
+  samInboxItemGet,
 } from '@simple-agent-manager/operations';
 import Database from 'better-sqlite3';
+import * as v from 'valibot';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const edges = vi.hoisted(() => ({ acceptPromptDelivery: vi.fn() }));
@@ -343,6 +346,131 @@ describe('inbox list shape', () => {
     expect(new Set(seen).size).toBe(8);
   });
 
+  // Archived reads like an email archive: what was handled last is on top (Raphaël, 2026-12-24).
+  // The open filters keep their oldest-first order (the control in each case below).
+  describe('archived is newest activity first', () => {
+    const closed = (at: number) => ({
+      status: 'archived',
+      resolved_at: at,
+      updated_at: at,
+      resolved_by_user_id: 'owner',
+    });
+
+    it('lists the last archived item first, whatever order the items were created in', async () => {
+      ask('archived-first', closed(5_000));
+      ask('archived-last', closed(9_000));
+      ask('answered-between', { ...closed(7_000), status: 'answered' });
+      expect(refs(await listInbox(ctx('owner'), { filter: 'archived' }))).toEqual([
+        'ask:archived-last',
+        'ask:answered-between',
+        'ask:archived-first',
+      ]);
+      // Control: an open filter still lists oldest first.
+      ask('open-old');
+      ask('open-new');
+      expect(refs(await listInbox(ctx('owner'), { filter: 'reviews' }))).toEqual([
+        'ask:open-old',
+        'ask:open-new',
+      ]);
+    });
+
+    it('ranks an item waiting on the agent by when the person replied', async () => {
+      ask('archived-recently', closed(6_000));
+      ask('replied-later', { source_session_id: 'chat-r' });
+      insert('inbox_replies', {
+        project_id: P1,
+        item_ref: 'ask:replied-later',
+        user_id: 'owner',
+        message_id: 'msg-1',
+        replied_at: 8_000,
+        delivery_state: 'delivered',
+      });
+      ask('archived-long-ago', closed(2_000));
+      expect(refs(await listInbox(ctx('owner'), { filter: 'archived' }))).toEqual([
+        'ask:replied-later',
+        'ask:archived-recently',
+        'ask:archived-long-ago',
+      ]);
+    });
+
+    it('keeps a chat together, placed by its newest item, newest first inside it', async () => {
+      ask('chat-old-1', { ...closed(3_000), source_session_id: 'chat-a' });
+      ask('alone', closed(5_000));
+      ask('chat-new-2', { ...closed(8_000), source_session_id: 'chat-a' });
+      expect(refs(await listInbox(ctx('owner'), { filter: 'archived' }))).toEqual([
+        'ask:chat-new-2',
+        'ask:chat-old-1',
+        'ask:alone',
+      ]);
+    });
+
+    it('keeps an archived problem in place when it recovers later', async () => {
+      // A recovery writes `updated_at` on a row that is already archived (resolveSystemError);
+      // the archive orders by when the person closed it, so the problem stays where it was.
+      ask('problem', {
+        ...closed(2_000),
+        kind: 'error',
+        dedupe_key: 'error:task:task-1',
+        answer_spec_json: JSON.stringify({
+          type: 'actions',
+          actions: [{ id: 'retry', label: 'Retry' }],
+        }),
+      });
+      ask('archived-since', closed(5_000));
+      await expect(
+        resolveSystemError(
+          { env },
+          { projectId: P1, source: 'task', subjectId: 'task-1', resolution: 'recovered' }
+        )
+      ).resolves.toBe(1);
+      expect(Number(askRow('problem').updated_at)).toBeGreaterThan(5_000);
+      const page = await listInbox(ctx('owner'), { filter: 'archived' });
+      expect(refs(page)).toEqual(['ask:archived-since', 'ask:problem']);
+      expect(page.items.find((item) => item.ref === 'ask:problem')?.activityAt).toBe(
+        new Date(2_000).toISOString()
+      );
+    });
+
+    it('counts the agent acting on your reply after you archived the item', async () => {
+      // Replies are only accepted on open items (inbox-reply-core.ts): reply, then archive, then
+      // the agent acts on the reply later.
+      ask('replied-after', { ...closed(1_000), source_session_id: 'chat-x' });
+      insert('inbox_replies', {
+        project_id: P1,
+        item_ref: 'ask:replied-after',
+        user_id: 'owner',
+        message_id: 'msg-x',
+        replied_at: 600,
+        agent_acted_at: 9_500,
+        delivery_state: 'delivered',
+      });
+      ask('archived-between', closed(6_000));
+      const page = await listInbox(ctx('owner'), { filter: 'archived' });
+      expect(refs(page)).toEqual(['ask:replied-after', 'ask:archived-between']);
+      expect(page.items[0]?.activityAt).toBe(new Date(9_500).toISOString());
+    });
+
+    it('pages through more archived items than one page, newest first, each once', async () => {
+      // a10 is created first and archived first, a00 created last and archived last, so the
+      // oldest-first order lists them in exactly the reverse of the archive order.
+      for (let index = 10; index >= 0; index -= 1)
+        ask(`a${String(index).padStart(2, '0')}`, closed(20_000 - index * 100));
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      do {
+        const page = await listInbox(ctx('owner'), { filter: 'archived', limit: 4, cursor });
+        seen.push(...refs(page));
+        cursor = page.nextCursor ?? undefined;
+        pages += 1;
+      } while (cursor);
+      expect(pages).toBe(3);
+      expect(seen).toEqual(
+        Array.from({ length: 11 }, (_, index) => `ask:a${String(index).padStart(2, '0')}`)
+      );
+    });
+  });
+
   it('skips one malformed row and keeps the others; an all-bad page is empty, not an error', async () => {
     ask('good-1');
     ask('bad', { kind: 'not-a-kind' });
@@ -384,6 +512,68 @@ describe('inbox single item binding', () => {
     await expect(
       getInboxItem(ctx('colleague'), { projectId: P1, ref: 'ask:mine' })
     ).rejects.toMatchObject({ code: 'not_found' });
+  });
+});
+
+describe('inbox item context: what the chat stored beside a message', () => {
+  const stored = { samNotice: { headline: 'HEADLINE-ONLY-THE-APP-MAY-READ' } };
+  const message = (id: string) => ({
+    id,
+    role: 'user' as const,
+    content: id,
+    createdAt: 1,
+    truncated: false,
+    toolMetadata: stored,
+    toolMetadataOmitted: true,
+  });
+
+  /** A port that returns stored metadata on both sides of the ask whether asked for it or not. */
+  function withLeakyPort() {
+    ask('ctx', { source_session_id: 'chat-1', source_task_id: 'task-1' });
+    const c = ctx('owner');
+    const asked: unknown[] = [];
+    c.ports.inbox.context = async (input) => {
+      asked.push(input.rowMetadata);
+      return {
+        before: [message('before-1')],
+        since: { messages: [message('since-1')], activityCount: 0, truncated: false },
+      };
+    };
+    return { c, asked };
+  }
+
+  it('never reaches a model, on either side of the ask, even if the port returns it', async () => {
+    const { c, asked } = withLeakyPort();
+
+    const forModel = await samInboxItemGet.run(
+      c,
+      v.parse(samInboxItemGet.input, { projectId: P1, ref: 'ask:ctx', context: true })
+    );
+
+    // The port is not asked for it, and what it returned anyway is taken out.
+    expect(asked).toEqual([false]);
+    expect(forModel.context?.before.map((entry) => entry.id)).toEqual(['before-1']);
+    expect(forModel.context?.since.messages.map((entry) => entry.id)).toEqual(['since-1']);
+    const text = JSON.stringify(forModel.context);
+    expect(text).not.toContain('toolMetadata');
+    expect(text).not.toContain(stored.samNotice.headline);
+  });
+
+  it("reaches the app's own read, which asks for it", async () => {
+    const { c, asked } = withLeakyPort();
+
+    const forApp = await getInboxItem(
+      c,
+      { projectId: P1, ref: 'ask:ctx', context: true },
+      { contextRowMetadata: true }
+    );
+
+    expect(asked).toEqual([true]);
+    expect(forApp.context?.before[0]?.toolMetadata).toEqual(stored);
+    expect(forApp.context?.since.messages[0]).toMatchObject({
+      toolMetadata: stored,
+      toolMetadataOmitted: true,
+    });
   });
 });
 

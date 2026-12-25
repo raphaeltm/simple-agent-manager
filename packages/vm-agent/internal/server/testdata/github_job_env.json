@@ -1,0 +1,28 @@
+{
+  "secretNames": [
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "SAM_GITHUB_TOKEN_BASIC"
+  ],
+  "managedEnv": [
+    {
+      "key": "GH_TOKEN",
+      "value": "synthetic-job-token",
+      "isSecret": true
+    },
+    {
+      "key": "GITHUB_TOKEN",
+      "value": "synthetic-job-token",
+      "isSecret": true
+    },
+    {
+      "key": "SAM_GITHUB_TOKEN_BASIC",
+      "value": "eC1hY2Nlc3MtdG9rZW46c3ludGhldGljLWpvYi10b2tlbg==",
+      "isSecret": true
+    }
+  ],
+  "env": {
+    "SAM_GITHUB_TOKEN_INJECTED": "1",
+    "GIT_CONFIG_PARAMETERS": "'credential.https://github.com.helper=' 'credential.https://github.com.helper=!f() { test \"$1\" = get || exit 0; echo username=x-access-token; echo \"password=$GH_TOKEN\"; }; f'"
+  }
+}

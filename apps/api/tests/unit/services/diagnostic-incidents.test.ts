@@ -39,6 +39,7 @@ function testUlid(index: number): string {
 
 it.each([
   'agents/private-incidents',
+  'chat-attachments/private-incidents',
   'cli/private-incidents',
   'compose-image-artifacts/private-incidents',
   'library/private-incidents',
@@ -178,9 +179,7 @@ describe('diagnostic incident storage boundary', () => {
       count: 1,
     });
     expect(
-      sqlite
-        .prepare('SELECT id, occurrence_count, last_seen_at FROM diagnostic_incidents')
-        .get()
+      sqlite.prepare('SELECT id, occurrence_count, last_seen_at FROM diagnostic_incidents').get()
     ).toEqual({
       id: ids[0],
       occurrence_count: 100,

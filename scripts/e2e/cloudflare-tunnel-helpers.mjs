@@ -1,5 +1,5 @@
 /** Opt-in staging helpers. No provisioning, deployment, or credential logging.
- * Protocol: packages/terminal/src/protocol.ts and vm-agent/internal/server/server.go.
+ * Workspace protocols are served by vm-agent/internal/server.
  * Callers own fixtures and cleanup. VM and instant use the same workspace interfaces.
  */
 import assert from 'node:assert/strict';
@@ -10,7 +10,6 @@ import { isIP } from 'node:net';
 const requireWeb = createRequire(new URL('../../apps/web/package.json', import.meta.url));
 const { chromium } = requireWeb('@playwright/test');
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const quote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 
 /** Explicit staging domain is required; arbitrary URLs and literal IP targets are rejected. */
 export function stagingTargetGuard(stagingBaseDomain) {
@@ -216,136 +215,6 @@ async function waitSocket(page, predicate, argument, timeout) {
   assert(!failed, 'WebSocket transport failed');
 }
 
-/** Workspace token remains in memory. Methods return no credentials.
- * run() returns {output,exitCode,evidence}; output is PRIVATE and may contain secrets.
- * One run at a time per terminal. Reconnect by opening a new client then reattach(id).
- */
-export async function openTerminal(client, { workspaceUrl, token }) {
-  const url = client.guard(workspaceUrl);
-  url.protocol = 'wss:';
-  url.pathname = '/terminal/ws/multi';
-  url.search = new URLSearchParams({ token }).toString();
-  const page = await socketPage(client, url.href, client.appOrigin);
-  let running = false;
-  const send = (message) =>
-    page.evaluate((message) => window.__samE2e.ws.send(JSON.stringify(message)), message);
-  async function operation(type, sessionId, data, expectedType) {
-    const start = await page.evaluate(() => window.__samE2e.messages.length);
-    await send({ type, data: { sessionId, ...data } });
-    await waitSocket(
-      page,
-      ({ start, sessionId, expectedType }) =>
-        window.__samE2e.messages.slice(start).some((frame) => {
-          if (!frame.text) return false;
-          try {
-            const msg = JSON.parse(frame.text);
-            return (
-              msg.type === expectedType && (msg.sessionId || msg.data?.sessionId) === sessionId
-            );
-          } catch {
-            return false;
-          }
-        }),
-      { start, sessionId, expectedType },
-      client.timeoutMs
-    );
-    return sessionId;
-  }
-  return {
-    create: ({ sessionId = randomUUID(), rows = 24, cols = 80, workDir, name } = {}) =>
-      operation(
-        'create_session',
-        sessionId,
-        { rows, cols, ...(workDir ? { workDir } : {}), ...(name ? { name } : {}) },
-        'session_created'
-      ),
-    reattach: (sessionId, { rows = 24, cols = 80 } = {}) =>
-      operation('reattach_session', sessionId, { rows, cols }, 'session_reattached'),
-    input: (sessionId, data) => send({ type: 'input', sessionId, data: { data } }),
-    resize: (sessionId, rows, cols) => send({ type: 'resize', sessionId, data: { rows, cols } }),
-    closeSession: (sessionId) => operation('close_session', sessionId, {}, 'session_closed'),
-    disconnect: () => page.close(),
-    async run(sessionId, command, { timeoutMs = client.timeoutMs } = {}) {
-      assert(!running, 'Concurrent terminal commands are unsupported');
-      assert(
-        typeof command === 'string' && command.length > 0 && !command.includes('\0'),
-        'Shell command required'
-      );
-      running = true;
-      const marker = `SAM_E2E_${randomUUID().replaceAll('-', '')}`;
-      const started = performance.now();
-      try {
-        const start = await page.evaluate(() => window.__samE2e.messages.length);
-        // Splitting marker in the source prevents terminal echo from matching completion.
-        const split = Math.floor(marker.length / 2);
-        await send({
-          type: 'input',
-          sessionId,
-          data: {
-            data: `bash -c ${quote(command)}; sam_e2e_rc=$?; printf '\\n%s%s:%s\\n' '${marker.slice(0, split)}' '${marker.slice(split)}' "$sam_e2e_rc"\r`,
-          },
-        });
-        await waitSocket(
-          page,
-          ({ start, sessionId, marker }) => {
-            const text = window.__samE2e.messages
-              .slice(start)
-              .map((frame) => {
-                try {
-                  const m = JSON.parse(frame.text);
-                  return (m.type === 'output' || m.type === 'scrollback') &&
-                    m.sessionId === sessionId
-                    ? m.data?.data || ''
-                    : '';
-                } catch {
-                  return '';
-                }
-              })
-              .join('');
-            return new RegExp(`${marker}:[0-9]+\\r?\\n`).test(text);
-          },
-          { start, sessionId, marker },
-          timeoutMs
-        );
-        const text = await page.evaluate(
-          ({ start, sessionId }) =>
-            window.__samE2e.messages
-              .slice(start)
-              .map((frame) => {
-                try {
-                  const m = JSON.parse(frame.text);
-                  return (m.type === 'output' || m.type === 'scrollback') &&
-                    m.sessionId === sessionId
-                    ? m.data?.data || ''
-                    : '';
-                } catch {
-                  return '';
-                }
-              })
-              .join(''),
-          { start, sessionId }
-        );
-        const match = text.match(new RegExp(`${marker}:([0-9]+)\\r?\\n`));
-        assert(match, 'Terminal completion marker missing');
-        const exitCode = Number(match[1]);
-        return {
-          output: text.slice(0, match.index),
-          exitCode,
-          evidence: safeEvidence({
-            kind: 'terminal_command',
-            exitCode,
-            durationMs: performance.now() - started,
-            passed: exitCode === 0,
-          }),
-        };
-      } finally {
-        running = false;
-      }
-    },
-  };
-}
-
-/** Redirects are not followed; test their Location separately through client.guard(). */
 export async function assertPreviewHttp(
   client,
   url,

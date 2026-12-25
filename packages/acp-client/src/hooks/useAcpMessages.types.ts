@@ -23,6 +23,22 @@ export interface UserMessage {
   delivery?: UserMessageDelivery;
   /** Present when the message is a reply to an inbox item, sent from the inbox. */
   inboxReply?: UserMessageInboxReply;
+  /** Present when the person sent files with the message. */
+  attachments?: UserMessageAttachments;
+}
+
+/** The files sent with a user message, and the chat they are kept under. */
+export interface UserMessageAttachments {
+  sessionId: string;
+  files: UserMessageAttachment[];
+}
+
+export interface UserMessageAttachment {
+  uploadId: string;
+  filename: string;
+  /** Bytes. */
+  size: number;
+  contentType: string;
 }
 
 /** The inbox item a user message replies to. `title` is the item's title when the reply was sent. */

@@ -34,11 +34,13 @@ describe('DELETE /api/projects/:id', () => {
   let selectResults: any[][];
   /** Statements collected by db.batch() */
   let batchedStatements: any[];
+  let reservedDuringDelete: string | undefined;
   let consoleWarnSpy: ReturnType<typeof vi.spyOn>;
 
   function buildMockDB() {
     operations = [];
     batchedStatements = [];
+    reservedDuringDelete = undefined;
 
     // Each select().from().where() chain resolves to the next selectResults entry.
     // delete/update chains return query builder objects (collected by batch()).
@@ -74,6 +76,7 @@ describe('DELETE /api/projects/:id', () => {
         const tableName = args[0]?.[Symbol.for('drizzle:Name')] ?? 'unknown';
         operations.push(`delete:${tableName}`);
         const deleteChain: any = { _op: `delete:${tableName}` };
+        deleteChain.returning = vi.fn(() => deleteChain);
         deleteChain.where = vi.fn(() => deleteChain);
         // Support both batch and direct await
         deleteChain.then = (resolve: any) => Promise.resolve().then(resolve);
@@ -99,7 +102,14 @@ describe('DELETE /api/projects/:id', () => {
       }),
       batch: vi.fn((stmts: any[]) => {
         batchedStatements = stmts;
-        return Promise.resolve(stmts.map(() => undefined));
+        return Promise.resolve(mocks.requireProjectCapability.mock.results.at(-1)?.value).then(
+          (project) =>
+            stmts.map((stmt) =>
+              stmt._op === 'delete:projects'
+                ? [{ ...project, artifactsRepoId: reservedDuringDelete ?? project.artifactsRepoId }]
+                : undefined
+            )
+        );
       }),
     };
 
@@ -319,6 +329,18 @@ describe('DELETE /api/projects/:id', () => {
     // projectFileTags(1) + projectFiles(1) + projects(1) = 13
     const deleteOps = operations.filter((o) => o.startsWith('delete:'));
     expect(deleteOps.length).toBe(13);
+  });
+
+  it('cleans up a GitHub project reservation made between authorization and deletion', async () => {
+    reservedDuringDelete = 'sam-late';
+    const remove = vi.fn().mockResolvedValue(true);
+    selectResults.push([]);
+    const res = await app.request('/api/projects/proj-1', { method: 'DELETE' }, {
+      ...env,
+      ARTIFACTS: { delete: remove },
+    } as unknown as Env);
+    expect(res.status).toBe(200);
+    expect(remove).toHaveBeenCalledWith('sam-late');
   });
 
   it('deletes the Artifacts repo after project rows are deleted', async () => {

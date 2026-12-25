@@ -5,7 +5,6 @@
  * payloads, that JWT tokens have correct claims, and that response/error
  * parsing follows the documented contract.
  */
-
 import { readFileSync } from 'node:fs';
 
 import {
@@ -28,6 +27,7 @@ import {
   WorkspaceReadyRequestSchema,
   WorkspaceReadyResponseSchema,
 } from '@simple-agent-manager/shared';
+import { decodeJwt } from 'jose';
 import { exportPKCS8, exportSPKI, generateKeyPair } from 'jose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -675,9 +675,10 @@ describe('JWT Token Contract', () => {
     });
   });
 
-  describe('verifyTerminalToken', () => {
-    it('verifies terminal token workspace and subject claims', async () => {
-      const { signTerminalToken, verifyTerminalToken } = await import('../../src/services/jwt');
+  describe('verifyWorkspaceConnectionToken', () => {
+    it('verifies workspace connection token workspace and subject claims', async () => {
+      const { signWorkspaceConnectionToken, verifyWorkspaceConnectionToken } =
+        await import('../../src/services/jwt');
 
       const env = {
         DATABASE: D1_WITHOUT_CALLBACK_ROWS,
@@ -686,15 +687,18 @@ describe('JWT Token Contract', () => {
         BASE_DOMAIN: 'example.com',
       } as any;
 
-      const { token } = await signTerminalToken('user-terminal', 'ws-terminal', env);
-      const payload = await verifyTerminalToken(token, env);
+      const { token } = await signWorkspaceConnectionToken('user-terminal', 'ws-terminal', env);
+      const payload = await verifyWorkspaceConnectionToken(token, env);
 
+      // Old running agents validate this audience: the rename must preserve the wire contract.
+      expect(decodeJwt(token).aud).toBe('workspace-terminal');
       expect(payload.workspace).toBe('ws-terminal');
       expect(payload.subject).toBe('user-terminal');
     });
 
-    it('rejects callback tokens as terminal tokens', async () => {
-      const { signCallbackToken, verifyTerminalToken } = await import('../../src/services/jwt');
+    it('rejects callback tokens as workspace connection tokens', async () => {
+      const { signCallbackToken, verifyWorkspaceConnectionToken } =
+        await import('../../src/services/jwt');
 
       const env = {
         DATABASE: D1_WITHOUT_CALLBACK_ROWS,
@@ -705,7 +709,7 @@ describe('JWT Token Contract', () => {
 
       const token = await signCallbackToken('ws-terminal', env, { callbackGeneration: null });
 
-      await expect(verifyTerminalToken(token, env)).rejects.toThrow();
+      await expect(verifyWorkspaceConnectionToken(token, env)).rejects.toThrow();
     });
   });
 
@@ -852,7 +856,7 @@ describe('JWT Token Contract', () => {
         .setProtectedHeader({ alg: JWT_ALGORITHM, kid: 'key-2024-01' })
         .setIssuer('https://api.example.com')
         .setSubject('ws-wrong-aud')
-        .setAudience(JWT_AUDIENCES.terminal)
+        .setAudience(JWT_AUDIENCES.workspaceConnection)
         .setExpirationTime('1h')
         .setIssuedAt()
         .sign(privateKey);

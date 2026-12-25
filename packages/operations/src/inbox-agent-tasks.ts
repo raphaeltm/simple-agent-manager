@@ -8,21 +8,28 @@
  * is subscribed to the task's `sam.inbox` events, so it is woken when the person comments, takes
  * it, hands it on, finishes or reopens it (archiving it wakes no one).
  */
-import type {
-  InboxAgentItem,
-  InboxAgentReplyItem,
-  InboxTaskDetail,
+import {
+  formatInboxRef,
+  type InboxAgentItem,
+  type InboxAgentReplyItem,
+  type InboxTaskDetail,
 } from '@simple-agent-manager/shared';
 import * as v from 'valibot';
 
 import { OperationError } from './errors';
-import { inboxAgentReplyState } from './inbox-agent-conversation';
-import { AgentLinkInputSchema, checkedLinks } from './inbox-agent-core';
+import {
+  inboxAgentReplyState,
+  inboxAgentReplyStateStatement,
+  parseInboxAgentReplyState,
+} from './inbox-agent-conversation';
+import { AgentLinkInputSchema, checkedLinks } from './inbox-agent-links';
 import { type AgentInboxSource, findSimilarAsks, getAgentAsk } from './inbox-agent-reads';
 import { requireSourceItem } from './inbox-agent-replies';
 import { createAsk } from './inbox-ask-create-core';
+import { withConversationEntries } from './inbox-conversation-entries';
 import { parseRefOrNotFound } from './inbox-item-core';
 import { getInboxLimits, type InboxLimits } from './inbox-settings';
+import { signalAskAudience } from './inbox-signal';
 import { buildTaskDetail } from './inbox-task-core';
 import { activityStatement, loadTaskForAgent, type TaskRow } from './inbox-task-rows';
 import { sanitizeUserInput } from './sanitize-user-input';
@@ -179,6 +186,9 @@ export async function assignAgentTask(
         title,
         userIds: [input.assignee.userId],
       });
+    } else {
+      // A team task sends no notification: refresh every member's open inbox.
+      await signalAskAudience(ctx, source.projectId, created.id, [source.userId]);
     }
   }
   // Subscribe on every call, so a retry repairs a subscription the first call failed to make.
@@ -287,6 +297,8 @@ export async function commentAgentTask(
         ? 'project'
         : [row.assigneeUserId, row.filerUserId].filter((id): id is string => Boolean(id)),
   });
+  // The open item shows the comment; its own person gets no notification for it.
+  await signalAskAudience(ctx, row.projectId, row.id, [source.userId]);
   return { ref: input.ref, threadId: created.thread.id, commentId: created.commentId };
 }
 
@@ -356,6 +368,7 @@ export const AgentGetInputSchema = v.object({
   ref: v.string(),
   replyCursor: v.optional(v.string()),
   responseCursor: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
+  updateCursor: v.optional(v.string()),
 });
 
 export async function getAgentItem(
@@ -393,14 +406,38 @@ export async function getAgentItem(
     inboxRef: input.ref,
     replyCursor: input.replyCursor,
     responseCursor: input.responseCursor,
+    updateCursor: input.updateCursor,
     includeContext: false,
   });
-  const conversation = context?.conversation ?? null;
-  const state = await inboxAgentReplyState(
+  if (!context?.conversation)
+    return {
+      ...item,
+      conversation: null,
+      ...(await inboxAgentReplyState(ctx, source.projectId, input.ref)),
+    };
+  // Response links and update notes ride in the batch that reads the reply state: no extra
+  // round trip for an agent's read.
+  const limits = await getInboxLimits(ctx);
+  const read = await withConversationEntries(
     ctx,
-    source.projectId,
-    input.ref,
-    conversation?.replies.map((reply) => reply.id) ?? []
+    {
+      projectId: source.projectId,
+      itemRef: formatInboxRef(parsed),
+      updatesMax: limits.conversationUpdatesMax,
+      cursors: input,
+    },
+    context.conversation,
+    inboxAgentReplyStateStatement(
+      ctx,
+      limits,
+      source.projectId,
+      input.ref,
+      context.conversation.replies.map((reply) => reply.id)
+    )
   );
-  return { ...item, conversation, ...state };
+  return {
+    ...item,
+    conversation: read.conversation,
+    ...parseInboxAgentReplyState(read.alongside),
+  };
 }

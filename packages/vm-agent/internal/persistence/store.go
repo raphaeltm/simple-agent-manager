@@ -36,6 +36,7 @@ type WorkspaceMetadata struct {
 	RepoProvider           string `json:"repoProvider,omitempty"`
 	CloneURL               string `json:"cloneUrl,omitempty"`
 	RepositoryHost         string `json:"repositoryHost,omitempty"`
+	InternalGitURL         string `json:"internalGitUrl,omitempty"`
 	RepositoryPath         string `json:"repositoryPath,omitempty"`
 	ProjectID              string `json:"projectId,omitempty"`
 	ChatSessionID          string `json:"chatSessionId,omitempty"`
@@ -46,13 +47,13 @@ type WorkspaceMetadata struct {
 	UpdatedAt              string `json:"updatedAt"`
 }
 
-// Tab represents a persisted tab (terminal or chat session).
+// Tab represents a persisted chat tab.
 type Tab struct {
 	ID           string `json:"id"`
 	WorkspaceID  string `json:"workspaceId"`
-	Type         string `json:"type"`    // "terminal" or "chat"
+	Type         string `json:"type"`    // "chat"
 	Label        string `json:"label"`   // Display name
-	AgentID      string `json:"agentId"` // Agent type for chat tabs (empty for terminals)
+	AgentID      string `json:"agentId"` // Agent type for the chat
 	SortOrder    int    `json:"sortOrder"`
 	CreatedAt    string `json:"createdAt"`    // ISO 8601
 	AcpSessionID string `json:"acpSessionId"` // ACP session ID for LoadSession on reconnect
@@ -159,6 +160,14 @@ func (s *Store) migrate() error {
 		migrateV19,
 		migrateV20,
 		migrateV21,
+		func(db *sql.DB) error {
+			var present bool
+			if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('workspace_metadata') WHERE name = 'internal_git_url')").Scan(&present); err != nil || present {
+				return err
+			}
+			_, err := db.Exec(`ALTER TABLE workspace_metadata ADD COLUMN internal_git_url TEXT NOT NULL DEFAULT ''`)
+			return err
+		},
 	}
 
 	for i := version; i < len(migrations); i++ {
@@ -305,8 +314,8 @@ func (s *Store) UpsertWorkspaceMetadata(meta WorkspaceMetadata) error {
 
 	_, err = s.db.Exec(
 		`INSERT INTO workspace_metadata
-			(workspace_id, repository, branch, base_branch, default_branch, container_work_dir, container_user, container_label_value, workspace_dir, callback_token, repo_provider, clone_url, repository_host, repository_path, project_id, chat_session_id, eviction_generation, evicted, lightweight, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			(workspace_id, repository, branch, base_branch, default_branch, container_work_dir, container_user, container_label_value, workspace_dir, callback_token, repo_provider, clone_url, repository_host, repository_path, internal_git_url, project_id, chat_session_id, eviction_generation, evicted, lightweight, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(workspace_id) DO UPDATE SET
 			repository = excluded.repository, branch = excluded.branch,
 			base_branch = excluded.base_branch, default_branch = excluded.default_branch,
@@ -314,12 +323,12 @@ func (s *Store) UpsertWorkspaceMetadata(meta WorkspaceMetadata) error {
 			container_label_value = excluded.container_label_value, workspace_dir = excluded.workspace_dir,
 			callback_token = excluded.callback_token, repo_provider = excluded.repo_provider,
 			clone_url = excluded.clone_url, repository_host = excluded.repository_host,
-			repository_path = excluded.repository_path, chat_session_id = excluded.chat_session_id,
+			repository_path = excluded.repository_path, internal_git_url = excluded.internal_git_url, chat_session_id = excluded.chat_session_id,
 			project_id = CASE WHEN workspace_metadata.project_id = '' THEN excluded.project_id ELSE workspace_metadata.project_id END,
 			lightweight = excluded.lightweight, updated_at = excluded.updated_at`,
 		meta.WorkspaceID, meta.Repository, meta.Branch, meta.BaseBranch, meta.DefaultBranch, meta.ContainerWorkDir,
 		meta.ContainerUser, meta.ContainerLabelVal, meta.WorkspaceDir, callbackToken,
-		meta.RepoProvider, meta.CloneURL, meta.RepositoryHost, meta.RepositoryPath, meta.ProjectID, meta.ChatSessionID, meta.EvictionGeneration, meta.Evicted,
+		meta.RepoProvider, meta.CloneURL, meta.RepositoryHost, meta.RepositoryPath, meta.InternalGitURL, meta.ProjectID, meta.ChatSessionID, meta.EvictionGeneration, meta.Evicted,
 		meta.Lightweight, meta.UpdatedAt,
 	)
 	if err != nil {
@@ -352,12 +361,12 @@ func (s *Store) GetWorkspaceMetadata(workspaceID string) (*WorkspaceMetadata, er
 
 	var m WorkspaceMetadata
 	err := s.db.QueryRow(
-		`SELECT workspace_id, repository, branch, base_branch, default_branch, container_work_dir, container_user, container_label_value, workspace_dir, callback_token, repo_provider, clone_url, repository_host, repository_path, project_id, chat_session_id, eviction_generation, evicted, lightweight, updated_at
+		`SELECT workspace_id, repository, branch, base_branch, default_branch, container_work_dir, container_user, container_label_value, workspace_dir, callback_token, repo_provider, clone_url, repository_host, repository_path, internal_git_url, project_id, chat_session_id, eviction_generation, evicted, lightweight, updated_at
 		FROM workspace_metadata WHERE workspace_id = ?`,
 		workspaceID,
 	).Scan(&m.WorkspaceID, &m.Repository, &m.Branch, &m.BaseBranch, &m.DefaultBranch, &m.ContainerWorkDir,
 		&m.ContainerUser, &m.ContainerLabelVal, &m.WorkspaceDir, &m.CallbackToken,
-		&m.RepoProvider, &m.CloneURL, &m.RepositoryHost, &m.RepositoryPath, &m.ProjectID, &m.ChatSessionID, &m.EvictionGeneration, &m.Evicted,
+		&m.RepoProvider, &m.CloneURL, &m.RepositoryHost, &m.RepositoryPath, &m.InternalGitURL, &m.ProjectID, &m.ChatSessionID, &m.EvictionGeneration, &m.Evicted,
 		&m.Lightweight, &m.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -463,7 +472,7 @@ func (s *Store) ListTabs(workspaceID string) ([]Tab, error) {
 	defer s.mu.RUnlock()
 
 	rows, err := s.db.Query(
-		"SELECT id, workspace_id, type, label, agent_id, sort_order, created_at, acp_session_id, last_prompt FROM tabs WHERE workspace_id = ? ORDER BY sort_order ASC, created_at ASC",
+		"SELECT id, workspace_id, type, label, agent_id, sort_order, created_at, acp_session_id, last_prompt FROM tabs WHERE workspace_id = ? AND type = 'chat' ORDER BY sort_order ASC, created_at ASC",
 		workspaceID,
 	)
 	if err != nil {
@@ -558,7 +567,7 @@ func (s *Store) TabCount(workspaceID string) (int, error) {
 	defer s.mu.RUnlock()
 
 	var count int
-	err := s.db.QueryRow("SELECT COUNT(*) FROM tabs WHERE workspace_id = ?", workspaceID).Scan(&count)
+	err := s.db.QueryRow("SELECT COUNT(*) FROM tabs WHERE workspace_id = ? AND type = 'chat'", workspaceID).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count tabs: %w", err)
 	}

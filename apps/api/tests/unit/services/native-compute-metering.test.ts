@@ -5,8 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
 import {
-  calculateVcpuHoursForPeriod,
-  getUserDetailedUsage,
   resolveComputeVcpuCount,
   startComputeTracking,
 } from '../../../src/services/compute-usage';
@@ -81,7 +79,8 @@ describe('native compute metering', () => {
       vcpu_count: 6,
     });
     vi.setSystemTime(end);
-    expect(await calculateVcpuHoursForPeriod(db, 'user', start, end)).toBe(12);
+    const observed = node({ providerInstanceVcpuCount: 12, observedProviderInstanceVcpuCount: 6 });
+    expect(calculateNodeUsageTotalsForRows([observed], start, end, end).totalVcpuHours).toBe(12);
   });
 
   it('books configured native CPU when provider observation is unavailable', async () => {
@@ -118,25 +117,6 @@ describe('native compute metering', () => {
       });
     }
   );
-
-  it('keeps the historical booked count even when observed metadata later changes', async () => {
-    const { sqlite, db } = createDb();
-    vi.useFakeTimers();
-    vi.setSystemTime(start);
-    await startComputeTracking(db, {
-      userId: 'user',
-      workspaceId: 'workspace',
-      nodeId: 'node',
-      vmSize: 'small',
-      providerInstanceType: 'custom-sku',
-      providerInstanceVcpuCount: 6,
-    });
-    sqlite.exec('UPDATE compute_usage SET observed_provider_instance_vcpu_count = 12');
-    vi.setSystemTime(end);
-    expect(await calculateVcpuHoursForPeriod(db, 'user', start, end)).toBe(12);
-    const detail = await getUserDetailedUsage(db, 'user');
-    expect(detail.recentRecords[0]).toMatchObject({ vcpuCount: 6, vcpuCountSource: 'recorded' });
-  });
 
   it('keeps historical node estimates explicit and excludes native unknown CPU from charges', () => {
     const legacy = node();

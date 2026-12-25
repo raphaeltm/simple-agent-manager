@@ -20,7 +20,6 @@ import type {
   AgentMailboxMessage,
   AgentProfile,
   CredentialLimitsResponse,
-  InboxConversation,
   InboxItemContext,
   InboxLink,
   InstallationLifecycleLatency,
@@ -37,6 +36,7 @@ import type * as schema from '@simple-agent-manager/worker-core/schema';
 
 import type { ConnectorAnswerChoice } from './connector-answer-input';
 import type { ConnectorReadSettingName } from './connector-read-settings-definition';
+import type { InboxConversationPage } from './inbox-conversation-entries';
 import type { InboxSettingName } from './inbox-settings-definition';
 import type { OperationInboxTaskPort } from './inbox-task-ports';
 import type { InsightsAgentSettingName } from './insights-agent-settings';
@@ -506,8 +506,12 @@ export interface OperationInboxPort {
     inboxRef?: string;
     replyCursor?: string;
     responseCursor?: number;
+    /** Names the update-note stream only (D1); the port reads no chat stream for it. */
+    updateCursor?: string;
     includeContext?: boolean;
-  }): Promise<(InboxItemContext & { conversation?: InboxConversation }) | null>;
+    /** Also read each context message's stored row metadata. Only the SAM app's read asks. */
+    rowMetadata?: boolean;
+  }): Promise<(InboxItemContext & { conversation?: InboxConversationPage }) | null>;
   /**
    * Resolve a question with reason `archived`; the agent is not told, and SAM's check-ins stay
    * off the chat until `hold.holdCheckinsUntil` or until the person writes in it.
@@ -589,6 +593,11 @@ export interface OperationInboxPort {
   questionArchived(
     input: { projectId: string; sessionId: string; askId: string } & ArchiveCheckinHold
   ): Promise<void>;
+  /**
+   * An agent changed what these people's inboxes show (replied to, edited, cancelled or resolved
+   * an item) without sending a notification: their open inbox views refetch. Never throws.
+   */
+  signalInboxChanged(projectId: string, userIds: readonly string[]): Promise<void>;
   /**
    * Whether each link names a thing of this project, in input order: null when it does, else
    * a short reason the agent can act on. Read with the platform's access; nothing is copied.

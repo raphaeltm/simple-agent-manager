@@ -22,6 +22,7 @@ import { ulid } from '@simple-agent-manager/worker-core';
 import * as v from 'valibot';
 
 import { OperationError } from './errors';
+import { signalAskAudience } from './inbox-signal';
 import type { OperationContext } from './types';
 
 export const TASK_NOT_FOUND = 'Task not found';
@@ -255,13 +256,13 @@ export function activityStatement(ctx: Pick<OperationContext, 'env'>, input: Act
 }
 
 /**
- * Record a lifecycle row after the change it describes has committed. A failed write is logged
- * and swallowed: the change stands and the activity is a history, not an authority.
+ * Record a lifecycle row after the change it describes has committed, and refresh the open
+ * inboxes of the people who see the task (`signalAskAudience`), plus whoever saw it before a
+ * hand-off (the previous assignee, or the whole team), whose lists just lost it. Every task change goes through here, so this is where the
+ * signal lives. A failed write is logged and swallowed: the change stands and the activity is a
+ * history, not an authority.
  */
-export async function recordActivity(
-  ctx: Pick<OperationContext, 'env'>,
-  input: ActivityInput
-): Promise<void> {
+export async function recordActivity(ctx: OperationContext, input: ActivityInput): Promise<void> {
   try {
     await activityStatement(ctx, input).run();
   } catch (error) {
@@ -275,6 +276,14 @@ export async function recordActivity(
       })
     );
   }
+  const previous = input.detail?.fromUserId;
+  await signalAskAudience(
+    ctx,
+    input.projectId,
+    input.askId,
+    [typeof previous === 'string' ? previous : null],
+    input.detail?.fromKind === 'team'
+  );
 }
 
 const ActivityRowSchema = v.object({

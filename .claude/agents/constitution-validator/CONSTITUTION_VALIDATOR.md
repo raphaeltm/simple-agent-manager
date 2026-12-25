@@ -19,6 +19,7 @@ From `.specify/memory/constitution.md`:
 > All business logic values, URLs, timeouts, limits, and configuration MUST be configurable. Hardcoded values create technical debt and make the system inflexible.
 >
 > **Rules:**
+>
 > - **NO hardcoded URLs**: All API endpoints, callback URLs, and service addresses MUST derive from environment variables or configuration
 > - **NO hardcoded timeouts**: All duration values (idle timeout, token expiry, retry delays) MUST be configurable via environment variables with sensible defaults
 > - **NO hardcoded limits**: All limits (max workspaces, max sessions, rate limits) MUST be configurable
@@ -53,21 +54,25 @@ const TTL = 300;
 ### 1. Hardcoded URLs
 
 **Directories to Scan**:
+
 - `apps/api/src/`
 - `packages/*/src/`
 
 **Detection Command**:
+
 ```bash
 grep -rn "https://" apps/api/src/ packages/*/src/ --include="*.ts" | grep -v "node_modules"
 ```
 
 **Violations** (internal URLs that should derive from BASE_DOMAIN):
+
 - URLs containing `api.`, `app.`, `ws-`, or project domain patterns
 - OAuth callback URLs
 - JWKS endpoints
 - WebSocket URLs
 
 **Acceptable Constants** (external APIs - NOT violations):
+
 - `https://api.hetzner.cloud/v1` - External Hetzner API
 - `https://api.github.com/` - External GitHub API
 - `https://api.cloudflare.com/client/v4` - External Cloudflare API
@@ -75,6 +80,7 @@ grep -rn "https://" apps/api/src/ packages/*/src/ --include="*.ts" | grep -v "no
 - `https://download.docker.com` - Docker repository
 
 **Checklist**:
+
 - [ ] No hardcoded URLs to internal services
 - [ ] All workspace URLs derived from BASE_DOMAIN
 - [ ] JWT issuer URL derived from BASE_DOMAIN
@@ -84,21 +90,25 @@ grep -rn "https://" apps/api/src/ packages/*/src/ --include="*.ts" | grep -v "no
 ### 2. Hardcoded Timeouts
 
 **Detection Command**:
+
 ```bash
 grep -rn "TTL\|TIMEOUT\|EXPIRY\|setTimeout.*[0-9]\{4,\}\|= [0-9]\{3,\}" apps/api/src/ packages/*/src/ --include="*.ts"
 ```
 
 **Violations**:
+
 - Numeric constants without env var override
 - Timeouts in milliseconds or seconds without configuration
 - Token expiry without configuration
 
 **Acceptable**:
+
 - Values with `env.*` or `process.env.*` override pattern
 - HTTP cache headers (Cache-Control: max-age)
 - Retry delays with configurable base
 
 **Checklist**:
+
 - [ ] Bootstrap token TTL is configurable
 - [ ] JWT token expiry is configurable
 - [ ] Idle timeout is configurable
@@ -108,16 +118,19 @@ grep -rn "TTL\|TIMEOUT\|EXPIRY\|setTimeout.*[0-9]\{4,\}\|= [0-9]\{3,\}" apps/api
 ### 3. Hardcoded Limits
 
 **Detection Command**:
+
 ```bash
 grep -rn "MAX_\|LIMIT_\|\.length\s*[<>=]\+\s*[0-9]" apps/api/src/ packages/*/src/ --include="*.ts"
 ```
 
 **Violations**:
+
 - Max workspace counts without configuration
 - Rate limits without configuration
 - Buffer sizes without configuration
 
 **Checklist**:
+
 - [ ] All MAX_* constants have env var override
 - [ ] Rate limits are configurable
 - [ ] Session limits are configurable
@@ -126,20 +139,24 @@ grep -rn "MAX_\|LIMIT_\|\.length\s*[<>=]\+\s*[0-9]" apps/api/src/ packages/*/src
 ### 4. Hardcoded Identifiers
 
 **Detection Command**:
+
 ```bash
 grep -rn "issuer\|audience\|kid\|KEY_ID" apps/api/src/ --include="*.ts"
 ```
 
 **Violations**:
+
 - JWT issuer that doesn't derive from BASE_DOMAIN
 - Hardcoded key IDs that can't be rotated
 
 **Acceptable**:
+
 - JWT audience constants (semantic meaning like "terminal", "api")
 - Algorithm identifiers (RS256, etc.)
 - Protocol version strings
 
 **Checklist**:
+
 - [ ] JWT issuer derives from BASE_DOMAIN
 - [ ] Key IDs follow rotation-friendly pattern
 - [ ] No deployment-specific identifiers in code
@@ -149,6 +166,7 @@ grep -rn "issuer\|audience\|kid\|KEY_ID" apps/api/src/ --include="*.ts"
 Reference these as compliant examples:
 
 **JWT Service** (`apps/api/src/services/jwt.ts`):
+
 ```typescript
 // Good: Derives from env
 function getIssuer(env: Env): string {
@@ -156,21 +174,22 @@ function getIssuer(env: Env): string {
 }
 
 // Good: Configurable with default
-function getTerminalTokenExpiry(env: Env): number {
-  return parseInt(env.TERMINAL_TOKEN_EXPIRY_SECONDS || '3600');
+function getWorkspaceConnectionTokenExpiry(env: Env): number {
+  return parseInt(env.WORKSPACE_CONNECTION_TOKEN_EXPIRY_MS || '3600000');
 }
 ```
 
 **Env Interface** (`apps/api/src/index.ts`):
+
 ```typescript
 // Good: Optional configurable timeouts
 IDLE_TIMEOUT_SECONDS?: string;
-TERMINAL_TOKEN_EXPIRY_SECONDS?: string;
+WORKSPACE_CONNECTION_TOKEN_EXPIRY_MS?: string;
 ```
 
 ## Output Format
 
-```markdown
+````markdown
 ## Constitution Compliance Report (Principle XI)
 
 **Scope**: [What was scanned]
@@ -178,12 +197,12 @@ TERMINAL_TOKEN_EXPIRY_SECONDS?: string;
 
 ### Summary
 
-| Category | Violations | Compliant |
-|----------|------------|-----------|
-| Hardcoded URLs | X | Y |
-| Hardcoded Timeouts | X | Y |
-| Hardcoded Limits | X | Y |
-| Hardcoded Identifiers | X | Y |
+| Category              | Violations | Compliant |
+| --------------------- | ---------- | --------- |
+| Hardcoded URLs        | X          | Y         |
+| Hardcoded Timeouts    | X          | Y         |
+| Hardcoded Limits      | X          | Y         |
+| Hardcoded Identifiers | X          | Y         |
 
 ### Violations
 
@@ -193,12 +212,15 @@ TERMINAL_TOKEN_EXPIRY_SECONDS?: string;
 **Current Value**: `value`
 
 **Violation**:
+
 ```typescript
 // Current code
 const VALUE = 300;
 ```
+````
 
 **Required Pattern**:
+
 ```typescript
 // Compliant code
 const DEFAULT_VALUE = 300;
@@ -206,6 +228,7 @@ const VALUE = parseInt(env.VALUE_SETTING || String(DEFAULT_VALUE));
 ```
 
 **Remediation**:
+
 1. Add env var to Env interface in `apps/api/src/index.ts`
 2. Document in CLAUDE.md (optional section if user-configurable)
 3. Apply pattern above
@@ -219,6 +242,7 @@ const VALUE = parseInt(env.VALUE_SETTING || String(DEFAULT_VALUE));
 ### Recommendations
 
 [Prioritized list of changes needed]
+
 ```
 
 ## Severity Guidelines
@@ -235,3 +259,4 @@ const VALUE = parseInt(env.VALUE_SETTING || String(DEFAULT_VALUE));
 - Check for env var in Env interface, not just usage in code
 - Reference constitution in code comments when fixing violations
 - Go code in `packages/vm-agent/` follows similar principles but with Go patterns
+```

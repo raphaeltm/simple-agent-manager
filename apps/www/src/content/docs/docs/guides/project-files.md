@@ -67,3 +67,13 @@ described in [When browsing reaches a limit](#when-browsing-reaches-a-limit).
 For SAM-native repositories, Browse and Changes have safety limits. If a repository or comparison exceeds them, Files shows an explanation and asks you to open the repository in a workspace. It does not show an empty repository or claim that there are no changes. Large individual files, many paths, or a complex diff can reach a limit even when the downloaded repository is small.
 
 If browsing is busy, try again shortly. A timed-out request also offers the workspace alternative. These limits apply to reading and downloading files through Files as well.
+
+## Save an experiment in SAM
+
+Ask the agent to “save this experiment in SAM and give me the branch and commit.” In another chat in the same project, give the agent those two values and ask it to continue from that commit.
+
+When SAM Git is available, GitHub and GitLab projects keep their usual checkout and get an empty internal repository. Existing projects get it when a new workspace starts. The agent can use the `sam` remote (`sam-internal` if the name is taken). Internal-only projects already use SAM as `origin`. The Files tab still shows the primary repository.
+
+The first push copies the branch’s history into the project. Later pushes to an external host can also include those commits. Nothing automatically syncs the two repositories. Workspace sleep keeps its own snapshot.
+
+If the agent reports no internal remote, check whether SAM Git is enabled and whether the project owner has reached the repository limit. Start a fresh workspace after resolving the issue. If the first push exceeds [Cloudflare’s limits](https://developers.cloudflare.com/artifacts/platform/limits/), ask the agent to push an earlier ancestor to a new experiment branch and advance it in smaller steps. A single oversized file or root commit may still prevent the transfer. Verify the final commit before handing it off.

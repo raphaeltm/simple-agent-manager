@@ -57,6 +57,8 @@ export const InboxRowSchema = v.object({
   ),
   replied_at: v.optional(v.nullable(int), null),
   agent_acted_at: v.optional(v.nullable(int), null),
+  // List pages only: the archive's sort key (`inbox-list-core.ts`, `activity_at`).
+  activity_at: v.optional(v.nullable(int), null),
   permission_rejected: v.optional(v.union([v.literal(0), v.literal(1)]), 0),
 });
 export type InboxRow = v.InferOutput<typeof InboxRowSchema>;
@@ -82,6 +84,13 @@ const LinkSchema = v.object({
   label: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(200))), null),
 });
 export const InboxLinksSchema = v.array(LinkSchema);
+
+/** Stored links as the inbox shows them. Throws on a malformed value; callers isolate it. */
+export function parseInboxLinks(value: unknown): InboxLink[] {
+  return v
+    .parse(InboxLinksSchema, value)
+    .map((link) => ({ kind: link.kind, id: link.id, label: link.label }));
+}
 
 export const AskAnswerSpecSchema = v.variant('type', [
   v.object({
@@ -173,13 +182,7 @@ export function inboxItemFromRow(row: InboxRow, now: number): InboxItem {
         : kind === 'question'
           ? { type: 'text' }
           : { type: 'acknowledge' };
-      links = row.links_json
-        ? v.parse(InboxLinksSchema, parseJson(row.links_json, 'links_json')).map((link) => ({
-            kind: link.kind,
-            id: link.id,
-            label: link.label ?? null,
-          }))
-        : [];
+      links = row.links_json ? parseInboxLinks(parseJson(row.links_json, 'links_json')) : [];
       break;
     }
     case 'attention': {
@@ -256,6 +259,7 @@ export function inboxItemFromRow(row: InboxRow, now: number): InboxItem {
     updatedAt: new Date(
       Math.max(row.updated_at ?? createdAt, createdAt, row.agent_acted_at ?? 0)
     ).toISOString(),
+    ...(row.activity_at !== null ? { activityAt: new Date(row.activity_at).toISOString() } : {}),
     failureCount: kind === 'error' ? Math.max(1, row.failure_count ?? 1) : null,
     expiresAt: iso(expiresAt),
     dueAt: iso(row.due_at),
