@@ -12,6 +12,7 @@ import { parsePositiveInt } from '../../lib/route-helpers';
 import { getUserId } from '../../middleware/auth';
 import { requireProjectCapability } from '../../middleware/project-auth';
 import { resolveArtifactsBackendForCleanup } from '../../services/artifacts/backend';
+import { deleteProjectChatAttachments } from '../../services/chat-attachments';
 import {
   buildProjectLibraryDeleteStatements,
   buildProjectLibraryR2Prefix,
@@ -31,9 +32,9 @@ const crudRoutes = new Hono<{ Bindings: Env }>();
 
 async function cleanupArtifactsRepoOnProjectDelete(
   env: Env,
-  project: schema.Project
+  project: Pick<schema.Project, 'id' | 'userId' | 'artifactsRepoId'>
 ): Promise<void> {
-  if (project.repoProvider !== 'artifacts' || !project.artifactsRepoId) {
+  if (!project.artifactsRepoId) {
     return;
   }
 
@@ -159,7 +160,7 @@ crudRoutes.delete('/:id', async (c) => {
   const projectId = c.req.param('id');
   const db = drizzle(c.env.DATABASE, { schema });
 
-  const project = await requireProjectCapability(db, projectId, userId, 'project:delete');
+  await requireProjectCapability(db, projectId, userId, 'project:delete');
   await assertNoReservedCloudflareBuilds(db, { projectId });
   // Deleting the project deletes its GCP cloud credentials. Record the pools they name first:
   // Google may still trust them after the rows are gone (gcp-wif-pool-ownership.ts).
@@ -257,10 +258,17 @@ crudRoutes.delete('/:id', async (c) => {
     db
       .delete(schema.projects)
       .where(and(eq(schema.projects.id, projectId), eq(schema.projects.userId, userId)))
+      .returning({
+        id: schema.projects.id,
+        userId: schema.projects.userId,
+        artifactsRepoId: schema.projects.artifactsRepoId,
+      })
   );
 
   // 3. Execute all mutations atomically via D1 batch.
-  await db.batch(statements as [(typeof statements)[0]]);
+  const results = await db.batch(statements as [(typeof statements)[0]]);
+  // Concurrent workspace startup may have reserved storage after authorization.
+  const [deleted] = results.at(-1) as Pick<schema.Project, 'id' | 'userId' | 'artifactsRepoId'>[];
 
   // R2 deletion can require paginated storage I/O, so keep it outside the D1 batch
   // and off the request's critical path. The helper derives and validates the exact
@@ -304,7 +312,28 @@ crudRoutes.delete('/:id', async (c) => {
       });
     });
 
-  const r2Cleanup = Promise.all([libraryCleanup, resourceHistoryCleanup]);
+  // Files people sent in this project's chats, kept under chat-attachments/{projectId}/.
+  const chatAttachmentCleanup = deleteProjectChatAttachments(
+    c.env.R2,
+    projectId,
+    getProjectDeleteCleanupBatchSize(c.env)
+  )
+    .then((stats) => {
+      log.info('project_delete.chat_attachment_cleanup_completed', {
+        projectId,
+        prefix: stats.prefix,
+        listedObjects: stats.listedObjects,
+        deletedObjects: stats.deletedObjects,
+      });
+    })
+    .catch((err) => {
+      log.warn('project_delete.chat_attachment_cleanup_failed', {
+        projectId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+
+  const r2Cleanup = Promise.all([libraryCleanup, resourceHistoryCleanup, chatAttachmentCleanup]);
 
   try {
     c.executionCtx.waitUntil(r2Cleanup);
@@ -318,7 +347,7 @@ crudRoutes.delete('/:id', async (c) => {
   // best-effort external cleanup cannot run, the deleted project no longer
   // counts against ARTIFACTS_MAX_REPOS_PER_USER and the orphan is logged for
   // manual reconciliation.
-  await cleanupArtifactsRepoOnProjectDelete(c.env, project);
+  if (deleted) await cleanupArtifactsRepoOnProjectDelete(c.env, deleted);
 
   return c.json({ success: true });
 });

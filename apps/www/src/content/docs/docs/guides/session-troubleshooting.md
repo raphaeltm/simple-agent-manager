@@ -854,14 +854,22 @@ re-explain it. None of these bring the old chat's files; check GitHub for what t
 SAM gives each workspace access to the project's repository: through SAM's GitHub App on a GitHub
 project, or your GitLab sign-in on a GitLab project. On a GitHub project it checks, every time Git
 asks, that the person whose workspace it is can still reach the repository. When access is refused,
-`git push` or `git fetch` in the workspace fails with an ordinary authentication error (`gh` can keep
-working until its current token expires, within the hour), and on a VM a new workspace fails to
+`git push` or `git fetch` in the workspace fails with an ordinary authentication error (a `gh`
+command the agent runs through `exec_with_secrets` answers **No GitHub token** instead), and on a VM a new workspace fails to
 start with **failed to fetch git token: git-token authorization_denied (HTTP 403); check
 control-plane availability or repository authorization**.
 
 - **Access was removed.** If you lost access to the repository on GitHub, or the GitHub App was
   removed from it, restore that access and ask the agent to try again. There's nothing to wait for:
   the change applies to the next Git command.
+- **`gh` fails in the workspace's shell.** That's expected on a GitHub project: the shell has no
+  GitHub token. The agent has to
+  [run `gh` through `exec_with_secrets`](/docs/guides/secret-execution/#give-a-command-github-access).
+- **Git stopped working after `gh auth setup-git`.** That command makes Git ask `gh`, which has no
+  token in the shell. Ask the agent to run
+  `git config --global --unset-all credential.https://github.com.helper`.
+- **The agent reports "No GitHub token"** and a reason. See
+  [the list of reasons](/docs/guides/secret-execution/#troubleshooting).
 - **Another host.** SAM's access covers GitHub (and, on GitLab projects, the project's GitLab
   host). Pushing to any other remote needs credentials of your own.
 - **A short SAM outage** is retried automatically for up to about 25 seconds per Git request. If it

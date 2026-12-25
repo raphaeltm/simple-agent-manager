@@ -8,8 +8,6 @@ import (
 	"github.com/workspace/vm-agent/internal/acp"
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/errorreport"
-	"github.com/workspace/vm-agent/internal/pty"
-	"github.com/workspace/vm-agent/internal/testutil/fakedocker"
 )
 
 // newTestServerPreBootstrap creates a Server in the state it would be in
@@ -17,23 +15,14 @@ import (
 // ContainerUser is empty everywhere. This mirrors the real startup sequence
 // introduced in 6f08afe where the server starts before bootstrap for
 // /health availability.
-func newTestServerPreBootstrap(t *testing.T, containerResolver pty.ContainerResolver) *Server {
+func newTestServerPreBootstrap(t *testing.T, containerResolver func() (string, error)) *Server {
 	t.Helper()
-
-	ptyManager := pty.NewManager(pty.ManagerConfig{
-		DefaultShell:      "/bin/sh",
-		DefaultRows:       24,
-		DefaultCols:       80,
-		ContainerResolver: containerResolver,
-		// ContainerUser is intentionally empty — pre-bootstrap state
-	})
 
 	return &Server{
 		config: &config.Config{
 			ContainerMode: true,
 			// ContainerUser is intentionally empty — pre-bootstrap state
 		},
-		ptyManager: ptyManager,
 		acpConfig: acp.GatewayConfig{
 			ContainerResolver: containerResolver,
 			// ContainerUser is intentionally empty — pre-bootstrap state
@@ -55,7 +44,7 @@ func TestUpdateAfterBootstrap_PropagatesContainerUser(t *testing.T) {
 
 	srv.UpdateAfterBootstrap(postBootstrapCfg)
 
-	// Verify all three propagation targets
+	// Verify both propagation targets
 	if srv.config.ContainerUser != "node" {
 		t.Errorf("config.ContainerUser = %q, want %q", srv.config.ContainerUser, "node")
 	}
@@ -65,17 +54,12 @@ func TestUpdateAfterBootstrap_PropagatesContainerUser(t *testing.T) {
 }
 
 func TestUpdateAfterBootstrap_DoesNotOverrideExistingContainerUser(t *testing.T) {
-	ptyManager := pty.NewManager(pty.ManagerConfig{
-		DefaultShell:  "/bin/sh",
-		ContainerUser: "existing-user",
-	})
 
 	srv := &Server{
 		config: &config.Config{
 			ContainerMode: true,
 			ContainerUser: "existing-user",
 		},
-		ptyManager: ptyManager,
 		acpConfig: acp.GatewayConfig{
 			ContainerUser: "existing-user",
 		},
@@ -126,49 +110,6 @@ func TestUpdateAfterBootstrap_SkipsEmptyContainerUser(t *testing.T) {
 //  4. PTY session created afterwards must use -u node in docker exec
 //
 // If step 3 is removed or broken, this test fails.
-func TestBootstrapLifecycle_SessionsUseDetectedUser(t *testing.T) {
-	fakedocker.InstallExec(t)
-
-	containerID := "test-container-lifecycle"
-	resolver := func() (string, error) {
-		return containerID, nil
-	}
-
-	// Step 1: Server created before bootstrap (empty ContainerUser)
-	srv := newTestServerPreBootstrap(t, resolver)
-
-	// Step 2: Simulate bootstrap discovering the user
-	postBootstrapCfg := &config.Config{
-		ContainerUser: "node",
-		CallbackToken: "test-token",
-	}
-
-	// Step 3: Propagate
-	srv.UpdateAfterBootstrap(postBootstrapCfg)
-
-	// Step 4: Create a PTY session — it must use the detected user
-	session, err := srv.ptyManager.CreateSession("test-user", 24, 80)
-	if err != nil {
-		t.Fatalf("CreateSession after bootstrap: %v", err)
-	}
-	defer srv.ptyManager.CloseAllSessions()
-
-	if session.Cmd == nil {
-		t.Fatal("session command is nil")
-	}
-
-	args := strings.Join(session.Cmd.Args, " ")
-	if !strings.Contains(args, "-u node") {
-		t.Errorf("PTY session after bootstrap should use '-u node', got args: %s", args)
-	}
-	if !strings.Contains(args, containerID) {
-		t.Errorf("PTY session should exec into %s, got args: %s", containerID, args)
-	}
-}
-
-// TestBootstrapLifecycle_WorkspaceRuntimesUseDetectedUser verifies that
-// workspace runtimes created after bootstrap inherit the detected user
-// from s.config.ContainerUser (which upsertWorkspaceRuntime reads).
 func TestBootstrapLifecycle_WorkspaceRuntimesUseDetectedUser(t *testing.T) {
 	srv := newTestServerPreBootstrap(t, nil)
 

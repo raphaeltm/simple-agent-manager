@@ -96,7 +96,7 @@ test.describe('multi-workspace nodes', () => {
         state.sessions.unshift(created);
         return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(created) });
       }
-      if (path === '/api/terminal/token' && method === 'POST') {
+      if (path === '/api/workspace-connection/token' && method === 'POST') {
         return route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -173,7 +173,7 @@ test.describe('multi-workspace nodes', () => {
           body: JSON.stringify({ error: 'workspace_not_running', message: 'Cannot create agent session right now' }),
         });
       }
-      if (path === '/api/terminal/token' && method === 'POST') {
+      if (path === '/api/workspace-connection/token' && method === 'POST') {
         return route.fulfill({
           status: 200,
           contentType: 'application/json',

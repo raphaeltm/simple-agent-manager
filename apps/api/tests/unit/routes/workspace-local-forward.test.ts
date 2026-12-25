@@ -56,8 +56,8 @@ vi.mock('../../../src/auth', () => ({
 vi.mock('../../../src/services/jwt', () => ({
   signLocalForwardToken: mockSignLocalForwardToken,
   verifyLocalForwardToken: mockVerifyLocalForwardToken,
-  verifyTerminalToken: vi.fn(),
-  signTerminalToken: vi.fn(),
+  verifyWorkspaceConnectionToken: vi.fn(),
+  signWorkspaceConnectionToken: vi.fn(),
   verifyPortAccessToken: vi.fn(),
 }));
 

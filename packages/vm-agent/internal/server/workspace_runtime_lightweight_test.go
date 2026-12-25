@@ -48,8 +48,6 @@ func TestUpsertWorkspaceRuntimeNoOptsPreservesLightweight(t *testing.T) {
 			name: "attach upsert on websocket connect",
 			callSites: []string{
 				"agent_ws.go handleAgentWS",
-				"websocket.go handleTerminalWS",
-				"websocket.go handleMultiTerminalWS",
 			},
 			attach: true,
 		},
@@ -311,8 +309,8 @@ func TestRecoverWorkspaceRuntimeForwardsLightweightAfterWebsocketUpsert(t *testi
 
 	s.upsertWorkspaceRuntime("WS_RECOVER", "octo/repo", "main", "creating", "workspace-callback-token",
 		workspaceRuntimeOpts{Lightweight: lightweightOpt(true), ProjectID: "proj-1"})
-	// websocket.go:224 and agent_ws.go:364 both call recoverWorkspaceRuntime with
-	// the runtime returned by the no-opts upsert earlier in the same handler.
+	// Agent session creation recovers the runtime returned by the no-opts
+	// upsert earlier in the same attachment path.
 	runtime := s.upsertWorkspaceRuntime("WS_RECOVER", "", "", "running", "")
 
 	if err := s.recoverWorkspaceRuntime(context.Background(), runtime); err != nil {

@@ -152,6 +152,10 @@ afterEach(() => {
 
 describe('tools/list catalogue', () => {
   it('lists every group and no group member, each tool annotated', async () => {
+    sqlite.exec(
+      "INSERT INTO platform_settings(key,value,updated_at) VALUES ('approvedCommands.enabled','true',CURRENT_TIMESTAMP)"
+    );
+    __resetAdminSettingsCacheForTest();
     const tools = await listed('task');
     const names = tools.map((tool) => tool.name);
     for (const group of MCP_TOOL_GROUPS) expect(names).toContain(group.name);
@@ -176,12 +180,42 @@ describe('tools/list catalogue', () => {
       destructiveHint: true,
     });
     expect(byName.get('pause_mission')?.annotations?.destructiveHint).toBe(true);
+    for (const name of ['delete_library_file', 'delete_library_files', 'update_library_file']) {
+      expect(byName.get(name)?.annotations).toMatchObject({
+        readOnlyHint: false,
+        destructiveHint: true,
+      });
+    }
   });
 
-  it('cuts the ordinary catalogue to at most 87 tools', async () => {
+  it('lists approved command groups only after installation validation enables them', async () => {
+    const before = (await listed('task')).map((tool) => tool.name);
+    expect(before).not.toContain('approved_commands_read');
+    expect(before).not.toContain('approved_commands_write');
+    sqlite.exec(
+      "INSERT INTO platform_settings(key,value,updated_at) VALUES ('approvedCommands.enabled','true',CURRENT_TIMESTAMP)"
+    );
+    __resetAdminSettingsCacheForTest();
+    const taskless = (await listed('no-task')).map((tool) => tool.name);
+    expect(taskless).not.toContain('approved_commands_read');
+    expect(taskless).not.toContain('approved_commands_write');
+    const after = await listed('task');
+    expect(after.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(['approved_commands_read', 'approved_commands_write'])
+    );
+    // The feature exposes the two requested domain groups; its five members stay hidden.
+    expect(after).toHaveLength(before.length + 2);
+    expect(
+      after.find((tool) => tool.name === 'approved_commands_write')?.annotations
+    ).toMatchObject({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
+  });
+
+  it('cuts the ordinary catalogue to at most 90 tools', async () => {
     const tools = await listed('task');
     // 87: inbox slice D added inbox_read and inbox_write (spec section 5).
-    expect(tools.length).toBeLessThanOrEqual(87);
+    // 90: update_library_file, delete_library_file and delete_library_files (2026-12-23). Library
+    // tools stay ungrouped because clients recognise library tool names (tool-groups.ts).
+    expect(tools.length).toBeLessThanOrEqual(90);
     expect(tools.length).toBeGreaterThan(70);
   });
 

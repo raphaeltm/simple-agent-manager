@@ -12,7 +12,7 @@ import {
   type TypeGroupId,
 } from './inbox-batch-model';
 import { type FilterOption, toggleInSet } from './InboxBatchFilters';
-import { InboxBatchSheet } from './InboxBatchSheet';
+import { InboxSheet } from './InboxSheet';
 
 const CHIP =
   'flex h-11 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-full border-0 px-3 text-[13px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring';
@@ -80,7 +80,7 @@ export function InboxBatchFilterSheet({
   resultCount: number;
 }) {
   return (
-    <InboxBatchSheet open={open} onClose={onClose} label="Filters">
+    <InboxSheet open={open} onClose={onClose} label="Filters">
       <div className="flex items-center justify-between px-4 pt-3 pb-2">
         <h2 className="m-0 text-base font-semibold text-fg-primary">Filters</h2>
         <button
@@ -139,6 +139,6 @@ export function InboxBatchFilterSheet({
           Show {resultCount} item{resultCount === 1 ? '' : 's'}
         </Button>
       </div>
-    </InboxBatchSheet>
+    </InboxSheet>
   );
 }

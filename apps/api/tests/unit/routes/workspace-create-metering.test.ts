@@ -11,7 +11,7 @@ import { lifecycleRoutes } from '../../../src/routes/workspaces/lifecycle';
 import { registerWorkspaceCreateRoute } from '../../../src/routes/workspaces/workspace-create';
 import { clearCapacityCatalogCache } from '../../../src/services/default-capacity-source-credentials';
 import { encrypt } from '../../../src/services/encryption';
-import { signCallbackToken, signNodeCallbackToken } from '../../../src/services/jwt';
+import { signCurrentWorkspaceCallbackToken, signNodeCallbackToken } from '../../../src/services/jwt';
 import { directProvisioningHarness } from '../../helpers/direct-provisioning';
 import { type Fixture, fixture } from './node-pool-upgrade-test-helpers';
 
@@ -961,7 +961,7 @@ describe('fresh workspace metering through registered HTTP and real SQL', () => 
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${await signCallbackToken(control.workspaceId, control.f.env, { callbackGeneration: null })}`,
+            Authorization: `Bearer ${await signCurrentWorkspaceCallbackToken(control.workspaceId, control.f.env)}`,
           },
           body: JSON.stringify({ errorMessage: 'Cloud-init failed' }),
         },
@@ -994,7 +994,7 @@ describe('fresh workspace metering through registered HTTP and real SQL', () => 
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${await signCallbackToken(control.workspaceId, control.f.env, { callbackGeneration: null })}`,
+            Authorization: `Bearer ${await signCurrentWorkspaceCallbackToken(control.workspaceId, control.f.env)}`,
           },
           body: JSON.stringify({ status: 'running' }),
         },

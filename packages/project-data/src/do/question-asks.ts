@@ -6,7 +6,11 @@
  *   (`message-persistence.ts:resolveAttentionForRoles`, `durability-foundation.ts`);
  * - the live `attention.*` socket events the chat list follows.
  */
-import { createModuleLogger, serializeError } from '@simple-agent-manager/worker-core';
+import {
+  createModuleLogger,
+  serializeError,
+  signalInboxChanged,
+} from '@simple-agent-manager/worker-core';
 
 import type { Env } from './types';
 
@@ -41,7 +45,7 @@ export async function closeQuestionAsksForHumanMessage(
           SET status = 'answered', answer_json = ?, resolved_at = ?, updated_at = ?, notified_at = ?
         WHERE project_id = ? AND source_session_id = ? AND kind = 'question' AND status = 'open'
           AND blocking = 1 AND created_at <= ?
-        RETURNING id`
+        RETURNING id, assignee_user_id`
     )
       .bind(
         JSON.stringify({ via: 'chat_message', messageId: input.messageId }),
@@ -52,8 +56,16 @@ export async function closeQuestionAsksForHumanMessage(
         input.sessionId,
         input.messageCreatedAt
       )
-      .all<{ id: string }>();
-    const ids = (result.results ?? []).map((row) => row.id).filter(Boolean);
+      .all<{ id: string; assignee_user_id: string | null }>();
+    const rows = result.results ?? [];
+    const ids = rows.map((row) => row.id).filter(Boolean);
+    // The writer may be a teammate in a shared chat: refresh the asked person's open inbox.
+    if (ids.length > 0)
+      void signalInboxChanged(
+        env.NOTIFICATION,
+        rows.map((row) => row.assignee_user_id),
+        input.projectId
+      );
     for (const askId of ids) {
       broadcast(
         'attention.resolved',
@@ -88,7 +100,7 @@ type ChatErrorSource = (typeof CHAT_ERROR_SOURCES)[number];
  * archived alike, and release their dedupe keys so a later failure files a new item. Bound to the
  * project and the chat (rule 11). No agent filed them, so no notice is queued (`notified_at`
  * set). Same write as `@simple-agent-manager/operations` `resolveSystemError`, which this package
- * cannot import. Returns how many rows changed; never throws.
+ * cannot import. Returns the closed rows' assignees; never throws.
  */
 async function closeChatErrorAsks(
   database: D1Database,
@@ -99,7 +111,7 @@ async function closeChatErrorAsks(
     resolution: 'recovered' | 'superseded';
     logEvent: string;
   }
-): Promise<number> {
+): Promise<{ changed: number; assignees: (string | null)[] }> {
   const now = Date.now();
   const keys = input.sources.map((source) => `error:${source}:${input.sessionId}`);
   try {
@@ -111,7 +123,8 @@ async function closeChatErrorAsks(
                 resolved_at = CASE WHEN status = 'open' THEN ? ELSE resolved_at END,
                 notified_at = COALESCE(notified_at, ?), dedupe_key = NULL, updated_at = ?
           WHERE project_id = ? AND kind = 'error' AND status IN ('open', 'archived')
-            AND dedupe_key IN (${keys.map(() => '?').join(', ')})`
+            AND dedupe_key IN (${keys.map(() => '?').join(', ')})
+          RETURNING assignee_user_id`
       )
       .bind(
         JSON.stringify({ resolution: input.resolution }),
@@ -121,15 +134,16 @@ async function closeChatErrorAsks(
         input.projectId,
         ...keys
       )
-      .run();
-    return result.meta?.changes ?? 0;
+      .all<{ assignee_user_id: string | null }>();
+    const rows = result.results ?? [];
+    return { changed: rows.length, assignees: rows.map((row) => row.assignee_user_id) };
   } catch (error) {
     log.error(input.logEvent, {
       projectId: input.projectId,
       sessionId: input.sessionId,
       ...serializeError(error),
     });
-    return 0;
+    return { changed: 0, assignees: [] };
   }
 }
 
@@ -142,13 +156,16 @@ export async function closeChatErrorAsksForHumanMessage(
   input: { projectId: string | null; sessionId: string }
 ): Promise<number> {
   if (!input.projectId) return 0;
-  return closeChatErrorAsks(env.DATABASE, {
+  const closed = await closeChatErrorAsks(env.DATABASE, {
     projectId: input.projectId,
     sessionId: input.sessionId,
     sources: CHAT_ERROR_SOURCES,
     resolution: 'recovered',
     logEvent: 'chat_error_asks.close_failed',
   });
+  if (closed.changed > 0)
+    void signalInboxChanged(env.NOTIFICATION, closed.assignees, input.projectId);
+  return closed.changed;
 }
 
 /**
@@ -160,12 +177,15 @@ export async function closeWakeErrorAskForProviderLimit(
   database: D1Database,
   input: { projectId: string; sessionId: string }
 ): Promise<number> {
-  return closeChatErrorAsks(database, {
+  // No signal here: this goes with a provider_limit_blocked attention item, and a new one reaches
+  // the owner's inbox through the summary sync, which signals them (`session-summary-sync.ts`).
+  const closed = await closeChatErrorAsks(database, {
     ...input,
     sources: ['wake'],
     resolution: 'superseded',
     logEvent: 'chat_error_asks.provider_limit_close_failed',
   });
+  return closed.changed;
 }
 
 /** Whether the person wrote in the chat after the question was asked (expiry backstop). */

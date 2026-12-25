@@ -15,7 +15,7 @@ Keep this root rule compact. The full historical quality-gate text is preserved 
 ## Merge Gates
 
 - Task-driven PRs require local specialist review, including task-completion validation.
-- Code PRs require staging deployment and live verification unless the change is documentation-only, config-only, or task-file-only.
+- Deploy and verify on staging. Attach an annotated MP4 under rule 13, including for non-UI fixes.
 - Infrastructure changes require real VM provisioning, heartbeat, access, and cleanup checks.
 - After merge, watch the merge commit's `main` CI and alert the user immediately if it fails. Merges do not deploy production (it updates to releases via its installation service); agents never run Deploy Production.
 
